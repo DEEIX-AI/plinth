@@ -84,8 +84,12 @@ impl App {
     ///
     /// `whole_line` 为 `true` 表示复制的是整行，粘贴到编辑区时插入当前行上方。
     pub(in crate::app) fn set_clipboard(&mut self, text: String, whole_line: bool) -> bool {
+        if !self.clipboard.set_text(text, whole_line) {
+            self.flash(plinth_i18n::t!("editor-paste-clipboard-unavailable"));
+            return false;
+        }
         self.link.shared.copied_markdown_source.borrow_mut().take();
-        self.clipboard.set_text(text, whole_line)
+        true
     }
 
     /// 记录当前正在从应用内已保存 Markdown 文档复制出去的剪贴板内容及其源文件路径。

@@ -484,6 +484,7 @@ impl App {
             Setting::WordCountUnit | Setting::StatusBarReadTime | Setting::StatusBarAutoFade => {
                 !setting.visible_in_status_mode(self.status_bar_mode())
             }
+            #[cfg(feature = "experimental-modules")]
             setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,
         }
@@ -495,6 +496,8 @@ impl App {
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
+            Setting::ImageHost(_) => self.host_summary().2,
+            s if s.is_image_upload_switch() => self.config.markdown_image_upload == Some(true),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -605,10 +608,12 @@ impl App {
             Setting::ExportSubpageMarkdownWikilinks => {
                 self.export_subpage_preset().markdown_wikilinks_to_relative
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormEnabled => self
                 .settings
                 .sync_subpage()
                 .is_some_and(|sub| sub.draft.enabled),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormE2ee => self
                 .settings
                 .sync_subpage()
@@ -644,10 +649,12 @@ impl App {
                     self.set_export_subpage_markdown_wikilinks(on);
                     return;
                 }
+                #[cfg(feature = "experimental-modules")]
                 Setting::SyncFormEnabled => {
                     self.set_sync_form_enabled(on);
                     return;
                 }
+                #[cfg(feature = "experimental-modules")]
                 Setting::SyncFormE2ee => {
                     self.set_sync_form_e2ee(on);
                     return;
@@ -659,6 +666,14 @@ impl App {
                         return;
                     }
                     self.config.ui_markdown_layout_guides = Some(on);
+                }
+                Setting::ImageHost(_) => {
+                    self.set_host_auto(on);
+                    return;
+                }
+                s if s.is_image_upload_switch() => {
+                    self.settings.host_expanded = false;
+                    self.config.markdown_image_upload = Some(on);
                 }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);
@@ -914,11 +929,7 @@ impl App {
             }
             Setting::MarkdownCollapsibleHeadings => {
                 self.config.markdown_collapsible_headings = Some(on);
-                self.preview.markdown.session.folds.bump_rev();
-                self.preview.markdown.heading_fold_hits.clear();
-                self.preview.markdown.hover_heading_fold = None;
-                self.preview.markdown.hover_heading_row = None;
-                self.request_redraw();
+                self.on_markdown_collapsible_headings_changed();
             }
             Setting::MarkdownDragHeadingSection => {
                 self.config.markdown_drag_heading_section = Some(on);

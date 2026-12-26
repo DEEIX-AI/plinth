@@ -19,6 +19,40 @@ impl App {
             })
         };
         match setting {
+            Setting::ImageHost(field) => {
+                use crate::app::image_hosts::Field;
+                let saved = self.host_summary().1;
+                match field {
+                    Field::Edit => normal(
+                        if self.settings.host_expanded {
+                            t!("host-collapse")
+                        } else {
+                            t!("host-edit")
+                        },
+                        true,
+                    ),
+                    Field::Secret => normal(
+                        if saved {
+                            t!("host-saved")
+                        } else {
+                            t!("host-paste")
+                        },
+                        !saved,
+                    ),
+                    Field::Forget => normal(t!("host-forget-btn"), saved),
+                    Field::Remove => Some(SettingsButtonSpec {
+                        label: t!("host-remove-btn"),
+                        enabled: !saved,
+                        role: ButtonKind::Destructive,
+                    }),
+                    _ => None,
+                }
+            }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => normal(
+                t!("settings-image-upload-test-btn"),
+                self.config.markdown_image_upload == Some(true)
+                    && self.tasks.uploads.pending.is_none(),
+            ),
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 normal(t!("settings-themes-open"), true)
             }
@@ -54,7 +88,9 @@ impl App {
             Setting::Desktop(DesktopSetting::SyncAddFolder) => {
                 normal(t!("settings-sync-add-folder-btn"), true)
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncNow) => normal(t!("settings-sync-now-btn"), true),
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 normal(t!("settings-sync-profiles-file-btn"), true)
             }
@@ -64,10 +100,9 @@ impl App {
             Setting::Desktop(
                 DesktopSetting::FileRecoveryFolder | DesktopSetting::SyncRecoveryFolder,
             ) => normal(t!("settings-open-recovery"), true),
-            Setting::Desktop(DesktopSetting::CleanRecoveryCopies) => normal(
-                t!("settings-review-recovery"),
-                !self.tasks.cleaning_recovery && !self.tasks.syncing,
-            ),
+            Setting::Desktop(DesktopSetting::CleanRecoveryCopies) => {
+                normal(t!("settings-review-recovery"), !self.recovery_busy())
+            }
             Setting::Desktop(DesktopSetting::ExportPresetsFile) => {
                 normal(t!("settings-export-presets-file-btn"), true)
             }
@@ -81,6 +116,15 @@ impl App {
 
     pub(super) fn desktop_settings_open_menu(&mut self, setting: Setting) -> bool {
         match setting {
+            Setting::ImageHost(field)
+                if setting.control() == crate::layout::SettingControl::Button =>
+            {
+                self.host_action(field)
+            }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => {
+                self.settings.selected = setting;
+                self.test_image_upload();
+            }
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 self.settings.selected = setting;
                 let result = self
@@ -144,10 +188,12 @@ impl App {
                 self.settings.selected = setting;
                 self.pick(Pick::Desktop(DesktopPick::AddSyncFolder));
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncNow) => {
                 self.settings.selected = setting;
                 self.sync_active_workspace();
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 self.settings.selected = setting;
                 self.open_sync_profiles_file();

@@ -277,7 +277,7 @@ fn enter_at_an_existing_crlf_break_splits_the_paragraph_without_a_stray_lf() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 删除键：嵌套空项上直接移除缩进与记号且不残留空格（不先生成多余的一级项），再退格回到上一行末尾。
+/// 删除键：空同级项先变成上一项的独立段，再退格回到上一行末尾。
 #[test]
 fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     use winit::keyboard::{Key, NamedKey};
@@ -289,13 +289,46 @@ fn backspace_on_an_empty_item_removes_it_in_two_steps() {
     settle(&mut app);
     assert!(app.markdown_key(&back, false));
     settle(&mut app);
-    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n|\n\n后文\n");
+    assert_eq!(with_caret(&app), "- 甲\n  - 乙\n\n    |\n\n后文\n");
     if !app.markdown_key(&back, false) {
         app.run(plinth_editor::Command::Backspace { word: false });
     }
     settle(&mut app);
     assert_eq!(with_caret(&app), "- 甲\n  - 乙|\n\n后文\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backspace_then_enter_keeps_paragraphs_and_children_in_the_same_item() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = live_doc("md-item-paragraph", "- 计划");
+    put_caret(&mut app, "计划", true);
+    let enter = Key::Named(NamedKey::Enter);
+    assert!(app.markdown_key(&enter, false));
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 计划\n- |");
+    assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 计划\n\n  |");
+    app.run(Command::Insert("第一段".into()));
+    settle(&mut app);
+    assert!(app.markdown_key(&enter, false));
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 计划\n\n  第一段\n\n  |");
+    app.run(Command::Insert("第二段".into()));
+    settle(&mut app);
+    assert!(app.markdown_key(&enter, false));
+    app.run(Command::Insert("- 子项".into()));
+    settle(&mut app);
+    assert_eq!(
+        with_caret(&app),
+        "- 计划\n\n  第一段\n\n  第二段\n\n  - 子项|"
+    );
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(with_caret(&app), "- 计划\n\n  第一段\n\n  第二段\n\n  |");
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 有序列表中间回车续出一项：其后各项的序号顺延，光标停在新的一项里，撤销一步恢复原文。

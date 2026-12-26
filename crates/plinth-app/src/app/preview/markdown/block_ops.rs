@@ -1072,17 +1072,18 @@ impl App {
         let Some(sel) = self.active_block_selection() else {
             return false;
         };
+        // 已命中块选区。即使提取、写入或删除失败，也不能再剪切光标所在行。
         let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
-            return false;
+            return true;
         };
         let norm = blocks::normalize_ranges(&sel.raw_ranges());
         if norm.is_empty() {
-            return false;
+            return true;
         }
         let min_start = norm.first().map_or(0, |r| r.start).min(rope.len_bytes());
         let max_end = norm.last().map_or(0, |r| r.end).min(rope.len_bytes());
         if min_start >= max_end {
-            return false;
+            return true;
         }
         let slice = rope.byte_slice(min_start..max_end).to_string();
         let rebased: Vec<Range<usize>> = norm
@@ -1095,12 +1096,13 @@ impl App {
             .collect();
         let md = blocks::extract_units_markdown(&slice, &rebased);
         if md.is_empty() {
-            return false;
+            return true;
         }
-        self.set_clipboard(md, false);
-        self.flash(plinth_i18n::t!("editor-selection-copied"));
-        if cut {
-            return self.delete_block_selection();
+        if self.set_clipboard(md, false) {
+            self.flash(plinth_i18n::t!("editor-selection-copied"));
+            if cut {
+                self.delete_block_selection();
+            }
         }
         true
     }

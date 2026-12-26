@@ -192,9 +192,7 @@ impl App {
             return;
         };
 
-        self.set_clipboard(text, false);
-
-        if cut {
+        if self.set_clipboard(text, false) && cut {
             self.edit_field(|f| f.delete(Unit::Char, false));
         }
     }

@@ -621,6 +621,17 @@ fn table_edit_context(
     Some((text, a, b))
 }
 
+fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
+    // 对超长行也限制同步工作量。只取完整的行，避免从截断的行中猜列表标记。
+    const WINDOW_BYTES: usize = 64 * 1024;
+    let first_byte = rope.line_to_byte(line).saturating_sub(WINDOW_BYTES);
+    (line.saturating_sub(enter::LOOKBACK)..line)
+        .rev()
+        .take_while(|&row| rope.line_to_byte(row) >= first_byte)
+        .map(|row| line_text(rope, row))
+        .collect()
+}
+
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。
 pub fn plan_enter(
     rope: &Rope,
@@ -696,10 +707,7 @@ pub fn plan_enter(
         } else {
             NextLine::Block
         };
-        let above: Vec<String> = (from_line.saturating_sub(200)..from_line)
-            .rev()
-            .map(|l| line_text(rope, l))
-            .collect();
+        let above = lines_above(rope, from_line);
         enter::plan(&before, &after, next, above.iter().map(String::as_str))
     };
 
@@ -746,6 +754,7 @@ pub fn plan_enter(
     } else {
         enter::renumber(item, below)
     };
+    let prefix_len = item.chars().count();
     let mut text = edit.text;
     if remove_before.is_some() {
         text.insert(0, '\n');
@@ -759,7 +768,8 @@ pub fn plan_enter(
     let caret = CharOffset(a + caret_len - remove_before.as_ref().map_or(0, Range::len));
     // 创建可见的空段和按一次退格撤回纯插入是两个不同的决定。
     let paragraph_start = match action {
-        Action::NewParagraph | Action::ExitBlock => Some(caret),
+        Action::NewParagraph => Some(CharOffset(caret.0 - prefix_len)),
+        Action::ExitBlock => Some(caret),
         Action::ParagraphBefore => Some(CharOffset(a)),
         // 硬换行末尾还没有正文时，解析器不会产生下一行。登记实际行首，复用撤销和重做。
         Action::LineBreak if shift && after.trim().is_empty() => {
@@ -1503,6 +1513,20 @@ pub fn plan_backspace(
     let text = line_text(rope, line);
     let at = (caret - start).min(text.len());
     let (before, after) = text.split_at(at);
+    if after.is_empty()
+        && line >= 2
+        && before.ends_with([' ', '\t'])
+        && enter::parse(before).rest.trim().is_empty()
+        && enter::list_prefix(before).is_none()
+        && enter::empty_item_paragraph(before, lines_above(rope, line).iter().map(String::as_str))
+    {
+        let prev = line_end(rope, line - 2);
+        return Some(BackspaceAction::Replace {
+            range: prev..caret_char,
+            insert: String::new(),
+            caret: Some(prev),
+        });
+    }
     let task = enter::backspace_empty_task(before, after);
     let keeps_indent = task.is_some();
     if let Some(edit) = task.or_else(|| enter::backspace(before)) {
@@ -1512,7 +1536,14 @@ pub fn plan_backspace(
         let mut stripped = before[..before.len() - edit.before].to_owned();
         stripped.push_str(&edit.text);
         if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
-            let delete_start = if !after.trim().is_empty()
+            let paragraph = if after.is_empty() {
+                enter::item_paragraph(before, lines_above(rope, line).iter().map(String::as_str))
+            } else {
+                None
+            };
+            let delete_start = if paragraph.is_some() {
+                rope.line_to_char(line)
+            } else if !after.trim().is_empty()
                 && prev_line_in_same_list(rope, parsed, revision, checked, line, before)
             {
                 line_end(rope, line - 1)
@@ -1522,7 +1553,10 @@ pub fn plan_backspace(
                 rope.byte_to_char(start + enter::margins(before).0)
             };
             let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-            let mut insert = String::new();
+            let mut insert = paragraph.map_or_else(String::new, |s| {
+                generated_text(s, LineEnding::detect(rope) == LineEnding::CrLf)
+            });
+            let destination = delete_start + insert.chars().count();
             let end = append_numbering(
                 rope,
                 line,
@@ -1533,7 +1567,7 @@ pub fn plan_backspace(
             return Some(BackspaceAction::Replace {
                 range: delete_start..rope.byte_to_char(end),
                 insert,
-                caret: Some(delete_start),
+                caret: Some(destination),
             });
         }
         return Some(BackspaceAction::Replace {
@@ -1634,7 +1668,7 @@ fn prev_line_in_same_list(
     let Some(prev) = line.checked_sub(1) else {
         return false;
     };
-    let mut first = line.saturating_sub(200);
+    let mut first = line.saturating_sub(enter::LOOKBACK);
     if let Some(md) = parsed.filter(|_| checked == Some(revision)) {
         let bridge = SourceBridge::new(rope, md, revision, checked);
         let Some(above) = bridge.leaf_at(rope.char_to_byte(line_end(rope, prev))) else {

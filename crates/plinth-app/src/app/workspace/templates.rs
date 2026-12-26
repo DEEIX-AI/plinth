@@ -1126,11 +1126,21 @@ impl App {
         let sel_to = doc.selection.to().min(rope.len_chars());
         let before_caret = doc.selection.head;
 
-        let applied = if is_markdown
-            && let Some(merge) = plinth_preview::markdown::properties::merge_template_front_matter(
-                &doc_text,
-                &expanded.text,
-            ) {
+        use plinth_preview::markdown::properties::{self, TemplateInsertion};
+
+        let merge = if is_markdown {
+            match properties::plan_template_insertion(&doc_text, &expanded.text) {
+                TemplateInsertion::Merge(merge) => Some(merge),
+                TemplateInsertion::Plain => None,
+                TemplateInsertion::Unsafe => {
+                    self.notify(NoticeKind::Error, t!("workspace-template-merge-failed"));
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
+        let applied = if let Some(merge) = merge {
             let fm_start_char = byte_to_char_clamped(rope, merge.front_matter_range.start);
             let fm_end_char = byte_to_char_clamped(rope, merge.front_matter_range.end);
             let insert_from = sel_from.max(fm_end_char);

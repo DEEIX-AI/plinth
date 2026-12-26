@@ -246,6 +246,19 @@ fn merge3_handles_disjoint_identical_and_conflicting_edits() {
 }
 
 #[test]
+fn merge3_preserves_line_endings_and_an_unterminated_last_line() {
+    for eol in ["\n", "\r\n", "\r"] {
+        let base = format!("one{eol}two{eol}three");
+        let ours = format!("甲{eol}two{eol}three");
+        let theirs = format!("one{eol}two{eol}乙");
+        assert_eq!(
+            merge3(&base, &ours, &theirs),
+            Merge3Result::Clean(format!("甲{eol}two{eol}乙"))
+        );
+    }
+}
+
+#[test]
 fn indent_heuristic_splits_inserted_and_deleted_blocks_at_block_boundaries() {
     // 顶部有一处无关改动，避免公共前缀直接吃掉重复的 `}`，让 Myers 真正面临两个等价切分点：
     // 切在 `if a` 的 `}` 之前（4..7），还是切在完整块 `if b { ... }`（5..8）。

@@ -14,6 +14,38 @@ pub(crate) fn is_git_repo(root: &Path) -> bool {
     !plinth_backend::is_remote(root) && plinth_backend::fs::exists(root.join(".git"))
 }
 
+const METADATA_PATHS: [&str; 2] = [":(glob,icase)**/.plinth", ":(glob,icase)**/.plinth/**"];
+
+fn check_outgoing_metadata(
+    git: &impl Fn(&[&str]) -> Result<String, String>,
+    base: &str,
+    head: &str,
+) -> Result<(), String> {
+    // Inspect every outgoing tree change, including merge resolutions and files
+    // deleted again before HEAD. A deletion by itself transfers no new contents.
+    let files = git(&[
+        "log",
+        "--full-history",
+        "-m",
+        "--no-renames",
+        "--diff-filter=d",
+        "--format=",
+        "--name-only",
+        "-z",
+        &format!("{base}..{head}"),
+        "--",
+        METADATA_PATHS[0],
+        METADATA_PATHS[1],
+    ])?;
+    if files
+        .split('\0')
+        .any(plinth_config::sync::engine::private_metadata_file)
+    {
+        return Err(t!("sync-git-history-blocked").to_owned());
+    }
+    Ok(())
+}
+
 pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
     let root = plinth_config::files::canonicalize(root).map_err(|e| e.to_string())?;
     let root = root.as_path();
@@ -34,18 +66,78 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
             &[&["--git-dir=.git", "--work-tree=."][..], args].concat(),
         )
     };
+    // Git ignores do not cover tracked files or every historical template.
+    // Inspect names only. Never silently unstage the user's own changes.
+    let check_metadata = || -> Result<(), String> {
+        let files = git(&[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            METADATA_PATHS[0],
+            METADATA_PATHS[1],
+        ])?;
+        if files
+            .split('\0')
+            .any(plinth_config::sync::engine::private_metadata_file)
+        {
+            return Err(t!("sync-git-metadata-blocked").to_owned());
+        }
+        Ok(())
+    };
+    check_metadata()?;
+    let upstream = git(&["rev-parse", "--symbolic-full-name", "@{u}"]).ok();
+    let destination = if let Some(upstream) = &upstream {
+        // Do not check one branch and then let a default push publish others.
+        let unclear = || t!("sync-git-target-unclear").to_owned();
+        let branch = git(&["symbolic-ref", "HEAD"])?;
+        let target = git(&[
+            "for-each-ref",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+            branch.trim(),
+        ])?;
+        let (remote, reference) = target.trim_end().split_once('\0').ok_or_else(unclear)?;
+        if remote.is_empty()
+            || remote == "."
+            || remote.starts_with('-')
+            || !reference.starts_with("refs/heads/")
+            || git(&["rev-parse", "--symbolic-full-name", "@{push}"])
+                .as_ref()
+                .ok()
+                != Some(upstream)
+            || git(&["remote", "get-url", "--all", remote])?
+                != git(&["remote", "get-url", "--push", "--all", remote])?
+        {
+            return Err(unclear());
+        }
+        check_outgoing_metadata(&git, upstream.trim(), "HEAD")?;
+        Some((remote.to_owned(), reference.to_owned()))
+    } else {
+        None
+    };
     let status = git(&["status", "--porcelain"])?;
     let had_changes = !status.trim().is_empty();
     if had_changes {
         git(&["add", "-A"])?;
+        check_metadata()?;
         git(&["commit", "-m", "chore(notes): sync workspace"])?;
     }
 
-    let has_upstream = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).is_ok();
-
-    if has_upstream {
+    if let Some((remote, reference)) = destination {
         git(&["pull", "--rebase", "--autostash"])?;
-        git(&["push"])?;
+        check_metadata()?;
+        let head = git(&["rev-parse", "--verify", "HEAD"])?;
+        let base = git(&["rev-parse", "--verify", "@{u}"])?;
+        check_outgoing_metadata(&git, base.trim(), head.trim())?;
+        git(&[
+            "push",
+            "--no-follow-tags",
+            "--",
+            &remote,
+            &format!("{}:{reference}", head.trim()),
+        ])?;
         Ok(t!("sync-git-pushed").to_owned())
     } else if had_changes {
         Ok(t!("sync-git-committed-local").to_owned())
@@ -82,9 +174,15 @@ pub(super) fn run_command_with_timeout(
         .map_err(|e| format!("Failed to invoke {program}: {e}"))?;
     let stdout_reader = child.stdout.take().map(|mut stdout| {
         thread::spawn(move || {
-            let mut buf = String::new();
-            let _ = stdout.read_to_string(&mut buf);
-            buf
+            // A single non-UTF-8 Git path must not silently discard the entire listing.
+            let mut buf = Vec::new();
+            const MAX_OUTPUT: u64 = 16 << 20;
+            (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut buf)?;
+            if buf.len() as u64 > MAX_OUTPUT {
+                std::io::copy(&mut stdout, &mut std::io::sink())?;
+                return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
+            }
+            Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).into_owned())
         })
     });
     let stderr_reader = child.stderr.take().map(|mut stderr| {
@@ -98,9 +196,13 @@ pub(super) fn run_command_with_timeout(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = stdout_reader
-                    .and_then(|h| h.join().ok())
-                    .unwrap_or_default();
+                let stdout = match stdout_reader {
+                    Some(reader) => reader
+                        .join()
+                        .map_err(|_| format!("Failed reading {program} output"))?
+                        .map_err(|e| e.to_string())?,
+                    None => String::new(),
+                };
                 let stderr = stderr_reader
                     .and_then(|h| h.join().ok())
                     .unwrap_or_default();
@@ -189,6 +291,79 @@ mod tests {
         let before = std::fs::read(&index).unwrap();
         assert!(super::super::validate_git_binding(&child).is_err());
         assert_eq!(std::fs::read(index).unwrap(), before);
+    }
+
+    #[test]
+    fn git_sync_blocks_unignored_and_staged_private_metadata_before_committing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "--quiet"]).unwrap();
+        let private = "nested/.PLINTH/attribution/a.json";
+        let path = root.join(private);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "example").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let unusual = path.with_file_name(std::ffi::OsStr::from_bytes(b"file-\xff"));
+            if std::fs::write(&unusual, "other").is_ok() {
+                assert_eq!(
+                    sync_git_repo(root),
+                    Err(t!("sync-git-metadata-blocked").to_owned())
+                );
+                std::fs::remove_file(unusual).unwrap();
+            }
+        }
+        let expected = t!("sync-git-metadata-blocked").to_owned();
+        assert_eq!(sync_git_repo(root), Err(expected.clone()));
+        assert!(run_git(root, &["ls-files"]).unwrap().is_empty());
+        run_git(root, &["add", "-f", "--", private]).unwrap();
+        std::fs::write(root.join("nested/.PLINTH/.gitignore"), "attribution/\n").unwrap();
+        let before = std::fs::read(root.join(".git/index")).unwrap();
+        assert_eq!(sync_git_repo(root), Err(expected));
+        assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "example");
+    }
+
+    #[test]
+    fn git_sync_checks_every_outgoing_commit_even_after_private_files_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| run_git(root, args).unwrap();
+        git(&["init", "--quiet"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "commit.gpgSign", "false"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        let private = root.join("nested/.PLINTH/history/event");
+        std::fs::create_dir_all(private.parent().unwrap()).unwrap();
+        std::fs::write(root.join("nested/.PLINTH/config.json"), "{}").unwrap();
+        git(&["add", "-f", "nested/.PLINTH/config.json"]);
+        git(&["commit", "-qm", "settings"]);
+        let check = || check_outgoing_metadata(&|args| run_git(root, args), base.trim(), "HEAD");
+        check().unwrap();
+        std::fs::write(&private, "old").unwrap();
+        git(&["add", "-f", "nested/.PLINTH/history/event"]);
+        git(&["commit", "-qm", "old"]);
+        git(&["rm", "-q", "nested/.PLINTH/history/event"]);
+        git(&["commit", "-qm", "removed"]);
+        assert_eq!(check(), Err(t!("sync-git-history-blocked").to_owned()));
+        assert!(git(&["status", "--porcelain"]).is_empty());
+        // A nonexistent local destination also proves that rejection precedes any pull.
+        git(&["branch", "-M", "main"]);
+        git(&["config", "push.default", "simple"]);
+        git(&["remote", "add", "origin", "./missing-local-remote"]);
+        git(&["update-ref", "refs/remotes/origin/main", base.trim()]);
+        git(&["branch", "--set-upstream-to=origin/main"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        std::fs::write(root.join("pending.md"), "new").unwrap();
+        assert_eq!(
+            sync_git_repo(root),
+            Err(t!("sync-git-history-blocked").to_owned())
+        );
+        assert_eq!(git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&["status", "--porcelain"]).trim(), "?? pending.md");
     }
 
     #[test]

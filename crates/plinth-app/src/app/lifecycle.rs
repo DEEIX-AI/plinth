@@ -286,9 +286,9 @@ pub(crate) struct AppLink {
 /// 防止耗时后台任务（同步、导入、导出、删除）在界面线程重复触发的在途状态标记。
 #[derive(Default)]
 pub(crate) struct BackgroundTasks {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
     pub(crate) syncing: bool,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
     pub(crate) sync_guard: Option<std::sync::Arc<super::sync::SyncGuard>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) importing: bool,
@@ -299,6 +299,8 @@ pub(crate) struct BackgroundTasks {
     pub(crate) deleting: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) cleaning_recovery: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) uploads: super::image_upload::State,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) paste_localize_rxs:
         Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,

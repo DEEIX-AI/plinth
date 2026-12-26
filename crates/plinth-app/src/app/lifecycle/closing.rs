@@ -344,6 +344,22 @@ impl App {
         self.show_save_prompt();
     }
 
+    /// 仅桌面端会归档正文，混合关闭时也只承诺保留非空文本。
+    pub(in crate::app) fn discard_detail(&self, prompt: &SavePrompt) -> &'static str {
+        #[cfg(not(target_arch = "wasm32"))]
+        if prompt
+            .dirty
+            .iter()
+            .filter_map(|entry| self.editor.document(entry.id))
+            .any(super::discarded::can_archive)
+        {
+            return t!("workspace-close-save-recoverable");
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = prompt;
+        t!("workspace-close-save-detail")
+    }
+
     /// 弹出保存提示框。
     ///
     /// 没有窗口（测试中）时只保留 `Closing::prompt`，等待测试代码直接回答。
@@ -358,10 +374,11 @@ impl App {
             .map(|d| d.name().into_owned())
             .collect();
 
+        let detail = self.discard_detail(prompt);
         let (message, detail, save) = if let [name] = names.as_slice() {
             (
                 t!("workspace-close-save-one", name = name.as_str()),
-                t!("workspace-close-save-detail").to_owned(),
+                detail.to_owned(),
                 t!("workspace-close-save"),
             )
         } else {
@@ -376,11 +393,7 @@ impl App {
             }
             (
                 t!("workspace-close-save-many", count = names.len()),
-                format!(
-                    "{}\n\n{}",
-                    list.join("\n"),
-                    t!("workspace-close-save-detail")
-                ),
+                format!("{}\n\n{detail}", list.join("\n")),
                 t!("workspace-close-save-all"),
             )
         };

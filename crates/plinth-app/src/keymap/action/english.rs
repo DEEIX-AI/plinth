@@ -64,6 +64,7 @@ impl Action {
             ExportEpub => "Export as EPUB (Pandoc)",
             ExportLatex => "Export as LaTeX (Pandoc)",
             ExportRtf => "Export as RTF (Pandoc)",
+            #[cfg(feature = "experimental-modules")]
             SyncWorkspace => "Sync Workspace Now",
             PageSetup => "Page Setup",
             Print => "Print",
@@ -269,6 +270,8 @@ impl Action {
             MarkdownLink => "Insert Link",
             MarkdownOpenLink => "Open Link",
             MarkdownCopyLinkAddress => "Copy Link Address",
+            UploadLocalImages => "Upload Local Images in Document…",
+            ShowImageUploadResult => "Show Last Image Upload Result…",
             MarkdownImage => "Insert Image",
             MarkdownInsertParagraphAbove => "Insert Paragraph Above",
             MarkdownInsertParagraphBelow => "Insert Paragraph Below",

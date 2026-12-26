@@ -82,6 +82,7 @@ pub enum Action {
     /// Export the active document as RTF via Pandoc.
     ExportRtf,
     /// Synchronize the active workspace with its configured Git/BYOS remote.
+    #[cfg(feature = "experimental-modules")]
     SyncWorkspace,
     /// Open PDF/page size setup for printing and export.
     PageSetup,
@@ -194,6 +195,8 @@ pub enum Action {
     MarkdownCopyLinkAddress,
     /// Markdown 中插入图片；选中的文字作为替代文字。
     MarkdownImage,
+    UploadLocalImages,
+    ShowImageUploadResult,
     MarkdownInsertParagraphAbove,
     MarkdownInsertParagraphBelow,
     MarkdownHorizontalRule,
@@ -488,6 +491,7 @@ impl Action {
             ExportEpub => t!("cmd-export-epub"),
             ExportLatex => t!("cmd-export-latex"),
             ExportRtf => t!("cmd-export-rtf"),
+            #[cfg(feature = "experimental-modules")]
             SyncWorkspace => t!("cmd-sync-workspace"),
             PageSetup => t!("menu-page-setup"),
             Print => t!("menu-print"),
@@ -699,6 +703,8 @@ impl Action {
             MarkdownLink => t!("cmd-markdown-link"),
             MarkdownOpenLink => t!("menu-open-link"),
             MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
+            UploadLocalImages => t!("cmd-upload-local-images"),
+            ShowImageUploadResult => t!("cmd-last-image-upload-result"),
             MarkdownImage => t!("cmd-markdown-image"),
             MarkdownInsertParagraphAbove => t!("menu-insert-paragraph-above"),
             MarkdownInsertParagraphBelow => t!("menu-insert-paragraph-below"),
@@ -783,6 +789,9 @@ impl Action {
     /// 打字机模式。
     pub fn markdown_only(self) -> bool {
         use Action::*;
+        if self == UploadLocalImages {
+            return true;
+        }
         matches!(
             self,
             MarkdownBold
@@ -991,7 +1000,13 @@ impl Action {
     /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期至 `v0.1.0` 之后的功能入口）。
     pub fn available_in_build(self) -> bool {
         if cfg!(target_arch = "wasm32")
-            && (self.module() == Some(Module::Terminal) || self == Action::EnableTerminal)
+            && (self.module() == Some(Module::Terminal)
+                || matches!(
+                    self,
+                    Action::EnableTerminal
+                        | Action::UploadLocalImages
+                        | Action::ShowImageUploadResult
+                ))
         {
             return false;
         }
@@ -1009,7 +1024,6 @@ impl Action {
                 | Action::ExportEpub
                 | Action::ExportLatex
                 | Action::ExportRtf
-                | Action::SyncWorkspace
         )
     }
 
@@ -1103,6 +1117,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownLink,
         MarkdownOpenLink,
         MarkdownCopyLinkAddress,
+        UploadLocalImages,
+        ShowImageUploadResult,
         MarkdownImage,
         MarkdownInsertParagraphAbove,
         MarkdownInsertParagraphBelow,
@@ -1275,6 +1291,7 @@ pub const ACTIONS: &[Action] = {
         ExportLastSettings,
         OpenExportSettings,
         OpenImageSettings,
+        #[cfg(feature = "experimental-modules")]
         SyncWorkspace,
         PageSetup,
         Print,

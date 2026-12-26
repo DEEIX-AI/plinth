@@ -184,13 +184,20 @@ impl Clipboard {
     ///
     /// `whole_line` 为 `true` 表示 `text` 是整行，见 [`Self::holds_line`]。
     pub(in crate::app) fn set_text(&mut self, text: String, whole_line: bool) -> bool {
-        #[cfg(test)]
-        if self.unavailable {
+        let line = whole_line.then(|| text.clone());
+        if !self.write_text(text) {
             return false;
         }
-        self.whole_line = whole_line.then(|| text.clone());
+        self.whole_line = line;
+        true
+    }
+
+    fn write_text(&mut self, text: String) -> bool {
         #[cfg(test)]
         {
+            if self.unavailable {
+                return false;
+            }
             self.copied = Some(text);
             self.copied_html = None;
             self.copied_editor_data = None;
@@ -200,12 +207,13 @@ impl Clipboard {
         }
         #[cfg(all(not(test), target_arch = "wasm32"))]
         {
-            if let Ok(mut guard) = WASM_CLIPBOARD.lock() {
-                *guard = Some(text.clone());
-            }
-            if let Ok(mut pending) = WASM_PENDING_COPY.lock() {
-                *pending = Some(text);
-            }
+            let (Ok(mut guard), Ok(mut pending)) =
+                (WASM_CLIPBOARD.lock(), WASM_PENDING_COPY.lock())
+            else {
+                return false;
+            };
+            *guard = Some(text.clone());
+            *pending = Some(text);
             true
         }
         #[cfg(all(not(test), not(target_arch = "wasm32")))]
@@ -274,15 +282,23 @@ impl Clipboard {
     /// 系统剪贴板的文件列表只能放本机上存在的文件：arboard 写入前逐项打开或规范化，打不开的项
     /// 被丢掉，全都打不开时什么也不写（macOS 上会先清空剪贴板）。
     pub(in crate::app) fn set_files(&mut self, paths: &[PathBuf]) -> bool {
-        #[cfg(test)]
-        if self.unavailable {
+        if !self.write_files(paths) {
             return false;
         }
         self.whole_line = None;
+        true
+    }
+
+    fn write_files(&mut self, paths: &[PathBuf]) -> bool {
         #[cfg(test)]
         {
+            if self.unavailable {
+                return false;
+            }
             self.copied = None;
             self.copied_image = None;
+            self.copied_html = None;
+            self.copied_editor_data = None;
             self.copied_files = paths.to_vec();
             true
         }

@@ -46,6 +46,7 @@ impl App {
             MenuCommand::Table(op) => {
                 self.live_table_tool(op);
             }
+            MenuCommand::UploadImage => self.upload_clicked_image(),
             MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
             MenuCommand::PastePlain => self.paste_plain(),
             MenuCommand::PropertyType(_) => {
@@ -166,6 +167,11 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::ImageHosts => {
+                if let MenuCommand::ImageHost(i) = command {
+                    self.choose_host(i);
+                }
+            }
             MenuTarget::MarkdownDropFileAction => {
                 if self.panels.project_markdown.drop_file_action.is_none()
                     && let MenuCommand::MarkdownDropFileAction(i) = command

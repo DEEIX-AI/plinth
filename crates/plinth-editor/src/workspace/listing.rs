@@ -30,11 +30,18 @@ pub(super) fn probe_remote(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let probe = host::read_probe(&mut input).ok()??;
-        if let Probe::Dir { files, dirs } = &probe
-            && files.iter().chain(dirs).any(|name| !safe_relative(name))
-        {
-            return None;
+        let mut probe = host::read_probe(&mut input).ok()??;
+        if let Probe::Dir { files, dirs } = &mut probe {
+            if files
+                .iter()
+                .chain(dirs.iter())
+                .any(|name| !safe_relative(name))
+            {
+                return None;
+            }
+            // 即便旧版远端服务返回元数据，也不加入本机索引。
+            files.retain(|name| !plinth_backend::is_workspace_metadata(Path::new(name)));
+            dirs.retain(|name| !plinth_backend::is_workspace_metadata(Path::new(name)));
         }
         found.push(probe);
     }

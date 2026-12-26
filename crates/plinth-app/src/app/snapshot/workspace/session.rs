@@ -594,7 +594,10 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
     let untitled_id = app.editor.active().unwrap().id;
 
     app.close_tabs(vec![saved_id, untitled_id]);
-    assert!(app.closing.prompt.is_some());
+    assert_eq!(
+        app.discard_detail(app.closing.prompt.as_ref().unwrap()),
+        plinth_i18n::t!("workspace-close-save-recoverable")
+    );
     app.answer_save_prompt(SaveChoice::Discard);
 
     let discarded_dir = app.discarded_drafts_dir().unwrap();
@@ -617,6 +620,23 @@ fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
     let empty_id = app.editor.active().unwrap().id;
     app.archive_discarded_drafts([empty_id]).unwrap();
     assert_eq!(std::fs::read_dir(&discarded_dir).unwrap().count(), before);
+
+    // 清空已有文档也是一次修改，但没有可归档的正文。
+    app.open_path(&note);
+    app.run(Command::SelectAll);
+    app.run(Command::Backspace { word: false });
+    assert_eq!(
+        plinth_core::Lines::end_pos(app.editor.active().unwrap().text()),
+        0
+    );
+    app.close_tabs(vec![app.editor.active().unwrap().id]);
+    assert_eq!(
+        app.discard_detail(app.closing.prompt.as_ref().unwrap()),
+        plinth_i18n::t!("workspace-close-save-detail")
+    );
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert_eq!(std::fs::read_dir(&discarded_dir).unwrap().count(), before);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "original\n");
 
     // 3. 验证「文件与保存」设置页渲染恢复目录入口。
     #[cfg(not(target_arch = "wasm32"))]

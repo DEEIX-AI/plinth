@@ -770,6 +770,12 @@ impl App {
     pub(crate) fn kept_on_quit(&self, doc: &plinth_editor::Document) -> bool {
         self.config.hot_exit != Some(false)
             && self.backup.job.is_none()
+            && self.draft_backed_up(doc)
+    }
+
+    /// 已收到当前版本的写入回执。关闭热退出仍会写草稿，不能据此宣称已保存原件。
+    pub(in crate::app) fn draft_backed_up(&self, doc: &Document) -> bool {
+        self.backup.root.is_some()
             && Backups::wanted(doc)
             && self.backup.lock.as_ref().is_some_and(|(dir, lock)| {
                 lock.is_some()

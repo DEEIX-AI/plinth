@@ -401,6 +401,44 @@ fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
 }
 
 #[test]
+fn backspace_on_the_first_child_opens_the_parent_paragraph() {
+    let enter = Key(NamedKey::Enter);
+    let actions = [
+        enter,
+        Key(NamedKey::Tab),
+        Key(NamedKey::Backspace),
+        Undo,
+        Redo,
+        Commit("说明"),
+        enter,
+        enter,
+    ];
+    for eol in ["\n", "\r\n"] {
+        let source = format!("- 计划{eol}- 后续");
+        let paragraph = format!("- 计划{eol}{eol}  ");
+        for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
+            let states = run(&source, "计划", &actions, schedule).states;
+            assert_eq!(states[1].text, format!("- 计划{eol}  - {eol}- 后续"));
+            assert_eq!(states[2].text, format!("{paragraph}{eol}- 后续"));
+            assert_eq!(
+                states[2].selection,
+                plinth_core::Selection::point(paragraph.chars().count())
+            );
+            assert_eq!(states[3], states[1]);
+            assert_eq!(states[4], states[2]);
+            assert_eq!(
+                states[6].text,
+                format!("{paragraph}说明{eol}{eol}  {eol}- 后续")
+            );
+            assert_eq!(
+                states[7].text,
+                format!("{paragraph}说明{eol}{eol}- {eol}- 后续")
+            );
+        }
+    }
+}
+
+#[test]
 fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
     for eol in ["\n", "\r\n"] {
         let source = format!("1. 甲{eol}2. {eol}3. 乙{eol}");
@@ -418,10 +456,10 @@ fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
             plinth_core::Selection::point(anchor.chars().count())
         );
         assert_eq!(states[0], states[2]);
-        assert_eq!(states[0].text, format!("1. 甲{eol}{eol}2. 乙{eol}"));
+        assert_eq!(states[0].text, format!("1. 甲{eol}{eol}   {eol}2. 乙{eol}"));
         assert_eq!(
             states[0].selection,
-            plinth_core::Selection::point(anchor.chars().count() - 3)
+            plinth_core::Selection::point(format!("1. 甲{eol}{eol}   ").chars().count())
         );
     }
 }

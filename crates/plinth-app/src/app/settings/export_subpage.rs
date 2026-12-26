@@ -142,7 +142,7 @@ impl App {
     }
 
     /// 返回「导出预设管理」二级页名称文本框的当前展示值与占位符。
-    pub(super) fn export_subpage_field_display(&self) -> (Option<String>, &'static str) {
+    pub(crate) fn export_subpage_field_display(&self) -> (Option<String>, &'static str) {
         (
             self.settings
                 .export_subpage()

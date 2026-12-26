@@ -313,7 +313,7 @@ pub(crate) fn events_with(
     events_stream(crate::source_events_with(text, opts), text, wiki_links)
 }
 
-fn events_stream<'a>(
+pub(super) fn events_stream<'a>(
     stream: impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a,
     text: &'a str,
     wiki_links: bool,

@@ -20,6 +20,7 @@ pub enum ActiveSubpage {
     /// 「导入与导出 › 导出预设管理」二级页面。
     Export(export_subpage::ExportSubpageState),
     /// 「同步 › 同步通道配置」二级页面。
+    #[cfg(feature = "experimental-modules")]
     Sync(sync_subpage::SyncSubpageState),
 }
 
@@ -39,6 +40,7 @@ impl ActiveSubpage {
                 (sub.return_scroll, sub.return_selected, Setting::ThemeStudio)
             }
             Self::Export(sub) => (sub.return_scroll, None, Setting::ExportPresetsManager),
+            #[cfg(feature = "experimental-modules")]
             Self::Sync(sub) => (
                 sub.return_scroll,
                 sub.return_selected,
@@ -98,6 +100,7 @@ impl SettingsState {
     }
 
     /// 当前是否打开了「同步 › 同步通道配置」二级页面。
+    #[cfg(feature = "experimental-modules")]
     pub(crate) fn sync_subpage(&self) -> Option<&sync_subpage::SyncSubpageState> {
         match &self.subpage {
             Some(ActiveSubpage::Sync(sub)) => Some(sub),
@@ -106,6 +109,7 @@ impl SettingsState {
     }
 
     /// 可变借用「同步 › 同步通道配置」二级页面状态。
+    #[cfg(feature = "experimental-modules")]
     pub(crate) fn sync_subpage_mut(&mut self) -> Option<&mut sync_subpage::SyncSubpageState> {
         match &mut self.subpage {
             Some(ActiveSubpage::Sync(sub)) => Some(sub),
@@ -146,6 +150,7 @@ impl App {
                 Some(*entry)
             }
             Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
+            #[cfg(feature = "experimental-modules")]
             Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
             Some(ActiveSubpage::Font(_)) | Some(ActiveSubpage::ThemeStudio(_)) | None => None,
         }
@@ -253,36 +258,5 @@ impl App {
         self.ime.field_preedit.clear();
         self.request_redraw();
         true
-    }
-
-    /// 返回通用二级页文本框的当前存储值和占位符。
-    pub(crate) fn detail_subpage_field_display(
-        &self,
-        setting: Setting,
-    ) -> (Option<String>, &'static str) {
-        if setting == Setting::ExportSubpageName {
-            return self.export_subpage_field_display();
-        }
-        self.sync_subpage_field_display(setting)
-    }
-
-    /// 开始编辑通用二级页文本框时读取初始文本。
-    pub(crate) fn detail_subpage_field_raw(&self, setting: Setting) -> Option<String> {
-        if setting == Setting::ExportSubpageName {
-            return self.export_subpage_field_raw();
-        }
-        self.sync_subpage_field_raw(setting)
-    }
-
-    /// 提交通用二级页文本框中的新值并退出编辑态。
-    pub(crate) fn commit_detail_subpage_field(
-        &mut self,
-        setting: Setting,
-        value: Option<String>,
-    ) -> bool {
-        if setting == Setting::ExportSubpageName {
-            return self.commit_export_subpage_name(value);
-        }
-        self.commit_sync_subpage_field(setting, value)
     }
 }

@@ -12,6 +12,9 @@ pub(crate) mod export;
 mod fields;
 pub(crate) mod file_icons;
 pub(crate) mod hits;
+pub(crate) mod image_hosts;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod image_upload;
 pub(crate) mod import;
 mod input;
 mod lifecycle;
@@ -26,6 +29,7 @@ pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
 pub(crate) mod status;
+#[cfg(feature = "experimental-modules")]
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
@@ -50,8 +54,6 @@ pub(crate) use editor::navigation::HistoryStep;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
-#[cfg(not(target_arch = "wasm32"))]
-pub use export::ExportEvent;
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
@@ -65,8 +67,6 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
 pub use lifecycle::ShellEvent;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertLayoutKey, AlertPart, InAppAlert};
-#[cfg(not(target_arch = "wasm32"))]
-use lifecycle::appearance::forced_theme;
 pub(crate) use lifecycle::appearance::to_typeset_text_direction;
 use lifecycle::appearance::unusable_font;
 #[cfg(test)]
@@ -76,20 +76,10 @@ pub(crate) use lifecycle::backup::{
 };
 pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
-#[cfg(not(target_arch = "wasm32"))]
-pub use lifecycle::recovery::RecoveryEvent;
 pub use lifecycle::title_bar::WindowControl;
 pub(crate) use lifecycle::title_bar::resize_cursor;
-#[cfg(not(target_arch = "wasm32"))]
-use lifecycle::window::frame_interval;
-#[cfg(not(target_arch = "wasm32"))]
-pub use plugins::PluginEvent;
 pub(crate) use scroll::ScrollTarget;
-#[cfg(not(target_arch = "wasm32"))]
-pub use settings::events::SettingsEvent;
 pub(crate) use settings::shortcuts::KeyEdit;
-#[cfg(not(target_arch = "wasm32"))]
-pub use settings::themes::{ThemeEvent, ThemeInstallSource};
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
 pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
@@ -98,8 +88,6 @@ pub use terminal::TerminalEvent;
 #[allow(unused_imports, reason = "re-exports items to app submodules")]
 pub use workspace::WorkspaceEvent;
 pub use workspace::file_drop::DropZone;
-#[cfg(not(target_arch = "wasm32"))]
-pub use workspace::files::DesktopPick;
 pub use workspace::files::{Pick, PickEvent, PlaceholderAction, TabBar, TabHit};
 pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
@@ -121,6 +109,24 @@ pub use workspace::tree::{NameInput, TreeMotion};
 pub use workspace::tree_drag::TreeDrag;
 pub use workspace::tree_label::{LabelCause, LabelView, TreeLabels};
 
+// Desktop event types and window helpers are unavailable on the canvas host.
+#[cfg(not(target_arch = "wasm32"))]
+pub use self::{
+    export::ExportEvent,
+    lifecycle::recovery::RecoveryEvent,
+    plugins::PluginEvent,
+    settings::{
+        events::SettingsEvent,
+        themes::{ThemeEvent, ThemeInstallSource},
+    },
+    workspace::files::DesktopPick,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use {
+    self::lifecycle::{appearance::forced_theme, window::frame_interval},
+    winit::dpi::LogicalSize,
+};
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -131,8 +137,6 @@ use std::sync::atomic::Ordering;
 use web_time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-#[cfg(not(target_arch = "wasm32"))]
-use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -257,6 +261,9 @@ pub enum BackgroundJob {
         allow(dead_code, reason = "called only in non-test desktop builds")
     )]
     PasteImagesLocalized,
+    /// A local image scan or one upload completed.
+    #[cfg(not(target_arch = "wasm32"))]
+    ImageUpload,
     /// Background save of a document completed.
     Saved,
     /// Background read of a newly opened document completed.
@@ -360,6 +367,7 @@ pub enum PromptKind {
         doc_id: plinth_editor::DocumentId,
         revision: u64,
         selection: plinth_core::Selection,
+        table_selection: Option<Box<preview::markdown::TableSelection>>,
         document: PathBuf,
         folder: PathBuf,
     },
@@ -678,7 +686,7 @@ impl App {
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
         if self.tasks.sync_guard.is_some() {
             self.refresh_sync_guard();
         }
@@ -757,6 +765,8 @@ impl App {
             BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),
             BackgroundJob::SpellScanned => self.poll_spell_scan(),
             BackgroundJob::PasteImagesLocalized => self.poll_paste_localized(),
+            #[cfg(not(target_arch = "wasm32"))]
+            BackgroundJob::ImageUpload => self.poll_image_upload(),
             BackgroundJob::Saved => self.poll_saves(),
             BackgroundJob::Loaded => self.poll_loads(),
             BackgroundJob::Counted => self.poll_words(),

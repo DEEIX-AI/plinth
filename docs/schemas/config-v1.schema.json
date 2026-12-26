@@ -789,6 +789,18 @@
           ],
           "type": "string"
         },
+        "imageUpload": {
+          "default": false,
+          "description": "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
+          "type": "boolean"
+        },
+        "imageUploadPort": {
+          "default": 36677,
+          "description": "Local PicGo or PicList HTTP port. 本机图片上传服务的 HTTP 端口。",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
         "latinFont": {
           "description": "General mode font for Latin, Greek and Cyrillic in Markdown text and headings. 通用模式的正文与标题西文字体。",
           "type": "string"

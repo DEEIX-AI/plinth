@@ -8,6 +8,12 @@ use plinth_i18n::t;
 /// Desktop-only context menu commands gated behind `not(target_arch = "wasm32")`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopMenuCommand {
+    /// Reveal the active document or open a local recovery folder.
+    RevealActiveFile,
+    RecoverDrafts,
+    RecoverFiles,
+    #[cfg(feature = "experimental-modules")]
+    RecoverSync,
     /// Copy a folder prompt snapshot to the clipboard.
     CopyFolderPrompt,
     /// Open a native picker to choose the default file location.
@@ -45,6 +51,11 @@ impl From<DesktopMenuCommand> for MenuCommand {
 impl DesktopMenuCommand {
     pub(super) fn label(self) -> &'static str {
         match self {
+            DesktopMenuCommand::RevealActiveFile => crate::system::reveal_label(),
+            DesktopMenuCommand::RecoverDrafts => t!("settings-discarded-drafts-folder"),
+            DesktopMenuCommand::RecoverFiles => t!("settings-file-recovery-folder"),
+            #[cfg(feature = "experimental-modules")]
+            DesktopMenuCommand::RecoverSync => t!("settings-sync-recovery-folder"),
             DesktopMenuCommand::CopyFolderPrompt => t!("menu-copy-folder-prompt"),
             DesktopMenuCommand::DefaultFileLocationChoose => {
                 t!("settings-default-file-location-choose")
@@ -97,6 +108,52 @@ impl From<DesktopMenuTarget> for MenuTarget {
 }
 
 impl App {
+    /// Build the save popover from in-memory state without scanning recovery folders.
+    pub(in crate::app) fn desktop_save_menu_entries(&self, has_path: bool) -> [MenuEntry; 2] {
+        let mut items = Vec::with_capacity(5);
+        items.extend([
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed),
+                !self.history.closed.is_empty(),
+            ),
+            MenuEntry::Separator,
+            MenuEntry::Item(DesktopMenuCommand::RecoverDrafts.into(), true),
+            MenuEntry::Item(DesktopMenuCommand::RecoverFiles.into(), true),
+        ]);
+        // Disabled profiles may still have recovery copies.
+        #[cfg(feature = "experimental-modules")]
+        if !self.registries.sync_profiles.profiles.is_empty() {
+            items.push(MenuEntry::Item(
+                DesktopMenuCommand::RecoverSync.into(),
+                true,
+            ));
+        }
+        [
+            MenuEntry::Submenu(t!("workspace-status-recovery").to_owned(), None, items),
+            MenuEntry::Item(DesktopMenuCommand::RevealActiveFile.into(), has_path),
+        ]
+    }
+
+    pub(in crate::app) fn run_desktop_save_command(&mut self, command: DesktopMenuCommand) -> bool {
+        match command {
+            DesktopMenuCommand::RevealActiveFile => {
+                if let Some(path) = self.editor.active().and_then(|d| d.path.as_deref()) {
+                    let _ = crate::system::reveal_in_file_manager(path);
+                }
+            }
+            DesktopMenuCommand::RecoverDrafts => self.open_discarded_drafts_dir(),
+            DesktopMenuCommand::RecoverFiles => {
+                self.open_recovery_folder(plinth_config::files::FILE_RECOVERY);
+            }
+            #[cfg(feature = "experimental-modules")]
+            DesktopMenuCommand::RecoverSync => {
+                self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub(super) fn desktop_menu_entries(&self, target: &DesktopMenuTarget) -> Vec<MenuEntry> {
         match target {
             DesktopMenuTarget::CustomTheme(index) => vec![
@@ -205,6 +262,46 @@ impl App {
                     self.manage_plugin(action);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_status_recovery_menu_keeps_local_folders_available_without_sync() {
+        let mut app = crate::app::snapshot::blank_app(false);
+        app.new_file();
+        let target = MenuTarget::StatusSaveState(app.editor.active().unwrap().id);
+        let entries = app.status_menu_entries(&target).unwrap();
+        assert!(entries.contains(&MenuEntry::Item(
+            DesktopMenuCommand::RevealActiveFile.into(),
+            false
+        )));
+        let drafts = MenuEntry::Item(DesktopMenuCommand::RecoverDrafts.into(), true);
+        let recovery = entries
+            .iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Submenu(_, _, items) if items.contains(&drafts) => Some(items),
+                _ => None,
+            })
+            .expect("missing recovery submenu");
+        assert!(recovery.contains(&MenuEntry::Item(
+            DesktopMenuCommand::RecoverFiles.into(),
+            true
+        )));
+        #[cfg(feature = "experimental-modules")]
+        {
+            let sync = MenuEntry::Item(DesktopMenuCommand::RecoverSync.into(), true);
+            assert!(!recovery.contains(&sync));
+            app.registries.sync_profiles = plinth_config::sync::SyncProfiles::parse(
+                r#"{"profiles":[{"folder":"notes","channel":"webdav","enabled":false}]}"#,
+            );
+            assert!(app.status_menu_entries(&target).unwrap().iter().any(
+                |entry| matches!(entry, MenuEntry::Submenu(_, _, items) if items.contains(&sync))
+            ));
         }
     }
 }

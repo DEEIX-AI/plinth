@@ -1399,6 +1399,7 @@ impl<D: Copy + Eq> DocumentSession<D> {
                 .map(SessionEffect::LiveKey),
             SessionInput::Settle { rope, edit } => {
                 let mut parsed = false;
+                let at = edit.as_ref().map(|(_, new)| new.end.0);
                 if let Some((old, new)) = edit {
                     let old_raw = crate::ByteOffset::raw_range(&old);
                     let new_raw = crate::ByteOffset::raw_range(&new);
@@ -1415,10 +1416,13 @@ impl<D: Copy + Eq> DocumentSession<D> {
                     });
                 }
                 if !parsed {
-                    self.parsed = Some(std::sync::Arc::new(plinth_markdown::parse_with_options(
-                        &rope.to_string(),
-                        self.parse_options,
-                    )));
+                    let text = rope.to_string();
+                    self.parsed = Some(std::sync::Arc::new(match at {
+                        Some(at) => {
+                            plinth_markdown::parse_for_editing(&text, self.parse_options, at)
+                        }
+                        None => plinth_markdown::parse_with_options(&text, self.parse_options),
+                    }));
                 }
                 // Settle 没有宿主修订号，不能沿用上一次提交的版本。
                 self.advance_parse(None);
@@ -1449,7 +1453,7 @@ impl<D: Copy + Eq> DocumentSession<D> {
         let bytes = rope.len_bytes();
         let old_raw = crate::ByteOffset::raw_range(&old_edit);
         let new_raw = crate::ByteOffset::raw_range(&new_edit);
-        plinth_markdown::reparse_local_bounded(
+        plinth_markdown::reparse_for_editing(
             parsed,
             old_raw,
             new_raw,

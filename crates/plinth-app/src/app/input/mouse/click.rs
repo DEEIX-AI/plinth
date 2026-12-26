@@ -180,15 +180,21 @@ impl App {
         }
         let table_control_link = matches!(target, Target::MarkdownLink(i)
             if matches!(self.hits.control(i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
+        // 移动图片名称输入框里的光标不改变粘贴目标。
+        let keep_image_prompt = matches!(target, Target::Prompt)
+            && matches!(&self.bars.prompt_kind,
+                crate::app::PromptKind::ImageName { table_selection: Some(sel), .. }
+                if self.preview.markdown.table_selection.as_ref() == Some(sel.as_ref()));
         // 缺列单元格没有对应的源码位置，勾选任务时也要保留它的插入点。
         let keep_missing_cell = matches!(target, Target::MarkdownLink(i)
             if matches!(
                 self.hits.markdown_links.get(i),
                 Some((_, crate::app::hits::MarkdownHit::Task(_)))
             ) && self.selected_missing_cell().is_some());
-        if !matches!(target, Target::MarkdownText(_))
+        if !matches!(target, Target::MarkdownText(_) | Target::HeadingFold(_))
             && !table_control_link
             && !keep_missing_cell
+            && !keep_image_prompt
             && self.preview.markdown.table_selection.is_some()
         {
             self.clear_table_selection_overlay();

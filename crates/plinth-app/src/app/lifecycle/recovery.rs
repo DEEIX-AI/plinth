@@ -57,8 +57,16 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn recovery_busy(&self) -> bool {
+        #[cfg(feature = "experimental-modules")]
+        if self.tasks.syncing {
+            return true;
+        }
+        self.tasks.cleaning_recovery
+    }
+
     fn recovery_available(&mut self) -> bool {
-        if self.tasks.syncing || self.tasks.cleaning_recovery {
+        if self.recovery_busy() {
             self.flash(t!("settings-recovery-busy"));
             return false;
         }
