@@ -368,6 +368,43 @@ fn io_policy_failed_format_only_save_survives_exit_and_retry() {
 }
 
 #[test]
+fn save_status_distinguishes_a_confirmed_draft_from_the_original() {
+    use crate::app::input::context_menu::MenuCommand;
+    use plinth_editor::Encoding;
+    use plinth_i18n::t;
+    let (note, root) = note_and_root("save-status");
+    let mut app = folderless_draft(&root, &note, "mine ");
+    let title = |app: &App| {
+        app.status_menu_label(MenuCommand::StatusInfo(5))
+            .unwrap()
+            .title
+    };
+    app.config.hot_exit = Some(false);
+    assert_eq!(title(&app), t!("workspace-status-save-backed-up"));
+    assert!(app.asks_before_quit());
+    app.run(Command::Insert("again ".into()));
+    assert_eq!(title(&app), t!("workspace-status-save-unsaved-title"));
+    back_up_now(&mut app);
+    assert_eq!(title(&app), t!("workspace-status-save-backed-up"));
+    assert!(
+        app.editor
+            .active_mut()
+            .unwrap()
+            .set_save_encoding(Encoding::Utf8Bom)
+    );
+    assert_eq!(title(&app), t!("workspace-status-save-unsaved-title"));
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    app.save_active();
+    app.wait_for_saves();
+    assert_eq!(title(&app), t!("workspace-status-save-saved-title"));
+    app.new_file();
+    app.run(Command::Insert("scratch".into()));
+    assert_eq!(title(&app), t!("workspace-status-save-unsaved-local"));
+    back_up_now(&mut app);
+    assert_eq!(title(&app), t!("workspace-status-save-backed-up-local"));
+}
+
+#[test]
 fn io_policy_backup_refreshes_encoding_when_text_did_not_change() {
     use plinth_editor::Encoding;
     let (note, root) = note_and_root("format-backup");

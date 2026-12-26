@@ -423,8 +423,12 @@ workspace-status-modified = Last modified
 workspace-status-created = Created
 workspace-status-save-state-tip = File status, version history, and reveal location
 workspace-status-save-saved-title = Saved to disk
+workspace-status-save-backed-up = Draft backed up. Changes haven’t been saved to the file.
+workspace-status-save-backed-up-local = Draft backed up. No file created yet.
+workspace-status-save-conflict = External changes need review
 workspace-status-save-unsaved-title = Unsaved changes
 workspace-status-save-unsaved-local = Unsaved document (not yet saved to disk)
+workspace-status-recovery = Recover Documents
 workspace-status-open-history = Browse Version History…
 workspace-status-toggle-readonly = Read-Only
 workspace-status-encoding-tip = Encoding and line endings
@@ -537,6 +541,7 @@ workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved 
 ## Closing
 
 workspace-close-save-one = Do you want to save the changes you made to “{ $name }”?
+workspace-close-save-recoverable = “Don’t Save” leaves the original files unchanged. Nonempty text drafts are kept for 30 days in Settings → Recover Drafts.
 workspace-close-save-detail = Your changes will be lost if you don’t save them.
 workspace-close-save = Save
 workspace-close-more-files = { $count ->

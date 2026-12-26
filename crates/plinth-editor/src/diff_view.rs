@@ -64,9 +64,19 @@ impl DiffSide {
         path: Option<PathBuf>,
         language: &'static Language,
     ) -> DiffSide {
+        Self::from_rope(title, Rope::from_str(text), path, language)
+    }
+
+    /// 已有不可变快照时直接共享文本，避免转为字符串再重建整棵树。
+    pub fn from_rope(
+        title: impl Into<String>,
+        text: Rope,
+        path: Option<PathBuf>,
+        language: &'static Language,
+    ) -> DiffSide {
         DiffSide {
             title: title.into(),
-            text: Rope::from_str(text),
+            text,
             path,
             missing: false,
             highlighter: Highlighter::new(language),

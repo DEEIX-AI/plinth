@@ -333,8 +333,12 @@ workspace-status-modified = 上次修改
 workspace-status-created = 创建时间
 workspace-status-save-state-tip = 保存状态、版本历史与文件位置
 workspace-status-save-saved-title = 已保存至磁盘
+workspace-status-save-backed-up = 草稿已备份，修改尚未写入原文件
+workspace-status-save-backed-up-local = 草稿已备份，尚未另存为文件
+workspace-status-save-conflict = 外部修改冲突，等待处理
 workspace-status-save-unsaved-title = 有未保存修改
 workspace-status-save-unsaved-local = 尚未保存到磁盘的草稿
+workspace-status-recovery = 找回文稿
 workspace-status-open-history = 浏览所有版本历史…
 workspace-status-toggle-readonly = 切换只读模式
 workspace-status-encoding-tip = 编码与换行符
@@ -440,6 +444,7 @@ workspace-disk-conflicts = { $names } 已被其他程序修改，与未保存的
 ## 关闭
 
 workspace-close-save-one = 要保存对「{ $name }」的修改吗？
+workspace-close-save-recoverable = 选择「不保存」不会写入原文件。非空文本草稿会保留 30 天，可在「设置 → 恢复草稿」中找回。
 workspace-close-save-detail = 不保存将丢失所做的修改。
 workspace-close-save = 保存
 workspace-close-more-files = ……还有 { $count } 个文件

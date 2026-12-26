@@ -279,12 +279,6 @@ pub enum MenuCommand {
     StatusJumpHeading(usize),
     /// 状态栏保存状态弹窗：浏览本地版本历史。
     StatusOpenHistory,
-    /// 状态栏保存状态弹窗：在文件管理器中显示。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only; not called on wasm32")
-    )]
-    StatusRevealFile,
     /// 状态栏保存状态弹窗：切换只读状态。
     StatusToggleReadOnly,
     /// 状态栏拼写检查弹窗：跳至首个拼写问题。
@@ -761,7 +755,6 @@ impl MenuCommand {
             | MenuCommand::StatusInfo(_)
             | MenuCommand::StatusJumpHeading(_)
             | MenuCommand::StatusOpenHistory
-            | MenuCommand::StatusRevealFile
             | MenuCommand::StatusToggleReadOnly
             | MenuCommand::StatusSpellJumpFirst
             | MenuCommand::StatusSpellRecheck

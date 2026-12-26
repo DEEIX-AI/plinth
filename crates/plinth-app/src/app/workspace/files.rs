@@ -24,6 +24,15 @@ pub(crate) use naming::suggested_markdown_stem;
 
 const AUTO_SAVE_DELAY: Duration = Duration::from_secs(15);
 
+/// 只有浏览中的标签可以原地替换。保存和撤销都不代表用户已结束编辑。
+fn can_replace_tab(doc: &Document) -> bool {
+    !doc.is_pinned()
+        && !doc.is_dirty()
+        && !doc.history.has_changes()
+        && !doc.in_conflict()
+        && !doc.is_deleted_on_disk()
+}
+
 /// Original files only follow idle time. Recovery copies have their own bounded timer.
 #[derive(Debug)]
 struct PendingSave {
@@ -350,7 +359,7 @@ impl App {
         let id = self.preview_tab.filter(|_| self.preview_on_click())?;
         let index = self.editor.index_of(id)?;
         let doc = &self.editor.documents[index];
-        (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
+        can_replace_tab(doc).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
@@ -440,18 +449,13 @@ impl App {
             let replaceable = (!force_new_tab)
                 .then(|| self.replaceable_active_tab())
                 .flatten();
-            let placeholder_to_drop = (!force_new_tab && already_in_pane)
-                .then(|| {
-                    self.editor
-                        .active
-                        .filter(|&i| i < self.editor.tab_count())
-                        .and_then(|i| {
-                            let doc = &self.editor.documents[i];
-                            matches!(doc.reading, Some(plinth_editor::Reading::NewTab))
-                                .then_some(doc.id)
-                        })
-                })
-                .flatten();
+            let placeholder_to_drop = replaceable.and_then(|(index, id)| {
+                matches!(
+                    self.editor.documents[index].reading,
+                    Some(plinth_editor::Reading::NewTab)
+                )
+                .then_some(id)
+            });
             self.preview_tab = None;
             let count = self.editor.tab_count();
             let index = self.editor.open_tab(path);
@@ -485,7 +489,6 @@ impl App {
             return true;
         }
 
-        let multi_tab = force_new_tab;
         let pristine_untitled = (!force_new_tab)
             .then(|| {
                 let already_open = self
@@ -498,8 +501,7 @@ impl App {
                         self.editor.active.filter(|&i| {
                             let doc = &self.editor.documents[i];
                             doc.path.is_none()
-                                && !doc.is_dirty()
-                                && !doc.is_pinned()
+                                && can_replace_tab(doc)
                                 && doc.text().rope().is_some_and(|r| r.len_chars() == 0)
                                 && doc.reading.is_none()
                         })
@@ -515,7 +517,6 @@ impl App {
         if !preview && pristine_untitled.is_none() && replace.is_none() {
             self.preview_tab = None;
         }
-        let _ = multi_tab;
         let count = self.editor.tab_count();
         let index = self.editor.open_tab(path);
         let id = self.editor.documents[index].id;
@@ -553,17 +554,14 @@ impl App {
         true
     }
 
-    /// 返回当前窗格中可在原地导航替换的活动标签（下标、文档编号）：开始页
-    /// 或无未保存修改的文档。
+    /// 返回当前窗格中仍可被下一次浏览替换的活动标签（下标、文档编号）。
     pub(in crate::app) fn replaceable_active_tab(&self) -> Option<(usize, DocumentId)> {
         let index = self
             .editor
             .active
             .filter(|&i| i < self.editor.tab_count())?;
         let doc = &self.editor.documents[index];
-        let replaceable = !doc.is_pinned()
-            && (matches!(doc.reading, Some(plinth_editor::Reading::NewTab)) || !doc.is_dirty());
-        replaceable.then_some((index, doc.id))
+        can_replace_tab(doc).then_some((index, doc.id))
     }
 
     /// 用新打开的第 `new` 个标签替换预览标签（第 `old` 个）：新标签移到原位置，原标签关闭，

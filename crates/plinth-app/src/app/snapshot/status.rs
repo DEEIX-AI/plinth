@@ -390,6 +390,12 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         app.status_menu_label(MenuCommand::StatusInfo(9))
             .is_some_and(|label| label.detail.is_some())
     );
+    {
+        use crate::app::input::context_menu::MenuEntry;
+        let target = &app.overlays.context_menu.as_ref().unwrap().target;
+        let entries = app.status_menu_entries(target).unwrap();
+        assert!(entries.contains(&MenuEntry::Item(MenuCommand::StatusOpenHistory, true)));
+    }
     app.run_menu_command(MenuCommand::StatusToggleReadOnly);
     assert!(app.editor.active().unwrap().is_locked());
     assert!(app.editor.active().unwrap().readonly_reason().is_some());
