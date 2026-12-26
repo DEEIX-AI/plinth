@@ -103,6 +103,27 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
 }
 
 #[test]
+fn writing_navigation_reuses_untouched_tabs_and_preserves_redo() {
+    let (mut app, root) = note_app("writing-browse-redo");
+    let tea = root.join("Recipes/茶.md");
+    let mint = root.join("薄荷.md");
+    app.open_path(&mint);
+    let first = app.editor.active().unwrap().id;
+    app.open_path(&tea);
+    assert!(app.editor.document(first).is_none());
+    let edited = app.editor.active().unwrap().id;
+    app.run(Command::Insert("draft".into()));
+    app.run(Command::Undo);
+    app.open_path(&mint);
+    app.open_path(&tea);
+    assert_eq!(app.editor.active().unwrap().id, edited);
+    app.run(Command::Redo);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert!(!std::fs::read_to_string(&tea).unwrap().contains("draft"));
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn notebook_saves_after_fifteen_idle_seconds_without_flushing_on_switch() {
     use web_time::{Duration, Instant};
 
@@ -468,4 +489,41 @@ fn auto_save_close_tab_asks_before_writing_and_quit_only_backs_up() {
     app.request_quit();
     assert!(app.closing.quit_requested);
     assert_eq!(std::fs::read(note).unwrap(), original);
+}
+
+#[test]
+fn writing_tab_survives_manual_save_undo_and_idle_save() {
+    use web_time::Instant;
+    for mode in ["manual", "idle", "undo", "switch"] {
+        let (mut app, root) = note_app(&format!("keep-tab-{mode}"));
+        let tea = root.join("Recipes/茶.md");
+        let mint = root.join("薄荷.md");
+        app.open_path(&tea);
+        let id = app.editor.active().unwrap().id;
+        app.run(Command::Insert("draft".into()));
+        match mode {
+            "manual" => app.save_active(),
+            "idle" => {
+                let due = app.auto_save_tick(Instant::now()).unwrap();
+                app.auto_save_tick(due);
+            }
+            "undo" => app.run(Command::Undo),
+            _ => app.config.save_on_switch = Some(true),
+        }
+        app.wait_for_saves();
+        app.open_path(&mint);
+        app.wait_for_saves();
+        assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
+        let doc = app
+            .editor
+            .document(id)
+            .unwrap_or_else(|| panic!("lost {mode} tab"));
+        assert!(!doc.is_dirty());
+        assert!(!doc.is_pinned());
+        assert_eq!(
+            std::fs::read_to_string(&tea).unwrap().contains("draft"),
+            mode != "undo"
+        );
+        std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
 }
