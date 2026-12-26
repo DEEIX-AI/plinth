@@ -27,6 +27,7 @@ pub struct Raw {
     pub kind: RawKind,
     /// 输入法正在组合的文字（仅限正文），排入光标所在的行，见 `reveal`。
     pub preedit: Option<Arc<str>>,
+    preedit_end: Option<usize>,
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
     pub(crate) in_callout: bool,
@@ -72,6 +73,7 @@ impl Raw {
             caret,
             kind: RawKind::Plain,
             preedit,
+            preedit_end: None,
             quote_depth: 0,
             in_callout: false,
             blank_quote_x: None,
@@ -81,6 +83,12 @@ impl Raw {
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
+    }
+
+    /// 预编辑替换的选区终点，相对当前块的字节偏移。
+    pub fn with_preedit_end(mut self, end: Option<usize>) -> Self {
+        self.preedit_end = end;
+        self
     }
 
     /// Set the actual source shift when the live leaf also covers an adjacent blank row.
@@ -372,6 +380,16 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
                 };
             }
             _ => {}
+        }
+    }
+    if preedit.is_some()
+        && let Some(end) = raw.preedit_end
+        && let Some(selected) = raw.block.get(raw.caret..end)
+    {
+        for block in &mut blocks {
+            if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
+                inline.hide_preedit_selection(raw.caret, selected);
+            }
         }
     }
     let slice = &body_text[..content];

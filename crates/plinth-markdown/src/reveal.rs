@@ -833,6 +833,34 @@ impl Lines {
     }
 }
 
+impl Inline {
+    /// 组字文字已插在选区前。只收起能直接映射到同一段原文的文字，保留后文的源码位置。
+    pub fn hide_preedit_selection(&mut self, source: usize, selected: &str) {
+        let Some(i) = self.runs.iter().position(|r| r.style.has(Style::PREEDIT)) else {
+            return;
+        };
+        let start = self.runs[i].end;
+        let end = start + selected.len();
+        if selected.is_empty()
+            || self.text.get(start..end) != Some(selected)
+            || self.runs.get(i + 1).is_none_or(|run| run.end < end)
+            || self.char_source_of(start) != Some(source)
+            || self.map.source_end(end).map(|s| s + self.source) != Some(source + selected.len())
+            || selected.contains(super::IMAGE_MARK)
+        {
+            return;
+        }
+        self.text.replace_range(start..end, "");
+        self.map.replace(start..end, 0);
+        for run in &mut self.runs[i + 1..] {
+            run.end -= selected.len();
+        }
+        if self.runs[i + 1].end == start {
+            self.runs.remove(i + 1);
+        }
+    }
+}
+
 /// 逐字显示时也在原文位置插入组字。
 fn verbatim(
     text: &str,

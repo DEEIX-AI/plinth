@@ -713,7 +713,63 @@ fn cjk_punctuation_after_inline_code_and_math_never_starts_a_line() {
 }
 
 #[test]
-fn optimized_prose_preserves_source_positions_and_wraps_the_same_when_focused() {
+fn mixed_title_and_body_keep_the_last_caret_inside_the_column() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for md in [
+            "# 数字花园 · FLO.W × Plinth 人机共驾规范（AGENTS.md）",
+            "请查看编辑规范（AGENTS.md）",
+        ] {
+            let doc = plinth_markdown::parse(md);
+            let block = &doc.blocks[0];
+            let wide = cx.layout_block(block, 1600.0, env, None);
+            let full = wide.lines()[0].right - wide.lines()[0].left;
+            let width = full - 1.0;
+            let tight = cx.layout_block(block, width, env, None);
+            assert_eq!(tight.text(), wide.text());
+            assert!(cx.layout_block(block, full - 12.0, env, None).lines().len() > 1);
+            fn last_span(laid: &LaidBlock) -> (&str, &Span, FontKind, Faux, f32) {
+                laid.items()
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Text {
+                            text,
+                            span: Some(span),
+                            font,
+                            faux,
+                            size,
+                            ..
+                        } if text.ends_with('）') => {
+                            Some((text.as_ref(), span, *font, *faux, *size))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            }
+            let (_, original, font, faux, size) = last_span(&wide);
+            // 有全角字形且右空白充足时必须放得下。无对应字体的平台仍验证换行后的落点。
+            if let Some((_, right)) = cx.fonts.glyph_ink_x_em(font, faux, '）')
+                && right < 0.65
+                && *original.advances.last().unwrap() >= 0.9 * size
+            {
+                assert_eq!(tight.lines().len(), 1);
+            }
+            let (text, span, ..) = last_span(&tight);
+            let end = text.chars().count();
+            assert_eq!(span.source_of(text, end), Some(md.len()));
+            let caret = span.cluster_x_at(text, end);
+            assert_eq!(span.cluster_at_x(text, caret), end);
+            assert_eq!(span.visual_range(end - 1, end).1, caret);
+            assert!(caret <= width + 0.01);
+            if tight.lines().len() == 1 {
+                assert!((caret - width).abs() < 0.01);
+                assert_eq!(&original.advances[..end - 1], &span.advances[..end - 1]);
+            }
+        }
+    });
+}
+
+#[test]
+fn natural_wrapping_preserves_source_positions_and_wraps_the_same_when_focused() {
     let text = "aaaaaaa aa aaaa aaaaaa";
     let doc = plinth_markdown::parse(text);
     let raw = Raw::new(Arc::from(text), 0..text.len(), 4, 0, true, None);
@@ -742,8 +798,8 @@ fn optimized_prose_preserves_source_positions_and_wraps_the_same_when_focused() 
             assert_eq!(
                 rows,
                 [
-                    ("aaaaaaa ", Some(0)),
-                    ("aa aaaa ", Some(8)),
+                    ("aaaaaaa aa ", Some(0)),
+                    ("aaaa ", Some(11)),
                     ("aaaaaa", Some(16))
                 ]
             );
@@ -1725,7 +1781,7 @@ fn span_cluster_helpers_respect_combining_marks_and_zwj_emoji() {
 }
 
 #[test]
-fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_lines() {
+fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_heading_lines() {
     let para_md = "aaaaaaa aa aaaa [aaaaaa](https://example.com/very/long/documentation/path)";
     let para_doc = plinth_markdown::parse(para_md);
     let plain_md = "aaaaaaa aa aaaa aaaaaa";
@@ -1755,10 +1811,7 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
 
         let unfocused = cx.layout_block(&para_doc.blocks[0], width, env, None);
         let unfocused_lines = line_texts(&unfocused);
-        assert_eq!(
-            &unfocused_lines[..2],
-            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()]
-        );
+        assert_eq!(&unfocused_lines[..2], &["aaaaaaa aa ", "aaaa "]);
 
         let caret_in_link = para_md.find("[aaaaaa]").unwrap() + 2;
         let reveal_raw = Raw::new(
@@ -1774,7 +1827,7 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
         assert!(revealed_lines.len() >= 4);
         assert_eq!(
             &revealed_lines[..2],
-            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            &unfocused_lines[..2],
             "revealing link on line 2 must not shift lines 0..2: {revealed_lines:?}"
         );
 
@@ -1790,12 +1843,12 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
         let preedit_lines = line_texts(&with_preedit);
         assert_eq!(
             &preedit_lines[..2],
-            &["aaaaaaa ".to_owned(), "aa aaaa ".to_owned()],
+            &unfocused_lines[..2],
             "IME preedit on line 2 must not shift lines 0..2: {preedit_lines:?}"
         );
 
         let h_md =
-            "# Designing Typography That [Feels Effortless](https://example.com/typography/guide)";
+            "# Designing Typography That Feels [Effortless](https://example.com/typography/guide)";
         let h_doc = plinth_markdown::parse(h_md);
         let probe_doc = plinth_markdown::parse("# Designing Typography That Feels");
         let probe_laid = cx.layout_block(&probe_doc.blocks[0], 1000.0, env, None);
@@ -1803,7 +1856,10 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
 
         let h_unfocused = cx.layout_block(&h_doc.blocks[0], h_width, env, None);
         let h_unfocused_lines = line_texts(&h_unfocused);
-        assert_eq!(h_unfocused_lines.len(), 2);
+        assert_eq!(
+            h_unfocused_lines,
+            ["Designing Typography That Feels ", "Effortless"]
+        );
 
         let caret_on_that = h_md.find("That").unwrap() + 1;
         let h_focus_plain = Raw::new(
@@ -1818,10 +1874,10 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
         assert_eq!(
             line_texts(&h_focused),
             h_unfocused_lines,
-            "focusing a balanced heading must not cause line breaks to jump"
+            "focusing a heading must not cause line breaks to jump"
         );
 
-        let caret_on_link = h_md.find("Feels").unwrap() + 2;
+        let caret_on_link = h_md.find("Effortless").unwrap() + 2;
         let h_focus_link = Raw::new(
             Arc::from(h_md),
             0..h_md.len(),
@@ -1834,7 +1890,7 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_balanced_heading_l
         let h_revealed_lines = line_texts(&h_revealed);
         assert_eq!(
             h_revealed_lines[0], h_unfocused_lines[0],
-            "revealing syntax on line 1 of a balanced heading must keep line 0 frozen"
+            "revealing syntax on line 1 of a heading must keep line 0 frozen"
         );
     });
 }
@@ -2989,4 +3045,112 @@ fn body_weight_elevates_strong_and_preserves_code_and_heading() {
             .map(|(_, w)| *w),
         Some(None)
     );
+}
+
+#[test]
+fn wrapping_keeps_trailing_space_selectable_at_the_column_edge() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let text = "alpha beta";
+        let doc = plinth_markdown::parse(text);
+        let raw = Raw::new(text.into(), 0..text.len(), text.len(), 1, true, None);
+        let full = cx.layout_block(&doc.blocks[0], 600., env, None);
+        let (prefix, space) = match &full.items()[0] {
+            Item::Text { span: Some(s), .. } => (s.x_at(5), s.advances[5]),
+            _ => panic!("missing text"),
+        };
+        for focus in [None, Some(&raw)] {
+            for slack in [0., space * 0.5, space] {
+                let width = prefix + slack;
+                let laid = cx.layout_block(&doc.blocks[0], width, env, focus);
+                assert_eq!(laid.text(), full.text());
+                assert_eq!(laid.lines().len(), 2);
+                let Item::Text {
+                    text: first,
+                    span: Some(s),
+                    ..
+                } = &laid.items()[0]
+                else {
+                    panic!()
+                };
+                assert_eq!(&**first, "alpha ");
+                assert!((s.x_at(5) - prefix).abs() < 0.01);
+                assert!(
+                    s.x_at(6) <= prefix + slack.max(1.) + 0.01,
+                    "{width} {:?}",
+                    s.advances
+                );
+                assert!(s.x_at(6) > s.x_at(5));
+                for k in [5, 6] {
+                    assert_eq!(s.cluster_at_x(first, s.x_at(k)), k);
+                    assert_eq!(s.source_of(first, k), Some(k));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn wrapping_prefers_separators_only_when_forced_to_split_long_tokens() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for (md, prefix) in [
+            (
+                "`workspace.preview.markdown.rendering.minimumColumnWidth`",
+                "workspace.preview.",
+            ),
+            (
+                "docs/markdown/editor/selection-and-caret.md",
+                "docs/markdown/",
+            ),
+            (
+                "<https://example.org/guide/markdown/long-document>",
+                "https://example.org/",
+            ),
+        ] {
+            let doc = plinth_markdown::parse(md);
+            let full = cx.layout_block(&doc.blocks[0], 1200., env, None);
+            let end = full
+                .items()
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text {
+                        x,
+                        text,
+                        span: Some(s),
+                        ..
+                    } if text.starts_with(prefix) => Some(x + s.x_at(prefix.len() + 5)),
+                    _ => None,
+                })
+                .unwrap();
+            let narrow = cx.layout_block(&doc.blocks[0], end, env, None);
+            assert_eq!(narrow.text(), full.text());
+            let row = &narrow.lines()[0];
+            let first: String = narrow.text().chars().take(row.chars.end).collect();
+            assert_eq!(first, prefix, "{md}");
+        }
+    });
+}
+
+#[test]
+fn mixed_script_gap_is_smaller_than_a_space_and_disappears_at_wrap() {
+    draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let mut first_row = |text: &str, width: f32| {
+            let doc = plinth_markdown::parse(text);
+            let laid = cx.layout_block(&doc.blocks[0], width, env, None);
+            assert_eq!(laid.text(), format!("{text}\n"));
+            let Item::Text {
+                span: Some(span), ..
+            } = &laid.items()[0]
+            else {
+                panic!("missing text")
+            };
+            (span.x_at(1), span.x_at(2), laid.lines().len())
+        };
+        let (han, _, _) = first_row("中", 500.);
+        let (auto, _, _) = first_row("中A", 500.);
+        let (before, manual, _) = first_row("中 A", 500.);
+        assert!((han - before).abs() < 0.01 && han < auto && auto < manual);
+        let (wrapped, _, rows) = first_row("中A", han + 0.1);
+        assert_eq!(rows, 2);
+        assert!((wrapped - han).abs() < 0.01);
+    });
 }

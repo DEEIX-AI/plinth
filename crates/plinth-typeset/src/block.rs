@@ -21,7 +21,7 @@ impl Cx<'_, '_> {
         self.heading_with_spaces(level, inline, None, x, y, width, env, false, out)
     }
 
-    /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标，并在展开行内标记时冻结光标行上方的平衡断点）。
+    /// 排实时编辑中的 `level` 级标题（保留纯空格文字段以便推动光标，并在展开行内标记时冻结光标行上方的断点）。
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
@@ -83,8 +83,6 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Left => Align::None,
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
-            prose: false,
-            balance: true,
             keep_spaces,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -903,8 +901,6 @@ impl Cx<'_, '_> {
             line,
             letter_spacing,
             align: Align::None,
-            prose: false,
-            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction: self.text_direction,
@@ -925,7 +921,6 @@ impl Cx<'_, '_> {
             0.0
         };
         Para {
-            prose: true,
             keep_spaces,
             first_line_indent: indent,
             flush_leading_code: env.allow_first_line_indent && env.depth == 0,

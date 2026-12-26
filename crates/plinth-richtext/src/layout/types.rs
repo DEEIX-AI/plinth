@@ -336,6 +336,7 @@ pub(super) fn build_live_raw(
     Some((
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
+            .with_preedit_end(live.preedit_end.map(|end| snap(end).saturating_sub(start)))
             .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
             .with_parse_options(parsed.parse_options)
             .with_hide_syntax(hide_syntax),

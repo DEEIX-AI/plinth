@@ -1065,3 +1065,154 @@ fn shift_up_preserves_the_anchor_across_a_displayed_line_break() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn wrapped_edge_click_and_ime_replacement_keep_the_same_source_range() {
+    use plinth_core::Selection;
+    use winit::event::Ime;
+    use winit::keyboard::{ModifiersState, NamedKey};
+    let paragraph =
+        "Writing a note in Plinth should keep each word near its neighbours. ".repeat(4);
+    for eol in ["\n", "\r\n"] {
+        let source = format!("{paragraph}{eol}{eol}下一段");
+        let (mut app, dir) = live_editing_doc("wrapped-edge-ime", &source, "Writing", |app| {
+            app.config.markdown_content_width = Some(420);
+            app.config.ui_animations = Some(false);
+            app.window.focused = true;
+            app.focus = Focus::Editor;
+        });
+        let md = &app.preview.markdown;
+        let laid = md.session.layout.as_ref().unwrap();
+        let at = laid.block_at(0).unwrap().lines()[0].chars.end;
+        assert!(source[..at].ends_with(' '));
+        let (x, y, h) = laid.caret_point_with_affinity(at, true).unwrap();
+        let (left, right) = laid.column_bounds();
+        assert!(x + left <= right + 1.01);
+        let top = md.area.y - md.scroll() + y;
+        click(&mut app, (left + x, top + h / 2.));
+        settle(&mut app);
+        assert_eq!(app.live_caret_source(), Some(at));
+        assert!((app.ime.cursor.unwrap().y - top).abs() < 1.);
+        for _ in 0..2 {
+            app.pointer.modifiers = ModifiersState::SHIFT;
+            named_key(&mut app, NamedKey::ArrowRight);
+        }
+        app.pointer.modifiers = ModifiersState::empty();
+        let selected = Selection::new(at, at + 2);
+        assert_eq!(app.editor.active().unwrap().selection, selected);
+        for preedit in ["zh", "zhong", "", "中文"] {
+            app.on_ime(Ime::Preedit(
+                preedit.into(),
+                (!preedit.is_empty()).then_some((preedit.len(), preedit.len())),
+            ));
+            paint_once(&mut app);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, selected);
+            if !preedit.is_empty() {
+                let caret = app.ime.cursor.unwrap();
+                assert!(
+                    (left..=right + 1.).contains(&caret.x) && caret.y >= top - 1.,
+                    "{caret:?}"
+                );
+            }
+        }
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.on_ime(Ime::Commit("中文".into()));
+        paint_once(&mut app);
+        let first = app.ime.cursor.unwrap();
+        settle(&mut app);
+        let last = app.ime.cursor.unwrap();
+        assert!((last.x - first.x).hypot(last.y - first.y) < 1.);
+        assert_eq!(
+            doc_text(&app),
+            format!("{}中文{}", &source[..at], &source[at + 2..])
+        );
+        app.run(plinth_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, selected);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn preedit_temporarily_replaces_wrapped_prose_in_either_direction() {
+    use plinth_core::Selection;
+    use winit::event::Ime;
+    let prefix = "中文段落".repeat(6);
+    let source = format!("{prefix}输入法光标应该跟着拼音。");
+    let (mut app, dir) = live_editing_doc("ime-replace-prose", &source, "光标", |app| {
+        app.config.markdown_content_width = Some(420);
+        app.config.ui_animations = Some(false);
+        app.window.focused = true;
+        app.focus = Focus::Editor;
+    });
+    let from = prefix.chars().count();
+    for sel in [
+        Selection::new(from, from + 5),
+        Selection::new(from + 5, from),
+    ] {
+        app.editor.active_mut().unwrap().selection = sel;
+        settle(&mut app);
+        app.on_ime(Ime::Preedit("zhong".into(), Some((5, 5))));
+        paint_once(&mut app);
+        assert_eq!(
+            app.preview.markdown.full_text().unwrap().trim(),
+            format!("{prefix}zhong应该跟着拼音。")
+        );
+        assert_eq!(doc_text(&app), source);
+        app.on_ime(Ime::Preedit(String::new(), None));
+        settle(&mut app);
+        assert_eq!(app.editor.active().unwrap().selection, sel);
+        assert_eq!(app.preview.markdown.full_text().unwrap().trim(), source);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scrolled_table_click_and_composition_stay_in_the_clicked_cell() {
+    use winit::event::Ime;
+    let source = format!(
+        "|{}\n|{}\n|{}\n",
+        " column |".repeat(24),
+        " - |".repeat(24),
+        (0..24).map(|i| format!(" 格{i:02} |")).collect::<String>()
+    );
+    let (mut app, dir) = live_doc("scrolled-ime-cell", &source);
+    app.window.focused = true;
+    app.focus = Focus::Editor;
+    app.config.ui_animations = Some(false);
+    app.config.markdown_content_width = Some(420);
+    settle(&mut app);
+    let rect = app.hits.markdown_tables[0].rect;
+    app.on_mouse_move(rect.x + 100., rect.y + 20.);
+    paint(&mut app);
+    let bar = app.hits.markdown_table_bar.unwrap();
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -160., 0.,
+    )));
+    paint(&mut app);
+    assert!(app.markdown_table_scroll(bar.key) > 0.);
+    let at = source.find("格04").unwrap() + "格".len();
+    let md = &app.preview.markdown;
+    let laid = md.session.layout.as_ref().unwrap();
+    let (x, y, h) = laid.caret_point(at).unwrap();
+    let point = (
+        laid.column_bounds().0 + x + 1.,
+        md.area.y - md.scroll() + y + h / 2.,
+    );
+    click(&mut app, point);
+    settle(&mut app);
+    assert_eq!(app.live_caret_source(), Some(at));
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    paint(&mut app);
+    assert!(app.preview.markdown.full_text().unwrap().contains("格ni04"));
+    assert_eq!(doc_text(&app), source);
+    app.on_ime(Ime::Commit("你".into()));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source.replace("格04", "格你04"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
