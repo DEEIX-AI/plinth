@@ -495,6 +495,10 @@ fn template_distinguishes_markdown_rules_from_broken_yaml() {
         "---\nFoo\n---\nBar\n---\nBaz\n",
         "---\n---\n",
         "---\n- one\n- two\n---\n",
+        "---\n**Notes**\n---\nBody\n",
+        "---\n> Quote\n---\nBody\n",
+        "---\n[Link](https://example.org)\n---\nBody\n",
+        "---\n```text\nexample\n```\n---\nBody\n",
     ] {
         app.editor.active_mut().unwrap().selection = selection;
         assert_eq!(insert(&mut app, markdown), format!("{header}{markdown}"));
@@ -510,5 +514,43 @@ fn template_distinguishes_markdown_rules_from_broken_yaml() {
             original
         );
     }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn template_prepends_yaml_without_consuming_markdown_rules_in_the_note() {
+    let dir = temp_templates_workspace("templates-note-rules");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("snippet.md"),
+        "---\nauthor: Bob\n---\n\n前{{cursor}}后\n",
+    )
+    .unwrap();
+    let note = dir.join("Note.md");
+    let original = "---\r\nFoo\r\n---\r\nBar\r\n---\r\nBaz\r\n";
+    std::fs::write(&note, original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    app.open_template_picker(TemplatePickerAction::Insert);
+    app.template_picker_accept();
+
+    let doc = app.editor.active().unwrap();
+    let prefix = format!("---\r\nauthor: Bob\r\n---\r\n\r\n{original}前");
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        format!("{prefix}后\r\n")
+    );
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(prefix.chars().count())
+    );
+    assert!(app.run_action(Action::Undo));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), original);
+    assert_eq!(doc.selection, plinth_core::Selection::point(end));
     let _ = std::fs::remove_dir_all(dir);
 }

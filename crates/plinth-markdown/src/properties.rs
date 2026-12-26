@@ -1185,7 +1185,8 @@ pub fn import_yaml_fence_to_header(
             insert,
         });
     };
-    plan_header_fields(source, body, incoming, eol, HeaderMerge::Replace)
+    let current = mapping(&source[body.clone()])?;
+    plan_header_fields(source, body, current, incoming, eol, HeaderMerge::Replace)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1220,12 +1221,12 @@ fn empty_mapping_marker(raw: &str) -> Option<Range<usize>> {
 fn plan_header_fields(
     source: &str,
     body: Range<usize>,
+    mut expected: Mapping,
     incoming: Mapping,
     eol: &str,
     mode: HeaderMerge,
 ) -> Option<HeaderImportPlan> {
     let raw = &source[body.clone()];
-    let mut expected = mapping(raw)?;
     let mut edits = Vec::new();
     if expected.is_empty()
         && !incoming.is_empty()
@@ -1523,25 +1524,79 @@ pub enum TemplateInsertion {
     Unsafe,
 }
 
+enum TemplateSide {
+    Note,
+    Snippet,
+}
+
+struct TemplateHeader {
+    body: Range<usize>,
+    end: usize,
+    fields: Mapping,
+}
+
+/// YAML rejects common Markdown openers such as `**`, `>` and backticks.
+/// Only inspect the leading construct. Markup in a broken property's value
+/// must not turn the entire header into a plain snippet.
+fn starts_with_markdown(raw: &str) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    let mut events = Parser::new(raw);
+    let first = match events.next() {
+        Some(Event::Start(Tag::Paragraph)) => events.next(),
+        event => event,
+    };
+    matches!(
+        first,
+        Some(
+            Event::Code(_)
+                | Event::Rule
+                | Event::Start(
+                    Tag::BlockQuote(_)
+                        | Tag::CodeBlock(CodeBlockKind::Fenced(_))
+                        | Tag::List(_)
+                        | Tag::Strong
+                        | Tag::Emphasis
+                        | Tag::Link { .. }
+                        | Tag::Image { .. }
+                )
+        )
+    )
+}
+
+/// Classify each side before moving any content. A nonempty comment-only
+/// note header is editable and keeps its comments on merge.
+fn template_header(source: &str, side: TemplateSide) -> Result<Option<TemplateHeader>, ()> {
+    let Some((body, end)) = bounds(source)? else {
+        return Ok(None);
+    };
+    let raw = &source[body.clone()];
+    let fields = match serde_yaml::from_str::<Value>(raw) {
+        Ok(value @ Value::Mapping(_)) => mapping_from_value(value, raw).ok_or(())?,
+        Ok(Value::Null) if matches!(side, TemplateSide::Note) && !raw.is_empty() => {
+            let Some(fields) = mapping_from_value(Value::Null, raw) else {
+                return Ok(None);
+            };
+            fields
+        }
+        Ok(Value::Tagged(_)) => return Err(()),
+        Ok(_) => return Ok(None),
+        Err(_) if starts_with_markdown(raw) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    Ok(Some(TemplateHeader { body, end, fields }))
+}
+
 /// Markdown rules may enclose ordinary text, a list or nothing at all.
 /// Only a property mapping needs to be merged into the note.
 pub fn plan_template_insertion(doc_source: &str, expanded_template: &str) -> TemplateInsertion {
     use TemplateInsertion::{Merge, Plain, Unsafe};
-    let (body, end) = match bounds(expanded_template) {
+    let header = match template_header(expanded_template, TemplateSide::Snippet) {
         Ok(None) => return Plain,
         Err(()) => return Unsafe,
-        Ok(Some(bounds)) => bounds,
+        Ok(Some(header)) => header,
     };
-    let raw = &expanded_template[body];
-    let value = match serde_yaml::from_str::<Value>(raw) {
-        Ok(value @ Value::Mapping(_)) => value,
-        Ok(Value::Tagged(_)) | Err(_) => return Unsafe,
-        Ok(_) => return Plain,
-    };
-    let Some(properties) = mapping_from_value(value, raw) else {
-        return Unsafe;
-    };
-    merge_template_mapping(doc_source, expanded_template, end, properties).map_or(Unsafe, Merge)
+    merge_template_mapping(doc_source, expanded_template, header.end, header.fields)
+        .map_or(Unsafe, Merge)
 }
 
 /// Return only the property patch. Insertion commands use [`plan_template_insertion`]
@@ -1578,11 +1633,13 @@ fn merge_template_mapping(
         0
     };
 
-    match bounds(doc_source) {
-        Ok(Some((doc_body_range, doc_end))) => {
+    match template_header(doc_source, TemplateSide::Note).ok()? {
+        Some(header) => {
+            let doc_end = header.end;
             let plan = plan_header_fields(
                 doc_source,
-                doc_body_range,
+                header.body,
+                header.fields,
                 tpl_map,
                 eol,
                 HeaderMerge::Template,
@@ -1602,7 +1659,7 @@ fn merge_template_mapping(
                 body_start_in_template: body_start,
             })
         }
-        Ok(None) => {
+        None => {
             let mut front_matter_text = expanded_template[..tpl_end]
                 .trim_start_matches('\u{feff}')
                 .trim_end_matches(['\r', '\n'])
@@ -1622,7 +1679,6 @@ fn merge_template_mapping(
                 body_start_in_template: body_start,
             })
         }
-        Err(()) => None,
     }
 }
 

@@ -509,3 +509,65 @@ fn yaml_fence_import_can_fill_an_explicit_empty_mapping() {
     note.replace_range(plan.replace, &plan.insert);
     assert_eq!(note, "---\ndate: today\n---\nKeep");
 }
+
+#[test]
+fn template_insertion_recognizes_markdown_on_either_side_of_a_merge() {
+    let template = "---\nowner: Bob\n---\nNew";
+    for content in [
+        "Foo\n",
+        "",
+        "- one\n- two\n",
+        "**Notes**\n",
+        "> Quote\n",
+        "[Link](https://example.org)\n",
+        "![Image](pic.jpg)\n",
+        "```text\nexample\n```\n",
+    ] {
+        let markdown = format!("---\n{content}---\nKeep");
+        assert!(
+            matches!(
+                plan_template_insertion(template, &markdown),
+                TemplateInsertion::Plain
+            ),
+            "{content:?}"
+        );
+        let plan = merge_template_front_matter(&markdown, template)
+            .unwrap_or_else(|| panic!("could not prepend to {content:?}"));
+        assert_eq!(plan.front_matter_range, 0..0, "{content:?}");
+        assert_eq!(plan.front_matter_text, "---\nowner: Bob\n---\n\n");
+        assert_eq!(plan.body, "New");
+    }
+}
+
+#[test]
+fn template_insertion_rejects_unsafe_yaml_on_either_side_of_a_merge() {
+    let template = "---\nowner: Bob\n---\nNew";
+    for raw in [
+        "tags: [broken".to_owned(),
+        "    tags: [broken".to_owned(),
+        "# comment\ntags: [broken\n**Notes**".to_owned(),
+        "title: **invalid**".to_owned(),
+        "title: A\ntitle: B".to_owned(),
+        "1: unsupported".to_owned(),
+        "!custom {title: test}".to_owned(),
+        format!("title: {}", "a".repeat(LIMIT)),
+    ] {
+        let invalid = format!("---\n{raw}\n---\nKeep");
+        assert!(matches!(
+            plan_template_insertion(template, &invalid),
+            TemplateInsertion::Unsafe
+        ));
+        assert!(matches!(
+            plan_template_insertion(&invalid, template),
+            TemplateInsertion::Unsafe
+        ));
+    }
+}
+
+#[test]
+fn template_keeps_a_comment_only_note_header_editable() {
+    let note = "---\n# keep me\n---\nBody";
+    let plan = merge_template_front_matter(note, "---\nowner: Bob\n---\nNew").unwrap();
+    assert_eq!(plan.front_matter_text, "---\n# keep me\nowner: Bob\n---\n");
+    assert_eq!(&note[plan.front_matter_range.end..], "Body");
+}
