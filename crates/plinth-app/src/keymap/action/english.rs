@@ -269,9 +269,7 @@ impl Action {
             MarkdownLink => "Insert Link",
             MarkdownOpenLink => "Open Link",
             MarkdownCopyLinkAddress => "Copy Link Address",
-            #[cfg(not(target_arch = "wasm32"))]
             UploadLocalImages => "Upload Local Images in Document…",
-            #[cfg(not(target_arch = "wasm32"))]
             ShowImageUploadResult => "Show Last Image Upload Result…",
             MarkdownImage => "Insert Image",
             MarkdownInsertParagraphAbove => "Insert Paragraph Above",

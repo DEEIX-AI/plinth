@@ -625,3 +625,19 @@ impl WheelSnapshot {
             || ne32(self.line_heights.1, other.line_heights.1)
     }
 }
+
+// The canvas host exposes no upload actions, pending work, or transport.
+// Shared menu and settings handlers use the same capability checks as the desktop host.
+impl App {
+    pub(super) fn local_upload_target(&self) -> Option<std::ops::Range<usize>> {
+        None
+    }
+    pub(super) fn has_image_upload_result(&self) -> bool {
+        false
+    }
+    pub(super) fn upload_clicked_image(&mut self) {}
+    pub(super) fn upload_document_images(&mut self) {}
+    pub(super) fn show_last_image_upload(&mut self) {}
+    pub(super) fn cancel_image_upload(&mut self) {}
+    pub(super) fn check_image_upload_permission(&mut self) {}
+}

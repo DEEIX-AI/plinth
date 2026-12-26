@@ -57,7 +57,7 @@ impl App {
             Setting::Desktop(DesktopSetting::TestImageUpload) => normal(
                 t!("settings-image-upload-test-btn"),
                 self.config.markdown_image_upload == Some(true)
-                    && self.tasks.image_upload.is_none(),
+                    && self.tasks.uploads.pending.is_none(),
             ),
             Setting::Desktop(DesktopSetting::SyncNow) => normal(t!("settings-sync-now-btn"), true),
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {

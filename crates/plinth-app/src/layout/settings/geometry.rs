@@ -194,7 +194,6 @@ pub struct SettingsView<'a> {
     pub modules: Modules,
     /// 正在输入的设置项。
     pub show_image_folder: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub image_upload: bool,
     pub image_location: plinth_editor::paste::ImageLocation,
     pub image_override: bool,
@@ -1264,16 +1263,7 @@ fn compute_sections_body(
         let top = y;
         let group_start = rows.len();
         for setting in items {
-            #[cfg(not(target_arch = "wasm32"))]
-            if !searching
-                && !view.image_upload
-                && matches!(
-                    setting,
-                    Setting::Desktop(
-                        DesktopSetting::ImageUploadPort | DesktopSetting::TestImageUpload
-                    )
-                )
-            {
+            if !searching && !view.image_upload && setting.requires_image_upload() {
                 continue;
             }
             if !searching && !setting.visible_in_status_mode(view.status_bar_mode) {

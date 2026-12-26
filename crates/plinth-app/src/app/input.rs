@@ -857,9 +857,7 @@ impl App {
             MarkdownToc => self.markdown_toc(),
             MarkdownInsertDate => self.markdown_insert_date(),
             MarkdownLink => self.markdown_link(false),
-            #[cfg(not(target_arch = "wasm32"))]
             UploadLocalImages => self.upload_document_images(),
-            #[cfg(not(target_arch = "wasm32"))]
             ShowImageUploadResult => self.show_last_image_upload(),
             MarkdownImage => self.markdown_link(true),
             MarkdownOpenLink => self.open_link_at_caret(),
@@ -1071,8 +1069,7 @@ impl App {
             {
                 return false;
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Action::ShowImageUploadResult if self.tasks.last_image_upload.is_none() => {
+            Action::ShowImageUploadResult if !self.has_image_upload_result() => {
                 return false;
             }
             Action::ChangeLanguageMode if !self.can_change_language() => return false,

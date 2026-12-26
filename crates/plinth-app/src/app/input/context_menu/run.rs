@@ -46,7 +46,6 @@ impl App {
             MenuCommand::Table(op) => {
                 self.live_table_tool(op);
             }
-            #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::UploadImage => self.upload_clicked_image(),
             MenuCommand::ImageWidth(percent) => self.resize_image_to(percent),
             MenuCommand::PastePlain => self.paste_plain(),

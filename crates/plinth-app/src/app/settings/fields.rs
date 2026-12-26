@@ -73,8 +73,7 @@ impl App {
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => self
+            s if s.is_image_upload_port() => self
                 .config
                 .markdown_image_upload_port
                 .map(|port| port.to_string()),
@@ -272,8 +271,7 @@ impl App {
             return;
         }
         match setting {
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => {
+            s if s.is_image_upload_port() => {
                 let port = match value {
                     None => None,
                     Some(s) => {

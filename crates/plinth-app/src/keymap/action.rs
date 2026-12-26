@@ -194,9 +194,7 @@ pub enum Action {
     MarkdownCopyLinkAddress,
     /// Markdown 中插入图片；选中的文字作为替代文字。
     MarkdownImage,
-    #[cfg(not(target_arch = "wasm32"))]
     UploadLocalImages,
-    #[cfg(not(target_arch = "wasm32"))]
     ShowImageUploadResult,
     MarkdownInsertParagraphAbove,
     MarkdownInsertParagraphBelow,
@@ -703,9 +701,7 @@ impl Action {
             MarkdownLink => t!("cmd-markdown-link"),
             MarkdownOpenLink => t!("menu-open-link"),
             MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
-            #[cfg(not(target_arch = "wasm32"))]
             UploadLocalImages => t!("cmd-upload-local-images"),
-            #[cfg(not(target_arch = "wasm32"))]
             ShowImageUploadResult => t!("cmd-last-image-upload-result"),
             MarkdownImage => t!("cmd-markdown-image"),
             MarkdownInsertParagraphAbove => t!("menu-insert-paragraph-above"),
@@ -791,7 +787,6 @@ impl Action {
     /// 打字机模式。
     pub fn markdown_only(self) -> bool {
         use Action::*;
-        #[cfg(not(target_arch = "wasm32"))]
         if self == UploadLocalImages {
             return true;
         }
@@ -1003,7 +998,13 @@ impl Action {
     /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期至 `v0.1.0` 之后的功能入口）。
     pub fn available_in_build(self) -> bool {
         if cfg!(target_arch = "wasm32")
-            && (self.module() == Some(Module::Terminal) || self == Action::EnableTerminal)
+            && (self.module() == Some(Module::Terminal)
+                || matches!(
+                    self,
+                    Action::EnableTerminal
+                        | Action::UploadLocalImages
+                        | Action::ShowImageUploadResult
+                ))
         {
             return false;
         }
@@ -1115,9 +1116,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownLink,
         MarkdownOpenLink,
         MarkdownCopyLinkAddress,
-        #[cfg(not(target_arch = "wasm32"))]
         UploadLocalImages,
-        #[cfg(not(target_arch = "wasm32"))]
         ShowImageUploadResult,
         MarkdownImage,
         MarkdownInsertParagraphAbove,

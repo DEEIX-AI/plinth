@@ -1194,8 +1194,7 @@ fn draw_field(
             };
             (Some(app.image_folder_input().to_owned()), hint)
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        Setting::Desktop(crate::layout::DesktopSetting::ImageUploadPort) => (
+        s if s.is_image_upload_port() => (
             app.config
                 .markdown_image_upload_port
                 .map(|port| port.to_string()),

@@ -793,7 +793,6 @@ impl App {
                 .share(self.terminal_enabled()),
             modules: self.settings_modules(),
             show_image_folder: self.show_image_folder(),
-            #[cfg(not(target_arch = "wasm32"))]
             image_upload: self.config.markdown_image_upload == Some(true),
             image_location: self.image_location(),
             image_override: self.image_workspace_override(),

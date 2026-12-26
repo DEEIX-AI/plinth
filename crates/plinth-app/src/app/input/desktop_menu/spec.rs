@@ -598,9 +598,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             Some(MenuAnchorIcon::Image),
             vec![
                 MarkdownImage.into(),
-                #[cfg(not(target_arch = "wasm32"))]
                 UploadLocalImages.into(),
-                #[cfg(not(target_arch = "wasm32"))]
                 ShowImageUploadResult.into(),
                 Divider,
                 OpenImageSettings.into(),

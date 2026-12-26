@@ -33,7 +33,13 @@ enum Command {
     Copy(String),
 }
 
-pub(crate) struct Pending {
+#[derive(Default)]
+pub(crate) struct State {
+    pub(super) pending: Option<Pending>,
+    last: Option<Arc<Report>>,
+}
+
+pub(super) struct Pending {
     rx: mpsc::Receiver<Step>,
     cancelled: Arc<AtomicBool>,
     port: Option<u16>,
@@ -71,7 +77,7 @@ struct Batch {
 }
 
 #[derive(PartialEq)]
-pub struct Report {
+struct Report {
     summary: String,
     details: String,
     links: Vec<String>,
@@ -118,7 +124,7 @@ impl App {
     }
 
     fn scan_images(&mut self, only: Option<Range<usize>>) {
-        if self.tasks.image_upload.is_some() {
+        if self.tasks.uploads.pending.is_some() {
             self.cancel_upload_notice();
             return;
         }
@@ -262,7 +268,7 @@ impl App {
             }
             return;
         }
-        if self.tasks.image_upload.is_some() {
+        if self.tasks.uploads.pending.is_some() {
             self.cancel_upload_notice();
             return;
         }
@@ -302,7 +308,7 @@ impl App {
     ) {
         let (tx, rx) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.tasks.image_upload = Some(Pending {
+        self.tasks.uploads.pending = Some(Pending {
             rx,
             cancelled: cancelled.clone(),
             port: self.upload_port(),
@@ -321,7 +327,7 @@ impl App {
     /// Local edits and configuration changes from another window or disk
     /// invalidate the worker's token permanently, even across an off/on cycle.
     pub(super) fn check_image_upload_permission(&mut self) {
-        if let Some(pending) = &self.tasks.image_upload
+        if let Some(pending) = &self.tasks.uploads.pending
             && (pending.port != self.upload_port() || pending.excludes != self.config.files_exclude)
         {
             self.cancel_image_upload();
@@ -329,14 +335,14 @@ impl App {
     }
 
     pub(super) fn cancel_image_upload(&mut self) {
-        if let Some(pending) = &mut self.tasks.image_upload {
+        if let Some(pending) = &mut self.tasks.uploads.pending {
             pending.cancelled.store(true, Ordering::Release);
             self.notify(NoticeKind::Warning, t!("upload-image-cancelled"));
         }
     }
 
     pub(super) fn poll_image_upload(&mut self) {
-        let Some(pending) = self.tasks.image_upload.take() else {
+        let Some(pending) = self.tasks.uploads.pending.take() else {
             return;
         };
         if self.notice.action == Some(NoticeAction::CancelImageUpload) {
@@ -510,7 +516,7 @@ impl App {
             retry,
         });
         // Notices can be dismissed or replaced. Retain one result in this window only.
-        self.tasks.last_image_upload = Some(report.clone());
+        self.tasks.uploads.last = Some(report);
         self.notify_with(
             if complete {
                 NoticeKind::Done
@@ -518,7 +524,7 @@ impl App {
                 NoticeKind::Warning
             },
             summary,
-            NoticeAction::ImageUploadDetails(report),
+            NoticeAction::ImageUploadDetails,
         );
         if !complete {
             // A delayed response may be the only remaining copy of the returned link.
@@ -526,13 +532,17 @@ impl App {
         }
     }
 
+    pub(super) fn has_image_upload_result(&self) -> bool {
+        self.tasks.uploads.last.is_some()
+    }
+
     pub(super) fn show_last_image_upload(&mut self) {
-        if let Some(report) = self.tasks.last_image_upload.clone() {
+        if let Some(report) = self.tasks.uploads.last.clone() {
             self.show_upload_report(&report);
         }
     }
 
-    pub(super) fn show_upload_report(&mut self, report: &Report) {
+    fn show_upload_report(&mut self, report: &Report) {
         let mut buttons = vec![AlertButton::cancel(t!("common-close"))];
         let retry = report.retry.clone();
         if retry.is_some() {

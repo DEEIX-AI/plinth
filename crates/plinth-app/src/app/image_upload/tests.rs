@@ -123,9 +123,8 @@ fn partial_failure_only_retries_failed_sources() {
         vec![Ok(FIRST.into()), Err(Failure::Rejected)],
     );
     assert_eq!(text(&app).matches(FIRST).count(), 4);
-    let Some(NoticeAction::ImageUploadDetails(details)) = &app.notice.action else {
-        panic!()
-    };
+    assert_eq!(app.notice.action, Some(NoticeAction::ImageUploadDetails));
+    let details = app.tasks.uploads.last.as_ref().unwrap();
     let retry = details.retry.as_deref().unwrap().clone();
     assert_eq!(retry.files.len(), 1);
     assert_eq!(retry.files[0].name(), "图 2.png");
@@ -211,7 +210,7 @@ fn idle_and_cancelled_scans_never_start_a_transfer() {
     let mut app = sample("image-upload-quiet", BODY);
     app.config.markdown_image_upload = None;
     assert_eq!(app.upload_port(), None);
-    assert!(app.tasks.image_upload.is_none());
+    assert!(app.tasks.uploads.pending.is_none());
     app.config.markdown_image_upload = Some(true);
     app.test_image_upload();
     assert!(app.alert_key(
@@ -219,7 +218,7 @@ fn idle_and_cancelled_scans_never_start_a_transfer() {
         false
     ));
     assert!(app.run_action(crate::keymap::Action::UploadLocalImages));
-    assert!(app.tasks.image_upload.is_none());
+    assert!(app.tasks.uploads.pending.is_none());
     assert!(app.alert_key(
         &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
         false
@@ -248,9 +247,8 @@ fn never_offer_to_resend_ambiguous_uploads() {
         plan,
         vec![Err(Failure::Unknown), Err(Failure::Finalization)],
     );
-    let Some(NoticeAction::ImageUploadDetails(details)) = &app.notice.action else {
-        panic!()
-    };
+    assert_eq!(app.notice.action, Some(NoticeAction::ImageUploadDetails));
+    let details = app.tasks.uploads.last.as_ref().unwrap();
     assert!(details.retry.is_none());
     assert!(details.links.is_empty());
     assert_eq!(text(&app), BODY);
@@ -374,7 +372,7 @@ fn switching_off_revokes_queued_work_even_if_reenabled() {
     let mut app = sample("upload-revoke", "![file](a.png)");
     let (_tx, rx) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
-    app.tasks.image_upload = Some(Pending {
+    app.tasks.uploads.pending = Some(Pending {
         rx,
         cancelled: cancelled.clone(),
         port: app.upload_port(),
@@ -399,7 +397,7 @@ fn last_result_survives_an_unrelated_notice() {
     );
     app.notify(NoticeKind::Info, "Saved");
     assert!(app.notice.action.is_none());
-    let report = app.tasks.last_image_upload.as_ref().unwrap();
+    let report = app.tasks.uploads.last.as_ref().unwrap();
     assert_eq!(report.links, [FIRST]);
     assert_eq!(report.retry.as_ref().unwrap().files.len(), 1);
     assert!(app.action_available(ShowImageUploadResult));
@@ -423,7 +421,7 @@ fn excluded_directories_and_changed_settings_block_uploads() {
     assert_eq!(plan.files.len(), 2);
     let (_tx, rx) = mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
-    app.tasks.image_upload = Some(Pending {
+    app.tasks.uploads.pending = Some(Pending {
         rx,
         cancelled: cancelled.clone(),
         port: app.upload_port(),

@@ -423,7 +423,6 @@ pub enum MenuCommand {
     PropertyOption(usize),
     /// 在新标签中打开右键点击的本地图片。
     OpenImage,
-    #[cfg(not(target_arch = "wasm32"))]
     UploadImage,
     CopyImagePixels,
     CopyLinkText,
@@ -807,7 +806,6 @@ impl MenuCommand {
             MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
             MenuCommand::TreeMoveTo => t!("menu-move-to"),
             MenuCommand::OpenImage => t!("menu-open-image"),
-            #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::UploadImage => t!("menu-upload-image"),
             MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),

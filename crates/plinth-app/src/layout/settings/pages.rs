@@ -72,6 +72,12 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
     }
 }
 
+impl Setting {
+    pub(super) fn requires_image_upload(self) -> bool {
+        desktop::UPLOAD_SETTINGS.contains(&self) && !self.is_image_upload_switch()
+    }
+}
+
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
     pub const ALL: [SettingsPage; 13] = [
@@ -201,19 +207,11 @@ impl SettingsPage {
                         Setting::ImageDetails,
                     ],
                 ),
-                group(
-                    t!("settings-section-remote-images"),
-                    vec![
-                        Setting::RemoteImages,
-                        Setting::ImageLocalizeRemote,
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::Desktop(super::DesktopSetting::ImageUpload),
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::Desktop(super::DesktopSetting::ImageUploadPort),
-                        #[cfg(not(target_arch = "wasm32"))]
-                        Setting::Desktop(super::DesktopSetting::TestImageUpload),
-                    ],
-                ),
+                group(t!("settings-section-remote-images"), {
+                    let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
+                    items.extend_from_slice(desktop::UPLOAD_SETTINGS);
+                    items
+                }),
             ],
             SettingsPage::Workspaces => workspaces_sections(macos),
             SettingsPage::ImportExport => self.import_export_sections(),
@@ -983,6 +981,22 @@ mod desktop {
     use super::{Section, Setting, beta_group, group};
     use plinth_i18n::t;
 
+    pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
+        Setting::Desktop(DesktopSetting::ImageUpload),
+        Setting::Desktop(DesktopSetting::ImageUploadPort),
+        Setting::Desktop(DesktopSetting::TestImageUpload),
+    ];
+
+    impl Setting {
+        pub(crate) fn is_image_upload_switch(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUpload)
+        }
+
+        pub(crate) fn is_image_upload_port(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUploadPort)
+        }
+    }
+
     pub(super) fn os_section(macos: bool) -> Option<Section> {
         let mut os = Vec::new();
         if macos {
@@ -1076,6 +1090,17 @@ mod desktop {
 #[cfg(target_arch = "wasm32")]
 mod desktop {
     use super::{Section, Setting};
+
+    pub(super) const UPLOAD_SETTINGS: &[Setting] = &[];
+
+    impl Setting {
+        pub(crate) fn is_image_upload_switch(self) -> bool {
+            false
+        }
+        pub(crate) fn is_image_upload_port(self) -> bool {
+            false
+        }
+    }
 
     pub(super) fn os_section(_macos: bool) -> Option<Section> {
         None
