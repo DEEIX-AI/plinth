@@ -95,7 +95,7 @@ unsafe fn general() -> Option<&'static AnyObject> {
 ///
 /// # Safety
 ///
-/// `board` 必须指向有效的 `NSPasteboard`，并在调用期间保持存活。
+/// `board` 必须指向有效的 `NSPasteboard` 或 `NSPasteboardItem`，并在调用期间保持存活。
 pub(super) unsafe fn png_on(board: &AnyObject) -> Option<Vec<u8>> {
     let png_type = ns_string(PNG)?;
     let tiff_type = ns_string(TIFF)?;
@@ -134,7 +134,7 @@ pub(super) unsafe fn tiff_png(tiff: &AnyObject) -> Option<Vec<u8>> {
 ///
 /// # Safety
 ///
-/// `board` 必须指向有效的 `NSPasteboard`，并在调用期间保持存活。
+/// `board` 必须指向有效的 `NSPasteboard` 或 `NSPasteboardItem`，并在调用期间保持存活。
 pub(super) unsafe fn has_image_on(board: &AnyObject) -> bool {
     let (Some(png), Some(tiff)) = (ns_string(PNG), ns_string(TIFF)) else {
         return false;
