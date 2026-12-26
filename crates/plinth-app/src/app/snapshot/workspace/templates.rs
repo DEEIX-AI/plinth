@@ -458,3 +458,57 @@ fn unsafe_template_merge_never_replaces_the_selection_with_yaml() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn template_distinguishes_markdown_rules_from_broken_yaml() {
+    let dir = temp_templates_workspace("templates-markdown-rules");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    let template = folder.join("snippet.md");
+    let note = dir.join("Note.md");
+    let header = "---\nauthor: Bob\n---\n";
+    let original = format!("{header}Keep me");
+    std::fs::write(&note, &original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let selection = plinth_core::Selection::new(header.len(), original.len());
+    app.editor.active_mut().unwrap().selection = selection;
+    let insert = |app: &mut App, snippet: &str| {
+        std::fs::write(&template, snippet).unwrap();
+        app.open_template_picker(TemplatePickerAction::Insert);
+        app.template_picker_accept();
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        insert(&mut app, "---\ntags: [broken\n---\nBody\n"),
+        original
+    );
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    for markdown in [
+        "---\nFoo\n---\nBar\n---\nBaz\n",
+        "---\n---\n",
+        "---\n- one\n- two\n---\n",
+    ] {
+        app.editor.active_mut().unwrap().selection = selection;
+        assert_eq!(insert(&mut app, markdown), format!("{header}{markdown}"));
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            original
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

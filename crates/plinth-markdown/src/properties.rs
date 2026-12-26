@@ -525,7 +525,11 @@ fn bounds(source: &str) -> Result<Option<(Range<usize>, usize)>, ()> {
 }
 
 fn mapping(raw: &str) -> Option<Mapping> {
-    match serde_yaml::from_str::<Value>(raw).ok()? {
+    mapping_from_value(serde_yaml::from_str(raw).ok()?, raw)
+}
+
+fn mapping_from_value(value: Value, raw: &str) -> Option<Mapping> {
+    match value {
         Value::Null
             if raw
                 .lines()
@@ -1509,18 +1513,55 @@ fn append_template_items(raw: &str, added: &[Value], eol: &str) -> Option<String
     Some(out)
 }
 
-/// Merge YAML front matter from an expanded template into a Markdown document's front matter.
-///
-/// Returns `None` if the template has no valid YAML mapping front matter or if the target
-/// document has malformed/unsupported front matter. Only a template with [`Header::Absent`]
-/// can then be safely inserted as plain Markdown.
+/// Decide how to insert a template before replacing any selected text.
+pub enum TemplateInsertion {
+    /// Insert the entire snippet at the selection.
+    Plain,
+    /// Apply the property edits together with the remaining body.
+    Merge(TemplateFrontMatterMerge),
+    /// The header cannot be decoded or merged without risking data loss.
+    Unsafe,
+}
+
+/// Markdown rules may enclose ordinary text, a list or nothing at all.
+/// Only a property mapping needs to be merged into the note.
+pub fn plan_template_insertion(doc_source: &str, expanded_template: &str) -> TemplateInsertion {
+    use TemplateInsertion::{Merge, Plain, Unsafe};
+    let (body, end) = match bounds(expanded_template) {
+        Ok(None) => return Plain,
+        Err(()) => return Unsafe,
+        Ok(Some(bounds)) => bounds,
+    };
+    let raw = &expanded_template[body];
+    let value = match serde_yaml::from_str::<Value>(raw) {
+        Ok(value @ Value::Mapping(_)) => value,
+        Ok(Value::Tagged(_)) | Err(_) => return Unsafe,
+        Ok(_) => return Plain,
+    };
+    let Some(properties) = mapping_from_value(value, raw) else {
+        return Unsafe;
+    };
+    merge_template_mapping(doc_source, expanded_template, end, properties).map_or(Unsafe, Merge)
+}
+
+/// Return only the property patch. Insertion commands use [`plan_template_insertion`]
+/// to distinguish a plain snippet from an unsafe merge.
 pub fn merge_template_front_matter(
     doc_source: &str,
     expanded_template: &str,
 ) -> Option<TemplateFrontMatterMerge> {
-    let (tpl_body_range, tpl_end) = bounds(expanded_template).ok()??;
-    let tpl_map = mapping(&expanded_template[tpl_body_range])?;
+    match plan_template_insertion(doc_source, expanded_template) {
+        TemplateInsertion::Merge(merge) => Some(merge),
+        _ => None,
+    }
+}
 
+fn merge_template_mapping(
+    doc_source: &str,
+    expanded_template: &str,
+    tpl_end: usize,
+    tpl_map: Mapping,
+) -> Option<TemplateFrontMatterMerge> {
     let after = &expanded_template[tpl_end..];
     let body_start = tpl_end
         + if after.starts_with("\r\n") {
