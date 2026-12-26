@@ -337,7 +337,9 @@ impl App {
         let Some(live_key) = live_key else {
             return false;
         };
-        if live_key == LiveKey::Escape && self.escape_source_drawer() {
+        if live_key == LiveKey::Escape
+            && (self.escape_source_drawer() || self.leave_article_review())
+        {
             return true;
         }
         let in_drawer = self.caret_in_source_drawer();

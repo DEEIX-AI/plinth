@@ -320,10 +320,7 @@ impl App {
                 Ok(_) => {}
                 Err(err) => {
                     self.relayout();
-                    self.notify(
-                        NoticeKind::Warning,
-                        t!("workspace-review-error", error = err.to_string()),
-                    );
+                    self.report_tracking_error(&err);
                 }
             }
         }

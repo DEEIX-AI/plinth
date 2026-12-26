@@ -1203,3 +1203,149 @@ fn finishing_reviews_never_archives_the_whole_workspace() {
             .is_empty()
     );
 }
+
+#[test]
+fn oversized_tracking_request_fails_before_the_first_blob() {
+    let (_tmp, store) = fixture();
+    // Sparse files intentionally exceed the proposed 256 MiB working set.
+    for i in 0..257 {
+        let p = store.workspace().join(format!("note-{i}.md"));
+        fs::File::create(p).unwrap().set_len(1 << 20).unwrap();
+    }
+    fs::write(store.workspace().join("ordinary.md"), "visible").unwrap();
+    assert!(store.start_tracking(None).is_err());
+    assert_eq!(fs::read_dir(store.root.join("objects")).unwrap().count(), 0);
+    assert!(!store.tracking());
+    assert!(!store.dir.join("tracking.json").exists());
+}
+
+#[test]
+fn estimate_never_creates_history_and_excludes_ignored_content() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("folder");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("note.md"), "1234").unwrap();
+    fs::write(root.join(".gitignore"), "secret.md").unwrap();
+    fs::write(root.join("secret.md"), "invisible").unwrap();
+    let request = TrackingRequest::new(&root).unwrap();
+    assert_eq!(request.estimate().unwrap(), Estimate { files: 1, bytes: 4 });
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn cleanup_rechecks_stop_period_and_retains_shared_and_archived_content() {
+    let (tmp, binding) = fixture();
+    let root = binding.workspace();
+    let path = root.join("note.md");
+    fs::write(&path, "archive").unwrap();
+    let active = binding.start_tracking(None).unwrap();
+    active.archive(Some("pinned".into()), None).unwrap();
+    fs::write(&path, "shared").unwrap();
+    active.reconcile(None).unwrap();
+    let other = tmp.path().join("more");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("second.md"), "shared").unwrap();
+    let second = ReviewStore::open_at(&binding.root, &other)
+        .unwrap()
+        .start_tracking(None)
+        .unwrap();
+    fs::write(root.join("new.md"), "unique").unwrap();
+    active.reconcile(None).unwrap();
+    active.stop_tracking().unwrap();
+    let reader = ReviewStore::open_existing_at(&binding.root, root)
+        .unwrap()
+        .unwrap();
+    let stale = reader.cleanup_plan().unwrap().unwrap();
+    assert_eq!(
+        stale.bytes(),
+        6 + reader.dir.join("baseline.json").metadata().unwrap().len()
+    );
+    let resumed = binding.start_tracking(None).unwrap();
+    assert!(stale.apply().is_err());
+    resumed.stop_tracking().unwrap();
+    assert!(stale.apply().is_err());
+    reader.cleanup_plan().unwrap().unwrap().apply().unwrap();
+    assert!(reader.cleanup_plan().unwrap().is_none());
+    assert!(reader.text(&sha256_hex(b"unique")).is_err());
+    assert_eq!(reader.text(&sha256_hex(b"archive")).unwrap(), "archive");
+    assert_eq!(second.text(&sha256_hex(b"shared")).unwrap(), "shared");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "shared");
+    assert_eq!(fs::read_to_string(root.join("new.md")).unwrap(), "unique");
+}
+
+#[test]
+fn tracked_objects_cannot_overrun_the_shared_text_budget() {
+    let (_tmp, binding) = fixture();
+    fs::write(binding.workspace().join("one.md"), "four").unwrap();
+    let active = binding.start_tracking(None).unwrap();
+    let _lock = active.lock().unwrap();
+    assert_eq!(
+        active.reserve_object(1, 4).unwrap_err().kind(),
+        ErrorKind::StorageFull
+    );
+    assert_eq!(active.put("four").unwrap(), sha256_hex(b"four"));
+    active.reserve_object(1, 5).unwrap();
+}
+
+#[test]
+fn tracking_rechecks_the_estimate_before_copying() {
+    let (_tmp, store) = fixture();
+    let request = TrackingRequest::new(store.workspace()).unwrap();
+    let shown = request.estimate().unwrap();
+    fs::write(store.workspace().join("late.md"), "not in estimate").unwrap();
+    assert!(
+        request
+            .with_estimate(shown)
+            .confirm(Some(&store.root), None)
+            .is_err()
+    );
+    assert!(!store.tracking());
+    assert_eq!(fs::read_dir(store.root.join("objects")).unwrap().count(), 0);
+}
+
+#[test]
+fn scan_refunds_duplicates_and_refuses_an_oversized_watcher_batch() {
+    let (_tmp, binding) = fixture();
+    let root = binding.workspace();
+    for i in 0..64 {
+        fs::write(root.join(format!("{i}.md")), "same").unwrap();
+    }
+    let active = binding.start_tracking(None).unwrap();
+    let meter = || fs::read_to_string(binding.root.join("object-bytes.json")).unwrap();
+    let before = meter();
+    assert!(before.contains("\"bytes\":4}"));
+    let small = root.join("also.md");
+    let big = root.join("huge.md");
+    fs::write(&small, "should not be copied").unwrap();
+    fs::File::create(&big).unwrap().set_len(256 << 20).unwrap();
+    assert_eq!(
+        active
+            .reconcile_paths(None, Some(&[small, big]))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::FileTooLarge
+    );
+    assert_eq!(meter(), before);
+    assert!(active.text(&sha256_hex(b"should not be copied")).is_err());
+}
+
+#[test]
+fn first_download_seeds_the_missing_text_without_reporting_an_addition() {
+    let (_tmp, binding) = fixture();
+    let file = binding.workspace().join("cloud.md");
+    fs::write(&file, "downloaded").unwrap();
+    let active = binding.start_tracking(None).unwrap();
+    let mut state = active.baseline().unwrap().unwrap();
+    for tree in [&mut state.accepted, &mut state.observed] {
+        let mut stub = scan::FileState::draft(String::new(), 0);
+        stub.hash = None;
+        stub.placeholder = true;
+        tree.insert("cloud.md".to_owned(), stub);
+    }
+    active.publish_baseline(&state).unwrap();
+    assert!(active.reconcile(None).unwrap().changes.is_empty());
+    fs::write(&file, "external").unwrap();
+    let changes = active.reconcile(None).unwrap().changes;
+    assert_eq!(changes[0].kind, ChangeKind::Modified);
+    assert_eq!(changes[0].before, Some(sha256_hex(b"downloaded")));
+}

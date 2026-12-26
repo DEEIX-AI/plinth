@@ -176,15 +176,15 @@ impl App {
             && m.alt_key()
             && !m.super_key()
             && !m.shift_key()
-            && let Key::Named(key @ (NamedKey::Enter | NamedKey::Backspace)) = event.logical_key
-            && self.review_shortcut(
-                if key == NamedKey::Enter {
-                    crate::app::review::Action::KeepHunk
-                } else {
-                    crate::app::review::Action::RestoreHunk
-                },
-                event.repeat,
-            )
+            && let Key::Named(key) = event.logical_key
+            && let Some(action) = match key {
+                NamedKey::Enter => Some(crate::app::review::Action::KeepHunk),
+                NamedKey::Backspace => Some(crate::app::review::Action::RestoreHunk),
+                NamedKey::ArrowUp => Some(crate::app::review::Action::PrevHunk),
+                NamedKey::ArrowDown => Some(crate::app::review::Action::NextHunk),
+                _ => None,
+            }
+            && self.review_shortcut(action, event.repeat)
         {
             self.history.changes.held_review_key = Some(key);
             return;

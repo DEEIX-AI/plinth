@@ -292,6 +292,7 @@ fn inspector_requires_consent_to_start_tracking_and_keeps_history_after_stopping
     open(&mut app, &path);
     tap(&mut app, A::Switch);
     tap(&mut app, A::Track);
+    shoot(&mut app, "history-estimate");
     answer(&mut app, 1);
     assert!(!app.review_enabled_for(&root));
     assert!(!data.exists());
@@ -309,6 +310,15 @@ fn inspector_requires_consent_to_start_tracking_and_keeps_history_after_stopping
     assert!(!app.review_enabled_for(&root));
     assert!(!visible(&app, A::Add));
     assert_eq!(panel(&app).archives.len(), count);
+    tap(&mut app, A::Cleanup);
+    shoot(&mut app, "history-cleanup");
+    answer(&mut app, 1);
+    assert!(visible(&app, A::Cleanup));
+    tap(&mut app, A::Cleanup);
+    answer(&mut app, 0);
+    assert!(!visible(&app, A::Cleanup));
+    assert_eq!(panel(&app).archives.len(), count);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "An existing document\n");
     tap(&mut app, A::Switch);
     tap(&mut app, A::Row(0));
     assert_eq!(text(&app), "An existing document\n");
@@ -660,4 +670,72 @@ fn inspector_archiving_an_inline_review_preserves_each_pending_change() {
     assert_eq!(store.reconcile(None).unwrap().changes, pending);
     assert_eq!(text(&app), edited);
     assert_eq!(fs::read_to_string(path).unwrap(), edited);
+}
+
+#[test]
+fn temporary_copy_compares_a_draft_without_enrolling_the_folder() {
+    let (mut app, data, root) = untracked("temporary-draft");
+    let path = root.join("Note.md");
+    fs::write(&path, "One\n").unwrap();
+    open(&mut app, &path);
+    draft(&mut app);
+    paint(&mut app);
+    let original = text(&app);
+    tap(&mut app, A::Temporary);
+    assert!(panel(&app).temporary());
+    shoot(&mut app, "history-temporary");
+    tap(&mut app, A::Refresh);
+    assert!(panel(&app).temporary());
+    tap(&mut app, A::Filter(Filter::Archives));
+    assert!(panel(&app).rows.is_empty());
+    tap(&mut app, A::Filter(Filter::All));
+    draft(&mut app);
+    paint(&mut app);
+    let latest = text(&app);
+    assert_ne!(original, latest);
+    tap(&mut app, A::Row(0));
+    assert_eq!(text(&app), original);
+    tap(&mut app, A::Compare);
+    let diff = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(diff.old.text.to_string(), original);
+    assert_eq!(diff.new.text.to_string(), latest);
+    let preview = app.editor.active().unwrap().id;
+    tap(&mut app, A::Current);
+    tap(&mut app, A::Temporary);
+    assert!(app.editor.document(preview).is_none());
+    assert!(panel(&app).entries.is_empty());
+    assert!(!app.review_enabled_for(&root));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "One\n");
+    assert!(!data.exists());
+}
+
+#[test]
+fn temporary_copy_is_bound_to_one_tab_and_released_on_close() {
+    let (mut app, data, root) = untracked("temporary-close");
+    let first = root.join("One.md");
+    let second = root.join("Two.md");
+    fs::write(&first, "One\n").unwrap();
+    fs::write(&second, "Two\n").unwrap();
+    open(&mut app, &first);
+    let id = app.editor.active().unwrap().id;
+    tap(&mut app, A::Temporary);
+    assert!(app.open_file_with(
+        &second,
+        crate::app::workspace::OpenTabOptions::force_new_tab(true)
+    ));
+    app.sync_history_panel();
+    paint(&mut app);
+    assert!(!panel(&app).temporary());
+    app.activate_tab(app.editor.index_of(id).unwrap());
+    paint(&mut app);
+    assert!(panel(&app).temporary());
+    tap(&mut app, A::Row(0));
+    let preview = app.editor.active().unwrap().id;
+    app.close_documents(&[id]);
+    assert!(app.editor.document(preview).is_none());
+    paint(&mut app);
+    app.open_path(&first);
+    paint(&mut app);
+    assert!(panel(&app).entries.is_empty());
+    assert!(!data.exists());
 }

@@ -70,6 +70,8 @@ pub(super) struct FileState {
     pub hash: Option<String>,
     pub size: u64,
     mtime: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) placeholder: bool,
 }
 
 impl FileState {
@@ -78,6 +80,7 @@ impl FileState {
             hash: Some(hash),
             size: len as u64,
             mtime: None,
+            placeholder: false,
         }
     }
     fn stamp(meta: &fs::Metadata) -> Self {
@@ -89,6 +92,7 @@ impl FileState {
         Self {
             size: meta.len(),
             mtime,
+            placeholder: false,
             hash: None,
         }
     }
@@ -111,6 +115,16 @@ impl ReviewStore {
         previous: Option<&FileState>,
         persist: bool,
     ) -> io::Result<Option<FileState>> {
+        self.inspect_file(name, previous, persist, None)
+    }
+
+    fn inspect_file(
+        &self,
+        name: &str,
+        previous: Option<&FileState>,
+        persist: bool,
+        budget: Option<&mut gc::ScanBudget>,
+    ) -> io::Result<Option<FileState>> {
         if self.relative(Path::new(name)).as_deref() != Some(name) {
             return Err(ErrorKind::InvalidInput.into());
         }
@@ -125,7 +139,15 @@ impl ReviewStore {
             return Ok(None);
         }
         if plinth_backend::is_cloud_placeholder(&meta) {
-            return Ok(previous.cloned());
+            // Remember an unavailable name, never fabricate an addition on hydration.
+            return Ok(previous.cloned().or_else(|| {
+                (self.generation.is_some() && persist).then_some(FileState {
+                    size: 0,
+                    mtime: None,
+                    hash: None,
+                    placeholder: true,
+                })
+            }));
         }
         let mut state = FileState::stamp(&meta);
         if let Some(old) = previous
@@ -146,7 +168,7 @@ impl ReviewStore {
                         return Err(ErrorKind::WouldBlock.into());
                     }
                     state.hash = Some(if persist {
-                        self.put(&text)?
+                        self.put_budgeted(&text, false, budget)?
                     } else {
                         sha256_hex(text.as_bytes())
                     });
@@ -231,12 +253,45 @@ impl ReviewStore {
         }
         if full {
             for key in keys {
-                tree.remove(&key);
+                if let Some(state) = tree.get_mut(&key) {
+                    state.mtime = None;
+                }
             }
             return self.scan(&tree);
         }
+        if self.generation.is_some() {
+            // Validate a whole burst before copying its first file. Keep the
+            // previous entry for cloud placeholders and bypass its mtime cache.
+            keys.sort_unstable();
+            keys.dedup();
+            let mut total = Estimate::default();
+            for (key, state) in &tree {
+                if keys.binary_search(key).is_err() {
+                    total.add(state.size)?;
+                }
+            }
+            for key in &keys {
+                if let Some(state) = tree.get_mut(key) {
+                    state.mtime = None;
+                }
+                match self.workspace().join(key).symlink_metadata() {
+                    Ok(meta) if meta.is_file() => {
+                        total.add(if plinth_backend::is_cloud_placeholder(&meta) {
+                            tree.get(key).map_or(0, |s| s.size)
+                        } else {
+                            meta.len()
+                        })?;
+                    }
+                    Ok(_) => {}
+                    Err(e)
+                        if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
         for key in keys {
-            if let Some(file) = self.inspect(&key, None, true)? {
+            let prior = self.generation.and_then(|_| tree.get(&key));
+            if let Some(file) = self.inspect(&key, prior, true)? {
                 tree.insert(key, file);
             } else if !self.workspace().join(&key).try_exists()? {
                 tree.remove(&key);
@@ -246,39 +301,142 @@ impl ReviewStore {
     }
 
     pub(super) fn scan(&self, previous: &Tree) -> io::Result<Tree> {
-        let mut scope = self.scope();
+        self.scan_checked(previous, None)
+    }
+
+    pub(super) fn scan_cold(&self, mut previous: Tree) -> io::Result<Tree> {
+        for state in previous.values_mut() {
+            state.mtime = None;
+        }
+        self.scan(&previous)
+    }
+
+    pub(super) fn scan_checked(
+        &self,
+        previous: &Tree,
+        approved: Option<Estimate>,
+    ) -> io::Result<Tree> {
+        let (estimate, keys) = walk(&self.layout, self.scope(), true)?;
+        if approved.is_some_and(|given| given != estimate) {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        let mut budget = if self.generation.is_some() && previous.is_empty() && estimate.bytes > 0 {
+            Some(self.reserve_scan(estimate.bytes)?)
+        } else {
+            None
+        };
         let mut tree = Tree::new();
-        let mut dirs = vec![self.workspace().to_owned()];
-        while let Some(dir) = dirs.pop() {
-            // Incomplete directory listings must never look like mass deletions.
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let path = entry.path();
-                let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        for key in keys {
+            if let Some(state) =
+                self.inspect_file(&key, previous.get(&key), true, budget.as_mut())?
+            {
+                tree.insert(key, state);
+            }
+        }
+        if let Some(budget) = budget {
+            self.finish_scan(budget)?;
+        }
+        self.check_size(&tree)?;
+        Ok(tree)
+    }
+
+    pub(super) fn check_size(&self, tree: &Tree) -> io::Result<()> {
+        if self.generation.is_some() {
+            let mut estimate = Estimate::default();
+            for state in tree.values() {
+                estimate.add(state.size)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Size of eligible Markdown files on disk, before content deduplication.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Estimate {
+    /// Number of visible files.
+    pub files: usize,
+    /// Sum of file lengths in bytes.
+    pub bytes: u64,
+}
+
+impl Estimate {
+    fn add(&mut self, size: u64) -> io::Result<()> {
+        self.files += 1;
+        self.bytes = self.bytes.saturating_add(size);
+        if self.files > 10_000 || self.bytes > 256 << 20 {
+            return Err(ErrorKind::FileTooLarge.into());
+        }
+        Ok(())
+    }
+}
+
+impl TrackingRequest {
+    /// Inspect names and sizes only. Does not open a store or create a directory.
+    ///
+    /// # Errors
+    /// A partial scan, oversized workspace or replaced directory cannot be confirmed.
+    pub fn estimate(&self) -> io::Result<Estimate> {
+        self.recheck()?;
+        let root = self.workspace();
+        let (estimate, _) = walk(
+            &WorkspaceLayout::new(root),
+            Some(scope::Scope::new(root)),
+            false,
+        )?;
+        self.recheck()?;
+        Ok(estimate)
+    }
+}
+
+// Preflight all entries before any document text is copied. Reuse exactly the
+// same traversal for the confirmation estimate and the actual first scan.
+fn walk(
+    layout: &WorkspaceLayout,
+    mut scope: Option<scope::Scope>,
+    collect: bool,
+) -> io::Result<(Estimate, Vec<String>)> {
+    let mut estimate = Estimate::default();
+    let mut keys = Vec::new();
+    let mut dirs = vec![layout.root().to_owned()];
+    while let Some(dir) = dirs.pop() {
+        // Incomplete directory listings must never look like mass deletions.
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if excluded(name) {
+                continue;
+            }
+            let kind = entry.file_type()?;
+            if let Some(scope) = scope.as_mut() {
+                let Some(key) = layout.normalize_relative(&path) else {
                     continue;
                 };
-                if excluded(name) || path == self.root {
+                if !scope.entry(layout.root(), &key, kind.is_dir()) {
                     continue;
                 }
-                let kind = entry.file_type()?;
-                if let Some(scope) = &mut scope {
-                    let Some(key) = self.layout.normalize_relative(&path) else {
-                        continue;
-                    };
-                    if !scope.entry(self.workspace(), &key, kind.is_dir()) {
-                        continue;
-                    }
+            }
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file()
+                && let Some(key) = layout.normalize_relative(&path)
+            {
+                if scope.is_some() {
+                    let meta = entry.metadata()?;
+                    estimate.add(if plinth_backend::is_cloud_placeholder(&meta) {
+                        0
+                    } else {
+                        meta.len()
+                    })?;
                 }
-                if kind.is_dir() {
-                    dirs.push(path);
-                } else if kind.is_file()
-                    && let Some(key) = self.layout.normalize_relative(&path)
-                    && let Some(state) = self.inspect(&key, previous.get(&key), true)?
-                {
-                    tree.insert(key, state);
+                if collect {
+                    keys.push(key);
                 }
             }
         }
-        Ok(tree)
     }
+    Ok((estimate, keys))
 }

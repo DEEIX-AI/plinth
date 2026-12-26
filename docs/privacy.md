@@ -49,9 +49,15 @@ Recovery copies, discarded drafts and local history can contain note text. Works
 
 Workspace tracking is off by default. Opening a folder or browsing history does not start a review scan or import older snapshots. Normal saves, conflict protection and recovery copies still work.
 
+For one Markdown note, choose **Keep a copy in this tab** in History. This keeps the current draft, including unsaved edits, in memory. The limit is 1 MiB per document and eight copies per window. Clear the copy or close or replace the original tab to release it. Comparisons include your own edits. Restoring still protects your current draft.
+
 Choose **Workspace history → Start workspace tracking** to track a local folder on this device. Plinth uses the current saved Markdown files as a starting point. It skips hidden and ignored files, symlinks and nested Git repositories. File names and previous text are stored under `history` in the app data directory (on Linux, `~/.local/share/plinth/history` by default). Stopping clears pending reviews and retains existing history. Restarting uses a fresh starting point.
 
 A manual workspace archive covers saved files in the tracked scope. It leaves pending reviews open. Plinth does not archive the workspace on idle or exit. Restoring an earlier revision protects the current draft locally first. Old snapshots remain readable without conversion.
+
+Before you confirm, Plinth estimates the file count and size on disk. Each workspace can track up to 10,000 files and 256 MiB of current content. Initial setup reserves the estimate, then accounts for duplicate content. All workspaces share a 2 GiB limit for tracked content objects. Indexes, ordinary save snapshots and separate raw recovery copies are outside that limit. Oversized or non-text files only have metadata.
+
+After stopping, choose **Clear comparison data** to preview the estimated space and confirm permanent removal. This removes the stopped baseline and its exclusive content. Notes, shared data, save points, archives and recovery copies are preserved.
 
 The history panel can read local Git revisions. It does not stage, commit or push files. Keep a separate backup if you need to recover from device loss.
 

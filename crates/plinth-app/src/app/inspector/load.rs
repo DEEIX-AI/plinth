@@ -21,7 +21,7 @@ pub(super) enum Response {
         bool,
         Option<String>,
     ),
-    Archives(Option<ReviewStore>, Vec<ArchiveSummary>),
+    Archives(Option<ReviewStore>, Vec<ArchiveSummary>, bool),
     Files(ReviewStore, Vec<(String, String)>),
     Read(preview::Read),
 }
@@ -67,6 +67,16 @@ impl App {
         let binding = self.inspector_binding();
         let p = &mut self.history.inspector.panel;
         if p.binding.as_ref() != Some(&binding) {
+            if let Some((id, path)) = &binding.doc
+                && self
+                    .history
+                    .inspector
+                    .temporary
+                    .get(id)
+                    .is_some_and(|(old, _)| old != path)
+            {
+                self.history.inspector.temporary.remove(id);
+            }
             p.scope = if binding.doc.is_some() {
                 Scope::File
             } else {
@@ -137,6 +147,7 @@ impl App {
         p.rows.clear();
         p.entries.clear();
         p.archives.clear();
+        p.can_cleanup = false;
         p.files.clear();
         p.links.clear();
         p.scroll = 0.;
@@ -223,7 +234,8 @@ impl App {
                             .transpose()
                             .map_err(err)?
                             .unwrap_or_default();
-                        Ok(Response::Archives(store, archives))
+                        let can_cleanup = store.as_ref().is_some_and(ReviewStore::can_cleanup);
+                        Ok(Response::Archives(store, archives, can_cleanup))
                     }
                 }
                 Scope::Links(_) => unreachable!(),
@@ -251,6 +263,12 @@ impl App {
                 p.git_head = head;
                 p.store = store;
                 p.entries = items;
+                if let Some((id, path)) = p.binding.as_ref().and_then(|b| b.doc.as_ref())
+                    && let Some((original, entry)) = self.history.inspector.temporary.get(id)
+                    && path == original
+                {
+                    p.entries.insert(0, entry.clone());
+                }
                 p.git = repository;
                 p.more = repository
                     && p.entries
@@ -263,7 +281,8 @@ impl App {
                 }
                 p.rebuild();
             }
-            Ok(Response::Archives(store, items)) => {
+            Ok(Response::Archives(store, items, can_cleanup)) => {
+                p.can_cleanup = can_cleanup;
                 p.store = store;
                 p.archives = items;
                 p.rebuild();

@@ -138,6 +138,9 @@ impl Baseline {
             });
         };
         for (name, state) in &self.observed {
+            if state.placeholder {
+                continue;
+            }
             if let Some(base) = self.accepted.get(name) {
                 if !state.content_eq(base) {
                     push(name, ChangeKind::Modified, Some(base), Some(state));
@@ -156,7 +159,7 @@ impl Baseline {
             }
         }
         for (name, state) in &self.accepted {
-            if !self.observed.contains_key(name) && !sources.contains(name) {
+            if !state.placeholder && !self.observed.contains_key(name) && !sources.contains(name) {
                 push(name, ChangeKind::Deleted, Some(state), None);
             }
         }
@@ -178,6 +181,7 @@ impl ReviewStore {
     }
 
     pub(super) fn publish_baseline(&self, state: &Baseline) -> io::Result<()> {
+        self.check_size(&state.observed)?;
         write(&self.dir.join("baseline.json"), state)
     }
 
@@ -216,16 +220,30 @@ impl ReviewStore {
                 self.changed_files(&state.observed, paths, state.head != head)?
             }
             // Offline changes can preserve both the timestamp and length.
-            None if self.generation.is_some() => self.scan(&Tree::new())?,
+            None if self.generation.is_some() => self.scan_cold(state.observed.clone())?,
             _ => self.scan(&state.observed)?,
         };
         // A new ignore rule or a nested repository must not turn into a
         // destructive "recover deleted file" suggestion.
         let prior_count = state.accepted.len();
         if let Some(mut scope) = self.scope() {
-            state.accepted.retain(|key, _| {
+            state.accepted.retain(|key, state| {
+                if state.placeholder {
+                    let Some(now) = current.get(key) else {
+                        return false;
+                    };
+                    state.clone_from(now);
+                }
                 current.contains_key(key) || scope.includes(self.workspace(), key)
             });
+            for (key, file) in &current {
+                if file.placeholder {
+                    state
+                        .accepted
+                        .entry(key.clone())
+                        .or_insert_with(|| file.clone());
+                }
+            }
         }
         let changed = prior_count != state.accepted.len() || current != state.observed;
         if initialized {

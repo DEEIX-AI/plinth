@@ -293,6 +293,10 @@ impl App {
                 return;
             }
         };
+        let temporary = p.scope == Scope::File
+            && p.temporary()
+            && (r.selected == 0
+                || (p.anchor == Some(0) && matches!(view, RevisionView::Compare(_))));
         let slot = p.preview;
         let title = format!("{} · {} · {}", t!("history-readonly"), r.name, r.title);
         let index = self.editor.show_revision(slot, &title, view);
@@ -311,6 +315,11 @@ impl App {
         panel.preview = Some(doc.id);
         panel.preview_target = r.target;
         panel.preview_source = panel.binding.as_ref().and_then(|b| b.doc.clone());
+        self.history.inspector.temporary_preview = panel
+            .preview_source
+            .as_ref()
+            .filter(|_| temporary)
+            .map(|(source, _)| (*source, doc.id));
         self.focus = Focus::Editor;
         self.relayout();
         self.clamp_scroll();

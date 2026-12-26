@@ -295,6 +295,9 @@ fn inline_insert_and_eof_delete_reject_stale_disk() {
         .0;
     app.on_mouse_move(old_band.x + 10.0, old_band.y + 8.0);
     settle(&mut app);
+    assert_eq!(app.history.changes.inline.visible, Some(0));
+    click(&mut app, (old_band.x + 10.0, old_band.y + 8.0));
+    settle(&mut app);
     assert_eq!(app.history.changes.inline.visible, Some(1));
     click_target(&mut app, Review::PrevHunk);
     assert!(app.visible_hunk().unwrap().old.is_empty());
@@ -609,3 +612,37 @@ fn hidden_link_destinations_and_previous_task_states_are_read_only() {
 }
 
 mod controls;
+
+#[test]
+fn arrow_chords_navigate_and_escape_returns_to_writing_without_accepting() {
+    let old = "Old A\n\nOne\n\nTwo\n\nOld B\n";
+    let new = old.replace("Old", "New");
+    let (mut app, store, path) = article("review-exit", old, &new);
+    chord(&mut app, NamedKey::ArrowDown, false);
+    settle(&mut app);
+    assert_eq!(app.history.changes.inline.visible, Some(1));
+    chord(&mut app, NamedKey::ArrowUp, false);
+    settle(&mut app);
+    assert_eq!(app.history.changes.inline.visible, Some(0));
+    app.on_key_press(
+        &KeyPress {
+            state: ElementState::Pressed,
+            logical_key: Key::Named(NamedKey::Escape),
+            physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            location: KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "",
+        None,
+    );
+    settle(&mut app);
+    assert!(app.history.changes.inline.nav.is_none());
+    assert!(app.visible_hunk().is_none());
+    assert!(app.history.changes.buttons.is_empty());
+    assert_eq!(store.reconcile(None).unwrap().changes.len(), 1);
+    assert_eq!(fs::read_to_string(path).unwrap(), new);
+    hit(&mut app, Review::Open(0));
+    settle(&mut app);
+    assert!(app.visible_hunk().is_some());
+}

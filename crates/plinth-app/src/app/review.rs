@@ -108,7 +108,9 @@ mod imp {
         pub(in crate::app) fn place_review_bar(&mut self) {}
         pub(in crate::app) fn execute_decision(&mut self, _ticket: &Ticket) {}
         pub(in crate::app) fn attach_review_undo(&mut self, _index: usize) {}
-        pub(in crate::app) fn hover_review_hunk(&mut self, _x: f32, _y: f32) {}
+        pub(in crate::app) fn leave_article_review(&mut self) -> bool {
+            false
+        }
         pub(in crate::app) fn select_review_band(&mut self, _x: f32, _y: f32) {}
         pub(in crate::app) fn review_shortcut(&mut self, _action: Action, _repeat: bool) -> bool {
             false

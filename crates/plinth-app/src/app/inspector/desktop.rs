@@ -63,6 +63,7 @@ pub(crate) struct Panel {
     preview_source: Option<(DocumentId, PathBuf)>,
     pub store: Option<ReviewStore>,
     pub refresh: bool,
+    pub can_cleanup: bool,
     limit: usize,
     binding: Option<Binding>,
     job: Option<load::Job>,
@@ -72,6 +73,8 @@ pub(crate) struct Panel {
 pub(crate) struct Inspector {
     pub panel: Panel,
     pending_archive: Option<archive::Pending>,
+    temporary: std::collections::HashMap<DocumentId, (PathBuf, RevisionEntry)>,
+    temporary_preview: Option<(DocumentId, DocumentId)>,
 }
 
 pub(crate) fn is_save(source: &Source) -> bool {
@@ -102,10 +105,38 @@ pub(crate) fn source_label(source: &Source) -> &'static str {
         Source::Legacy(..) => kind_label(RevisionKind::Imported),
         Source::Snapshot(..) => kind_label(RevisionKind::Save),
         Source::Git(..) => "Git",
+        Source::Temporary(..) => t!("history-temporary"),
+    }
+}
+
+impl Inspector {
+    pub(in crate::app) fn forget_temporary(&mut self, id: DocumentId) {
+        if self.temporary.remove(&id).is_some()
+            && self
+                .panel
+                .binding
+                .as_ref()
+                .and_then(|b| b.doc.as_ref())
+                .is_some_and(|(bound, _)| *bound == id)
+        {
+            self.panel.job = None;
+            self.panel.entries.clear();
+            self.panel.rows.clear();
+            self.panel.anchor = None;
+            self.panel.selected = None;
+            self.panel.preview_target = None;
+            self.panel.refresh = true;
+        }
     }
 }
 
 impl Panel {
+    pub fn temporary(&self) -> bool {
+        self.entries
+            .first()
+            .is_some_and(|entry| matches!(entry.source, Source::Temporary(..)))
+    }
+
     pub fn file(&self) -> Option<&Path> {
         self.binding
             .as_ref()?
@@ -143,7 +174,7 @@ impl Panel {
                     let git = matches!(item.source, Source::Git(..));
                     let include = match self.filter {
                         Filter::All => true,
-                        Filter::Archives => !save && !git,
+                        Filter::Archives => matches!(item.source, Source::Local(..)) && !save,
                         Filter::Saves => save,
                         Filter::Git => git,
                     };
@@ -257,6 +288,109 @@ impl App {
         self.history.inspector.panel.counts = counts;
     }
 
+    pub(in crate::app) fn forget_history_tab(&mut self, id: DocumentId) {
+        self.history.inspector.forget_temporary(id);
+        self.close_temporary_preview(id);
+    }
+
+    fn close_temporary_preview(&mut self, id: DocumentId) {
+        let inspector = &mut self.history.inspector;
+        let Some((source, preview)) = inspector.temporary_preview else {
+            return;
+        };
+        if source != id && preview != id {
+            return;
+        }
+        inspector.temporary_preview = None;
+        let panel = &mut inspector.panel;
+        if panel.preview != Some(preview) {
+            return;
+        }
+        panel.preview = None;
+        panel.preview_source = None;
+        panel.preview_target = None;
+        if id == source
+            && self.editor.document(preview).is_some_and(|d| {
+                d.path.is_none() && !d.is_dirty() && (d.readonly || d.diff.is_some())
+            })
+        {
+            self.editor.close_everywhere(preview);
+            self.disk.loads.text_scrolls.remove(&preview);
+            self.preview.markdown.forget(preview);
+            self.drop_empty_pane();
+            self.forget_closed_panes();
+        }
+    }
+
+    fn toggle_temporary(&mut self) {
+        let p = &self.history.inspector.panel;
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(path) = p
+            .file()
+            .filter(|path| plinth_preview::markdown::is_markdown(path))
+        else {
+            return;
+        };
+        if p.scope != Scope::File
+            || p.selected.is_some()
+            || p.loading()
+            || doc.path.as_deref() != Some(path)
+            || p.preview == Some(doc.id)
+        {
+            return;
+        }
+        let entry = if p.temporary() {
+            self.history.inspector.temporary.remove(&doc.id);
+            self.close_temporary_preview(doc.id);
+            None
+        } else {
+            if doc.in_conflict() || doc.is_pending() || !doc.edits_text() || self.saving(doc.id) {
+                self.notify(NoticeKind::Warning, t!("history-busy"));
+                return;
+            }
+            let Some(rope) = doc
+                .text()
+                .rope()
+                .filter(|r| r.len_bytes() <= plinth_config::review::INLINE_LIMIT)
+            else {
+                self.notify(NoticeKind::Warning, t!("history-temporary-limit"));
+                return;
+            };
+            if self.history.inspector.temporary.len() >= 8 {
+                self.notify(NoticeKind::Warning, t!("history-temporary-full"));
+                return;
+            }
+            let entry = RevisionEntry {
+                timestamp_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64,
+                source: Source::Temporary(rope.to_string().into()),
+                note: None,
+                author: None,
+            };
+            self.history
+                .inspector
+                .temporary
+                .insert(doc.id, (path.to_owned(), entry.clone()));
+            Some(entry)
+        };
+        let p = &mut self.history.inspector.panel;
+        if let Some(entry) = entry {
+            p.entries.insert(0, entry);
+        } else {
+            p.entries.remove(0);
+        }
+        p.anchor = None;
+        p.expanded.clear();
+        p.scroll = 0.;
+        p.filter = Filter::All;
+        p.query.clear();
+        p.rebuild();
+    }
+
     pub(in crate::app) fn press_history(&mut self, action: Action) {
         if action == Action::Toggle {
             if self.right_sidebar_history_active() {
@@ -317,6 +451,16 @@ impl App {
                 } else {
                     panel.refresh = false;
                     self.load_history();
+                }
+            }
+            Action::Temporary => self.toggle_temporary(),
+            Action::Cleanup => {
+                if panel.scope == Scope::Workspace
+                    && panel.can_cleanup
+                    && !panel.loading()
+                    && let Some(store) = panel.store.clone()
+                {
+                    self.request_review_cleanup(store);
                 }
             }
             Action::Track => {

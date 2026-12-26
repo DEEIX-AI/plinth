@@ -8,15 +8,7 @@ pub(super) struct Scope {
 impl ReviewStore {
     pub(super) fn scope(&self) -> Option<Scope> {
         self.generation?;
-        let matcher = ignore::WalkBuilder::new(self.workspace())
-            .require_git(false)
-            .parents(false)
-            .git_global(false)
-            .build_matchers()
-            .into_iter()
-            .next()
-            .expect("one matcher for the workspace root");
-        Some(Scope { matcher })
+        Some(Scope::new(self.workspace()))
     }
 
     /// Whether a document participates in the current tracking scope. For a
@@ -30,6 +22,18 @@ impl ReviewStore {
 }
 
 impl Scope {
+    pub(super) fn new(root: &Path) -> Self {
+        let matcher = ignore::WalkBuilder::new(root)
+            .require_git(false)
+            .parents(false)
+            .git_global(false)
+            .build_matchers()
+            .into_iter()
+            .next()
+            .expect("one matcher for the workspace root");
+        Self { matcher }
+    }
+
     pub(super) fn entry(&mut self, root: &Path, key: &str, dir: bool) -> bool {
         if key
             .rsplit('/')

@@ -85,6 +85,8 @@ pub enum WorkspaceEvent {
     ReviewConfirm(Box<crate::app::review::Ticket>),
     #[cfg(not(target_arch = "wasm32"))]
     ReviewTracking(Box<plinth_config::review::TrackingRequest>, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    ReviewCleanup(Box<plinth_config::review::CleanupPlan>),
 }
 
 impl From<WorkspaceEvent> for UserEvent {
@@ -111,6 +113,8 @@ impl App {
             WorkspaceEvent::ReviewTracking(request, enable) => {
                 self.set_review_tracking(&request, enable)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::ReviewCleanup(plan) => self.clean_review_data(*plan),
             WorkspaceEvent::ReviewConfirm(ticket) => self.execute_decision(&ticket),
         }
     }

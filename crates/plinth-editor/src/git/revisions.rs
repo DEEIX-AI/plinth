@@ -77,6 +77,8 @@ pub enum Source {
     Local(RevisionKind, String),
     /// Verified on read from the legacy workspace history.
     Legacy(PathBuf, String),
+    /// An explicit in-memory comparison point owned by an open tab.
+    Temporary(std::sync::Arc<str>),
     /// A standalone local save. Read its bytes only when selected.
     Snapshot(PathBuf, plinth_backend::fs::Metadata),
     /// Repository root, full commit id and file path.
@@ -214,6 +216,7 @@ impl RevisionEntry {
                 .text(hash)
                 .map(Some)
                 .map_err(|e| e.to_string()),
+            Source::Temporary(text) => Ok(Some(text.to_string())),
             Source::Snapshot(path, meta) => {
                 if meta.len > TEXT_LIMIT as u64 {
                     return Err(plinth_i18n::t!("history-unavailable").to_owned());

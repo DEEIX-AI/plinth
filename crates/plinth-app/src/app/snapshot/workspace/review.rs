@@ -585,11 +585,21 @@ fn line_endings_only_offer_file_decisions_without_empty_hunk_navigation() {
 
 #[test]
 fn untracked_workspace_skips_cold_focus_and_watcher_review_jobs() {
-    let parent = plinth_config::files::canonicalize(sample_folder("untracked-large")).unwrap();
+    check_untracked_workspace(1_000);
+}
+
+#[test]
+fn ten_thousand_notes_do_not_start_review_or_allocate_a_store() {
+    check_untracked_workspace(10_000);
+}
+
+fn check_untracked_workspace(count: usize) {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = plinth_config::files::canonicalize(temp.path()).unwrap();
     let root = parent.join("Notes");
     let data = parent.join("review-data");
     fs::create_dir_all(&root).unwrap();
-    for i in 0..1000 {
+    for i in 0..count {
         fs::write(root.join(format!("Note-{i}.md")), format!("Note {i}")).unwrap();
     }
     let mut app = blank_app(false);

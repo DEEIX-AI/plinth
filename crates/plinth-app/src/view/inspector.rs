@@ -96,6 +96,7 @@ mod imp {
             Action::Search => t!("history-search"),
             Action::Clear => t!("history-clear"),
             Action::Add => t!("history-tracked"),
+            Action::Temporary => t!("history-temporary-tip"),
             Action::Current => t!("history-current"),
             Action::Row(i) => {
                 let row = *p.rows.get(i)?;
@@ -312,6 +313,25 @@ mod imp {
                     );
                 }
                 y += 30.;
+                if file
+                    && !compact
+                    && p.selected.is_none()
+                    && !p.loading()
+                    && p.file().is_some_and(plinth_preview::markdown::is_markdown)
+                {
+                    self.button(
+                        Rect::new(x, y, w, 24.),
+                        Action::Temporary,
+                        if p.temporary() {
+                            t!("history-temporary-clear")
+                        } else {
+                            t!("history-temporary-add")
+                        },
+                        false,
+                        BtnStyle::Soft,
+                    );
+                    y += 30.;
+                }
                 if p.scope == Scope::Workspace
                     && let Some(root) = p.root()
                 {
@@ -348,6 +368,15 @@ mod imp {
                             t!("history-add"),
                             true,
                             BtnStyle::Accent,
+                        );
+                        y += 30.;
+                    } else if !pending && p.can_cleanup && !p.loading() {
+                        self.button(
+                            Rect::new(x, y, w, 24.),
+                            Action::Cleanup,
+                            t!("history-cleanup"),
+                            false,
+                            BtnStyle::Soft,
                         );
                         y += 30.;
                     }

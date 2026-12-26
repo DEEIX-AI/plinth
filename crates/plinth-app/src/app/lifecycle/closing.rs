@@ -684,6 +684,8 @@ impl App {
         };
         if let Some(doc) = self.editor.close(index) {
             self.disk.loads.text_scrolls.remove(&doc.id);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.forget_history_tab(doc.id);
             self.preview.markdown.forget(doc.id);
         }
         self.bars.search.reset_position();
@@ -727,6 +729,8 @@ impl App {
         };
         if let Some(doc) = closed {
             self.disk.loads.text_scrolls.remove(&doc.id);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.forget_history_tab(doc.id);
             self.preview.markdown.forget(doc.id);
         }
         self.bars.search.reset_position();
@@ -771,6 +775,8 @@ impl App {
         let doc = self.editor.close_everywhere(id)?;
         self.tabs.marked.retain(|tab| *tab != id);
         self.disk.loads.text_scrolls.remove(&id);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.forget_history_tab(id);
         self.preview.markdown.forget(id);
         self.bars.search.reset_position();
         self.close_empty_editor_tools();

@@ -42,6 +42,8 @@ pub(crate) enum Action {
     Search,
     Clear,
     Track,
+    Cleanup,
+    Temporary,
     Add,
     Row(usize),
     Anchor,

@@ -7,6 +7,8 @@ use super::*;
 struct Permission {
     workspace: PathBuf,
     generation: Option<u64>,
+    #[serde(default)]
+    stopped: Option<u64>,
 }
 
 /// Bind the confirmation prompt to the directory the user actually selected.
@@ -14,6 +16,7 @@ struct Permission {
 pub struct TrackingRequest {
     path: PathBuf,
     identity: (Option<u64>, Option<u64>, Option<u64>),
+    estimate: Option<Estimate>,
 }
 
 impl TrackingRequest {
@@ -39,7 +42,24 @@ impl TrackingRequest {
         Ok(Self {
             path,
             identity: meta.identity(),
+            estimate: None,
         })
+    }
+
+    pub(super) fn recheck(&self) -> io::Result<()> {
+        if files::canonicalize(&self.path)? != self.path
+            || Workspace::new(&self.path)?.identity() != self.identity
+        {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        Ok(())
+    }
+
+    /// Bind the dialog to the file count and total size shown to the user.
+    #[must_use]
+    pub fn with_estimate(mut self, estimate: Estimate) -> Self {
+        self.estimate = Some(estimate);
+        self
     }
 
     /// Root named in the confirmation dialog.
@@ -53,9 +73,7 @@ impl TrackingRequest {
     /// # Errors
     /// A replaced directory, incomplete scan or failed write leaves tracking off.
     pub fn confirm(&self, data: Option<&Path>, head: Option<String>) -> io::Result<ReviewStore> {
-        if Workspace::new(&self.path)?.identity() != self.identity {
-            return Err(ErrorKind::WouldBlock.into());
-        }
+        self.recheck()?;
         let store = match data {
             Some(data) => ReviewStore::open_at(data, &self.path),
             None => ReviewStore::open(&self.path),
@@ -63,7 +81,7 @@ impl TrackingRequest {
         if store.identity != self.identity || store.workspace() != self.path {
             return Err(ErrorKind::WouldBlock.into());
         }
-        store.start_tracking(head)
+        store.begin_tracking(head, self.estimate)
     }
 }
 
@@ -183,12 +201,32 @@ impl ReviewStore {
         Ok(Some(store))
     }
 
+    /// True only when a stopped tracking period still has a baseline.
+    pub fn can_cleanup(&self) -> bool {
+        self.tracking() && self.stopped_period().ok().flatten().is_some()
+    }
+
+    pub(super) fn stopped_period(&self) -> io::Result<Option<u64>> {
+        let path = self.dir.join("tracking.json");
+        if path.is_symlink() {
+            return Err(invalid("invalid tracking permission"));
+        }
+        Ok(load::<Permission>(&path)?
+            .filter(|p| p.workspace == self.workspace() && p.generation.is_none())
+            .and_then(|p| p.stopped))
+    }
+
     fn set_permission(&self, generation: Option<u64>) -> io::Result<()> {
         write(
             &self.dir.join("tracking.json"),
             &Permission {
                 workspace: self.workspace().to_owned(),
                 generation,
+                stopped: if generation.is_none() {
+                    self.generation
+                } else {
+                    None
+                },
             },
         )
     }
@@ -199,6 +237,10 @@ impl ReviewStore {
     /// # Errors
     /// Rejects stale, already active or incomplete bindings.
     pub fn start_tracking(&self, head: Option<String>) -> io::Result<Self> {
+        self.begin_tracking(head, None)
+    }
+
+    fn begin_tracking(&self, head: Option<String>, estimate: Option<Estimate>) -> io::Result<Self> {
         let _lock = self.lock()?;
         if self.permission()?.is_some() {
             return Err(ErrorKind::AlreadyExists.into());
@@ -207,7 +249,7 @@ impl ReviewStore {
         let mut bytes = [0; 8];
         getrandom::getrandom(&mut bytes).map_err(|_| io::Error::other("tracking session"))?;
         next.generation = Some(u64::from_le_bytes(bytes));
-        let current = next.scan(&scan::Tree::new())?;
+        let current = next.scan_checked(&scan::Tree::new(), estimate)?;
         if Workspace::new(self.workspace())?.identity() != self.identity {
             return Err(ErrorKind::WouldBlock.into());
         }

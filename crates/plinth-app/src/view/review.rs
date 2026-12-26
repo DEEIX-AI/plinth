@@ -24,11 +24,16 @@ mod imp {
             };
             return Some((row.clip, path));
         }
+        let arrows = if cfg!(target_os = "macos") {
+            "⌃⌥"
+        } else {
+            "Ctrl+Alt+"
+        };
         let title = match action {
             Action::ToggleInline if state.inline.hidden => t!("workspace-review-show").to_owned(),
             Action::ToggleInline => t!("workspace-review-hide").to_owned(),
-            Action::PrevHunk => t!("workspace-tip-previous-change").to_owned(),
-            Action::NextHunk => t!("workspace-tip-next-change").to_owned(),
+            Action::PrevHunk => format!("{}  {arrows}↑", t!("workspace-tip-previous-change")),
+            Action::NextHunk => format!("{}  {arrows}↓", t!("workspace-tip-next-change")),
             Action::RestoreHunk => {
                 format!("{}  {}", t!("workspace-review-revert-here"), HUNK_KEYS[0])
             }

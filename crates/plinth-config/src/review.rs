@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::{WorkspaceLayout, WorkspaceLock, files, sha256_hex};
 
 pub use baseline::{ChangeKind, ExternalChange, ReviewReport};
-pub use gc::Usage;
+pub use gc::{CleanupPlan, Usage};
 pub use revisions::{ArchiveSummary, LocalRevision, PreWriteCopy, RevisionKind};
+pub use scan::Estimate;
 
 /// Maximum size in bytes for an immutable text object.
 pub const TEXT_LIMIT: usize = crate::MAX_HISTORY_BLOB_BYTES;
@@ -392,6 +393,15 @@ impl ReviewStore {
     }
 
     fn put_object(&self, text: &str, verify_write: bool) -> io::Result<String> {
+        self.put_budgeted(text, verify_write, None)
+    }
+
+    fn put_budgeted(
+        &self,
+        text: &str,
+        verify_write: bool,
+        budget: Option<&mut gc::ScanBudget>,
+    ) -> io::Result<String> {
         if text.len() > TEXT_LIMIT || text.contains('\0') {
             return Err(invalid("untracked content"));
         }
@@ -399,6 +409,11 @@ impl ReviewStore {
         let path = object_path(&self.root, &hash)?;
         let exists = path.try_exists()?;
         if !exists {
+            if let Some(budget) = budget {
+                budget.charge(text.len() as u64)?;
+            } else {
+                self.reserve_object(text.len() as u64, DEFAULT_QUOTA)?;
+            }
             publish(&path, text.as_bytes())?;
             NEW_OBJECTS.fetch_add(1, Ordering::Relaxed);
             NEW_BYTES.fetch_add(text.len() as u64, Ordering::Relaxed);

@@ -279,13 +279,30 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn hover_review_hunk(&mut self, x: f32, y: f32) {
-        // Reaching the toolbar can take the pointer across other hunks.
-        // Only an explicit selection may change the target in that mode.
-        if !self.history.inspector.panel.area.contains(x, y) && !self.history.changes.inline.docked
+    pub(in crate::app) fn leave_article_review(&mut self) -> bool {
+        if self.history.changes.bar.h <= 0.
+            || self.focus != Focus::Editor
+            || !self.preedit_at(Focus::Editor).is_empty()
+            || self.bars.find.open
+            || !self.pointer.modifiers.is_empty()
         {
-            self.select_review_band(x, y);
+            return false;
         }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let state = &mut self.history.changes;
+        if state.preview.as_ref().is_some_and(|p| p.id == doc.id) {
+            return false;
+        }
+        // Clear the selected file, but keep every outstanding change.
+        state.scope = None;
+        state.needs_scope = true;
+        state.dismissed = Some(doc.id);
+        state.update_scope();
+        self.relayout();
+        self.request_redraw();
+        true
     }
 
     pub(in crate::app) fn select_review_band(&mut self, x: f32, y: f32) {
@@ -371,7 +388,15 @@ impl App {
         }
         // Consume key repeats and off-screen chords, including Backspace,
         // before they can fall through to a destructive editing action.
-        if !repeat && self.visible_hunk().is_some() {
+        if matches!(action, Action::PrevHunk | Action::NextHunk) {
+            if !repeat
+                && self.preedit_at(Focus::Editor).is_empty()
+                && !self.overlays.picker.open
+                && !self.history.changes.inline.hidden
+            {
+                self.navigate_hunk(action);
+            }
+        } else if !repeat && self.visible_hunk().is_some() {
             self.press_review(action);
         }
         true
