@@ -27,7 +27,7 @@ pub enum DesktopMenuCommand {
     /// Reset custom font tag edits for a font family.
     ResetFontTags,
     /// Download or update a catalog language pack.
-    InstallCatalogLanguage(usize),
+    InstallCatalogLanguage(crate::app::plugins::languages::CatalogLanguage),
     /// Open a category in the remote extension catalog.
     MoreExtensions(crate::app::CatalogView),
     /// Reveal a custom theme package in the system file manager.

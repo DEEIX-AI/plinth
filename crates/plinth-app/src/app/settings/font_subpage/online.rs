@@ -2,6 +2,7 @@
 use super::{App, Focus, FontFilter, FontSubpageState};
 use crate::font_library::PACKAGES;
 use plinth_i18n::t;
+#[cfg(not(target_arch = "wasm32"))]
 use plinth_render::find_installed_family;
 use plinth_theme::font_catalog::key;
 
@@ -51,6 +52,7 @@ impl App {
             return;
         }
         sub.tab = tab;
+        sub.downloaded_drawn = false;
         sub.import_note = None;
         sub.custom_error = None;
         // 字库来源是一项筛选，切换来源时沿用能继续生效的条件。
@@ -82,7 +84,7 @@ impl App {
         };
         if sub.tab == FontTab::Online {
             if let Some(package) = PACKAGES.get(index)
-                && let Some(installed) = find_installed_family(package.family)
+                && let Some(installed) = sub.installed_index(package.family)
             {
                 self.font_subpage_toggle_family(installed);
             }
@@ -147,8 +149,7 @@ impl App {
             }
             self.start_font_download(row_index);
         } else if sub.tab == FontTab::Downloaded {
-            let families = plinth_render::installed_fonts();
-            let Some(font) = families.get(row_index) else {
+            let Some(font) = sub.removal_target(row_index) else {
                 return;
             };
             let error = if self.font_in_use(font) {

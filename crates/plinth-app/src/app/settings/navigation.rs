@@ -177,14 +177,6 @@ impl App {
             Focus::Settings
         };
         self.reset_blink();
-        #[cfg(not(target_arch = "wasm32"))]
-        if page == SettingsPage::General
-            && self.link.proxy.is_some()
-            && self.extensions_enabled()
-            && self.catalog_should_auto_refresh()
-        {
-            self.refresh_catalog_silent();
-        }
         self.request_redraw();
     }
 

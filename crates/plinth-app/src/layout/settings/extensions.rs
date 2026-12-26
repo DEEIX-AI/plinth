@@ -105,26 +105,6 @@ impl ExtensionsLayout {
             _ => None,
         })
     }
-
-    #[cfg(all(test, unix, feature = "experimental-modules"))]
-    pub(crate) fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        if !self.body.contains(x, y) {
-            return None;
-        }
-        if let Some(&(_, part)) = self.parts[..self.pinned_parts_len]
-            .iter()
-            .find(|(r, _)| r.contains(x, y))
-        {
-            return Some(part);
-        }
-        if self.scroll_body.contains(x, y) {
-            return self.parts[self.pinned_parts_len..]
-                .iter()
-                .find(|(r, _)| r.contains(x, y))
-                .map(|&(_, part)| part);
-        }
-        None
-    }
 }
 
 struct Page<'a> {
