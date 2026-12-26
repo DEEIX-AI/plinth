@@ -28,6 +28,22 @@ impl App {
         self.config.markdown_collapsible_headings != Some(false)
     }
 
+    /// 重新启用折叠会立即恢复原先的折叠状态。只在可编辑预览中调整被遮住的选区，
+    /// 分栏或源码视图中的正文光标仍然可见。
+    pub(in crate::app) fn on_markdown_collapsible_headings_changed(&mut self) {
+        let md = &mut self.preview.markdown;
+        md.session.folds.bump_rev();
+        md.heading_fold_hits.clear();
+        md.hover_heading_fold = None;
+        md.hover_heading_row = None;
+        if self.markdown_collapsible_headings_on()
+            && self.markdown_live()
+            && let Some(id) = self.current_fold_document().map(|doc| doc.id)
+        {
+            self.reconcile_folded_selections(id);
+        }
+    }
+
     /// Per-block hidden mask for the currently active document (empty when disabled or nothing folded).
     pub(crate) fn active_hidden_blocks(&self, parsed: &Markdown) -> Vec<bool> {
         if !self.markdown_collapsible_headings_on() {

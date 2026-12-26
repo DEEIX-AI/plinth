@@ -186,7 +186,7 @@ impl App {
                 self.hits.markdown_links.get(i),
                 Some((_, crate::app::hits::MarkdownHit::Task(_)))
             ) && self.selected_missing_cell().is_some());
-        if !matches!(target, Target::MarkdownText(_))
+        if !matches!(target, Target::MarkdownText(_) | Target::HeadingFold(_))
             && !table_control_link
             && !keep_missing_cell
             && self.preview.markdown.table_selection.is_some()

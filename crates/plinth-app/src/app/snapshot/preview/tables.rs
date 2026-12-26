@@ -307,9 +307,20 @@ fn folding_clears_only_the_table_selection_hidden_by_the_heading() {
     drag_first_four_cells(&mut app);
     let selection = app.active_table_selection().unwrap();
 
-    // 折叠另一个章节不应打断可见表格的编辑。
-    assert!(app.toggle_heading_fold_by_block(2));
+    // 鼠标折叠、展开另一个章节不应打断可见表格的编辑。
+    let caret = app.editor.active().unwrap().selection;
+    let toggle = app.preview.markdown.heading_fold_hits[1].toggle_rect;
+    click(
+        &mut app,
+        (toggle.x + toggle.w / 2.0, toggle.y + toggle.h / 2.0),
+    );
     settle(&mut app);
+    let pill = app.preview.markdown.heading_fold_hits[1].pill_rect.unwrap();
+    assert_eq!(app.active_table_selection(), Some(selection.clone()));
+    click(&mut app, (pill.x + pill.w / 2.0, pill.y + pill.h / 2.0));
+    settle(&mut app);
+    assert!(!app.preview.markdown.heading_fold_hits[1].collapsed);
+    assert_eq!(app.editor.active().unwrap().selection, caret);
     assert_eq!(app.active_table_selection(), Some(selection.clone()));
 
     assert!(app.run_action(Action::FoldAll));
@@ -322,6 +333,49 @@ fn folding_clears_only_the_table_selection_hidden_by_the_heading() {
     assert!(doc_text(&app).contains(table));
     assert!(!still_selected);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reenabling_heading_folds_clears_hidden_table_selection_before_input() {
+    use crate::layout::Setting;
+    use winit::keyboard::NamedKey;
+
+    let table = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    let source = format!("# H\n\n{table}");
+    for standalone in [false, true] {
+        let (mut app, dir) = live_doc(&format!("md-fold-table-setting-{standalone}"), &source);
+        let toggle = |app: &mut App| {
+            if standalone {
+                let mut config = app.config.clone();
+                config.markdown_collapsible_headings =
+                    Some(!app.markdown_collapsible_headings_on());
+                app.adopt_config(config);
+            } else {
+                app.settings_toggle(Setting::MarkdownCollapsibleHeadings);
+            }
+        };
+        assert!(app.toggle_heading_fold_by_block(0));
+        settle(&mut app);
+        toggle(&mut app);
+        settle(&mut app);
+        drag_first_four_cells(&mut app);
+        let selection = app.active_table_selection().unwrap();
+
+        // 重绘前到达的按键也不能沿用刚被隐藏的选区或单元格光标。
+        toggle(&mut app);
+        assert!(app.active_table_selection().is_none());
+        assert_eq!(
+            app.editor.active().unwrap().selection,
+            plinth_core::Selection::point(3)
+        );
+        settle(&mut app);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        assert!(layout.is_block_hidden(selection.block));
+        named_key(&mut app, NamedKey::Backspace);
+        settle(&mut app);
+        assert!(doc_text(&app).contains(table));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]
