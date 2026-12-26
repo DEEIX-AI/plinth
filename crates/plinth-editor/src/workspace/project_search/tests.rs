@@ -84,6 +84,7 @@ fn workspace_metadata_stays_out_of_search_refresh_and_cross_file_edits() {
     assert!(files(&search(&root.join(".plinth"), &q)).is_empty());
     for path in [
         config,
+        root.join("nested/.PLINTH/history/needle.txt"),
         #[cfg(unix)]
         alias,
     ] {
