@@ -75,7 +75,7 @@ ignore = "0.4"
 libc = "0.2"
 # 终端的 VT 序列切分（VT 解析状态机），只有辅助进程 plinth-pty 用到。
 vte = { version = "0.15", default-features = false, features = ["std"] }
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "8.2.1", default-features = false, features = ["macos_fsevent"] }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
 chardetng = "0.1"
