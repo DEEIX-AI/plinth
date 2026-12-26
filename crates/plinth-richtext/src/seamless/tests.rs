@@ -494,6 +494,7 @@ fn stale_mid_char_leaf_bounds_do_not_panic_during_slicing_or_navigation() {
         parse_options: opts,
         blank: false,
         at: mid_cjk,
+        preedit_end: None,
         edge: None,
     };
 

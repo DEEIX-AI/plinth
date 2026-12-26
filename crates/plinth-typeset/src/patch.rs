@@ -631,8 +631,6 @@ impl Cx<'_, '_> {
             line: self.style.table_line_height,
             letter_spacing: None,
             align: aligns.get(col).copied().unwrap_or(Align::None),
-            prose: false,
-            balance: false,
             keep_spaces: false,
             first_line_indent: 0.0,
             direction,

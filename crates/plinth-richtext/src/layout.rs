@@ -194,7 +194,7 @@ impl Laid {
             && self.source == source
             && (self.live.as_ref() == live
                 || matches!((&self.live, live),
-                    (Some((block, _, rev, Some(from), preedit)), Some((next, _, new_rev, Some(to), new_preedit)))
+                    (Some((block, _, rev, Some(from), preedit, _)), Some((next, _, new_rev, Some(to), new_preedit, _)))
                         if block == next && rev == new_rev && preedit.is_empty() && new_preedit.is_empty()
                             && self.blanks.same_prose_gap(*from, *to)
                 ))

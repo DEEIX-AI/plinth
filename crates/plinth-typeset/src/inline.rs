@@ -1,7 +1,7 @@
 //! 行内文字的排版：拆成一个个字、量宽度、按规则换行，再按样式合成一段段文字。
 //!
 //! [`Cx::flow_at`] 排一段行内文字（段落、标题、表格单元格都走这里），图片、行内公式、
-//! 行内代码的留白各是一个不可再分的单位；换行规则见 [`break_lines`]。坐标和尺寸都是逻辑像素。
+//! 行内代码的留白各是一个不可再分的单位；换行规则见 [`paragraph::break_lines`]。坐标和尺寸都是逻辑像素。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -174,113 +174,59 @@ fn atom_source_end(atom: &Atom) -> Option<u32> {
     Some(start.saturating_add(len))
 }
 
-fn apply_pinned_breaks(
-    atoms: &[Atom],
-    runs: &[RunStyle],
-    width: f32,
-    first_indent: f32,
+/// 普通排版和编辑前的断点快照共用同一套测量、缩进和折行规则。
+struct Wrapped {
+    atoms: Vec<Atom>,
+    runs: Vec<RunStyle>,
+    directions: Option<Directions>,
+    shaped_pool: Option<ShapedPool>,
     align: Align,
-    para: Para,
-    pins: &[PinnedBreak],
-) -> Option<Vec<std::ops::Range<usize>>> {
-    if pins.is_empty() || atoms.is_empty() {
-        return None;
-    }
-    let mut out = Vec::with_capacity(pins.len() + 2);
-    let mut r_start = 0usize;
-    for pin in pins {
-        if r_start >= atoms.len() {
-            break;
-        }
-        if pin.hard_break {
-            let Some(nl_rel) = atoms[r_start..]
-                .iter()
-                .position(|a| matches!(a.kind, AtomKind::Newline))
-            else {
-                break;
-            };
-            let at = r_start + nl_rel;
-            let slice = &atoms[r_start..at];
-            let syntax_count = slice
-                .iter()
-                .filter(|a| runs[a.run].flags & Style::SYNTAX != 0)
-                .count() as u32;
-            let has_preedit = slice
-                .iter()
-                .any(|a| runs[a.run].flags & Style::PREEDIT != 0);
-            let inset = if r_start == 0 { first_indent } else { 0.0 };
-            if syntax_count != pin.syntax_atoms
-                || has_preedit
-                || inset + paragraph::visible_width(slice) > width + FIT_EPSILON
-            {
-                break;
-            }
-            out.push(r_start..at);
-            r_start = at + 1;
-            continue;
-        }
-        let Some(rel) = atoms[r_start..]
-            .iter()
-            .position(|a| a.source.is_some_and(|s| s >= pin.end_source))
-        else {
-            break;
-        };
-        let mut at = r_start + rel;
-        while at > r_start && atoms[at].attached && atoms[at - 1].source.is_none() {
-            at -= 1;
-        }
-        if at <= r_start {
-            break;
-        }
-        let slice = &atoms[r_start..at];
-        if slice.iter().any(|a| matches!(a.kind, AtomKind::Newline)) {
-            break;
-        }
-        let syntax_count = slice
-            .iter()
-            .filter(|a| runs[a.run].flags & Style::SYNTAX != 0)
-            .count() as u32;
-        let has_preedit = slice
-            .iter()
-            .any(|a| runs[a.run].flags & Style::PREEDIT != 0);
-        let inset = if r_start == 0 { first_indent } else { 0.0 };
-        if syntax_count != pin.syntax_atoms
-            || has_preedit
-            || inset + paragraph::visible_width(slice) > width + FIT_EPSILON
-        {
-            break;
-        }
-        out.push(r_start..at);
-        r_start = at;
-        while r_start < atoms.len() && atoms[r_start].space {
-            r_start += 1;
-        }
-    }
-    if out.is_empty() {
-        return None;
-    }
-    if r_start < atoms.len()
-        || atoms
-            .last()
-            .is_some_and(|a| matches!(a.kind, AtomKind::Newline) && a.source.is_some())
-    {
-        let tail = &atoms[r_start..];
-        let mut tail_lines = break_lines(tail, width, 0.0);
-        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
-            paragraph::balance(tail, width, &mut tail_lines);
-        } else if para.prose && matches!(align, Align::None | Align::Left) {
-            paragraph::optimize(tail, width, 0.0, &mut tail_lines);
-        }
-        out.extend(
-            tail_lines
-                .into_iter()
-                .map(|r| (r.start + r_start)..(r.end + r_start)),
-        );
-    }
-    Some(out)
+    first_indent: f32,
+    lines: Vec<std::ops::Range<usize>>,
 }
 
 impl Cx<'_, '_> {
+    fn wrap_inline(
+        &mut self,
+        inline: &Inline,
+        width: f32,
+        para: Para,
+        pins: &[PinnedBreak],
+    ) -> Wrapped {
+        let align = match para.align {
+            Align::None => inline.align,
+            align => align,
+        };
+        let first_indent =
+            if para.first_line_indent > 0.0 && matches!(align, Align::None | Align::Left) {
+                para.first_line_indent.min((width - para.size).max(0.0))
+            } else {
+                0.0
+            };
+        let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
+        let lines =
+            paragraph::break_lines(&mut atoms, &runs, width, first_indent, pins, |i, c, st| {
+                if directions.is_some() {
+                    return None;
+                }
+                let (_, right) = self.fonts.glyph_ink_x_em(st.font, st.faux, c)?;
+                let offset = match &shaped_pool {
+                    Some(pool) => pool.single_glyph_offset(i)?,
+                    None => 0.0,
+                };
+                Some(offset + right * st.size)
+            });
+        Wrapped {
+            atoms,
+            runs,
+            directions,
+            shaped_pool,
+            align,
+            first_indent,
+            lines,
+        }
+    }
+
     /// Computes frozen upstream line breaks from the clean (unrevealed, non-preedit) `Inline`
     /// for all lines strictly above `caret` (block-relative byte offset).
     pub(crate) fn clean_upstream_breaks(
@@ -290,23 +236,9 @@ impl Cx<'_, '_> {
         para: Para,
         caret: usize,
     ) -> Vec<PinnedBreak> {
-        let align = match para.align {
-            Align::None => clean.align,
-            align => align,
-        };
-        let first_indent =
-            if para.first_line_indent > 0.0 && matches!(align, Align::None | Align::Left) {
-                para.first_line_indent.min((width - para.size).max(0.0))
-            } else {
-                0.0
-            };
-        let (atoms, runs, _, _) = self.atoms(clean, para, width);
-        let mut lines = break_lines(&atoms, width, first_indent);
-        if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
-            paragraph::balance(&atoms, width, &mut lines);
-        } else if para.prose && matches!(align, Align::None | Align::Left) {
-            paragraph::optimize(&atoms, width, first_indent, &mut lines);
-        }
+        let Wrapped {
+            atoms, runs, lines, ..
+        } = self.wrap_inline(clean, width, para, &[]);
         if lines.len() <= 1 {
             return Vec::new();
         }
@@ -1309,27 +1241,15 @@ impl Cx<'_, '_> {
         pins: &[PinnedBreak],
         out: &mut Vec<Item>,
     ) -> Flow {
-        let align = match para.align {
-            Align::None => inline.align,
-            align => align,
-        };
-        let first_indent =
-            if para.first_line_indent > 0.0 && matches!(align, Align::None | Align::Left) {
-                para.first_line_indent.min((width - para.size).max(0.0))
-            } else {
-                0.0
-            };
-        let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
-        let lines = apply_pinned_breaks(&atoms, &runs, width, first_indent, align, para, pins)
-            .unwrap_or_else(|| {
-                let mut lines = break_lines(&atoms, width, first_indent);
-                if para.balance && matches!(align, Align::None | Align::Left | Align::Center) {
-                    paragraph::balance(&atoms, width, &mut lines);
-                } else if para.prose && matches!(align, Align::None | Align::Left) {
-                    paragraph::optimize(&atoms, width, first_indent, &mut lines);
-                }
-                lines
-            });
+        let Wrapped {
+            mut atoms,
+            runs,
+            directions,
+            shaped_pool,
+            align,
+            first_indent,
+            lines,
+        } = self.wrap_inline(inline, width, para, pins);
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
         let anchor = atoms
@@ -1389,13 +1309,16 @@ impl Cx<'_, '_> {
                     .flatten()
             });
             let line_start = line.start;
-            let atoms = &atoms[line.clone()];
+            let soft_wrap = atoms
+                .get(line.end)
+                .is_some_and(|a| !matches!(a.kind, AtomKind::Newline));
+            let atoms = &mut atoms[line.clone()];
             // 行高取正文的行距，图片较高时增加该行的高度；基线以下保留正文的下行高度。
             let (mut ascent, mut descent) = (main.ascent, main.descent);
             let mut image_h: f32 = 0.0;
             let mut math_below: f32 = 0.0;
             let mut line_h = para.size * para.line;
-            for atom in atoms {
+            for atom in atoms.iter() {
                 match &atom.kind {
                     AtomKind::Note { h, .. } | AtomKind::Remote { h, .. } => {
                         let mid = runs[atom.run].size * 0.35;
@@ -1460,6 +1383,14 @@ impl Cx<'_, '_> {
                 Align::None if paragraph_rtl => (width - used - line_indent).max(0.0),
                 Align::None | Align::Left => line_indent - code_hang,
             };
+            // 软折行保留真实空格和原文落点。仅收紧行末空格，至少留一像素供点击和选取。
+            if soft_wrap && directions.is_none() && atoms.last().is_some_and(|a| a.space) {
+                let tail = atoms.iter().rev().take_while(|a| a.space).count();
+                let room = ((x + width - pen - used) / tail as f32).max(1.0);
+                for atom in atoms.iter_mut().rev().take(tail) {
+                    atom.width = atom.width.min(room);
+                }
+            }
             if let Some(directions) = &directions {
                 for mut piece in directions.line_pieces(line_start, atoms, pen) {
                     let slice_base = line_start + piece.range.start;
@@ -2344,6 +2275,17 @@ struct ShapedPool {
     atoms: Vec<(u32, u32, f32)>,
 }
 
+impl ShapedPool {
+    /// 标点墨迹相对本原子的偏移。多字形簇无法用单字的墨迹框安全量宽。
+    fn single_glyph_offset(&self, i: usize) -> Option<f32> {
+        let (start, end, origin) = self.atoms[i];
+        if start == ATOM_UNSHAPED {
+            return Some(0.0);
+        }
+        (end == start + 1).then(|| self.glyphs[start as usize].x - origin)
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     text: String,
@@ -2413,86 +2355,6 @@ fn flush_text(
 /// `inline` 中第 `at` 个字节在原文中的位置（相对顶层块）。
 fn source_of(inline: &Inline, at: usize) -> Option<u32> {
     inline.source_of(at).and_then(|s| u32::try_from(s).ok())
-}
-
-// 浮点测量与容器边距换算的误差不应把贴边的末字挤到下一行。
-const FIT_EPSILON: f32 = 0.01;
-
-/// 返回各行的范围：按 `width`（逻辑像素）把 `atoms` 分成行；首行起始宽度计入 `first_indent`。
-fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::Range<usize>> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    let mut x = first_indent;
-    let mut last_break: Option<usize> = None;
-    while i < atoms.len() {
-        let atom = &atoms[i];
-        if matches!(atom.kind, AtomKind::Newline) {
-            lines.push(start..i);
-            start = i + 1;
-            i = start;
-            x = 0.0;
-            last_break = None;
-            continue;
-        }
-        if atom.brk && i > start {
-            last_break = Some(i);
-        }
-        // 行末不计入因后一原子附加的 `trailing_gap`。
-        if x + (atom.width - atom.trailing_gap) > width + FIT_EPSILON && i > start && !atom.space {
-            // 没有可断处、只能在字与字之间强制断行时，若下一行将以不可拆分的附属原子
-            // （如字素簇、行内代码或双链留白）或行首禁则标点开头，或上一行将以行尾禁则
-            // 开括号结尾，断点向前退至合法位置。
-            let forced = |mut at: usize| -> Option<usize> {
-                while at > start
-                    && (atoms[at].attached
-                        || matches!(atoms[at].kind, AtomKind::Char(c) if no_break_before(c))
-                        || matches!(atoms[at - 1].kind, AtomKind::Char(p) if no_break_after(p)))
-                {
-                    at -= 1;
-                }
-                if at > start {
-                    Some(at)
-                } else if !atoms[i].attached
-                    && ((matches!(atoms[i].kind, AtomKind::Char(c) if no_break_before(c))
-                        && atoms[start..i]
-                            .iter()
-                            .all(|a| matches!(a.kind, AtomKind::Char(c) if no_break_before(c))))
-                        || (matches!(atoms[i].kind, AtomKind::Char(c) if no_break_after(c))
-                            && atoms[start..i]
-                                .iter()
-                                .all(|a| matches!(a.kind, AtomKind::Char(c) if no_break_after(c)))))
-                {
-                    Some(i)
-                } else {
-                    None
-                }
-            };
-            if let Some(at) = last_break.filter(|&b| b > start).or_else(|| forced(i)) {
-                lines.push(start..at);
-                start = at;
-                while start < atoms.len() && atoms[start].space {
-                    start += 1;
-                }
-                i = start;
-                x = 0.0;
-                last_break = None;
-                continue;
-            }
-        }
-        x += atom.width;
-        i += 1;
-    }
-    // 末尾仍带原文落点的显式换行拥有空的下一行，普通自动折行不增加空行。
-    if start < atoms.len()
-        || lines.is_empty()
-        || atoms
-            .last()
-            .is_some_and(|a| matches!(a.kind, AtomKind::Newline) && a.source.is_some())
-    {
-        lines.push(start..atoms.len());
-    }
-    lines
 }
 
 fn is_space(c: char) -> bool {

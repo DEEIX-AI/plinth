@@ -185,7 +185,17 @@ pub(super) fn resolve_layout(
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
     let source = app.preview.markdown.session.parse_serial;
-    let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
+    let mut live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
+    // 组字只覆盖同一正文叶子内的选区。文档的选区方向和历史由确认或取消事件处理。
+    if !app.preedit_at(Focus::Editor).is_empty()
+        && let Some(leaf) = live.as_mut().filter(|l| l.prose && !l.table)
+        && let Some((from, to)) = super::active_live_selection(app, block_selected)
+        && leaf.leaf.start <= from
+        && to <= leaf.leaf.end
+    {
+        leaf.at = from;
+        leaf.preedit_end = Some(to);
+    }
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let active_doc_path = app.editor.active().and_then(|d| d.path.clone());

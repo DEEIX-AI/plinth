@@ -34,7 +34,14 @@ pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> 
 }
 
 /// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
-pub type LiveKey = (usize, Range<usize>, u64, Option<usize>, String);
+pub type LiveKey = (
+    usize,
+    Range<usize>,
+    u64,
+    Option<usize>,
+    String,
+    Option<usize>,
+);
 
 /// 可编辑的预览中光标所在的叶子块（见 [`plinth_markdown::Markdown::leaves`]），该块显示原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +68,8 @@ pub struct LiveLeaf {
     pub blank: bool,
     /// 光标在原文中的字节偏移。
     pub at: usize,
+    /// 同段组字时待替换选区的末尾字节，起点为 at。仅用于排版。
+    pub preedit_end: Option<usize>,
     /// 非正文块中光标位于首行或末行时的行号。
     pub edge: Option<usize>,
 }
@@ -87,6 +96,7 @@ impl LiveLeaf {
             } else {
                 String::new()
             },
+            self.preedit_end,
         )
     }
 }
@@ -591,6 +601,7 @@ impl<'a> SourceBridge<'a> {
             table,
             blank,
             at: caret,
+            preedit_end: None,
             edge,
         })
     }
