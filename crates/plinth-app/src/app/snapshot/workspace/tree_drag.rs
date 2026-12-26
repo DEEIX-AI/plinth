@@ -219,8 +219,8 @@ fn dragging_sidebar_file_and_external_file_onto_pane_edges_splits_writing_worksp
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(right_edge.0, right_edge.1);
     assert!(matches!(
-        app.tree_dragging().and_then(|d| d.editor_drop),
-        Some(crate::app::workspace::tree_drag::TreeEditorDrop::Split {
+        app.panels.drop_plan.as_ref().map(|plan| plan.primary),
+        Some(crate::app::workspace::drop_plan::DropAction::Split {
             axis: plinth_editor::panes::Axis::Row,
             before: false,
             ..
@@ -280,8 +280,8 @@ fn dragging_sidebar_file_and_external_file_onto_pane_edges_splits_writing_worksp
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_move(left_edge.0, left_edge.1);
     assert!(matches!(
-        app.tree_dragging().and_then(|d| d.editor_drop),
-        Some(crate::app::workspace::tree_drag::TreeEditorDrop::Split {
+        app.panels.drop_plan.as_ref().map(|plan| plan.primary),
+        Some(crate::app::workspace::drop_plan::DropAction::Split {
             axis: plinth_editor::panes::Axis::Row,
             before: true,
             ..
@@ -660,6 +660,7 @@ fn sidebar_drag_of_active_doc_and_mixed_folder_selection_executes_editor_plan() 
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     paint(&mut app);
 
+    app.config.markdown_drop_file_action = Some(plinth_config::DropFileAction::InsertLink);
     // 1. Dragging the currently active file onto its own Markdown body inserts a link on release.
     let active_idx = row_of(&app, "active.md");
     let (ax, ay) = tree_row_center(&app, active_idx);
@@ -776,6 +777,94 @@ fn os_drag_preserves_window_origin_on_update_and_forbids_noop_sidebar_drag_back(
     });
     assert_eq!(app.editor.tab_count(), tabs_before);
 
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn project_drop_choice_waits_for_confirmation_and_rechecks_the_selection() {
+    use crate::app::workspace::drop_plan::DropAction;
+
+    let (base, root, mut app) = writing_drag_app("drag-ask");
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    paint(&mut app);
+    let editor = app.layout.editor;
+    let body = (editor.x + editor.w * 0.5, editor.y + editor.h * 0.5);
+    let second = root.join("second.md");
+    app.config.markdown_drop_file_action = None;
+    let body_plan = |app: &App| {
+        app.resolve_drop_plan_at(
+            crate::app::workspace::drop_plan::DropOrigin::External,
+            std::slice::from_ref(&second),
+            body.0,
+            body.1,
+        )
+    };
+    assert_eq!(body_plan(&app).primary, DropAction::Open);
+    app.panels.project_markdown.drop_file_action = Some(plinth_config::DropFileAction::Ask);
+    let original = app.editor.active().unwrap().revision;
+    app.drop_file_at(&second, body.0, body.1);
+    assert!(app.overlays.alert.is_some());
+    assert_eq!(app.editor.active().unwrap().revision, original);
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false,
+    );
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.editor.active().unwrap().revision, original);
+    // A delayed answer must not act on different text.
+    app.drop_file_at(&second, body.0, body.1);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(1);
+    let tab_count = app.editor.tab_count();
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
+    assert_eq!(app.editor.tab_count(), tab_count);
+    assert_ne!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(second.as_path())
+    );
+    // A single decision applies to the whole batch.
+    app.drop_paths_at(
+        &[second.clone(), root.join("folder/sub.md")],
+        body.0,
+        body.1,
+    );
+    paint(&mut app);
+    let insert = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&crate::app::AlertPart::Button(1))
+        .unwrap();
+    app.on_mouse_move(insert.x + insert.w / 2., insert.y + insert.h / 2.);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.alert.is_none());
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.contains("second.md") && text.contains("sub.md"),
+        "{text}"
+    );
+
+    app.drop_file_at(&second, body.0, body.1);
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        false,
+    );
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(second.as_path())
+    );
     let _ = std::fs::remove_dir_all(&base);
 }
 

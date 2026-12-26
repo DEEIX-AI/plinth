@@ -532,6 +532,7 @@ workspace-local-history-count = { $count } 个版本
 workspace-history-author-human = 你
 workspace-history-author-external = 外部程序
 
+workspace-drop-file-ask = 要打开拖入的文件，还是在正文中插入相对链接？
 workspace-drop-file-insert-link = 插入相对链接
 workspace-drop-file-open = 直接打开
 workspace-drop-action-new-tab = 在新标签页打开

@@ -643,6 +643,7 @@ workspace-local-history-count =
 workspace-history-author-human = You
 workspace-history-author-external = External
 
+workspace-drop-file-ask = Open the dropped files or insert relative links?
 workspace-drop-file-insert-link = Insert Relative Link
 workspace-drop-file-open = Open File
 workspace-drop-action-new-tab = Open in New Tab

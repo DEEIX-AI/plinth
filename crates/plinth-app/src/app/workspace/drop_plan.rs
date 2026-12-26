@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use plinth_config::DropFileAction;
 use plinth_editor::panes::{Axis, PaneId};
 use plinth_render::Rect;
 
@@ -16,6 +17,8 @@ pub(crate) enum DropAction {
     OpenNewTab,
     /// 定位/打开（工作区内已有或替换可替换标签）。
     Open,
+    /// 在用户选择前不打开文件或修改正文。
+    Ask,
     /// 作为相对路径链接插入当前编辑中的 Markdown 笔记。
     InsertLink,
     /// 作为图片嵌入当前编辑中的 Markdown 笔记。
@@ -47,7 +50,7 @@ impl DropAction {
             Self::CopyToDir | Self::TerminalPath | Self::InsertText => DragEffect::Copy,
             Self::MoveToDir => DragEffect::Move,
             Self::InsertLink | Self::EmbedImage => DragEffect::Link,
-            Self::OpenNewTab | Self::Open | Self::Split { .. } | Self::HandleFolder => {
+            Self::Ask | Self::OpenNewTab | Self::Open | Self::Split { .. } | Self::HandleFolder => {
                 DragEffect::Generic
             }
             Self::Forbidden => DragEffect::None,
@@ -130,8 +133,8 @@ pub(crate) struct DropContext {
     pub same_as_active_doc: bool,
     /// 当前是否存在可供拆分的标签。
     pub has_splittable_tab: bool,
-    /// 用户是否在配置中显式偏好拖入正文时直接打开（未按插入链接修饰键）。
-    pub prefer_open_on_body: bool,
+    /// 工作区与修饰键覆盖之后的有效策略。
+    pub file_action: DropFileAction,
     /// 是否按住了复制修饰键（`⌥`）。
     pub copy_modifier: bool,
 }
@@ -176,12 +179,12 @@ fn body_choices(ctx: DropContext) -> (Vec<DropAction>, DropAction) {
         if ctx.all_in_workspace && !ctx.same_as_active_doc {
             choices.push(DropAction::Open);
         }
-        let default = if ctx.all_images || !ctx.prefer_open_on_body {
-            insert
-        } else if ctx.all_in_workspace && !ctx.same_as_active_doc {
-            DropAction::Open
-        } else {
-            DropAction::OpenNewTab
+        let default = match ctx.file_action {
+            _ if ctx.all_images => insert,
+            DropFileAction::InsertLink => insert,
+            DropFileAction::Ask => DropAction::Ask,
+            DropFileAction::Open if choices.contains(&DropAction::Open) => DropAction::Open,
+            DropFileAction::Open => DropAction::OpenNewTab,
         };
         return (choices, default);
     }
@@ -239,6 +242,9 @@ pub(crate) fn resolve_drop(
         }
         DropRegion::OptionPill(action) => {
             let (choices, _) = body_choices(ctx);
+            if !choices.contains(&action) {
+                return resolve_drop(origin, DropRegion::Forbidden, ctx, None, None);
+            }
             DropPlan {
                 region,
                 primary: action,
@@ -273,44 +279,28 @@ pub(crate) fn resolve_drop(
                 pane: Some(pane),
             }
         }
-        DropRegion::PaneEdge { pane, axis, before } => {
-            if !ctx.has_dir && ctx.has_splittable_tab {
-                let primary = DropAction::Split { pane, axis, before };
-                DropPlan {
-                    region,
-                    primary,
-                    choices: Vec::new(),
-                    active_choice: None,
-                    os_effect: primary.os_effect(),
-                    hint: Some(primary),
-                    header_line: None,
-                    split_preview,
-                    tree_dir: None,
-                    pane: Some(pane),
-                }
-            } else {
-                let (choices, primary) = body_choices(ctx);
-                DropPlan {
-                    region: DropRegion::PaneBody { pane },
-                    primary,
-                    choices,
-                    active_choice: (!ctx.has_dir).then_some(primary),
-                    os_effect: primary.os_effect(),
-                    hint: Some(primary),
-                    header_line: None,
-                    split_preview: None,
-                    tree_dir: None,
-                    pane: Some(pane),
-                }
-            }
-        }
-        DropRegion::PaneBody { pane } => {
-            let (choices, primary) = body_choices(ctx);
+        DropRegion::PaneEdge { pane, axis, before } if !ctx.has_dir && ctx.has_splittable_tab => {
+            let primary = DropAction::Split { pane, axis, before };
             DropPlan {
                 region,
                 primary,
+                choices: Vec::new(),
+                active_choice: None,
+                os_effect: primary.os_effect(),
+                hint: Some(primary),
+                header_line: None,
+                split_preview,
+                tree_dir: None,
+                pane: Some(pane),
+            }
+        }
+        DropRegion::PaneBody { pane } | DropRegion::PaneEdge { pane, .. } => {
+            let (choices, primary) = body_choices(ctx);
+            DropPlan {
+                region: DropRegion::PaneBody { pane },
+                primary,
+                active_choice: choices.contains(&primary).then_some(primary),
                 choices,
-                active_choice: (!ctx.has_dir).then_some(primary),
                 os_effect: primary.os_effect(),
                 hint: Some(primary),
                 header_line: None,
@@ -496,6 +486,7 @@ mod tests {
     fn markdown_body_offers_insert_new_tab_and_workspace_open_without_tint() {
         let ctx_ext = DropContext {
             can_insert_markdown: true,
+            file_action: DropFileAction::InsertLink,
             ..Default::default()
         };
         let ext = resolve_drop(
@@ -717,7 +708,7 @@ mod tests {
             DropContext {
                 can_insert_markdown: true,
                 all_in_workspace: true,
-                prefer_open_on_body: true,
+                file_action: DropFileAction::Open,
                 ..Default::default()
             },
             None,
@@ -731,7 +722,7 @@ mod tests {
             DropRegion::PaneBody { pane: pane() },
             DropContext {
                 can_insert_markdown: true,
-                prefer_open_on_body: true,
+                file_action: DropFileAction::Open,
                 ..Default::default()
             },
             None,
@@ -747,7 +738,7 @@ mod tests {
                 can_insert_markdown: true,
                 all_in_workspace: true,
                 same_as_active_doc: true,
-                prefer_open_on_body: true,
+                file_action: DropFileAction::Open,
                 ..Default::default()
             },
             None,
@@ -763,7 +754,7 @@ mod tests {
                 can_insert_markdown: true,
                 all_images: true,
                 all_in_workspace: true,
-                prefer_open_on_body: true,
+                file_action: DropFileAction::Open,
                 ..Default::default()
             },
             None,

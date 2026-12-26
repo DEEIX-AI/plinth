@@ -106,6 +106,20 @@ fn a_split_terminal_tab_shows_its_terminals_side_by_side() {
     // 各终端按自己的宽度：前台那个的列数是整块的一半左右。
     assert!(app.terminal_size().cols <= size.cols / 2 + 1);
 
+    // A drop targets the pane under the pointer, including its own paste mode.
+    use crate::app::workspace::drag_bridge::{DragPayload, OsDragEvent};
+    app.handle_os_drag(OsDragEvent::Dropped {
+        pos: (whole.x + 30.0, card.bottom() - 30.0),
+        payload: DragPayload::Text("first\nsecond".to_owned()),
+        from_own_window: false,
+    });
+    assert_eq!(app.terminal.tab().unwrap().id, first);
+    assert!(app.overlays.alert.is_some());
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false,
+    );
+    app.focus_terminal_pane(1);
     click(&mut app, (whole.x + 30.0, card.bottom() - 30.0));
     assert_eq!(app.terminal.tab().unwrap().id, first);
     app.run_action(crate::keymap::Action::NextTerminalPane);

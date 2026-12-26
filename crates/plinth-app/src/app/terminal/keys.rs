@@ -13,20 +13,21 @@ impl App {
     /// 粘贴，可据此自行读取剪贴板中的图片；未开启时不发送任何内容。
     pub(in crate::app) fn terminal_paste(&mut self) {
         let text = self.clipboard_text().unwrap_or_default();
+        self.request_terminal_paste(text);
+    }
+
+    pub(in crate::app) fn request_terminal_paste(&mut self, text: String) {
         let Some(tab) = self.terminal.tab().map(|t| (t.id, t.modes)) else {
             return;
         };
         let (id, modes) = tab;
         if input::paste_needs_confirm(&text, modes) {
             let message = t!("terminal-paste-confirm", count = text.lines().count());
-            if self.window.handle.is_some() {
-                // 没有弹出时不粘贴，并说明原因。
-                let detail = t!("terminal-paste-confirm-detail");
-                self.show_confirm(&message, detail, t!("cmd-paste"), move |ok| {
-                    ok.then(|| super::TerminalEvent::Paste(id, text.clone()).into())
-                });
-                return;
-            }
+            let detail = t!("terminal-paste-confirm-detail");
+            self.show_confirm(&message, detail, t!("cmd-paste"), move |ok| {
+                ok.then(|| super::TerminalEvent::Paste(id, text.clone()).into())
+            });
+            return;
         }
         self.confirmed_terminal_paste(id, text);
     }
