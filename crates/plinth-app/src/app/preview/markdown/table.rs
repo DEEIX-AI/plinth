@@ -45,7 +45,7 @@ impl App {
     }
 
     /// 拖选时纵坐标已按自动滚动后的视口夹紧，不能再截到上一帧可见的行。
-    pub(super) fn table_cell_in(&self, block: usize, x: f32, y: f32) -> Option<(usize, usize)> {
+    pub(super) fn table_cell_in(&self, start: usize, x: f32, y: f32) -> Option<(usize, usize)> {
         if !self.markdown_hits_current() {
             return None;
         }
@@ -53,7 +53,7 @@ impl App {
             .hits
             .markdown_tables
             .iter()
-            .find(|hit| hit.block == block)?;
+            .find(|hit| hit.range.start == start)?;
         let mut hit = hit.clone();
         hit.visible.y = hit.rect.y;
         hit.visible.h = hit.rect.h;
@@ -64,7 +64,7 @@ impl App {
 impl App {
     pub(super) fn press_table_control(
         &mut self,
-        block: usize,
+        start: usize,
         action: plinth_richtext::overlay::TableControl,
         rect: Rect,
     ) {
@@ -85,7 +85,7 @@ impl App {
             .hits
             .markdown_tables
             .iter()
-            .find(|hit| hit.block == block)
+            .find(|hit| hit.range.start == start)
             .cloned()
         else {
             return;
@@ -123,7 +123,7 @@ impl App {
         self.open_context_menu(
             MenuTarget::TableHandle {
                 version,
-                block,
+                block: hit.block,
                 range: hit.range,
                 kind,
             },
@@ -149,16 +149,20 @@ impl App {
         else {
             return false;
         };
-        let Some(ControlHandle::Table { block, action }) = self.hits.control(link_index) else {
+        let Some(ControlHandle::Table {
+            start: byte,
+            action,
+        }) = self.hits.control(link_index)
+        else {
             return false;
         };
-        let block = *block;
+        let byte = *byte;
         let action = *action;
         let Some(hit) = self
             .hits
             .markdown_tables
             .iter()
-            .find(|t| t.block == block)
+            .find(|t| t.range.start == byte)
             .cloned()
         else {
             return false;
@@ -194,7 +198,7 @@ impl App {
             .hits
             .markdown_tables
             .iter()
-            .find(|t| t.block == drag.block);
+            .find(|t| t.range == drag.range);
         drag.update(hit, x, y);
         self.preview.markdown.table_drag = Some(drag);
         self.request_redraw();
@@ -244,7 +248,7 @@ impl App {
             };
             if self.hits.control(drag.link_index)
                 == Some(&ControlHandle::Table {
-                    block: drag.block,
+                    start: drag.range.start,
                     action,
                 })
             {
@@ -254,6 +258,7 @@ impl App {
         }
         let card_origin = self.preview.markdown.table_drag_fx.card_origin(drag.is_row);
         let animate = self.motion_on(plinth_config::Motion::TableDrag);
+        let table_start = drag.range.start;
         let moved = if drag.dest != drag.from {
             let (row, col, op) = if drag.is_row {
                 (drag.from, 0, format!("move-row-to:{}", drag.dest))
@@ -270,6 +275,7 @@ impl App {
                     doc: doc.id,
                     revision: doc.revision,
                     block: drag.block,
+                    table_start,
                     is_row: drag.is_row,
                     dest_index: drag.dest,
                 };
@@ -286,6 +292,7 @@ impl App {
                     doc: drag.doc,
                     revision: drag.revision,
                     block: drag.block,
+                    table_start,
                     is_row: drag.is_row,
                     dest_index: drag.from,
                 },

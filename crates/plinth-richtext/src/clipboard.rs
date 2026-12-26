@@ -33,6 +33,8 @@ pub struct PasteSpot {
     pub after: String,
     /// 上一行是否为空行（或当前就是首行）。
     pub blank_above: bool,
+    /// 空白行已经是列表项内独立的说明段，保留其容器前缀。
+    pub item_paragraph: bool,
 }
 
 impl PasteSpot {
@@ -92,7 +94,18 @@ pub fn prose_spot(
     let end = rope.line_to_byte((end_line + 1).min(rope.len_lines()));
     let after = rope.byte_slice(rope.char_to_byte(to)..end).to_string();
     let blank_above = line == 0 || rope.line(line - 1).to_string().trim().is_empty();
+    let item_paragraph = selection.is_empty()
+        && !before.is_empty()
+        && after.trim().is_empty()
+        && before.trim_matches([' ', '\t', '>']).is_empty()
+        && enter::empty_item_paragraph(
+            &before,
+            crate::commands::lines_above(rope, line)
+                .iter()
+                .map(String::as_str),
+        );
     Some(PasteSpot {
+        item_paragraph,
         before,
         after,
         blank_above,
@@ -410,13 +423,25 @@ fn dedent_common_indent(text: &str) -> String {
     out
 }
 
-/// Normalize pasting a Markdown list onto a blank/continuation line or empty list item so it stays
-/// at level-1 (preserving internal sub-item nesting).
+/// The caret already follows the first margin. Leave EOL conversion to the editor.
+pub(crate) fn continue_with_margin(text: &str, margin: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', &format!("\n{margin}"))
+}
+
+/// Preserve relative nesting at the insertion point, stripping only clipboard indentation.
 pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) -> Option<PastePlan> {
     if !selection.is_empty() || !spot.after.trim().is_empty() || !is_markdown_list_block(content) {
         return None;
     }
     let normalized = dedent_common_indent(content);
+    if spot.item_paragraph {
+        return Some(PastePlan {
+            replace_before: 0,
+            text: continue_with_margin(&normalized, &spot.before),
+        });
+    }
     let whitespace_only_before = spot.before.trim().is_empty() && !spot.before.is_empty();
     let empty_marker_before = enter::list_prefix(&spot.before).is_some_and(|m| {
         spot.before[m.end..].trim().is_empty()
@@ -494,6 +519,9 @@ pub fn plan_paste_html_action(
             .next_back()
             .is_some_and(|line| line.starts_with('|') && line.ends_with('|'))
         && matches!(markdown::parse(body).blocks.last(), Some(Block::Table(..)));
+    if spot.item_paragraph && is_markdown_list_block(body) {
+        return plan_paste_list(Selection::point(0), spot, body);
+    }
     if spot.before.trim().is_empty() && !spot.before.is_empty() && is_markdown_list_block(body) {
         let normalized = dedent_common_indent(&converted.text);
         let text = if spot.blank_above {
@@ -990,6 +1018,7 @@ mod tests {
     fn smart_paste_rewrites_url_tsv_and_html() {
         let rope = Rope::from_str("点击这里");
         let spot = PasteSpot {
+            item_paragraph: false,
             before: String::new(),
             after: String::new(),
             blank_above: true,
@@ -1025,6 +1054,7 @@ mod tests {
     #[test]
     fn paste_list_dedents_mixed_tabs_and_spaces_by_columns() {
         let spot = PasteSpot {
+            item_paragraph: false,
             before: String::new(),
             after: String::new(),
             blank_above: true,
@@ -1037,6 +1067,7 @@ mod tests {
     #[test]
     fn paste_html_does_not_treat_leading_dot_as_ordered_list() {
         let spot = PasteSpot {
+            item_paragraph: false,
             before: "前缀 ".to_owned(),
             after: String::new(),
             blank_above: false,

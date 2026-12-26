@@ -363,3 +363,49 @@ fn invariant_8_cross_block_selection_delete_and_paste() {
         violations.join("\n")
     );
 }
+
+/// Literal interior spaces must advance the caret independently. Ignore
+/// structural indentation, Markdown delimiters and hard-break suffixes.
+#[test]
+fn container_visible_spaces_keep_their_source_positions() {
+    for gap in [" ", "   ", "\u{00a0}", "\u{3000}", "\t", " \u{3000} "] {
+        let body = format!("甲{gap}乙");
+        let source = [
+            format!("# {body}"),
+            format!("## {body}"),
+            format!("正文 {body}"),
+            format!("**{body}**"),
+            format!("~~{body}~~"),
+            format!("`{body}`"),
+            format!("[{body}](https://example.org)"),
+            format!("> {body}"),
+            format!("- {body}"),
+            format!("1. [ ] {body}"),
+            format!("- 外层\n  - {body}"),
+            format!("- 项\n\n  {body}"),
+            format!("| A | B |\n|---|---|\n| {body} | 2 |"),
+            format!("```text\n{body}\n```"),
+            format!("中文🦀{body}English"),
+        ]
+        .join("\n\n");
+        let (app, dir) = live_doc("md-container-spaces", &source);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        for (start, _) in source.match_indices(&body) {
+            let left = start + '甲'.len_utf8();
+            let mut point = layout.caret_point(left).expect("gap start");
+            for (i, ch) in gap.char_indices() {
+                let next = layout
+                    .caret_point(left + i + ch.len_utf8())
+                    .expect("gap end");
+                assert!(
+                    next.0 > point.0 && (next.1 - point.1).abs() < 0.5,
+                    "space {ch:?} around {:?}: {point:?} -> {next:?}",
+                    source[..start].lines().next_back()
+                );
+                point = next;
+            }
+        }
+        assert_eq!(doc_text(&app), source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -812,16 +812,20 @@ pub fn visible_position(
     let line = rope.char_to_line(pos);
     if let Some(leaf) = leaf
         && leaf.table
-        && plinth_markdown::cells::is_delimiter(&crate::mapping::line_text(rope, line))
+        && line == rope.byte_to_line(leaf.leaf.start) + 1
     {
         let clamp_to_header_end = || {
             line.checked_sub(1).and_then(|prev| {
                 let prev_line = crate::mapping::line_text(rope, prev);
-                plinth_markdown::cells::cells(md.parse_options, &prev_line)
-                    .last()
-                    .map(|last| {
-                        rope.line_to_char(prev) + prev_line[..last.content.end].chars().count()
-                    })
+                crate::commands::table_row_cells(
+                    rope,
+                    &leaf.leaf,
+                    md.parse_options,
+                    prev,
+                    &prev_line,
+                )
+                .last()
+                .map(|last| rope.line_to_char(prev) + prev_line[..last.content.end].chars().count())
             })
         };
         if forward {
@@ -830,8 +834,14 @@ pub fn visible_position(
                 let next_line = crate::mapping::line_text(rope, line + 1);
                 if next_byte < leaf.leaf.end
                     && !next_line.trim().is_empty()
-                    && let Some(first) =
-                        plinth_markdown::cells::cells(md.parse_options, &next_line).first()
+                    && let Some(first) = crate::commands::table_row_cells(
+                        rope,
+                        &leaf.leaf,
+                        md.parse_options,
+                        line + 1,
+                        &next_line,
+                    )
+                    .first()
                 {
                     return rope.line_to_char(line + 1)
                         + next_line[..first.content.start].chars().count();
@@ -1061,17 +1071,21 @@ pub fn line_edge_target(
     parse_options: plinth_markdown::ParseOptions,
 ) -> Option<(usize, bool)> {
     let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
-    let (col_left, col_right) = laid.column_bounds();
-    let x = if end {
-        col_right + area_w
+    let mid = y + h / 2.0;
+    let cell = laid.cell_line_range(source, mid);
+    let mut found = if let Some(range) = &cell {
+        if end { range.end } else { range.start }
     } else {
-        col_left - area_w
+        let (col_left, col_right) = laid.column_bounds();
+        let x = if end {
+            col_right + area_w
+        } else {
+            col_left - area_w
+        };
+        laid.source_at(area_y, scroll, x, area_y - scroll + mid)?
     };
-    let screen_top = area_y - scroll;
-    let sy = screen_top + y + h / 2.0;
-    let mut found = laid.source_at(area_y, scroll, x, sy)?;
-    let wrapped = end && row_affinity(laid, found, sy - screen_top);
-    if end && !wrapped {
+    let wrapped = end && row_affinity(laid, found, mid);
+    if end && !wrapped && cell.is_none() {
         let clamped = found.min(rope.len_bytes());
         let line = rope.byte_to_line(clamped);
         let line_start = rope.line_to_byte(line);

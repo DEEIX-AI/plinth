@@ -8,6 +8,19 @@ use super::*;
 pub(super) type Spot = PasteSpot;
 
 impl App {
+    pub(in crate::app) fn fenced_paste_text(&self, text: &str) -> Option<String> {
+        if !text.contains(['\r', '\n']) || !self.markdown_live() || self.caret_in_source_drawer() {
+            return None;
+        }
+        let doc = self.editor.active().filter(|d| !d.has_cursors())?;
+        plinth_richtext::commands::plan_fenced_paste(
+            doc.text().rope()?,
+            &self.live_fenced()?,
+            doc.selection,
+            text,
+        )
+    }
+
     /// 返回 Markdown 中粘贴 `content` 的替换计划；按普通方式粘贴时为 `None`。
     pub(in crate::app) fn markdown_paste_plan(
         &self,
@@ -44,8 +57,7 @@ impl App {
         )
     }
 
-    /// 原样 Markdown 粘贴文本 `content` 时，若目标在空白续行/列表记号上且内容是顶层列表，
-    /// 保持为一级列表而不缩进成二级。
+    /// 原样粘贴列表时保留目标说明段的层级。
     pub(in crate::app) fn markdown_raw_list_paste_plan(
         &self,
         content: &str,
@@ -180,7 +192,9 @@ impl App {
     /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
         if let Some(text) = self.clipboard_text() {
-            let text = if self.prose_spot().is_some() {
+            let text = if let Some(code) = self.fenced_paste_text(&text) {
+                code
+            } else if self.prose_spot().is_some() {
                 clipboard::escape_markdown_plain(&text)
             } else {
                 text

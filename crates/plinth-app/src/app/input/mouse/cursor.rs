@@ -361,7 +361,7 @@ impl App {
             resize_cursor(direction)
         } else if matches!(
             self.pointer.drag,
-            Drag::Markdown(MarkdownDrag::TableColResize)
+            Drag::Markdown(MarkdownDrag::TableColResize { .. })
                 | Drag::Preview(PreviewDrag::BaseColumn { .. })
         ) || matches!(
             self.pointer.hover,

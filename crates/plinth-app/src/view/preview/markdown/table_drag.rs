@@ -25,6 +25,7 @@ pub(super) enum TableItemRole {
 #[derive(Clone, Debug)]
 pub(super) struct TableDragPaintPlan {
     pub(super) block_index: usize,
+    pub(super) item_index: usize,
     pub(super) is_row: bool,
     pub(super) hidden_index: Option<usize>,
     pub(super) glide_index: Option<usize>,
@@ -41,6 +42,7 @@ pub(super) struct TableDragPaintPlan {
 }
 
 struct TableLayoutInfo {
+    item_index: usize,
     table_local: Rect,
     cols: Vec<f32>,
     rows: Vec<f32>,
@@ -53,14 +55,28 @@ struct TableLayoutInfo {
     header_color: Option<Color>,
 }
 
-fn find_table_info(laid: &Laid, block_index: usize) -> Option<TableLayoutInfo> {
+fn find_table_info(
+    md: &crate::app::preview::markdown::MarkdownPreview,
+    laid: &Laid,
+    block_index: usize,
+    table_start: usize,
+) -> Option<TableLayoutInfo> {
     let block = laid.block_at(block_index)?;
+    let block_start = laid.block_range(block_index)?.start;
     let items = block.items();
     let (table_item_idx, table_local, cols, rows) =
         items.iter().enumerate().find_map(|(k, item)| match item {
             Item::Table {
-                rect, cols, rows, ..
-            } => Some((k, *rect, cols.to_vec(), rows.to_vec())),
+                rect,
+                cols,
+                rows,
+                source,
+                ..
+            } if super::items::table_range(md, block_start, *source)
+                .is_some_and(|r| r.start == table_start) =>
+            {
+                Some((k, *rect, cols.to_vec(), rows.to_vec()))
+            }
             _ => None,
         })?;
 
@@ -92,6 +108,7 @@ fn find_table_info(laid: &Laid, block_index: usize) -> Option<TableLayoutInfo> {
     }
 
     Some(TableLayoutInfo {
+        item_index: table_item_idx,
         table_local,
         cols,
         rows,
@@ -188,14 +205,19 @@ pub(super) fn prepare(
         .table_drag
         .as_ref()
         .filter(|d| d.dragging)
-        .map(|d| d.block)
-        .or_else(|| md.table_drag_fx.drop_glide.as_ref().map(|g| g.block));
+        .map(|d| (d.block, d.range.start))
+        .or_else(|| {
+            md.table_drag_fx
+                .drop_glide
+                .as_ref()
+                .map(|g| (g.block, g.table_start))
+        });
 
-    let Some(block_index) = active_block else {
+    let Some((block_index, table_start)) = active_block else {
         md.table_drag_fx.step(None, None, animate);
         return None;
     };
-    let Some(info) = find_table_info(laid, block_index) else {
+    let Some(info) = find_table_info(md, laid, block_index, table_start) else {
         md.table_drag_fx.step(md.table_drag.as_ref(), None, animate);
         return None;
     };
@@ -225,6 +247,7 @@ pub(super) fn prepare(
     if let Some(drag) = md.table_drag.as_ref().filter(|d| d.dragging) {
         return Some(TableDragPaintPlan {
             block_index,
+            item_index: info.item_index,
             is_row: drag.is_row,
             hidden_index: Some(drag.from),
             glide_index: None,
@@ -248,6 +271,7 @@ pub(super) fn prepare(
     }) {
         return Some(TableDragPaintPlan {
             block_index,
+            item_index: info.item_index,
             is_row: glide.is_row,
             hidden_index: None,
             glide_index: Some(glide.dest_index),
@@ -274,6 +298,11 @@ pub(super) fn prepare(
 }
 
 pub(super) fn classify_item(item: &Item, plan: &TableDragPaintPlan) -> TableItemRole {
+    if let Some((x, y)) = item_local_center(item)
+        && !plan.table_local.inset(-1.0, -1.0).contains(x, y)
+    {
+        return TableItemRole::Static;
+    }
     let tw = plan.table_local.w;
     let th = plan.table_local.h;
     match item {
@@ -415,7 +444,7 @@ pub(super) fn draw_floating_card(
         return Some(None);
     };
     let laid = app.preview.markdown.session.layout.as_ref()?;
-    let info = find_table_info(laid, drag.block)?;
+    let info = find_table_info(&app.preview.markdown, laid, drag.block, drag.range.start)?;
     let block = laid.block_at(drag.block)?;
 
     let p = &app.palette;

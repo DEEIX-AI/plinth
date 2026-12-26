@@ -58,7 +58,7 @@ fn empty_nested_task_outdents_after_the_existing_siblings() {
         let source = "- [ ] Parent\n  - [ ] First\n  - Existing\n    - Grandchild\n- [ ] Next\n"
             .replace('\n', ending);
         let expected =
-            "- [ ] Parent\n  - [ ] First\n  - Existing\n    - Grandchild\n- [ ] |\n- [ ] Next\n"
+            "- [ ] Parent\n  - [ ] First\n  - Existing\n    - Grandchild\n\n  |\n- [ ] Next\n"
                 .replace('\n', ending);
         let (mut app, dir) = live_doc(&format!("md-task-outdent-{name}"), &source);
         put_caret(&mut app, "First", true);
@@ -1154,4 +1154,46 @@ fn single_row_selection_unifies_scripts_into_one_rect() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn container_empty_child_survives_reparse_without_reparenting_the_existing_tree() {
+    use plinth_preview::markdown::Block;
+    use winit::keyboard::NamedKey;
+    for eol in ["\n", "\r\n"] {
+        let source = "- 计划\n  - 原子项\n    - 孙项\n- 后项\n".replace('\n', eol);
+        let (mut app, dir) = live_editing_doc("md-container-owner", &source, "计划", |_| {});
+        for key in [NamedKey::Enter, NamedKey::Tab] {
+            named_key(&mut app, key);
+            settle(&mut app);
+        }
+        let typed = doc_text(&app);
+        let parsed = plinth_preview::markdown::parse(&typed);
+        let Block::List(_, items) = &parsed.blocks[0] else {
+            panic!("{typed:?}")
+        };
+        assert!(
+            matches!(items[0].blocks.first(), Some(Block::Paragraph(_))),
+            "{typed:?}"
+        );
+        assert!(
+            matches!(items[0].blocks.last(),Some(Block::List(_,nested)) if nested.len()==2),
+            "{typed:?}"
+        );
+        named_key(&mut app, NamedKey::Backspace);
+        settle(&mut app);
+        app.insert_typed_text("说明".into());
+        named_key(&mut app, NamedKey::Enter);
+        settle(&mut app);
+        for text in ["-", " ", "新增项"] {
+            app.insert_typed_text(text.into());
+        }
+        settle(&mut app);
+        assert_eq!(
+            doc_text(&app),
+            "- 计划\n\n  说明\n\n  - 新增项\n  - 原子项\n    - 孙项\n- 后项\n".replace('\n', eol)
+        );
+        assert_parsed_matches_full(&app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

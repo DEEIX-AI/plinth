@@ -233,8 +233,22 @@ impl Cx<'_, '_> {
         let col_aligns: Vec<Align> = (0..cols)
             .map(|c| aligns.get(c).copied().unwrap_or_default())
             .collect();
+        // A quote can share its parent's list depth. Anchor the table to
+        // its own contents even when it is the only child of a quote.
+        let source = rows
+            .iter()
+            .flatten()
+            .find(|c| !c.map.is_empty())
+            .or_else(|| rows.iter().flatten().next())
+            .map_or(0, |c| c.source as u32);
+        let rel_range = if record_patch {
+            0..u32::MAX
+        } else {
+            source..source
+        };
         out.items.push(Item::Table {
             rect: table_rect,
+            source,
             align: live
                 .as_ref()
                 .map(|(_, c, ..)| aligns.get(*c).copied().unwrap_or_default()),
@@ -242,17 +256,6 @@ impl Cx<'_, '_> {
             cols: widths.clone().into(),
             rows: lines.windows(2).map(|w| w[1] - w[0]).collect(),
         });
-        let rel_range = if env.depth == 0 {
-            0..u32::MAX
-        } else {
-            let s = rows
-                .iter()
-                .flatten()
-                .find(|c| !c.map.is_empty())
-                .or_else(|| rows.iter().flatten().next())
-                .map_or(0, |c| c.source as u32);
-            s..s
-        };
         self.push_source_target(
             out,
             Rect::new(x, y, total.min(width), top - y + 1.0),
@@ -415,7 +418,9 @@ impl Cx<'_, '_> {
                             top + pad_y,
                             w - pad_x * 2.0,
                             Para {
-                                keep_spaces: is_live,
+                                // Parsing already removed the cell padding. Any
+                                // remaining space belongs to the source text.
+                                keep_spaces: true,
                                 ..para(head && r == 0, c)
                             },
                             out,
@@ -465,7 +470,7 @@ impl Cx<'_, '_> {
         let (r, c, range) = self.cell.take()?;
         let raw = self.raw.as_ref()?;
         let segment = raw.block.get(range.clone())?;
-        let trimmed = segment.trim();
+        let trimmed = segment.trim_ascii();
         let rel_caret = raw.caret.saturating_sub(range.start).min(segment.len());
         // 空单元格的原文位置与解析结果一致（左侧 `|` 之后一个空格处），光标进出时不跳动；
         // 有内容时保留光标所及的首尾空格，使在单元格末尾或开头输入空格都能实时推动光标。
@@ -473,13 +478,13 @@ impl Cx<'_, '_> {
             let start = (range.start + 1).min(range.end);
             (start, "")
         } else {
-            let lead = segment.len() - segment.trim_start().len();
-            let trail = segment.trim_end().len();
+            let lead = segment.len() - segment.trim_ascii_start().len();
+            let trail = segment.trim_ascii_end().len();
             let start_rel = lead.min(rel_caret);
             let end_rel = trail.max(rel_caret);
             (range.start + start_rel, &segment[start_rel..end_rel])
         };
-        let cell = (!content.is_empty()).then(|| {
+        let cell = (!content.is_empty() || raw.preedit.is_some()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
             let mut inline = if raw.hide_syntax {
@@ -498,6 +503,9 @@ impl Cx<'_, '_> {
                 )
             };
             inline.source = start;
+            if let Some(selected) = raw.preedit_selection() {
+                inline.hide_preedit_selection(raw.caret, selected);
+            }
             inline
         });
         self.preedit |= cell.is_some() && raw.preedit.is_some();

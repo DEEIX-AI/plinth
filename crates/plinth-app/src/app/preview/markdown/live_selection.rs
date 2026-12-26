@@ -110,7 +110,7 @@ impl App {
                 self.live_caret_source(),
             )
         {
-            let had_active = active.as_ref().is_some_and(|s| s.block == hit.block);
+            let had_active = active.as_ref().is_some_and(|s| s.range == hit.range);
             self.set_table_selection_overlay(next);
             if !had_active && let Some(doc) = self.editor.active_mut() {
                 let p = doc.selection.anchor;
@@ -447,7 +447,7 @@ impl App {
         let drag = drag.clone();
         if drag.unit == SelectionUnit::Character
             && let Some((block, ref range, r0, c0)) = drag.table_anchor
-            && let Some((r1, c1)) = self.table_cell_in(block, x, y)
+            && let Some((r1, c1)) = self.table_cell_in(range.start, x, y)
         {
             if (r1, c1) != (r0, c0) {
                 self.set_table_selection_overlay(super::TableSelection {

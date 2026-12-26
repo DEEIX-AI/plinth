@@ -183,20 +183,21 @@ fn markdown_source_clipboard_preserves_plain_markup_and_replaces_nul() {
 }
 
 #[test]
-fn pasting_copied_list_after_blank_or_continuation_line_stays_level_one() {
-    // 1. After an indented blank continuation line inside a list item, pasting a level-1 list stays level-1.
+fn pasting_a_list_distinguishes_item_paragraphs_from_incidental_spaces() {
+    // An explicit item paragraph owns the entire pasted list.
     let source = "- 第一项\n\n  ";
     let (mut app, dir) = live_doc("md-paste-list-cont", source);
     app.editor.active_mut().unwrap().selection =
         plinth_core::Selection::point(source.chars().count());
     settle(&mut app);
-    app.clipboard.copied = Some("- 粘贴项一\n- 粘贴项二".into());
+    app.clipboard.copied = Some("- 粘贴项一\n- 粘贴项二\n  - 子项".into());
     app.paste();
-    let result = doc_text(&app);
-    assert!(
-        result.contains("\n- 粘贴项一\n- 粘贴项二") && !result.contains("  - 粘贴项一"),
-        "{result:?}"
+    assert_eq!(
+        doc_text(&app),
+        "- 第一项\n\n  - 粘贴项一\n  - 粘贴项二\n    - 子项"
     );
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
 
     // 2. HTML list pasted onto a blank line after a list item also stays level-1.
@@ -385,4 +386,34 @@ fn pasting_web_math_prefers_editable_tex_and_undo_restores_the_note() {
     app.run(plinth_editor::Command::Undo);
     assert_eq!(doc_text(&app), source);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn container_fence_paste_keeps_code_indent_and_following_blocks() {
+    for (before, margin) in [
+        ("- 计划\n\n", "  "),
+        ("", "> "),
+        ("> 1. 计划\n>\n", ">    "),
+        ("", ""),
+    ] {
+        let source = format!(
+            "{before}{margin}```python\n{margin}x = 1\n{margin}```\n\n- 下一条\n\n```js\nlet a = 1;\n```\n"
+        );
+        let (mut app, dir) = live_doc("md-container-fence", &source);
+        put_caret(&mut app, "x = 1", true);
+        assert!(app.markdown_key(
+            &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+            false
+        ));
+        settle(&mut app);
+        let edited = doc_text(&app);
+        app.clipboard.copied = Some("if x:\r\n    print(x)\r\n\r\ny = 2\r\n# 注释".into());
+        app.paste();
+        settle(&mut app);
+        assert_eq!(doc_text(&app),source.replace("x = 1",&format!("x = 1\n{margin}if x:\n{margin}    print(x)\n{margin}\n{margin}y = 2\n{margin}# 注释")));
+        app.run(plinth_editor::Command::Undo);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), edited);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

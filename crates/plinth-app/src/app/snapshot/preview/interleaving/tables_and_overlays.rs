@@ -66,8 +66,8 @@ fn table_handle_release_cannot_click_an_insert_button_at_the_same_index() {
     use plinth_richtext::overlay::{ControlHandle, TableControl};
     let original = "前文\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
     let (mut app, dir) = live_doc("md-table-release", original);
-    let block = app.hits.markdown_tables[0].block;
-    app.preview.markdown.table_hover = Some(TableHover::ColHandle { block, col: 0 });
+    let start = app.hits.markdown_tables[0].range.start;
+    app.preview.markdown.table_hover = Some(TableHover::ColHandle { start, col: 0 });
     paint(&mut app);
     let index = app
         .hits
@@ -77,19 +77,19 @@ fn table_handle_release_cannot_click_an_insert_button_at_the_same_index() {
         .find_map(|(index, (_, hit))| {
             (*hit
                 == crate::app::hits::MarkdownHit::Control(ControlHandle::Table {
-                    block,
+                    start,
                     action: TableControl::Column(0),
                 }))
             .then_some(index)
         })
         .unwrap();
     assert!(app.start_table_handle_drag(index, center(app.hits.markdown_links[index].0)));
-    app.preview.markdown.table_hover = Some(TableHover::InsertCol { block, at: 1 });
+    app.preview.markdown.table_hover = Some(TableHover::InsertCol { start, at: 1 });
     paint(&mut app);
     assert_eq!(
         app.hits.control(index),
         Some(&ControlHandle::Table {
-            block,
+            start,
             action: TableControl::InsertColumn(1)
         })
     );

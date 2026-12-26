@@ -418,7 +418,7 @@ fn backspace_on_the_first_child_opens_the_parent_paragraph() {
         let paragraph = format!("- 计划{eol}{eol}  ");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
             let states = run(&source, "计划", &actions, schedule).states;
-            assert_eq!(states[1].text, format!("- 计划{eol}  - {eol}- 后续"));
+            assert_eq!(states[1].text, format!("- 计划{eol}{eol}  - {eol}- 后续"));
             assert_eq!(states[2].text, format!("{paragraph}{eol}- 后续"));
             assert_eq!(
                 states[2].selection,

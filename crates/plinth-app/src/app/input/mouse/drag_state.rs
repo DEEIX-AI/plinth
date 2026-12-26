@@ -63,7 +63,10 @@ pub(in crate::app) enum MarkdownDrag {
         start: (f32, f32),
         click_count: Option<u8>,
     },
-    TableColResize,
+    TableColResize {
+        /// Keep the press point until motion commits the gesture to resizing.
+        click: Option<(f32, f32)>,
+    },
     TableCells,
     TableHandle,
     BlockHandle,
