@@ -240,7 +240,7 @@ impl WorkspaceHistory {
         read_events(layout).unwrap_or_default().0
     }
 
-    /// 计算文件的历史事件（最新在前）。恢复版本请使用 [Self::visit_file_versions]。
+    /// 计算文件的历史事件（最新在前）。恢复版本请使用 [`Self::visit_file_versions`]。
     pub fn file_events(layout: &WorkspaceLayout, relative: &str) -> Vec<HistoryEvent> {
         let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
             return Vec::new();
