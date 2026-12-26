@@ -524,6 +524,7 @@ impl Setting {
     }
 
     /// 是否属于「同步通道表单」二级页内受当前工作区托管条件约束的输入控件。
+    #[cfg(feature = "experimental-modules")]
     pub const fn is_sync_form_input(self) -> bool {
         matches!(
             self,

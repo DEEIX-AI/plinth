@@ -91,10 +91,13 @@ impl App {
                 enabled: self.export_subpage_can_delete(),
                 role: ButtonKind::Destructive,
             }),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncProfileForm => normal(t!("settings-sync-profile-form-btn"), true),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormSave => {
                 normal(t!("settings-sync-form-save-btn"), self.sync_form_can_edit())
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormRemove => Some(SettingsButtonSpec {
                 label: t!("settings-sync-form-remove-btn"),
                 enabled: self.sync_form_can_edit() && self.sync_form_has_saved_profile(),
@@ -177,14 +180,17 @@ impl App {
                 self.export_subpage_delete();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncProfileForm => {
                 self.open_sync_subpage();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormSave => {
                 self.sync_form_save();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormRemove => {
                 self.sync_form_remove();
                 return;

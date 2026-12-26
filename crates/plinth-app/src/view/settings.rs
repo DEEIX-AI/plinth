@@ -792,8 +792,7 @@ fn draw_row(
                     setting: Some(row.setting),
                     part: None,
                     on,
-                    enabled: !app.setting_dimmed(row.setting)
-                        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                    enabled: !app.setting_dimmed(row.setting),
                 },
                 clip,
             ));
@@ -1170,7 +1169,10 @@ fn draw_field(
 ) -> Option<Rect> {
     let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let font_combo = row.setting.control() == SettingControl::Font;
+    #[cfg(feature = "experimental-modules")]
     let enabled = !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
+    #[cfg(not(feature = "experimental-modules"))]
+    let enabled = true;
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
     let menu_open = app.settings_menu_open(row.setting);
 
@@ -1229,11 +1231,12 @@ fn draw_field(
             app.config.export_pandoc_path.clone(),
             t!("settings-export-pandoc-placeholder"),
         ),
-        Setting::ExportSubpageName
-        | Setting::SyncFormRemoteUrl
+        Setting::ExportSubpageName => app.export_subpage_field_display(),
+        #[cfg(feature = "experimental-modules")]
+        Setting::SyncFormRemoteUrl
         | Setting::SyncFormBucketOrRepo
         | Setting::SyncFormPrefixOrBranch
-        | Setting::SyncFormRegion => app.detail_subpage_field_display(row.setting),
+        | Setting::SyncFormRegion => app.sync_subpage_field_display(row.setting),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
 

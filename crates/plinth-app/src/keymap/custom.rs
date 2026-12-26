@@ -18,6 +18,11 @@ pub struct Custom {
     entries: Vec<(Action, Vec<Keys>)>,
 }
 
+// 实验构建中的快捷键在普通构建中不占用按键，修改其他快捷键时保留原值。
+fn is_disabled_action(id: &str) -> bool {
+    !cfg!(feature = "experimental-modules") && id == "syncWorkspace"
+}
+
 impl Custom {
     /// 读入配置文件中的 `shortcuts`（命令名 → 按键写法），返回改过的键和读入时的问题。
     ///
@@ -35,7 +40,8 @@ impl Custom {
                     | "pasteEditsFromAi"
                     | "markSelectionAsAi"
                     | "clearSelectionAttribution"
-            ) {
+            ) || is_disabled_action(id)
+            {
                 continue;
             }
             let Some(action) = Action::from_id(id) else {
@@ -59,14 +65,13 @@ impl Custom {
         (custom, problems)
     }
 
-    /// 返回写入配置文件的内容：命令名 → `os` 上的按键写法。
-    pub fn to_config(&self, os: Os) -> BTreeMap<String, Vec<String>> {
-        (self.entries.iter())
-            .map(|(action, keys)| {
-                let specs = keys.iter().map(|&(a, b)| binding_spec(a, b, os)).collect();
-                (action.id(), specs)
-            })
-            .collect()
+    /// 写回当前构建的快捷键，保留仅在其他构建中生效的配置。
+    pub fn write_config(&self, os: Os, map: &mut BTreeMap<String, Vec<String>>) {
+        map.retain(|id, _| is_disabled_action(id));
+        map.extend(self.entries.iter().map(|(action, keys)| {
+            let specs = keys.iter().map(|&(a, b)| binding_spec(a, b, os)).collect();
+            (action.id(), specs)
+        }));
     }
 
     /// 是否没有改过任何键。

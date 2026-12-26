@@ -710,6 +710,7 @@ impl App {
             OpenImageSettings => {
                 self.open_settings_page(Some(crate::layout::SettingsPage::Images));
             }
+            #[cfg(feature = "experimental-modules")]
             SyncWorkspace => self.sync_active_workspace(),
             PageSetup => self.open_page_setup(),
             Print => self.print_active_document(),

@@ -30,6 +30,7 @@ pub(super) mod shortcuts;
 mod store;
 mod subpages;
 mod sync_folders;
+#[cfg(feature = "experimental-modules")]
 pub(crate) mod sync_subpage;
 pub(crate) mod theme_studio;
 pub(crate) mod themes;
@@ -140,6 +141,7 @@ pub(crate) struct Registries {
     /// Export preset registry (`export-presets.json`).
     pub(crate) export_presets: plinth_config::ExportPresets,
     /// Per-folder remote sync profile registry (`sync-profiles.json`).
+    #[cfg(feature = "experimental-modules")]
     pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
     /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
     pub(crate) workspaces: plinth_config::WorkspaceRegistry,
@@ -584,6 +586,7 @@ impl App {
             {
                 None
             }
+            #[cfg(feature = "experimental-modules")]
             SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Segment(s, _)
                 if s.is_sync_form_input() && !self.sync_form_can_edit() =>
             {
@@ -643,6 +646,7 @@ impl App {
             }
             Setting::ImageSavePreview | Setting::ImageLinkPreview => self.image_example(setting),
             Setting::SyncStatusOverview => Some(self.sync_status_summary_label()),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormWorkspace => Some(self.sync_form_workspace_label()),
             _ => crate::layout::about_value(setting),
         }

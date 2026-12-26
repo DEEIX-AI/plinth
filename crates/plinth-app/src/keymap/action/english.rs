@@ -64,6 +64,7 @@ impl Action {
             ExportEpub => "Export as EPUB (Pandoc)",
             ExportLatex => "Export as LaTeX (Pandoc)",
             ExportRtf => "Export as RTF (Pandoc)",
+            #[cfg(feature = "experimental-modules")]
             SyncWorkspace => "Sync Workspace Now",
             PageSetup => "Page Setup",
             Print => "Print",
