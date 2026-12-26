@@ -189,7 +189,15 @@ impl App {
         if let Some(raw) = &value {
             self.check_image_location(raw, true)?;
         }
-        Config::save_project_image_folder(root, value.as_deref()).map_err(|e| e.to_string())?;
+        if let Err(error) = Config::save_project_image_folder(root, value.as_deref()) {
+            // The settings may have been published before Git rule maintenance failed.
+            self.refresh_project_markdown();
+            if self.panels.project_image_folder == value {
+                self.store.config_rev += 1;
+                self.settings.snapshots.invalidate_scroll();
+            }
+            return Err(error.to_string());
+        }
         self.panels.project_image_folder = value;
         // Wake the editor window immediately, even when workspace file watching is delayed.
         self.store.config_rev += 1;

@@ -1281,3 +1281,6 @@ settings-template-time-format-desc = Default format for { "{{" }time{ "}}" } and
 settings-open-templates-folder = Templates Directory
 settings-open-templates-folder-desc = Reveal the resolved templates folder in your file manager (creates templates/ if missing).
 settings-open-templates-folder-btn = Open Folder
+sync-project-config-limit = Workspace settings exceed 4 MiB. Sync stopped for { $path }.
+sync-git-history-blocked = Unpublished commits include private .plinth files. Review the outgoing commits before syncing.
+sync-git-target-unclear = Git sync requires a single upstream branch as the push destination.

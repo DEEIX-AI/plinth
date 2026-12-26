@@ -203,10 +203,15 @@ impl WorkspaceHistory {
         let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
             return Ok(());
         };
-        let events = matching_events(read_events(layout, true)?, norm)?;
+        let (events, incomplete) = read_events(layout)?;
+        let events = matching_events(events, norm, incomplete)?;
         let mut cache = HashMap::new();
         let mut remaining = MAX_PREVIEW_BYTES;
-        let mut result = Ok(());
+        let mut result = if incomplete {
+            Err(io::ErrorKind::InvalidData.into())
+        } else {
+            Ok(())
+        };
         let versions = events
             .iter()
             .filter_map(|ev| Some((ev, ev.after_blob.as_deref()?)));
@@ -232,7 +237,7 @@ impl WorkspaceHistory {
 
     /// 兼容旧版只读查询，跳过无效记录。分片无法完整读取或超限时不返回部分日志。
     pub fn load_events(layout: &WorkspaceLayout) -> Vec<HistoryEvent> {
-        read_events(layout, false).unwrap_or_default()
+        read_events(layout).unwrap_or_default().0
     }
 
     /// 计算文件的历史事件（最新在前）。恢复版本请使用 [Self::visit_file_versions]。
@@ -240,7 +245,8 @@ impl WorkspaceHistory {
         let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
             return Vec::new();
         };
-        matching_events(Self::load_events(layout), norm).unwrap_or_default()
+        let (events, incomplete) = read_events(layout).unwrap_or_default();
+        matching_events(events, norm, incomplete).unwrap_or_default()
     }
 }
 
@@ -272,10 +278,11 @@ fn read_text(path: &Path, limit: u64, remaining: &mut u64) -> io::Result<String>
     String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-fn read_events(layout: &WorkspaceLayout, strict: bool) -> io::Result<Vec<HistoryEvent>> {
+fn read_events(layout: &WorkspaceLayout) -> io::Result<(Vec<HistoryEvent>, bool)> {
+    let mut incomplete = false;
     let dir = layout.history_events_dir();
     match legacy_directories(layout, &dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
         other => other?,
     }
     let mut remaining = MAX_LOG_BYTES;
@@ -306,25 +313,45 @@ fn read_events(layout: &WorkspaceLayout, strict: bool) -> io::Result<Vec<History
             if let Some(json) = Json::parse(trimmed)
                 && let Some(ev) = HistoryEvent::from_json(&json)
             {
+                if ev.op == HistoryOp::Rename && ev.from_file.as_deref().is_none_or(str::is_empty) {
+                    incomplete = true;
+                }
                 events.push(ev);
-            } else if strict {
-                return Err(io::ErrorKind::InvalidData.into());
+            } else {
+                incomplete = true;
             }
         }
     }
     // 同设备同毫秒内按日志追加顺序倒排。事件 ID 后缀是随机数，不能用来判定先后。
     events.reverse();
     events.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.device.cmp(&a.device)));
-    Ok(events)
+    Ok((events, incomplete))
 }
 
-fn matching_events(events: Vec<HistoryEvent>, norm: String) -> io::Result<Vec<HistoryEvent>> {
+fn matching_events(
+    events: Vec<HistoryEvent>,
+    norm: String,
+    incomplete: bool,
+) -> io::Result<Vec<HistoryEvent>> {
     // 从当前名字向前追溯。遇到移入就换到旧名，遇到移出则已跨过同名的上一份文件。
     let mut current = norm;
     let mut out = Vec::new();
     for ev in events {
         if ev.op == HistoryOp::Rename {
-            let from = ev.from_file.as_ref().ok_or(io::ErrorKind::InvalidData)?;
+            // With missing records only direct matches are trustworthy. Do not cross
+            // a file or parent-folder rename in either direction.
+            let touches = |name: &str| {
+                current == name
+                    || current
+                        .strip_prefix(name)
+                        .is_some_and(|s| s.starts_with('/'))
+            };
+            let Some(from) = ev.from_file.as_ref().filter(|name| !name.is_empty()) else {
+                break;
+            };
+            if incomplete && (touches(&ev.file) || touches(from)) {
+                break;
+            }
             if current == ev.file {
                 current.clone_from(from);
                 out.push(ev);

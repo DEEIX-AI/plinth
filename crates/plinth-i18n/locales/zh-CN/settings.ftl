@@ -1277,3 +1277,6 @@ settings-template-time-format-desc = 用于 { "{{" }time{ "}}" } 与插入当前
 settings-open-templates-folder = 模板文件夹
 settings-open-templates-folder-desc = 在文件管理器中打开当前模板目录（若不存在则创建 templates/）。
 settings-open-templates-folder-btn = 打开目录
+sync-project-config-limit = 工作区配置超过 4 MiB，已停止同步。请检查 { $path }。
+sync-git-history-blocked = 待推送的提交包含 .plinth 私有文件。请先检查提交历史，再同步。
+sync-git-target-unclear = Git 同步需要将当前分支的上游分支设为唯一推送目标。

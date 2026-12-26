@@ -20,25 +20,23 @@ struct Inventory {
     attribution: Count,
     baselines: Count,
     backups: Count,
+    assets: Count,
     other: Count,
     visited: usize,
     incomplete: bool,
 }
 
 impl Inventory {
-    fn category(&mut self, relative: &Path) -> &mut Count {
-        if relative == Path::new("config.json") || relative == Path::new(".gitignore") {
-            &mut self.settings
-        } else if relative == Path::new("config.json.bak") {
-            &mut self.backups
-        } else if relative.starts_with("history") {
-            &mut self.history
-        } else if relative.starts_with("attribution") {
-            &mut self.attribution
-        } else if relative.starts_with("cache/baselines") {
-            &mut self.baselines
-        } else {
-            &mut self.other
+    fn category(&mut self, path: &Path) -> &mut Count {
+        use plinth_backend::WorkspaceMetadata as Kind;
+        match Kind::classify(path) {
+            Some(Kind::Config | Kind::Ignore) => &mut self.settings,
+            Some(Kind::Backup) => &mut self.backups,
+            Some(Kind::History) => &mut self.history,
+            Some(Kind::Attribution) => &mut self.attribution,
+            Some(Kind::Baselines) => &mut self.baselines,
+            Some(Kind::LegacyAsset) => &mut self.assets,
+            _ => &mut self.other,
         }
     }
 
@@ -52,7 +50,7 @@ impl Inventory {
             }
         };
         if depth > 0 && meta.is_file() && meta.unix.is_none_or(|u| u.nlink == 1) {
-            let count = self.category(path.strip_prefix(WORKSPACE_DIR).unwrap_or(path));
+            let count = self.category(path);
             count.files += 1;
             count.bytes += u128::from(meta.len);
             return;
@@ -91,6 +89,7 @@ pub(super) fn run() -> Result<(), String> {
         ("attribution", &report.attribution),
         ("baselines", &report.baselines),
         ("backups", &report.backups),
+        ("assets", &report.assets),
         ("other", &report.other),
     ] {
         println!("{kind}\t{}\t{}", count.files, count.bytes);

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use plinth_core::percent::encode_link_path;
 
-use super::{MAX_EXPORT_ASSET_BYTES, resolve_local_asset};
+use super::resolve_local_asset;
 use crate::links::{
     WikiNames, WikiResult, normalize_path, path_to_posix, relative_path, wiki_path, with_md_ext,
 };
@@ -34,6 +34,8 @@ pub struct MarkdownBundleResult {
     pub markdown: String,
     /// 须复制到输出目录旁边的本地资源 `(相对目标路径, 源路径)`。
     pub copied_assets: Vec<(String, PathBuf)>,
+    /// A referenced private file was blocked. Do not publish this bundle.
+    pub blocked_metadata: bool,
     /// 已重写的双链/图片引用次数。
     pub rewritten_links: usize,
 }
@@ -46,6 +48,7 @@ struct BundleState<'a> {
     copied_assets: Vec<(String, PathBuf)>,
     /// 第 1 步由 `![[WikiEmbed]]` 改写生成的编码后相对路径，供第 2 步跳过避免二次重复打包。
     staged_wiki_links: HashSet<String>,
+    blocked_metadata: bool,
     rewritten_links: usize,
 }
 
@@ -181,6 +184,7 @@ fn bundle_markdown_with_output(
         used_assets: HashSet::new(),
         copied_assets: Vec::new(),
         staged_wiki_links: HashSet::new(),
+        blocked_metadata: false,
         rewritten_links: 0,
     };
 
@@ -193,6 +197,7 @@ fn bundle_markdown_with_output(
     MarkdownBundleResult {
         markdown: final_md,
         copied_assets: state.copied_assets,
+        blocked_metadata: state.blocked_metadata,
         rewritten_links: state.rewritten_links,
     }
 }
@@ -207,32 +212,11 @@ pub fn write_markdown_bundle(
     out_path: &Path,
     options: &MarkdownExportOptions<'_>,
 ) -> std::io::Result<MarkdownBundleResult> {
-    let mut result = bundle_markdown_with_output(source, options, out_path.parent());
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        plinth_backend::fs::create_dir_all(parent)?;
+    let result = bundle_markdown_with_output(source, options, out_path.parent());
+    if result.blocked_metadata {
+        return Err(super::private_asset_error());
     }
-    plinth_backend::fs::write(out_path, result.markdown.as_bytes())?;
-    let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
-    let mut written_assets = Vec::with_capacity(result.copied_assets.len());
-    for (rel, src) in result.copied_assets {
-        let meta = plinth_backend::fs::metadata(&src)?;
-        if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        let dest = parent.join(&rel);
-        if let Some(dir) = dest.parent() {
-            plinth_backend::fs::create_dir_all(dir)?;
-        }
-        let bytes = plinth_backend::fs::read(&src)?;
-        if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        plinth_backend::fs::write(&dest, &bytes)?;
-        written_assets.push((rel, src));
-    }
-    result.copied_assets = written_assets;
+    super::write_bundle(out_path, result.markdown.as_bytes(), &result.copied_assets)?;
     Ok(result)
 }
 
@@ -301,6 +285,7 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                             state.options.source_dir,
                             state.options.workspace_root,
                             target,
+                            &mut state.blocked_metadata,
                         ) {
                             let rel = stage_asset(
                                 &asset,
@@ -427,9 +412,12 @@ fn rewrite_line_markdown_images(
                     let trimmed_url = url_part.trim_start_matches("./");
                     if state.staged_wiki_links.contains(trimmed_url) {
                         out.push_str(&line[i..i + 2 + bracket_end + 2 + paren_end + 1]);
-                    } else if let Some(asset) =
-                        resolve_local_asset(Some(base_dir), state.options.workspace_root, url_part)
-                    {
+                    } else if let Some(asset) = resolve_local_asset(
+                        Some(base_dir),
+                        state.options.workspace_root,
+                        url_part,
+                        &mut state.blocked_metadata,
+                    ) {
                         let rel = stage_asset(
                             &asset,
                             state.options.assets_dir_name,

@@ -179,6 +179,9 @@ impl WorkspaceLayout {
         let (bytes, version) = if let Some(directory) = &dir
             && let Some(meta) = self.config_meta()?
         {
+            if meta.unix.is_some_and(|m| m.nlink > 1) {
+                return Err(ErrorKind::InvalidInput.into());
+            }
             let (bytes, version) = read_version(&path, meta)?;
             directory.check(&self.plinth_dir())?;
             (bytes, Some(version))
@@ -195,11 +198,21 @@ impl WorkspaceLayout {
             None => self.initialize_metadata()?,
         };
         dir.check(&self.plinth_dir())?;
-        dir.ensure_gitignore(self)?;
+        // Never repair Git rules for an edit that failed to publish.
         if let Some(text) = text {
             dir.publish(&path, version.as_ref(), text.as_bytes())?;
+            dir.ensure_gitignore(self).map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    plinth_i18n::t!("config-project-ignore-failed", error = e.to_string()),
+                )
+            })
+        } else {
+            if let Some(old) = version {
+                old.verify(&path)?;
+            }
+            dir.ensure_gitignore(self)
         }
-        Ok(())
     }
 }
 

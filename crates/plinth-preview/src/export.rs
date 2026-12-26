@@ -80,6 +80,7 @@ pub(crate) fn resolve_local_asset(
     base_dir: Option<&Path>,
     root_dir: Option<&Path>,
     raw_url: &str,
+    blocked: &mut bool,
 ) -> Option<PathBuf> {
     let url = raw_url.trim();
     if url.is_empty() || url.starts_with('#') {
@@ -94,34 +95,181 @@ pub(crate) fn resolve_local_asset(
         return None;
     }
     let rel = Path::new(decoded.as_ref());
+    use plinth_backend::WorkspaceMetadata as Kind;
+    let requested = Kind::classify(rel);
+    // A denied metadata reference must not fall through to the ordinary URL fallback.
+    let deny = |blocked: &mut bool| {
+        *blocked = true;
+        None
+    };
+    if requested.is_some_and(|kind| kind != Kind::LegacyAsset) {
+        return deny(blocked);
+    }
     if rel.is_absolute()
-        || plinth_backend::is_workspace_metadata(rel)
         || rel
             .components()
             .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
     {
+        *blocked |= requested.is_some();
         return None;
     }
-
-    let base = base_dir?;
+    let Some(base) = base_dir else {
+        *blocked |= requested.is_some();
+        return None;
+    };
     if plinth_backend::is_workspace_metadata(base) {
-        return None;
+        return deny(blocked);
     }
-    let base_canon = canonicalize_local(base)?;
+    let Some(base_canon) = canonicalize_local(base) else {
+        *blocked |= requested.is_some();
+        return None;
+    };
     let boundary_canon = root_dir
         .and_then(canonicalize_local)
         .filter(|root| base_canon.starts_with(root))
         .unwrap_or_else(|| base_canon.clone());
-
-    let candidate_canon = canonicalize_local(&base_canon.join(rel))?;
-    if !candidate_canon.starts_with(&boundary_canon)
-        || plinth_backend::is_workspace_metadata(&candidate_canon)
+    let candidate = base_canon.join(rel);
+    let resolved = canonicalize_local(&candidate);
+    if requested.is_some()
+        || resolved
+            .as_deref()
+            .is_some_and(plinth_backend::is_workspace_metadata)
     {
+        // Require an explicit, direct reference. No aliases into or out of private files.
+        if requested != Some(Kind::LegacyAsset)
+            || !resolved.as_deref().is_some_and(|p| {
+                p.starts_with(&boundary_canon) && Kind::classify(p) == Some(Kind::LegacyAsset)
+            })
+            || !legacy_path_is_direct(&candidate, &boundary_canon)
+        {
+            return deny(blocked);
+        }
+        return resolved;
+    }
+    let path = resolved?;
+    if !path.starts_with(&boundary_canon) {
         return None;
     }
-    let meta = plinth_backend::fs::metadata(&candidate_canon).ok()?;
+    let meta = plinth_backend::fs::metadata(&path).ok()?;
     (meta.is_file() && !meta.cloud_placeholder && meta.len <= MAX_EXPORT_ASSET_BYTES)
-        .then_some(candidate_canon)
+        .then_some(path)
+}
+
+fn legacy_path_is_direct(path: &Path, boundary: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(boundary) else {
+        return false;
+    };
+    let mut current = boundary.to_owned();
+    for part in rel.components() {
+        match part {
+            Component::Normal(name) => current.push(name),
+            Component::ParentDir if current != boundary => {
+                current.pop();
+            }
+            _ => return false,
+        }
+        if !plinth_backend::fs::symlink_metadata(&current)
+            .is_ok_and(|m| !m.is_symlink() && !m.cloud_placeholder)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn private_asset_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        plinth_i18n::t!("workspace-export-private-asset").to_owned(),
+    )
+}
+
+/// Only explicitly linked legacy raster images are exportable. Verify the exact
+/// bytes used for both inline HTML and copied files, not a prior read of the path.
+fn read_legacy_image(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use plinth_backend::{WorkspaceMetadata, fs};
+    if WorkspaceMetadata::classify(path) != Some(WorkspaceMetadata::LegacyAsset)
+        || canonicalize_local(path).as_deref() != Some(path)
+    {
+        return Err(private_asset_error());
+    }
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_file()
+        || meta.cloud_placeholder
+        || meta.len > limit
+        || meta.unix.is_some_and(|m| m.nlink != 1)
+    {
+        return Err(private_asset_error());
+    }
+    let mut bytes = Vec::new();
+    fs::read_checked(path, meta, &mut bytes)?;
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let format = match ext.as_str() {
+        "png" => "PNG",
+        "jpg" | "jpeg" => "JPEG",
+        "webp" => "WebP",
+        "gif" => "GIF",
+        _ => return Err(private_asset_error()),
+    };
+    if crate::raster::sniff(&bytes) != Some(format)
+        || crate::raster::probe_dimensions(format, &bytes).is_err()
+        || crate::image::decode_thumbnail(path, &bytes, 1).is_err()
+    {
+        return Err(private_asset_error());
+    }
+    Ok(bytes)
+}
+
+fn asset_bytes(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    if plinth_backend::is_workspace_metadata(path) {
+        return read_legacy_image(path, limit);
+    }
+    let meta = plinth_backend::fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.cloud_placeholder || meta.len > limit {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Vec::new();
+    plinth_backend::fs::read_checked(path, meta, &mut bytes)?;
+    Ok(bytes)
+}
+
+// Publish the document only after its resources have been verified and written.
+fn write_bundle(out: &Path, document: &[u8], assets: &[(String, PathBuf)]) -> std::io::Result<()> {
+    use plinth_backend::fs;
+    // Validate all legacy bytes before replacing any existing sidecar. Only
+    // legacy references consume this budget, ordinary exports still stream per file.
+    let mut remaining = MAX_EXPORT_ASSET_BYTES;
+    let mut legacy = std::collections::HashMap::new();
+    for (_, src) in assets {
+        if plinth_backend::is_workspace_metadata(src) && !legacy.contains_key(src) {
+            let bytes = read_legacy_image(src, remaining)?;
+            remaining -= bytes.len() as u64;
+            legacy.insert(src, bytes);
+        }
+    }
+    let parent = out.parent().unwrap_or_else(|| Path::new(""));
+    if !parent.as_os_str().is_empty() {
+        fs::create_dir_all(parent)?;
+    }
+    for (rel, src) in assets {
+        let ordinary;
+        let bytes = if let Some(bytes) = legacy.get(src) {
+            bytes
+        } else {
+            ordinary = asset_bytes(src, MAX_EXPORT_ASSET_BYTES)?;
+            &ordinary
+        };
+        let dest = parent.join(rel);
+        if let Some(dir) = dest.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(dest, bytes)?;
+    }
+    fs::write(out, document)
 }
 
 pub(crate) use plinth_core::percent::decode as percent_decode;

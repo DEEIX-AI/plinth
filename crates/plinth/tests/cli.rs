@@ -171,7 +171,8 @@ fn inspect_workspace_counts_only_metadata_without_opening_a_window_or_writing_st
             "attribution\t1\t4",
             "baselines\t1\t8",
             "backups\t1\t6",
-            "other\t1\t7",
+            "assets\t1\t7",
+            "other\t0\t0",
             "total\t8\t40",
         ]
     );

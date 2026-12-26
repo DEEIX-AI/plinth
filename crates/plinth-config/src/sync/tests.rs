@@ -486,3 +486,35 @@ fn metadata_cannot_become_a_sync_root() {
         check(&alias);
     }
 }
+
+#[test]
+fn sync_rejects_oversized_project_settings_in_both_directions() {
+    use super::{MemoryStore, RemoteStore};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    let state = dir.path().join("state");
+    let store = MemoryStore::default();
+    let run = || sync_workspace(&root, &state, &store, None, SyncConflictPolicy::AutoMerge);
+    let path = root.join("nested/.plinth/config.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes = format!("{{}}{}", " ".repeat(crate::workspace::CONFIG_LIMIT));
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(run().is_err());
+    assert!(store.get_object("manifest.json").unwrap().is_none());
+    std::fs::write(&path, "{}").unwrap();
+    let manifest = format!(
+        r#"{{"version":1,"files":{{"nested/.plinth/config.json":{{"blobHash":"{}","size":{},"modifiedUnix":1}}}}}}"#,
+        sha256_hex(bytes.as_bytes()),
+        bytes.len()
+    );
+    store
+        .put_object("manifest.json", manifest.as_bytes(), None)
+        .unwrap();
+    let err = run().unwrap_err();
+    assert!(err.contains("4 MiB"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    assert_eq!(
+        store.get_object("manifest.json").unwrap().unwrap().0,
+        manifest.as_bytes()
+    );
+}

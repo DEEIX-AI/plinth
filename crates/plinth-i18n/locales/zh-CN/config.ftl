@@ -85,3 +85,4 @@ config-ui-density-invalid = { $name } 的值只能是 "compact" 或 "comfortable
 config-outline-side-invalid = { $name } 的值只能是 "left" 或 "right"，已忽略
 config-status-bar-mode-invalid = { $name } 的值只能是 "hidden"、"bar" 或 "floating"，已忽略
 config-text-direction-invalid = { $name } 的值只能是 "auto"、"ltr" 或 "rtl"，已忽略
+config-project-ignore-failed = 工作区设置已保存，但未能更新 .plinth/.gitignore。{ $error }

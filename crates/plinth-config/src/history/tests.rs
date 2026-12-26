@@ -121,3 +121,25 @@ fn legacy_history_rejects_linked_logs_and_objects() {
     symlink(&target, layout.history_events_dir().join("log.jsonl")).unwrap();
     assert!(WorkspaceHistory::visit_file_versions(&layout, "note.md", |_, _| panic!()).is_err());
 }
+
+#[test]
+fn legacy_history_warning_preserves_direct_versions_without_crossing_uncertain_renames() {
+    let (_root, layout) = workspace();
+    let hash = store(&layout, "content");
+    let log = layout.history_events_dir().join("device.jsonl");
+    let old = edit(1, "old.md", &hash);
+    let rename = r#"{"v":1,"id":"2","ts":2,"at":"date","device":"d","file":"note.md","op":"rename","fromFile":"old.md"}"#;
+    let current = edit(3, "note.md", &hash);
+    for body in [
+        format!("{current}\ninvalid\n"),
+        format!("{old}\n{rename}\n{current}\ninvalid\n"),
+    ] {
+        fs::write(&log, &body).unwrap();
+        let mut shown = Vec::new();
+        let result =
+            WorkspaceHistory::visit_file_versions(&layout, "note.md", |e, _| shown.push(e.ts));
+        assert!(result.is_err());
+        assert_eq!(shown, [3]);
+        assert_eq!(fs::read_to_string(&log).unwrap(), body);
+    }
+}

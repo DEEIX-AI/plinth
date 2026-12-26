@@ -339,3 +339,26 @@ fn oversized_project_update_is_rejected_before_any_workspace_write() {
     assert!(!issues.is_empty());
     assert!(crate::Config::save_project_image_name(root.path(), Some("photo")).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn rejected_project_updates_never_create_or_upgrade_ignore_rules() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    std::fs::create_dir(layout.plinth_dir()).unwrap();
+    std::fs::write(layout.config_path(), "{}").unwrap();
+    std::fs::hard_link(layout.config_path(), root.path().join("peer")).unwrap();
+    for rules in [None, Some(V1_GITIGNORE)] {
+        if let Some(text) = rules {
+            std::fs::write(layout.gitignore_path(), text).unwrap();
+        }
+        assert!(crate::Config::save_project_image_folder(root.path(), Some("media")).is_err());
+        assert_eq!(
+            std::fs::read_to_string(layout.gitignore_path())
+                .ok()
+                .as_deref(),
+            rules
+        );
+        assert_eq!(std::fs::read(root.path().join("peer")).unwrap(), b"{}");
+    }
+}
