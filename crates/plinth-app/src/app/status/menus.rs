@@ -86,6 +86,25 @@ impl App {
         }
     }
 
+    /// 目录属于这台设备，展开菜单只读内存，不检查磁盘或解析工作区路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    fn recovery_menu(&self) -> MenuEntry {
+        let mut items = vec![
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed),
+                !self.history.closed.is_empty(),
+            ),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::RecoverDrafts, true),
+            MenuEntry::Item(MenuCommand::RecoverFiles, true),
+        ];
+        // 已停用的同步通道也可能留下待找回的副本。
+        if !self.registries.sync_profiles.profiles.is_empty() {
+            items.push(MenuEntry::Item(MenuCommand::RecoverSync, true));
+        }
+        MenuEntry::Submenu(t!("workspace-status-recovery").to_owned(), None, items)
+    }
+
     /// 构建状态栏各可点击条目对应的弹出菜单条目。
     pub(in crate::app) fn status_menu_entries(
         &self,
@@ -139,10 +158,13 @@ impl App {
                     doc.path.is_some(),
                 ));
                 #[cfg(not(target_arch = "wasm32"))]
-                entries.push(MenuEntry::Item(
-                    MenuCommand::StatusRevealFile,
-                    doc.path.is_some(),
-                ));
+                {
+                    entries.push(self.recovery_menu());
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::StatusRevealFile,
+                        doc.path.is_some(),
+                    ));
+                }
                 entries.push(MenuEntry::Item(
                     MenuCommand::StatusToggleReadOnly,
                     doc.title.is_none(),
@@ -318,13 +340,23 @@ impl App {
                 let Some(doc) = self.editor.active() else {
                     return String::new();
                 };
-                if doc.path.is_none() {
-                    t!("workspace-status-save-unsaved-local").to_owned()
-                } else if doc.is_dirty() {
-                    t!("workspace-status-save-unsaved-title").to_owned()
-                } else {
-                    t!("workspace-status-save-saved-title").to_owned()
+                if self.saving(doc.id) {
+                    return t!("workspace-status-saving").to_owned();
                 }
+                if doc.is_deleted_on_disk() {
+                    return t!("workspace-deleted-banner", name = doc.name());
+                }
+                if doc.in_conflict() {
+                    return t!("workspace-status-save-conflict").to_owned();
+                }
+                match (doc.path.is_some(), self.draft_backed_up(doc)) {
+                    (false, true) => t!("workspace-status-save-backed-up-local"),
+                    (false, false) => t!("workspace-status-save-unsaved-local"),
+                    (true, true) => t!("workspace-status-save-backed-up"),
+                    (true, false) if doc.is_dirty() => t!("workspace-status-save-unsaved-title"),
+                    (true, false) => t!("workspace-status-save-saved-title"),
+                }
+                .to_owned()
             }
             6 => self
                 .editor
@@ -366,6 +398,26 @@ impl App {
                 if let Some(h) = headings.get(i) {
                     self.jump_to_markdown_heading(h.line, h.col, h.name.chars().count());
                 }
+                true
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed) => {
+                self.reopen_closed();
+                true
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RecoverDrafts => {
+                self.open_discarded_drafts_dir();
+                true
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RecoverFiles => {
+                self.open_recovery_folder(plinth_config::files::FILE_RECOVERY);
+                true
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RecoverSync => {
+                self.open_recovery_folder(plinth_config::files::SYNC_RECOVERY);
                 true
             }
             MenuCommand::StatusOpenHistory => {

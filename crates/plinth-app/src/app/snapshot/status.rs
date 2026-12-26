@@ -390,6 +390,26 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         app.status_menu_label(MenuCommand::StatusInfo(9))
             .is_some_and(|label| label.detail.is_some())
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use crate::app::input::context_menu::MenuEntry;
+        let target = &app.overlays.context_menu.as_ref().unwrap().target;
+        let entries = app.status_menu_entries(target).unwrap();
+        assert!(entries.contains(&MenuEntry::Item(MenuCommand::StatusOpenHistory, true)));
+        let recovery = entries
+            .iter()
+            .find_map(|entry| match entry {
+                MenuEntry::Submenu(_, _, items)
+                    if items.contains(&MenuEntry::Item(MenuCommand::RecoverDrafts, true)) =>
+                {
+                    Some(items)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(recovery.contains(&MenuEntry::Item(MenuCommand::RecoverFiles, true)));
+        assert!(!recovery.contains(&MenuEntry::Item(MenuCommand::RecoverSync, true)));
+    }
     app.run_menu_command(MenuCommand::StatusToggleReadOnly);
     assert!(app.editor.active().unwrap().is_locked());
     assert!(app.editor.active().unwrap().readonly_reason().is_some());
