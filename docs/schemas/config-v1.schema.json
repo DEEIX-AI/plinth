@@ -95,9 +95,14 @@
           "type": "string"
         },
         "lineNumbers": {
-          "default": true,
-          "description": "Show line numbers in the source editor gutter. 源码编辑区显示行号。",
-          "type": "boolean"
+          "default": "sparse",
+          "description": "Line numbers in the source editor gutter: sparse (default, reveals on hover in Markdown source), all, or off (booleans true/false also accepted). 源码编辑区行号显示策略：sparse（默认，Markdown 源码稀疏显示并在悬停时显影）、all（逐行）或 off（关闭），兼容布尔值。",
+          "enum": [
+            "sparse",
+            "all",
+            "off"
+          ],
+          "type": "string"
         },
         "minimap": {
           "default": false,
@@ -189,7 +194,7 @@
           "type": "boolean"
         },
         "wordWrap": {
-          "default": false,
+          "default": true,
           "description": "Soft-wrap long lines to the editor viewport width. 自动换行显示长行。",
           "type": "boolean"
         }

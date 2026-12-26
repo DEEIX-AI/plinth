@@ -226,6 +226,77 @@ impl App {
             .unwrap_or(self.theme_variant().style.line_height)
     }
 
+    /// 当前是否处于写作工作区的全宽 Markdown 源码模式（启用居中阅读栏、稀疏行号与舒适行距）。
+    pub(crate) fn writing_markdown_source(&self) -> bool {
+        self.writing_workspace()
+            && self.editor.active().is_some_and(|doc| {
+                doc.shows_text()
+                    && doc.diff.is_none()
+                    && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                    && doc.preview_mode() == plinth_editor::PreviewMode::Source
+            })
+    }
+
+    /// 文档 `doc` 是否启用 Markdown 源码语法降噪与行内/块级字形增强（含全宽源码与分栏左侧）。
+    pub(crate) fn markdown_source_styled(&self, doc: &plinth_editor::Document) -> bool {
+        self.writing_workspace()
+            && doc.diff.is_none()
+            && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+    }
+
+    /// 返回当前文本编辑区的有效行高（逻辑像素）。
+    ///
+    /// 写作工作区全宽 Markdown 源码模式下适度放宽行高以提升长文可读性，其余视图保持
+    /// `self.fonts.line_height` 不变。
+    pub(crate) fn editor_line_height(&self) -> f32 {
+        if self.writing_markdown_source() {
+            let ratio = self.markdown_line_height().clamp(1.72, 2.0);
+            (self.fonts.code * ratio)
+                .round()
+                .max(self.fonts.line_height)
+        } else {
+            self.fonts.line_height
+        }
+    }
+
+    /// 当前源码编辑区的行号显示模式（默认稀疏显示并在悬停行号栏时显影）。
+    pub(crate) fn line_numbers_mode(&self) -> plinth_config::LineNumbers {
+        self.config.line_numbers.unwrap_or_default()
+    }
+
+    /// 设置源码编辑区行号显示模式并写回配置。
+    pub(in crate::app) fn set_line_numbers_mode(&mut self, mode: plinth_config::LineNumbers) {
+        self.config.line_numbers = Some(mode);
+        self.motion.gutter_hover_fade = None;
+        self.motion.gutter_hover_line = None;
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 在开启（默认稀疏）与关闭之间切换源码行号显示。
+    pub(in crate::app) fn toggle_line_numbers(&mut self) {
+        let next = if self.line_numbers_mode() == plinth_config::LineNumbers::Off {
+            plinth_config::LineNumbers::Sparse
+        } else {
+            plinth_config::LineNumbers::Off
+        };
+        self.set_line_numbers_mode(next);
+    }
+
+    /// 返回当前文本编辑区行级背景带（当前行高亮、跳转脉冲、代码块/Frontmatter 卡片、粘滞悬停）
+    /// 的水平与垂直边界，全宽 Markdown 源码模式下收窄至居中阅读栏。
+    pub(crate) fn editor_row_band(&self, y: f32, height: f32) -> Rect {
+        let editor = self.layout.editor;
+        if self.writing_markdown_source() {
+            let left = (self.layout.text.x - 4.0).max(editor.x + 6.0);
+            let right = (self.layout.text.right() - SCROLLBAR_HIT + 6.0).min(editor.right() - 6.0);
+            Rect::new(left, y, (right - left).max(0.0), height)
+        } else {
+            Rect::new(editor.x + 6.0, y, (editor.w - 12.0).max(0.0), height)
+        }
+    }
+
     pub(crate) fn markdown_column(&self, area: Rect) -> crate::layout::ReadingColumn {
         crate::layout::ReadingColumn::compute(
             area,
@@ -293,6 +364,9 @@ impl App {
     /// 设置 Markdown 行高并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_line_height(&mut self, value: Option<f32>) {
         self.config.markdown_line_height = value;
+        if self.writing_markdown_source() {
+            self.clamp_scroll();
+        }
         self.save_config();
         self.request_redraw();
     }
@@ -316,6 +390,9 @@ impl App {
     pub(in crate::app) fn set_markdown_content_width(&mut self, value: Option<u16>) {
         self.config.markdown_content_width = value;
         self.config.markdown_text_width = None;
+        if self.writing_markdown_source() {
+            self.relayout();
+        }
         self.save_config();
         self.request_redraw();
     }
@@ -324,6 +401,9 @@ impl App {
     pub(in crate::app) fn set_markdown_text_width(&mut self, width: plinth_config::TextWidth) {
         self.config.markdown_content_width = None;
         self.config.markdown_text_width = Some(width);
+        if self.writing_markdown_source() {
+            self.relayout();
+        }
         self.save_config();
         self.request_redraw();
     }

@@ -130,7 +130,7 @@ pub(super) fn draw_wrapped_selection(
         app.metrics.cell,
         doc.tab_width(app.editor.tab_width),
         app.layout.text,
-        app.fonts.line_height,
+        app.editor_line_height(),
     );
     // 屏幕上从上到下的每一段：（y，选中部分的 x 范围）。
     let mut rows: Vec<(f32, Option<(f32, f32)>)> = Vec::new();
@@ -361,7 +361,7 @@ pub(super) fn draw_selection(
             radius(covers(below, x1 - 1.0)),
             radius(covers(below, x0 + 1.0)),
         ];
-        let rect = Rect::new(x0, row_y(line), x1 - x0, app.fonts.line_height);
+        let rect = Rect::new(x0, row_y(line), x1 - x0, app.editor_line_height());
         frame.rect_corners(rect, color, radii, clip);
     }
 }
@@ -379,8 +379,9 @@ pub(in crate::view) fn draw_caret(
     let (cell, tab_width) = (app.metrics.cell, app.editor.active_tab_width());
     let preedit = app.preedit_at(Focus::Editor);
 
+    let lh = app.editor_line_height();
     if preedit.is_empty() {
-        let target = Rect::new(x, y, 2.0, app.fonts.line_height);
+        let target = Rect::new(x, y, 2.0, lh);
         let drawn = app.drawn_caret(target);
         caret_bar(app, frame, drawn.x, drawn.y, clip);
         return target;
@@ -389,12 +390,7 @@ pub(in crate::view) fn draw_caret(
     let chars: Vec<char> = preedit.chars().collect();
     let cells = loose_cells(&chars, tab_width);
     let width = cells.iter().sum::<usize>() as f32 * cell;
-    frame.rect_clipped(
-        Rect::new(x, y, width, app.fonts.line_height),
-        p.editor_bg,
-        0.0,
-        clip,
-    );
+    frame.rect_clipped(Rect::new(x, y, width, lh), p.editor_bg, 0.0, clip);
     let mut px = x;
     let font = (FontKind::Mono, app.fonts.code, cell);
     // emoji 序列随首字符整体绘制；`joined` 之前的字符已经绘制。
@@ -419,12 +415,12 @@ pub(in crate::view) fn draw_caret(
     if app.ime.prefix(preedit).len() < preedit.len() {
         caret_bar(app, frame, caret_x, y, clip);
     }
-    Rect::new(caret_x, y, 2.0, app.fonts.line_height)
+    Rect::new(caret_x, y, 2.0, lh)
 }
 
 /// 在一行的顶边 `y` 处、横坐标 `x` 绘制一道光标竖线；处于闪烁周期的熄灭阶段时不绘制。
 pub(in crate::view) fn caret_bar(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, clip: Rect) {
-    let bar = Rect::new(x.round(), y + 1.0, 2.0, app.fonts.line_height - 2.0);
+    let bar = Rect::new(x.round(), y + 1.0, 2.0, app.editor_line_height() - 2.0);
     if app.hardware_caret_eligible()
         && frame.push_hardware_caret(bar.intersect(clip), app.palette.caret, 1.0)
     {

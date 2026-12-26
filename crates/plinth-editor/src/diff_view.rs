@@ -483,7 +483,7 @@ impl DiffView {
         };
         match self.wrap {
             Some((width, tab_width)) if line < text.len_lines() => {
-                line_breaks(text, line, width, tab_width, MAX_LINE_CHARS)
+                line_breaks(text, line, width, tab_width, MAX_LINE_CHARS, false)
             }
             _ => Breaks::default(),
         }

@@ -351,7 +351,21 @@ impl Config {
             |name| t!("config-render-whitespace-invalid", name = name)
         ),
         bool_field!("diffInline", diff_inline),
-        bool_field!("lineNumbers", line_numbers),
+        Field {
+            key: "lineNumbers",
+            read: |config, value, name, problems| {
+                config.line_numbers = match value {
+                    Json::String(s) => LineNumbers::ALL.iter().copied().find(|v| v.name() == s),
+                    Json::Bool(true) => Some(LineNumbers::All),
+                    Json::Bool(false) => Some(LineNumbers::Off),
+                    _ => None,
+                };
+                if config.line_numbers.is_none() {
+                    problems.push(t!("config-line-numbers-invalid", name = name));
+                }
+            },
+            write: |config| config.line_numbers.map(|v| Json::String(v.name().into())),
+        },
         bool_field!("statusBar", status_bar),
         bool_field!("restoreWindow", restore_window),
     ];

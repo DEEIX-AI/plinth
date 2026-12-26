@@ -455,7 +455,11 @@ impl App {
         self.request_redraw();
 
         let visible = self.visible_lines() as f64;
-        let (bar, text, lh) = (self.layout.search, self.layout.text, self.fonts.line_height);
+        let (bar, text, lh) = (
+            self.layout.search,
+            self.layout.text,
+            self.editor_line_height(),
+        );
         let (tab_width, cell) = (self.editor.active_tab_width(), self.metrics.cell);
         let Some(doc) = self.editor.active_mut() else {
             return;

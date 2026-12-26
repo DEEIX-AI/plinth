@@ -34,7 +34,10 @@ impl Screen<'_> {
             folded_hits,
             long_hits,
             ime_cursor,
+            md_overlay,
+            callout_alert,
         } = scratch;
+        let callout_alert = *callout_alert;
         let (text_rect, lh) = (self.text_rect, self.lh);
         // 第一段的顶边和基线按 `f64` 计算（见 `Screen::line_y`），基线的算法同 `baseline_in`。
         let y = self.line_y(line);
@@ -149,6 +152,7 @@ impl Screen<'_> {
                 .max(0.0);
             colored = colored.min(shown as usize + 1);
         }
+        let state_before = *state;
         if first_col < colored {
             let (doc, language) = (self.doc, self.language);
             let next =
@@ -167,8 +171,120 @@ impl Screen<'_> {
         } else {
             tokens.clear();
         }
+        let state_after = *state;
+        if self.markdown_styled {
+            use super::super::markdown_source::{
+                BLOCK_BAND_RADIUS, BandKind, FrontmatterLine, OverlayContext, TableLineRole,
+                is_table_delimiter_chars, pill_rect,
+            };
+            let frontmatter = self.frontmatter_end.and_then(|end| {
+                if line == 0 {
+                    Some(FrontmatterLine::Opening)
+                } else if line == end {
+                    Some(FrontmatterLine::Closing)
+                } else if line < end {
+                    Some(FrontmatterLine::Body)
+                } else {
+                    None
+                }
+            });
+            let is_caret_line =
+                line == self.caret_line || self.extra_carets.iter().any(|c| c.0 == line);
+            let table = if let Some(t) = self.active_table
+                && (t.header_line..=t.end_line).contains(&line)
+            {
+                Some(TableLineRole::Active {
+                    is_header: line == t.header_line,
+                    is_caret_row: line == self.caret_line,
+                    active_col: t.active_col,
+                })
+            } else if first_col == 0
+                && chars.contains(&'|')
+                && line + 1 < self.doc.text().line_count()
+                && is_table_delimiter_chars(
+                    self.doc
+                        .text()
+                        .line_prefix(line + 1, MAX_LINE_BYTES)
+                        .slice()
+                        .chars(),
+                )
+            {
+                Some(TableLineRole::Header)
+            } else {
+                None
+            };
+            super::super::markdown_source::build_overlay(
+                md_overlay,
+                super::super::markdown_source::OverlayInput {
+                    chars,
+                    tokens,
+                    state_before,
+                    state_after,
+                    palette: &self.app.palette,
+                    colors: &self.app.theme_variant().colors,
+                    ctx: OverlayContext {
+                        frontmatter,
+                        callout_alert,
+                        col_offset: first_col,
+                        is_caret_line,
+                        table,
+                    },
+                },
+            );
+            if let Some((band_color, kind)) = md_overlay.block_band {
+                let band_h = row.breaks.rows() as f32 * self.lh;
+                let band = self.app.editor_row_band(row.y, band_h);
+                let r = BLOCK_BAND_RADIUS;
+                let radii = match kind {
+                    BandKind::Top => [r, r, 0.0, 0.0],
+                    BandKind::Middle => [0.0; 4],
+                    BandKind::Bottom => [0.0, 0.0, r, r],
+                    BandKind::Single => [r; 4],
+                };
+                frame.rect_corners(band, band_color, radii, self.editor);
+            }
+            for &(a, b, color, radius) in &md_overlay.bg_spans {
+                self.spans(
+                    &row,
+                    row.line_start + a,
+                    row.line_start + b,
+                    &mut |top, x0, x1| {
+                        let rect = pill_rect(top, x0, x1, self.lh);
+                        frame.rect_clipped(rect, color, radius, self.text_rect);
+                    },
+                );
+            }
+            if !md_overlay.quote_bars.is_empty() {
+                let bar_h = row.breaks.rows() as f32 * self.lh;
+                for &(col, bar_color) in &md_overlay.quote_bars {
+                    let (_, x) = self.place(&row, row.line_start + col);
+                    let bar = Rect::new(x.round() - 5.0, row.y, 2.0, bar_h);
+                    frame.rect_clipped(bar, bar_color, 0.0, self.text_rect);
+                }
+            }
+        } else {
+            md_overlay.clear();
+        }
         self.draw_whitespace(frame, &row);
-        let cells = self.draw_content(frame, &row, tokens);
+        let overrides = if self.markdown_styled {
+            md_overlay.cells_slice()
+        } else {
+            &[]
+        };
+        let cells = self.draw_content(frame, &row, tokens, overrides);
+        if self.markdown_styled {
+            for &(a, b, color) in &md_overlay.strike_spans {
+                self.spans(
+                    &row,
+                    row.line_start + a,
+                    row.line_start + b,
+                    &mut |top, x0, x1| {
+                        let rect = super::super::markdown_source::strike_rect(top, x0, x1, self.lh);
+                        frame.rect_clipped(rect, color, 0.0, self.text_rect);
+                    },
+                );
+            }
+        }
         self.draw_tail(frame, &row, cells, (folded_hits, long_hits));
         self.draw_carets(frame, &row, ime_cursor);
     }
@@ -355,7 +471,13 @@ impl Screen<'_> {
     }
 
     /// 绘制文字，`tokens` 是本行的高亮结果；返回最后一段绘制到的单元格数。
-    fn draw_content(&self, frame: &mut Frame<'_>, row: &Row<'_>, tokens: &[Token]) -> usize {
+    fn draw_content(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        tokens: &[Token],
+        overrides: &[Option<super::super::markdown_source::CellStyle>],
+    ) -> usize {
         let (app, origin_x, tab_width, text_rect) =
             (self.app, self.origin_x, self.tab_width, self.text_rect);
         let (chars, breaks) = (row.chars, &row.breaks);
@@ -394,6 +516,7 @@ impl Screen<'_> {
                     (chars, range, tokens),
                     (origin_x, breaks.indent_of(part), base, tab_width),
                     &dimmed,
+                    overrides,
                     text_rect,
                 );
             }
@@ -415,6 +538,7 @@ impl Screen<'_> {
                     (chars, 0..chars.len(), tokens),
                     (row.x0, row.base, row.baseline, tab_width),
                     &dimmed,
+                    overrides,
                     text_rect,
                 ),
                 None => super::super::glyphs::draw_glyphs_dimmed(
@@ -423,6 +547,7 @@ impl Screen<'_> {
                     (chars, tokens),
                     (row.x0, row.baseline, tab_width),
                     &dimmed,
+                    overrides,
                     text_rect,
                 ),
             }
@@ -527,7 +652,7 @@ impl Screen<'_> {
         // 折叠行之后绘制一个含三个点的圆角小块，点击后展开。
         if row.collapsed && row.ends {
             let x = (origin_x + (cells + 1) as f32 * self.cell).round();
-            let chip = Rect::new(x, tail_y + 3.0, 22.0, app.fonts.line_height - 6.0);
+            let chip = Rect::new(x, tail_y + 3.0, 22.0, self.lh - 6.0);
             frame.rect_clipped(chip, p.selected_inactive, 4.0, text_rect);
             if app.pointer.hover == Hover::Editor(EditorHover::Folded(row.line)) {
                 frame.rect_clipped(chip, p.hover_fill(), 4.0, text_rect);

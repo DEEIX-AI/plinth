@@ -552,6 +552,19 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             body,
         );
     }
+    if let Some(reset) = layout.source_diff_reset
+        && reset.bottom() >= body.y
+        && reset.y <= body.bottom()
+    {
+        widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-source-diff-reset"),
+            !app.source_diff_is_default(),
+            body,
+        );
+    }
     for &group in &layout.groups {
         widgets::card_surface(frame, p, group, body);
     }

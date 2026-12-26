@@ -524,6 +524,8 @@ fn word_wrap_folds_long_lines_to_the_editor_width() {
     let filler = "x\n".repeat(60);
     std::fs::write(&path, format!("first\n{long}\nlast\n{filler}")).unwrap();
     let mut app = app_with(&path, false);
+    app.config.word_wrap = Some(false);
+    app.relayout();
     paint(&mut app);
     assert_eq!(app.row_count(), 64);
 
@@ -582,7 +584,8 @@ fn wrapped_long_lines_cut_inside_a_character_draw_every_part() {
     let count = plinth_editor::LARGE_FILE as usize / line.len() + 2;
     std::fs::write(&path, line.repeat(count)).unwrap();
     let mut app = app_with(&path, false);
-    app.run_action(Action::ToggleWordWrap);
+    app.config.word_wrap = Some(true);
+    app.relayout();
     paint(&mut app);
     let doc = app.editor.active().unwrap();
     assert!(doc.is_large() && doc.is_wrapping());

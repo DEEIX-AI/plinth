@@ -15,11 +15,12 @@ pub(super) fn measure_line(
     width: usize,
     tab_width: usize,
     limit: usize,
+    markdown: bool,
 ) -> (Breaks, usize) {
     let content = text.line_content(line);
     let slice = content.slice();
     let len = slice.len_chars();
-    let breaks = breaks_of(len, || slice.chars(), width, tab_width, limit);
+    let breaks = breaks_of(len, || slice.chars(), width, tab_width, limit, markdown);
     (breaks, len.min(limit))
 }
 
@@ -35,6 +36,7 @@ pub(crate) fn wrapped_lines(
     width: usize,
     tab_width: usize,
     limits: Limits<'_>,
+    markdown: bool,
 ) -> WrapRows {
     let mut rows = WrapRows::default();
     if lines.start >= text.line_count() {
@@ -61,12 +63,17 @@ pub(crate) fn wrapped_lines(
             }
         };
         let (mut count, mut stops) = (1, Vec::new());
-        let indent = wrap::each_break(text, width, tab_width, |start| {
+        let mut push_stop = |start| {
             if whole && count % ROW_STRIDE == 0 {
                 stops.push(start);
             }
             count += 1;
-        });
+        };
+        let indent = if markdown {
+            wrap::each_break_markdown(text, width, tab_width, &mut push_stop)
+        } else {
+            wrap::each_break(text, width, tab_width, &mut push_stop)
+        };
         if count > 1 {
             rows.extra.push((line, count - 1));
         }
@@ -90,6 +97,8 @@ pub struct WrapKey {
     width: usize,
     /// 一个 Tab 的显示宽度（显示列）。
     tab_width: usize,
+    /// 是否按 Markdown 语法启用悬挂缩进。
+    markdown: bool,
     /// 开始计算时的文档版本号。
     revision: u64,
 }
@@ -114,7 +123,10 @@ impl WrapJob {
     /// 各份共用同一份文本，按位置读取，互不影响。单线程实测每 MB 文本约需 4 ms（含解码）。
     pub fn run(self) -> WrapResult {
         let WrapKey {
-            width, tab_width, ..
+            width,
+            tab_width,
+            markdown,
+            ..
         } = self.key;
         let lines = self.text.line_count();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -133,7 +145,7 @@ impl WrapJob {
         let text = std::sync::Arc::new(self.text);
         let pieces = crate::background::split(count, threads, move |i| {
             let range = bounds[i]..bounds[i + 1];
-            wrapped_lines(&*text, range, width, tab_width, WHOLE)
+            wrapped_lines(&*text, range, width, tab_width, WHOLE, markdown)
         });
         let mut rows = WrapRows::default();
         for piece in pieces {
@@ -209,8 +221,8 @@ impl LineWindow {
     }
 }
 
-/// 行内窗口缓存的键：（行号，版本号，断行宽度，Tab 宽度，第一块，最后一块）。
-pub(crate) type WindowKey = (usize, u64, usize, usize, usize, usize);
+/// 行内窗口缓存的键：（行号，版本号，断行宽度，Tab 宽度，是否 Markdown 悬挂缩进，第一块，最后一块）。
+pub(crate) type WindowKey = (usize, u64, usize, usize, bool, usize, usize);
 
 impl Document {
     /// 设置自动换行并在需要时重新计算，返回设置后是否换行。
@@ -222,10 +234,11 @@ impl Document {
     /// 原先未换行时暂不换行，可由 [`Document::preview_wrap`] 预先断开屏幕上的行。
     pub fn ensure_wrap(&mut self, width: Option<usize>, tab_width: usize) -> bool {
         let width = width.filter(|_| self.shows_text() && self.columns(tab_width).is_none());
+        let markdown = self.preview_kind() == Some(crate::PreviewKind::Markdown);
         let fresh = match (self.folds.wrap(), width) {
             (None, None) => true,
             (Some(w), Some(width)) => {
-                let same = w.width == width && w.tab_width == tab_width;
+                let same = w.width == width && w.tab_width == tab_width && w.markdown == markdown;
                 !w.partial && same && w.revision == self.revision
             }
             _ => false,
@@ -236,6 +249,7 @@ impl Document {
             self.wrap_wanted = Some(WrapKey {
                 width,
                 tab_width,
+                markdown,
                 revision: self.revision,
             });
         } else {
@@ -245,8 +259,13 @@ impl Document {
                 base: self.wrap_limit(),
                 whole: Some(&self.whole),
             };
-            self.folds
-                .set_wrap(&self.text, width.map(|w| (w, tab_width)), limits, revision);
+            self.folds.set_wrap(
+                &self.text,
+                width.map(|w| (w, tab_width)),
+                limits,
+                markdown,
+                revision,
+            );
         }
         self.is_wrapping()
     }
@@ -283,6 +302,7 @@ impl Document {
             width: result.key.width,
             tab_width: result.key.tab_width,
             limit: self.wrap_limit(),
+            markdown: result.key.markdown,
             extra: result.rows.extra,
             long: result.rows.long,
             partial: false,
@@ -302,7 +322,8 @@ impl Document {
             return false;
         };
         let same = |w: &Wrap| {
-            (w.width, w.tab_width, w.revision) == (key.width, key.tab_width, key.revision)
+            (w.width, w.tab_width, w.markdown, w.revision)
+                == (key.width, key.tab_width, key.markdown, key.revision)
         };
         if self.folds.wrap().is_some_and(|w| !w.partial || same(w)) {
             return false;
@@ -314,7 +335,14 @@ impl Document {
             if shown >= rows {
                 break;
             }
-            let part = wrapped_lines(&self.text, line..line + 1, key.width, key.tab_width, WHOLE);
+            let part = wrapped_lines(
+                &self.text,
+                line..line + 1,
+                key.width,
+                key.tab_width,
+                WHOLE,
+                key.markdown,
+            );
             shown += 1 + part.extra.first().map_or(0, |&(_, extra)| extra);
             preview.extra.extend(part.extra);
             preview.long.extend(part.long);
@@ -323,6 +351,7 @@ impl Document {
             width: key.width,
             tab_width: key.tab_width,
             limit: self.wrap_limit(),
+            markdown: key.markdown,
             extra: preview.extra,
             long: preview.long,
             partial: true,
@@ -359,7 +388,15 @@ impl Document {
         let blocks = stops.len();
         let last = (parts.end.max(parts.start + 1) - 1) / ROW_STRIDE;
         let (first, last) = ((parts.start / ROW_STRIDE).min(blocks), last.min(blocks));
-        let key = (line, self.revision, wrap.width, wrap.tab_width, first, last);
+        let key = (
+            line,
+            self.revision,
+            wrap.width,
+            wrap.tab_width,
+            wrap.markdown,
+            first,
+            last,
+        );
         let mut cache = self
             .windows
             .lock()
@@ -384,6 +421,7 @@ impl Document {
             Some(long) if first > 0 => {
                 wrap::breaks_from(&chars, wrap.width, wrap.tab_width, long.indent)
             }
+            _ if wrap.markdown => wrap::breaks_markdown(&chars, wrap.width, wrap.tab_width),
             _ => wrap::breaks(&chars, wrap.width, wrap.tab_width),
         };
         let window = Arc::new(LineWindow {
@@ -480,15 +518,21 @@ impl Document {
         let (text, count) = (&self.text, self.text.line_count());
         match self.folds.wrap() {
             Some(w) if w.revision == self.revision && !w.breaks_line(line) => Breaks::default(),
-            Some(w) if w.revision == self.revision && line < count => {
-                line_breaks(text, line, w.width, w.tab_width, self.wrap_limit_of(line))
-            }
+            Some(w) if w.revision == self.revision && line < count => line_breaks(
+                text,
+                line,
+                w.width,
+                w.tab_width,
+                self.wrap_limit_of(line),
+                w.markdown,
+            ),
             Some(w) if line < count => line_breaks(
                 text,
                 line,
                 w.width,
                 w.tab_width,
                 w.limit.min(MAX_LINE_CHARS),
+                w.markdown,
             ),
             _ => Breaks::default(),
         }

@@ -837,6 +837,19 @@ impl App {
             && !self.pointer.hover.has_tooltip();
         let prev_hover = self.pointer.hover;
         self.pointer.hover = hover;
+        let was_gutter = prev_hover == Hover::Editor(EditorHover::Gutter);
+        let is_gutter = hover == Hover::Editor(EditorHover::Gutter);
+        if was_gutter != is_gutter {
+            if self.writing_markdown_source()
+                && self.line_numbers_mode() == plinth_config::LineNumbers::Sparse
+            {
+                self.motion.gutter_hover_fade =
+                    self.clock(animation::MOTION_BASE).map(|c| (is_gutter, c));
+            }
+            if !is_gutter {
+                self.motion.gutter_hover_line = None;
+            }
+        }
 
         if hover.has_tooltip() && is_warm {
             // 已展示或刚离开提示不久时直接切换到新按钮的提示，无需重新等待停留延迟。

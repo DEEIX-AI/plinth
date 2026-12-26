@@ -198,6 +198,8 @@ impl App {
                 picker_pill: Default::default(),
                 popup_pill: Default::default(),
                 sidebar_pill: Default::default(),
+                gutter_hover_fade: None,
+                gutter_hover_line: None,
             },
             release_notes: Default::default(),
             key_path: Default::default(),

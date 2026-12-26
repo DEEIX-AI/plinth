@@ -555,7 +555,7 @@ impl WheelSnapshot {
                 app.terminal.tab().map_or(0.0, |t| t.scroll_position().0),
                 app.terminal.strip.scroll,
             ),
-            line_heights: (app.fonts.line_height, app.fonts.terminal_line_height),
+            line_heights: (app.editor_line_height(), app.fonts.terminal_line_height),
             terminal_active_alt: matches!(target, ScrollTarget::Terminal)
                 && app.terminal.tab().is_some_and(|t| {
                     t.modes.has(plinth_pty::protocol::Modes::ALT_SCREEN)

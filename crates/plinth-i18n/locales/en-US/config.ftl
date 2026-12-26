@@ -12,6 +12,7 @@ config-project-unsupported-key = Ignored { $key }. Project settings support form
 
 config-theme-invalid = { $name } must be auto, dark, or light; ignored
 config-render-whitespace-invalid = { $name } must be none, selection, trailing, or all; ignored
+config-line-numbers-invalid = { $name } must be sparse, all, off, or a boolean; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
 config-startup-behavior-invalid = { $name } must be "new-file", "restore-folders", or "restore-files-and-folders"; ignored
 config-external-file-open-invalid = { $name } must be "standalone", "new-tab", or "new-window"; ignored

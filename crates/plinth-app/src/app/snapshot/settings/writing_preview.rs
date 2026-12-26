@@ -222,7 +222,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
         for (page, count) in [
-            (SettingsPage::Editor, 20),
+            (SettingsPage::Editor, 21),
             (SettingsPage::Markdown, 25),
             (SettingsPage::Files, 1),
             (SettingsPage::Workspaces, 4),

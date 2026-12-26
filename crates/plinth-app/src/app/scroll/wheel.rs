@@ -271,12 +271,12 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         {
-            (self.metrics.cell * 3.0, self.fonts.line_height * 3.0)
+            (self.metrics.cell * 3.0, self.editor_line_height() * 3.0)
         }
         #[cfg(windows)]
         {
             let (rows, chars) = crate::windows::wheel_scroll_amounts();
-            let line = self.fonts.line_height;
+            let line = self.editor_line_height();
             let page = (self.layout.text.h - line).max(line);
             let y = rows.map_or(page, |rows| rows as f32 / WHEEL_LINES * WHEEL_NOTCH);
             (chars as f32 * self.metrics.cell, y)

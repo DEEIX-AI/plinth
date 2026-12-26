@@ -21,10 +21,11 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
     };
 
     let (p, layout) = (&app.palette.clone(), app.layout);
-    let scroll = (doc.scroll_line * f64::from(app.fonts.line_height)) as f32;
+    let lh = app.editor_line_height();
+    let scroll = (doc.scroll_line * f64::from(lh)) as f32;
     let owner = doc.id.0;
     let total = doc.row_count();
-    let content = editor_content_height(total, layout.editor.h, app.fonts.line_height);
+    let content = editor_content_height(total, layout.editor.h, lh);
     let track = layout.editor;
     let ruler = Ruler::new(track, total);
 

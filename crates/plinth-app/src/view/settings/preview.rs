@@ -4,6 +4,7 @@ mod actions;
 mod diff;
 mod document;
 mod files;
+mod line_numbers;
 mod motion;
 mod window;
 mod workspace;
@@ -148,6 +149,7 @@ fn draw_panel(
         Scene::Clipboard(sample) => actions::clipboard(app, frame, card, sample, &moment),
         Scene::Files(sample) => files::draw(app, frame, card, sample, &moment),
         Scene::Diff(sample) => diff::draw(app, frame, card, sample, &moment),
+        Scene::LineNumbers => line_numbers::draw(app, frame, card, &moment),
         Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),
         Scene::Link => actions::link(app, frame, card, &moment),
         Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),

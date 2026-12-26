@@ -42,8 +42,11 @@ impl App {
                 return;
             }
             match doc.preview_kind() {
-                Some(PreviewKind::Markdown) if doc.preview_mode() != PreviewMode::Preview => {
-                    app.set_preview_mode(PreviewMode::Preview);
+                Some(PreviewKind::Markdown) => {
+                    let preferred = app.preferred_markdown_mode();
+                    if doc.preview_mode() != preferred {
+                        app.set_preview_mode(preferred);
+                    }
                 }
                 Some(
                     PreviewKind::Svg

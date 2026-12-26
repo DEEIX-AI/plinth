@@ -73,6 +73,16 @@ const MAX_INDENT_SHARE: usize = 2;
 ///
 /// `chars` 含制表符且 `tab_width` 为 0 时 panic。
 pub fn breaks(chars: &[char], width: usize, tab_width: usize) -> Breaks {
+    breaks_inner(chars, width, tab_width, false)
+}
+
+/// 按 `width` 个显示列把 Markdown 行 `chars` 断开：列表项、任务列表和引用行的续行
+/// 自动悬挂缩进至正文起始列（超出 `width / MAX_INDENT_SHARE` 时退回行首缩进）。
+pub fn breaks_markdown(chars: &[char], width: usize, tab_width: usize) -> Breaks {
+    breaks_inner(chars, width, tab_width, true)
+}
+
+fn breaks_inner(chars: &[char], width: usize, tab_width: usize, markdown: bool) -> Breaks {
     let width = width.max(1);
     // 整行放得下时无需分段，返回 `Breaks::default()`（缩进记为 0）。调用方通常已测量过行宽，
     // 此处仍测量到超出行宽为止，使结果不依赖调用方的判断；该测量的代价不超过一段的宽度。
@@ -89,14 +99,9 @@ pub fn breaks(chars: &[char], width: usize, tab_width: usize) -> Breaks {
     }
 
     let lead = chars.iter().take_while(|&&c| c == ' ' || c == '\t').count();
-    let lead_cells = chars[..lead]
-        .iter()
-        .fold(0, |cell, &c| cell + char_cells(c, cell, tab_width));
-    let indent = if lead_cells * MAX_INDENT_SHARE <= width {
-        lead_cells
-    } else {
-        0
-    };
+    let indent = continuation_indent(chars.len(), lead, width, tab_width, markdown, |idx| {
+        chars.get(idx).filter(|c| c.is_ascii()).map(|&c| c as u8)
+    });
 
     let mut out = Breaks {
         starts: Vec::new(),
@@ -105,6 +110,82 @@ pub fn breaks(chars: &[char], width: usize, tab_width: usize) -> Breaks {
     };
     cut_rows(chars, Some(lead), width, tab_width, &mut out);
     out
+}
+
+/// 计算折行后第 2 段起的缩进宽度（显示列）：普通代码沿用行首空白缩进；Markdown 模式下
+/// 识别引用 `>`、列表 `-`/`*`/`+`/`1.`/`1)` 和任务 `[ ]`/`[x]` 前缀作为悬挂缩进。
+fn continuation_indent(
+    len: usize,
+    lead: usize,
+    width: usize,
+    tab_width: usize,
+    markdown: bool,
+    ascii_at: impl Fn(usize) -> Option<u8>,
+) -> usize {
+    let cells_to = |end: usize| {
+        (0..end).fold(0, |cell, idx| {
+            let c = ascii_at(idx).map_or(' ', char::from);
+            cell + char_cells(c, cell, tab_width)
+        })
+    };
+    if markdown && let Some(prefix_end) = markdown_hanging_prefix_len(len, lead, &ascii_at) {
+        let hanging = cells_to(prefix_end);
+        if hanging * MAX_INDENT_SHARE <= width {
+            return hanging;
+        }
+    }
+    let lead_cells = cells_to(lead);
+    if lead_cells * MAX_INDENT_SHARE <= width {
+        lead_cells
+    } else {
+        0
+    }
+}
+
+/// 返回 Markdown 引用/列表/任务前缀后的正文起始索引（字符/字节下标，因前缀全为 ASCII）。
+fn markdown_hanging_prefix_len(
+    len: usize,
+    lead: usize,
+    ascii_at: &impl Fn(usize) -> Option<u8>,
+) -> Option<usize> {
+    let is_space = |b: u8| matches!(b, b' ' | b'\t');
+    let skip_spaces = |mut pos: usize| {
+        while ascii_at(pos).is_some_and(is_space) {
+            pos += 1;
+        }
+        pos
+    };
+    let mut i = lead;
+    let mut matched = false;
+    while ascii_at(i) == Some(b'>') {
+        matched = true;
+        i = skip_spaces(i + 1);
+    }
+    let marker_end = match ascii_at(i) {
+        Some(b'-' | b'*' | b'+') => Some(i + 1),
+        Some(b) if b.is_ascii_digit() => {
+            let mut digits = i;
+            while ascii_at(digits).is_some_and(|d| d.is_ascii_digit()) {
+                digits += 1;
+            }
+            (digits - i <= 9 && matches!(ascii_at(digits), Some(b'.' | b')'))).then_some(digits + 1)
+        }
+        _ => None,
+    };
+    if let Some(end) = marker_end
+        && ascii_at(end).is_some_and(is_space)
+    {
+        matched = true;
+        i = skip_spaces(end);
+        if ascii_at(i) == Some(b'[')
+            && matches!(ascii_at(i + 1), Some(b' ' | b'x' | b'X'))
+            && ascii_at(i + 2) == Some(b']')
+            && ascii_at(i + 3).is_some_and(is_space)
+        {
+            i = skip_spaces(i + 3);
+        }
+    }
+    (matched && i < len).then_some(i)
 }
 
 /// 按 `width` 个显示列把一行中部的字符 `chars` 断开，返回分段结果，位置相对 `chars` 的开头。
@@ -164,10 +245,25 @@ fn cut_rows(chars: &[char], lead: Option<usize>, width: usize, tab_width: usize,
 /// # Panics
 ///
 /// `text` 含制表符且 `tab_width` 为 0 时 panic。
-pub fn each_break(
+pub fn each_break(text: &str, width: usize, tab_width: usize, each: impl FnMut(usize)) -> usize {
+    each_break_inner(text, width, tab_width, false, each)
+}
+
+/// 同 [`each_break`]，Markdown 模式下对列表项、任务列表和引用行启用悬挂缩进。
+pub fn each_break_markdown(
     text: &str,
     width: usize,
     tab_width: usize,
+    each: impl FnMut(usize),
+) -> usize {
+    each_break_inner(text, width, tab_width, true, each)
+}
+
+fn each_break_inner(
+    text: &str,
+    width: usize,
+    tab_width: usize,
+    markdown: bool,
     mut each: impl FnMut(usize),
 ) -> usize {
     let width = width.max(1);
@@ -187,14 +283,9 @@ pub fn each_break(
 
     let blank = |b: &&u8| matches!(**b, b' ' | b'\t');
     let lead = bytes.iter().take_while(blank).count();
-    let lead_cells = bytes[..lead].iter().fold(0, |cell, &b| {
-        cell + char_cells(char::from(b), cell, tab_width)
+    let indent = continuation_indent(bytes.len(), lead, width, tab_width, markdown, |idx| {
+        bytes.get(idx).filter(|b| b.is_ascii()).copied()
     });
-    let indent = if lead_cells * MAX_INDENT_SHARE <= width {
-        lead_cells
-    } else {
-        0
-    };
 
     // 当前段开头的字节偏移和字符序号。
     let (mut at, mut col) = (0, 0);

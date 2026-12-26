@@ -126,6 +126,10 @@ impl App {
                 plinth_config::MathAlign::Center => 0,
                 plinth_config::MathAlign::Left => 1,
             },
+            Setting::LineNumbers => plinth_config::LineNumbers::ALL
+                .iter()
+                .position(|&m| m == self.line_numbers_mode())
+                .unwrap_or(0),
             Setting::ImageSyntax => usize::from(self.config.markdown_image_html == Some(true)),
             Setting::ImageAlt => usize::from(self.config.markdown_image_empty_alt == Some(true)),
             Setting::ImageInsertAction => plinth_config::ImageInsertAction::ALL
@@ -418,6 +422,11 @@ impl App {
                 self.save_config();
                 self.relayout();
                 self.request_redraw();
+            }
+            Setting::LineNumbers => {
+                if let Some(&mode) = plinth_config::LineNumbers::ALL.get(index) {
+                    self.set_line_numbers_mode(mode);
+                }
             }
             _ => {}
         }

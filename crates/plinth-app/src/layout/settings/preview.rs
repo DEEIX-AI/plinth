@@ -18,6 +18,7 @@ pub(crate) enum PreviewExample {
     Clipboard(&'static str),
     Files,
     Diff,
+    LineNumbers,
     Workspace,
     Motion(Option<plinth_config::Motion>),
     Bullets(&'static str),
@@ -68,6 +69,7 @@ impl Setting {
             | Self::TabBarMode => Workspace,
             Self::FirstLineIndent => Typography(t!("settings-demo-page")),
             Self::DiffInline => Diff,
+            Self::LineNumbers => LineNumbers,
             Self::MarkdownDropFileAction
             | Self::CompactFolders
             | Self::AutoUpdateLinksOnRename
@@ -194,6 +196,7 @@ impl SettingsLayout {
             | Setting::ImageAskName
             | Setting::ImageName
             | Setting::DiffInline => 144.0,
+            Setting::LineNumbers => 148.0,
             Setting::ImageInsertAction | Setting::ImageLocalizeRemote => 138.0,
             Setting::ImageRelativePath | Setting::ImageEscapeUrl => 106.0,
             _ => 82.0,

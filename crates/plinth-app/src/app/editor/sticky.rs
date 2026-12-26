@@ -144,7 +144,7 @@ impl App {
         };
 
         // 位置按屏幕上的显示行计算，已折叠的行不占位置。
-        let line_height = self.fonts.line_height;
+        let line_height = self.editor_line_height();
         let first_row = scroll.floor();
         place_sticky_rows(&cache.scopes, line_height, |last| {
             (first_row + last as f64 - scroll) as f32 * line_height
@@ -178,7 +178,13 @@ impl App {
         {
             return None;
         }
-        let line_height = self.fonts.line_height;
+        let line_height = self.editor_line_height();
+        if self.writing_markdown_source() {
+            let band = self.editor_row_band(text.y, line_height);
+            if x < band.x || x > band.right() {
+                return None;
+            }
+        }
         // 上移的内层与外层重叠时外层绘制在上面，因此从外层到内层查找，先匹配的即为最上层。
         self.hits
             .sticky

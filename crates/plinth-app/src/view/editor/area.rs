@@ -35,16 +35,15 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         crate::app::scroll::swap_scroll_line(doc, &mut m.scroll);
     }
     let motion_ref = motion.as_ref();
-    let hidden = motion_ref.map_or(0.0, |m| m.hidden(app.fonts.line_height));
+    let lh = app.editor_line_height();
+    let hidden = motion_ref.map_or(0.0, |m| m.hidden(lh));
 
     // `scroll_line` 以显示行计；折叠隐藏的行不显示，因此屏幕上显示的是文件中若干段连续的行。
     let scroll = app.editor_view_line(&app.editor.documents[index]);
     let doc = &mut app.editor.documents[index];
     let first_row = scroll.floor().max(0.0) as usize;
     // 动画中变化的行仅收起了一部分，因此下方额外绘制与这些行数量相同的行。
-    let rows = (layout.text.h / app.fonts.line_height).ceil() as usize
-        + 1
-        + motion_ref.map_or(0, |m| m.rows.len());
+    let rows = (layout.text.h / lh).ceil() as usize + 1 + motion_ref.map_or(0, |m| m.rows.len());
     let segments = doc
         .folds()
         .segments(first_row, rows, doc.text().line_count());
@@ -90,7 +89,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         let doc = &app.editor.documents[index];
         let text = doc.text();
         let tab_width = doc.tab_width(app.editor.tab_width);
-        let lh = app.fonts.line_height;
+        let lh = app.editor_line_height();
         // 查找对象是分栏右侧的预览时，匹配位置属于预览文字，不在左侧标注。
         let show_matches = layout.search.h > 0.0 && !app.markdown_focused();
 
@@ -153,6 +152,17 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         } else {
             (None, None)
         };
+        let markdown_styled = app.markdown_source_styled(doc);
+        let frontmatter_end = if markdown_styled && visible.start < 128 {
+            detect_frontmatter_end(text)
+        } else {
+            None
+        };
+        let active_table = if markdown_styled {
+            detect_active_table(text, caret_line, caret_col)
+        } else {
+            None
+        };
         let screen = Screen {
             app,
             doc,
@@ -192,6 +202,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             caret_col,
             extra_carets: &extra_carets,
             focus_sentence,
+            markdown_styled,
+            frontmatter_end,
+            active_table,
         };
 
         screen.draw_current_lines(frame);
@@ -205,8 +218,14 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             Rect::new(layout.editor.x, top, layout.editor.w, h.max(0.0))
         });
         // 每一段都从行首的高亮状态开始绘制：精确状态，或尚未推算到时的近似状态。
+        let mut callout_buf: Vec<char> = Vec::new();
         for (range, start) in segments.iter().zip(&states) {
             let mut state = start.unwrap_or(LineState::Normal);
+            let mut callout_alert = if screen.markdown_styled {
+                initial_callout_alert(text, range.start, &mut callout_buf)
+            } else {
+                None
+            };
             text.visit_lines(range.start, read_cap, |line, line_start, content| {
                 if line >= range.end {
                     return ControlFlow::Break(());
@@ -214,7 +233,25 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                 if read_cap < MAX_LINE_BYTES {
                     state = doc.known_highlight_state(line).unwrap_or(state);
                 }
+                let line_callout = if screen.markdown_styled {
+                    let trimmed = content.trim_start();
+                    if !trimmed.starts_with('>') {
+                        callout_alert = None;
+                    } else if trimmed.contains("[!") {
+                        callout_buf.clear();
+                        callout_buf.extend(content.chars().take(MAX_LINE_CHARS));
+                        if let Some((idx, ..)) =
+                            super::markdown_source::detect_callout_alert(&callout_buf)
+                        {
+                            callout_alert = Some(idx);
+                        }
+                    }
+                    callout_alert
+                } else {
+                    None
+                };
                 let mut draw = |frame: &mut Frame<'_>| {
+                    scratch.callout_alert = line_callout;
                     screen.draw_line(frame, &mut scratch, line, line_start, content, &mut state)
                 };
                 let opacity = match focus {
@@ -300,6 +337,16 @@ struct Screen<'a> {
     caret_col: usize,
     extra_carets: &'a [(usize, usize)],
     focus_sentence: Option<Range<usize>>,
+    markdown_styled: bool,
+    frontmatter_end: Option<usize>,
+    active_table: Option<ActiveTable>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ActiveTable {
+    header_line: usize,
+    end_line: usize,
+    active_col: usize,
 }
 
 /// 行尾可点击的区域及其所在的行。
@@ -321,6 +368,10 @@ struct Scratch {
     long_hits: LineHits,
     /// 主光标的位置；输入法候选框跟随该位置。
     ime_cursor: Option<Rect>,
+    /// Markdown 源码语法降噪与行内样式覆盖层。
+    md_overlay: super::markdown_source::SourceOverlay,
+    /// 当前行的 GFM Callout 类型下标（跨引用块续行继承）。
+    callout_alert: Option<usize>,
 }
 
 impl Scratch {
@@ -335,6 +386,8 @@ impl Scratch {
             folded_hits: plinth_cpui::HitMap::new(),
             long_hits: plinth_cpui::HitMap::new(),
             ime_cursor: None,
+            md_overlay: super::markdown_source::SourceOverlay::default(),
+            callout_alert: None,
         }
     }
 }
@@ -491,10 +544,9 @@ impl Screen<'_> {
         if !self.shown(line) {
             return;
         }
-        let editor = self.editor;
         let y = self.part_y(line, part);
-        let row = Rect::new(editor.x + 6.0, y, editor.w - 12.0, self.lh);
-        frame.rect_clipped(row, self.app.palette.current_line, RADIUS_ROW, editor);
+        let row = self.app.editor_row_band(y, self.lh);
+        frame.rect_clipped(row, self.app.palette.current_line, RADIUS_ROW, self.editor);
     }
 
     /// 外部唤起跳转定位时在目标行绘制淡出的强调色脉冲底纹。
@@ -511,7 +563,7 @@ impl Screen<'_> {
         let color = accent.alpha(accent.a * 0.22 * clock.fade_out());
         for part in 0..parts {
             let y = self.part_y(line, part);
-            let row = Rect::new(editor.x + 6.0, y, editor.w - 12.0, self.lh);
+            let row = self.app.editor_row_band(y, self.lh);
             frame.rect_clipped(row, color, RADIUS_ROW, editor);
         }
     }
@@ -546,4 +598,114 @@ pub(super) fn visible_selections<'a>(
     let first = all.partition_point(|s| s.to() < *shown.start());
     let last = first + all[first..].partition_point(|s| s.from() <= *shown.end());
     &all[first..last]
+}
+
+/// 围绕光标行 `caret_line` 在上下最多 256 行内定位连续 GFM 表格与光标所在列。
+fn detect_active_table(
+    text: &impl Lines,
+    caret_line: usize,
+    caret_col: usize,
+) -> Option<ActiveTable> {
+    let line_count = text.line_count();
+    if caret_line >= line_count {
+        return None;
+    }
+    let has_pipe = |line: usize| {
+        text.line_prefix(line, MAX_LINE_BYTES)
+            .slice()
+            .chars()
+            .any(|c| c == '|')
+    };
+    if !has_pipe(caret_line) {
+        return None;
+    }
+    let mut start = caret_line;
+    while start > 0 && caret_line - start < 256 && has_pipe(start - 1) {
+        start -= 1;
+    }
+    let mut end = caret_line;
+    while end + 1 < line_count && end - caret_line < 256 && has_pipe(end + 1) {
+        end += 1;
+    }
+    if start + 1 > end {
+        return None;
+    }
+    if !super::markdown_source::is_table_delimiter_chars(
+        text.line_prefix(start + 1, MAX_LINE_BYTES).slice().chars(),
+    ) {
+        return None;
+    }
+    let caret_chars: Vec<char> = text
+        .line_prefix(caret_line, MAX_LINE_BYTES)
+        .slice()
+        .chars()
+        .take(MAX_LINE_CHARS)
+        .collect();
+    let active_col = super::markdown_source::table_col_at(&caret_chars, caret_col)?;
+    Some(ActiveTable {
+        header_line: start,
+        end_line: end,
+        active_col,
+    })
+}
+
+/// 若文档首行是 YAML `---` 或 TOML `+++` 且在前 128 行内存在闭合分隔行，返回闭合行号。
+fn detect_frontmatter_end(text: &impl Lines) -> Option<usize> {
+    if text.line_count() < 2 {
+        return None;
+    }
+    let delim = frontmatter_fence_char(text.line_prefix(0, MAX_LINE_BYTES).slice())?;
+    let is_yaml = delim == '-';
+    let limit = text.line_count().min(128);
+    for line in 1..limit {
+        let content = text.line_prefix(line, MAX_LINE_BYTES);
+        if trimmed_eq_fence(content.slice(), delim, is_yaml) {
+            return Some(line);
+        }
+    }
+    None
+}
+
+fn frontmatter_fence_char(slice: RopeSlice<'_>) -> Option<char> {
+    let mut it = slice.chars().skip_while(|c| c.is_whitespace());
+    let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) else {
+        return None;
+    };
+    let is_fence = (a == '-' && b == '-' && c == '-') || (a == '+' && b == '+' && c == '+');
+    (is_fence && it.all(char::is_whitespace)).then_some(a)
+}
+
+fn trimmed_eq_fence(slice: RopeSlice<'_>, delim: char, allow_dots: bool) -> bool {
+    let mut it = slice.chars().skip_while(|c| c.is_whitespace());
+    let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) else {
+        return false;
+    };
+    let is_mark = (a == delim && b == delim && c == delim)
+        || (allow_dots && a == '.' && b == '.' && c == '.');
+    is_mark && it.all(char::is_whitespace)
+}
+
+/// 从 `start_line` 向上回溯当前连续引用块（最多 32 行），返回最近的 GFM Callout 类型下标。
+fn initial_callout_alert(
+    text: &impl Lines,
+    start_line: usize,
+    buf: &mut Vec<char>,
+) -> Option<usize> {
+    let mut line = start_line;
+    let mut steps = 0;
+    while line > 0 && steps < 32 {
+        line -= 1;
+        steps += 1;
+        let content = text.line_prefix(line, MAX_LINE_BYTES);
+        let slice = content.slice();
+        if slice.chars().find(|c| !c.is_whitespace()) != Some('>') {
+            break;
+        }
+        buf.clear();
+        buf.extend(slice.chars().take(MAX_LINE_CHARS));
+        if let Some((idx, ..)) = super::markdown_source::detect_callout_alert(buf) {
+            return Some(idx);
+        }
+    }
+    None
 }

@@ -294,6 +294,44 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+        self.place_writing_source_column();
+    }
+
+    /// 写作工作区全宽 Markdown 源码模式复用居中阅读栏宽，与实时排版保持水平重心连续。
+    fn place_writing_source_column(&mut self) {
+        if !self.writing_markdown_source() {
+            return;
+        }
+        let minimap_w = if self.layout.minimap.w > 0.0 {
+            self.layout.editor.right() - self.layout.minimap.x
+        } else {
+            0.0
+        };
+        let area = Rect::new(
+            self.layout.editor.x,
+            self.layout.editor.y,
+            (self.layout.editor.w - minimap_w).max(0.0),
+            self.layout.editor.h,
+        );
+        let wrapping = self.config.word_wrap.unwrap_or(true);
+        let col = self.markdown_column(area);
+        let l = &mut self.layout;
+        let gutter_w = l.gutter.w;
+        let text_x = (col.left - TEXT_PAD).max(area.x + gutter_w);
+        let gutter_x = (text_x - gutter_w).max(area.x);
+        let max_w = (area.right() - text_x).max(0.0);
+        let text_w = if wrapping {
+            (col.width + TEXT_PAD + SCROLLBAR_HIT).min(max_w)
+        } else {
+            max_w
+        };
+        l.gutter = Rect::new(
+            gutter_x,
+            l.editor.y,
+            gutter_w.min((text_x - gutter_x).max(0.0)),
+            l.editor.h,
+        );
+        l.text = Rect::new(text_x, l.editor.y, text_w, l.editor.h);
     }
 
     /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：右、下留出窗口底色，连体标签排在卡片上方，
