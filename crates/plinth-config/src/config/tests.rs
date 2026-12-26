@@ -276,6 +276,13 @@ fn round_trips_through_json() {
         remember_recent_files: Some(false),
         files_visibility: Some(FileTreeVisibility::SupportedOnly),
         files_show_hidden: Some(true),
+        files_respect_gitignore: Some(true),
+        files_filter_mode: Some(FileFilterMode::Whitelist),
+        files_show_notes: Some(true),
+        files_show_attachments: Some(false),
+        files_show_config: Some(false),
+        files_show_code: Some(true),
+        files_custom_formats: vec!["excalidraw".to_owned(), "csv".to_owned()],
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
         trim_trailing_whitespace: Some(true),
@@ -328,6 +335,10 @@ fn round_trips_through_json() {
     let (invalid, problems) = Config::parse(r#"{"ui": {"tabStyle": "bogus"}}"#);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(invalid.ui_tab_style, None);
+
+    let (bad_filter, problems) = Config::parse(r#"{"files": {"filterMode": "unknown"}}"#);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(bad_filter.files_filter_mode, None);
 }
 
 #[test]

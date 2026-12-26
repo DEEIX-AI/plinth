@@ -448,6 +448,20 @@ pub struct Config {
     pub files_visibility: Option<FileTreeVisibility>,
     /// 文件树是否显示隐藏项。与格式筛选独立，默认关闭。
     pub files_show_hidden: Option<bool>,
+    /// 是否遵循 `.gitignore` / `.ignore` 规则隐藏被忽略的文件与目录，默认关闭。
+    pub files_respect_gitignore: Option<bool>,
+    /// 文件格式筛选模式（黑名单排除 / 白名单仅包含），默认黑名单。
+    pub files_filter_mode: Option<FileFilterMode>,
+    /// 文件可见性筛选：是否包含笔记文档（`.md`、`.txt` 等），默认开启。
+    pub files_show_notes: Option<bool>,
+    /// 文件可见性筛选：是否包含附件与办公文档（图片、PDF、Office 等），默认开启。
+    pub files_show_attachments: Option<bool>,
+    /// 文件可见性筛选：是否包含配置文件（`.json`、`.toml`、`.yaml` 等），默认开启。
+    pub files_show_config: Option<bool>,
+    /// 文件可见性筛选：是否包含源代码文件（`.rs`、`.ts`、`.py` 等），默认开启。
+    pub files_show_code: Option<bool>,
+    /// 文件可见性筛选：自定义扩展名列表（如 `["csv", "excalidraw"]`）。
+    pub files_custom_formats: Vec<String>,
     /// 新建文档与默认保存使用的行尾风格（LF 或 CRLF）。
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。

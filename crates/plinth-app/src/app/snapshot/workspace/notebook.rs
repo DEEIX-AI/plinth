@@ -84,15 +84,16 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
     let index = app.note_links.index.as_ref().unwrap();
     assert!(index.backlinks(&root.join("薄荷.md")).is_none());
     assert!(index.backlinks(&other).is_none());
+    let (notes, _) = app.overlays.picker.wiki_links().unwrap();
     let candidate = app
         .overlays
         .picker
         .hits
         .iter()
-        .position(|&i| app.overlays.picker.notebook.as_ref().unwrap().index.notes[i].path == other)
+        .position(|&i| notes[i].path == other)
         .unwrap();
     app.overlays.picker.selected = candidate;
-    app.accept_notebook_search();
+    app.picker_accept();
     assert_eq!(
         app.editor.active().unwrap().path.as_deref(),
         Some(other.as_path())

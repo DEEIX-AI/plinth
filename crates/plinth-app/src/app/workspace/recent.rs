@@ -61,6 +61,16 @@ pub(crate) enum Recent<P> {
     File(P),
 }
 
+/// 起始页、无工作区侧栏与搜索弹窗共用的最近工作区展示项。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecentWorkspaceItem {
+    /// 在 `App::state.recent` 中的原始下标（用于打开或移除）。
+    pub(crate) state_index: usize,
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) parent_label: String,
+}
+
 impl<P: AsRef<Path>> Recent<P> {
     pub(crate) fn path(&self) -> &Path {
         match self {
@@ -70,6 +80,41 @@ impl<P: AsRef<Path>> Recent<P> {
 }
 
 impl App {
+    /// 统一的最近工作区列表数据源（供起始页、无工作区侧栏和 `Cmd+P` 复用）。
+    pub(crate) fn recent_workspace_items(
+        &self,
+        exclude_current: bool,
+        limit: usize,
+    ) -> Vec<RecentWorkspaceItem> {
+        if self.config.remember_recent_files == Some(false) {
+            return Vec::new();
+        }
+        let current = exclude_current.then(|| self.editor.root()).flatten();
+        self.state
+            .recent
+            .iter()
+            .enumerate()
+            .filter(|(_, path)| current != Some(path.as_path()))
+            .take(limit)
+            .map(|(state_index, path)| RecentWorkspaceItem {
+                state_index,
+                path: path.clone(),
+                name: self.workspace_name(path),
+                parent_label: path
+                    .parent()
+                    .map(|p| self.workspace_path_label(p))
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    /// 过滤系统临时截图/暂存噪声路径后的最近文件列表。
+    pub(crate) fn recent_file_items_filtered(&self) -> Vec<&Path> {
+        self.recent_file_paths()
+            .filter(|path| !super::picker::is_ephemeral_temp_path(path))
+            .collect()
+    }
+
     /// 开始页和快速打开共用会话内的访问顺序，补上历史中尚未出现的持久化记录。
     pub(crate) fn recent_file_paths(&self) -> impl Iterator<Item = &Path> {
         self.history

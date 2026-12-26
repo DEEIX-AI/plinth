@@ -19,6 +19,38 @@ impl App {
         }
     }
 
+    /// 返回当前生效的文件可见性规则（隐藏项、`.gitignore` 联动、格式类别、白/黑名单与自定义扩展名）。
+    pub(crate) fn effective_visibility_rules(&self) -> plinth_editor::VisibilityRules {
+        let hidden_entries = self.tree_hidden_entries();
+        let vis = self.config.files_visibility.unwrap_or_default();
+        if vis == plinth_config::FileTreeVisibility::All {
+            return plinth_editor::VisibilityRules {
+                hidden_entries,
+                respect_gitignore: false,
+                supported_only: false,
+                whitelist_mode: false,
+                show_notes: true,
+                show_attachments: true,
+                show_config: true,
+                show_code: true,
+                custom_extensions: Vec::new(),
+            };
+        }
+        plinth_editor::VisibilityRules {
+            hidden_entries,
+            respect_gitignore: self.config.files_respect_gitignore == Some(true),
+            supported_only: vis == plinth_config::FileTreeVisibility::SupportedOnly,
+            whitelist_mode: self.config.files_filter_mode.unwrap_or_default()
+                == plinth_config::FileFilterMode::Whitelist,
+            show_notes: self.config.files_show_notes != Some(false),
+            show_attachments: self.config.files_show_attachments != Some(false),
+            show_config: self.config.files_show_config != Some(false),
+            show_code: self.config.files_show_code != Some(false),
+            custom_extensions: self.config.files_custom_formats.clone(),
+        }
+        .normalize()
+    }
+
     /// 返回当前工作区应启用的（仅显示受支持文件，自定义排除列表）。
     pub(crate) fn effective_file_filters(&self) -> (bool, &[String]) {
         match self.config.files_visibility {
@@ -32,19 +64,27 @@ impl App {
         }
     }
 
-    /// 把当前的 `files.visibility` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
+    /// 把当前的 `files.visibility`、格式筛选、`.gitignore` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
     pub(in crate::app) fn apply_file_filters(&mut self) {
-        let hidden = self.tree_hidden_entries();
-        let (supported_only, excludes) = self.effective_file_filters();
+        let rules = self.effective_visibility_rules();
+        let (_, excludes) = self.effective_file_filters();
         let excludes = excludes.to_vec();
         if let Some(ws) = &mut self.editor.workspace {
-            ws.set_hidden_entries(hidden);
-            ws.set_supported_only(supported_only);
+            ws.set_visibility_rules(rules.clone());
             ws.set_excludes(&excludes);
         }
+        if let Some(parent) = &mut self.panels.sidebar.parent_tree {
+            parent.set_visibility_rules(rules.clone());
+            parent.set_excludes(&excludes);
+        }
+        self.overlays.picker.index.set_visibility_rules(rules);
         self.overlays.picker.index.set_excludes(&excludes);
+        self.invalidate_flat_notes();
         self.notebook_search_changed(true, &[]);
         if self.overlays.picker.open {
+            if self.overlays.picker.folder_dropdown_open {
+                self.refresh_folder_dropdown_options();
+            }
             self.picker_refresh();
         }
         if !self.panels.global.query.text().is_empty() {
@@ -418,6 +458,15 @@ impl App {
             setting if self.workspace_controls_attachment(setting) => true,
             Setting::ImageBase(_) => self.restoring_image_location(),
             Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
+            Setting::FilesRespectGitignore
+            | Setting::FilesFilterMode
+            | Setting::FilesShowNotes
+            | Setting::FilesShowAttachments
+            | Setting::FilesShowConfig
+            | Setting::FilesShowCode
+            | Setting::FilesCustomFormats => {
+                self.config.files_visibility == Some(plinth_config::FileTreeVisibility::All)
+            }
             Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
@@ -452,6 +501,11 @@ impl App {
             Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::ShowHiddenFiles => self.config.files_show_hidden == Some(true),
+            Setting::FilesRespectGitignore => self.config.files_respect_gitignore == Some(true),
+            Setting::FilesShowNotes => self.config.files_show_notes != Some(false),
+            Setting::FilesShowAttachments => self.config.files_show_attachments != Some(false),
+            Setting::FilesShowConfig => self.config.files_show_config != Some(false),
+            Setting::FilesShowCode => self.config.files_show_code != Some(false),
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
@@ -621,7 +675,28 @@ impl App {
                 }
                 Setting::ShowHiddenFiles => {
                     self.config.files_show_hidden = Some(on);
+                    self.apply_file_filters();
                     self.refresh_sidebar_entries();
+                }
+                Setting::FilesRespectGitignore => {
+                    self.config.files_respect_gitignore = Some(on);
+                    self.apply_file_filters();
+                }
+                Setting::FilesShowNotes => {
+                    self.config.files_show_notes = Some(on);
+                    self.apply_file_filters();
+                }
+                Setting::FilesShowAttachments => {
+                    self.config.files_show_attachments = Some(on);
+                    self.apply_file_filters();
+                }
+                Setting::FilesShowConfig => {
+                    self.config.files_show_config = Some(on);
+                    self.apply_file_filters();
+                }
+                Setting::FilesShowCode => {
+                    self.config.files_show_code = Some(on);
+                    self.apply_file_filters();
                 }
                 Setting::UiAnimations => self.config.ui_animations = Some(on),
                 Setting::Motion(effect) => {

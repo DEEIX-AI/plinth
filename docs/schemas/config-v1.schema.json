@@ -307,6 +307,14 @@
           "description": "Show confirmation dialog before deleting files. 删除文件前确认。",
           "type": "boolean"
         },
+        "customFormats": {
+          "default": [],
+          "description": "Custom file extensions for blacklist/whitelist filtering (e.g. excalidraw, csv). 自定义文件扩展名列表。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "defaultExtension": {
           "default": "md",
           "description": "Default extension for new notes: md, markdown, or txt. 新建笔记默认扩展名。",
@@ -343,6 +351,15 @@
           },
           "type": "array"
         },
+        "filterMode": {
+          "default": "blacklist",
+          "description": "Format filtering mode: blacklist (hide disabled categories) or whitelist (show only enabled categories and custom extensions). 格式筛选模式：黑名单或白名单。",
+          "enum": [
+            "blacklist",
+            "whitelist"
+          ],
+          "type": "string"
+        },
         "insertFinalNewline": {
           "default": false,
           "description": "Ensure files end with a trailing newline on save. 保存时确保文件末尾有换行符。",
@@ -353,9 +370,34 @@
           "description": "Remember recently opened files and workspaces. 记住最近打开的文件与工作区。",
           "type": "boolean"
         },
+        "respectGitignore": {
+          "default": false,
+          "description": "Hide files and folders ignored by .gitignore / .ignore rules. 遵循 .gitignore / .ignore 规则隐藏被忽略的文件与目录。",
+          "type": "boolean"
+        },
+        "showAttachments": {
+          "default": true,
+          "description": "Show images, PDFs, Office documents, and other attachments. 显示附件与办公文档。",
+          "type": "boolean"
+        },
+        "showCode": {
+          "default": true,
+          "description": "Show source code files (.rs, .ts, .py, etc.). 显示源代码文件。",
+          "type": "boolean"
+        },
+        "showConfig": {
+          "default": true,
+          "description": "Show configuration files (.json, .toml, .yaml, .xml, etc.). 显示配置文件。",
+          "type": "boolean"
+        },
         "showHidden": {
           "default": false,
           "description": "Show hidden files in the sidebar. With visibility set to all, include system folders such as .git. 显示隐藏文件，选择全部时也显示 .git 等系统目录。",
+          "type": "boolean"
+        },
+        "showNotes": {
+          "default": true,
+          "description": "Show note documents (.md, .txt, .org, etc.). 显示笔记文档。",
           "type": "boolean"
         },
         "sortOrder": {

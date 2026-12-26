@@ -499,6 +499,20 @@ pub enum Setting {
     FilesVisibility,
     /// 文件树显示隐藏项。
     ShowHiddenFiles,
+    /// 遵循 `.gitignore` / `.ignore` 规则隐藏文件与目录。
+    FilesRespectGitignore,
+    /// 格式筛选模式（黑名单排除 / 白名单仅包含）。
+    FilesFilterMode,
+    /// 显示笔记文档（`.md`、`.txt` 等）。
+    FilesShowNotes,
+    /// 显示附件与办公文档（图片、PDF、Office 等）。
+    FilesShowAttachments,
+    /// 显示配置文件（`.json`、`.toml`、`.yaml` 等）。
+    FilesShowConfig,
+    /// 显示源代码文件（`.rs`、`.ts`、`.py` 等）。
+    FilesShowCode,
+    /// 自定义扩展名列表（逗号分隔）。
+    FilesCustomFormats,
     /// 工作区排除匹配模式（逗号分隔）。
     FilesExclude,
     /// 工作区内保存 Markdown 模板的相对目录。
@@ -948,6 +962,10 @@ const FILE_VISIBILITY_LABELS: [Label; 3] = [
     || t!("settings-files-visibility-supported"),
     || t!("settings-files-visibility-custom"),
 ];
+const FILE_FILTER_MODE_LABELS: [Label; 2] = [
+    || t!("settings-files-filter-mode-blacklist"),
+    || t!("settings-files-filter-mode-whitelist"),
+];
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tree-menu-style-note-first"),
     || t!("settings-tree-menu-style-file-explorer"),
@@ -1132,6 +1150,7 @@ impl Setting {
             Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
+            Setting::FilesFilterMode => Some(&FILE_FILTER_MODE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),

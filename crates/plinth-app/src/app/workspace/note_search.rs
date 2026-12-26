@@ -13,15 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 use super::*;
-use crate::layout::PickerParts;
 
 pub(super) const PER_NOTE: u64 = 16 * 1024 * 1024;
 // Only evictable snippets and the full-text LRU share this budget.
 const BODY_BUDGET: usize = 24 * 1024 * 1024;
 const NOTE_LIMIT: usize = 50_000;
 const DIRECTORY_LIMIT: usize = 50_000;
-const RESULT_LIMIT: usize = 200;
-const PREVIEW_MIN: f32 = 580.0;
 
 #[derive(Clone, Default)]
 pub(crate) struct SearchNote {
@@ -95,70 +92,9 @@ impl NoteIndex {
         self.by_path.get(path).copied()
     }
 
-    // Title-only matches are immediate. Additional body hits are appended in
-    // the worker, keeping title ordering identical while it is running.
-    fn notebook_hits(&self, query: &str, cancel: Option<&AtomicBool>) -> Vec<usize> {
-        let terms: Vec<_> = query.split_whitespace().collect();
-        let mut reader = self.reader();
-        let mut ranked = Vec::new();
-        let masks: Vec<_> = terms
-            .iter()
-            .take(16)
-            .filter(|_| cancel.is_some())
-            .map(|t| self.grams.candidates(t))
-            .collect();
-        for (i, note) in self.notes.iter().enumerate() {
-            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-                return Vec::new();
-            }
-            let rank =
-                if terms.iter().all(|t| note.title_key.contains(t)) {
-                    u8::from(!note.title_key.starts_with(query))
-                } else if cancel.is_some() {
-                    if masks.iter().zip(&terms).any(|(m, t)| {
-                        m[i / 64] & (1 << (i % 64)) == 0 && !note.title_key.contains(t)
-                    }) {
-                        continue;
-                    }
-                    let loaded = if note.cold { reader.expand(note) } else { None };
-                    let fallback;
-                    let body = match &loaded {
-                        Some(full) => &full.body,
-                        None if note.cold => {
-                            fallback = note.body.to_lowercase();
-                            &fallback
-                        }
-                        None => &note.body,
-                    };
-                    if !terms
-                        .iter()
-                        .all(|t| note.title_key.contains(t) || body.contains(t))
-                    {
-                        continue;
-                    }
-                    2
-                } else {
-                    continue;
-                };
-            ranked.push((rank, note.title_key.as_str(), &note.path, i));
-        }
-        ranked.sort_unstable();
-        ranked
-            .into_iter()
-            .take(RESULT_LIMIT)
-            .map(|(_, _, _, i)| i)
-            .collect()
-    }
-
-    pub(super) fn note(&self, path: &Path) -> Option<&SearchNote> {
+    pub(crate) fn note(&self, path: &Path) -> Option<&SearchNote> {
         self.notes.get(*self.by_path.get(path)?).map(Arc::as_ref)
     }
-}
-
-#[derive(Clone)]
-pub(crate) enum Purpose {
-    Open,
-    FollowLink(Option<String>),
 }
 
 #[derive(Default)]
@@ -184,37 +120,12 @@ pub(crate) struct CachedNoteIndex {
 }
 
 impl CachedNoteIndex {
-    pub(super) fn quick_index(&self) -> Option<&Arc<NoteIndex>> {
+    pub(crate) fn quick_index(&self) -> Option<&Arc<NoteIndex>> {
         // A normal snapshot is stale while refreshing. A prefix is valid
         // only while its own scan is still running.
         self.index.as_ref().filter(|idx| {
             !self.dirty && (self.response.is_none() || idx.coverage == Coverage::Building)
         })
-    }
-}
-
-struct PendingQuery {
-    reply: mpsc::Receiver<Vec<usize>>,
-    _cancel: Cancellation,
-}
-
-pub(crate) struct NoteSearch {
-    pending: Option<PendingQuery>,
-    pub(crate) index: Arc<NoteIndex>,
-    loading: bool,
-    pub(crate) titles_only: bool,
-    pub(crate) purpose: Purpose,
-    pub(crate) preview: bool,
-    pub(crate) keyboard_mouse: (f32, f32),
-}
-
-impl NoteSearch {
-    pub(crate) fn loading(&self) -> bool {
-        self.loading || self.pending.is_some()
-    }
-
-    pub(crate) fn title_picker(&self) -> bool {
-        !matches!(self.purpose, Purpose::Open)
     }
 }
 
@@ -267,36 +178,6 @@ pub(super) fn index_with_first_page(
     .unwrap()
 }
 
-pub(crate) fn search_parts(card: Rect, preview: bool) -> PickerParts {
-    let mut parts = PickerParts::menu(card, 37.0, 33.0);
-    parts.row_height = 34.0;
-    parts.bar = Rect::new(card.x, card.y, card.w, 48.0_f32.min(card.h));
-    parts.actions.y = parts.bar.bottom();
-    let top = parts.actions.bottom() + 25.0;
-    let width = if preview && card.w >= PREVIEW_MIN {
-        card.w * 0.60
-    } else {
-        card.w
-    };
-    parts.list = Rect::new(
-        card.x + 10.0,
-        top,
-        (width - 20.0).max(0.0),
-        (parts.footer.y - top - 8.0).max(0.0),
-    );
-    parts
-}
-
-pub(crate) fn preview_rect(card: Rect, parts: PickerParts) -> Rect {
-    let x = parts.list.right() + 10.0;
-    Rect::new(
-        x,
-        parts.list.y - 22.0,
-        (card.right() - x - 12.0).max(0.0),
-        parts.list.h + 22.0,
-    )
-}
-
 impl App {
     fn notebook_search_folders(&self) -> Vec<PathBuf> {
         self.sidebar_tree()
@@ -304,8 +185,14 @@ impl App {
             .unwrap_or_default()
     }
 
+    fn search_needs_note_index(&self) -> bool {
+        self.quick_uses_notes()
+            || (self.product_search_shows_filters()
+                && (self.state.quick_search_preview || self.overlays.picker.filters_open))
+    }
+
     pub(in crate::app) fn sync_notebook_search_folders(&mut self) {
-        if self.notebook_search_open() || self.quick_uses_notes() {
+        if self.search_needs_note_index() {
             self.ensure_notebook_search_cache();
         } else {
             self.overlays.picker.notebook_cache = CachedNoteIndex::default();
@@ -376,7 +263,7 @@ impl App {
         if cache.rescan || !cache.changes.is_empty() {
             cache.dirty = true;
             self.overlays.picker.cancel_body_search();
-            if self.notebook_search_open() || self.quick_uses_notes() {
+            if self.search_needs_note_index() {
                 self.start_notebook_scan();
             }
         }
@@ -409,37 +296,12 @@ impl App {
     }
 
     pub(in crate::app) fn open_notebook_search(&mut self) {
+        if self.editor.root().is_none() {
+            self.flash(plinth_i18n::t!("workspace-open-folder-first"));
+            return;
+        }
         self.ensure_notebook_search_cache();
-        let index = self
-            .overlays
-            .picker
-            .notebook_cache
-            .index
-            .as_ref()
-            .filter(|idx| idx.coverage != Coverage::Building)
-            .cloned()
-            .unwrap_or_default();
-        let cache = &self.overlays.picker.notebook_cache;
-        let loading = cache.dirty || cache.response.is_some();
-        self.open_picker_mode(Some(NoteSearch {
-            pending: None,
-            index,
-            loading,
-            titles_only: false,
-            purpose: Purpose::Open,
-            preview: true,
-            keyboard_mouse: self.pointer.mouse,
-        }));
-    }
-
-    fn notebook_search_open(&self) -> bool {
-        self.overlays.picker.open
-            && self
-                .overlays
-                .picker
-                .notebook
-                .as_ref()
-                .is_some_and(|search| !search.title_picker())
+        self.open_picker_for_notes();
     }
 
     fn start_notebook_scan(&mut self) {
@@ -463,7 +325,7 @@ impl App {
                         .take(12),
                 );
             }
-            (files, ids, picker.scope_folder.clone())
+            (files, ids, picker.scope_folder().map(str::to_owned))
         });
         let cache = &mut self.overlays.picker.notebook_cache;
         let folders = cache.folders.clone();
@@ -479,9 +341,6 @@ impl App {
         let (send, receive) = mpsc::channel();
         cache.response = Some(receive);
         cache.dirty = false;
-        if let Some(search) = self.overlays.picker.notebook.as_mut() {
-            search.loading = true;
-        }
         let excludes = self.effective_file_filters().1.to_vec();
         self.overlays.picker.notebook_cache.scanning_filters = Some(excludes.clone());
         self.spawn_then(BackgroundJob::NotebookSearchScanned, move || {
@@ -513,10 +372,6 @@ impl App {
     }
 
     pub(in crate::app) fn choose_wiki_note(&mut self, paths: &[PathBuf], anchor: Option<String>) {
-        self.open_title_picker(paths, Purpose::FollowLink(anchor));
-    }
-
-    fn open_title_picker(&mut self, paths: &[PathBuf], purpose: Purpose) {
         let folders = self.notebook_search_folders();
         if folders.is_empty() {
             return;
@@ -536,31 +391,23 @@ impl App {
                     .find(|(_, root)| dir.starts_with(root))
                     .map(|(idx, root)| note_folder_label(idx, root, dir))
                     .unwrap_or_default();
-                Arc::new(SearchNote {
+                super::picker::WikiLinkChoice {
                     title_key: title.to_lowercase(),
                     path: path.clone(),
                     title,
                     folder,
-                    ..Default::default()
-                })
+                }
             })
             .collect();
-        self.open_picker_mode(Some(NoteSearch {
-            pending: None,
-            index: Arc::new(NoteIndex {
-                notes,
-                ..Default::default()
-            }),
-            loading: false,
-            titles_only: true,
-            purpose,
-            preview: false,
-            keyboard_mouse: self.pointer.mouse,
-        }));
+        self.enter_picker(super::picker::PickerMode::WikiLinks { notes, anchor });
+        self.picker_refresh();
+        self.relayout();
+        self.reset_blink();
+        self.request_redraw();
     }
 
     pub(in crate::app) fn poll_notebook_search(&mut self) {
-        let open = self.notebook_search_open() || self.quick_uses_notes();
+        let open = self.search_needs_note_index();
         let folders = self.notebook_search_folders();
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.folders != folders {
@@ -640,122 +487,13 @@ impl App {
         if !open {
             return;
         }
-        if let Some(search) = self.overlays.picker.notebook.as_mut() {
-            if let Some(index) = index {
-                search.index = index;
-            }
-            search.loading = false;
-            self.picker_refresh();
-        } else if self.product_search_shows_filters() {
+        if self.product_search_shows_filters() {
             self.resume_quick_index();
         }
         if self.picker_backdrop_eligible() {
             self.request_overlay_redraw();
         } else {
             self.request_redraw();
-        }
-    }
-
-    pub(in crate::app) fn place_notebook_search(&mut self, (w, h): (f32, f32)) {
-        if self.overlays.picker.open && self.overlays.picker.notebook.is_some() {
-            let width = (w - 48.0).clamp(0.0, 920.0);
-            let height = (h - 104.0).clamp(0.0, 594.0);
-            self.layout.picker = Rect::new(
-                (w - width) / 2.0,
-                ((h - height) * 0.39).max(32.0),
-                width,
-                height,
-            );
-        }
-    }
-
-    pub(in crate::app) fn refresh_notebook_search(&mut self) {
-        let picker = &mut self.overlays.picker;
-        let Some(search) = &mut picker.notebook else {
-            return;
-        };
-        search.keyboard_mouse = self.pointer.mouse;
-        let query = picker.input.text().trim().to_lowercase();
-        search.pending = None;
-        picker.goto = None;
-        picker.hits = search.index.notebook_hits(&query, None);
-        if query.is_empty() || search.titles_only {
-            return;
-        }
-        let (send, reply) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        search.pending = Some(PendingQuery {
-            reply,
-            _cancel: Cancellation(Arc::clone(&cancel)),
-        });
-        let index = Arc::clone(&search.index);
-        self.spawn_then(BackgroundJob::NotebookQueryDone, move || {
-            let _ = send.send(index.notebook_hits(&query, Some(&cancel)));
-        });
-    }
-
-    pub(in crate::app) fn poll_notebook_query(&mut self) {
-        let picker = &mut self.overlays.picker;
-        let Some(search) = picker.notebook.as_mut() else {
-            return;
-        };
-        let Some(pending) = search.pending.take() else {
-            return;
-        };
-        match pending.reply.try_recv() {
-            Ok(hits) => {
-                picker.hits = hits;
-                picker.selected = picker.selected.min(picker.hits.len().saturating_sub(1));
-            }
-            Err(mpsc::TryRecvError::Empty) => {
-                search.pending = Some(pending);
-                return;
-            }
-            Err(mpsc::TryRecvError::Disconnected) => {}
-        }
-        self.request_redraw();
-    }
-
-    pub(crate) fn notebook_search_selection(&self) -> usize {
-        let picker = &self.overlays.picker;
-        match self.pointer.hover {
-            Hover::Overlay(OverlayHover::PickerRow(i))
-                if picker
-                    .notebook
-                    .as_ref()
-                    .is_some_and(|search| search.keyboard_mouse != self.pointer.mouse) =>
-            {
-                i
-            }
-            _ => picker.selected,
-        }
-    }
-
-    pub(in crate::app) fn accept_notebook_search(&mut self) {
-        let picker = &self.overlays.picker;
-        let chosen = picker.notebook.as_ref().and_then(|search| {
-            picker
-                .hits
-                .get(picker.selected)
-                .and_then(|&i| search.index.notes.get(i))
-        });
-        let Some(path) = chosen.map(|note| note.path.clone()) else {
-            return;
-        };
-        let purpose = picker
-            .notebook
-            .as_ref()
-            .map(|search| search.purpose.clone());
-        self.close_picker();
-        if !self.note_in_library(&path) {
-            return;
-        }
-        match purpose {
-            Some(Purpose::FollowLink(anchor)) => {
-                self.open_markdown_file(&path, anchor.as_deref().unwrap_or_default())
-            }
-            Some(Purpose::Open) => self.open_path(&path),
-            None => {}
         }
     }
 }
@@ -796,7 +534,7 @@ mod tests {
             cache.folders = vec![root.clone()];
             cache.response = Some(receive);
             app.open_notebook_search();
-            assert!(app.overlays.picker.notebook.as_ref().unwrap().loading());
+            assert!(app.overlays.picker.notebook_cache.response.is_some());
 
             let index = index_notes(&root, app.effective_file_filters().1);
             assert_eq!(index.notes.len(), 1);
@@ -812,10 +550,11 @@ mod tests {
             app.notebook_search_changed(false, &[previous, next.clone()]);
             app.poll_notebook_search();
 
-            let search = app.overlays.picker.notebook.as_ref().unwrap();
-            assert!(!search.loading());
-            assert_eq!(search.index.notes.len(), 1);
-            assert_eq!(search.index.notes[0].path, next);
+            let cache = &app.overlays.picker.notebook_cache;
+            assert!(cache.response.is_none());
+            let index = cache.index.as_ref().unwrap();
+            assert_eq!(index.notes.len(), 1);
+            assert_eq!(index.notes[0].path, next);
             app.close_picker();
         }
         let _ = std::fs::remove_dir_all(dir);

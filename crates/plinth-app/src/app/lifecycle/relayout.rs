@@ -113,10 +113,7 @@ impl App {
         let prev_w = self.layout.window.w;
         self.sync_sidebar_for_width(prev_w, w);
         if self.panels.sidebar.peek
-            && (self.panels.sidebar.visible
-                || self.settings.open
-                || self.overlays.picker.open
-                || self.is_start_home())
+            && (self.panels.sidebar.visible || self.settings.open || self.overlays.picker.open)
         {
             self.panels.sidebar.peek = false;
         }
@@ -216,27 +213,33 @@ impl App {
         self.place_property_picker();
         if self.product_search_dialog() {
             let recent = self.quick_open_recents();
-            let max_width = if recent {
+            let in_workspace = self.product_search_shows_filters();
+            let preview_on = self.state.quick_search_preview && self.product_search_shows_preview();
+            let show_filters = in_workspace && self.overlays.picker.filters_open;
+            let max_width = if preview_on {
+                860.0
+            } else if recent {
                 560.0
-            } else if self.state.quick_search_preview && self.product_search_shows_filters() {
-                880.0
             } else {
-                640.0
+                600.0
             };
+            let max_height = if preview_on { 640.0 } else { 520.0 };
             let width = (w - 48.0).clamp(280.0, max_width).min(w);
-            let available = (h - 96.0).clamp(220.0, 468.0).min(h);
-            let top = ((h - available) * 0.36)
-                .max(36.0)
-                .min((h - available).max(0.0))
-                .round();
-            let height = if recent {
+            let available = (h - 72.0).clamp(240.0, max_height).min(h);
+            let height = if recent && !preview_on {
                 crate::layout::PickerParts::recent_height(
                     available,
                     self.overlays.picker.hits.len(),
+                    self.overlays.picker.sections.len(),
                 )
             } else {
-                available
+                let initial_headers = usize::from(in_workspace);
+                crate::layout::PickerParts::dialog_height(available, show_filters, initial_headers)
             };
+            let top = ((h - height) * 0.34)
+                .max(32.0)
+                .min((h - height).max(0.0))
+                .round();
             self.layout.picker = Rect::new(((w - width) * 0.5).round(), top, width, height);
         }
         self.animate_picker((w, h));
@@ -270,7 +273,6 @@ impl App {
             }
         }
 
-        self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.clamp_flat_scroll();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。

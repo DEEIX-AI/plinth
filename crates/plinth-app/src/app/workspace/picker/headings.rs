@@ -73,6 +73,9 @@ pub(crate) fn search_workspace_headings(app: &App, query: &str) -> Vec<HeadingHi
         if candidates.len() >= MAX_HEADING_FILES {
             break;
         }
+        if !index.is_allowed(i) {
+            continue;
+        }
         let Some(file) = index.file(i) else {
             continue;
         };
@@ -162,6 +165,9 @@ pub(crate) fn collect_workspace_folders(app: &App, query: &str) -> Vec<(PathBuf,
 
     let index = &app.overlays.picker.index;
     for i in 0..index.len() {
+        if !index.is_allowed(i) {
+            continue;
+        }
         let Some(file) = index.file(i) else {
             continue;
         };

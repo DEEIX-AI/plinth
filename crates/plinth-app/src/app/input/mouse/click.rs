@@ -343,7 +343,6 @@ impl App {
         native_click_count: Option<u8>,
     ) {
         match target {
-            Target::Blocked | Target::None => {}
             Target::NoticeButton => self.run_notice_action(),
             Target::Conflict(action) => self.resolve_conflict(action),
             Target::Deleted(action) => self.resolve_deleted(action),
@@ -353,7 +352,8 @@ impl App {
             Target::Scrollbar(Scrollbar::Picker, grab) => {
                 self.grab_scrollbar(Scrollbar::Picker, grab)
             }
-            _ if self.overlays.picker.open => self.close_picker(),
+            _ if self.overlays.picker.open => self.dismiss_picker_or_popover(),
+            Target::Blocked | Target::None => {}
             Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
                 self.grab_scrollbar(bar, grab);
             }

@@ -715,7 +715,10 @@ impl App {
                 self.history.start_recent_show_all = !self.history.start_recent_show_all;
             }
             StartAction::RecentFile(index) => {
-                let path = self.recent_file_paths().nth(index).map(Path::to_owned);
+                let path = self
+                    .recent_file_items_filtered()
+                    .get(index)
+                    .map(|p| (*p).to_owned());
                 if let Some(path) = path {
                     self.open_recent_file(&path, false);
                 }

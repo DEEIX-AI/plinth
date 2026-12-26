@@ -1060,19 +1060,27 @@ impl App {
             return;
         }
 
-        if let Some(at) = self.overlays.picker.type_menu.take() {
-            use crate::app::workspace::picker::Picker;
-            let count = Picker::TYPES.len();
+        if let Some(at) = self.overlays.picker.add_filter_menu.take() {
+            use crate::app::workspace::picker::{ModifiedFilter, SearchGroup};
+            let count = 4; // 0: doc, 1: attachment, 2: 7d, 3: 30d
             match event.logical_key {
                 Key::Named(NamedKey::Escape) => {}
                 Key::Named(NamedKey::ArrowDown) => {
-                    self.overlays.picker.type_menu = Some((at + 1) % count)
+                    self.overlays.picker.add_filter_menu = Some((at + 1) % count);
                 }
                 Key::Named(NamedKey::ArrowUp) => {
-                    self.overlays.picker.type_menu = Some((at + count - 1) % count)
+                    self.overlays.picker.add_filter_menu = Some((at + count - 1) % count);
                 }
                 Key::Named(NamedKey::Enter) => {
-                    self.press_picker_part(crate::app::PickerPart::SearchType(Picker::TYPES[at]))
+                    let part = match at {
+                        0 => crate::app::PickerPart::SearchType(Some(SearchGroup::Documents)),
+                        1 => crate::app::PickerPart::SearchType(Some(SearchGroup::Attachments)),
+                        2 => crate::app::PickerPart::SetModifiedFilter(Some(ModifiedFilter::Days7)),
+                        _ => {
+                            crate::app::PickerPart::SetModifiedFilter(Some(ModifiedFilter::Days30))
+                        }
+                    };
+                    self.press_picker_part(part);
                 }
                 _ => self.on_key_field(event, base, cmd),
             }
@@ -1100,6 +1108,18 @@ impl App {
                     self.move_folder_dropdown(false);
                     return;
                 }
+                Key::Named(NamedKey::ArrowRight)
+                    if self.overlays.picker.folder_query.text().trim().is_empty() =>
+                {
+                    self.step_folder_dropdown_tree(true);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowLeft)
+                    if self.overlays.picker.folder_query.text().trim().is_empty() =>
+                {
+                    self.step_folder_dropdown_tree(false);
+                    return;
+                }
                 Key::Character(c) if ctrl && c.as_str() == "n" => {
                     self.move_folder_dropdown(true);
                     return;
@@ -1123,7 +1143,7 @@ impl App {
                 && !event.repeat
                 && self.pointer.modifiers.is_empty()
                 && self.ime.field_preedit.is_empty()
-                && self.product_search_shows_filters()
+                && self.product_search_shows_preview()
             {
                 self.press_picker_part(crate::app::PickerPart::ToggleQuickPreview);
                 return;

@@ -1350,6 +1350,8 @@ impl App {
                 Item(TreeCreatedOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),
+                Item(NotebookRespectGitignore, true),
+                Item(NotebookHideCodeAndConfig, true),
                 Separator,
                 Item(TreeLocate, true),
                 Item(TreeCollapseAll, true),

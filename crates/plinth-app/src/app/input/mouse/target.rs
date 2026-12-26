@@ -653,8 +653,31 @@ impl App {
             .active_filter_field_ref()
             .map(|f| (Focus::BaseFilterValue, self.base_visible(), f));
 
+        let picker_main_shown = self.overlays.picker.open
+            && self.overlays.picker.places.is_none()
+            && !self.overlays.picker.has_open_popover()
+            && self
+                .overlays
+                .picker
+                .property
+                .as_ref()
+                .is_none_or(|p| !p.calendar());
+        let picker_fields = [
+            (
+                Focus::Picker,
+                picker_main_shown,
+                &self.overlays.picker.input,
+            ),
+            (
+                Focus::Picker,
+                self.overlays.picker.open && self.overlays.picker.folder_dropdown_open,
+                &self.overlays.picker.folder_query,
+            ),
+        ];
+
         visible
             .into_iter()
+            .chain(picker_fields)
             .chain(prompt)
             .chain(rename)
             .chain(terminal_find)

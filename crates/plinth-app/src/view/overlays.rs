@@ -19,6 +19,7 @@ use crate::ui;
 mod picker_rows;
 mod search_dialog;
 use picker_rows::*;
+pub(in crate::view) use search_dialog::draw_scrim;
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(
@@ -383,10 +384,6 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         super::note_property::draw(app, frame);
         return;
     }
-    if app.overlays.picker.notebook.is_some() {
-        super::workspace::note_search::draw(app, frame);
-        return;
-    }
     let rect = app.layout.picker;
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return;
@@ -421,6 +418,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
         let total = if app_mut.overlays.picker.is_folders() {
             t!("workspace-picker-folders-new-window").to_owned()
+        } else if app_mut.overlays.picker.is_wiki_links() {
+            t!("workspace-note-link-choose").to_owned()
         } else if app_mut.overlays.picker.is_local_history() {
             t!(
                 "workspace-local-history-count",
@@ -494,6 +493,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     let placeholder = if app.overlays.picker.is_folders() {
         t!("workspace-picker-folders-placeholder")
+    } else if app.overlays.picker.is_wiki_links() {
+        t!("workspace-note-link-choose")
     } else if app.overlays.picker.is_local_history() {
         t!("workspace-local-history-placeholder")
     } else if app.overlays.picker.is_languages() {
@@ -540,6 +541,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.is_folders() {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.is_wiki_links() {
+        draw_wiki_link_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.is_local_history() {

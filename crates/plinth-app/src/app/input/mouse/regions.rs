@@ -560,17 +560,41 @@ impl App {
         }
 
         if !rect.contains(x, y) {
-            self.close_picker();
-            return true;
-        }
-
-        if let Some(&part) = self.hits.picker_parts.at(x, y) {
-            self.focus = Focus::Picker;
-            self.press_picker_part(part);
+            self.dismiss_picker_or_popover();
             return true;
         }
 
         let parts = crate::app::workspace::picker::picker_parts(self, rect);
+
+        if let Some(&part) = self.hits.picker_parts.at(x, y) {
+            match part {
+                crate::app::PickerPart::SearchInput => {
+                    self.overlays.picker.dismiss_active_popover();
+                    self.focus = Focus::Picker;
+                    self.click_field(x, y);
+                    self.request_overlay_redraw();
+                }
+                crate::app::PickerPart::FolderDropdownInput => {
+                    self.overlays.picker.folder_dropdown_open = true;
+                    self.focus = Focus::Picker;
+                    self.click_field(x, y);
+                    self.request_overlay_redraw();
+                }
+                crate::app::PickerPart::DismissFolderDropdown => {
+                    self.overlays.picker.folder_dropdown_open = false;
+                    self.focus = Focus::Picker;
+                    if parts.bar.contains(x, y) {
+                        self.click_field(x, y);
+                    }
+                    self.request_overlay_redraw();
+                }
+                other => {
+                    self.focus = Focus::Picker;
+                    self.press_picker_part(other);
+                }
+            }
+            return true;
+        }
 
         if parts.bar.contains(x, y)
             && self
@@ -590,13 +614,18 @@ impl App {
             // 位置浮窗的标题行没有输入框：筛选文字直接打字输入。
             if self.overlays.picker.places.is_none() {
                 self.click_field(x, y);
+                if self.picker_backdrop_eligible() {
+                    self.request_overlay_redraw();
+                } else {
+                    self.request_redraw();
+                }
             }
             return true;
         }
 
         self.focus = Focus::Picker;
 
-        let scroll = if self.overlays.picker.notebook.is_some() || self.product_search_dialog() {
+        let scroll = if self.product_search_dialog() {
             crate::layout::drawn_scroll(self.overlays.picker.scroll)
         } else {
             self.overlays.picker.scroll

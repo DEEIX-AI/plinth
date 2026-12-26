@@ -1189,8 +1189,8 @@ mod tests {
         let note = idx.note(&path).unwrap();
         assert!(note.cold && !note.body.contains("late"));
         let count = READS.with(|n| n.get());
-        let cancelled = std::sync::atomic::AtomicBool::new(false);
-        assert_eq!(idx.notebook_hits("late passage", Some(&cancelled)), [0]);
+        let mask = idx.grams.candidates("late");
+        assert!(mask[0] & 1 != 0);
         assert_eq!(READS.with(|n| n.get()), count);
         let db = Store::open(&idx.folders, true);
         db.forget(&path);

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 38.0;
 pub(crate) const EXPLORER_BAR_H: f32 = 26.0;
-const RECENT_LIMIT: usize = 6;
+const RECENT_LIMIT: usize = 8;
 /// 写作侧栏分组标题行的高度（逻辑像素）。
 pub(crate) const SECTION_H: f32 = 26.0;
 /// 写作侧栏置顶分组中每一行的高度（逻辑像素）。
@@ -48,6 +48,7 @@ pub(crate) enum SidebarTarget {
     OpenTab(usize),
     OpenFolder,
     Recent(usize),
+    ForgetRecent(usize),
     MoreFolders,
     PinnedItem(usize),
     Section(SidebarSection),
@@ -71,6 +72,7 @@ pub(crate) struct Navigation {
     pub(crate) open_folder: Rect,
     pub(crate) open_tabs: Vec<(Rect, usize)>,
     pub(crate) recent: Vec<(Rect, usize)>,
+    pub(crate) recent_forget: Vec<(Rect, usize)>,
     pub(crate) more: Rect,
     pub(crate) sections: Vec<(Rect, SidebarSection)>,
     /// 置顶条目区域：`(行矩形, 归一化路径, 是否为目录)`。
@@ -191,23 +193,19 @@ impl App {
 
     pub(crate) fn place_notebook_sidebar(&mut self) {
         let notebook = self.notebook_sidebar();
-        let hidden = self.tree_hidden_entries();
-        let (supported_only, excludes) = {
-            let (s, e) = self.effective_file_filters();
-            (s, e.to_vec())
-        };
+        let rules = self.effective_visibility_rules();
+        let excludes = self.effective_file_filters().1.to_vec();
         if let Some(ws) = self.editor.workspace.as_mut().or(self
             .panels
             .sidebar
             .parent_tree
             .as_mut())
         {
-            ws.set_hidden_entries(hidden);
+            ws.set_visibility_rules(rules);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
             ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
             ws.set_sort_by_created(self.panels.sidebar.sort_by_created);
             ws.set_manual_sort(notebook && self.panels.sidebar.manual_sort);
-            ws.set_supported_only(supported_only);
             ws.set_excludes(&excludes);
         }
         self.panels.sidebar.navigation = Navigation::default();
@@ -219,6 +217,11 @@ impl App {
             .sidebar_card()
             .map_or(self.layout.sidebar, |(rect, _)| rect);
         let pinned_items = self.sidebar_pinned_items();
+        let recent_workspaces = if !notebook && self.panels.sidebar.view == SidebarView::Files {
+            self.recent_workspace_items(true, RECENT_LIMIT)
+        } else {
+            Vec::new()
+        };
         let collapsed = self.panels.sidebar.collapsed_sections;
         let update_width = self.window_update().and_then(|update| {
             self.frame.renderer.as_ref().map(|renderer| {
@@ -356,14 +359,21 @@ impl App {
                 if !nav.open_tabs.is_empty() {
                     y += 12.0 + SECTION_H;
                 }
-                if self.config.remember_recent_files != Some(false) {
-                    for index in 0..self.state.recent.len().min(RECENT_LIMIT) {
-                        if y + ROW > side.bottom() {
-                            break;
-                        }
-                        nav.recent.push((Rect::new(x, y, width, ROW), index));
-                        y += ROW;
+                for item in recent_workspaces {
+                    let row_h = 44.0;
+                    if y + row_h > side.bottom() {
+                        break;
                     }
+                    let row = Rect::new(x, y, width, row_h);
+                    let close = Rect::new(
+                        row.right() - 8.0 - BUTTON_SMALL,
+                        row.y + (row.h - BUTTON_SMALL) * 0.5,
+                        BUTTON_SMALL,
+                        BUTTON_SMALL,
+                    );
+                    nav.recent.push((row, item.state_index));
+                    nav.recent_forget.push((close, item.state_index));
+                    y += row_h;
                 }
                 self.layout.tree.h = 0.0;
             }
@@ -599,6 +609,11 @@ impl App {
                 .map(|&(r, i)| (r, SidebarTarget::OpenTab(i))),
         )
         .chain(
+            nav.recent_forget
+                .iter()
+                .map(|&(r, i)| (r, SidebarTarget::ForgetRecent(i))),
+        )
+        .chain(
             nav.recent
                 .iter()
                 .map(|&(r, i)| (r, SidebarTarget::Recent(i))),
@@ -732,6 +747,9 @@ impl App {
                 } else {
                     self.run_start_action(StartAction::Recent(i));
                 }
+            }
+            SidebarTarget::ForgetRecent(i) => {
+                self.run_start_action(StartAction::Forget(i));
             }
             SidebarTarget::MoreFolders => {
                 let button = self.panels.sidebar.navigation.more;

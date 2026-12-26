@@ -365,11 +365,6 @@ pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     ui(frame, UiIcon::Crosshair, center, 14.5, color, clip);
 }
 
-/// 绘制「以列表显示」图标（MingCute `list_check_3`）。
-pub fn list_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::List, center, 14.5, color, clip);
-}
-
 /// 绘制「更多操作」图标（MingCute `more_1`）。
 pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Ellipsis, center, 15.0, color, clip);

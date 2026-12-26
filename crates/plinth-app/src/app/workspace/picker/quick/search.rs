@@ -47,11 +47,22 @@ impl Search {
 
     pub(super) fn add_other(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
         let p = &app.overlays.picker;
-        if p.unrestricted() {
+        let basic_filters = p.search_field == SearchField::All
+            && p.search_type.is_none()
+            && p.modified_filter.is_none();
+        if !basic_filters {
+            return;
+        }
+        let allow_external = !app.product_search_shows_filters()
+            || p.search_scope == super::SearchScope::AllWorkspaces;
+        if allow_external {
             self.other_locations(app, ranked);
-            if p.goto.is_none() && self.include_actions {
-                self.actions(app, ranked);
-            }
+        }
+        if p.goto.is_none()
+            && self.include_actions
+            && !matches!(p.search_scope, super::SearchScope::Folder(_))
+        {
+            self.actions(app, ranked);
         }
     }
 
@@ -80,10 +91,14 @@ impl Search {
         let recent = Self::recent_indices(app);
         let grouped = app.product_search_shows_filters();
         let p = &mut app.overlays.picker;
+        let scope_folder = match &p.search_scope {
+            super::SearchScope::Folder(dir) => Some(dir.clone()),
+            _ => None,
+        };
         let (mut hits, attachments) = p.index.ranked_partitions(
             &self.query,
             p.search_field == SearchField::Name,
-            p.scope_folder.as_deref(),
+            scope_folder.as_deref(),
             &recent,
             |file| grouped && SearchGroup::file(file.name) == SearchGroup::Attachments,
         );
@@ -92,6 +107,9 @@ impl Search {
         }
         if p.search_type != Some(SearchGroup::Documents) {
             hits.extend(attachments);
+        }
+        if p.modified_filter.is_some() {
+            hits.retain(|&(_, i)| p.file_matches_modified(i));
         }
         ranked.extend(hits.into_iter().map(|(rank, i)| Candidate {
             hit: QuickHit::File(i),

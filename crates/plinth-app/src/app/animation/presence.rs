@@ -113,7 +113,10 @@ impl App {
     /// 写作工作区收起侧栏时，左上角的侧栏按钮（单文档模式下连同后退/前进按钮）默认隐藏，
     /// 仅当鼠标移到顶栏左上角热区时平滑浮现。
     pub(crate) fn closed_header_tools_auto_hide(&self) -> bool {
-        self.writing_workspace() && !self.sidebar_open() && !self.panels.sidebar.peek
+        self.writing_workspace()
+            && !self.sidebar_open()
+            && !self.panels.sidebar.peek
+            && !self.is_start_home()
     }
 
     /// 自动隐藏模式下当前是否应显现左上角侧栏工具按钮（仅响应左上角热区与按钮自身悬停）。

@@ -70,18 +70,6 @@ impl QuickRow {
 }
 
 impl Picker {
-    pub(crate) const TYPES: [Option<SearchGroup>; 3] = [
-        None,
-        Some(SearchGroup::Documents),
-        Some(SearchGroup::Attachments),
-    ];
-
-    fn unrestricted(&self) -> bool {
-        self.search_field == SearchField::All
-            && self.scope_folder.is_none()
-            && self.search_type.is_none()
-    }
-
     pub(crate) fn quick_hit(&self, row: usize) -> Option<QuickHit> {
         self.quick.get(row).map(|r| r.hit)
     }
@@ -195,14 +183,12 @@ impl App {
             return Vec::new();
         }
         let mut seen = HashSet::new();
-        self.state
-            .recent
-            .iter()
-            .filter(|p| self.editor.root() != Some(p.as_path()))
-            .cloned()
-            .map(Recent::Folder)
+        self.recent_workspace_items(true, usize::MAX)
+            .into_iter()
+            .map(|item| Recent::Folder(item.path))
             .chain(
-                self.recent_file_paths()
+                self.recent_file_items_filtered()
+                    .into_iter()
                     .filter(|path| {
                         !self
                             .editor
@@ -278,32 +264,30 @@ impl App {
 
     fn quick_defaults(&mut self) -> Vec<QuickRow> {
         let p = &self.overlays.picker;
-        let scoped = !p.unrestricted();
+        let include_all_workspaces =
+            self.editor.root().is_none() || p.search_scope == SearchScope::AllWorkspaces;
         let active = self.editor.active().and_then(|d| d.path.as_deref());
         let mut rows = Vec::new();
+        let mut sections = Vec::new();
         let mut seen = HashSet::new();
-        if self.config.remember_recent_files != Some(false) {
-            for path in self
-                .recent_file_paths()
-                .filter(|path| Some(*path) != active)
-            {
-                if self.editor.root().is_some()
-                    && let Some(i) = p.index.position_of(path)
-                    && p.accepts_file(i)
-                    && seen.insert(i)
+
+        if self.editor.root().is_none() {
+            // 无工作区起始页：先列最近文件，再列最近工作区（已过滤系统临时路径）。
+            if self.config.remember_recent_files != Some(false) {
+                for path in self
+                    .recent_file_items_filtered()
+                    .into_iter()
+                    .filter(|path| Some(*path) != active)
                 {
-                    rows.push(QuickRow::plain(QuickHit::File(i)));
-                } else if !scoped
-                    && let Some(i) = p
+                    if let Some(i) = p
                         .locations
                         .iter()
                         .position(|r| matches!(r, Recent::File(f) if f == path))
-                {
-                    rows.push(QuickRow::plain(QuickHit::Location(i)));
+                    {
+                        rows.push(QuickRow::plain(QuickHit::Location(i)));
+                    }
                 }
             }
-        }
-        if self.editor.root().is_none() {
             rows.extend(
                 p.locations
                     .iter()
@@ -311,25 +295,53 @@ impl App {
                     .filter(|(_, r)| matches!(r, Recent::File(f) if Some(f.as_path()) == active))
                     .map(|(i, _)| QuickRow::plain(QuickHit::Location(i))),
             );
-        }
-        let recent = rows.len();
-        if !scoped {
-            rows.extend(
-                p.locations
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| matches!(r, Recent::Folder(_)))
-                    .take(if self.editor.root().is_some() {
-                        3
-                    } else {
-                        LIMIT
-                    })
-                    .map(|(i, _)| QuickRow::plain(QuickHit::Location(i))),
-            );
-        }
-        if self.editor.root().is_none() {
+            let file_count = rows.len();
+            let folders: Vec<_> = p
+                .locations
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| matches!(r, Recent::Folder(_)))
+                .take(LIMIT)
+                .map(|(i, _)| QuickRow::plain(QuickHit::Location(i)))
+                .collect();
+            let folder_count = folders.len();
+            if file_count > 0 && folder_count > 0 {
+                sections.push(SearchSection {
+                    row: 0,
+                    group: SearchGroup::Recent,
+                    more: false,
+                });
+                sections.push(SearchSection {
+                    row: file_count,
+                    group: SearchGroup::Workspaces,
+                    more: false,
+                });
+            }
+            rows.extend(folders);
+            let p = &mut self.overlays.picker;
+            p.recent = file_count;
+            p.sections = sections;
+            p.index.forget_query();
             return rows;
         }
+
+        // 有工作区态：默认仅展示当前工作区（或选定子目录）内文件，严禁混入其他工作区条目；
+        // 仅当用户显式切换作用域为「全部工作区」时才附带跨工作区最近文件与工作区。
+        if self.config.remember_recent_files != Some(false) {
+            for path in self
+                .recent_file_items_filtered()
+                .into_iter()
+                .filter(|path| Some(*path) != active)
+            {
+                if let Some(i) = p.index.position_of(path)
+                    && p.accepts_file(i)
+                    && seen.insert(i)
+                {
+                    rows.push(QuickRow::plain(QuickHit::File(i)));
+                }
+            }
+        }
+        let recent = rows.len();
         let remaining = plinth_editor::PICKER_MAX_RESULTS.saturating_sub(rows.len());
         rows.extend(
             (0..p.index.len())
@@ -337,8 +349,62 @@ impl App {
                 .take(remaining)
                 .map(|i| QuickRow::plain(QuickHit::File(i))),
         );
+        if !rows.is_empty() && self.product_search_shows_filters() {
+            sections.push(SearchSection {
+                row: 0,
+                group: if recent > 0 {
+                    SearchGroup::Recent
+                } else {
+                    SearchGroup::Documents
+                },
+                more: false,
+            });
+        }
+        if include_all_workspaces
+            && p.search_field == SearchField::All
+            && p.search_type.is_none()
+            && p.modified_filter.is_none()
+        {
+            let ext_start = rows.len();
+            let mut ext_rows = Vec::new();
+            if self.config.remember_recent_files != Some(false) {
+                for path in self
+                    .recent_file_items_filtered()
+                    .into_iter()
+                    .filter(|path| Some(*path) != active)
+                {
+                    if p.index.position_of(path).is_none()
+                        && let Some(i) = p
+                            .locations
+                            .iter()
+                            .position(|r| matches!(r, Recent::File(f) if f == path))
+                    {
+                        ext_rows.push(QuickRow::plain(QuickHit::Location(i)));
+                    }
+                }
+            }
+            ext_rows.extend(
+                p.locations
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| matches!(r, Recent::Folder(_)))
+                    .take(6)
+                    .map(|(i, _)| QuickRow::plain(QuickHit::Location(i))),
+            );
+            if !ext_rows.is_empty() {
+                if self.product_search_shows_filters() {
+                    sections.push(SearchSection {
+                        row: ext_start,
+                        group: SearchGroup::Workspaces,
+                        more: false,
+                    });
+                }
+                rows.extend(ext_rows);
+            }
+        }
         let p = &mut self.overlays.picker;
         p.recent = recent;
+        p.sections = sections;
         p.index.forget_query();
         rows
     }

@@ -278,6 +278,7 @@ pub struct FileIndex {
     files: Arc<Files>,
     match_count: Option<usize>,
     excludes: super::excludes::Excludes,
+    rules: super::visibility::VisibilityRules,
     /// 后台线程检查该标志，决定是否提前结束（换了工作区、关闭窗口、重新遍历或销毁索引时置位）。
     cancel: Option<CancelGuard>,
     /// 后台送回已建好、已更新的文件表的通道；表没有变化时送回 `None`。
@@ -508,6 +509,7 @@ impl FileIndex {
             extra: Arc::clone(&self.extra),
             files: Arc::clone(&self.files),
             excludes: self.excludes.clone(),
+            rules: self.rules.clone(),
             ..Self::default()
         }
     }
@@ -518,6 +520,7 @@ impl FileIndex {
             && self.root == snapshot.root
             && self.extra == snapshot.extra
             && self.excludes.patterns == snapshot.excludes.patterns
+            && self.rules == snapshot.rules
     }
 
     /// 停止后台任务（换了工作区或关闭窗口时调用）。
@@ -548,12 +551,21 @@ impl FileIndex {
         }
     }
 
-    /// 文件存在于索引中且未被工作区排除。
+    /// Updates visibility rules (hidden entries, format categories, whitelist/blacklist, custom extensions).
+    pub fn set_visibility_rules(&mut self, rules: super::visibility::VisibilityRules) {
+        let rules = rules.normalize();
+        if self.rules != rules {
+            self.rules = rules;
+            self.forget_query();
+        }
+    }
+
+    /// 文件存在于索引中且未被工作区排除或可见性规则隐藏。
     pub fn is_allowed(&self, index: usize) -> bool {
         if index >= self.len() {
             return false;
         }
-        if self.excludes.patterns.is_empty() {
+        if self.excludes.patterns.is_empty() && !self.rules.needs_filter() {
             return true;
         }
         let Some(file) = self.files.get(index) else {
@@ -564,6 +576,9 @@ impl FileIndex {
             .iter()
             .find_map(|(label, _)| file.path.strip_prefix(label)?.strip_prefix('/'))
             .unwrap_or(file.path);
+        if !self.rules.allows_relative_path(relative) {
+            return false;
+        }
         !self.excludes.matches(Path::new(relative), false)
     }
 
@@ -618,7 +633,7 @@ impl FileIndex {
     ) -> (RankedFiles, RankedFiles) {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
-        if !self.excludes.patterns.is_empty() {
+        if !self.excludes.patterns.is_empty() || self.rules.needs_filter() {
             scored.retain(|&(_, i)| self.is_allowed(i));
         }
         self.match_count = Some(scored.len());

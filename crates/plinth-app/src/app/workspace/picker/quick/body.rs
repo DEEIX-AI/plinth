@@ -18,6 +18,7 @@ struct Request {
     field: SearchField,
     kind: Option<SearchGroup>,
     folder: Option<String>,
+    modified_filter: Option<ModifiedFilter>,
     filter: PickerFilter,
     recent: Vec<usize>,
     notes: Arc<NoteIndex>,
@@ -77,13 +78,29 @@ impl Request {
         picker.input.text().trim() == self.text
             && picker.search_field == self.field
             && picker.search_type == self.kind
-            && picker.scope_folder == self.folder
+            && picker.scope_folder() == self.folder.as_deref()
+            && picker.modified_filter == self.modified_filter
             && picker.filter == self.filter
             && picker.index.same_search_snapshot(files)
             && picker
                 .notebook_cache
                 .quick_index()
                 .is_some_and(|idx| Arc::ptr_eq(idx, &self.notes))
+    }
+
+    fn matches_modified(&self, path: &Path) -> bool {
+        let Some(filter) = self.modified_filter else {
+            return true;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cutoff = now.saturating_sub(filter.seconds());
+        plinth_backend::fs::metadata(path)
+            .ok()
+            .and_then(|m| m.modified)
+            .is_some_and(|stamp| stamp.secs >= 0 && stamp.secs as u64 >= cutoff)
     }
 
     fn recency(&self, id: usize) -> usize {
@@ -181,6 +198,7 @@ impl Request {
             let covered = ev.covered;
             if let Some(evidence) =
                 scorer.observe(i, note, covered, &mut reader, hits.len() < limit)
+                && self.matches_modified(&note.path)
                 && let Some(id) = scoped.or_else(|| files.position_of(&note.path))
             {
                 hits.push((id, i, ev, evidence));
@@ -442,7 +460,8 @@ impl App {
             text: text.to_owned(),
             field: picker.search_field,
             kind: picker.search_type,
-            folder: picker.scope_folder.clone(),
+            folder: picker.scope_folder().map(str::to_owned),
+            modified_filter: picker.modified_filter,
             filter: picker.filter,
             recent: Search::recent_indices(self),
             notes: Arc::clone(notes),
@@ -931,6 +950,7 @@ mod tests {
                 field: SearchField::All,
                 kind: None,
                 folder: Some(folder.clone()),
+                modified_filter: None,
                 filter,
                 recent: vec![deep, elsewhere, deep],
                 notes: notes.clone(),
@@ -1006,6 +1026,7 @@ mod tests {
             field: picker.search_field,
             kind: picker.search_type,
             folder: None,
+            modified_filter: None,
             filter: picker.filter,
             recent: Vec::new(),
             notes,
@@ -1033,9 +1054,9 @@ mod tests {
         let picker = &mut app.overlays.picker;
         assert!(picker.body_search_pending());
         assert!(!request.cancelled.load(Ordering::Relaxed));
-        picker.scope_folder = Some("archive".into());
+        picker.search_scope = SearchScope::Folder("archive".into());
         assert!(!request.current(picker, &files));
-        picker.scope_folder = None;
+        picker.search_scope = SearchScope::CurrentWorkspace;
         picker.input.set_text("icons");
         assert!(!request.current(picker, &files));
         picker.input.set_text("icon");
@@ -1089,6 +1110,7 @@ mod tests {
                 field: SearchField::All,
                 kind: None,
                 folder: None,
+                modified_filter: None,
                 filter: PickerFilter::All,
                 recent: vec![],
                 notes: p.notebook_cache.index.clone().unwrap(),
@@ -1130,6 +1152,7 @@ mod tests {
             field: SearchField::Body,
             kind: None,
             folder: None,
+            modified_filter: None,
             filter: PickerFilter::All,
             recent: Vec::new(),
             notes: Arc::new(notes),
@@ -1181,6 +1204,7 @@ mod tests {
             field: SearchField::Body,
             kind: None,
             folder: None,
+            modified_filter: None,
             filter: PickerFilter::All,
             recent: Vec::new(),
             notes: Arc::new(crate::app::workspace::note_search::index_notes(root, &[])),
@@ -1224,6 +1248,7 @@ mod tests {
             field: SearchField::All,
             kind: None,
             folder: None,
+            modified_filter: None,
             filter: PickerFilter::All,
             recent: Vec::new(),
             notes: picker.notebook_cache.index.clone().unwrap(),

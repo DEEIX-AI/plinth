@@ -1216,6 +1216,13 @@ impl App {
         if command == MenuCommand::NotebookShowHidden {
             return self.switch_on(crate::layout::Setting::ShowHiddenFiles);
         }
+        if command == MenuCommand::NotebookRespectGitignore {
+            return self.switch_on(crate::layout::Setting::FilesRespectGitignore);
+        }
+        if command == MenuCommand::NotebookHideCodeAndConfig {
+            return self.config.files_show_code == Some(false)
+                && self.config.files_show_config == Some(false);
+        }
         if let Some(MenuTarget::NoteProperty(menu)) =
             self.overlays.context_menu.as_ref().map(|m| &m.target)
         {

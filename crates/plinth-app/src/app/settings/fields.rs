@@ -77,6 +77,8 @@ impl App {
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
+            Setting::FilesCustomFormats => (!self.config.files_custom_formats.is_empty())
+                .then(|| self.config.files_custom_formats.join(", ")),
             Setting::TemplatesFolder => self.config.templates_folder.clone(),
             Setting::TemplateDateFormat => self.config.template_date_format.clone(),
             Setting::TemplateTimeFormat => self.config.template_time_format.clone(),
@@ -282,6 +284,22 @@ impl App {
                             .collect()
                     })
                     .unwrap_or_default();
+                self.apply_file_filters();
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::FilesCustomFormats => {
+                let mut exts: Vec<String> = value
+                    .map(|raw| {
+                        raw.split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+                            .map(plinth_editor::normalize_ext)
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                exts.sort_unstable();
+                exts.dedup();
+                self.config.files_custom_formats = exts;
                 self.apply_file_filters();
                 self.finish_setting_edit();
                 self.save_config();

@@ -312,7 +312,7 @@ impl App {
         let modal = self.overlays.form_dialog.is_some()
             || self.overlays.alert.is_some()
             || self.popup().is_some()
-            || self.overlays.picker.notebook.is_some()
+            || self.overlays.picker.is_wiki_links()
             || self.product_search_dialog();
         let hovered = ScrollArea::ALL.into_iter().find(|&area| {
             if modal || settings != matches!(area, ScrollArea::Settings | ScrollArea::SettingsNav) {

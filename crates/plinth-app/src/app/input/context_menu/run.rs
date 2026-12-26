@@ -412,6 +412,18 @@ impl App {
             MenuCommand::NotebookShowHidden => {
                 self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
             }
+            MenuCommand::NotebookRespectGitignore => {
+                self.settings_toggle(crate::layout::Setting::FilesRespectGitignore);
+            }
+            MenuCommand::NotebookHideCodeAndConfig => {
+                let hide = !(self.config.files_show_code == Some(false)
+                    && self.config.files_show_config == Some(false));
+                self.config.files_show_code = Some(!hide);
+                self.config.files_show_config = Some(!hide);
+                self.apply_file_filters();
+                self.save_config();
+                self.request_redraw();
+            }
             MenuCommand::NotebookNameOrder(_)
             | MenuCommand::TreeModifiedOrder
             | MenuCommand::TreeCreatedOrder => {

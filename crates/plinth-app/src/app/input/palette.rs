@@ -152,8 +152,7 @@ impl App {
 
     /// 是否正在列出命令，即输入框以 `>` 开头且不在「位置」、分支、最近目录等列表中。
     pub(crate) fn picker_lists_commands(&self) -> bool {
-        self.overlays.picker.notebook.is_none()
-            && self.overlays.picker.property.is_none()
+        self.overlays.picker.property.is_none()
             && self.overlays.picker.places.is_none()
             && self.overlays.picker.is_search()
             && !self.overlays.picker.literal_body()

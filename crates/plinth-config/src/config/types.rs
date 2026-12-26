@@ -522,6 +522,29 @@ impl FileTreeVisibility {
     }
 }
 
+/// 按格式筛选时的匹配模式：黑名单隐藏勾选的类别，白名单仅显示勾选的类别与扩展名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileFilterMode {
+    /// 黑名单（排除模式）：关闭某个类别开关后隐藏该类文件（默认）。
+    #[default]
+    Blacklist,
+    /// 白名单（仅包含模式）：仅显示已开启的类别和自定义扩展名。
+    Whitelist,
+}
+
+impl FileFilterMode {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Blacklist, Self::Whitelist];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Blacklist => "blacklist",
+            Self::Whitelist => "whitelist",
+        }
+    }
+}
+
 /// 整体界面布局预设：按使用场景切换顶栏、侧栏与状态栏组合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LayoutPreset {
