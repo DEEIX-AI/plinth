@@ -352,14 +352,12 @@ impl App {
         sel: super::TableSelection,
         text: &str,
         placeholder: Option<std::ops::Range<usize>>,
-    ) {
+    ) -> Option<(DocumentId, usize)> {
         if self.active_table_selection().as_ref() != Some(&sel) {
-            return;
+            return None;
         }
-        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
-            return;
-        };
-        let Some(plan) = commands::plan_replace_table_cells(
+        let rope = self.editor.active()?.text().rope()?;
+        let (plan, start) = commands::plan_replace_table_cells(
             self.markdown_parse_options(),
             rope,
             sel.range.clone(),
@@ -367,13 +365,13 @@ impl App {
             sel.cols(),
             text,
             placeholder,
-        ) else {
-            return;
-        };
-        if self.apply_table_plan(plan) {
-            self.clear_table_selection_overlay();
-            self.reset_blink();
+        )?;
+        if !self.apply_table_plan(plan) {
+            return None;
         }
+        self.clear_table_selection_overlay();
+        self.reset_blink();
+        Some((sel.doc, start))
     }
 
     /// 将多格或单值 TSV 文本写入表格矩形选区，按需自动扩充行列并保留更新后的表格选区。

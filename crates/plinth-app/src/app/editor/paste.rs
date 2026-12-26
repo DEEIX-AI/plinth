@@ -40,7 +40,10 @@ impl App {
                     self.edit_field(|field| field.insert(&content));
                 }
             }
-            Focus::Editor => self.paste_into_editor(),
+            Focus::Editor => {
+                let start = self.paste_into_editor();
+                self.maybe_schedule_remote_image_localization(start);
+            }
             Focus::Tree => self.paste_into_tree(),
             Focus::Terminal => self.terminal_paste(),
             _ => {}
@@ -147,7 +150,8 @@ impl App {
     }
 
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
-    pub(super) fn paste_into_editor(&mut self) {
+    /// 需要本地化远程图片时返回实际插入起点。反向拖选表格时，原光标可能在右下角。
+    fn paste_into_editor(&mut self) -> Option<(DocumentId, usize)> {
         let table_sel = self.active_table_selection();
         // A short row uses an overlay to locate its caret. Only actual grids
         // should trigger rectangle paste and leave a rectangle selected.
@@ -155,14 +159,14 @@ impl App {
         let files = self.clipboard_files();
         if !files.is_empty() {
             self.paste_files_at(&files, table_sel.filter(|_| !missing));
-            return;
+            return None;
         }
         let text = self.clipboard_text();
         if self.caret_in_source_drawer()
             && let Some(content) = text.as_ref().filter(|s| !s.is_empty())
         {
             self.run(Command::Paste(content.clone()));
-            return;
+            return None;
         }
         let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
             && self.clipboard.has_markdown_source();
@@ -179,7 +183,7 @@ impl App {
         {
             // 失败时也不应回落到普通光标粘贴。
             self.paste_into_table_selection(sel.clone(), tsv);
-            return;
+            return None;
         }
         let rectangle = table_sel.filter(|_| !missing);
         let prefer_plain = !self.markdown_live()
@@ -203,7 +207,7 @@ impl App {
                     .filter(|t| t.contains('\t'))
                     .is_some_and(|tsv| self.paste_tsv_at_table_caret(tsv)))
         {
-            return;
+            return None;
         }
         let has_copy_source = self.link.shared.copied_markdown_source.borrow().is_some();
         let html_snapshot = has_copy_source.then(|| self.clipboard.html()).flatten();
@@ -243,19 +247,17 @@ impl App {
                 plan.text = self.rewrite_cross_doc_paste(src, plan.text);
             }
             if let Some(sel) = rectangle {
-                self.replace_table_selection(sel, &plan.text, None);
-                return;
+                return self.replace_table_selection(sel, &plan.text, None);
             }
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
-            self.maybe_schedule_remote_image_localization(before);
+            return before;
         } else if let Some(mut text) = text.filter(|text| !text.is_empty()) {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
             }
             if let Some(sel) = rectangle {
-                self.replace_table_selection(sel, &text, None);
-                return;
+                return self.replace_table_selection(sel, &text, None);
             }
             let mut before = doc_before;
             if raw_markdown {
@@ -265,7 +267,7 @@ impl App {
                 } else {
                     self.run(Command::Paste(text));
                 }
-                self.maybe_schedule_remote_image_localization(before);
+                return before;
             } else if prefer_plain {
                 self.run(Command::Paste(text));
             } else {
@@ -274,6 +276,7 @@ impl App {
         } else if let Some(png) = self.clipboard_png() {
             self.paste_image_at(&png, rectangle);
         }
+        None
     }
 
     /// 当前文档能否粘贴：不显示文本或只读时返回 `false`，只读时提示原因。
@@ -327,11 +330,13 @@ impl App {
             return;
         };
 
-        // 原地引用的图片不会经过复制。替换矩形选区前先检查整批图片，避免用失效链接清空单元格。
+        // 原地引用的附件不会经过复制。先验证整批路径，再复制图片或替换选区。
         if rectangle.is_some()
-            && let Some(path) = files
-                .iter()
-                .find(|path| paste::is_markdown_image(path) && !plinth_backend::fs::is_file(path))
+            && let Some(path) = files.iter().find(|path| {
+                !plinth_backend::fs::metadata(path).is_ok_and(|meta| {
+                    meta.is_file() || (meta.is_dir() && !paste::is_markdown_image(path))
+                })
+            })
         {
             self.notify(
                 NoticeKind::Error,
@@ -617,7 +622,7 @@ impl App {
             targets,
             self.image_link_options(),
         );
-        self.replace_table_selection(sel, &snippet.text, snippet.placeholder);
+        let _ = self.replace_table_selection(sel, &snippet.text, snippet.placeholder);
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。

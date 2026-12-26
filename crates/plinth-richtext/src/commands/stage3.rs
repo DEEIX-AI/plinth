@@ -88,6 +88,7 @@ pub(super) fn plan_callout_backspace(rope: &Rope, caret_char: usize) -> Option<B
 }
 
 /// 用一段内容替换矩形选区。链接只写入左上角一次，清空其他格与插入合并为同一次撤销。
+/// 返回编辑方案和转义后内容在新文档中的起始字符位置，供粘贴后处理使用。
 pub fn plan_replace_table_cells(
     opts: plinth_markdown::ParseOptions,
     rope: &Rope,
@@ -96,7 +97,7 @@ pub fn plan_replace_table_cells(
     cols: RangeInclusive<usize>,
     content: &str,
     placeholder: Option<Range<usize>>,
-) -> Option<EditPlan> {
+) -> Option<(EditPlan, usize)> {
     if content.is_empty() {
         return None;
     }
@@ -116,12 +117,12 @@ pub fn plan_replace_table_cells(
         true,
     );
     plan.paste = true;
+    let start = plan.selection.head - encoded.chars().count();
     // 转义导致字符偏移变化时保留末尾光标，避免把邻近文本选作替代文字。
     if let Some(label) = placeholder.filter(|_| content == encoded) {
-        let start = plan.selection.head - content.chars().count();
         plan.selection = plinth_core::Selection::new(start + label.start, start + label.end);
     }
-    Some(plan)
+    Some((plan, start))
 }
 
 /// 将制表符/换行分隔的多格文本粘贴到表格矩形选区中（按需自动扩充行与列），返回编辑方案及更新后的选区。

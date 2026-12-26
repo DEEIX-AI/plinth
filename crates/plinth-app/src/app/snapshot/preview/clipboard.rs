@@ -26,6 +26,23 @@ fn assert_refused(app: &App, source: &str) {
 }
 
 #[test]
+fn failed_rich_text_and_file_copies_keep_previous_clipboard_metadata() {
+    let (mut app, dir) = live_doc("clipboard-copy-metadata", GRID);
+    refuse_write(&mut app);
+    app.copy_as_rich_text();
+    assert_refused(&app, GRID);
+    let files = [dir.join("LIVE.md")];
+    assert!(!app.copy_entries(&files));
+    assert!(app.clipboard.holds_line("previous"));
+    assert!(app.markdown_copy_source_for(&[Some("previous")]).is_some());
+    app.clipboard.unavailable = false;
+    assert!(app.copy_entries(&files));
+    assert!(!app.clipboard.holds_line("previous"));
+    assert!(app.markdown_copy_source_for(&[Some("previous")]).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn failed_cut_preserves_text_lines_cursors_and_copy_source() {
     let source = "keep this\nkeep that\nlast\n";
     let (mut app, dir) = live_doc("clipboard-cut-text", source);
@@ -155,6 +172,7 @@ fn failed_file_paste_keeps_rectangle_and_successful_paste_undoes_in_one_step() {
     for (action, path) in [
         (CopyExternal, local),
         (CopyExternal, folder),
+        (KeepPath, dir.join("missing.pdf")),
         (KeepPath, file.clone()),
         (CopyExternal, file.clone()),
     ] {
@@ -166,6 +184,13 @@ fn failed_file_paste_keeps_rectangle_and_successful_paste_undoes_in_one_step() {
     }
 
     std::fs::write(&file, b"example").unwrap();
+    app.config.markdown_image_folder = Some("pics".into());
+    app.clipboard.copied_files.push(dir.join("missing.pdf"));
+    app.paste();
+    assert_eq!(doc_text(&app), GRID);
+    assert_eq!(app.active_table_selection().as_ref(), Some(&selected));
+    assert!(!dir.join("pics").exists());
+    app.clipboard.copied_files = vec![file];
     app.paste();
     let after = doc_text(&app);
     assert_eq!(after.matches("![").count(), 1, "{after}");
@@ -176,6 +201,22 @@ fn failed_file_paste_keeps_rectangle_and_successful_paste_undoes_in_one_step() {
     app.run(Command::Undo);
     assert_eq!(doc_text(&app), GRID);
     let _ = std::fs::remove_dir_all(outside);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn existing_directory_can_replace_a_rectangle_with_a_link() {
+    let (mut app, dir) = live_doc("clipboard-directory-rectangle", GRID);
+    let folder = dir.join("documents");
+    std::fs::create_dir(&folder).unwrap();
+    select_rectangle(&mut app);
+    app.clipboard.copied_files = vec![folder];
+    app.paste();
+    let after = doc_text(&app);
+    assert_eq!(after.matches("[documents](").count(), 1, "{after}");
+    assert!(!after.contains(" | B |"));
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), GRID);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -202,6 +243,35 @@ fn empty_paste_and_cancelled_or_stale_image_prompt_preserve_the_grid() {
     app.submit_prompt();
     assert_eq!(doc_text(&app), GRID);
     assert!(!dir.join("pics").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn clicking_the_image_name_field_keeps_the_paste_target() {
+    let (mut app, dir) = live_doc("clipboard-click-image-name", GRID);
+    select_rectangle(&mut app);
+    let original = app.active_table_selection().unwrap();
+    app.config.markdown_ask_image_name = Some(true);
+    app.config.markdown_image_folder = Some("pics".into());
+    app.clipboard.copied_image = Some(b"image".to_vec());
+    app.paste();
+    paint(&mut app);
+    let bar = app.prompt_bar();
+    click(&mut app, (bar.x + bar.w / 2.0, bar.y + bar.h / 2.0));
+    assert_eq!(app.active_table_selection(), Some(original));
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("chosen")
+    });
+    named_key(&mut app, winit::keyboard::NamedKey::Enter);
+    assert_eq!(
+        std::fs::read(dir.join("pics/chosen.png")).unwrap(),
+        b"image"
+    );
+    assert_eq!(doc_text(&app).matches("chosen.png").count(), 1);
+    assert!(app.active_table_selection().is_none());
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), GRID);
     let _ = std::fs::remove_dir_all(dir);
 }
 

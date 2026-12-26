@@ -42,6 +42,51 @@ fn download(app: &mut App) -> PasteLocalizeResult {
 }
 
 #[test]
+fn reversed_table_paste_localizes_only_the_inserted_markdown_and_undo_restores_cells() {
+    for ending in [plinth_core::LineEnding::Lf, plinth_core::LineEnding::CrLf] {
+        let (mut app, folder) = sample("paste-table-remote");
+        app.editor.active_mut().unwrap().line_ending = ending;
+        let source = format!(
+            "前言 {IMAGE}\n\n| A | B | C |\n| --- | --- | --- |\n| {IMAGE} | 2 | 3 |\n| 留 | 5 | 6 |\n"
+        )
+        .replace('\n', ending.as_str());
+        app.run(Command::Paste(source.clone()));
+        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+        let selection = Selection::point(source[..source.find("6 |").unwrap()].chars().count());
+        let doc = app.editor.active_mut().unwrap();
+        doc.selection = selection;
+        let rectangle = TableSelection {
+            doc: doc.id,
+            revision: doc.revision,
+            block: 1,
+            range: source.find("| A |").unwrap()..source.len(),
+            anchor: (2, 2),
+            focus: (1, 1),
+        };
+        app.set_table_selection_overlay(rectangle);
+        app.clipboard.copied = Some(format!("甲|乙\n{IMAGE}"));
+        app.clipboard.copied_editor_data = Some(r#"{"mode":"markdown"}"#.into());
+        let inserted_at = app.paste_into_editor().unwrap();
+        let pasted = text(&app);
+        let job = RemotePaste::capture(&app, inserted_at, |url| {
+            assert_eq!(url, "https://example.test/trip.png");
+            Ok(b"test".to_vec())
+        })
+        .unwrap();
+        assert_eq!(job.text, format!("甲\\|乙<br>{IMAGE}"));
+        assert!(app.apply_remote_image(job.download().unwrap()).is_none());
+        assert_eq!(text(&app).matches(IMAGE).count(), 2);
+        assert!(text(&app).contains("甲\\|乙<br>![图](img/trip.png)"));
+        assert_eq!(fs::read(folder.join("trip.png")).unwrap(), b"test");
+        app.run(Command::Undo);
+        assert_eq!(text(&app), pasted);
+        app.run(Command::Undo);
+        assert_eq!(text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+    }
+}
+
+#[test]
 fn delayed_download_tracks_surrounding_edits_and_preserves_cursors() {
     let (mut app, folder) = sample("paste-around");
     let result = download(&mut app);
