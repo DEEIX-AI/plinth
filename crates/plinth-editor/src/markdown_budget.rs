@@ -46,7 +46,9 @@ pub fn allows_edit(
 ) -> bool {
     if rope.len_bytes() > MAX_BYTES
         || rope.len_lines() > MAX_LINES + 1
-        || old.len() + new.len() > 1024
+        || new.start > new.end
+        || new.end > rope.len_bytes()
+        || old.len().saturating_add(new.len()) > 1024
     {
         return false;
     }
@@ -167,6 +169,15 @@ mod tests {
         ] {
             assert!(!within_budget(&text, || false));
         }
+    }
+
+    #[test]
+    fn local_checks_reject_stale_ranges_multiline_edits_and_new_dense_rows() {
+        let rope = ropey::Rope::from_str(&format!("正文\n{}", "*".repeat(65)));
+        assert!(allows_edit(&rope, 0..0, 0..3));
+        assert!(!allows_edit(&rope, 0..0, 0..7));
+        assert!(!allows_edit(&rope, 0..0, 7..8));
+        assert!(!allows_edit(&rope, 0..0, 0..rope.len_bytes() + 1));
     }
 
     #[test]
