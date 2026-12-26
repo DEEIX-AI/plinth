@@ -456,7 +456,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Check cross-version data compatibility
-        run: python3 -B xtask/scripts/check-data-compat.py --from v0.0.8 v0.0.11 v0.1.0-beta.7
+        run: python3 -B xtask/scripts/check-data-compat.py --from v0.0.8 v0.1.2
 
   result:
     name: >-
