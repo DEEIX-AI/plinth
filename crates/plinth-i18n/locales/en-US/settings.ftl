@@ -732,6 +732,7 @@ export-pdf-raster-continue = Continue Export
 export-in-progress = An export is already in progress
 export-png-too-tall = The PNG height exceeds { $limit } pixels. Reduce the export scale or export as PDF.
 export-asset-occupied = An existing item at { $path } prevents export. Choose a different file name or directory.
+export-incomplete-source = The full document text is unavailable. Export or printing stopped without changing any files.
 export-failed = Export failed: { $error }
 export-copied-rich = Copied formatted rich text
 export-copied-plain = Copied plain text

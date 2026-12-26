@@ -531,7 +531,7 @@ pub fn render_html(
                             *dest_url = "".into();
                         }
                     } else {
-                        let name = unique_asset_name(&asset_path, &mut used_names);
+                        let name = super::unique_asset_name(&asset_path, &mut used_names, "image");
                         let rel = format!("{files_dir}/{name}");
                         assets.push((rel.clone(), asset_path));
                         *dest_url = format!("./{rel}").into();
@@ -1184,31 +1184,6 @@ fn sanitize_stem(stem: &str) -> String {
         "export".to_owned()
     } else {
         clean
-    }
-}
-
-fn unique_asset_name(path: &Path, used: &mut HashSet<String>) -> String {
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("image");
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty());
-    let mut n = 1usize;
-    loop {
-        let candidate = match (n, ext) {
-            (1, Some(ext)) => format!("{stem}.{ext}"),
-            (1, None) => stem.to_owned(),
-            (k, Some(ext)) => format!("{stem}-{k}.{ext}"),
-            (k, None) => format!("{stem}-{k}"),
-        };
-        if used.insert(candidate.clone()) {
-            return candidate;
-        }
-        n += 1;
     }
 }
 

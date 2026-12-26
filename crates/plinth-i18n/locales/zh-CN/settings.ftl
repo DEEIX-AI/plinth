@@ -728,6 +728,7 @@ export-pdf-raster-continue = 继续导出
 export-in-progress = 正在导出，请等待当前任务完成
 export-png-too-tall = 长图高度超过 { $limit } 像素。请降低导出倍率或改用 PDF。
 export-asset-occupied = 资源路径 { $path } 已被占用。请换用其他导出文件名或目录。
+export-incomplete-source = 无法获取完整的文档内容，已停止导出或打印。原文件未改动。
 export-failed = 导出失败：{ $error }
 export-copied-rich = 已复制便携富文本
 export-copied-plain = 已复制纯文本

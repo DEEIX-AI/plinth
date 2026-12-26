@@ -11,7 +11,15 @@ use plinth_i18n::t;
 use super::ExportSnapshot;
 use crate::app::workspace::note_io;
 
-pub(super) fn version(path: &Path) -> io::Result<Option<Metadata>> {
+pub(super) type Version = (Metadata, FileRevision);
+
+pub(super) fn target_version(path: &Path) -> io::Result<Option<Version>> {
+    version(path)?
+        .map(|meta| FileRevision::read_at(path, meta).map(|revision| (meta, revision)))
+        .transpose()
+}
+
+fn version(path: &Path) -> io::Result<Option<Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(Some(meta)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -31,26 +39,26 @@ fn save(
         .map_err(|e| io::Error::new(e.kind(), e.to_string()))?;
     let _lock = note_io::acquire_workspace_write_lock(snapshot.target_workspace.as_deref())
         .map_err(io::Error::other)?;
-    if version(target)? != *expected {
+    if version(target)? != expected.map(|(meta, _)| meta) {
         return Err(io::Error::other(t!("editor-original-changed")));
     }
-    let revision = expected
-        .map(|meta| FileRevision::read_at(target, meta))
-        .transpose()?;
     if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
     // 主文件通过权限、链接身份检查且写完临时文件后，才发布新增资源。
     let options = SaveOptions {
         create_new: expected.is_none(),
-        remote_version: expected
-            .zip(revision)
-            .map(|(meta, rev)| (meta, rev.sha256())),
+        remote_version: expected.map(|(meta, rev)| (meta, rev.sha256())),
         before_publish: Some(&|path| {
-            for asset in assets {
-                asset.publish()?;
+            let published = assets
+                .iter()
+                .map(Asset::publish)
+                .collect::<io::Result<Vec<_>>>()?;
+            // An earlier attachment can change while later ones are being saved.
+            for (asset, meta) in assets.iter().zip(published) {
+                asset.revision.verify_at(&asset.output, meta)?;
             }
-            if let (Some(meta), Some(revision)) = (*expected, revision) {
+            if let Some((meta, revision)) = *expected {
                 revision.verify_at(path, meta)?;
             }
             Ok(())
@@ -68,14 +76,14 @@ pub(super) fn bytes(snapshot: &ExportSnapshot, bytes: &[u8]) -> Result<(), Strin
 
 pub(super) fn bundle(
     snapshot: &ExportSnapshot,
-    render: impl FnOnce(&Path) -> io::Result<()>,
+    render: impl FnOnce(&Path) -> io::Result<usize>,
 ) -> Result<(), String> {
     stage(snapshot, render).map_err(|e| e.to_string())
 }
 
 fn stage(
     snapshot: &ExportSnapshot,
-    render: impl FnOnce(&Path) -> io::Result<()>,
+    render: impl FnOnce(&Path) -> io::Result<usize>,
 ) -> io::Result<()> {
     let target = &snapshot.target;
     let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
@@ -89,7 +97,7 @@ fn stage(
     let document = stage
         .path()
         .join(target.file_name().ok_or(io::ErrorKind::InvalidInput)?);
-    render(&document)?;
+    let expected_count = render(&document)?;
     let mut assets = Vec::new();
     for item in fs::read_dir(stage.path())? {
         let item = item?;
@@ -108,6 +116,9 @@ fn stage(
             assets.push(Asset::prepare(entry.path(), dir.join(entry.name))?);
         }
     }
+    if assets.len() != expected_count {
+        return Err(occupied(target));
+    }
     let metadata = fs::symlink_metadata(&document)?;
     save(snapshot, &assets, |out| {
         fs::read_checked(&document, metadata, out)
@@ -125,7 +136,8 @@ struct Asset {
     staged: PathBuf,
     output: PathBuf,
     metadata: Metadata,
-    existing: Option<(Metadata, FileRevision)>,
+    revision: FileRevision,
+    existing: Option<Metadata>,
 }
 
 impl Asset {
@@ -134,15 +146,15 @@ impl Asset {
         if !metadata.is_file() || metadata.cloud_placeholder {
             return Err(io::ErrorKind::InvalidData.into());
         }
+        let revision = FileRevision::read_at(&staged, metadata)?;
         let existing = if let Some(meta) = version(&output)? {
-            let revision = FileRevision::read_at(&staged, metadata)?;
             if !meta.is_file()
                 || meta.len != metadata.len
                 || revision.verify_at(&output, meta).is_err()
             {
                 return Err(occupied(&output));
             }
-            Some((meta, revision))
+            Some(meta)
         } else {
             None
         };
@@ -150,11 +162,12 @@ impl Asset {
             staged,
             output,
             metadata,
+            revision,
             existing,
         })
     }
 
-    fn publish(&self) -> io::Result<()> {
+    fn publish(&self) -> io::Result<Metadata> {
         let directory = self.output.parent().ok_or(io::ErrorKind::InvalidInput)?;
         let check = |_: &Path| {
             if !fs::symlink_metadata(directory)?.is_dir() {
@@ -162,9 +175,9 @@ impl Asset {
             }
             Ok(())
         };
-        if let Some((meta, revision)) = self.existing {
+        if let Some(meta) = self.existing {
             check(&self.output)?;
-            return revision.verify_at(&self.output, meta);
+            return Ok(meta);
         }
         fs::create_dir_all(directory)?;
         check(&self.output)?;
@@ -176,7 +189,6 @@ impl Asset {
         fs::save(&self.output, &options, |out| {
             fs::read_checked(&self.staged, self.metadata, out)
         })
-        .map(drop)
         .map_err(io::Error::other)
     }
 }

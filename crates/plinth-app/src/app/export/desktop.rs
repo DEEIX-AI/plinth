@@ -7,7 +7,7 @@ mod raster;
 use std::path::{Path, PathBuf};
 
 use plinth_config::{FrontMatterExport, PdfPageSize};
-use plinth_editor::DocumentId;
+use plinth_editor::{Document, DocumentId};
 use plinth_i18n::t;
 use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_export};
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
@@ -91,7 +91,7 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) default_title: String,
     pub(super) target: PathBuf,
     target_workspace: Option<PathBuf>,
-    target_version: std::io::Result<Option<plinth_backend::fs::Metadata>>,
+    target_version: std::io::Result<Option<publish::Version>>,
     pub(super) options: EffectiveExportOptions,
     pub(super) pandoc_path: Option<String>,
     pub(super) palette: Palette,
@@ -165,6 +165,15 @@ pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome 
         ),
     };
     ExportOutcome { target, result }
+}
+
+// A disk-backed document can contain unsaved edits. Never fall back to an
+// empty string or an older on-disk copy when no complete snapshot is available.
+fn export_text(doc: &Document) -> Option<String> {
+    if !doc.holds_file_text() {
+        return None;
+    }
+    doc.text().rope().map(ToString::to_string)
 }
 
 impl App {
@@ -301,11 +310,10 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let source = doc
-            .text()
-            .rope()
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let Some(source) = export_text(doc) else {
+            self.notify(NoticeKind::Warning, t!("export-incomplete-source"));
+            return;
+        };
         let doc_path = doc.path.clone();
         let default_title = doc_path
             .as_deref()
@@ -328,14 +336,19 @@ impl App {
             self.flash(t!("export-in-progress"));
             return;
         }
-        let open_source = self
+        let open_doc = self
             .editor
             .documents
             .iter()
-            .find(|d| d.holds_file_text() && d.path.as_deref() == Some(source_path.as_path()))
-            .and_then(|d| d.text().rope().map(ToString::to_string));
-        let source = match open_source {
-            Some(text) => text,
+            .find(|doc| doc.path.as_ref() == Some(&source_path));
+        let source = match open_doc {
+            Some(doc) => {
+                let Some(text) = export_text(doc) else {
+                    self.notify(NoticeKind::Warning, t!("export-incomplete-source"));
+                    return;
+                };
+                text
+            }
             None => match plinth_backend::fs::read_to_string(&source_path) {
                 Ok(text) => text,
                 Err(error) => {
@@ -411,12 +424,17 @@ impl App {
             doc_path,
             workspace_root: self.editor.root().map(Path::to_path_buf),
             default_title,
-            target_workspace: self.workspace_folder_of(&target),
+            // New destinations cannot be canonicalized. Resolve the nearest
+            // existing parent, including aliases of the open workspace.
+            target_workspace: target
+                .ancestors()
+                .skip(1)
+                .find_map(|dir| self.workspace_folder_of(dir)),
             target_version: match format {
                 ExportFormat::Html
                 | ExportFormat::Markdown
                 | ExportFormat::Png
-                | ExportFormat::Pdf => publish::version(&target),
+                | ExportFormat::Pdf => publish::target_version(&target),
                 _ => Ok(None),
             },
             target,
@@ -488,11 +506,10 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let source = doc
-            .text()
-            .rope()
-            .map(ToString::to_string)
-            .unwrap_or_default();
+        let Some(source) = export_text(doc) else {
+            self.notify(NoticeKind::Warning, t!("export-incomplete-source"));
+            return;
+        };
         let doc_path = doc.path.clone();
         let default_title = doc_path
             .as_deref()
@@ -567,7 +584,7 @@ impl App {
     }
 }
 
-fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<()> {
+fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<usize> {
     let p = snapshot.palette.clone();
     let bg = rgba_hex(p.editor_bg);
     let fg = rgba_hex(p.text);
@@ -613,7 +630,12 @@ fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<()> 
             ),
         },
     };
-    write_html_export(&snapshot.source, output, &html_options).map(drop)
+    let images = write_html_export(&snapshot.source, output, &html_options)?;
+    Ok(if html_options.inline_assets {
+        0
+    } else {
+        images
+    })
 }
 
 fn html_document_style(
@@ -756,7 +778,7 @@ fn html_document_style(
     }
 }
 
-fn export_markdown_file(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<()> {
+fn export_markdown_file(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<usize> {
     let target = &snapshot.target;
     let options = &snapshot.options;
     let stem = target
@@ -772,7 +794,8 @@ fn export_markdown_file(snapshot: &ExportSnapshot, output: &Path) -> std::io::Re
         rewrite_wikilinks: options.markdown_wikilinks_to_relative,
         assets_dir_name: &assets_dir,
     };
-    write_markdown_bundle(&snapshot.source, output, md_options.relative_to(target)).map(drop)
+    let bundle = write_markdown_bundle(&snapshot.source, output, md_options.relative_to(target))?;
+    Ok(bundle.copied_assets.len())
 }
 
 #[cfg(test)]

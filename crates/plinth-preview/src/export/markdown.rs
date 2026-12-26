@@ -510,28 +510,7 @@ fn stage_asset(
     if let Some((existing_rel, _)) = copied_assets.iter().find(|(_, p)| p == asset) {
         return existing_rel.clone();
     }
-    let stem = asset
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("asset");
-    let ext = asset
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty());
-    let mut n = 1usize;
-    let filename = loop {
-        let candidate = match (n, ext) {
-            (1, Some(ext)) => format!("{stem}.{ext}"),
-            (1, None) => stem.to_owned(),
-            (k, Some(ext)) => format!("{stem}-{k}.{ext}"),
-            (k, None) => format!("{stem}-{k}"),
-        };
-        if used_assets.insert(candidate.clone()) {
-            break candidate;
-        }
-        n += 1;
-    };
+    let filename = super::unique_asset_name(asset, used_assets, "asset");
     let rel = format!("{assets_dir}/{filename}");
     copied_assets.push((rel.clone(), asset.to_path_buf()));
     rel

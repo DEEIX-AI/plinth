@@ -339,3 +339,144 @@ fn export_refuses_to_replace_a_hard_linked_target() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn export_preserves_old_output_when_the_active_document_is_disk_backed() {
+    use std::fs;
+
+    let dir = plinth_config::files::canonicalize(temp_dir("large-export")).unwrap();
+    let note = dir.join("large.md");
+    let existing = dir.join("existing.md");
+    let new_path = dir.join("new.md");
+    let line = "A line of text.\n";
+    fs::write(
+        &note,
+        line.repeat(plinth_editor::LARGE_FILE as usize / line.len() + 1),
+    )
+    .unwrap();
+    fs::write(&existing, b"previous output").unwrap();
+    let mut app = app_with(&note, false);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_ref(), Some(&note));
+    assert!(doc.text().is_large());
+    let id = doc.id;
+    app.finish_export(ExportFormat::Markdown, id, existing.clone());
+    assert_eq!(fs::read(&existing).unwrap(), b"previous output");
+    app.finish_export_path(ExportFormat::Markdown, note, new_path.clone());
+    assert!(!new_path.exists());
+    assert!(!app.tasks.exporting);
+    drop(app);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_allows_a_complete_empty_document() {
+    let dir = temp_dir("empty-export");
+    let note = dir.join("empty.md");
+    let target = dir.join("copy.md");
+    std::fs::write(&note, b"").unwrap();
+    let mut app = app_with(&note, false);
+    let id = app.editor.active().unwrap().id;
+    app.finish_export(ExportFormat::Markdown, id, target.clone());
+    assert!(std::fs::read(target).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_detects_an_equal_length_rewrite_with_preserved_timestamp() {
+    use crate::app::export::run_export_job;
+    use std::fs;
+
+    let dir = temp_dir("export-same-stat");
+    let note = dir.join("note.md");
+    let target = dir.join("copy.md");
+    fs::write(&note, "Source").unwrap();
+    fs::write(&target, "old!").unwrap();
+    let app = app_with(&note, false);
+    let time = fs::metadata(&target).unwrap().modified().unwrap();
+    let job = app.export_snapshot(
+        ExportFormat::Markdown,
+        "Source".into(),
+        Some(note),
+        "Title".into(),
+        target.clone(),
+    );
+    fs::write(&target, "late").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert!(run_export_job(job).result.is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"late");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_disambiguates_case_only_asset_names_for_both_bundle_formats() {
+    use crate::app::export::run_export_job;
+    use std::fs;
+
+    let dir = temp_dir("export-asset-case");
+    let note = dir.join("note.md");
+    let source = "![first](a/Logo.png)\n\n![second](b/logo.png)\n";
+    fs::write(&note, source).unwrap();
+    for (subdir, name, bytes) in [("a", "Logo.png", "first"), ("b", "logo.png", "second")] {
+        fs::create_dir(dir.join(subdir)).unwrap();
+        fs::write(dir.join(subdir).join(name), bytes).unwrap();
+    }
+    let mut app = app_with(&note, false);
+    app.config.export_html_inline_assets = Some(false);
+    for (format, name, assets) in [
+        (ExportFormat::Markdown, "copy.md", "copy.assets"),
+        (ExportFormat::Html, "copy.html", "copy_files"),
+    ] {
+        let target = dir.join(name);
+        let job = app.export_snapshot(
+            format,
+            source.into(),
+            Some(note.clone()),
+            "Title".into(),
+            target.clone(),
+        );
+        run_export_job(job).result.unwrap();
+        let exported = fs::read_to_string(target).unwrap();
+        for (filename, expected) in [("Logo.png", "first"), ("logo-2.png", "second")] {
+            let link = format!("{assets}/{filename}");
+            assert!(exported.contains(&link), "{name} missing {link}");
+            assert_eq!(fs::read_to_string(dir.join(link)).unwrap(), expected);
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn export_honors_the_workspace_lock_for_a_new_file_under_an_alias() {
+    use crate::app::export::run_export_job;
+    use std::fs;
+
+    let dir = temp_dir("alias-export");
+    let root = dir.join("workspace");
+    fs::create_dir(&root).unwrap();
+    let app = app_with(&root, false);
+    let root = app.editor.root().unwrap();
+    let alias = dir.join("alias");
+    std::os::unix::fs::symlink(root, &alias).unwrap();
+    let lock = plinth_config::WorkspaceLayout::new(root)
+        .try_write_lock()
+        .unwrap();
+    let target = alias.join("out/copy.md");
+    let job = app.export_snapshot(
+        ExportFormat::Markdown,
+        "Source".into(),
+        None,
+        "Title".into(),
+        target.clone(),
+    );
+    assert!(run_export_job(job).result.is_err());
+    assert!(!target.exists());
+    drop(lock);
+    let _ = fs::remove_dir_all(dir);
+}
