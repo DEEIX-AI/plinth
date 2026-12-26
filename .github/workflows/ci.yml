@@ -59,6 +59,9 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       platform: ${{ steps.diff.outputs.platform }}
+      data_compat: >-
+        ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.data_compat == true))
+            && 'true' || 'false' }}
       save_failures: ${{ steps.diff.outputs.save_failures }}
       test_args: ${{ steps.diff.outputs.test_args }}
       doc_args: ${{ steps.diff.outputs.doc_args }}
@@ -436,10 +439,7 @@ jobs:
   data-compat:
     name: Data compatibility
     needs: changes
-    if: >-
-      needs.changes.outputs.code == 'true'
-      && (github.event_name == 'schedule'
-          || (github.event_name == 'workflow_dispatch' && inputs.data_compat == true))
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.data_compat == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -469,9 +469,28 @@ jobs:
     needs: [changes, lint, test, data-compat, test-macos-intel]
     runs-on: ubuntu-24.04
     steps:
-      - name: All checks passed
+      - name: Verify required checks
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          NEEDS: ${{ toJSON(needs) }}
+        shell: node {0}
         run: |
-          echo "Results: ${RESULTS}"
-          [[ ! " ${RESULTS} " =~ \ (failure|cancelled)\  ]]
+          const needs = JSON.parse(process.env.NEEDS);
+          const plan = needs.changes?.outputs ?? {};
+          function enabled(key) {
+            if (!["true", "false"].includes(plan[key])) throw new Error("Invalid CI plan for " + key);
+            return plan[key] === "true";
+          }
+          const code = enabled("code");
+          const required = {
+            changes: true,
+            lint: code,
+            test: code,
+            "test-macos-intel": code && enabled("platform"),
+            "data-compat": code && enabled("data_compat"),
+          };
+          for (const [job, run] of Object.entries(required)) {
+            const expected = run ? "success" : "skipped";
+            const actual = needs[job]?.result;
+            console.log(job, "expected", expected, "got", actual);
+            if (actual !== expected) process.exitCode = 1;
+          }

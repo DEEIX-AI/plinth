@@ -183,6 +183,51 @@ test("all native jobs consume the plan and reject missing or colliding architect
   }
 });
 
+test("the CI summary requires exactly the jobs selected by Changes", t => {
+  const ci = workflows(t)?.ci;
+  if (!ci) return;
+  const step = ci.result.steps.at(-1);
+  assert.equal(step.shell, "node {0}");
+  assert.equal(step.env.NEEDS, "$" + "{{ toJSON(needs) }}");
+  assert.match(ci["data-compat"].if, /needs\.changes\.outputs\.data_compat/);
+  const plan = (code, platform, compat) => ({
+    changes: { result: "success", outputs: {
+      code: String(code), platform: String(platform), data_compat: String(compat),
+    } },
+    lint: { result: code ? "success" : "skipped" },
+    test: { result: code ? "success" : "skipped" },
+    "test-macos-intel": { result: platform ? "success" : "skipped" },
+    "data-compat": { result: compat ? "success" : "skipped" },
+  });
+  function check(needs, expected) {
+    const result = spawnSync(process.execPath, ["-e", step.run], {
+      env: { NEEDS: JSON.stringify(needs) }, encoding: "utf8",
+    });
+    assert.equal(result.status, expected, JSON.stringify(needs) + "\n" + result.stdout + result.stderr);
+  }
+
+  // Draft or docs only, fast PR, full PR or push, scheduled or opt-in compatibility run.
+  for (const needs of [plan(false, false, false), plan(true, false, false),
+    plan(true, true, false), plan(true, true, true)]) {
+    check(needs, 0);
+  }
+  const full = plan(true, true, false);
+  // #416 and #526 both had a hosted runner shortage, reported as abandoned.
+  for (const job of ["test", "test-macos-intel"]) {
+    check({ ...full, [job]: { result: "abandoned" } }, 1);
+  }
+  for (const result of ["skipped", "cancelled", "failure", "", "unknown", null]) {
+    check({ ...full, lint: { result } }, 1);
+  }
+  check({ ...full, changes: { ...full.changes, result: "failure" } }, 1);
+  check({ ...full, test: undefined }, 1);
+  check({ ...full, "data-compat": { result: "failure" } }, 1);
+  check({ ...plan(true, true, true), "data-compat": { result: "skipped" } }, 1);
+  const incomplete = plan(true, true, false);
+  delete incomplete.changes.outputs.platform;
+  check(incomplete, 1);
+});
+
 test("Quick Look changes run native and Rosetta previews and ship the renderer", t => {
   const jobs = workflows(t);
   if (!jobs) return;
