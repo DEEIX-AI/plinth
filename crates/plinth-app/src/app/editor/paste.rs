@@ -388,13 +388,18 @@ impl App {
             .collect();
         // 图片目录可能是新建的，一并刷新。
         copied.extend(folder.filter(|f| !copied.is_empty() && doc_dir.as_ref() != Some(f)));
+        if let Some(sel) = rectangle {
+            self.insert_table_links(sel, doc_dir.as_deref(), &targets);
+            self.files_created(copied);
+            return;
+        }
         let snippet = paste::inserted_links(
             doc_dir.as_deref(),
             root.as_deref(),
             &targets,
             self.image_link_options(),
         );
-        self.insert_snippet(snippet, rectangle);
+        self.insert_snippet(snippet);
         self.files_created(copied);
     }
 
@@ -530,13 +535,20 @@ impl App {
         });
         match result {
             Ok(path) => {
+                if let Some(sel) = rectangle {
+                    self.insert_table_links(sel, Some(&dir), std::slice::from_ref(&path));
+                    let mut created = vec![path];
+                    created.extend((folder != dir).then_some(folder));
+                    self.files_created(created);
+                    return;
+                }
                 let snippet = paste::inserted_links(
                     Some(&dir),
                     self.active_folder(),
                     std::slice::from_ref(&path),
                     self.image_link_options(),
                 );
-                self.insert_snippet(snippet, rectangle);
+                self.insert_snippet(snippet);
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
                 self.files_created(created);
@@ -597,12 +609,19 @@ impl App {
         Ok(lock)
     }
 
+    /// 表格选区按单元格范围替换，不能先删选区再从普通光标插入。
+    fn insert_table_links(&mut self, sel: TableSelection, dir: Option<&Path>, targets: &[PathBuf]) {
+        let snippet = paste::inserted_links(
+            dir,
+            self.active_folder(),
+            targets,
+            self.image_link_options(),
+        );
+        self.replace_table_selection(sel, &snippet.text, snippet.placeholder);
+    }
+
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
-    fn insert_snippet(&mut self, snippet: Snippet, rectangle: Option<TableSelection>) {
-        if let Some(sel) = rectangle {
-            self.replace_table_selection(sel, &snippet.text, snippet.placeholder);
-            return;
-        }
+    fn insert_snippet(&mut self, snippet: Snippet) {
         let length = snippet.text.chars().count();
         self.run(Command::Paste(snippet.text));
         if let (Some(range), Some(doc)) = (snippet.placeholder, self.editor.active()) {
