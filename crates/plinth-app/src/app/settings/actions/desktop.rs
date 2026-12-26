@@ -54,7 +54,9 @@ impl App {
             Setting::Desktop(DesktopSetting::SyncAddFolder) => {
                 normal(t!("settings-sync-add-folder-btn"), true)
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncNow) => normal(t!("settings-sync-now-btn"), true),
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 normal(t!("settings-sync-profiles-file-btn"), true)
             }
@@ -64,10 +66,9 @@ impl App {
             Setting::Desktop(
                 DesktopSetting::FileRecoveryFolder | DesktopSetting::SyncRecoveryFolder,
             ) => normal(t!("settings-open-recovery"), true),
-            Setting::Desktop(DesktopSetting::CleanRecoveryCopies) => normal(
-                t!("settings-review-recovery"),
-                !self.tasks.cleaning_recovery && !self.tasks.syncing,
-            ),
+            Setting::Desktop(DesktopSetting::CleanRecoveryCopies) => {
+                normal(t!("settings-review-recovery"), !self.recovery_busy())
+            }
             Setting::Desktop(DesktopSetting::ExportPresetsFile) => {
                 normal(t!("settings-export-presets-file-btn"), true)
             }
@@ -144,10 +145,12 @@ impl App {
                 self.settings.selected = setting;
                 self.pick(Pick::Desktop(DesktopPick::AddSyncFolder));
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncNow) => {
                 self.settings.selected = setting;
                 self.sync_active_workspace();
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::Desktop(DesktopSetting::SyncProfilesFile) => {
                 self.settings.selected = setting;
                 self.open_sync_profiles_file();

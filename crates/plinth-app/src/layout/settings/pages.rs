@@ -730,6 +730,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ],
             ),
         ],
+        #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
         Setting::SyncProfileForm => vec![
             group(
                 t!("settings-section-sync-form-channel"),
@@ -911,6 +912,15 @@ mod tests {
                 "Remote Sync section must not appear when empty in default builds"
             );
         }
+        assert!(subpage_sections(Setting::SyncProfileForm).is_empty());
+        assert_eq!(
+            Setting::SyncConflictPolicy.page(),
+            Some(SettingsPage::Workspaces)
+        );
+        assert_eq!(
+            Setting::SyncStatusOverview.page(),
+            Some(SettingsPage::Workspaces)
+        );
         assert_eq!(Setting::SyncProfileForm.page(), None);
         assert_eq!(Setting::SyncFormEnabled.page(), None);
     }

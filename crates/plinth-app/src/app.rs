@@ -26,6 +26,7 @@ pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
 pub(crate) mod status;
+#[cfg(feature = "experimental-modules")]
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
@@ -678,7 +679,7 @@ impl App {
     /// 文件树的可见行变化后都会请求重绘：其中尚未读取的目录在此交给后台（[`App::fetch_tree`]）。
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
         if self.tasks.sync_guard.is_some() {
             self.refresh_sync_guard();
         }

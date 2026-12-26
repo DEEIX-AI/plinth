@@ -21,6 +21,31 @@ fn retired_shortcuts_are_inert_even_with_experimental_modules() {
     assert!(custom.is_empty());
 }
 
+#[test]
+fn workspace_sync_shortcut_survives_other_edits_without_binding_in_default_builds() {
+    let original = vec!["ctrl+s".to_owned()];
+    let shortcuts = [("syncWorkspace".to_owned(), original.clone())].into();
+    let (mut custom, problems) = Custom::from_config(&shortcuts);
+    assert!(problems.is_empty(), "{problems:?}");
+    let table = custom.apply(Os::Linux);
+    let key = parse_spec("ctrl+s").unwrap();
+    let expected = if cfg!(feature = "experimental-modules") {
+        Action::from_id("syncWorkspace").unwrap()
+    } else {
+        Action::Save
+    };
+    assert_eq!(
+        lookup(&table, key.0, None, Context::Markdown),
+        Lookup::Run(vec![expected])
+    );
+
+    custom.set(Action::QuickOpen, Vec::new());
+    let mut written = shortcuts;
+    custom.write_config(Os::Linux, &mut written);
+    assert_eq!(written["syncWorkspace"], original);
+    assert!(written["quickOpen"].is_empty());
+}
+
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
 fn bindings(os: Os) -> Vec<Binding> {
@@ -152,7 +177,8 @@ fn custom_keys_replace_the_default_and_take_the_key() {
     let mut written = map.clone();
     written.remove("noSuchCommand");
     written.insert("save".to_owned(), vec!["cmd+s".to_owned()]);
-    assert_eq!(custom.to_config(Os::Mac), written);
+    custom.write_config(Os::Mac, &mut map);
+    assert_eq!(map, written);
 
     // ⌘D 改给「斜体」后，「向下复制行」或新冲突方按优先级只保留一个命令。
     let mut custom = Custom::default();

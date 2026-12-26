@@ -189,6 +189,7 @@ impl App {
                 .iter()
                 .position(|&p| p == self.sync_conflict_policy())
                 .unwrap_or(0),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormChannel => self
                 .settings
                 .sync_subpage()
@@ -418,6 +419,7 @@ impl App {
                     self.set_sync_conflict_policy(choice);
                 }
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormChannel => {
                 if let Some(&choice) = plinth_config::sync::SyncChannelKind::ALL.get(index) {
                     self.set_sync_form_channel(choice);

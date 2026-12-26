@@ -72,7 +72,7 @@ pub enum WorkspaceEvent {
     #[cfg(not(target_arch = "wasm32"))]
     CopiedFolderPrompt(plinth_editor::FolderPrompt),
     /// Background workspace sync completed.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
     SyncDone(Box<crate::app::sync::SyncOutcome>),
     /// Background batch import completed.
     #[cfg(not(target_arch = "wasm32"))]
@@ -95,7 +95,7 @@ impl App {
             WorkspaceEvent::ReplaceAllConfirmed(plan) => self.replace_all_confirmed(&plan),
             #[cfg(not(target_arch = "wasm32"))]
             WorkspaceEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
             WorkspaceEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             WorkspaceEvent::ImportDone(outcome) => self.finish_import_done(*outcome),

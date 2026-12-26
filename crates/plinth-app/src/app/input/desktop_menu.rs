@@ -108,6 +108,7 @@ impl App {
                 ImportAuto | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder => {
                     !cfg!(target_arch = "wasm32")
                 }
+                #[cfg(feature = "experimental-modules")]
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
                 Save | SaveAs | SaveAll | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | ExportEpub | ExportLatex | ExportRtf | MarkdownCopyPlain

@@ -141,10 +141,12 @@ impl App {
                 export_presets: plinth_config::ExportPresets::defaults(),
                 #[cfg(not(any(test, target_arch = "wasm32")))]
                 export_presets: plinth_config::ExportPresets::load(),
-                #[cfg(any(test, target_arch = "wasm32"))]
-                sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
-                #[cfg(not(any(test, target_arch = "wasm32")))]
-                sync_profiles: plinth_config::sync::SyncProfiles::load(),
+                #[cfg(feature = "experimental-modules")]
+                sync_profiles: if cfg!(any(test, target_arch = "wasm32")) {
+                    plinth_config::sync::SyncProfiles::defaults()
+                } else {
+                    plinth_config::sync::SyncProfiles::load()
+                },
                 #[cfg(any(test, target_arch = "wasm32"))]
                 workspaces: plinth_config::WorkspaceRegistry::default(),
                 #[cfg(not(any(test, target_arch = "wasm32")))]

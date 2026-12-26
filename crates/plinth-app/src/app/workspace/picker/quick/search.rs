@@ -189,10 +189,11 @@ impl Search {
 
     fn actions(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
         for setting in Setting::all(app.settings_modules()) {
-            if setting.page().is_none()
-                || setting.is_sync_form_input()
-                || !setting.visible_in_status_mode(app.status_bar_mode())
-            {
+            #[cfg(feature = "experimental-modules")]
+            if setting.is_sync_form_input() {
+                continue;
+            }
+            if setting.page().is_none() || !setting.visible_in_status_mode(app.status_bar_mode()) {
                 continue;
             }
             if let Some(rank) = std::iter::once(setting.label())

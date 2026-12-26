@@ -203,7 +203,7 @@ impl App {
     }
 
     /// 返回「同步通道配置」二级页文本框的当前存储值和占位符。
-    pub(super) fn sync_subpage_field_display(
+    pub(crate) fn sync_subpage_field_display(
         &self,
         setting: Setting,
     ) -> (Option<String>, &'static str) {

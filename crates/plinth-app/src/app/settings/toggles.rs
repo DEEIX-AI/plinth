@@ -484,6 +484,7 @@ impl App {
             Setting::WordCountUnit | Setting::StatusBarReadTime | Setting::StatusBarAutoFade => {
                 !setting.visible_in_status_mode(self.status_bar_mode())
             }
+            #[cfg(feature = "experimental-modules")]
             setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,
         }
@@ -605,10 +606,12 @@ impl App {
             Setting::ExportSubpageMarkdownWikilinks => {
                 self.export_subpage_preset().markdown_wikilinks_to_relative
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormEnabled => self
                 .settings
                 .sync_subpage()
                 .is_some_and(|sub| sub.draft.enabled),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormE2ee => self
                 .settings
                 .sync_subpage()
@@ -644,10 +647,12 @@ impl App {
                     self.set_export_subpage_markdown_wikilinks(on);
                     return;
                 }
+                #[cfg(feature = "experimental-modules")]
                 Setting::SyncFormEnabled => {
                     self.set_sync_form_enabled(on);
                     return;
                 }
+                #[cfg(feature = "experimental-modules")]
                 Setting::SyncFormE2ee => {
                     self.set_sync_form_e2ee(on);
                     return;

@@ -67,12 +67,14 @@ impl App {
             )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::NetworkProxy => self.config.network_proxy.clone(),
+            #[cfg(feature = "experimental-modules")]
             setting if setting.is_sync_form_input() && !self.sync_form_can_edit() => return,
-            Setting::ExportSubpageName
-            | Setting::SyncFormRemoteUrl
+            Setting::ExportSubpageName => self.export_subpage_field_raw(),
+            #[cfg(feature = "experimental-modules")]
+            Setting::SyncFormRemoteUrl
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
-            | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
+            | Setting::SyncFormRegion => self.sync_subpage_field_raw(setting),
             Setting::ImageFolder => Some(self.image_folder_input().to_owned()),
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
@@ -355,12 +357,15 @@ impl App {
                 self.finish_setting_edit();
                 self.save_config();
             }
-            Setting::ExportSubpageName
-            | Setting::SyncFormRemoteUrl
+            Setting::ExportSubpageName => {
+                self.commit_export_subpage_name(value);
+            }
+            #[cfg(feature = "experimental-modules")]
+            Setting::SyncFormRemoteUrl
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => {
-                self.commit_detail_subpage_field(setting, value);
+                self.commit_sync_subpage_field(setting, value);
             }
             Setting::EditorSize => {
                 if let Some(raw) = value
