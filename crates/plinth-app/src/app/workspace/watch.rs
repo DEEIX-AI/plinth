@@ -190,6 +190,24 @@ impl App {
         }
     }
 
+    /// 只有仍能接收通知的监视器才算覆盖了目录。
+    fn watched_roots(&self) -> impl Iterator<Item = &Path> {
+        self.disk
+            .watcher
+            .iter()
+            .chain(&self.disk.extra_watchers)
+            .filter(|watcher| watcher.reliable())
+            .map(Watcher::root)
+    }
+
+    /// 每个文件夹的监视都可能独立启动失败或中断。
+    pub(super) fn workspace_fully_watched(&self) -> bool {
+        self.editor.workspace.as_ref().is_some_and(|ws| {
+            ws.folders()
+                .all(|folder| self.watched_roots().any(|root| root == folder))
+        })
+    }
+
     /// 按 `changes` 更新界面。
     ///
     /// - 文件树：重读受影响的目录。
@@ -623,13 +641,7 @@ impl App {
             source.path.as_ref()
         });
         path.filter(|p| {
-            !plinth_backend::is_remote(p)
-                && !self
-                    .disk
-                    .watcher
-                    .iter()
-                    .chain(&self.disk.extra_watchers)
-                    .any(|watcher| p.starts_with(watcher.root()))
+            !plinth_backend::is_remote(p) && !self.watched_roots().any(|root| p.starts_with(root))
         })
     }
 

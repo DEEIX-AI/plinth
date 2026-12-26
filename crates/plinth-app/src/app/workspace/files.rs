@@ -1742,19 +1742,13 @@ impl App {
 
     /// 窗口重新获得焦点时检查外部修改。
     ///
-    /// 所有已打开的文档都与磁盘比对，因为不在已打开目录中的文件不受监视。目录处于监视状态时，
-    /// 文件树和 `⌘P` 的文件表已经保持最新；没有监视（启动监视失败）时，重读文件树，并让
-    /// `⌘P` 的文件表在下次使用时于后台重新遍历。
+    /// 所有已打开的文档都与磁盘比对，因为不在已打开目录中的文件不受监视。
+    /// 根目录或任一附加目录缺少可靠监视时，重读文件树，并让 `⌘P` 下次使用时重新建表。
     pub(in crate::app) fn check_disk(&mut self) {
         self.sync_documents(None);
         self.preview.markdown.images.evict_changed_local();
-        let live = self
-            .disk
-            .watcher
-            .as_ref()
-            .is_some_and(plinth_editor::Watcher::reliable);
 
-        if !live {
+        if !self.workspace_fully_watched() {
             self.invalidate_flat_notes();
             if let Some(ws) = self.editor.workspace.as_mut() {
                 ws.refresh();

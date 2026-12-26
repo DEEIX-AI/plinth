@@ -29,6 +29,48 @@ fn tree_names(app: &App) -> Vec<String> {
     ws.rows().iter().map(|e| e.name.clone()).collect()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn refocusing_refreshes_an_unwatched_extra_folder_despite_a_live_root() {
+    use plinth_editor::Watcher;
+
+    let (mut app, root, extra) = attached_workspace("watch-extra-refocus");
+    app.disk.watcher = Some(Watcher::start(&root, || {}).unwrap());
+    app.disk
+        .extra_watchers
+        .push(Watcher::start(&extra, || {}).unwrap());
+    app.open_picker();
+    app.close_picker();
+    assert!(
+        app.overlays
+            .picker
+            .index
+            .position_of(&extra.join("note.md"))
+            .is_some()
+    );
+
+    // 两个目录都有监视时，切回窗口不使已有索引失效。
+    app.check_disk();
+    assert!(!app.overlays.picker.stale);
+
+    // 附加目录未能注册时，只有根目录的监视仍然有效。
+    app.disk.extra_watchers.clear();
+    let added = extra.join("outside.md");
+    std::fs::write(&added, "external change").unwrap();
+    app.check_disk();
+    assert!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .row_of(&added)
+            .is_some()
+    );
+    assert!(app.overlays.picker.stale);
+    app.open_picker();
+    assert!(app.overlays.picker.index.position_of(&added).is_some());
+}
+
 #[test]
 fn outside_changes_reach_the_tree_the_index_and_open_files() {
     let dir = sample_folder("watch-outside");
