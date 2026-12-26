@@ -17,6 +17,8 @@ pub enum ConfigValueKind {
     Number,
     /// 字符串或枚举字符串。
     String,
+    /// 枚举写出字符串，读取时兼容旧版布尔值。
+    StringWithBooleanAlias,
     /// 字符串数组。
     StringArray,
     /// 字符串键值映射对象。
@@ -26,13 +28,13 @@ pub enum ConfigValueKind {
 }
 
 impl ConfigValueKind {
-    /// 返回对应的 JSON Schema `type` 名称。
+    /// 返回规范写出值对应的 JSON Schema `type` 名称。
     pub const fn schema_type(self) -> &'static str {
         match self {
             Self::Boolean => "boolean",
             Self::Integer => "integer",
             Self::Number => "number",
-            Self::String => "string",
+            Self::String | Self::StringWithBooleanAlias => "string",
             Self::StringArray => "array",
             Self::StringMap | Self::ShortcutsMap => "object",
         }
@@ -67,13 +69,13 @@ pub struct ConfigFieldMeta {
 impl ConfigFieldMeta {
     fn to_schema_json(&self) -> Json {
         let mut pairs: Vec<(&str, Json)> = Vec::new();
-        pairs.push(("type", Json::String(self.kind.schema_type().to_owned())));
+        let mut constraints = vec![("type", Json::String(self.kind.schema_type().to_owned()))];
         pairs.push(("description", Json::String(self.description.to_owned())));
         if let Some(default) = &self.default_value {
             pairs.push(("default", default.clone()));
         }
         if !self.enum_values.is_empty() {
-            pairs.push((
+            constraints.push((
                 "enum",
                 Json::Array(
                     self.enum_values
@@ -82,6 +84,17 @@ impl ConfigFieldMeta {
                         .collect(),
                 ),
             ));
+        }
+        if self.kind == ConfigValueKind::StringWithBooleanAlias {
+            pairs.push((
+                "oneOf",
+                Json::Array(vec![
+                    Json::object(constraints),
+                    Json::object([("type", Json::String("boolean".into()))]),
+                ]),
+            ));
+        } else {
+            pairs.extend(constraints);
         }
         if let Some(min) = self.minimum {
             pairs.push(("minimum", Json::Number(min)));

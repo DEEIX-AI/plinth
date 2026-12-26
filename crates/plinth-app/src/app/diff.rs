@@ -538,7 +538,7 @@ impl App {
     /// 当前标签不是差异时返回 `false`。整篇断行的耗时与行数成正比：宽度逐帧变化时沿用已有的宽度，
     /// 变化结束后再断行一次。
     pub(in crate::app) fn sync_diff_wrap(&mut self) -> bool {
-        let wrap = self.config.word_wrap == Some(true);
+        let wrap = self.effective_word_wrap();
         let tab_width = self.editor.active_tab_width();
         let resizing = self.text_width_changing();
         let (editor, cell) = (self.layout.editor, self.metrics.cell);

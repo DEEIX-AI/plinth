@@ -537,7 +537,7 @@ impl App {
             Setting::FileSwitch(item) => item.enabled(&self.config),
             Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
-            Setting::WordWrap => self.config.word_wrap != Some(false),
+            Setting::WordWrap => self.effective_word_wrap(),
             Setting::Outline => self.config.outline != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
