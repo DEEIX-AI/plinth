@@ -484,3 +484,28 @@ fn template_header_without_a_target_header_keeps_the_original_yaml() {
         "---\r\n# typed\r\ntitle: 'A' # comment\r\n...\r\n\r\n"
     );
 }
+
+#[test]
+fn template_replaces_only_the_empty_mapping_marker_and_preserves_comments() {
+    for eol in ["\n", "\r\n"] {
+        let original = "\u{feff}---\n# keep {}\n{ } # still here\n...\nBody".replace('\n', eol);
+        let template = "---\nowner: Bob\npriority: 3\n---\nNew";
+        let plan = merge_template_front_matter(&original, template).unwrap();
+        let mut updated = original;
+        updated.replace_range(plan.front_matter_range, &plan.front_matter_text);
+        assert_eq!(
+            updated,
+            "\u{feff}---\n# keep {}\n # still here\nowner: Bob\npriority: 3\n...\nBody"
+                .replace('\n', eol)
+        );
+        assert_eq!(plan.body, "New");
+    }
+}
+
+#[test]
+fn yaml_fence_import_can_fill_an_explicit_empty_mapping() {
+    let mut note = "---\n{}\n---\nKeep".to_owned();
+    let plan = import_yaml_fence_to_header(&note, "date: today", "\n").unwrap();
+    note.replace_range(plan.replace, &plan.insert);
+    assert_eq!(note, "---\ndate: today\n---\nKeep");
+}

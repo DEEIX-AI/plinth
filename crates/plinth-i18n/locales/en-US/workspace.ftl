@@ -741,6 +741,7 @@ workspace-template-readonly-doc = The active document is read-only.
 workspace-template-no-workspace = Open a workspace folder to use templates.
 workspace-template-scan-failed = Could not read templates folder: { $error }
 workspace-template-read-failed = Could not read template: { $error }
+workspace-template-merge-failed = Could not merge the YAML properties. Check the note and template. Nothing was inserted.
 workspace-template-create-failed = Could not create note from template: { $error }
 workspace-template-saved = Saved template to { $path }
 workspace-template-save-failed = Could not save template: { $error }

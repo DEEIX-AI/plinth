@@ -624,6 +624,7 @@ workspace-template-readonly-doc = 当前文档为只读，无法插入模板。
 workspace-template-no-workspace = 请先打开一个工作区目录以使用模板。
 workspace-template-scan-failed = 无法读取模板目录：{ $error }
 workspace-template-read-failed = 无法读取模板：{ $error }
+workspace-template-merge-failed = 无法合并 YAML 属性，请检查笔记和模板的属性头。未插入任何内容。
 workspace-template-create-failed = 从模板创建笔记失败：{ $error }
 workspace-template-saved = 已保存模板至 { $path }
 workspace-template-save-failed = 保存模板失败：{ $error }

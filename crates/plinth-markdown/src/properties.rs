@@ -1190,6 +1190,27 @@ enum HeaderMerge {
     Template,
 }
 
+/// An explicit empty mapping is already a complete YAML value. Remove only its
+/// marker before adding block fields. Comments and blank lines belong to the note.
+fn empty_mapping_marker(raw: &str) -> Option<Range<usize>> {
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        let text = line.trim_start();
+        if text.is_empty() || text.starts_with('#') {
+            offset += line.len();
+            continue;
+        }
+        let tail = text.strip_prefix('{')?.trim_start().strip_prefix('}')?;
+        let end = offset + line.len();
+        return Some(if tail.trim().is_empty() {
+            offset..end
+        } else {
+            end - text.len()..end - tail.len()
+        });
+    }
+    None
+}
+
 /// Fence imports overwrite matching fields. Templates fill empty ones and append unique items.
 /// Both paths patch only those fields and validate the resulting mapping before applying it.
 fn plan_header_fields(
@@ -1202,6 +1223,12 @@ fn plan_header_fields(
     let raw = &source[body.clone()];
     let mut expected = mapping(raw)?;
     let mut edits = Vec::new();
+    if expected.is_empty()
+        && !incoming.is_empty()
+        && let Some(marker) = empty_mapping_marker(raw)
+    {
+        edits.push((marker, String::new()));
+    }
     let mut additions = String::new();
     for (key, value) in incoming {
         let name = key.as_str()?;
@@ -1485,8 +1512,8 @@ fn append_template_items(raw: &str, added: &[Value], eol: &str) -> Option<String
 /// Merge YAML front matter from an expanded template into a Markdown document's front matter.
 ///
 /// Returns `None` if the template has no valid YAML mapping front matter or if the target
-/// document has malformed/unsupported front matter (so caller falls back safely without
-/// corrupting user data).
+/// document has malformed/unsupported front matter. Only a template with [`Header::Absent`]
+/// can then be safely inserted as plain Markdown.
 pub fn merge_template_front_matter(
     doc_source: &str,
     expanded_template: &str,

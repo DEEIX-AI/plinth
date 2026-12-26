@@ -1126,11 +1126,11 @@ impl App {
         let sel_to = doc.selection.to().min(rope.len_chars());
         let before_caret = doc.selection.head;
 
+        use plinth_preview::markdown::properties::{self, Header};
+
         let applied = if is_markdown
-            && let Some(merge) = plinth_preview::markdown::properties::merge_template_front_matter(
-                &doc_text,
-                &expanded.text,
-            ) {
+            && let Some(merge) = properties::merge_template_front_matter(&doc_text, &expanded.text)
+        {
             let fm_start_char = byte_to_char_clamped(rope, merge.front_matter_range.start);
             let fm_end_char = byte_to_char_clamped(rope, merge.front_matter_range.end);
             let insert_from = sel_from.max(fm_end_char);
@@ -1169,6 +1169,11 @@ impl App {
                 return false;
             };
             doc.apply_changes(changes, before_caret, after_caret)
+        } else if is_markdown && !matches!(properties::header(&expanded.text), Header::Absent) {
+            // The template has a header but no safe merge. Inserting it verbatim would
+            // replace the selection with a second set of YAML delimiters in the body.
+            self.notify(NoticeKind::Error, t!("workspace-template-merge-failed"));
+            return false;
         } else {
             let removed = rope.slice(sel_from..sel_to).to_string();
             let cursor_chars = expanded
