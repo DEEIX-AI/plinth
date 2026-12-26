@@ -139,10 +139,7 @@ impl App {
                     doc.path.is_some(),
                 ));
                 #[cfg(not(target_arch = "wasm32"))]
-                entries.push(MenuEntry::Item(
-                    MenuCommand::StatusRevealFile,
-                    doc.path.is_some(),
-                ));
+                entries.extend(self.desktop_save_menu_entries(doc.path.is_some()));
                 entries.push(MenuEntry::Item(
                     MenuCommand::StatusToggleReadOnly,
                     doc.title.is_none(),
@@ -234,7 +231,6 @@ impl App {
             MenuCommand::StatusOpenHistory => {
                 Some(MenuLabel::plain(t!("workspace-status-open-history")))
             }
-            MenuCommand::StatusRevealFile => Some(MenuLabel::plain(crate::system::reveal_label())),
             MenuCommand::StatusToggleReadOnly => {
                 Some(MenuLabel::plain(t!("workspace-status-toggle-readonly")))
             }
@@ -318,13 +314,23 @@ impl App {
                 let Some(doc) = self.editor.active() else {
                     return String::new();
                 };
-                if doc.path.is_none() {
-                    t!("workspace-status-save-unsaved-local").to_owned()
-                } else if doc.is_dirty() {
-                    t!("workspace-status-save-unsaved-title").to_owned()
-                } else {
-                    t!("workspace-status-save-saved-title").to_owned()
+                if self.saving(doc.id) {
+                    return t!("workspace-status-saving").to_owned();
                 }
+                if doc.is_deleted_on_disk() {
+                    return t!("workspace-deleted-banner", name = doc.name());
+                }
+                if doc.in_conflict() {
+                    return t!("workspace-status-save-conflict").to_owned();
+                }
+                match (doc.path.is_some(), self.draft_backed_up(doc)) {
+                    (false, true) => t!("workspace-status-save-backed-up-local"),
+                    (false, false) => t!("workspace-status-save-unsaved-local"),
+                    (true, true) => t!("workspace-status-save-backed-up"),
+                    (true, false) if doc.is_dirty() => t!("workspace-status-save-unsaved-title"),
+                    (true, false) => t!("workspace-status-save-saved-title"),
+                }
+                .to_owned()
             }
             6 => self
                 .editor
@@ -368,19 +374,16 @@ impl App {
                 }
                 true
             }
+            MenuCommand::DesktopAction(crate::keymap::Action::ReopenClosed) => {
+                self.reopen_closed();
+                true
+            }
             MenuCommand::StatusOpenHistory => {
                 self.open_local_history();
                 true
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::StatusRevealFile => {
-                if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
-                    let _ = crate::system::reveal_in_file_manager(&path);
-                }
-                true
-            }
-            #[cfg(target_arch = "wasm32")]
-            MenuCommand::StatusRevealFile => true,
+            MenuCommand::Desktop(command) => self.run_desktop_save_command(command),
             MenuCommand::StatusToggleReadOnly => {
                 if let Some(doc) = self.editor.active() {
                     let id = doc.id;

@@ -10,6 +10,8 @@ use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+mod inspect;
+
 /// Only the first word can be a command. `--` escapes names such as `mv`.
 pub(crate) fn dispatch(args: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, String> {
     let args: Vec<_> = args.into_iter().collect();
@@ -32,6 +34,10 @@ pub(crate) fn dispatch(args: impl IntoIterator<Item = OsString>) -> Result<Optio
             let path =
                 plinth_config::config_path().ok_or_else(|| t!("cmd-cli-no-config").to_owned())?;
             println!("{}", path.display());
+            Ok(None)
+        }
+        Some("config") if rest == ["inspect-workspace"] => {
+            inspect::run()?;
             Ok(None)
         }
         Some("open") => {

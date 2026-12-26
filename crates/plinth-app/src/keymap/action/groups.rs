@@ -7,6 +7,7 @@ impl Action {
     pub fn group(self) -> Group {
         use Action::*;
         match self {
+            UploadLocalImages | ShowImageUploadResult => Group::Writing,
             MarkdownBold
             | MarkdownItalic
             | MarkdownUnderline

@@ -314,6 +314,33 @@ fn accept_replacement(app: &mut App) {
 }
 
 #[test]
+fn replace_all_preserves_workspace_metadata_in_attached_folders() {
+    let (mut app, a, b) = attached_workspace("replace-metadata");
+    let config = a.join(".plinth/config.json");
+    let legacy = b.join("nested/.PLINTH/history/old.txt");
+    let setting = r#"{"markdown":{"imageFolder":"p1needle"}}"#;
+    for path in [&config, &legacy] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, setting).unwrap();
+    }
+    app.open_path(&config);
+    app.panels.global.include_ignored = true;
+    start_replacement(&mut app);
+    assert_eq!(app.panels.global.engine.total(), 2);
+    app.ask_replace_all();
+    accept_replacement(&mut app);
+    for root in [a, b] {
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "changed\n"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), setting);
+    assert_eq!(std::fs::read_to_string(legacy).unwrap(), setting);
+    assert!(!app.editor.active().unwrap().is_dirty());
+}
+
+#[test]
 fn attached_replace_row_and_batch_respect_each_root_independently() {
     let (mut app, a, b) = attached_workspace("replace-owner");
     start_replacement(&mut app);

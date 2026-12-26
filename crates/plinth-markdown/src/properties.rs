@@ -525,7 +525,11 @@ fn bounds(source: &str) -> Result<Option<(Range<usize>, usize)>, ()> {
 }
 
 fn mapping(raw: &str) -> Option<Mapping> {
-    match serde_yaml::from_str::<Value>(raw).ok()? {
+    mapping_from_value(serde_yaml::from_str(raw).ok()?, raw)
+}
+
+fn mapping_from_value(value: Value, raw: &str) -> Option<Mapping> {
+    match value {
         Value::Null
             if raw
                 .lines()
@@ -534,6 +538,19 @@ fn mapping(raw: &str) -> Option<Mapping> {
             Some(Mapping::new())
         }
         Value::Mapping(map) if map.keys().all(|k| k.as_str().is_some()) => Some(map),
+        _ => None,
+    }
+}
+
+/// 文档解析和导出接受显式空映射 `{}`，两条相邻分隔线仍是 Markdown。
+/// 属性编辑命令则仍可通过 `header` 读取、填充空模板。
+pub fn document_header(source: &str) -> Option<(usize, Vec<Field>)> {
+    match header(source) {
+        Header::Valid { end, fields }
+            if !fields.is_empty() || !source_range(source)?.is_empty() =>
+        {
+            Some((end, fields))
+        }
         _ => None,
     }
 }
@@ -1181,7 +1198,8 @@ pub fn import_yaml_fence_to_header(
             insert,
         });
     };
-    plan_header_fields(source, body, incoming, eol, HeaderMerge::Replace)
+    let current = mapping(&source[body.clone()])?;
+    plan_header_fields(source, body, current, incoming, eol, HeaderMerge::Replace)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1190,18 +1208,45 @@ enum HeaderMerge {
     Template,
 }
 
+/// An explicit empty mapping is already a complete YAML value. Remove only its
+/// marker before adding block fields. Comments and blank lines belong to the note.
+fn empty_mapping_marker(raw: &str) -> Option<Range<usize>> {
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        let text = line.trim_start();
+        if text.is_empty() || text.starts_with('#') {
+            offset += line.len();
+            continue;
+        }
+        let tail = text.strip_prefix('{')?.trim_start().strip_prefix('}')?;
+        let end = offset + line.len();
+        return Some(if tail.trim().is_empty() {
+            offset..end
+        } else {
+            end - text.len()..end - tail.len()
+        });
+    }
+    None
+}
+
 /// Fence imports overwrite matching fields. Templates fill empty ones and append unique items.
 /// Both paths patch only those fields and validate the resulting mapping before applying it.
 fn plan_header_fields(
     source: &str,
     body: Range<usize>,
+    mut expected: Mapping,
     incoming: Mapping,
     eol: &str,
     mode: HeaderMerge,
 ) -> Option<HeaderImportPlan> {
     let raw = &source[body.clone()];
-    let mut expected = mapping(raw)?;
     let mut edits = Vec::new();
+    if expected.is_empty()
+        && !incoming.is_empty()
+        && let Some(marker) = empty_mapping_marker(raw)
+    {
+        edits.push((marker, String::new()));
+    }
     let mut additions = String::new();
     for (key, value) in incoming {
         let name = key.as_str()?;
@@ -1482,18 +1527,109 @@ fn append_template_items(raw: &str, added: &[Value], eol: &str) -> Option<String
     Some(out)
 }
 
-/// Merge YAML front matter from an expanded template into a Markdown document's front matter.
-///
-/// Returns `None` if the template has no valid YAML mapping front matter or if the target
-/// document has malformed/unsupported front matter (so caller falls back safely without
-/// corrupting user data).
+/// Decide how to insert a template before replacing any selected text.
+pub enum TemplateInsertion {
+    /// Insert the entire snippet at the selection.
+    Plain,
+    /// Apply the property edits together with the remaining body.
+    Merge(TemplateFrontMatterMerge),
+    /// The header cannot be decoded or merged without risking data loss.
+    Unsafe,
+}
+
+enum TemplateSide {
+    Note,
+    Snippet,
+}
+
+struct TemplateHeader {
+    body: Range<usize>,
+    end: usize,
+    fields: Mapping,
+}
+
+/// YAML rejects common Markdown openers such as `**`, `>` and backticks.
+/// Only inspect the leading construct. Markup in a broken property's value
+/// must not turn the entire header into a plain snippet.
+fn starts_with_markdown(raw: &str) -> bool {
+    use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    let mut events = Parser::new(raw);
+    let first = match events.next() {
+        Some(Event::Start(Tag::Paragraph)) => events.next(),
+        event => event,
+    };
+    matches!(
+        first,
+        Some(
+            Event::Code(_)
+                | Event::Rule
+                | Event::Start(
+                    Tag::BlockQuote(_)
+                        | Tag::CodeBlock(CodeBlockKind::Fenced(_))
+                        | Tag::List(_)
+                        | Tag::Strong
+                        | Tag::Emphasis
+                        | Tag::Link { .. }
+                        | Tag::Image { .. }
+                )
+        )
+    )
+}
+
+/// Classify each side before moving any content. A nonempty comment-only
+/// note header is editable and keeps its comments on merge.
+fn template_header(source: &str, side: TemplateSide) -> Result<Option<TemplateHeader>, ()> {
+    let Some((body, end)) = bounds(source)? else {
+        return Ok(None);
+    };
+    let raw = &source[body.clone()];
+    let fields = match serde_yaml::from_str::<Value>(raw) {
+        Ok(value @ Value::Mapping(_)) => mapping_from_value(value, raw).ok_or(())?,
+        Ok(Value::Null) if matches!(side, TemplateSide::Note) && !raw.is_empty() => {
+            let Some(fields) = mapping_from_value(Value::Null, raw) else {
+                return Ok(None);
+            };
+            fields
+        }
+        Ok(Value::Tagged(_)) => return Err(()),
+        Ok(_) => return Ok(None),
+        Err(_) if starts_with_markdown(raw) => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    Ok(Some(TemplateHeader { body, end, fields }))
+}
+
+/// Markdown rules may enclose ordinary text, a list or nothing at all.
+/// Only a property mapping needs to be merged into the note.
+pub fn plan_template_insertion(doc_source: &str, expanded_template: &str) -> TemplateInsertion {
+    use TemplateInsertion::{Merge, Plain, Unsafe};
+    let header = match template_header(expanded_template, TemplateSide::Snippet) {
+        Ok(None) => return Plain,
+        Err(()) => return Unsafe,
+        Ok(Some(header)) => header,
+    };
+    merge_template_mapping(doc_source, expanded_template, header.end, header.fields)
+        .map_or(Unsafe, Merge)
+}
+
+/// Return only the property patch. Insertion commands use [`plan_template_insertion`]
+/// to distinguish a plain snippet from an unsafe merge.
 pub fn merge_template_front_matter(
     doc_source: &str,
     expanded_template: &str,
 ) -> Option<TemplateFrontMatterMerge> {
-    let (tpl_body_range, tpl_end) = bounds(expanded_template).ok()??;
-    let tpl_map = mapping(&expanded_template[tpl_body_range])?;
+    match plan_template_insertion(doc_source, expanded_template) {
+        TemplateInsertion::Merge(merge) => Some(merge),
+        _ => None,
+    }
+}
 
+fn merge_template_mapping(
+    doc_source: &str,
+    expanded_template: &str,
+    tpl_end: usize,
+    tpl_map: Mapping,
+) -> Option<TemplateFrontMatterMerge> {
     let after = &expanded_template[tpl_end..];
     let body_start = tpl_end
         + if after.starts_with("\r\n") {
@@ -1510,11 +1646,13 @@ pub fn merge_template_front_matter(
         0
     };
 
-    match bounds(doc_source) {
-        Ok(Some((doc_body_range, doc_end))) => {
+    match template_header(doc_source, TemplateSide::Note).ok()? {
+        Some(header) => {
+            let doc_end = header.end;
             let plan = plan_header_fields(
                 doc_source,
-                doc_body_range,
+                header.body,
+                header.fields,
                 tpl_map,
                 eol,
                 HeaderMerge::Template,
@@ -1534,7 +1672,7 @@ pub fn merge_template_front_matter(
                 body_start_in_template: body_start,
             })
         }
-        Ok(None) => {
+        None => {
             let mut front_matter_text = expanded_template[..tpl_end]
                 .trim_start_matches('\u{feff}')
                 .trim_end_matches(['\r', '\n'])
@@ -1554,7 +1692,6 @@ pub fn merge_template_front_matter(
                 body_start_in_template: body_start,
             })
         }
-        Err(()) => None,
     }
 }
 

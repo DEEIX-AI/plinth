@@ -15,6 +15,9 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
         DesktopSetting::CleanRecoveryCopies => t!("settings-clean-recovery"),
         DesktopSetting::ExportPresetsFile => t!("settings-export-presets-file"),
+        DesktopSetting::ImageUpload => t!("settings-image-upload"),
+        DesktopSetting::ImageUploadPort => t!("settings-image-upload-port"),
+        DesktopSetting::TestImageUpload => t!("settings-image-upload-test"),
         DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
         DesktopSetting::ThemesDirectory => t!("settings-themes-directory"),
         DesktopSetting::InstallTheme => t!("settings-theme-package"),
@@ -30,6 +33,9 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::SyncNow => Some(t!("settings-sync-now-desc")),
         DesktopSetting::SyncProfilesFile => Some(t!("settings-sync-profiles-file-desc")),
         DesktopSetting::ExportPresetsFile => Some(t!("settings-export-presets-file-desc")),
+        DesktopSetting::ImageUpload => Some(t!("settings-image-upload-desc")),
+        DesktopSetting::ImageUploadPort => Some(t!("settings-image-upload-port-desc")),
+        DesktopSetting::TestImageUpload => Some(t!("settings-image-upload-test-desc")),
         DesktopSetting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
         DesktopSetting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
         DesktopSetting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
@@ -42,6 +48,9 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
 
 pub(super) fn control(setting: DesktopSetting) -> SettingControl {
     match setting {
+        DesktopSetting::ImageUpload => SettingControl::Switch,
+        DesktopSetting::ImageUploadPort => SettingControl::Text,
+        DesktopSetting::TestImageUpload => SettingControl::Button,
         DesktopSetting::ExportPandocPath => SettingControl::Text,
         DesktopSetting::ThemesDirectory
         | DesktopSetting::InstallTheme

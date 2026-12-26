@@ -152,18 +152,28 @@ impl Json {
     ///
     /// 整棵树共用一个缓冲区，各层不必各自拼出字符串再复制一遍。
     pub(crate) fn write_into(&self, out: &mut String, indent: usize) {
+        let _ = self.write_limited(out, indent, usize::MAX);
+    }
+
+    /// Stop during formatting: indentation can multiply the size of a compact input.
+    pub(crate) fn write_limited(
+        &self,
+        out: &mut String,
+        indent: usize,
+        limit: usize,
+    ) -> Option<()> {
         match self {
             Json::Array(items) => write_block(out, indent, ['[', ']'], items, |out, item| {
-                item.write_into(out, indent + 1)
-            }),
-            Json::Object(map) => {
-                let pairs = map.iter().map(|(k, v)| (k.as_str(), v));
-                write_object(out, indent, pairs, |out, v, indent| {
-                    v.write_into(out, indent)
-                });
-            }
+                item.write_limited(out, indent + 1, limit)
+            })?,
+            Json::Object(map) => write_block(out, indent, ['{', '}'], map, |out, (key, value)| {
+                quote_into(out, key);
+                out.push_str(": ");
+                value.write_limited(out, indent + 1, limit)
+            })?,
             scalar => scalar.write_scalar(out),
         }
+        (out.len() <= limit).then_some(())
     }
 
     /// 返回单行 JSON（无换行和缩进），用于需要按行分隔的场合，例如备份文件的首行。
@@ -235,35 +245,37 @@ pub(crate) fn write_object<'k, V>(
     pairs: impl IntoIterator<Item = (&'k str, V)>,
     mut value: impl FnMut(&mut String, V, usize),
 ) {
-    write_block(out, indent, ['{', '}'], pairs, |out, (key, v)| {
+    let _ = write_block(out, indent, ['{', '}'], pairs, |out, (key, v)| {
         quote_into(out, key);
         out.push_str(": ");
         value(out, v, indent + 1);
+        Some(())
     });
 }
 
 /// 写出多行的数组或对象：`brackets` 是首尾的括号，每项单独一行，比括号深一层缩进；没有项时写成
 /// `[]`、`{}`。
-pub(crate) fn write_block<T>(
+fn write_block<T>(
     out: &mut String,
     indent: usize,
     brackets: [char; 2],
     items: impl IntoIterator<Item = T>,
-    mut item: impl FnMut(&mut String, T),
-) {
+    mut item: impl FnMut(&mut String, T) -> Option<()>,
+) -> Option<()> {
     out.push(brackets[0]);
     let mut empty = true;
     for value in items {
         out.push_str(if empty { "\n" } else { ",\n" });
         empty = false;
         push_pad(out, indent + 1);
-        item(out, value);
+        item(out, value)?;
     }
     if !empty {
         out.push('\n');
         push_pad(out, indent);
     }
     out.push(brackets[1]);
+    Some(())
 }
 
 /// 向 `out` 末尾追加 `indent` 层缩进，每层 2 个空格。

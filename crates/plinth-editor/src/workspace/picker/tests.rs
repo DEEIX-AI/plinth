@@ -121,6 +121,23 @@ fn write(root: &Path, path: &str) {
 }
 
 #[test]
+fn workspace_metadata_stays_out_of_quick_open_after_incremental_updates() {
+    let root = crate::test_util::scratch("picker-metadata");
+    write(&root, ".plinth/config.json");
+    write(&root, ".public/keep.md");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join(".plinth/config.json"), root.join("link.md")).unwrap();
+    let index = FileIndex::collect_now(&root);
+    assert_eq!(paths(&index), [".public/keep.md"]);
+    write(&root, "nested/.Plinth/old.md");
+    write(&root, "nested/keep.md");
+    let changes = [root.join("nested"), root.join(".plinth")];
+    let files = patch(&root, &index.files, &changes, &AtomicBool::new(false)).unwrap();
+    assert_eq!(contents(&files).0, [".public/keep.md", "nested/keep.md"]);
+    assert!(FileIndex::collect_now(&root.join(".plinth")).is_empty());
+}
+
+#[test]
 fn patching_with_the_changed_paths_matches_walking_again() {
     let root = crate::test_util::scratch("index-patch");
     for path in [

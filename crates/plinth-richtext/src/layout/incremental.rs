@@ -495,11 +495,19 @@ impl Laid {
             };
             themed_margins(b, self.key.base, self.key.paragraph_gap, false, input.style)
         };
+        // 长文普通段落只在高度不变时原位更新。挂件、折叠和结构块沿用原有校验。
+        let long_paragraph_edit = self.near.is_some()
+            && !self.widgets.has_any()
+            && self.hidden.is_empty()
+            && dirty
+                .iter()
+                .all(|&i| matches!(parsed.blocks[i], plinth_markdown::Block::Paragraph(_)));
         let verify_space_before = |k: usize| -> bool {
             let prev = (k > first_visible).then(|| k - 1);
             let prev_mb = prev.map(|p| margins_of(p).1);
             let (margin_k, _) = margins_of(k);
-            let expected = match self.blanks.gap_before_info(k) {
+            let gap = self.blanks.gap_before_info(k);
+            let expected = match gap {
                 Some((_, visible_stops)) => ParagraphGap::between(
                     prev_mb.unwrap_or_default(),
                     margin_k,
@@ -518,6 +526,19 @@ impl Laid {
             let prev_end = prev.map_or(0.0, |p| {
                 self.tops[p] + self.blocks[p].1.height + self.widgets.height_after(p)
             });
+            if long_paragraph_edit && gap.is_none() {
+                // 原有分隔行被标为可编辑段首时，需要初排创建空行槽。
+                let rows = &parsed.blank_rows;
+                if let [start, _, ..] = &rows.offsets()[rows.before(k)]
+                    && input.paragraph_starts.binary_search(start).is_ok()
+                {
+                    return false;
+                }
+                // 大坐标相减会丢失段距的小数位。按初排的加法顺序核对顶部，不放宽容差。
+                if self.tops[k] == prev_end + expected {
+                    return true;
+                }
+            }
             let actual = (self.tops[k] - self.widgets.height_before(k)) - prev_end;
             (actual - expected).abs() <= 1e-3
         };
@@ -651,8 +672,11 @@ impl Laid {
                     );
                     cx.drawer = None;
                     cx.table_widths = None;
-                    // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。
-                    if laid.editing_blank_height() > 0.0 {
+                    // 新增空行或长文段落高度改变时，让 `Laid::build` 重新定位后文，
+                    // 避免整体平移产生的舍入误差。此时尚未写回任何改动块。
+                    if laid.editing_blank_height() > 0.0
+                        || (long_paragraph_edit && laid.height != self.blocks[i].1.height)
+                    {
                         return None;
                     }
                     new_blocks.push((i, hash, laid));

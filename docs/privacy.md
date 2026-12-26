@@ -10,6 +10,9 @@ include them in a feedback report.
 ## When Plinth connects to the network
 
 - Installed builds with an update source check it for releases. Where silent installation is supported, Plinth downloads and verifies updates in the background for installation on quit. Select Update to restart Plinth sooner. System-wide Windows MSI installations require you to start the update. To prevent future automatic checks and downloads, turn off automatic checks in Settings or set `"update": {"autoCheck": false}` in your user configuration. Downloads already in progress and scheduled installations will continue.
+- Desktop image upload is off by default. **Settings → Images and Attachments → Image Upload** lets you [choose an image host](image-upload.md). Only user settings can authorize uploads. Opening a note never sends images. Each profile can optionally upload newly inserted local images on paste or drop without another prompt. Pasted text cannot trigger this.
+- Hosting providers receive image bytes, including embedded metadata. PicGo, PicList and trusted local commands receive temporary copies. Testing sends a generated image to the selected destination. Check the destination and permissions before sending. Uploading does not enable remote previews or fetch returned links. Original files remain local and undo only restores links.
+- Plinth saves profiles in the user configuration directory and secrets in the system credential store. A custom program runs with your permissions. Only use programs you trust. Uploads respect file exclusions and ignore rules. **Format → Image → Show Last Image Upload Result** reopens the most recent report in this window. The report stays in memory until replaced or closed.
 - Markdown previews leave remote images off by default. Select the placeholder to open **Load Remote Images** in Settings. Enabling it sends requests to image hosts across all notes. To opt in from your user configuration, set `"markdown": {"remoteImages": true}`.
 - With extensions enabled, browsing the online extension catalog or opening the interface language menu may refresh the public catalog from GitHub. Downloading extensions or fonts contacts the download host. The built-in language packs work offline.
 - In builds that support workspace sync, syncing a folder sends files to the service you configure.
@@ -44,6 +47,18 @@ To clear the search cache, quit all Plinth instances and remove only the `quick-
 On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/plinth/fonts` (by default `~/.local/share/plinth/fonts`). If only the older `$XDG_STATE_HOME/plinth/fonts` directory exists, Plinth continues to use it.
 
 Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [test isolation guide](../.github/CONTRIBUTING.md#test-isolation) for directory overrides.
+
+## The .plinth folder in a workspace
+
+Opening a workspace or editing and saving ordinary notes does not create `.plinth/`. Saving workspace image settings writes `.plinth/config.json` and adds `.plinth/.gitignore` if missing. Plinth upgrades only exact matches for older built-in ignore templates and preserves custom rules. Clearing the last setting leaves existing files in place. The configuration limit is 4 MiB for both reads and writes. A failed settings write leaves ignore rules untouched. If settings are saved but updating the ignore rules fails, Plinth reports the partial result.
+
+Older versions may have stored note text or excerpts in `history/`, `attribution/` and `cache/baselines/`. Plinth leaves those files in place. Opening the history panel reads up to 4 MiB and 8,192 lines of legacy logs and displays at most 30 legacy versions with an 8 MiB preview budget. The panel warns about limits and damaged records. When log records are damaged, directly matching versions remain available without following uncertain renames. New history lives in the local storage listed above.
+
+If you have the CLI installed, run `plinth config inspect-workspace` from the workspace root. This on-demand report counts files and bytes without reading file contents or printing filenames. It marks results as incomplete and exits with code 2 if it skips entries such as links or cloud placeholders, encounters access errors or exceeds limits of 50,000 entries or 32 levels. Before removing anything, back up the folder and check note references and recovery needs, especially for older attachments under `assets` and custom files grouped under `other`.
+
+New images cannot be saved in `.plinth/`. Markdown and HTML exports can include directly referenced PNG, JPEG, GIF and WebP images from `.plinth/assets/`. Plinth verifies their format and contents. Export stops for aliases, unreadable legacy images or other private files. Bundled legacy images have a combined limit of 64 MiB. Inline HTML allows up to 16 MiB per image. You can move older images to a regular folder and update their links.
+
+With experimental sync enabled, object storage includes only the direct children `config.json` and `.gitignore` of each `.plinth/` folder. The 4 MiB project configuration limit also applies to object storage sync. Git sync pushes only the current branch to its upstream. It stops if the destination is ambiguous, if other metadata files are tracked or unignored, or if outgoing commits added private files, even when later commits removed them. Ignore rules cannot remove previously committed data. Check the settings of any third-party sync tools separately.
 
 ## Reporting a problem
 

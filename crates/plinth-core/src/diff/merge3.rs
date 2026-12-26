@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::{LineHunk, line_hunks, lines};
+use super::{LineHunk, line_hunks_from_lines, lines};
 
 /// 三方合并结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,8 +30,8 @@ pub fn merge3(base: &str, ours: &str, theirs: &str) -> Merge3Result {
     let base_lines = lines(base);
     let our_lines = lines(ours);
     let their_lines = lines(theirs);
-    let our_hunks = line_hunks(base, ours);
-    let their_hunks = line_hunks(base, theirs);
+    let our_hunks = line_hunks_from_lines(&base_lines, &our_lines, false);
+    let their_hunks = line_hunks_from_lines(&base_lines, &their_lines, false);
 
     let mut out = String::with_capacity(ours.len().max(theirs.len()));
     let mut conflicts = 0usize;

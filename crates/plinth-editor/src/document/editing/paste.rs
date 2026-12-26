@@ -161,6 +161,13 @@ impl ImageLocation {
     /// Serialize an explicit location without changing the meaning of legacy paths.
     pub fn setting(self, path: &str, project: bool) -> Option<String> {
         let path = path.trim();
+        if self.has_path()
+            && path
+                .split('\\')
+                .any(|part| plinth_backend::is_workspace_metadata(Path::new(part)))
+        {
+            return None;
+        }
         match self {
             Self::Document => Some(".".into()),
             Self::Workspace => Some("${workspace}".into()),
@@ -238,6 +245,44 @@ fn doc_stem(doc: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// Check the intended folder and its deepest existing ancestor before creating directories.
+/// A global custom location can be outside the workspace but cannot use its metadata.
+pub fn image_folder_allowed(root: Option<&Path>, folder: &Path) -> bool {
+    if plinth_backend::is_workspace_metadata(folder) {
+        return false;
+    }
+    for ancestor in folder.ancestors() {
+        let ancestor = if ancestor.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            ancestor
+        };
+        match plinth_backend::fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                let Ok(real) = plinth_config::files::canonicalize(ancestor) else {
+                    return false;
+                };
+                return !plinth_backend::is_workspace_metadata(&real)
+                    && root.is_none_or(|root| {
+                        plinth_config::files::canonicalize(root)
+                            .is_ok_and(|root| real.starts_with(root))
+                    });
+            }
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound && ancestor.file_name().is_some() => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+fn prepare_image_folder(dir: &Path) -> io::Result<()> {
+    if !image_folder_allowed(None, dir) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    plinth_backend::fs::create_dir_all(dir)
+}
+
 /// 把 PNG 图片 `png` 以 `name` 为名存入目录 `dir`（不存在时创建），返回新文件的路径。
 ///
 /// 重名时依次加 `-1`、`-2`……，不覆盖已有文件。
@@ -246,8 +291,12 @@ fn doc_stem(doc: &Path) -> String {
 ///
 /// 创建目录、文件或写入失败时返回对应的 `std::io::Error`；写入中途失败时删除未写完的文件。
 pub fn save_image(dir: &Path, name: &str, png: &[u8]) -> io::Result<PathBuf> {
-    plinth_backend::fs::create_dir_all(dir)?;
-    create_unique(dir, OsStr::new(name), png, Naming::Numbered)
+    let file = Path::new(name);
+    if file.file_name() != Some(file.as_os_str()) || plinth_backend::is_workspace_metadata(file) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    prepare_image_folder(dir)?;
+    create_unique(dir, file.as_os_str(), png, Naming::Numbered)
 }
 
 /// Duplicate the in-memory text under the same naming rules as a filesystem copy.
@@ -499,7 +548,7 @@ impl ImageCopyPolicy<'_> {
     }
 
     fn copy(self, source: &Path) -> io::Result<PathBuf> {
-        plinth_backend::fs::create_dir_all(self.into)?;
+        prepare_image_folder(self.into)?;
         copy_one(source, self.into, Naming::Numbered, &Copying::default())
     }
 }

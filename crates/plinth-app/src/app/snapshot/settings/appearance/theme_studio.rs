@@ -502,3 +502,78 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn invalid_studio_source_survives_tab_and_toolbar_actions_until_corrected() {
+    use crate::app::settings::theme_studio::ThemeStudioTab;
+
+    let dir = search_folder("studio-source-draft");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.open_theme_studio();
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    let studio = app.settings.theme_studio_mut().unwrap();
+    let valid = studio.source_editor.text().to_owned();
+    let dark = studio.draft.dark;
+    let original = studio.draft.to_toml();
+    let invalid = "name = [ # still editing";
+    studio.source_editor.set_text(invalid);
+    studio.source_dirty = true;
+
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    assert_eq!(
+        app.settings.theme_studio().unwrap().tab,
+        ThemeStudioTab::Source
+    );
+    app.theme_studio_set_polarity(!dark);
+    app.theme_studio_shuffle();
+    app.theme_studio_apply_builtin(1);
+    let studio = app.settings.theme_studio_mut().unwrap();
+    assert!(studio.source_dirty);
+    assert!(studio.source_error.is_some());
+    assert_eq!(studio.source_editor.text(), invalid);
+    assert_eq!(studio.draft.to_toml(), original);
+
+    let corrected = valid.replacen(
+        &format!("name = \"{}\"", studio.draft.name),
+        "name = \"Corrected\"",
+        1,
+    );
+    studio.source_editor.set_text(&corrected);
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    let studio = app.settings.theme_studio().unwrap();
+    assert_eq!(studio.tab, ThemeStudioTab::Interface);
+    assert_eq!(studio.draft.name, "Corrected");
+    assert!(!studio.source_dirty);
+    assert!(studio.source_error.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn explicit_source_sync_can_discard_a_broken_studio_draft() {
+    use crate::app::settings::theme_studio::ThemeStudioTab;
+
+    let dir = search_folder("studio-discard-draft");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.open_theme_studio();
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    let studio = app.settings.theme_studio_mut().unwrap();
+    let original = studio.source_editor.text().to_owned();
+    studio.source_editor.set_text("name = [");
+    studio.source_dirty = true;
+    assert!(!app.theme_studio_apply_source());
+    app.theme_studio_sync_source_from_draft();
+    let studio = app.settings.theme_studio().unwrap();
+    assert_eq!(studio.source_editor.text(), original);
+    assert!(!studio.source_dirty);
+    assert!(studio.source_error.is_none());
+    app.theme_studio_set_tab(ThemeStudioTab::Colors);
+    assert_eq!(
+        app.settings.theme_studio().unwrap().tab,
+        ThemeStudioTab::Colors
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -60,7 +60,12 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
         std::fs::read_to_string(metadata.join("config.json")).unwrap(),
         old
     );
-    assert!(metadata.join(".gitignore").is_file());
+    assert!(!metadata.join(".gitignore").exists());
+    assert_eq!(app.notice.kind, NoticeKind::Warning);
+    assert_eq!(
+        app.notice.text.as_deref(),
+        Some(plinth_i18n::t!("workspace-legacy-history-incomplete"))
+    );
     for folder in ["history/events", "cache/baselines", "attribution"] {
         let path = metadata.join(folder);
         assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
@@ -120,4 +125,50 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
     assert_eq!(snapshots(&offline, &renamed).len(), 2);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn legacy_history_rechecks_the_object_at_restore_time() {
+    use std::fs;
+    let root = empty_folder("legacy-history-restore");
+    let note = root.join("note.md");
+    fs::write(&note, "current").unwrap();
+    let layout = plinth_config::WorkspaceLayout::new(&root);
+    let hash = plinth_config::sha256_hex(b"previous");
+    let blob = layout
+        .history_objects_dir()
+        .join(&hash[..2])
+        .join(format!("{}.txt", &hash[2..]));
+    fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    fs::write(&blob, "previous").unwrap();
+    fs::create_dir_all(layout.history_events_dir()).unwrap();
+    fs::write(
+        layout.history_events_dir().join("device.jsonl"),
+        format!(
+            r#"{{"v":1,"id":"1","ts":1,"at":"date","device":"d","file":"note.md","op":"edit","afterBlob":"{hash}"}}"#
+        ),
+    )
+    .unwrap();
+
+    let mut app = app_with(&note, false);
+    assert!(app.run_action(Action::LocalHistory));
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    fs::write(&blob, "replaced").unwrap();
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert_eq!(app.notice.kind, NoticeKind::Warning);
+    assert_eq!(
+        app.notice.text.as_deref(),
+        Some(plinth_i18n::t!("workspace-local-history-read-failed"))
+    );
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap(),
+        "current"
+    );
+    assert_eq!(fs::read_to_string(&note).unwrap(), "current");
+    assert_eq!(fs::read_to_string(&blob).unwrap(), "replaced");
 }

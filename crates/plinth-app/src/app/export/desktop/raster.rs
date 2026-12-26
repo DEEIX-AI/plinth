@@ -1,7 +1,7 @@
 //! 离屏排版与光栅化导出：分页 PDF（含 `/Outlines` 书签与页码）及高清 PNG 长图。
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_config::PdfPageSize;
@@ -46,9 +46,16 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
     let doc = layout_offscreen(snapshot, layout_w)?;
     let scale = snapshot.options.image_scale.clamp(1.0, 3.0);
     let logical_w = layout_w + PNG_HORIZONTAL_PAD * 2.0;
-    let raw_logical_h = (doc.height + PNG_VERTICAL_PAD * 2.0).max(240.0);
-    let max_logical_h = (MAX_PNG_PHYSICAL_HEIGHT as f32 / scale).floor().max(240.0);
-    let logical_h = raw_logical_h.min(max_logical_h);
+    let logical_h = (doc.height + PNG_VERTICAL_PAD * 2.0).max(240.0);
+    if !doc.height.is_finite()
+        || !scale.is_finite()
+        || (logical_h * scale).ceil() > MAX_PNG_PHYSICAL_HEIGHT as f32
+    {
+        return Err(plinth_i18n::t!(
+            "export-png-too-tall",
+            limit = MAX_PNG_PHYSICAL_HEIGHT
+        ));
+    }
 
     let bg = snapshot.palette.editor_bg;
     let mut renderer =
@@ -77,7 +84,7 @@ pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
     image.write_rgba(&mut rgba);
     let encoded = encode_png(image.width as usize, image.height as usize, &rgba)
         .ok_or_else(|| "failed to encode PNG output".to_owned())?;
-    write_output_file(&snapshot.target, &encoded)
+    super::publish::bytes(snapshot, &encoded)
 }
 
 /// 将当前文档分页渲染为标准 PDF 1.4（含 `/Outlines` 书签大纲与可选页脚页码）并写入 `snapshot.target`。
@@ -170,7 +177,7 @@ pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
     }
 
     let bytes = write_pdf(&snapshot.default_title, &pages, &outlines);
-    write_output_file(&snapshot.target, &bytes)
+    super::publish::bytes(snapshot, &bytes)
 }
 
 fn page_dimensions_pt(size: PdfPageSize) -> (f32, f32) {
@@ -189,15 +196,6 @@ fn image_to_rgb8(image: &plinth_render::Image) -> Vec<u8> {
         rgb.push((px & 0xff) as u8);
     }
     rgb
-}
-
-fn write_output_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = target.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        plinth_backend::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    plinth_backend::fs::write(target, bytes).map_err(|e| e.to_string())
 }
 
 fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {

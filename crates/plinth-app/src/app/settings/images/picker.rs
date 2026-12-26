@@ -112,11 +112,15 @@ impl ImagePicker {
         let invalid = || t!("settings-image-pick-invalid").to_owned();
         if !path.is_absolute()
             || plinth_backend::is_remote(path)
+            || plinth_backend::is_workspace_metadata(path)
             || !plinth_backend::fs::is_dir(path)
         {
             return Err(invalid());
         }
         let selected = canonicalize(path).map_err(|_| invalid())?;
+        if plinth_backend::is_workspace_metadata(&selected) {
+            return Err(invalid());
+        }
         let (location, relative) = if self.location == ImageLocation::Custom && !project {
             (ImageLocation::Custom, selected.as_path())
         } else {

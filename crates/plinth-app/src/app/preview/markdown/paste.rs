@@ -172,7 +172,6 @@ impl App {
             self.sync_markdown_copy_source(&refs);
             self.flash(plinth_i18n::t!("editor-selection-copied"));
         } else {
-            self.link.shared.copied_markdown_source.borrow_mut().take();
             self.flash(plinth_i18n::t!("editor-paste-clipboard-unavailable"));
         }
         true

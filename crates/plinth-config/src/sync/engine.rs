@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use plinth_backend::fs;
+use plinth_backend::{WorkspaceMetadata, fs};
 use plinth_core::diff::{Merge3Result, merge3};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -372,6 +372,9 @@ pub fn sync_workspace_guarded(
     policy: SyncConflictPolicy,
     allowed: &dyn Fn(&Path) -> bool,
 ) -> Result<SyncSummary, String> {
+    if WorkspaceLayout::is_metadata_root(root) {
+        return Err(plinth_i18n::t!("sync-metadata-root-blocked").to_owned());
+    }
     if crate::files::overlaps_private_state(root, state_dir) {
         return Err("Workspace overlaps private sync state".into());
     }
@@ -397,6 +400,9 @@ pub fn sync_workspace_guarded(
         .collect();
     let mut aliases = HashMap::new();
     for rel in &paths {
+        if let Some(entry) = manifest.files.get(*rel) {
+            check_settings_size(rel, entry.size)?;
+        }
         let folded = rel.nfc().collect::<String>().to_lowercase();
         if let Some(first) = aliases.insert(folded, rel) {
             summary.case_collisions.push(format!("{first} <-> {rel}"));
@@ -410,7 +416,7 @@ pub fn sync_workspace_guarded(
     let mut uploaded = HashSet::new();
     let mut transfers = Transfers::default();
     for rel in paths {
-        if private_metadata(rel, false) || rel.split('/').any(should_ignore_entry) {
+        if private_metadata_file(rel) || rel.split('/').any(should_ignore_entry) {
             continue;
         }
         let local = scanned.files.get(rel);
@@ -448,6 +454,10 @@ pub fn sync_workspace_guarded(
             }
             Err(PrepareError::Remote(e)) => return Err(e),
         };
+        if let Some(entry) = action.upload() {
+            // A clean text merge can be larger than either input.
+            check_settings_size(rel, entry.size)?;
+        }
         if let Some(entry) = action.upload()
             && !uploaded.contains(&entry.blob_hash)
         {
@@ -718,6 +728,7 @@ fn walk_sync_dir(
                 continue;
             }
             lower_seen.insert(lower, rel.clone());
+            check_settings_size(&rel, meta.len)?;
             let file = LocalScanned::scan(path, meta, key)
                 .map_err(|e| format!("Failed reading {rel}: {e}"))?;
             out.files.insert(rel, file);
@@ -733,17 +744,27 @@ fn should_ignore_entry(name: &str) -> bool {
         || name.contains(".sync-conflict-")
 }
 
+/// Whether a slash-separated Git or object-store path is private workspace data.
+pub fn private_metadata_file(rel: &str) -> bool {
+    private_metadata(rel, false)
+}
+
 // 目录扫描和远端清单共用边界。只允许进入元数据目录本身和传输两个直接子文件。
 fn private_metadata(rel: &str, directory: bool) -> bool {
-    let mut parts = rel.split('/');
-    if !parts.any(|part| part.eq_ignore_ascii_case(".plinth")) {
-        return false;
+    match WorkspaceMetadata::classify(Path::new(rel)) {
+        None => false,
+        Some(WorkspaceMetadata::Root) => !directory,
+        Some(kind) => directory || !kind.shared(),
     }
-    match parts.next() {
-        None => !directory,
-        Some("config.json" | ".gitignore") => directory || parts.next().is_some(),
-        Some(_) => true,
+}
+
+fn check_settings_size(rel: &str, size: u64) -> Result<(), String> {
+    if size > crate::workspace::CONFIG_LIMIT as u64
+        && WorkspaceMetadata::classify(Path::new(rel)) == Some(WorkspaceMetadata::Config)
+    {
+        return Err(plinth_i18n::t!("sync-project-config-limit", path = rel));
     }
+    Ok(())
 }
 
 fn build_local_entry(key: Option<&[u8; 32]>, bytes: &[u8], modified_unix: u64) -> ManifestEntry {
@@ -782,7 +803,7 @@ fn is_safe_sync_rel(rel: &str) -> bool {
         if !valid_part(second) {
             return false;
         }
-        if first.eq_ignore_ascii_case(".plinth")
+        if first.eq_ignore_ascii_case(crate::WORKSPACE_DIR)
             && (second.eq_ignore_ascii_case("cache") || second.eq_ignore_ascii_case("locks"))
         {
             return false;

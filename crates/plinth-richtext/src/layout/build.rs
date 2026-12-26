@@ -398,9 +398,9 @@ impl Laid {
                 .partition_point(|&p| p < live.at)
                 .saturating_sub(paragraphs.partition_point(|&p| p <= first));
         }
-        let mut code_row = None;
+        let mut code_rows = None;
         if on_gap {
-            // 未闭合围栏的第一处换行仍由等宽代码行排版，不能再把同一行交给正文。
+            // 未闭合的文末围栏拥有全部尾行。编辑时隔离出来的后文则仍由正文排版。
             if let (Some(leaf), Some((_, raw)), Some(rope)) = (live, raw.as_mut(), rope)
                 && let Some(range) = [blank.before(leaf.block + 1), blank.after()]
                     .into_iter()
@@ -410,9 +410,12 @@ impl Laid {
                     })
                 && crate::mapping::fenced_lines(rope, leaf.range.clone()).is_some_and(|f| !f.closed)
             {
-                if leaf.at < blank.offsets()[range.start + 1] {
+                if range == blank.after() && leaf.block + 1 == blank.before_len() {
                     raw.kind = raw.guess();
-                    code_row = Some(range.start);
+                    code_rows = Some(range.start..range.end - 1);
+                } else if leaf.at < blank.offsets()[range.start + 1] {
+                    raw.kind = raw.guess();
+                    code_rows = Some(range.start..range.start + 1);
                 } else {
                     let start = blank.offsets()[range.start].saturating_sub(leaf.range.start);
                     if let Some(prefix) = raw.block.get(..start) {
@@ -424,8 +427,11 @@ impl Laid {
             }
         }
         let prose_rows = |mut range: std::ops::Range<usize>| {
-            if !range.is_empty() && code_row == Some(range.start) {
-                range.start += 1;
+            if let Some(code) = &code_rows
+                && !range.is_empty()
+                && code.start == range.start
+            {
+                range.start = code.end.min(range.end);
             }
             continuations.remaining(blank.offsets(), range)
         };

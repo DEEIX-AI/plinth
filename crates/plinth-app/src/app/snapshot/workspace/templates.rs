@@ -384,3 +384,173 @@ fn failed_template_scan_keeps_the_slash_trigger_and_caret() {
     assert!(!app.overlays.picker.open);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn inserting_a_template_into_an_empty_yaml_map_keeps_one_header() {
+    let dir = temp_templates_workspace("templates-empty-mapping");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("agenda.md"), "---\nauthor: Bob\n---\nBody\n").unwrap();
+    let note = dir.join("Note.md");
+    let original = "---\n{}\n---\nNote\n";
+    std::fs::write(&note, original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    app.open_template_picker(TemplatePickerAction::Insert);
+    app.template_picker_accept();
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(text(&app), "---\nauthor: Bob\n---\nNote\nBody\n");
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(text(&app), original);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unsafe_template_merge_never_replaces_the_selection_with_yaml() {
+    let dir = temp_templates_workspace("templates-unsafe-merge");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    let template = folder.join("agenda.md");
+    let note = dir.join("Note.md");
+    let original = "---\ntags: [broken\n---\nKeep me\n";
+    std::fs::write(&note, original).unwrap();
+    std::fs::write(&template, "---\nauthor: Bob\n---\nBody\n").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    let selection = plinth_core::Selection {
+        anchor: end,
+        head: end - 8,
+    };
+    app.editor.active_mut().unwrap().selection = selection;
+    app.open_template_picker(TemplatePickerAction::Insert);
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.template_picker_accept();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), original);
+    assert_eq!(doc.selection, selection);
+
+    // A plain snippet needs no YAML merge, even when the note header cannot be parsed.
+    std::fs::write(&template, "Plain").unwrap();
+    app.open_template_picker(TemplatePickerAction::Insert);
+    app.template_picker_accept();
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "---\ntags: [broken\n---\nPlain"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn template_distinguishes_markdown_rules_from_broken_yaml() {
+    let dir = temp_templates_workspace("templates-markdown-rules");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    let template = folder.join("snippet.md");
+    let note = dir.join("Note.md");
+    let header = "---\nauthor: Bob\n---\n";
+    let original = format!("{header}Keep me");
+    std::fs::write(&note, &original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let selection = plinth_core::Selection::new(header.len(), original.len());
+    app.editor.active_mut().unwrap().selection = selection;
+    let insert = |app: &mut App, snippet: &str| {
+        std::fs::write(&template, snippet).unwrap();
+        app.open_template_picker(TemplatePickerAction::Insert);
+        app.template_picker_accept();
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(
+        insert(&mut app, "---\ntags: [broken\n---\nBody\n"),
+        original
+    );
+    assert_eq!(app.editor.active().unwrap().selection, selection);
+    for markdown in [
+        "---\nFoo\n---\nBar\n---\nBaz\n",
+        "---\n---\n",
+        "---\n- one\n- two\n---\n",
+        "---\n**Notes**\n---\nBody\n",
+        "---\n> Quote\n---\nBody\n",
+        "---\n[Link](https://example.org)\n---\nBody\n",
+        "---\n```text\nexample\n```\n---\nBody\n",
+    ] {
+        app.editor.active_mut().unwrap().selection = selection;
+        assert_eq!(insert(&mut app, markdown), format!("{header}{markdown}"));
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .text()
+                .rope()
+                .unwrap()
+                .to_string(),
+            original
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn template_prepends_yaml_without_consuming_markdown_rules_in_the_note() {
+    let dir = temp_templates_workspace("templates-note-rules");
+    let folder = dir.join("templates");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("snippet.md"),
+        "---\nauthor: Bob\n---\n\n前{{cursor}}后\n",
+    )
+    .unwrap();
+    let note = dir.join("Note.md");
+    let original = "---\r\nFoo\r\n---\r\nBar\r\n---\r\nBaz\r\n";
+    std::fs::write(&note, original).unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    app.open_template_picker(TemplatePickerAction::Insert);
+    app.template_picker_accept();
+
+    let doc = app.editor.active().unwrap();
+    let prefix = format!("---\r\nauthor: Bob\r\n---\r\n\r\n{original}前");
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        format!("{prefix}后\r\n")
+    );
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point(prefix.chars().count())
+    );
+    assert!(app.run_action(Action::Undo));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), original);
+    assert_eq!(doc.selection, plinth_core::Selection::point(end));
+    let _ = std::fs::remove_dir_all(dir);
+}

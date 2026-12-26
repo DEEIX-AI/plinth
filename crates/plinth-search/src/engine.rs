@@ -7,14 +7,12 @@ use std::thread;
 
 use plinth_core::Lines;
 
-use crate::SearchQueue;
 use crate::lines::{LineMatch, search_lines};
 use crate::matcher::Matcher;
 use crate::query::Filter;
 use crate::scan::search_file;
-use crate::walk::{
-    dependency_folders, is_listed_file, nested_repositories, walker, walker_with_ignored,
-};
+use crate::walk::{dependency_folders, nested_repositories, walker, walker_with_ignored};
+use crate::{SearchQueue, is_listed_file};
 
 /// 并行读文件的线程数上限（个，含取文件的线程）。
 ///
@@ -80,7 +78,12 @@ impl Scope {
                     .flat_map(|dir| dependency_folders(dir))
                     .flat_map(move |dir| files(walker_with_ignored(&dir))),
             ),
-            Scope::Files(files) => Box::new(files.iter().cloned()),
+            Scope::Files(files) => Box::new(
+                files
+                    .iter()
+                    .filter(|path| crate::is_search_target(path))
+                    .cloned(),
+            ),
         }
     }
 }

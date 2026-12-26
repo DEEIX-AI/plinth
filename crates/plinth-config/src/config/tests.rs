@@ -19,6 +19,23 @@ fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
 }
 
 #[test]
+fn manual_image_upload_is_user_only_and_ports_are_strict() {
+    let raw = r#"{"markdown":{"imageUpload":true,"imageUploadPort":36679}}"#;
+    let project = Config::parse_project(raw).0;
+    assert_eq!(project.markdown_image_upload, None);
+    assert_eq!(project.markdown_image_upload_port, None);
+    let (config, errors) = Config::parse(raw);
+    assert!(errors.is_empty());
+    assert_eq!(config.markdown_image_upload, Some(true));
+    assert_eq!(config.markdown_image_upload_port, Some(36679));
+    for input in ["0", "65536", "-5", "3.01", "false"] {
+        let (config, problems) = Config::parse(&raw.replace("36679", input));
+        assert!(config.markdown_image_upload_port.is_none());
+        assert!(!problems.is_empty());
+    }
+}
+
+#[test]
 fn project_configs_apply_format_and_ignore_legacy_attribution() {
     let (config, problems) = Config::parse_project(
         r#"{
@@ -238,6 +255,8 @@ fn round_trips_through_json() {
         markdown_image_path_style: Some(ImagePathStyle::DotSlash),
         markdown_escape_image_url: Some(true),
         markdown_image_localize_remote: Some(true),
+        markdown_image_upload: Some(true),
+        markdown_image_upload_port: Some(37899),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         update_channel: Some(UpdateChannel::Beta),
@@ -630,6 +649,31 @@ fn project_edits_keep_legacy_keys_and_back_up_comments_only_locally() {
     assert!(Config::save_project_image_folder_at(&root, None, Some(&history)).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken");
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn project_image_folder_rejects_metadata_but_legacy_values_can_be_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let layout = crate::WorkspaceLayout::new(root);
+    for folder in [
+        " .plinth ",
+        "${workspace}/nested/.PLINTH/assets",
+        r"notes\.Plinth\assets",
+    ] {
+        let error = Config::save_project_image_folder(root, Some(folder)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(!layout.plinth_dir().exists());
+    }
+    layout.ensure_initialized().unwrap();
+    let old = r#"{"markdown":{"imageFolder":".plinth/assets"}}"#;
+    std::fs::write(layout.config_path(), old).unwrap();
+    let read = || Config::load_project(root).unwrap().0.markdown_image_folder;
+    assert_eq!(read().as_deref(), Some(".plinth/assets"));
+    assert!(Config::save_project_image_folder(root, Some(".plinth/new")).is_err());
+    assert_eq!(std::fs::read_to_string(layout.config_path()).unwrap(), old);
+    Config::save_project_image_folder(root, Some(".plinth-copy")).unwrap();
+    assert_eq!(read().as_deref(), Some(".plinth-copy"));
 }
 
 #[test]

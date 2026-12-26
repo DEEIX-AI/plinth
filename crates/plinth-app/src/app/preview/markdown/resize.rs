@@ -140,7 +140,7 @@ impl App {
     }
 
     /// 从点击时记录的源码锚点取图片开头、块结尾，以及图片是否位于块开头。
-    fn image_source(&self, image: ImageAt) -> Option<(usize, usize, bool)> {
+    pub(in crate::app) fn image_source(&self, image: ImageAt) -> Option<(usize, usize, bool)> {
         let md = &self.preview.markdown;
         if !image.editable || !self.markdown_live() || !self.markdown_version_matches(image.version)
         {

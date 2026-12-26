@@ -2,6 +2,10 @@
 
 use super::*;
 
+fn hidden(name: &str) -> bool {
+    HIDDEN.contains(&name) || plinth_backend::is_workspace_metadata(Path::new(name))
+}
+
 /// 遍历时更换忽略规则匹配器的目录间隔（个）：每列出该数量的目录就换一个新的匹配器。
 ///
 /// 依据见 [`collect`] 的说明。
@@ -52,6 +56,9 @@ pub(super) fn collect_all(
 /// （[`ignore::IncrementalIgnore`]），每列出 [`MATCHER_DIRS`] 个目录换一个匹配器以限制规则缓存
 /// （家目录能占一百多 MB）；只用一个线程，因为 macOS 的分配器不回收短命线程用过的内存。
 pub(super) fn collect(root: &Path, limit: usize, cancel: &AtomicBool) -> Files {
+    if plinth_backend::is_workspace_metadata(root) {
+        return Files::default();
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if plinth_backend::is_remote(root) {
         return collect_remote(root, limit, cancel);
@@ -137,7 +144,7 @@ fn list(
         let Some(name) = entry.name.to_str() else {
             continue;
         };
-        if HIDDEN.contains(&name) {
+        if hidden(name) {
             continue;
         }
         let kind = entry.kind;
@@ -186,7 +193,7 @@ fn listing(root: &Path, dir: &str) -> HashSet<String> {
             .flatten()
             .filter_map(|entry| {
                 let name = entry.name.to_str()?;
-                (!HIDDEN.contains(&name)).then(|| name.to_owned())
+                (!hidden(name)).then(|| name.to_owned())
             })
             .collect()
     }
@@ -256,7 +263,7 @@ fn gather(
                 let Some(name) = entry.name.to_str() else {
                     continue;
                 };
-                if HIDDEN.contains(&name) {
+                if hidden(name) {
                     continue;
                 }
                 let rel = if rel_dir.is_empty() {
@@ -302,6 +309,9 @@ pub(super) fn patch(
     for path in paths {
         if cancel.load(Ordering::Relaxed) {
             return None;
+        }
+        if plinth_backend::is_workspace_metadata(path) {
+            continue;
         }
         let Some(rel) = path.strip_prefix(root).ok().and_then(relative_path) else {
             continue;
@@ -517,6 +527,9 @@ fn patch_remote(
 ) -> Option<Files> {
     let mut wanted: Vec<String> = Vec::new();
     for path in paths {
+        if plinth_backend::is_workspace_metadata(path) {
+            continue;
+        }
         let Some(rel) = path.strip_prefix(root).ok().and_then(relative_path) else {
             continue;
         };

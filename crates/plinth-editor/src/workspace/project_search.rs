@@ -319,6 +319,12 @@ impl ProjectSearch {
         crate::background::spawn(move || {
             let mut remaining = MAX_RESULTS;
             for (id, path, name, text) in docs {
+                if path
+                    .as_deref()
+                    .is_some_and(|path| !plinth_search::is_search_target(path))
+                {
+                    continue;
+                }
                 if cancel.load(Relaxed) {
                     break;
                 }
@@ -623,7 +629,9 @@ impl ProjectSearch {
             return;
         };
         let roots = (self.root.as_path(), self.labelled.as_ref());
-        let fresh = if self.query.as_ref().is_some_and(|query| query.file_names) {
+        let fresh = if !plinth_search::is_search_target(path) {
+            None
+        } else if self.query.as_ref().is_some_and(|query| query.file_names) {
             name_result(roots, matcher, path)
         } else {
             let found = match rope {

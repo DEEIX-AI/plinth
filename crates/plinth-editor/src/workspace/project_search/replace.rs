@@ -9,13 +9,20 @@ use super::*;
 ///
 /// # Errors
 ///
-/// 文档只读时返回原因（显示给用户的文字）。
+/// 文档只读或属于工作区元数据时返回原因（显示给用户的文字）。
 pub fn replace_in_document(
     doc: &mut Document,
     query: &Query,
     replacement: &str,
     matches: &[LineMatch],
 ) -> Result<usize, &'static str> {
+    if doc
+        .path
+        .as_deref()
+        .is_some_and(|path| !plinth_search::is_search_target(path))
+    {
+        return Err(plinth_i18n::t!("workspace-replace-stale"));
+    }
     let text = doc.text();
     // 文件监视事件可能还在路上。即使相同位置仍能匹配（例如正则分组变了），
     // 预览内容已变化的文件也不能套用旧确认。每行只物化一次。

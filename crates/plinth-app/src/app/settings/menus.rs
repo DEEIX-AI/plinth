@@ -48,6 +48,7 @@ impl App {
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::ImageHost(_) => *target == MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
@@ -251,6 +252,19 @@ impl App {
                 }
                 label
             }
+            Setting::ImageUploads => {
+                if self.config.markdown_image_upload != Some(true) {
+                    t!("host-disabled")
+                } else {
+                    let mode = if self.host_summary().2 {
+                        t!("host-automatic")
+                    } else {
+                        t!("host-manual")
+                    };
+                    let name = self.host_value(crate::app::image_hosts::Field::Profile);
+                    return Cow::Owned(format!("{name} · {mode}"));
+                }
+            }
             Setting::ImageDetails => {
                 let syntax = if self.config.markdown_image_html == Some(true) {
                     "HTML"
@@ -277,6 +291,7 @@ impl App {
                 }
                 t!("settings-default-file-location-none")
             }
+            Setting::ImageHost(field) => return Cow::Owned(self.host_value(field)),
             Setting::MarkdownDropFileAction => {
                 crate::layout::drop_file_action_label(self.effective_drop_file_action())
             }

@@ -319,6 +319,12 @@ pub enum DesktopSetting {
     SyncProfilesFile,
     /// Open or edit the export presets file (`export-presets.json`).
     ExportPresetsFile,
+    /// Explicit, local `PicGo` / `PicList` integration.
+    ImageUpload,
+    /// Local upload server port.
+    ImageUploadPort,
+    /// Upload the built-in test image.
+    TestImageUpload,
     /// External Pandoc executable path.
     ExportPandocPath,
     /// Open the user themes directory.
@@ -399,6 +405,7 @@ pub enum Setting {
     OpenFolder,
     DropFolder,
     ImageDetails,
+    ImageUploads,
     ImageBase(plinth_editor::paste::ImageLocation),
     ImageScope,
     ImageBrowse,
@@ -412,6 +419,7 @@ pub enum Setting {
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
+    ImageHost(crate::app::image_hosts::Field),
     /// Desktop-only settings entries.
     #[cfg(not(target_arch = "wasm32"))]
     Desktop(DesktopSetting),
@@ -812,6 +820,34 @@ impl Setting {
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
             Self::Theme => &["主题", "背景颜色", "theme"],
+            Self::ImageUploads => &[
+                "图床",
+                "自动上传",
+                "上传图片",
+                "上传插件",
+                "图片上传",
+                "测试上传",
+                "本机端口",
+                "自定义命令",
+                "阿里云",
+                "腾讯云",
+                "七牛云",
+                "image host",
+                "auto upload",
+                "upload images",
+                "picgo",
+                "piclist",
+                "github",
+                "oss",
+                "cos",
+                "kodo",
+                "qiniu",
+                "r2",
+                "cloudflare",
+                "s3",
+                "http api",
+                "uploader",
+            ],
             Self::KeySearch => &["快捷键", "keyboard shortcuts"],
             _ => &[],
         }
@@ -867,6 +903,7 @@ impl Setting {
                 (Setting::AdvancedSettings, SettingsPage::General),
                 (Setting::ImageLocation, SettingsPage::Images),
                 (Setting::ImageDetails, SettingsPage::Images),
+                (Setting::ImageUploads, SettingsPage::Images),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),

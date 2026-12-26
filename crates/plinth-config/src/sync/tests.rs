@@ -454,3 +454,67 @@ fn nested_workspaces_sync_only_shared_metadata() {
     assert!(a.join(metadata).join("history/events/old").is_file());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn metadata_cannot_become_a_sync_root() {
+    use super::{MemoryStore, RemoteStore};
+    let dir = tempfile::tempdir().unwrap();
+    let metadata = dir.path().join("project/.Plinth");
+    let history = metadata.join("history");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(history.join("old.txt"), "private").unwrap();
+    let store = MemoryStore::default();
+    let check = |root: &std::path::Path| {
+        assert!(
+            sync_workspace(
+                root,
+                &dir.path().join("state"),
+                &store,
+                None,
+                SyncConflictPolicy::AutoMerge
+            )
+            .is_err()
+        );
+        assert!(store.get_object("manifest.json").unwrap().is_none());
+    };
+    check(&metadata);
+    check(&history);
+    #[cfg(unix)]
+    {
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&history, &alias).unwrap();
+        check(&alias);
+    }
+}
+
+#[test]
+fn sync_rejects_oversized_project_settings_in_both_directions() {
+    use super::{MemoryStore, RemoteStore};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    let state = dir.path().join("state");
+    let store = MemoryStore::default();
+    let run = || sync_workspace(&root, &state, &store, None, SyncConflictPolicy::AutoMerge);
+    let path = root.join("nested/.plinth/config.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes = format!("{{}}{}", " ".repeat(crate::workspace::CONFIG_LIMIT));
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(run().is_err());
+    assert!(store.get_object("manifest.json").unwrap().is_none());
+    std::fs::write(&path, "{}").unwrap();
+    let manifest = format!(
+        r#"{{"version":1,"files":{{"nested/.plinth/config.json":{{"blobHash":"{}","size":{},"modifiedUnix":1}}}}}}"#,
+        sha256_hex(bytes.as_bytes()),
+        bytes.len()
+    );
+    store
+        .put_object("manifest.json", manifest.as_bytes(), None)
+        .unwrap();
+    let err = run().unwrap_err();
+    assert!(err.contains("4 MiB"), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    assert_eq!(
+        store.get_object("manifest.json").unwrap().unwrap().0,
+        manifest.as_bytes()
+    );
+}

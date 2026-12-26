@@ -13,6 +13,11 @@ use super::*;
 /// 放弃草稿的保留时长（30 天）。
 pub(crate) const DISCARDED_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
+/// 关闭提示和实际归档共用同一条件，空文本不产生恢复副本。
+pub(super) fn can_archive(doc: &plinth_editor::Document) -> bool {
+    doc.is_dirty() && doc.holds_file_text() && plinth_core::Lines::end_pos(doc.text()) > 0
+}
+
 impl App {
     /// 返回状态目录中的草稿恢复目录。
     pub(crate) fn discarded_drafts_dir(&self) -> Option<PathBuf> {
@@ -31,10 +36,7 @@ impl App {
             let Some(doc) = self.editor.document(id) else {
                 continue;
             };
-            if doc.is_dirty()
-                && doc.holds_file_text()
-                && plinth_core::Lines::end_pos(doc.text()) > 0
-            {
+            if can_archive(doc) {
                 candidates.push(id);
             }
         }

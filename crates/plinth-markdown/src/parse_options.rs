@@ -107,8 +107,11 @@ impl ParseOptions {
         let mut opts = Options::ENABLE_TABLES
             | Options::ENABLE_STRIKETHROUGH
             | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_GFM
             | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+        // GFM 此开关会在块解析阶段消耗 [!NOTE] 等标记，关闭后原文应完整保留。
+        if eff.callouts {
+            opts |= Options::ENABLE_GFM;
+        }
         if eff.footnotes {
             opts |= Options::ENABLE_FOOTNOTES;
         }

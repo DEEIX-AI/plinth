@@ -579,7 +579,7 @@ fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
 }
 
 #[test]
-fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
+fn reopening_an_unclosed_fence_keeps_all_trailing_rows_in_code() {
     for nl in ["\n", "\r\n"] {
         for (open, body) in [("```shell", "apt"), ("~~~~", "~~~"), ("````", "```js")] {
             for count in [1, 2, 3] {
@@ -587,7 +587,7 @@ fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
                 let blank = end_caret(&doc);
                 let typed = end_caret(&format!("{doc}1"));
                 assert!(
-                    (blank.0 > 0.0) == (count == 1) && blank.0 < typed.0,
+                    blank.0 > 0.0 && blank.0 < typed.0,
                     "{doc:?}: {blank:?} -> {typed:?}"
                 );
                 assert!(
@@ -936,11 +936,11 @@ fn render_custom(
             hidden_blocks: &[],
             hidden_blocks_rev: 0,
         };
+        let near = Near {
+            rows: (0.0, 520.0),
+            blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
+        };
         if let Some(mut laid) = previous.take() {
-            let near = Near {
-                rows: (0.0, 520.0),
-                blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
-            };
             if laid
                 .patch_edited(
                     input,
@@ -965,7 +965,7 @@ fn render_custom(
             live.as_ref(),
             Vec::new(),
             None,
-            None,
+            Some(near),
         );
         assert!(wanted.is_empty());
         laid.place(PAD, PAD, None);
@@ -1288,6 +1288,72 @@ fn patch_edited_falls_back_when_block_margin_changes() {
         patched.is_none(),
         "Paragraph -> Heading margin change must fall back to Laid::build"
     );
+}
+
+#[test]
+fn patch_edited_keeps_distant_paragraphs_incremental() {
+    // Beyond 2^16 px the nearest representable gap to 11.2 px differs by more than 0.001.
+    let prefix = "lead\n\n".repeat(2048);
+    let mut host = Harness::new(&format!("{prefix}body\n\ntail"));
+    let at = prefix.len() + 2;
+    host.selection = Selection::point(at);
+    let initial = render_custom(&mut host, false, None, None, None).unwrap();
+    let index = host.live_leaf().unwrap().block;
+    assert!(initial.near().is_some());
+    assert!(initial.top(index) > 65_536.0);
+
+    host.apply(Transaction::new(
+        vec![Change {
+            start: at,
+            removed: String::new(),
+            inserted: "中".to_owned(),
+        }],
+        host.selection,
+        Selection::point(at + 1),
+        EditKind::Typing,
+    ));
+    let patched = render_custom(&mut host, false, None, None, Some(initial))
+        .expect("rounding a distant paragraph's position must not force a rebuild");
+    host.memo = Memo::default();
+    let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+    assert_eq!(patched.tops(), fresh.tops());
+    assert_eq!(patched.height(), fresh.height());
+    assert_eq!(patched.block_start(index + 1), fresh.block_start(index + 1));
+    let caret = host.rope.char_to_byte(host.selection.head);
+    assert_eq!(
+        patched.caret_point(caret).unwrap(),
+        fresh.caret_point(caret).unwrap()
+    );
+
+    // The same separator can now hold an editable paragraph without any byte changes.
+    host.paragraph_starts.push(prefix.len() - 1);
+    let expanded = render_custom(&mut host, false, None, None, None).unwrap();
+    assert!(expanded.top(index) > patched.top(index));
+    assert!(render_custom(&mut host, false, None, None, Some(patched)).is_none());
+}
+
+#[test]
+fn patch_edited_rebuilds_when_a_long_document_paragraph_wraps() {
+    // Edit near the top where the margin check alone permits a patch.
+    let mut host = Harness::new(&"body\n\n".repeat(plinth_richtext::SHED_BLOCKS + 1));
+    let initial = render_custom(&mut host, false, None, None, None).unwrap();
+    assert!(initial.near().is_some());
+    let height = initial.block_at(0).unwrap().height;
+    let inserted = "more words ".repeat(40);
+    let after = Selection::point(inserted.len());
+    host.apply(Transaction::new(
+        vec![Change {
+            start: 0,
+            removed: String::new(),
+            inserted,
+        }],
+        host.selection,
+        after,
+        EditKind::Typing,
+    ));
+    assert!(render_custom(&mut host, false, None, None, Some(initial)).is_none());
+    let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+    assert!(fresh.block_at(0).unwrap().height > height);
 }
 
 #[test]

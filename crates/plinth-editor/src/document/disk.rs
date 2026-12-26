@@ -564,6 +564,16 @@ impl Document {
             && !self.overwrite_approved()
     }
 
+    /// 只有历史栈顶仍是刚合入的外部修改时，才允许从比较页直接撤销。
+    pub fn can_undo_disk_edit(&self) -> bool {
+        self.disk_edit
+            .as_ref()
+            .is_some_and(|edit| !edit.undone && edit.version == self.history.version())
+            && !self.is_deleted_on_disk()
+            && !self.in_conflict()
+            && self.readonly_reason().is_none()
+    }
+
     fn reverted_disk_edit(&self) -> bool {
         self.disk_edit.as_ref().is_some_and(|edit| edit.undone)
     }

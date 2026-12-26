@@ -490,8 +490,9 @@ impl App {
         }
         let area = sheet.cover_merges(Area::spanning(view.selection.0, view.selection.1));
         let text = sheet.copy_text(area);
-        self.set_clipboard(text, false);
-        self.flash(plinth_i18n::t!("editor-selection-copied"));
+        if self.set_clipboard(text, false) {
+            self.flash(plinth_i18n::t!("editor-selection-copied"));
+        }
     }
 }
 

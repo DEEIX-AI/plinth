@@ -357,18 +357,10 @@ fn protected_latex(
     (latex, has_latex_delims, swapped)
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-fn protect(
-    source: &str,
-    options: Options,
-    single_dollar: bool,
-    latex_delims: bool,
-) -> Option<Protected> {
-    let (latex, has_latex_delims, swapped) = protected_latex(source, options, latex_delims);
-    let (table_masked, table_spans) = mask_table_pipes(&latex, options, single_dollar);
+fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Option<Protected> {
+    let (latex, has_latex_delims, swapped) =
+        protected_latex(source, options, syntax.math_latex_delimiters);
+    let (table_masked, table_spans) = mask_table_pipes(&latex, options, syntax.math_single_dollar);
     if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
         return None;
     }
@@ -384,14 +376,62 @@ fn protect(
 }
 
 // 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
-struct OffsetEvents<'a, const REWRITE: bool>(pulldown_cmark::OffsetIter<'a>);
+struct OffsetEvents<'a, const REWRITE: bool> {
+    events: pulldown_cmark::OffsetIter<'a>,
+    source: &'a str,
+    options: Options,
+    codes: Option<std::collections::BTreeMap<usize, pulldown_cmark::CowStr<'static>>>,
+}
+
+impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
+    fn new(source: &'a str, options: Options) -> Self {
+        Self {
+            events: Parser::new_ext(source, options).into_offset_iter(),
+            source,
+            options,
+            codes: None,
+        }
+    }
+}
+
+// pulldown-cmark 0.13 将代码片段内的 CR 和 LF 分别变成空格。只在确实遇到这种
+// 跨行片段时计算一次 LF 视图，仍由块解析器剥离引用和列表前缀，原始字节范围不变。
+fn multiline_codes(
+    source: &str,
+    options: Options,
+) -> std::collections::BTreeMap<usize, pulldown_cmark::CowStr<'static>> {
+    let lf = source.replace("\r\n", "\n");
+    let mut breaks = source.match_indices("\r\n").map(|(at, _)| at).peekable();
+    let mut removed = 0;
+    let mut codes = std::collections::BTreeMap::new();
+    for (event, range) in Parser::new_ext(&lf, options).into_offset_iter() {
+        if let Event::Code(value) = event {
+            while breaks.next_if(|&at| at < range.start + removed).is_some() {
+                removed += 1;
+            }
+            if breaks.peek().is_some_and(|&at| at < range.end + removed) {
+                codes.insert(range.start + removed, value.into_static());
+            }
+        }
+    }
+    codes
+}
 
 impl<'a, const REWRITE: bool> Iterator for OffsetEvents<'a, REWRITE> {
     type Item = (Event<'a>, Range<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
         use pulldown_cmark::LinkType;
-        let (event, mut range) = self.0.next()?;
+        let (mut event, mut range) = self.events.next()?;
+        if let Event::Code(value) = &mut event
+            && self.source[range.clone()].contains("\r\n")
+            && let Some(code) = self
+                .codes
+                .get_or_insert_with(|| multiline_codes(self.source, self.options))
+                .remove(&range.start)
+        {
+            *value = code;
+        }
         if REWRITE
             && let Event::Start(Tag::Link { link_type, id, .. } | Tag::Image { link_type, id, .. }) =
                 &event
@@ -399,7 +439,7 @@ impl<'a, const REWRITE: bool> Iterator for OffsetEvents<'a, REWRITE> {
                 link_type,
                 LinkType::Reference | LinkType::Collapsed | LinkType::Shortcut
             )
-            && let Some(def) = self.0.reference_definitions().get(id)
+            && let Some(def) = self.events.reference_definitions().get(id)
         {
             range = def.span.clone();
         }
@@ -440,7 +480,7 @@ pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<false>(text, options, true, true)
+    source_events_inner::<false>(text, options, super::ParseOptions::default())
 }
 
 /// 仅用于路径改写，链接和图片的起始事件返回包含目标地址的源码范围。
@@ -448,7 +488,7 @@ pub(super) fn rewrite_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<true>(text, options, true, true)
+    source_events_inner::<true>(text, options, super::ParseOptions::default())
 }
 
 /// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
@@ -457,37 +497,32 @@ pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    let eff = opts.effective();
-    let events = source_events_inner::<false>(
-        text,
-        eff.cmark_options(),
-        eff.math_single_dollar,
-        eff.math_latex_delimiters,
-    );
-    super::scripts::expand(text, events, eff.super_sub)
+    configured_events(text, opts, None)
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-fn source_events_inner<const REWRITE: bool>(
+pub(super) fn configured_events(
     text: &str,
-    options: Options,
-    single_dollar: bool,
-    latex_delims: bool,
+    opts: super::ParseOptions,
+    chunks: Option<Vec<super::transient::Chunk>>,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    if let Some(chunks) = super::transient::split_transient_chunks(text) {
+    let eff = opts.effective();
+    let options = eff.cmark_options();
+    let events = if let Some(chunks) = chunks {
         let mut events = Vec::new();
         for chunk in chunks {
             match chunk {
-                super::transient::Chunk::Parse(range) => events.extend(parse_events::<REWRITE>(
-                    text,
-                    range,
-                    options,
-                    single_dollar,
-                    latex_delims,
-                )),
+                super::transient::Chunk::Parse(range) => {
+                    let base = range.start;
+                    let slice = &text[range];
+                    let mut local = options;
+                    if base != 0 {
+                        local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
+                    }
+                    events.extend(
+                        source_events_inner::<false>(slice, local, eff)
+                            .map(|(event, r)| (event, base + r.start..base + r.end)),
+                    );
+                }
                 super::transient::Chunk::Literal(range) => {
                     events.push((Event::Start(Tag::Paragraph), range.clone()));
                     events.push((Event::Text(text[range.clone()].into()), range.clone()));
@@ -495,57 +530,68 @@ fn source_events_inner<const REWRITE: bool>(
                 }
             }
         }
-        return SourceEvents::Buffered(events.into_iter());
+        SourceEvents::Buffered(events.into_iter())
+    } else {
+        source_events_inner::<false>(text, options, eff)
+    };
+    super::scripts::expand(text, events, eff.super_sub)
+}
+
+fn source_events_inner<const REWRITE: bool>(
+    text: &str,
+    mut options: Options,
+    syntax: super::ParseOptions,
+) -> SourceEvents<'_, REWRITE> {
+    if options.contains(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
+        && super::properties::document_header(text).is_none()
+    {
+        options.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     }
-    if let Some(protected) = protect(text, options, single_dollar, latex_delims) {
+    let single_dollar = syntax.math_single_dollar;
+    if let Some(protected) = protect(text, options, syntax) {
         return SourceEvents::Buffered(
-            protected_events::<REWRITE>(text, 0, options, single_dollar, &protected).into_iter(),
+            protected_events::<REWRITE>(text, options, single_dollar, &protected).into_iter(),
         );
     }
     SourceEvents::Direct {
-        iter: Box::new(OffsetEvents::<REWRITE>(
-            Parser::new_ext(text, options).into_offset_iter(),
-        )),
+        iter: Box::new(OffsetEvents::<REWRITE>::new(text, options)),
         text,
         single_dollar,
     }
 }
 
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-fn parse_events<const REWRITE: bool>(
-    text: &str,
-    range: Range<usize>,
+fn protected_events<'a, const REWRITE: bool>(
+    text: &'a str,
     options: Options,
     single_dollar: bool,
-    latex_delims: bool,
-) -> Vec<(Event<'_>, Range<usize>)> {
-    let base = range.start;
-    if let Some(protected) = protect(&text[range.clone()], options, single_dollar, latex_delims) {
-        return protected_events::<REWRITE>(text, base, options, single_dollar, &protected);
-    }
-    OffsetEvents::<REWRITE>(Parser::new_ext(&text[range], options).into_offset_iter())
+    protected: &Protected,
+) -> Vec<(Event<'a>, Range<usize>)> {
+    OffsetEvents::<REWRITE>::new(&protected.text, options)
         .map(|(event, range)| {
-            let range = (base + range.start)..(base + range.end);
+            let event = protected.restore(event, &range, &text[range.clone()]);
             (filter_math_event(event, &range, text, single_dollar), range)
         })
         .collect()
 }
 
-fn protected_events<'a, const REWRITE: bool>(
-    text: &'a str,
-    base: usize,
-    options: Options,
-    single_dollar: bool,
-    protected: &Protected,
-) -> Vec<(Event<'a>, Range<usize>)> {
-    OffsetEvents::<REWRITE>(Parser::new_ext(&protected.text, options).into_offset_iter())
-        .map(|(event, local_range)| {
-            let range = (base + local_range.start)..(base + local_range.end);
-            let event = protected.restore(event, &local_range, &text[range.clone()]);
-            (filter_math_event(event, &range, text, single_dollar), range)
-        })
-        .collect()
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use crate::ParseOptions;
+
+    #[test]
+    fn multiline_code_uses_one_space_per_crlf_and_preserves_offsets() {
+        let lf = "> - `a\n>   b` 和 `c  d`\n\n第二段 `x\ny`";
+        let crlf = lf.replace('\n', "\r\n");
+        let spans = |src: &str| {
+            source_events_with(src, ParseOptions::default())
+                .filter_map(|(e, r)| {
+                    let Event::Code(value) = e else { return None };
+                    Some((value.to_string(), src[r].replace("\r\n", "\n")))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spans(lf), spans(&crlf));
+        assert_eq!(spans(&crlf).last().unwrap().0, "x y");
+    }
 }

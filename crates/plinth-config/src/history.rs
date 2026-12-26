@@ -1,7 +1,21 @@
 //! 历史面板只读兼容 v1 工作区的事件日志和内容对象。
 
 use crate::{Json, WorkspaceLayout, sha256_hex};
+use plinth_backend::fs;
+use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod tests;
+
+// 旧日志不再增长。限制一次打开历史面板时的总工作量，包括无效行、坏对象和非日志项。
+const MAX_LOG_ENTRIES: usize = 128;
+const MAX_LOG_BYTES: u64 = 4 << 20;
+const MAX_EVENT_LINES: usize = 8192;
+const MAX_EVENT_LINE_BYTES: usize = 64 << 10;
+const MAX_PREVIEWS: usize = 30;
+const MAX_PREVIEW_BYTES: u64 = 8 << 20;
 
 /// 历史规范版本号。
 pub const HISTORY_SPEC_VERSION: u32 = 1;
@@ -172,108 +186,216 @@ pub struct WorkspaceHistory;
 impl WorkspaceHistory {
     /// 读取指定内容哈希对应的文本对象；不存在、损坏或越界时返回 `None`。
     pub fn read_blob(layout: &WorkspaceLayout, hash: &str) -> Option<String> {
-        if !is_valid_sha256_hex(hash) {
-            return None;
-        }
-        let path = blob_path(layout, hash);
-        if !legacy_directories(layout, path.parent()?) {
-            return None;
-        }
-        let meta = plinth_backend::fs::symlink_metadata(&path).ok()?;
-        if !meta.is_file() || meta.len > MAX_HISTORY_BLOB_BYTES as u64 {
-            return None;
-        }
-        let bytes = plinth_backend::fs::read(&path).ok()?;
-        if bytes.len() > MAX_HISTORY_BLOB_BYTES {
-            return None;
-        }
-        let text = String::from_utf8(bytes).ok()?;
-        (sha256_hex(text.as_bytes()) == hash).then_some(text)
+        let mut remaining = MAX_HISTORY_BLOB_BYTES as u64;
+        read_blob(layout, hash, &mut remaining).ok()
     }
 
-    /// 读取所有设备分片的历史事件，按时间倒序（最新在前）返回。
-    pub fn load_events(layout: &WorkspaceLayout) -> Vec<HistoryEvent> {
-        let dir = layout.history_events_dir();
-        if !legacy_directories(layout, &dir) {
-            return Vec::new();
-        }
-        let Ok(entries) = plinth_backend::fs::read_dir(&dir) else {
-            return Vec::new();
+    /// 按时间倒序访问最近的可恢复版本。相同内容只读取一次，保留各次编辑的时间和作者。
+    ///
+    /// # Errors
+    /// 日志未能完整读取时不从缺失的改名链推断文件身份。某份正文不可用或预览超限时，
+    /// 已校验的其他版本仍可展示，调用者应提示列表不完整。
+    pub fn visit_file_versions(
+        layout: &WorkspaceLayout,
+        relative: &str,
+        mut visit: impl FnMut(&HistoryEvent, &str),
+    ) -> io::Result<()> {
+        let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
+            return Ok(());
         };
-        let mut events = Vec::new();
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if entry.kind != plinth_backend::fs::Kind::File
-                || path.extension().and_then(|s| s.to_str()) != Some("jsonl")
-            {
-                continue;
+        let (events, incomplete) = read_events(layout)?;
+        let events = matching_events(events, norm, incomplete)?;
+        let mut cache = HashMap::new();
+        let mut remaining = MAX_PREVIEW_BYTES;
+        let mut result = if incomplete {
+            Err(io::ErrorKind::InvalidData.into())
+        } else {
+            Ok(())
+        };
+        let versions = events
+            .iter()
+            .filter_map(|ev| Some((ev, ev.after_blob.as_deref()?)));
+        for (index, (ev, hash)) in versions.enumerate() {
+            if index >= MAX_PREVIEWS {
+                return Err(io::ErrorKind::FileTooLarge.into());
             }
-            let Ok(text) = plinth_backend::fs::read_to_string(&path) else {
-                continue;
-            };
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
+            let text = cache.entry(hash).or_insert_with(|| {
+                match read_blob(layout, hash, &mut remaining) {
+                    Ok(text) => Some(text),
+                    Err(error) => {
+                        result = Err(error);
+                        None
+                    }
                 }
-                if let Some(json) = Json::parse(trimmed)
-                    && let Some(ev) = HistoryEvent::from_json(&json)
-                {
-                    events.push(ev);
-                }
+            });
+            if let Some(text) = text {
+                visit(ev, text);
             }
         }
-        // 同设备同毫秒内按日志追加顺序倒排。事件 ID 后缀是随机数，不能用来判定先后。
-        events.reverse();
-        events.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.device.cmp(&a.device)));
-        events
+        result
     }
 
-    /// 计算文件 `relative` 对应的历史事件（追踪重命名链路，最新在前）。
+    /// 兼容旧版只读查询，跳过无效记录。分片无法完整读取或超限时不返回部分日志。
+    pub fn load_events(layout: &WorkspaceLayout) -> Vec<HistoryEvent> {
+        read_events(layout).unwrap_or_default().0
+    }
+
+    /// 计算文件的历史事件（最新在前）。恢复版本请使用 [`Self::visit_file_versions`]。
     pub fn file_events(layout: &WorkspaceLayout, relative: &str) -> Vec<HistoryEvent> {
         let Some(norm) = layout.normalize_relative(Path::new(relative)) else {
             return Vec::new();
         };
-        // 从当前名字向前追溯。遇到移入就换到旧名，遇到移出则已跨过同名的上一份文件。
-        let mut current = norm;
-        let mut out = Vec::new();
-        for ev in Self::load_events(layout) {
-            if ev.op == HistoryOp::Rename
-                && let Some(from) = &ev.from_file
-            {
-                if current == ev.file {
-                    current.clone_from(from);
-                    out.push(ev);
-                    continue;
-                }
-                if let Some(rest) = current
-                    .strip_prefix(&ev.file)
-                    .and_then(|s| s.strip_prefix('/'))
-                {
-                    current = format!("{from}/{rest}");
-                    continue;
-                }
-                if current == *from
-                    || current
-                        .strip_prefix(from)
-                        .is_some_and(|s| s.starts_with('/'))
-                {
-                    break;
-                }
-            }
-            if ev.file == current {
-                out.push(ev);
-            }
-        }
-        out
+        let (events, incomplete) = read_events(layout).unwrap_or_default();
+        matching_events(events, norm, incomplete).unwrap_or_default()
     }
 }
 
-// 即使文件本身是普通文件，也不沿工作区中的符号链接读取其他位置的历史。
-fn legacy_directories(layout: &WorkspaceLayout, dir: &Path) -> bool {
-    dir.ancestors()
-        .take_while(|p| *p != layout.root())
-        .all(|p| plinth_backend::fs::symlink_metadata(p).is_ok_and(|meta| meta.is_dir()))
+fn read_blob(layout: &WorkspaceLayout, hash: &str, remaining: &mut u64) -> io::Result<String> {
+    if !is_valid_sha256_hex(hash) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let path = blob_path(layout, hash);
+    legacy_directories(layout, path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let text = read_text(&path, MAX_HISTORY_BLOB_BYTES as u64, remaining)?;
+    if sha256_hex(text.as_bytes()) != hash {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(text)
+}
+
+fn read_text(path: &Path, limit: u64, remaining: &mut u64) -> io::Result<String> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.unix.is_some_and(|u| u.nlink > 1) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    if meta.len > limit || meta.len > *remaining {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    *remaining -= meta.len;
+    let mut bytes = Vec::new();
+    // 拒绝链接和云占位符，并用预检长度约束实际读取，失败时也不退回预算。
+    fs::read_checked(path, meta, &mut bytes)?;
+    String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
+}
+
+fn read_events(layout: &WorkspaceLayout) -> io::Result<(Vec<HistoryEvent>, bool)> {
+    let mut incomplete = false;
+    let dir = layout.history_events_dir();
+    match legacy_directories(layout, &dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), false)),
+        other => other?,
+    }
+    let mut remaining = MAX_LOG_BYTES;
+    let mut lines = 0;
+    let mut events = Vec::new();
+    for (index, entry) in fs::read_dir(&dir)?.enumerate() {
+        if index >= MAX_LOG_ENTRIES {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
+            continue;
+        }
+        if !entry.kind.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let text = read_text(&path, MAX_LOG_BYTES, &mut remaining)?;
+        for line in text.lines() {
+            lines += 1;
+            if lines > MAX_EVENT_LINES || line.len() > MAX_EVENT_LINE_BYTES {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Some(json) = Json::parse(trimmed)
+                && let Some(ev) = HistoryEvent::from_json(&json)
+            {
+                if ev.op == HistoryOp::Rename && ev.from_file.as_deref().is_none_or(str::is_empty) {
+                    incomplete = true;
+                }
+                events.push(ev);
+            } else {
+                incomplete = true;
+            }
+        }
+    }
+    // 同设备同毫秒内按日志追加顺序倒排。事件 ID 后缀是随机数，不能用来判定先后。
+    events.reverse();
+    events.sort_by(|a, b| b.ts.cmp(&a.ts).then_with(|| b.device.cmp(&a.device)));
+    Ok((events, incomplete))
+}
+
+fn matching_events(
+    events: Vec<HistoryEvent>,
+    norm: String,
+    incomplete: bool,
+) -> io::Result<Vec<HistoryEvent>> {
+    // 从当前名字向前追溯。遇到移入就换到旧名，遇到移出则已跨过同名的上一份文件。
+    let mut current = norm;
+    let mut out = Vec::new();
+    for ev in events {
+        if ev.op == HistoryOp::Rename {
+            // With missing records only direct matches are trustworthy. Do not cross
+            // a file or parent-folder rename in either direction.
+            let touches = |name: &str| {
+                current == name
+                    || current
+                        .strip_prefix(name)
+                        .is_some_and(|s| s.starts_with('/'))
+            };
+            let Some(from) = ev.from_file.as_ref().filter(|name| !name.is_empty()) else {
+                break;
+            };
+            if incomplete && (touches(&ev.file) || touches(from)) {
+                break;
+            }
+            if current == ev.file {
+                current.clone_from(from);
+                out.push(ev);
+                continue;
+            }
+            if let Some(rest) = current
+                .strip_prefix(&ev.file)
+                .and_then(|s| s.strip_prefix('/'))
+            {
+                if from.len() + 1 + rest.len() > MAX_EVENT_LINE_BYTES {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+                current = format!("{from}/{rest}");
+                continue;
+            }
+            if current == *from
+                || current
+                    .strip_prefix(from)
+                    .is_some_and(|s| s.starts_with('/'))
+            {
+                break;
+            }
+        }
+        if ev.file == current {
+            out.push(ev);
+        }
+    }
+    Ok(out)
+}
+
+// 先从根目录往下检查，不能在发现父目录是链接或云占位符之前访问其子项。
+fn legacy_directories(layout: &WorkspaceLayout, dir: &Path) -> io::Result<()> {
+    let mut current = layout.root().to_path_buf();
+    for part in dir
+        .strip_prefix(layout.root())
+        .map_err(|_| io::ErrorKind::InvalidInput)?
+    {
+        current.push(part);
+        let meta = fs::symlink_metadata(&current)?;
+        if !meta.is_dir() || meta.cloud_placeholder {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(())
 }
 
 fn blob_path(layout: &WorkspaceLayout, hash: &str) -> PathBuf {

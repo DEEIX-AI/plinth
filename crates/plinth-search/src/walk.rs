@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use ignore::WalkBuilder;
 
 use crate::exclude::{excluded, rules_for};
+use crate::is_listed_file;
 
 /// 返回遍历工作区目录的配置，快速打开的文件索引和全局搜索共用，两者看到的文件相同。
 ///
@@ -36,7 +37,8 @@ pub fn walker(dir: &Path) -> WalkBuilder {
         .follow_links(false)
         .filter_entry(move |entry| {
             let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
-            !rules.excludes(entry.path(), dir)
+            !plinth_backend::is_workspace_metadata(entry.path())
+                && !rules.excludes(entry.path(), dir)
         });
     builder
 }
@@ -82,6 +84,9 @@ pub fn nested_repositories(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
 /// 同 [`nested_repositories`]，`dir` 之下只看到第 `layers` 层（为 `None` 时不限）；找到的嵌套
 /// 版本库内部不受层数限制。
 fn repositories_within(dir: &Path, layers: Option<usize>, cancel: &AtomicBool) -> Vec<PathBuf> {
+    if plinth_backend::is_workspace_metadata(dir) {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut roots = vec![dir.to_path_buf()];
     while let Some(root) = roots.pop() {
@@ -106,7 +111,9 @@ fn repositories_within(dir: &Path, layers: Option<usize>, cancel: &AtomicBool) -
                 let Some(name) = entry.name.to_str().filter(|_| entry.kind.is_dir()) else {
                     continue;
                 };
-                if rules.excludes_child(&parent, name, true) {
+                if plinth_backend::is_workspace_metadata(Path::new(name))
+                    || rules.excludes_child(&parent, name, true)
+                {
                     continue;
                 }
                 let child = match rel.is_empty() {
@@ -130,15 +137,6 @@ fn repositories_within(dir: &Path, layers: Option<usize>, cancel: &AtomicBool) -
     }
     found.sort();
     found
-}
-
-/// 判断类型为 `kind` 的目录项 `path` 是否作为文件收录：普通文件，或指向普通文件的符号链接。
-///
-/// 只有符号链接才多做一次 stat。指向目录的符号链接不收录、不进入，避免链接成环时无限遍历，
-/// 以及同一棵目录被重复收录。
-pub fn is_listed_file(kind: impl Into<plinth_backend::fs::Kind>, path: &Path) -> bool {
-    let kind = kind.into();
-    kind.is_file() || kind.is_symlink() && plinth_backend::fs::is_file(path)
 }
 
 /// 一个变化了的路径现在的样子，见 [`probe`]。
@@ -193,6 +191,10 @@ pub fn probe(
         } else {
             root.join(rel)
         };
+        if plinth_backend::is_workspace_metadata(&path) {
+            found.push(Probe::Unlisted);
+            continue;
+        }
         let Ok(metadata) = plinth_backend::fs::symlink_metadata(&path) else {
             found.push(Probe::Missing);
             continue;
@@ -353,6 +355,9 @@ const DEPENDENCY_DEPTH: usize = 2;
 /// 返回 `dir` 下两层以内（如 `frontend/node_modules`）的依赖目录，按路径排序；不进依赖目录和不
 /// 列出的目录（[`rules_for`]）里找，不跟随符号链接。
 pub fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
+    if plinth_backend::is_workspace_metadata(dir) {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
     for _ in 0..DEPENDENCY_DEPTH {
@@ -367,7 +372,9 @@ pub fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 match name.as_deref() {
                     Some(name) if DEPENDENCY_FOLDERS.contains(&name) => found.push(path),
-                    Some(_) if excluded(&path, true) => {}
+                    Some(_)
+                        if plinth_backend::is_workspace_metadata(&path)
+                            || excluded(&path, true) => {}
                     Some(_) => next.push(path),
                     None => {}
                 }
