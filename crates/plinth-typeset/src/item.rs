@@ -173,6 +173,8 @@ pub enum Item {
     /// 查找文字。可编辑的预览中光标位于该表格时，`align` 是光标所在列的对齐方式，
     /// 表格上方绘制工具栏。
     Table {
+        /// 表头在顶层块内的原文锚点。一个列表或引用可以包含多张表。
+        source: u32,
         /// 范围。
         rect: Rect,
         /// 光标所在列的对齐方式。
@@ -340,12 +342,14 @@ impl Item {
                 slot_cy: slot_cy * factor,
             },
             Item::Table {
+                source,
                 rect,
                 align,
                 aligns,
                 cols,
                 rows,
             } => Item::Table {
+                source: *source,
                 rect: sr(*rect),
                 align: *align,
                 aligns: Arc::clone(aligns),

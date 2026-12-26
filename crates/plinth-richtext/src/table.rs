@@ -43,36 +43,36 @@ pub struct TableHit {
 pub enum TableHover {
     /// 顶部边界两列之间的插入列 `+` 热区。
     InsertCol {
-        /// 顶层块序号。
-        block: usize,
+        /// 表格原文起始字节。
+        start: usize,
         /// 插入列的边界下标 `0..=cols`。
         at: usize,
     },
     /// 左侧边界两行之间的插入行 `+` 热区。
     InsertRow {
-        /// 顶层块序号。
-        block: usize,
+        /// 表格原文起始字节。
+        start: usize,
         /// 插入行的边界下标 `1..=rows`。
         at: usize,
     },
     /// 列顶部胶囊手柄。
     ColHandle {
-        /// 顶层块序号。
-        block: usize,
+        /// 表格原文起始字节。
+        start: usize,
         /// 列序号。
         col: usize,
     },
     /// 行左侧胶囊手柄。
     RowHandle {
-        /// 顶层块序号。
-        block: usize,
+        /// 表格原文起始字节。
+        start: usize,
         /// 行序号。
         row: usize,
     },
     /// 表格左上角整体菜单按钮（或鼠标处于表体内）。
     TableCorner {
-        /// 顶层块序号。
-        block: usize,
+        /// 表格原文起始字节。
+        start: usize,
         /// 鼠标是否直接悬停在角落菜单按钮上。
         over_button: bool,
     },
@@ -133,7 +133,7 @@ pub fn shift_click_table_selection<D: Copy + Eq>(
     active: Option<&TableSelection<D>>,
     caret_source: Option<usize>,
 ) -> Option<TableSelection<D>> {
-    if let Some(sel) = active.filter(|s| s.block == hit.block) {
+    if let Some(sel) = active.filter(|s| s.block == hit.block && s.range == hit.range) {
         let mut next = sel.clone();
         next.focus = clicked_cell;
         return Some(next);
@@ -435,11 +435,11 @@ pub fn hover_at(tables: &[TableHit], area: Rect, x: f32, y: f32) -> Option<Table
         if !reach.contains(x, y) {
             continue;
         }
-        let block = hit.block;
+        let start = hit.range.start;
         let corner = corner_button_rect(hit, area);
         if corner.inset(-2.0, -2.0).contains(x, y) {
             return Some(TableHover::TableCorner {
-                block,
+                start,
                 over_button: true,
             });
         }
@@ -462,7 +462,7 @@ pub fn hover_at(tables: &[TableHit], area: Rect, x: f32, y: f32) -> Option<Table
                 }
             }
             if let Some((at, _)) = best {
-                return Some(TableHover::InsertCol { block, at });
+                return Some(TableHover::InsertCol { start, at });
             }
         }
 
@@ -478,14 +478,14 @@ pub fn hover_at(tables: &[TableHit], area: Rect, x: f32, y: f32) -> Option<Table
                 }
             }
             if let Some((at, _)) = best {
-                return Some(TableHover::InsertRow { block, at });
+                return Some(TableHover::InsertRow { start, at });
             }
         }
 
         if let Some(xs) = &xs {
             for (col, w) in xs.windows(2).enumerate() {
                 if x >= w[0] && x <= w[1] {
-                    return Some(TableHover::ColHandle { block, col });
+                    return Some(TableHover::ColHandle { start, col });
                 }
             }
         }
@@ -493,14 +493,14 @@ pub fn hover_at(tables: &[TableHit], area: Rect, x: f32, y: f32) -> Option<Table
         if let Some(ys) = &ys {
             for (row, h) in ys.windows(2).enumerate() {
                 if y >= h[0] && y <= h[1] {
-                    return Some(TableHover::RowHandle { block, row });
+                    return Some(TableHover::RowHandle { start, row });
                 }
             }
         }
 
         if hit.visible.contains(x, y) {
             return Some(TableHover::TableCorner {
-                block,
+                start,
                 over_button: false,
             });
         }

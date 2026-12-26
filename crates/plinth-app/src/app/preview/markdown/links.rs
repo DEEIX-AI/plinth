@@ -180,8 +180,8 @@ impl App {
                         ControlHandle::CalloutKindBadge(block) => {
                             self.open_callout_picker(block.start.0, rect)
                         }
-                        ControlHandle::Table { block, action } => {
-                            self.press_table_control(block, action, rect)
+                        ControlHandle::Table { start, action } => {
+                            self.press_table_control(start, action, rect)
                         }
                         ControlHandle::BlockGutter(_) => {}
                     }

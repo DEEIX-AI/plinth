@@ -16,6 +16,8 @@ use plinth_typeset::Colors;
 use ropey::Rope;
 
 struct Harness {
+    width: f32,
+    base: f32,
     paragraph_starts: Vec<usize>,
     rope: Rope,
     history: History,
@@ -39,6 +41,8 @@ impl Harness {
         let renderer =
             Renderer::offscreen(760.0, 520.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
         Self {
+            width: 696.0,
+            base: 13.0,
             rope,
             paragraph_starts: Vec::new(),
             history: History::default(),
@@ -53,8 +57,8 @@ impl Harness {
 
     fn key(&self) -> Key {
         Key {
-            width: 696.0,
-            base: 13.0 * BASE_RATIO,
+            width: self.width,
+            base: self.base * BASE_RATIO,
             line_height: 1.55,
             paragraph_gap: 0.7,
             first_line_indent: 0,
@@ -1566,4 +1570,122 @@ fn live_reveal_and_ime_preedit_freeze_upstream_caret_coordinates() {
             && (m1.1 - p1.1).abs() < 1e-3,
         "IME preedit on lower line shifted upstream carets: ({p0:?}, {p1:?}) -> ({m0:?}, {m1:?})"
     );
+}
+
+/// Hit each physical cell center and map the resulting byte back to the
+/// logical cell. Bring clipped columns into view before checking them.
+fn check_grid_centers(laid: &mut Laid, source: &str, range: &Range<usize>) {
+    let (left, right) = laid.column_bounds();
+    let (i, top, k, rect, cols, rows) = {
+        let mut tables = laid.iter_blocks().flat_map(|(i, top, block)| {
+            block
+                .tables()
+                .map(move |(k, rect, cols, rows)| (i, top, k, rect, cols, rows))
+        });
+        let (i, top, k, rect, cols, rows) = tables.next().expect("rendered table");
+        assert!(tables.next().is_none());
+        assert_eq!((rows.len(), cols.len()), (2, 3), "{source:?}");
+        (i, top, k, rect, cols.to_vec(), rows.to_vec())
+    };
+    let x0 = left + rect.x;
+    let y0 = laid.origin_y(0., 0.) + top + rect.y;
+    let mut y = y0;
+    for (r, height) in rows.iter().enumerate() {
+        let mut x = x0;
+        for (c, width) in cols.iter().enumerate() {
+            let center = x + width * 0.5;
+            let (offset, clip) = laid.shift(i, k);
+            let visible_end = clip.map_or(right, |v| (left + v.right()).min(right));
+            if !(x0..visible_end).contains(&(center - offset)) {
+                let target = (x0 + visible_end) * 0.5;
+                laid.scroll_table(0., 0., x0 + 1., y0 + 1., target - center + offset)
+                    .expect("bring clipped column into view");
+            }
+            let cx = center - laid.shift(i, k).0;
+            assert!((x0..visible_end).contains(&cx), "{source:?}");
+            let actual = laid
+                .source_at(0., 0., cx, y + height * 0.5)
+                .and_then(|hit| hit.checked_sub(range.start))
+                .and_then(|at| {
+                    plinth_markdown::cells::cell_at(Default::default(), &source[range.clone()], at)
+                });
+            assert_eq!(actual, Some((r, c)), "{source:?} width={}", right - left);
+            x += width;
+        }
+        y += height;
+    }
+}
+
+#[test]
+fn table_cell_centers_survive_nesting_zoom_and_horizontal_scrolling() {
+    let mut h = Harness::new("");
+    for (parent, margin) in [
+        ("", ""),
+        ("- 父\n\n", "  "),
+        ("10. 父\n\n", "    "),
+        ("", "> "),
+        ("", "> > "),
+        ("> 1. 父\n>\n", ">    "),
+        ("- 父\n\n", "  > "),
+        ("- 父\n  - 子\n\n", "    "),
+    ] {
+        for framed in [false, true] {
+            let row = |s: &str| {
+                if framed {
+                    format!("{margin}| {s} |")
+                } else {
+                    format!("{margin}{s}")
+                }
+            };
+            for align in ["---", ":---", "---:", ":--:"] {
+                let head = row("A | B | C");
+                let divider = row(&format!("{align} | {align} | {align}"));
+                for value in [
+                    "甲",
+                    "前   后",
+                    "a\\|b",
+                    "`x y`",
+                    "[x](a.md)",
+                    "$10",
+                    "$x^2$",
+                    "行<br>行",
+                    "**粗**",
+                    "🧑‍💻",
+                    "　",
+                    "e\u{301}",
+                    "",
+                    "> 字",
+                    "尾\\迎",
+                ] {
+                    let content = row(&format!("前 | {value} | 尾"));
+                    let doc = format!("开头\n\n{parent}{head}\n{divider}\n{content}\n\n后文\n");
+                    for eol in ["\n", "\r\n"] {
+                        let source = doc.replace('\n', eol);
+                        h.rope = Rope::from_str(&source);
+                        h.session = DocumentSession::default();
+                        h.session.reset(Some(42));
+                        h.session.dispatch(SessionInput::Settle {
+                            rope: &h.rope,
+                            edit: None,
+                        });
+                        let parsed = h.session.parsed.as_ref().unwrap().clone();
+                        let table = parsed
+                            .leaves
+                            .iter()
+                            .find(|l| l.table)
+                            .expect("parsed table");
+                        let focus = source.find("前 | ").unwrap() + "前 | ".len();
+                        for (w, size) in [(232., 18.), (460., 15.), (860., 13.)] {
+                            h.width = w;
+                            h.base = size;
+                            for caret in [0, focus] {
+                                h.selection = Selection::point(h.rope.byte_to_char(caret));
+                                check_grid_centers(&mut h.render("", None), &source, &table.range);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

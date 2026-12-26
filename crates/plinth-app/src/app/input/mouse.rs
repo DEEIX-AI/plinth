@@ -143,8 +143,24 @@ impl App {
             matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::TableHandle));
         let finish_col_resize = matches!(
             self.pointer.drag,
-            Drag::Markdown(MarkdownDrag::TableColResize)
+            Drag::Markdown(MarkdownDrag::TableColResize { .. })
         );
+        // A divider overlaps the text hit area. Resolve a stationary press as
+        // one normal cell click before completing the text gesture below.
+        if button == MouseButton::Left
+            && let Drag::Markdown(MarkdownDrag::TableColResize {
+                click: Some((x, y)),
+            }) = self.pointer.drag
+            && let Some(resize) = &self.preview.markdown.table_col_resize
+            && self.markdown_live()
+            && self.markdown_version_matches(Some(resize.doc))
+            && self.table_col_resize_at(x, y) == Some((resize.block, resize.col))
+            && self.table_cell_at(x, y).is_some()
+        {
+            let last = self.pointer.last_click;
+            self.click_markdown(x, y, Some(1));
+            self.pointer.last_click = last;
+        }
         let finish_base_col = match self.pointer.drag {
             Drag::Preview(PreviewDrag::BaseColumn { col_idx, .. }) => Some(col_idx),
             _ => None,

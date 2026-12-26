@@ -107,7 +107,7 @@ pub fn plan_table_step_from(
     }
     let before = (0..line).rev().map(row);
     let after = (line + 1..table.len_lines()).map(row);
-    let (_, separator) = row(1);
+    let (separator_start, separator) = row(1);
     let layout = cells::TableLayout::new(leaf.parse_options, &separator);
     let target = cells::step_in_rows(
         leaf.parse_options,
@@ -116,7 +116,7 @@ pub fn plan_table_step_from(
         row(line),
         before,
         after,
-        (layout, missing_col),
+        (layout, separator_start, missing_col),
     )?;
     let missing_cell = target.missing_col.map(|col| {
         (
@@ -202,4 +202,44 @@ pub fn missing_table_cell(
         anchor: range.start + start + line.len(),
         padding,
     })
+}
+
+/// Editing commands use physical line offsets, including the header prefix
+/// that lies outside the parsed leaf. Never treat a quote as column zero.
+pub(crate) fn table_row_cells(
+    rope: &Rope,
+    range: &Range<usize>,
+    opts: plinth_markdown::ParseOptions,
+    line: usize,
+    text: &str,
+) -> Vec<cells::Cell> {
+    let Some(table) = rope.get_byte_slice(range.clone()) else {
+        return Vec::new();
+    };
+    let start = rope.line_to_byte(line);
+    if start >= range.end || table.len_lines() < 2 {
+        return Vec::new();
+    }
+    let at = start.saturating_sub(range.start);
+    if table.byte_to_line(at) == 1 {
+        return Vec::new();
+    }
+    let header_prefix = range.start.saturating_sub(start);
+    let Some(body) = text.get(header_prefix..) else {
+        return Vec::new();
+    };
+    let separator = Cow::<str>::from(table.line(1));
+    let layout = cells::TableLayout::new(opts, &separator);
+    let (origin, body) = layout.row(at, body);
+    let prefix = header_prefix + (origin - at);
+    let mut row = cells::cells(opts, body);
+    if prefix > 0 {
+        for cell in &mut row {
+            for offset in [&mut cell.segment, &mut cell.content] {
+                offset.start += prefix;
+                offset.end += prefix;
+            }
+        }
+    }
+    row
 }

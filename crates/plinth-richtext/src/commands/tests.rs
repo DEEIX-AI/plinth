@@ -1261,6 +1261,36 @@ fn review_regressions_tab_children_anchors_fences_and_writing_clamps() {
 #[test]
 fn item_paragraph_transitions_follow_the_container_even_when_parse_is_stale() {
     for (input, backspace, expected) in [
+        (
+            "- 父\n\n  说明\n\n  |\n  - 子\n- 后",
+            false,
+            "- 父\n\n  说明\n\n  - 子\n- |\n- 后",
+        ),
+        (
+            "1. 父\n   - 子\n   - |\n2. 后",
+            false,
+            "1. 父\n   - 子\n\n   |\n2. 后",
+        ),
+        (
+            "1. 父\n   - 子\n   - |\n   - 同级\n2. 后",
+            false,
+            "1. 父\n   - 子\n   - 同级\n\n   |\n2. 后",
+        ),
+        (
+            "9. 父\n   - 子\n\n   说明\n\n   |\n10. 后",
+            false,
+            "9. 父\n   - 子\n\n   说明\n\n10. |\n11. 后",
+        ),
+        (
+            "> 9. 父\n>    - 子\n>    - |\n> 10. 后",
+            false,
+            "> 9. 父\n>    - 子\n>\n>    |\n> 10. 后",
+        ),
+        (
+            "- 父  \n  说明\n- |\n  - 子\n    - 孙\n- 后",
+            false,
+            "- 父  \n  说明\n  - 子\n    - 孙\n\n|\n\n- 后",
+        ),
         ("- 计划\n- |", true, "- 计划\n\n  |"),
         ("- 计划\n\n- |", true, "- 计划\n\n  |"),
         ("- 计划\n  - |", true, "- 计划\n\n  |"),
@@ -1388,5 +1418,60 @@ fn item_paragraph_keeps_a_writable_line_and_undo_restores_numbering() {
         assert_eq!(items.len(), 2);
         assert!(matches!(&items[0].blocks[1], markdown::Block::Paragraph(p) if p.text == "说明"));
         assert!(matches!(&items[1].blocks[1], markdown::Block::List(..)));
+    }
+}
+
+#[test]
+fn container_exit_returns_to_the_owner_of_tables_and_fences() {
+    for (parent, margin) in [
+        ("- 计划\n\n", "  "),
+        ("", "> "),
+        ("> 1. 计划\n>\n", ">    "),
+    ] {
+        for crlf in [false, true] {
+            for block in [
+                "| A | B |\n|---|---|\n| 1 | 2 |",
+                "~~~python\nif x:\n    pass\n~~~",
+            ] {
+                let table = block.starts_with('|');
+                let before = format!(
+                    "{parent}{margin}{}",
+                    block.replace('\n', &format!("\n{margin}"))
+                );
+                let source = format!(
+                    "{before}{}\n\n{margin}- 后文\n",
+                    if table {
+                        format!("\n{margin}|  |  |")
+                    } else {
+                        String::new()
+                    }
+                );
+                let text = generated_text(source, crlf);
+                let exit = if !table && margin == "> " { "" } else { margin };
+                let expected = generated_text(
+                    format!("{before}\n{}\n{exit}|\n\n{margin}- 后文\n", exit.trim_end()),
+                    crlf,
+                );
+                let mut rope = Rope::from_str(&text);
+                let parsed = markdown::parse(&text);
+                let bridge = SourceBridge::current(&rope, &parsed);
+                let byte = if table {
+                    text.find("|  |").unwrap() + 2
+                } else {
+                    text.find("pass").unwrap()
+                };
+                let plan = if table {
+                    let leaf = bridge.leaf_at(byte).unwrap();
+                    plan_table_empty_last_row_exit(&rope, &leaf, byte, crlf)
+                } else {
+                    plan_leave_fenced(&rope, &bridge.fenced_at(byte).unwrap(), crlf)
+                }
+                .unwrap();
+                let tx = plan.into_transaction(&rope, Selection::point(rope.byte_to_char(byte)));
+                tx.apply(&mut rope);
+                rope.insert(tx.after.head, "|");
+                assert_eq!(rope.to_string(), expected, "{text:?}");
+            }
+        }
     }
 }

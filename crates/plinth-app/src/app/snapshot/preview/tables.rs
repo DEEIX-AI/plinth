@@ -598,3 +598,457 @@ fn stale_or_readonly_table_handle_rejects_mutations() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn container_table_tab_paste_and_undo_preserve_neighboring_blocks() {
+    use winit::keyboard::{Key, NamedKey};
+    for (before, margin) in [
+        ("- 计划\n\n", "  "),
+        ("", "> "),
+        ("> 1. 计划\n>\n", ">    "),
+    ] {
+        let source = format!(
+            "{before}{margin}| 项目 | 状态 |\n{margin}| --- | --- |\n{margin}| 甲 | 好 |\n\n{margin}- 原子项\n- 下一项\n"
+        );
+        let (mut app, dir) = live_doc("md-container-table", &source);
+        put_caret(&mut app, "好", true);
+        assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+        settle(&mut app);
+        let added = source.replace("好 |", &format!("好 |\n{margin}|  |  |"));
+        assert_eq!(doc_text(&app), added);
+        app.clipboard.copied = Some("乙\t已核对\n丙\t待定".into());
+        app.paste();
+        settle(&mut app);
+        assert_eq!(
+            doc_text(&app),
+            added.replace(
+                "|  |  |",
+                &format!("| 乙 | 已核对 |\n{margin}| 丙 | 待定 |")
+            )
+        );
+        for expected in [&added, &source] {
+            app.run(plinth_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(&doc_text(&app), expected);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Compare independently positioned screen cells with the original source,
+/// including after a width change and after undoing a reflowing edit.
+#[test]
+fn container_table_hit_grid_survives_resize_edit_and_undo() {
+    use plinth_editor::Command;
+    use plinth_preview::markdown::cells;
+    for (parent, margin) in [
+        ("", ""),
+        ("- 父项\n\n", "  "),
+        ("", "> "),
+        ("> 1. 父项\n>\n", ">    "),
+        ("- 父项\n\n", "  > "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let rows = [
+                "| 甲 | 乙 | 丙 |",
+                "| :--- | :---: | ---: |",
+                "| 丁  X | 戊<br>续 | 己 |",
+                "| 庚\\|一 | 辛 `a b` | 壬 |",
+                "| 癸 |  | 🦀 |",
+            ];
+            let grid = rows.map(|line| format!("{margin}{line}")).join("\n");
+            let text = format!("前文\n\n{parent}{grid}\n\n后文\n").replace('\n', eol);
+            let (mut app, dir) = live_editing_doc("md-container-hits", &text, "前文", |app| {
+                app.config.ui_animations = Some(false);
+            });
+            for (width, scale) in [(620., 1.), (1024., 2.)] {
+                app.frame
+                    .renderer
+                    .as_mut()
+                    .unwrap()
+                    .resize_offscreen(width, 760., scale);
+                app.relayout();
+                settle(&mut app);
+                let check = |app: &App| {
+                    let hit = app.hits.markdown_tables.first().unwrap_or_else(|| {
+                        panic!("missing table at width {width} scale {scale} in {text:?}")
+                    });
+                    assert_eq!((hit.rows.len(), hit.cols.len()), (4, 3), "{text:?}");
+                    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+                    let mut y = hit.rect.y;
+                    for (r, &height) in hit.rows.iter().enumerate() {
+                        let mut x = hit.rect.x;
+                        for (c, &w) in hit.cols.iter().enumerate() {
+                            let src = laid
+                                .source_at(
+                                    app.preview.markdown.area.y,
+                                    app.preview.markdown.scroll(),
+                                    x + w * 0.5,
+                                    y + height * 0.5,
+                                )
+                                .unwrap();
+                            let at = src.checked_sub(hit.range.start).unwrap();
+                            let actual =
+                                cells::cell_at(Default::default(), &text[hit.range.clone()], at);
+                            assert_eq!(actual, Some((r, c)), "{width} {scale} {text:?} src={src}");
+                            let token = [
+                                "甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸", "",
+                                "🦀",
+                            ][3 * r + c];
+                            if !token.is_empty() {
+                                let (cx, cy, ch) =
+                                    laid.caret_point(text.find(token).unwrap()).unwrap();
+                                let screen_x = cx + laid.column_bounds().0;
+                                let screen_y = cy + ch * 0.5 + app.preview.markdown.area.y
+                                    - app.preview.markdown.scroll();
+                                assert!(
+                                    screen_x >= x - 1.
+                                        && screen_x <= x + w + 1.
+                                        && screen_y >= y
+                                        && screen_y <= y + height,
+                                    "{token} {text:?} {screen_x} {screen_y} {x} {y} {w} {height}"
+                                );
+                            }
+                            x += w;
+                        }
+                        y += height;
+                    }
+                };
+                check(&app);
+                let hit = app.hits.markdown_tables[0].clone();
+                let x = hit.rect.x + hit.cols[0] + hit.cols[1] * 0.5;
+                let y = hit.rect.y + hit.rows[..3].iter().sum::<f32>() + hit.rows[3] * 0.5;
+                super::click(&mut app, (x, y));
+                app.run(Command::Insert("验证中英文  Mixed ".repeat(4)));
+                settle(&mut app);
+                assert_eq!(
+                    doc_text(&app),
+                    text.replace(
+                        "癸 |  |",
+                        &format!("癸 | {} |", "验证中英文  Mixed ".repeat(4))
+                    )
+                );
+                app.run(Command::Undo);
+                settle(&mut app);
+                assert_eq!(doc_text(&app), text);
+                assert_parsed_matches_full(&app);
+                check(&app);
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn container_tables_in_one_item_have_independent_mouse_targets() {
+    use crate::app::hits::MarkdownHit;
+    use plinth_richtext::overlay::{ControlHandle, TableControl};
+    use winit::event::MouseButton;
+
+    let source = "前文\n\n- 父项\n\n  | A | B |\n  |---|---|\n  | 甲 | 乙 |\n\n  说明\n\n  | C | D |\n  |---|---|\n  | 丙 | 丁 |\n\n- 后项\n";
+    let (mut app, dir) = live_doc("md-container-two-tables", source);
+    let hits = &app.hits.markdown_tables;
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].block, hits[1].block);
+    assert!(hits[0].range.end <= hits[1].range.start);
+    let h = hits[1].clone();
+    let y = h.rect.y + h.rows[0] + h.rows[1] * 0.5;
+    app.on_mouse_move(h.rect.x + h.cols[0] * 0.5, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(h.rect.x + h.cols[0] + h.cols[1] * 0.5, y);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.run_action(crate::keymap::Action::Copy));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("丙\t丁"));
+    assert!(app.markdown_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace),
+        false
+    ));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source.replace("| 丙 | 丁 |", "|  |  |"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    let h = app.hits.markdown_tables[1].clone();
+    app.on_mouse_move(h.rect.x + h.cols[0], h.rect.y - 2.);
+    paint(&mut app);
+    let plus = app
+        .hits
+        .markdown_links
+        .iter()
+        .find_map(|(rect, hit)| {
+            let MarkdownHit::Control(ControlHandle::Table {
+                start,
+                action: TableControl::InsertColumn(1),
+            }) = hit
+            else {
+                return None;
+            };
+            (*start == h.range.start).then_some(*rect)
+        })
+        .expect("second table's insert-column control");
+    super::click(&mut app, (plus.x + plus.w * 0.5, plus.y + plus.h * 0.5));
+    settle(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        source.replace(
+            "| C | D |\n  |---|---|\n  | 丙 | 丁 |",
+            "| C |  | D |\n  |---|---|---|\n  | 丙 |  | 丁 |"
+        )
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn whitespace_and_object_cells_do_not_resolve_to_neighboring_text() {
+    use plinth_preview::markdown::cells;
+    for value in ["　", "\u{a0}", "\u{202f}", "$x^2$", "短"] {
+        let source = format!(
+            "前文\n\n> A | B | C\n> --- | --- | ---\n> 前 | {value} | 右<br>一<br>二<br>三<br>四<br>五<br>六\n\n后文"
+        );
+        let (mut app, dir) = live_doc("md-cell-spaces", &source);
+        put_caret(&mut app, "前文", true);
+        settle(&mut app);
+        let md = &app.preview.markdown;
+        let laid = md.session.layout.as_ref().unwrap();
+        let hit = &app.hits.markdown_tables[0];
+        let x = hit.rect.x + hit.cols[0] + hit.cols[1] * 0.75;
+        let y = hit.rect.y + hit.rows[0] + hit.rows[1] * 0.9;
+        let at = laid
+            .source_at(md.area.y, md.scroll(), x, y)
+            .expect("cell target");
+        let table = &source[hit.range.clone()];
+        assert_eq!(
+            cells::cell_at(Default::default(), table, at - hit.range.start),
+            Some((1, 1)),
+            "{value:?}"
+        );
+        let range = hit.range.clone();
+        super::click(&mut app, (x, y));
+        settle(&mut app);
+        let byte = app.live_caret_source().unwrap();
+        assert_eq!(
+            cells::cell_at(Default::default(), table, byte - range.start),
+            Some((1, 1)),
+            "{value:?}"
+        );
+        assert_eq!(doc_text(&app), source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn container_table_focus_preserves_every_visible_cell_and_quote_boundary() {
+    use winit::keyboard::NamedKey;
+    for (parent, prefix) in [
+        ("", "> "),
+        ("- 父\n\n", "  > "),
+        ("> 9. 父\n>\n", ">    "),
+        ("", "> > "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let source = format!(
+                "前文\n\n{parent}{prefix}| 项目 | 状态 |\n{prefix}| --- | --- |\n{prefix}| 甲 | 完成 |\n{prefix}| 乙 | 已核对 |\n{prefix}| 丙 | 待定 |\n\n尾段\n"
+            ).replace('\n',eol);
+            let (mut app, dir) = live_doc("md-quote-table-display", &source);
+            let values = ["项目", "状态", "甲", "完成", "乙", "已核对", "丙", "待定"];
+            for active in values {
+                put_caret(&mut app, active, false);
+                let shown = app.preview.markdown.full_text().unwrap();
+                for value in values {
+                    assert_eq!(
+                        shown.matches(value).count(),
+                        1,
+                        "{active:?} {value:?} {shown:?} {source:?}"
+                    );
+                }
+            }
+            put_caret(&mut app, "甲", false);
+            let before = app.live_caret_source();
+            named_key(&mut app, NamedKey::Backspace);
+            settle(&mut app);
+            assert_eq!(app.live_caret_source(), before, "{source:?}");
+            assert_eq!(doc_text(&app), source);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn focused_table_cell_preserves_unicode_spaces_and_empty_cell_ime() {
+    use winit::event::Ime;
+    for value in ["　", "\u{a0}", "\u{202f}", ""] {
+        let text = format!("| A | B |\n|---|---|\n| {value} | 尾 |\n");
+        let (mut app, dir) = live_doc("md-cell-space-ime", &text);
+        put_caret(&mut app, " | 尾", false);
+        let shown = app.preview.markdown.full_text().unwrap();
+        assert!(shown.contains(value), "{value:?} {shown:?}");
+        app.on_ime(Ime::Preedit("nihao".into(), Some((5, 5))));
+        paint(&mut app);
+        let shown = app.preview.markdown.full_text().unwrap();
+        assert_eq!(shown.matches("nihao").count(), 1, "{value:?} {shown:?}");
+        app.on_ime(Ime::Commit("你好".into()));
+        settle(&mut app);
+        assert_eq!(doc_text(&app), text.replace(" | 尾", "你好 | 尾"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn table_line_edges_keep_selection_and_edits_in_the_current_cell() {
+    use winit::keyboard::{ModifiersState, NamedKey};
+    for prefix in ["", "> ", "- 框\n\n  > "] {
+        let margin = prefix.lines().last().unwrap_or("");
+        let text = format!(
+            "{prefix}| 左标题 | 右标题 |\n{margin}|---|---|\n{margin}| 测试甲 | 已核对 |\n"
+        );
+        let (mut app, dir) = live_doc("md-cell-edge", &text);
+        for (token, inside) in [
+            ("左标题", "左标"),
+            ("右标题", "右标"),
+            ("测试甲", "测试"),
+            ("已核对", "已核"),
+        ] {
+            let start = text.find(token).unwrap();
+            put_caret(&mut app, inside, true);
+            named_key(&mut app, NamedKey::End);
+            settle(&mut app);
+            assert_eq!(
+                app.live_caret_source(),
+                Some(start + token.len()),
+                "{token} {text:?}"
+            );
+            app.pointer.modifiers = ModifiersState::SHIFT;
+            named_key(&mut app, NamedKey::Home);
+            app.pointer.modifiers = ModifiersState::empty();
+            settle(&mut app);
+            assert_eq!(app.live_caret_source(), Some(start), "{token} {text:?}");
+            let doc = app.editor.active().unwrap();
+            assert_eq!(
+                doc.text()
+                    .rope()
+                    .unwrap()
+                    .slice(doc.selection.from()..doc.selection.to()),
+                token
+            );
+        }
+        assert_eq!(doc_text(&app), text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn table_line_edges_respect_empty_cells_and_explicit_line_breaks() {
+    use winit::keyboard::NamedKey;
+    let text =
+        "> | A | B | C |\n> |---|---|---|\n> | 左 |  | 右 |\n> | 左 | 第一行<br>第二行 | 右 |\n";
+    let (mut app, dir) = live_doc("md-cell-edge-break", text);
+    for key in [NamedKey::Home, NamedKey::End] {
+        put_caret(&mut app, "左 | ", true);
+        let empty = app.live_caret_source();
+        named_key(&mut app, key);
+        settle(&mut app);
+        assert_eq!(app.live_caret_source(), empty, "{key:?}");
+        put_caret(&mut app, "第二", true);
+        named_key(&mut app, key);
+        settle(&mut app);
+        let at = app.live_caret_source().unwrap();
+        let row = text.find("左 | 第一行").unwrap();
+        let start = row + "左 | ".len();
+        let end = text.find("第二行").unwrap() + "第二行".len();
+        assert!((start..=end).contains(&at), "{key:?}: {at} {start}..{end}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn table_divider_click_targets_the_row_but_resize_preserves_the_caret() {
+    use winit::{event::MouseButton, keyboard::NamedKey};
+    let text = "# 标题\n\n- 父项\n\n  > | A | B | C |\n  > |---|---|---|\n  > | 甲 | 乙 | 丙 |\n";
+    for resize in [false, true] {
+        let (mut app, dir) = live_doc("md-table-divider", text);
+        put_caret(&mut app, "标题", false);
+        let before = app.live_caret_source();
+        let hit = app.hits.markdown_tables[0].clone();
+        let x = hit.rect.x + hit.cols[0] + 1.0;
+        let y = hit.rect.y + hit.rows[0] + hit.rows[1] / 2.;
+        assert_eq!(app.table_col_resize_at(x, y), Some((hit.block, 0)));
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Left);
+        if resize {
+            app.on_mouse_move(x + 32., y);
+        }
+        app.on_mouse_up(MouseButton::Left);
+        settle(&mut app);
+        assert_eq!(app.table_has_custom_widths(hit.block), resize);
+        let width = app.hits.markdown_tables[0].cols[0];
+        if resize {
+            assert!(
+                width > hit.cols[0],
+                "column stayed at {} -> {width}",
+                hit.cols[0]
+            );
+            assert_eq!(app.live_caret_source(), before);
+        } else {
+            assert_eq!(width, hit.cols[0]);
+            named_key(&mut app, NamedKey::Tab);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), text);
+            let doc = app.editor.active().unwrap();
+            assert_eq!(
+                doc.text()
+                    .rope()
+                    .unwrap()
+                    .slice(doc.selection.from()..doc.selection.to()),
+                "丙"
+            );
+        }
+        assert_eq!(doc_text(&app), text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn replacing_a_selection_in_wrapped_nested_cells_preserves_neighbors_and_undo() {
+    use plinth_core::Selection;
+    use winit::event::Ime;
+    for eol in ["\n", "\r\n"] {
+        let text = format!(
+            "- 父项\n\n  > | 名称 | 状态 |\n  > |---|---|\n  > | {}旧值后文 | 未变 |\n\n  - 子项\n- 尾项\n",
+            "中文 English，".repeat(10)
+        ).replace('\n', eol);
+        let (mut app, dir) = live_editing_doc("wrap-nested-cell-ime", &text, "旧值", |app| {
+            app.config.markdown_content_width = Some(420);
+            app.config.ui_animations = Some(false);
+            app.window.focused = true;
+            app.focus = Focus::Editor;
+        });
+        let start = text[..text.find("旧值").unwrap()].chars().count();
+        for selection in [
+            Selection::new(start, start + 2),
+            Selection::new(start + 2, start),
+        ] {
+            app.editor.active_mut().unwrap().selection = selection;
+            settle(&mut app);
+            app.on_ime(Ime::Preedit("xin".into(), Some((3, 3))));
+            paint_once(&mut app);
+            let shown = app.preview.markdown.full_text().unwrap();
+            assert!(
+                shown.contains("xin") && !shown.contains("旧值"),
+                "{shown:?}"
+            );
+            assert_eq!(shown.matches("未变").count(), 1);
+            assert_eq!(doc_text(&app), text);
+            app.on_ime(Ime::Preedit(String::new(), None));
+            settle(&mut app);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            assert!(app.preview.markdown.full_text().unwrap().contains("旧值"));
+            app.on_ime(Ime::Commit("新".into()));
+            settle(&mut app);
+            assert_eq!(doc_text(&app), text.replace("旧值", "新"));
+            app.run(plinth_editor::Command::Undo);
+            settle(&mut app);
+            assert_eq!(doc_text(&app), text);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

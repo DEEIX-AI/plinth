@@ -350,11 +350,7 @@ pub(super) fn draw_blocks(
                 );
             }
             if block_in_damage && let Some(tp) = table_plan {
-                let table_k = items
-                    .iter()
-                    .position(|it| matches!(it, Item::Table { .. }))
-                    .unwrap_or(0);
-                let (off, strip) = laid.shift(i, table_k);
+                let (off, strip) = laid.shift(i, tp.item_index);
                 let table_clip = strip.map_or(area, |s| area.intersect(fixed(&s)));
                 let glide_clip = strip.map_or(whole, |s| whole.intersect(fixed(&s)));
                 let table_left = left - off;
@@ -421,6 +417,19 @@ struct BlockItemOut<'a> {
     hits: &'a mut Hits,
     wanted: &'a mut Vec<WantedImage>,
     images: &'a mut Vec<PathBuf>,
+}
+
+/// Mouse hits and drag overlays must point at the same leaf as the keyboard.
+/// A top-level block may contain prose and several independent tables.
+pub(super) fn table_range(
+    md: &MarkdownPreview,
+    block_start: usize,
+    source: u32,
+) -> Option<std::ops::Range<usize>> {
+    let anchor = block_start + source as usize;
+    plinth_richtext::leaf_at_or_before(md.session.parsed.as_deref()?, anchor)
+        .filter(|leaf| leaf.table && leaf.range.contains(&anchor))
+        .map(|leaf| leaf.range.clone())
 }
 
 fn draw_block_item(
@@ -637,6 +646,7 @@ fn draw_block_item(
             plinth_typeset::paint::paint_polygon_item(frame, (left, top), points, *color, area);
         }
         Item::Table {
+            source,
             rect,
             aligns,
             cols,
@@ -646,7 +656,9 @@ fn draw_block_item(
             let r = at(rect);
             let visible = r.intersect(area);
             if visible.w > 0.0 && visible.h > 0.0 {
-                let range = laid.block_range(st.block_idx).cloned().unwrap_or(0..0);
+                let Some(range) = table_range(ctx.md, st.block_start, *source) else {
+                    return;
+                };
                 out.hits.markdown_tables.push(crate::app::hits::TableHit {
                     block: st.block_idx,
                     range,

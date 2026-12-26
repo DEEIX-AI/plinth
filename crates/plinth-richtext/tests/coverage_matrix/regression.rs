@@ -749,3 +749,26 @@ fn rollover_preserves_independent_python_and_nested_literal_whitespace() {
     history.undo(&mut rope).unwrap();
     assert_eq!(rope.to_string(), input);
 }
+
+#[test]
+fn quoted_table_navigation_skips_separator_and_container_prefix() {
+    use plinth_richtext::{SourceBridge, visible_position};
+    for margin in ["> ", "> > ", "  > "] {
+        let text = format!("{margin}| A | B |\n{margin}| --- | --- |\n{margin}| 左 | 右 |\n");
+        let rope = Rope::from_str(&text);
+        let parsed = markdown::parse(&text);
+        let bridge = SourceBridge::current(&rope, &parsed);
+        let separator = rope.byte_to_char(text.find("---").unwrap());
+        let left = rope.byte_to_char(text.find('左').unwrap());
+        assert_eq!(
+            visible_position(&bridge, None, separator, true, 0),
+            left,
+            "{text:?}"
+        );
+        assert_eq!(
+            visible_position(&bridge, None, separator, false, 0),
+            rope.byte_to_char(text.find('B').unwrap() + 1),
+            "{text:?}"
+        );
+    }
+}

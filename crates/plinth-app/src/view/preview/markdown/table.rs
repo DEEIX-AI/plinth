@@ -149,7 +149,7 @@ pub(super) fn draw_table_controls(
             .hits
             .markdown_tables
             .iter()
-            .find(|t| t.block == sel.block)
+            .find(|t| t.block == sel.block && t.range == sel.range)
             .cloned()
     {
         let xs = col_boundaries(&hit);
@@ -175,30 +175,30 @@ pub(super) fn draw_table_controls(
         }
     }
     let active_menu = app.overlays.context_menu.as_ref().and_then(|menu| {
-        if let MenuTarget::TableHandle { block, kind, .. } = &menu.target {
-            Some((*block, *kind))
+        if let MenuTarget::TableHandle { range, kind, .. } = &menu.target {
+            Some((range.start, *kind))
         } else {
             None
         }
     });
     let hover = app.preview.markdown.table_hover;
-    let active_block = active_menu.map(|(b, _)| b).or_else(|| {
+    let active_start = active_menu.map(|(b, _)| b).or_else(|| {
         hover.map(|h| match h {
-            TableHover::InsertCol { block, .. }
-            | TableHover::InsertRow { block, .. }
-            | TableHover::ColHandle { block, .. }
-            | TableHover::RowHandle { block, .. }
-            | TableHover::TableCorner { block, .. } => block,
+            TableHover::InsertCol { start, .. }
+            | TableHover::InsertRow { start, .. }
+            | TableHover::ColHandle { start, .. }
+            | TableHover::RowHandle { start, .. }
+            | TableHover::TableCorner { start, .. } => start,
         })
     });
-    let Some(block_idx) = active_block else {
+    let Some(start) = active_start else {
         return controls;
     };
     let Some(hit) = app
         .hits
         .markdown_tables
         .iter()
-        .find(|t| t.block == block_idx)
+        .find(|t| t.range.start == start)
         .cloned()
     else {
         return controls;
@@ -255,7 +255,7 @@ pub(super) fn draw_table_controls(
     controls.push((
         corner,
         ControlHandle::Table {
-            block: block_idx,
+            start,
             action: TableControl::Menu,
         },
     ));
@@ -269,7 +269,7 @@ pub(super) fn draw_table_controls(
         controls.push((
             pill,
             ControlHandle::Table {
-                block: block_idx,
+                start,
                 action: TableControl::Column(col),
             },
         ));
@@ -285,7 +285,7 @@ pub(super) fn draw_table_controls(
         controls.push((
             pill,
             ControlHandle::Table {
-                block: block_idx,
+                start,
                 action: TableControl::Row(row),
             },
         ));
@@ -319,7 +319,7 @@ pub(super) fn draw_table_controls(
                 controls.push((
                     plus,
                     ControlHandle::Table {
-                        block: block_idx,
+                        start,
                         action: TableControl::InsertColumn(at),
                     },
                 ));
@@ -347,7 +347,7 @@ pub(super) fn draw_table_controls(
                 controls.push((
                     plus,
                     ControlHandle::Table {
-                        block: block_idx,
+                        start,
                         action: TableControl::InsertRow(at),
                     },
                 ));
@@ -379,7 +379,7 @@ pub(super) fn draw_table_controls(
                 controls.push((
                     pill,
                     ControlHandle::Table {
-                        block: block_idx,
+                        start,
                         action: TableControl::Column(col),
                     },
                 ));
@@ -411,7 +411,7 @@ pub(super) fn draw_table_controls(
                 controls.push((
                     pill,
                     ControlHandle::Table {
-                        block: block_idx,
+                        start,
                         action: TableControl::Row(row),
                     },
                 ));

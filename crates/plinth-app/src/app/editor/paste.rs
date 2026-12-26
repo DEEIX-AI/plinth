@@ -168,6 +168,10 @@ impl App {
             self.run(Command::Paste(content.clone()));
             return None;
         }
+        if let Some(code) = text.as_deref().and_then(|t| self.fenced_paste_text(t)) {
+            self.run(Command::Paste(code));
+            return None;
+        }
         let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
             && self.clipboard.has_markdown_source();
         let html_table_tsv = (!raw_markdown)

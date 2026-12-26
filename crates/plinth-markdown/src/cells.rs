@@ -38,8 +38,10 @@ pub fn cells(opts: ParseOptions, line: &str) -> Vec<Cell> {
         }
         escaped = b == b'\\' && !escaped;
     }
-    let lead = line.len() - line.trim_start().len();
-    let trail = line.trim_end().len();
+    // GFM padding is ASCII whitespace. Ideographic and non-breaking spaces
+    // are cell content, including when a cell consists entirely of them.
+    let lead = line.len() - line.trim_ascii_start().len();
+    let trail = line.trim_ascii_end().len();
     let mut bounds = Vec::with_capacity(pipes.len() + 2);
     // 开头没有 `|` 时第一格从行首起，末尾没有 `|` 时最后一格到行尾止。
     if pipes.first() != Some(&lead) {
@@ -55,12 +57,12 @@ pub fn cells(opts: ParseOptions, line: &str) -> Vec<Cell> {
             let start = w[0].map_or(lead, |p| p + 1);
             let end = w[1].unwrap_or(trail).max(start);
             let inner = &line[start..end];
-            let trimmed = inner.trim_start();
+            let trimmed = inner.trim_ascii_start();
             let content = if trimmed.is_empty() {
                 let at = start + inner.chars().next().map_or(0, char::len_utf8);
                 at..at
             } else {
-                end - trimmed.len()..start + inner.trim_end().len()
+                end - trimmed.len()..start + inner.trim_ascii_end().len()
             };
             Cell {
                 segment: start..end,
@@ -72,7 +74,7 @@ pub fn cells(opts: ParseOptions, line: &str) -> Vec<Cell> {
 
 /// 是否为表头下面那一行（`|---|:--:|`）。
 pub fn is_delimiter(line: &str) -> bool {
-    let bytes = line.trim().as_bytes();
+    let bytes = line.trim_ascii().as_bytes();
     if bytes.is_empty() {
         return false;
     }
@@ -172,7 +174,8 @@ pub fn step(opts: ParseOptions, text: &str, caret: usize, step: Step) -> Option<
             *start += line.len() + 1;
             Some((offset, line))
         });
-    let layout = TableLayout::new(opts, text.lines().nth(1)?);
+    let separator = memchr(b'\n', bytes)? + 1;
+    let layout = TableLayout::new(opts, text[separator..].lines().next()?);
     step_in_rows(
         opts,
         caret,
@@ -180,7 +183,7 @@ pub fn step(opts: ParseOptions, text: &str, caret: usize, step: Step) -> Option<
         (start, &text[start..end]),
         before,
         after,
-        (layout, None),
+        (layout, separator, None),
     )
 }
 
@@ -197,7 +200,8 @@ pub struct TableLayout<'a> {
 impl<'a> TableLayout<'a> {
     /// Read just the separator, including its container prefix.
     pub fn new(opts: ParseOptions, separator: &'a str) -> Self {
-        let end = crate::enter::quote_prefix_bytes(separator, usize::MAX);
+        let quotes = crate::enter::quote_prefix_bytes(separator, usize::MAX);
+        let end = separator.len() - separator[quotes..].trim_start_matches([' ', '\t']).len();
         let (prefix, body) = separator.split_at(end);
         Self {
             prefix,
@@ -206,11 +210,18 @@ impl<'a> TableLayout<'a> {
         }
     }
 
-    /// Return the source offset and content without the outer quote or line ending.
+    /// Prefix for a new row or the paragraph following this table.
+    pub fn margin(&self) -> &'a str {
+        self.prefix
+    }
+
+    /// Return the source offset and content without the outer container or line ending.
     pub fn row<'r>(&self, at: usize, line: &'r str) -> (usize, &'r str) {
         let line = line.trim_end_matches(['\r', '\n']);
         let skip = if at == 0 {
             0
+        } else if line.starts_with(self.prefix) {
+            self.prefix.len()
         } else {
             crate::enter::quote_prefix_bytes(line, self.depth)
         };
@@ -218,7 +229,37 @@ impl<'a> TableLayout<'a> {
     }
 }
 
-/// 在当前行与惰性相邻行中走一步，最后一项为分隔行声明的布局和当前省略列。
+/// Locate the cell to reveal while editing. Only the separator and the
+/// current row need to be tokenized, even for very long tables.
+pub fn focused_cell(
+    opts: ParseOptions,
+    text: &str,
+    caret: usize,
+) -> Option<(usize, usize, Range<usize>)> {
+    let before = text.get(..caret)?;
+    let line = memchr::memchr_iter(b'\n', before.as_bytes()).count();
+    if line == 1 {
+        return None;
+    }
+    let start = memrchr(b'\n', before.as_bytes()).map_or(0, |i| i + 1);
+    let raw = text[start..].lines().next()?;
+    let layout = TableLayout::new(opts, text.lines().nth(1)?);
+    let (base, body) = layout.row(start, raw);
+    let offset = caret.checked_sub(base)?;
+    if body.trim_ascii().is_empty() || offset > body.len() {
+        return None;
+    }
+    let row = cells(opts, body);
+    let col = column_at(&row, offset, layout.width);
+    let segment = &row.get(col)?.segment;
+    Some((
+        line.saturating_sub(1),
+        col,
+        base + segment.start..base + segment.end,
+    ))
+}
+
+/// 在当前行与惰性相邻行中走一步，最后一项为表格布局、分隔行起点和当前省略列。
 /// 针对同一行尾的多个省略格，`missing_col` 提供当前的视觉列号。
 pub fn step_in_rows<S: AsRef<str>>(
     opts: ParseOptions,
@@ -227,12 +268,16 @@ pub fn step_in_rows<S: AsRef<str>>(
     (start, line): (usize, S),
     before: impl Iterator<Item = (usize, S)>,
     after: impl Iterator<Item = (usize, S)>,
-    (layout, missing_col): (TableLayout<'_>, Option<usize>),
+    (layout, separator, missing_col): (TableLayout<'_>, usize, Option<usize>),
 ) -> Option<Target> {
+    // Only physical line two is hidden. A header or data row may also contain only dashes.
+    if start == separator {
+        return None;
+    }
     let width = layout.width;
     let (start, line) = layout.row(start, line.as_ref());
     let offset = caret.checked_sub(start)?;
-    if width == 0 || offset > line.len() || line.trim().is_empty() || is_delimiter(line) {
+    if width == 0 || offset > line.len() || line.trim_ascii().is_empty() {
         return None;
     }
     let current = cells(opts, line);
@@ -245,8 +290,11 @@ pub fn step_in_rows<S: AsRef<str>>(
         Step::Previous if col > 0 => Some(target(&current, start, end, col - 1)),
         Step::Previous => {
             for (at, row) in before {
+                if at == separator {
+                    continue;
+                }
                 let (at, line) = layout.row(at, row.as_ref());
-                if !line.trim().is_empty() && !is_delimiter(line) {
+                if !line.trim_ascii().is_empty() {
                     return Some(target(&cells(opts, line), at, at + line.len(), width - 1));
                 }
             }
@@ -260,11 +308,12 @@ pub fn step_in_rows<S: AsRef<str>>(
             };
             let mut append_at = end;
             for (at, row) in after {
+                let hidden = at == separator;
                 let (at, line) = layout.row(at, row.as_ref());
-                if line.trim().is_empty() {
+                if line.trim_ascii().is_empty() {
                     break;
                 }
-                if is_delimiter(line) {
+                if hidden {
                     // A table with only a header still has a separator row.
                     append_at = at + line.len();
                     continue;
@@ -347,6 +396,8 @@ struct ParsedTable<'a> {
     opts: ParseOptions,
     lines: Vec<&'a str>,
     starts: Vec<usize>,
+    // 每行内容前面的原始字节，包括上一行的换行符。表头的容器前缀在叶子范围之外。
+    margins: Vec<&'a str>,
     end: usize,
     delim: usize,
     visual: Vec<usize>,
@@ -401,20 +452,29 @@ impl ParsedTable<'_> {
 }
 
 fn parse_table(opts: ParseOptions, text: &str) -> Option<ParsedTable<'_>> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let starts: Vec<usize> = lines
-        .iter()
-        .scan(0, |at, line| {
-            let start = *at;
-            *at += line.len() + 1;
-            Some(start)
-        })
-        .collect();
+    let layout = TableLayout::new(opts, text.lines().nth(1)?);
+    let mut lines = Vec::new();
+    let mut starts = Vec::new();
+    let mut margins = Vec::new();
+    let mut offset = 0;
+    let mut previous_end = 0;
+    for raw in text.split('\n') {
+        let (start, body) = layout.row(offset, raw);
+        margins.push(&text[previous_end..start]);
+        starts.push(start);
+        lines.push(body);
+        previous_end = start + body.len();
+        offset += raw.len() + 1;
+    }
     let end = lines
         .iter()
-        .position(|l| l.trim().is_empty())
+        .position(|l| l.trim_ascii().is_empty())
         .unwrap_or(lines.len());
-    let delim = lines[..end].iter().position(|l| is_delimiter(l))?;
+    // GFM 表头也可能刚好全是短横线。只有第二行声明列数与对齐方式。
+    let delim = 1;
+    if end <= delim || !is_delimiter(lines[delim]) {
+        return None;
+    }
     let visual: Vec<usize> = (0..end).filter(|&i| i != delim).collect();
     if visual.is_empty() {
         return None;
@@ -423,10 +483,21 @@ fn parse_table(opts: ParseOptions, text: &str) -> Option<ParsedTable<'_>> {
         opts,
         lines,
         starts,
+        margins,
         end,
         delim,
         visual,
     })
+}
+
+fn join_rows(margins: &[&str], rows: &[String]) -> String {
+    debug_assert_eq!(margins.len(), rows.len());
+    let mut text = String::new();
+    for (margin, row) in margins.iter().zip(rows) {
+        text.push_str(margin);
+        text.push_str(row);
+    }
+    text
 }
 
 /// 按 `change` 修改表格原文 `text`（光标位于 `caret`，字节偏移），返回修改后的原文和光标
@@ -518,7 +589,7 @@ pub fn copy_cells(
                 .map(|c| {
                     row_cells
                         .get(c)
-                        .map_or("", |cell| line[cell.content.clone()].trim())
+                        .map_or("", |cell| &line[cell.content.clone()])
                 })
                 .collect::<Vec<_>>()
                 .join("\t")
@@ -547,7 +618,7 @@ pub fn clear_cells(
             }
         });
     }
-    let new = out.join("\n");
+    let new = join_rows(&parsed.margins, &out);
     let caret = cell_caret(opts, &new, r0, c0).unwrap_or(0);
     Some((new, caret))
 }
@@ -564,7 +635,7 @@ pub fn copy_row(opts: ParseOptions, text: &str, row: usize) -> Option<String> {
     let line = parsed.lines[line_idx];
     let joined = cells(opts, line)
         .into_iter()
-        .map(|c| line[c.content].trim())
+        .map(|c| &line[c.content])
         .collect::<Vec<_>>()
         .join("\t");
     Some(joined)
@@ -585,7 +656,7 @@ pub fn copy_column(opts: ParseOptions, text: &str, col: usize) -> Option<String>
             cells(opts, line)
                 .into_iter()
                 .nth(col)
-                .map_or("", |c| line[c.content].trim())
+                .map_or("", |c| &line[c.content])
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -605,6 +676,7 @@ fn apply_change(
         end,
         delim,
         visual,
+        mut margins,
         ..
     } = parsed;
     let here = visual[visual_row];
@@ -623,6 +695,7 @@ fn apply_change(
                 (true, _) => here + 1,
                 (false, _) => here,
             };
+            margins.insert(at, margins[delim]);
             out.insert(at, format!("|{}", "  |".repeat(cols)));
             (at, col, 0)
         }
@@ -631,6 +704,7 @@ fn apply_change(
                 return None;
             }
             let line_at = if at < visual.len() { visual[at] } else { end };
+            margins.insert(line_at, margins[delim]);
             out.insert(line_at, format!("|{}", "  |".repeat(cols)));
             (line_at, col.min(cols.saturating_sub(1)), 0)
         }
@@ -638,6 +712,7 @@ fn apply_change(
             if here == 0 {
                 return None;
             }
+            margins.remove(here);
             out.remove(here);
             let line = if here + 1 < end { here } else { here - 1 };
             (if line == delim { 0 } else { line }, col, 0)
@@ -724,7 +799,7 @@ fn apply_change(
                         let key = cells(opts, line)
                             .into_iter()
                             .nth(col)
-                            .map(|c| line[c.content].trim().to_owned())
+                            .map(|c| line[c.content].to_owned())
                             .unwrap_or_default();
                         (key, line.clone())
                     })
@@ -747,8 +822,8 @@ fn apply_change(
             let seg = cells(opts, line).into_iter().nth(col)?.segment;
             let inner = &line[seg.clone()];
             let dashes = inner.bytes().filter(|&b| b == b'-').count().max(3);
-            let lead = &inner[..inner.len() - inner.trim_start().len()];
-            let trail = &inner[inner.trim_end().len()..];
+            let lead = &inner[..inner.len() - inner.trim_ascii_start().len()];
+            let trail = &inner[inner.trim_ascii_end().len()..];
             let dash = "-".repeat(dashes);
             let mark = match align {
                 super::Align::None => dash,
@@ -761,11 +836,12 @@ fn apply_change(
             (here, col, offset)
         }
     };
-    let start: usize = out[..line].iter().map(|l| l.len() + 1).sum();
+    let start = out[..line].iter().map(String::len).sum::<usize>()
+        + margins[..=line].iter().map(|m| m.len()).sum::<usize>();
     let Some(cell) = cells(opts, &out[line]).into_iter().nth(col) else {
         // The next row after a deletion or sort may omit the caret's column.
         let caret = start + out[line].trim_end_matches('\r').len();
-        return Some((out.join("\n"), caret));
+        return Some((join_rows(&margins, &out), caret));
     };
     let content = &out[line][cell.content.clone()];
     let mut offset = offset.min(content.len());
@@ -773,7 +849,7 @@ fn apply_change(
         offset -= 1;
     }
     let caret = start + cell.content.start + offset;
-    Some((out.join("\n"), caret))
+    Some((join_rows(&margins, &out), caret))
 }
 
 /// Edit the same logical columns the renderer shows. Preserve authored segments,
@@ -787,7 +863,7 @@ fn edit_row<'a>(
     let cells = cells(opts, line);
     let start = cells
         .first()
-        .map_or(line.trim_end().len(), |c| c.segment.start);
+        .map_or(line.trim_ascii_end().len(), |c| c.segment.start);
     let end = cells.last().map_or(start, |c| c.segment.end);
     let original_first = cells.first().map(|c| &line[c.segment.clone()]);
     let mut row: Vec<_> = cells
@@ -801,7 +877,7 @@ fn edit_row<'a>(
     // parsed as a paragraph or a setext heading, not a table.
     let mut out = String::with_capacity(line.len());
     out.push_str(&line[..start]);
-    let needs_border = |value: &Cow<'_, str>| row.len() == 1 || value.trim().is_empty();
+    let needs_border = |value: &Cow<'_, str>| row.len() == 1 || value.trim_ascii().is_empty();
     // An interior cell can be arbitrary Markdown, including indentation or a
     // block opener. Frame a new first cell instead of guessing its block type.
     if !out.ends_with('|')
@@ -903,7 +979,7 @@ pub fn paste_tsv(
     let encode_cell = |raw: &str| {
         let mut out_s = String::with_capacity(raw.len());
         let mut escaped = false;
-        for ch in raw.trim().chars() {
+        for ch in raw.trim_ascii().chars() {
             match ch {
                 '|' if !escaped => out_s.push_str("\\|"),
                 _ => out_s.push(ch),
@@ -932,7 +1008,7 @@ pub fn paste_tsv(
             }
         });
     }
-    let final_text = out.join("\n");
+    let final_text = join_rows(&parsed.margins, &out);
     let caret = cell_caret(opts, &final_text, r0, c0).unwrap_or(0);
     Some((final_text, caret, r0..=target_r_end, c0..=target_c_end))
 }
@@ -951,11 +1027,18 @@ pub fn from_tsv(text: &str) -> Option<String> {
         return None;
     }
     // 表头有空单元格时不作为表格，排除用制表符缩进的代码。
-    if rows[0].iter().any(|c| c.trim().is_empty()) {
+    if rows[0].iter().any(|c| c.trim_ascii().is_empty()) {
         return None;
     }
     let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
-    let row = |cells: &[&str]| line(cells.iter().map(|c| c.trim().replace('|', "\\|")).collect());
+    let row = |cells: &[&str]| {
+        line(
+            cells
+                .iter()
+                .map(|c| c.trim_ascii().replace('|', "\\|"))
+                .collect(),
+        )
+    };
     let mut out = row(&rows[0]);
     out.push('\n');
     out.push_str(&line(vec!["---".to_owned(); columns]));

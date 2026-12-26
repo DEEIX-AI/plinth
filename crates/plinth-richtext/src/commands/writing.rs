@@ -5,7 +5,7 @@ use std::ops::Range;
 use crate::paragraph;
 pub use crate::paragraph::Kind as ParagraphKind;
 use plinth_core::Selection;
-use plinth_markdown::{Markdown, cells, enter, format};
+use plinth_markdown::{Markdown, enter, format};
 use ropey::Rope;
 
 use super::EditPlan;
@@ -287,15 +287,7 @@ pub fn inline_format_available_in(
     let line = rope.char_to_line(a);
     if rope.char_to_line(b) == line {
         return match live_leaf {
-            Some(leaf) if leaf.table => {
-                let start = rope.line_to_byte(line);
-                let (a, b) = (rope.char_to_byte(a) - start, rope.char_to_byte(b) - start);
-                let text = line_text(rope, line);
-                !cells::is_delimiter(&text)
-                    && cells::cells(leaf.parse_options, &text)
-                        .into_iter()
-                        .any(|c| c.segment.start <= a && b <= c.segment.end)
-            }
+            Some(leaf) if leaf.table => super::selection_in_table_cell(rope, leaf, selection),
             Some(leaf) => leaf.prose,
             None => true,
         };

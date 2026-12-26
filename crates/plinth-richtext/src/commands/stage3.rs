@@ -157,37 +157,22 @@ pub fn plan_table_empty_last_row_exit(
     if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
         return None;
     }
-    let end_byte = leaf.leaf.end.min(rope.len_bytes());
-    let start_byte = leaf.leaf.start.min(end_byte);
-    let table_text = rope.byte_slice(start_byte..end_byte).to_string();
-    let rel_caret = caret_byte.checked_sub(start_byte)?;
-    let lines: Vec<&str> = table_text.split('\n').collect();
-    let mut non_empty_end = lines
-        .iter()
-        .position(|l| l.trim().is_empty())
-        .unwrap_or(lines.len());
-    while non_empty_end > 0 && lines[non_empty_end - 1].trim().is_empty() {
-        non_empty_end -= 1;
-    }
-    let delim = lines[..non_empty_end]
-        .iter()
-        .position(|l| cells::is_delimiter(l))?;
-    let mut offset = 0usize;
-    let mut here = None;
-    for (idx, line) in lines[..non_empty_end].iter().enumerate() {
-        let next_off = offset + line.len() + 1;
-        if rel_caret <= offset + line.len() {
-            here = Some(idx);
-            break;
-        }
-        offset = next_off;
-    }
-    let here = here?;
-    if here <= delim || here + 1 != non_empty_end {
+    let table = rope.get_byte_slice(leaf.leaf.clone())?;
+    let here = table.byte_to_line(caret_byte.checked_sub(leaf.leaf.start)?);
+    if here < 2
+        || (here + 1..table.len_lines()).any(|i| !table.line(i).chars().all(char::is_whitespace))
+    {
         return None;
     }
-    let row_cells = cells::cells(leaf.parse_options, lines[here]);
-    if row_cells.is_empty() || !row_cells.iter().all(|c| c.content.is_empty()) {
+    let separator = table.line(1).to_string();
+    let layout = cells::TableLayout::new(leaf.parse_options, &separator);
+    let line = table.line(here).to_string();
+    let (_, body) = layout.row(table.line_to_byte(here), &line);
+    let row_cells = cells::cells(leaf.parse_options, body);
+    if body.trim().is_empty()
+        || row_cells.is_empty()
+        || !row_cells.iter().all(|c| c.content.is_empty())
+    {
         return None;
     }
     let caret_char = rope.byte_to_char(caret_byte.min(rope.len_bytes()));
@@ -196,7 +181,7 @@ pub fn plan_table_empty_last_row_exit(
         return None;
     }
     // 与显式退表共用段首和行尾计算。收回纯插入不能还原删掉的行，交给撤销。
-    let mut plan = EnterPlan::after_block(line_end(rope, line - 1), crlf);
+    let mut plan = EnterPlan::after_container(line_end(rope, line - 1), layout.margin(), crlf);
     plan.replace.end = super::CharOffset(line_end(rope, line));
     plan.retract = None;
     Some(plan)

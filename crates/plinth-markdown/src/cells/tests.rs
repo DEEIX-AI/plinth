@@ -355,3 +355,83 @@ fn quoted_table_steps_skip_only_container_markers() {
         );
     }
 }
+
+#[test]
+fn container_table_edits_keep_the_same_grid_and_source_offsets() {
+    for prefix in ["  ", "   ", "> ", ">   ", "  > ", "> > ", "\t", ""] {
+        let sample = format!("| 甲 | 乙 |\n{prefix}|:---|---:|\n{prefix}| a | b^ |");
+        assert_eq!(
+            walk(&sample, Step::Next),
+            format!("{}\n{prefix}| [] |  |", sample.replace('^', ""))
+        );
+        for eol in ["\n", "\r\n"] {
+            let table = sample.replace('^', "").replace('\n', eol);
+            let at = table.find('a').unwrap();
+            assert_eq!(cell_at(DEFAULT, &table, at), Some((1, 0)));
+            let (grid, caret, rows, cols) = paste_tsv(
+                DEFAULT,
+                &table,
+                1..=1,
+                0..=0,
+                "乙\t已核对\t多列\r\n丙\t待定\ta|b",
+            )
+            .unwrap();
+            assert_eq!(&grid[caret..][.."乙".len()], "乙");
+            assert_eq!(
+                copy_cells(DEFAULT, &grid, rows.clone(), cols.clone()).unwrap(),
+                "乙\t已核对\t多列\n丙\t待定\ta\\|b"
+            );
+            assert_eq!(grid.matches(eol).count(), 3, "{grid:?}");
+            assert!(
+                grid.lines()
+                    .skip(1)
+                    .all(|row| row.starts_with(&format!("{prefix}|"))),
+                "{grid:?}"
+            );
+            let (cleared, pos) = clear_cells(DEFAULT, &grid, rows, cols).unwrap();
+            assert_eq!(cell_at(DEFAULT, &cleared, pos), Some((1, 0)));
+            assert_eq!(copy_row(DEFAULT, &cleared, 2).unwrap(), "\t\t");
+            let (shorter, _) = change_at(DEFAULT, &cleared, 1, 2, Change::DeleteColumn).unwrap();
+            let (shorter, _) = change_at(DEFAULT, &shorter, 2, 0, Change::DeleteRow).unwrap();
+            assert_eq!(shorter, table.replace("| a | b |", "|  |  |"));
+        }
+    }
+}
+
+#[test]
+fn unicode_space_is_cell_content_across_clipboard_and_destructive_edits() {
+    for value in ["　", "\u{a0}", "\u{202f}", "　字\u{a0}"] {
+        let text = format!("A | B | C\n--- | --- | ---\n前 | {value} | 尾");
+        let bounds = cell_content_bounds(DEFAULT, &text, 1, 1).unwrap();
+        assert_eq!(&text[bounds], value);
+        assert_eq!(
+            copy_cells(DEFAULT, &text, 1..=1, 1..=1).as_deref(),
+            Some(value)
+        );
+        let cleared = clear_cells(DEFAULT, &text, 1..=1, 1..=1).unwrap().0;
+        assert_eq!(cleared, text.replace(value, ""));
+        let restored = paste_tsv(DEFAULT, &cleared, 1..=1, 1..=1, value).unwrap().0;
+        assert_eq!(restored, text);
+    }
+}
+
+#[test]
+fn navigation_skips_only_the_second_line_when_cells_contain_dashes() {
+    let text = "| --- | --- |\r\n> | --- | --- |\r\n> | --- | --- |\r\n> | 甲 | 乙 |";
+    let opts = Default::default();
+    let start = text.find("---").unwrap();
+    let body = text.rfind("> | --- | --- |").unwrap() + "> | ".len();
+    let last = text.find('甲').unwrap();
+    assert_eq!(
+        step(opts, text, start, Step::Down).unwrap().select.start,
+        body
+    );
+    assert_eq!(
+        step(opts, text, body, Step::Down).unwrap().select.start,
+        last
+    );
+    assert_eq!(
+        step(opts, text, last, Step::Previous).unwrap().select.start,
+        body + "--- | ".len()
+    );
+}

@@ -86,12 +86,21 @@ pub(super) fn hit_content(
     }
     let visible = lo..hi;
     let table = table_cell(blocks, tops, visible.clone(), x, y, shift);
-    let mut inside: Option<((f32, f32), Hit)> = None;
+    // Restrict candidates to the clicked cell, including the unused area
+    // beside a short formula or below text in a tall row.
+    let (visible, cell) = match table {
+        Some((block, rect)) => (block..block + 1, Some(rect)),
+        None => (visible, None),
+    };
     for block in visible.clone() {
         let top = tops[block];
         let laid = &blocks[block].1;
         let items = laid.items();
-        for line in laid.candidate_lines_near_y(y - top, 48.0) {
+        let lines = match &cell {
+            Some(cell) => laid.lines_in_band(cell.y, cell.bottom()),
+            None => laid.candidate_lines_near_y(y - top, 48.0),
+        };
+        for line in lines {
             if !line.has_text {
                 continue;
             }
@@ -115,11 +124,11 @@ pub(super) fn hit_content(
                 let ix = *ix_raw - shift(block, k).0;
                 let width: f32 = span.advances.iter().sum();
                 let dx = (ix - x).max(x - (ix + width)).max(0.0);
-                let here = table
+                if cell
                     .as_ref()
-                    .is_some_and(|(b, cell)| *b == block && cell.contains(ix, row_mid_local));
-                let slot = if here { &mut inside } else { &mut best };
-                if slot.as_ref().is_some_and(|(d, _)| *d <= (dy, dx)) {
+                    .is_some_and(|rect| !rect.contains(ix, row_mid_local))
+                    || best.as_ref().is_some_and(|(d, _)| *d <= (dy, dx))
+                {
                     continue;
                 }
                 let at = span.cluster_at_x(text, x - ix);
@@ -138,7 +147,7 @@ pub(super) fn hit_content(
                         })
                     }),
                 };
-                *slot = Some(((dy, dx), hit));
+                best = Some(((dy, dx), hit));
             }
         }
     }
@@ -147,7 +156,11 @@ pub(super) fn hit_content(
         let laid = &blocks[block].1;
         let items = laid.items();
         let local_y = y - top;
-        for line in laid.lines_in_band(local_y, local_y) {
+        let lines = match &cell {
+            Some(cell) => laid.lines_in_band(cell.y, cell.bottom()),
+            None => laid.lines_in_band(local_y, local_y),
+        };
+        for line in lines {
             for &k_u32 in &line.items {
                 let k = k_u32 as usize;
                 let (rect, (start, source)) = match &items[k] {
@@ -159,45 +172,42 @@ pub(super) fn hit_content(
                 };
                 let (off, clip) = shift(block, k);
                 let (lx, ly) = (x + off, local_y);
+                if rect.w <= 0.0
+                    || clip.is_some_and(|r| !r.contains(x, ly))
+                    || cell
+                        .as_ref()
+                        .is_some_and(|c| !c.contains(rect.x - off, rect.y))
+                {
+                    continue;
+                }
+                let mut edge = source as usize;
                 if let Item::Image { source_len, .. } = &items[k] {
-                    // 图片行两侧的空白也能落光标。与同行文字按距离竞争，不能跨表格单元格。
-                    if rect.w <= 0.0
-                        || ly < rect.y
-                        || ly >= rect.bottom()
-                        || clip.is_some_and(|r| !r.contains(lx - off, ly))
-                    {
+                    if cell.is_none() && (ly < rect.y || ly >= rect.bottom()) {
                         continue;
                     }
-                    let slot = match &table {
-                        Some((b, cell)) if *b == block && cell.contains(rect.x - off, rect.y) => {
-                            &mut inside
-                        }
-                        Some(_) => continue,
-                        None => &mut best,
-                    };
-                    let dx = (rect.x - lx).max(lx - rect.right()).max(0.0);
-                    if slot.as_ref().is_none_or(|(d, _)| (0.0, dx) < *d) {
-                        let right = lx >= rect.x + rect.w * 0.5;
-                        let edge = source as usize + if right { *source_len as usize } else { 0 };
-                        *slot = Some((
-                            (0.0, dx),
-                            Hit {
-                                offset: Some(starts[block] + start),
-                                source: ranges.get(block).map(|r| r.start + edge),
-                            },
-                        ));
+                    if lx >= rect.x + rect.w * 0.5 {
+                        edge += *source_len as usize;
                     }
-                } else if inside.is_none() && rect.contains(lx, ly) {
-                    return Some(Hit {
-                        offset: Some(starts[block] + start),
-                        source: ranges.get(block).map(|r| r.start + source as usize),
-                    });
+                } else if cell.is_none() && !rect.contains(lx, ly) {
+                    continue;
+                }
+                let hit = Hit {
+                    offset: Some(starts[block] + start),
+                    source: ranges.get(block).map(|r| r.start + edge),
+                };
+                if cell.is_none() && matches!(&items[k], Item::Spot { .. }) {
+                    return Some(hit);
+                }
+                let dx = (rect.x - lx).max(lx - rect.right()).max(0.0);
+                let dy = (rect.y - ly).max(ly - rect.bottom()).max(0.0);
+                if best.as_ref().is_none_or(|(d, _)| (dy, dx) < *d) {
+                    best = Some(((dy, dx), hit));
                 }
             }
         }
     }
-    if inside.is_some() {
-        return inside.map(|(_, hit)| hit);
+    if cell.is_some() {
+        return best.map(|(_, hit)| hit);
     }
     if best.as_ref().is_none_or(|((dy, _), _)| *dy > 0.0)
         && let Some(source) = blanks.hit(x, y)
@@ -593,6 +603,25 @@ impl Laid {
             last = Some((x + span.x_at(len), self.pad + y, h));
         }
         last
+    }
+
+    /// 单元格内的显示行独立于相邻列。用光标所在行区分折行的两个落点，
+    /// 原文范围不受横向滚动、列宽或单元格对齐方式影响。
+    pub(crate) fn cell_line_range(&self, source: usize, y: f32) -> Option<Range<usize>> {
+        let block = self.block_at_source(source)?;
+        let y = y - self.pad - self.tops[block];
+        let start = self.ranges[block].start;
+        self.blocks[block]
+            .1
+            .lines_in_band(y, y)
+            .iter()
+            .find_map(|line| {
+                line.cell?;
+                let span = line.source.as_ref()?;
+                let range = start + span.start as usize..start + span.end as usize;
+                (line.top <= y && y <= line.bottom && range.start <= source && source <= range.end)
+                    .then_some(range)
+            })
     }
 
     /// 原文第 `source` 个字节按这一帧的光标归属显示的位置。

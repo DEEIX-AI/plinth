@@ -166,6 +166,21 @@ fn request_wanted_images(app: &mut App, wanted_images: Vec<(PathBuf, String)>) {
     }
 }
 
+/// 组字只覆盖同一正文叶子或单元格内的选区。确认前保留文档的选区方向和历史。
+fn preedit_selection(app: &App, leaf: &LiveLeaf, block_selected: bool) -> Option<(usize, usize)> {
+    let (from, to) = super::active_live_selection(app, block_selected)?;
+    if from < leaf.leaf.start || to > leaf.leaf.end {
+        return None;
+    }
+    let replaceable = if leaf.table {
+        let doc = app.editor.active()?;
+        plinth_richtext::commands::selection_in_table_cell(doc.text().rope()?, leaf, doc.selection)
+    } else {
+        leaf.prose
+    };
+    replaceable.then_some((from, to))
+}
+
 pub(super) fn resolve_layout(
     app: &mut App,
     fonts: &mut FontMeasurer<'_>,
@@ -186,12 +201,9 @@ pub(super) fn resolve_layout(
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
     let source = app.preview.markdown.session.parse_serial;
     let mut live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
-    // 组字只覆盖同一正文叶子内的选区。文档的选区方向和历史由确认或取消事件处理。
     if !app.preedit_at(Focus::Editor).is_empty()
-        && let Some(leaf) = live.as_mut().filter(|l| l.prose && !l.table)
-        && let Some((from, to)) = super::active_live_selection(app, block_selected)
-        && leaf.leaf.start <= from
-        && to <= leaf.leaf.end
+        && let Some(leaf) = live.as_mut()
+        && let Some((from, to)) = preedit_selection(app, leaf, block_selected)
     {
         leaf.at = from;
         leaf.preedit_end = Some(to);

@@ -446,15 +446,30 @@ pub fn plan<'a>(
         text,
     };
     let (edit, action) = match &p.marker {
-        // 空的嵌套项：退到上一层，记号延续上一层的编号。
+        // 已写过子项时，先回到父项正文。刚 Tab 出来的首个空项仍可直接退层。
         Some(m) if empty && !p.indent.is_empty() => {
             let p_cols = indent_columns(p.indent);
+            let adjacent = above
+                .peek()
+                .is_some_and(|line| !parse(line).rest.trim().is_empty());
             let items = active_above_items(above, depth(p.quote));
+            let has_sibling = adjacent
+                && items
+                    .iter()
+                    .take_while(|(_, cols)| *cols >= p_cols)
+                    .any(|(_, cols)| *cols == p_cols);
             let parent = items
                 .into_iter()
                 .find(|(_, cols)| *cols < p_cols)
                 .map(|(q, _)| q);
             let text = match parent {
+                Some(q) if has_sibling => {
+                    let body = list_continuation(&q);
+                    return Plan::new(
+                        replace_line(format!("{}\n{}{body}", p.quote.trim_end(), p.quote)),
+                        Action::NewParagraph,
+                    );
+                }
                 Some(q) => format!(
                     "{}{}{}",
                     p.quote,
@@ -661,7 +676,37 @@ fn continuation_lines<S: AsRef<str>>(
     let p_cols =
         crate::list_syntax::advance_columns(quote_cols, parent.indent).saturating_sub(quote_cols);
     let required = p_cols + marker.width_from(quote_cols, p_cols, empty_after_gap);
-    let quote_depth = depth(parent.quote);
+    lines_in_body(depth(parent.quote), required, below)
+}
+
+/// Keep the remaining subtree before the new paragraph. An empty marker
+/// between two non-empty rows is only an insertion point.
+pub fn remaining_item_lines<S: AsRef<str>>(
+    line: &str,
+    parent_body: bool,
+    below: impl Iterator<Item = S>,
+) -> usize {
+    let p = parse(line);
+    if !p.rest.trim().is_empty() {
+        return 0;
+    }
+    if parent_body {
+        let required = margin_columns(line).1;
+        return if required == 0 {
+            0
+        } else {
+            lines_in_body(depth(p.quote), required, below)
+        };
+    }
+    let Some(marker) = &p.marker else { return 0 };
+    continuation_lines(&p, marker, false, below)
+}
+
+fn lines_in_body<S: AsRef<str>>(
+    quote_depth: usize,
+    required: usize,
+    below: impl Iterator<Item = S>,
+) -> usize {
     let mut last = 0;
     for (index, line) in below.enumerate() {
         let line = line.as_ref();
@@ -877,6 +922,14 @@ pub fn shift<'a>(
     let (indent, number) = if outdent {
         // 上一层：向上找到的第一个缩进更少的项，移动后接在它之后。
         match items.iter().find(|(_, cols)| *cols < p_cols) {
+            // An empty insertion point takes the parent's marker and numbering.
+            // Moving a real item preserves its own marker and task state.
+            Some((q, _)) if p.rest.trim().is_empty() && !marker.checked => {
+                return Some((
+                    p.quote.len()..line.len(),
+                    format!("{}{}", q.indent, q.marker.as_ref()?.next()),
+                ));
+            }
             Some((q, _)) => (
                 q.indent.to_owned(),
                 q.marker.as_ref().and_then(Marker::number).map(|n| n + 1),

@@ -15,8 +15,8 @@ pub enum ControlHandle {
     CalloutKindBadge(ByteRange),
     /// 表格边缘操作，绑定当前布局的顶层块。
     Table {
-        /// 当前表格的顶层块索引。
-        block: usize,
+        /// 当前表格的原文起始字节，同一块内可有多张表。
+        start: usize,
         /// 具体操作。
         action: TableControl,
     },

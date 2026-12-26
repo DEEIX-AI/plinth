@@ -621,7 +621,13 @@ impl App {
                     self.drag_markdown(x, y);
                 }
             }
-            Drag::Markdown(MarkdownDrag::TableColResize) => self.drag_table_col_resize(x),
+            Drag::Markdown(MarkdownDrag::TableColResize { click }) => {
+                if click.is_none_or(|start| drag_session::exceeded_drag_threshold(start, (x, y))) {
+                    self.pointer.drag =
+                        Drag::Markdown(MarkdownDrag::TableColResize { click: None });
+                    self.drag_table_col_resize(x);
+                }
+            }
             Drag::Preview(PreviewDrag::BaseColumn {
                 col_idx,
                 start_x,

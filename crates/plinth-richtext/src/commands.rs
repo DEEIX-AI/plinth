@@ -250,6 +250,16 @@ impl EnterPlan {
         Self::insert_paragraph(end, enter::Plan::paragraph().edit.text, crlf)
     }
 
+    fn after_container(end: usize, margin: &str, crlf: bool) -> Self {
+        if margin.is_empty() {
+            return Self::after_block(end, crlf);
+        }
+        let text = format!("\n{}\n{margin}", margin.trim_end());
+        let mut plan = Self::insert_paragraph(end, text, crlf);
+        plan.paragraph_starts[0] = CharOffset(plan.caret.0 - margin.chars().count());
+        plan
+    }
+
     fn insert_paragraph(end: usize, text: String, crlf: bool) -> Self {
         let text = generated_text(text, crlf);
         let caret = CharOffset(end + text.chars().count());
@@ -321,7 +331,13 @@ pub fn plan_leave_fenced(rope: &Rope, fenced: &Fenced, crlf: bool) -> Option<Ent
         return None;
     }
     let end = line_end(rope, fenced.last);
-    Some(EnterPlan::after_block(end, crlf))
+    let margin = fenced::fence_margin(rope, fenced);
+    // Explicit exit leaves a standalone quote. Preserve list continuation
+    // indentation, including the quote enclosing a list.
+    if enter::margins(&margin).0 == margin.len() {
+        return Some(EnterPlan::after_block(end, crlf));
+    }
+    Some(EnterPlan::after_container(end, &margin, crlf))
 }
 
 /// 规划在表格之后另起一段（⌘⇧↩ 退出表格）。
@@ -335,7 +351,8 @@ pub fn plan_leave_table(rope: &Rope, leaf: &LiveLeaf, crlf: bool) -> Option<Ente
     let trimmed_end = start_byte + slice.trim_end_matches(['\r', '\n']).len();
     let last_line = rope.byte_to_line(trimmed_end);
     let end = line_end(rope, last_line);
-    Some(EnterPlan::after_block(end, crlf))
+    let layout = cells::TableLayout::new(leaf.parse_options, slice.lines().nth(1)?);
+    Some(EnterPlan::after_container(end, layout.margin(), crlf))
 }
 
 /// 规划在文档末尾非正文块（代码块、表格、分隔线等）之后按 ↓ 时另起一段。
@@ -590,6 +607,11 @@ fn encode_table_text(content: &str, mut escaped: bool) -> (String, bool) {
     (encoded, escaped)
 }
 
+/// 单元格内的选区可原位替换。跨列、跨行及分隔行都不属于单个可编辑区域。
+pub fn selection_in_table_cell(rope: &Rope, leaf: &LiveLeaf, selection: Selection) -> bool {
+    table_edit_context(rope, Some(leaf), selection).is_some()
+}
+
 fn table_edit_context(
     rope: &Rope,
     leaf: Option<&LiveLeaf>,
@@ -610,18 +632,15 @@ fn table_edit_context(
         return None;
     }
     let text = line_text(rope, line);
-    if cells::is_delimiter(&text) {
-        return None;
-    }
     let a = (rope.char_to_byte(from) - start).min(text.len());
     let b = (rope.char_to_byte(to) - start).min(text.len());
-    cells::cells(leaf.parse_options, &text)
+    table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, &text)
         .into_iter()
         .find(|c| c.segment.start <= a && b <= c.segment.end)?;
     Some((text, a, b))
 }
 
-fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
+pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
     // 对超长行也限制同步工作量。只取完整的行，避免从截断的行中猜列表标记。
     const WINDOW_BYTES: usize = 64 * 1024;
     let first_byte = rope.line_to_byte(line).saturating_sub(WINDOW_BYTES);
@@ -711,13 +730,26 @@ pub fn plan_enter(
         enter::plan(&before, &after, next, above.iter().map(String::as_str))
     };
 
-    // A promoted empty item belongs after its parent's remaining children.
+    // Only an empty insertion point can move. Keep all following children
+    // before a paragraph that leaves their container.
     let following = || (to_line + 1..rope.len_lines()).map(|line| line_text(rope, line));
-    let outdent = if action == Action::Outdent && selection.is_empty() && from == to {
-        enter::outdent_continuation_lines(&before, &edit.text, &after, following())
-    } else {
-        0
-    };
+    let outdent =
+        if selection.is_empty() && from == to && after.trim().is_empty() && edit.before > 0 {
+            match action {
+                Action::Outdent => {
+                    enter::outdent_continuation_lines(&before, &edit.text, &after, following())
+                }
+                Action::ExitBlock | Action::ContinueBlock => {
+                    enter::remaining_item_lines(&before, false, following())
+                }
+                Action::ListItem | Action::NewParagraph => {
+                    enter::remaining_item_lines(&before, true, following())
+                }
+                _ => 0,
+            }
+        } else {
+            0
+        };
     let insert_line = to_line + outdent;
     let remove_before =
         (outdent > 0).then(|| rope.byte_to_char(start)..rope.line_to_char(to_line + 1));
@@ -747,7 +779,7 @@ pub fn plan_enter(
     };
     let item = edit.text.rsplit('\n').next().unwrap_or_default();
     let below = (insert_line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-    let changes = if action != Action::ListItem && outdent == 0 {
+    let changes = if !matches!(action, Action::ListItem | Action::Outdent) {
         Vec::new()
     } else if insert_line == from_line && edit.before == 0 {
         enter::renumber_after_split(&before, item, below)
@@ -1074,7 +1106,24 @@ pub fn plan_list_shift_in(
         }
 
         if first == last_sel && cur == first {
-            single_no_children_edit = Some((range.clone(), indent.clone()));
+            // Directly after paragraph text, an indented lone "-" is a
+            // Setext underline. Separate a generated empty child at the source
+            // so reopening it needs no cursor state or parser exception.
+            let quote = &text[..range.start];
+            let empty_dash = !outdent
+                && selection.is_empty()
+                && text[range.end..].trim_end() == "-"
+                && above_buf
+                    .last()
+                    .is_some_and(|prev| enter::is_child_item(prev, &new_line));
+            single_no_children_edit = Some(if empty_dash {
+                (
+                    0..range.end,
+                    format!("{}\n{quote}{indent}", quote.trim_end()),
+                )
+            } else {
+                (range.clone(), indent.clone())
+            });
         }
         push_line(
             cur,
@@ -1085,6 +1134,16 @@ pub fn plan_list_shift_in(
             &mut above_buf,
         );
 
+        // Tab on a just-created empty peer changes only that marker.
+        // Its apparent children are the preceding item's original subtree.
+        if !outdent
+            && first == last_sel
+            && selection.is_empty()
+            && enter::parse(&text).rest.trim().is_empty()
+        {
+            cur += 1;
+            continue;
+        }
         let mut last_consumed = cur;
         let mut blanks = 0usize;
         let mut in_fence: Option<(u8, usize)> = None;
@@ -1187,7 +1246,7 @@ pub fn plan_list_shift_in(
         let range_start_chars = text[..range.start].chars().count();
         let range_end_chars = text[..range.end].chars().count();
         let range_len_chars = range_end_chars - range_start_chars;
-        let indent_chars = indent.chars().count();
+        let indent_chars = writing::chars_in(&indent, indent.len(), crlf);
         let (a, b) = (start + range_start_chars, start + range_end_chars);
         let moved = |c: usize| {
             if c >= b {
@@ -1387,7 +1446,7 @@ pub fn fenced_delete_blocked(rope: &Rope, fenced: &Fenced, caret_char: usize) ->
 
 /// 规划表格内的退格边界保护：禁止删穿 `|` 或分隔行，在左边界处回退至上一格末尾。
 fn plan_table_backspace(
-    opts: plinth_markdown::ParseOptions,
+    leaf: &LiveLeaf,
     rope: &Rope,
     caret_char: usize,
 ) -> Option<BackspaceAction> {
@@ -1396,10 +1455,10 @@ fn plan_table_backspace(
     let start = rope.line_to_byte(line);
     let text = line_text(rope, line);
     let at = (caret - start).min(text.len());
-    if cells::is_delimiter(&text) || at == 0 {
+    if at == 0 {
         return Some(BackspaceAction::Consume);
     }
-    let row = cells::cells(opts, &text);
+    let row = table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, &text);
     let Some(last) = row.last() else {
         return Some(BackspaceAction::Consume);
     };
@@ -1427,20 +1486,16 @@ fn plan_table_backspace(
 }
 
 /// 规划表格内的向前删除边界保护：禁止删穿 `|` 或分隔行，在右边界处跳至下一格开头。
-fn plan_table_delete(
-    opts: plinth_markdown::ParseOptions,
-    rope: &Rope,
-    caret_char: usize,
-) -> Option<DeleteAction> {
+fn plan_table_delete(leaf: &LiveLeaf, rope: &Rope, caret_char: usize) -> Option<DeleteAction> {
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
     let start = rope.line_to_byte(line);
     let text = line_text(rope, line);
     let at = (caret - start).min(text.len());
-    if cells::is_delimiter(&text) || at >= text.len() {
+    if at >= text.len() {
         return Some(DeleteAction::Consume);
     }
-    let row = cells::cells(opts, &text);
+    let row = table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, &text);
     let Some(first) = row.first() else {
         return Some(DeleteAction::Consume);
     };
@@ -1496,7 +1551,7 @@ pub fn plan_backspace(
     checked: Option<u64>,
 ) -> Option<BackspaceAction> {
     if let Some(leaf) = leaf.filter(|l| l.table) {
-        return plan_table_backspace(leaf.parse_options, rope, caret_char);
+        return plan_table_backspace(leaf, rope, caret_char);
     }
     if leaf.is_some_and(|l| !l.prose) {
         return None;
@@ -1827,7 +1882,7 @@ pub fn plan_delete(
     checked: Option<u64>,
 ) -> Option<DeleteAction> {
     if let Some(leaf) = leaf.filter(|l| l.table) {
-        return plan_table_delete(leaf.parse_options, rope, caret_char);
+        return plan_table_delete(leaf, rope, caret_char);
     }
     if leaf.is_none_or(|l| !l.prose) {
         return None;
@@ -1901,12 +1956,18 @@ fn gap_edge(
     let prose = bridge.prose_at(byte)?;
     if !prose && let Some(leaf) = leaf_at_or_before(parsed, byte) {
         if leaf.table {
-            let row = if above && cells::is_delimiter(&line_text(rope, line)) {
+            let row = if above && line == rope.byte_to_line(leaf.range.start) + 1 {
                 line.saturating_sub(1)
             } else {
                 line
             };
-            let cells = cells::cells(parsed.parse_options, &line_text(rope, row));
+            let cells = table_row_cells(
+                rope,
+                &leaf.range,
+                parsed.parse_options,
+                row,
+                &line_text(rope, row),
+            );
             let target = if above {
                 cells.last().map(|cell| cell.content.end)
             } else {
@@ -1973,7 +2034,7 @@ fn select_all_local(
         let row = std::borrow::Cow::<str>::from(rope.line(line));
         let row_text = row.trim_end_matches(['\r', '\n']);
         let rel = caret_byte.saturating_sub(line_start).min(row_text.len());
-        let cells = plinth_markdown::cells::cells(leaf.parse_options, row_text);
+        let cells = table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, row_text);
         let cell = cells
             .iter()
             .find(|cell| cell.segment.start <= rel && rel <= cell.segment.end)?;

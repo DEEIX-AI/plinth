@@ -13,6 +13,40 @@ fn fence_quote_depth(rope: &Rope, fenced: &Fenced) -> usize {
     first_line[..quote].bytes().filter(|&b| b == b'>').count()
 }
 
+/// Opening line indentation belongs to the container, not the code.
+/// An opening fence can also start on the marker line of a list item.
+pub(super) fn fence_margin(rope: &Rope, fenced: &Fenced) -> String {
+    let line = line_text(rope, fenced.first);
+    let opening = enter::parse(&line);
+    if opening.marker.is_some() {
+        format!("{}{}", opening.quote, enter::list_continuation(&opening))
+    } else {
+        let (quote, indent) = enter::margins(&line);
+        line[..quote + indent].to_owned()
+    }
+}
+
+/// Keep every new line inside the original fence, without copying the first
+/// line's language-specific indentation onto the remaining clipboard lines.
+pub fn plan_fenced_paste(
+    rope: &Rope,
+    fenced: &Fenced,
+    selection: Selection,
+    content: &str,
+) -> Option<String> {
+    if !content.contains(['\r', '\n'])
+        || selection.to() > rope.len_chars()
+        || !fenced
+            .content
+            .contains(&rope.char_to_line(selection.from()))
+        || !fenced.content.contains(&rope.char_to_line(selection.to()))
+    {
+        return None;
+    }
+    let margin = fence_margin(rope, fenced);
+    (!margin.is_empty()).then(|| crate::clipboard::continue_with_margin(content, &margin))
+}
+
 /// 规划围栏块内容区内的回车：沿用当前行的引用前缀与前导缩进，不损坏闭合围栏行。
 pub fn plan_fenced_enter(
     rope: &Rope,
@@ -93,9 +127,17 @@ pub fn plan_fenced_indent(
     }
 
     let quote_depth = fence_quote_depth(rope, fenced);
+    let margin = fence_margin(rope, fenced);
+    let margin_end = |line: &str| {
+        if line.starts_with(&margin) {
+            margin.len()
+        } else {
+            enter::quote_prefix_bytes(line, quote_depth)
+        }
+    };
     if sel.is_empty() && !outdent {
         let text = line_text(rope, first);
-        let q_len = enter::quote_prefix_bytes(&text, quote_depth);
+        let q_len = margin_end(&text);
         let line_start = rope.line_to_byte(first);
         let at = (rope.char_to_byte(sel.head) - line_start).clamp(q_len, text.len());
         let at_char = rope.byte_to_char(line_start + at);
@@ -128,7 +170,7 @@ pub fn plan_fenced_indent(
 
     for l in first..=last {
         let text = line_text(rope, l);
-        let q_len = enter::quote_prefix_bytes(&text, quote_depth);
+        let q_len = margin_end(&text);
         let q_chars = text[..q_len].chars().count();
         let tail = &text[q_len..];
         if !outdent {

@@ -647,12 +647,14 @@ impl Item {
                 inner: Box::new(inner.moved(dx, dy, dc)),
             },
             Item::Table {
+                source,
                 rect: r,
                 align,
                 aligns,
                 cols,
                 rows,
             } => Item::Table {
+                source: *source,
                 rect: rect(r),
                 align: *align,
                 aligns: Arc::clone(aligns),

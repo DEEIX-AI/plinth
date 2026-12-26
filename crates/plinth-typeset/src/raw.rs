@@ -25,7 +25,7 @@ pub struct Raw {
     pub caret: usize,
     /// 叶子块的种类，决定原文的显示方式。
     pub kind: RawKind,
-    /// 输入法正在组合的文字（仅限正文），排入光标所在的行，见 `reveal`。
+    /// 输入法正在组合的文字（正文或单元格），排入光标所在的行，见 `reveal`。
     pub preedit: Option<Arc<str>>,
     preedit_end: Option<usize>,
     /// The quote container being laid out and the origin of the active blank quote row.
@@ -89,6 +89,10 @@ impl Raw {
     pub fn with_preedit_end(mut self, end: Option<usize>) -> Self {
         self.preedit_end = end;
         self
+    }
+
+    pub(crate) fn preedit_selection(&self) -> Option<&str> {
+        self.block.get(self.caret..self.preedit_end?)
     }
 
     /// Set the actual source shift when the live leaf also covers an adjacent blank row.
@@ -383,8 +387,7 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
         }
     }
     if preedit.is_some()
-        && let Some(end) = raw.preedit_end
-        && let Some(selected) = raw.block.get(raw.caret..end)
+        && let Some(selected) = raw.preedit_selection()
     {
         for block in &mut blocks {
             if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
@@ -570,36 +573,11 @@ impl Cx<'_, '_> {
         use plinth_markdown::cells;
         let raw = self.raw.as_ref()?;
         let text = raw.block.get(raw.leaf.clone())?;
-        let mut start = raw.leaf.start;
-        let mut row = 0;
-        let mut found = None;
-        for line in text.split('\n') {
-            let end = start + line.len();
-            let here = (start..=end).contains(&raw.caret);
-            if cells::is_delimiter(line) {
-                if here {
-                    return None;
-                }
-            } else if !line.trim().is_empty() {
-                if here {
-                    let cells = cells::cells(raw.parse_options, line);
-                    if cells.is_empty() {
-                        return None;
-                    }
-                    let col = cells
-                        .iter()
-                        .position(|c| raw.caret - start <= c.segment.end)
-                        .unwrap_or(cells.len().saturating_sub(1));
-                    let segment = &cells[col].segment;
-                    found = Some((row, col, start + segment.start..start + segment.end));
-                    break;
-                }
-                row += 1;
-            }
-            start = end + 1;
-        }
-        let (r, c, range) = found?;
-        (r < rows.len() && c < rows[r].len()).then_some((r, c, range))
+        let caret = raw.caret.checked_sub(raw.leaf.start)?;
+        let (r, c, segment) = cells::focused_cell(raw.parse_options, text, caret)?;
+        rows.get(r)?.get(c)?;
+        let start = raw.leaf.start;
+        Some((r, c, start + segment.start..start + segment.end))
     }
 
     /// 排版光标所在叶子块的原文。
