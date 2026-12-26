@@ -2,12 +2,13 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use plinth_backend::fs::{self, Metadata};
 use plinth_config::files::canonicalize;
 use plinth_core::{Change, EditKind, Transaction, edit::shift_selection};
 use plinth_editor::{Document, DocumentId};
-use plinth_preview::links::local_target;
+use plinth_preview::links::{local_target, normalize_path};
 use plinth_preview::markdown::convert;
 use plinth_preview::note_links::{
     Destination, DestinationSyntax, ReferenceKind, RewriteScope, rewrite_targets,
@@ -27,6 +28,7 @@ pub(super) struct Scope {
     path: PathBuf,
     root: Option<PathBuf>,
     revision: u64,
+    excludes: Arc<[String]>,
 }
 
 impl Scope {
@@ -47,6 +49,7 @@ impl Scope {
             path: path.clone(),
             root: app.workspace_folder_of(path),
             revision: doc.revision,
+            excludes: Arc::from(app.config.files_exclude.as_slice()),
         })
     }
 
@@ -74,6 +77,7 @@ pub(super) struct Skipped {
 pub(super) struct Image {
     pub path: PathBuf,
     boundary: PathBuf,
+    excludes: Arc<[String]>,
     stamp: Metadata,
     occurrences: Vec<Token>,
 }
@@ -145,6 +149,36 @@ fn resolve(path: &Path, boundary: &Path) -> Option<PathBuf> {
     Some(resolved)
 }
 
+// Apply the same rules as a workspace walk, including excluded parent directories.
+// Build one matcher per scan, and a fresh one just before reading a file.
+fn allowed_source<'a>(root: &'a Path, excludes: &[String]) -> impl FnMut(&Path) -> bool + 'a {
+    let mut filter = plinth_editor::search_filter(root, excludes);
+    move |path| {
+        let Some(normalized) = normalize_path(path) else {
+            return false;
+        };
+        let Ok(relative) = normalized.strip_prefix(root) else {
+            return false;
+        };
+        let mut prefix = PathBuf::new();
+        for part in relative.components() {
+            prefix.push(part);
+            if part.as_os_str().to_string_lossy().starts_with('.')
+                || !filter(&prefix, prefix != relative)
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub(super) struct Refresh {
+    scope: Scope,
+    rope: ropey::Rope,
+    changes: Vec<(usize, usize, usize)>,
+}
+
 impl Plan {
     pub(super) fn scan(
         scope: Scope,
@@ -156,6 +190,7 @@ impl Plan {
         if boundary.parent().is_none() || !canonicalize(&scope.path).ok()?.starts_with(&boundary) {
             return None;
         }
+        let mut allowed = allowed_source(&boundary, &scope.excludes);
         let mut files: Vec<Image> = Vec::new();
         let mut indices = HashMap::new();
         let mut skipped = Skipped::default();
@@ -181,7 +216,10 @@ impl Plan {
                 skipped.unsupported += 1;
                 continue;
             }
-            let Some(path) = resolve(&original, &boundary) else {
+            // Check both names so an ignored symlink cannot expose an otherwise visible file.
+            let Some(path) = resolve(&original, &boundary)
+                .filter(|path| allowed(path) && (path == &original || allowed(&original)))
+            else {
                 skipped.unavailable += 1;
                 continue;
             };
@@ -210,6 +248,7 @@ impl Plan {
                 files.push(Image {
                     path,
                     boundary: boundary.clone(),
+                    excludes: scope.excludes.clone(),
                     stamp,
                     occurrences: Vec::new(),
                 });
@@ -240,28 +279,43 @@ impl Plan {
 
     // A switch to another document, lost revision history, or changed authorization invalidates
     // the entire batch. Within the same note, drop just the references the user edited.
-    pub(super) fn refresh(&mut self, app: &App) -> bool {
+    pub(super) fn check(&self, app: &App) -> Result<Option<Refresh>, Failure> {
         if app.upload_port() != Some(self.port) {
-            return false;
+            return Err(Failure::Cancelled);
         }
-        let Some(now) = Scope::capture(app) else {
-            return false;
-        };
-        if self.scope.id != now.id || self.scope.path != now.path || self.scope.root != now.root {
-            return false;
+        let now = Scope::capture(app).ok_or(Failure::Source)?;
+        if self.scope.id != now.id
+            || self.scope.path != now.path
+            || self.scope.root != now.root
+            || self.scope.excludes != now.excludes
+        {
+            return Err(Failure::Source);
         }
         if self.scope.revision == now.revision {
-            return true;
+            return Ok(None);
         }
-        let Some(doc) = app.editor.active() else {
-            return false;
-        };
-        let Some(changes) = doc.byte_changes_since(self.scope.revision) else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
+        let doc = app.editor.active().ok_or(Failure::Source)?;
+        let changes = doc
+            .byte_changes_since(self.scope.revision)
+            .ok_or(Failure::Source)?;
+        let rope = doc.text().rope().cloned().ok_or(Failure::Source)?;
+        Ok(Some(Refresh {
+            scope: now,
+            rope,
+            changes,
+        }))
+    }
+
+    // Parsing and mapping belong on the worker. The UI checks the resulting
+    // revision again when this returns, coalescing edits made during the parse.
+    pub(super) fn refresh(
+        &mut self,
+        Refresh {
+            scope: now,
+            rope,
+            changes,
+        }: Refresh,
+    ) {
         let source = rope.to_string();
         // Raw text can survive while the user turns a paragraph into a fenced code block.
         let live = rewrite_targets(&source, RewriteScope::DirectImages)
@@ -289,7 +343,6 @@ impl Plan {
             });
         }
         self.scope = now;
-        true
     }
 }
 
@@ -317,11 +370,14 @@ impl Image {
     }
 
     pub(super) fn read(&self) -> Result<(Vec<u8>, &'static str), Failure> {
+        let mut allowed = allowed_source(&self.boundary, &self.excludes);
         if !self.referenced()
             || !self.matches_file()
+            || !allowed(&self.path)
             || !self.occurrences.iter().any(|t| {
                 t.original == self.path
-                    || resolve(&t.original, &self.boundary).as_ref() == Some(&self.path)
+                    || (allowed(&t.original)
+                        && resolve(&t.original, &self.boundary).as_ref() == Some(&self.path))
             })
         {
             return Err(Failure::Source);

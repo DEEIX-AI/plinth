@@ -36,6 +36,8 @@ enum Command {
 pub(crate) struct Pending {
     rx: mpsc::Receiver<Step>,
     cancelled: Arc<AtomicBool>,
+    port: Option<u16>,
+    excludes: Vec<String>,
 }
 
 impl Drop for Pending {
@@ -46,8 +48,20 @@ impl Drop for Pending {
 
 enum Step {
     Scanned(Option<Plan>),
+    Review(Plan, usize),
     Sent(Batch),
     Tested(u16, Outcome),
+}
+
+impl Step {
+    fn plan_mut(&mut self) -> Option<&mut Plan> {
+        match self {
+            Self::Scanned(plan) => plan.as_mut(),
+            Self::Review(plan, _) => Some(plan),
+            Self::Sent(batch) => Some(&mut batch.plan),
+            Self::Tested(..) => None,
+        }
+    }
 }
 
 struct Batch {
@@ -161,10 +175,6 @@ impl App {
     }
 
     fn confirm_images(&mut self, mut plan: Plan) {
-        if !plan.refresh(self) {
-            self.notify(NoticeKind::Warning, t!("upload-image-stale"));
-            return;
-        }
         plan.files.retain(plan::Image::referenced);
         let skipped = &plan.skipped;
         let skipped = if skipped.unavailable + skipped.unsupported + skipped.oversized == 0 {
@@ -210,12 +220,12 @@ impl App {
             &title,
             &detail,
             Command::Start(plan.clone()),
-            (plan.files.len() > 1).then(|| Command::Review(plan, 0)),
+            (plan.files.len() > 1).then_some(Command::Review(plan, 0)),
         );
     }
 
-    fn choose_upload_item(&mut self, mut plan: Plan, index: usize) {
-        if !plan.refresh(self) || plan.files.iter().any(|f| !f.referenced()) {
+    fn choose_upload_item(&mut self, plan: Plan, index: usize) {
+        if plan.files.iter().any(|f| !f.referenced()) {
             self.notify(NoticeKind::Warning, t!("upload-image-stale"));
             return;
         }
@@ -280,7 +290,7 @@ impl App {
                 );
             }
             Command::Review(plan, index) => {
-                self.choose_upload_item(Arc::unwrap_or_clone(plan), index)
+                self.continue_upload(Step::Review(Arc::unwrap_or_clone(plan), index), false)
             }
         }
     }
@@ -295,6 +305,8 @@ impl App {
         self.tasks.image_upload = Some(Pending {
             rx,
             cancelled: cancelled.clone(),
+            port: self.upload_port(),
+            excludes: self.config.files_exclude.clone(),
         });
         self.notify_pinned(message, NoticeAction::CancelImageUpload);
         self.spawn_blocking_then(BackgroundJob::ImageUpload, move || {
@@ -306,9 +318,19 @@ impl App {
         self.notify_pinned(t!("upload-image-busy"), NoticeAction::CancelImageUpload);
     }
 
+    /// Local edits and configuration changes from another window or disk
+    /// invalidate the worker's token permanently, even across an off/on cycle.
+    pub(super) fn check_image_upload_permission(&mut self) {
+        if let Some(pending) = &self.tasks.image_upload
+            && (pending.port != self.upload_port() || pending.excludes != self.config.files_exclude)
+        {
+            self.cancel_image_upload();
+        }
+    }
+
     pub(super) fn cancel_image_upload(&mut self) {
         if let Some(pending) = &mut self.tasks.image_upload {
-            pending.cancelled.store(true, Ordering::Relaxed);
+            pending.cancelled.store(true, Ordering::Release);
             self.notify(NoticeKind::Warning, t!("upload-image-cancelled"));
         }
     }
@@ -324,10 +346,43 @@ impl App {
             self.notify(NoticeKind::Error, Failure::Unknown.message());
             return;
         };
-        let cancelled = pending.cancelled.load(Ordering::Relaxed);
+        self.continue_upload(step, pending.cancelled.load(Ordering::Acquire));
+    }
+
+    fn continue_upload(&mut self, mut step: Step, cancelled: bool) {
+        if cancelled {
+            if let Step::Sent(batch) = step {
+                self.finish_image_upload(batch, false);
+            }
+            return;
+        }
+        if let Some(plan) = step.plan_mut() {
+            match plan.check(self) {
+                Err(_) => {
+                    if let Step::Sent(batch) = step {
+                        self.finish_image_upload(batch, false);
+                    } else {
+                        self.notify(NoticeKind::Warning, t!("upload-image-stale"));
+                    }
+                    return;
+                }
+                Ok(Some(refresh)) => {
+                    self.upload_worker(t!("upload-image-scan").to_owned(), move |cancelled| {
+                        if !cancelled.load(Ordering::Acquire)
+                            && let Some(plan) = step.plan_mut()
+                        {
+                            plan.refresh(refresh);
+                        }
+                        step
+                    });
+                    return;
+                }
+                Ok(None) => {}
+            }
+        }
         match step {
-            Step::Sent(batch) => self.advance_upload(batch, cancelled),
-            _ if cancelled => {}
+            Step::Sent(batch) => self.send_next_image(batch),
+            Step::Review(plan, index) => self.choose_upload_item(plan, index),
             Step::Scanned(Some(plan)) => self.confirm_images(plan),
             Step::Scanned(None) => self.notify(NoticeKind::Warning, t!("upload-image-limit")),
             Step::Tested(port, result) if self.upload_port() == Some(port) => match result {
@@ -351,10 +406,13 @@ impl App {
         }
     }
 
-    fn advance_upload(&mut self, mut batch: Batch, cancelled: bool) {
-        let valid = !cancelled && batch.plan.refresh(self);
+    fn advance_upload(&mut self, batch: Batch, cancelled: bool) {
+        self.continue_upload(Step::Sent(batch), cancelled);
+    }
+
+    fn send_next_image(&mut self, mut batch: Batch) {
         let total = batch.plan.files.len();
-        if valid && batch.results.len() < total {
+        if batch.results.len() < total {
             let index = batch.results.len();
             let message = t!(
                 "upload-image-sending",
@@ -377,7 +435,7 @@ impl App {
             });
             return;
         }
-        self.finish_image_upload(batch, valid);
+        self.finish_image_upload(batch, true);
     }
 
     fn finish_image_upload(&mut self, batch: Batch, valid: bool) {
@@ -445,12 +503,14 @@ impl App {
         if !complete && let Some(first) = details.first() {
             summary.push_str(&format!(" {first}"));
         }
-        let report = Report {
+        let report = Arc::new(Report {
             summary: summary.clone(),
             details: details.join("\n"),
             links,
             retry,
-        };
+        });
+        // Notices can be dismissed or replaced. Retain one result in this window only.
+        self.tasks.last_image_upload = Some(report.clone());
         self.notify_with(
             if complete {
                 NoticeKind::Done
@@ -458,11 +518,17 @@ impl App {
                 NoticeKind::Warning
             },
             summary,
-            NoticeAction::ImageUploadDetails(Arc::new(report)),
+            NoticeAction::ImageUploadDetails(report),
         );
         if !complete {
             // A delayed response may be the only remaining copy of the returned link.
             self.notice.until = None;
+        }
+    }
+
+    pub(super) fn show_last_image_upload(&mut self) {
+        if let Some(report) = self.tasks.last_image_upload.clone() {
+            self.show_upload_report(&report);
         }
     }
 

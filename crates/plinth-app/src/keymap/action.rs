@@ -196,6 +196,8 @@ pub enum Action {
     MarkdownImage,
     #[cfg(not(target_arch = "wasm32"))]
     UploadLocalImages,
+    #[cfg(not(target_arch = "wasm32"))]
+    ShowImageUploadResult,
     MarkdownInsertParagraphAbove,
     MarkdownInsertParagraphBelow,
     MarkdownHorizontalRule,
@@ -703,6 +705,8 @@ impl Action {
             MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
             #[cfg(not(target_arch = "wasm32"))]
             UploadLocalImages => t!("cmd-upload-local-images"),
+            #[cfg(not(target_arch = "wasm32"))]
+            ShowImageUploadResult => t!("cmd-last-image-upload-result"),
             MarkdownImage => t!("cmd-markdown-image"),
             MarkdownInsertParagraphAbove => t!("menu-insert-paragraph-above"),
             MarkdownInsertParagraphBelow => t!("menu-insert-paragraph-below"),
@@ -1113,6 +1117,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownCopyLinkAddress,
         #[cfg(not(target_arch = "wasm32"))]
         UploadLocalImages,
+        #[cfg(not(target_arch = "wasm32"))]
+        ShowImageUploadResult,
         MarkdownImage,
         MarkdownInsertParagraphAbove,
         MarkdownInsertParagraphBelow,

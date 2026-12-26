@@ -331,3 +331,121 @@ fn skip_reasons_distinguish_missing_oversized_and_unsupported_images() {
     assert_eq!(plan.skipped.oversized, 1);
     assert_eq!(plan.skipped.unsupported, 1);
 }
+
+#[test]
+fn hidden_and_verbatim_html_sources_never_enter_a_batch() {
+    for (i, hidden) in [
+        "<!--\n<img src=\"a.png\">\n-->",
+        "<div>\n<!--\n<img src=\"a.png\">\n-->\n</div>",
+        "<pre>\n<img src=\"a.png\">\n</pre>",
+        "<script>\nlet demo = '<img src=\"a.png\">';\n</script>",
+        "<code><img src=\"a.png\"></code>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let body = format!("{hidden}\n\n![visible](<图 2.png>)");
+        let app = sample(&format!("upload-hidden-{i}"), &body);
+        let plan = scan(&app, None);
+        assert_eq!(plan.files.len(), 1, "{hidden}");
+        assert_eq!(plan.files[0].name(), "图 2.png");
+    }
+}
+
+#[test]
+fn ignore_rules_apply_to_scan_and_late_file_reads() {
+    let app = sample(
+        "upload-ignored",
+        "![private](a.png)\n\n![visible](<图 2.png>)",
+    );
+    let root = app.active_folder().unwrap();
+    let plan = scan(&app, None);
+    fs::write(root.join(".gitignore"), "a.png\n").unwrap();
+    assert!(plan.files[0].read().is_err());
+    let plan = scan(&app, None);
+    assert_eq!(plan.files.len(), 1);
+    assert_eq!(plan.files[0].name(), "图 2.png");
+    assert_eq!(plan.skipped.unavailable, 1);
+}
+
+#[test]
+fn switching_off_revokes_queued_work_even_if_reenabled() {
+    use crate::layout::{DesktopSetting, Setting};
+    let mut app = sample("upload-revoke", "![file](a.png)");
+    let (_tx, rx) = mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    app.tasks.image_upload = Some(Pending {
+        rx,
+        cancelled: cancelled.clone(),
+        port: app.upload_port(),
+        excludes: app.config.files_exclude.clone(),
+    });
+    let toggle = Setting::Desktop(DesktopSetting::ImageUpload);
+    app.settings_toggle(toggle);
+    app.settings_toggle(toggle);
+    assert!(cancelled.load(Ordering::Relaxed));
+}
+
+#[test]
+fn last_result_survives_an_unrelated_notice() {
+    use crate::keymap::Action::ShowImageUploadResult;
+    let mut app = sample("upload-recover", BODY);
+    assert!(!app.action_available(ShowImageUploadResult));
+    let plan = scan(&app, None);
+    finish(
+        &mut app,
+        plan,
+        vec![Ok(FIRST.into()), Err(Failure::Rejected)],
+    );
+    app.notify(NoticeKind::Info, "Saved");
+    assert!(app.notice.action.is_none());
+    let report = app.tasks.last_image_upload.as_ref().unwrap();
+    assert_eq!(report.links, [FIRST]);
+    assert_eq!(report.retry.as_ref().unwrap().files.len(), 1);
+    assert!(app.action_available(ShowImageUploadResult));
+    assert!(app.run_action(ShowImageUploadResult));
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false
+    ));
+}
+
+#[test]
+fn excluded_directories_and_changed_settings_block_uploads() {
+    let mut app = sample(
+        "upload-excludes",
+        "![hidden](private/a.png)\n\n![visible](a.png)",
+    );
+    let root = app.active_folder().unwrap();
+    fs::create_dir_all(root.join("private")).unwrap();
+    fs::copy(root.join("a.png"), root.join("private/a.png")).unwrap();
+    let plan = scan(&app, None);
+    assert_eq!(plan.files.len(), 2);
+    let (_tx, rx) = mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    app.tasks.image_upload = Some(Pending {
+        rx,
+        cancelled: cancelled.clone(),
+        port: app.upload_port(),
+        excludes: app.config.files_exclude.clone(),
+    });
+    let mut config = app.config.clone();
+    config.files_exclude.push("private/".into());
+    app.adopt_config(config);
+    assert!(cancelled.load(Ordering::Acquire));
+    assert!(plan.check(&app).is_err());
+    assert_eq!(scan(&app, None).references(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn ignored_aliases_cannot_authorize_their_targets() {
+    let app = sample("upload-alias", "![alias](alias.png)");
+    let root = app.active_folder().unwrap();
+    std::os::unix::fs::symlink("a.png", root.join("alias.png")).unwrap();
+    let plan = scan(&app, None);
+    assert_eq!(plan.references(), 1);
+    fs::write(root.join(".gitignore"), "alias.png\n").unwrap();
+    assert!(plan.files[0].read().is_err());
+    assert_eq!(scan(&app, None).references(), 0);
+}

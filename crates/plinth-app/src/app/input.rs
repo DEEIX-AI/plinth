@@ -859,6 +859,8 @@ impl App {
             MarkdownLink => self.markdown_link(false),
             #[cfg(not(target_arch = "wasm32"))]
             UploadLocalImages => self.upload_document_images(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ShowImageUploadResult => self.show_last_image_upload(),
             MarkdownImage => self.markdown_link(true),
             MarkdownOpenLink => self.open_link_at_caret(),
             MarkdownCopyLinkAddress => self.copy_link_address_at_caret(),
@@ -1067,6 +1069,10 @@ impl App {
                     .active()
                     .is_some_and(|doc| doc.preview_kind() == Some(PreviewKind::Markdown)) =>
             {
+                return false;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::ShowImageUploadResult if self.tasks.last_image_upload.is_none() => {
                 return false;
             }
             Action::ChangeLanguageMode if !self.can_change_language() => return false,

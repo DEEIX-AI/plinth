@@ -76,13 +76,13 @@ impl Drop for Snapshot {
 
 pub(super) fn upload(port: u16, bytes: &[u8], extension: &str, cancelled: &AtomicBool) -> Outcome {
     let snapshot = Snapshot::stage(bytes, extension).map_err(|_| Failure::Source)?;
-    if cancelled.load(Ordering::Relaxed) {
+    if cancelled.load(Ordering::Acquire) {
         return Err(Failure::Cancelled);
     }
-    send(port, snapshot, crate::web::curl())
+    send(port, snapshot, crate::web::curl(), cancelled)
 }
 
-fn send(port: u16, snapshot: Snapshot, mut curl: Command) -> Outcome {
+fn send(port: u16, snapshot: Snapshot, mut curl: Command, cancelled: &AtomicBool) -> Outcome {
     let body = payload(&snapshot.0)?;
     curl.args([
         "--noproxy",
@@ -113,6 +113,12 @@ fn send(port: u16, snapshot: Snapshot, mut curl: Command) -> Outcome {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Failure::Unavailable)?;
+    // The snapshot path crosses the trust boundary only when written to stdin.
+    if cancelled.load(Ordering::Acquire) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Failure::Cancelled);
+    }
     let mut reply = Vec::new();
     let sent = child
         .stdin
@@ -211,7 +217,7 @@ mod tests {
             .env("SNAPSHOT", &path)
             .env("REQUEST", json!({"list":[path]}).to_string())
             .env("STATUS", status.to_string());
-            let result = send(36679, snapshot, stub);
+            let result = send(36679, snapshot, stub, &AtomicBool::new(false));
             assert!(!path.exists());
             assert_eq!(
                 result,

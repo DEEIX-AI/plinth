@@ -88,6 +88,7 @@ cmd-markdown-code-block = 代码块
 cmd-markdown-math-block = 公式块
 cmd-markdown-table = 插入表格
 cmd-markdown-link = 插入链接
+cmd-last-image-upload-result = 查看上次图片上传结果…
 cmd-upload-local-images = 上传当前文档的本地图片…
 cmd-markdown-image = 插入图片
 cmd-markdown-focus-mode = 专注模式

@@ -8,7 +8,7 @@ impl Action {
         use Action::*;
         match self {
             #[cfg(not(target_arch = "wasm32"))]
-            UploadLocalImages => Group::Writing,
+            UploadLocalImages | ShowImageUploadResult => Group::Writing,
             MarkdownBold
             | MarkdownItalic
             | MarkdownUnderline

@@ -341,6 +341,8 @@ impl App {
     /// 先把原文件另存为一个副本再写入（写出的文件不保留注释），并提示副本的位置。版本号
     /// （`config_rev`）加一，应用层据此把新配置发给其他窗口。
     pub(crate) fn save_config(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.check_image_upload_permission();
         self.store.config_rev += 1;
         // 开关、数值等直接变更立即使设置卡片下方的背景快照失效，避免主区未跟着重绘。
         self.settings.snapshots.invalidate_scroll();

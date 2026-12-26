@@ -54,6 +54,8 @@ impl App {
                         && self.markdown_writing()
                         && self.markdown_link_at_caret().is_some()
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                ShowImageUploadResult => self.tasks.last_image_upload.is_some(),
                 action if action.markdown_only() => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }

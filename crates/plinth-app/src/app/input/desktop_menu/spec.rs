@@ -600,6 +600,8 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
                 MarkdownImage.into(),
                 #[cfg(not(target_arch = "wasm32"))]
                 UploadLocalImages.into(),
+                #[cfg(not(target_arch = "wasm32"))]
+                ShowImageUploadResult.into(),
                 Divider,
                 OpenImageSettings.into(),
             ],

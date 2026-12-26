@@ -139,17 +139,68 @@ fn suffix_offset(raw: &str, syntax: DestinationSyntax) -> Option<usize> {
     None
 }
 
+// A block can arrive one line per parser event. Keep suppression until the
+// matching close tag, including when a comment spans multiple events.
+#[derive(Default)]
+struct ImageContext {
+    comment: bool,
+    containers: Vec<&'static str>,
+}
+
+impl ImageContext {
+    fn suppressed(&self) -> bool {
+        self.comment || !self.containers.is_empty()
+    }
+
+    fn accepts(&mut self, tag: &str) -> bool {
+        const CONTAINERS: &[&str] = &[
+            "picture", "pre", "code", "script", "style", "textarea", "template", "title",
+            "noscript", "xmp", "iframe",
+        ];
+        let name = tag.split_ascii_whitespace().next().unwrap_or_default();
+        if let Some(close) = name.strip_prefix('/') {
+            if self
+                .containers
+                .last()
+                .is_some_and(|top| close.eq_ignore_ascii_case(top))
+            {
+                self.containers.pop();
+            }
+            return false;
+        }
+        if let Some(&container) = CONTAINERS.iter().find(|n| name.eq_ignore_ascii_case(n)) {
+            self.containers.push(container);
+            return false;
+        }
+        !self.suppressed()
+            && name.eq_ignore_ascii_case("img")
+            && html::attribute_range(tag, "srcset").is_none()
+    }
+}
+
 fn html_destinations(
     text: &str,
     span: Range<usize>,
     out: &mut Vec<Destination>,
-    mut picture_depth: Option<&mut usize>,
+    mut context: Option<&mut ImageContext>,
 ) {
     let mut rest = &text[span.clone()];
+    if let Some(ctx) = context.as_deref_mut()
+        && ctx.comment
+    {
+        let Some((_, tail)) = rest.split_once("-->") else {
+            return;
+        };
+        rest = tail;
+        ctx.comment = false;
+    }
     while let Some(start) = rest.find('<') {
         rest = &rest[start..];
         if rest.starts_with("<!--") {
             let Some((_, tail)) = rest.split_once("-->") else {
+                if let Some(ctx) = context.as_deref_mut() {
+                    ctx.comment = true;
+                }
                 break;
             };
             rest = tail;
@@ -161,19 +212,10 @@ fn html_destinations(
         let tag_start = span.end - rest.len() + 1;
         let tag = &rest[1..end];
         rest = &rest[end + 1..];
-        if let Some(depth) = picture_depth.as_deref_mut() {
-            let name = tag.split_ascii_whitespace().next().unwrap_or_default();
-            if name.eq_ignore_ascii_case("picture") {
-                *depth += 1;
-            } else if name.eq_ignore_ascii_case("/picture") {
-                *depth = depth.saturating_sub(1);
-            }
-            if *depth != 0
-                || !name.eq_ignore_ascii_case("img")
-                || html::attribute_range(tag, "srcset").is_some()
-            {
-                continue;
-            }
+        if let Some(ctx) = context.as_deref_mut()
+            && !ctx.accepts(tag)
+        {
+            continue;
         }
         let Some((name, _)) = tag.split_once(char::is_whitespace) else {
             continue;
@@ -219,7 +261,7 @@ fn collect(text: &str, scope: RewriteScope, mut observe: impl FnMut(&str)) -> Ve
     let mut last_end = 0;
     let mut in_paragraph = false;
     let direct_images = scope == RewriteScope::DirectImages;
-    let mut picture_depth = 0;
+    let mut context = ImageContext::default();
     let fragment_defs = scope == RewriteScope::Fragment && text.contains("]:");
     for (event, source) in events_stream(stream, text, true) {
         let previous_end = std::mem::replace(&mut last_end, source.end);
@@ -230,11 +272,15 @@ fn collect(text: &str, scope: RewriteScope, mut observe: impl FnMut(&str)) -> Ve
                 text,
                 source,
                 &mut out,
-                direct_images.then_some(&mut picture_depth),
+                direct_images.then_some(&mut context),
             ),
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 let Some((r, ty)) = open.pop() else { continue };
-                if direct_images && (ty != LinkType::Inline || r.kind != ReferenceKind::Image) {
+                if direct_images
+                    && (ty != LinkType::Inline
+                        || r.kind != ReferenceKind::Image
+                        || context.suppressed())
+                {
                     continue;
                 }
                 let mut span = r.source;
