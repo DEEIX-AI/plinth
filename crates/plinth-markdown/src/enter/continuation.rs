@@ -8,7 +8,7 @@ use std::ops::Range;
 
 #[derive(Debug, PartialEq)]
 enum Position {
-    EmptySibling,
+    EmptyItem,
     FirstParagraph,
     Body,
 }
@@ -40,14 +40,15 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
 
     let mut sibling: Option<Range<usize>> = None;
     let mut owner = None;
+    let mut enclosing_item = None;
     let mut paragraph = None;
     for (event, range) in Parser::new_ext(&source, crate::options()).into_offset_iter() {
         let Event::Start(tag) = event else { continue };
         match tag {
-            // 进入更深的列表时，外层的同级项不再参与。跳过已结束兄弟项内部的子项。
+            // 同级项只在当前列表有效。首个子项还没有同级项，退格时回到直接父项的正文列。
             Tag::List(_) if range.contains(&probe) => {
                 sibling = None;
-                owner = None;
+                enclosing_item = owner.take();
             }
             Tag::Item if range.contains(&probe) => owner = Some(range.start),
             Tag::Item if sibling.as_ref().is_none_or(|prev| range.start >= prev.end) => {
@@ -65,7 +66,8 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     let item = owner?;
     let (anchor, position) = if item >= start {
         current.marker.as_ref()?;
-        (sibling?.start, Position::EmptySibling)
+        let target = sibling.map(|range| range.start).or(enclosing_item)?;
+        (target, Position::EmptyItem)
     } else {
         if current.marker.is_some() {
             return None;
@@ -85,13 +87,13 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     let marker = parent.marker.as_ref()?;
     if depth(parent.quote) != depth(current.quote)
         || anchor != line + parent.quote.len() + parent.indent.len()
-        || (position == Position::EmptySibling && parent.rest.trim().is_empty() && !marker.task)
+        || (position == Position::EmptyItem && parent.rest.trim().is_empty() && !marker.task)
     {
         return None;
     }
     let body = format!("{}{}", parent.quote, list_continuation(&parent));
     // 不接管缩进不足的惰性续行、缩进代码和非列表的空白行。
-    if position != Position::EmptySibling {
+    if position != Position::EmptyItem {
         let prefix = &before[..before.len() - current.rest.trim_start_matches([' ', '\t']).len()];
         if super::indent_columns(prefix) != super::indent_columns(&body) {
             return None;
@@ -140,10 +142,10 @@ pub(super) fn enter<'a>(
     ))
 }
 
-/// 空同级项可以改写为上一项的新段。已有分隔行时只补正文前缀。
+/// 空项退格后在上一同级项内另起一段，首个子项则回到父项。已有分隔行时只补正文前缀。
 pub fn item_paragraph<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<String> {
     let ctx = context(before, above)?;
-    if ctx.position != Position::EmptySibling {
+    if ctx.position != Position::EmptyItem {
         return None;
     }
     Some(if ctx.separated {

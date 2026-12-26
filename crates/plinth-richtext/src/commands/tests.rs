@@ -1263,6 +1263,19 @@ fn item_paragraph_transitions_follow_the_container_even_when_parse_is_stale() {
     for (input, backspace, expected) in [
         ("- 计划\n- |", true, "- 计划\n\n  |"),
         ("- 计划\n\n- |", true, "- 计划\n\n  |"),
+        ("- 计划\n  - |", true, "- 计划\n\n  |"),
+        ("- 计划\n\n  - |", true, "- 计划\n\n  |"),
+        (
+            "- 计划\n  - 子项\n    - |",
+            true,
+            "- 计划\n  - 子项\n\n    |",
+        ),
+        (
+            "10. 计划\n    1. |\n11. 后",
+            true,
+            "10. 计划\n\n    |\n11. 后",
+        ),
+        ("> - 计划\n>   - |", true, "> - 计划\n>\n>   |"),
         ("- 计划\n  - 子项\n- |", true, "- 计划\n  - 子项\n\n  |"),
         ("- 计划\n  - 子项\n  - |", true, "- 计划\n  - 子项\n\n    |"),
         ("- 计划\n\n  说明|", false, "- 计划\n\n  说明\n\n  |"),
