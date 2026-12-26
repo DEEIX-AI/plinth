@@ -33,6 +33,7 @@ sha2 = { workspace = true, features = ["asm"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ignore.workspace = true
 notify.workspace = true
+plinth-watch.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

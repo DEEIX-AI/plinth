@@ -1,7 +1,7 @@
 //! 编辑器到终端：在终端中打开一个目录、把文件拖进终端插入路径、把选中的代码发到终端执行
 //! （⌃⇧↩）。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use plinth_core::Lines;
 use plinth_pty::input;
@@ -27,12 +27,15 @@ impl App {
         self.layout.terminal.contains(x, y) && self.terminal.tab().is_some()
     }
 
-    /// 文件拖到了终端上（见 [`Self::terminal_takes_drop`]）：在光标处插入加好引号的路径，后面
-    /// 跟一个空格。
-    pub(crate) fn drop_path_on_terminal(&mut self, path: &Path) {
-        let text = format!("{} ", shell_quote(path));
-        self.terminal_input(text.into_bytes());
+    /// 整批文件共享一次粘贴确认，避免后面的路径含换行时前面的路径已写入终端。
+    pub(in crate::app) fn drop_paths_on_terminal(&mut self, paths: &[PathBuf]) {
+        let mut text = String::new();
+        for path in paths {
+            text.push_str(&shell_quote(path));
+            text.push(' ');
+        }
         self.focus = Focus::Terminal;
+        self.request_terminal_paste(text);
         self.request_redraw();
     }
 

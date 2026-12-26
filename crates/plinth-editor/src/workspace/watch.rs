@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_arch = "wasm32"))]
 use notify::event::EventKind;
 #[cfg(not(target_arch = "wasm32"))]
-use notify::{RecommendedWatcher, RecursiveMode, Watcher as _};
+use plinth_watch::LocalWatcher;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::workspace::tree::HIDDEN;
@@ -94,7 +94,7 @@ pub struct Watcher {
 
 #[cfg(not(target_arch = "wasm32"))]
 enum Inner {
-    Local { _watcher: RecommendedWatcher },
+    Local(LocalWatcher),
     Remote(remote::Monitor),
 }
 
@@ -256,8 +256,8 @@ impl Watcher {
             }
             let base = root.to_path_buf();
 
-            let mut inner =
-                notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            let inner =
+                LocalWatcher::start(root, single, notify::Config::default(), move |event, _| {
                     let mut pending = shared.lock().unwrap_or_else(PoisonError::into_inner);
                     match event {
                         Ok(event) if event.need_rescan() => pending.rescan = true,
@@ -281,27 +281,23 @@ impl Watcher {
                     }
                 })
                 .map_err(|e| e.to_string())?;
-            let (path, mode) = if single {
-                (root.parent().unwrap_or(root), RecursiveMode::NonRecursive)
-            } else {
-                (root, RecursiveMode::Recursive)
-            };
-            inner.watch(path, mode).map_err(|e| e.to_string())?;
             Ok(Watcher {
                 root: root.to_path_buf(),
                 pending,
-                inner: Inner::Local { _watcher: inner },
+                inner: Inner::Local(inner),
             })
         }
     }
 
-    /// 本机监视器创建后可靠，远端监视器从收到启动确认到断流期间可靠。
+    /// 本机监视器未中断、远端监视器从收到启动确认到断流期间可靠。
     pub fn reliable(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Inner::Remote(watcher) = &self.inner {
-            return watcher.live();
+        match &self.inner {
+            Inner::Remote(watcher) => watcher.live(),
+            Inner::Local(watcher) => watcher.reliable(),
         }
-        !cfg!(target_arch = "wasm32")
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// 是否刚超出系统允许的监视数量；同一次只返回一次 `true`。

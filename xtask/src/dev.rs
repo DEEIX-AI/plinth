@@ -113,6 +113,8 @@ const LAYERS: &[(&str, &[&str])] = &[
         &[
             "plinth-backend",
             "plinth-search",
+            // 编辑器与远端进程共用本机文件监视库，通知转发协议仅供进程入口使用。
+            "plinth-watch",
             "plinth-config",
             "plinth-core",
             "plinth-i18n",

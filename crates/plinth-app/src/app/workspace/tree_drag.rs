@@ -248,9 +248,7 @@ impl App {
         if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
             self.focus_terminal_pane_at(self.pointer.mouse.0, self.pointer.mouse.1);
             // 拖进终端：插入路径，不移动文件。
-            for path in &drag.paths {
-                self.drop_path_on_terminal(path);
-            }
+            self.drop_paths_on_terminal(&drag.paths);
         } else if let Some(plan) = plan {
             let files: Vec<PathBuf> = drag
                 .paths

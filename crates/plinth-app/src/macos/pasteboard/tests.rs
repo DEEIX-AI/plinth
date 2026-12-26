@@ -9,17 +9,17 @@ fn private_board() -> Retained<AnyObject> {
     // `Retained::retain` 持有时取得所有权。
     unsafe {
         let board: *mut AnyObject = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
-        Retained::retain(board).unwrap()
+        Retained::retain(board)
+            .expect("NSPasteboard.pasteboardWithUniqueName 返回 nil，需要可用的 macOS 剪贴板服务")
     }
 }
 
-/// 把 `bytes` 以类型 `kind` 放到剪贴板 `board` 中（先清空）。
+/// 把 `bytes` 以类型 `kind` 放到独立剪贴板或本地剪贴板项中。
 fn put(board: &AnyObject, kind: &str, bytes: &[u8]) {
     let kind = ns_string(kind).unwrap();
-    // SAFETY: `clearContents`、`dataWithBytes:length:`、`setData:forType:` 是公开 API；
+    // SAFETY: `dataWithBytes:length:`、`setData:forType:` 是公开 API；
     // `bytes` 在调用期间有效，NSData 会复制一次。
     unsafe {
-        let _: isize = msg_send![board, clearContents];
         let data: *mut AnyObject = msg_send![
             class!(NSData),
             dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(),
@@ -56,6 +56,27 @@ fn tiff() -> Vec<u8> {
     }
 }
 
+/// 在进程内的 `AppKit` 对象上验证同一套读取逻辑，不向系统剪贴板服务注册或写入内容。
+#[test]
+fn detached_item_converts_tiff_and_prefers_original_png() {
+    // SAFETY: NSPasteboardItem 提供 types、dataForType: 和 setData:forType:。
+    // 整个测试持有独立对象，未交给任何剪贴板。
+    unsafe {
+        let item: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+        assert!(!has_image_on(&item));
+        assert_eq!(png_on(&item), None);
+        put(&item, TIFF, &tiff());
+        assert!(has_image_on(&item));
+        let png = png_on(&item).expect("TIFF 转换成 PNG");
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        // 两种类型同时存在时，PNG 字节应原样保留，即使它不能被重新解码。
+        let original = b"\x89PNG\r\n\x1a\noriginal";
+        put(&item, PNG, original);
+        assert_eq!(png_on(&item).as_deref(), Some(original.as_slice()));
+    }
+}
+
 /// 测试进程没有运行 `NSApplication`，第一次连接剪贴板服务和生成 TIFF 要十几秒；读取和转换
 /// 本身约 1 ms。
 ///
@@ -79,6 +100,7 @@ fn images_are_read_as_png_and_tiff_is_converted() {
         assert!(png.starts_with(SIGNATURE), "{:?}", &png[..8.min(png.len())]);
 
         // 有 PNG：原样取出，不重新编码。
+        let _: isize = msg_send![&*board, clearContents];
         put(&board, PNG, &png);
         assert_eq!(png_on(&board).as_deref(), Some(png.as_slice()));
 

@@ -1,8 +1,8 @@
-//! 在文件所在的机器上监视目录，把变化经标准输出报告给 plinth。
+//! [`LocalWatcher`] 负责在本机监视文件和目录。编辑器直接接收事件，[`run`] 把事件转发到标准输出。
 //!
 //! 用于 plinth 自己监视不到的目录：Windows 通过文件共享访问 WSL 发行版中的目录，变化通知不一定
 //! 送达；远端主机上的目录则根本不在本机。在发行版内由程序 `plinth-watch <目录>` 运行，在远端
-//! 主机上由服务进程运行（见 [`run`]）。用 inotify 递归监视目录，不写任何文件。
+//! 主机上由服务进程运行（见 [`run`]）。使用系统通知递归监视目录，不写任何文件。
 //!
 //! 消息以 NUL 结尾，第一个字节是类型，路径按原样的字节传输：
 //!
@@ -20,8 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use notify::ErrorKind;
 use notify::event::EventKind;
-use notify::{ErrorKind, RecursiveMode, Watcher as _};
+
+mod local;
+pub use local::LocalWatcher;
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// 两次要求重新扫描之间的最短间隔（秒）。
 ///
@@ -63,21 +68,23 @@ pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
     let throttle = Arc::new(Mutex::new(Throttle::default()));
     // 不跟随符号链接：文件树不展开链接到的目录，监视它们只会多占监视名额。
     let config = notify::Config::default().with_follow_symlinks(false);
-    let handler = move |event: notify::Result<notify::Event>| match classify(&event) {
+    let handler = move |event: notify::Result<notify::Event>, stopped| match classify(&event) {
         Outcome::Send(messages) => send(&messages),
+        Outcome::Rescan if stopped => {
+            send(b"R\0");
+            std::process::exit(1);
+        }
         Outcome::Rescan => request_rescan(&throttle),
         Outcome::Limit => {
             send(b"E\0");
             std::process::exit(1);
         }
     };
-    let mut watcher = notify::RecommendedWatcher::new(handler, config)?;
-    if let Err(error) = watcher.watch(root, RecursiveMode::Recursive) {
+    let mut watcher = LocalWatcher::start(root, false, config, handler).inspect_err(|error| {
         if matches!(error.kind, ErrorKind::MaxFilesWatch) {
             send(b"E\0");
         }
-        return Err(error);
-    }
+    })?;
     send(b"S\0");
     if !commands {
         // 监视在 `notify` 自己的线程上进行；这里只需保持 `watcher` 存活。
@@ -101,12 +108,11 @@ pub fn run(root: &Path, commands: bool) -> notify::Result<()> {
         let Some(path) = path_from_bytes(path) else {
             continue;
         };
-        // 附加目录是可选的：监视失败时打开的目录仍然有效。
-        let _ = match kind {
-            b'W' => watcher.watch(&path, RecursiveMode::Recursive),
-            b'U' => watcher.unwatch(&path),
-            _ => Ok(()),
-        };
+        match kind {
+            b'W' => watcher.set_extra(&path, true)?,
+            b'U' => watcher.set_extra(&path, false)?,
+            _ => {}
+        }
     }
 }
 

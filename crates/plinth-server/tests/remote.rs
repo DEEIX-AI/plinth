@@ -260,11 +260,54 @@ fn files_are_copied_between_this_machine_and_remote_hosts() {
     remote::disconnect(&two);
 }
 
+/// Askpass 的环境和临时目录只属于当前服务进程，不检查同一用户的其他服务。
+fn asking_server(name: &str, temp: &Path) -> Target {
+    let target = Target::new(name).unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_plinth-server"));
+    server.env("TMPDIR", temp);
+    for key in [
+        remote::ASKPASS_SOCKET,
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "SSH_ASKPASS_REQUIRE",
+        "SSH_ASKPASS_PROMPT",
+    ] {
+        server.env_remove(key);
+    }
+    remote::register(target.clone(), Connection::spawn(server).unwrap());
+    target
+}
+
+#[test]
+fn askpass_bind_failure_preserves_noninteractive_commands_and_cleans_up() {
+    // 临时目录本身可以正常读写，套接字地址却超出 Unix 的长度上限。
+    let scratch = scratch("ask-long");
+    let temp = scratch.join("x".repeat(120));
+    std::fs::create_dir(&temp).unwrap();
+    let target = asking_server("ask-too-long", &temp);
+    let root = virtual_path(&target, b"/");
+    let ok = run(&root, &sh("printf ready").asking()).unwrap();
+    assert_eq!(ok.code, Some(0));
+    assert_eq!(ok.stdout, b"ready");
+    assert!(ok.stderr.is_empty());
+    assert!(std::fs::read_dir(&temp).unwrap().next().is_none());
+
+    let failed = run(&root, &sh(r#"test -n "$GIT_ASKPASS" || exit 42"#).asking()).unwrap();
+    assert_eq!(failed.code, Some(42));
+    let detail = String::from_utf8_lossy(&failed.stderr);
+    assert!(detail.contains("askpass"), "{detail}");
+    assert!(std::fs::read_dir(&temp).unwrap().next().is_none());
+    remote::disconnect(&target);
+}
+
 #[test]
 fn a_command_can_ask_the_user_through_the_connection() {
-    let target = connect("asking");
+    // 留出临时目录、服务进程编号和请求编号在 Unix 套接字地址中所需的空间。
+    let temp = scratch("a");
+    let target = asking_server("asking", &temp);
     let root = virtual_path(&target, b"/");
-    let script = r#"a=$("$GIT_ASKPASS" 'Password for x: ') && printf 'got:%s' "$a"
+    let script = r#"test -n "$GIT_ASKPASS" && test -n "$SSH_ASKPASS" || exit 2
+a=$("$GIT_ASKPASS" 'Password for x: ') && printf 'got:%s' "$a"
 SSH_ASKPASS_PROMPT=confirm "$SSH_ASKPASS" 'Trust it?' || printf ' declined:%s' "$?""#;
     let asked = std::sync::Mutex::new(Vec::new());
     let answer = |ask: &remote::Ask| {
@@ -291,13 +334,7 @@ SSH_ASKPASS_PROMPT=confirm "$SSH_ASKPASS" 'Trust it?' || printf ' declined:%s' "
     let plain = run(&root, &sh(r#"printf '%s' "${GIT_ASKPASS:-none}""#)).unwrap();
     assert_eq!(plain.stdout, b"none");
     // 提问用的套接字随命令结束而删除。
-    let left: Vec<_> = std::fs::read_dir(std::env::temp_dir())
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("plinth-ask-"))
-        .collect();
-    assert!(left.is_empty(), "{left:?}");
+    assert!(std::fs::read_dir(&*temp).unwrap().next().is_none());
     remote::disconnect(&target);
 }
 

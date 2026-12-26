@@ -43,6 +43,12 @@ license at that revision. See LICENSE.
 
 Third-party components
 
+The macOS file watcher fallback uses kqueue and kqueue-sys from
+https://gitlab.com/rust-kqueue/rust-kqueue and
+https://gitlab.com/rust-kqueue/rust-kqueue-sys under the MIT License.
+
+Copyright (c) 2016 William Orr <will@worrbase.com>
+
 Quick search uses ib-matcher and ib-unicode from
 https://github.com/Chaoses-Ib/ib-matcher under the MIT License.
 

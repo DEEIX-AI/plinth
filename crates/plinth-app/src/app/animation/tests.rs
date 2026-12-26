@@ -2,6 +2,26 @@
 
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn allocation_backoff_only_delays_failed_draws() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    let started = Instant::now();
+    let retry = started + Duration::from_secs(1);
+    app.retry_failed_draw(started, Some(retry));
+    assert_eq!(app.frame.next_frame, Some(retry));
+
+    // 滚轮仍可在下一帧使用合成器刚释放的缓冲。
+    let next = Some(started + app.frame.frame_interval);
+    app.retry_frame(started);
+    assert_eq!(app.frame.next_frame, next);
+    for deadline in [None, Some(started)] {
+        app.frame.next_frame = None;
+        app.retry_failed_draw(started, deadline);
+        assert_eq!(app.frame.next_frame, next);
+    }
+}
+
 impl Clock {
     /// 创建已用时间固定为 `at` 的时钟，仅用于测试。
     pub(in crate::app) fn frozen(at: Duration, duration: Duration) -> Clock {

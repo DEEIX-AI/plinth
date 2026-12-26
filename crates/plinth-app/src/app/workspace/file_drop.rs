@@ -883,11 +883,7 @@ impl App {
         }
         match plan.primary {
             DropAction::Ask => self.ask_file_drop(paths, plan),
-            DropAction::TerminalPath => {
-                for path in paths {
-                    self.drop_path_on_terminal(path);
-                }
-            }
+            DropAction::TerminalPath => self.drop_paths_on_terminal(paths),
             DropAction::EmbedImage | DropAction::InsertLink => {
                 if let Some(pane) = plan.pane {
                     self.focus_pane(pane);

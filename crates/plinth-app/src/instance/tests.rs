@@ -85,9 +85,73 @@ fn only_private_runtime_dirs_are_used() {
 
 #[cfg(unix)]
 #[test]
+fn unix_message_limit_accepts_the_boundary_and_rejects_one_extra_byte() {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    // 两条消息都有完整的路径、行号和列号。只改变字节数，不依赖监听路径或系统目录。
+    let limit = imp::MESSAGE_LIMIT as usize;
+    for size in [limit, limit + 1] {
+        let (mut from, mut to) = UnixStream::pair().unwrap();
+        let writer = std::thread::spawn(move || {
+            let mut message = HELLO.as_bytes().to_vec();
+            message.resize(size - 3, b'a');
+            message.extend_from_slice(b"\0\0\0");
+            to.write_all(&message).unwrap();
+        });
+        let launch = imp::read_message(&mut from);
+        writer.join().unwrap();
+        assert_eq!(launch.is_some(), size == limit, "message size {size}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_listener_address_reports_the_bind_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("x".repeat(128));
+    let error = imp::Listener::bind_at(path, |_, _| {}).err().unwrap();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+#[cfg(unix)]
+fn private_socket_dir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    // 隔离同名端点，同时给 Unix 套接字的地址长度留出余量。
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn listener_preserves_existing_regular_file() {
+    let dir = private_socket_dir();
+    let path = dir.path().join("app.sock");
+    std::fs::write(&path, b"original").unwrap();
+    assert!(imp::Listener::bind_at(path.clone(), |_, _| {}).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"original");
+}
+
+#[cfg(unix)]
+#[test]
+fn listener_preserves_existing_symlink() {
+    let dir = private_socket_dir();
+    let path = dir.path().join("app.sock");
+    let target = dir.path().join("note.md");
+    std::fs::write(&target, b"original").unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert!(imp::Listener::bind_at(path.clone(), |_, _| {}).is_err());
+    assert_eq!(std::fs::read_link(path).unwrap(), target);
+    assert_eq!(std::fs::read(target).unwrap(), b"original");
+}
+
+#[cfg(unix)]
+#[test]
 fn oversized_messages_are_dropped() {
     use std::io::{Read, Write};
-    let path = std::env::temp_dir().join(format!("plinth-big-{}.sock", std::process::id()));
+    let runtime = private_socket_dir();
+    let path = runtime.path().join("app.sock");
     let (tx, rx) = std::sync::mpsc::channel();
     let listener = imp::Listener::bind_at(path.clone(), move |launch: Launch, answer| {
         if answer.send(true).is_ok() {
