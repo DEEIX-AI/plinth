@@ -11,6 +11,7 @@ pub mod rich_html;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use crate::markdown::properties::{self, Header};
@@ -34,6 +35,33 @@ pub(crate) fn split_front_matter(source: &str) -> (Option<String>, &str) {
 pub(crate) const MAX_INLINE_ASSET_BYTES: u64 = 16 << 20;
 /// 导出随稿复制单个本地资源的体积上限（64 MiB）。
 pub(crate) const MAX_EXPORT_ASSET_BYTES: u64 = 64 << 20;
+
+// Keep the source spelling in links, but reserve names case-insensitively.
+// The staging directory and the destination can be on different volumes.
+fn unique_asset_name(path: &Path, used: &mut HashSet<String>, fallback: &str) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty());
+    let mut n = 1usize;
+    loop {
+        let candidate = match (n, ext) {
+            (1, Some(ext)) => format!("{stem}.{ext}"),
+            (1, None) => stem.to_owned(),
+            (k, Some(ext)) => format!("{stem}-{k}.{ext}"),
+            (k, None) => format!("{stem}-{k}"),
+        };
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
 
 fn has_url_scheme(raw: &str) -> bool {
     let Some((scheme, _)) = raw.split_once(':') else {

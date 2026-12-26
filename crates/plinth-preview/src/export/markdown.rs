@@ -27,6 +27,31 @@ pub struct MarkdownExportOptions<'a> {
     pub assets_dir_name: &'a str,
 }
 
+/// 写入暂存目录时，双链仍以最终文件的父目录为基准。
+pub struct MarkdownDestination<'a> {
+    options: &'a MarkdownExportOptions<'a>,
+    link_base: Option<&'a Path>,
+}
+
+impl<'a> From<&'a MarkdownExportOptions<'a>> for MarkdownDestination<'a> {
+    fn from(options: &'a MarkdownExportOptions<'a>) -> Self {
+        Self {
+            options,
+            link_base: None,
+        }
+    }
+}
+
+impl MarkdownExportOptions<'_> {
+    /// 按最终输出路径计算相对链接，允许写入时先使用单独的暂存目录。
+    pub fn relative_to<'a>(&'a self, target: &'a Path) -> MarkdownDestination<'a> {
+        MarkdownDestination {
+            options: self,
+            link_base: target.parent(),
+        }
+    }
+}
+
 /// 洁净标准 Markdown 打包产物。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownBundleResult {
@@ -163,11 +188,13 @@ pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> Mar
     bundle_markdown_with_output(source, options, None)
 }
 
-fn bundle_markdown_with_output(
+fn bundle_markdown_with_output<'a>(
     source: &str,
-    options: &MarkdownExportOptions<'_>,
+    destination: impl Into<MarkdownDestination<'a>>,
     output_dir: Option<&Path>,
 ) -> MarkdownBundleResult {
+    let MarkdownDestination { options, link_base } = destination.into();
+    let output_dir = link_base.or(output_dir);
     let body = if options.strip_front_matter {
         match properties::header(source) {
             Header::Valid { end, .. } => source.get(end..).unwrap_or(""),
@@ -207,10 +234,10 @@ fn bundle_markdown_with_output(
 /// # Errors
 ///
 /// 创建目标目录、读取引用图片或写出文件失败时返回 `std::io::Error`。
-pub fn write_markdown_bundle(
+pub fn write_markdown_bundle<'a>(
     source: &str,
     out_path: &Path,
-    options: &MarkdownExportOptions<'_>,
+    options: impl Into<MarkdownDestination<'a>>,
 ) -> std::io::Result<MarkdownBundleResult> {
     let result = bundle_markdown_with_output(source, options, out_path.parent());
     if result.blocked_metadata {
@@ -471,28 +498,7 @@ fn stage_asset(
     if let Some((existing_rel, _)) = copied_assets.iter().find(|(_, p)| p == asset) {
         return existing_rel.clone();
     }
-    let stem = asset
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("asset");
-    let ext = asset
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty());
-    let mut n = 1usize;
-    let filename = loop {
-        let candidate = match (n, ext) {
-            (1, Some(ext)) => format!("{stem}.{ext}"),
-            (1, None) => stem.to_owned(),
-            (k, Some(ext)) => format!("{stem}-{k}.{ext}"),
-            (k, None) => format!("{stem}-{k}"),
-        };
-        if used_assets.insert(candidate.clone()) {
-            break candidate;
-        }
-        n += 1;
-    };
+    let filename = super::unique_asset_name(asset, used_assets, "asset");
     let rel = format!("{assets_dir}/{filename}");
     copied_assets.push((rel.clone(), asset.to_path_buf()));
     rel
