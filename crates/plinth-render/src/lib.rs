@@ -898,6 +898,15 @@ impl Renderer {
         }
     }
 
+    /// macOS 窗口申请新的呈现缓冲失败时，返回下次尝试的时刻。
+    #[cfg(all(feature = "window", target_os = "macos"))]
+    pub fn allocation_retry_at(&self) -> Option<web_time::Instant> {
+        match &self.target {
+            Target::Window(_, presenter) => presenter.allocation_retry_at(),
+            Target::Image(_) => None,
+        }
+    }
+
     /// 返回应处理空闲呈现缓冲的时刻：macOS 上标记为可清除，其他平台上释放（Wayland 除外）；
     /// 均已处理或离屏渲染时为 `None`。
     ///
@@ -1066,8 +1075,8 @@ impl Renderer {
     /// [`Self::base_next_frame`] 声明的底色矩形，再调用 `paint`，最后呈现（离屏渲染时只写入内存
     /// 图像）。
     ///
-    /// 呈现缓冲都被合成器占用、无法取得空闲缓冲时不绘制（不调用 `paint`），返回 `false`：调用方
-    /// 在下一次屏幕刷新时重试。绘制完成时返回 `true`。
+    /// 无法取得呈现缓冲时不调用 `paint`，返回 `false`，由调用方安排重试。
+    /// 绘制完成时返回 `true`。
     pub fn draw(&mut self, paint: impl FnMut(&mut Frame<'_>)) -> bool {
         self.draw_inner(false, paint).is_some()
     }

@@ -315,6 +315,15 @@ impl App {
             }
             self.frame.scroll_snapshot = None;
             self.frame.damage = FrameDamage::Full;
+            #[cfg(target_os = "macos")]
+            self.retry_failed_draw(
+                started,
+                self.frame
+                    .renderer
+                    .as_ref()
+                    .and_then(Renderer::allocation_retry_at),
+            );
+            #[cfg(not(target_os = "macos"))]
             self.retry_frame(started);
             return;
         };

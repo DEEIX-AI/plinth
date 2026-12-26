@@ -526,7 +526,24 @@ impl App {
         self.frame.next_frame = animating.then(|| started + self.frame.frame_interval);
     }
 
-    /// 本帧未能绘制时（呈现缓冲均被合成器占用，见 `Renderer::draw`）安排重绘。
+    /// 只在绘制失败后等待分配退避。滚轮节流仍可使用刚释放的缓冲。
+    #[cfg(target_os = "macos")]
+    pub(super) fn retry_failed_draw(
+        &mut self,
+        started: Instant,
+        allocation_retry_at: Option<Instant>,
+    ) {
+        if let Some(at) = allocation_retry_at.filter(|&at| at > started) {
+            if let Some(link) = &mut self.frame.display_link {
+                link.set_running(false);
+            }
+            self.frame.next_frame = Some(at);
+        } else {
+            self.retry_frame(started);
+        }
+    }
+
+    /// 在下一次屏幕刷新时安排重绘，供滚轮节流和呈现缓冲被占用时重试。
     ///
     /// 不立即重试，避免界面线程空转等待。存在显示链接时由显示链接在下一次刷新时请求重绘；
     /// 显示链接没有回调时（窗口被遮挡），由计时器在两个 `frame_interval` 后重试，

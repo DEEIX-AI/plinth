@@ -44,6 +44,9 @@ const MAX_SURFACES: usize = 3;
 /// 并不划算：界面线程要多阻塞两帧以上，而且画进合成器占着的那块时可能读到画了一半的画面。
 const SURFACE_WAIT: Duration = Duration::from_millis(4);
 
+/// 系统无法分配新缓冲时降低重试频率。已有缓冲一旦空闲仍可立即复用。
+const ALLOCATION_RETRY: Duration = Duration::from_millis(250);
+
 /// 停止绘制多久后把不在屏幕上的 surface 标成可清除（毫秒，经验值）。
 ///
 /// 100 ms 长于动画帧间隔，短于光标闪烁的间隔（530 ms）。备用缓冲也在这时标记，避免
@@ -67,10 +70,10 @@ struct Surface {
 impl Surface {
     /// 创建 `width` × `height`（物理像素）的 32 位 BGRA `IOSurface`。
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// `IOSurfaceCreate` 失败时 panic。
-    fn new(width: u32, height: u32) -> Self {
+    /// 系统无法分配缓冲时返回尺寸和错误来源。
+    fn new(width: u32, height: u32) -> Result<Self, String> {
         let values =
             [width as i32, height as i32, 4, PIXEL_FORMAT_BGRA as i32].map(CFNumber::new_i32);
         // SAFETY: 这些是 IOSurface.framework 导出的全局常量字符串，在进程生命周期内有效，
@@ -87,8 +90,8 @@ impl Surface {
         let properties = CFDictionary::from_slices(&keys, &values);
         // SAFETY: 属性字典由 `CFString` 键和 `CFNumber` 值组成，包含宽、高、每元素字节数和
         // 像素格式，符合 `IOSurfaceCreate` 的要求；字典在调用期间保持存活。
-        let surface =
-            unsafe { IOSurfaceRef::new(properties.as_opaque()) }.expect("IOSurfaceCreate 失败");
+        let surface = unsafe { IOSurfaceRef::new(properties.as_opaque()) }
+            .ok_or_else(|| format!("IOSurfaceCreate 失败（{width} × {height}）"))?;
         // 标明像素是 sRGB。不标时合成器把这些数值当成显示器自己的色彩空间，P3 广色域屏上
         // 显示的颜色比配色里写的更艳（`#3574F0` 显示出来接近 `#0E75F9`）。
 
@@ -96,12 +99,12 @@ impl Surface {
         // `IOSurfaceSetValue` 的要求。
         unsafe { surface.set_value(kIOSurfaceColorSpace, kCGColorSpaceSRGB) };
         let stride = surface.bytes_per_row() / 4;
-        Self {
+        Ok(Self {
             surface,
             stride,
             purgeable: false,
             drawn: 0,
-        }
+        })
     }
 
     /// 标成可清除或不可清除，返回标回不可清除时内容是否已被系统收回；已是该状态时不做处理。
@@ -136,6 +139,8 @@ pub(crate) struct Presenter {
     /// 不再需要的 surface 不释放，空闲时标成可清除（见 [`PURGEABLE_IDLE`]）：每块约 16 MB，
     /// 新建并清零约 1.8 ms，隔几秒一次的动画会让内存来回跳。
     surfaces: Vec<Surface>,
+    /// 分配失败后，下次可以向系统申请新缓冲的时刻。
+    allocation_retry_at: Option<Instant>,
     /// 下一次优先考虑的 surface 下标，按轮转递增。
     next: usize,
     /// 画面宽度（物理像素），不小于 1。
@@ -169,7 +174,7 @@ impl Presenter {
     ///
     /// # Errors
     ///
-    /// 不在主线程、窗口句柄不是 `AppKit` 句柄，或视图没有 `layer` 时返回错误描述。
+    /// 不在主线程、窗口句柄不是 `AppKit` 句柄、视图没有 `layer` 或首块缓冲无法分配时返回错误描述。
     pub(crate) fn new(window: &Window) -> Result<Self, String> {
         MainThreadMarker::new().ok_or("必须在主线程创建")?;
 
@@ -189,6 +194,9 @@ impl Presenter {
             layer.ok_or("视图没有 layer")?
         };
 
+        // 挂载子层前先分配首块缓冲。失败由窗口初始化路径报告，避免空白窗口无限重试。
+        let size = window.inner_size();
+        let initial = Surface::new(size.width.max(1), size.height.max(1))?;
         let layer = CALayer::new();
         layer.setAnchorPoint(CGPoint::new(0.0, 0.0));
         layer.setGeometryFlipped(true);
@@ -199,8 +207,8 @@ impl Presenter {
         root.addSublayer(&layer);
 
         let mut presenter = Self::with_layer(layer);
-        let size = window.inner_size();
         presenter.resize(size.width, size.height, window.scale_factor());
+        presenter.surfaces.push(initial);
         Ok(presenter)
     }
 
@@ -208,6 +216,7 @@ impl Presenter {
         Self {
             layer,
             surfaces: Vec::new(),
+            allocation_retry_at: None,
             next: 0,
             width: 0,
             height: 0,
@@ -269,11 +278,12 @@ impl Presenter {
     ///
     /// 没有空闲 surface 且未达到 [`MAX_SURFACES`] 时新建一块；已达上限时最多等待
     /// [`SURFACE_WAIT`]，仍无空闲则不画，不调用 `paint`，返回 `None`，由调用方在下一次屏幕
-    /// 刷新时再画。`timed` 为真时返回本次获取、锁/解锁与提交呈现缓冲的耗时（不含 `paint`）。
+    /// 刷新时再画。分配失败也返回 `None`，按 [`Self::allocation_retry_at`] 安排重试。
+    /// `timed` 为真时返回本次获取、锁/解锁与提交呈现缓冲的耗时（不含 `paint`）。
     ///
     /// # Panics
     ///
-    /// `IOSurfaceCreate` 失败，或基址不满足 `u32` 对齐要求时 panic（正常情况不会发生）。
+    /// 基址不满足 `u32` 对齐要求时 panic（正常情况不会发生）。
     #[expect(
         clippy::fn_params_excessive_bools,
         reason = "legacy multi-bool signature; replace when refactoring this module"
@@ -445,11 +455,11 @@ impl Presenter {
     }
 
     /// 返回这一帧要画的 surface 在 `surfaces` 中的下标；需要时新建一块或等待空闲，等到
-    /// [`SURFACE_WAIT`] 后仍全部被占用时返回 `None`。
+    /// [`SURFACE_WAIT`] 后仍全部被占用或系统无法分配新缓冲时返回 `None`。
     fn acquire(&mut self) -> Option<usize> {
         if self.surfaces.iter().all(Surface::in_use) {
             if self.surfaces.len() < MAX_SURFACES {
-                self.surfaces.push(Surface::new(self.width, self.height));
+                self.grow(Instant::now(), Surface::new)?;
             } else {
                 self.wait_for_free();
             }
@@ -463,6 +473,35 @@ impl Presenter {
         let index = spare.or_else(|| others.find(|&k| !self.surfaces[k].in_use()))?;
         self.next = (index + 1) % count;
         Some(index)
+    }
+
+    /// 分配失败只延后申请新缓冲，保留已提交帧和其他缓冲的绘制记录。
+    fn grow(
+        &mut self,
+        now: Instant,
+        allocate: impl FnOnce(u32, u32) -> Result<Surface, String>,
+    ) -> Option<()> {
+        if self.allocation_retry_at.is_some_and(|at| now < at) {
+            return None;
+        }
+        match allocate(self.width, self.height) {
+            Ok(surface) => {
+                self.surfaces.push(surface);
+                self.allocation_retry_at = None;
+                Some(())
+            }
+            Err(message) => {
+                if self.allocation_retry_at.is_none() {
+                    eprintln!("plinth: {message}，稍后重试");
+                }
+                self.allocation_retry_at = Some(now + ALLOCATION_RETRY);
+                None
+            }
+        }
+    }
+
+    pub(crate) fn allocation_retry_at(&self) -> Option<Instant> {
+        self.allocation_retry_at
     }
 
     /// 等到有 surface 空闲，最多等待 [`SURFACE_WAIT`]。
@@ -601,10 +640,49 @@ mod tests {
     fn double_buffered() -> Presenter {
         let mut presenter = Presenter::with_layer(CALayer::new());
         presenter.resize(64, 64, 1.0);
-        presenter.surfaces = vec![Surface::new(64, 64), Surface::new(64, 64)];
+        let surface = || Surface::new(64, 64).expect("macOS 集成测试需要可用的 IOSurface");
+        presenter.surfaces = vec![surface(), surface()];
         presenter.shown = Some(0);
         presenter.spare = Some(1);
         presenter
+    }
+
+    #[test]
+    fn allocation_failure_delays_retries_without_painting_or_advancing_the_frame() {
+        let mut presenter = Presenter::with_layer(CALayer::new());
+        presenter.resize(64, 64, 1.0);
+        // 模拟将来的失败与重试。随后调用 frame 时仍在退避期内，不会真的申请缓冲。
+        let now = Instant::now() + Duration::from_secs(60);
+        let fail = |w, h| {
+            assert_eq!((w, h), (64, 64));
+            Err("injected IOSurfaceCreate failure".to_owned())
+        };
+        assert!(presenter.grow(now, fail).is_none());
+        let retry = presenter.allocation_retry_at().expect("retry scheduled");
+        assert_eq!(retry, now + ALLOCATION_RETRY);
+        assert!(
+            presenter
+                .grow(now, |_, _| panic!("early allocation"))
+                .is_none()
+        );
+        assert_eq!(presenter.allocation_retry_at(), Some(retry));
+        assert!(presenter.grow(retry, fail).is_none());
+        assert_eq!(
+            presenter.allocation_retry_at(),
+            Some(retry + ALLOCATION_RETRY)
+        );
+
+        assert!(
+            presenter
+                .frame(false, &mut Vec::new(), 1., true, |_, _, _| {
+                    panic!("must not draw without a surface")
+                })
+                .is_none()
+        );
+        assert!(presenter.surfaces.is_empty());
+        assert_eq!(presenter.shown, None);
+        assert_eq!(presenter.spare, None);
+        assert_eq!(presenter.serial, 0);
     }
 
     #[test]
@@ -627,7 +705,25 @@ mod tests {
     #[test]
     fn busy_spare_is_retried_after_the_compositor_releases_it() {
         let mut presenter = double_buffered();
-        presenter.surfaces.push(Surface::new(64, 64));
+        // 扩容失败后原有帧和备用帧均有效，到期后可以再申请第三块。
+        presenter.serial = 3;
+        presenter.surfaces[0].drawn = 3;
+        presenter.surfaces[1].drawn = 2;
+        assert!(
+            presenter
+                .grow(Instant::now(), |_, _| Err("no buffer".into()))
+                .is_none()
+        );
+        assert_eq!((presenter.shown, presenter.spare), (Some(0), Some(1)));
+        assert_eq!(presenter.serial, 3);
+        assert_eq!(presenter.surfaces[0].drawn, 3);
+        assert_eq!(presenter.surfaces[1].drawn, 2);
+        assert_eq!(presenter.acquire(), Some(1));
+        let retry = presenter.allocation_retry_at().unwrap();
+        presenter
+            .grow(retry, Surface::new)
+            .expect("第三块 IOSurface");
+        assert_eq!(presenter.allocation_retry_at(), None);
         let busy = presenter.surfaces[1].surface.clone();
         busy.increment_use_count();
         presenter.set_foreground(false);
