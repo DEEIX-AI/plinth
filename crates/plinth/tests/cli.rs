@@ -418,6 +418,7 @@ fn move_refuses_to_create_history_under_an_alias_of_the_workspace() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("Ref.md"));
     assert!(root.join("New.md").is_file());
     assert!(!root.join("private/history").exists());
+    assert!(!root.join("private/local-history").exists());
     assert_eq!(fs::read_to_string(root.join("Ref.md")).unwrap(), "[[Old]]");
 }
 
@@ -430,11 +431,12 @@ fn move_saves_the_original_through_the_link_scan_limit() {
         fs::write(root.join("Old.md"), "note").unwrap();
         let original = format!("[[Old]]\n{}", "x".repeat(size - 8));
         fs::write(root.join("Ref.md"), &original).unwrap();
-        let history = dir.path().join(".data/state/history");
+        let history = dir.path().join(".data/state/local-history");
         run_move(root, &["mv", "--dry-run", "Old.md", "New.md"], true);
         assert!(!history.exists());
         run_move(root, &["mv", "Old.md", "New.md"], true);
-        let saved = fs::read_dir(history.join("objects"))
+        assert!(!dir.path().join(".data/state/history").exists());
+        let saved = fs::read_dir(history)
             .unwrap()
             .flatten()
             .flat_map(|entry| fs::read_dir(entry.path()).unwrap().flatten())
@@ -460,7 +462,7 @@ fn move_reports_incomplete_scan_and_partial_rewrites_separately() {
     assert!(root.join("Old.md").exists());
     let state = dir.path().join(".data/state");
     fs::create_dir_all(&state).unwrap();
-    fs::write(state.join("history"), "blocked").unwrap();
+    fs::write(state.join("local-history"), "blocked").unwrap();
     let result = run_move(root, &["mv", "Old.md", "New.md"], false);
     let error = String::from_utf8_lossy(&result.stderr);
     assert!(
@@ -478,23 +480,14 @@ fn move_skips_only_the_note_with_an_unwritable_history_bucket() {
     fs::write(root.join("Old.md"), "note").unwrap();
     fs::write(root.join("Blocked.md"), "[[Old]]").unwrap();
     run_move(root, &["mv", "Old.md", "New.md"], true);
-    // Only the first file has a checkpoint. Damaging its index must not
-    // prevent a second file with identical contents from being protected.
-    let history = dir.path().join(".data/state/history");
-    let workspace = fs::read_dir(history.join("workspaces"))
+    let bucket = fs::read_dir(dir.path().join(".data/state/local-history"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path();
-    let index = fs::read_dir(workspace.join("checkpoints"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    fs::rename(&index, dir.path().join("saved-index")).unwrap();
-    fs::create_dir(&index).unwrap();
+    fs::rename(&bucket, dir.path().join("saved-history")).unwrap();
+    fs::write(&bucket, "not a directory").unwrap();
     fs::write(root.join("Other.md"), "[[New]]").unwrap();
     let result = run_move(root, &["mv", "New.md", "Old.md"], false);
     assert!(String::from_utf8_lossy(&result.stderr).contains("Blocked.md"));

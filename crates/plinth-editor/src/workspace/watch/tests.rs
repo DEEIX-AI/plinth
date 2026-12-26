@@ -142,6 +142,9 @@ fn only_head_changes_request_a_git_rescan() {
     );
     assert!(!batch.rescan && batch.paths.is_empty());
     batch.add_paths(&root, [root.join(".git/HEAD")]);
+    assert!(!batch.rescan && batch.paths.is_empty());
+    batch.review = true;
+    batch.add_paths(&root, [root.join(".git/HEAD")]);
     assert!(batch.rescan && batch.paths.is_empty());
 }
 
@@ -156,7 +159,7 @@ fn linked_head_replacement_wakes_review_without_reporting_git_files() {
     fs::write(git.join("HEAD"), "ref: refs/heads/first\n").unwrap();
     let before = crate::git::revisions::head_fingerprint(&dir).unwrap();
     let (sender, woken) = mpsc::channel();
-    let watcher = Watcher::start(&dir, move || {
+    let watcher = Watcher::start_with_review(&dir, true, move || {
         let _ = sender.send(());
     })
     .unwrap();

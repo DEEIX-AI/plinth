@@ -1542,10 +1542,9 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return false;
         };
-        let root = to
-            .as_deref()
-            .or(doc.path.as_deref())
-            .and_then(|path| self.workspace_folder_of(path));
+        let destination = to.as_deref().or(doc.path.as_deref());
+        let history = destination.and_then(|path| self.history_target(path));
+        let root = destination.and_then(|path| self.workspace_folder_of(path));
         let lock = match super::note_io::lock_for_save(root.as_deref(), held) {
             Ok(lock) => lock,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -1608,10 +1607,10 @@ impl App {
             return false;
         };
         let edited = doc.is_dirty();
-        let large = (mode != SaveMode::Background)
+        let large = (history.is_some() && mode != SaveMode::Background)
             .then(|| doc.large_review_hashes())
             .flatten();
-        let prior_disk = if saved_as {
+        let prior_disk = if history.is_none() || saved_as {
             None
         } else {
             doc.loaded_text().map(str::to_owned)
@@ -1626,20 +1625,16 @@ impl App {
             },
         };
         let name = doc.name().into_owned();
-        let saved_path = doc.path.clone();
-
         let report = SaveReport { quiet, edited };
         match result {
             Ok(Some(job)) => {
-                self.save_in_background(id, job, report, lock);
+                self.save_in_background(id, job, report, lock, history);
                 true
             }
             Ok(None) => {
-                let record_checkpoint = self.take_save_checkpoint_budget(id, quiet);
-                if let Some((prior, expected)) = large
-                    && let Some(path) = saved_path
-                    && let Some(target) = self.history_target(&path)
-                {
+                let record_checkpoint =
+                    history.is_some() && self.take_save_checkpoint_budget(id, quiet);
+                if let (Some((prior, expected)), Some(target)) = (large, history.as_ref()) {
                     target.record_whole_with_checkpoint(
                         (!saved_as).then_some(prior.as_str()),
                         &expected,
@@ -1647,14 +1642,17 @@ impl App {
                     );
                 }
                 self.document_saved(id, &name, report);
-                self.record_local_history(
-                    id,
-                    super::local_history::Checkpoint::Save {
-                        prior: prior_disk,
+                if let Some(target) = history {
+                    self.record_local_history(
+                        id,
+                        target,
+                        prior_disk,
                         record_checkpoint,
-                    },
-                    mode == SaveMode::Background && !saved_as,
-                );
+                        if saved_as { SaveMode::Sync } else { mode },
+                    );
+                } else {
+                    self.record_untracked_history(id, quiet);
+                }
                 drop(lock);
                 if saved_as {
                     if let Some(other) = other {
@@ -1761,6 +1759,7 @@ impl App {
 
         if self.link.proxy.is_some()
             && let Some(root) = self.editor.root()
+            && self.review_enabled_for(root)
         {
             // Also catches a linked HEAD that could not be watched, and retries
             // after an incomplete scan. An empty batch rechecks the fingerprint.

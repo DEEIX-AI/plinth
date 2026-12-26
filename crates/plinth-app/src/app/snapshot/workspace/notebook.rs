@@ -223,6 +223,7 @@ fn notebook_autosave_does_not_retry_a_locked_revision_or_delay_the_next_edit() {
 
 #[test]
 fn notebook_autosave_keeps_manual_history_between_periodic_snapshots() {
+    use crate::app::workspace::local_history::list_snapshots;
     let (mut app, root) = note_app("history-cadence");
     let note = root.join("薄荷.md");
     let history =
@@ -237,18 +238,18 @@ fn notebook_autosave_keeps_manual_history_between_periodic_snapshots() {
         app.wait_for_saves();
     }
     assert!(std::fs::read_to_string(&note).unwrap().starts_with("ABC"));
-    let store = app.review_store(&note).unwrap();
-    assert_eq!(store.revisions(&note).unwrap().len(), 1);
+    assert_eq!(list_snapshots(&history, &note).len(), 1);
     app.save_active();
     app.wait_for_saves();
-    assert_eq!(store.revisions(&note).unwrap().len(), 2);
+    assert_eq!(list_snapshots(&history, &note).len(), 2);
     *app.history.recent_snapshots.get_mut(&note).unwrap() -= web_time::Duration::from_secs(300);
     app.run(Command::Insert("D".into()));
     app.auto_save(&[id]);
     app.wait_for_saves();
-    let revisions = store.revisions(&note).unwrap();
+    let revisions = list_snapshots(&history, &note);
     assert_eq!(revisions.len(), 3);
-    assert!(store.text(&revisions[0].hash).unwrap().starts_with("ABCD"));
+    assert!(revisions[0].preview.starts_with("ABCD"));
+    assert!(!history.join("workspaces").exists());
     let _ = std::fs::remove_dir_all(history);
 }
 

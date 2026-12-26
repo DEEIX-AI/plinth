@@ -202,19 +202,24 @@ impl ReviewState {
                     y += ROW;
                 }
                 if !self.needs_scope {
-                    let scope = self.scope.as_deref();
                     let count = self.scope_stats.files;
                     let restore = count > 0 && !self.scope_stats.restore_blocked;
-                    let (left, right) =
-                        if let Some(c) = scope.and_then(|name| self.snapshot.find(name)) {
-                            let (l, r) = verbs(&c.kind);
-                            (l.to_owned(), r.to_owned())
-                        } else {
-                            (
-                                t!("workspace-review-restore-many", count = count),
-                                t!("workspace-review-keep-many", count = count),
-                            )
-                        };
+                    let (left, right) = if count == 1
+                        && let Some(c) = self
+                            .snapshot
+                            .report
+                            .changes
+                            .iter()
+                            .find(|c| self.in_scope(c))
+                    {
+                        let (l, r) = verbs(&c.kind);
+                        (l.to_owned(), r.to_owned())
+                    } else {
+                        (
+                            t!("workspace-review-restore-many", count = count),
+                            t!("workspace-review-keep-many", count = count),
+                        )
+                    };
                     let width = (w - 6.0) * 0.5;
                     self.sidebar.push(Control::new(
                         Rect::new(x, y, width, ROW),
@@ -323,6 +328,11 @@ impl App {
         s.dismissed = None;
         let Some(change) = s.current(doc) else { return };
         let preview = s.preview.as_ref().is_some_and(|p| p.id == doc.id);
+        // An external write while reading a document is not an instruction
+        // to open its review UI or reserve editor shortcuts.
+        if !preview && s.scope.as_ref() != Some(&change.path) {
+            return;
+        }
         let head = s.readonly(Some(doc.id));
         let (restore, keep) = verbs(&change.kind);
         let can_restore = !change.metadata_only && !change.protected;
@@ -385,6 +395,7 @@ impl App {
             && !change.protected
             && !endings_only
             && !deleted
+            && change.kind != ChangeKind::Added
             && change.before != change.after;
         // Keep the two file decisions together at the trailing edge. Wrap
         // navigation as a unit instead of splitting actions across rows.

@@ -405,7 +405,15 @@ fn milestones_follow_chained_document_and_folder_moves_without_leaking_to_reused
     s.keep(&changes[0]).unwrap();
     let versions = s.revisions(&target).unwrap();
     assert!(original.iter().all(|r| versions.contains(r)));
-    assert_eq!(versions.len(), original.len() + 2);
+    // The only extra milestone is the explicit "after" archive.
+    assert_eq!(versions.len(), original.len() + 1);
+    assert_eq!(
+        versions
+            .iter()
+            .filter(|r| r.kind == RevisionKind::Archive)
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -475,6 +483,7 @@ fn rename_survives_mixed_saves_before_and_after_watch_delivery() {
             s.text(report.changes[0].before.as_ref().unwrap()).unwrap(),
             "title\nnext\n"
         );
+        let versions = reopened.revisions(&new).unwrap();
         reopened.keep(&report.changes[0]).unwrap();
         let pending = reopened.reconcile(None).unwrap().changes;
         assert_eq!(pending.len(), 1);
@@ -483,7 +492,7 @@ fn rename_survives_mixed_saves_before_and_after_watch_delivery() {
         assert_eq!(pending[0].after, report.changes[0].after);
         reopened.keep(&pending[0]).unwrap();
         assert!(reopened.reconcile(None).unwrap().changes.is_empty());
-        assert_eq!(reopened.revisions(&new).unwrap().len(), 5);
+        assert_eq!(reopened.revisions(&new).unwrap(), versions);
     }
 }
 
@@ -586,8 +595,7 @@ fn protective_archive_during_pending_rename_survives_reset() {
     );
     s.reset(None).unwrap();
     let after = s.revisions(&new).unwrap();
-    assert_eq!(after.len(), 4);
-    assert!(versions.iter().all(|r| after.contains(r)));
+    assert_eq!(after, versions);
 }
 
 #[test]
@@ -832,7 +840,7 @@ fn interrupted_rename_batch_replays_without_retiring_transferred_saves() {
             .iter()
             .filter(|r| r.kind == RevisionKind::Reviewed)
             .count(),
-        1
+        0
     );
 }
 
@@ -1024,4 +1032,174 @@ fn manual_archives_see_rewrites_before_watcher_delivery() {
     let pending = store.reconcile_paths(None, Some(&[file])).unwrap();
     assert_eq!(pending.changes.len(), 1);
     assert_eq!(pending.changes[0].before, Some(sha256_hex(b"late")));
+}
+
+#[test]
+fn restoring_one_draft_and_one_review_never_pins_unrelated_notes() {
+    let (_tmp, store) = fixture();
+    let a = store.workspace().join("a.md");
+    let b = store.workspace().join("b.md");
+    fs::write(&a, "original").unwrap();
+    fs::write(&b, "unrelated").unwrap();
+    store.reconcile(None).unwrap();
+    let prior = store.revisions(&b).unwrap();
+    store.archive(None, Some((&a, "draft"))).unwrap();
+    assert_eq!(store.revisions(&b).unwrap(), prior);
+    fs::write(&a, "changed").unwrap();
+    let changes = store.reconcile(None).unwrap().changes;
+    store.with_restore_guard(&changes, || Ok(())).unwrap();
+    assert_eq!(store.revisions(&b).unwrap(), prior);
+    assert_eq!(store.archives("").unwrap()[0].count, 1);
+}
+
+#[test]
+fn quota_never_evicts_a_named_workspace_archive() {
+    let (_tmp, store) = fixture();
+    let file = store.workspace().join("named.md");
+    fs::write(&file, "keep this").unwrap();
+    store.reconcile(None).unwrap();
+    store.archive(Some("manual".into()), None).unwrap();
+    save(&store, "named.md", Some("keep this"), "new");
+    assert!(store.gc(1).unwrap().over_quota);
+    assert_eq!(store.archives("manual").unwrap().len(), 1);
+    assert_eq!(store.text(&sha256_hex(b"keep this")).unwrap(), "keep this");
+}
+
+#[test]
+fn only_explicit_consent_starts_tracking_and_old_jobs_cannot_resume_it() {
+    let tmp = tempdir().unwrap();
+    let ws = tmp.path().join("Notes");
+    let data = tmp.path().join("history");
+    fs::create_dir(&ws).unwrap();
+    let file = ws.join("A.md");
+    fs::write(&file, "old").unwrap();
+    let req = TrackingRequest::new(&ws).unwrap();
+    let ws = req.workspace();
+    assert!(ReviewStore::open_tracked_at(&data, ws).unwrap().is_none());
+    assert!(ReviewStore::open_existing_at(&data, ws).unwrap().is_none());
+    assert!(!data.exists());
+    let legacy = ReviewStore::open_at(&data, ws).unwrap();
+    legacy.reconcile(None).unwrap();
+    fs::write(&file, "pre-existing changes").unwrap();
+    assert!(ReviewStore::open_tracked_at(&data, ws).unwrap().is_none());
+    let reader = ReviewStore::open_existing_at(&data, ws).unwrap().unwrap();
+    assert!(reader.reconcile(None).is_err());
+    assert!(reader.archives("").is_ok());
+
+    let active = req.confirm(Some(&data), None).unwrap();
+    assert!(active.reconcile(None).unwrap().changes.is_empty());
+    assert_eq!(
+        ReviewStore::open_tracked_at(&data, ws).unwrap(),
+        Some(active.clone())
+    );
+    fs::write(&file, "external").unwrap();
+    assert_eq!(active.reconcile(None).unwrap().changes.len(), 1);
+    active.stop_tracking().unwrap();
+    fs::write(&file, "written while off").unwrap();
+    assert!(ReviewStore::open_tracked_at(&data, ws).unwrap().is_none());
+    assert!(active.reconcile(None).is_err());
+    let restarted = req.confirm(Some(&data), None).unwrap();
+    assert!(restarted.reconcile(None).unwrap().changes.is_empty());
+    assert!(active.reconcile(None).is_err());
+    assert!(active.stop_tracking().is_err());
+    assert!(restarted.is_authorized().unwrap());
+}
+
+#[test]
+fn tracking_refuses_replaced_root_and_does_not_follow_a_moved_directory() {
+    let tmp = tempdir().unwrap();
+    let ws = tmp.path().join("Notes");
+    let data = tmp.path().join("history");
+    fs::create_dir(&ws).unwrap();
+    let req = TrackingRequest::new(&ws).unwrap();
+    fs::rename(&ws, tmp.path().join("other")).unwrap();
+    fs::create_dir(&ws).unwrap();
+    assert!(req.confirm(Some(&data), None).is_err());
+    assert!(!data.exists());
+    let active = TrackingRequest::new(&ws)
+        .unwrap()
+        .confirm(Some(&data), None)
+        .unwrap();
+    fs::rename(&ws, tmp.path().join("moved")).unwrap();
+    fs::create_dir(&ws).unwrap();
+    assert!(
+        ReviewStore::open_tracked_at(&data, req.workspace())
+            .unwrap()
+            .is_none()
+    );
+    assert!(active.reconcile(None).is_err());
+}
+
+#[test]
+fn tracking_limits_both_first_scan_and_later_events_to_visible_notes() {
+    let (_tmp, store) = fixture();
+    let root = store.workspace();
+    fs::create_dir_all(root.join("nested/.git")).unwrap();
+    fs::create_dir_all(root.join(".private")).unwrap();
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::create_dir_all(root.join("ignored")).unwrap();
+    fs::write(root.join(".gitignore"), "ignored/\n").unwrap();
+    fs::write(root.join("sub/.ignore"), "omit.md\n").unwrap();
+    let excluded = [
+        ".hidden.md",
+        ".private/note.md",
+        "ignored/a.md",
+        "nested/b.md",
+        "sub/omit.md",
+        "public.txt",
+    ];
+    let paths: Vec<_> = excluded.iter().map(|p| root.join(p)).collect();
+    for path in &paths {
+        fs::write(path, "private").unwrap();
+    }
+    let note = root.join("sub/Real.MD");
+    fs::write(&note, "public").unwrap();
+    let active = store.start_tracking(None).unwrap();
+    assert_eq!(active.baseline().unwrap().unwrap().accepted.len(), 1);
+    assert!(active.archives("").unwrap().is_empty());
+    assert!(active.includes_document(&note));
+    for path in &paths {
+        assert!(!active.includes_document(path), "{path:?}");
+        fs::write(path, "other").unwrap();
+        active.saved(path, Some("private"), "other").unwrap();
+    }
+    assert!(
+        active
+            .reconcile_paths(None, Some(&paths))
+            .unwrap()
+            .changes
+            .is_empty()
+    );
+    for text in ["private", "other"] {
+        assert!(
+            !object_path(&store.root, &sha256_hex(text.as_bytes()))
+                .unwrap()
+                .exists()
+        );
+    }
+    fs::write(&note, "modified").unwrap();
+    let report = active.reconcile(None).unwrap();
+    fs::write(root.join("sub/.ignore"), "omit.md\nReal.MD\n").unwrap();
+    assert!(active.verify(&report.changes[0]).is_err());
+    assert!(active.reconcile(None).unwrap().changes.is_empty());
+}
+
+#[test]
+fn finishing_reviews_never_archives_the_whole_workspace() {
+    let (_tmp, store) = fixture();
+    let file = store.workspace().join("note.md");
+    fs::write(&file, "before").unwrap();
+    fs::write(store.workspace().join("untouched.md"), "private").unwrap();
+    let store = store.start_tracking(None).unwrap();
+    fs::write(&file, "after").unwrap();
+    let change = store.reconcile(None).unwrap().changes.pop().unwrap();
+    store.keep(&change).unwrap();
+    store.reset(None).unwrap();
+    assert!(store.archives("").unwrap().is_empty());
+    assert!(
+        store
+            .revisions(Path::new("untouched.md"))
+            .unwrap()
+            .is_empty()
+    );
 }

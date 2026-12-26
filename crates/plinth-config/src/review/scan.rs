@@ -187,6 +187,7 @@ impl ReviewStore {
         let mut tree = previous.clone();
         let mut keys = Vec::new();
         let mut spellings = None;
+        let mut scope = self.scope();
         for path in paths {
             if path == self.workspace() {
                 full = true;
@@ -219,6 +220,13 @@ impl ReviewStore {
             {
                 full = true;
             }
+            if scope
+                .as_mut()
+                .is_some_and(|s| !s.includes(self.workspace(), &key))
+            {
+                tree.remove(&key);
+                continue;
+            }
             keys.push(key);
         }
         if full {
@@ -238,6 +246,7 @@ impl ReviewStore {
     }
 
     pub(super) fn scan(&self, previous: &Tree) -> io::Result<Tree> {
+        let mut scope = self.scope();
         let mut tree = Tree::new();
         let mut dirs = vec![self.workspace().to_owned()];
         while let Some(dir) = dirs.pop() {
@@ -252,6 +261,14 @@ impl ReviewStore {
                     continue;
                 }
                 let kind = entry.file_type()?;
+                if let Some(scope) = &mut scope {
+                    let Some(key) = self.layout.normalize_relative(&path) else {
+                        continue;
+                    };
+                    if !scope.entry(self.workspace(), &key, kind.is_dir()) {
+                        continue;
+                    }
+                }
                 if kind.is_dir() {
                     dirs.push(path);
                 } else if kind.is_file()

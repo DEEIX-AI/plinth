@@ -42,7 +42,7 @@ impl Inventory {
         self.objects.entry(hash.to_owned()).or_default().refs += 1;
     }
 
-    fn collect(&mut self, dir: &Path) -> io::Result<()> {
+    fn collect(&mut self, dir: &Path, may_evict: bool) -> io::Result<()> {
         let checkpoint = self.evict.len();
         let pending = revisions::pin_pending_moves(dir, |hash| self.retain(hash))?;
         let opened =
@@ -80,7 +80,7 @@ impl Inventory {
             for hash in m.files.values() {
                 self.retain(hash);
             }
-            if m.kind != RevisionKind::BeforeRestore {
+            if !matches!(m.kind, RevisionKind::BeforeRestore | RevisionKind::Archive) {
                 self.evict.push(Candidate {
                     opened,
                     ts: m.timestamp_ms,
@@ -90,7 +90,7 @@ impl Inventory {
                 });
             }
         }
-        if pending {
+        if pending || !may_evict {
             // Never edit partially published shards. Other workspaces still
             // participate in quota enforcement.
             self.evict.truncate(checkpoint);
@@ -115,7 +115,8 @@ impl Inventory {
 
 impl ReviewStore {
     /// Trim the least recently opened workspaces first, oldest versions first within
-    /// one workspace. Live review states, audit records and pre-restore archives are pinned.
+    /// one workspace. A tracking session can only evict versions in its own workspace.
+    /// Live review states, audit records, manual and pre-restore archives are pinned.
     ///
     /// # Errors
     /// A corrupt index aborts counting before any object is unlinked.
@@ -124,7 +125,7 @@ impl ReviewStore {
         let mut catalog = Inventory::default();
         for dir in entries(&self.root.join("workspaces"))? {
             if dir.symlink_metadata()?.is_dir() {
-                catalog.collect(&dir)?;
+                catalog.collect(&dir, self.generation.is_none() || self.dir == dir)?;
             }
         }
         let mut usage = Usage::default();

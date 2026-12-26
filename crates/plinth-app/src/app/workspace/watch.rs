@@ -109,13 +109,16 @@ mod review_watch {
     }
 
     impl App {
+        #[cfg(test)]
+        pub(in crate::app) fn review_queue_empty(&self) -> bool {
+            let q = self.history.review.lock().unwrap();
+            !q.running && q.pending.is_empty() && q.report.is_none() && q.counts.is_empty()
+        }
+
         pub(in crate::app) fn queue_review(&self, root: PathBuf, batch: Option<&Changes>) {
-            if plinth_backend::is_remote(&root)
-                || root.parent().is_none()
-                || std::env::home_dir().as_ref() == Some(&root)
-            {
+            let Some(store) = self.review_tracking_store(&root).cloned() else {
                 return;
-            }
+            };
             let queue = self.history.review.clone();
             {
                 let mut q = queue
@@ -133,15 +136,9 @@ mod review_watch {
                 }
                 q.running = true;
             }
-            let cold = batch.is_none();
+            let mut cold = batch.is_none();
             let proxy = self.link.proxy.clone();
-            let data = self.history.local_history_root.clone();
             plinth_editor::background::spawn(move || {
-                use plinth_config::review::{DEFAULT_QUOTA, ReviewStore};
-                let store = match data {
-                    Some(data) => ReviewStore::open_at(&data, &root),
-                    None => ReviewStore::open(&root),
-                };
                 let mut retried = false;
                 loop {
                     let (batch, mut counts) = {
@@ -158,14 +155,11 @@ mod review_watch {
                         // Full walk plus explicit file invalidations in the same batch.
                         paths.push(root.clone());
                     }
-                    let report = match &store {
-                        Ok(store) => crate::app::review::Snapshot::scan_cached(
-                            store,
-                            Some(&paths),
-                            &mut counts,
-                        ),
-                        Err(err) => Err(std::io::Error::from(err.kind())),
-                    };
+                    let report = crate::app::review::Snapshot::scan_cached(
+                        &store,
+                        if cold { None } else { Some(&paths) },
+                        &mut counts,
+                    );
                     let mut q = queue
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -185,6 +179,7 @@ mod review_watch {
                             continue;
                         }
                     } else if !q.pending.is_empty() {
+                        cold = false;
                         retried = false;
                         continue;
                     }
@@ -195,10 +190,8 @@ mod review_watch {
                     q.running = false;
                     break;
                 }
-                if (cold || plinth_config::review::maintenance_due())
-                    && let Ok(store) = store
-                {
-                    let _ = store.gc(DEFAULT_QUOTA);
+                if plinth_config::review::maintenance_due() {
+                    let _ = store.gc(plinth_config::review::DEFAULT_QUOTA);
                 }
             });
         }
@@ -245,10 +238,11 @@ impl App {
         };
         // 监视启动失败（例如超出系统允许的监视数量）时 `watcher` 为 `None`，
         // 由 `check_disk` 在窗口重新获得焦点时检查文档并重读文件树。
-        self.disk.watcher = Watcher::start(&root, move || {
-            let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
-        })
-        .ok();
+        self.disk.watcher =
+            Watcher::start_with_review(&root, self.review_enabled_for(&root), move || {
+                let _ = proxy.send_event(BackgroundJob::FilesChanged.into());
+            })
+            .ok();
         self.queue_review(root, None);
         self.index_folder();
     }
@@ -282,7 +276,9 @@ impl App {
         }
         if let Some(changes) = self.disk.watcher.as_ref().map(Watcher::take) {
             // A branch tip can change with no visible document paths.
-            if let Some(root) = self.editor.root() {
+            if let Some(root) = self.editor.root()
+                && self.review_enabled_for(root)
+            {
                 self.queue_review(root.to_owned(), Some(&changes));
             }
             self.apply_changes(changes);

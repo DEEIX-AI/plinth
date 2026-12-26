@@ -25,7 +25,6 @@ use plinth_render::Rect;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use web_time::Instant;
 
 use super::{Action, Filter, InspectorFrame, Row, Scope};
 
@@ -60,6 +59,7 @@ pub(crate) struct Panel {
     pub more: bool,
     pub error: Option<String>,
     pub preview: Option<DocumentId>,
+    preview_target: Option<preview::Target>,
     preview_source: Option<(DocumentId, PathBuf)>,
     pub store: Option<ReviewStore>,
     pub refresh: bool,
@@ -71,13 +71,15 @@ pub(crate) struct Panel {
 #[derive(Default)]
 pub(crate) struct Inspector {
     pub panel: Panel,
-    pub(super) archives: archive::Writing,
+    pending_archive: Option<archive::Pending>,
 }
 
 pub(crate) fn is_save(source: &Source) -> bool {
     matches!(
         source,
-        Source::Local(RevisionKind::Save | RevisionKind::Imported, _) | Source::Legacy(_)
+        Source::Local(RevisionKind::Save | RevisionKind::Imported, _)
+            | Source::Legacy(..)
+            | Source::Snapshot(..)
     )
 }
 
@@ -97,7 +99,8 @@ pub(crate) fn kind_label(kind: RevisionKind) -> &'static str {
 pub(crate) fn source_label(source: &Source) -> &'static str {
     match source {
         Source::Local(k, _) => kind_label(*k),
-        Source::Legacy(_) => kind_label(RevisionKind::Imported),
+        Source::Legacy(..) => kind_label(RevisionKind::Imported),
+        Source::Snapshot(..) => kind_label(RevisionKind::Save),
         Source::Git(..) => "Git",
     }
 }
@@ -115,6 +118,9 @@ impl Panel {
     }
     pub fn loading(&self) -> bool {
         self.job.is_some()
+    }
+    pub fn can_restore(&self) -> bool {
+        self.preview_target.is_some() && self.selected.is_some() && !self.loading()
     }
 
     fn rebuild(&mut self) {
@@ -298,9 +304,11 @@ impl App {
                 self.load_history();
             }
             Action::Current => {
-                if panel.job.take().is_some() {
-                    panel.selected = None;
+                if panel.selected.take().is_some() {
+                    panel.job = None;
                 }
+                panel.anchor = None;
+                panel.preview_target = None;
                 self.history_return();
             }
             Action::Refresh => {
@@ -311,14 +319,29 @@ impl App {
                     self.load_history();
                 }
             }
+            Action::Track => {
+                if panel.scope == Scope::Workspace
+                    && let Some(root) = panel.root().map(Path::to_owned)
+                {
+                    self.request_review_tracking(&root);
+                }
+            }
             Action::Search | Action::Add => {
                 let mut input = crate::app::TextField::default();
                 let kind = if action == Action::Search {
                     input.set_text(&panel.query);
                     FormKind::Desktop(crate::app::dialog::DesktopForm::HistorySearch)
                 } else {
-                    let Some(root) = panel.root() else { return };
-                    FormKind::Desktop(crate::app::dialog::DesktopForm::Archive(root.to_path_buf()))
+                    let Some(root) = panel.root().map(Path::to_owned) else {
+                        return;
+                    };
+                    if panel.scope != Scope::Workspace
+                        || !self.review_enabled_for(&root)
+                        || self.review_tracking_pending()
+                    {
+                        return;
+                    }
+                    FormKind::Desktop(crate::app::dialog::DesktopForm::Archive(root))
                 };
                 self.show_form_dialog(kind, input, DialogPart::Branch);
             }
@@ -334,6 +357,7 @@ impl App {
                 panel.scroll = 0.;
                 panel.query.clear();
                 panel.scope = Scope::Links(incoming);
+                panel.anchor = None;
                 panel.selected = None;
                 panel.rebuild();
             }

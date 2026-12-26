@@ -29,6 +29,7 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
 
     // Open saved file and record two distinct saved revisions.
     app.open_path(&dir);
+    app.enable_review_for_test(&dir);
     app.open_path(&file);
     assert!(app.desktop_menu_state(Action::LocalHistory).enabled);
     app.config.status_bar = Some(false);
@@ -85,21 +86,6 @@ fn local_version_history_records_on_save_and_restores_with_undo() {
 
     // Select older revision (index 1, newest is 0) and restore.
     app.overlays.picker.selected = 1;
-    // Selection stays open and the draft is untouched if the protection write fails.
-    app.history.local_history_root = Some(renamed.clone());
-    app.picker_accept();
-    assert!(app.overlays.picker.open);
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        "second saved revision\nupdated unsaved"
-    );
-    app.history.local_history_root = Some(history_root.clone());
     app.picker_accept();
     assert!(!app.overlays.picker.open);
     assert_eq!(
@@ -202,6 +188,7 @@ fn mixed_authorship_survives_editor_save_and_offline_changes() {
             let mut app = blank_app(false);
             app.history.local_history_root = Some(data.clone());
             app.open_path(&ws);
+            app.enable_review_for_test(&ws);
             app.open_path(&file);
             let doc = app.editor.active_mut().unwrap();
             let end = doc.text().end_pos();
@@ -252,6 +239,7 @@ fn ordinary_and_streamed_utf8_saves_preserve_disk_bytes_without_false_reviews() 
     let mut app = blank_app(false);
     app.history.local_history_root = Some(data);
     app.open_path(&ws);
+    app.enable_review_for_test(&ws);
     for (path, streamed) in [(&file, false), (&large, true)] {
         app.open_path(path);
         let doc = app.editor.active().unwrap();
@@ -293,6 +281,7 @@ fn internal_note_creation_save_and_trash_are_not_external_edits() {
     let mut app = blank_app(false);
     app.history.local_history_root = Some(data);
     app.open_path(&ws);
+    app.enable_review_for_test(&ws);
     assert!(app.create_note_in_dir(ws.clone(), true));
     let path = app.editor.active().unwrap().path.clone().unwrap();
     assert!(store.reconcile(None).unwrap().changes.is_empty());
@@ -328,6 +317,7 @@ fn restoring_streamed_content_archives_the_dirty_draft_and_undoes_in_one_step() 
     let mut app = blank_app(false);
     app.history.local_history_root = Some(data);
     app.open_path(&ws);
+    app.enable_review_for_test(&ws);
     app.open_path(&path);
     assert!(app.editor.active().unwrap().is_large());
     app.run_source_edit(Command::Paste("draft\n".into()));
@@ -358,4 +348,169 @@ fn restoring_streamed_content_archives_the_dirty_draft_and_undoes_in_one_step() 
     assert_eq!(digest(&app), protection.hash);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), body);
     let _ = std::fs::remove_dir_all(parent);
+}
+
+#[test]
+fn history_picker_missing_object_never_substitutes_the_live_file() {
+    use plinth_config::review::ReviewStore;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = plinth_config::files::canonicalize(tmp.path()).unwrap();
+    let root = parent.join("notes");
+    let history = parent.join("history");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("note.md");
+    fs::write(&path, "Current\n").unwrap();
+    let store = ReviewStore::open_at(&history, &root).unwrap();
+    store.before_edit(&path, "Previous\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.history.local_history_root = Some(history.clone());
+    app.open_path(&root);
+    app.open_path(&path);
+    app.run_source_edit(Command::Paste("Unsaved ".into()));
+    assert!(app.run_action(Action::LocalHistory));
+    assert_eq!(app.overlays.picker.history_entries()[0].preview, "Previous");
+    let hash = plinth_config::sha256_hex(b"Previous\n");
+    let object = history.join("objects").join(&hash[..2]).join(&hash[2..]);
+    fs::rename(object, history.join("offline")).unwrap();
+    app.notice.text = None;
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert_eq!(
+        app.notice.text.as_deref(),
+        Some(plinth_i18n::t!("history-unavailable"))
+    );
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap().to_string(), "Unsaved Current\n");
+    assert_eq!(fs::read(&path).unwrap(), b"Current\n");
+    assert!(store.archives("").unwrap().is_empty());
+}
+
+#[test]
+fn default_saves_and_local_history_never_create_a_review_store() {
+    use crate::app::workspace::local_history::list_snapshots;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = plinth_config::files::canonicalize(tmp.path()).unwrap();
+    let root = parent.join("notes");
+    let history = parent.join("history");
+    fs::create_dir(&root).unwrap();
+    let path = root.join("report.md");
+    fs::write(&path, "First\n").unwrap();
+    let mut app = blank_app(false);
+    app.history.local_history_root = Some(history.clone());
+    app.open_path(&root);
+    app.open_path(&path);
+    assert!(app.run_action(Action::LocalHistory));
+    assert!(app.overlays.picker.hits.is_empty());
+    app.close_picker();
+    app.close_tab(app.editor.active.unwrap());
+    app.wait_for_saves();
+    assert!(!history.exists());
+    app.open_path(&path);
+    assert!(app.run_action(Action::Save));
+    app.run_source_edit(Command::Paste("Second ".into()));
+    assert!(app.run_action(Action::Save));
+    app.wait_for_saves();
+    assert_eq!(list_snapshots(&history, &path).len(), 2);
+    app.run_source_edit(Command::Paste("Draft ".into()));
+    let before = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(app.run_action(Action::LocalHistory));
+    assert_eq!(app.overlays.picker.hits.len(), 2);
+    app.overlays.picker.selected = 1;
+    app.history.local_history_root = Some(path.clone());
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        before
+    );
+    app.history.local_history_root = Some(history.clone());
+    app.picker_accept();
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "First\n"
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"Second First\n");
+    let protection = list_snapshots(&history, &path);
+    assert_eq!(fs::read_to_string(&protection[0].path).unwrap(), before);
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        before
+    );
+    assert!(!history.join("objects").exists());
+    assert!(!history.join("workspaces").exists());
+}
+
+#[test]
+fn disabled_review_does_not_fall_back_to_an_existing_parent_baseline() {
+    use crate::app::workspace::local_history::list_snapshots;
+    use plinth_config::review::ReviewStore;
+    use std::fs;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = plinth_config::files::canonicalize(tmp.path()).unwrap();
+    let root = parent.join("notes");
+    let history = parent.join("history");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    let path = root.join("nested/report.md");
+    fs::write(&path, "Original\n").unwrap();
+    let store = ReviewStore::open_at(&history, &root).unwrap();
+    store.reconcile(None).unwrap();
+    store.before_edit(&path, "Earlier\n").unwrap();
+    let meta = fs::read_dir(history.join("workspaces"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let baseline = fs::read(meta.join("baseline.json")).unwrap();
+    let revisions = store.revisions(&path).unwrap();
+    let mut app = blank_app(false);
+    app.history.local_history_root = Some(history.clone());
+    app.open_path(&path);
+    app.run_source_edit(Command::Paste("More ".into()));
+    assert!(app.run_action(Action::Save));
+    app.wait_for_saves();
+    assert!(app.run_action(Action::LocalHistory));
+    let entries = app.overlays.picker.history_entries();
+    assert!(entries.iter().any(|e| e.preview == "Earlier"));
+    assert!(entries.iter().any(|e| e.preview == "More Original"));
+    app.close_picker();
+    app.close_tab(app.editor.active.unwrap());
+    app.wait_for_saves();
+    assert_eq!(fs::read(meta.join("baseline.json")).unwrap(), baseline);
+    assert_eq!(fs::read_dir(history.join("workspaces")).unwrap().count(), 1);
+    assert_eq!(list_snapshots(&history, &path).len(), 1);
+    assert_eq!(store.revisions(&path).unwrap(), revisions);
 }

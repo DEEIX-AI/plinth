@@ -47,9 +47,11 @@ Recovery copies, discarded drafts and local history can contain note text. Works
 
 ### Workspace history
 
-When you open a local workspace, Plinth builds a baseline of eligible text files in the background. This lets you review edits from other apps, even for notes you haven't opened individually. The history folder can contain file names, previous text and unsaved drafts. It lives under the app's data directory, which on Linux defaults to `~/.local/share/plinth/history`.
+Workspace tracking is off by default. Opening a folder or browsing history does not start a review scan or import older snapshots. Normal saves, conflict protection and recovery copies still work.
 
-Adding an archive leaves pending changes open for review. Restoring a revision first keeps a local copy of the current draft. Opening history also imports older snapshots without removing them, so an older client can still read its own snapshots after a rollback. It cannot read newer archives.
+Choose **Workspace history → Start workspace tracking** to track a local folder on this device. Plinth uses the current saved Markdown files as a starting point. It skips hidden and ignored files, symlinks and nested Git repositories. File names and previous text are stored under `history` in the app data directory (on Linux, `~/.local/share/plinth/history` by default). Stopping clears pending reviews and retains existing history. Restarting uses a fresh starting point.
+
+A manual workspace archive covers saved files in the tracked scope. It leaves pending reviews open. Plinth does not archive the workspace on idle or exit. Restoring an earlier revision protects the current draft locally first. Old snapshots remain readable without conversion.
 
 The history panel can read local Git revisions. It does not stage, commit or push files. Keep a separate backup if you need to recover from device loss.
 

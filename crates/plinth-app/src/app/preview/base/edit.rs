@@ -675,10 +675,7 @@ impl App {
                 if original.text.contains("\r\n") {
                     updated = updated.replace('\n', "\r\n");
                 }
-                let history = note_io::BatchHistory::open(
-                    owner.as_deref().or_else(|| note_path.parent()),
-                    self.history.local_history_root.as_deref(),
-                );
+                let history = self.batch_history(owner.as_deref().or_else(|| note_path.parent()));
                 if let Err(error) =
                     original.write_if_unchanged(note_path, &updated, &history, |_| Ok(()))
                 {

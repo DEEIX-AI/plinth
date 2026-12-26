@@ -75,7 +75,9 @@ impl LoadedNote {
             ..SaveOptions::default()
         };
         fs::save(path, &options, |out| out.write_all(&encoded)).map_err(std::io::Error::other)?;
-        history.saved(path, &self.text, next_text, self.encoding);
+        if snapshot.tracks() {
+            history.saved(path, &self.text, next_text, self.encoding);
+        }
         Ok(())
     }
 }
@@ -243,40 +245,67 @@ pub(super) fn with_bom(text: &str, encoding: Encoding) -> std::borrow::Cow<'_, s
 #[cfg(not(target_arch = "wasm32"))]
 mod batch_imp {
     use super::*;
+    use crate::app::workspace::local_history;
+    use plinth_config::review::ReviewStore;
+    use std::path::PathBuf;
 
-    #[derive(Debug)]
-    pub(crate) struct BatchCopy {
-        pub(super) inner: plinth_config::review::PreWriteCopy,
+    pub(super) enum BatchCopy {
+        Local(local_history::Snapshot),
+        Review(plinth_config::review::PreWriteCopy),
     }
 
     impl BatchCopy {
+        pub(super) fn tracks(&self) -> bool {
+            matches!(self, Self::Review(_))
+        }
+
         pub(super) fn verify(&self) -> io::Result<()> {
-            self.inner.verify()
+            match self {
+                Self::Local(copy) => copy.verify(),
+                Self::Review(copy) => copy.verify(),
+            }
         }
     }
 
-    /// Reuse one workspace binding for a batch of closed files. The preimage
-    /// belongs in history even when the file uses a legacy disk encoding.
+    /// 未开启审阅时仅保留原有的写前恢复副本。已开启时复用本批所属工作区的授权。
     pub(crate) struct BatchHistory {
-        pub(crate) store: Option<plinth_config::review::ReviewStore>,
+        pub(super) store: Option<ReviewStore>,
+        pub(super) local_root: Option<PathBuf>,
     }
 
     impl BatchHistory {
-        pub(crate) fn open(workspace: Option<&Path>, root: Option<&Path>) -> Self {
+        pub(super) fn local(workspace: Option<&Path>, root: Option<PathBuf>) -> Self {
+            let local_root = root.filter(|root| {
+                workspace.is_some_and(|ws| {
+                    !plinth_backend::is_remote(ws)
+                        && plinth_config::local_history::validate_root(root, ws).is_ok()
+                })
+            });
             Self {
-                store: workspace.and_then(|ws| {
-                    use plinth_config::review::ReviewStore;
-                    match root {
-                        Some(root) => ReviewStore::open_at(root, ws),
-                        None => ReviewStore::open(ws),
-                    }
-                    .ok()
-                }),
+                store: None,
+                local_root,
             }
         }
 
-        pub(crate) fn deleted(&self, path: &Path) {
-            if let Some(store) = &self.store {
+        pub(super) fn tracked(store: ReviewStore) -> Self {
+            Self {
+                store: Some(store),
+                local_root: None,
+            }
+        }
+
+        pub(crate) fn for_cli(workspace: &Path, local_root: Option<PathBuf>) -> Self {
+            // The CLI checked this directory before migrating old snapshots.
+            Self {
+                store: ReviewStore::open_tracked(workspace).ok().flatten(),
+                local_root,
+            }
+        }
+
+        pub(crate) fn deleted(&self, workspace: &Path, path: &Path) {
+            if let Some(store) = &self.store
+                && store.workspace() == workspace
+            {
                 let _ = store.deleted(path);
             }
         }
@@ -298,12 +327,16 @@ mod batch_imp {
         ) -> io::Result<BatchCopy> {
             use plinth_backend::fs;
 
-            let unavailable = || io::Error::other(t!("workspace-history-unavailable"));
-            let store = self.store.as_ref().ok_or_else(unavailable)?;
             if text.len() as u64 > plinth_editor::LARGE_FILE {
                 return Err(history_error(io::ErrorKind::FileTooLarge.into()));
             }
-            let utf8 = with_bom(text, encoding);
+            // 旧版 .snap 只保存解码后的正文，BOM 与其他编码一样通过 .original 恢复。
+            let store = self.store.as_ref().filter(|s| s.includes_document(path));
+            let utf8 = if store.is_some() {
+                with_bom(text, encoding)
+            } else {
+                text.into()
+            };
             let mut raw = Vec::new();
             let raw_original = if FileRevision::of(utf8.as_bytes()) == revision {
                 None
@@ -318,10 +351,21 @@ mod batch_imp {
                 }
                 Some(raw.as_slice())
             };
-            store
-                .before_edit_copy(path, &utf8, raw_original)
-                .map(|inner| BatchCopy { inner })
-                .map_err(history_error)
+            if let Some(store) = store {
+                store
+                    .before_edit_copy(path, &utf8, raw_original)
+                    .map(BatchCopy::Review)
+            } else {
+                let root = self
+                    .local_root
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other(t!("workspace-history-unavailable")))?;
+                let now_ms = local_history::snapshot_time();
+                let original = raw_original.map(|bytes| (bytes, revision));
+                local_history::store_snapshot(root, path, utf8.as_bytes(), original, now_ms)
+                    .map(BatchCopy::Local)
+            }
+            .map_err(history_error)
         }
 
         pub(super) fn saved(&self, path: &Path, before: &str, after: &str, encoding: Encoding) {
@@ -346,6 +390,10 @@ mod batch_imp {
     pub(crate) struct BatchCopy;
 
     impl BatchCopy {
+        pub(super) fn tracks(&self) -> bool {
+            false
+        }
+
         pub(super) fn verify(&self) -> io::Result<()> {
             Ok(())
         }
@@ -354,10 +402,13 @@ mod batch_imp {
     pub(crate) struct BatchHistory;
 
     impl BatchHistory {
-        pub(crate) fn open(_workspace: Option<&Path>, _root: Option<&Path>) -> Self {
+        pub(super) fn local(_workspace: Option<&Path>, _root: Option<std::path::PathBuf>) -> Self {
             Self
         }
-        pub(crate) fn deleted(&self, _path: &Path) {}
+        pub(crate) fn for_cli(_workspace: &Path, _root: Option<std::path::PathBuf>) -> Self {
+            Self
+        }
+        pub(crate) fn deleted(&self, _workspace: &Path, _path: &Path) {}
         pub(crate) fn relocated(&self, _from: &Path, _to: &Path) -> io::Result<()> {
             Ok(())
         }
@@ -379,7 +430,38 @@ mod batch_imp {
     }
 }
 
-pub(crate) use batch_imp::{BatchCopy, BatchHistory};
+use batch_imp::BatchCopy;
+pub(crate) use batch_imp::BatchHistory;
+
+impl crate::app::App {
+    /// 删除只需同步已授权的审阅记录，无需创建任何恢复目录。
+    pub(in crate::app) fn tracked_batch(&self, workspace: &Path) -> Option<BatchHistory> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.review_tracking_store(workspace)
+                .filter(|store| store.workspace() == workspace)
+                .cloned()
+                .map(BatchHistory::tracked)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = workspace;
+            None
+        }
+    }
+
+    pub(in crate::app) fn batch_history(&self, workspace: Option<&Path>) -> BatchHistory {
+        let local = BatchHistory::local(workspace, self.local_history_root());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(tracked) = workspace.and_then(|ws| self.tracked_batch(ws)) {
+            return BatchHistory {
+                local_root: local.local_root,
+                ..tracked
+            };
+        }
+        local
+    }
+}
 
 /// 替换未打开文件中的匹配：在真正落盘前写入本地版本历史快照，并在最终发布时复核副本。
 ///
@@ -415,7 +497,9 @@ pub(crate) fn replace_in_closed_file(
             .before(path, &before, doc.encoding, revision)
             .map_err(|e| e.to_string())?;
         publish_closed_replacement(&mut doc, path, &snapshot).map_err(|e| e.to_string())?;
-        if let Some(after) = doc.text().rope() {
+        if snapshot.tracks()
+            && let Some(after) = doc.text().rope()
+        {
             history.saved(path, &before, &after.to_string(), doc.encoding);
         }
     }
@@ -440,15 +524,14 @@ fn publish_closed_replacement(
 pub(crate) fn replace_in_closed_file_locked(
     path: &Path,
     workspace_root: Option<&Path>,
-    history_root: Option<&Path>,
+    history: &BatchHistory,
     query: &Query,
     replacement: &str,
     matches: &[LineMatch],
     source: SearchVersion,
 ) -> Result<usize, String> {
     let _lock = acquire_path_write_lock(workspace_root, path)?;
-    let history = BatchHistory::open(workspace_root, history_root);
-    replace_in_closed_file(path, &history, query, replacement, matches, source)
+    replace_in_closed_file(path, history, query, replacement, matches, source)
 }
 
 #[cfg(test)]
@@ -491,21 +574,14 @@ mod tests {
         let path = root.join("note.md");
         std::fs::write(&path, "before").unwrap();
         let note = read_complete_note(&path).unwrap();
-        let batch = BatchHistory::open(Some(&root), Some(&history));
+        let store = plinth_config::review::ReviewStore::open_at(&history, &root).unwrap();
+        let batch = BatchHistory::tracked(store.clone());
         std::fs::rename(&path, root.join("earlier.md")).unwrap();
         std::fs::write(&path, "before").unwrap();
         let result = note.write_if_unchanged(&path, "after", &batch, |_| Ok(()));
         assert_eq!(std::fs::read(&path).unwrap(), b"before");
         assert!(result.is_err());
-        assert!(
-            batch
-                .store
-                .as_ref()
-                .unwrap()
-                .revisions(&path)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(store.revisions(&path).unwrap().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -561,13 +637,109 @@ mod tests {
     }
 
     #[test]
+    fn untracked_batch_rechecks_both_local_copies_before_publish() {
+        let dir = temp_dir("untracked-recheck");
+        let ws = dir.join("ws");
+        std::fs::create_dir(&ws).unwrap();
+        let root = dir.join("local-history");
+        let batch = BatchHistory::local(Some(&ws), Some(root.clone()));
+        let text = "hello\r\n你好\n";
+        let bytes = plinth_editor::encoding::encode(text, Encoding::Utf8Bom).unwrap();
+        for ext in ["snap", "original"] {
+            let path = ws.join(format!("{ext}.md"));
+            std::fs::write(&path, &bytes).unwrap();
+            let note = read_complete_note(&path).unwrap();
+            let bucket = plinth_config::local_history::snapshot_dir(&root, &path);
+            let moved = dir.join(ext);
+            let result = note.write_if_unchanged(&path, "edited", &batch, |_| {
+                if bucket.exists() {
+                    for entry in std::fs::read_dir(&bucket)? {
+                        let copy = entry?.path();
+                        if copy.extension().is_some_and(|e| e == ext) {
+                            std::fs::rename(copy, &moved)?;
+                        }
+                    }
+                }
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let expected = if ext == "snap" {
+                text.as_bytes()
+            } else {
+                &bytes
+            };
+            assert_eq!(std::fs::read(moved).unwrap(), expected);
+        }
+        assert!(!root.join("workspaces").exists());
+        assert!(!root.join("objects").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tracked_batch_uses_local_recovery_for_files_outside_review_scope() {
+        let dir = temp_dir("mixed-batch");
+        let ws = dir.join("ws");
+        std::fs::create_dir(&ws).unwrap();
+        let local = dir.join("local-history");
+        let note = ws.join("included.md");
+        let other = ws.join("excluded.txt");
+        for file in [&note, &other] {
+            std::fs::write(file, "original").unwrap();
+        }
+        // An existing pre-opt-in baseline must not implicitly authorize CLI edits.
+        let binding = plinth_config::review::ReviewStore::open(&ws).unwrap();
+        binding.reconcile(None).unwrap();
+        // The legacy scan already recorded both files. Switching to a smaller
+        // scope must preserve those versions without recording new ones for .txt.
+        let prior_other = binding.revisions(&other).unwrap();
+        let prior_note = binding.revisions(&note).unwrap();
+        assert!(!prior_other.is_empty());
+        let open = || BatchHistory::for_cli(&ws, Some(local.clone()));
+        assert!(open().store.is_none());
+        let store = binding.start_tracking(None).unwrap();
+        let batch = open();
+        for file in [&note, &other] {
+            read_complete_note(file)
+                .unwrap()
+                .write_if_unchanged(file, "edited", &batch, |_| Ok(()))
+                .unwrap();
+        }
+        let copies = crate::app::workspace::local_history::list_snapshots(&local, &other);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(std::fs::read(&copies[0].path).unwrap(), b"original");
+        assert!(!plinth_config::local_history::snapshot_dir(&local, &note).exists());
+        assert_eq!(store.revisions(&other).unwrap(), prior_other);
+        assert!(store.revisions(&note).unwrap().len() > prior_note.len());
+        assert!(store.reconcile(None).unwrap().changes.is_empty());
+        let revisions = store.revisions(&note).unwrap();
+        store.stop_tracking().unwrap();
+        let changed = read_complete_note(&note).unwrap();
+        assert!(
+            changed
+                .write_if_unchanged(&note, "late", &batch, |_| Ok(()))
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&note).unwrap(), b"edited");
+        let stopped = open();
+        assert!(stopped.store.is_none());
+        changed
+            .write_if_unchanged(&note, "local", &stopped, |_| Ok(()))
+            .unwrap();
+        assert_eq!(binding.revisions(&note).unwrap(), revisions);
+        let copies = crate::app::workspace::local_history::list_snapshots(&local, &note);
+        assert_eq!(std::fs::read(&copies[0].path).unwrap(), b"edited");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn acceptance_batch_keeps_identical_text_with_distinct_disk_encodings() {
         let dir = temp_dir("batch-encodings");
         let ws = dir.join("ws");
         std::fs::create_dir(&ws).unwrap();
         let root = dir.join("history");
-        let batch = BatchHistory::open(Some(&ws), Some(&root));
-        let store = batch.store.as_ref().unwrap();
+        let store = plinth_config::review::ReviewStore::open_at(&root, &ws).unwrap();
+        let batch = BatchHistory::tracked(store.clone());
         let note = ws.join("note.md");
         let text = "hello\r\n中文正文引用与上下文，确保编码探测器准确识别中文编码\n";
         let mut versions = Vec::new();
@@ -608,8 +780,8 @@ mod tests {
         let ws = dir.join("ws");
         std::fs::create_dir(&ws).unwrap();
         let root = dir.join("history");
-        let batch = BatchHistory::open(Some(&ws), Some(&root));
-        let store = batch.store.as_ref().unwrap();
+        let store = plinth_config::review::ReviewStore::open_at(&root, &ws).unwrap();
+        let batch = BatchHistory::tracked(store.clone());
         let note = ws.join("note.md");
         let original = "hello\r\nworld\n";
         std::fs::write(&note, original).unwrap();
@@ -641,7 +813,8 @@ mod tests {
         let ws = dir.join("ws");
         std::fs::create_dir(&ws).unwrap();
         let root = dir.join("history");
-        let batch = BatchHistory::open(Some(&ws), Some(&root));
+        let store = plinth_config::review::ReviewStore::open_at(&root, &ws).unwrap();
+        let batch = BatchHistory::tracked(store);
         let note = ws.join("note.md");
         let text = "hello\r\n你好\n";
         let original = plinth_editor::encoding::encode(text, Encoding::Utf16Le).unwrap();
@@ -671,7 +844,8 @@ mod tests {
         let ws = dir.join("ws");
         std::fs::create_dir(&ws).unwrap();
         let root = dir.join("history");
-        let batch = BatchHistory::open(Some(&ws), Some(&root));
+        let store = plinth_config::review::ReviewStore::open_at(&root, &ws).unwrap();
+        let batch = BatchHistory::tracked(store);
         let note = ws.join("note.md");
         let text = "hello\r\n";
         let original = plinth_editor::encoding::encode(text, Encoding::Utf8Bom).unwrap();
@@ -681,7 +855,10 @@ mod tests {
         let snapshot = batch
             .before(&note, text, Encoding::Utf8Bom, doc.disk_revision().unwrap())
             .unwrap();
-        let raw = snapshot.inner.text_path().to_path_buf();
+        let BatchCopy::Review(copy) = &snapshot else {
+            panic!("expected a review copy");
+        };
+        let raw = copy.text_path().to_path_buf();
         let stamp = raw.metadata().unwrap().modified().unwrap();
         std::fs::rename(&raw, dir.join("old")).unwrap();
         std::fs::write(&raw, &original).unwrap();
@@ -717,8 +894,8 @@ mod tests {
             case_sensitive: true,
             ..Query::default()
         };
-        let batch = BatchHistory::open(Some(&ws), Some(&history));
-        let store = batch.store.as_ref().unwrap();
+        let store = plinth_config::review::ReviewStore::open_at(&history, &ws).unwrap();
+        let batch = BatchHistory::tracked(store.clone());
         let hit = LineMatch {
             line: 0,
             cols: 0..5,
@@ -727,6 +904,7 @@ mod tests {
             multiline_digest: None,
         };
         for (name, encoding, body) in [
+            ("short", Encoding::Utf8, "text".to_string()),
             ("large", Encoding::Utf8, "x".repeat(2 << 20)),
             ("bom", Encoding::Utf8Bom, "你好".to_string()),
             ("utf16", Encoding::Utf16Le, "你好".to_string()),
@@ -752,6 +930,13 @@ mod tests {
                 Ok(1)
             );
             let snaps = store.revisions(&note).unwrap();
+            if name == "short" {
+                assert_eq!(snaps.len(), 2);
+                assert_eq!(
+                    store.text(&snaps[0].hash).unwrap(),
+                    before.replace("hello", "hi")
+                );
+            }
             assert_eq!(
                 store
                     .text(&snaps.last().unwrap().hash)
@@ -779,8 +964,8 @@ mod tests {
         let file = ws.join("note.md");
         std::fs::write(&file, "body").unwrap();
         let root = dir.join("history");
-        let batch = BatchHistory::open(Some(&ws), Some(&root));
-        let store = batch.store.as_ref().unwrap();
+        let store = plinth_config::review::ReviewStore::open_at(&root, &ws).unwrap();
+        let batch = BatchHistory::tracked(store.clone());
         for _ in 0..2 {
             batch
                 .before(&file, "body", Encoding::Utf8, FileRevision::of(b"body"))
@@ -803,18 +988,13 @@ mod tests {
             assert_eq!(std::fs::read(&file).unwrap(), b"body");
         }
         let oversized = "a".repeat(plinth_editor::LARGE_FILE as usize + 1);
-        assert_eq!(
-            batch
-                .before(
-                    &file,
-                    &oversized,
-                    Encoding::Utf8,
-                    FileRevision::of(oversized.as_bytes()),
-                )
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::FileTooLarge
+        let result = batch.before(
+            &file,
+            &oversized,
+            Encoding::Utf8,
+            FileRevision::of(oversized.as_bytes()),
         );
+        assert!(matches!(result, Err(e) if e.kind() == io::ErrorKind::FileTooLarge));
         assert!(
             batch
                 .before(
@@ -854,56 +1034,29 @@ mod tests {
         let source = SearchVersion::Disk(FileRevision::of(b"hello world\n"));
         let layout = plinth_config::WorkspaceLayout::new(&ws);
         let held = layout.try_acquire_lock().unwrap().unwrap();
-        let locked_err = replace_in_closed_file_locked(
-            &note,
-            Some(&ws),
-            Some(&history),
-            &query,
-            "hi",
-            &matches,
-            source,
-        )
-        .unwrap_err();
+        let batch = BatchHistory::local(Some(&ws), Some(history.clone()));
+        let replace = |history: &BatchHistory| {
+            replace_in_closed_file_locked(&note, Some(&ws), history, &query, "hi", &matches, source)
+        };
+        let locked_err = replace(&batch).unwrap_err();
         assert!(!locked_err.is_empty());
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
         assert!(!history.exists());
         drop(held);
 
         std::fs::write(&history, "blocked").unwrap();
-        for owner in [None, Some(ws.as_path())] {
-            let batch = BatchHistory::open(owner, Some(&history));
-            assert!(replace_in_closed_file(&note, &batch, &query, "hi", &matches, source).is_err());
-            assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
-        }
+        assert!(replace(&batch).is_err());
         std::fs::remove_file(&history).unwrap();
+        assert!(replace(&BatchHistory::local(None, Some(history.clone()))).is_err());
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "hello world\n");
 
-        let batch = BatchHistory::open(Some(&ws), Some(&history));
-        batch
-            .before(
-                &note,
-                "hello world\n",
-                Encoding::Utf8,
-                FileRevision::of(b"hello world\n"),
-            )
-            .unwrap();
-        let replaced = replace_in_closed_file_locked(
-            &note,
-            Some(&ws),
-            Some(&history),
-            &query,
-            "hi",
-            &matches,
-            source,
-        )
-        .unwrap();
-        assert_eq!(replaced, 1);
+        assert_eq!(replace(&batch), Ok(1));
         assert_eq!(std::fs::read_to_string(&note).unwrap(), "hi world\n");
-
-        let store = plinth_config::review::ReviewStore::open_at(&history, &ws).unwrap();
-        let versions = store.revisions(&note).unwrap();
-        assert_eq!(versions.len(), 2);
-        assert_eq!(store.text(&versions[1].hash).unwrap(), "hello world\n");
-        assert_eq!(store.text(&versions[0].hash).unwrap(), "hi world\n");
+        let saved = crate::app::workspace::local_history::list_snapshots(&history, &note);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(std::fs::read(&saved[0].path).unwrap(), b"hello world\n");
+        assert!(!history.join("workspaces").exists());
+        assert!(!history.join("objects").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

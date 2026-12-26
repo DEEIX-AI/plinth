@@ -71,7 +71,7 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
         return;
     }
     let p = app.palette.clone();
-    let theme = p.cpui_theme().clone();
+    let theme = *p.cpui_theme();
     let side_bg = workspace_sidebar_bg(app);
     let translucent = sidebar_backdrop_translucent(app);
     let floating = app.panels.right_sidebar.peek && !app.right_sidebar_open();

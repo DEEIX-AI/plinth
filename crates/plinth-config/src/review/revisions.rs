@@ -312,7 +312,6 @@ impl ReviewStore {
         paths: Vec<(String, String)>,
         transfers: Vec<(String, String)>,
         baseline: Option<Baseline>,
-        reviewed: bool,
     ) -> io::Result<()> {
         let mut moves = self.moves()?;
         moves.entries.extend(paths);
@@ -323,17 +322,13 @@ impl ReviewStore {
             index.path = to;
             indexes.push((from, index));
         }
-        let reviewed = if reviewed {
-            let tree = &baseline.as_ref().ok_or(ErrorKind::InvalidData)?.observed;
-            Some(self.make_manifest(tree, RevisionKind::Reviewed, None, moves.entries.len())?)
-        } else {
-            None
-        };
         let plan = PendingMoves {
             moves,
             transfers: indexes,
             baseline,
-            reviewed,
+            // Older interrupted transactions may carry an automatic archive.
+            // Finish those on recovery, but never enqueue one for a new review.
+            reviewed: None,
         };
         write(&self.dir.join("pending-moves.json"), &plan)?;
         self.apply_moves(plan)
@@ -433,6 +428,14 @@ impl ReviewStore {
         })
     }
 
+    /// Protect just the draft about to be replaced, including its unsaved edits.
+    ///
+    /// # Errors
+    /// Fails if the current draft cannot be stored and verified.
+    pub fn protect_document(&self, file: &Path, draft: &str) -> io::Result<()> {
+        self.archive(None, Some((file, draft)))
+    }
+
     /// Record an immutable workspace manifest. The draft override is mandatory for a
     /// pre-restore archive and deliberately does not change the review baseline.
     ///
@@ -446,11 +449,13 @@ impl ReviewStore {
         };
         let _lock = self.lock()?;
         let name = self.relative(file).ok_or(ErrorKind::InvalidInput)?;
-        let mut tree = if let Some(state) = self.baseline()? {
-            self.scan(&state.observed)?
-        } else {
-            Tree::new()
-        };
+        if self
+            .scope()
+            .is_some_and(|mut scope| !scope.includes(self.workspace(), &name))
+        {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        let mut tree = Tree::new();
         let hash = self.put_object(text, true)?;
         tree.insert(name, scan::FileState::draft(hash, text.len()));
         self.manifest(&tree, RevisionKind::BeforeRestore, note)
@@ -514,14 +519,13 @@ impl ReviewStore {
     /// Rejects invalid paths, corrupt indexes and unsupported schemas.
     pub fn revisions(&self, file: &Path) -> io::Result<Vec<LocalRevision>> {
         let name = self.relative(file).ok_or(ErrorKind::InvalidInput)?;
-        let _lock = self.lock()?;
+        let _lock = self.read_lock()?;
         let absolute = self.workspace().join(&name);
         let mut items = self.local_revisions(&name)?;
         // Standalone windows used to bind to the immediate parent. Read only
         // already-existing, identity-checked ancestors of this exact file.
         for other in self.ancestors_of(&absolute)? {
             if let Some(key) = other.relative(&absolute) {
-                other.recover_moves()?;
                 items.extend(other.local_revisions(&key)?);
             }
         }
@@ -619,7 +623,7 @@ impl ReviewStore {
     /// # Errors
     /// Returns I/O or index errors.
     pub fn archives(&self, query: &str) -> io::Result<Vec<ArchiveSummary>> {
-        let _lock = self.lock()?;
+        let _lock = self.read_lock()?;
         let query = query.trim().to_lowercase();
         let mut result = Vec::new();
         for path in self.milestones()? {
@@ -658,7 +662,7 @@ impl ReviewStore {
     /// # Errors
     /// Missing or malformed manifests are rejected.
     pub fn archive_files(&self, timestamp_ms: u64) -> io::Result<Vec<(String, String)>> {
-        let _lock = self.lock()?;
+        let _lock = self.read_lock()?;
         let path = self
             .dir
             .join("milestones")

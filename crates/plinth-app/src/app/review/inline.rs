@@ -162,6 +162,7 @@ impl App {
         }
         let c = s.current(doc)?;
         if c.whole_file
+            || c.before.is_none()
             || c.protected
             || s.snapshot.endings_only.contains(&c.path)
             || c.after.is_none()

@@ -394,18 +394,17 @@ fn inline_new_file_requires_trash_confirmation() {
     app.set_preview_mode(plinth_editor::PreviewMode::Preview);
     app.trash = |file| fs::rename(file, file.parent().unwrap().parent().unwrap().join("Trash"));
     settle(&mut app);
-    assert!(app.visible_hunk().unwrap().old.is_empty());
-    let inline = &app.history.changes.inline;
-    assert_eq!(inline.cards[0].runs.len(), 3);
-    assert!(inline.geometry[0].1.is_some());
-    shoot(&mut app, "inline-new");
-    click_target(&mut app, Review::RestoreHunk);
-    assert!(path.exists());
     assert!(app.visible_hunk().is_none());
+    assert!(app.history.changes.inline.nav.is_none());
+    app.press_review(Review::RestoreHunk);
+    assert!(app.overlays.alert.is_none());
+    shoot(&mut app, "inline-new");
+    hit(&mut app, Review::Restore);
+    assert!(path.exists());
     answer(&mut app, 1);
     assert!(path.exists());
     settle(&mut app);
-    click_target(&mut app, Review::RestoreHunk);
+    hit(&mut app, Review::Restore);
     answer(&mut app, 0);
     assert!(!path.exists());
     assert_eq!(

@@ -55,17 +55,15 @@ fn attached_base_property_respects_lock_encoding_and_history() {
         plinth_editor::encoding::decode_unknown(&std::fs::read(&path).unwrap());
     assert_eq!(actual_encoding, encoding);
     assert!(updated.contains("ready") && updated.ends_with("正文\r\n"));
-    let store = app.review_store(&path).unwrap();
-    assert_eq!(store.workspace(), b);
-    let versions = store.revisions(&path).unwrap();
-    assert_eq!(versions.len(), 1);
-    assert_eq!(store.text(&versions[0].hash).unwrap(), before);
-    let raw_hash = plinth_config::sha256_hex(&bytes);
-    let raw_copy = history
-        .join("originals")
-        .join(&raw_hash[..2])
-        .join(&raw_hash[2..]);
-    assert_eq!(std::fs::read(raw_copy).unwrap(), bytes);
+    let snapshots = crate::app::workspace::local_history::list_snapshots(&history, &path);
+    assert_eq!(snapshots.len(), 1);
+    let saved = &snapshots[0];
+    assert_eq!(std::fs::read_to_string(&saved.path).unwrap(), before);
+    let digest = plinth_editor::FileRevision::of(&bytes).hex();
+    let original = saved.path.with_extension(format!("{digest}.original"));
+    assert_eq!(std::fs::read(original).unwrap(), bytes);
+    assert!(!history.join("workspaces").exists());
+    assert!(!history.join("objects").exists());
 }
 
 #[test]
@@ -170,6 +168,8 @@ fn incomplete_backlinks_remain_unknown_until_the_omitted_note_is_read() {
 #[test]
 fn attached_tree_operations_lock_source_destination_and_trash() {
     let (mut app, a, b) = attached_workspace("tree-owner");
+    let history = b.parent().unwrap().join("private-history");
+    app.history.local_history_root = Some(history.clone());
     let from = b.join("old.md");
     std::fs::write(&from, "old").unwrap();
     let lock = plinth_config::WorkspaceLayout::new(&b)
@@ -190,11 +190,18 @@ fn attached_tree_operations_lock_source_destination_and_trash() {
     app.ask_delete_all(vec![a.join("note.md"), b.join("note.md")], false);
     assert!(a.join(".trash/note.md").exists());
     assert!(b.join("note.md").exists());
+    assert!(!history.exists());
     drop(lock);
+    let bucket = plinth_config::local_history::snapshot_dir(&history, &from);
+    std::fs::create_dir_all(&bucket).unwrap();
+    std::fs::write(bucket.join("1.snap"), "prior").unwrap();
     app.submit_rename(&from, "new.md");
     assert!(b.join("new.md").exists());
     app.move_entries(&[to_move], &b);
     assert!(b.join("move.md").exists());
+    let moved = plinth_config::local_history::snapshot_dir(&history, &b.join("new.md"));
+    assert_eq!(std::fs::read(moved.join("1.snap")).unwrap(), b"prior");
+    assert!(!bucket.exists() && !history.join("workspaces").exists());
 }
 
 #[test]

@@ -99,6 +99,9 @@ mod imp {
     }
 
     impl App {
+        pub(crate) fn review_enabled_for(&self, _path: &Path) -> bool {
+            false
+        }
         pub(in crate::app) fn reset_review_for_root(&mut self, _root: Option<&Path>) {}
         pub(in crate::app) fn poll_review(&mut self) {}
         pub(in crate::app) fn press_review(&mut self, _action: Action) {}

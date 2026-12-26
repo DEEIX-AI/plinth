@@ -83,6 +83,8 @@ pub enum WorkspaceEvent {
         allow(dead_code, reason = "desktop-only; not constructed on wasm32")
     )]
     ReviewConfirm(Box<crate::app::review::Ticket>),
+    #[cfg(not(target_arch = "wasm32"))]
+    ReviewTracking(Box<plinth_config::review::TrackingRequest>, bool),
 }
 
 impl From<WorkspaceEvent> for UserEvent {
@@ -105,6 +107,10 @@ impl App {
             WorkspaceEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             WorkspaceEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            WorkspaceEvent::ReviewTracking(request, enable) => {
+                self.set_review_tracking(&request, enable)
+            }
             WorkspaceEvent::ReviewConfirm(ticket) => self.execute_decision(&ticket),
         }
     }

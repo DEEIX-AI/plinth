@@ -6,6 +6,9 @@ mod baseline;
 mod gc;
 mod revisions;
 mod scan;
+mod scope;
+mod tracking;
+pub use tracking::TrackingRequest;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -212,6 +215,9 @@ pub struct ReviewStore {
     root: PathBuf,
     dir: PathBuf,
     identity: (Option<u64>, Option<u64>, Option<u64>),
+    // A live tracking handle must still belong to the same opt-in period under the lock.
+    generation: Option<u64>,
+    read_only: bool,
 }
 
 impl ReviewStore {
@@ -233,29 +239,10 @@ impl ReviewStore {
         }
         let layout = WorkspaceLayout::new(files::canonicalize(workspace)?);
         let mut meta = Workspace::new(layout.root())?;
-        // The history directory may not exist yet. Resolve the nearest existing
-        // parent first so an alias cannot send even the initial mkdir into a note tree.
-        let check_root = |path: &Path| {
-            if path.starts_with(layout.root()) {
-                Err(invalid("history must be outside the workspace"))
-            } else {
-                Ok(())
-            }
-        };
-        check_root(root)?;
-        for ancestor in root.ancestors() {
-            match files::canonicalize(ancestor) {
-                Ok(path) => {
-                    check_root(&path)?;
-                    break;
-                }
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
-            }
-        }
+        crate::local_history::validate_root(root, layout.root())?;
         directory(root)?;
         let root = files::canonicalize(root)?;
-        check_root(&root)?;
+        crate::local_history::validate_root(&root, layout.root())?;
         let spaces = root.join("workspaces");
         let dir = spaces.join(layout.workspace_id());
         let store = Self {
@@ -263,6 +250,8 @@ impl ReviewStore {
             root,
             dir,
             identity: meta.identity(),
+            generation: None,
+            read_only: false,
         };
         let _lock = store.storage_lock()?;
         directory(&spaces)?;
@@ -333,6 +322,8 @@ impl ReviewStore {
                     root: self.root.clone(),
                     dir,
                     identity: meta.identity(),
+                    generation: None,
+                    read_only: false,
                 });
             }
         }
@@ -366,6 +357,15 @@ impl ReviewStore {
     }
 
     pub(crate) fn lock(&self) -> io::Result<WorkspaceLock> {
+        if self.read_only {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        let lock = self.read_lock()?;
+        self.recover_moves()?;
+        Ok(lock)
+    }
+
+    fn read_lock(&self) -> io::Result<WorkspaceLock> {
         let lock = self.storage_lock()?;
         // Long-lived watcher jobs must never write through an obsolete binding.
         if Workspace::new(self.workspace())?.identity() != self.identity
@@ -374,7 +374,9 @@ impl ReviewStore {
         {
             return Err(ErrorKind::WouldBlock.into());
         }
-        self.recover_moves()?;
+        if self.generation.is_some() && !self.is_authorized()? {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         Ok(lock)
     }
 

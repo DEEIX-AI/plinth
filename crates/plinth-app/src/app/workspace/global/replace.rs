@@ -210,13 +210,16 @@ impl App {
         self.panels.global.replace.remember();
 
         let mut tally = ReplaceTally::default();
-        let mut closed = BTreeMap::<_, Vec<_>>::new();
+        let mut closed = BTreeMap::new();
         let mut opened = BTreeMap::<_, Vec<_>>::new();
         for (file, target) in files_left.into_iter().zip(&plan.targets) {
             if let Some((id, _)) = target.document {
                 opened.entry(&target.owner).or_default().push((id, file));
             } else {
-                closed.entry(target.owner.clone()).or_default().push(file);
+                let (_, files) = closed
+                    .entry(target.owner.clone())
+                    .or_insert_with_key(|root| (self.batch_history(Some(root)), Vec::new()));
+                files.push(file);
             }
         }
         for (root, files) in opened {
@@ -241,12 +244,11 @@ impl App {
             return;
         }
 
-        let history_root = self.history.local_history_root.clone();
         let (sender, receiver) = mpsc::channel();
         self.panels.global.replacing = Some((receiver, expected));
         self.spawn_then(BackgroundJob::Replaced, move || {
             // 每组只持有自己的锁，锁冲突仅影响该目录。
-            for (root, files) in closed {
+            for (root, (history, files)) in closed {
                 let _lock = match note_io::acquire_workspace_write_lock(Some(&root)) {
                     Ok(lock) => lock,
                     Err(error) => {
@@ -256,7 +258,6 @@ impl App {
                         continue;
                     }
                 };
-                let history = note_io::BatchHistory::open(Some(&root), history_root.as_deref());
                 for file in files {
                     let result = note_io::replace_in_closed_file(
                         &file.path,
@@ -411,14 +412,14 @@ impl App {
                 ResultRow::More(..) => return,
             }
             self.after_results_changed(index);
-            let history_root = self.history.local_history_root.clone();
+            let history = self.batch_history(Some(&owner));
             let (sender, receiver) = mpsc::channel();
             self.panels.global.row_replacing.push(receiver);
             self.spawn_then(BackgroundJob::Replaced, move || {
                 let result = note_io::replace_in_closed_file_locked(
                     &path,
                     Some(&owner),
-                    history_root.as_deref(),
+                    &history,
                     &query,
                     &replacement,
                     &matches,

@@ -19,8 +19,14 @@ impl App {
         }
         let dest = plinth_editor::canonical_path(to);
         let source = plinth_editor::canonical_source(from, &dest);
-        let local = plinth_config::files::local_history_dir()
-            .map(|root| plinth_config::local_history::relocate(&root, &source, &dest))
+        let local = self
+            .local_history_root()
+            .map(|root| {
+                if let Some(owner) = self.workspace_folder_of(&dest) {
+                    plinth_config::local_history::validate_root(&root, &owner)?;
+                }
+                plinth_config::local_history::relocate(&root, &source, &dest)
+            })
             .transpose()
             .and_then(|_| self.relocate_review_store(&source, &dest));
         if let Err(error) = local {

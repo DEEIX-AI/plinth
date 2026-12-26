@@ -17,6 +17,7 @@ fn setup(name: &str) -> (App, ReviewStore, PathBuf) {
     app.panels.sidebar.legacy_chrome = false;
     app.history.local_history_root = Some(data.clone());
     app.open_path(&root);
+    app.enable_review_for_test(&root);
     let store = ReviewStore::open_at(&data, &root).unwrap();
     (app, store, root)
 }
@@ -414,6 +415,9 @@ fn review_undo_uses_external_contents_even_before_document_reread() {
     app.open_path(&file);
     fs::write(&file, "External").unwrap();
     refresh(&mut app, &store);
+    assert_eq!(app.history.changes.bar.h, 0.0);
+    assert!(app.history.changes.inline.nav.is_none());
+    hit(&mut app, Review::Open(0));
     hit(&mut app, Review::Restore);
     assert_eq!(fs::read_to_string(&file).unwrap(), "Original");
     assert!(app.run_action(Action::Undo));
@@ -577,4 +581,30 @@ fn line_endings_only_offer_file_decisions_without_empty_hunk_navigation() {
     );
     hit(&mut app, Review::Restore);
     assert_eq!(fs::read_to_string(path).unwrap(), "first\r\nsecond\r\n");
+}
+
+#[test]
+fn untracked_workspace_skips_cold_focus_and_watcher_review_jobs() {
+    let parent = plinth_config::files::canonicalize(sample_folder("untracked-large")).unwrap();
+    let root = parent.join("Notes");
+    let data = parent.join("review-data");
+    fs::create_dir_all(&root).unwrap();
+    for i in 0..1000 {
+        fs::write(root.join(format!("Note-{i}.md")), format!("Note {i}")).unwrap();
+    }
+    let mut app = blank_app(false);
+    app.history.local_history_root = Some(data.clone());
+    app.open_path(&root);
+    assert!(!app.review_enabled_for(&root));
+    app.queue_review(root.clone(), None);
+    let changes = plinth_editor::Changes {
+        paths: vec![root.join("Note-0.md")],
+        rescan: true,
+    };
+    app.queue_review(root.clone(), Some(&changes));
+    app.check_disk();
+    app.finish_history_session();
+    assert!(app.review_queue_empty());
+    assert!(app.history.changes.snapshot.store.is_none());
+    assert!(!data.exists());
 }

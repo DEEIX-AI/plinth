@@ -47,6 +47,7 @@ impl Changes {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct Pending {
+    review: bool,
     paths: HashSet<PathBuf>,
     rescan: bool,
     // Wake review without requesting a whole-tree rescan on a commit.
@@ -62,9 +63,10 @@ impl Pending {
     /// 记录发生变化的路径 `paths`（`base` 是打开的目录）。
     fn add_paths(&mut self, base: &Path, paths: impl IntoIterator<Item = PathBuf>) {
         for path in paths {
-            if path
-                .strip_prefix(base)
-                .is_ok_and(|rel| rel == Path::new(".git/HEAD"))
+            if self.review
+                && path
+                    .strip_prefix(base)
+                    .is_ok_and(|rel| rel == Path::new(".git/HEAD"))
             {
                 // Reconcile branch changes even when the tree itself is unchanged.
                 self.rescan = true;
@@ -208,6 +210,13 @@ mod remote {
     }
 }
 
+enum WatchScope {
+    #[cfg(not(target_arch = "wasm32"))]
+    File,
+    Folder,
+    Review,
+}
+
 impl Watcher {
     /// 开始递归监视 `root` 及其所有子目录。
     ///
@@ -217,7 +226,27 @@ impl Watcher {
     ///
     /// 系统无法创建监视器或无法监视该目录时返回错误描述。
     pub fn start(root: &Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Watcher, String> {
-        Self::start_scoped(root, false, wake)
+        Self::start_with_review(root, false, wake)
+    }
+
+    /// Watch Git HEAD and refs only for a workspace with external review enabled.
+    ///
+    /// # Errors
+    /// Reports errors starting the main folder watcher.
+    pub fn start_with_review(
+        root: &Path,
+        review: bool,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Watcher, String> {
+        Self::start_scoped(
+            root,
+            if review {
+                WatchScope::Review
+            } else {
+                WatchScope::Folder
+            },
+            wake,
+        )
     }
 
     /// 只报告指定本地文件的变化。非递归地监听父目录，原子替换后仍能收到通知。
@@ -229,24 +258,29 @@ impl Watcher {
         path: &Path,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Watcher, String> {
-        Self::start_scoped(path, true, wake)
+        Self::start_scoped(path, WatchScope::File, wake)
     }
 
     fn start_scoped(
         root: &Path,
-        single: bool,
+        scope: WatchScope,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Watcher, String> {
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (wake, single);
+            let _ = (wake, scope);
             Ok(Watcher {
                 root: root.to_path_buf(),
             })
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let pending = Arc::new(Mutex::new(Pending::default()));
+            let single = matches!(scope, WatchScope::File);
+            let review = matches!(scope, WatchScope::Review);
+            let pending = Arc::new(Mutex::new(Pending {
+                review,
+                ..Default::default()
+            }));
             let shared = Arc::clone(&pending);
             if let Some(at) = plinth_backend::locate(root) {
                 if single {
@@ -264,14 +298,14 @@ impl Watcher {
             // Linked worktrees and repository subfolders have their HEAD
             // outside the watched tree. Watch its parent to survive replacement
             // by an atomic HEAD.lock rename. Ignore all other Git metadata.
-            let extra_head = (!single)
+            let extra_head = review
                 .then(|| crate::git::revisions::head_path(root))
                 .flatten()
                 .filter(|head| head != &root.join(".git/HEAD"))
                 .and_then(|head| plinth_config::files::canonicalize(head.parent()?).ok())
                 .map(|dir| dir.join("HEAD"));
             let head_path = extra_head.clone();
-            let common = (!single)
+            let common = review
                 .then(|| crate::git::revisions::common_dir(root))
                 .flatten()
                 .and_then(|dir| plinth_config::files::canonicalize(&dir).ok());

@@ -7,6 +7,8 @@ pub(crate) mod inline;
 mod layout;
 #[path = "preview.rs"]
 mod preview;
+#[path = "tracking.rs"]
+mod tracking;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -179,6 +181,7 @@ impl Snapshot {
 
 #[derive(Default)]
 pub(crate) struct ReviewState {
+    tracking: tracking::Tracking,
     pub inline: inline::Inline,
     // A held shortcut can outlive both the last hunk and its document.
     pub(in crate::app) held_review_key: Option<winit::keyboard::NamedKey>,
@@ -227,6 +230,9 @@ impl ReviewState {
     }
 
     fn current(&self, doc: &plinth_editor::Document) -> Option<&ExternalChange> {
+        if self.snapshot.report.changes.is_empty() {
+            return None;
+        }
         if let Some(p) = self.preview.as_ref().filter(|p| p.id == doc.id) {
             return self
                 .snapshot
@@ -292,15 +298,8 @@ impl ReviewState {
 }
 
 impl App {
-    pub(in crate::app) fn reset_review_for_root(&mut self, root: Option<&Path>) {
-        if root != Some(self.history.changes.snapshot.root.as_path()) {
-            self.finish_history_session(false);
-            self.history.review = Default::default();
-            self.history.changes = Default::default();
-        }
-    }
-
     pub(in crate::app) fn poll_review(&mut self) {
+        self.poll_tracking();
         let result = self
             .history
             .review
@@ -311,7 +310,13 @@ impl App {
         if let Some(result) = result {
             self.history.changes.refreshing = false;
             match result {
-                Ok(s) if self.editor.root() == Some(&s.root) => self.install_review(s),
+                Ok(s)
+                    if self.editor.root() == Some(&s.root)
+                        && s.store.is_some()
+                        && s.store.as_ref() == self.review_tracking_store(&s.root) =>
+                {
+                    self.install_review(s)
+                }
                 Ok(_) => {}
                 Err(err) => {
                     self.relayout();
@@ -371,20 +376,7 @@ impl App {
                 if self.visible_hunk().is_none() {
                     return;
                 }
-                if self
-                    .editor
-                    .active()
-                    .and_then(|d| self.history.changes.current(d))
-                    .is_some_and(|c| c.kind == ChangeKind::Added)
-                {
-                    self.request_decision(if action == Action::KeepHunk {
-                        Action::Keep
-                    } else {
-                        Action::Restore
-                    });
-                } else {
-                    self.request_decision(action);
-                }
+                self.request_decision(action);
             }
             Action::Open(i) => {
                 let Some(c) = state.snapshot.report.changes.get(i).cloned() else {

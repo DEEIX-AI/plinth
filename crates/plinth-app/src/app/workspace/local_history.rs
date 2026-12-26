@@ -5,20 +5,15 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::app::input::palette::{matched, needle, rate};
+use plinth_config::recovery::RecoveryCopy;
+use plinth_editor::FileRevision;
 
+/// 每个文档最多保留的本地历史快照数量。
+pub(crate) const MAX_SNAPSHOTS: usize = 30;
+/// 日常保存的快照上限。批量修改前的恢复副本另受编辑器文件上限约束。
+pub(crate) const MAX_SNAPSHOT_BYTES: usize = 2 * 1024 * 1024;
 const SNAPSHOT_EXT: &str = "snap";
-
-#[cfg_attr(
-    target_arch = "wasm32",
-    allow(dead_code, reason = "desktop-only; unused on wasm32")
-)]
-pub(in crate::app) enum Checkpoint {
-    Save {
-        prior: Option<String>,
-        record_checkpoint: bool,
-    },
-    Close,
-}
+const AUTO_SNAPSHOT_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5 * 60);
 
 /// 本地版本历史列表中的单条快照记录（按时间从新到旧排列）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,11 +26,26 @@ pub(crate) struct HistorySnapshot {
     pub(crate) preview: String,
     /// 工作区 `history/` 来源的作者/模型展示标签（如「你」「claude-code · claude-sonnet-4-5」）。
     pub(crate) author_label: Option<String>,
-    /// 若来自工作区 `history/`，记录对应的内容对象 SHA-256。
-    pub(crate) blob_hash: Option<String>,
-    /// 若来自工作区 `history/`，记录所属工作区根目录。
-    pub(crate) workspace_root: Option<PathBuf>,
-    store: imp::SnapshotStore,
+    source: SnapshotSource,
+}
+
+// Opening a review object or workspace event must never read the live file
+// in its place when the underlying history has been pruned or moved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SnapshotSource {
+    Local {
+        document: PathBuf,
+        revision: FileRevision,
+    },
+    Workspace {
+        root: PathBuf,
+        hash: String,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    Review {
+        store: plinth_config::review::ReviewStore,
+        hash: String,
+    },
 }
 
 /// 将 Unix 毫秒时间戳格式化为可读的本地时间字符串（`YYYY-MM-DD HH:MM:SS`）。
@@ -113,15 +123,173 @@ fn collect_snap_files(dir: &Path) -> io::Result<HistoryFiles> {
     Ok(files)
 }
 
+/// 若内容与最新快照不同且不超过 [`MAX_SNAPSHOT_BYTES`]，为 `doc_path` 写入一条新快照并裁剪旧记录。
+pub(crate) fn record_snapshot(root: &Path, doc_path: &Path, content: &[u8], now_ms: u64) -> bool {
+    content.len() <= MAX_SNAPSHOT_BYTES
+        && ensure_snapshot(root, doc_path, content, now_ms).unwrap_or(false)
+}
+
+fn ensure_snapshot(root: &Path, doc_path: &Path, content: &[u8], now_ms: u64) -> io::Result<bool> {
+    store_snapshot(root, doc_path, content, None, now_ms).map(|s| s.created)
+}
+
+/// 旧的 .snap 仍供历史面板直接读取。原始字节不同时，保留同时间戳的独立原件。
+pub(super) struct Snapshot {
+    created: bool,
+    text: RecoveryCopy,
+    original: Option<RecoveryCopy>,
+}
+
+impl Snapshot {
+    pub(super) fn verify(&self) -> io::Result<()> {
+        self.text.verify()?;
+        if let Some(copy) = &self.original {
+            copy.verify()?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn store_snapshot(
+    root: &Path,
+    doc_path: &Path,
+    content: &[u8],
+    original: Option<(&[u8], FileRevision)>,
+    now_ms: u64,
+) -> io::Result<Snapshot> {
+    if content.len() as u64 > plinth_editor::LARGE_FILE {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    write_snapshot(root, doc_path, content, original, now_ms)
+}
+
+fn write_snapshot(
+    root: &Path,
+    doc_path: &Path,
+    content: &[u8],
+    original: Option<(&[u8], FileRevision)>,
+    mut now_ms: u64,
+) -> io::Result<Snapshot> {
+    use plinth_backend::fs;
+    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
+    for parent in [root, &dir] {
+        plinth_config::files::ensure_private_dir(parent)?;
+        if !fs::symlink_metadata(parent)?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+    }
+    let files = collect_snap_files(&dir)?;
+    let original_path =
+        |ts: u64, revision: FileRevision| dir.join(format!("{ts}.{}.original", revision.hex()));
+    if let Some((latest, path)) = files.snaps.first() {
+        if let Ok(text) = RecoveryCopy::capture(root, path, content) {
+            match original {
+                None => {
+                    return Ok(Snapshot {
+                        created: false,
+                        text,
+                        original: None,
+                    });
+                }
+                Some((bytes, revision)) => {
+                    if let Ok(copy) =
+                        RecoveryCopy::capture(root, &original_path(*latest, revision), bytes)
+                    {
+                        return Ok(Snapshot {
+                            created: false,
+                            text,
+                            original: Some(copy),
+                        });
+                    }
+                }
+            }
+        }
+        now_ms = now_ms.max(latest.saturating_add(1));
+    }
+    let snap_path = loop {
+        let path = dir.join(format!("{now_ms}.{SNAPSHOT_EXT}"));
+        match plinth_config::local_history::create_snapshot(&path, content) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && now_ms < u64::MAX => {
+                now_ms += 1
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let text = RecoveryCopy::capture(root, &snap_path, content)?;
+    let original = if let Some((bytes, revision)) = original {
+        let path = original_path(now_ms, revision);
+        plinth_config::local_history::create_snapshot(&path, bytes)?;
+        Some(RecoveryCopy::capture(root, &path, bytes)?)
+    } else {
+        None
+    };
+    // 仅在新副本完整后裁剪，保留同名的未知文件和已经改变的原件。
+    for (ts, old_path) in files.snaps.into_iter().skip(MAX_SNAPSHOTS - 1) {
+        if fs::remove_file(old_path).is_ok() {
+            for (_, path) in files.originals.iter().filter(|(stamp, _)| *stamp == ts) {
+                if let Ok(hash) = FileRevision::read(path, plinth_editor::LARGE_FILE)
+                    && original_path(ts, hash) == *path
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+    Ok(Snapshot {
+        created: true,
+        text,
+        original,
+    })
+}
+
+pub(super) fn snapshot_time() -> u64 {
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Explicit restores may replace a streamed draft larger than the save checkpoint limit.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn protect_snapshot(
+    root: &Path,
+    workspace: Option<&Path>,
+    doc_path: &Path,
+    draft: &str,
+) -> io::Result<()> {
+    if draft.len() > plinth_config::MAX_HISTORY_BLOB_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    if let Some(workspace) = workspace {
+        plinth_config::local_history::validate_root(root, workspace)?;
+    }
+    write_snapshot(root, doc_path, draft.as_bytes(), None, snapshot_time())?.verify()
+}
+
+pub(in crate::app) fn snapshot_files(root: &Path, doc_path: &Path) -> Vec<(u64, PathBuf)> {
+    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
+    collect_snap_files(&dir).unwrap_or_default().snaps
+}
+
+fn read_local_snapshot(path: &Path) -> Option<Vec<u8>> {
+    let info = plinth_backend::fs::symlink_metadata(path).ok()?;
+    if !info.is_file()
+        || info.cloud_placeholder
+        || info.len > plinth_config::MAX_HISTORY_BLOB_BYTES as u64
+    {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(info.len as usize);
+    plinth_backend::fs::read_checked(path, info, &mut bytes).ok()?;
+    Some(bytes)
+}
+
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
 pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapshot> {
-    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
-    collect_snap_files(&dir)
-        .unwrap_or_default()
-        .snaps
+    snapshot_files(root, doc_path)
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
-            let bytes = plinth_backend::fs::read(&path).ok()?;
+            let bytes = read_local_snapshot(&path)?;
             Some(HistorySnapshot {
                 timestamp_ms,
                 size_bytes: bytes.len() as u64,
@@ -130,9 +298,10 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
                 size_label: format_size(bytes.len() as u64),
                 preview: preview_snippet(&bytes),
                 author_label: None,
-                blob_hash: None,
-                workspace_root: None,
-                store: imp::SnapshotStore::default(),
+                source: SnapshotSource::Local {
+                    document: doc_path.to_owned(),
+                    revision: FileRevision::of(&bytes),
+                },
             })
         })
         .collect()
@@ -140,14 +309,30 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
 
 /// 读取快照的文本内容；文件不可读或非有效 UTF-8 时返回 `None`。
 pub(crate) fn read_snapshot(entry: &HistorySnapshot) -> Option<String> {
-    if let Some(text) = imp::read_store_snapshot(&entry.store, entry.blob_hash.as_deref()) {
-        return Some(text);
+    match &entry.source {
+        SnapshotSource::Local {
+            revision: expected, ..
+        } => {
+            let bytes = read_local_snapshot(&entry.path)?;
+            if FileRevision::of(&bytes) != *expected {
+                return None;
+            }
+            String::from_utf8(bytes).ok()
+        }
+        SnapshotSource::Workspace { root, hash } => {
+            let layout = plinth_config::WorkspaceLayout::new(root);
+            plinth_config::WorkspaceHistory::read_blob(&layout, hash)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        SnapshotSource::Review { store, hash } => {
+            let mut text = store.text(hash).ok()?;
+            // Saved objects retain the disk BOM. The editor handles it as encoding metadata.
+            if text.starts_with('\u{feff}') {
+                text.remove(0);
+            }
+            Some(text)
+        }
     }
-    if let (Some(root), Some(hash)) = (&entry.workspace_root, &entry.blob_hash) {
-        let layout = plinth_config::WorkspaceLayout::new(root);
-        return plinth_config::WorkspaceHistory::read_blob(&layout, hash);
-    }
-    plinth_backend::fs::read_to_string(&entry.path).ok()
 }
 
 fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
@@ -162,65 +347,60 @@ fn history_rank(needle: &[char], entry: &HistorySnapshot) -> Option<u32> {
     .min()
 }
 
+/// Read-only lookup for a document timeline. Standalone windows can still see
+/// earlier saves from a parent workspace without opting into its tracking.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn existing_history_store(
+    root: Option<&Path>,
+    workspace: &Path,
+    standalone: bool,
+) -> io::Result<Option<plinth_config::review::ReviewStore>> {
+    use plinth_config::review::ReviewStore;
+    let existing = |dir: &Path| match root {
+        Some(data) => ReviewStore::open_existing_at(data, dir),
+        None => ReviewStore::open_existing(dir),
+    };
+    let store = existing(workspace)?;
+    if store.is_some() || !standalone {
+        return Ok(store);
+    }
+    Ok(workspace
+        .ancestors()
+        .skip(1)
+        .find_map(|dir| existing(dir).ok().flatten()))
+}
+
+pub(super) use imp::HistoryTarget;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use super::*;
 
-    const AUTO_SNAPSHOT_INTERVAL: web_time::Duration = web_time::Duration::from_secs(5 * 60);
-
-    pub(super) type SnapshotStore = Option<plinth_config::review::ReviewStore>;
-
-    pub(super) fn read_store_snapshot(store: &SnapshotStore, hash: Option<&str>) -> Option<String> {
-        let (store, hash) = (store.as_ref()?, hash?);
-        let mut text = store.text(hash).ok()?;
-        // Saved objects retain the disk BOM. The editor handles it as encoding metadata.
-        if text.starts_with('\u{feff}') {
-            text.remove(0);
-        }
-        Some(text)
-    }
-
     pub(in crate::app) struct HistoryTarget {
         file: PathBuf,
-        workspace: PathBuf,
-        standalone: bool,
-        root: Option<PathBuf>,
+        store: plinth_config::review::ReviewStore,
     }
 
     impl HistoryTarget {
-        pub(in crate::app) fn open(&self) -> std::io::Result<plinth_config::review::ReviewStore> {
-            use plinth_config::review::ReviewStore;
-            let store = match &self.root {
-                Some(root) => ReviewStore::open_at(root, &self.workspace),
-                None => ReviewStore::open(&self.workspace),
-            }?;
-            if self.standalone {
-                store.for_document(&self.file)
-            } else {
-                Ok(store)
-            }
-        }
-
         pub(in crate::app) fn record_whole_with_checkpoint(
             &self,
             prior: Option<&str>,
             expected: &str,
             record_checkpoint: bool,
         ) {
-            if let Ok(store) = self.open() {
-                let _ = store.saved_whole_with_checkpoint(
-                    &self.file,
-                    prior,
-                    expected,
-                    record_checkpoint,
-                );
-                schedule_gc(store);
-            }
+            let _ = self.store.saved_whole_with_checkpoint(
+                &self.file,
+                prior,
+                expected,
+                record_checkpoint,
+            );
+            schedule_gc(&self.store);
         }
     }
 
-    fn schedule_gc(store: plinth_config::review::ReviewStore) {
+    fn schedule_gc(store: &plinth_config::review::ReviewStore) {
         if plinth_config::review::maintenance_due() {
+            let store = store.clone();
             plinth_editor::background::spawn(move || {
                 let _ = store.gc(plinth_config::review::DEFAULT_QUOTA);
             });
@@ -252,41 +432,26 @@ mod imp {
             true
         }
 
-        pub(in crate::app) fn history_target(&self, path: &Path) -> Option<HistoryTarget> {
-            let owner = self.workspace_folder_of(path);
-            let workspace = owner.as_deref().or_else(|| path.parent())?;
-            Some(HistoryTarget {
-                file: path.to_owned(),
-                workspace: workspace.to_owned(),
-                standalone: owner.is_none(),
-                root: self.history.local_history_root.clone(),
-            })
-        }
-
-        pub(in crate::app) fn review_store(
+        pub(in crate::app) fn review_document_store(
             &self,
             path: &Path,
-        ) -> std::io::Result<plinth_config::review::ReviewStore> {
-            self.history_target(path)
-                .ok_or(std::io::ErrorKind::InvalidInput)?
-                .open()
+        ) -> Option<&plinth_config::review::ReviewStore> {
+            self.review_tracking_store(path)
+                .filter(|store| store.includes_document(path))
+        }
+
+        pub(in crate::app) fn history_target(&self, path: &Path) -> Option<HistoryTarget> {
+            let store = self.review_document_store(path)?;
+            Some(HistoryTarget {
+                file: path.to_owned(),
+                store: store.clone(),
+            })
         }
 
         /// Only call after an exclusive create, with the exact bytes Plinth wrote.
         pub(in crate::app) fn note_internal_create(&self, path: &Path, bytes: &[u8]) {
-            if let Ok(store) = self.review_store(path) {
+            if let Some(store) = self.review_document_store(path) {
                 let _ = store.created(path, bytes);
-            }
-        }
-
-        pub(in crate::app) fn checkpoint_closing_tab(&mut self, id: DocumentId) {
-            if !self.saving(id)
-                && self
-                    .editor
-                    .document(id)
-                    .is_some_and(|d| d.holds_file_text() && !d.is_pending() && !d.in_conflict())
-            {
-                self.record_local_history(id, Checkpoint::Close, true);
             }
         }
 
@@ -295,8 +460,10 @@ mod imp {
         pub(in crate::app) fn record_local_history(
             &mut self,
             id: DocumentId,
-            event: Checkpoint,
-            background: bool,
+            target: HistoryTarget,
+            prior: Option<String>,
+            record_checkpoint: bool,
+            mode: crate::app::workspace::files::SaveMode,
         ) {
             let Some(doc) = self.editor.document(id) else {
                 return;
@@ -318,39 +485,31 @@ mod imp {
             {
                 return;
             }
-            let Some(target) = self.history_target(path) else {
+            if path != target.file {
                 return;
-            };
+            }
             let rope = rope.clone();
             let checkpoint = move || {
                 use crate::app::workspace::note_io::with_bom;
-                let store = target.open()?;
+                let store = target.store;
                 if store.relative(&target.file).is_none() {
                     return Ok(());
                 }
                 let saved = rope.to_string();
                 let bytes = with_bom(&saved, encoding);
-                match event {
-                    Checkpoint::Save {
-                        prior,
-                        record_checkpoint,
-                    } => {
-                        let prior = prior.as_deref().map(|s| with_bom(s, encoding));
-                        store.saved_with_checkpoint(
-                            &target.file,
-                            prior.as_deref(),
-                            &bytes,
-                            record_checkpoint,
-                        )?;
-                    }
-                    // Closing a clean tab may checkpoint external content, but it
-                    // is never evidence of authorship or an approval decision.
-                    Checkpoint::Close => store.before_edit(&target.file, &bytes)?,
-                }
-                schedule_gc(store);
+                let prior = prior.as_deref().map(|s| with_bom(s, encoding));
+                store.saved_with_checkpoint(
+                    &target.file,
+                    prior.as_deref(),
+                    &bytes,
+                    record_checkpoint,
+                )?;
+                schedule_gc(&store);
                 Ok(())
             };
-            if background && self.link.proxy.is_some() {
+            if mode == crate::app::workspace::files::SaveMode::Background
+                && self.link.proxy.is_some()
+            {
                 self.checkpoint_in_background(id, checkpoint);
             } else if let Err(error) = checkpoint() {
                 self.notify(
@@ -366,13 +525,18 @@ mod imp {
             seen_hashes: &mut std::collections::HashSet<String>,
             entries: &mut Vec<HistorySnapshot>,
         ) {
-            let Ok(store) = self.review_store(path) else {
+            use plinth_config::review::RevisionKind;
+            let owner = self.workspace_folder_of(path);
+            let Some(workspace) = owner.as_deref().or_else(|| path.parent()) else {
                 return;
             };
-            use plinth_config::review::RevisionKind;
-            if let Some(root) = plinth_config::files::local_history_dir() {
-                let _ = store.import_legacy(&root, path);
-            }
+            let Ok(Some(store)) = existing_history_store(
+                self.history.local_history_root.as_deref(),
+                workspace,
+                owner.is_none(),
+            ) else {
+                return;
+            };
             for rev in store.revisions(path).unwrap_or_default() {
                 if !matches!(
                     rev.kind,
@@ -397,9 +561,10 @@ mod imp {
                     size_label: format_size(text.len() as u64),
                     preview: preview_snippet(text.as_bytes()),
                     author_label: None,
-                    blob_hash: Some(rev.hash),
-                    workspace_root: None,
-                    store: Some(store.clone()),
+                    source: SnapshotSource::Review {
+                        store: store.clone(),
+                        hash: rev.hash,
+                    },
                 });
             }
         }
@@ -412,9 +577,18 @@ mod imp {
             let Some(path) = doc.path.as_deref() else {
                 return false;
             };
-            self.review_store(path)
-                .and_then(|s| s.archive(None, Some((path, draft))))
+            if let Some(store) = self.review_document_store(path) {
+                return store.protect_document(path, draft).is_ok();
+            }
+            self.local_history_root().is_some_and(|root| {
+                protect_snapshot(
+                    &root,
+                    self.workspace_folder_of(path).as_deref(),
+                    path,
+                    draft,
+                )
                 .is_ok()
+            })
         }
 
         pub(in crate::app) fn relocate_review_store(
@@ -422,10 +596,10 @@ mod imp {
             source: &Path,
             dest: &Path,
         ) -> io::Result<()> {
-            if let Some(owner) = self.workspace_folder_of(dest)
-                && self.workspace_folder_of(source).as_ref() == Some(&owner)
+            if let Some(store) = self.review_tracking_store(dest)
+                && self.workspace_folder_of(source).as_deref() == Some(store.workspace())
             {
-                self.review_store(dest)?.relocated(source, dest)?;
+                store.relocated(source, dest)?;
             }
             Ok(())
         }
@@ -435,15 +609,6 @@ mod imp {
 #[cfg(target_arch = "wasm32")]
 mod imp {
     use super::*;
-
-    pub(super) type SnapshotStore = ();
-
-    pub(super) fn read_store_snapshot(
-        _store: &SnapshotStore,
-        _hash: Option<&str>,
-    ) -> Option<String> {
-        None
-    }
 
     pub(in crate::app) struct HistoryTarget;
 
@@ -469,12 +634,13 @@ mod imp {
             None
         }
         pub(in crate::app) fn note_internal_create(&self, _path: &Path, _bytes: &[u8]) {}
-        pub(in crate::app) fn checkpoint_closing_tab(&mut self, _id: DocumentId) {}
         pub(in crate::app) fn record_local_history(
             &mut self,
             _id: DocumentId,
-            _event: Checkpoint,
-            _background: bool,
+            _target: HistoryTarget,
+            _prior: Option<String>,
+            _record_checkpoint: bool,
+            _mode: crate::app::workspace::files::SaveMode,
         ) {
         }
         pub(super) fn collect_review_store_snapshots(
@@ -502,6 +668,52 @@ mod imp {
 }
 
 impl App {
+    pub(in crate::app) fn local_history_root(&self) -> Option<PathBuf> {
+        self.history
+            .local_history_root
+            .clone()
+            .or_else(plinth_config::files::local_history_dir)
+    }
+
+    /// 在文档保存完成后，为其写入一条本地版本历史快照。
+    pub(in crate::app) fn record_untracked_history(&mut self, id: DocumentId, automatic: bool) {
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let Some(path) = doc.path.as_deref() else {
+            return;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        if rope.len_bytes() > MAX_SNAPSHOT_BYTES || plinth_backend::is_remote(path) {
+            return;
+        }
+        if cfg!(target_arch = "wasm32") && self.history.local_history_root.is_none() {
+            return;
+        }
+        // Throttle only routine history. Explicit saves and pre-write recovery copies
+        // still record changed bytes immediately. Avoid materializing the rope when skipped.
+        let now = web_time::Instant::now();
+        let recent = &mut self.history.recent_snapshots;
+        recent.retain(|_, at| now.duration_since(*at) < AUTO_SNAPSHOT_INTERVAL);
+        if automatic && recent.contains_key(path) {
+            return;
+        }
+        let Some(root) = self.local_history_root() else {
+            return;
+        };
+        if let Some(workspace) = self.workspace_folder_of(path)
+            && plinth_config::local_history::validate_root(&root, &workspace).is_err()
+        {
+            return;
+        }
+        let text = rope.to_string();
+        if record_snapshot(&root, path, text.as_bytes(), snapshot_time()) {
+            self.history.recent_snapshots.insert(path.to_owned(), now);
+        }
+    }
+
     /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。
     pub(in crate::app) fn open_local_history(&mut self) {
         let Some(doc) = self.editor.active() else {
@@ -538,21 +750,23 @@ impl App {
                         size_label: format_size(bytes.len() as u64),
                         preview: preview_snippet(bytes),
                         author_label: Some(ev.display_author(human_label, ext_label)),
-                        blob_hash: Some(hash),
-                        workspace_root: Some(ws_root.to_path_buf()),
-                        store: imp::SnapshotStore::default(),
+                        source: SnapshotSource::Workspace {
+                            root: ws_root.to_owned(),
+                            hash,
+                        },
                     });
                 }
             }
         }
 
         self.collect_review_store_snapshots(&path, &mut seen_hashes, &mut entries);
-        let legacy = plinth_config::files::local_history_dir()
+        let legacy = self
+            .local_history_root()
             .map_or_else(Vec::new, |root| list_snapshots(&root, &path));
         for item in legacy {
             if !seen_hashes.is_empty()
-                && let Ok(bytes) = plinth_backend::fs::read(&item.path)
-                && seen_hashes.contains(&plinth_config::sha256_hex(&bytes))
+                && let SnapshotSource::Local { revision: hash, .. } = &item.source
+                && seen_hashes.contains(&hash.hex())
             {
                 continue;
             }
@@ -610,23 +824,36 @@ impl App {
         let Some(entry) = self.overlays.picker.history_entries().get(idx).cloned() else {
             return;
         };
-        let Some(content) = read_snapshot(&entry) else {
-            return;
-        };
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if !doc.edits_text() || !doc.text_editable() || doc.readonly_reason().is_some() {
+        let document = match &entry.source {
+            SnapshotSource::Local { document, .. } => document,
+            _ => &entry.path,
+        };
+        if doc.path.as_ref() != Some(document)
+            || !doc.edits_text()
+            || !doc.text_editable()
+            || doc.readonly_reason().is_some()
+            || doc.is_pending()
+            || doc.in_conflict()
+            || self.saving(doc.id)
+        {
+            self.notify(NoticeKind::Warning, plinth_i18n::t!("history-unavailable"));
             return;
         }
-        let Some(draft) = Self::history_draft(doc.text()) else {
+        let Some(content) = read_snapshot(&entry)
+            .filter(|text| text.len() <= plinth_config::MAX_HISTORY_BLOB_BYTES)
+        else {
+            self.notify(NoticeKind::Warning, plinth_i18n::t!("history-unavailable"));
             return;
         };
-        if content.len() > plinth_config::MAX_HISTORY_BLOB_BYTES
-            || !self.protect_draft_before_restore(doc, &draft)
-        {
+        let Some(draft) = Self::history_draft(doc.text())
+            .filter(|draft| self.protect_draft_before_restore(doc, draft))
+        else {
+            self.notify(NoticeKind::Warning, plinth_i18n::t!("history-unavailable"));
             return;
-        }
+        };
         self.close_picker();
         self.apply_history_restore(draft, content, entry.time_label);
     }
@@ -714,14 +941,13 @@ mod tests {
         std::fs::create_dir_all(old.join("nested")).unwrap();
         let file = "nested/note.md";
         std::fs::write(old.join(file), "draft").unwrap();
-        for (path, text) in [
-            (old.join(file), "draft"),
-            (new.join(file), "previous owner"),
-        ] {
-            let bucket = plinth_config::local_history::snapshot_dir(&root, &path);
-            std::fs::create_dir_all(&bucket).unwrap();
-            std::fs::write(bucket.join("10.snap"), text).unwrap();
-        }
+        assert!(record_snapshot(&root, &old.join(file), b"draft", 10));
+        assert!(record_snapshot(
+            &root,
+            &new.join(file),
+            b"previous owner",
+            10
+        ));
         std::fs::rename(&old, &new).unwrap();
         plinth_config::local_history::relocate(&root, &old, &new).unwrap();
         assert!(list_snapshots(&root, &old.join(file)).is_empty());
@@ -738,5 +964,134 @@ mod tests {
             b"previous owner"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn required_snapshots_reject_oversize_and_only_reuse_equal_regular_files() {
+        let root = temp_root("required");
+        let file = root.join("note.md");
+        std::fs::write(&file, "body").unwrap();
+        let large = vec![b'a'; MAX_SNAPSHOT_BYTES + 1];
+        assert!(!record_snapshot(&root, &file, &large, 10));
+        assert!(ensure_snapshot(&root, &file, &large, 11).unwrap());
+        assert!(!ensure_snapshot(&root, &file, &large, 12).unwrap());
+        let dir = plinth_config::local_history::snapshot_dir(&root, &file);
+        let latest = dir.join("11.snap");
+        std::fs::write(&latest, vec![b'b'; large.len()]).unwrap();
+        assert!(ensure_snapshot(&root, &file, &large, 13).unwrap());
+        assert_eq!(std::fs::read(dir.join("13.snap")).unwrap(), large);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&file, dir.join("14.snap")).unwrap();
+            assert!(ensure_snapshot(&root, &file, b"body", 15).unwrap());
+            assert!(dir.join("15.snap").is_file());
+        }
+        let oversized = vec![0; plinth_editor::LARGE_FILE as usize + 1];
+        assert_eq!(
+            ensure_snapshot(&root, &file, &oversized, 16)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        assert!(!dir.join("16.snap").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn acceptance_original_follows_snapshot_reuse_relocation_and_retention() {
+        let dir = plinth_config::files::canonicalize(temp_root("original-retention")).unwrap();
+        let root = dir.join("history");
+        let file = dir.join("note.md");
+        let moved = dir.join("moved.md");
+        let original = b"\xef\xbb\xbfhello\r\n";
+        std::fs::write(&file, original).unwrap();
+        let bytes = Some((&original[..], FileRevision::of(original)));
+        let first = store_snapshot(&root, &file, b"hello\r\n", bytes, 1).unwrap();
+        let again = store_snapshot(&root, &file, b"hello\r\n", bytes, 2).unwrap();
+        assert!(first.created && !again.created);
+        again.verify().unwrap();
+        let name = first.original.as_ref().unwrap().path().file_name().unwrap();
+        std::fs::rename(&file, &moved).unwrap();
+        plinth_config::local_history::relocate(&root, &file, &moved).unwrap();
+        assert!(first.verify().is_err());
+        let bucket = plinth_config::local_history::snapshot_dir(&root, &moved);
+        let raw = bucket.join(name);
+        assert_eq!(std::fs::read(&raw).unwrap(), original);
+        let other = bucket.join(format!("1.{}.original", "0".repeat(64)));
+        std::fs::write(&other, b"unrelated").unwrap();
+        for ts in 2..=MAX_SNAPSHOTS as u64 {
+            assert!(record_snapshot(
+                &root,
+                &moved,
+                ts.to_string().as_bytes(),
+                ts
+            ));
+        }
+        assert!(raw.exists());
+        assert!(record_snapshot(&root, &moved, b"next", 100));
+        assert_eq!(list_snapshots(&root, &moved).len(), MAX_SNAPSHOTS);
+        assert!(!raw.exists() && !bucket.join("1.snap").exists());
+        assert_eq!(std::fs::read(&other).unwrap(), b"unrelated");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deduplicates_identical_saves_and_enforces_snapshot_cap() {
+        let root = temp_root("cap");
+        let file = root.join("note.md");
+        std::fs::write(&file, "v0").unwrap();
+
+        assert!(record_snapshot(&root, &file, b"alpha\nbeta", 1_000));
+        assert!(!record_snapshot(&root, &file, b"alpha\nbeta", 2_000));
+
+        for i in 1..=(MAX_SNAPSHOTS + 5) {
+            let body = format!("revision-{i}\nsecond line");
+            assert!(record_snapshot(
+                &root,
+                &file,
+                body.as_bytes(),
+                10_000 + i as u64 * 1000
+            ));
+        }
+        let list = list_snapshots(&root, &file);
+        assert_eq!(list.len(), MAX_SNAPSHOTS);
+        assert!(list[0].timestamp_ms > list[1].timestamp_ms);
+        assert!(list[0].preview.starts_with("revision-35"));
+        assert_eq!(
+            read_snapshot(&list[0]).as_deref(),
+            Some("revision-35\nsecond line")
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changed_snapshot_is_never_restored_using_a_stale_preview() {
+        let root = temp_root("replacement");
+        let file = root.join("note.md");
+        assert!(record_snapshot(&root, &file, b"older", 1));
+        let snapshot = list_snapshots(&root, &file).pop().unwrap();
+        std::fs::write(&snapshot.path, b"newer").unwrap();
+        assert!(read_snapshot(&snapshot).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn explicit_recovery_copies_support_streamed_drafts_but_never_write_into_the_workspace() {
+        let parent = temp_root("restore-draft");
+        let workspace = parent.join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let file = workspace.join("note.md");
+        let invalid = workspace.join("history");
+        assert!(protect_snapshot(&invalid, Some(&workspace), &file, "draft").is_err());
+        assert!(!invalid.exists());
+
+        let root = parent.join("history");
+        let draft = "x".repeat(plinth_editor::LARGE_FILE as usize + 1);
+        protect_snapshot(&root, Some(&workspace), &file, &draft).unwrap();
+        let entry = list_snapshots(&root, &file).pop().unwrap();
+        assert_eq!(read_snapshot(&entry).unwrap(), draft);
+        std::fs::remove_dir_all(parent).unwrap();
     }
 }

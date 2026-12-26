@@ -2,7 +2,6 @@ use super::*;
 use crate::app::inspector::{Action as A, Filter, Row, Scope};
 use crate::app::workspace::right_sidebar::{RightPanelId, RightSidebarHit};
 use plinth_editor::git::revisions::Source;
-use web_time::{Duration, Instant};
 
 fn panel(app: &App) -> &crate::app::inspector::Panel {
     &app.history.inspector.panel
@@ -105,7 +104,7 @@ fn inspector_restore_protects_draft_and_one_undo_recovers_it() {
 }
 
 #[test]
-fn inspector_workspace_archives_capture_drafts_and_search_paths_and_notes() {
+fn inspector_workspace_archives_include_saved_files_and_search_paths_and_notes() {
     let (mut app, store, root) = setup("timeline-workspace");
     let path = root.join("Guide/Notes.md");
     fs::write(&path, "# Chapter\n\n[[Start]]\n").unwrap();
@@ -114,9 +113,12 @@ fn inspector_workspace_archives_capture_drafts_and_search_paths_and_notes() {
     open(&mut app, &path);
     draft(&mut app);
     let expected = text(&app);
-    tap(&mut app, A::Add);
-    enter(&mut app, "First draft");
-    assert_eq!(panel(&app).entries[0].note.as_deref(), Some("First draft"));
+    assert!(!visible(&app, A::Add));
+    app.press_history(A::Add);
+    assert!(app.overlays.form_dialog.is_none());
+    app.ensure_note_links();
+    app.refresh_inspector_links();
+    paint(&mut app);
     assert_eq!(app.inspector_links(&path, false).unwrap().len(), 1);
     assert_eq!(app.inspector_links(&path, true).unwrap().len(), 1);
     tap(&mut app, A::Links(true));
@@ -124,6 +126,10 @@ fn inspector_workspace_archives_capture_drafts_and_search_paths_and_notes() {
     tap(&mut app, A::Switch);
     tap(&mut app, A::Switch);
     assert_eq!(panel(&app).scope, Scope::Workspace);
+    assert!(visible(&app, A::Track));
+    tap(&mut app, A::Add);
+    enter(&mut app, "First draft");
+    assert_eq!(panel(&app).archives[0].note.as_deref(), Some("First draft"));
     tap(&mut app, A::Search);
     enter(&mut app, "FIRST");
     assert_eq!(panel(&app).archives.len(), 1);
@@ -134,7 +140,7 @@ fn inspector_workspace_archives_capture_drafts_and_search_paths_and_notes() {
     tap(&mut app, A::Row(0));
     assert_eq!(panel(&app).rows.len(), 1);
     tap(&mut app, A::Row(0));
-    assert_eq!(text(&app), expected);
+    assert_eq!(text(&app), fs::read_to_string(&path).unwrap());
     assert!(app.editor.active().unwrap().readonly);
     tap(&mut app, A::OpenFile);
     assert_eq!(panel(&app).scope, Scope::File);
@@ -189,37 +195,178 @@ fn inspector_groups_saves_filters_and_compares_two_versions() {
     shoot(&mut app, "history-pair");
     tap(&mut app, A::Current);
     assert_eq!(text(&app), "# Draft 3\n");
+    assert!(panel(&app).selected.is_none());
+    assert!(panel(&app).anchor.is_none());
+    assert!(!visible(&app, A::Restore));
+    app.press_history(A::Restore);
+    paint(&mut app);
+    assert_eq!(text(&app), "# Draft 3\n");
 }
 
 #[test]
-fn inspector_idle_resets_at_last_edit_and_exit_skips_duplicates() {
+fn inspector_sync_and_exit_do_not_create_archives() {
     let (mut app, store, root) = setup("timeline-idle");
     let path = root.join("Guide/Notes.md");
     fs::write(&path, "Draft\n").unwrap();
     refresh(&mut app, &store);
     app.open_path(&path);
     draft(&mut app);
-    let start = Instant::now();
-    let at = |min: u64| start + Duration::from_secs(min * 60);
-    assert_eq!(app.history_tick(start), Some(at(15)));
+    app.sync_history_panel();
     draft(&mut app);
-    assert_eq!(app.history_tick(at(5)), Some(at(20)));
-    app.history_tick(at(16));
+    app.sync_history_panel();
+    app.finish_history_session();
     assert_eq!(store.archives("").unwrap().len(), 1);
-    app.history_tick(at(20));
-    assert_eq!(store.revisions(&path).unwrap()[0].kind, RevisionKind::Idle);
-    app.finish_history_session(true);
-    assert_eq!(store.archives("").unwrap().len(), 2);
-    draft(&mut app);
-    app.finish_history_session(true);
     let rev = store.revisions(&path).unwrap();
-    assert_eq!(rev[0].kind, RevisionKind::Closed);
-    assert_eq!(store.text(&rev[0].hash).unwrap(), text(&app));
+    assert_eq!(rev.len(), 1);
+    assert_eq!(rev[0].kind, RevisionKind::Initial);
+}
+
+fn visible(app: &App, action: A) -> bool {
+    app.hits
+        .right_sidebar
+        .rect_of(&RightSidebarHit::History(action))
+        .is_some()
+}
+
+fn untracked(name: &str) -> (App, PathBuf, PathBuf) {
+    let parent = plinth_config::files::canonicalize(sample_folder(name)).unwrap();
+    let root = parent.join("Notes");
+    fs::create_dir_all(&root).unwrap();
+    let data = parent.join("history");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.history.local_history_root = Some(data.clone());
+    app.open_path(&root);
+    (app, data, root)
+}
+
+#[test]
+fn inspector_browsing_untracked_history_does_not_create_or_import_a_store() {
+    let (mut app, data, root) = untracked("timeline-untracked");
+    let path = root.join("Note.md");
+    fs::write(&path, "Now\n").unwrap();
+    fs::write(root.join("Other.md"), "Other\n").unwrap();
+    open(&mut app, &path);
+    assert!(panel(&app).error.is_none());
+    assert!(panel(&app).entries.is_empty());
+    assert!(!visible(&app, A::Add));
+    tap(&mut app, A::Switch);
+    assert!(visible(&app, A::Track));
+    assert!(!visible(&app, A::Add));
+    app.press_history(A::Add);
+    assert!(app.overlays.form_dialog.is_none());
+    assert!(panel(&app).error.is_none());
+    assert!(!data.exists());
+
+    let bucket = plinth_config::local_history::snapshot_dir(&data, &path);
+    fs::create_dir_all(&bucket).unwrap();
+    fs::write(bucket.join("100.snap"), "Earlier\n").unwrap();
+    tap(&mut app, A::Switch);
+    assert_eq!(panel(&app).entries.len(), 1);
+    tap(&mut app, A::Row(0));
+    assert_eq!(text(&app), "Earlier\n");
+    tap(&mut app, A::Compare);
+    assert!(app.editor.active().unwrap().diff.is_some());
+    assert!(!data.join("workspaces").exists());
+    assert_eq!(fs::read_dir(&bucket).unwrap().count(), 1);
+    tap(&mut app, A::Restore);
+    assert_eq!(text(&app), "Earlier\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Now\n");
+    assert!(!data.join("workspaces").exists());
+    assert!(!data.join("objects").exists());
+    assert!(
+        fs::read_dir(&bucket)
+            .unwrap()
+            .flatten()
+            .any(|e| fs::read_to_string(e.path()).unwrap() == "Now\n")
+    );
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(text(&app), "Now\n");
+}
+
+#[test]
+fn inspector_requires_consent_to_start_tracking_and_keeps_history_after_stopping() {
+    let (mut app, data, root) = untracked("timeline-consent");
+    let path = root.join("Note.md");
+    fs::write(&path, "An existing document\n").unwrap();
+    open(&mut app, &path);
+    tap(&mut app, A::Switch);
+    tap(&mut app, A::Track);
+    answer(&mut app, 1);
+    assert!(!app.review_enabled_for(&root));
+    assert!(!data.exists());
+
+    tap(&mut app, A::Track);
+    answer(&mut app, 0);
+    assert!(app.review_enabled_for(&root));
+    assert!(app.history.changes.snapshot.report.changes.is_empty());
+    tap(&mut app, A::Add);
+    enter(&mut app, "Kept");
+    let count = panel(&app).archives.len();
+    assert_eq!(panel(&app).archives[0].note.as_deref(), Some("Kept"));
+    tap(&mut app, A::Track);
+    answer(&mut app, 0);
+    assert!(!app.review_enabled_for(&root));
+    assert!(!visible(&app, A::Add));
+    assert_eq!(panel(&app).archives.len(), count);
+    tap(&mut app, A::Switch);
+    tap(&mut app, A::Row(0));
+    assert_eq!(text(&app), "An existing document\n");
+}
+
+#[test]
+fn inspector_refuses_a_replaced_snapshot_after_preview() {
+    let (mut app, data, root) = untracked("timeline-snapshot-race");
+    let path = root.join("Note.md");
+    fs::write(&path, "Current\n").unwrap();
+    let bucket = plinth_config::local_history::snapshot_dir(&data, &path);
+    fs::create_dir_all(&bucket).unwrap();
+    let old = bucket.join("100.snap");
+    fs::write(&old, "One\n").unwrap();
+    open(&mut app, &path);
+    let original = app.editor.active().unwrap().id;
+    tap(&mut app, A::Row(0));
+    assert_eq!(text(&app), "One\n");
+
+    // A tool replacing the contents can preserve length and modification time.
+    let modified = fs::metadata(&old).unwrap().modified().unwrap();
+    fs::write(&old, "Two\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    tap(&mut app, A::Restore);
+    assert!(panel(&app).error.is_some());
+    assert!(!app.editor.document(original).unwrap().is_dirty());
+    assert_eq!(fs::read_dir(&bucket).unwrap().count(), 1);
+    assert!(!data.join("workspaces").exists());
+}
+
+#[test]
+fn inspector_stopped_workspace_can_preview_existing_versions_without_tracking() {
+    let (mut app, data, root) = untracked("timeline-stopped");
+    let path = root.join("Note.md");
+    fs::write(&path, "Earlier\n").unwrap();
+    let store = ReviewStore::open_at(&data, &root).unwrap();
+    store.reconcile(None).unwrap();
+    fs::write(&path, "Now\n").unwrap();
+    open(&mut app, &path);
+    assert_eq!(panel(&app).entries.len(), 1);
+    tap(&mut app, A::Row(0));
+    assert_eq!(text(&app), "Earlier\n");
+    tap(&mut app, A::Current);
+    tap(&mut app, A::Switch);
+    assert_eq!(panel(&app).archives.len(), 1);
+    assert!(!visible(&app, A::Add));
+    assert!(visible(&app, A::Track));
+    assert!(!app.review_enabled_for(&root));
 }
 
 #[test]
 fn inspector_git_restores_only_editor_content() {
-    let (mut app, store, root) = setup("timeline-git");
+    let (mut app, data, root) = untracked("timeline-git");
     let path = root.join("Note.md");
     let git = |args: &[&str]| {
         let output = std::process::Command::new("git")
@@ -250,10 +397,10 @@ fn inspector_git_restores_only_editor_content() {
     let head = git(&["rev-parse", "HEAD"]);
     let index = fs::read(root.join(".git/index")).unwrap();
     fs::write(&path, "Now\n").unwrap();
-    refresh(&mut app, &store);
     open(&mut app, &path);
     assert!(panel(&app).git);
-    assert_eq!(panel(&app).entries.len(), 2);
+    assert_eq!(panel(&app).entries.len(), 1);
+    assert!(!data.exists());
     shoot(&mut app, "history-git");
     tap(&mut app, A::Filter(Filter::Git));
     assert_eq!(panel(&app).rows.len(), 1);
@@ -378,27 +525,23 @@ fn inspector_concurrent_external_change_cannot_be_restored_over() {
 }
 
 #[test]
-fn inspector_closing_an_external_note_records_a_save_without_accepting_it() {
+fn inspector_closing_an_external_note_neither_records_nor_accepts_it() {
     let (mut app, store, root) = setup("timeline-close");
     let path = root.join("Draft.md");
     fs::write(&path, "First\n").unwrap();
     refresh(&mut app, &store);
     fs::write(&path, "External\n").unwrap();
     refresh(&mut app, &store);
+    let versions = store.revisions(&path).unwrap();
+    let bucket =
+        plinth_config::local_history::snapshot_dir(&app.local_history_root().unwrap(), &path);
     for _ in 0..2 {
         app.open_path(&path);
         app.close_tab(app.editor.active.unwrap());
         app.wait_for_saves();
     }
-    let versions = store.revisions(&path).unwrap();
-    assert_eq!(
-        versions
-            .iter()
-            .filter(|e| e.kind == RevisionKind::Save)
-            .count(),
-        1
-    );
-    assert_eq!(store.text(&versions[0].hash).unwrap(), "External\n");
+    assert_eq!(store.revisions(&path).unwrap(), versions);
+    assert!(!bucket.exists());
     assert_eq!(store.reconcile(None).unwrap().changes.len(), 1);
 }
 
@@ -421,12 +564,12 @@ fn inspector_preview_keeps_its_source_when_visiting_another_tab() {
         &other,
         crate::app::workspace::OpenTabOptions::force_new_tab(true),
     ));
-    app.history_tick(Instant::now());
+    app.sync_history_panel();
     paint(&mut app);
     assert_eq!(panel(&app).file(), Some(other.as_path()));
     let second = app.editor.active().unwrap().id;
     app.activate_tab(app.editor.index_of(preview).unwrap());
-    app.history_tick(Instant::now());
+    app.sync_history_panel();
     paint(&mut app);
     assert_eq!(panel(&app).file(), Some(path.as_path()));
     tap(&mut app, A::Row(0));
@@ -437,9 +580,9 @@ fn inspector_preview_keeps_its_source_when_visiting_another_tab() {
 }
 
 #[test]
-fn inspector_archive_includes_unsaved_streamed_text() {
+fn inspector_archive_excludes_unsaved_streamed_text() {
     let (mut app, store, root) = setup("timeline-streamed");
-    let path = root.join("Draft.txt");
+    let path = root.join("Draft.md");
     let line = "0123456789abcdef\n";
     let body = line.repeat(plinth_editor::LARGE_FILE as usize / line.len() + 1);
     fs::write(&path, &body).unwrap();
@@ -450,7 +593,7 @@ fn inspector_archive_includes_unsaved_streamed_text() {
     app.add_archive(&root, "With changes".into());
     let rev = store.revisions(&path).unwrap();
     assert_eq!(rev[0].kind, RevisionKind::Archive);
-    assert_eq!(store.text(&rev[0].hash).unwrap(), format!("Draft\n{body}"));
+    assert_eq!(store.text(&rev[0].hash).unwrap(), body);
     assert_eq!(fs::read_to_string(&path).unwrap(), body);
 }
 
@@ -491,6 +634,7 @@ fn inspector_archiving_an_inline_review_preserves_each_pending_change() {
     let data = parent.join("history");
     app.history.local_history_root = Some(data.clone());
     app.open_path(&root);
+    app.enable_review_for_test(&root);
     let store = ReviewStore::open_at(&data, &root).unwrap();
     refresh(&mut app, &store);
     fs::write(&path, &edited).unwrap();
@@ -502,8 +646,10 @@ fn inspector_archiving_an_inline_review_preserves_each_pending_change() {
     assert_eq!(app.history.changes.inline.cards.len(), 3);
     shoot(&mut app, "history-inline");
     open_history_tab(&mut app);
+    tap(&mut app, A::Switch);
     tap(&mut app, A::Add);
     enter(&mut app, "海边采访 · 第二稿");
+    tap(&mut app, A::Switch);
     inline::settle(&mut app);
     assert_eq!(
         panel(&app).entries[0].note.as_deref(),

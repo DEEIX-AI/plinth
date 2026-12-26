@@ -41,6 +41,7 @@ pub(crate) enum Action {
     Filter(Filter),
     Search,
     Clear,
+    Track,
     Add,
     Row(usize),
     Anchor,
@@ -86,7 +87,6 @@ mod imp {
     use crate::app::App;
     use plinth_editor::DocumentId;
     use plinth_render::Rect;
-    use web_time::Instant;
 
     #[derive(Default)]
     pub(crate) struct Panel {
@@ -113,10 +113,8 @@ mod imp {
             }
         }
         pub(in crate::app) fn history_saved(&mut self, _id: DocumentId) {}
-        pub(in crate::app) fn history_tick(&mut self, _now: Instant) -> Option<Instant> {
-            None
-        }
-        pub(in crate::app) fn finish_history_session(&mut self, _exit: bool) {}
+        pub(in crate::app) fn sync_history_panel(&mut self) {}
+        pub(in crate::app) fn finish_history_session(&mut self) {}
         pub(in crate::app) fn poll_inspector(&mut self) {}
         pub(crate) fn apply_inspector_frame(&mut self, _out: InspectorFrame) {}
     }

@@ -171,15 +171,7 @@ mod imp {
             }
         }
 
-        fn button(
-            &mut self,
-            r: Rect,
-            a: Action,
-            title: &str,
-            on: bool,
-            style: BtnStyle,
-            centered: bool,
-        ) {
+        fn button(&mut self, r: Rect, a: Action, title: &str, on: bool, style: BtnStyle) {
             let clip = r.intersect(self.clip);
             if clip.w < 1. || clip.h < 1. {
                 return;
@@ -249,7 +241,7 @@ mod imp {
                         title,
                         self.size,
                         ink,
-                        centered,
+                        !matches!(a, Action::Switch | Action::Current),
                         faux,
                     );
                 }
@@ -269,35 +261,15 @@ mod imp {
             let compact = body.h < 320.;
             self.clip = body;
 
-            // 1. 顶部操作行：无边框范围切换 + 搜索 / 刷新 / 添加存档
+            // 1. 顶部操作行：范围切换、搜索、刷新
             if body.h > 170. {
-                let mut trail = right;
-                if p.root().is_some() {
-                    let add_label = format!("+ {}", t!("history-add"));
-                    let add_w = (self
-                        .frame
-                        .measure_faux(FontKind::Ui, MEDIUM, size, &add_label)
-                        + 14.0)
-                        .clamp(56.0, 96.0);
-                    trail -= add_w;
-                    self.button(
-                        Rect::new(trail, y, add_w, 24.),
-                        Action::Add,
-                        &add_label,
-                        true,
-                        BtnStyle::Accent,
-                        true,
-                    );
-                    trail -= 4.0;
-                }
-                trail -= 24.0;
+                let mut trail = right - 24.0;
                 self.button(
                     Rect::new(trail, y, 24., 24.),
                     Action::Refresh,
                     "",
                     false,
                     BtnStyle::Ghost,
-                    true,
                 );
                 if !matches!(p.scope, Scope::Links(_)) {
                     trail -= 26.0;
@@ -307,7 +279,6 @@ mod imp {
                         "",
                         !p.query.is_empty(),
                         BtnStyle::Ghost,
-                        true,
                     );
                 }
                 let lead_w = (trail - x - 4.0).max(0.0);
@@ -325,12 +296,15 @@ mod imp {
                         &format!("{} {switch}", if file { "↗" } else { "‹" }),
                         false,
                         BtnStyle::Ghost,
-                        false,
                     );
                 } else {
                     self.text(
                         Rect::new(x + 2., y, lead_w, 24.),
-                        t!("history-workspace"),
+                        if file {
+                            t!("history-timeline")
+                        } else {
+                            t!("history-workspace")
+                        },
                         size,
                         palette.text_muted,
                         false,
@@ -338,10 +312,50 @@ mod imp {
                     );
                 }
                 y += 30.;
+                if p.scope == Scope::Workspace
+                    && let Some(root) = p.root()
+                {
+                    let tracking = self.app.review_enabled_for(root);
+                    let pending = self.app.review_tracking_pending();
+                    let action = Rect::new(x, y, w, 24.);
+                    if pending {
+                        self.text(
+                            action,
+                            t!("history-track-pending"),
+                            small,
+                            palette.text_muted,
+                            true,
+                            None,
+                        );
+                    } else {
+                        self.button(
+                            action,
+                            Action::Track,
+                            if tracking {
+                                t!("history-stop-tracking")
+                            } else {
+                                t!("history-track-workspace")
+                            },
+                            false,
+                            BtnStyle::Soft,
+                        );
+                    }
+                    y += 30.;
+                    if tracking && !pending {
+                        self.button(
+                            Rect::new(x, y, w, 24.),
+                            Action::Add,
+                            t!("history-add"),
+                            true,
+                            BtnStyle::Accent,
+                        );
+                        y += 30.;
+                    }
+                }
             }
 
             // 2. 紧凑状态与链接条（移除与「信息」重复的字数统计和白底卡片框）
-            if file && !compact && p.file().is_some() {
+            if file && (!compact || p.selected.is_some()) && p.file().is_some() {
                 let mut trail = right;
                 for (incoming, label) in [
                     (true, t!("history-incoming")),
@@ -363,7 +377,6 @@ mod imp {
                         &chip_text,
                         false,
                         BtnStyle::Ghost,
-                        true,
                     );
                     trail -= 2.0;
                 }
@@ -375,7 +388,6 @@ mod imp {
                     t!("history-current"),
                     cur_on,
                     BtnStyle::Ghost,
-                    false,
                 );
                 y += 28.;
             }
@@ -403,13 +415,12 @@ mod imp {
                     "",
                     false,
                     BtnStyle::Ghost,
-                    true,
                 );
                 y += 30.;
             }
 
             // 4. Plinth 风格分段筛选条（全部 / 存档 / 保存 / Git）
-            if file && body.h > 210. {
+            if file && !p.entries.is_empty() && body.h > 210. {
                 let count = if p.git { 4 } else { 3 };
                 let track = Rect::new(x, y, w, 26.);
                 let inner_w = (w - 4.).max(0.);
@@ -570,7 +581,8 @@ mod imp {
                 bottom -= 32.;
                 if file {
                     let gap = 5.;
-                    let part = (w - gap * 2.).max(0.) / 3.;
+                    let count = if p.can_restore() { 3 } else { 2 };
+                    let part = (w - gap * (count - 1) as f32).max(0.) / count as f32;
                     for (i, (act, name, on, style)) in [
                         (
                             Action::Anchor,
@@ -600,6 +612,7 @@ mod imp {
                         ),
                     ]
                     .into_iter()
+                    .take(count)
                     .enumerate()
                     {
                         self.button(
@@ -608,7 +621,6 @@ mod imp {
                             name,
                             on,
                             style,
-                            true,
                         );
                     }
                 } else if matches!(p.scope, Scope::Files(_)) {
@@ -618,11 +630,12 @@ mod imp {
                         t!("history-open"),
                         true,
                         BtnStyle::Accent,
-                        true,
                     );
                 }
             }
-            if let Some(error) = &p.error {
+            if !p.rows.is_empty()
+                && let Some(error) = &p.error
+            {
                 bottom -= 22.;
                 self.text(
                     Rect::new(x + 2., bottom, w, 20.),
@@ -642,7 +655,6 @@ mod imp {
                     t!("history-more"),
                     false,
                     BtnStyle::Soft,
-                    true,
                 );
             }
             if bottom < start_bottom {
@@ -671,10 +683,17 @@ mod imp {
             if p.rows.is_empty() {
                 let title = if p.loading() {
                     t!("history-loading")
-                } else if matches!(p.scope, Scope::Links(_)) {
-                    t!("history-empty-links")
+                } else if let Some(error) = p.error.as_deref() {
+                    error
                 } else {
-                    t!("history-empty")
+                    match p.scope {
+                        Scope::Links(_) => t!("history-empty-links"),
+                        Scope::Workspace if p.query.is_empty() => t!("history-empty-workspace"),
+                        Scope::File if p.query.is_empty() && p.filter == Filter::All => {
+                            t!("history-empty-file")
+                        }
+                        _ => t!("history-empty"),
+                    }
                 };
                 self.text(
                     Rect::new(list.x + 8., list.y + 8., (list.w - 16.).max(0.), 26.),

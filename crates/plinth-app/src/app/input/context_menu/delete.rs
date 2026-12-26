@@ -363,13 +363,14 @@ impl App {
             .filter(|draft| plan.destination == Permanent || !plan.drafts.contains(draft))
             .map(|(_, _, path)| path)
             .collect();
-        let history_root = self.history.local_history_root.clone();
+        // 切换目录后仍使用提交任务时的授权，后台按实际所属目录核对。
+        let history = self.editor.root().and_then(|root| self.tracked_batch(root));
         let trash = self.trash;
         let run = move || {
             let destination = plan.destination;
             let mut targets = Vec::new();
             let mut results = Vec::new();
-            let mut groups = std::collections::BTreeMap::<_, Vec<_>>::new();
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
             for entry in plan.entries {
                 groups
                     .entry(entry.root)
@@ -379,7 +380,6 @@ impl App {
             for (root, paths) in groups {
                 let lock =
                     crate::app::workspace::note_io::acquire_workspace_write_lock(Some(&root));
-                let mut history = None;
                 for (path, confirmed) in paths {
                     let canonical = plinth_editor::canonical_path(&path);
                     let result = lock
@@ -408,15 +408,10 @@ impl App {
                             }
                             SystemTrash => trash(&path),
                         });
-                    // Use the owner captured by the plan, even if the window switches folders.
-                    if result.is_ok() {
-                        let batch = history.get_or_insert_with(|| {
-                            crate::app::workspace::note_io::BatchHistory::open(
-                                Some(&root),
-                                history_root.as_deref(),
-                            )
-                        });
-                        batch.deleted(&path);
+                    if result.is_ok()
+                        && let Some(history) = &history
+                    {
+                        history.deleted(&root, &path);
                     }
                     targets.push((path, canonical));
                     results.push(result);

@@ -237,7 +237,8 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
     recheck(&to)?;
     fs::rename_no_replace(&from, &to)?;
 
-    let history_root = plinth_config::files::local_history_dir();
+    let history_root = plinth_config::files::local_history_dir()
+        .filter(|root| plinth_config::local_history::validate_root(root, layout.root()).is_ok());
     if let Some(root) = history_root.as_deref()
         && let Err(error) = plinth_config::local_history::relocate(root, &from, &to)
     {
@@ -249,15 +250,9 @@ fn move_note(src: &Path, dst: &Path, dry_run: bool) -> io::Result<()> {
             )
         );
     }
-    // A plain move in an untracked folder must not initialize history or
-    // take its lock. Existing bindings still follow the move without backlinks.
-    let needs_history = !edits.is_empty()
-        || plinth_config::files::history_dir()
-            .is_some_and(|dir| fs::is_dir(dir.join("workspaces").join(layout.workspace_id())));
-    let history = crate::app::workspace::note_io::BatchHistory::open(
-        needs_history.then_some(layout.root()),
-        None,
-    );
+    // An old binding alone never grants permission to resume tracking.
+    let history =
+        crate::app::workspace::note_io::BatchHistory::for_cli(layout.root(), history_root);
     if let Err(error) = history.relocated(&from, &to) {
         eprintln!(
             "{}",

@@ -70,17 +70,15 @@ impl App {
         job: SaveJob,
         report: SaveReport,
         lock: Option<WorkspaceLock>,
+        history: Option<super::local_history::HistoryTarget>,
     ) {
         self.disk.saves.running.insert(id);
         let sender = self.disk.saves.results.0.clone();
-        let record_checkpoint = self.take_save_checkpoint_budget(id, report.quiet);
-        let history = self
-            .editor
-            .document(id)
-            .filter(|doc| doc.is_large())
-            .and_then(|doc| self.history_target(doc.path.as_deref()?));
+        let record_checkpoint =
+            history.is_some() && self.take_save_checkpoint_budget(id, report.quiet);
         let save = move || {
-            let checkpoint = history.zip(job.large_review_hashes());
+            let checkpoint =
+                history.and_then(|target| job.large_review_hashes().map(|hashes| (target, hashes)));
             let saved = job.run();
             drop(lock);
             if saved.published()
@@ -181,6 +179,7 @@ impl App {
                 if self.link.proxy.is_some()
                     && self.editor.document(id).is_some()
                     && let Some(root) = self.editor.root()
+                    && self.review_enabled_for(root)
                 {
                     self.queue_review(root.to_owned(), Some(&plinth_editor::Changes::default()));
                 }

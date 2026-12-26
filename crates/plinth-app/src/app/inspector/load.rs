@@ -1,5 +1,6 @@
 use super::*;
-use plinth_editor::git::{find_root, revisions::timeline};
+use crate::app::workspace::local_history::{existing_history_store, snapshot_files};
+use plinth_editor::git::{find_root, revisions::timeline_for};
 
 pub(super) struct Job {
     cancel: Cancel,
@@ -13,8 +14,14 @@ impl Drop for Job {
 }
 
 pub(super) enum Response {
-    File(ReviewStore, Vec<RevisionEntry>, bool, bool, Option<String>),
-    Archives(ReviewStore, Vec<ArchiveSummary>),
+    File(
+        Option<ReviewStore>,
+        Vec<RevisionEntry>,
+        bool,
+        bool,
+        Option<String>,
+    ),
+    Archives(Option<ReviewStore>, Vec<ArchiveSummary>),
     Files(ReviewStore, Vec<(String, String)>),
     Read(preview::Read),
 }
@@ -70,10 +77,21 @@ impl App {
             p.filter = Filter::All;
             p.query.clear();
             p.limit = 40;
-            self.ensure_note_links();
             self.refresh_inspector_links();
             self.load_history();
-        } else if p.refresh
+            return;
+        }
+        // A click on the original editor tab has the same effect as Current.
+        // The binding itself stays unchanged when leaving its preview.
+        if p.job.is_none()
+            && p.selected.is_some()
+            && p.preview != self.editor.active().map(|d| d.id)
+        {
+            p.selected = None;
+            p.anchor = None;
+            p.preview_target = None;
+        }
+        if p.refresh
             && p.job.is_none()
             && p.selected.is_none()
             && p.anchor.is_none()
@@ -125,6 +143,7 @@ impl App {
         p.error = None;
         p.selected = None;
         p.anchor = None;
+        p.preview_target = None;
         p.expanded.clear();
         p.git = false;
         p.more = false;
@@ -135,50 +154,75 @@ impl App {
         let query = p.query.clone();
         let limit = p.limit;
         let data = self.history.local_history_root.clone();
-        let target = file.as_deref().and_then(|f| self.history_target(f));
+        let local = self.local_history_root();
+        let owner = file.as_deref().and_then(|f| self.workspace_folder_of(f));
         self.history_job(move |cancel| {
             let err = |e: std::io::Error| e.to_string();
             match scope {
                 Scope::File => {
                     let path = file.ok_or(t!("history-no-file"))?;
-                    let store = target.ok_or(t!("history-no-file"))?.open().map_err(err)?;
-                    if let Some(legacy) = plinth_config::files::local_history_dir() {
-                        store.import_legacy(&legacy, &path).map_err(err)?;
-                    }
+                    let workspace = owner
+                        .as_deref()
+                        .or_else(|| path.parent())
+                        .ok_or(t!("history-no-file"))?;
+                    let store = existing_history_store(data.as_deref(), workspace, owner.is_none())
+                        .map_err(err)?;
+                    let timeline = |git, count| {
+                        timeline_for(workspace, store.as_ref(), &path, git, count, cancel)
+                    };
                     let repository = path.parent().and_then(find_root).is_some();
                     let head = path
                         .parent()
                         .and_then(plinth_editor::git::revisions::comparison_head);
-                    if head.is_some() && head == previous_head && repository {
-                        let mut items = timeline(&store, &path, None, 0, cancel)?;
-                        items.extend(cached);
-                        items.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
-                        return Ok(Response::File(store, items, true, false, head));
-                    }
-                    let git = repository.then(git).flatten();
-                    let mut warning = repository && git.is_none();
-                    let items = match timeline(&store, &path, git.as_ref(), limit, cancel) {
+                    let reuse = head.is_some() && head == previous_head && repository;
+                    let git = (repository && !reuse).then(git).flatten();
+                    let mut warning = repository && !reuse && git.is_none();
+                    let mut items = match timeline(git.as_ref(), limit) {
                         Ok(items) => items,
                         Err(_) if git.is_some() && !cancel.is_cancelled() => {
                             warning = true;
-                            timeline(&store, &path, None, 0, cancel)?
+                            timeline(None, 0)?
                         }
                         Err(e) => return Err(e),
                     };
+                    if reuse {
+                        items.extend(cached);
+                    }
+                    if let Some(local) = local {
+                        // Older releases imported some saves and left the originals in place.
+                        let imported: BTreeSet<_> = items
+                            .iter()
+                            .filter(|e| {
+                                matches!(e.source, Source::Local(RevisionKind::Imported, _))
+                            })
+                            .map(|e| e.timestamp_ms)
+                            .collect();
+                        items.extend(
+                            snapshot_files(&local, &path)
+                                .into_iter()
+                                .take_while(|_| !cancel.is_cancelled())
+                                .filter(|(ts, _)| !imported.contains(ts))
+                                .filter_map(|(ts, path)| RevisionEntry::snapshot(ts, path)),
+                        );
+                    }
+                    items.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
                     Ok(Response::File(store, items, repository, warning, head))
                 }
                 Scope::Workspace | Scope::Files(_) => {
                     let root = root.ok_or(t!("history-no-file"))?;
-                    let store = match data {
-                        Some(data) => ReviewStore::open_at(&data, &root),
-                        None => ReviewStore::open(&root),
-                    }
-                    .map_err(err)?;
+                    let store =
+                        existing_history_store(data.as_deref(), &root, false).map_err(err)?;
                     if let Scope::Files(ts) = scope {
+                        let store = store.ok_or(t!("history-unavailable"))?;
                         let files = store.archive_files(ts).map_err(err)?;
                         Ok(Response::Files(store, files))
                     } else {
-                        let archives = store.archives(&query).map_err(err)?;
+                        let archives = store
+                            .as_ref()
+                            .map(|s| s.archives(&query))
+                            .transpose()
+                            .map_err(err)?
+                            .unwrap_or_default();
                         Ok(Response::Archives(store, archives))
                     }
                 }
@@ -205,7 +249,7 @@ impl App {
         match result {
             Ok(Response::File(store, items, repository, warning, head)) => {
                 p.git_head = head;
-                p.store = Some(store);
+                p.store = store;
                 p.entries = items;
                 p.git = repository;
                 p.more = repository
@@ -220,7 +264,7 @@ impl App {
                 p.rebuild();
             }
             Ok(Response::Archives(store, items)) => {
-                p.store = Some(store);
+                p.store = store;
                 p.archives = items;
                 p.rebuild();
             }

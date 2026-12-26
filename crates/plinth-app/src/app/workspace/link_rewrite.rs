@@ -245,10 +245,7 @@ impl App {
 
         let mut first_error = None;
         if !closed_edits.is_empty() {
-            let history = super::note_io::BatchHistory::open(
-                Some(&plan.root),
-                self.history.local_history_root.as_deref(),
-            );
+            let history = self.batch_history(Some(&plan.root));
             for edit in closed_edits {
                 match edit.write_if_unchanged(&history, |_| Ok(())) {
                     Ok(()) => {
@@ -394,12 +391,13 @@ mod tests {
         let note = root.join("Ref.md");
         std::fs::write(&new, "target\n").unwrap();
         std::fs::write(&note, "\u{feff}See [[Old]]\n\nOriginal\n").unwrap();
-        let store = plinth_config::review::ReviewStore::open_at(&history, &root).unwrap();
-        store.reconcile(None).unwrap();
-        std::fs::write(&note, "\u{feff}See [[Old]]\n\nExternal\n").unwrap();
         let mut app = crate::app::snapshot::blank_app(false);
         app.history.local_history_root = Some(history);
         app.open_path(&root);
+        app.enable_review_for_test(&root);
+        let store = app.review_tracking_store(&note).unwrap().clone();
+        store.reconcile(None).unwrap();
+        std::fs::write(&note, "\u{feff}See [[Old]]\n\nExternal\n").unwrap();
         app.config.auto_update_links_on_rename = Some(plinth_config::LinkUpdatePolicy::Always);
         app.relocate_workspace_references(&old, &new);
         let pending = store.reconcile(None).unwrap().changes;
@@ -483,11 +481,9 @@ mod tests {
         assert_eq!(std::fs::read(&utf16_note).unwrap(), utf16_bytes);
         drop(held);
 
-        // 只破坏 GBK 原文对应的历史对象。其原始字节必须保留，其他可恢复的笔记仍能更新。
-        let hash = plinth_config::sha256_hex(gbk_before.as_bytes());
-        let bucket = history.join("objects").join(&hash[..2]);
-        std::fs::create_dir_all(&bucket).unwrap();
-        let blocked = bucket.join(&hash[2..]);
+        // 单篇历史目录不可用时保留其原始编码字节，其他可恢复的笔记仍能更新。
+        let blocked = plinth_config::local_history::snapshot_dir(&history, &gbk_note);
+        std::fs::create_dir_all(&history).unwrap();
         std::fs::write(&blocked, "blocked").unwrap();
         app.notice.text = None;
         app.relocate_workspace_references(&old_note, &new_note);
@@ -514,12 +510,19 @@ mod tests {
         assert_eq!(utf16_enc, plinth_editor::Encoding::Utf16Le);
         assert_eq!(utf16_after, "# 标题\nSee [[New]]\n");
 
-        let store = plinth_config::review::ReviewStore::open_at(&history, &dir).unwrap();
-        for (file, before) in [(&gbk_note, gbk_before), (&utf16_note, utf16_before)] {
-            let versions = store.revisions(file).unwrap();
-            assert_eq!(versions.len(), 1);
-            assert_eq!(store.text(&versions[0].hash).unwrap(), before);
+        for (file, before, bytes) in [
+            (&gbk_note, gbk_before, gbk_bytes),
+            (&utf16_note, utf16_before, utf16_bytes),
+        ] {
+            let snaps = crate::app::workspace::local_history::list_snapshots(&history, file);
+            assert_eq!(snaps.len(), 1);
+            assert_eq!(std::fs::read_to_string(&snaps[0].path).unwrap(), before);
+            let digest = plinth_editor::FileRevision::of(&bytes).hex();
+            let original = snaps[0].path.with_extension(format!("{digest}.original"));
+            assert_eq!(std::fs::read(original).unwrap(), bytes);
         }
+        assert!(!history.join("workspaces").exists());
+        assert!(!history.join("objects").exists());
 
         let _ = std::fs::remove_dir_all(&root);
     }

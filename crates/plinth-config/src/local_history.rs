@@ -16,6 +16,35 @@ fn bucket(path: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// 历史副本必须保存在工作区之外。首次创建目录前先解析最近的已有祖先，
+/// 避免通过父级软链把历史副本放进笔记目录。
+///
+/// # Errors
+///
+/// 路径指向工作区内部或不能安全解析时返回错误。
+pub fn validate_root(root: &Path, workspace: &Path) -> io::Result<()> {
+    let workspace = crate::files::canonicalize(workspace)?;
+    let check = |path: &Path| {
+        if path.starts_with(&workspace) {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "history must be outside the workspace",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    check(root)?;
+    for ancestor in root.ancestors() {
+        match crate::files::canonicalize(ancestor) {
+            Ok(path) => return check(&path),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
 /// 当前文件的本机版本历史目录。
 pub fn snapshot_dir(root: &Path, file: &Path) -> PathBuf {
     let normalized: PathBuf =

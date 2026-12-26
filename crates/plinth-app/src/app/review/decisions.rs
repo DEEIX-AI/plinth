@@ -166,6 +166,7 @@ impl App {
     fn validate_decision(&self, ticket: &Ticket) -> io::Result<()> {
         let active = self.editor.active().map(|d| d.id);
         if self.editor.root() != Some(&ticket.root)
+            || self.review_tracking_store(&ticket.root) != Some(&ticket.store)
             || active != ticket.source
             || self.history.changes.readonly(active)
             || head_fingerprint(&ticket.root) != ticket.head
@@ -258,7 +259,9 @@ impl App {
     }
 
     pub(in crate::app) fn execute_decision(&mut self, ticket: &Ticket) {
-        if self.editor.root() != Some(&ticket.root) {
+        if self.editor.root() != Some(&ticket.root)
+            || self.review_tracking_store(&ticket.root) != Some(&ticket.store)
+        {
             return;
         }
         let mut done = 0;

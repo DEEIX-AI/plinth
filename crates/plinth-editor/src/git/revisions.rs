@@ -76,7 +76,9 @@ pub enum Source {
     /// Shared SHA-256 object and reason for recording it.
     Local(RevisionKind, String),
     /// Verified on read from the legacy workspace history.
-    Legacy(String),
+    Legacy(PathBuf, String),
+    /// A standalone local save. Read its bytes only when selected.
+    Snapshot(PathBuf, plinth_backend::fs::Metadata),
     /// Repository root, full commit id and file path.
     Git(PathBuf, String, PathBuf),
 }
@@ -181,20 +183,48 @@ fn decode(bytes: Vec<u8>) -> Result<String, String> {
 }
 
 impl RevisionEntry {
+    /// Check a standalone snapshot without importing or reading its contents.
+    pub fn snapshot(timestamp_ms: u64, path: PathBuf) -> Option<Self> {
+        let meta = plinth_backend::fs::symlink_metadata(&path).ok()?;
+        if !meta.is_file() || meta.len > TEXT_LIMIT as u64 || meta.cloud_placeholder {
+            return None;
+        }
+        Some(Self {
+            timestamp_ms,
+            source: Source::Snapshot(path, meta),
+            note: None,
+            author: None,
+        })
+    }
+
     /// Lazy preview. A missing file at a deletion commit is represented by None.
     ///
     /// # Errors
     /// Returns an error for missing objects, unavailable Git or non-text contents.
-    pub fn preview(
+    pub fn preview<'a>(
         &self,
-        store: &ReviewStore,
+        store: impl Into<Option<&'a ReviewStore>>,
         git: Option<&Git>,
         cancel: &Cancel,
     ) -> Result<Option<String>, String> {
         match &self.source {
-            Source::Local(_, hash) => store.text(hash).map(Some).map_err(|e| e.to_string()),
-            Source::Legacy(hash) => {
-                let layout = plinth_config::WorkspaceLayout::new(store.workspace());
+            Source::Local(_, hash) => store
+                .into()
+                .ok_or(plinth_i18n::t!("history-unavailable"))?
+                .text(hash)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            Source::Snapshot(path, meta) => {
+                if meta.len > TEXT_LIMIT as u64 {
+                    return Err(plinth_i18n::t!("history-unavailable").to_owned());
+                }
+                let mut bytes = Vec::new();
+                plinth_backend::fs::read_checked(path, *meta, &mut bytes)
+                    .map_err(|e| e.to_string())?;
+                decode(bytes).map(Some)
+            }
+            Source::Legacy(workspace, hash) => {
+                let layout = plinth_config::WorkspaceLayout::new(workspace);
                 plinth_config::WorkspaceHistory::read_blob(&layout, hash)
                     .map(Some)
                     .ok_or_else(|| plinth_i18n::t!("history-unavailable").to_owned())
@@ -226,9 +256,28 @@ pub fn timeline(
     limit: usize,
     cancel: &Cancel,
 ) -> Result<Vec<RevisionEntry>, String> {
+    timeline_for(store.workspace(), Some(store), file, git, limit, cancel)
+}
+
+/// Read a file's versions even if workspace tracking has never been enabled.
+/// The optional store can belong to an ancestor of a separately opened file.
+///
+/// # Errors
+/// Returns errors for invalid local indexes or a failed Git query.
+pub fn timeline_for(
+    workspace: &Path,
+    store: Option<&ReviewStore>,
+    file: &Path,
+    git: Option<&Git>,
+    limit: usize,
+    cancel: &Cancel,
+) -> Result<Vec<RevisionEntry>, String> {
     let mut items: Vec<_> = store
-        .revisions(file)
+        .filter(|s| s.relative(file).is_some())
+        .map(|s| s.revisions(file))
+        .transpose()
         .map_err(|e| e.to_string())?
+        .unwrap_or_default()
         .into_iter()
         .map(|r| RevisionEntry {
             timestamp_ms: r.timestamp_ms,
@@ -237,20 +286,20 @@ pub fn timeline(
             author: None,
         })
         .collect();
-    if let Some(rel) = store.relative(file) {
-        let layout = plinth_config::WorkspaceLayout::new(store.workspace());
+    let layout = plinth_config::WorkspaceLayout::new(workspace);
+    if let Some(rel) = layout.normalize_relative(file) {
         for event in plinth_config::WorkspaceHistory::file_events(&layout, &rel) {
             if let Some(hash) = event.after_blob {
                 items.push(RevisionEntry {
                     timestamp_ms: event.ts,
-                    source: Source::Legacy(hash),
+                    source: Source::Legacy(workspace.to_owned(), hash),
                     note: None,
                     author: None,
                 });
             }
         }
     }
-    let file = store.workspace().join(file);
+    let file = workspace.join(file);
     if limit > 0
         && let Some(git) = git
         && let Some(root) = file.parent().and_then(find_root)

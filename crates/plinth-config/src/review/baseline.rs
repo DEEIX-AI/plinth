@@ -8,12 +8,12 @@ pub(super) struct Baseline {
     pub accepted: Tree,
     pub observed: Tree,
     // Pending ranges in saved lines, after projecting only the author's edits.
-    mixed: BTreeMap<String, Vec<Range<usize>>>,
+    pub(super) mixed: BTreeMap<String, Vec<Range<usize>>>,
     // A local edit without a safe projection must never be reverted as an
     // external change, even if another watcher event arrives before review.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    protected: BTreeMap<String, ()>,
-    head: Option<String>,
+    pub(super) protected: BTreeMap<String, ()>,
+    pub(super) head: Option<String>,
     // Destination -> accepted source. Once matched, a later edit need not
     // reproduce the pre-rename hash to keep the identity of the document.
     #[serde(default)]
@@ -177,7 +177,7 @@ impl ReviewStore {
         load(&self.dir.join("baseline.json"))
     }
 
-    fn publish_baseline(&self, state: &Baseline) -> io::Result<()> {
+    pub(super) fn publish_baseline(&self, state: &Baseline) -> io::Result<()> {
         write(&self.dir.join("baseline.json"), state)
     }
 
@@ -207,14 +207,27 @@ impl ReviewStore {
         let _lock = self.lock()?;
         let old = self.baseline()?;
         let initialized = old.is_none();
+        if initialized && self.generation.is_some() {
+            return Err(invalid("missing review baseline"));
+        }
         let mut state = old.unwrap_or_default();
         let current = match paths {
             Some(paths) if !initialized => {
                 self.changed_files(&state.observed, paths, state.head != head)?
             }
+            // Offline changes can preserve both the timestamp and length.
+            None if self.generation.is_some() => self.scan(&Tree::new())?,
             _ => self.scan(&state.observed)?,
         };
-        let changed = current != state.observed;
+        // A new ignore rule or a nested repository must not turn into a
+        // destructive "recover deleted file" suggestion.
+        let prior_count = state.accepted.len();
+        if let Some(mut scope) = self.scope() {
+            state.accepted.retain(|key, _| {
+                current.contains_key(key) || scope.includes(self.workspace(), key)
+            });
+        }
+        let changed = prior_count != state.accepted.len() || current != state.observed;
         if initialized {
             self.manifest(&current, RevisionKind::Initial, None)?;
             state.accepted.clone_from(&current);
@@ -289,7 +302,9 @@ impl ReviewStore {
     /// # Errors
     /// Returns `WouldBlock` on a stale approval token.
     pub fn verify(&self, change: &ExternalChange) -> io::Result<()> {
-        if self.relative(Path::new(&change.path)).as_deref() != Some(change.path.as_str())
+        if !self.includes_document(Path::new(&change.path))
+            || matches!(&change.kind, ChangeKind::Renamed { from } if !self.includes_document(Path::new(from)))
+            || self.relative(Path::new(&change.path)).as_deref() != Some(change.path.as_str())
             || self.inspect(&change.path, None, false)? != change.disk
             || (change.disk.is_none()
                 && !matches!(self.workspace().join(&change.path).symlink_metadata(), Err(e) if e.kind() == ErrorKind::NotFound))
@@ -403,9 +418,6 @@ impl ReviewStore {
         self.verify(change)?;
         state.accepted.insert(key.clone(), draft);
         state.mixed.remove(&change.path);
-        if state.changes().is_empty() {
-            self.manifest(&state.observed, RevisionKind::Reviewed, None)?;
-        }
         self.publish_baseline(&state)
     }
 
@@ -461,12 +473,10 @@ impl ReviewStore {
     }
 
     fn finish_review(&self, state: Baseline, moves: Vec<(String, String)>) -> io::Result<()> {
-        let reviewed = state.changes().is_empty();
+        // Accepting a change updates the comparison point. Only the explicit
+        // archive action should add a whole-workspace history entry.
         if !moves.is_empty() {
-            return self.publish_moves(moves.clone(), moves, Some(state), reviewed);
-        }
-        if reviewed {
-            self.manifest(&state.observed, RevisionKind::Reviewed, None)?;
+            return self.publish_moves(moves.clone(), moves, Some(state));
         }
         self.publish_baseline(&state)
     }
@@ -494,7 +504,16 @@ impl ReviewStore {
                 self.text(hash)?;
             }
         }
-        self.manifest(&state.observed, RevisionKind::BeforeRestore, None)?;
+        let selected: Tree = changes
+            .iter()
+            .filter_map(|change| {
+                let file = state.observed.get(&change.path)?;
+                Some((change.path.clone(), file.clone()))
+            })
+            .collect();
+        if !selected.is_empty() {
+            self.manifest(&selected, RevisionKind::BeforeRestore, None)?;
+        }
         apply()
     }
 
@@ -565,6 +584,12 @@ impl ReviewStore {
         record_checkpoint: bool,
     ) -> io::Result<()> {
         let name = self.relative(file).ok_or(ErrorKind::InvalidInput)?;
+        if self
+            .scope()
+            .is_some_and(|mut s| !s.includes(self.workspace(), &name))
+        {
+            return Ok(());
+        }
         let _lock = self.lock()?;
         if !record_checkpoint && !self.tracking() {
             return Ok(());
@@ -684,6 +709,12 @@ impl ReviewStore {
     /// Returns `WouldBlock` when the published bytes no longer match.
     pub fn created(&self, file: &Path, bytes: &[u8]) -> io::Result<()> {
         let name = self.relative(file).ok_or(ErrorKind::InvalidInput)?;
+        if self
+            .scope()
+            .is_some_and(|mut s| !s.includes(self.workspace(), &name))
+        {
+            return Ok(());
+        }
         let _lock = self.lock()?;
         let Some(mut state) = self.baseline()? else {
             return Ok(());
@@ -762,7 +793,7 @@ impl ReviewStore {
             }
             state.pair_renames();
         }
-        self.publish_moves(vec![(from, to)], transfers, baseline, false)
+        self.publish_moves(vec![(from, to)], transfers, baseline)
     }
 }
 
