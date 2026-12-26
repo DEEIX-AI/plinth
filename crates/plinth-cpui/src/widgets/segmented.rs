@@ -162,12 +162,34 @@ pub fn paint_segment_track(
         theme.row_radius + 2.0,
         clip,
     );
+    let Some(slot) = slot else {
+        return;
+    };
+    // 先对齐滑块四条外边，再向内缩一个物理像素，避免分数缩放和滑动时两侧分别取整。
+    let scale = frame.scale();
+    let pixel = scale.recip();
+    let snap = |v: f32| (v * scale).round() / scale;
+    let (x, y) = (snap(slot.x), snap(slot.y));
+    let slot = Rect::new(x, y, snap(slot.right()) - x, snap(slot.bottom()) - y);
+    if slot.w <= 0.0 || slot.h <= 0.0 {
+        return;
+    }
+
+    let radius = theme.row_radius;
     let track_bg = Theme::over(under, theme.controls.secondary.normal.background);
     let (raised, edge) = theme.segment_colors(track_bg);
-    if let Some(slot) = slot {
-        frame.rect_clipped(slot, edge, theme.row_radius, clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), raised, theme.row_radius - 0.5, clip);
-    }
+    let shadow = Color::hex(0).alpha(if theme.dark { 0.12 } else { 0.04 });
+    frame.within(clip.intersect(track), |frame| {
+        let covered = frame.covered(slot, radius);
+        frame.shadow(slot, radius, pixel, pixel, shadow, Some(covered));
+    });
+    frame.rect_clipped(slot, edge, radius, clip);
+    frame.rect_clipped(
+        slot.inset(pixel, pixel),
+        raised,
+        (radius - pixel).max(0.0),
+        clip,
+    );
 }
 
 /// 在 `track` 与各段矩形 `segs` 上绘制完整的胶囊分段控件（含动画滑块覆写、悬停高亮与截断居中标签）。
@@ -192,14 +214,7 @@ pub fn paint_segmented(
         return;
     }
     let slot = slot_override.or_else(|| segs.get(active).copied());
-    let track_tint = theme.controls.secondary.normal.background;
-    frame.rect_clipped(track, track_tint, theme.row_radius + 2.0, clip);
-    let track_bg = Theme::over(theme.surface, track_tint);
-    let (raised, edge) = theme.segment_colors(track_bg);
-    if let Some(slot) = slot {
-        frame.rect_clipped(slot, edge, theme.row_radius, clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), raised, theme.row_radius - 0.5, clip);
-    }
+    paint_segment_track(frame, theme, track, theme.surface, slot, clip);
 
     for (i, (&label_text, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
         let selected = i == active;

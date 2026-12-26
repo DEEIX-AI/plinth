@@ -249,3 +249,63 @@ fn rendered_state_swatches_keep_contrast_on_all_builtin_editor_surfaces() {
         }
     }
 }
+
+#[test]
+fn segmented_selection_has_one_physical_pixel_on_each_edge() {
+    use crate::widgets::{Theme, paint_segmented};
+
+    let basis = crate::TextBasis {
+        ui_size: 13.0,
+        x_height: 7.0,
+        cap_height: 10.0,
+    };
+    let track = Rect::new(4.0, 4.0, 160.0, 28.0);
+    let first = Rect::new(6.0, 6.0, 68.0, 24.0);
+    let sliding = Rect::new(34.375, 6.5, 75.25, 24.0);
+    let mut renderer = Renderer::offscreen(168.0, 36.0, 1.0, Color::hex(0), None, None).unwrap();
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        renderer.set_background(theme.surface);
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            renderer.resize_offscreen(168.0, 36.0, scale);
+            for motion in [None, Some(sliding)] {
+                renderer.invalidate();
+                renderer.draw(|frame| {
+                    let clip = frame.bounds();
+                    paint_segmented(
+                        frame,
+                        &theme,
+                        basis,
+                        track,
+                        &[first],
+                        &[""],
+                        0,
+                        None,
+                        motion,
+                        13.0,
+                        clip,
+                    );
+                });
+                let slot = motion.unwrap_or(first);
+                let image = renderer.image().unwrap();
+                let px = |v: f32| (v * scale).round() as usize;
+                let pixel = |x, y| image.pixels[y * image.width as usize + x];
+                let (left, right) = (px(slot.x), px(slot.right()) - 1);
+                let (top, bottom) = (px(slot.y), px(slot.bottom()) - 1);
+                let (x, y) = ((left + right) / 2, (top + bottom) / 2);
+                let ring = |d: usize| {
+                    [
+                        pixel(left + d, y),
+                        pixel(right - d, y),
+                        pixel(x, top + d),
+                        pixel(x, bottom - d),
+                    ]
+                };
+                let fill = pixel(x, y);
+                let edge = pixel(left, y);
+                assert_ne!(edge, fill, "missing outline at {scale}x, {slot:?}");
+                assert_eq!(ring(0), [edge; 4], "uneven outline at {scale}x, {slot:?}");
+                assert_eq!(ring(1), [fill; 4], "thick outline at {scale}x, {slot:?}");
+            }
+        }
+    }
+}
