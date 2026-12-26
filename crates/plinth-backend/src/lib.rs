@@ -24,6 +24,8 @@ mod target;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod vfs;
+#[cfg(windows)]
+mod windows_job;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use path::{
@@ -32,6 +34,8 @@ pub use path::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use target::Target;
+#[cfg(windows)]
+pub use windows_job::WindowsJob;
 
 /// Directory reserved for Plinth workspace metadata on every supported host.
 pub const WORKSPACE_DIR: &str = ".plinth";

@@ -8,8 +8,6 @@ use std::io::{Read, Write};
 use std::process::{Child, Stdio};
 use std::process::{Command, ExitStatus};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,11 +59,11 @@ pub(crate) struct Output {
 )]
 #[derive(Debug)]
 pub(crate) enum RunError {
-    /// 无法启动程序（如找不到、没有执行权限），或无法获取退出状态。
+    /// 无法启动程序、读取输出或获取退出状态。
     Spawn(io::Error),
     /// 超过限定时间仍未结束。
     Timeout,
-    /// 输出超过了 [`MAX_OUTPUT`]。
+    /// 输出超过了指定的上限。
     TooLarge,
     /// 已被 [`Cancel`] 取消。
     Cancelled,
@@ -194,7 +192,15 @@ pub(crate) fn run_watched(
         {
             return remote::run_remote(command, dir, input, timeout, cancel);
         }
-        run_local(command, input, timeout, cancel, watch, MAX_OUTPUT)
+        run_local(
+            command,
+            input,
+            timeout,
+            cancel,
+            watch,
+            MAX_OUTPUT,
+            Completion::Exit,
+        )
     }
 }
 
@@ -209,7 +215,64 @@ pub(crate) fn run_limited(
     if let Some(dir) = command.get_current_dir() {
         plinth_backend::ensure_local(dir).map_err(RunError::Spawn)?;
     }
-    run_local(command, input, timeout, cancel, None, stdout_limit)
+    run_local(
+        command,
+        input,
+        timeout,
+        cancel,
+        None,
+        stdout_limit,
+        Completion::Exit,
+    )
+}
+
+/// 同步命令持有工作区写锁，不能在输出管道仍有写入者时报告成功。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    Exit,
+    ClosedPipes,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn capture_local(
+    command: &mut Command,
+    timeout: Duration,
+    stdout_limit: usize,
+) -> Result<Output, RunError> {
+    if let Some(dir) = command.get_current_dir() {
+        plinth_backend::ensure_local(dir).map_err(RunError::Spawn)?;
+    }
+    command.stderr(Stdio::piped());
+    run_local(
+        command,
+        Vec::new(),
+        timeout,
+        &Cancel::default(),
+        None,
+        stdout_limit.min(MAX_OUTPUT),
+        Completion::ClosedPipes,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct ProcessGroup {
+    pid: u32,
+    #[cfg(windows)]
+    job: Option<plinth_backend::WindowsJob>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ProcessGroup {
+    fn terminate(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            // 即使主进程已退出也只终止此作业，不能按可能已复用的 PID 查找进程。
+            let _ = job.terminate();
+            return;
+        }
+        kill_group(self.pid);
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -220,6 +283,7 @@ fn run_local(
     cancel: &Cancel,
     watch: Option<Watch>,
     stdout_limit: usize,
+    completion: Completion,
 ) -> Result<Output, RunError> {
     if cancel.is_cancelled() {
         return Err(RunError::Cancelled);
@@ -241,7 +305,19 @@ fn run_local(
     let mut child = spawn(command).map_err(RunError::Spawn)?;
     let pid = child.id();
     let deadline = Instant::now() + timeout;
-    let too_large = Arc::new(AtomicBool::new(false));
+    let group = Arc::new(ProcessGroup {
+        pid,
+        #[cfg(windows)]
+        job: if completion == Completion::ClosedPipes {
+            Some(plinth_backend::WindowsJob::attach(&child).map_err(|error| {
+                let _ = child.kill();
+                let _ = child.wait();
+                RunError::Spawn(error)
+            })?)
+        } else {
+            None
+        },
+    });
 
     if !cancel.started(pid) {
         let _ = child.wait();
@@ -279,42 +355,65 @@ fn run_local(
     .zip([stdout_limit, MAX_OUTPUT])
     .map(|(pipe, limit)| {
         let (sender, receiver) = mpsc::channel();
-        let too_large = too_large.clone();
+        let group = Arc::downgrade(&group);
         let watch = watch.clone();
         if let Some(pipe) = pipe {
             thread::spawn(move || {
-                let _ = sender.send(read_capped(pipe, pid, &too_large, watch.as_ref(), limit));
+                let output = read_capped(pipe, watch.as_ref(), limit);
+                if output.is_err()
+                    && let Some(group) = group.upgrade()
+                {
+                    group.terminate();
+                }
+                let _ = sender.send(output);
             });
         } else {
-            let _ = sender.send(Vec::new());
+            let _ = sender.send(Ok(Vec::new()));
         }
         receiver
     })
     .collect();
 
+    // 要求完整输出时，先排空两路管道，再回收主进程。主进程先退出而钩子仍占用
+    // 管道时，其 PID 在等待期间不能被系统复用。读取线程已经并发运行。
+    let mut outputs = Vec::new();
+    let mut timed_out = false;
+    if completion == Completion::ClosedPipes {
+        for pipe in &readers {
+            match pipe.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(bytes) => outputs.push(bytes),
+                Err(_) => {
+                    group.terminate();
+                    timed_out = true;
+                    break;
+                }
+            }
+        }
+    }
+
     let (sender, exited) = mpsc::channel();
     thread::spawn(move || {
         let _ = sender.send(child.wait());
     });
-
-    let mut timed_out = false;
     let status = match exited.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         Ok(status) => status,
         Err(_) => {
-            timed_out = true;
-            kill_group(pid);
-            exited.recv().map_err(|_| RunError::Timeout)?
+            if !timed_out {
+                group.terminate();
+                timed_out = true;
+            }
+            // 等待线程仍负责回收子进程。终止失败时不能让调用方无限等下去。
+            exited.recv_timeout(GRACE).map_err(|_| RunError::Timeout)?
         }
     };
 
-    // 程序退出后，输出管道可能仍被它遗留在后台的子进程占用：先等待 `GRACE`，仍未释放就终止
-    // 进程组，再最多等到 `deadline`（至少再等 `GRACE`）。
-    let mut outputs = Vec::new();
-    for receiver in &readers {
+    // 其他命令仍给后台进程一个关闭管道的宽限期。超时的命令只等待读取线程收尾。
+    for receiver in &readers[outputs.len()..] {
         let output = match receiver.recv_timeout(GRACE) {
             Ok(output) => output,
+            Err(_) if timed_out => return Err(RunError::Timeout),
             Err(_) => {
-                kill_group(pid);
+                group.terminate();
                 let left = deadline.saturating_duration_since(Instant::now());
                 receiver
                     .recv_timeout(left.max(GRACE))
@@ -331,12 +430,9 @@ fn run_local(
     if timed_out {
         return Err(RunError::Timeout);
     }
-    if too_large.load(Ordering::Relaxed) {
-        return Err(RunError::TooLarge);
-    }
     let status = status.map_err(RunError::Spawn)?;
-    let stderr = outputs.pop().unwrap_or_default();
-    let stdout = outputs.pop().unwrap_or_default();
+    let stderr = outputs.pop().transpose()?.unwrap_or_default();
+    let stdout = outputs.pop().transpose()?.unwrap_or_default();
     Ok(Output {
         status,
         stdout,
@@ -346,26 +442,20 @@ fn run_local(
 
 /// 读取管道直到关闭，最多读 `limit` 字节，返回已读到的内容；每读到一段先交给 `watch`。
 ///
-/// 超过上限时设置 `too_large` 并终止进程组 `pid`。
+/// 超限或读取失败时丢弃已读到的前缀，调用方负责终止进程组。
 #[cfg(not(target_arch = "wasm32"))]
 fn read_capped(
     mut pipe: impl Read,
-    pid: u32,
-    too_large: &AtomicBool,
     watch: Option<&Watch>,
     limit: usize,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, RunError> {
     let mut out = Vec::new();
     // 每次读 64 KiB（经验值），与常见的管道缓冲区大小相当，读满一次的等待即可返回。
     let mut buffer = vec![0; 64 << 10];
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) if out.len() + n > limit => {
-                too_large.store(true, Ordering::Relaxed);
-                kill_group(pid);
-                break;
-            }
+            Ok(n) if out.len() + n > limit => return Err(RunError::TooLarge),
             Ok(n) => {
                 if let Some(watch) = watch {
                     watch(&buffer[..n]);
@@ -373,10 +463,10 @@ fn read_capped(
                 out.extend_from_slice(&buffer[..n]);
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(_) => break,
+            Err(error) => return Err(RunError::Spawn(error)),
         }
     }
-    out
+    Ok(out)
 }
 
 /// 向进程组 `pid` 发送 `SIGKILL`；进程组已不存在时没有效果。

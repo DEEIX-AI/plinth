@@ -1,10 +1,8 @@
 //! 本机已有 `.git` 仓库的低打扰同步封装（直接调用 `git -C`，不经过 Shell）。
 
-use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use plinth_i18n::t;
 
@@ -60,11 +58,21 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
     }
 
     // 复核后固定工作树与仓库入口。即使 .git 消失，后续命令也不能向父目录寻找仓库。
-    let git = |args: &[&str]| {
-        run_git(
+    let run = |args: &[&str]| {
+        git_output(
             root,
             &[&["--git-dir=.git", "--work-tree=."][..], args].concat(),
         )
+    };
+    sync_branch(run)
+}
+
+/// 工作树已经固定。启动命令失败和 Git 正常退出但未找到上游是两种不同结果。
+fn sync_branch(run: impl Fn(&[&str]) -> Result<Output, String>) -> Result<String, String> {
+    let git = |args: &[&str]| -> Result<String, String> {
+        let bytes = checked_stdout(run(args)?)?;
+        // 非 UTF-8 文件名也不能让整个元数据列表失效。路径分隔符和 NUL 保持原样。
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     };
     // Git ignores do not cover tracked files or every historical template.
     // Inspect names only. Never silently unstage the user's own changes.
@@ -88,8 +96,13 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
         Ok(())
     };
     check_metadata()?;
-    let upstream = git(&["rev-parse", "--symbolic-full-name", "@{u}"]).ok();
-    let destination = if let Some(upstream) = &upstream {
+    // 没有上游时 Git 以非零状态退出。启动失败、读取失败、超时或信号终止必须中止同步。
+    let upstream = run(&["rev-parse", "--symbolic-full-name", "@{u}"])?;
+    if upstream.status.code().is_none() {
+        return Err(upstream.status.to_string());
+    }
+    let destination = if upstream.status.success() {
+        let upstream = String::from_utf8(upstream.stdout).map_err(|error| error.to_string())?;
         // Do not check one branch and then let a default push publish others.
         let unclear = || t!("sync-git-target-unclear").to_owned();
         let branch = git(&["symbolic-ref", "HEAD"])?;
@@ -103,10 +116,7 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
             || remote == "."
             || remote.starts_with('-')
             || !reference.starts_with("refs/heads/")
-            || git(&["rev-parse", "--symbolic-full-name", "@{push}"])
-                .as_ref()
-                .ok()
-                != Some(upstream)
+            || git(&["rev-parse", "--symbolic-full-name", "@{push}"])? != upstream
             || git(&["remote", "get-url", "--all", remote])?
                 != git(&["remote", "get-url", "--push", "--all", remote])?
         {
@@ -147,6 +157,10 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
+    String::from_utf8(checked_stdout(git_output(root, args)?)?).map_err(|error| error.to_string())
+}
+
+fn git_output(root: &Path, args: &[&str]) -> Result<Output, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(root)
@@ -156,89 +170,43 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_INDEX_FILE")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("GCM_INTERACTIVE", "never");
     run_command_with_timeout(cmd, GIT_TIMEOUT, "git")
 }
 
-/// 以有界超时执行子进程，后台排空 stdout/stderr，超时时强行终止并返回明确错误。
-pub(super) fn run_command_with_timeout(
+fn run_command_with_timeout(
     mut cmd: Command,
     timeout: Duration,
     program: &str,
-) -> Result<String, String> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to invoke {program}: {e}"))?;
-    let stdout_reader = child.stdout.take().map(|mut stdout| {
-        thread::spawn(move || {
-            // A single non-UTF-8 Git path must not silently discard the entire listing.
-            let mut buf = Vec::new();
-            const MAX_OUTPUT: u64 = 16 << 20;
-            (&mut stdout).take(MAX_OUTPUT + 1).read_to_end(&mut buf)?;
-            if buf.len() as u64 > MAX_OUTPUT {
-                std::io::copy(&mut stdout, &mut std::io::sink())?;
-                return Err(std::io::Error::from(std::io::ErrorKind::FileTooLarge));
-            }
-            Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).into_owned())
-        })
-    });
-    let stderr_reader = child.stderr.take().map(|mut stderr| {
-        thread::spawn(move || {
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf);
-            buf
-        })
-    });
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let stdout = match stdout_reader {
-                    Some(reader) => reader
-                        .join()
-                        .map_err(|_| format!("Failed reading {program} output"))?
-                        .map_err(|e| e.to_string())?,
-                    None => String::new(),
-                };
-                let stderr = stderr_reader
-                    .and_then(|h| h.join().ok())
-                    .unwrap_or_default();
-                if !status.success() {
-                    let detail = stderr.trim();
-                    let out = stdout.trim();
-                    return Err(if !detail.is_empty() {
-                        detail.to_owned()
-                    } else if !out.is_empty() {
-                        out.to_owned()
-                    } else {
-                        status.to_string()
-                    });
-                }
-                return Ok(stdout);
-            }
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(format!("{program} timed out after {}s", timeout.as_secs()));
-                }
-                thread::sleep(Duration::from_millis(20));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("Failed waiting for {program}: {e}"));
-            }
+) -> Result<Output, String> {
+    const MAX_STDOUT: usize = 16 << 20;
+    plinth_editor::shell::capture_local(&mut cmd, timeout, MAX_STDOUT).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::TimedOut {
+            format!("{program} timed out after {timeout:?}")
+        } else {
+            format!("Failed to invoke {program}: {error}")
+        }
+    })
+}
+
+fn checked_stdout(output: Output) -> Result<Vec<u8>, String> {
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    for bytes in [&output.stderr, &output.stdout] {
+        let message = String::from_utf8_lossy(bytes);
+        if !message.trim().is_empty() {
+            return Err(message.trim().to_owned());
         }
     }
+    Err(output.status.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Stdio;
+    use std::time::Instant;
 
     #[test]
     fn io_closeout_git_sync_rejects_an_implicit_parent_repository() {
@@ -367,6 +335,34 @@ mod tests {
     }
 
     #[test]
+    fn failed_upstream_probe_does_not_report_local_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "--quiet"]).unwrap();
+        let result = sync_branch(|args| match args {
+            ["ls-files", ..] => git_output(root, args),
+            ["rev-parse", ..] => Err("git timed out".into()),
+            _ => panic!("unexpected git command: {args:?}"),
+        });
+        assert_eq!(result.unwrap_err(), "git timed out");
+    }
+
+    #[test]
+    fn invalid_index_releases_the_workspace_lock_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "--quiet"]).unwrap();
+        let index = root.join(".git/index");
+        std::fs::write(&index, b"invalid test index").unwrap();
+        assert!(sync_git_repo(root).is_err());
+        assert_eq!(std::fs::read(&index).unwrap(), b"invalid test index");
+        let layout = plinth_config::WorkspaceLayout::new(root);
+        drop(layout.try_write_lock().unwrap());
+        std::fs::remove_file(index).unwrap();
+        assert!(sync_git_repo(root).is_ok());
+    }
+
+    #[test]
     fn command_timeout_kills_hanging_child_without_blocking() {
         #[cfg(unix)]
         let mut cmd = {
@@ -387,5 +383,81 @@ mod tests {
         let err = run_command_with_timeout(cmd, Duration::from_millis(80), "test-cmd").unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    // 用同一个测试程序模拟 Git 和继承输出管道的钩子。钩子持有文件锁，能区分
+    // “调用已返回”和“孙进程已停止”，无需依赖平台命令或等待延迟写入。
+    fn check_hook_timeout(wait_for_hook: bool) {
+        use std::fs::File;
+        use std::thread;
+
+        const ROLE: &str = "PLINTH_TEST_GIT_HOOK_ROLE";
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", thread::current().name().unwrap()]);
+        match std::env::var(ROLE).as_deref() {
+            Ok("hook") => {
+                // 即使外部环境误设了角色，也只在约定的临时目录内创建文件。
+                let cwd = std::env::current_dir().unwrap();
+                let name = cwd.file_name().unwrap().to_str().unwrap();
+                assert!(name.starts_with("plinth-hook-"));
+                let dir = std::env::temp_dir().join(name);
+                let lock = File::create_new(dir.join("hook.lock")).unwrap();
+                lock.lock().unwrap();
+                File::create_new(dir.join("ready")).unwrap();
+                thread::sleep(Duration::from_secs(5));
+                return;
+            }
+            Ok("git") => {
+                let mut hook = cmd.env(ROLE, "hook").spawn().unwrap();
+                let finished = thread::spawn(move || hook.wait().unwrap());
+                if wait_for_hook {
+                    finished.join().unwrap();
+                } else {
+                    while !Path::new("ready").exists() {
+                        assert!(!finished.is_finished());
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+
+        let dir = tempfile::Builder::new()
+            .prefix("plinth-hook-")
+            .tempdir()
+            .unwrap();
+        cmd.current_dir(dir.path())
+            .env(ROLE, "git")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let start = Instant::now();
+        let err = run_command_with_timeout(cmd, Duration::from_secs(1), "git").unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(dir.path().join("ready").exists());
+        let lock = File::options()
+            .write(true)
+            .open(dir.path().join("hook.lock"))
+            .unwrap();
+        // 系统可在终止请求返回之后才释放进程持有的锁。
+        while let Err(err) = lock.try_lock() {
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "钩子未释放锁: {err}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn command_timeout_stops_a_running_hook() {
+        check_hook_timeout(true);
+    }
+
+    #[test]
+    fn command_timeout_rejects_a_pipe_held_after_git_exits() {
+        check_hook_timeout(false);
     }
 }
