@@ -45,14 +45,16 @@ pub(crate) fn parse_fence_line(chars: &[char]) -> Option<(char, usize, usize)> {
     (count >= 3).then_some((ch, count, indent + count))
 }
 
-fn is_closing_fence(chars: &[char], ch: char, min_count: usize) -> bool {
-    let indent = chars.iter().take_while(|c| c.is_whitespace()).count();
-    let count = chars[indent..].iter().take_while(|&&c| c == ch).count();
-    count >= min_count && chars[indent + count..].iter().all(|c| c.is_whitespace())
+fn is_closing_fence(chars: impl Iterator<Item = char>, ch: char, min_count: usize) -> bool {
+    let mut chars = chars.skip_while(|c| c.is_whitespace()).peekable();
+    let mut count = 0;
+    while chars.next_if_eq(&ch).is_some() {
+        count += 1;
+    }
+    count >= min_count && chars.all(char::is_whitespace)
 }
 
-/// 从起始围栏行 `open_line` 解析围栏代码块信息（语言标签与闭合行）。
-pub(crate) fn fenced_block_at(text: &impl Lines, open_line: usize) -> Option<FencedBlockInfo> {
+fn opening_fence(text: &impl Lines, open_line: usize) -> Option<FencedBlockInfo> {
     if open_line >= text.line_count() {
         return None;
     }
@@ -73,31 +75,32 @@ pub(crate) fn fenced_block_at(text: &impl Lines, open_line: usize) -> Option<Fen
         .next()
         .unwrap_or_default()
         .to_owned();
-    let limit = text
-        .line_count()
-        .min(open_line.saturating_add(FENCE_SCAN_DOWN));
-    let mut close_line = None;
-    let mut buf = Vec::new();
-    for line in (open_line + 1)..limit {
-        buf.clear();
-        buf.extend(
-            text.line_prefix(line, MAX_LINE_BYTES)
-                .slice()
-                .chars()
-                .take(MAX_LINE_CHARS),
-        );
-        if is_closing_fence(&buf, ch, count) {
-            close_line = Some(line);
-            break;
-        }
-    }
     Some(FencedBlockInfo {
         open_line,
-        close_line,
+        close_line: None,
         lang,
         ch,
         count,
     })
+}
+
+/// 界面只在有限行数内定位闭合围栏。没有命中不代表代码块一直延伸到文档末尾。
+pub(crate) fn fenced_block_at(text: &impl Lines, open_line: usize) -> Option<FencedBlockInfo> {
+    let mut info = opening_fence(text, open_line)?;
+    let limit = text
+        .line_count()
+        .min(open_line.saturating_add(FENCE_SCAN_DOWN));
+    info.close_line = (open_line + 1..limit).find(|&line| {
+        is_closing_fence(
+            text.line_prefix(line, MAX_LINE_BYTES)
+                .slice()
+                .chars()
+                .take(MAX_LINE_CHARS),
+            info.ch,
+            info.count,
+        )
+    });
+    Some(info)
 }
 
 /// 从 `line` 向上回溯（最多 [`FENCE_SCAN_UP`] 行），若当前处于未闭合围栏块内部则返回起始围栏行号。
@@ -122,7 +125,7 @@ pub(crate) fn find_fence_open_above(text: &impl Lines, line: usize) -> Option<us
                 }
             }
             Some((open_line, ch, count)) => {
-                if is_closing_fence(&buf, ch, count) {
+                if is_closing_fence(buf.iter().copied(), ch, count) {
                     if at == line {
                         return Some(open_line);
                     }
@@ -136,17 +139,21 @@ pub(crate) fn find_fence_open_above(text: &impl Lines, line: usize) -> Option<us
 
 /// 提取围栏代码块的正文（不含首尾围栏行）。
 pub(crate) fn fenced_block_body(text: &impl Lines, open_line: usize) -> Option<String> {
-    let info = fenced_block_at(text, open_line)?;
-    let end = info.close_line.unwrap_or_else(|| text.line_count());
-    if open_line + 1 >= end {
-        return Some(String::new());
-    }
+    let info = opening_fence(text, open_line)?;
     let mut body = String::new();
-    for line in (open_line + 1)..end {
+    // 提取时本就需要逐行读取，直接在同一次遍历中检查完整的闭合行。
+    for line in open_line + 1..text.line_count() {
+        let content = text.line_content(line);
+        let slice = content.slice();
+        if is_closing_fence(slice.chars(), info.ch, info.count) {
+            break;
+        }
         if line > open_line + 1 {
             body.push('\n');
         }
-        body.push_str(&text.line_content(line).slice().to_string());
+        for chunk in slice.chunks() {
+            body.push_str(chunk);
+        }
     }
     Some(body)
 }
@@ -637,7 +644,7 @@ pub(crate) fn find_heading_anchor_snippet(text: &impl Lines, anchor: &str) -> Op
                 }
             }
             Some((ch, n)) => {
-                if is_closing_fence(&buf, ch, n) {
+                if is_closing_fence(buf.iter().copied(), ch, n) {
                     in_fence = None;
                 }
                 continue;
