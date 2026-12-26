@@ -18,6 +18,13 @@ pub enum NoticeAction {
     RetryDisk(Vec<DocumentId>),
     /// 打开刚才写成的冲突副本，打开前再次核对。
     OpenCopy(plinth_editor::SavedCopy),
+    /// 在只读比较页中查看刚合入的外部修改。
+    ReviewMerge(Box<crate::app::workspace::compare::MergeReview>),
+    /// 仅限本次比较页和与之对应的原稿。
+    UndoMerge(
+        crate::app::diff::ReviewTab,
+        Box<plinth_editor::SaveConfirmation>,
+    ),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -60,6 +67,8 @@ impl NoticeAction {
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
             NoticeAction::RetryDisk(_) => t!("editor-retry"),
             NoticeAction::OpenCopy(_) => t!("editor-disk-open-copy"),
+            NoticeAction::ReviewMerge(_) => t!("editor-merge-review"),
+            NoticeAction::UndoMerge(..) => t!("editor-merge-undo"),
         }
     }
 }
@@ -202,6 +211,8 @@ impl App {
                     self.open_path(copy.path());
                 }
             }
+            NoticeAction::ReviewMerge(review) => self.review_merge(*review),
+            NoticeAction::UndoMerge(tab, source) => self.undo_merge(tab, &source),
             NoticeAction::RetryDisk(ids) => {
                 let paths: Vec<_> = ids
                     .into_iter()
