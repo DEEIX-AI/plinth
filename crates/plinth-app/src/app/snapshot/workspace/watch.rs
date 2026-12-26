@@ -72,7 +72,37 @@ fn refocusing_refreshes_an_unwatched_extra_folder_despite_a_live_root() {
 }
 
 #[test]
-fn project_settings_warn_once_and_reload_without_writing() {
+fn project_settings_open_and_reopen_without_notices() {
+    let dir = sample_folder("open-project-config");
+    let metadata = dir.join(".plinth");
+    std::fs::create_dir(&metadata).unwrap();
+    let config = metadata.join("config.json");
+    let original = r#"{"files":{"exclude":["*.log"]},"markdown":{"imageFolder":"media"}}"#;
+    std::fs::write(&config, original).unwrap();
+
+    let app = app_with(&dir, false);
+    let mut plinth = crate::plinth::Plinth::new(None, None);
+    let main = plinth.add_detached(app);
+    assert!(plinth.app(main).notice.text.is_none());
+    for page in [SettingsPage::General, SettingsPage::Workspaces] {
+        let settings = plinth.settings_for_test(main, page);
+        assert_eq!(
+            settings.panels.project_image_folder.as_deref(),
+            Some("media")
+        );
+        assert!(settings.notice.text.is_none());
+        settings.window.hidden = true;
+        plinth.settle_for_test();
+    }
+    let editor = plinth.app(main);
+    assert_eq!(editor.panels.project_image_folder.as_deref(), Some("media"));
+    assert!(editor.notice.text.is_none());
+    assert_eq!(std::fs::read_to_string(config).unwrap(), original);
+    assert!(!metadata.join(".gitignore").exists());
+}
+
+#[test]
+fn project_settings_reload_quietly_without_writing() {
     let dir = sample_folder("watch-project-config");
     let dir = plinth_config::files::canonicalize(dir).unwrap();
     let mut app = app_with(&dir, false);
@@ -82,19 +112,29 @@ fn project_settings_warn_once_and_reload_without_writing() {
     let config = metadata.join("config.json");
     std::fs::write(&config, "{").unwrap();
     app.apply_changes(changes(&dir, &[".plinth"]));
-    assert!(app.panels.project_warning.is_some());
-    assert!(app.notice.text.take().is_some());
+    assert!(app.notice.text.is_none());
     app.apply_changes(changes(&dir, &[".plinth/config.json"]));
     assert!(app.notice.text.is_none());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "{");
     std::fs::write(&config, r#"{"markdown":{"imageFolder":"media"}}"#).unwrap();
     app.apply_changes(changes(
         &dir,
         &[".plinth/history/a", "nested/.plinth/config.json"],
     ));
-    assert!(app.panels.project_warning.is_some());
+    assert!(app.panels.project_image_folder.is_none());
     app.apply_changes(changes(&dir, &[".plinth/config.json"]));
-    assert!(app.panels.project_warning.is_none());
+    assert!(app.notice.text.is_none());
     assert_eq!(app.panels.project_image_folder.as_deref(), Some("media"));
+
+    // A background rescan must leave an existing, actionable notice in place.
+    app.notify(NoticeKind::Error, "save failed");
+    std::fs::write(&config, r#"{"files":{"exclude":["*.log"]}}"#).unwrap();
+    app.apply_changes(Changes {
+        paths: Vec::new(),
+        rescan: true,
+    });
+    assert!(app.panels.project_image_folder.is_none());
+    assert_eq!(app.notice.text.as_deref(), Some("save failed"));
     assert!(!metadata.join(".gitignore").exists());
 }
 

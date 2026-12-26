@@ -21,7 +21,6 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         pending_drop_point: None,
         project_image_folder: None,
         project_markdown: Default::default(),
-        project_warning: None,
         name_input: None,
         global: GlobalSearch::default(),
         outline: OutlineState::default(),
