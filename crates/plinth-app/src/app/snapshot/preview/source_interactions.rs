@@ -319,3 +319,30 @@ fn frontmatter_and_fence_fold_and_focus_hover_peek_updates() {
     assert!(app.motion.focus_hover_line.is_some());
     paint(&mut app);
 }
+
+#[test]
+fn source_fence_copy_stops_at_the_closer_across_the_scan_limit() {
+    for rows in [2046, 2047, 2048] {
+        let body = "x\n".repeat(rows);
+        let text = format!("前言\n```rust\n{body}```\n后面的笔记");
+        let mut app = source_app(&format!("source-copy-{rows}"), &text);
+        assert!(app.copy_source_fence(1));
+        assert_eq!(
+            app.clipboard.copied.as_deref(),
+            Some(body.trim_end()),
+            "{rows}"
+        );
+    }
+}
+
+#[test]
+fn source_fence_copy_checks_marker_length_suffix_and_end_of_file() {
+    let body = "line\r\n".repeat(2048) + "~~~\r\n````\r\n~~~~ extra\r\n尾行";
+    let expected = body.replace("\r\n", "\n");
+    for (case, end) in [("closed", "\r\n  ~~~~~ \t\r\n后文"), ("open", "")] {
+        let text = format!("~~~~text\r\n{body}{end}");
+        let mut app = source_app(&format!("source-copy-{case}"), &text);
+        assert!(app.copy_source_fence(0));
+        assert_eq!(app.clipboard.copied.as_deref(), Some(expected.as_str()));
+    }
+}
