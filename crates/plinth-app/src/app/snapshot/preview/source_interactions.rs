@@ -59,6 +59,50 @@ fn sel_text(app: &App) -> String {
 }
 
 #[test]
+fn table_format_preserves_text_with_only_escaped_or_inline_code_pipes() {
+    for (i, trailing) in ["甲\\|乙", "`甲|乙`"].into_iter().enumerate() {
+        let md = format!("|A|B|\n|---|---|\n{trailing}\n\n后文\n");
+        let mut app = source_app(&format!("md-src-table-tail-{i}"), &md);
+        set_caret(&mut app, "A", false);
+        let doc = app.editor.active().unwrap();
+        let before = (doc.revision, doc.selection);
+        app.run_action(Action::MarkdownTableFormat);
+        assert_eq!(doc_text(&app), md);
+        let doc = app.editor.active().unwrap();
+        assert_eq!((doc.revision, doc.selection), before);
+    }
+}
+
+#[test]
+fn table_format_preserves_line_endings_and_undo_restores_the_original_selection() {
+    for (i, (first, second)) in [
+        ("\n", "\n"),
+        ("\r\n", "\r\n"),
+        ("\r\n", "\n"),
+        ("\n", "\r\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let md = format!("|A|B|{first}|---|---|{second}|x|y|{second}{second}后文{second}");
+        let mut app = source_app(&format!("md-src-table-eol-{i}"), &md);
+        set_caret(&mut app, "y", false);
+        let before = app.editor.active().unwrap().selection;
+        assert!(app.run_action(Action::MarkdownTableFormat));
+        assert_eq!(
+            doc_text(&app),
+            format!(
+                "| A   | B   |{first}| --- | --- |{second}| x   | y   |{second}{second}后文{second}"
+            )
+        );
+        assert_eq!(sel_text(&app), "y");
+        app.run(plinth_editor::Command::Undo);
+        assert_eq!(doc_text(&app), md);
+        assert_eq!(app.editor.active().unwrap().selection, before);
+    }
+}
+
+#[test]
 fn table_tab_navigation_append_row_and_format_action() {
     let md = "| 名称 | 数量 |\n| :--- | ---: |\n| 苹果 | 2 |\n";
     let mut app = source_app("md-src-table-tab", md);

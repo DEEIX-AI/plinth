@@ -237,6 +237,11 @@ pub(crate) fn format_table_lines(lines: &[String], tab_width: usize) -> Option<V
         let stripped = line.strip_prefix(prefix).unwrap_or(line.as_str());
         let chars: Vec<char> = stripped.chars().collect();
         let cells = table_cells(&chars);
+        // 粗筛只看行内有没有竖线。若竖线都被转义或位于行内代码中，
+        // 就不能把这行当成缺格的表格行补空，否则会清空原文。
+        if cells.is_empty() {
+            return None;
+        }
         if idx == 1 {
             max_cols = max_cols.max(cells.len());
             rows.push(Vec::new());
@@ -249,10 +254,6 @@ pub(crate) fn format_table_lines(lines: &[String], tab_width: usize) -> Option<V
         max_cols = max_cols.max(values.len());
         rows.push(values);
     }
-    if max_cols == 0 {
-        return None;
-    }
-
     let mut col_w = vec![3usize; max_cols];
     for (row_idx, row) in rows.iter().enumerate() {
         if row_idx == 1 {
@@ -511,26 +512,24 @@ impl App {
         let Some(formatted) = format_table_lines(&raw_lines, tab_width) else {
             return false;
         };
-        let eol = doc.line_ending.as_str();
-        let old_block = raw_lines.join(eol);
-        let new_block = formatted.join(eol);
-        if old_block == new_block {
+        // 每行只替换正文，保留原来的换行符。倒序应用，使每个行首仍是原文中的位置。
+        let mut changes = Vec::new();
+        for (offset, (removed, inserted)) in raw_lines.into_iter().zip(formatted).enumerate().rev()
+        {
+            if removed != inserted {
+                changes.push(Change {
+                    start: doc.text().line_start(header_line + offset),
+                    removed,
+                    inserted,
+                });
+            }
+        }
+        if changes.is_empty() {
             self.flash(t!("editor-table-formatted"));
             return true;
         }
-        let start = doc.text().line_start(header_line);
-        let removed = old_block;
         let before = doc.selection;
-        let tx = Transaction::new(
-            vec![Change {
-                start,
-                removed,
-                inserted: new_block,
-            }],
-            before,
-            before,
-            EditKind::Other,
-        );
+        let tx = Transaction::new(changes, before, before, EditKind::Other);
         doc.apply(tx);
         if let Some(sel) = cell_landing_selection(doc.text(), caret_line, active_col) {
             doc.selection = sel;
