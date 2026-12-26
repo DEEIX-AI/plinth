@@ -60,6 +60,7 @@ impl Harness {
             first_line_indent: 0,
             text_direction: plinth_richtext::layout::TextDirection::Auto,
             letter_spacing: 0.0,
+            body_weight: None,
             fonts: 1,
             theme_rev: 1,
             text: Color::hex(0x222222),

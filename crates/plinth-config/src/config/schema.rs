@@ -672,6 +672,32 @@ impl Config {
             },
         },
         Field {
+            key: "fontWeight",
+            read: |config, value, name, problems| {
+                config.markdown_font_weight = read_number(
+                    value,
+                    name,
+                    Config::MARKDOWN_FONT_WEIGHT_RANGE,
+                    t!("config-label-font-weight"),
+                    problems,
+                )
+                .filter(|v| {
+                    let whole = v.fract() == 0.0;
+                    if !whole {
+                        let value = v.to_string();
+                        problems.push(t!("config-not-integer", name = name, value = value));
+                    }
+                    whole
+                })
+                .map(|v| v as u16);
+            },
+            write: |config| {
+                config
+                    .markdown_font_weight
+                    .map(|w| Json::Number(f64::from(w)))
+            },
+        },
+        Field {
             key: "letterSpacing",
             read: |config, value, name, problems| {
                 config.markdown_letter_spacing = read_number(

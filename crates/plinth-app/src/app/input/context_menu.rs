@@ -1134,6 +1134,12 @@ pub enum MenuTarget {
 pub enum MenuEntry {
     /// 分组小标题（不可点击）。
     Heading(String),
+    /// 可在当前分组内就地展开/收起的更多条目（支持搜索穿透，不关闭菜单）。
+    More {
+        label: String,
+        expanded_label: String,
+        items: Vec<MenuEntry>,
+    },
     /// 一条命令，布尔值表示是否可用。
     Item(MenuCommand, bool),
     /// 按住 `⌥` 时代替前一项显示的命令（系统菜单的备选项），布尔值表示是否可用。
@@ -1165,7 +1171,7 @@ impl MenuEntry {
                             return Some(*command);
                         }
                     }
-                    MenuEntry::Submenu(_, _, items) => {
+                    MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
                         if let Some(command) = walk(items, seen, tag) {
                             return Some(command);
                         }
@@ -1184,7 +1190,9 @@ impl MenuEntry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled
             }
-            MenuEntry::Submenu(_, _, items) => MenuEntry::offers(items, command),
+            MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
+                MenuEntry::offers(items, command)
+            }
             MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })
     }

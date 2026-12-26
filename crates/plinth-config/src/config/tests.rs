@@ -171,6 +171,7 @@ fn round_trips_through_json() {
         markdown_heading_font: Some("Noto Serif CJK SC".to_string()),
         markdown_custom_font_size: Some(true),
         markdown_font_size: Some(18.0),
+        markdown_font_weight: Some(450),
         markdown_line_height: Some(1.7),
         markdown_content_width: Some(800),
         markdown_paragraph_spacing: Some(1.25),

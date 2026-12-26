@@ -395,7 +395,11 @@ impl Cx<'_, '_> {
         let weight = if code {
             None
         } else if strong {
-            self.style.strong_weight.or(para.weight)
+            let base_strong = self.style.strong_weight.or(para.weight);
+            match (base_strong, para.weight) {
+                (Some(sw), Some(pw)) if pw >= 400 => Some(sw.max(pw.saturating_add(150).min(800))),
+                (sw, _) => sw,
+            }
         } else {
             para.weight
         };

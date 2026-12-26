@@ -102,6 +102,7 @@ impl Setting {
             Setting::HeadingFont => t!("settings-heading-font"),
             Setting::CodeFont => t!("settings-code-font"),
             Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
+            Setting::BodyFontWeight => t!("settings-body-font-weight"),
             Setting::LineHeight => t!("settings-line-height"),
             Setting::LetterSpacing => t!("settings-letter-spacing"),
             Setting::ContentWidth => t!("settings-content-width"),
@@ -559,9 +560,9 @@ impl Setting {
             }
             Setting::SidebarTransparency
             | Setting::MarkdownFontSize
+            | Setting::BodyFontWeight
             | Setting::LineHeight
             | Setting::ParagraphSpacing
-            | Setting::FirstLineIndent
             | Setting::LetterSpacing
             | Setting::ContentWidth => SettingControl::Slider,
             Setting::ImageFolder
@@ -580,6 +581,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(desktop) => desktop::control(desktop),
             Setting::Theme
+            | Setting::FirstLineIndent
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::EditorSurface
@@ -999,41 +1001,55 @@ impl Setting {
     }
 
     pub fn slider_spec(self) -> Option<SliderSpec> {
+        self.slider_spec_for(true)
+    }
+
+    pub fn slider_spec_for(self, body_supports_light: bool) -> Option<SliderSpec> {
         match self {
             Self::MarkdownFontSize => Some(SliderSpec {
                 min: 12.0,
-                max: 28.0,
+                max: 24.0,
                 step: 1.0,
-                ticks: 17,
+                ticks: 13,
                 origin_fraction: 0.0,
             }),
+            Self::BodyFontWeight => Some(if body_supports_light {
+                SliderSpec {
+                    min: 350.0,
+                    max: 450.0,
+                    step: 50.0,
+                    ticks: 3,
+                    origin_fraction: 0.0,
+                }
+            } else {
+                SliderSpec {
+                    min: 400.0,
+                    max: 450.0,
+                    step: 50.0,
+                    ticks: 2,
+                    origin_fraction: 0.0,
+                }
+            }),
             Self::LineHeight => Some(SliderSpec {
-                min: 1.0,
-                max: 2.8,
-                step: 0.1,
-                ticks: 19,
+                min: 1.35,
+                max: 2.15,
+                step: 0.05,
+                ticks: 17,
                 origin_fraction: 0.0,
             }),
             Self::ParagraphSpacing => Some(SliderSpec {
                 min: 0.0,
-                max: 3.0,
+                max: 2.0,
                 step: 0.1,
-                ticks: 16,
-                origin_fraction: 0.0,
-            }),
-            Self::FirstLineIndent => Some(SliderSpec {
-                min: 0.0,
-                max: 4.0,
-                step: 1.0,
-                ticks: 5,
+                ticks: 21,
                 origin_fraction: 0.0,
             }),
             Self::LetterSpacing => Some(SliderSpec {
-                min: -0.05,
-                max: 0.20,
-                step: 0.01,
-                ticks: 11,
-                origin_fraction: 0.2,
+                min: -0.03,
+                max: 0.06,
+                step: 0.005,
+                ticks: 19,
+                origin_fraction: 1.0 / 3.0,
             }),
             Self::ContentWidth => Some(SliderSpec {
                 min: 0.0,

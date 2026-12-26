@@ -528,6 +528,15 @@ impl Face {
         self.system.is_none() && weight_axis(&self.font)
     }
 
+    /// 该字面或其同族文件是否原生支持偏细字重（`<= 350`）。
+    pub(crate) fn supports_light(&self, file: Option<&FontFile>) -> bool {
+        if self.system.is_some() {
+            return false;
+        }
+        weight_range(&self.font).is_some_and(|(min, _)| min <= 350.0)
+            || file.is_some_and(|f| sibling(f, &self.font, -50.0).is_some())
+    }
+
     /// 如果本字体由系统提供轮廓，按给定参数光栅化字形；否则返回 [`SystemFill::NotSystem`]。
     pub(crate) fn fill_system(
         &self,

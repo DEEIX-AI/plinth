@@ -399,7 +399,7 @@ impl App {
                 self.settings.selected = setting;
                 self.focus = Focus::Settings;
                 if let Some(row) = layout.row(setting)
-                    && let Some(spec) = setting.slider_spec()
+                    && let Some(spec) = setting.slider_spec_for(self.body_supports_light())
                 {
                     let parts = crate::layout::TickSliderParts::new(row.control);
                     let fraction = spec.fraction(self.slider_value(setting));

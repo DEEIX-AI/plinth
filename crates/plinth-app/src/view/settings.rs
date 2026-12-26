@@ -690,91 +690,21 @@ fn draw_row(
     };
     let editing = matches!(editing_state, Some((s, _)) if *s == row.setting);
     let room = row.text.w;
-    if layout.searching && row.setting.detail_parent().is_some() {
-        let label = widgets::truncate_medium_end(
-            frame,
-            row.setting.label(),
-            app.fonts.ui,
-            (room - 24.).max(0.),
-        );
-        widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
-        icons::chevron(
-            frame,
-            (row.text.right() - 5., center(row.row).1),
-            7.,
-            Direction::Right,
-            p.text_dim,
+    if let Some(handled) = draw_special_row(
+        app,
+        frame,
+        SpecialRowCtx {
+            row,
+            searching: layout.searching,
+            x,
+            room,
+            label_color,
             clip,
-        );
-        return None;
-    }
-    if let Setting::ImageBase(location) = row.setting {
-        let selected = location == app.image_location();
-        let dot = Rect::new(x, center(row.row).1 - 7., 14., 14.);
-        frame.rect_clipped(
-            dot,
-            if selected { p.accent_fill } else { p.text_dim },
-            7.,
-            clip,
-        );
-        let inset = if selected { 4. } else { 1. };
-        frame.rect_clipped(
-            dot.inset(inset, inset),
-            if selected {
-                p.text_on_accent
-            } else {
-                p.group_bg
-            },
-            7. - inset,
-            clip,
-        );
-        let label = widgets::truncate_medium_end(
-            frame,
-            row.setting.label(),
-            app.fonts.ui,
-            (room - 2. * SETTINGS_INSET - 23.).max(0.),
-        );
-        widgets::ui_text_medium(frame, app, x + 23., row.text, &label, label_color, clip);
-        return None;
-    }
-    if row.setting == Setting::ImageSavePreview
-        && let Some((Setting::ImageLocation, error)) = &app.settings.error
-    {
-        let text = ellipsize(
-            frame,
-            error,
-            app.fonts.ui_small,
-            (row.row.w - 2. * SETTINGS_INSET).max(0.),
-        );
-        ui_text_small(frame, app, x, row.row, &text, p.error, clip);
-        return None;
-    }
-    if row.setting == Setting::ImageFolder {
-        let (hint, color) = match &app.settings.error {
-            Some((Setting::ImageFolder, error)) => (error.as_str(), p.error),
-            _ => (app.image_folder_hint(), widgets::desc_color(p)),
-        };
-        let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
-        ui_text_small(frame, app, row.text.x, row.text, &hint, color, clip);
-        return draw_field(app, frame, row, clip, editing_state);
-    }
-    if row.setting == Setting::ImageBrowse {
-        if let Some(spec) = app.settings_button_spec(row.setting) {
-            hits.merge(widgets::button_sized(
-                app,
-                frame,
-                row.control,
-                widgets::ButtonStyle {
-                    label: spec.label,
-                    font_size: app.fonts.ui,
-                    role: spec.role,
-                    enabled: spec.enabled,
-                    action: Some(SettingsPart::Action(row.setting)),
-                },
-                clip,
-            ));
-        }
-        return None;
+        },
+        hits,
+        editing_state,
+    ) {
+        return handled;
     }
     let max_label_width = if row.setting == Setting::KeySearch {
         (row.row.w - SETTINGS_INSET * 2.0 - 20.0).max(0.0)
@@ -917,6 +847,120 @@ fn draw_row(
             None
         }
     }
+}
+
+struct SpecialRowCtx<'a> {
+    row: &'a SettingRow,
+    searching: bool,
+    x: f32,
+    room: f32,
+    label_color: Color,
+    clip: Rect,
+}
+
+fn draw_special_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    ctx: SpecialRowCtx<'_>,
+    hits: &mut plinth_cpui::HitMap<SettingsPart>,
+    editing_state: &mut Option<(Setting, TextField)>,
+) -> Option<Option<Rect>> {
+    let SpecialRowCtx {
+        row,
+        searching,
+        x,
+        room,
+        label_color,
+        clip,
+    } = ctx;
+    let p = &app.palette;
+    if searching && row.setting.detail_parent().is_some() {
+        let label = widgets::truncate_medium_end(
+            frame,
+            row.setting.label(),
+            app.fonts.ui,
+            (room - 24.).max(0.),
+        );
+        widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
+        icons::chevron(
+            frame,
+            (row.text.right() - 5., center(row.row).1),
+            7.,
+            Direction::Right,
+            p.text_dim,
+            clip,
+        );
+        return Some(None);
+    }
+    if let Setting::ImageBase(location) = row.setting {
+        let selected = location == app.image_location();
+        let dot = Rect::new(x, center(row.row).1 - 7., 14., 14.);
+        frame.rect_clipped(
+            dot,
+            if selected { p.accent_fill } else { p.text_dim },
+            7.,
+            clip,
+        );
+        let inset = if selected { 4. } else { 1. };
+        frame.rect_clipped(
+            dot.inset(inset, inset),
+            if selected {
+                p.text_on_accent
+            } else {
+                p.group_bg
+            },
+            7. - inset,
+            clip,
+        );
+        let label = widgets::truncate_medium_end(
+            frame,
+            row.setting.label(),
+            app.fonts.ui,
+            (room - 2. * SETTINGS_INSET - 23.).max(0.),
+        );
+        widgets::ui_text_medium(frame, app, x + 23., row.text, &label, label_color, clip);
+        return Some(None);
+    }
+    if row.setting == Setting::ImageSavePreview
+        && let Some((Setting::ImageLocation, error)) = &app.settings.error
+    {
+        let text = ellipsize(
+            frame,
+            error,
+            app.fonts.ui_small,
+            (row.row.w - 2. * SETTINGS_INSET).max(0.),
+        );
+        ui_text_small(frame, app, x, row.row, &text, p.error, clip);
+        return Some(None);
+    }
+    if row.setting == Setting::ImageFolder {
+        let (hint, color) = match &app.settings.error {
+            Some((Setting::ImageFolder, error)) => (error.as_str(), p.error),
+            _ => (app.image_folder_hint(), widgets::desc_color(p)),
+        };
+        let hint = ellipsize(frame, hint, app.fonts.ui_small, room);
+        ui_text_small(frame, app, row.text.x, row.text, &hint, color, clip);
+        return Some(draw_field(app, frame, row, clip, editing_state));
+    }
+    if row.setting == Setting::ImageBrowse {
+        if let Some(spec) = app.settings_button_spec(row.setting) {
+            hits.merge(widgets::button_sized(
+                app,
+                frame,
+                row.control,
+                widgets::ButtonStyle {
+                    label: spec.label,
+                    font_size: app.fonts.ui,
+                    role: spec.role,
+                    enabled: spec.enabled,
+                    action: Some(SettingsPart::Action(row.setting)),
+                },
+                clip,
+            ));
+        }
+        return Some(None);
+    }
+    None
 }
 
 fn draw_version_row(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {

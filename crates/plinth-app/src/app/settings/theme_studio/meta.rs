@@ -350,7 +350,7 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
         }
         (ThemeStudioField::LinkColor, true) => ("超链接文字色", "Markdown `[链接](url)` 的前景色"),
         (ThemeStudioField::LinkColor, false) => ("Link Text Color", "Color of Markdown hyperlinks"),
-        (ThemeStudioField::FontSlot(_), true) => ("字体优先链", "按顺序匹配的字族与降级链"),
+        (ThemeStudioField::FontSlot(_), true) => ("字体顺序", "按顺序匹配的字族与备选字体"),
         (ThemeStudioField::FontSlot(_), false) => {
             ("Font Fallback Chain", "Ordered family chain for this slot")
         }

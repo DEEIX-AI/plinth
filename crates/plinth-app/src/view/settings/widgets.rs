@@ -368,8 +368,8 @@ pub(super) fn transparency_slider(app: &App, frame: &mut Frame<'_>, rect: Rect, 
     paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 }
 
-/// 绘制原生 macOS `NSSlider` 风格的离散刻度滑杆：凹槽轨道、与端点齐平的胶囊滑块、
-/// 真实高斯双层阴影、轨道下方刻度圆点以及右对齐读数（支持点击内联键入精确值）。
+/// 绘制原生 macOS 精致离散刻度滑杆：纤细凹槽轨道、克制的主刻度点、柔光悬停反馈、
+/// 高斯阴影胶囊滑块以及右对齐两段式数字+单位读数（可编辑项支持点击内联输入）。
 pub(super) fn tick_slider(
     app: &App,
     frame: &mut Frame<'_>,
@@ -382,11 +382,11 @@ pub(super) fn tick_slider(
     if clipped.w <= 0.0 || clipped.h <= 0.0 {
         return None;
     }
-    let spec = setting.slider_spec()?;
+    let spec = setting.slider_spec_for(app.body_supports_light())?;
     let parts = crate::layout::TickSliderParts::new(rect);
     let fraction = spec.fraction(app.slider_value(setting));
-    let track_cy = rect.y + 11.0;
-    let groove = Rect::new(parts.bar.x, track_cy - 3.0, parts.bar.w, 6.0);
+    let track_cy = rect.y + rect.h * 0.5 - 2.0;
+    let groove = Rect::new(parts.bar.x, track_cy - 2.25, parts.bar.w, 4.5);
     let knob_x = parts.knob_x(fraction);
     let origin_x = parts.knob_x(spec.origin_fraction);
     let p = &app.palette;
@@ -398,17 +398,29 @@ pub(super) fn tick_slider(
     };
     paint_recessed_track(frame, groove, fill, p.dark, p.accent_fill, clip);
 
+    // 克制显示刻度：少于 6 档全显，多档位只画主刻度与首尾/原点（避免密集圆点干扰视觉）。
     if spec.ticks >= 2 {
-        let dot_y = track_cy + 10.5;
+        let dot_y = track_cy + 9.0;
         let denom = (spec.ticks - 1) as f32;
+        let stride = if spec.ticks <= 6 {
+            1
+        } else if spec.ticks <= 14 {
+            2
+        } else {
+            4
+        };
         for i in 0..spec.ticks {
             let t = i as f32 / denom;
-            let tx = parts.track.x + parts.track.w * t;
             let is_origin = spec.origin_fraction > 0.0 && (t - spec.origin_fraction).abs() < 0.01;
+            let is_end = i == 0 || i + 1 == spec.ticks;
+            if !is_end && !is_origin && i % stride != 0 {
+                continue;
+            }
+            let tx = parts.track.x + parts.track.w * t;
             let (r, color) = if is_origin {
                 (1.25, p.text.alpha(if p.dark { 0.48 } else { 0.38 }))
             } else {
-                (1.0, p.text.alpha(if p.dark { 0.24 } else { 0.19 }))
+                (1.0, p.text.alpha(if p.dark { 0.22 } else { 0.16 }))
             };
             frame.rect_clipped(
                 Rect::new(tx - r, dot_y - r, r * 2.0, r * 2.0),
@@ -420,6 +432,21 @@ pub(super) fn tick_slider(
     }
 
     let dragging = app.slider_dragging(setting);
+    let track_hovered = !dragging && hovered_rect(app, parts.bar, clip, None);
+    if track_hovered {
+        let halo = Rect::new(
+            knob_x - crate::layout::TickSliderParts::THUMB_W * 0.5 - 2.0,
+            track_cy - crate::layout::TickSliderParts::THUMB_H * 0.5 - 2.0,
+            crate::layout::TickSliderParts::THUMB_W + 4.0,
+            crate::layout::TickSliderParts::THUMB_H + 4.0,
+        );
+        frame.rect_clipped(
+            halo,
+            p.accent.alpha(if p.dark { 0.18 } else { 0.12 }),
+            halo.h * 0.5,
+            clip,
+        );
+    }
     paint_macos_slider_thumb(frame, knob_x, track_cy, dragging, p, clip);
 
     if let Some((editing_setting, mut field)) = editing.take_if(|(s, _)| *s == setting) {
@@ -446,23 +473,59 @@ pub(super) fn tick_slider(
     }
 
     let raw_label = app.slider_label(setting);
-    let label = truncate_end(frame, &raw_label, app.fonts.ui_small, parts.value.w);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
     let value_hovered = setting.stepper_editable() && hovered_rect(app, parts.value, clip, None);
-    let color = if value_hovered {
-        title_color(p)
+    let label_rect = Rect::new(parts.value.x, track_cy - 9.0, parts.value.w, 18.0);
+    if value_hovered {
+        frame.rect_clipped(
+            parts.value.inset(1.0, 3.0),
+            if p.dark {
+                Color::hex(0xffffff).alpha(0.08)
+            } else {
+                Color::hex(0x000000).alpha(0.045)
+            },
+            5.0,
+            clip,
+        );
+    }
+
+    let right_x = parts.value.right() - if value_hovered { 4.0 } else { 0.0 };
+    let (num_part, unit_part) = if let Some(n) = raw_label.strip_suffix(" px") {
+        (n, " px")
+    } else if let Some(n) = raw_label.strip_suffix(" em") {
+        (n, " em")
     } else {
-        p.text_muted
+        (raw_label.as_str(), "")
     };
-    ui_text_small(
+    let unit_w = if unit_part.is_empty() {
+        0.0
+    } else {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, unit_part)
+    };
+    let num_shown = truncate_end(
         frame,
-        app,
-        (parts.value.right() - w).max(parts.value.x),
-        Rect::new(parts.value.x, track_cy - 9.0, parts.value.w, 18.0),
-        &label,
-        color,
-        clip,
+        num_part,
+        app.fonts.ui_small,
+        (parts.value.w - unit_w - 4.0).max(0.0),
     );
+    let num_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &num_shown);
+    let num_x = (right_x - unit_w - num_w).max(parts.value.x);
+    let num_color = if value_hovered {
+        p.text
+    } else {
+        title_color(p)
+    };
+    ui_text_small(frame, app, num_x, label_rect, &num_shown, num_color, clip);
+    if !unit_part.is_empty() {
+        ui_text_small(
+            frame,
+            app,
+            num_x + num_w,
+            label_rect,
+            unit_part,
+            p.text_dim,
+            clip,
+        );
+    }
     None
 }
 
@@ -675,7 +738,7 @@ pub(super) fn segmented(
     layout: &SettingsLayout,
     clip: Rect,
 ) {
-    let Some(labels) = setting.segmented_labels() else {
+    let Some(labels) = setting.segmented_labels_for(app.body_supports_light()) else {
         return;
     };
     let Some(segs) = layout.segment_rects(setting) else {

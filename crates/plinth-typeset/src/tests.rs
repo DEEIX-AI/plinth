@@ -98,6 +98,7 @@ pub(super) fn draw_typeset(
         first_line_indent: 0.0,
         text_direction: TextDirection::Auto,
         letter_spacing,
+        body_weight: None,
         token: &|_| TOKEN,
         token_style: None,
         surface: Color::hex(0xffffff),
@@ -2921,4 +2922,55 @@ fn wikilink_theme_style_and_color_overrides() {
             |it| matches!(it, Item::Fill { rect, radius, .. } if *radius == 0.0 && rect.h <= 2.5)
         ));
     });
+}
+
+#[test]
+fn body_weight_elevates_strong_and_preserves_code_and_heading() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.strong_weight = Some(500);
+    let parsed = plinth_markdown::parse("# Title\n\nBody **strong** `code`");
+    let mut out = Out::default();
+    draw_typeset(&(), 0.0, &style, |cx, env| {
+        cx.body_weight = Some(450);
+        let mut y = 0.0;
+        for block in &parsed.blocks {
+            y += cx.block(block, 0.0, y, 600.0, env, &mut out).height;
+        }
+    });
+    let weights: Vec<(&str, Option<u16>)> = out
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text { text, faux, .. } => Some((text.as_ref(), faux.weight)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        weights
+            .iter()
+            .find(|(t, _)| t.contains("Title"))
+            .map(|(_, w)| *w),
+        Some(Some(650))
+    );
+    assert_eq!(
+        weights
+            .iter()
+            .find(|(t, _)| t.contains("Body"))
+            .map(|(_, w)| *w),
+        Some(Some(450))
+    );
+    assert_eq!(
+        weights
+            .iter()
+            .find(|(t, _)| t.contains("strong"))
+            .map(|(_, w)| *w),
+        Some(Some(600))
+    );
+    assert_eq!(
+        weights
+            .iter()
+            .find(|(t, _)| t.contains("code"))
+            .map(|(_, w)| *w),
+        Some(None)
+    );
 }

@@ -488,6 +488,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         first_line_indent: 0,
         text_direction: plinth_richtext::layout::TextDirection::Auto,
         letter_spacing: 0.0,
+        body_weight: None,
         fonts: 0,
         theme_rev: 0,
         text: plinth_render::Color::hex(0x202020),

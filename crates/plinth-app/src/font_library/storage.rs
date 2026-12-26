@@ -159,8 +159,9 @@ fn extract(archive: &Path, member: &str, out: &Path, limit: u64, zip: bool) -> R
     } else {
         "bsdtar"
     };
+    let escaped = member.replace('[', r"\[").replace(']', r"\]");
     let mut cmd = crate::web::command(tar);
-    cmd.arg("-xOf").arg(archive).arg(member);
+    cmd.arg("-xOf").arg(archive).arg(&escaped);
     match pipe(&mut cmd, out, limit, Failure::Archive, |_| {}) {
         Err(Failure::Archive) => {
             let mut fallback = if zip {
@@ -172,7 +173,9 @@ fn extract(archive: &Path, member: &str, out: &Path, limit: u64, zip: bool) -> R
                 c.args(["x", "-so"]);
                 c
             };
-            fallback.arg(archive).arg(member);
+            fallback
+                .arg(archive)
+                .arg(if zip { escaped.as_str() } else { member });
             pipe(&mut fallback, out, limit, Failure::Archive, |_| {})
         }
         result => result,

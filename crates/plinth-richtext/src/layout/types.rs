@@ -19,7 +19,7 @@ pub const NARROW_WIDTH: f32 = 600.0;
 /// 两侧留白。
 pub const MAX_WIDTH: f32 = 720.0;
 /// 「较宽」给表格和双语长段留出空间，保留两侧页边距。
-pub const WIDE_WIDTH: f32 = 1040.0;
+pub const WIDE_WIDTH: f32 = 900.0;
 /// 区域不窄于 600 逻辑像素时文档四周的留白（逻辑像素，经验值）。
 pub const PAD: f32 = 32.0;
 /// 窄的时候（分栏，区域宽不足 600 逻辑像素）两边的留白（逻辑像素，经验值）。
@@ -119,6 +119,8 @@ pub struct Key {
     pub text_direction: plinth_typeset::TextDirection,
     /// 正文字间距（em）。
     pub letter_spacing: f32,
+    /// 正文字重覆盖（`350` / `400` / `450`）；为空时使用默认常规体。
+    pub body_weight: Option<u16>,
     /// 字体版本号（切换正文或代码字体时递增）。
     pub fonts: u64,
     /// 当前主题的排版版本。
@@ -361,6 +363,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.theme_rev.hash(h);
         key.images.hash(h);
         key.first_line_indent.hash(h);
+        key.body_weight.hash(h);
         key.text_direction.hash(h);
         key.numbers.hash(h);
         key.code_toolbar.hash(h);
@@ -389,6 +392,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         first_line_indent: f32::from(key.first_line_indent),
         text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
+        body_weight: key.body_weight,
         token: input.token,
         token_style: input.token_style,
         surface: input.surface,
@@ -446,6 +450,7 @@ pub(super) fn build_cx<'a, 'f>(
         first_line_indent: f32::from(key.first_line_indent),
         text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
+        body_weight: key.body_weight,
         token,
         token_style,
         surface,

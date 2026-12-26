@@ -159,6 +159,21 @@ pub(crate) enum PopupRow {
     },
     /// 筛选时第一行写出键入的文字，前面是搜索图标；不能选中。
     Query(String),
+    /// 分组内就地展开/收起「查看更多」的开关行（点击或回车切换，不关闭菜单）。
+    MoreToggle {
+        id: usize,
+        label: String,
+        expanded: bool,
+    },
+}
+
+/// 分组内折叠的更多菜单项（用于就地展开/收起与搜索穿透）。
+#[derive(Debug, Clone)]
+pub(crate) struct MoreGroup {
+    pub label: String,
+    pub expanded_label: String,
+    pub expanded: bool,
+    pub rows: Vec<PopupRow>,
 }
 
 impl PopupRow {
@@ -167,7 +182,7 @@ impl PopupRow {
         match self {
             PopupRow::Heading(_) | PopupRow::Separator | PopupRow::Query(_) => false,
             PopupRow::Item { enabled, .. } => *enabled,
-            PopupRow::Submenu { .. } | PopupRow::Entry { .. } => true,
+            PopupRow::Submenu { .. } | PopupRow::Entry { .. } | PopupRow::MoreToggle { .. } => true,
         }
     }
 
@@ -242,6 +257,10 @@ pub(crate) struct PopupMenu {
     pub query: String,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
+    /// 带有 `MoreToggle` 占位符的原始行模板（未展开时保留折叠位置）。
+    base_rows: Option<Vec<PopupRow>>,
+    /// 各折叠分组的标签、展开状态与子行。
+    pub(crate) more_groups: Vec<MoreGroup>,
     /// 搜索框为空且无拼音组字时显示的占位提示；仅桌面主菜单或搜索选择器设置。
     pub search_placeholder: Option<String>,
     /// 仿 Zed `Picker` 的无动画固定搜索框下拉样式（用于主题选择器）。
@@ -275,6 +294,8 @@ impl PopupMenu {
             current: None,
             query: String::new(),
             all: None,
+            base_rows: None,
+            more_groups: Vec::new(),
             search_placeholder: None,
             picker_style: false,
             max_height: None,
@@ -301,6 +322,37 @@ impl PopupMenu {
             })
     }
 
+    /// 安装分组内「查看更多」折叠组，并将模板行物化到第 0 级菜单。
+    pub(crate) fn install_more_groups(&mut self, groups: Vec<MoreGroup>) {
+        if groups.is_empty() {
+            return;
+        }
+        let template = self.levels[0].rows.clone();
+        self.levels[0].rows = materialize_more_rows(&template, &groups);
+        self.base_rows = Some(template);
+        self.more_groups = groups;
+    }
+
+    /// 切换第 `id` 个「查看更多」分组的展开/收起状态，不关闭菜单。
+    pub(crate) fn toggle_more(&mut self, id: usize) {
+        let Some(group) = self.more_groups.get_mut(id) else {
+            return;
+        };
+        group.expanded = !group.expanded;
+        if self.query.is_empty()
+            && let Some(template) = self.base_rows.as_deref()
+        {
+            let rows = materialize_more_rows(template, &self.more_groups);
+            let hover_toggle = rows
+                .iter()
+                .position(|r| matches!(r, PopupRow::MoreToggle { id: gid, .. } if *gid == id));
+            let level = &mut self.levels[0];
+            level.rows = rows;
+            level.row_rects.clear();
+            level.hover = hover_toggle.or_else(|| level.rows.iter().position(PopupRow::selectable));
+        }
+    }
+
     /// 把筛选文字换成 `query`，按它重新列出第一级的各行，停在第一个能选的行上。
     ///
     /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
@@ -317,15 +369,29 @@ impl PopupMenu {
             self.all = Some(self.levels[0].rows.clone());
         }
         let recursive = self.search_placeholder.is_some() && !self.picker_style;
-        let all = self.all.as_deref().unwrap_or_default();
         let rows = if query.is_empty() {
-            let rows = all.to_vec();
-            self.all = None;
-            rows
+            let saved = self.all.take().unwrap_or_default();
+            if let Some(template) = self.base_rows.as_deref() {
+                materialize_more_rows(template, &self.more_groups)
+            } else {
+                saved
+            }
         } else if recursive {
-            filtered_recursive(all, &query)
+            filtered_recursive(self.all.as_deref().unwrap_or_default(), &query)
+        } else if let Some(template) = self.base_rows.as_deref() {
+            let mut pool = Vec::new();
+            for row in template {
+                if let PopupRow::MoreToggle { id, .. } = row
+                    && let Some(group) = self.more_groups.get(*id)
+                {
+                    pool.extend(group.rows.iter().cloned());
+                } else {
+                    pool.push(row.clone());
+                }
+            }
+            filtered(&pool, &query)
         } else {
-            filtered(all, &query)
+            filtered(self.all.as_deref().unwrap_or_default(), &query)
         };
         self.query = query;
         let level = &mut self.levels[0];
@@ -343,6 +409,33 @@ impl PopupMenu {
             level.rows.iter().position(PopupRow::selectable)
         };
     }
+}
+
+fn materialize_more_rows(template: &[PopupRow], groups: &[MoreGroup]) -> Vec<PopupRow> {
+    let mut out = Vec::with_capacity(template.len());
+    for row in template {
+        if let PopupRow::MoreToggle { id, .. } = row
+            && let Some(group) = groups.get(*id)
+        {
+            if group.expanded {
+                out.extend(group.rows.iter().cloned());
+                out.push(PopupRow::MoreToggle {
+                    id: *id,
+                    label: group.expanded_label.clone(),
+                    expanded: true,
+                });
+            } else {
+                out.push(PopupRow::MoreToggle {
+                    id: *id,
+                    label: group.label.clone(),
+                    expanded: false,
+                });
+            }
+        } else {
+            out.push(row.clone());
+        }
+    }
+    out
 }
 
 /// `all` 中名称含有 `query`（不区分大小写）的命令，前面加一行写出键入的文字；名称以 `query`
@@ -626,6 +719,18 @@ impl App {
         anchor_mode: PopupAnchorMode,
         numbered: &mut isize,
     ) -> Vec<PopupRow> {
+        let mut unused_more = Vec::new();
+        self.popup_rows_with_more(entries, context, anchor_mode, numbered, &mut unused_more)
+    }
+
+    pub(in crate::app) fn popup_rows_with_more(
+        &mut self,
+        entries: &[MenuEntry],
+        context: Context,
+        anchor_mode: PopupAnchorMode,
+        numbered: &mut isize,
+        more_groups: &mut Vec<MoreGroup>,
+    ) -> Vec<PopupRow> {
         let mut rows = Vec::new();
         for entry in entries {
             match entry {
@@ -711,6 +816,41 @@ impl App {
                         checked: false,
                         rows: children,
                     });
+                }
+                MenuEntry::More {
+                    label,
+                    expanded_label,
+                    items,
+                } => {
+                    let children = self.popup_rows_with_more(
+                        items,
+                        context,
+                        anchor_mode,
+                        numbered,
+                        more_groups,
+                    );
+                    if !children.is_empty() {
+                        let expanded = children
+                            .iter()
+                            .any(|r| matches!(r, PopupRow::Item { checked: true, .. }));
+                        let id = more_groups.len();
+                        let shown = if expanded {
+                            expanded_label.clone()
+                        } else {
+                            label.clone()
+                        };
+                        more_groups.push(MoreGroup {
+                            label: label.clone(),
+                            expanded_label: expanded_label.clone(),
+                            expanded,
+                            rows: children,
+                        });
+                        rows.push(PopupRow::MoreToggle {
+                            id,
+                            label: shown,
+                            expanded,
+                        });
+                    }
                 }
                 MenuEntry::Heading(title) => {
                     rows.push(PopupRow::Heading(title.clone()));
@@ -909,6 +1049,7 @@ impl App {
                         PopupRow::Item {
                             enabled: true, tag, ..
                         } => Outcome::Choose(*tag),
+                        PopupRow::MoreToggle { id, .. } => Outcome::ToggleMore(*id),
                         PopupRow::Entry {
                             path, dir: false, ..
                         } => Outcome::Open(path.clone()),
@@ -940,6 +1081,12 @@ impl App {
                 self.request_overlay_redraw();
             }
             Outcome::Choose(tag) => self.choose_popup(tag),
+            Outcome::ToggleMore(id) => {
+                if let Some(popup) = self.popup_mut() {
+                    popup.toggle_more(id);
+                }
+                self.request_overlay_redraw();
+            }
             Outcome::Action(PopupHit::RemoveWorkspace(idx)) => {
                 self.remove_notebook_workspace_from_popup(idx)
             }
@@ -1150,6 +1297,7 @@ impl App {
                     Some(PopupRow::Item {
                         enabled: true, tag, ..
                     }) => Outcome::Choose(*tag),
+                    Some(PopupRow::MoreToggle { id, .. }) => Outcome::ToggleMore(*id),
                     Some(PopupRow::Entry {
                         path, dir: false, ..
                     }) => Outcome::Open(path.clone()),
@@ -1692,6 +1840,8 @@ enum Outcome {
     Redraw,
     /// 选中了此编号的命令。
     Choose(isize),
+    /// 切换分组内「查看更多」折叠区。
+    ToggleMore(usize),
     /// 菜单行中的独立操作。
     Action(PopupHit),
     /// 目录菜单中选中了该文件。

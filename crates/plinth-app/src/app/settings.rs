@@ -811,6 +811,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            body_supports_light: self.body_supports_light(),
             about_update_label,
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {

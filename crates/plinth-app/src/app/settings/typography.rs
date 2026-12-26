@@ -34,6 +34,10 @@ impl App {
     pub(crate) fn typography_is_default(&self) -> bool {
         self.config.markdown_font_size.is_none()
             && self.config.markdown_custom_font_size.is_none()
+            && self
+                .config
+                .markdown_font_weight
+                .is_none_or(|w| w == Config::FONT_WEIGHT)
             && self.config.markdown_line_height.is_none()
             && self.config.markdown_paragraph_spacing.is_none()
             && self
@@ -67,6 +71,7 @@ impl App {
         }
         self.config.markdown_font_size = None;
         self.config.markdown_custom_font_size = None;
+        self.config.markdown_font_weight = None;
         self.config.markdown_line_height = None;
         self.config.markdown_paragraph_spacing = None;
         self.config.markdown_first_line_indent = None;
@@ -108,12 +113,7 @@ impl App {
             Setting::MarkdownFontSize => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "px") {
-                        let clamped = parsed
-                            .clamp(
-                                *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
-                                *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
-                            )
-                            .round();
+                        let clamped = parsed.clamp(12.0, 24.0).round();
                         self.config.markdown_custom_font_size = None;
                         self.config.markdown_font_size = Some(clamped);
                         self.save_config();
@@ -127,10 +127,7 @@ impl App {
             Setting::LineHeight => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "") {
-                        let clamped = round_thousandth(parsed.clamp(
-                            *Config::LINE_HEIGHT_RANGE.start(),
-                            *Config::LINE_HEIGHT_RANGE.end(),
-                        ));
+                        let clamped = round_thousandth(parsed.clamp(1.35, 2.15));
                         self.config.markdown_line_height = Some(clamped);
                         self.save_config();
                     }
@@ -142,10 +139,7 @@ impl App {
             Setting::LetterSpacing => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "em") {
-                        let clamped = round_thousandth(parsed.clamp(
-                            *Config::LETTER_SPACING_RANGE.start(),
-                            *Config::LETTER_SPACING_RANGE.end(),
-                        ));
+                        let clamped = round_thousandth(parsed.clamp(-0.03, 0.06));
                         self.config.markdown_letter_spacing = Some(clamped);
                         self.save_config();
                     }
@@ -176,10 +170,7 @@ impl App {
             Setting::ParagraphSpacing => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "em") {
-                        let clamped = round_thousandth(parsed.clamp(
-                            *Config::PARAGRAPH_SPACING_RANGE.start(),
-                            *Config::PARAGRAPH_SPACING_RANGE.end(),
-                        ));
+                        let clamped = round_thousandth(parsed.clamp(0.0, 2.0));
                         self.config.markdown_paragraph_spacing = Some(clamped);
                         self.save_config();
                     }

@@ -637,6 +637,45 @@ fn draw_picker_rows(
                         ui_text(frame, app, title_x, row_rect, &shown, color, text_clip);
                     }
                 }
+                PopupRow::MoreToggle {
+                    label, expanded, ..
+                } => {
+                    let pill = Rect::new(
+                        row_rect.x + ROW_PAD_X,
+                        row_rect.y + 1.0,
+                        (row_rect.w - ROW_PAD_X - ctx.row_right_inset).max(0.0),
+                        (row_rect.h - 2.0).max(0.0),
+                    );
+                    let hovered = level.hover == Some(i);
+                    if hovered {
+                        frame.rect_clipped(pill, ctx.highlight_bg, row_radius, list_clip);
+                    }
+                    let color = if hovered { p.text } else { p.text_muted };
+                    let text_x = row_rect.x + TEXT_X;
+                    let room = (pill.right() - 26.0 - text_x).max(0.0);
+                    let text_clip =
+                        Rect::new(text_x, row_rect.y, room, row_rect.h).intersect(list_clip);
+                    let shown = ellipsize(frame, label, small, room);
+                    ui_text_small(frame, app, text_x, row_rect, &shown, color, text_clip);
+                    let chevron = Rect::new(
+                        pill.right() - 20.0,
+                        row_rect.y + (row_rect.h - 14.0) * 0.5,
+                        14.0,
+                        14.0,
+                    );
+                    icons::chevron(
+                        frame,
+                        center(chevron),
+                        8.0,
+                        if *expanded {
+                            Direction::Up
+                        } else {
+                            Direction::Down
+                        },
+                        color,
+                        list_clip,
+                    );
+                }
                 _ => {}
             }
         }
@@ -796,6 +835,9 @@ fn measure(
             }
             PopupRow::Submenu { label, .. } => {
                 frame.measure(FontKind::Ui, size, &label.title) + KEY_GAP
+            }
+            PopupRow::MoreToggle { label, .. } => {
+                frame.measure(FontKind::Ui, small, label) + KEY_GAP
             }
             PopupRow::Entry { name, dir, .. } => {
                 let arrow = if *dir { KEY_GAP } else { 0.0 };

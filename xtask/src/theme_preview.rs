@@ -161,6 +161,7 @@ fn render(
             first_line_indent: 0.0,
             text_direction: plinth_typeset::TextDirection::Auto,
             letter_spacing: style.letter_spacing,
+            body_weight: None,
             token: &|kind| token(p, kind),
             token_style: None,
             surface: p.editor_bg,

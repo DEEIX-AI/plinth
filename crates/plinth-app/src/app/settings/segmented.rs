@@ -10,6 +10,7 @@ impl App {
                 .iter()
                 .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0),
+            Setting::FirstLineIndent => usize::from(self.markdown_first_line_indent() > 0),
             Setting::ContentWidth => match self
                 .config
                 .markdown_text_width
@@ -231,6 +232,11 @@ impl App {
                 .map(|clock| (setting, prev, clock));
         }
         match setting {
+            Setting::FirstLineIndent => {
+                self.config.markdown_first_line_indent = (index >= 1).then_some(2);
+                self.save_config();
+                self.request_redraw();
+            }
             Setting::ContentWidth => {
                 if let Some(&width) = plinth_config::TextWidth::ALL.get(index) {
                     self.set_markdown_text_width(width);

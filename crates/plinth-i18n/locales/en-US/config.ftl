@@ -52,6 +52,7 @@ config-label-line-height = line height
 config-label-content-width = content width
 config-label-paragraph-spacing = paragraph spacing
 config-label-first-line-indent = first-line indent
+config-label-font-weight = body font weight
 
 config-label-letter-spacing = letter spacing
 config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"

@@ -183,6 +183,8 @@ pub(crate) struct FrameState {
     pub(in crate::app) system_icons: super::file_icons::SystemIcons,
     /// 渲染器；尚未创建时为 `None`。
     pub(in crate::app) renderer: Option<Renderer>,
+    /// 缓存当前正文字体是否原生支持偏细（350）字重，避免绘制期间 `renderer` 被移出时误判。
+    pub(in crate::app) body_supports_light: std::cell::Cell<bool>,
     /// 系统窗口连续变宽或变窄时暂缓长文档的全量断行。
     pub(in crate::app) resize_wrap: Option<relayout::ResizeWrap>,
     #[cfg(test)]

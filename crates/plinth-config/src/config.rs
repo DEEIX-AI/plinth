@@ -239,6 +239,8 @@ pub struct Config {
     pub markdown_paragraph_spacing: Option<f32>,
     /// Markdown 顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭）。
     pub markdown_first_line_indent: Option<u8>,
+    /// Markdown 正文字重覆盖（`300..=500`，常规 `400`；未设置时跟随主题/默认 `400`）。
+    pub markdown_font_weight: Option<u16>,
     /// Markdown 双向文本基础文字方向（自动 / LTR / RTL），默认为自动。
     pub markdown_text_direction: Option<TextDirection>,
     /// Markdown 正文的附加字间距（em）。
@@ -581,6 +583,8 @@ impl Config {
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
     /// Markdown 正文段落首行缩进字符数合法范围（`0` 表示关闭）。
     pub const FIRST_LINE_INDENT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=8.0;
+    /// Markdown 正文字重的合法范围。
+    pub const MARKDOWN_FONT_WEIGHT_RANGE: std::ops::RangeInclusive<f32> = 300.0..=500.0;
     /// Markdown 正文字间距的合法范围（em）。
     pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.20;
 

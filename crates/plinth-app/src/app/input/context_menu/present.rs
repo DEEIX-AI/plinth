@@ -1063,7 +1063,14 @@ impl App {
             || !cfg!(target_os = "macos")
             || self.window.handle.is_none()
         {
-            let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
+            let mut more_groups = Vec::new();
+            let mut rows = self.popup_rows_with_more(
+                &entries,
+                context,
+                popup_anchor_mode,
+                &mut 0,
+                &mut more_groups,
+            );
             if app_menu || theme_menu || font_menu_target {
                 rows.insert(0, PopupRow::Query(String::new()));
             }
@@ -1073,6 +1080,7 @@ impl App {
                     _ => None,
                 };
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
+                popup.install_more_groups(more_groups);
                 if app_menu {
                     popup.min_width = 236.0;
                     popup.search_placeholder = Some(t!("menu-search-commands").to_owned());
@@ -1239,6 +1247,18 @@ impl App {
                     alternate: false,
                     tag: 0,
                     children: Vec::new(),
+                }),
+                MenuEntry::More { label, items, .. } => Some(Prepared {
+                    label: MenuLabel::plain(label),
+                    key: Default::default(),
+                    icon: None,
+                    sf_symbol: None,
+                    icon_size: MENU_ICON,
+                    enabled: true,
+                    checked: false,
+                    alternate: false,
+                    tag: 0,
+                    children: self.prepare_menu(items, context, false, numbered),
                 }),
                 MenuEntry::Separator => None,
             })

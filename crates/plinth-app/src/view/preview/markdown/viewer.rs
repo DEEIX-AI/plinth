@@ -617,6 +617,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         paragraph_gap: app.markdown_paragraph_gap(),
         first_line_indent: 0.0,
         letter_spacing: 0.0,
+        body_weight: None,
         text_direction: plinth_typeset::TextDirection::Auto,
         token: &token,
         token_style: Some(&token_style),

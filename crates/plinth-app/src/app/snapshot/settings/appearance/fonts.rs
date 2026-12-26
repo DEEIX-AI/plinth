@@ -673,21 +673,64 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
             "expected at least one downloadable recommendation with size detail"
         );
         assert!(
-            rows.iter().any(
-                |r| matches!(r, PopupRow::Heading(h) if h == t!("settings-font-installed-other"))
-            ),
-            "expected other installed fonts group heading"
+            rows.iter()
+                .any(|r| matches!(r, PopupRow::Heading(h) if h == t!("settings-font-group-other"))),
+            "expected Other group heading at bottom"
+        );
+        assert!(
+            rows.iter().any(|r| matches!(
+                r,
+                PopupRow::MoreToggle {
+                    expanded: false,
+                    ..
+                }
+            )),
+            "expected collapsed MoreToggle rows"
         );
     }
 
-    // 搜索时应跨推荐与本机字体过滤，且不残留分组标题。
+    // 原地展开第一个「查看更多 (+N)」不关闭菜单，再次切换可收起。
+    let toggle_id = match app.popup().unwrap().levels[0].rows.iter().find(|r| {
+        matches!(
+            r,
+            PopupRow::MoreToggle {
+                expanded: false,
+                ..
+            }
+        )
+    }) {
+        Some(PopupRow::MoreToggle { id, .. }) => *id,
+        _ => panic!("missing MoreToggle"),
+    };
+    let rows_before = app.popup().unwrap().levels[0].rows.len();
+    app.overlays
+        .context_menu
+        .as_mut()
+        .unwrap()
+        .popup
+        .as_mut()
+        .unwrap()
+        .toggle_more(toggle_id);
+    assert!(app.popup().is_some());
+    assert!(app.popup().unwrap().levels[0].rows.len() > rows_before);
+    app.overlays
+        .context_menu
+        .as_mut()
+        .unwrap()
+        .popup
+        .as_mut()
+        .unwrap()
+        .toggle_more(toggle_id);
+    assert_eq!(app.popup().unwrap().levels[0].rows.len(), rows_before);
+
+    // 搜索时应跨折叠组与推荐/本机字体过滤，且不残留分组标题。
     if let Some(popup) = app
         .overlays
         .context_menu
         .as_mut()
         .and_then(|m| m.popup.as_mut())
     {
-        popup.set_query("Inter".to_owned());
+        popup.set_query("Fraunces".to_owned());
     }
     {
         let rows = &app.popup().unwrap().levels[0].rows;
@@ -698,9 +741,9 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
         assert!(
             rows.iter().any(|r| matches!(
                 r,
-                PopupRow::Item { label, .. } if label.title.to_lowercase().contains("inter")
+                PopupRow::Item { label, .. } if label.title.to_lowercase().contains("fraunces")
             )),
-            "expected Inter in search results"
+            "expected collapsed More item Fraunces in search results"
         );
     }
     if let Some(popup) = app
@@ -711,6 +754,11 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
     {
         popup.set_query(String::new());
     }
+    assert_eq!(
+        app.popup().unwrap().levels[0].rows.len(),
+        rows_before,
+        "clearing search should restore collapsed state"
+    );
     shoot(&mut app, "appearance-fonts-picker");
     let footer = app
         .popup()

@@ -373,7 +373,8 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
                 | crate::app::input::context_menu::MenuEntry::Alternate(c, enabled) => {
                     out.push((*c, *enabled))
                 }
-                crate::app::input::context_menu::MenuEntry::Submenu(_, _, items) => {
+                crate::app::input::context_menu::MenuEntry::Submenu(_, _, items)
+                | crate::app::input::context_menu::MenuEntry::More { items, .. } => {
                     flatten(items, out)
                 }
                 crate::app::input::context_menu::MenuEntry::Separator

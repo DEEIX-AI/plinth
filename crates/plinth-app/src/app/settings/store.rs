@@ -41,47 +41,36 @@ impl App {
             );
         }
         if setting == Setting::MarkdownFontSize {
-            let v = self.markdown_base_size().clamp(
-                *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
-                *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
-            );
-            return (
-                format!("{v:.0} px"),
-                v <= *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
-                v >= *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
-            );
+            let v = self.markdown_base_size().clamp(12.0, 24.0);
+            return (format!("{v:.0} px"), v <= 12.0, v >= 24.0);
+        }
+        if setting == Setting::BodyFontWeight {
+            let min = if self.body_supports_light() { 350 } else { 400 };
+            let v = self.markdown_body_weight().unwrap_or(400);
+            return (format!("{v}"), v <= min, v >= 450);
         }
         if setting == Setting::LineHeight {
-            let v = self.markdown_line_height().clamp(
-                *Config::LINE_HEIGHT_RANGE.start(),
-                *Config::LINE_HEIGHT_RANGE.end(),
-            );
+            let v = self.markdown_line_height().clamp(1.35, 2.15);
             return (
                 format_stepper_decimal(v, 2),
-                v <= *Config::LINE_HEIGHT_RANGE.start() + 1e-4,
-                v >= *Config::LINE_HEIGHT_RANGE.end() - 1e-4,
+                v <= 1.35 + 1e-4,
+                v >= 2.15 - 1e-4,
             );
         }
         if setting == Setting::ParagraphSpacing {
-            let v = self.markdown_paragraph_gap().clamp(
-                *Config::PARAGRAPH_SPACING_RANGE.start(),
-                *Config::PARAGRAPH_SPACING_RANGE.end(),
-            );
+            let v = self.markdown_paragraph_gap().clamp(0.0, 2.0);
             return (
                 format!("{} em", format_stepper_decimal(v, 2)),
-                v <= *Config::PARAGRAPH_SPACING_RANGE.start() + 1e-4,
-                v >= *Config::PARAGRAPH_SPACING_RANGE.end() - 1e-4,
+                v <= 1e-4,
+                v >= 2.0 - 1e-4,
             );
         }
         if setting == Setting::LetterSpacing {
-            let v = self.markdown_letter_spacing().clamp(
-                *Config::LETTER_SPACING_RANGE.start(),
-                *Config::LETTER_SPACING_RANGE.end(),
-            );
+            let v = self.markdown_letter_spacing().clamp(-0.03, 0.06);
             return (
-                format!("{} em", format_stepper_decimal(v, 2)),
-                v <= *Config::LETTER_SPACING_RANGE.start() + 1e-4,
-                v >= *Config::LETTER_SPACING_RANGE.end() - 1e-4,
+                format!("{} em", format_stepper_decimal(v, 3)),
+                v <= -0.03 + 1e-4,
+                v >= 0.06 - 1e-4,
             );
         }
         let (value, range) = match setting {
@@ -113,45 +102,40 @@ impl App {
             Setting::UiZoom => return self.step_zoom(Some(up)),
             Setting::MarkdownFontSize => {
                 let current = self.markdown_base_size();
-                let next = step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE).round();
+                let next = step(current, up, 12.0..=24.0).round();
                 self.config.markdown_custom_font_size = None;
                 self.config.markdown_font_size = Some(next);
             }
+            Setting::BodyFontWeight => {
+                let min = if self.body_supports_light() { 350 } else { 400 };
+                let current = self.markdown_body_weight().unwrap_or(400);
+                let next = if up {
+                    (current + 50).min(450)
+                } else {
+                    current.saturating_sub(50).max(min)
+                };
+                self.config.markdown_font_weight = (next != 400).then_some(next);
+            }
             Setting::LineHeight => {
                 let current = self.markdown_line_height();
-                let delta = if up { 0.1 } else { -0.1 };
+                let delta = if up { 0.05 } else { -0.05 };
                 let next = ((current + delta) * 100.0).round() / 100.0;
-                self.config.markdown_line_height = Some(next.clamp(
-                    *Config::LINE_HEIGHT_RANGE.start(),
-                    *Config::LINE_HEIGHT_RANGE.end(),
-                ));
+                self.config.markdown_line_height = Some(next.clamp(1.35, 2.15));
             }
             Setting::ParagraphSpacing => {
                 let current = self.markdown_paragraph_gap();
                 let delta = if up { 0.1 } else { -0.1 };
                 let next = ((current + delta) * 100.0).round() / 100.0;
-                self.config.markdown_paragraph_spacing = Some(next.clamp(
-                    *Config::PARAGRAPH_SPACING_RANGE.start(),
-                    *Config::PARAGRAPH_SPACING_RANGE.end(),
-                ));
+                self.config.markdown_paragraph_spacing = Some(next.clamp(0.0, 2.0));
             }
             Setting::LetterSpacing => {
                 let current = self.markdown_letter_spacing();
-                let delta = if up { 0.01 } else { -0.01 };
+                let delta = if up { 0.005 } else { -0.005 };
                 let next = ((current + delta) * 1000.0).round() / 1000.0;
-                self.config.markdown_letter_spacing = Some(next.clamp(
-                    *Config::LETTER_SPACING_RANGE.start(),
-                    *Config::LETTER_SPACING_RANGE.end(),
-                ));
+                self.config.markdown_letter_spacing = Some(next.clamp(-0.03, 0.06));
             }
             Setting::FirstLineIndent => {
-                let current = self.markdown_first_line_indent();
-                let next = if up {
-                    current.saturating_add(1).min(4)
-                } else {
-                    current.saturating_sub(1)
-                };
-                self.config.markdown_first_line_indent = (next > 0).then_some(next);
+                self.config.markdown_first_line_indent = up.then_some(2);
             }
             Setting::ContentWidth => {
                 let current = self.segmented_index(Setting::ContentWidth);
@@ -191,6 +175,7 @@ impl App {
     pub(crate) fn slider_value(&self, setting: Setting) -> f32 {
         match setting {
             Setting::MarkdownFontSize => self.markdown_base_size(),
+            Setting::BodyFontWeight => self.markdown_body_weight().unwrap_or(400) as f32,
             Setting::LineHeight => self.markdown_line_height(),
             Setting::ParagraphSpacing => self.markdown_paragraph_gap(),
             Setting::FirstLineIndent => self.markdown_first_line_indent() as f32,
@@ -227,6 +212,12 @@ impl App {
                 self.config.markdown_custom_font_size = None;
                 self.config.markdown_font_size = Some(value.round());
             }
+            Setting::BodyFontWeight => {
+                let min = if self.body_supports_light() { 350 } else { 400 };
+                let w = ((value / 50.0).round() * 50.0) as u16;
+                let w = w.clamp(min, 450);
+                self.config.markdown_font_weight = (w != 400).then_some(w);
+            }
             Setting::LineHeight => self.config.markdown_line_height = Some(value),
             Setting::ParagraphSpacing => self.config.markdown_paragraph_spacing = Some(value),
             Setting::FirstLineIndent => {
@@ -253,7 +244,7 @@ impl App {
         track: plinth_render::Rect,
         x: f32,
     ) {
-        let Some(spec) = setting.slider_spec() else {
+        let Some(spec) = setting.slider_spec_for(self.body_supports_light()) else {
             return;
         };
         let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);

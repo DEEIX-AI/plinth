@@ -200,6 +200,26 @@ impl App {
         Config::FONT_WEIGHT
     }
 
+    /// 判断当前生效的正文字体是否原生支持「偏细」(350) 字重。
+    pub(crate) fn body_supports_light(&self) -> bool {
+        if let Some(renderer) = self.frame.renderer.as_ref() {
+            let supported = renderer.font_system().body_supports_light();
+            self.frame.body_supports_light.set(supported);
+            supported
+        } else {
+            self.frame.body_supports_light.get()
+        }
+    }
+
+    /// 返回生效的正文字重覆盖（`350` / `450`；默认 `400` 或字体不支持 `350` 时返回 `None`）。
+    pub(crate) fn markdown_body_weight(&self) -> Option<u16> {
+        match self.config.markdown_font_weight {
+            Some(400) | None => None,
+            Some(w) if w < 400 && !self.body_supports_light() => None,
+            Some(w) => Some(w),
+        }
+    }
+
     /// 返回 Markdown 编辑器正文基准字号（逻辑像素）。
     ///
     /// 未设置时跟随主题默认字号（或源码字号按比例推导）。
@@ -744,6 +764,7 @@ impl App {
         }
 
         self.font_rev = self.font_rev.wrapping_add(1);
+        let _ = self.body_supports_light();
         self.preview.markdown.memo = plinth_typeset::Memo::default();
         self.apply_font_sizes();
         Ok(())

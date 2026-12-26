@@ -905,9 +905,9 @@ impl TypesetStyle {
     /// 内置主题的排版参数。
     pub const BUILTIN: Self = Self {
         font_size: None,
-        line_height: 1.62,
+        line_height: 1.65,
         letter_spacing: 0.0,
-        paragraph_gap: 0.72,
+        paragraph_gap: 0.70,
         first_line_indent: None,
         focus_dim: None,
         content_width: None,
@@ -916,7 +916,7 @@ impl TypesetStyle {
             heading_tuned(1.5, 1.20, Some(-0.018), Some(620), HeadingRule::None),
             heading_tuned(1.25, 1.25, Some(-0.010), Some(600), HeadingRule::None),
             heading_tuned(1.05, 1.32, Some(-0.004), Some(600), HeadingRule::None),
-            heading_tuned(0.92, 1.38, None, Some(600), HeadingRule::None),
+            heading_tuned(1.0, 1.38, None, Some(600), HeadingRule::None),
             heading_tuned(0.85, 1.42, Some(0.02), Some(600), HeadingRule::None),
         ],
         quote: QuoteStyle::Bar,

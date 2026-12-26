@@ -44,8 +44,8 @@ pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0
 pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
 /// 主题与排版页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
 pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
-/// 主题与排版页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭）。
-pub const FIRST_LINE_INDENT_OPTIONS: [u8; 4] = [0, 1, 2, 4];
+/// 主题与排版页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭，`2` 表示 2 字符）。
+pub const FIRST_LINE_INDENT_OPTIONS: [u8; 2] = [0, 2];
 
 const FONT_SIZE_TIER_LABELS: [Label; 6] = [
     || t!("settings-font-size-xs"),
@@ -467,6 +467,8 @@ pub enum Setting {
     CodeFont,
     /// 字体大小。
     MarkdownFontSize,
+    /// 正文字重（偏细 350 / 标准 400 / 稍粗 450）。
+    BodyFontWeight,
     /// 正文行高。
     LineHeight,
     /// Markdown 正文的附加字间距。
@@ -1136,11 +1138,22 @@ const CONTENT_WIDTH_LABELS: [Label; 4] = [
     || t!("settings-text-width-full"),
 ];
 
+const FIRST_LINE_INDENT_LABELS: [Label; 2] = [
+    || t!("settings-first-line-indent-off"),
+    || t!("settings-first-line-indent-two"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
+        self.segmented_labels_for(true)
+    }
+
+    /// 返回分段控件各段标签；保留签名供调用方按需查询。
+    pub fn segmented_labels_for(self, _body_supports_light: bool) -> Option<&'static [Label]> {
         match self {
             Setting::Theme => Some(&THEME_SEGMENT_LABELS),
+            Setting::FirstLineIndent => Some(&FIRST_LINE_INDENT_LABELS),
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
