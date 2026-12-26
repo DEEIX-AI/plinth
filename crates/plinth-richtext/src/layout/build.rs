@@ -18,6 +18,59 @@ use super::types::{
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
 use super::{Laid, LaidWidget, block_layout_hash};
 
+/// 没有可供沿用的整篇布局时，按顶层块分帧排版。每帧至少排完一个新块。
+pub struct LayoutBudget<'a> {
+    /// 从本帧第一个需要实际排版的块开始计时。
+    pub duration: std::time::Duration,
+    /// 原文版本。后台解析可能落后于原文，此时检查解析代数还不够。
+    pub revision: u64,
+    /// 仅属于当前文档。宿主在切换文档或改变外部资源时清空。
+    pub building: &'a mut Option<Building>,
+}
+
+/// 尚未发布的文档前缀。不能把不完整的文字、选区或坐标交给编辑器。
+pub struct Building(Box<Prefix>);
+
+impl Building {
+    /// 已经排版的顶层块数。
+    pub fn completed_blocks(&self) -> usize {
+        self.0.blocks.len()
+    }
+}
+
+#[derive(PartialEq)]
+struct BuildKey {
+    key: Key,
+    source: usize,
+    revision: u64,
+    live: Option<crate::mapping::LiveKey>,
+    near: Option<Near>,
+    drawer: Option<plinth_typeset::ActiveSourceDrawer>,
+    widgets: u64,
+    table_widths_rev: u64,
+    hidden_blocks_rev: u64,
+    editable: bool,
+    checked: bool,
+}
+
+struct Prefix {
+    stamp: Option<BuildKey>,
+    reuse: HashMap<u64, Arc<LaidBlock>>,
+    blocks: Vec<(u64, Arc<LaidBlock>)>,
+    tops: Vec<f32>,
+    starts: Vec<usize>,
+    ranges: Vec<std::ops::Range<usize>>,
+    ordered_ranges: usize,
+    widgets: Vec<LaidWidget>,
+    blanks: BlankGaps,
+    repeats: HashMap<u64, u32>,
+    has_open_drawer: bool,
+    y: f32,
+    below: Option<f32>,
+    chars: usize,
+    fresh: usize,
+}
+
 /// 判断实时光标是否落在块间、段内或文末的可编辑空行槽位中。
 pub(super) fn live_on_blank_gap(
     parsed: &plinth_markdown::Markdown,
@@ -157,7 +210,38 @@ impl Laid {
         later: Option<Later<'_>>,
         near: Option<Near>,
     ) -> (Laid, Vec<(PathBuf, String)>) {
-        let reuse: HashMap<u64, Arc<LaidBlock>> = reuse.into_iter().collect();
+        let (laid, wanted) = Self::build_frame(
+            input, fonts, parsed, key, source, live, reuse, later, near, None,
+        );
+        (laid.expect("unbudgeted layout always completes"), wanted)
+    }
+
+    /// 没有旧布局时可传入预算，返回 `None` 表示还有块待排，下一帧继续传入同一个进度。
+    /// 有旧布局可沿用时仍由 `later` 决定视口外的补排，不分割可见内容。
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shares the inputs of Laid::build"
+    )]
+    pub fn build_frame(
+        input: LayoutInput<'_>,
+        fonts: &mut FontMeasurer<'_>,
+        parsed: &plinth_markdown::Markdown,
+        key: Key,
+        source: usize,
+        live: Option<&LiveLeaf>,
+        reuse: Vec<(u64, Arc<LaidBlock>)>,
+        later: Option<Later<'_>>,
+        near: Option<Near>,
+        budget: Option<LayoutBudget<'_>>,
+    ) -> (Option<Laid>, Vec<(PathBuf, String)>) {
+        // 收集续行或查找已排好的块可能花完时限。大文档从第一个新块开始计时，
+        // 即使预算为零也能推进；普通文档仍按原有的视口外补排时限执行。
+        let duration = budget.as_ref().map(|b| b.duration);
+        let mut deadline = match duration {
+            Some(_) => None,
+            None => later.as_ref().map(|l| l.deadline),
+        };
+        let mut budget = budget.filter(|_| later.is_none());
         let rope = input.rope;
         let preedit = input.preedit;
         let paragraphs = input.paragraph_starts;
@@ -206,10 +290,6 @@ impl Laid {
             allow_first_line_indent: true,
             in_list: false,
         };
-        let mut blocks: Vec<(u64, Arc<LaidBlock>)> = Vec::with_capacity(parsed.blocks.len());
-        let mut has_open_drawer = false;
-        let mut tops = Vec::with_capacity(parsed.blocks.len());
-        let mut starts = Vec::with_capacity(parsed.blocks.len());
         // 预先算出当前文档下各顶层块的字节范围，便于在排版流中准确锚定块级虚拟挂件。
         let empty = if parsed.blocks.is_empty() && editable {
             rope.filter(|rope| rope.chars().all(char::is_whitespace))
@@ -217,32 +297,92 @@ impl Laid {
         } else {
             None
         };
-        let ranges = {
-            let mut ranges = empty
-                .as_ref()
-                .map_or_else(|| parsed.ranges.clone(), |range| vec![range.clone()]);
-            shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
-            ranges
+        let count = parsed.blocks.len();
+        // 分帧排版的大文档即使只有少数长段落，也不应常驻整篇绘制项。
+        let near = near.filter(|_| duration.is_some() || count > SHED_BLOCKS);
+        let live_key_for_hash = live.map(|l| l.key(preedit));
+        let stamp = budget.as_ref().map(|b| BuildKey {
+            key,
+            source,
+            revision: b.revision,
+            live: live_key_for_hash.clone(),
+            near: near.clone(),
+            drawer: source_drawer.clone(),
+            widgets: decorations.map_or(0, crate::DecorationSet::block_widget_fingerprint),
+            table_widths_rev,
+            hidden_blocks_rev,
+            editable,
+            checked,
+        });
+        let previous = budget
+            .as_mut()
+            .and_then(|b| b.building.take())
+            .map(|b| *b.0);
+        let blank = &parsed.blank_rows;
+        let Prefix {
+            stamp,
+            reuse,
+            mut blocks,
+            mut tops,
+            mut starts,
+            ranges,
+            ordered_ranges,
+            mut widgets,
+            mut blanks,
+            mut repeats,
+            mut has_open_drawer,
+            mut y,
+            mut below,
+            mut chars,
+            mut fresh,
+        } = match previous {
+            Some(prefix) if prefix.stamp == stamp => prefix,
+            other => {
+                let mut ranges = empty
+                    .as_ref()
+                    .map_or_else(|| parsed.ranges.clone(), |range| vec![range.clone()]);
+                shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                let ordered_ranges = Self::ordered_prefix(&ranges);
+                // 编辑后重新定位各块，仅沿用同一排版条件下内容哈希仍匹配的结果。
+                let mut reuse: HashMap<_, _> = reuse.into_iter().collect();
+                if let Some(prefix) = other
+                    && prefix.stamp.as_ref().is_some_and(|s| s.key == key)
+                {
+                    reuse.extend(prefix.blocks);
+                }
+                Prefix {
+                    stamp,
+                    reuse,
+                    ranges,
+                    ordered_ranges,
+                    blocks: Vec::with_capacity(count),
+                    tops: Vec::with_capacity(count),
+                    starts: Vec::with_capacity(count),
+                    widgets: Vec::new(),
+                    blanks: BlankGaps::new(
+                        Arc::clone(blank.offsets()),
+                        Arc::clone(blank.in_offsets()),
+                        space_width,
+                    ),
+                    repeats: HashMap::new(),
+                    has_open_drawer: false,
+                    y: 0.0,
+                    below: None,
+                    chars: 0,
+                    fresh: 0,
+                }
+            }
         };
-        let ordered_ranges = Self::ordered_prefix(&ranges);
         let widget_buckets = WidgetBuckets::collect(
             decorations,
-            &ranges[..parsed.blocks.len().min(ranges.len())],
+            &ranges[..count.min(ranges.len())],
             ordered_ranges,
         );
-        let mut widgets: Vec<LaidWidget> = Vec::new();
-        let (mut y, mut below, mut chars) = (0.0, None, 0);
         let body_margin = key.base * key.paragraph_gap;
         let body_line = cx.body_line();
         let (offset, height) = super::types::line_box(body_line.above, key.base);
         let indent = (key.base * cx.first_line_indent).min((key.width - key.base).max(0.0));
         let center = offset + height * 0.5;
-        let blank = &parsed.blank_rows;
-        let mut blanks = BlankGaps::new(
-            Arc::clone(blank.offsets()),
-            Arc::clone(blank.in_offsets()),
-            space_width,
-        );
         let mut raw = raw;
         if !checked
             && let Some((_, raw)) = raw.as_mut()
@@ -301,12 +441,38 @@ impl Laid {
             &continuations,
         );
         let mut stale = Vec::new();
-        let near = near.filter(|_| parsed.blocks.len() > SHED_BLOCKS);
-        let mut fresh = 0usize;
-        // 仅含 `<details>` 的块按重复序号区分开合状态，避免对无折叠块的长文档构造整表 HashMap。
-        let mut repeats: HashMap<u64, u32> = HashMap::new();
-        let live_key_for_hash = live.map(|l| l.key(preedit));
-        for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
+        for (i, (block, &hash)) in parsed
+            .blocks
+            .iter()
+            .zip(&parsed.hashes)
+            .enumerate()
+            .skip(blocks.len())
+        {
+            if let Some(budget) = &mut budget
+                && deadline.is_some_and(|end| web_time::Instant::now() >= end)
+            {
+                if near.is_some() && count <= SHED_BLOCKS {
+                    cx.memo.keep_only(std::iter::empty());
+                }
+                *budget.building = Some(Building(Box::new(Prefix {
+                    stamp,
+                    reuse,
+                    blocks,
+                    tops,
+                    starts,
+                    ranges,
+                    ordered_ranges,
+                    widgets,
+                    blanks,
+                    repeats,
+                    has_open_drawer,
+                    y,
+                    below,
+                    chars,
+                    fresh,
+                })));
+                return (None, std::mem::take(&mut cx.wanted));
+            }
             if key.hide_front_matter && i == 0 && parsed.properties.is_some() {
                 starts.push(chars);
                 tops.push(0.0);
@@ -372,7 +538,7 @@ impl Laid {
                 let keep = *old == hash
                     && !later.window.contains(&i)
                     && !reuse.contains_key(&hash)
-                    && web_time::Instant::now() >= later.deadline;
+                    && deadline.is_some_and(|end| web_time::Instant::now() >= end);
                 keep.then(|| Arc::clone(block))
             });
             if kept.is_some() {
@@ -435,6 +601,9 @@ impl Laid {
             let reused = reuse.get(&hash).filter(|laid| wanted(laid)).cloned();
             let kept = kept.filter(|laid| wanted(laid));
             let laid = reused.or(kept).unwrap_or_else(|| {
+                if let Some(duration) = duration {
+                    deadline.get_or_insert_with(|| web_time::Instant::now() + duration);
+                }
                 // 很长的文档每排完 [`SHED_BLOCKS`] 块清空一次排版缓存，排版期间缓存不随文档增长。
                 fresh += 1;
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
@@ -576,6 +745,6 @@ impl Laid {
             },
             hidden_blocks_rev,
         };
-        (laid, wanted)
+        (Some(laid), wanted)
     }
 }

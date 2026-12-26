@@ -66,7 +66,9 @@ impl Laid {
         live: Option<&LiveLeaf>,
         near: Near,
     ) -> Vec<(PathBuf, String)> {
-        if self.blocks.len() <= SHED_BLOCKS || self.blocks.len() != parsed.blocks.len() {
+        if (self.near.is_none() && self.blocks.len() <= SHED_BLOCKS)
+            || self.blocks.len() != parsed.blocks.len()
+        {
             return Vec::new();
         }
         let old_ranges = self

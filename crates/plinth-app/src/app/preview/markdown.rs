@@ -103,6 +103,10 @@ pub(crate) struct MarkdownPreview {
     pub(crate) session: DocumentSession<DocumentId>,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
+    /// 大文档预检和解析的有效期。切换标签、视图或解析选项时丢弃。
+    large_parse: Option<Arc<()>>,
+    /// 分帧排版未完成时不向命中测试和编辑命令暴露半份布局。
+    pub(crate) building: Option<plinth_richtext::layout::Building>,
     /// 时序回放用真实后台队列，直到测试主动轮询才接收结果。
     #[cfg(test)]
     pub(crate) background_only: bool,
@@ -330,6 +334,8 @@ impl Default for MarkdownPreview {
             session: DocumentSession::default(),
             doc_path: None,
             pending: None,
+            large_parse: None,
+            building: None,
             #[cfg(test)]
             background_only: false,
             first_parse_since: None,
@@ -593,7 +599,7 @@ impl MarkdownPreview {
         self.memo = Default::default();
         self.recent_memos.clear();
         self.session.invalidate_parsed();
-        self.pending = None;
+        self.cancel_parse();
         self.base_embeds_cache = None;
     }
 
@@ -612,6 +618,12 @@ impl MarkdownPreview {
         has
     }
 
+    fn cancel_parse(&mut self) {
+        self.pending = None;
+        self.large_parse = None;
+        self.first_parse_since = None;
+    }
+
     /// 统一提交解析结果并同步版本、代数与耗时。
     pub(super) fn commit_parsed(
         &mut self,
@@ -622,15 +634,13 @@ impl MarkdownPreview {
         if let Some(cost) = cost {
             self.cost = Some(cost);
         }
-        self.pending = None;
-        self.first_parse_since = None;
+        self.cancel_parse();
         self.session.commit_parsed(revision, parsed);
     }
 
     /// 统一提交原位增量重解析结果并同步版本与代数。
     pub(super) fn commit_reparse(&mut self, revision: u64) {
-        self.pending = None;
-        self.first_parse_since = None;
+        self.cancel_parse();
         self.session.commit_reparse(revision);
     }
 
@@ -708,9 +718,9 @@ impl MarkdownPreview {
         }
         self.take_source_drawer();
         self.session.reset(doc);
+        self.building = None;
         self.base_embeds_cache = None;
-        self.pending = None;
-        self.first_parse_since = None;
+        self.cancel_parse();
         self.cost = None;
         self.code_hover = None;
         self.copied_code = None;

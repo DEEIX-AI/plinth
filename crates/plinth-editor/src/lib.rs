@@ -20,6 +20,7 @@ pub mod diff_view;
 mod document;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod git;
+pub mod markdown_budget;
 mod navigation;
 pub mod panes;
 pub mod proxy;

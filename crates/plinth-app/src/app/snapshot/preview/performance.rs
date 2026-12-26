@@ -76,6 +76,151 @@ fn oversized_markdown_edit_defers_full_parse_even_if_the_last_parse_was_fast() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 保持段落长度、换行和最后一段可预测，覆盖十进制 18 MB 和二进制 32 MiB。
+fn prose_app(name: &str, size: usize) -> (App, PathBuf, std::time::Instant) {
+    let dir = empty_folder(name);
+    let path = dir.join("book.md");
+    let body = "沿途的观察与记录，整理成普通正文。".repeat(14);
+    let mut text = String::with_capacity(size);
+    for i in 1.. {
+        // 避免所有段落完全相同而只测到缓存命中。
+        let paragraph = if i % 20 == 0 {
+            format!("## 章节 {i}\n\n")
+        } else {
+            format!("{body}{i}\n\n")
+        };
+        if text.len() + paragraph.len() > size {
+            break;
+        }
+        text.push_str(&paragraph);
+    }
+    text.push_str(&"x".repeat(size - text.len()));
+    std::fs::write(&path, text).unwrap();
+    let started = std::time::Instant::now();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    (app, dir, started)
+}
+
+#[test]
+fn large_markdown_rejection_preserves_edits_undo_and_view_preference() {
+    use plinth_editor::Command;
+
+    let (mut app, dir, _) = prose_app("markdown-budget", 18_000_000);
+    let preferred = app.preferred_markdown_mode();
+    app.wait_for_markdown();
+    assert!(app.markdown_live());
+    assert_eq!(
+        app.preview.markdown.session.parsed.as_ref().unwrap().len,
+        18_000_000
+    );
+
+    // 小改动仍然允许编辑。随后粘贴一行超长内容，不能沿用旧版的准入结果。
+    let doc = app.editor.active_mut().unwrap();
+    doc.execute(Command::Insert("新".into()), 10, 4);
+    doc.execute(Command::Paste("x".repeat(20_000)), 10, 4);
+    let revision = doc.revision;
+    app.wait_for_markdown();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.preview_mode(), PreviewMode::Source);
+    assert_eq!(doc.revision, revision);
+    assert!(doc.is_dirty() && doc.shows_text());
+    assert_eq!(doc.text().rope().unwrap().len_bytes(), 18_020_003);
+    assert_eq!(app.preferred_markdown_mode(), preferred);
+    app.editor
+        .active_mut()
+        .unwrap()
+        .execute(Command::Undo, 10, 4);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text().rope().unwrap().len_bytes(), 18_000_003);
+    assert_eq!(doc.text_range(0, 2).unwrap(), "新沿");
+
+    // 在后台复核途中撤销粘贴，旧修订的拒绝结果不能关闭当前预览。
+    app.editor
+        .active_mut()
+        .unwrap()
+        .execute(Command::Redo, 10, 4);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.advance_markdown();
+    app.editor
+        .active_mut()
+        .unwrap()
+        .execute(Command::Undo, 10, 4);
+    app.wait_for_markdown();
+    assert!(app.markdown_live());
+    assert!(
+        app.preview
+            .markdown
+            .is_checked(app.editor.active().unwrap())
+    );
+
+    // 用户切回源码时立即停止等待，迟到的结果也不能恢复预览。
+    app.editor
+        .active_mut()
+        .unwrap()
+        .execute(Command::Redo, 10, 4);
+    app.advance_markdown();
+    assert!(app.preview.markdown.pending.is_some());
+    app.set_preview_mode(PreviewMode::Source);
+    app.advance_markdown();
+    assert!(app.preview.markdown.pending.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Source
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "manual large-document offscreen layout and input benchmark"]
+fn large_markdown_offscreen_layout_and_edit() {
+    use std::time::Instant;
+    for size in [18_000_000, plinth_editor::markdown_budget::MAX_BYTES] {
+        let (mut app, dir, start) = prose_app("markdown-first-layout", size);
+        app.wait_for_markdown();
+        let parsed = start.elapsed();
+        let mut frames = Vec::new();
+        loop {
+            let tick = Instant::now();
+            paint_once(&mut app);
+            frames.push(tick.elapsed());
+            if app.preview.markdown.building.is_none() {
+                break;
+            }
+            assert!(frames.len() < 10_000, "layout did not converge");
+        }
+        let md = &app.preview.markdown;
+        assert_eq!(
+            md.session.layout.as_ref().unwrap().tops().len(),
+            md.session.parsed.as_ref().unwrap().blocks.len()
+        );
+        assert!(frames.len() > 1);
+        let drawn = start.elapsed();
+        frames.sort_unstable();
+        let edit = Instant::now();
+        app.run(plinth_editor::Command::Insert("新".into()));
+        app.wait_for_markdown();
+        let doc = app.editor.active().unwrap();
+        assert!(doc.is_dirty());
+        assert_eq!(doc.text().rope().unwrap().len_bytes(), size + 3);
+        if size == plinth_editor::markdown_budget::MAX_BYTES {
+            assert_eq!(doc.preview_mode(), PreviewMode::Source);
+        } else {
+            assert!(app.markdown_live());
+            paint_once(&mut app);
+        }
+        eprintln!(
+            "size={size} parsed={parsed:?} drawn={drawn:?} frames={} p95={:?} max={:?} edit={:?}",
+            frames.len(),
+            frames[frames.len() * 95 / 100],
+            frames.last().unwrap(),
+            edit.elapsed()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 /// 不变量 18：全格式实战样稿（`crates/plinth-markdown/testdata/epidemic-modeling/index.md`，只读副本）
 /// 必须覆盖全部核心 Markdown 格式，并在完整滚动与点击/光标查询下零崩溃、几何稳定。
 #[test]

@@ -97,8 +97,17 @@ impl Harness {
 
     // Feed identical content, cursor, IME and style into both layout paths.
     // A requested incremental render must actually patch, never silently rebuild.
-    fn render(&mut self, preedit: &str, mut previous: Option<Laid>) -> Laid {
+    fn render(&mut self, preedit: &str, previous: Option<Laid>) -> Laid {
         self.serial += 1;
+        self.render_frame(preedit, previous, None).unwrap()
+    }
+
+    fn render_frame(
+        &mut self,
+        preedit: &str,
+        mut previous: Option<Laid>,
+        mut budget: Option<plinth_richtext::layout::LayoutBudget<'_>>,
+    ) -> Option<Laid> {
         let key = self.key();
         let parsed = self.session.parsed.as_ref().unwrap().clone();
         let live = self.live_leaf();
@@ -155,7 +164,7 @@ impl Harness {
                 out = Some(laid);
                 return;
             }
-            let (mut laid, wanted) = Laid::build(
+            let (laid, wanted) = Laid::build_frame(
                 input,
                 &mut frame.measurer(),
                 &parsed,
@@ -165,12 +174,15 @@ impl Harness {
                 Vec::new(),
                 None,
                 None,
+                budget.take(),
             );
             assert!(wanted.is_empty());
-            laid.place(PAD, PAD, None);
-            out = Some(laid);
+            if let Some(mut laid) = laid {
+                laid.place(PAD, PAD, None);
+                out = Some(laid);
+            }
         });
-        out.unwrap()
+        out
     }
 
     fn apply(&mut self, tx: Transaction) {
@@ -190,6 +202,71 @@ impl Harness {
             )),
         });
     }
+}
+
+#[test]
+fn bounded_layout_resumes_without_publishing_partial_text_or_caret_positions() {
+    let doc = "# 第一节\r\n\r\nalpha\r\n\r\n\r\nsecond\r\n\r\n- third\r\n\r\n末段";
+    let mut host = Harness::new(doc);
+    host.selection = Selection::point(host.rope.len_chars());
+    host.paragraph_starts.push(doc.find("second").unwrap() - 2);
+    let blocks = host.session.parsed.as_ref().unwrap().blocks.len();
+    assert!(blocks >= 4);
+    let mut building = None;
+    for i in 1..=blocks {
+        let laid = host.render_frame(
+            "",
+            None,
+            Some(plinth_richtext::layout::LayoutBudget {
+                duration: std::time::Duration::ZERO,
+                revision: host.history.version(),
+                building: &mut building,
+            }),
+        );
+        if i < blocks {
+            assert!(laid.is_none() && building.is_some());
+        } else {
+            assert!(building.is_none());
+            let result = laid.unwrap();
+            let fresh = host.render("", None);
+            assert_laid_equivalent(&result, &fresh, doc.len());
+        }
+    }
+}
+
+#[test]
+fn bounded_layout_rechecks_prepared_blocks_after_edit() {
+    let mut host = Harness::new("before\n\nsecond\n\nthird\n\nlast");
+    let mut building = None;
+    let mut step = |host: &mut Harness| {
+        host.render_frame(
+            "",
+            None,
+            Some(plinth_richtext::layout::LayoutBudget {
+                duration: std::time::Duration::ZERO,
+                revision: host.history.version(),
+                building: &mut building,
+            }),
+        )
+    };
+    assert!(step(&mut host).is_none());
+    assert!(step(&mut host).is_none());
+    host.apply(Transaction::new(
+        vec![Change {
+            start: 0,
+            removed: String::new(),
+            inserted: "新".to_owned(),
+        }],
+        Selection::point(0),
+        Selection::point(1),
+        EditKind::Typing,
+    ));
+    host.serial += 1;
+    let result = (0..3)
+        .find_map(|_| step(&mut host))
+        .expect("the unchanged second paragraph was already laid out");
+    let fresh = host.render("", None);
+    assert_laid_equivalent(&result, &fresh, host.rope.len_bytes());
 }
 
 fn end_caret(doc: &str) -> (f32, f32, f32) {
