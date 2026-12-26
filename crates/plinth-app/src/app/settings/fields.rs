@@ -76,6 +76,8 @@ impl App {
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => self.sync_subpage_field_raw(setting),
             Setting::ImageFolder => Some(self.image_folder_input().to_owned()),
+            Setting::ImageHost(field) => Some(self.host_value(field)),
+            s if s.is_image_upload_port() => self.host_port().map(|port| port.to_string()),
             Setting::ImageName => self.effective_image_name().map(str::to_owned),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
@@ -269,6 +271,39 @@ impl App {
             return;
         }
         match setting {
+            Setting::ImageHost(field) => {
+                if let Err(message) =
+                    self.set_host_value(field, value.as_deref().unwrap_or_default())
+                {
+                    self.settings.error = Some((setting, message.into()));
+                    self.request_redraw();
+                    return;
+                }
+                self.finish_setting_edit();
+            }
+            s if s.is_image_upload_port() => {
+                let port = match value {
+                    None => None,
+                    Some(s) => {
+                        let Some(port) = s.parse::<u16>().ok().filter(|p| *p != 0) else {
+                            self.settings.error = Some((
+                                setting,
+                                t!("config-image-upload-port-invalid", name = setting.label()),
+                            ));
+                            self.request_redraw();
+                            return;
+                        };
+                        Some(port)
+                    }
+                };
+                if let Err(message) = self.save_host_port(port) {
+                    self.settings.error = Some((setting, message.into()));
+                    self.request_redraw();
+                    return;
+                }
+                self.finish_setting_edit();
+                self.save_config();
+            }
             Setting::ImageFolder | Setting::ImageName => {
                 if let Err(message) = self.commit_image_field(setting, value) {
                     self.settings.error = Some((setting, message));

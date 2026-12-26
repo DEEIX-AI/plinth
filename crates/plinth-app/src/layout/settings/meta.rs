@@ -70,6 +70,7 @@ impl Setting {
             Setting::ImageSyntax => t!("settings-image-syntax"),
             Setting::ImageAlt => t!("settings-image-alt"),
             Setting::ImageFolder => t!("settings-image-folder"),
+            Setting::ImageHost(field) => field.label(),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -247,6 +248,7 @@ impl Setting {
             Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::ImageDetails => t!("settings-image-details"),
+            Setting::ImageUploads => t!("settings-image-uploads"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
@@ -310,6 +312,7 @@ impl Setting {
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::ImageWorkspaceOverride => Some(t!("settings-workspace-image-folder-desc")),
 
+            Setting::ImageHost(field) => field.description(),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction if cfg!(target_os = "macos") => {
                 Some(t!("settings-drop-file-action-desc-macos"))
@@ -566,6 +569,7 @@ impl Setting {
             | Setting::ParagraphSpacing
             | Setting::LetterSpacing
             | Setting::ContentWidth => SettingControl::Slider,
+            Setting::ImageHost(field) => field.control(),
             Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
@@ -734,6 +738,7 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::ImageBase(_)
             | Setting::ImageDetails
+            | Setting::ImageUploads
             | Setting::ImageLocation
             | Setting::StatusBarSettings
             | Setting::MotionSettings
@@ -953,7 +958,10 @@ pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static st
 
 impl Setting {
     pub(crate) fn opens_image_subpage(self) -> bool {
-        matches!(self, Self::ImageLocation | Self::ImageDetails)
+        matches!(
+            self,
+            Self::ImageLocation | Self::ImageDetails | Self::ImageUploads
+        )
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
@@ -997,6 +1005,7 @@ impl Setting {
             | Self::ImageRelativePath
             | Self::ImageEscapeUrl
             | Self::ImageLinkPreview => Some(Self::ImageDetails),
+            s if s.is_upload_child() => Some(Self::ImageUploads),
             _ => None,
         }
     }

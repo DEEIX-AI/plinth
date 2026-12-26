@@ -10,6 +10,16 @@ use crate::app::animation::NOTICE_REENTER;
 pub enum NoticeAction {
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop uploader posts this notice")
+    )]
+    CancelImageUpload,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop uploader posts this notice")
+    )]
+    ImageUploadDetails,
     /// 「查看更新日志」：在阅读标签中打开上次运行的版本（没有记录时为 `None`）之后的各版。
     ReleaseNotes(Option<String>),
     /// 「另存为…」：只读或无写入权限导致保存失败时引导另存到新位置。
@@ -56,13 +66,14 @@ pub struct NoticeGhost {
 impl NoticeAction {
     /// 是否这条提示说明的事情正在进行：提示条上显示转动的图标，而不是提醒图标。
     pub fn in_progress(&self) -> bool {
-        matches!(self, NoticeAction::CancelCopy)
+        matches!(self, Self::CancelCopy | Self::CancelImageUpload)
     }
 
     /// 按钮上显示的文字。
     pub fn label(&self) -> &'static str {
         match self {
-            NoticeAction::CancelCopy => t!("workspace-notice-cancel"),
+            Self::CancelCopy | Self::CancelImageUpload => t!("workspace-notice-cancel"),
+            Self::ImageUploadDetails => t!("upload-image-details"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
             NoticeAction::RetryDisk(_) => t!("editor-retry"),
@@ -201,6 +212,8 @@ impl App {
         };
         self.clear_notice();
         match action {
+            NoticeAction::CancelImageUpload => self.cancel_image_upload(),
+            NoticeAction::ImageUploadDetails => self.show_last_image_upload(),
             NoticeAction::CancelCopy => self.cancel_copies(),
             NoticeAction::ReleaseNotes(previous) => {
                 self.open_release_notes(crate::release_notes::Scope::Since(previous));

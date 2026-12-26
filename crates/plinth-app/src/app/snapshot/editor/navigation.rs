@@ -89,6 +89,7 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | NextPane
                     | PreviousPane
                     | TogglePreview
+                    | crate::keymap::Action::ShowImageUploadResult
                     | UninstallShellCommand
                     | Unsplit
             )

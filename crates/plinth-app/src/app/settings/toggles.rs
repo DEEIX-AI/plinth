@@ -496,6 +496,8 @@ impl App {
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
+            Setting::ImageHost(_) => self.host_summary().2,
+            s if s.is_image_upload_switch() => self.config.markdown_image_upload == Some(true),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -664,6 +666,14 @@ impl App {
                         return;
                     }
                     self.config.ui_markdown_layout_guides = Some(on);
+                }
+                Setting::ImageHost(_) => {
+                    self.set_host_auto(on);
+                    return;
+                }
+                s if s.is_image_upload_switch() => {
+                    self.settings.host_expanded = false;
+                    self.config.markdown_image_upload = Some(on);
                 }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);

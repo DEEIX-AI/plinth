@@ -270,6 +270,8 @@ impl Action {
             MarkdownLink => "Insert Link",
             MarkdownOpenLink => "Open Link",
             MarkdownCopyLinkAddress => "Copy Link Address",
+            UploadLocalImages => "Upload Local Images in Document…",
+            ShowImageUploadResult => "Show Last Image Upload Result…",
             MarkdownImage => "Insert Image",
             MarkdownInsertParagraphAbove => "Insert Paragraph Above",
             MarkdownInsertParagraphBelow => "Insert Paragraph Below",

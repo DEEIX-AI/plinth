@@ -234,6 +234,7 @@ pub enum MenuCommand {
     DefaultFileLocationPreset(usize),
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
+    ImageHost(usize),
     MarkdownDropFileAction(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
@@ -417,6 +418,7 @@ pub enum MenuCommand {
     PropertyOption(usize),
     /// 在新标签中打开右键点击的本地图片。
     OpenImage,
+    UploadImage,
     CopyImagePixels,
     CopyLinkText,
     CopyLinkAddress,
@@ -719,6 +721,7 @@ impl MenuCommand {
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
             MenuCommand::DefaultFileLocationNone => t!("settings-default-file-location-none"),
             MenuCommand::DefaultFileLocationPreset(_) => "",
+            MenuCommand::ImageHost(_) => "",
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
@@ -798,6 +801,7 @@ impl MenuCommand {
             MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
             MenuCommand::TreeMoveTo => t!("menu-move-to"),
             MenuCommand::OpenImage => t!("menu-open-image"),
+            MenuCommand::UploadImage => t!("menu-upload-image"),
             MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
             MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
             MenuCommand::CopyLinkAddress => t!("menu-copy-link-address"),
@@ -1014,6 +1018,7 @@ pub enum MenuTarget {
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
     /// 设置的工作区页中的「向正文拖入文件」。
+    ImageHosts,
     MarkdownDropFileAction,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,

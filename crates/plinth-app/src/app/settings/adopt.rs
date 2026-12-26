@@ -9,6 +9,7 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        self.check_image_upload_permission();
         let new = &self.config;
         if old.auto_save != new.auto_save || old.save_on_switch != new.save_on_switch {
             self.reset_auto_save();

@@ -76,6 +76,7 @@ config-default-extension-invalid = { $name } must be "md", "markdown", or "txt";
 config-default-file-name-invalid = { $name } must be "untitled" or "heading"; ignored
 config-sort-order-invalid = { $name } must be "name-asc", "name-desc", "modified-desc", or "created-desc"; ignored
 config-link-update-policy-invalid = { $name } must be "always", "ask", or "never"; ignored
+config-image-upload-port-invalid = { $name } must be an integer between 1 and 65535.
 config-image-insert-action-invalid = { $name } must be "copy-external", "copy-always", or "keep-path"; ignored
 config-image-path-style-invalid = { $name } must be "relative", "dot-slash", or "absolute"; ignored
 config-export-image-scale-invalid = { $name } must be "1x", "2x", "3x", or 1..3; ignored

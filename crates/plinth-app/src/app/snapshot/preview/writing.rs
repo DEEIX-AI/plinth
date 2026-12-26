@@ -180,6 +180,37 @@ fn images_open_in_a_tab_from_the_menu() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn image_upload_menu_targets_only_the_clicked_local_image() {
+    use crate::app::input::context_menu::MenuCommand;
+    let dir = sample_folder("md-image-upload-menu");
+    let png = plinth_editor::paste::encode_png(164, 90, &[90; 164 * 90 * 4]).unwrap();
+    std::fs::write(dir.join("shot.png"), png).unwrap();
+    let path = dir.join("LIVE.md");
+    let source = "![First](shot.png)\n\n[![Second](shot.png)](https://example.org)\n\nEnd\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    app.config.markdown_image_upload = Some(true);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let second = app.hits.markdown_images[1].rect;
+    right_click(&mut app, (second.x + 20.0, second.y + 20.0));
+    assert!(menu_commands(&app).contains(&(MenuCommand::UploadImage, true)));
+    assert_eq!(
+        &source[app.local_upload_target().unwrap()],
+        "![Second](shot.png)"
+    );
+    app.run_menu_command(MenuCommand::UploadImage);
+    assert!(app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false
+    ));
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 回归：HTML 块中前一张图片无法加载时，调整的仍是右键点击的图片。
 #[test]
 fn resizing_picks_the_clicked_image_when_an_earlier_one_fails() {

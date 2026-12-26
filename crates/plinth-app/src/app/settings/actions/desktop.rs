@@ -19,6 +19,40 @@ impl App {
             })
         };
         match setting {
+            Setting::ImageHost(field) => {
+                use crate::app::image_hosts::Field;
+                let saved = self.host_summary().1;
+                match field {
+                    Field::Edit => normal(
+                        if self.settings.host_expanded {
+                            t!("host-collapse")
+                        } else {
+                            t!("host-edit")
+                        },
+                        true,
+                    ),
+                    Field::Secret => normal(
+                        if saved {
+                            t!("host-saved")
+                        } else {
+                            t!("host-paste")
+                        },
+                        !saved,
+                    ),
+                    Field::Forget => normal(t!("host-forget-btn"), saved),
+                    Field::Remove => Some(SettingsButtonSpec {
+                        label: t!("host-remove-btn"),
+                        enabled: !saved,
+                        role: ButtonKind::Destructive,
+                    }),
+                    _ => None,
+                }
+            }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => normal(
+                t!("settings-image-upload-test-btn"),
+                self.config.markdown_image_upload == Some(true)
+                    && self.tasks.uploads.pending.is_none(),
+            ),
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 normal(t!("settings-themes-open"), true)
             }
@@ -82,6 +116,15 @@ impl App {
 
     pub(super) fn desktop_settings_open_menu(&mut self, setting: Setting) -> bool {
         match setting {
+            Setting::ImageHost(field)
+                if setting.control() == crate::layout::SettingControl::Button =>
+            {
+                self.host_action(field)
+            }
+            Setting::Desktop(DesktopSetting::TestImageUpload) => {
+                self.settings.selected = setting;
+                self.test_image_upload();
+            }
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 self.settings.selected = setting;
                 let result = self

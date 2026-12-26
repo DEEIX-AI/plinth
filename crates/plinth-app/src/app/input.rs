@@ -858,6 +858,8 @@ impl App {
             MarkdownToc => self.markdown_toc(),
             MarkdownInsertDate => self.markdown_insert_date(),
             MarkdownLink => self.markdown_link(false),
+            UploadLocalImages => self.upload_document_images(),
+            ShowImageUploadResult => self.show_last_image_upload(),
             MarkdownImage => self.markdown_link(true),
             MarkdownOpenLink => self.open_link_at_caret(),
             MarkdownCopyLinkAddress => self.copy_link_address_at_caret(),
@@ -1066,6 +1068,9 @@ impl App {
                     .active()
                     .is_some_and(|doc| doc.preview_kind() == Some(PreviewKind::Markdown)) =>
             {
+                return false;
+            }
+            Action::ShowImageUploadResult if !self.has_image_upload_result() => {
                 return false;
             }
             Action::ChangeLanguageMode if !self.can_change_language() => return false,

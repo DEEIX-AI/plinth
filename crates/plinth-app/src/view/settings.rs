@@ -1196,6 +1196,11 @@ fn draw_field(
             };
             (Some(app.image_folder_input().to_owned()), hint)
         }
+        Setting::ImageHost(field) => (
+            Some(app.host_value(field)).filter(|s| !s.is_empty()),
+            field.hint(app.host_summary().0),
+        ),
+        s if s.is_image_upload_port() => (app.host_port().map(|port| port.to_string()), "36677"),
         Setting::ImageName => (app.effective_image_name().map(str::to_owned), "image"),
         Setting::FilesExclude => (
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
