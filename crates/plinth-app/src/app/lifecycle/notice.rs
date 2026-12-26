@@ -10,7 +10,15 @@ use crate::app::animation::NOTICE_REENTER;
 pub enum NoticeAction {
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop uploader posts this notice")
+    )]
     CancelImageUpload,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop uploader posts this notice")
+    )]
     ImageUploadDetails,
     /// 「查看更新日志」：在阅读标签中打开上次运行的版本（没有记录时为 `None`）之后的各版。
     ReleaseNotes(Option<String>),
