@@ -808,3 +808,35 @@ fn auto_save_deadline_and_queue_do_not_inherit_another_encoding() {
         assert_eq!(std::fs::read(path).unwrap(), b"\xef\xbb\xbfedit base");
     }
 }
+
+#[test]
+fn word_wrap_toggle_follows_the_current_view_default() {
+    use crate::layout::Setting;
+    use plinth_editor::diff_view::{DiffSide, DiffView};
+    let dir = sample_folder("wrap-diff-default");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.word_wrap = None;
+    assert!(app.switch_on(Setting::WordWrap));
+    let language = app.editor.active().unwrap().highlighter.language();
+    let view = DiffView::new(
+        DiffSide::new("Before", "before", None, language),
+        DiffSide::new("After", "after", None, language),
+    );
+    app.editor.show_diff("changes", view);
+    app.relayout();
+    for expected in [false, true, false] {
+        assert_eq!(app.switch_on(Setting::WordWrap), expected);
+        assert_eq!(
+            app.editor
+                .active()
+                .unwrap()
+                .diff
+                .as_ref()
+                .unwrap()
+                .is_wrapping(),
+            expected
+        );
+        app.settings_toggle(Setting::WordWrap);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

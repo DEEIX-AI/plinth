@@ -242,8 +242,92 @@ fn silent_catalog_failure_cools_down_without_alert_or_locking_transfers() {
 
     // A stale completion from an older request id is ignored.
     let stale_id = request_id;
-    app.link.shared.extension_catalog.borrow_mut().request_id = request_id.wrapping_add(1);
-    app.link.shared.extension_catalog.borrow_mut().loading = true;
+    app.link
+        .shared
+        .extension_catalog
+        .borrow_mut()
+        .begin(Some(crate::plinth::WindowKey::for_test(1)), true)
+        .unwrap();
     app.finish_catalog_with(stale_id, true, Ok((Vec::new(), None)));
     assert!(app.catalog_loading());
+}
+
+#[test]
+fn closing_settings_releases_its_catalog_request_for_the_next_window() {
+    use crate::layout::SettingsPage;
+    use crate::plinth::Plinth;
+
+    let mut windows = Plinth::new(None, None);
+    let main = windows.add_detached(blank_app(false));
+    let settings = windows.settings_for_test(main, SettingsPage::General);
+    let shared = settings.link.shared.clone();
+    let old = shared
+        .extension_catalog
+        .borrow_mut()
+        .begin(settings.link.key, true)
+        .unwrap();
+    assert!(settings.catalog_loading());
+    windows.settle_for_test();
+    assert!(windows.app(main).catalog_loading());
+    let settings = windows.settings_for_test(main, SettingsPage::General);
+    settings.window.hidden = true;
+    windows.settle_for_test();
+    assert!(!windows.app(main).catalog_loading());
+    let next = windows.settings_for_test(main, SettingsPage::General);
+    let current = shared
+        .extension_catalog
+        .borrow_mut()
+        .begin(next.link.key, true)
+        .unwrap();
+    assert_ne!(old, current);
+    next.finish_catalog_with(old, true, Err("late".into()));
+    assert!(next.catalog_loading());
+    assert!(next.overlays.alert.is_none());
+    next.finish_catalog_with(current, false, Err("offline".into()));
+    assert!(!next.catalog_loading());
+}
+
+#[test]
+fn open_language_menu_follows_catalog_reordering_and_rejects_old_actions() {
+    use crate::app::MenuTarget;
+    use crate::app::input::context_menu::{DesktopMenuCommand, MenuCommand, MenuEntry};
+
+    let (mut app, _) = manager("extension-catalog-language-reorder");
+    let item = |id: &str, category: &str, official: bool| {
+        serde_json::from_value::<plinth_plugin::catalog::Release>(serde_json::json!({
+            "id": id, "name": id, "version": "1.2.0", "minPlinth":"0.1.0-beta.1",
+            "repository": if official { "DEEIX-AI/plinth-extensions" } else { "writer/ink" },
+            "tag":"v1", "asset":"pack.zip", "official":official, "sha256":"a".repeat(64),
+            "categories":[category], "summary":{"en":"Extension","zh":"扩展"}
+        }))
+        .unwrap()
+    };
+    let language = item("plinth.locale-ja-jp", "languages", true);
+    app.finish_catalog(Ok(vec![language.clone()]));
+    app.open_context_menu(MenuTarget::SettingsLanguage, (10., 10.));
+    let choice = |app: &App| {
+        let menu = app.overlays.context_menu.as_ref().unwrap();
+        let mut choices = menu.entries.iter().filter_map(|entry| match entry {
+            MenuEntry::Item(
+                MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(choice)),
+                true,
+            ) => Some(*choice),
+            _ => None,
+        });
+        let choice = choices.next().unwrap();
+        assert!(choices.next().is_none());
+        choice
+    };
+    let old = choice(&app);
+    assert_eq!(app.catalog_language(old).unwrap().id, language.id);
+    app.finish_catalog(Ok(vec![
+        item("writer.theme", "themes", false),
+        language.clone(),
+        item("writer.extra", "languages", false),
+    ]));
+    assert!(app.catalog_language(old).is_none());
+    let current = choice(&app);
+    assert_eq!(app.catalog_language(current).unwrap().id, language.id);
+    app.reset_catalog();
+    assert!(app.catalog_language(current).is_none());
 }

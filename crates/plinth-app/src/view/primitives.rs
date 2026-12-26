@@ -93,29 +93,13 @@ pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
     Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
 }
 
-/// 绘制列表为空时（没有结果、没有更改、尚无提交）的说明文字。
-///
-/// 标题一行使用正文字号和次要色，下方可附一行淡色小字作补充，放不下时按宽度折行。整块在
-/// `span`（纵向范围）内上下居中，中线位于 `span` 高度的 45% 处，列表很矮时顶部至少留
-/// 16 逻辑像素。
-///
-/// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
-/// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
 /// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
 pub(in crate::view) fn wrap_balanced_text(
     text: &str,
     room: f32,
     mut measure: impl FnMut(&str) -> f32,
 ) -> Vec<&str> {
-    fn trim_range(text: &str, mut start: usize, mut end: usize) -> (usize, usize) {
-        while start < end && text[start..end].starts_with(' ') {
-            start += 1;
-        }
-        while end > start && text[start..end].ends_with(' ') {
-            end -= 1;
-        }
-        (start, end)
-    }
+    use unicode_segmentation::UnicodeSegmentation;
 
     if text.is_empty() {
         return Vec::new();
@@ -127,78 +111,37 @@ pub(in crate::view) fn wrap_balanced_text(
     if !total_w.is_finite() || total_w <= room {
         return vec![text];
     }
-    let line_count = (total_w / room).ceil().clamp(2.0, text.len().max(2) as f32) as usize;
-    let target = (total_w / line_count as f32).min(room);
-    let is_break = |c: char| matches!(c, '；' | '。' | '，' | '、' | ' ' | ';' | ',');
-
-    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(line_count);
-    let mut start = 0usize;
-    let mut cur_w = 0.0f32;
-    let mut last_punct: Option<usize> = None;
-
-    for (i, c) in text.char_indices() {
-        let cw = measure(c.encode_utf8(&mut [0; 4]));
-        if cur_w + cw > room && i > start {
-            let cut = last_punct
-                .filter(|&p| p > start && measure(&text[start..p]) >= target * 0.65)
-                .unwrap_or(i);
-            let trimmed = trim_range(text, start, cut);
-            if trimmed.0 < trimmed.1 {
-                ranges.push(trimmed);
-            }
-            start = cut;
-            while start < text.len() && text[start..].starts_with(' ') {
-                start += 1;
-            }
-            cur_w = measure(&text[start..i]) + cw;
-            last_punct = None;
-        } else {
-            cur_w += cw;
-        }
-        if is_break(c) {
-            last_punct = Some(i + c.len_utf8());
-        }
-    }
-    if start < text.len() {
-        let trimmed = trim_range(text, start, text.len());
-        if trimmed.0 < trimmed.1 {
-            ranges.push(trimmed);
-        }
-    }
-
-    // 若末行仅剩 1–2 个字符，则从倒数第二行匀出一个字符（避免孤字，且不超过 room）。
-    while ranges.len() >= 2 {
-        let n = ranges.len();
-        let (ps, pe) = ranges[n - 2];
-        let (ls, le) = ranges[n - 1];
-        let last_len = text[ls..le].chars().count();
-        let prev_len = text[ps..pe].chars().count();
-        if last_len > 2 || prev_len <= 4 {
-            break;
-        }
-        let Some((shift, _)) = text[ps..pe].char_indices().rev().find(|(_, c)| *c != ' ') else {
-            break;
-        };
-        let split_at = ps + shift;
-        let (_, new_pe) = trim_range(text, ps, split_at);
-        let (new_ls, _) = trim_range(text, split_at, le);
-        if new_pe <= ps
-            || text[new_ls..le].chars().count() <= last_len
-            || measure(&text[new_ls..le]) > room
+    let mut wrap = |width| {
+        plinth_cpui::wrap_text(text, width, &mut measure)
+            .into_iter()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let lines = wrap(room);
+    // 只在末行过短时尝试均摊宽度。仍由同一个断行器选择字素边界，且不增加行数。
+    if lines.len() >= 2 && lines.last().is_some_and(|s| s.graphemes(true).count() <= 2) {
+        let target = (total_w / lines.len() as f32).ceil().min(room);
+        let balanced = wrap(target);
+        if balanced.len() == lines.len()
+            && balanced
+                .last()
+                .is_some_and(|s| s.graphemes(true).count() > 2)
         {
-            break;
+            return balanced;
         }
-        ranges[n - 2] = (ps, new_pe);
-        ranges[n - 1] = (new_ls, le);
     }
-
-    ranges
-        .into_iter()
-        .filter(|&(s, e)| s < e)
-        .map(|(s, e)| &text[s..e])
-        .collect()
+    lines
 }
 
+/// 绘制列表为空时（没有结果、没有更改、尚无提交）的说明文字。
+///
+/// 标题一行使用正文字号和次要色，下方可附一行淡色小字作补充，放不下时按宽度折行。整块在
+/// `span`（纵向范围）内上下居中，中线位于 `span` 高度的 45% 处，列表很矮时顶部至少留
+/// 16 逻辑像素。
+///
+/// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
+/// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
 pub(in crate::view) fn draw_empty_state(
     app: &App,
     frame: &mut Frame<'_>,
@@ -874,6 +817,34 @@ mod tests {
         assert_eq!(
             wrap_balanced_text("hello", f32::INFINITY, mono),
             vec!["hello"]
+        );
+    }
+
+    #[test]
+    fn wrap_balanced_text_handles_spaces_at_the_width_boundary() {
+        assert_eq!(
+            wrap_balanced_text("alpha beta", 50., mono),
+            ["alpha", "beta"]
+        );
+        for text in [
+            "Double-click here to create a file",
+            "Try different keywords, or adjust the match options and filters",
+            "甲乙   丙丁  戊 己",
+        ] {
+            for width in 4..=63 {
+                let room = width as f32 * 10.;
+                let lines = wrap_balanced_text(text, room, mono);
+                assert!(
+                    lines
+                        .iter()
+                        .all(|line| !line.is_empty() && *line == line.trim() && mono(line) <= room)
+                );
+                assert_eq!(lines.concat().replace(' ', ""), text.replace(' ', ""));
+            }
+        }
+        assert_eq!(
+            wrap_balanced_text("e\u{301}e\u{301}", 20., mono),
+            ["e\u{301}", "e\u{301}"]
         );
     }
 

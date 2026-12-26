@@ -97,7 +97,9 @@ impl LinkTarget {
             let is_win_drive = before_colon.len() == 1
                 && before_colon.as_bytes()[0].is_ascii_alphabetic()
                 && matches!(after_colon.as_bytes().first(), Some(b'/' | b'\\'));
-            let is_line_pos = !after_colon.is_empty()
+            // A telephone URI often has a digits-only subscriber. It is not a file position.
+            let is_line_pos = !before_colon.eq_ignore_ascii_case("tel")
+                && !after_colon.is_empty()
                 && after_colon
                     .split(':')
                     .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
@@ -485,6 +487,8 @@ mod tests {
             "https://example.com",
             "mailto:a@b.com",
             "tel:+123",
+            "tel:123",
+            "TeL:123?ext=4",
             "javascript:alert(1)",
             "data:image/png;base64,AA==",
             "obsidian://open",

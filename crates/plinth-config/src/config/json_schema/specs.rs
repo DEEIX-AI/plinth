@@ -251,12 +251,15 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Render diffs inline vertically instead of side-by-side. 差异对比采用单栏上下内联视图。",
                 ),
-                e(
-                    "lineNumbers",
-                    Some(LineNumbers::Sparse.name()),
-                    enum_names(&LineNumbers::ALL, LineNumbers::name),
-                    "Line numbers in the source editor gutter: sparse (default, reveals on hover in Markdown source), all, or off (booleans true/false also accepted). 源码编辑区行号显示策略：sparse（默认，Markdown 源码稀疏显示并在悬停时显影）、all（逐行）或 off（关闭），兼容布尔值。",
-                ),
+                Spec {
+                    kind: ConfigValueKind::StringWithBooleanAlias,
+                    ..e(
+                        "lineNumbers",
+                        Some(LineNumbers::Sparse.name()),
+                        enum_names(&LineNumbers::ALL, LineNumbers::name),
+                        "Line numbers in the source editor gutter: sparse (default, reveals on hover in Markdown source), all, or off (booleans true/false also accepted). 源码编辑区行号显示策略：sparse（默认，Markdown 源码稀疏显示并在悬停时显影）、all（逐行）或 off（关闭），兼容布尔值。",
+                    )
+                },
                 b(
                     "statusBar",
                     true,

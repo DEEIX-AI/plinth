@@ -1181,23 +1181,70 @@ pub fn import_yaml_fence_to_header(
             insert,
         });
     };
+    plan_header_fields(source, body, incoming, eol, HeaderMerge::Replace)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderMerge {
+    Replace,
+    Template,
+}
+
+/// Fence imports overwrite matching fields. Templates fill empty ones and append unique items.
+/// Both paths patch only those fields and validate the resulting mapping before applying it.
+fn plan_header_fields(
+    source: &str,
+    body: Range<usize>,
+    incoming: Mapping,
+    eol: &str,
+    mode: HeaderMerge,
+) -> Option<HeaderImportPlan> {
     let raw = &source[body.clone()];
     let mut expected = mapping(raw)?;
     let mut edits = Vec::new();
     let mut additions = String::new();
     for (key, value) in incoming {
         let name = key.as_str()?;
-        if expected.get(&key) == Some(&value) {
+        let Some(old) = expected.get_mut(&key) else {
+            let (key_source, value_source) = path::import_entry(name, &value);
+            additions.push_str(&format!("{key_source}: {value_source}{eol}"));
+            expected.insert(key, value);
+            continue;
+        };
+        if *old == value {
             continue;
         }
-        let (key_source, value_source) = path::import_entry(name, &value);
-        if let Some(old) = expected.get(&key) {
+        if mode == HeaderMerge::Replace || is_empty_yaml_value(old) {
             let span = path::top_field_span(raw, name, old)?.value;
-            edits.push((span, format!(" {value_source}")));
-        } else {
-            additions.push_str(&format!("{key_source}: {value_source}{eol}"));
+            edits.push((span, format!(" {}", path::import_value(&value))));
+            *old = value;
+            continue;
         }
-        expected.insert(key, value);
+
+        // Templates keep nonempty values. Lists alone accept additional items.
+        let (Value::Sequence(items), Value::Sequence(new_items)) = (&*old, value) else {
+            continue;
+        };
+        let mut merged = items.clone();
+        for item in new_items {
+            if !merged.contains(&item) {
+                merged.push(item);
+            }
+        }
+        if merged.len() != items.len() {
+            let span = path::top_field_span(raw, name, old)?.value;
+            let replacement =
+                append_template_items(&raw[span.clone()], &merged[items.len()..], eol)?;
+            edits.push((span, replacement));
+            *old = Value::Sequence(merged);
+        }
+    }
+    if mode == HeaderMerge::Template && edits.is_empty() && additions.is_empty() {
+        // Still let the caller insert the template body when all fields already match.
+        return Some(HeaderImportPlan {
+            replace: body.end..body.end,
+            insert: String::new(),
+        });
     }
     if !additions.is_empty() {
         edits.push((raw.len()..raw.len(), additions));
@@ -1377,9 +1424,9 @@ pub fn move_patch(source: &str, index: usize, delta: isize) -> Option<(Range<usi
 /// Result of merging a template's YAML front matter into a target Markdown note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TemplateFrontMatterMerge {
-    /// Byte range in `doc_source` to replace (`0..0` to prepend, or `0..doc_fm_end` to replace).
+    /// Byte range in `doc_source` to replace or prepend, excluding any leading BOM.
     pub front_matter_range: Range<usize>,
-    /// Serialized replacement front matter block including delimiters and trailing newline(s).
+    /// Patched front matter block including delimiters and trailing newline(s).
     pub front_matter_text: String,
     /// Remaining template body after stripping the template's front matter (and at most one blank line).
     pub body: String,
@@ -1387,7 +1434,7 @@ pub struct TemplateFrontMatterMerge {
     pub body_start_in_template: usize,
 }
 
-fn detect_eol<'a>(primary: &str, fallback: &str) -> &'a str {
+fn detect_eol(primary: &str, fallback: &str) -> &'static str {
     if primary.contains("\r\n") {
         "\r\n"
     } else if primary.contains('\n') {
@@ -1403,30 +1450,36 @@ fn is_empty_yaml_value(value: &Value) -> bool {
     matches!(value, Value::Null) || matches!(value, Value::String(s) if s.is_empty())
 }
 
-fn format_front_matter_block(
-    map: &Mapping,
-    eol: &str,
-    trailing_blank_line: bool,
-) -> Option<String> {
-    let mut yaml = if map.is_empty() {
-        String::new()
+/// Append to the original list so existing comments, quoting and indentation survive.
+fn append_template_items(raw: &str, added: &[Value], eol: &str) -> Option<String> {
+    let mut out = raw.to_owned();
+    if raw.trim_start().starts_with('[') {
+        let before_close = raw.trim_end().strip_suffix(']')?;
+        let at = before_close.trim_end().len();
+        let separator = if raw[..at].ends_with('[') {
+            ""
+        } else if raw[..at].ends_with(',') {
+            " "
+        } else {
+            ", "
+        };
+        let items = added
+            .iter()
+            .map(path::import_value)
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.insert_str(at, &format!("{separator}{items}"));
     } else {
-        let mut rendered = serde_yaml::to_string(map).ok()?;
-        if rendered == "{}\n" {
-            rendered.clear();
-        } else if eol == "\r\n" {
-            rendered = rendered.replace('\n', "\r\n");
+        let indent = raw.lines().find_map(|line| {
+            let item = line.trim_start();
+            item.starts_with('-')
+                .then_some(&line[..line.len() - item.len()])
+        })?;
+        for item in added {
+            out.push_str(&format!("{eol}{indent}- {}", path::import_value(item)));
         }
-        rendered
-    };
-    if !yaml.is_empty() && !yaml.ends_with(eol) {
-        yaml.push_str(eol);
     }
-    let mut block = format!("---{eol}{yaml}---{eol}");
-    if trailing_blank_line {
-        block.push_str(eol);
-    }
-    Some(block)
+    Some(out)
 }
 
 /// Merge YAML front matter from an expanded template into a Markdown document's front matter.
@@ -1441,15 +1494,13 @@ pub fn merge_template_front_matter(
     let (tpl_body_range, tpl_end) = bounds(expanded_template).ok()??;
     let tpl_map = mapping(&expanded_template[tpl_body_range])?;
 
-    let mut body_start = tpl_end;
-    let after = &expanded_template[body_start..];
-    if let Some(rest) = after.strip_prefix("\r\n") {
-        body_start = tpl_end + 2;
-        let _ = rest;
-    } else if let Some(rest) = after.strip_prefix('\n') {
-        body_start = tpl_end + 1;
-        let _ = rest;
-    }
+    let after = &expanded_template[tpl_end..];
+    let body_start = tpl_end
+        + if after.starts_with("\r\n") {
+            2
+        } else {
+            usize::from(after.starts_with('\n'))
+        };
     let body = expanded_template[body_start..].to_owned();
     let eol = detect_eol(doc_source, expanded_template);
 
@@ -1461,27 +1512,21 @@ pub fn merge_template_front_matter(
 
     match bounds(doc_source) {
         Ok(Some((doc_body_range, doc_end))) => {
-            let mut merged = mapping(&doc_source[doc_body_range])?;
-            for (key, tpl_val) in tpl_map {
-                if let Some(existing) = merged.get_mut(&key) {
-                    match (existing, tpl_val) {
-                        (Value::Sequence(doc_items), Value::Sequence(tpl_items)) => {
-                            for item in tpl_items {
-                                if !doc_items.contains(&item) {
-                                    doc_items.push(item);
-                                }
-                            }
-                        }
-                        (slot, val) if is_empty_yaml_value(slot) => {
-                            *slot = val;
-                        }
-                        _ => {}
-                    }
-                } else {
-                    merged.insert(key, tpl_val);
-                }
+            let plan = plan_header_fields(
+                doc_source,
+                doc_body_range,
+                tpl_map,
+                eol,
+                HeaderMerge::Template,
+            )?;
+            let mut front_matter_text = doc_source[bom_len..doc_end].to_owned();
+            front_matter_text.replace_range(
+                plan.replace.start - bom_len..plan.replace.end - bom_len,
+                &plan.insert,
+            );
+            if !front_matter_text.ends_with('\n') && !body.is_empty() {
+                front_matter_text.push_str(eol);
             }
-            let front_matter_text = format_front_matter_block(&merged, eol, false)?;
             Some(TemplateFrontMatterMerge {
                 front_matter_range: bom_len..doc_end,
                 front_matter_text,
@@ -1490,8 +1535,18 @@ pub fn merge_template_front_matter(
             })
         }
         Ok(None) => {
-            let trailing_blank = !doc_source[bom_len..].is_empty() || !body.is_empty();
-            let front_matter_text = format_front_matter_block(&tpl_map, eol, trailing_blank)?;
+            let mut front_matter_text = expanded_template[..tpl_end]
+                .trim_start_matches('\u{feff}')
+                .trim_end_matches(['\r', '\n'])
+                .replace("\r\n", "\n")
+                .replace('\n', eol);
+            front_matter_text.push_str(eol);
+            if bom_len + front_matter_text.len() > LIMIT {
+                return None;
+            }
+            if !doc_source[bom_len..].is_empty() || !body.is_empty() {
+                front_matter_text.push_str(eol);
+            }
             Some(TemplateFrontMatterMerge {
                 front_matter_range: bom_len..bom_len,
                 front_matter_text,

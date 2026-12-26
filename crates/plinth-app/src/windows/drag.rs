@@ -255,10 +255,16 @@ impl DropTargetCom {
         if self.blocked.load(Ordering::Relaxed) {
             return DROPEFFECT_NONE;
         }
-        if (keys.0 & MK_ALT_FLAG) != 0 {
-            DROPEFFECT(self.effect_alt.load(Ordering::Relaxed))
+        let mask = if (keys.0 & MK_ALT_FLAG) != 0 {
+            self.effect_alt.load(Ordering::Relaxed)
         } else {
-            DROPEFFECT(self.effect_default.load(Ordering::Relaxed))
+            self.effect_default.load(Ordering::Relaxed)
+        };
+        // External payloads are queued for copy or linking. Never promise a move.
+        if self.is_own_window() {
+            DROPEFFECT(mask)
+        } else {
+            DROPEFFECT(mask & !DROPEFFECT_MOVE.0)
         }
     }
 
@@ -280,26 +286,21 @@ impl DropTargetCom {
 
 /// 按 OLE 契约将目标期望掩码与源允许掩码求交，并收敛为单一 `DROPEFFECT` 位。
 fn pick_single_effect(desired: u32, allowed: DROPEFFECT) -> DROPEFFECT {
-    if desired == 0 || allowed.0 == 0 {
-        return DROPEFFECT_NONE;
-    }
-    let masked = desired & allowed.0;
-    if desired == DROPEFFECT_MOVE.0 && (masked & DROPEFFECT_MOVE.0) != 0 {
-        DROPEFFECT_MOVE
-    } else if (masked & DROPEFFECT_COPY.0) != 0 {
-        DROPEFFECT_COPY
-    } else if (masked & DROPEFFECT_LINK.0) != 0 {
-        DROPEFFECT_LINK
-    } else if (masked & DROPEFFECT_MOVE.0) != 0 {
-        DROPEFFECT_MOVE
-    } else if (allowed.0 & DROPEFFECT_COPY.0) != 0 {
-        DROPEFFECT_COPY
-    } else if (allowed.0 & DROPEFFECT_LINK.0) != 0 {
-        DROPEFFECT_LINK
-    } else if (allowed.0 & DROPEFFECT_MOVE.0) != 0 {
-        DROPEFFECT_MOVE
-    } else {
-        DROPEFFECT_NONE
+    let common = desired & allowed.0;
+    [DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE]
+        .into_iter()
+        .find(|effect| common & effect.0 != 0)
+        .unwrap_or(DROPEFFECT_NONE)
+}
+
+#[test]
+fn negotiated_effect_is_supported_by_both_parties() {
+    for desired in 0..8 {
+        for allowed in 0..8 {
+            let effect = pick_single_effect(desired, DROPEFFECT(allowed)).0;
+            assert_eq!(effect & !(desired & allowed), 0);
+            assert_eq!(effect.count_ones(), u32::from(desired & allowed != 0));
+        }
     }
 }
 
@@ -420,6 +421,7 @@ impl IDropTarget_Impl for DropTargetCom_Impl {
         };
         let effect = pick_single_effect(self.current_effect(grfkeystate).0, allowed);
         if self.blocked.load(Ordering::Relaxed) || effect == DROPEFFECT_NONE {
+            (self.on_event)(WindowsDragEvent::Exited);
             set_effect(DROPEFFECT_NONE);
             return Ok(());
         }

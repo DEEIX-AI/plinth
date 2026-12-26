@@ -165,7 +165,7 @@ impl App {
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.line_numbers_mode().is_shown(),
-            ToggleWordWrap => self.config.word_wrap != Some(false),
+            ToggleWordWrap => self.effective_word_wrap(),
             ToggleStickyScroll => self.config.sticky_scroll.unwrap_or(true),
             ToggleMinimap => self.config.minimap.unwrap_or(false),
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),

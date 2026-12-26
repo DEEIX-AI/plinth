@@ -247,10 +247,10 @@ impl App {
                 })
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(index)) => {
-                let releases = self.catalog_releases();
-                let name = releases
-                    .get(index)
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(choice)) => {
+                let release = self.catalog_language(choice);
+                let name = release
+                    .as_deref()
                     .map(|r| {
                         self.extensions
                             .localizations

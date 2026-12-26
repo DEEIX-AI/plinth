@@ -91,7 +91,7 @@ fn insert_template_merges_yaml_front_matter_and_undoes_in_one_step() {
     )
     .unwrap();
     let note = dir.join("Sprint.md");
-    let original = "---\ntitle: Sprint Plan\ntags:\n  - work\n---\n\nIntro\n";
+    let original = "---\n# Note\ntitle: Sprint Plan # keep\ntags:\n  - work # team\n---\n\nIntro\n";
     std::fs::write(&note, original).unwrap();
 
     let mut app = blank_app(false);
@@ -116,11 +116,14 @@ fn insert_template_merges_yaml_front_matter_and_undoes_in_one_step() {
         .unwrap()
         .to_string();
     assert!(
-        after.contains("title: Sprint Plan"),
+        after.contains("# Note\ntitle: Sprint Plan # keep"),
         "existing title kept: {after}"
     );
     assert!(after.contains("author: Bob"), "missing key added: {after}");
-    assert!(after.contains("- work"), "existing tag kept: {after}");
+    assert!(
+        after.contains("- work # team"),
+        "existing tag kept: {after}"
+    );
     assert!(after.contains("- meeting"), "new tag merged: {after}");
     assert_eq!(
         after.matches("- work").count(),
@@ -209,6 +212,7 @@ fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates
     let mut app = blank_app(false);
     app.open_path(&dir);
     app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
     let end = app.editor.active().unwrap().text().end_pos();
     let start = end - "/template".len();
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
@@ -228,6 +232,18 @@ fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates
     assert_eq!(
         app.overlays.picker.template_picker().unwrap().action,
         TemplatePickerAction::Insert
+    );
+
+    app.template_picker_accept();
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "Intro Body"
     );
 
     // Settings validation rejects parent traversal and accepts valid relative paths.
@@ -307,4 +323,64 @@ fn insert_lf_template_into_crlf_note_normalizes_eol_cursor_and_undo() {
     );
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn template_commands_follow_text_editability_including_live_preview() {
+    use plinth_editor::PreviewMode;
+    let (mut app, root) = note_app("templates-preview-availability");
+    app.open_path(&root.join("薄荷.md"));
+    for mode in [
+        PreviewMode::Source,
+        PreviewMode::Split,
+        PreviewMode::Preview,
+    ] {
+        app.set_preview_mode(mode);
+        assert!(app.action_available(Action::InsertTemplate));
+        assert!(app.action_available(Action::InsertCurrentDate));
+        assert!(app.action_available(Action::InsertCurrentTime));
+        app.toggle_read_only();
+        assert!(!app.action_available(Action::InsertTemplate));
+        assert!(!app.action_available(Action::InsertCurrentDate));
+        assert!(!app.action_available(Action::InsertCurrentTime));
+        assert!(app.action_available(Action::SaveAsTemplate));
+        app.toggle_read_only();
+    }
+    assert!(app.insert_current_date());
+    assert!(app.insert_current_time());
+    app.toggle_read_only();
+    let path = app.save_active_as_template().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    );
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn failed_template_scan_keeps_the_slash_trigger_and_caret() {
+    let (mut app, root) = note_app("templates-slash-invalid-folder");
+    let note = root.join("Doc.md");
+    let original = "Intro /template";
+    std::fs::write(&note, original).unwrap();
+    app.config.templates_folder = Some("config.txt".into());
+    app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    let caret = plinth_core::Selection::point(original.len());
+    app.editor.active_mut().unwrap().selection = caret;
+    assert!(!app.run_slash(
+        crate::app::preview::markdown::slash::Slash::Template,
+        "Intro ".len()
+    ));
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text().rope().unwrap().to_string(), original);
+    assert_eq!(doc.selection, caret);
+    assert!(!app.overlays.picker.open);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

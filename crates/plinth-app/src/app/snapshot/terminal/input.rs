@@ -60,3 +60,34 @@ fn alt_is_meta_unless_the_platform_types_with_it() {
     assert_eq!(String::from_utf8_lossy(&sent_input(&app, &log)), report);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn multiline_drop_cannot_write_to_a_terminal_before_confirmation() {
+    use crate::app::workspace::drag_bridge::{DragPayload, OsDragEvent};
+    let dir = sample_folder("terminal-confirm-drop");
+    let mut app = blank_app(true);
+    show_terminal(&mut app, "$ ");
+    let log = app.attach_recording_helper(&dir);
+    let at = cell_center(&app, 0, 4);
+    let drop_text = |app: &mut App| {
+        app.handle_os_drag(OsDragEvent::Dropped {
+            pos: at,
+            payload: DragPayload::Text("a\nb".into()),
+            from_own_window: false,
+        })
+    };
+    drop_text(&mut app);
+    assert!(sent_input(&app, &log).is_empty());
+    assert!(app.overlays.alert.is_some());
+    app.alert_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false,
+    );
+    assert!(app.overlays.alert.is_none());
+    assert!(sent_input(&app, &log).is_empty());
+    show_terminal(&mut app, "\x1b[?2004h");
+    drop_text(&mut app);
+    assert!(app.overlays.alert.is_none());
+    assert!(!sent_input(&app, &log).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -243,11 +243,6 @@ pub struct SettingsState {
     settings_probe_request: u64,
     font_probe_request: u64,
     font_refresh_request: u64,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only async font refresh")
-    )]
-    font_refreshing: bool,
     #[cfg(target_os = "macos")]
     quick_look_request: u64,
     /// 「关于」页「小隙」徽标的弹跳眨眼动效时钟。
@@ -365,13 +360,6 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.link.proxy.is_some()
-            && self.extensions_enabled()
-            && self.catalog_should_auto_refresh()
-        {
-            self.refresh_catalog_silent();
-        }
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
         self.request_redraw();

@@ -1,7 +1,8 @@
 //! 外观页「字体」二级页面（主字体与有序降级链、自定义入口、已安装字库筛选与搜索）。
 
 use plinth_i18n::t;
-use plinth_render::{find_installed_family, installed_fonts};
+use plinth_render::{FontFamily, find_installed_family, installed_fonts};
+use std::sync::Arc;
 
 use super::fields::font_error;
 use crate::app::{App, Focus};
@@ -34,8 +35,6 @@ struct FilteredCatalogKey {
     sample: String,
     show_charset: bool,
     filters: Vec<FontFilter>,
-    profiles_rev: u64,
-    installed_ptr: usize,
 }
 
 #[derive(Debug)]
@@ -65,7 +64,10 @@ pub struct FontSubpageState {
     pub import_note: Option<String>,
     pub profiles: Vec<Profile>,
     online_profiles: Vec<Profile>,
-    profiles_rev: u64,
+    /// 行、标签和筛选结果都引用同一份字库。后台扫描会在通知界面前更新全局字库。
+    pub(crate) installed: Arc<[FontFamily]>,
+    pub(crate) refresh_request: Option<u64>,
+    downloaded_drawn: bool,
     filtered_cache: std::cell::RefCell<Option<FilteredCatalogCache>>,
     pub custom_error: Option<String>,
 }
@@ -81,6 +83,7 @@ impl FontSubpageState {
         if matches!(setting, Setting::CodeFont | Setting::TerminalFont) {
             filters.toggle(FontFilter::Monospace);
         }
+        let installed = installed_fonts();
         Self {
             setting,
             studio_slot: None,
@@ -95,9 +98,11 @@ impl FontSubpageState {
             chain_scroll: 0.,
             import_note: None,
             sample: TextField::with_text("", false),
-            profiles: Self::profiles(setting, edits),
+            profiles: Self::profiles(&installed, setting, edits),
             online_profiles: Self::package_profiles(setting, edits),
-            profiles_rev: 0,
+            installed,
+            refresh_request: None,
+            downloaded_drawn: false,
             filtered_cache: std::cell::RefCell::new(None),
             custom_error: None,
         }
@@ -120,8 +125,8 @@ impl FontSubpageState {
         sub
     }
 
-    fn profiles(setting: Setting, edits: &TagEdits) -> Vec<Profile> {
-        installed_fonts()
+    fn profiles(installed: &[FontFamily], setting: Setting, edits: &TagEdits) -> Vec<Profile> {
+        installed
             .iter()
             .map(|font| Profile::new(font, setting, edits))
             .collect()
@@ -135,10 +140,40 @@ impl FontSubpageState {
     }
 
     fn rebuild_profiles(&mut self, edits: &TagEdits) {
-        self.profiles = Self::profiles(self.setting, edits);
+        self.replace_catalog(installed_fonts(), edits);
+    }
+
+    fn replace_catalog(&mut self, installed: Arc<[FontFamily]>, edits: &TagEdits) {
+        self.profiles = Self::profiles(&installed, self.setting, edits);
+        self.installed = installed;
         self.online_profiles = Self::package_profiles(self.setting, edits);
-        self.profiles_rev = self.profiles_rev.wrapping_add(1);
-        *self.filtered_cache.borrow_mut() = None;
+        self.downloaded_drawn = false;
+        *self.filtered_cache.get_mut() = None;
+    }
+
+    pub(crate) fn mark_catalog_drawn(&mut self) {
+        self.downloaded_drawn = self.tab == FontTab::Downloaded && self.refresh_request.is_none();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn removal_target(&self, index: usize) -> Option<&FontFamily> {
+        // 刷新已结束但新一帧还没画出时，命中区仍可能指向上一份字库的行号。
+        if self.tab != FontTab::Downloaded
+            || self.refresh_request.is_some()
+            || !self.downloaded_drawn
+        {
+            return None;
+        }
+        self.installed.get(index)
+    }
+
+    fn installed_index(&self, name: &str) -> Option<usize> {
+        if name.trim().starts_with('.') {
+            return None;
+        }
+        self.installed
+            .iter()
+            .position(|font| font.matches_name(name))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -470,11 +505,11 @@ impl App {
 
     /// 从已安装字库切换某个字族：已在链中则移出，新选的字体排在最前，保留之前的字体作为后备。
     pub(crate) fn font_subpage_toggle_family(&mut self, installed_idx: usize) {
-        if self.settings.font_subpage().is_none() {
-            return;
-        }
-        let fonts = installed_fonts();
-        let Some(family) = fonts.get(installed_idx) else {
+        let Some(family) = self
+            .settings
+            .font_subpage()
+            .and_then(|sub| sub.installed.get(installed_idx))
+        else {
             return;
         };
         let mut chain = self.active_font_chain();
@@ -571,8 +606,8 @@ impl App {
             return;
         }
         let filtered = self.filtered_catalog_indices();
-        let fonts = installed_fonts();
-        let canonical = if let Some(idx) = find_installed_family(&raw) {
+        let fonts = &sub.installed;
+        let canonical = if let Some(idx) = sub.installed_index(&raw) {
             fonts
                 .get(idx)
                 .map_or_else(|| raw.clone(), |f| f.name.clone())
@@ -726,39 +761,47 @@ impl App {
         }
     }
 
-    #[cfg_attr(
-        target_arch = "wasm32",
-        allow(dead_code, reason = "desktop-only async font refresh")
-    )]
     pub(crate) fn finish_fonts_refreshed(&mut self, request: u64) {
         if request != self.settings.font_refresh_request {
             return;
         }
-        self.settings.font_refreshing = false;
         if let Some(renderer) = self.frame.renderer.as_mut() {
             renderer.clear_preview_fonts();
         }
-        if let Some(sub) = self.settings.font_subpage_mut() {
-            sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);
+        // 搜索期间字体页暂存于 search_origin。完成通知也要解除暂存页面的刷新状态。
+        let visible = self.settings.font_subpage().is_some();
+        let Some(super::ActiveSubpage::Font(sub)) = self
+            .settings
+            .subpage
+            .as_mut()
+            .or_else(|| self.settings.search_origin.as_mut()?.subpage.as_mut())
+        else {
+            return;
+        };
+        sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);
+        if sub.refresh_request.take() == Some(request) && visible {
+            self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
+            self.flash_done(t!("settings-font-refreshed"));
         }
-        self.settings.scroll = 0.0;
-        if let Some(sub) = self.settings.font_subpage_mut() {
-            sub.custom_error = None;
+        if visible {
+            self.request_redraw();
         }
-        self.flash_done(t!("settings-font-refreshed"));
-        self.request_redraw();
     }
 
     /// 重新扫描本机已安装字库并刷新列表。
     pub(crate) fn font_subpage_refresh_catalog(&mut self) {
+        let request = self.settings.font_refresh_request.wrapping_add(1);
+        let Some(sub) = self.settings.font_subpage_mut() else {
+            return;
+        };
+        if sub.refresh_request.is_some() {
+            return;
+        }
+        sub.refresh_request = Some(request);
+        self.settings.font_refresh_request = request;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(proxy) = self.link.proxy.clone() {
-            if self.settings.font_refreshing {
-                return;
-            }
-            self.settings.font_refresh_request = self.settings.font_refresh_request.wrapping_add(1);
-            let request = self.settings.font_refresh_request;
-            self.settings.font_refreshing = true;
+            self.request_redraw();
             plinth_editor::background::spawn_blocking(move || {
                 let _ = plinth_render::refresh_installed_fonts();
                 let _ =
@@ -767,18 +810,7 @@ impl App {
             return;
         }
         plinth_render::refresh_installed_fonts();
-        if let Some(renderer) = self.frame.renderer.as_mut() {
-            renderer.clear_preview_fonts();
-        }
-        if let Some(sub) = self.settings.font_subpage_mut() {
-            sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);
-        }
-        self.settings.scroll = 0.0;
-        if let Some(sub) = self.settings.font_subpage_mut() {
-            sub.custom_error = None;
-        }
-        self.flash_done(t!("settings-font-refreshed"));
-        self.request_redraw();
+        self.finish_fonts_refreshed(request);
     }
 
     /// 按当前筛选条件和搜索词返回下标。在线页查内置清单，其余页查已安装字族。
@@ -786,8 +818,7 @@ impl App {
         let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
-        let fonts = installed_fonts();
-        let installed_ptr = std::sync::Arc::as_ptr(&fonts).cast::<()>() as usize;
+        let fonts = &sub.installed;
         let query = sub.search.text();
         let mut sample = std::borrow::Cow::Borrowed(sub.specimen());
         let show_charset = sub.show_charset();
@@ -799,8 +830,6 @@ impl App {
         };
         if let Some(cached) = sub.filtered_cache.borrow().as_ref()
             && cached.key.tab == sub.tab
-            && cached.key.profiles_rev == sub.profiles_rev
-            && cached.key.installed_ptr == installed_ptr
             && cached.key.show_charset == show_charset
             && cached.key.query == query
             && cached.key.sample == sample_key
@@ -837,11 +866,73 @@ impl App {
                 sample: sample_key.to_owned(),
                 show_charset,
                 filters: sub.filters.selected_slice().to_vec(),
-                profiles_rev: sub.profiles_rev,
-                installed_ptr,
             },
             indices: indices.clone(),
         });
         indices
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod refresh_tests {
+    use super::*;
+    use crate::app::snapshot::blank_app;
+    use crate::layout::SettingsPage;
+
+    #[test]
+    fn downloaded_font_actions_require_the_drawn_catalog_after_refresh() {
+        let edits = TagEdits::new();
+        let mut sub = FontSubpageState::new(Setting::BodyFont, 0., None, &edits);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../plinth-render/testdata/fonts/Inter-Regular.ttf");
+        let font = plinth_render::read_application_font(&path).expect("Inter test font");
+        sub.replace_catalog(vec![font.clone()].into(), &edits);
+        sub.tab = FontTab::Downloaded;
+        sub.mark_catalog_drawn();
+        assert_eq!(sub.removal_target(0), Some(&font));
+        sub.refresh_request = Some(7);
+        assert!(sub.removal_target(0).is_none());
+        sub.refresh_request = None;
+        let mut inserted = font.clone();
+        inserted.name = "Inserted font".into();
+        sub.replace_catalog(vec![inserted.clone(), font].into(), &edits);
+        assert!(sub.removal_target(0).is_none());
+        sub.mark_catalog_drawn();
+        assert_eq!(sub.removal_target(0), Some(&inserted));
+        sub.tab = FontTab::Online;
+        assert!(sub.removal_target(0).is_none());
+    }
+
+    #[test]
+    fn settings_search_can_suspend_a_running_font_scan() {
+        let mut app = blank_app(false);
+        app.open_settings_page(Some(SettingsPage::Appearance));
+        app.open_font_subpage(Setting::BodyFont);
+        app.settings.font_refresh_request = 8;
+        app.settings.font_subpage_mut().unwrap().refresh_request = Some(8);
+        app.settings.search.set_text("font");
+        app.settings_search_changed();
+        assert!(app.settings.font_subpage().is_none());
+        app.finish_fonts_refreshed(8);
+        app.cancel_settings_search();
+        assert_eq!(app.settings.font_subpage().unwrap().refresh_request, None);
+    }
+
+    #[test]
+    fn font_scan_does_not_reset_a_later_settings_page() {
+        let mut app = blank_app(false);
+        app.open_settings_page(Some(SettingsPage::Appearance));
+        app.open_font_subpage(Setting::BodyFont);
+        app.settings.font_refresh_request = 7;
+        app.settings.font_subpage_mut().unwrap().refresh_request = Some(7);
+        app.finish_fonts_refreshed(6);
+        assert_eq!(
+            app.settings.font_subpage().unwrap().refresh_request,
+            Some(7)
+        );
+        assert!(app.close_font_subpage());
+        app.settings.scroll = 120.;
+        app.finish_fonts_refreshed(7);
+        assert_eq!(app.settings.scroll, 120.);
     }
 }

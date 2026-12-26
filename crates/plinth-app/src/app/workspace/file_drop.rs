@@ -20,12 +20,27 @@ use super::drop_plan::{
 };
 use super::*;
 
+/// The prompt is asynchronous. Never apply a reply to a replacement document or selection.
+#[derive(Debug)]
+pub struct FileDropChoice {
+    target: FileDropTarget,
+    paths: Vec<PathBuf>,
+    plan: DropPlan,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct FileDropTarget {
+    document: plinth_editor::DocumentId,
+    revision: u64,
+    selections: (Vec<plinth_core::Selection>, usize),
+}
+
 /// 拖动文件经过窗口时查询鼠标位置的间隔。
 ///
 /// 取 16 667 µs，即 60 Hz 的一帧；系统在拖动期间不发送鼠标移动事件，落点更新频率不能低于帧率。
 const POLL: Duration = Duration::from_micros(16_667);
 
-/// 拖拽悬停在主区域超过该时长后才渐显悬浮动作选择条，确保快速拖放直接执行默认「插入」。
+/// 拖拽悬停在主区域超过该时长后才渐显悬浮动作选择条，确保快速拖放遵循用户偏好。
 pub(crate) const DROP_DOCK_DELAY: Duration = Duration::from_millis(360);
 /// 悬浮动作选择条淡入动画时长（三次缓出）。
 pub(crate) const DROP_DOCK_FADE: Duration = Duration::from_millis(180);
@@ -98,21 +113,12 @@ impl App {
         }
     }
 
-    /// 指定窗格（`None` 表示前台窗格）当前是否可以将拖入的图片或文件链接插入编辑中的 Markdown 笔记。
-    fn pane_can_embed_dropped_image(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
-        self.pane_document(pane).is_some_and(|doc| {
-            doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-                && doc.diff.is_none()
-                && doc.edits_text()
-                && doc
-                    .edit_blocked(&plinth_editor::Command::Paste(String::new()))
-                    .is_none()
-        })
-    }
-
-    /// 指定窗格当前是否可以插入拖入的纯文本或 URL。
-    fn pane_can_insert_text(&self, pane: Option<plinth_editor::panes::PaneId>) -> bool {
-        self.pane_document(pane).is_some_and(|doc| {
+    /// 只有可接受粘贴的文档才允许拖入正文。悬停、松手和弹窗确认共用这一判断。
+    fn drop_document(
+        &self,
+        pane: Option<plinth_editor::panes::PaneId>,
+    ) -> Option<&plinth_editor::Document> {
+        self.pane_document(pane).filter(|doc| {
             doc.diff.is_none()
                 && doc.edits_text()
                 && doc
@@ -121,15 +127,8 @@ impl App {
         })
     }
 
-    fn prefer_open_dropped_file_in_markdown(&self, mods: winit::keyboard::ModifiersState) -> bool {
-        !mods.alt_key()
-            && !mods.shift_key()
-            && self
-                .panels
-                .project_markdown
-                .drop_file_action
-                .or(self.config.markdown_drop_file_action)
-                == Some(plinth_config::DropFileAction::Open)
+    fn markdown_drop_document(doc: &plinth_editor::Document) -> bool {
+        doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
     }
 
     /// 返回在 (`x`, `y`) 处松手时拖入的文件或目录的落点。
@@ -168,7 +167,7 @@ impl App {
             DropAction::OpenNewTab | DropAction::Open => {
                 DropZone::Open(plan.pane.map(|pane| PaneDrop { pane, edge: None }))
             }
-            DropAction::HandleFolder => DropZone::Open(None),
+            DropAction::Ask | DropAction::HandleFolder => DropZone::Open(None),
             DropAction::CopyToDir
             | DropAction::MoveToDir
             | DropAction::InsertText
@@ -240,8 +239,9 @@ impl App {
         let target_pane = option_pane;
         let same_as_active_doc = paths.len() == 1
             && target_pane.is_some_and(|pane| self.pane_shows_path(pane, &paths[0]));
-        let can_insert_markdown = self.pane_can_embed_dropped_image(target_pane);
-        let can_insert_text = self.pane_can_insert_text(target_pane);
+        let document = self.drop_document(target_pane);
+        let can_insert_markdown = document.is_some_and(Self::markdown_drop_document);
+        let can_insert_text = document.is_some();
         let ctx = DropContext {
             payload_kind,
             can_insert_markdown,
@@ -251,7 +251,11 @@ impl App {
             all_in_workspace,
             same_as_active_doc,
             has_splittable_tab: self.has_splittable_tab(),
-            prefer_open_on_body: self.prefer_open_dropped_file_in_markdown(mods),
+            file_action: if mods.alt_key() || mods.shift_key() {
+                plinth_config::DropFileAction::InsertLink
+            } else {
+                self.effective_drop_file_action()
+            },
             copy_modifier: mods.alt_key(),
         };
 
@@ -719,71 +723,57 @@ impl App {
         let mods = self.live_modifiers();
         let plan = self.resolve_drop_plan_for_payload_with_mods(origin, payload, x, y, mods);
         self.end_file_hover();
-        self.execute_drop_payload(origin, payload, plan);
+        if plan.primary == DropAction::TerminalPath {
+            self.focus_terminal_pane_at(x, y);
+        }
+        self.execute_drop_payload(payload, plan);
     }
 
-    fn execute_drop_payload(&mut self, origin: DropOrigin, payload: &DragPayload, plan: DropPlan) {
-        match payload {
-            DragPayload::Files(paths) => self.execute_drop_plan(origin, paths, plan),
-            DragPayload::ImagePng { bytes, .. } => {
-                if plan.primary == DropAction::EmbedImage && !bytes.is_empty() {
-                    if let Some(pane) = plan.pane {
-                        self.focus_pane(pane);
-                    }
-                    self.focus = Focus::Editor;
-                    self.paste_image(bytes);
+    fn execute_drop_payload(&mut self, payload: &DragPayload, plan: DropPlan) {
+        let text = match (payload, plan.primary) {
+            (DragPayload::Files(paths), _) => return self.execute_drop_plan(paths, plan),
+            (DragPayload::ImagePng { bytes, .. }, DropAction::EmbedImage) if !bytes.is_empty() => {
+                if let Some(pane) = plan.pane {
+                    self.focus_pane(pane);
+                }
+                self.focus = Focus::Editor;
+                self.paste_image(bytes);
+                return;
+            }
+            (
+                DragPayload::Url { url: text, .. } | DragPayload::Text(text),
+                DropAction::TerminalPath,
+            ) => {
+                if self.terminal.tab().is_some() {
+                    self.focus = Focus::Terminal;
+                    self.request_terminal_paste(text.clone());
+                    self.request_redraw();
+                }
+                return;
+            }
+            (DragPayload::Url { url, title }, DropAction::InsertLink) => {
+                if self
+                    .drop_document(plan.pane)
+                    .is_some_and(Self::markdown_drop_document)
+                {
+                    DragPayload::format_markdown_url(url, title.as_deref())
+                } else {
+                    url.clone()
                 }
             }
-            DragPayload::Url { url, title } => match plan.primary {
-                DropAction::TerminalPath => {
-                    if let Some(id) = self.terminal.tab().map(|t| t.id) {
-                        self.confirmed_terminal_paste(id, url.clone());
-                        self.focus = Focus::Terminal;
-                        self.request_redraw();
-                    }
-                }
-                DropAction::InsertLink => {
-                    if let Some(pane) = plan.pane {
-                        self.focus_pane(pane);
-                    }
-                    let text = if self.pane_can_embed_dropped_image(plan.pane) {
-                        DragPayload::format_markdown_url(url, title.as_deref())
-                    } else {
-                        url.clone()
-                    };
-                    self.focus = Focus::Editor;
-                    self.run(plinth_editor::Command::Paste(text));
-                    if self.markdown_live() {
-                        self.finish_live_edit();
-                    }
-                    self.relayout();
-                    self.request_redraw();
-                }
-                _ => {}
-            },
-            DragPayload::Text(text) => match plan.primary {
-                DropAction::TerminalPath => {
-                    if let Some(id) = self.terminal.tab().map(|t| t.id) {
-                        self.confirmed_terminal_paste(id, text.clone());
-                        self.focus = Focus::Terminal;
-                        self.request_redraw();
-                    }
-                }
-                DropAction::InsertText => {
-                    if let Some(pane) = plan.pane {
-                        self.focus_pane(pane);
-                    }
-                    self.focus = Focus::Editor;
-                    self.run(plinth_editor::Command::Paste(text.clone()));
-                    if self.markdown_live() {
-                        self.finish_live_edit();
-                    }
-                    self.relayout();
-                    self.request_redraw();
-                }
-                _ => {}
-            },
+            (DragPayload::Text(text), DropAction::InsertText) => text.clone(),
+            _ => return,
+        };
+        if let Some(pane) = plan.pane {
+            self.focus_pane(pane);
         }
+        self.focus = Focus::Editor;
+        self.run(plinth_editor::Command::Paste(text));
+        if self.markdown_live() {
+            self.finish_live_edit();
+        }
+        self.relayout();
+        self.request_redraw();
     }
 
     fn drop_paths_at_with_origin(&mut self, origin: DropOrigin, paths: &[PathBuf], x: f32, y: f32) {
@@ -806,20 +796,93 @@ impl App {
             self.note_opened_file(&paths[0]);
             return;
         }
-        self.execute_drop_plan(origin, paths, plan);
+        if plan.primary == DropAction::TerminalPath {
+            self.focus_terminal_pane_at(x, y);
+        }
+        self.execute_drop_plan(paths, plan);
+    }
+
+    fn file_drop_target(&mut self, plan: &DropPlan) -> Option<FileDropTarget> {
+        let pane = plan.pane?;
+        // A document shown in two panes can have two independent cursor positions.
+        self.with_pane(pane, |app| {
+            if app.editor.panes.focused != pane {
+                return None;
+            }
+            let doc = app
+                .drop_document(Some(pane))
+                .filter(|doc| Self::markdown_drop_document(doc))?;
+            Some(FileDropTarget {
+                document: doc.id,
+                revision: doc.revision,
+                selections: doc.selections(),
+            })
+        })
+    }
+
+    fn ask_file_drop(&mut self, paths: &[PathBuf], plan: DropPlan) {
+        use super::folders::WorkspaceTransferEvent;
+        use crate::app::lifecycle::alert::AlertButton;
+        let Some(target) = self.file_drop_target(&plan) else {
+            return;
+        };
+        let paths = paths.to_vec();
+        let open = if plan.choices.contains(&DropAction::Open) {
+            DropAction::Open
+        } else {
+            DropAction::OpenNewTab
+        };
+        self.show_alert(
+            t!("workspace-drop-file-ask"),
+            "",
+            vec![
+                AlertButton::new(t!("workspace-drop-file-open")),
+                AlertButton::new(t!("workspace-drop-file-insert-link")),
+                AlertButton::cancel(t!("common-cancel")),
+            ],
+            None,
+            move |index, _| {
+                let action = match index {
+                    0 => open,
+                    1 => DropAction::InsertLink,
+                    _ => return None,
+                };
+                Some(
+                    WorkspaceTransferEvent::FileDropChosen(Box::new(FileDropChoice {
+                        target: target.clone(),
+                        paths: paths.clone(),
+                        plan: DropPlan {
+                            primary: action,
+                            ..plan.clone()
+                        },
+                    }))
+                    .into(),
+                )
+            },
+        );
+    }
+
+    pub(super) fn finish_file_drop(&mut self, choice: FileDropChoice) {
+        let FileDropChoice {
+            target,
+            paths,
+            plan,
+        } = choice;
+        if self.file_drop_target(&plan).as_ref() != Some(&target)
+            || !paths.iter().all(plinth_backend::fs::is_file)
+        {
+            return;
+        }
+        self.execute_drop_plan(&paths, plan);
     }
 
     /// 执行已解析的 [`DropPlan`]（外部拖入与侧栏拖入共用）。
-    pub(in crate::app) fn execute_drop_plan(
-        &mut self,
-        _origin: DropOrigin,
-        paths: &[PathBuf],
-        plan: DropPlan,
-    ) {
+    pub(in crate::app) fn execute_drop_plan(&mut self, paths: &[PathBuf], plan: DropPlan) {
         if paths.is_empty() {
             return;
         }
         match plan.primary {
+            DropAction::Ask => self.ask_file_drop(paths, plan),
             DropAction::TerminalPath => {
                 for path in paths {
                     self.drop_path_on_terminal(path);

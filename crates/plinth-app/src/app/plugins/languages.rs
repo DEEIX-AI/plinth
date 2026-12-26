@@ -3,55 +3,87 @@ use super::*;
 use crate::app::CatalogView;
 use crate::app::settings::LanguageInstall;
 
+use plinth_plugin::catalog::Release;
+use std::cell::Ref;
+
+/// 菜单项只能解析到生成它的目录快照。一次刷新可能只改变版本或在其他类别插入条目。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CatalogLanguage {
+    index: usize,
+    revision: u64,
+}
+
+fn official_language(release: &Release) -> bool {
+    release.official && release.compatible() && CatalogView::Languages.includes(release)
+}
+
 impl App {
+    pub(in crate::app) fn catalog_language(
+        &self,
+        choice: CatalogLanguage,
+    ) -> Option<Ref<'_, Release>> {
+        if !self.extensions_enabled() {
+            return None;
+        }
+        Ref::filter_map(self.link.shared.extension_catalog.borrow(), |catalog| {
+            if choice.revision != catalog.revision {
+                return None;
+            }
+            catalog
+                .releases
+                .get(choice.index)
+                .filter(|release| official_language(release))
+        })
+        .ok()
+    }
+
     pub(in crate::app) fn catalog_language_update(
         &self,
         entry_id: &str,
         installed_version: &str,
-    ) -> Option<usize> {
+    ) -> Option<CatalogLanguage> {
         if !self.extensions_enabled() {
             return None;
         }
-        self.catalog_releases()
+        let catalog = self.link.shared.extension_catalog.borrow();
+        catalog
+            .releases
             .iter()
-            .enumerate()
-            .find(|(_, r)| {
-                r.official
-                    && r.id == entry_id
-                    && r.compatible()
-                    && CatalogView::Languages.includes(r)
-                    && r.newer_than(installed_version)
+            .position(|r| {
+                r.id == entry_id && official_language(r) && r.newer_than(installed_version)
             })
-            .map(|(i, _)| i)
+            .map(|index| CatalogLanguage {
+                index,
+                revision: catalog.revision,
+            })
     }
 
-    pub(in crate::app) fn catalog_languages_not_installed(&self) -> Vec<usize> {
+    pub(in crate::app) fn catalog_languages_not_installed(&self) -> Vec<CatalogLanguage> {
         if !self.extensions_enabled() {
             return Vec::new();
         }
-        self.catalog_releases()
+        let catalog = self.link.shared.extension_catalog.borrow();
+        catalog
+            .releases
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                r.official
-                    && r.compatible()
-                    && CatalogView::Languages.includes(r)
-                    && !self.extensions.entries.iter().any(|e| e.id == r.id)
+                official_language(r) && !self.extensions.entries.iter().any(|e| e.id == r.id)
             })
-            .map(|(i, _)| i)
+            .map(|(index, _)| CatalogLanguage {
+                index,
+                revision: catalog.revision,
+            })
             .collect()
     }
 
-    pub(in crate::app) fn install_catalog_language(&mut self, release_idx: usize) {
-        if !self.extensions_enabled() || self.plugin_transfer_active() {
+    pub(in crate::app) fn install_catalog_language(&mut self, choice: CatalogLanguage) {
+        if self.plugin_transfer_active() {
             return;
         }
-        let Some(release) = self.catalog_releases().get(release_idx).cloned() else {
+        let Some(release) = self.catalog_language(choice).map(|r| r.clone()) else {
             return;
         };
-        if !release.compatible() || !CatalogView::Languages.includes(&release) {
-            return;
-        }
         let installed = self.extensions.entries.iter().find(|e| e.id == release.id);
         if installed.is_some_and(|e| !e.managed || !release.newer_than(&e.version)) {
             return;

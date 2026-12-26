@@ -109,10 +109,10 @@ python3 -B xtask/scripts/affected-crates.py --self-test
 
 两个 Rust 测试模块在 Unix 上运行。增量检查会覆盖样本所属 crate、登记的读取方和下游依赖。遇到已移除的 crate 或失效的读取方时会退回全量测试。
 
-Unix 上可用 `cargo xtask check-save-failures` 在临时目录验证写入中断。默认的 `cargo xtask check-data-compat` 验证 `v0.0.8` → 已提交的 `HEAD` → `v0.0.8`。若要在提交前用三组历史版本验证暂存区，请先确认本地已有对应标签，再运行以下命令。
+Unix 上可用 `cargo xtask check-save-failures` 在临时目录验证写入中断。默认的 `cargo xtask check-data-compat` 验证 `v0.0.8` → 已提交的 `HEAD` → `v0.0.8`。若要在提交前用 CI 的两个基线版本验证暂存区，请先确认本地已有对应标签，再运行以下命令。
 
 ```sh
-cargo xtask check-data-compat --staged --from v0.0.8 v0.0.11 v0.1.0-beta.7
+cargo xtask check-data-compat --staged --from v0.0.8 v0.1.2
 ```
 
 每个标签使用独立的临时数据，检查草稿、笔记原文、本机历史和配置。命令输出的候选目录树编号可与 `git write-tree` 核对。未暂存的修改不参与验证。

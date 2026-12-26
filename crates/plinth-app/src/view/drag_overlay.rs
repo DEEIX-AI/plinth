@@ -31,6 +31,7 @@ const HINT_ICON_GAP: f32 = 5.0;
 
 pub(super) fn action_label(action: DropAction) -> Cow<'static, str> {
     match action {
+        DropAction::Ask => Cow::Borrowed(t!("settings-drop-file-action-ask")),
         DropAction::OpenNewTab => Cow::Borrowed(t!("workspace-drop-action-new-tab")),
         DropAction::InsertLink => Cow::Borrowed(t!("workspace-drop-action-insert-link")),
         DropAction::EmbedImage => Cow::Borrowed(t!("workspace-drop-action-embed-image")),
@@ -62,6 +63,7 @@ fn action_icon(action: DropAction) -> Option<UiIcon> {
         DropAction::CopyToDir
         | DropAction::MoveToDir
         | DropAction::TerminalPath
+        | DropAction::Ask
         | DropAction::Forbidden => None,
     }
 }

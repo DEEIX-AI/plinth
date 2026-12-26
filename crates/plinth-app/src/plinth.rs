@@ -689,6 +689,11 @@ impl Plinth {
             if self.menu_window == Some(slot.key) {
                 self.menu_window = None;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            self.shared
+                .extension_catalog
+                .borrow_mut()
+                .window_closed(slot.key);
             self.settings = None;
         }
         self.drop_closed();
@@ -772,7 +777,16 @@ impl Plinth {
         if self.windows.iter().all(|slot| slot.app.window.hidden) {
             return;
         }
-        self.windows.retain(|slot| !slot.app.window.hidden);
+        self.windows.retain(|slot| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if slot.app.window.hidden {
+                self.shared
+                    .extension_catalog
+                    .borrow_mut()
+                    .window_closed(slot.key);
+            }
+            !slot.app.window.hidden
+        });
     }
 
     /// 推进退出流程：有窗口请求退出（⌘Q，`Closing::quit_requested`）时逐个请求其他窗口退出，

@@ -1553,17 +1553,16 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(release_idx)) => {
-                self.extensions_enabled()
-                    && self.catalog_releases().get(release_idx).is_some_and(|r| {
-                        self.extensions
-                            .active_localization()
-                            .is_some_and(|(_, loc)| {
-                                loc.key
-                                    .strip_prefix(r.id.as_str())
-                                    .is_some_and(|rest| rest.starts_with(':'))
-                            })
-                    })
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(choice)) => {
+                self.catalog_language(choice).is_some_and(|r| {
+                    self.extensions
+                        .active_localization()
+                        .is_some_and(|(_, loc)| {
+                            loc.key
+                                .strip_prefix(r.id.as_str())
+                                .is_some_and(|rest| rest.starts_with(':'))
+                        })
+                })
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
             MenuCommand::DropFolder(i) => {

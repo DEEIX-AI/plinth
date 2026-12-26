@@ -1119,21 +1119,16 @@ impl App {
                 return false;
             }
             Action::InsertTemplate | Action::InsertCurrentDate | Action::InsertCurrentTime
-                if self
-                    .editor
-                    .active()
-                    .is_none_or(|d| !d.shows_text() || d.readonly_reason().is_some()) =>
+                if self.template_insert_target().is_err() =>
             {
                 return false;
             }
-            Action::SaveAsTemplate
-                if self.sidebar_root().or_else(|| self.editor.root()).is_none()
-                    || self.editor.active().is_none_or(|d| !d.shows_text()) =>
-            {
-                return false;
-            }
-            Action::NewFromTemplate | Action::OpenTemplatesFolder
-                if self.sidebar_root().or_else(|| self.editor.root()).is_none() =>
+            Action::SaveAsTemplate if self.template_source().is_err() => return false,
+            Action::NewFromTemplate
+            | Action::OpenTemplatesFolder
+            | Action::SaveAsTemplate
+            | Action::InsertTemplate
+                if self.template_workspace_root().is_none() =>
             {
                 return false;
             }

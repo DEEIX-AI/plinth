@@ -336,11 +336,10 @@ fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 拖动标签或从侧栏拖出文件时，标出松开后放进的窗格或拆出的那一半，底色同拖入文件的放置目标；
+/// 拖动标签时，标出松开后放进的窗格或拆出的那一半，底色同拖入文件的放置目标；
 /// 拖到窗格的标签栏上时画出插入处的竖线。
 fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
     use crate::app::workspace::panes::TabDrop;
-    use crate::app::workspace::tree_drag::TreeEditorDrop;
     match app.panes.drop {
         Some((TabDrop::Into { at: Some(_), .. }, line)) => {
             frame.rect(line, app.palette.accent);
@@ -350,20 +349,6 @@ fn draw_tab_drop(app: &App, frame: &mut Frame<'_>) {
             frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
         }
         None => {}
-    }
-    if app.panels.drop_plan.is_none() {
-        match app.tree_dragging().and_then(|d| d.editor_drop) {
-            Some(TreeEditorDrop::Into {
-                area, line: true, ..
-            }) => {
-                frame.rect(area, app.palette.accent);
-            }
-            Some(TreeEditorDrop::Into { area, .. }) | Some(TreeEditorDrop::Split { area, .. }) => {
-                let area = area.inset(6.0, 6.0);
-                frame.rect_clipped(area, app.palette.drop_target, RADIUS_ISLAND - 4.0, area);
-            }
-            None => {}
-        }
     }
 }
 

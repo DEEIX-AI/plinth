@@ -24,6 +24,8 @@ pub enum WorkspaceTransferEvent {
         /// Whether to ask again in the future.
         ask: AskAgain,
     },
+    /// A confirmed batch of ordinary files dropped on Markdown prose.
+    FileDropChosen(Box<super::file_drop::FileDropChoice>),
     /// Deferred prompt asking how to handle a dropped folder.
     FolderDropAsk(PathBuf, Option<PathBuf>),
     /// Answer to the prompt shown when dropping a folder.
@@ -66,6 +68,7 @@ impl App {
             WorkspaceTransferEvent::Move { paths, dir, ask } => {
                 self.confirm_move(&paths, &dir, ask.suppress_future());
             }
+            WorkspaceTransferEvent::FileDropChosen(choice) => self.finish_file_drop(*choice),
             WorkspaceTransferEvent::FolderDropAsk(path, into) => {
                 self.ask_folder_drop(&path, into);
             }

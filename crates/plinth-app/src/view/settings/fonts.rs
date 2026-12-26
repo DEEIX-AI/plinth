@@ -42,6 +42,7 @@ pub(super) fn draw(
             if let Some(state) = app.settings.font_subpage_mut() {
                 state.search = search;
                 state.sample = sample;
+                state.mark_catalog_drawn();
             }
             caret
         } else {
@@ -500,7 +501,7 @@ fn draw_catalog_rows(
         return;
     }
 
-    let installed = installed_fonts();
+    let installed = &state.installed;
     for &(installed_idx, row) in &sub.catalog_rows {
         if row.bottom() < clip.y || row.y > clip.bottom() {
             continue;
@@ -522,7 +523,7 @@ fn draw_catalog_rows(
                     label: t!("settings-font-delete"),
                     font_size: app.fonts.ui_small,
                     role: ButtonRole::Destructive,
-                    enabled: true,
+                    enabled: state.refresh_request.is_none(),
                     action: Some(SettingsPart::FontPackageAction(installed_idx)),
                 },
                 clip,

@@ -409,6 +409,27 @@ fn a_single_mode_package_can_offer_one_group_and_studio_forks_the_selection() {
 }
 
 #[test]
+fn single_mode_drafts_keep_the_selected_builtin_appearance() {
+    for theme in builtin_themes() {
+        for dark in [false, true] {
+            let draft = ThemeDraft::from_theme(theme, dark);
+            assert!(!draft.is_adaptive());
+            let copy = parse_manifest(&draft.to_toml())
+                .and_then(resolve_theme)
+                .unwrap();
+            assert_eq!(copy.layout, theme.layout, "{}", theme.meta.id);
+            let original = theme.variant(dark).unwrap();
+            let selected = copy.variant(dark).unwrap();
+            assert_eq!(selected.backdrop, original.backdrop);
+            assert_eq!(selected.tree_selected_bg, original.tree_selected_bg);
+            assert_eq!(selected.tree_selected_text, original.tree_selected_text);
+            assert_eq!(selected.palette.selection, original.palette.selection);
+            assert_eq!(selected.palette.accent_fill, original.palette.accent_fill);
+        }
+    }
+}
+
+#[test]
 fn palette_copies_preserve_builtin_variants_and_selected_backdrops() {
     for base in builtin_themes() {
         let ids = std::iter::once(None).chain(

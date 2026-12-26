@@ -566,19 +566,28 @@ impl ThemeDraft {
             };
         }
 
-        let mut chrome = BTreeMap::new();
-        if let Some(c) = variant.card_border {
-            chrome.insert("card_border".to_owned(), format_color(c));
-        }
-        if let Some(c) = variant.bevel_light {
-            chrome.insert("bevel_light".to_owned(), format_color(c));
-        }
-        if let Some(c) = variant.bevel_dark {
-            chrome.insert("bevel_dark".to_owned(), format_color(c));
-        }
-        if let Some(c) = variant.surface_pattern_color {
-            chrome.insert("surface_pattern_color".to_owned(), format_color(c));
-        }
+        // 保留语义颜色引用，避免编辑强调色后仍使用原配色派生的固定色值。
+        let overrides = variant.overrides.as_deref();
+        let chrome = overrides.map_or_else(
+            || {
+                let mut chrome = BTreeMap::new();
+                if let Some(c) = variant.card_border {
+                    chrome.insert("card_border".to_owned(), format_color(c));
+                }
+                if let Some(c) = variant.bevel_light {
+                    chrome.insert("bevel_light".to_owned(), format_color(c));
+                }
+                if let Some(c) = variant.bevel_dark {
+                    chrome.insert("bevel_dark".to_owned(), format_color(c));
+                }
+                if let Some(c) = variant.surface_pattern_color {
+                    chrome.insert("surface_pattern_color".to_owned(), format_color(c));
+                }
+
+                chrome
+            },
+            |source| source.chrome.clone(),
+        );
 
         Self {
             id: editable_id,
@@ -587,22 +596,28 @@ impl ThemeDraft {
             author: theme.meta.author.clone(),
             description: theme.meta.description.clone(),
             dark: actual_dark,
-            layout: Default::default(),
-            backdrop: None,
-            backdrop_image: None,
+            layout: theme.layout,
+            backdrop: variant.backdrop,
+            backdrop_image: variant.backdrop_image.clone(),
             alternate: None,
             frame: format_color(p.frame_bg),
-            card: format_color(p.editor_bg),
+            card: overrides.map_or_else(|| format_color(p.editor_bg), |source| source.card.clone()),
             text: format_color(p.text),
             text_muted: format_color(p.text_muted),
             accent: format_color(p.accent),
             popup: Some(format_color(p.popup_bg)),
             text_dim: Some(format_color(p.text_dim)),
-            accent_fill: Some(format_color(p.accent_fill)),
-            selection: Some(format_color(p.selection)),
+            accent_fill: overrides.map_or_else(
+                || Some(format_color(p.accent_fill)),
+                |source| source.accent_fill.clone(),
+            ),
+            selection: overrides.map_or_else(
+                || Some(format_color(p.selection)),
+                |source| source.selection.clone(),
+            ),
             error: Some(format_color(p.error)),
             warning: Some(format_color(p.warning)),
-            tinted_tab: None,
+            tinted_tab: overrides.and_then(|source| source.tinted_tab),
             gutter: Some([
                 format_color(p.gutter_text),
                 format_color(p.gutter_text_current),
@@ -727,27 +742,11 @@ impl ThemeDraft {
     ///
     /// 主题必须至少有一个变体。
     pub fn palette_copy(theme: &Theme, dark: bool, id: String, name: String) -> Self {
-        let read = |dark| {
-            let mut draft = Self::from_theme(theme, dark);
-            draft.layout = theme.layout;
-            if let Some(v) = theme.variant(draft.dark) {
-                draft.backdrop = v.backdrop;
-                draft.backdrop_image.clone_from(&v.backdrop_image);
-                if let Some(source) = &v.overrides {
-                    draft.chrome.clone_from(&source.chrome);
-                    draft.tinted_tab = source.tinted_tab;
-                    draft.accent_fill.clone_from(&source.accent_fill);
-                    draft.selection.clone_from(&source.selection);
-                    draft.card.clone_from(&source.card);
-                }
-            }
-            draft
-        };
-        let mut draft = read(dark);
+        let mut draft = Self::from_theme(theme, dark);
         draft.id = id;
         draft.name = name;
         if theme.light.is_some() && theme.dark.is_some() {
-            draft.alternate = Some(Box::new(read(!dark)));
+            draft.alternate = Some(Box::new(Self::from_theme(theme, !dark)));
         }
         draft
     }

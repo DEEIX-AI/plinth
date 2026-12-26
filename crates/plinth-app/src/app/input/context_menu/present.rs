@@ -1645,6 +1645,10 @@ impl App {
         if !self.extensions_enabled() {
             return extra;
         }
+        // 先读本地目录，更新与新安装两类操作都来自同一份快照。
+        if self.catalog_should_auto_refresh() && self.link.proxy.is_some() {
+            self.refresh_catalog_silent();
+        }
         let ready = !self.plugin_transfer_active();
         for (ext_idx, loc) in self.extensions.localizations.iter().enumerate() {
             let update = self
@@ -1670,9 +1674,6 @@ impl App {
                 MenuCommand::SettingsExternalLocale(ext_idx),
                 true,
             ));
-        }
-        if self.link.proxy.is_some() && self.catalog_should_auto_refresh() {
-            self.refresh_catalog_silent();
         }
         extra.extend(self.catalog_languages_not_installed().into_iter().map(|i| {
             MenuEntry::Item(

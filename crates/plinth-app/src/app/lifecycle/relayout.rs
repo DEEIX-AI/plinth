@@ -315,7 +315,7 @@ impl App {
             (self.layout.editor.w - minimap_w).max(0.0),
             self.layout.editor.h,
         );
-        let wrapping = self.config.word_wrap.unwrap_or(true);
+        let wrapping = self.effective_word_wrap();
         let col = self.markdown_column(area);
         let l = &mut self.layout;
         let gutter_w = l.gutter.w;

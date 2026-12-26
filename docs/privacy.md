@@ -11,7 +11,7 @@ include them in a feedback report.
 
 - Installed builds with an update source check it for releases. Where silent installation is supported, Plinth downloads and verifies updates in the background for installation on quit. Select Update to restart Plinth sooner. System-wide Windows MSI installations require you to start the update. To prevent future automatic checks and downloads, turn off automatic checks in Settings or set `"update": {"autoCheck": false}` in your user configuration. Downloads already in progress and scheduled installations will continue.
 - Markdown previews leave remote images off by default. Select the placeholder to open **Load Remote Images** in Settings. Enabling it sends requests to image hosts across all notes. To opt in from your user configuration, set `"markdown": {"remoteImages": true}`.
-- Browsing the extension catalog or downloading extensions or fonts contacts the catalog or download host. The built-in language packs work offline.
+- With extensions enabled, browsing the online extension catalog or opening the interface language menu may refresh the public catalog from GitHub. Downloading extensions or fonts contacts the download host. The built-in language packs work offline.
 - In builds that support workspace sync, syncing a folder sends files to the service you configure.
 - Opening an external link, importing an article, or choosing a remote Git or SSH operation can contact the relevant service. In-app release notes are bundled with the app and can be read offline.
 

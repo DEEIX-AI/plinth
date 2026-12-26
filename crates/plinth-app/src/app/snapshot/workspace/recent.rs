@@ -109,3 +109,28 @@ fn recent_folders_are_listed_filtered_and_opened_from_the_keyboard() {
     let _ = std::fs::remove_dir_all(&bravo);
     let _ = std::fs::remove_dir_all(charlie.parent().unwrap());
 }
+
+#[test]
+fn forgetting_one_recent_file_removes_it_from_the_session_and_persisted_history() {
+    use crate::app::workspace::picker::PickerPart;
+    let (mut app, root) = note_app("recent-forget-file");
+    let state_path = root.parent().unwrap().join("state.json");
+    app.store.state_path = Some(state_path.clone());
+    app.state.recent.clear();
+    let tea = root.join("Recipes/茶.md");
+    let mint = root.join("薄荷.md");
+    app.open_path(&tea);
+    app.open_path(&mint);
+    assert!(app.history.files.contains(&mint));
+    app.run_action(Action::OpenRecent);
+    app.press_picker_part(PickerPart::ForgetFolder(0));
+    assert!(app.overlays.picker.open);
+    assert_eq!(app.overlays.picker.selected, 0);
+    assert_eq!(app.recent_file_paths().collect::<Vec<_>>(), [tea.as_path()]);
+    assert_eq!(
+        plinth_config::State::load_from(&state_path).recent_files,
+        [tea]
+    );
+    assert!(mint.is_file());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

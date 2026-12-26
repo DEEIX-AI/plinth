@@ -77,6 +77,13 @@ impl App {
             )
     }
 
+    /// Source wraps by default, diffs opt in. Menus and layout must use the same view.
+    pub(in crate::app) fn effective_word_wrap(&self) -> bool {
+        self.config
+            .word_wrap
+            .unwrap_or_else(|| self.editor.active().is_none_or(|doc| doc.diff.is_none()))
+    }
+
     /// 使当前文档按当前设置和宽度断行；仅在宽度、内容或开关变化时才重新计算。
     ///
     /// 重新断行后，屏幕最上方的文字行保持在原位，不随其上方各行段数的变化而移动。
@@ -88,15 +95,13 @@ impl App {
         let resizing = self.text_width_changing();
         let visible = self.visible_lines();
         let wrap_cells = self.wrap_cells();
-        let wrap_config = self.config.word_wrap;
+        let wrap = self.effective_word_wrap();
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         if !doc.shows_text() {
             return;
         }
-        // 未显式关闭时默认自动换行（含 Markdown 源码与代码文件）。
-        let wrap = wrap_config != Some(false);
         let width = wrap.then_some(wrap_cells);
         let before = doc.wrap_width();
         // 整篇断行的耗时与行数成正比（20 万行约 115 ms），不能在宽度逐帧变化时每帧执行。此时沿用
@@ -197,7 +202,7 @@ impl App {
         // 正在进行的平滑滚动按断行前的显示行计算，断行后已不再对应原先的内容。
         self.scroll.glide = None;
         self.relayout();
-        let message = match (self.config.word_wrap != Some(false), self.editor.active()) {
+        let message = match (self.effective_word_wrap(), self.editor.active()) {
             (true, Some(doc)) if doc.diff.as_deref().is_some_and(|v| !v.is_wrapping()) => {
                 t!("editor-word-wrap-on-large")
             }

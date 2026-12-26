@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use web_time::{Duration, Instant};
 
-use plinth_editor::panes::{Axis, PaneId};
+use plinth_editor::panes::PaneId;
 use plinth_editor::{EntryKind, Workspace};
 use plinth_i18n::t;
 
@@ -21,25 +21,6 @@ const EXPAND_DELAY: Duration = Duration::from_millis(600);
 ///
 /// 滚动量随鼠标向边缘区域内侧移动而线性减小，到区域内侧边界时为 0。
 const EDGE_SPEED: f32 = 12.0;
-
-/// 拖着文件树条目（或置顶/平铺列表中的笔记）经过编辑区时的落点。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TreeEditorDrop {
-    /// 放进目标窗格；`at` 为插入标签栏的位置（`line == true` 时 `area` 为插入竖线）。
-    Into {
-        pane: PaneId,
-        at: Option<usize>,
-        area: Rect,
-        line: bool,
-    },
-    /// 按 `axis` 拆分目标窗格，`before` 为真时新窗格在前（左边或上边）。
-    Split {
-        pane: PaneId,
-        axis: Axis,
-        before: bool,
-        area: Rect,
-    },
-}
 
 /// 文件树中被按住的项。
 pub struct TreeDrag {
@@ -67,8 +48,6 @@ pub struct TreeDrag {
     /// 放置没有效果时为 `None`：目标在某个被拖项自身或其子目录内、被拖项都已在目标目录中，
     /// 或鼠标在文件树之外。
     pub target: Option<PathBuf>,
-    /// 拖到编辑区上的落点（打开、插入标签栏或按四条边拆分窗格）。
-    pub editor_drop: Option<TreeEditorDrop>,
     /// 鼠标停留的收起目录，以及开始停留的时刻。
     resting: Option<(PathBuf, Instant)>,
 }
@@ -98,7 +77,6 @@ impl TreeDrag {
             keep: false,
             sidebar_note: false,
             target: None,
-            editor_drop: None,
             resting: None,
         }
     }
@@ -117,7 +95,6 @@ impl TreeDrag {
             keep,
             sidebar_note: true,
             target: None,
-            editor_drop: None,
             resting: None,
         }
     }
@@ -171,7 +148,7 @@ impl App {
         if !on_tree
             && !self.terminal_takes_drop(x, y)
             && !editor_files.is_empty()
-            && let Some((pane, raw_edge)) = self.pane_drop_at((x, y))
+            && self.pane_drop_at((x, y)).is_some()
         {
             let plan = self.resolve_drop_plan_at(
                 super::drop_plan::DropOrigin::InternalTree,
@@ -179,41 +156,12 @@ impl App {
                 x,
                 y,
             );
-            let editor_drop = if y < pane.editor.y && self.tab_strip_shown() {
-                let (at, marker) = self.tab_slot_at(pane, x);
-                Some(TreeEditorDrop::Into {
-                    pane: pane.id,
-                    at: Some(at),
-                    area: marker,
-                    line: true,
-                })
-            } else if let Some((axis, before)) = raw_edge
-                && self.has_splittable_tab()
-            {
-                self.drop_area(pane.id, Some((axis, before)))
-                    .map(|area| TreeEditorDrop::Split {
-                        pane: pane.id,
-                        axis,
-                        before,
-                        area,
-                    })
-            } else if editor_files.len() == 1 && self.pane_shows_path(pane.id, &editor_files[0]) {
-                None
-            } else {
-                Some(TreeEditorDrop::Into {
-                    pane: pane.id,
-                    at: None,
-                    area: pane.whole,
-                    line: false,
-                })
-            };
             self.panels.drop_plan = Some(plan);
             self.sync_drop_dock_timer();
             self.panels.file_hover_pos = Some((x, y));
             if let Some(drag) = &mut self.panels.tree.drag {
                 drag.target = None;
                 drag.resting = None;
-                drag.editor_drop = editor_drop;
             }
             self.request_redraw();
             return;
@@ -240,7 +188,6 @@ impl App {
         let Some(drag) = &mut self.panels.tree.drag else {
             return;
         };
-        drag.editor_drop = None;
         drag.target = target;
         if collapsed.as_ref() != drag.resting.as_ref().map(|(path, _)| path) {
             drag.resting = collapsed.map(|path| (path, Instant::now()));
@@ -299,6 +246,7 @@ impl App {
         self.panels.drop_dock_settled = false;
         self.panels.file_hover_pos = None;
         if self.terminal_takes_drop(self.pointer.mouse.0, self.pointer.mouse.1) {
+            self.focus_terminal_pane_at(self.pointer.mouse.0, self.pointer.mouse.1);
             // 拖进终端：插入路径，不移动文件。
             for path in &drag.paths {
                 self.drop_path_on_terminal(path);
@@ -309,14 +257,7 @@ impl App {
                 .into_iter()
                 .filter(|p| !self.is_folder(p))
                 .collect();
-            self.execute_drop_plan(super::drop_plan::DropOrigin::InternalTree, &files, plan);
-        } else if let Some(drop) = drag.editor_drop {
-            let files: Vec<PathBuf> = drag
-                .paths
-                .into_iter()
-                .filter(|p| !self.is_folder(p))
-                .collect();
-            self.drop_files_on_editor(&files, drop);
+            self.execute_drop_plan(&files, plan);
         } else if self.pointer.modifiers.alt_key() {
             // 按着 `⌥` 松开：复制。松开前才按下 `⌥` 时放置目标没有按复制计算过，这里重新计算。
             let (x, y) = self.pointer.mouse;
@@ -328,38 +269,6 @@ impl App {
         }
         self.refresh_pointer_hover();
         self.request_redraw();
-    }
-
-    fn drop_files_on_editor(&mut self, files: &[PathBuf], drop: TreeEditorDrop) {
-        if files.is_empty() {
-            return;
-        }
-        match drop {
-            TreeEditorDrop::Split {
-                pane, axis, before, ..
-            } => {
-                self.panes.dropped_into = None;
-                for path in files {
-                    self.open_dropped_in_split(path, pane, (axis, before));
-                }
-                self.panes.dropped_into = None;
-            }
-            TreeEditorDrop::Into { pane, at, .. } => {
-                self.focus_pane(pane);
-                for (k, path) in files.iter().enumerate() {
-                    let force_new = at.is_some() || k > 0;
-                    self.open_external_file(path, force_new);
-                    if let Some(slot) = at
-                        && let Some(index) = self.editor.active
-                    {
-                        let before = slot + k;
-                        let to = if index < before { before - 1 } else { before };
-                        self.editor
-                            .move_document(index, to.min(self.editor.tab_count() - 1));
-                    }
-                }
-            }
-        }
     }
 
     /// 把拖出窗口的 `paths` 交给系统的拖放，交出后结束窗口内的拖动；返回是否已交出。

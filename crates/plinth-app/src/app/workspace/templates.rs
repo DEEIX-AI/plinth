@@ -338,12 +338,9 @@ pub(crate) fn scan_templates(
     let mut skipped = 0usize;
     let mut truncated = false;
 
-    for (root_label, root_dir) in &roots.existing {
+    'roots: for (root_label, root_dir) in &roots.existing {
         let mut stack: Vec<(PathBuf, usize)> = vec![(root_dir.clone(), 0)];
         while let Some((dir, depth)) = stack.pop() {
-            if truncated {
-                break;
-            }
             let read_dir = match plinth_backend::fs::read_dir(&dir) {
                 Ok(iter) => iter,
                 Err(_) => {
@@ -390,7 +387,7 @@ pub(crate) fn scan_templates(
                 }
                 if entries.len() >= MAX_TEMPLATE_FILES {
                     truncated = true;
-                    break;
+                    break 'roots;
                 }
                 let Ok(rel_to_root) = path.strip_prefix(root_dir) else {
                     skipped += 1;
@@ -734,48 +731,75 @@ impl App {
     }
 
     /// Workspace root used for templates (sidebar active root or editor root).
-    fn template_workspace_root(&self) -> Option<PathBuf> {
-        self.sidebar_root()
-            .or_else(|| self.editor.root())
-            .map(Path::to_path_buf)
+    pub(in crate::app) fn template_workspace_root(&self) -> Option<&Path> {
+        self.sidebar_root().or_else(|| self.editor.root())
     }
 
-    /// Open the template picker for creating a new note or inserting into the active document.
-    pub(in crate::app) fn open_template_picker(&mut self, action: TemplatePickerAction) {
-        if matches!(action, TemplatePickerAction::Insert) {
-            let Some(doc) = self.editor.active() else {
-                self.flash(t!("workspace-template-no-active-doc"));
-                return;
-            };
-            if !doc.shows_text() || doc.readonly_reason().is_some() {
-                self.flash(t!("workspace-template-readonly-doc"));
-                return;
-            }
+    /// Copying a note needs readable source, even in live preview or when locked.
+    pub(in crate::app) fn template_source(&self) -> Result<&plinth_editor::Document, &'static str> {
+        let doc = self
+            .editor
+            .active()
+            .ok_or_else(|| t!("workspace-template-no-active-doc"))?;
+        (doc.edits_text() && !doc.is_pending() && doc.text().rope().is_some())
+            .then_some(doc)
+            .ok_or_else(|| t!("workspace-template-readonly-doc"))
+    }
+
+    pub(in crate::app) fn template_insert_target(
+        &self,
+    ) -> Result<&plinth_editor::Document, &'static str> {
+        let doc = self.template_source()?;
+        doc.readonly_reason()
+            .is_none()
+            .then_some(doc)
+            .ok_or_else(|| t!("workspace-template-readonly-doc"))
+    }
+
+    /// Check availability and scan before a slash command consumes its trigger.
+    pub(in crate::app) fn prepare_template_picker(
+        &mut self,
+        action: TemplatePickerAction,
+    ) -> Option<TemplatePicker> {
+        if matches!(action, TemplatePickerAction::Insert)
+            && let Err(reason) = self.template_insert_target()
+        {
+            self.flash(reason);
+            return None;
         }
         let Some(root) = self.template_workspace_root() else {
             self.flash(t!("workspace-template-no-workspace"));
-            return;
+            return None;
         };
-        let scan = match scan_templates(&root, self.config.templates_folder.as_deref()) {
+        let scan = match scan_templates(root, self.config.templates_folder.as_deref()) {
             Ok(scan) => scan,
             Err(error) => {
                 self.notify(
                     NoticeKind::Error,
                     t!("workspace-template-scan-failed", error = error),
                 );
-                return;
+                return None;
             }
         };
-        let warning = build_scan_warning(scan.skipped, scan.truncated);
-        if let Some(msg) = &warning {
-            self.flash(msg.clone());
-        }
-        self.enter_picker(PickerMode::Templates(Box::new(TemplatePicker {
+        Some(TemplatePicker {
             action,
             entries: scan.entries,
             folder_label: scan.folder_label,
-            warning,
-        })));
+            warning: build_scan_warning(scan.skipped, scan.truncated),
+        })
+    }
+
+    pub(in crate::app) fn open_template_picker(&mut self, action: TemplatePickerAction) {
+        if let Some(picker) = self.prepare_template_picker(action) {
+            self.show_template_picker(picker);
+        }
+    }
+
+    pub(in crate::app) fn show_template_picker(&mut self, picker: TemplatePicker) {
+        if let Some(msg) = &picker.warning {
+            self.flash(msg.clone());
+        }
+        self.enter_picker(PickerMode::Templates(Box::new(picker)));
         self.picker_refresh();
         self.relayout();
         self.reset_blink();
@@ -886,7 +910,7 @@ impl App {
         entry: &TemplateEntry,
         target_dir: Option<PathBuf>,
     ) -> Option<PathBuf> {
-        let Some(workspace_root) = self.template_workspace_root() else {
+        let Some(workspace_root) = self.template_workspace_root().map(Path::to_path_buf) else {
             self.flash(t!("workspace-template-no-workspace"));
             return None;
         };
@@ -1046,7 +1070,7 @@ impl App {
             self.flash(t!("workspace-template-no-workspace"));
             return false;
         };
-        let raw = match read_template_file_safe(&workspace_root, &entry.path) {
+        let raw = match read_template_file_safe(workspace_root, &entry.path) {
             Ok(text) => text,
             Err(error) => {
                 self.notify(
@@ -1060,10 +1084,6 @@ impl App {
             self.flash(t!("workspace-template-no-active-doc"));
             return false;
         };
-        if !doc.shows_text() || doc.readonly_reason().is_some() {
-            self.flash(t!("workspace-template-readonly-doc"));
-            return false;
-        }
         let title = doc
             .path
             .as_deref()
@@ -1087,12 +1107,13 @@ impl App {
     }
 
     fn apply_expanded_template(&mut self, expanded: &ExpandedTemplate) -> bool {
-        let Some(doc) = self.editor.active() else {
-            return false;
+        let doc = match self.template_insert_target() {
+            Ok(doc) => doc,
+            Err(reason) => {
+                self.flash(reason);
+                return false;
+            }
         };
-        if !doc.shows_text() || doc.readonly_reason().is_some() {
-            return false;
-        }
         let is_markdown = doc.preview_kind() == Some(PreviewKind::Markdown);
         let is_crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
         let expanded = normalize_expanded_eol(expanded, is_crlf);
@@ -1197,14 +1218,6 @@ impl App {
     }
 
     fn insert_formatted_stamp(&mut self, text: &str) -> bool {
-        let Some(doc) = self.editor.active() else {
-            self.flash(t!("workspace-template-no-active-doc"));
-            return false;
-        };
-        if !doc.shows_text() || doc.readonly_reason().is_some() {
-            self.flash(t!("workspace-template-readonly-doc"));
-            return false;
-        }
         self.apply_expanded_template(&ExpandedTemplate {
             text: text.to_owned(),
             cursor_byte: None,
@@ -1213,19 +1226,18 @@ impl App {
 
     /// Save a copy of the active document into the resolved templates folder without overwriting.
     pub(in crate::app) fn save_active_as_template(&mut self) -> Option<PathBuf> {
-        let Some(root) = self.template_workspace_root() else {
+        let Some(root) = self.template_workspace_root().map(Path::to_path_buf) else {
             self.flash(t!("workspace-template-no-workspace"));
             return None;
         };
         let (stem, content) = {
-            let Some(doc) = self.editor.active() else {
-                self.flash(t!("workspace-template-no-active-doc"));
-                return None;
+            let doc = match self.template_source() {
+                Ok(doc) => doc,
+                Err(reason) => {
+                    self.flash(reason);
+                    return None;
+                }
             };
-            if !doc.shows_text() {
-                self.flash(t!("workspace-template-readonly-doc"));
-                return None;
-            }
             let rope = doc.text().rope()?;
             let stem = doc
                 .path
@@ -1295,7 +1307,7 @@ impl App {
 
     /// Ensure the resolved templates folder exists and reveal it in the system file manager.
     pub(in crate::app) fn open_templates_folder(&mut self) {
-        let Some(root) = self.template_workspace_root() else {
+        let Some(root) = self.template_workspace_root().map(Path::to_path_buf) else {
             self.flash(t!("workspace-template-no-workspace"));
             return;
         };
@@ -1474,6 +1486,25 @@ mod tests {
                 .map(|e| e.rel_path.as_str())
                 .collect::<Vec<_>>(),
             [".templates/daily.md", "templates/work/weekly.markdown"]
+        );
+
+        // The stack visits z first. Hitting its depth limit cannot hide a sibling or a second root.
+        std::fs::create_dir_all(dir.join(".templates/a")).unwrap();
+        std::fs::write(dir.join(".templates/a/note.md"), "# Note").unwrap();
+        let deep = dir
+            .join(".templates/z")
+            .join("x/".repeat(MAX_TEMPLATE_DEPTH));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("hidden.md"), "too deep").unwrap();
+        let partial = scan_templates(&dir, None).unwrap();
+        assert!(partial.truncated);
+        assert_eq!(
+            partial
+                .entries
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a/note", "daily", "work/weekly"]
         );
 
         // Explicit folder scopes strictly to configured path.

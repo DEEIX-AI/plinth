@@ -63,6 +63,20 @@ class CompatibilityTests(unittest.TestCase):
             ("create", "0.1.0-beta.7"), ("upgrade", "staged"), ("rollback", "0.1.0-beta.7"),
         ])
 
+    def test_all_baselines_are_checked_before_any_build(self):
+        def checkout(work, rev):
+            work.mkdir()
+            if rev.endswith("v0.0.11"):
+                raise RuntimeError("Missing probe module")
+            (work / "VERSION").write_text("0.0.8")
+
+        with patch.object(compat, "checkout", checkout), patch.object(compat, "run_step") as build, \
+                patch.object(subprocess, "check_output", return_value="candidate"), \
+                patch("sys.argv", ["compat", "--from", "v0.0.8", "v0.0.11"]):
+            with self.assertRaisesRegex(RuntimeError, "Missing probe module"):
+                compat.main()
+        build.assert_not_called()
+
     def test_overrides_do_not_point_to_the_developers_files(self):
         with patch.dict(os.environ, {"PLINTH_CONFIG_PATH": "real", "PLINTH_STATE_DIR": "real",
                                      "PLINTH_LOCK_DIR": "real", "HOME": "/real"}):
