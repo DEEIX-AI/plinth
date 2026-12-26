@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINES = ("v0.0.8", "v0.0.11", "v0.1.0-beta.7")
+BASELINES = ("v0.0.8", "v0.0.11", "v0.1.0-beta.7", "v0.1.0", "v0.1.1", "v0.1.2")
 
 # Use the actual backup writer and restoration logic from each checkout.
 EDITOR = r'''
