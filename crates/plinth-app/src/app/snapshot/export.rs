@@ -115,3 +115,227 @@ fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn export_preserves_existing_output_when_an_asset_cannot_be_written() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("asset-failure");
+    let note = dir.join("note.md");
+    let source = "![sample](pixel.png)\n";
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(dir.join("pixel.png"), b"new image").unwrap();
+    let mut app = app_with(&note, false);
+    app.config.export_html_inline_assets = Some(false);
+    for (format, name, assets) in [
+        (ExportFormat::Markdown, "copy.md", "copy.assets"),
+        (ExportFormat::Html, "copy.html", "copy_files"),
+    ] {
+        let target = dir.join(name);
+        let blocker = dir.join(assets);
+        std::fs::write(&target, b"previous output").unwrap();
+        std::fs::write(&blocker, b"unrelated file").unwrap();
+        let snapshot = app.export_snapshot(
+            format,
+            source.into(),
+            Some(note.clone()),
+            "Export".into(),
+            target.clone(),
+        );
+        assert!(run_export_job(snapshot).result.is_err(), "{name}");
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            b"previous output",
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"unrelated file");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_rejects_oversized_png_without_replacing_the_previous_image() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("oversized-png");
+    let note = dir.join("note.md");
+    let target = dir.join("output.png");
+    std::fs::write(&note, "# Title\n").unwrap();
+    std::fs::write(&target, b"previous image").unwrap();
+    let app = app_with(&note, false);
+    let snapshot = app.export_snapshot(
+        ExportFormat::Png,
+        "Paragraph\n\n".repeat(900),
+        Some(note),
+        "Title".into(),
+        target.clone(),
+    );
+    assert!(run_export_job(snapshot).result.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"previous image");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_reuses_identical_assets_but_never_replaces_existing_assets() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("asset-conflict");
+    let note = dir.join("note.md");
+    let source = "![first](a.png)\n![second](b.png)\n";
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(dir.join("a.png"), b"first").unwrap();
+    std::fs::write(dir.join("b.png"), b"second").unwrap();
+    let mut app = app_with(&note, false);
+    app.config.export_html_inline_assets = Some(false);
+    for (format, name, assets) in [
+        (ExportFormat::Markdown, "copy.md", "copy.assets"),
+        (ExportFormat::Html, "copy.html", "copy_files"),
+    ] {
+        let target = dir.join(name);
+        let assets = dir.join(assets);
+        let export = || {
+            run_export_job(app.export_snapshot(
+                format,
+                source.into(),
+                Some(note.clone()),
+                "Title".into(),
+                target.clone(),
+            ))
+            .result
+        };
+        std::fs::create_dir(&assets).unwrap();
+        let second = assets.join("b.png");
+        std::fs::write(&target, b"previous document").unwrap();
+        std::fs::write(&second, b"old image").unwrap();
+        assert!(export().is_err(), "{name}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous document");
+        assert_eq!(std::fs::read(&second).unwrap(), b"old image");
+        assert!(!assets.join("a.png").exists());
+
+        std::fs::write(&second, b"second").unwrap();
+        export().unwrap();
+        let text = std::fs::read_to_string(&target).unwrap();
+        assert!(text.contains("a.png") && text.contains("b.png"), "{name}");
+        assert_eq!(std::fs::read(assets.join("a.png")).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        export().unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), text);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_rejects_a_new_or_replaced_target_after_the_dialog() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("late-target");
+    let note = dir.join("note.md");
+    let target = dir.join("copy.md");
+    std::fs::write(&note, "Source").unwrap();
+    let app = app_with(&note, false);
+    for data in ["created late", "updated after confirmation"] {
+        let snapshot = app.export_snapshot(
+            ExportFormat::Markdown,
+            "Source".into(),
+            Some(note.clone()),
+            "Title".into(),
+            target.clone(),
+        );
+        std::fs::write(&target, data).unwrap();
+        assert!(run_export_job(snapshot).result.is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), data);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn export_does_not_follow_a_linked_asset_directory() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("asset-symlink");
+    let note = dir.join("note.md");
+    let target = dir.join("copy.md");
+    let source = "![sample](pixel.png)\n";
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(dir.join("pixel.png"), b"new image").unwrap();
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::os::unix::fs::symlink(&other, dir.join("copy.assets")).unwrap();
+    let app = app_with(&note, false);
+    let snapshot = app.export_snapshot(
+        ExportFormat::Markdown,
+        source.into(),
+        Some(note),
+        "Title".into(),
+        target.clone(),
+    );
+    assert!(run_export_job(snapshot).result.is_err());
+    assert!(!target.exists());
+    assert!(!other.join("pixel.png").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn export_resolves_wikilinks_from_the_final_directory() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("export-wiki-base");
+    let note = dir.join("note.md");
+    let source = "See [[Other]]";
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(dir.join("Other.md"), "Other").unwrap();
+    let mut app = app_with(&dir, false);
+    app.config.export_markdown_wikilinks_to_relative = Some(true);
+    let root = app.editor.root().unwrap().to_owned();
+    let target = root.join("out/copy.md");
+    let lock = plinth_config::WorkspaceLayout::new(&root)
+        .try_write_lock()
+        .unwrap();
+    let blocked = app.export_snapshot(
+        ExportFormat::Markdown,
+        source.into(),
+        Some(note.clone()),
+        "Title".into(),
+        target.clone(),
+    );
+    assert!(run_export_job(blocked).result.is_err());
+    assert!(!target.exists());
+    drop(lock);
+    let snapshot = app.export_snapshot(
+        ExportFormat::Markdown,
+        source.into(),
+        Some(note),
+        "Title".into(),
+        target.clone(),
+    );
+    run_export_job(snapshot).result.unwrap();
+    let text = std::fs::read_to_string(&target).unwrap();
+    assert!(text.contains("[Other](../Other.md)"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn export_refuses_to_replace_a_hard_linked_target() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("hard-linked-output");
+    let note = dir.join("note.md");
+    let target = dir.join("copy.md");
+    std::fs::write(&note, b"original note").unwrap();
+    std::fs::hard_link(&note, &target).unwrap();
+    let app = app_with(&note, false);
+    let snapshot = app.export_snapshot(
+        ExportFormat::Markdown,
+        "different output".into(),
+        Some(note.clone()),
+        "Title".into(),
+        target.clone(),
+    );
+    assert!(run_export_job(snapshot).result.is_err());
+    for path in [note, target] {
+        assert_eq!(std::fs::read(path).unwrap(), b"original note");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

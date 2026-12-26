@@ -1,6 +1,7 @@
 //! 桌面端文档导出、打印与导出预设持久化实现。
 
 mod pandoc;
+mod publish;
 mod raster;
 
 use std::path::{Path, PathBuf};
@@ -89,6 +90,8 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) workspace_root: Option<PathBuf>,
     pub(super) default_title: String,
     pub(super) target: PathBuf,
+    target_workspace: Option<PathBuf>,
+    target_version: std::io::Result<Option<plinth_backend::fs::Metadata>>,
     pub(super) options: EffectiveExportOptions,
     pub(super) pandoc_path: Option<String>,
     pub(super) palette: Palette,
@@ -126,14 +129,10 @@ pub(in crate::app) fn pdf_export_dialog_message(format: ExportFormat) -> Option<
 pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome {
     let target = snapshot.target.clone();
     let result = match snapshot.format {
-        ExportFormat::Html => export_html(&snapshot),
-        ExportFormat::Markdown => export_markdown_file(
-            &snapshot.source,
-            snapshot.doc_path.as_deref(),
-            snapshot.workspace_root.as_deref(),
-            &target,
-            &snapshot.options,
-        ),
+        ExportFormat::Html => publish::bundle(&snapshot, |path| export_html(&snapshot, path)),
+        ExportFormat::Markdown => {
+            publish::bundle(&snapshot, |path| export_markdown_file(&snapshot, path))
+        }
         ExportFormat::Png => raster::export_png(&snapshot),
         ExportFormat::Pdf => raster::export_pdf(&snapshot),
         ExportFormat::Docx => pandoc::export_format(
@@ -412,6 +411,14 @@ impl App {
             doc_path,
             workspace_root: self.editor.root().map(Path::to_path_buf),
             default_title,
+            target_workspace: self.workspace_folder_of(&target),
+            target_version: match format {
+                ExportFormat::Html
+                | ExportFormat::Markdown
+                | ExportFormat::Png
+                | ExportFormat::Pdf => publish::version(&target),
+                _ => Ok(None),
+            },
             target,
             options: self.effective_export_options(),
             pandoc_path: self.config.export_pandoc_path.clone(),
@@ -560,7 +567,7 @@ impl App {
     }
 }
 
-fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
+fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<()> {
     let p = snapshot.palette.clone();
     let bg = rgba_hex(p.editor_bg);
     let fg = rgba_hex(p.text);
@@ -606,9 +613,7 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
             ),
         },
     };
-    write_html_export(&snapshot.source, &snapshot.target, &html_options)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    write_html_export(&snapshot.source, output, &html_options).map(drop)
 }
 
 fn html_document_style(
@@ -751,13 +756,9 @@ fn html_document_style(
     }
 }
 
-fn export_markdown_file(
-    source: &str,
-    doc_path: Option<&Path>,
-    workspace_root: Option<&Path>,
-    target: &Path,
-    options: &EffectiveExportOptions,
-) -> Result<(), String> {
+fn export_markdown_file(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<()> {
+    let target = &snapshot.target;
+    let options = &snapshot.options;
     let stem = target
         .file_stem()
         .and_then(|s| s.to_str())
@@ -765,15 +766,13 @@ fn export_markdown_file(
         .unwrap_or("export");
     let assets_dir = format!("{stem}.assets");
     let md_options = MarkdownExportOptions {
-        source_dir: doc_path.and_then(Path::parent),
-        workspace_root,
+        source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
+        workspace_root: snapshot.workspace_root.as_deref(),
         strip_front_matter: options.markdown_front_matter == FrontMatterExport::Strip,
         rewrite_wikilinks: options.markdown_wikilinks_to_relative,
         assets_dir_name: &assets_dir,
     };
-    write_markdown_bundle(source, target, &md_options)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    write_markdown_bundle(&snapshot.source, output, md_options.relative_to(target)).map(drop)
 }
 
 #[cfg(test)]

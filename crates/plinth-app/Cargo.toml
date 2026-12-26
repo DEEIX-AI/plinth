@@ -42,6 +42,7 @@ web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 sha2.workspace = true
+tempfile.workspace = true
 rusqlite.workspace = true
 ed25519-dalek.workspace = true
 plinth-update.workspace = true
@@ -125,7 +126,6 @@ arboard = { workspace = true, features = ["image-data"] }
 
 [dev-dependencies]
 base64ct = { version = "1.8", features = ["alloc"] }
-tempfile.workspace = true
 plinth-config = { workspace = true, features = ["test-support"] }
 ctor = { version = "0.10", default-features = false }
 plinth-backend = { workspace = true, features = ["test-support"] }
