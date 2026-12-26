@@ -418,10 +418,10 @@ fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
             plinth_core::Selection::point(anchor.chars().count())
         );
         assert_eq!(states[0], states[2]);
-        assert_eq!(states[0].text, format!("1. 甲{eol}{eol}2. 乙{eol}"));
+        assert_eq!(states[0].text, format!("1. 甲{eol}{eol}   {eol}2. 乙{eol}"));
         assert_eq!(
             states[0].selection,
-            plinth_core::Selection::point(anchor.chars().count() - 3)
+            plinth_core::Selection::point(format!("1. 甲{eol}{eol}   ").chars().count())
         );
     }
 }

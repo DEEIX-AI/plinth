@@ -8,7 +8,7 @@
 /// 往上找上一层列表项时最多读取的行数（行，经验值）。
 ///
 /// 列表项之间隔着很多空行时不再向上找，避免每次回车都扫描到文档开头。
-const LOOKBACK: usize = 200;
+pub const LOOKBACK: usize = 200;
 
 /// 按回车要做的修改：把光标之前 `before` 个字节到光标之后 `after` 个字节替换成 `text`，光标
 /// 放在 `text` 之后。
@@ -428,6 +428,18 @@ pub fn plan<'a>(
 ) -> Plan {
     let p = parse(before);
     let empty = p.rest.trim().is_empty() && after.trim().is_empty();
+    // 缩进正文和空项共享容器判断。普通正文、非空列表项无需解析上下文。
+    let mut above = above.by_ref().peekable();
+    let after_blank = p.marker.is_none()
+        && before.trim().is_empty()
+        && above.peek().is_some_and(|line| line.trim().is_empty());
+    if p.marker.is_none()
+        && p.rest.starts_with([' ', '\t'])
+        && (!p.rest.trim().is_empty() || empty)
+        && let Some(plan) = continuation::enter(before, after, above.by_ref())
+    {
+        return plan;
+    }
     let replace_line = |text| Edit {
         before: before.len(),
         after: after.len(),
@@ -521,7 +533,7 @@ pub fn plan<'a>(
         // 空行上：只多一行。
         None if empty => (Edit::insert("\n".to_owned()), Action::LineBreak),
         // 非空行行首且上方已有空行：只多一个换行（M-1.11）。
-        None if before.trim().is_empty() && above.next().is_some_and(|l| l.trim().is_empty()) => {
+        None if after_blank => {
             let action = if before.is_empty() {
                 Action::ParagraphBefore
             } else {
@@ -557,6 +569,8 @@ pub fn plan<'a>(
     Plan::new(edit, action)
 }
 
+mod continuation;
+pub use continuation::{empty_item_paragraph, item_paragraph};
 mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
 

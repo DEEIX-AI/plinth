@@ -433,7 +433,14 @@ impl Lines {
         ) {
             return blocks;
         }
-        let parsed = parse_with_options(plain, parse_options);
+        let parsed = match caret {
+            Some(at) => super::parse_in(
+                plain,
+                parse_options,
+                super::ParseMode::Reveal(self.to_plain(at)),
+            ),
+            None => parse_with_options(plain, parse_options),
+        };
         if parsed.blocks.is_empty() {
             return vec![self.verbatim_block(insert)];
         }
@@ -625,7 +632,14 @@ impl Lines {
             let block_caret = here.then_some(caret).flatten();
             let block_insert = here.then_some(insert).flatten();
             if part.start == 0 {
-                let parsed = parse_with_options(&plain[part.clone()], parse_options);
+                let parsed = match caret_plain.filter(|_| here) {
+                    Some(at) => super::parse_in(
+                        &plain[part.clone()],
+                        parse_options,
+                        super::ParseMode::Reveal(at - part.start),
+                    ),
+                    None => parse_with_options(&plain[part.clone()], parse_options),
+                };
                 match parsed.blocks.as_slice() {
                     [Block::Paragraph(inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;

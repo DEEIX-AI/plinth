@@ -418,7 +418,7 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
             other => panic!("expected Replace, got {other:?}"),
         }
 
-        // 序列 B（Typora 图 7–8）：- 一\n- |\n- 二 -> Backspace -> - 一\n|\n- 二 -> Backspace -> - 一|\n- 二
+        // 序列 B：先进入上一项正文，再一次性收回空段。
         let rope = Rope::from_str(&doc1);
         let parsed = markdown::parse(&doc1);
         let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(rope.char_to_byte(caret1));
@@ -437,7 +437,8 @@ fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() 
             }
             other => panic!("expected Replace, got {other:?}"),
         };
-        assert_eq!(doc_b1, format!("- 一{eol}{eol}- 二"));
+        assert_eq!(doc_b1, format!("- 一{eol}{eol}  {eol}- 二"));
+        assert_eq!(caret_b1, caret0 + 2 * eol.len() + 2);
 
         let rope = Rope::from_str(&doc_b1);
         let parsed = markdown::parse(&doc_b1);
@@ -501,7 +502,7 @@ fn enter_splits_faithfully_at_caret_around_closing_inline_syntax() {
 }
 
 #[test]
-fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
+fn nested_empty_list_backspace_opens_then_retracts_an_item_paragraph() {
     let run_bs = |doc: &str, caret: usize, rev: u64| {
         let rope = Rope::from_str(doc);
         let parsed = markdown::parse(doc);
@@ -527,13 +528,13 @@ fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
         }
     };
 
-    // 无序子列表中间：一次退格去掉 "  - " 变空行，再退格回到上一子项末尾。
+    // 无序子列表中间：一次退格回到上一子项内另起一段，再退格回到上一子项末尾。
     let doc = "- 任务/\n  - 待处理\n  - \n  - 已完成";
     let caret0 = doc.find("  - 已完成").unwrap() - 1; // "  - |" 处字符偏移（前段含中文，需用 byte_to_char）
     let rope0 = Rope::from_str(doc);
     let caret0 = rope0.byte_to_char(caret0);
     let (doc1, caret1) = run_bs(doc, caret0, 1);
-    assert_eq!(doc1, "- 任务/\n  - 待处理\n\n  - 已完成");
+    assert_eq!(doc1, "- 任务/\n  - 待处理\n\n    \n  - 已完成");
     let (doc2, caret2) = run_bs(&doc1, caret1, 2);
     assert_eq!(doc2, "- 任务/\n  - 待处理\n  - 已完成");
     let expected_caret = Rope::from_str(&doc2).byte_to_char(doc2.find("\n  - 已完成").unwrap());
@@ -543,13 +544,13 @@ fn nested_empty_list_backspace_strips_directly_without_creating_parent_item() {
     let ord = "1. 第一项\n   1. 子1\n   2. \n   3. 子2";
     let ord_caret = Rope::from_str(ord).byte_to_char(ord.find("\n   3. 子2").unwrap());
     let (ord1, _) = run_bs(ord, ord_caret, 1);
-    assert_eq!(ord1, "1. 第一项\n   1. 子1\n\n   2. 子2");
+    assert_eq!(ord1, "1. 第一项\n   1. 子1\n\n      \n   2. 子2");
 
-    // 引用内嵌套列表：保留 "> " 引用前缀，不残留列表缩进和标记。
+    // 引用内嵌套列表：引用内的分隔行和正文行都保留引用前缀。
     let quoted = "> - 外\n>   - 内\n>   - \n>   - 后";
     let q_caret = Rope::from_str(quoted).byte_to_char(quoted.find("\n>   - 后").unwrap());
     let (q1, _) = run_bs(quoted, q_caret, 1);
-    assert_eq!(q1, "> - 外\n>   - 内\n> \n>   - 后");
+    assert_eq!(q1, "> - 外\n>   - 内\n>\n>     \n>   - 后");
 }
 
 #[test]
@@ -917,6 +918,8 @@ fn setext_enter_uses_the_structural_end_and_keeps_the_undo_selection() {
         let nl = eol.as_str();
         for (title, suffix) in [
             ("潮🌊\n===", "\n\n"),
+            ("甲\n==", "\n\n"),
+            ("乙\n-", "\n\n"),
             ("第一行\n第二行\n----  ", "\n\n"),
             ("> 题目\n> ===", "\n>\n> "),
         ] {
@@ -944,7 +947,7 @@ fn setext_detection_never_skips_unrelated_text_or_a_rule() {
         "## 甲¦\n---",
         "甲¦\n\n---",
         "甲¦乙\n===",
-        "甲¦\n==",
+        "甲¦\n==文字",
         "甲¦\n乙\n---",
     ] {
         let (text, _) = input.split_once('¦').unwrap();
@@ -1132,6 +1135,8 @@ fn seamless_backspace_delegates_lists_and_nested_quotes() {
     };
 
     apply_bs("- [ ] ¦todo", "- todo");
+    apply_bs("- 计划\n- ¦", "- 计划\n\n  ");
+    apply_bs("- 计划\n\n  ¦", "- 计划");
     apply_bs("1. a\n2. ¦b\n3. c", "1. ab\n2. c");
     apply_bs("> - ¦item", "> item");
     apply_bs("> > ¦quote", "> quote");
@@ -1251,4 +1256,124 @@ fn review_regressions_tab_children_anchors_fences_and_writing_clamps() {
     eb_buf.remove(eb_plan.replace.clone());
     eb_buf.insert(eb_plan.replace.start, &eb_plan.insert);
     assert_eq!(eb_buf.to_string(), "- ****");
+}
+
+#[test]
+fn item_paragraph_transitions_follow_the_container_even_when_parse_is_stale() {
+    for (input, backspace, expected) in [
+        ("- 计划\n- |", true, "- 计划\n\n  |"),
+        ("- 计划\n\n- |", true, "- 计划\n\n  |"),
+        ("- 计划\n  - 子项\n- |", true, "- 计划\n  - 子项\n\n  |"),
+        ("- 计划\n  - 子项\n  - |", true, "- 计划\n  - 子项\n\n    |"),
+        ("- 计划\n\n  说明|", false, "- 计划\n\n  说明\n\n  |"),
+        ("- 计划\n\n  说明\n\n  |", false, "- 计划\n\n  说明\n\n- |"),
+        ("- 计划  \n  换行|", false, "- 计划  \n  换行\n- |"),
+        ("- 计划\n\n  第一|段", false, "- 计划\n\n  第一\n\n  |段"),
+        ("9. 计划\n10. |\n11. 后", true, "9. 计划\n\n   |\n10. 后"),
+        (
+            "9. 计划\n\n   说明\n\n   |\n10. 后",
+            false,
+            "9. 计划\n\n   说明\n\n10. |\n11. 后",
+        ),
+        ("> - [x] 任务\n> - [ ] |", true, "> - [x] 任务\n>\n>   |"),
+        (
+            "> - [x] 任务\n>\n>   说明|",
+            false,
+            "> - [x] 任务\n>\n>   说明\n>\n>   |",
+        ),
+        (
+            "> - [x] 任务\n>\n>   说明\n>\n>   |",
+            false,
+            "> - [x] 任务\n>\n>   说明\n>\n> - [ ] |",
+        ),
+        (
+            "- 计划\n\n  说明\n  - 子项\n\n  总结|",
+            false,
+            "- 计划\n\n  说明\n  - 子项\n\n  总结\n\n  |",
+        ),
+        ("- 首项\n\n正文\n- |", true, "- 首项\n\n正文\n|"),
+        ("- 首项\n+ |", true, "- 首项\n|"),
+        ("- 首项\n\n  说明\n\n  |", true, "- 首项\n\n  说明|"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let marked = input.replace('\n', eol);
+            let byte = marked.find('|').unwrap();
+            let mut rope = Rope::from_str(&marked.replace('|', ""));
+            let caret = rope.byte_to_char(byte);
+            let at = if backspace {
+                let Some(BackspaceAction::Replace {
+                    range,
+                    insert,
+                    caret,
+                }) = plan_backspace(&rope, None, None, caret, 1, None)
+                else {
+                    panic!("backspace {marked:?}")
+                };
+                rope.remove(range.clone());
+                rope.insert(range.start, &insert);
+                caret.unwrap_or(range.start + insert.chars().count())
+            } else {
+                let sel = Selection::point(caret);
+                let plan =
+                    plan_enter(&rope, None, sel, None, false, LineEnding::detect(&rope)).unwrap();
+                let tx = plan.into_transaction(&rope, sel);
+                tx.apply(&mut rope);
+                tx.after.head
+            };
+            rope.insert(at, "|");
+            assert_eq!(rope.to_string(), expected.replace('\n', eol), "{marked:?}");
+        }
+    }
+}
+
+#[test]
+fn item_paragraph_keeps_a_writable_line_and_undo_restores_numbering() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let nl = ending.as_str();
+        let original = format!("9. 计划{nl}10. {nl}11. 后项{nl}    - 子项");
+        let mut rope = Rope::from_str(&original);
+        let parsed = markdown::parse(&original);
+        let at = line_end(&rope, 1);
+        let point = Selection::point(at);
+        let keys = KeyContext::new(SourceBridge::current(&rope, &parsed), point, ending);
+        let Some(KeyPlan::Replace {
+            range,
+            insert,
+            caret: Some(caret),
+            paragraph_start: Some(start),
+        }) = keys.delete(false, DeleteOptions::default()).plan
+        else {
+            panic!("empty sibling")
+        };
+        let range = CharOffset::raw_range(&range);
+        let tx = Transaction::new(
+            vec![Change {
+                start: range.start,
+                removed: rope.slice(range).to_string(),
+                inserted: insert,
+            }],
+            point,
+            Selection::point(caret.0),
+            EditKind::Other,
+        );
+        tx.apply(&mut rope);
+        let expected = format!("9. 计划{nl}{nl}   {nl}10. 后项{nl}    - 子项");
+        assert_eq!(rope.to_string(), expected);
+        assert_eq!(start.0, rope.line_to_char(2));
+        assert_eq!(caret.0, start.0 + 3);
+        let mut history = plinth_core::History::default();
+        history.push(tx);
+        assert!(history.undo(&mut rope).is_some());
+        assert_eq!(rope.to_string(), original);
+        assert!(history.redo(&mut rope).is_some());
+        assert_eq!(rope.to_string(), expected);
+        rope.insert(caret.0, "说明");
+        let doc = markdown::parse(&rope.to_string());
+        let [markdown::Block::List(_, items)] = doc.blocks.as_slice() else {
+            panic!("list lost")
+        };
+        assert_eq!(items.len(), 2);
+        assert!(matches!(&items[0].blocks[1], markdown::Block::Paragraph(p) if p.text == "说明"));
+        assert!(matches!(&items[1].blocks[1], markdown::Block::List(..)));
+    }
 }

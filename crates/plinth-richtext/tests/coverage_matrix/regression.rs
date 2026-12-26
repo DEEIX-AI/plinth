@@ -174,9 +174,9 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
         "1. 第一项\n   1. 子条目\n   2. \n2. 第二项\n"
     );
 
-    // Step 4: 对空子项 "   2. " 连按两次 Backspace：先直接剥离整段缩进与标记为空行（不冒出多余一级项），再收回空行
+    // Step 4: 对空子项 "   2. " 连按两次 Backspace：进入上一子项的独立段，再收回空段
     for expected in [
-        "1. 第一项\n   1. 子条目\n\n2. 第二项\n",
+        "1. 第一项\n   1. 子条目\n\n      \n2. 第二项\n",
         "1. 第一项\n   1. 子条目\n2. 第二项\n",
     ] {
         let text_now = rope.to_string();
@@ -338,7 +338,7 @@ fn m7_3_transient_setext_hyphen_and_equals_do_not_corrupt_paragraph_or_list() {
         "- 列表正文\n  ---",
         "- 列表正文\n  ===",
     ] {
-        let doc = markdown::parse(src);
+        let doc = markdown::parse_for_editing(src, markdown::ParseOptions::default(), src.len());
         let has_heading = doc.blocks.iter().any(|b| match b {
             markdown::Block::Heading(..) => true,
             markdown::Block::List(_, items) => items.iter().any(|item| {

@@ -502,7 +502,7 @@ fn trailing_paragraph_caret_stays_on_the_same_row_when_typing() {
 }
 
 #[test]
-fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
+fn reopening_an_unclosed_fence_keeps_all_trailing_rows_in_code() {
     for nl in ["\n", "\r\n"] {
         for (open, body) in [("```shell", "apt"), ("~~~~", "~~~"), ("````", "```js")] {
             for count in [1, 2, 3] {
@@ -510,7 +510,7 @@ fn typing_after_an_open_fence_preserves_the_code_or_paragraph_row() {
                 let blank = end_caret(&doc);
                 let typed = end_caret(&format!("{doc}1"));
                 assert!(
-                    (blank.0 > 0.0) == (count == 1) && blank.0 < typed.0,
+                    blank.0 > 0.0 && blank.0 < typed.0,
                     "{doc:?}: {blank:?} -> {typed:?}"
                 );
                 assert!(

@@ -153,7 +153,7 @@ impl<'a> KeyContext<'a> {
         let underline = line_text(self.rope, line + 1);
         let mark = underline.trim_start_matches([' ', '\t', '>']).trim_end();
         let ch = *mark.as_bytes().first()?;
-        if mark.len() < 3 || !matches!(ch, b'=' | b'-') || !mark.bytes().all(|b| b == ch) {
+        if !matches!(ch, b'=' | b'-') || !mark.bytes().all(|b| b == ch) {
             return None;
         }
         Some(line_end(self.rope, line + 1))
@@ -436,16 +436,24 @@ impl KeyContext<'_> {
                 range,
                 caret: Some(at),
                 paragraph_start,
-                ..
+                insert,
             } = &mut plan
             {
                 let line = rope.char_to_line(sel.head);
-                if *at == range.start
-                    && at.0 == rope.line_to_char(line)
-                    && at.0 < sel.head
+                if range.start.0 == rope.line_to_char(line)
+                    && range.start.0 < sel.head
+                    && at.0 >= range.start.0
                     && sel.head == line_end(rope, line)
                 {
-                    *paragraph_start = Some(*at);
+                    // 替换文本还可能含有后续项的编号，只看光标左侧，登记实际行首。
+                    let offset = insert
+                        .chars()
+                        .take(at.0 - range.start.0)
+                        .enumerate()
+                        .filter_map(|(i, c)| (c == '\n').then_some(i + 1))
+                        .last()
+                        .unwrap_or(0);
+                    *paragraph_start = Some(CharOffset(range.start.0 + offset));
                 }
             }
             Some(plan)

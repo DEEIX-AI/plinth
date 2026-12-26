@@ -63,13 +63,55 @@ pub fn parse_with_line_breaks(text: &str, preserve_line_breaks: bool) -> Markdow
 
 /// 按给定语法与排版开关解析 Markdown 文档。
 pub fn parse_with_options(text: &str, options: ParseOptions) -> Markdown {
+    parse_in(text, options, ParseMode::Document)
+}
+
+/// 仅供正在输入的可编辑预览使用。导出、打开原文和链接改写均使用完整文档语义。
+pub fn parse_for_editing(text: &str, options: ParseOptions, at: usize) -> Markdown {
+    parse_in(text, options, ParseMode::Editing(at.min(text.len())))
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum ParseMode {
+    #[default]
+    Document,
+    Editing(usize),
+    // 只在光标所在的原文视图显示裸标记，避免把光标样式写进文档快照。
+    Reveal(usize),
+}
+
+impl ParseMode {
+    fn at(self) -> Option<usize> {
+        match self {
+            Self::Document => None,
+            Self::Editing(at) | Self::Reveal(at) => Some(at),
+        }
+    }
+
+    fn editing(self, range: Range<usize>) -> bool {
+        self.at()
+            .is_some_and(|at| range.start <= at && at <= range.end)
+    }
+
+    fn revealing(self, range: Range<usize>) -> bool {
+        matches!(self, Self::Reveal(_)) && self.editing(range)
+    }
+}
+
+fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
     let eff = options.effective();
+    let chunks = mode
+        .at()
+        .and_then(|at| transient::split_transient_chunks(text, eff.cmark_options(), at));
     let mut builder = Builder {
+        mode,
+        has_transient_blocks: chunks.is_some(),
         options: eff,
         source: text,
         ..Builder::default()
     };
-    for (event, range) in crate::note_links::events_with(text, eff) {
+    let events = math_source::configured_events(text, eff, chunks);
+    for (event, range) in note_links::events_stream(events, text, eff.wiki_links) {
         builder.step(event, range);
     }
     builder.finish(text)
@@ -151,6 +193,8 @@ enum Container {
 /// 解析过程中逐步收集块和行内文字的状态。
 #[derive(Debug, Default)]
 struct Builder<'s> {
+    mode: ParseMode,
+    has_transient_blocks: bool,
     options: ParseOptions,
     /// 原文。
     source: &'s str,
@@ -423,7 +467,11 @@ impl Builder<'_> {
         let text = item[..line].trim_end_matches('\r');
         let at = self.start + text.len();
         let marker = text.trim_start();
-        if !task && !marker.is_empty() && !marker.ends_with([' ', '\t']) {
+        if self.mode.revealing(self.start..at)
+            && !task
+            && !marker.is_empty()
+            && !marker.ends_with([' ', '\t'])
+        {
             self.literal(at - marker.len()..at);
             return true;
         }
@@ -446,7 +494,10 @@ impl Builder<'_> {
         let line = block.lines().next().unwrap_or_default();
         let marks = line.trim_start();
         let end = self.start + line.len();
-        (!marks.is_empty() && marks.bytes().all(|b| b == mark) && !self.in_html)
+        (self.mode.revealing(self.start..end)
+            && !marks.is_empty()
+            && marks.bytes().all(|b| b == mark)
+            && !self.in_html)
             .then(|| end - marks.len()..end)
     }
 
@@ -488,6 +539,9 @@ impl Builder<'_> {
         let Some(last_nl) = raw.rfind('\n') else {
             return false;
         };
+        if !self.mode.editing(range.start + last_nl + 1..range.end) {
+            return false;
+        }
         let tail_line = &raw[last_nl + 1..];
         let tail_clean = tail_line.trim_end_matches('\r');
         let trimmed = tail_clean.trim_start_matches([' ', '\t', '>']);
@@ -499,6 +553,7 @@ impl Builder<'_> {
         if underline.len() >= 3 && !in_list {
             return false;
         }
+        self.has_transient_blocks = true;
         let split = range.start + last_nl;
         let para_end = if raw[..last_nl].ends_with('\r') {
             split - 1
@@ -1097,8 +1152,8 @@ impl Builder<'_> {
             collect_list_blank_gaps(block, range.start, block_idx, &mut intra_gaps);
         }
         let blank_rows = blank_rows(source, &self.ranges, main, &intra_gaps);
-        let properties = match properties::header(source) {
-            properties::Header::Valid { end, fields }
+        let properties = match properties::document_header(source) {
+            Some((end, fields))
                 if has_metadata_block
                     && self
                         .ranges
@@ -1120,6 +1175,7 @@ impl Builder<'_> {
             leaves,
             len: source.len(),
             parse_options: self.options,
+            has_transient_blocks: self.has_transient_blocks,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
             has_toc,
@@ -1442,7 +1498,9 @@ fn link_ref_def_ranges(source: &str) -> Vec<Range<usize>> {
 }
 
 mod incremental;
-pub use incremental::{reparse_local, reparse_local_bounded, reparse_local_in_place};
+pub use incremental::{
+    reparse_for_editing, reparse_local, reparse_local_bounded, reparse_local_in_place,
+};
 mod mark;
 pub mod properties;
 mod scripts;
