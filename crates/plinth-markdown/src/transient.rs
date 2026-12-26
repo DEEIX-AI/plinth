@@ -3,6 +3,7 @@
 //! 当用户在正文或列表上方刚输入开围栏或 `$$` 尚未闭合时，防止解析器临时将后文全部吞成代码块
 //! 或数学块导致视口跳变与样式丢失；输入闭合定界符后立即无缝恢复完整解析。
 
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use std::ops::Range;
 
 /// 正在拆分的解析片段类型。
@@ -118,191 +119,147 @@ pub(super) fn is_closed_math_block(slice: &str) -> bool {
     }
 }
 
-/// 扫描源码中的未闭合顶层代码围栏与跨空行未配对 `$$`，若无需隔离则返回 `None`。
-pub(super) fn split_transient_chunks(text: &str) -> Option<Vec<Chunk>> {
-    if !text.contains("```") && !text.contains("~~~") && !text.contains("$$") {
-        return None;
-    }
-    let scan_start = match super::properties::header(text) {
-        super::properties::Header::Valid { end, .. } => end,
-        _ => 0,
-    };
+struct Cut {
+    parse_end: usize,
+    literal: Option<Range<usize>>,
+    next_parse_start: usize,
+}
 
-    // 1. 识别未闭合的顶层代码围栏，并在空行后的首条非空行处切断，同时收集已闭合围栏区间。
-    let mut closed_fences: Vec<Range<usize>> = Vec::new();
-    let mut fence_cuts: Vec<(usize, usize, Option<Range<usize>>, usize)> = Vec::new();
-    let mut pos = scan_start;
-
-    'outer: while pos < text.len() {
-        let line_len = text[pos..].find('\n').map_or(text.len() - pos, |n| n + 1);
-        let line_start = pos;
-        let line_end = pos + line_len;
-        let line = &text[line_start..line_end];
-        pos = line_end;
-
-        let Some((mark, open_len, _)) = parse_fence_open(line) else {
-            continue;
-        };
-
-        let opener_end = line_content_end(text, line_start, line_end);
-        let mut saw_blank = false;
-        let mut last_body_end: Option<usize> = None;
-        let mut first_break: Option<(Option<usize>, usize)> = None;
-        let mut inner = line_end;
-
-        while inner < text.len() {
-            let next_len = text[inner..]
-                .find('\n')
-                .map_or(text.len() - inner, |n| n + 1);
-            let next_start = inner;
-            let next_end = inner + next_len;
-            let inner_line = &text[next_start..next_end];
-            inner = next_end;
-
-            if is_fence_close(inner_line, mark, open_len) {
-                closed_fences.push(line_start..next_end);
-                pos = next_end;
-                continue 'outer;
-            }
-            if is_blank(inner_line) {
-                saw_blank = true;
-            } else {
-                if saw_blank && first_break.is_none() {
-                    first_break = Some((last_body_end, next_start));
-                }
-                if !saw_blank {
-                    last_body_end = Some(line_content_end(text, next_start, next_end));
-                }
-            }
-        }
-
-        // 到文件尾仍未闭合：仅当空行后仍有非空内容时进行中间态隔离；
-        // 若末尾只是无后续内容的未闭合围栏，保留给块级解析与围栏工具一致。
-        if let Some((body_end, tail_start)) = first_break {
-            match body_end {
-                None => fence_cuts.push((
-                    line_start,
-                    line_start,
-                    Some(line_start..opener_end),
-                    tail_start,
-                )),
-                Some(cut_at) => fence_cuts.push((line_start, cut_at, None, tail_start)),
-            }
-            pos = tail_start;
-            continue 'outer;
-        }
-        closed_fences.push(line_start..text.len());
-        break;
-    }
-
-    // 2. 识别未落在闭合/已隔离围栏内部、且后方隔空行又出现另一处 `$$` 的未配对独立 `$$` 行。
-    let mut dollars: Vec<(usize, usize, usize)> = Vec::new();
-    let in_isolated_or_closed = |at: usize| {
-        closed_fences.iter().any(|r| r.contains(&at))
-            || fence_cuts
-                .iter()
-                .any(|&(fence_start, _, _, tail)| (fence_start..tail).contains(&at))
-    };
-    if text.contains("$$") {
-        let mut p = scan_start;
-        while p < text.len() {
-            let len = text[p..].find('\n').map_or(text.len() - p, |n| n + 1);
-            let end = p + len;
-            let line = &text[p..end];
-            if !in_isolated_or_closed(p) && is_standalone_dollar(line) {
-                dollars.push((p, line_content_end(text, p, end), end));
-            }
-            p = end;
-        }
-    }
-
-    let mut literal_ranges: Vec<(Range<usize>, usize)> = Vec::new();
-    let mut k = 0;
-    while k < dollars.len() {
-        let (d_start, d_content_end, d_end) = dollars[k];
-        if k + 1 >= dollars.len() {
-            break;
-        }
-        let next_start = dollars[k + 1].0;
-        let between = &text[d_end..next_start];
-        let has_blank = between.split_inclusive('\n').any(is_blank);
-        let has_non_blank = between.split_inclusive('\n').any(|l| !is_blank(l));
-        if has_blank && has_non_blank {
-            let mut next_non_blank = d_end;
-            while next_non_blank < next_start {
-                let len = text[next_non_blank..]
-                    .find('\n')
-                    .map_or(next_start - next_non_blank, |n| n + 1);
-                let line_end = next_non_blank + len;
-                if !is_blank(&text[next_non_blank..line_end]) {
-                    break;
-                }
-                next_non_blank = line_end;
-            }
-            literal_ranges.push((d_start..d_content_end, next_non_blank));
-            k += 1;
+// 只在空行之后还有正文时隔离。尚无代码时显示字面开围栏，否则保留已经输入的代码。
+fn fence_cut(text: &str, range: Range<usize>) -> Option<Cut> {
+    let mut lines = text[range.clone()].split_inclusive('\n');
+    let opening = lines.next()?;
+    let mut pos = range.start + opening.len();
+    let mut body_end = None;
+    let mut blank = false;
+    for line in lines {
+        if is_blank(line) {
+            blank = true;
+        } else if blank {
+            return Some(Cut {
+                parse_end: body_end.unwrap_or(range.start),
+                literal: body_end.is_none().then(|| {
+                    range.start..line_content_end(text, range.start, range.start + opening.len())
+                }),
+                next_parse_start: pos,
+            });
         } else {
-            k += 2;
+            body_end = Some(line_content_end(text, pos, pos + line.len()));
         }
+        pos += line.len();
     }
+    None
+}
 
-    if fence_cuts.is_empty() && literal_ranges.is_empty() {
+/// 扫描源码中的未闭合顶层代码围栏与跨空行未配对 `$$`，若无需隔离则返回 `None`。
+pub(super) fn split_transient_chunks(
+    text: &str,
+    options: Options,
+    at: usize,
+) -> Option<Vec<Chunk>> {
+    let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let active = text[start..].lines().next()?;
+    let math = options.contains(Options::ENABLE_MATH) && is_standalone_dollar(active);
+    if !math && parse_fence_open(active).is_none() {
         return None;
     }
 
-    // 3. 将所有切断点（`Parse` 边界与 `Literal` 隔离段）按顺序拼出互不重叠的 `Chunk` 列表。
-    #[derive(Clone)]
-    struct Cut {
-        parse_end: usize,
-        literal: Option<Range<usize>>,
-        next_parse_start: usize,
-    }
-    let mut cuts: Vec<Cut> = Vec::with_capacity(fence_cuts.len() + literal_ranges.len());
-    for (_, cut_at, lit, tail) in fence_cuts {
-        cuts.push(Cut {
-            parse_end: cut_at,
-            literal: lit,
-            next_parse_start: tail,
-        });
-    }
-    for (lit, tail) in literal_ranges {
-        let start = lit.start;
-        cuts.push(Cut {
-            parse_end: start,
-            literal: Some(lit),
-            next_parse_start: tail,
-        });
-    }
-    cuts.sort_unstable_by_key(|c| c.parse_end);
-
-    let mut chunks = Vec::new();
-    let mut cursor = 0usize;
-    for cut in cuts {
-        if cut.parse_end > cursor {
-            chunks.push(Chunk::Parse(cursor..cut.parse_end));
-        } else if cut.parse_end < cursor {
-            continue;
+    // 仅根级、确实未闭合的代码块可以截断。列表和引用里的围栏边界由同一个块解析器提供，
+    // 即便开围栏紧贴列表标记，也不会把它的闭围栏当成新的根级开围栏。
+    let mut depth = 0usize;
+    let mut protected = Vec::new();
+    let mut cut = None;
+    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 && !matches!(tag, Tag::Paragraph) {
+                    if math {
+                        protected.push(range);
+                    } else if matches!(tag, Tag::CodeBlock(CodeBlockKind::Fenced(_)))
+                        && (start..start + active.len()).contains(&range.start)
+                    {
+                        if !is_closed_fence_block(&text[start..range.end]) {
+                            cut = fence_cut(text, start..range.end);
+                        }
+                        break;
+                    } else if range.start > at {
+                        break;
+                    }
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
         }
-        if let Some(lit) = cut.literal {
-            chunks.push(Chunk::Literal(lit));
-        }
-        cursor = cut.next_parse_start.max(cursor);
     }
-    if cursor < text.len() {
-        chunks.push(Chunk::Parse(cursor..text.len()));
+    let cut = if math {
+        dollar_cut(text, start, &protected)
+    } else {
+        cut
+    }?;
+    let mut chunks = Vec::with_capacity(3);
+    if cut.parse_end > 0 {
+        chunks.push(Chunk::Parse(0..cut.parse_end));
+    }
+    if let Some(literal) = cut.literal {
+        chunks.push(Chunk::Literal(literal));
+    }
+    if cut.next_parse_start < text.len() {
+        chunks.push(Chunk::Parse(cut.next_parse_start..text.len()));
     }
     Some(chunks)
 }
 
+// 排除其他块的定界符，只隔离光标正在修改、会跨过空行吞并后文的开标记。
+fn dollar_cut(text: &str, active: usize, protected: &[Range<usize>]) -> Option<Cut> {
+    let mut ranges = protected.iter().peekable();
+    let mut pending = None;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        let start = pos;
+        pos += line.len();
+        if !is_standalone_dollar(line) {
+            continue;
+        }
+        let at = start + line.len() - line.trim_start_matches(' ').len();
+        while ranges.peek().is_some_and(|r| r.end <= at) {
+            ranges.next();
+        }
+        if ranges.peek().is_some_and(|r| r.contains(&at)) {
+            continue;
+        }
+        if let Some((open, end)) = pending.take() {
+            let between: &str = &text[end..start];
+            if between.lines().any(is_blank) && between.lines().any(|l| !is_blank(l)) {
+                if open == active {
+                    let skipped = between
+                        .split_inclusive('\n')
+                        .take_while(|l| is_blank(l))
+                        .map(str::len)
+                        .sum::<usize>();
+                    return Some(Cut {
+                        parse_end: open,
+                        literal: Some(open..line_content_end(text, open, end)),
+                        next_parse_start: end + skipped,
+                    });
+                }
+                pending = Some((start, pos));
+            }
+        } else {
+            pending = Some((start, pos));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{Block, parse};
-    use super::*;
+    use super::super::{Block, parse_for_editing};
 
     #[test]
     fn unclosed_fence_with_body_lines_truncates_at_blank_line() {
         let doc = "```rust\nlet x = 1;\n\n后文内容。\n";
-        let md = parse(doc);
+        let md = parse_for_editing(doc, crate::ParseOptions::default(), 3);
         assert_eq!(md.blocks.len(), 2, "blocks={:?}", md.blocks);
         assert!(matches!(
             &md.blocks[0],
@@ -316,8 +273,78 @@ mod tests {
 
     #[test]
     fn valid_closed_fences_and_empty_dollar_blocks_stay_untouched() {
+        let split_transient_chunks =
+            |text| super::split_transient_chunks(text, crate::options(), 0);
         assert!(split_transient_chunks("普通\n\n$$\n\n$$").is_none());
         assert!(split_transient_chunks("```rust\nlet x = 1;\n\nlet y = 2;\n```").is_none());
         assert!(split_transient_chunks("```rust\ncode").is_none());
+    }
+}
+
+#[cfg(test)]
+mod structure_tests {
+    use crate::{Block, ParseOptions, parse, source_events_with};
+    use pulldown_cmark::{Event, Tag};
+
+    #[test]
+    fn nested_closers_cannot_split_an_item() {
+        for (prefix, indent) in [("- ", "  "), ("1. ", "   "), ("10. ", "    ")] {
+            for fence in ["```", "~~~"] {
+                let source = format!(
+                    "{prefix}{fence}rust\n{indent}run()\n{indent}{fence}\n\n{indent}说明\n"
+                );
+                for md in [
+                    parse(&source),
+                    crate::parse_for_editing(
+                        &source,
+                        ParseOptions::default(),
+                        source.rfind(fence).unwrap(),
+                    ),
+                ] {
+                    let [Block::List(_, items)] = md.blocks.as_slice() else {
+                        panic!("{source:?} {:?}", md.blocks)
+                    };
+                    assert!(
+                        matches!(items[0].blocks.as_slice(), [Block::Code { text, .. }, Block::Paragraph(p)] if text == "run()" && p.text == "说明")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn document_and_typing_have_distinct_marker_policies() {
+        for src in ["标题\n==", "标题\n==\n", "标题\r\n==\r\n"] {
+            assert!(matches!(
+                parse(src).blocks.as_slice(),
+                [Block::Heading(1, _)]
+            ));
+        }
+        for src in ["-", "1.", "#", ">"] {
+            let options = ParseOptions::default();
+            assert_eq!(
+                parse(src),
+                crate::parse_for_editing(src, options, src.len())
+            );
+            assert_ne!(
+                parse(src).blocks,
+                crate::parse_in(src, options, crate::ParseMode::Reveal(src.len())).blocks
+            );
+        }
+    }
+
+    #[test]
+    fn unfinished_fences_hold_the_rest_of_a_document() {
+        let src = "`````\n\n```\naaa\n";
+        let events = source_events_with(src, ParseOptions::default());
+        assert_eq!(
+            events
+                .filter(|(e, _)| matches!(e, Event::Start(Tag::CodeBlock(_))))
+                .count(),
+            1
+        );
+        assert!(
+            matches!(parse(src).blocks.as_slice(), [Block::Code { text, .. }] if text.contains("aaa"))
+        );
     }
 }

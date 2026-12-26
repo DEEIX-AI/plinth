@@ -14,12 +14,12 @@ mod tests;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use crate::markdown::properties::{self, Header};
+use crate::markdown::properties;
 
 /// 从 Markdown 文档中剥离受支持的开头 YAML Front Matter，返回 `(title_override, body)`。
 pub(crate) fn split_front_matter(source: &str) -> (Option<String>, &str) {
-    match properties::header(source) {
-        Header::Valid { end, fields } => {
+    match properties::document_header(source) {
+        Some((end, fields)) => {
             let title = fields
                 .into_iter()
                 .find(|f| f.name.eq_ignore_ascii_case("title") && !f.input.trim().is_empty())
@@ -27,7 +27,7 @@ pub(crate) fn split_front_matter(source: &str) -> (Option<String>, &str) {
             let body = source.get(end..).unwrap_or("");
             (title, body)
         }
-        Header::Absent | Header::Unsupported => (None, source),
+        None => (None, source),
     }
 }
 

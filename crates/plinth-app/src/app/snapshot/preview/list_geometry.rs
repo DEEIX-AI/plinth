@@ -144,10 +144,13 @@ fn list_middle_backspace_keeps_a_single_paragraph_until_the_next_backspace() {
     use plinth_editor::Command;
     use winit::keyboard::NamedKey;
     for (before, after) in [
-        ("- 甲\n- \n- 乙", "- 甲\n|\n- 乙"),
-        ("- 甲\n- \n+ 乙", "- 甲\n|\n+ 乙"),
-        ("1. 甲\n2. \n3. 乙", "1. 甲\n|\n2. 乙"),
-        ("- 父\n  - 甲\n  - \n  - 乙", "- 父\n  - 甲\n|\n  - 乙"),
+        ("- 甲\n- \n- 乙", "- 甲\n\n  |\n- 乙"),
+        ("- 甲\n- \n+ 乙", "- 甲\n\n  |\n+ 乙"),
+        ("1. 甲\n2. \n3. 乙", "1. 甲\n\n   |\n2. 乙"),
+        (
+            "- 父\n  - 甲\n  - \n  - 乙",
+            "- 父\n  - 甲\n\n    |\n  - 乙",
+        ),
     ] {
         let (mut app, dir) = live_editing_doc(
             "list-middle-erase",

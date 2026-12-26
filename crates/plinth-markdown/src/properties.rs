@@ -542,6 +542,19 @@ fn mapping_from_value(value: Value, raw: &str) -> Option<Mapping> {
     }
 }
 
+/// 文档解析和导出接受显式空映射 `{}`，两条相邻分隔线仍是 Markdown。
+/// 属性编辑命令则仍可通过 `header` 读取、填充空模板。
+pub fn document_header(source: &str) -> Option<(usize, Vec<Field>)> {
+    match header(source) {
+        Header::Valid { end, fields }
+            if !fields.is_empty() || !source_range(source)?.is_empty() =>
+        {
+            Some((end, fields))
+        }
+        _ => None,
+    }
+}
+
 /// The contents of a bounded front matter block, excluding its delimiters.
 pub fn source_range(source: &str) -> Option<Range<usize>> {
     bounds(source).ok().flatten().map(|(range, _)| range)

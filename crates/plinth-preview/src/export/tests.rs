@@ -735,3 +735,74 @@ fn html_export_emits_custom_document_style_css() {
         "default HTML link style should underline links: {html}"
     );
 }
+
+#[test]
+fn document_structure_survives_preview_and_export() {
+    use crate::markdown::{Block, ParseOptions, parse_with_options};
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    let opts = ParseOptions::default();
+    let empty_map = "---\n{}\n---\n正文";
+    assert!(parse_with_options(empty_map, opts).properties.is_some());
+    for (src, rules) in [("---\n---\n", 2), ("---\nFoo\n---\nBar\n---\nBaz\n", 1)] {
+        let md = parse_with_options(src, opts);
+        assert!(md.properties.is_none());
+        let (title, events) = super::html::document_events(src, opts);
+        assert!(title.is_none());
+        assert_eq!(events.filter(|e| matches!(e, Event::Rule)).count(), rules);
+    }
+    let (title, events) = super::html::document_events("---\ntitle: 计划\n---\n正文", opts);
+    assert_eq!(title.as_deref(), Some("计划"));
+    assert!(
+        events
+            .filter_map(|e| match e {
+                Event::Text(t) => Some(t.to_string()),
+                _ => None,
+            })
+            .eq(["正文"])
+    );
+
+    let src = "1. ```\n   foo\n   ```\n\n   bar\n";
+    let md = parse_with_options(src, opts);
+    assert!(matches!(md.blocks.as_slice(), [Block::List(Some(1), _)]));
+    let (_, events) = super::html::document_events(src, opts);
+    let mut item = false;
+    let mut body = Vec::new();
+    for event in events {
+        match event {
+            Event::Start(Tag::Item) => item = true,
+            Event::End(TagEnd::Item) => item = false,
+            Event::Text(t) => {
+                assert!(item);
+                body.push(t.trim().to_owned());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(body, ["foo", "bar"]);
+}
+
+#[test]
+fn disabled_callouts_preserve_the_marker_in_the_source_and_in_html() {
+    use crate::markdown::{Block, ParseOptions, parse_with_options};
+    let src = "> [!NOTE]\n> 说明\n";
+    for opts in [
+        ParseOptions {
+            strict_mode: true,
+            ..Default::default()
+        },
+        ParseOptions {
+            callouts: false,
+            ..Default::default()
+        },
+    ] {
+        let md = parse_with_options(src, opts);
+        let [Block::Quote(None, blocks)] = md.blocks.as_slice() else {
+            panic!("{:?}", md.blocks)
+        };
+        assert!(matches!(blocks.first(), Some(Block::Paragraph(p)) if p.text.contains("[!NOTE]")));
+        let (_, events) = super::html::document_events(src, opts);
+        let mut html = String::new();
+        pulldown_cmark::html::push_html(&mut html, events);
+        assert!(html.contains("[!NOTE]"), "{html}");
+    }
+}

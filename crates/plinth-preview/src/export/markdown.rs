@@ -9,7 +9,6 @@ use super::resolve_local_asset;
 use crate::links::{
     WikiNames, WikiResult, normalize_path, path_to_posix, relative_path, wiki_path, with_md_ext,
 };
-use crate::markdown::properties::{self, Header};
 use crate::note_links::ReferenceKind;
 
 /// 洁净标准 Markdown 导出选项。
@@ -196,10 +195,7 @@ fn bundle_markdown_with_output<'a>(
     let MarkdownDestination { options, link_base } = destination.into();
     let output_dir = link_base.or(output_dir);
     let body = if options.strip_front_matter {
-        match properties::header(source) {
-            Header::Valid { end, .. } => source.get(end..).unwrap_or(""),
-            Header::Absent | Header::Unsupported => source,
-        }
+        super::split_front_matter(source).1
     } else {
         source
     };
