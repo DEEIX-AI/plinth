@@ -91,14 +91,16 @@ impl App {
         let scroll = md.scroll().min(md.max_scroll());
         let mut measurer = fonts.measurer();
         self.sync_markdown_decorations();
-        let layout_pass::LayoutOutcome { laid, still, .. } = layout_pass::resolve_layout(
+        let Some(layout_pass::LayoutOutcome { laid, still, .. }) = layout_pass::resolve_layout(
             self,
             &mut measurer,
             area,
             &parsed,
             scroll,
             self.active_block_selection().is_some(),
-        );
+        ) else {
+            return;
+        };
         if !self.preview.markdown.suppress_caret_scroll_once {
             self.keep_markdown_caret_still(still, &laid);
         }
@@ -145,7 +147,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         return;
     };
     let block_selected = app.active_block_selection().is_some();
-    let layout_pass::LayoutOutcome {
+    let Some(layout_pass::LayoutOutcome {
         laid,
         still,
         before,
@@ -153,14 +155,32 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         pad,
         left,
         blank,
-    } = layout_pass::resolve_layout(
+    }) = layout_pass::resolve_layout(
         app,
         &mut frame.measurer(),
         area,
         &parsed,
         prev_scroll,
         block_selected,
-    );
+    )
+    else {
+        if let Some(building) = &app.preview.markdown.building {
+            let percent = (building.completed_blocks() * 100 / parsed.blocks.len().max(1)) as u32;
+            let text = t!("preview-markdown-layout-loading", percent = percent);
+            let size = app.fonts.ui_small;
+            let w = frame.measure(FontKind::Ui, size, &text);
+            frame.text(
+                FontKind::Ui,
+                size,
+                area.x + (area.w - w) * 0.5,
+                area.y + (area.h + size * 0.62) * 0.5,
+                &text,
+                p.text_muted,
+                area,
+            );
+        }
+        return;
+    };
 
     let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
     if !suppress_scroll {

@@ -26,6 +26,7 @@ mod widgets;
 
 use blanks::BlankGaps;
 pub(crate) use blanks::blank_separator_at;
+pub use build::{Building, LayoutBudget};
 pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{Memo, TextDirection};
 pub use types::{

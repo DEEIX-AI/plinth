@@ -502,10 +502,12 @@ impl Document {
                 RevisionPoll::Failed => DiskBaseline::Invalidated { id, identity },
             },
         });
+        // 三方合并的 disk_snapshot 只接收普通文件。超限原件仅保留上面的字节摘要，
+        // 避免在打开或保存时再复制一份长文。
         self.disk_base = self
             .text
             .rope()
-            .filter(|_| self.encoding.writable())
+            .filter(|_| self.encoding.writable() && metadata.len <= LARGE_FILE)
             .map(Rope::to_string);
         self.history.mark_saved();
         self.finish_disk_sync(metadata.modified, metadata.len);

@@ -173,7 +173,7 @@ pub(super) fn resolve_layout(
     parsed: &plinth_preview::markdown::Markdown,
     prev_scroll: f32,
     block_selected: bool,
-) -> LayoutOutcome {
+) -> Option<LayoutOutcome> {
     let crate::layout::ReadingColumn {
         left,
         width,
@@ -223,6 +223,10 @@ pub(super) fn resolve_layout(
         area.h,
     );
     let frame_match = build_frame_match(app, key, source, live_key.as_ref());
+    let mut building = app.preview.markdown.building.take();
+    if !loaded.is_empty() || toggled.is_some() || property_changed {
+        building = None;
+    }
     let mut laid = time_layout(|| match app.preview.markdown.session.layout.take() {
         Some(laid)
             if laid_matches_frame(&laid, frame_match, &near, area.h)
@@ -230,7 +234,7 @@ pub(super) fn resolve_layout(
                 && toggled.is_none()
                 && !property_changed =>
         {
-            laid
+            Some(laid)
         }
         Some(mut laid)
             if laid_can_resume(&laid, frame_match)
@@ -259,7 +263,7 @@ pub(super) fn resolve_layout(
                 |input| laid.refresh_near(input, fonts, parsed, live.as_ref(), near),
             );
             request_wanted_images(app, wanted_images);
-            laid
+            Some(laid)
         }
         old => {
             // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
@@ -358,7 +362,7 @@ pub(super) fn resolve_layout(
                 None
             };
             if let Some(laid) = patched {
-                laid
+                Some(laid)
             } else {
                 // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
                 let same = (old.as_ref())
@@ -383,11 +387,12 @@ pub(super) fn resolve_layout(
                         deadline,
                     });
                     let fresh = reuse.take().unwrap_or_default();
+                    let budget = layout_budget(app.editor.active(), parsed.len, &mut building);
                     let (laid, wanted_images) = with_layout_input(
                         app,
                         ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
                         |input| {
-                            Laid::build(
+                            Laid::build_frame(
                                 input,
                                 fonts,
                                 parsed,
@@ -397,10 +402,16 @@ pub(super) fn resolve_layout(
                                 fresh,
                                 later,
                                 Some(near.clone()),
+                                budget,
                             )
                         },
                     );
                     request_wanted_images(app, wanted_images);
+                    let Some(laid) = laid else {
+                        app.preview.markdown.building = building;
+                        app.preview.markdown.finish_catch_up(true);
+                        return None;
+                    };
                     let seen = visible_blocks_after_build(&laid, anchor.held, top, pad, area.h);
                     if window.as_ref() == Some(&seen) || !laid.has_stale_in(seen.clone()) {
                         break laid;
@@ -422,10 +433,10 @@ pub(super) fn resolve_layout(
                 // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
                 laid.sweep_memo(&mut app.preview.markdown.memo);
                 laid.restore_hscroll_from(old.as_ref());
-                laid
+                Some(laid)
             }
         }
-    });
+    })?;
     app.sync_source_drawer_after_layout(&laid);
     time_layout(|| {
         laid.place(left, pad, app.live_upstream());
@@ -435,7 +446,7 @@ pub(super) fn resolve_layout(
     if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled, old_toggle, prev_scroll) {
         (still, before) = (None, None);
     }
-    LayoutOutcome {
+    Some(LayoutOutcome {
         laid,
         still,
         before,
@@ -443,7 +454,28 @@ pub(super) fn resolve_layout(
         pad,
         left,
         blank,
+    })
+}
+
+/// 只有超过普通文件上限的原生 Markdown 才分帧暂存新布局。
+/// 阅读标签、HTML 和转换后的文档沿用原路径。
+fn layout_budget<'a>(
+    doc: Option<&plinth_editor::Document>,
+    bytes: usize,
+    building: &'a mut Option<Building>,
+) -> Option<LayoutBudget<'a>> {
+    let doc = doc?;
+    if !plinth_editor::markdown_budget::is_candidate(bytes as u64)
+        || doc.reading.is_some()
+        || doc.preview_kind() != Some(plinth_editor::PreviewKind::Markdown)
+    {
+        return None;
     }
+    Some(LayoutBudget {
+        duration: LAYOUT_BUDGET,
+        revision: doc.revision,
+        building,
+    })
 }
 
 struct LayoutKeyInput {

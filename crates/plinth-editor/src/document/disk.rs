@@ -13,6 +13,8 @@ mod copy;
 pub use copy::SavedCopy;
 #[cfg(not(target_arch = "wasm32"))]
 mod legacy_large;
+#[cfg(not(target_arch = "wasm32"))]
+mod markdown;
 mod save_job;
 mod version;
 pub use save_job::{HandedSave, SaveJob, Saved};
@@ -1284,7 +1286,8 @@ impl Document {
             && matches!(
                 PreviewKind::of(self.highlighter.language()),
                 Some(
-                    PreviewKind::Json
+                    PreviewKind::Markdown
+                        | PreviewKind::Json
                         | PreviewKind::Mermaid
                         | PreviewKind::Base
                         | PreviewKind::Html
@@ -1292,6 +1295,7 @@ impl Document {
             )
         {
             // 重载成分段读取的大文件后，退回只能逐段显示的源码。
+            self.rendered = false;
             self.diagram_preview = false;
             self.split = false;
         }
@@ -1321,7 +1325,7 @@ impl Document {
 
 /// 读入文件并按 `encoding` 解码（「通过编码重新打开」）。
 ///
-/// 无法解码的字节替换为 U+FFFD，编码记为 `Lossy`；文件超过 `LARGE_FILE` 时返回错误。修改时间
+/// 无法解码的字节替换为 U+FFFD，编码记为 `Lossy`；大文件仅支持部分编码。修改时间
 /// 和大小取自同一个已打开的文件、在读取内容之前获取：读取期间文件被其他程序修改时，记录的
 /// 修改时间早于实际内容，之后的磁盘同步仍能发现这次修改。
 fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
@@ -1332,6 +1336,10 @@ fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
     }
     if opened.metadata.len > LARGE_FILE {
         if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(loaded) = markdown::try_load(path, &mut opened, Some(encoding), None)? {
+                return Ok(loaded);
+            }
             let large = open_large(path, opened, None)?;
             let encoding = if large.is_utf8() {
                 encoding
@@ -1426,6 +1434,10 @@ fn load_with(
     }
 
     if size > LARGE_FILE {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !binary && let Some(loaded) = markdown::try_load(path, &mut opened, None, progress)? {
+            return Ok(loaded);
+        }
         let large = open_large(path, opened, progress)?;
         let encoding = match (large.is_utf8(), large.has_bom()) {
             _ if binary => Encoding::Binary,

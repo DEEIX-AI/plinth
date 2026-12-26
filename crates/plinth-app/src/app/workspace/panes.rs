@@ -360,6 +360,7 @@ impl App {
         let drag = std::mem::replace(&mut self.pointer.drag, Drag::None);
         let (x, y) = self.pointer.mouse;
         let mut elsewhere = false;
+        let mut building = false;
         let dragging = self.tab_dragging();
         let fx = &mut self.motion.module_fx;
         let buttons = (
@@ -381,6 +382,7 @@ impl App {
                 app.advance_previews();
                 app.panes.drawing_background = true;
                 draw(app, false);
+                building |= app.preview.markdown.building.is_some();
                 app.panes.drawing_background = false;
             });
         }
@@ -393,6 +395,10 @@ impl App {
             self.advance_previews();
         }
         draw(self, true);
+        // 事件循环只查询前台的动画状态，后台可见窗格的长文也需要下一帧。
+        if building {
+            self.preview.markdown.finish_catch_up(true);
+        }
         self.pointer.hover = hover;
     }
 

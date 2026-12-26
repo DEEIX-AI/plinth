@@ -3,6 +3,8 @@
 ## 预览模式
 
 preview-mode-unsupported = 仅支持预览 SVG、JSON、Markdown、CSV 和 TSV 文件
+preview-markdown-large-source = 文档过大或结构过于复杂，已切换到源码模式。
+preview-markdown-layout-loading = 正在排版 Markdown… { $percent }%
 preview-json-loading = 正在生成 JSON 结构图…
 preview-json-syntax = JSON 格式有误：第 { $line } 行，第 { $column } 列
 preview-json-limit = 此 JSON 超出结构图的预览上限，请在源代码视图中查看

@@ -3,6 +3,8 @@
 ## Preview mode
 
 preview-mode-unsupported = Only SVG, JSON, Markdown, CSV, and TSV files can be previewed
+preview-markdown-large-source = Switched to source mode because this document is too large or complex to preview.
+preview-markdown-layout-loading = Laying out Markdown… { $percent }%
 preview-json-loading = Building JSON graph…
 preview-json-syntax = Expected valid JSON at line { $line }, column { $column }
 preview-json-limit = This JSON exceeds the graph preview limits. Use the source view instead.

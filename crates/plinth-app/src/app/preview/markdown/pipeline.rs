@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::BackgroundJob;
+use plinth_editor::markdown_budget;
 
 /// docx、EPUB 包中的图片：Markdown 中引用的地址和图片文件的内容。
 type Media = Vec<(String, Arc<[u8]>)>;
@@ -11,12 +12,13 @@ type Converted = (Markdown, Media, Option<Arc<[TocEntry]>>);
 
 /// 后台任务的结果。
 pub(super) enum Done {
-    /// 文档、所依据的文档版本、解析选项、解析结果、解析所用的时间。
+    /// 文档、所依据的文档版本、解析选项、解析结果（超出预算时为空）、解析所用的时间。
     Parsed(
         DocumentId,
         u64,
         markdown::ParseOptions,
-        Markdown,
+        Option<Markdown>,
+        Option<markdown_budget::Budget>,
         std::time::Duration,
     ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
@@ -92,6 +94,62 @@ fn parse_html_preview(text: &str, path: Option<&Path>) -> Markdown {
 /// 并由 [`App::holding_frame`] 在首次解析完成前保留上一帧。
 pub(crate) const INLINE_FIRST_PARSE_BYTES: usize = 64 * 1024;
 
+impl MarkdownPreview {
+    // 输入、浮层和后台调度都可能先发现选项发生变更。令牌和旧树必须一起失效。
+    pub(super) fn set_parse_options(&mut self, opts: markdown::ParseOptions) {
+        if self.session.set_parse_options(opts) {
+            // 同一修订按新选项解析，旧块下标也可能指向另一张表。
+            self.table_drag = None;
+            self.table_drag_fx.clear();
+            self.table_col_resize = None;
+            self.cancel_parse();
+            self.building = None;
+            self.cost = None;
+            self.preprobed_key = None;
+            self.base_embeds_cache = None;
+            self.find_doc = None;
+            self.motion = None;
+            self.diag_deco_key = None;
+        }
+    }
+
+    /// 大段替换不能映射到旧树，否则预检结束前就可能把整段粘贴内容当成单个块排版。
+    pub(super) fn allows_local_edit(
+        &self,
+        doc: &plinth_editor::Document,
+        rope: &ropey::Rope,
+    ) -> bool {
+        markdown_budget::disk_bytes(rope.len_bytes(), doc.encoding) as u64
+            <= plinth_editor::LARGE_FILE
+            || self.is_checked(doc)
+            || self.local_budget(doc, rope).is_some()
+    }
+
+    fn local_budget(
+        &self,
+        doc: &plinth_editor::Document,
+        rope: &ropey::Rope,
+    ) -> Option<markdown_budget::Edit> {
+        let rev = self.checked_revision_for(doc.id)?;
+        let (old, new) = doc.byte_edit_since(rev)?;
+        let parsed = self.session.parsed.as_ref()?;
+        // 窗口重解析最多生成 16 KiB 的块，但单项更新可以扩大它所在的整个列表。
+        let growth = new.len().saturating_sub(old.len());
+        if growth > 0 {
+            let main = &parsed.ranges[..parsed.blank_rows.before_len()];
+            let index = main.partition_point(|r| r.end <= old.start);
+            if main.get(index).is_some_and(|r| {
+                r.contains(&old.start) && r.len() + growth > markdown_budget::MAX_RUN_BYTES
+            }) {
+                return None;
+            }
+        }
+        self.large_budget
+            .as_ref()?
+            .check_edit(rope, doc.encoding, old, new)
+    }
+}
+
 impl App {
     /// 当前标签已读好且需要显示 Markdown 预览、但还没有第一份解析结果时，立即同步解析（常规文档）
     /// 或启动后台解析并记录起始时刻（供 [`App::holding_frame`] 在首次解析完成前保留上一帧）。
@@ -114,6 +172,10 @@ impl App {
             return;
         };
         if self.markdown_shown_area().is_none() {
+            if self.preview.markdown.large_parse.is_some() {
+                self.preview.markdown.cancel_parse();
+            }
+            self.preview.markdown.building = None;
             self.preview.markdown.auto_focus_seen = None;
             return;
         }
@@ -320,7 +382,7 @@ impl App {
         let md = &mut self.preview.markdown;
         if md.session.doc_id != Some(id) {
             md.reset(Some(id), path.clone());
-            md.session.set_parse_options(opts);
+            md.set_parse_options(opts);
             self.hits.suggest.clear();
             self.hits.suggest_token = None;
             restore_folds_for = path;
@@ -336,20 +398,7 @@ impl App {
                     persist_folds_for = Some(id);
                 }
             }
-            if md.session.set_parse_options(opts) {
-                // 同一修订按新选项解析，旧块下标也可能指向另一张表。
-                md.table_drag = None;
-                md.table_drag_fx.clear();
-                md.table_col_resize = None;
-                md.pending = None;
-                md.first_parse_since = None;
-                md.cost = None;
-                md.preprobed_key = None;
-                md.base_embeds_cache = None;
-                md.find_doc = None;
-                md.motion = None;
-                md.diag_deco_key = None;
-            }
+            md.set_parse_options(opts);
         }
         if let Some(p) = restore_folds_for.as_deref() {
             self.restore_doc_heading_folds(id, p);
@@ -455,9 +504,45 @@ impl App {
         }
         let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
         let html_path = md.doc_path.as_ref().filter(|_| html).cloned();
+        let encoding = doc.encoding;
+        let disk_bytes = markdown_budget::disk_bytes(bytes, encoding);
+        let bounded = !html && reading.is_none() && disk_bytes as u64 > plinth_editor::LARGE_FILE;
+        let scope = bounded.then(|| Arc::downgrade(md.large_parse.insert(Arc::new(()))));
         plinth_editor::background::spawn(move || {
+            let cancelled = || scope.as_ref().is_some_and(|s| s.strong_count() == 0);
             let started = web_time::Instant::now();
+            let publish = |parsed, budget| {
+                if !cancelled()
+                    && sender
+                        .send(Done::Parsed(
+                            id,
+                            revision,
+                            opts,
+                            parsed,
+                            budget,
+                            started.elapsed(),
+                        ))
+                        .is_ok()
+                    && let Some(proxy) = proxy
+                {
+                    let _ = proxy.send_event(BackgroundJob::ImageReady.into());
+                }
+            };
+            // 超大粘贴和撤销也可能越过大小上限，先检查再拼接全文。
+            if cancelled() || (bounded && disk_bytes > markdown_budget::MAX_BYTES) {
+                publish(None, None);
+                return;
+            }
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
+            let budget = if bounded {
+                let Some(budget) = markdown_budget::Budget::scan(&text, encoding, cancelled) else {
+                    publish(None, None);
+                    return;
+                };
+                Some(budget)
+            } else {
+                None
+            };
             let parsed = if html {
                 parse_html_preview(&text, html_path.as_deref())
             } else if let Some(at) = edit {
@@ -465,12 +550,14 @@ impl App {
             } else {
                 markdown::parse_with_options(&text, opts)
             };
-            let done = Done::Parsed(id, revision, opts, parsed, started.elapsed());
-            if sender.send(done).is_ok()
-                && let Some(proxy) = proxy
-            {
-                let _ = proxy.send_event(BackgroundJob::ImageReady.into());
-            }
+            // 列表和引用可以跨空行，原文预检不能确定最终的单块大小。
+            let fits = !bounded
+                || (parsed.blocks.len() <= markdown_budget::MAX_BLOCKS
+                    && parsed
+                        .ranges
+                        .iter()
+                        .all(|r| r.len() <= markdown_budget::MAX_RUN_BYTES));
+            publish(fits.then_some(parsed), budget);
         });
     }
 
@@ -491,7 +578,7 @@ impl App {
         if md.session.doc_id != Some(id) {
             return false;
         }
-        md.session.set_parse_options(opts);
+        md.set_parse_options(opts);
         if md.is_checked(doc) {
             return true;
         }
@@ -503,6 +590,16 @@ impl App {
             return false;
         };
         let bytes = rope.len_bytes();
+        let budget_edit = if markdown_budget::disk_bytes(bytes, doc.encoding) as u64
+            > plinth_editor::LARGE_FILE
+        {
+            let Some(edit) = md.local_budget(doc, rope) else {
+                return false;
+            };
+            Some(edit)
+        } else {
+            None
+        };
         let local_window_bytes = if bytes > INLINE_PARSE_BYTES {
             LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
         } else {
@@ -531,6 +628,23 @@ impl App {
             }
         });
         if incremental_ok {
+            if budget_edit.is_some()
+                && md
+                    .session
+                    .parsed
+                    .as_ref()
+                    .is_some_and(|p| p.blocks.len() > markdown_budget::MAX_BLOCKS)
+            {
+                // reparse 原位更新了树，不能再用旧修订号解释其中的范围。
+                md.session.parsed = None;
+                md.session.invalidate_parsed();
+                return false;
+            }
+            if let (Some(budget), Some(edit)) = (&mut md.large_budget, budget_edit) {
+                budget.commit(edit);
+            } else {
+                md.large_budget = None;
+            }
             md.commit_reparse(revision);
             return true;
         }
@@ -561,13 +675,34 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
-                Done::Parsed(id, revision, opts, parsed, cost)
+                Done::Parsed(id, revision, opts, parsed, budget, cost)
                     if opts == md.session.parse_options() =>
                 {
                     if md.session.doc_id != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
-                    md.commit_parsed(revision, Some(parsed), Some(cost));
+                    if md.large_parse.is_some()
+                        && !self.editor.active().is_some_and(|doc| {
+                            doc.id == id
+                                && doc.revision == revision
+                                && doc.preview_kind() == Some(PreviewKind::Markdown)
+                                && doc.preview_mode() != PreviewMode::Source
+                        })
+                    {
+                        md.cancel_parse();
+                        changed = true;
+                        continue;
+                    }
+                    if let Some(parsed) = parsed {
+                        md.commit_parsed(revision, Some(parsed), Some(cost));
+                        md.large_budget = budget;
+                    } else {
+                        // 只切当前标签，保留原 Rope、撤销栈和用户的默认视图。
+                        md.cancel_parse();
+                        md.building = None;
+                        self.set_preview_mode(PreviewMode::Source);
+                        self.flash(t!("preview-markdown-large-source"));
+                    }
                 }
                 Done::Parsed(..) => {}
                 Done::Converted(id, revision, result) => {

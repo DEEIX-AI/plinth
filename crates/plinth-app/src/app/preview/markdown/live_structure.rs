@@ -14,6 +14,9 @@ impl App {
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
         let parsed = preview.parsed_for(doc.id)?;
+        if !preview.allows_local_edit(doc, rope) {
+            return None;
+        }
         let checked = preview.session.checked_revision;
         let mut bridge = SourceBridge::new(rope, parsed, doc.revision, checked)
             .with_paragraph_starts(doc.paragraph_starts());
