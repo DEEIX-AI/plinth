@@ -88,6 +88,8 @@ cmd-markdown-code-block = 代码块
 cmd-markdown-math-block = 公式块
 cmd-markdown-table = 插入表格
 cmd-markdown-link = 插入链接
+cmd-last-image-upload-result = 查看上次图片上传结果…
+cmd-upload-local-images = 上传当前文档的本地图片…
 cmd-markdown-image = 插入图片
 cmd-markdown-focus-mode = 专注模式
 cmd-markdown-typewriter-mode = 打字机模式
@@ -265,6 +267,7 @@ cmd-cli-usage =
       plinth mv [--dry-run] SRC DST           移动文件并更新当前目录内的链接
       plinth workspaces [ID|NAME]             列出工作区或按 ID、唯一名称打开
       plinth config path                      显示用户配置路径
+      plinth config inspect-workspace         统计当前目录下 .plinth 内的文件数和字节数
       plinth -- PATH                          把与命令同名的参数作为路径打开
       plinth ssh://主机/目录 [ssh://主机/文件:行[:列]]
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
@@ -274,6 +277,8 @@ cmd-cli-usage =
       -h, --help            显示帮助
       -v, --version         显示版本号
 cmd-cli-no-config = 无法确定用户配置目录
+cmd-cli-inspect-incomplete = 统计不完整。有些项目无法访问、属于链接或云端占位文件，或超出了扫描上限。
+cmd-cli-inspect-review = 分享或移除前，请手动核对设置以外的文件。
 cmd-cli-missing-path = 文件或目录不可用：{ $path }
 cmd-cli-workspace-unknown = 无法唯一匹配工作区「{ $key }」，请使用 plinth workspaces 列出的 ID
 cmd-cli-invalid-path = 请提供当前目录内不经过符号链接的本地路径：{ $path }

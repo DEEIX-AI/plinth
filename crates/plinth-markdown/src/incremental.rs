@@ -143,6 +143,12 @@ struct LocalPlan {
     local: Markdown,
 }
 
+#[derive(Clone, Copy)]
+struct Window {
+    limit: usize,
+    editing: bool,
+}
+
 fn plan_local(
     doc: &Markdown,
     old_edit: Range<usize>,
@@ -150,8 +156,9 @@ fn plan_local(
     new_len: usize,
     line_of_byte: &impl Fn(usize) -> usize,
     slice: &impl Fn(Range<usize>) -> String,
-    max_window_bytes: usize,
+    window: Window,
 ) -> Option<LocalPlan> {
+    let max_window_bytes = window.limit;
     if old_edit.start != new_edit.start || old_edit.end > doc.len || new_edit.end > new_len {
         return None;
     }
@@ -343,7 +350,11 @@ fn plan_local(
         return None;
     }
 
-    let local = super::parse_with_options(&window_text, doc.parse_options);
+    let local = if window.editing {
+        super::parse_for_editing(&window_text, doc.parse_options, new_edit.end - old_start)
+    } else {
+        super::parse_with_options(&window_text, doc.parse_options)
+    };
     if local.blocks.is_empty()
         || local.properties.is_some()
         || local.has_link_defs
@@ -735,13 +746,64 @@ pub fn reparse_local_bounded(
     slice: impl Fn(Range<usize>) -> String,
     max_window_bytes: usize,
 ) -> bool {
+    reparse_window(
+        doc,
+        old_edit,
+        new_edit,
+        new_len,
+        line_of_byte,
+        slice,
+        Window {
+            limit: max_window_bytes,
+            editing: false,
+        },
+    )
+}
+
+/// 可编辑预览的局部解析。只在本次修改的末尾允许短暂的未完成标记。
+pub fn reparse_for_editing(
+    doc: &mut Markdown,
+    old_edit: Range<usize>,
+    new_edit: Range<usize>,
+    new_len: usize,
+    line_of_byte: impl Fn(usize) -> usize,
+    slice: impl Fn(Range<usize>) -> String,
+    max_window_bytes: usize,
+) -> bool {
+    reparse_window(
+        doc,
+        old_edit,
+        new_edit,
+        new_len,
+        line_of_byte,
+        slice,
+        Window {
+            limit: max_window_bytes,
+            editing: true,
+        },
+    )
+}
+
+fn reparse_window(
+    doc: &mut Markdown,
+    old_edit: Range<usize>,
+    new_edit: Range<usize>,
+    new_len: usize,
+    line_of_byte: impl Fn(usize) -> usize,
+    slice: impl Fn(Range<usize>) -> String,
+    window: Window,
+) -> bool {
+    // 临时拆开的围栏可能一直延伸到文末，不能只替换新光标附近的块。
+    if doc.has_transient_blocks {
+        return false;
+    }
     if reparse_list_items_local(
         doc,
         old_edit.clone(),
         new_edit.clone(),
         new_len,
         &slice,
-        max_window_bytes,
+        window.limit,
     ) {
         return true;
     }
@@ -752,7 +814,7 @@ pub fn reparse_local_bounded(
         new_len,
         &line_of_byte,
         &slice,
-        max_window_bytes,
+        window,
     ) else {
         return false;
     };
@@ -770,6 +832,7 @@ pub fn reparse_local_bounded(
         local,
     } = plan;
     let local_len = local.blocks.len();
+    doc.has_transient_blocks = local.has_transient_blocks;
 
     // 1. 就地替换 blocks 与 hashes（未改动的块零拷贝）。
     if local_len == b1 - b0 {
@@ -891,6 +954,28 @@ pub fn reparse_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_another_block_clears_the_previous_transient_fence() {
+        let old = "```\n\nnext\n\nbody\n\nlast";
+        let new = format!("{old}!");
+        let opts = crate::ParseOptions::default();
+        let mut doc = crate::parse_for_editing(old, opts, 3);
+        assert_ne!(doc.blocks, crate::parse_with_options(old, opts).blocks);
+        let local = reparse_for_editing(
+            &mut doc,
+            old.len()..old.len(),
+            old.len()..new.len(),
+            new.len(),
+            |at| new[..at].matches('\n').count(),
+            |range| new[range].to_owned(),
+            65536,
+        );
+        if !local {
+            doc = crate::parse_for_editing(&new, opts, new.len());
+        }
+        assert_eq!(doc, crate::parse_with_options(&new, opts));
+    }
 
     #[test]
     fn list_item_updates_preserve_nested_code_table_and_task_offsets() {

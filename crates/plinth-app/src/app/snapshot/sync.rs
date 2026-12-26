@@ -7,7 +7,9 @@ use plinth_editor::{Changes, Command};
 use web_time::{Duration, SystemTime};
 
 use super::*;
+#[cfg(feature = "experimental-modules")]
 use crate::app::NoticeKind;
+#[cfg(feature = "experimental-modules")]
 use crate::app::sync::validate_sync_binding;
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -23,6 +25,41 @@ fn touch_later(path: &Path) {
         .unwrap();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn workspace_sync_entries_require_an_experimental_build() {
+    use crate::keymap::Action;
+    use crate::layout::{DesktopSetting, Setting};
+
+    let enabled = cfg!(feature = "experimental-modules");
+    // 旧快捷键使用命令 ID，还原动作时也必须遵守构建边界。
+    assert_eq!(Action::from_id("syncWorkspace").is_some(), enabled);
+    let app = blank_app(false);
+    for setting in [
+        Setting::Desktop(DesktopSetting::SyncNow),
+        Setting::Desktop(DesktopSetting::SyncProfilesFile),
+        Setting::SyncProfileForm,
+        Setting::SyncFormSave,
+        Setting::SyncFormRemove,
+    ] {
+        assert_eq!(
+            app.settings_button_spec(setting).is_some(),
+            enabled,
+            "{setting:?}"
+        );
+    }
+    // 常用目录、系统云盘与本地文件冲突处理独立于远端同步。
+    assert!(
+        app.settings_button_spec(Setting::Desktop(DesktopSetting::SyncAddFolder))
+            .is_some()
+    );
+    assert!(
+        app.settings_copy_text(Setting::SyncStatusOverview)
+            .is_some()
+    );
+}
+
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn double_sync_guard_blocks_system_cloud_folders() {
     let dir = temp_dir("guard");
@@ -174,12 +211,15 @@ fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
     std::fs::write(&target, "# Keep\n").unwrap();
     let mut app = app_with(&dir, false);
 
-    app.tasks.syncing = true;
-    app.sync_active_workspace();
-    assert_eq!(
-        app.status.message.as_deref(),
-        Some(plinth_i18n::t!("sync-in-progress"))
-    );
+    #[cfg(feature = "experimental-modules")]
+    {
+        app.tasks.syncing = true;
+        app.sync_active_workspace();
+        assert_eq!(
+            app.status.message.as_deref(),
+            Some(plinth_i18n::t!("sync-in-progress"))
+        );
+    }
 
     app.tasks.importing = true;
     app.finish_import(ImportFormat::Auto, dir.clone());
@@ -204,6 +244,7 @@ fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn io_policy_private_state_is_refused_before_binding_even_before_first_copy() {
     let state = plinth_config::files::state_dir().unwrap();

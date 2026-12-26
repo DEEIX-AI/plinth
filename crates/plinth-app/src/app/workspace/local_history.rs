@@ -218,7 +218,16 @@ pub(super) fn store_snapshot(
 }
 
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
+#[cfg(test)]
 pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapshot> {
+    local_snapshots(root, doc_path, &Default::default())
+}
+
+fn local_snapshots(
+    root: &Path,
+    doc_path: &Path,
+    seen_hashes: &std::collections::HashSet<String>,
+) -> Vec<HistorySnapshot> {
     let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
     collect_snap_files(&dir)
         .unwrap_or_default()
@@ -226,6 +235,9 @@ pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapsho
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
             let bytes = plinth_backend::fs::read(&path).ok()?;
+            if !seen_hashes.is_empty() && seen_hashes.contains(&plinth_config::sha256_hex(&bytes)) {
+                return None;
+            }
             Some(HistorySnapshot {
                 timestamp_ms,
                 size_bytes: bytes.len() as u64,
@@ -320,52 +332,47 @@ impl App {
         let mut entries = Vec::new();
         let mut seen_hashes = std::collections::HashSet::new();
 
-        if let Some(ws_root) = self.workspace_folder_of(&path).as_deref() {
-            let layout = plinth_config::WorkspaceLayout::new(ws_root);
+        let mut incomplete = false;
+        if let Some(ws_root) = self.workspace_folder_of(&path) {
+            let layout = plinth_config::WorkspaceLayout::new(&ws_root);
             if let Some(rel) = layout.normalize_relative(&path) {
                 let human_label = plinth_i18n::t!("workspace-history-author-human");
                 let ext_label = plinth_i18n::t!("workspace-history-author-external");
-                for ev in plinth_config::WorkspaceHistory::file_events(&layout, &rel) {
-                    let Some(hash) = ev.after_blob.clone() else {
-                        continue;
-                    };
-                    let Some(text) = plinth_config::WorkspaceHistory::read_blob(&layout, &hash)
-                    else {
-                        continue;
-                    };
-                    seen_hashes.insert(hash.clone());
-                    let bytes = text.as_bytes();
-                    entries.push(HistorySnapshot {
-                        timestamp_ms: ev.ts,
-                        size_bytes: bytes.len() as u64,
-                        path: path.clone(),
-                        time_label: format_timestamp(ev.ts),
-                        size_label: format_size(bytes.len() as u64),
-                        preview: preview_snippet(bytes),
-                        author_label: Some(ev.display_author(human_label, ext_label)),
-                        blob_hash: Some(hash),
-                        workspace_root: Some(ws_root.to_path_buf()),
-                    });
-                }
+                incomplete = plinth_config::WorkspaceHistory::visit_file_versions(
+                    &layout,
+                    &rel,
+                    |ev, text| {
+                        seen_hashes.extend(ev.after_blob.clone());
+                        entries.push(HistorySnapshot {
+                            timestamp_ms: ev.ts,
+                            size_bytes: text.len() as u64,
+                            path: path.clone(),
+                            time_label: format_timestamp(ev.ts),
+                            size_label: format_size(text.len() as u64),
+                            preview: preview_snippet(text.as_bytes()),
+                            author_label: Some(ev.display_author(human_label, ext_label)),
+                            blob_hash: ev.after_blob.clone(),
+                            workspace_root: Some(ws_root.clone()),
+                        });
+                    },
+                )
+                .is_err();
             }
         }
 
-        let legacy = self
-            .local_history_root()
-            .map_or_else(Vec::new, |root| list_snapshots(&root, &path));
-        for item in legacy {
-            if !seen_hashes.is_empty()
-                && let Ok(bytes) = plinth_backend::fs::read(&item.path)
-                && seen_hashes.contains(&plinth_config::sha256_hex(&bytes))
-            {
-                continue;
-            }
-            entries.push(item);
+        if let Some(root) = self.local_history_root() {
+            entries.extend(local_snapshots(&root, &path, &seen_hashes));
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
 
         self.enter_picker(crate::app::workspace::picker::PickerMode::History(entries));
         self.picker_refresh();
+        if incomplete {
+            self.notify(
+                NoticeKind::Warning,
+                plinth_i18n::t!("workspace-legacy-history-incomplete"),
+            );
+        }
         self.relayout();
         self.reset_blink();
         self.request_redraw();
@@ -415,6 +422,10 @@ impl App {
             return;
         };
         let Some(content) = read_snapshot(&entry) else {
+            self.notify(
+                NoticeKind::Warning,
+                plinth_i18n::t!("workspace-local-history-read-failed"),
+            );
             return;
         };
         self.close_picker();

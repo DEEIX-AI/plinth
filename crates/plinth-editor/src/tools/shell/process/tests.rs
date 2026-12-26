@@ -99,3 +99,24 @@ fn cancel_stops_a_running_program() {
     );
     assert!(matches!(result, Err(RunError::Cancelled)), "{result:?}");
 }
+
+#[test]
+fn incomplete_output_is_not_a_successful_file_list() {
+    struct FailedPipe;
+    impl Read for FailedPipe {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("pipe failed"))
+        }
+    }
+
+    let pipe = b"notes.md\0".as_slice().chain(FailedPipe);
+    let result = read_capped(pipe, None, 1024);
+    assert!(matches!(result, Err(RunError::Spawn(error)) if error.kind() == io::ErrorKind::Other));
+}
+
+#[test]
+fn capture_local_respects_the_callers_stdout_limit() {
+    let capture = |limit| capture_local(&mut sh("printf abc"), Duration::from_secs(5), limit);
+    assert_eq!(capture(3).unwrap().stdout, b"abc");
+    assert!(matches!(capture(2), Err(RunError::TooLarge)));
+}

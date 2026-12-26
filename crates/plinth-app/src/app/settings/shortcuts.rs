@@ -95,7 +95,7 @@ impl App {
     pub(in crate::app) fn change_shortcuts(&mut self, change: impl FnOnce(&mut Custom)) {
         let (mut custom, _) = Custom::from_config(&self.config.shortcuts);
         change(&mut custom);
-        self.config.shortcuts = custom.to_config(Os::CURRENT);
+        custom.write_config(Os::CURRENT, &mut self.config.shortcuts);
         self.save_config();
         self.reinstall_keymap();
     }
@@ -307,7 +307,9 @@ impl App {
 
     /// 恢复全部命令的默认快捷键。
     pub(in crate::app) fn reset_all_shortcuts(&mut self) {
-        self.change_shortcuts(|custom| *custom = Custom::default());
+        self.config.shortcuts.clear();
+        self.save_config();
+        self.reinstall_keymap();
     }
 
     /// 暂停（`on` 为真）或恢复 macOS 菜单栏中的快捷键，使按键送到窗口。

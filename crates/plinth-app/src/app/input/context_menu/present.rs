@@ -395,6 +395,18 @@ impl App {
                 self.extend_default_file_location_desktop(&mut entries);
                 entries
             }
+            MenuTarget::ImageHosts => {
+                let (_, count) = self.host_menu();
+                let mut items: Vec<_> = (0..count)
+                    .map(|i| MenuEntry::Item(MenuCommand::ImageHost(i), true))
+                    .collect();
+                items.push(MenuEntry::Separator);
+                let providers = (0..crate::app::image_hosts::Provider::ALL.len())
+                    .map(|i| MenuEntry::Item(MenuCommand::ImageHost(count + i), true))
+                    .collect();
+                items.push(MenuEntry::Submenu(t!("host-add").into(), None, providers));
+                items
+            }
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
@@ -494,6 +506,9 @@ impl App {
                 }
             }
             if image {
+                if self.local_upload_target().is_some() {
+                    menu.push(MenuEntry::Item(MenuCommand::UploadImage, true));
+                }
                 use crate::app::preview::markdown::resize::PRESETS;
                 let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
                 menu.push(MenuEntry::Submenu(
@@ -903,6 +918,9 @@ impl App {
             MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
+            MenuTarget::ImageHosts => {
+                Some(Setting::ImageHost(crate::app::image_hosts::Field::Profile))
+            }
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
@@ -979,6 +997,7 @@ impl App {
                 | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
+                | MenuTarget::ImageHosts
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder

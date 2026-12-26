@@ -72,6 +72,16 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
     }
 }
 
+impl Setting {
+    pub(super) fn is_upload_child(self) -> bool {
+        matches!(self, Setting::ImageHost(_)) || desktop::UPLOAD_SETTINGS.contains(&self)
+    }
+
+    pub(crate) fn upload_switch() -> Option<Self> {
+        desktop::UPLOAD_SETTINGS.first().copied()
+    }
+}
+
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
     pub const ALL: [SettingsPage; 13] = [
@@ -201,10 +211,13 @@ impl SettingsPage {
                         Setting::ImageDetails,
                     ],
                 ),
-                group(
-                    t!("settings-section-remote-images"),
-                    vec![Setting::RemoteImages, Setting::ImageLocalizeRemote],
-                ),
+                group(t!("settings-section-remote-images"), {
+                    let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
+                    if Setting::upload_switch().is_some() {
+                        items.push(Setting::ImageUploads);
+                    }
+                    items
+                }),
             ],
             SettingsPage::Workspaces => workspaces_sections(macos),
             SettingsPage::ImportExport => self.import_export_sections(),
@@ -689,6 +702,27 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ),
             ]
         }
+        Setting::ImageUploads => {
+            use crate::app::image_hosts::Field;
+            use Setting::ImageHost;
+            let &[switch, port, test] = desktop::UPLOAD_SETTINGS else {
+                return Vec::new();
+            };
+            let mut connection = vec![ImageHost(Field::Edit), ImageHost(Field::Name), port];
+            connection.extend(Field::CONNECTION.map(ImageHost));
+            vec![
+                group(
+                    None,
+                    vec![switch, ImageHost(Field::Profile), ImageHost(Field::Auto)],
+                ),
+                group(None, connection),
+                group(None, vec![test]),
+                group(
+                    None,
+                    vec![ImageHost(Field::Forget), ImageHost(Field::Remove)],
+                ),
+            ]
+        }
         Setting::ImageDetails => vec![
             group(None, vec![Setting::ImageName]),
             group(
@@ -730,6 +764,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ],
             ),
         ],
+        #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
         Setting::SyncProfileForm => vec![
             group(
                 t!("settings-section-sync-form-channel"),
@@ -911,6 +946,15 @@ mod tests {
                 "Remote Sync section must not appear when empty in default builds"
             );
         }
+        assert!(subpage_sections(Setting::SyncProfileForm).is_empty());
+        assert_eq!(
+            Setting::SyncConflictPolicy.page(),
+            Some(SettingsPage::Workspaces)
+        );
+        assert_eq!(
+            Setting::SyncStatusOverview.page(),
+            Some(SettingsPage::Workspaces)
+        );
         assert_eq!(Setting::SyncProfileForm.page(), None);
         assert_eq!(Setting::SyncFormEnabled.page(), None);
     }
@@ -973,6 +1017,22 @@ mod desktop {
     use super::super::DesktopSetting;
     use super::{Section, Setting, beta_group, group};
     use plinth_i18n::t;
+
+    pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
+        Setting::Desktop(DesktopSetting::ImageUpload),
+        Setting::Desktop(DesktopSetting::ImageUploadPort),
+        Setting::Desktop(DesktopSetting::TestImageUpload),
+    ];
+
+    impl Setting {
+        pub(crate) fn is_image_upload_switch(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUpload)
+        }
+
+        pub(crate) fn is_image_upload_port(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUploadPort)
+        }
+    }
 
     pub(super) fn os_section(macos: bool) -> Option<Section> {
         let mut os = Vec::new();
@@ -1067,6 +1127,17 @@ mod desktop {
 #[cfg(target_arch = "wasm32")]
 mod desktop {
     use super::{Section, Setting};
+
+    pub(super) const UPLOAD_SETTINGS: &[Setting] = &[];
+
+    impl Setting {
+        pub(crate) fn is_image_upload_switch(self) -> bool {
+            false
+        }
+        pub(crate) fn is_image_upload_port(self) -> bool {
+            false
+        }
+    }
 
     pub(super) fn os_section(_macos: bool) -> Option<Section> {
         None

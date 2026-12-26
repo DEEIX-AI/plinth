@@ -37,6 +37,101 @@ pub use target::Target;
 #[cfg(windows)]
 pub use windows_job::WindowsJob;
 
+/// Directory reserved for Plinth workspace metadata on every supported host.
+pub const WORKSPACE_DIR: &str = ".plinth";
+
+/// Classify the first reserved directory. Nested workspaces can have their own
+/// settings, but a second .plinth inside private data can never make it public.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceMetadata {
+    /// The reserved directory itself.
+    Root,
+    /// Direct config.json file.
+    Config,
+    /// Direct .gitignore file.
+    Ignore,
+    /// Legacy history events and objects.
+    History,
+    /// Retired attribution records.
+    Attribution,
+    /// Retired note baselines.
+    Baselines,
+    /// Legacy configuration backup.
+    Backup,
+    /// Potential user attachment, subject to file and format checks.
+    LegacyAsset,
+    /// Unknown or nested private content.
+    Other,
+}
+
+fn metadata_name(name: &std::ffi::OsStr) -> bool {
+    name.eq_ignore_ascii_case(std::ffi::OsStr::new(WORKSPACE_DIR))
+}
+
+/// Pure component check for scans. Check resolved paths separately when following links.
+pub fn is_workspace_metadata(path: &std::path::Path) -> bool {
+    path.iter().any(metadata_name)
+}
+
+impl WorkspaceMetadata {
+    /// This classifies names only. It never authorizes reading an attachment.
+    pub fn classify(path: &std::path::Path) -> Option<Self> {
+        let mut parts = path.iter();
+        parts.find(|name| metadata_name(name))?;
+        let Some(first) = parts.next() else {
+            return Some(Self::Root);
+        };
+        let next = parts.next();
+        Some(match (first.to_str(), next) {
+            (Some("config.json"), None) => Self::Config,
+            (Some(".gitignore"), None) => Self::Ignore,
+            (Some("config.json.bak"), None) => Self::Backup,
+            (Some("history"), _) => Self::History,
+            (Some("attribution"), _) => Self::Attribution,
+            (Some("cache"), Some(part)) if part == "baselines" => Self::Baselines,
+            (Some("assets"), Some(part))
+                if std::iter::once(part)
+                    .chain(parts)
+                    .all(|p| p != ".." && !metadata_name(p)) =>
+            {
+                Self::LegacyAsset
+            }
+            _ => Self::Other,
+        })
+    }
+
+    /// Only direct, shared settings can be transferred as files.
+    pub fn shared(self) -> bool {
+        matches!(self, Self::Config | Self::Ignore)
+    }
+}
+
+#[test]
+fn metadata_classification_never_reopens_a_private_subtree() {
+    use WorkspaceMetadata as Kind;
+    for (path, kind) in [
+        ("a/.PLINTH/config.json", Kind::Config),
+        (".plinth/assets/sub/old.png", Kind::LegacyAsset),
+        (".plinth/assets/.plinth/config.json", Kind::Other),
+        (".plinth/history/.plinth/config.json", Kind::History),
+        (".plinth/config.json/other", Kind::Other),
+        (".plinth/unknown", Kind::Other),
+    ] {
+        assert_eq!(Kind::classify(std::path::Path::new(path)), Some(kind));
+    }
+}
+
+#[test]
+fn metadata_is_a_complete_component_at_any_depth() {
+    use std::path::Path;
+    for name in [".plinth", "a/.PLINTH/cache", ".Plinth/../outside"] {
+        assert!(is_workspace_metadata(Path::new(name)));
+    }
+    for name in ["notes.plinth", ".plinth-copy", "a/.other/b"] {
+        assert!(!is_workspace_metadata(Path::new(name)));
+    }
+}
+
 /// Web 构建的路径只指向内存文件系统，没有远端主机挂载。
 #[cfg(target_arch = "wasm32")]
 pub fn is_remote(_path: &std::path::Path) -> bool {

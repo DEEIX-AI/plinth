@@ -163,15 +163,28 @@ impl App {
         self.request_redraw();
     }
 
-    pub(crate) fn theme_studio_set_tab(&mut self, tab: ThemeStudioTab) {
-        self.theme_studio_cancel_field();
-        let should_sync = self
+    /// 切页、工具栏操作和保存都要先接收手写源码。解析失败时保留编辑器和错误提示，
+    /// 由用户修正或显式从工作室还原。
+    fn theme_studio_commit_pending_source(&mut self) -> bool {
+        if !self
             .settings
             .theme_studio()
-            .is_some_and(|s| s.tab == ThemeStudioTab::Source && s.source_dirty);
-        if should_sync && tab != ThemeStudioTab::Source {
-            let _ = self.theme_studio_apply_source_internal(false);
+            .is_some_and(|studio| studio.source_dirty)
+        {
+            return true;
         }
+        if self.theme_studio_apply_source_internal(false) {
+            return true;
+        }
+        self.focus = Focus::ThemeStudioSource;
+        false
+    }
+
+    pub(crate) fn theme_studio_set_tab(&mut self, tab: ThemeStudioTab) {
+        if tab != ThemeStudioTab::Source && !self.theme_studio_commit_pending_source() {
+            return;
+        }
+        self.theme_studio_cancel_field();
         if let Some(studio) = self.settings.theme_studio_mut() {
             studio.tab = tab;
             studio.color_picker = None;
@@ -356,6 +369,9 @@ impl App {
     }
 
     pub(crate) fn theme_studio_shuffle(&mut self) {
+        if !self.theme_studio_commit_pending_source() {
+            return;
+        }
         self.theme_studio_cancel_field();
         let seed = self.next_studio_seed();
         self.with_studio_font_candidates(|studio, candidates| {
@@ -386,6 +402,9 @@ impl App {
     }
 
     pub(crate) fn theme_studio_apply_builtin(&mut self, index: usize) {
+        if !self.theme_studio_commit_pending_source() {
+            return;
+        }
         self.theme_studio_cancel_field();
         let Some(dark) = self.settings.theme_studio().map(|s| s.draft.dark) else {
             return;
@@ -415,6 +434,9 @@ impl App {
 
     /// 切换主题极性（浅色 / 深色），若已在目标极性则不重置当前草稿。
     pub(crate) fn theme_studio_set_polarity(&mut self, dark: bool) {
+        if !self.theme_studio_commit_pending_source() {
+            return;
+        }
         self.theme_studio_cancel_field();
         let changed = if let Some(studio) = self.settings.theme_studio_mut() {
             if studio.draft.dark == dark {
@@ -898,12 +920,7 @@ impl App {
 
     pub(crate) fn theme_studio_save(&mut self) {
         use crate::app::NoticeKind;
-        if self
-            .settings
-            .theme_studio()
-            .is_some_and(|s| s.tab == ThemeStudioTab::Source && s.source_dirty)
-            && !self.theme_studio_apply_source_internal(false)
-        {
+        if !self.theme_studio_commit_pending_source() {
             return;
         }
         let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {
@@ -948,12 +965,7 @@ impl App {
 
     pub(crate) fn theme_studio_open_in_editor(&mut self) {
         use crate::app::NoticeKind;
-        if self
-            .settings
-            .theme_studio()
-            .is_some_and(|s| s.tab == ThemeStudioTab::Source && s.source_dirty)
-            && !self.theme_studio_apply_source_internal(false)
-        {
+        if !self.theme_studio_commit_pending_source() {
             return;
         }
         let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {

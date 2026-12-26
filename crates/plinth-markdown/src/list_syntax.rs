@@ -162,16 +162,13 @@ impl ParsedListLine<'_> {
     pub fn content_col(&self) -> usize {
         let quote_cols = indent_columns(self.quote);
         let indent_end = advance_columns(quote_cols, self.indent);
-        let marker_end = indent_end + self.bullet.len();
-        let gap_end = advance_columns(marker_end, self.gap);
-        let gap_cols = gap_end - marker_end;
-        let empty = self.task.is_none() && self.rest.trim().is_empty();
-        let abs = if !empty && (1..=4).contains(&gap_cols) {
-            gap_end
-        } else {
-            marker_end + 1
-        };
-        abs.saturating_sub(quote_cols)
+        content_column(
+            indent_end,
+            self.bullet.len(),
+            self.gap,
+            self.task.is_none() && self.rest.trim().is_empty(),
+        )
+        .saturating_sub(quote_cols)
     }
 
     /// 是否为有序列表项。

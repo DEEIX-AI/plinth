@@ -566,7 +566,7 @@ pub fn format_local_datetime_minutes(secs: i64) -> String {
 }
 
 #[allow(dead_code, reason = "retained for cross-platform or future callers")]
-fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+pub(crate) fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let hour = (rem / 3600) as i32;

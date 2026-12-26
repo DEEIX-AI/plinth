@@ -860,6 +860,24 @@ impl Config {
         IMAGE_PATH_STYLE_FIELD,
         ESCAPE_IMAGE_URL_FIELD,
         LOCALIZE_REMOTE_IMAGES_FIELD,
+        bool_field!("imageUpload", markdown_image_upload),
+        Field {
+            key: "imageUploadPort",
+            read: |config, value, name, problems| {
+                config.markdown_image_upload_port = value
+                    .as_number()
+                    .filter(|n| (1.0..=65535.0).contains(n) && n.fract() == 0.0)
+                    .map(|n| n as u16);
+                if config.markdown_image_upload_port.is_none() {
+                    problems.push(t!("config-image-upload-port-invalid", name = name));
+                }
+            },
+            write: |config| {
+                config
+                    .markdown_image_upload_port
+                    .map(|port| Json::Number(f64::from(port)))
+            },
+        },
         DROP_FILE_ACTION_FIELD,
         enum_field!("textWidth", markdown_text_width, TextWidth, |name| t!(
             "config-text-width-invalid",

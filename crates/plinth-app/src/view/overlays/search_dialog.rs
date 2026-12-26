@@ -845,7 +845,7 @@ fn draw_list_empty_state(
     }
     let mut y = (list.y + list.h * 0.42 - stack_h * 0.5).max(list.y + 12.0);
     let badge = Rect::new((cx - icon_box * 0.5).round(), y.round(), icon_box, icon_box);
-    frame.rect_clipped(badge, p.popup_ui.divider.alpha(0.75), 12.0, list);
+    frame.rect_clipped(badge, p.popup_ui.divider, 12.0, list);
     frame.rect_clipped(
         badge.inset(1.0, 1.0),
         p.text.alpha(if p.dark { 0.055 } else { 0.04 }),

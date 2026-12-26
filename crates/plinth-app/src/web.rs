@@ -574,5 +574,5 @@ where
 
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "experimental-modules", not(target_arch = "wasm32")))]
 pub(crate) use tests::http::serve;

@@ -21,6 +21,7 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         pending_drop_point: None,
         project_image_folder: None,
         project_markdown: Default::default(),
+        project_warning: None,
         name_input: None,
         global: GlobalSearch::default(),
         outline: OutlineState::default(),
@@ -141,10 +142,12 @@ impl App {
                 export_presets: plinth_config::ExportPresets::defaults(),
                 #[cfg(not(any(test, target_arch = "wasm32")))]
                 export_presets: plinth_config::ExportPresets::load(),
-                #[cfg(any(test, target_arch = "wasm32"))]
-                sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
-                #[cfg(not(any(test, target_arch = "wasm32")))]
-                sync_profiles: plinth_config::sync::SyncProfiles::load(),
+                #[cfg(feature = "experimental-modules")]
+                sync_profiles: if cfg!(any(test, target_arch = "wasm32")) {
+                    plinth_config::sync::SyncProfiles::defaults()
+                } else {
+                    plinth_config::sync::SyncProfiles::load()
+                },
                 #[cfg(any(test, target_arch = "wasm32"))]
                 workspaces: plinth_config::WorkspaceRegistry::default(),
                 #[cfg(not(any(test, target_arch = "wasm32")))]

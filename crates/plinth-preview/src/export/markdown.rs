@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 
 use plinth_core::percent::encode_link_path;
 
-use super::{MAX_EXPORT_ASSET_BYTES, resolve_local_asset};
+use super::resolve_local_asset;
 use crate::links::{
     WikiNames, WikiResult, normalize_path, path_to_posix, relative_path, wiki_path, with_md_ext,
 };
-use crate::markdown::properties::{self, Header};
 use crate::note_links::ReferenceKind;
 
 /// 洁净标准 Markdown 导出选项。
@@ -27,6 +26,31 @@ pub struct MarkdownExportOptions<'a> {
     pub assets_dir_name: &'a str,
 }
 
+/// 写入暂存目录时，双链仍以最终文件的父目录为基准。
+pub struct MarkdownDestination<'a> {
+    options: &'a MarkdownExportOptions<'a>,
+    link_base: Option<&'a Path>,
+}
+
+impl<'a> From<&'a MarkdownExportOptions<'a>> for MarkdownDestination<'a> {
+    fn from(options: &'a MarkdownExportOptions<'a>) -> Self {
+        Self {
+            options,
+            link_base: None,
+        }
+    }
+}
+
+impl MarkdownExportOptions<'_> {
+    /// 按最终输出路径计算相对链接，允许写入时先使用单独的暂存目录。
+    pub fn relative_to<'a>(&'a self, target: &'a Path) -> MarkdownDestination<'a> {
+        MarkdownDestination {
+            options: self,
+            link_base: target.parent(),
+        }
+    }
+}
+
 /// 洁净标准 Markdown 打包产物。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MarkdownBundleResult {
@@ -34,6 +58,8 @@ pub struct MarkdownBundleResult {
     pub markdown: String,
     /// 须复制到输出目录旁边的本地资源 `(相对目标路径, 源路径)`。
     pub copied_assets: Vec<(String, PathBuf)>,
+    /// A referenced private file was blocked. Do not publish this bundle.
+    pub blocked_metadata: bool,
     /// 已重写的双链/图片引用次数。
     pub rewritten_links: usize,
 }
@@ -46,6 +72,7 @@ struct BundleState<'a> {
     copied_assets: Vec<(String, PathBuf)>,
     /// 第 1 步由 `![[WikiEmbed]]` 改写生成的编码后相对路径，供第 2 步跳过避免二次重复打包。
     staged_wiki_links: HashSet<String>,
+    blocked_metadata: bool,
     rewritten_links: usize,
 }
 
@@ -160,16 +187,15 @@ pub fn bundle_markdown(source: &str, options: &MarkdownExportOptions<'_>) -> Mar
     bundle_markdown_with_output(source, options, None)
 }
 
-fn bundle_markdown_with_output(
+fn bundle_markdown_with_output<'a>(
     source: &str,
-    options: &MarkdownExportOptions<'_>,
+    destination: impl Into<MarkdownDestination<'a>>,
     output_dir: Option<&Path>,
 ) -> MarkdownBundleResult {
+    let MarkdownDestination { options, link_base } = destination.into();
+    let output_dir = link_base.or(output_dir);
     let body = if options.strip_front_matter {
-        match properties::header(source) {
-            Header::Valid { end, .. } => source.get(end..).unwrap_or(""),
-            Header::Absent | Header::Unsupported => source,
-        }
+        super::split_front_matter(source).1
     } else {
         source
     };
@@ -181,6 +207,7 @@ fn bundle_markdown_with_output(
         used_assets: HashSet::new(),
         copied_assets: Vec::new(),
         staged_wiki_links: HashSet::new(),
+        blocked_metadata: false,
         rewritten_links: 0,
     };
 
@@ -193,6 +220,7 @@ fn bundle_markdown_with_output(
     MarkdownBundleResult {
         markdown: final_md,
         copied_assets: state.copied_assets,
+        blocked_metadata: state.blocked_metadata,
         rewritten_links: state.rewritten_links,
     }
 }
@@ -202,37 +230,16 @@ fn bundle_markdown_with_output(
 /// # Errors
 ///
 /// 创建目标目录、读取引用图片或写出文件失败时返回 `std::io::Error`。
-pub fn write_markdown_bundle(
+pub fn write_markdown_bundle<'a>(
     source: &str,
     out_path: &Path,
-    options: &MarkdownExportOptions<'_>,
+    options: impl Into<MarkdownDestination<'a>>,
 ) -> std::io::Result<MarkdownBundleResult> {
-    let mut result = bundle_markdown_with_output(source, options, out_path.parent());
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        plinth_backend::fs::create_dir_all(parent)?;
+    let result = bundle_markdown_with_output(source, options, out_path.parent());
+    if result.blocked_metadata {
+        return Err(super::private_asset_error());
     }
-    plinth_backend::fs::write(out_path, result.markdown.as_bytes())?;
-    let parent = out_path.parent().unwrap_or_else(|| Path::new(""));
-    let mut written_assets = Vec::with_capacity(result.copied_assets.len());
-    for (rel, src) in result.copied_assets {
-        let meta = plinth_backend::fs::metadata(&src)?;
-        if !meta.is_file() || meta.cloud_placeholder || meta.len > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        let dest = parent.join(&rel);
-        if let Some(dir) = dest.parent() {
-            plinth_backend::fs::create_dir_all(dir)?;
-        }
-        let bytes = plinth_backend::fs::read(&src)?;
-        if bytes.len() as u64 > MAX_EXPORT_ASSET_BYTES {
-            continue;
-        }
-        plinth_backend::fs::write(&dest, &bytes)?;
-        written_assets.push((rel, src));
-    }
-    result.copied_assets = written_assets;
+    super::write_bundle(out_path, result.markdown.as_bytes(), &result.copied_assets)?;
     Ok(result)
 }
 
@@ -301,6 +308,7 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                             state.options.source_dir,
                             state.options.workspace_root,
                             target,
+                            &mut state.blocked_metadata,
                         ) {
                             let rel = stage_asset(
                                 &asset,
@@ -427,9 +435,12 @@ fn rewrite_line_markdown_images(
                     let trimmed_url = url_part.trim_start_matches("./");
                     if state.staged_wiki_links.contains(trimmed_url) {
                         out.push_str(&line[i..i + 2 + bracket_end + 2 + paren_end + 1]);
-                    } else if let Some(asset) =
-                        resolve_local_asset(Some(base_dir), state.options.workspace_root, url_part)
-                    {
+                    } else if let Some(asset) = resolve_local_asset(
+                        Some(base_dir),
+                        state.options.workspace_root,
+                        url_part,
+                        &mut state.blocked_metadata,
+                    ) {
                         let rel = stage_asset(
                             &asset,
                             state.options.assets_dir_name,
@@ -483,28 +494,7 @@ fn stage_asset(
     if let Some((existing_rel, _)) = copied_assets.iter().find(|(_, p)| p == asset) {
         return existing_rel.clone();
     }
-    let stem = asset
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("asset");
-    let ext = asset
-        .extension()
-        .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty());
-    let mut n = 1usize;
-    let filename = loop {
-        let candidate = match (n, ext) {
-            (1, Some(ext)) => format!("{stem}.{ext}"),
-            (1, None) => stem.to_owned(),
-            (k, Some(ext)) => format!("{stem}-{k}.{ext}"),
-            (k, None) => format!("{stem}-{k}"),
-        };
-        if used_assets.insert(candidate.clone()) {
-            break candidate;
-        }
-        n += 1;
-    };
+    let filename = super::unique_asset_name(asset, used_assets, "asset");
     let rel = format!("{assets_dir}/{filename}");
     copied_assets.push((rel.clone(), asset.to_path_buf()));
     rel

@@ -82,6 +82,9 @@ const DEPENDENCY_DEPTH: usize = 2;
 /// 返回 `dir` 下 [`DEPENDENCY_DEPTH`] 层以内的依赖目录，按路径排序；不进依赖目录和隐藏的目录
 /// （[`HIDDEN`](crate::workspace::tree::HIDDEN)）里找，不跟随符号链接。
 pub(crate) fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
+    if plinth_backend::is_workspace_metadata(dir) {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut level = vec![dir.to_path_buf()];
     for _ in 0..DEPENDENCY_DEPTH {
@@ -96,7 +99,9 @@ pub(crate) fn dependency_folders(dir: &Path) -> Vec<PathBuf> {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 match name.as_deref() {
                     Some(name) if DEPENDENCY_FOLDERS.contains(&name) => found.push(path),
-                    Some(name) if crate::workspace::tree::HIDDEN.contains(&name) => {}
+                    Some(name)
+                        if crate::workspace::tree::HIDDEN.contains(&name)
+                            || plinth_backend::is_workspace_metadata(&path) => {}
                     Some(_) => next.push(path),
                     None => {}
                 }
@@ -164,6 +169,9 @@ impl Walk {
         #[cfg(target_arch = "wasm32")]
         let paths: Vec<PathBuf> = {
             fn collect_vfs(dir: &Path, out: &mut Vec<PathBuf>, incomplete: &AtomicBool) {
+                if plinth_backend::is_workspace_metadata(dir) {
+                    return;
+                }
                 let Ok(entries) = plinth_backend::fs::read_dir(dir) else {
                     incomplete.store(true, Relaxed);
                     return;
@@ -176,7 +184,9 @@ impl Walk {
                     let Some(name) = entry.name.to_str() else {
                         continue;
                     };
-                    if crate::workspace::tree::HIDDEN.contains(&name) {
+                    if crate::workspace::tree::HIDDEN.contains(&name)
+                        || plinth_backend::is_workspace_metadata(Path::new(name))
+                    {
                         continue;
                     }
                     let path = entry.path();
@@ -325,6 +335,9 @@ impl<'a> Worker<'a> {
     }
 
     fn visit(&mut self, path: &Path) -> WalkState {
+        if matches!(&self.walk.source, Source::Files(_)) && !plinth_search::is_search_target(path) {
+            return WalkState::Continue;
+        }
         if !self.walk.excludes.patterns.is_empty()
             && self
                 .walk

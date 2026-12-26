@@ -1648,9 +1648,25 @@ fn line_boxes_unify_scripts_inline_code_and_isolate_table_cells_and_patches() {
 
         let list_src: String = (1..=70).map(|i| format!("- item {i} x^2^\n")).collect();
         let list_doc = plinth_markdown::parse(&list_src);
-        let orig_raw = Raw::new(Arc::from(list_src.as_str()), 2..14, 14, 6, true, None);
+        let first_end = list_src.find('\n').unwrap() + 1;
+        let orig_raw = Raw::new(
+            Arc::from(list_src.as_str()),
+            2..first_end,
+            first_end,
+            6,
+            true,
+            None,
+        );
         let edited_src = list_src.replacen("- item 1 x^2^\n", "- edited 1 x^2^ tail\n", 1);
-        let edit_raw = Raw::new(Arc::from(edited_src.as_str()), 2..22, 14, 10, true, None);
+        let edited_end = edited_src.find('\n').unwrap() + 1;
+        let edit_raw = Raw::new(
+            Arc::from(edited_src.as_str()),
+            2..edited_end,
+            first_end,
+            10,
+            true,
+            None,
+        );
         let mut patched = cx.layout_block(&list_doc.blocks[0], 400.0, env, Some(&orig_raw));
         assert!(cx.patch_block(
             &mut patched,

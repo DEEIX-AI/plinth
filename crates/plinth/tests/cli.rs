@@ -122,11 +122,122 @@ fn diagnostics_and_registry_do_not_create_state() {
     );
     let help = String::from_utf8(run(root, &["help"], true).stdout).unwrap();
     assert!(help.contains("plinth mv") && !help.contains("hook"));
+    assert!(help.contains("plinth config inspect-workspace"));
     assert!(run(root, &["workspaces"], true).stdout.is_empty());
     run(root, &["workspaces", "unknown"], false);
     run(root, &["open", "missing.md"], false);
     assert!(!root.join(".data/state/workspaces.json").exists());
     assert!(!root.join(".plinth").exists());
+}
+
+#[test]
+fn inspect_workspace_counts_only_metadata_without_opening_a_window_or_writing_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let command = ["config", "inspect-workspace"];
+    let empty = run(root, &command, true);
+    assert!(
+        String::from_utf8(empty.stdout)
+            .unwrap()
+            .contains("total\t0\t0")
+    );
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+
+    let metadata = root.join(".plinth");
+    let files = [
+        ("config.json", "abc"),
+        (".gitignore", "custom"),
+        ("history/objects/12/34.txt", "old"),
+        ("history/events/id.jsonl", "log"),
+        ("attribution/user.json", "mark"),
+        ("cache/baselines/note.txt", "baseline"),
+        ("config.json.bak", "backup"),
+        ("assets/private.png", "picture"),
+    ];
+    for (name, bytes) in files {
+        let file = metadata.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    fs::write(root.join("outside.md"), "ignored").unwrap();
+    let out = run(root, &["--launcher", "config", "inspect-workspace"], true);
+    let report = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        report.lines().collect::<Vec<_>>(),
+        [
+            "kind\tfiles\tbytes",
+            "settings\t2\t9",
+            "history\t2\t6",
+            "attribution\t1\t4",
+            "baselines\t1\t8",
+            "backups\t1\t6",
+            "assets\t1\t7",
+            "other\t0\t0",
+            "total\t8\t40",
+        ]
+    );
+    assert!(
+        !String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("private.png")
+    );
+    for (name, bytes) in files {
+        assert_eq!(fs::read_to_string(metadata.join(name)).unwrap(), bytes);
+    }
+    assert!(!root.join(".data").exists());
+    run(root, &["config", "inspect-workspace", "extra"], false);
+}
+
+#[test]
+fn inspect_workspace_reports_partial_counts_at_the_depth_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let metadata = dir.path().join(".plinth");
+    let deep = metadata.join("a/".repeat(33));
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("file"), "hidden").unwrap();
+    fs::write(metadata.join("config.json"), "ok").unwrap();
+    let out = run(dir.path(), &["config", "inspect-workspace"], false);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!out.stderr.is_empty());
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("total\t1\t2")
+    );
+    assert!(!metadata.join(".gitignore").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn inspect_workspace_skips_links_even_for_the_metadata_directory() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let metadata = root.join(".plinth");
+    let outside = root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("note"), "private").unwrap();
+    symlink(&outside, &metadata).unwrap();
+    let command = ["config", "inspect-workspace"];
+    let out = run(root, &command, false);
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("total\t0\t0")
+    );
+    fs::remove_file(&metadata).unwrap();
+    fs::create_dir(&metadata).unwrap();
+    symlink(&outside, metadata.join("history")).unwrap();
+    symlink(outside.join("note"), metadata.join("config.json")).unwrap();
+    fs::hard_link(outside.join("note"), metadata.join("config.json.bak")).unwrap();
+    let out = run(root, &command, false);
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .contains("total\t0\t0")
+    );
+    assert!(!out.stderr.is_empty());
+    assert!(!root.join(".data").exists());
 }
 
 #[cfg(unix)]

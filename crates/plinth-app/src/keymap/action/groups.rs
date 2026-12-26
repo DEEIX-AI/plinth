@@ -7,6 +7,7 @@ impl Action {
     pub fn group(self) -> Group {
         use Action::*;
         match self {
+            UploadLocalImages | ShowImageUploadResult => Group::Writing,
             MarkdownBold
             | MarkdownItalic
             | MarkdownUnderline
@@ -187,7 +188,6 @@ impl Action {
             | ExportRtf
             | ExportLastSettings
             | OpenExportSettings
-            | SyncWorkspace
             | PageSetup
             | Print
             | CloseTab
@@ -214,6 +214,8 @@ impl Action {
             | RevealActiveFile
             | OpenInTerminal
             | Quit => Group::File,
+            #[cfg(feature = "experimental-modules")]
+            SyncWorkspace => Group::File,
             ShowCommands
             | Settings
             | ReleaseNotes

@@ -17,17 +17,19 @@ pub use process::Cancel;
 /// 捕获无交互本机命令的输出，退出状态交给调用方判断。主进程和两个输出管道共用超时。
 ///
 /// # Errors
-/// 无法启动、超时或输出超限时返回错误。
+/// 无法启动、超时、读取失败、标准输出超过 `stdout_limit` 字节或标准错误超过上限时返回错误。
 #[cfg(not(target_arch = "wasm32"))]
 pub fn capture_local(
     command: &mut Command,
     timeout: web_time::Duration,
+    stdout_limit: usize,
 ) -> std::io::Result<std::process::Output> {
-    let out = process::capture_local(command, timeout).map_err(|error| match error {
-        process::RunError::Spawn(error) => error,
-        process::RunError::Timeout => std::io::ErrorKind::TimedOut.into(),
-        other => std::io::Error::other(other.to_string()),
-    })?;
+    let out =
+        process::capture_local(command, timeout, stdout_limit).map_err(|error| match error {
+            process::RunError::Spawn(error) => error,
+            process::RunError::Timeout => std::io::ErrorKind::TimedOut.into(),
+            other => std::io::Error::other(other.to_string()),
+        })?;
     Ok(std::process::Output {
         status: out.status,
         stdout: out.stdout,

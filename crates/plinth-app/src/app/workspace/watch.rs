@@ -240,11 +240,21 @@ impl App {
             .images
             .evict_paths(changes.rescan, &changes.paths);
         self.sync_documents((!changes.rescan).then_some(changes.paths.as_slice()));
-        if self.editor.root().is_some()
+        // Legacy history, attachments and nested projects cannot change this configuration.
+        if let Some(root) = self.workspace_config_root()
             && (changes.rescan
-                || changes.paths.iter().any(|p| {
-                    p.components()
-                        .any(|c| c.as_os_str() == plinth_config::WORKSPACE_DIR)
+                || changes.paths.iter().any(|path| {
+                    let Ok(relative) = path.strip_prefix(root) else {
+                        return false;
+                    };
+                    let mut parts = relative.iter();
+                    parts.next().is_some_and(|part| {
+                        part.eq_ignore_ascii_case(std::ffi::OsStr::new(
+                            plinth_config::WORKSPACE_DIR,
+                        ))
+                    }) && parts.next().is_none_or(|part| {
+                        part.eq_ignore_ascii_case(std::ffi::OsStr::new("config.json"))
+                    }) && parts.next().is_none()
                 }))
         {
             self.refresh_project_markdown();
@@ -463,13 +473,10 @@ impl App {
                         }
                         DiskSync::Done(DiskChange::Conflict) => {
                             // 用户正在对这两份内容做决定，即使后来的写入变得可合并也不能替换草稿。
-                            if auto_merge_conflict
-                                && comparison.is_none()
-                                && matches!(doc.try_auto_merge_disk(), Ok(AutoMergeOutcome::Merged))
+                            if !auto_merge_conflict
+                                || comparison.is_some()
+                                || !report.try_merge(doc, active == Some(id))
                             {
-                                report.changed = true;
-                                report.auto_merged.push(doc.name().into_owned());
-                            } else {
                                 report.marked = true;
                                 if active != Some(id)
                                     && comparison.is_none_or(|tab| active != Some(tab))
@@ -615,10 +622,27 @@ impl App {
             let names = report
                 .auto_merged
                 .join(plinth_i18n::t!("workspace-list-separator"));
-            self.flash(plinth_i18n::t!(
-                "editor-disk-conflict-auto-merged",
-                names = names
-            ));
+            let message = plinth_i18n::t!("editor-disk-conflict-auto-merged", names = names);
+            // 连续写入时让按钮指向最新一次合并，保留其他操作（例如重试读取）的入口。
+            let can_notify = matches!(
+                self.notice.action,
+                None | Some(NoticeAction::ReviewMerge(_))
+            ) && (self.notice.text.is_none()
+                || matches!(self.notice.kind, NoticeKind::Info | NoticeKind::Done));
+            if let Some(review) = report.review
+                && report.auto_merged.len() == 1
+                && can_notify
+            {
+                self.notify_with(
+                    NoticeKind::Info,
+                    message,
+                    NoticeAction::ReviewMerge(Box::new(review)),
+                );
+            } else if can_notify
+                || (self.status_bar_shown() && !self.settings.standalone && !self.settings.open)
+            {
+                self.flash(message);
+            }
         } else if !report.reloaded.is_empty() {
             let names = report
                 .reloaded
@@ -690,6 +714,8 @@ struct DiskReport {
     reloaded: Vec<String>,
     /// 非重叠修改已自动三方合并的文档名。
     auto_merged: Vec<String>,
+    /// 仅为正在编辑的文档暂留共享快照，主动查看时才计算差异。
+    review: Option<super::compare::MergeReview>,
     /// 标记为冲突的非当前文档名。
     conflicts: Vec<String>,
     /// 外部已从磁盘删除的非当前文档名。
@@ -700,4 +726,32 @@ struct DiskReport {
     changed: bool,
     /// 当前文档的光标跟随到了新的末尾。
     follow: bool,
+}
+
+impl DiskReport {
+    fn try_merge(&mut self, doc: &mut plinth_editor::Document, active: bool) -> bool {
+        let revision = doc.revision;
+        let before = if active {
+            doc.text().rope().cloned()
+        } else {
+            None
+        };
+        if !matches!(doc.try_auto_merge_disk(), Ok(AutoMergeOutcome::Merged)) {
+            return false;
+        }
+        self.marked = true;
+        // 两端已写成相同内容时只需更新磁盘基线，没有可撤销的合并事务。
+        if doc.revision != revision {
+            self.changed = true;
+            self.auto_merged.push(doc.name().into_owned());
+            if let (Some(before), Some(after)) = (before, doc.text().rope()) {
+                self.review = Some(super::compare::MergeReview {
+                    source: doc.save_confirmation(),
+                    before,
+                    after: after.clone(),
+                });
+            }
+        }
+        true
+    }
 }

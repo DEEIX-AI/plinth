@@ -91,10 +91,13 @@ impl App {
                 enabled: self.export_subpage_can_delete(),
                 role: ButtonKind::Destructive,
             }),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncProfileForm => normal(t!("settings-sync-profile-form-btn"), true),
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormSave => {
                 normal(t!("settings-sync-form-save-btn"), self.sync_form_can_edit())
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormRemove => Some(SettingsButtonSpec {
                 label: t!("settings-sync-form-remove-btn"),
                 enabled: self.sync_form_can_edit() && self.sync_form_has_saved_profile(),
@@ -141,7 +144,7 @@ impl App {
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
             Setting::ImageWorkspaceOverride => return self.apply_image_scope(),
-            Setting::ImageLocation | Setting::ImageDetails => {
+            s if s.opens_image_subpage() => {
                 return self.open_image_subpage(setting);
             }
             Setting::ImageBase(location) => return self.choose_image_location(location),
@@ -177,14 +180,17 @@ impl App {
                 self.export_subpage_delete();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncProfileForm => {
                 self.open_sync_subpage();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormSave => {
                 self.sync_form_save();
                 return;
             }
+            #[cfg(feature = "experimental-modules")]
             Setting::SyncFormRemove => {
                 self.sync_form_remove();
                 return;
@@ -294,6 +300,7 @@ impl App {
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
+            Setting::ImageHost(_) => MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,

@@ -12,14 +12,45 @@ pub(crate) fn is_git_repo(root: &Path) -> bool {
     !plinth_backend::is_remote(root) && plinth_backend::fs::exists(root.join(".git"))
 }
 
+const METADATA_PATHS: [&str; 2] = [":(glob,icase)**/.plinth", ":(glob,icase)**/.plinth/**"];
+
+fn check_outgoing_metadata(
+    git: &impl Fn(&[&str]) -> Result<String, String>,
+    base: &str,
+    head: &str,
+) -> Result<(), String> {
+    // Inspect every outgoing tree change, including merge resolutions and files
+    // deleted again before HEAD. A deletion by itself transfers no new contents.
+    let files = git(&[
+        "log",
+        "--full-history",
+        "-m",
+        "--no-renames",
+        "--diff-filter=d",
+        "--format=",
+        "--name-only",
+        "-z",
+        &format!("{base}..{head}"),
+        "--",
+        METADATA_PATHS[0],
+        METADATA_PATHS[1],
+    ])?;
+    if files
+        .split('\0')
+        .any(plinth_config::sync::engine::private_metadata_file)
+    {
+        return Err(t!("sync-git-history-blocked").to_owned());
+    }
+    Ok(())
+}
+
 pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
     let root = plinth_config::files::canonicalize(root).map_err(|e| e.to_string())?;
     let root = root.as_path();
     super::validate_git_binding(root)?;
     let _lock = crate::app::workspace::note_io::acquire_workspace_write_lock(Some(root))?;
     // 即使存在 .git，core.worktree 也可能指向另一个目录。提交和拉取作用于整个仓库。
-    let top = String::from_utf8(run_git(root, &["rev-parse", "--show-toplevel"])?)
-        .map_err(|error| error.to_string())?;
+    let top = run_git(root, &["rev-parse", "--show-toplevel"])?;
     let actual = plinth_config::files::canonicalize(top.trim_end_matches(['\r', '\n']))
         .map_err(|e| e.to_string())?;
     if actual != root {
@@ -38,23 +69,85 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
 
 /// 工作树已经固定。启动命令失败和 Git 正常退出但未找到上游是两种不同结果。
 fn sync_branch(run: impl Fn(&[&str]) -> Result<Output, String>) -> Result<String, String> {
-    let git = |args: &[&str]| checked_stdout(run(args)?);
-    let status = git(&["status", "--porcelain"])?;
-    let had_changes = !status.is_empty();
-    if had_changes {
-        git(&["add", "-A"])?;
-        git(&["commit", "-m", "chore(notes): sync workspace"])?;
-    }
-
-    // 没有上游时 Git 以非零状态退出。启动失败或超时则必须中止，不能误报已同步。
-    let upstream = run(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])?;
+    let git = |args: &[&str]| -> Result<String, String> {
+        let bytes = checked_stdout(run(args)?)?;
+        // 非 UTF-8 文件名也不能让整个元数据列表失效。路径分隔符和 NUL 保持原样。
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    // Git ignores do not cover tracked files or every historical template.
+    // Inspect names only. Never silently unstage the user's own changes.
+    let check_metadata = || -> Result<(), String> {
+        let files = git(&[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            METADATA_PATHS[0],
+            METADATA_PATHS[1],
+        ])?;
+        if files
+            .split('\0')
+            .any(plinth_config::sync::engine::private_metadata_file)
+        {
+            return Err(t!("sync-git-metadata-blocked").to_owned());
+        }
+        Ok(())
+    };
+    check_metadata()?;
+    // 没有上游时 Git 以非零状态退出。启动失败、读取失败、超时或信号终止必须中止同步。
+    let upstream = run(&["rev-parse", "--symbolic-full-name", "@{u}"])?;
     if upstream.status.code().is_none() {
         return Err(upstream.status.to_string());
     }
+    let destination = if upstream.status.success() {
+        let upstream = String::from_utf8(upstream.stdout).map_err(|error| error.to_string())?;
+        // Do not check one branch and then let a default push publish others.
+        let unclear = || t!("sync-git-target-unclear").to_owned();
+        let branch = git(&["symbolic-ref", "HEAD"])?;
+        let target = git(&[
+            "for-each-ref",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+            branch.trim(),
+        ])?;
+        let (remote, reference) = target.trim_end().split_once('\0').ok_or_else(unclear)?;
+        if remote.is_empty()
+            || remote == "."
+            || remote.starts_with('-')
+            || !reference.starts_with("refs/heads/")
+            || git(&["rev-parse", "--symbolic-full-name", "@{push}"])? != upstream
+            || git(&["remote", "get-url", "--all", remote])?
+                != git(&["remote", "get-url", "--push", "--all", remote])?
+        {
+            return Err(unclear());
+        }
+        check_outgoing_metadata(&git, upstream.trim(), "HEAD")?;
+        Some((remote.to_owned(), reference.to_owned()))
+    } else {
+        None
+    };
+    let status = git(&["status", "--porcelain"])?;
+    let had_changes = !status.trim().is_empty();
+    if had_changes {
+        git(&["add", "-A"])?;
+        check_metadata()?;
+        git(&["commit", "-m", "chore(notes): sync workspace"])?;
+    }
 
-    if upstream.status.success() {
+    if let Some((remote, reference)) = destination {
         git(&["pull", "--rebase", "--autostash"])?;
-        git(&["push"])?;
+        check_metadata()?;
+        let head = git(&["rev-parse", "--verify", "HEAD"])?;
+        let base = git(&["rev-parse", "--verify", "@{u}"])?;
+        check_outgoing_metadata(&git, base.trim(), head.trim())?;
+        git(&[
+            "push",
+            "--no-follow-tags",
+            "--",
+            &remote,
+            &format!("{}:{reference}", head.trim()),
+        ])?;
         Ok(t!("sync-git-pushed").to_owned())
     } else if had_changes {
         Ok(t!("sync-git-committed-local").to_owned())
@@ -63,8 +156,8 @@ fn sync_branch(run: impl Fn(&[&str]) -> Result<Output, String>) -> Result<String
     }
 }
 
-fn run_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    checked_stdout(git_output(root, args)?)
+fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
+    String::from_utf8(checked_stdout(git_output(root, args)?)?).map_err(|error| error.to_string())
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<Output, String> {
@@ -86,7 +179,8 @@ fn run_command_with_timeout(
     timeout: Duration,
     program: &str,
 ) -> Result<Output, String> {
-    plinth_editor::shell::capture_local(&mut cmd, timeout).map_err(|error| {
+    const MAX_STDOUT: usize = 16 << 20;
+    plinth_editor::shell::capture_local(&mut cmd, timeout, MAX_STDOUT).map_err(|error| {
         if error.kind() == std::io::ErrorKind::TimedOut {
             format!("{program} timed out after {timeout:?}")
         } else {
@@ -168,12 +262,85 @@ mod tests {
     }
 
     #[test]
+    fn git_sync_blocks_unignored_and_staged_private_metadata_before_committing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "--quiet"]).unwrap();
+        let private = "nested/.PLINTH/attribution/a.json";
+        let path = root.join(private);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "example").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let unusual = path.with_file_name(std::ffi::OsStr::from_bytes(b"file-\xff"));
+            if std::fs::write(&unusual, "other").is_ok() {
+                assert_eq!(
+                    sync_git_repo(root),
+                    Err(t!("sync-git-metadata-blocked").to_owned())
+                );
+                std::fs::remove_file(unusual).unwrap();
+            }
+        }
+        let expected = t!("sync-git-metadata-blocked").to_owned();
+        assert_eq!(sync_git_repo(root), Err(expected.clone()));
+        assert!(run_git(root, &["ls-files"]).unwrap().is_empty());
+        run_git(root, &["add", "-f", "--", private]).unwrap();
+        std::fs::write(root.join("nested/.PLINTH/.gitignore"), "attribution/\n").unwrap();
+        let before = std::fs::read(root.join(".git/index")).unwrap();
+        assert_eq!(sync_git_repo(root), Err(expected));
+        assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "example");
+    }
+
+    #[test]
+    fn git_sync_checks_every_outgoing_commit_even_after_private_files_are_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| run_git(root, args).unwrap();
+        git(&["init", "--quiet"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "commit.gpgSign", "false"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        let private = root.join("nested/.PLINTH/history/event");
+        std::fs::create_dir_all(private.parent().unwrap()).unwrap();
+        std::fs::write(root.join("nested/.PLINTH/config.json"), "{}").unwrap();
+        git(&["add", "-f", "nested/.PLINTH/config.json"]);
+        git(&["commit", "-qm", "settings"]);
+        let check = || check_outgoing_metadata(&|args| run_git(root, args), base.trim(), "HEAD");
+        check().unwrap();
+        std::fs::write(&private, "old").unwrap();
+        git(&["add", "-f", "nested/.PLINTH/history/event"]);
+        git(&["commit", "-qm", "old"]);
+        git(&["rm", "-q", "nested/.PLINTH/history/event"]);
+        git(&["commit", "-qm", "removed"]);
+        assert_eq!(check(), Err(t!("sync-git-history-blocked").to_owned()));
+        assert!(git(&["status", "--porcelain"]).is_empty());
+        // A nonexistent local destination also proves that rejection precedes any pull.
+        git(&["branch", "-M", "main"]);
+        git(&["config", "push.default", "simple"]);
+        git(&["remote", "add", "origin", "./missing-local-remote"]);
+        git(&["update-ref", "refs/remotes/origin/main", base.trim()]);
+        git(&["branch", "--set-upstream-to=origin/main"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        std::fs::write(root.join("pending.md"), "new").unwrap();
+        assert_eq!(
+            sync_git_repo(root),
+            Err(t!("sync-git-history-blocked").to_owned())
+        );
+        assert_eq!(git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(git(&["status", "--porcelain"]).trim(), "?? pending.md");
+    }
+
+    #[test]
     fn failed_upstream_probe_does_not_report_local_success() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         run_git(root, &["init", "--quiet"]).unwrap();
         let result = sync_branch(|args| match args {
-            ["status", "--porcelain"] => git_output(root, args),
+            ["ls-files", ..] => git_output(root, args),
             ["rev-parse", ..] => Err("git timed out".into()),
             _ => panic!("unexpected git command: {args:?}"),
         });
@@ -181,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_status_releases_the_workspace_lock_for_retry() {
+    fn invalid_index_releases_the_workspace_lock_for_retry() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         run_git(root, &["init", "--quiet"]).unwrap();

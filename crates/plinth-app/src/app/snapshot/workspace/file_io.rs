@@ -133,6 +133,106 @@ fn disjoint_edits_survive_autosave_and_restart() {
 }
 
 #[test]
+fn review_auto_merge_shows_only_external_changes_and_undo_restores_the_draft() {
+    let (mut app, note) = merged_note();
+    use crate::app::hits::NoticeHit;
+    let source = app.editor.active().unwrap().id;
+    let click_notice = |app: &mut App| {
+        paint(app);
+        let button = app.hits.notice.rect_of(&NoticeHit::Button).unwrap();
+        let card = app.hits.notice.rect_of(&NoticeHit::Card).unwrap();
+        let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        assert!(card.contains(center.0, center.1));
+        click(app, center);
+    };
+    click_notice(&mut app);
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text, LOCAL);
+    assert_eq!(view.new.text, MERGED);
+    assert!(view.old.path.is_none() && view.new.path.is_none());
+    assert!(view.conflict.is_none());
+    assert_eq!(fs::read_to_string(&note).unwrap(), DISK);
+    click_notice(&mut app);
+    assert_eq!(app.editor.active().unwrap().id, source);
+    assert_eq!(text(&app), LOCAL);
+    assert!(app.active_conflict().is_some());
+    idle(&mut app);
+    assert_eq!(fs::read_to_string(&note).unwrap(), DISK);
+    app.run(Command::Redo);
+    assert_eq!(text(&app), MERGED);
+}
+
+#[test]
+fn stale_merge_notice_cannot_undo_further_typing_or_another_document() {
+    let (mut app, note) = merged_note();
+    let source = app.editor.active().unwrap().id;
+    app.run_notice_action();
+    let review = app.editor.active().unwrap().id;
+    let undo = app.notice.action.clone().unwrap();
+    app.activate_tab(app.editor.index_of(source).unwrap());
+    app.run(Command::Insert("new".into()));
+    let latest = text(&app);
+    assert_ne!(latest, MERGED);
+    app.activate_tab(app.editor.index_of(review).unwrap());
+    app.notice.action = Some(undo.clone());
+    app.run_notice_action();
+    assert_eq!(app.editor.active().unwrap().id, review);
+    app.activate_tab(app.editor.index_of(source).unwrap());
+    assert_eq!(text(&app), latest);
+    app.new_file();
+    app.run(Command::Insert("other".into()));
+    app.notice.action = Some(undo);
+    app.run_notice_action();
+    assert_eq!(text(&app), "other");
+    assert_eq!(fs::read_to_string(&note).unwrap(), DISK);
+}
+
+#[test]
+fn a_new_external_edit_replaces_the_previous_merge_preview() {
+    let (mut app, note) = merged_note();
+    let later = "Monday\nAgenda\nSuzhou\n";
+    external_edit(&mut app, &note, later.as_bytes());
+    let latest = "Tuesday\nAgenda\nSuzhou\n";
+    assert_eq!(text(&app), latest);
+    app.run_notice_action();
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text, MERGED);
+    assert_eq!(view.new.text, latest);
+    app.run_notice_action();
+    assert_eq!(text(&app), MERGED);
+    assert_eq!(fs::read_to_string(&note).unwrap(), later);
+}
+
+#[test]
+fn merge_review_preserves_the_snapshot_while_the_writer_keeps_typing() {
+    let (mut app, note) = merged_note();
+    app.run(Command::Insert("new".into()));
+    let latest = text(&app);
+    assert_ne!(latest, MERGED);
+    app.run_notice_action();
+    let view = app.editor.active().unwrap().diff.as_ref().unwrap();
+    assert_eq!(view.old.text, LOCAL);
+    assert_eq!(view.new.text, MERGED);
+    assert!(app.notice.action.is_none());
+    assert_eq!(fs::read_to_string(&note).unwrap(), DISK);
+}
+
+#[test]
+fn an_idle_save_during_review_invalidates_the_merge_undo_button() {
+    let (mut app, note) = merged_note();
+    let source = app.editor.active().unwrap().id;
+    app.run_notice_action();
+    let review = app.editor.active().unwrap().id;
+    let undo = app.notice.action.clone().unwrap();
+    idle(&mut app);
+    assert_eq!(fs::read_to_string(&note).unwrap(), MERGED);
+    app.notice.action = Some(undo);
+    app.run_notice_action();
+    assert_eq!(app.editor.active().unwrap().id, review);
+    assert!(!app.editor.document(source).unwrap().is_dirty());
+}
+
+#[test]
 fn redoing_the_merge_restores_normal_autosave() {
     let (mut app, note) = merged_note();
     app.run(Command::Undo);
@@ -327,6 +427,61 @@ fn saving_the_merge_as_gbk_rejects_unrepresentable_text() {
     assert_eq!(text(&next), format!("😀{MERGED}"));
     assert!(next.editor.active().unwrap().is_dirty());
     assert_eq!(fs::read_to_string(note).unwrap(), DISK);
+}
+
+/// 只测向应用交付事件后的耗时。测试运行器同步收取任务，不包含系统监听的等待时间。
+#[test]
+#[ignore = "local I/O timings; run alone with --ignored --nocapture"]
+fn document_io_timings() {
+    use super::session::back_up_now;
+
+    for kib in [32, 512, 2048] {
+        let body = "A line of text.\n".repeat(kib * 64);
+        let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+        for trial in 0..=7 {
+            let dir = sample_folder(&format!("io-timings-{kib}-{trial}"));
+            let dir = plinth_config::files::canonicalize(dir).unwrap();
+            let note = dir.join("timings.md");
+            fs::write(&note, format!("Monday\n{body}Shanghai\n")).unwrap();
+            let mut app = app_with(&note, false);
+            app.config.auto_save = Some(AutoSave::Off);
+            app.backup.root = Some(dir.join("backups"));
+            app.select(0, "Monday".len());
+            app.run(Command::Insert("Tuesday".into()));
+
+            let start = Instant::now();
+            back_up_now(&mut app);
+            let backup = start.elapsed();
+            assert!(app.draft_backed_up(app.editor.active().unwrap()));
+
+            fs::write(&note, format!("Monday\n{body}Hangzhou Bay\n")).unwrap();
+            let start = Instant::now();
+            app.apply_changes(Changes {
+                paths: vec![note.clone()],
+                rescan: false,
+            });
+            let merge = start.elapsed();
+            let expected = format!("Tuesday\n{body}Hangzhou Bay\n");
+            assert_eq!(text(&app), expected);
+
+            let start = Instant::now();
+            app.save_active();
+            app.wait_for_saves();
+            let save = start.elapsed();
+            assert_eq!(fs::read_to_string(&note).unwrap(), expected);
+            drop(app);
+            fs::remove_dir_all(dir).unwrap();
+            if trial > 0 {
+                for (times, elapsed) in samples.iter_mut().zip([backup, merge, save]) {
+                    times.push(elapsed);
+                }
+            }
+        }
+        for (label, mut times) in ["backup", "merge", "save"].into_iter().zip(samples) {
+            times.sort_unstable();
+            eprintln!("{kib} KiB {label} median={:?} max={:?}", times[3], times[6]);
+        }
+    }
 }
 
 #[test]

@@ -193,7 +193,6 @@ impl App {
             self.sync_markdown_copy_source(&[&plain_key, &html_key]);
             self.flash_done(t!("export-copied-rich"));
         } else {
-            self.link.shared.copied_markdown_source.borrow_mut().take();
             self.flash(t!("editor-paste-clipboard-unavailable"));
         }
     }

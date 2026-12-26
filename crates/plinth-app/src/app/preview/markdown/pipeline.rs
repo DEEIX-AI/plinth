@@ -312,6 +312,7 @@ impl App {
             return;
         };
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
+        let live = self.markdown_live();
         let html = doc.preview_kind() == Some(PreviewKind::Html);
         let opts = self.markdown_parse_options();
         let mut restore_folds_for = None;
@@ -421,6 +422,12 @@ impl App {
         let Some(rope) = doc.text().rope().cloned() else {
             return;
         };
+        let edit = md
+            .session
+            .checked_revision
+            .filter(|_| live)
+            .and_then(|previous| doc.byte_edit_since(previous))
+            .map(|(_, new)| new.end);
         // 阅读标签的原文不在文档的文本中。
         let reading = match &doc.reading {
             Some(plinth_editor::Reading::Ready(text)) => Some(Arc::clone(text)),
@@ -453,6 +460,8 @@ impl App {
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
             let parsed = if html {
                 parse_html_preview(&text, html_path.as_deref())
+            } else if let Some(at) = edit {
+                markdown::parse_for_editing(&text, opts, at)
             } else {
                 markdown::parse_with_options(&text, opts)
             };
@@ -499,10 +508,12 @@ impl App {
         } else {
             INLINE_PARSE_BYTES
         };
+        let edit = md
+            .session
+            .checked_revision
+            .and_then(|previous| doc.byte_edit_since(previous));
         let incremental_ok = crate::frame_log::time_parse(|| {
-            if let Some(prev_rev) = md.session.checked_revision
-                && let Some((old_edit, new_edit)) = doc.byte_edit_since(prev_rev)
-            {
+            if let Some((old_edit, new_edit)) = edit.clone() {
                 let allow_clone = md
                     .session
                     .parsed
@@ -531,7 +542,11 @@ impl App {
         }
         let started = web_time::Instant::now();
         let parsed = crate::frame_log::time_parse(|| {
-            markdown::parse_with_options(&rope.to_string(), md.session.parse_options())
+            let text = rope.to_string();
+            match edit {
+                Some((_, new)) => markdown::parse_for_editing(&text, opts, new.end),
+                None => markdown::parse_with_options(&text, opts),
+            }
         });
         md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
         true

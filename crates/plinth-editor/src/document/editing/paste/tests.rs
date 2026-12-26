@@ -54,6 +54,35 @@ fn saved_images_never_overwrite() {
 }
 
 #[test]
+fn workspace_metadata_cannot_receive_saved_or_copied_images() {
+    let root = scratch("image-metadata");
+    let metadata = root.join("sub/.PLINTH");
+    fs::create_dir_all(&metadata).unwrap();
+    let original = root.join("old.png");
+    fs::write(&original, b"original").unwrap();
+    let check = |target: &Path| {
+        assert!(save_image(target, IMAGE_NAME, b"new").is_err());
+        let policy = ImageCopyPolicy {
+            home: &root,
+            into: target,
+            action: plinth_config::ImageInsertAction::CopyAlways,
+        };
+        assert!(policy.bring_files(std::slice::from_ref(&original)).is_err());
+        assert!(!target.exists());
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+    };
+    check(&metadata.join("assets"));
+    assert!(save_image(&root, "sub/.PLINTH/image", b"new").is_err());
+    assert!(!metadata.join("image").exists());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&metadata, root.join("link")).unwrap();
+        check(&root.join("link/assets"));
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn copies_files_and_folders_without_overwriting() {
     let dir = scratch("copy");
     let src = dir.join("src");
@@ -424,6 +453,9 @@ fn image_location_round_trips_templates_without_changing_legacy_bases() {
         "/outside",
         "../outside",
         "a/../b",
+        ".plinth",
+        "nested/.PLINTH/assets",
+        r"nested\.Plinth\assets",
         r"C:\images",
         r"..\outside",
     ] {
