@@ -250,6 +250,14 @@ fn plan_local(
     if old_start > old_edit.start || old_end < old_edit.end {
         return None;
     }
+    // 脚注统一移到语法树末尾，源码中的脚注后面却仍可能有正文。
+    // 将要替换的每个正文块都必须在本次重解析窗口内，否则回退到全文解析。
+    if doc.ranges[b0..b1]
+        .iter()
+        .any(|r| r.start < old_start || r.end > old_end)
+    {
+        return None;
+    }
     // 窗口不得覆盖任何脚注定义，否则回退全文解析。
     if main < doc.blocks.len()
         && doc.ranges[main + 1..]
@@ -1243,6 +1251,33 @@ mod tests {
 
         let inner_start = single.find("x = 1").unwrap();
         apply_and_check(single, inner_start..inner_start + "x = 1".len(), "", false);
+    }
+
+    #[test]
+    fn editing_before_a_mid_document_footnote_keeps_the_body_after_it() {
+        for eol in ["\n", "\r\n"] {
+            for tail in ["suffix", "- [ ] task", "## 标题"] {
+                let source =
+                    format!("Intro[^中]{eol}{eol}xyz{eol}{eol}[^中]: note{eol}{eol}{tail}{eol}");
+                let at = source.find("xyz").unwrap() + 3;
+                let mut edited = source.clone();
+                edited.insert(at, '!');
+                let mut doc = parse(&source);
+                let incremental = reparse_local_in_place(
+                    &mut doc,
+                    at..at,
+                    at..at + 1,
+                    edited.len(),
+                    |b| memchr::memchr_iter(b'\n', &edited.as_bytes()[..b]).count(),
+                    |r| edited[r].to_owned(),
+                );
+                if incremental {
+                    assert_eq!(doc, parse(&edited), "{edited:?}");
+                } else {
+                    assert_eq!(doc, parse(&source), "fallback must preserve the old tree");
+                }
+            }
+        }
     }
 
     #[test]

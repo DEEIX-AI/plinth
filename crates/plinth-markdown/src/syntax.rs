@@ -725,23 +725,20 @@ fn prose_group_at(chunks: &[(Range<usize>, usize)], at: usize) -> Option<usize> 
 }
 
 fn propagate_shared_delimiter_group_full(marks: &mut [RawMarkSpan], text: &str) {
+    if marks.len() < 2 {
+        return;
+    }
     marks.sort_unstable_by_key(|m| (m.open.start, std::cmp::Reverse(m.close.end)));
-    let bytes = text.as_bytes();
-    for j in 0..marks.len() {
-        let (open_s, close_e) = (marks[j].open.start, marks[j].close.end);
-        let Some(ch) = bytes.get(open_s) else {
+    // 由外向内传播。相同内边界只记录最后一个外层标记，与逆序找到的最近一组一致。
+    let mut groups = std::collections::HashMap::with_capacity(marks.len());
+    for mark in marks {
+        let Some(&ch) = text.as_bytes().get(mark.open.start) else {
             continue;
         };
-        for i in (0..j).rev() {
-            let outer = &marks[i];
-            if outer.open.end == open_s
-                && close_e == outer.close.start
-                && bytes.get(outer.open.start) == Some(ch)
-            {
-                marks[j].full = outer.full.clone();
-                break;
-            }
+        if let Some(full) = groups.get(&(mark.open.start, mark.close.end, ch)) {
+            mark.full = Range::clone(full);
         }
+        groups.insert((mark.open.end, mark.close.start, ch), mark.full.clone());
     }
 }
 

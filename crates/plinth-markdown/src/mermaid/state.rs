@@ -5,6 +5,19 @@ use super::{
     Dir, Edge, Flow, Group, Head, Line, MAX_EDGES, MAX_NODES, ParseError, Shape, direction, label,
 };
 
+/// Only a single colon separates a description. A triple colon belongs to the node.
+fn split_description(input: &str) -> Option<(&str, &str)> {
+    let mut rest = input;
+    while let Some((_, suffix)) = rest.split_once(':') {
+        if let Some(next) = suffix.strip_prefix("::") {
+            rest = next;
+        } else {
+            return Some((&input[..input.len() - suffix.len() - 1], suffix));
+        }
+    }
+    None
+}
+
 /// 解析状态图的正文，排成流程图：状态是圆角框，`[*]` 是开始、结束的圆点，`state X { … }`
 /// 是外面的框；节点超过 `MAX_NODES` 或连线超过 `MAX_EDGES` 条时返回超限错误。
 pub(super) fn parse(lines: &[&str]) -> Result<Flow, ParseError> {
@@ -123,7 +136,7 @@ pub(super) fn parse(lines: &[&str]) -> Result<Flow, ParseError> {
         }
         // `A --> B : 文字`。
         if let Some((from, rest)) = line.split_once("-->") {
-            let (to, text) = rest.split_once(':').unwrap_or((rest, ""));
+            let (to, text) = split_description(rest).unwrap_or((rest, ""));
             let from = state_node(&mut b, from.trim(), &scope, true);
             let to = state_node(&mut b, to.trim(), &scope, false);
             b.flow.edges.push(Edge {
@@ -138,7 +151,7 @@ pub(super) fn parse(lines: &[&str]) -> Result<Flow, ParseError> {
             continue;
         }
         // `S : 说明`：说明另起一行接在名字后面。
-        if let Some((id, text)) = line.split_once(':') {
+        if let Some((id, text)) = split_description(line) {
             let i = state_node(&mut b, id.trim(), &scope, false);
             let node = &mut b.flow.nodes[i];
             let text = label(text);
@@ -149,7 +162,10 @@ pub(super) fn parse(lines: &[&str]) -> Result<Flow, ParseError> {
             }
             continue;
         }
-        if id_end(line) == line.len() {
+        if line
+            .split(":::")
+            .all(|part| !part.is_empty() && id_end(part) == part.len())
+        {
             state_node(&mut b, line, &scope, false);
         }
     }

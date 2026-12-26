@@ -871,3 +871,21 @@ fn c4_rejects_excessive_flat_boundaries() {
     }
     assert_eq!(parse_detailed(&src), Err(ParseError::LimitExceeded));
 }
+
+#[test]
+fn state_classes_are_distinct_from_transition_and_node_labels() {
+    let f = flow(
+        "stateDiagram-v2\nA:::hot --> B:::hot:::cool : finish: ok\nC:::hot : title\nD:::hot\nclassDef hot fill:#f00\nclassDef cool stroke:#00f\n",
+    );
+    for id in ["A", "B", "C", "D"] {
+        let node = f.nodes.iter().find(|n| n.id == id).unwrap();
+        assert_eq!(node.style.fill, Some([255, 0, 0]), "{id}");
+        if id == "B" {
+            assert_eq!(node.style.stroke, Some([0, 0, 255]));
+        }
+        if id == "C" {
+            assert_eq!(node.label, "title");
+        }
+    }
+    assert_eq!(f.edges[0].label, "finish: ok");
+}

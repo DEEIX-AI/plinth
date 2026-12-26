@@ -3,9 +3,11 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
+use plinth_core::Selection;
 use plinth_markdown::{Block, Markdown, blocks};
+use ropey::Rope;
 
-use crate::{ByteOffset, ByteRange};
+use crate::{ByteOffset, ByteRange, CharOffset};
 
 /// 与宿主编辑器命令解耦的标题折叠操作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,21 +148,7 @@ impl<D: Copy + Eq + Hash> HeadingFolds<D> {
         if folded.is_empty() {
             return false;
         }
-        let main_len = blocks::main_body_block_count(parsed);
-        let raw_byte = byte.0;
-        let target_block = parsed
-            .ranges
-            .iter()
-            .take(main_len)
-            .position(|r| r.start <= raw_byte && raw_byte < r.end)
-            .or_else(|| {
-                parsed
-                    .ranges
-                    .iter()
-                    .take(main_len)
-                    .position(|r| raw_byte <= r.end)
-            });
-        let Some(target_block) = target_block else {
+        let Some(target_block) = caret_block(parsed, byte) else {
             return false;
         };
         let hidden = blocks::hidden_blocks_for_folds(parsed, folded);
@@ -215,19 +203,8 @@ impl<D: Copy + Eq + Hash> HeadingFolds<D> {
             return None;
         }
         let enclosing = || -> Option<(usize, u8, String)> {
-            let raw_caret = caret_byte.0;
-            let current_block = parsed
-                .ranges
-                .iter()
-                .take(main_len)
-                .position(|r| r.start <= raw_caret && raw_caret <= r.end)
-                .or_else(|| {
-                    parsed
-                        .ranges
-                        .iter()
-                        .take(main_len)
-                        .rposition(|r| r.start <= raw_caret)
-                })?;
+            let current_block =
+                caret_block(parsed, caret_byte).or_else(|| main_len.checked_sub(1))?;
             keys.iter()
                 .rev()
                 .find(|(idx, level, _)| {
@@ -402,6 +379,49 @@ impl<D: Copy + Eq + Hash> HeadingFolds<D> {
     }
 }
 
+// 相邻块共用的边界归后一个块。文末插入点仍归最后一个正文块。
+fn caret_block(parsed: &Markdown, at: ByteOffset) -> Option<usize> {
+    let body = &parsed.ranges[..blocks::main_body_block_count(parsed)];
+    let i = body.partition_point(|r| r.end < at.0);
+    let range = body.get(i)?;
+    if range.end == at.0 && body.get(i + 1).is_some_and(|next| next.start == at.0) {
+        Some(i + 1)
+    } else {
+        Some(i)
+    }
+}
+
+/// 折叠后，选区任一端或内部触及隐藏正文时，把选区收拢到可见标题文字的末尾。
+/// 返回原文字符坐标，不修改文档。
+pub fn folded_selection_target(
+    parsed: &Markdown,
+    hidden: &[bool],
+    rope: &Rope,
+    selection: Selection,
+) -> Option<CharOffset> {
+    let bytes = |at: usize| ByteOffset(rope.char_to_byte(at.min(rope.len_chars())));
+    let first = caret_block(parsed, bytes(selection.from()))?;
+    let last = caret_block(parsed, bytes(selection.to())).unwrap_or(hidden.len().saturating_sub(1));
+    let body = (first..=last).find(|&i| hidden.get(i) == Some(&true))?;
+    let owner = (0..body).rev().find(|&i| {
+        hidden.get(i) == Some(&false) && matches!(parsed.blocks[i], Block::Heading(..))
+    })?;
+    let range = &parsed.ranges[owner];
+    let mut end = range.end.min(rope.len_bytes());
+    while end > range.start && matches!(rope.byte(end - 1), b'\r' | b'\n') {
+        end -= 1;
+    }
+    // Setext 标题的末行是下划线，输入应落在它上方的最后一行文字中。
+    let last_line = rope.line_to_byte(rope.byte_to_line(end));
+    if last_line > range.start {
+        end = last_line;
+        while end > range.start && matches!(rope.byte(end - 1), b'\r' | b'\n') {
+            end -= 1;
+        }
+    }
+    Some(CharOffset(rope.byte_to_char(end)))
+}
+
 fn heading_has_body(parsed: &Markdown, block_index: usize) -> bool {
     let main_len = blocks::main_body_block_count(parsed);
     let Some(Block::Heading(level, _)) = parsed.blocks.get(block_index) else {
@@ -428,6 +448,39 @@ fn section_end(parsed: &Markdown, main_len: usize, idx: usize, level: u8) -> usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folded_selection_uses_visible_heading_text_and_checks_both_directions() {
+        for source in [
+            "# 中\r\nbody",
+            "# 中\nbody",
+            "# 中\n\nbody",
+            "标题\n---\nbody",
+        ] {
+            let parsed = plinth_markdown::parse(source);
+            let rope = Rope::from_str(source);
+            let mut folds = HeadingFolds::<u32>::default();
+            assert_eq!(folds.toggle_block(1, &parsed, 0), Some(true));
+            let hidden = folds.hidden_blocks(1, &parsed);
+            let expected = source.lines().next().unwrap().chars().count();
+            let eof = rope.len_chars();
+            for selection in [
+                Selection::point(eof),
+                Selection::new(eof, 0),
+                Selection::new(0, eof),
+            ] {
+                assert_eq!(
+                    folded_selection_target(&parsed, &hidden, &rope, selection),
+                    Some(CharOffset(expected)),
+                    "{source:?}"
+                );
+            }
+            assert_eq!(
+                folded_selection_target(&parsed, &hidden, &rope, Selection::point(expected)),
+                None
+            );
+        }
+    }
 
     #[test]
     fn toggle_unfold_and_commands_manage_fold_state() {

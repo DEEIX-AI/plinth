@@ -802,10 +802,7 @@ fn heading_fold_split_borrow_paths_handle_reveal_caret_selection_and_anchor() {
         .chars()
         .count();
     let caret_char = app.editor.active().unwrap().selection.head;
-    assert!(
-        caret_char <= heading_end_char + 1,
-        "caret={caret_char} heading_end={heading_end_char}"
-    );
+    assert_eq!(caret_char, heading_end_char);
     assert!(app.preview.markdown.blocks.selection.is_none());
 
     // reveal_markdown_source unfolds the collapsed section when target byte is hidden.
@@ -838,5 +835,81 @@ fn heading_fold_split_borrow_paths_handle_reveal_caret_selection_and_anchor() {
             .is_block_hidden(section_block + 1)
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn folding_moves_text_selections_out_of_the_hidden_body_before_typing() {
+    use plinth_core::Selection;
+    for (label, selection) in [
+        ("reverse", Selection::new(7, 3)),
+        ("forward", Selection::new(3, 7)),
+        ("inside", Selection::point(5)),
+        ("eof", Selection::point(8)),
+    ] {
+        let (mut app, dir) = live_doc(&format!("fold-text-{label}"), "# A\nbody");
+        app.editor.active_mut().unwrap().selection = selection;
+        assert!(app.toggle_heading_fold_by_block(0));
+        settle(&mut app);
+        assert!(
+            app.preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .unwrap()
+                .is_block_hidden(1)
+        );
+        assert_eq!(
+            app.editor.active().unwrap().selection,
+            Selection::point(3),
+            "{label}"
+        );
+        app.insert_typed_text("X".into());
+        settle(&mut app);
+        assert_eq!(doc_text(&app), "# AX\nbody", "{label}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn deleting_a_nested_list_item_preserves_the_parent_paragraph_and_undo() {
+    let source = "- parent\n  -\n    child\n\n  only parent\n- dst\n";
+    let (mut app, dir) = live_doc("nested-child-delete", source);
+    let hit = find_hit(&app, source, "  -\n");
+    let range = plinth_richtext::ByteOffset::range(hit.unit.range.clone());
+    let doc = app.editor.active().unwrap();
+    app.preview.markdown.blocks.selection =
+        Some(crate::app::preview::markdown::block_ops::BlockSelection {
+            doc: doc.id,
+            revision: doc.revision,
+            anchor: range.clone(),
+            ranges: vec![range],
+        });
+    assert!(app.delete_block_selection());
+    assert_eq!(doc_text(&app), "- parent\n\n  only parent\n- dst\n");
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn typing_before_a_footnote_keeps_the_trailing_paragraph_in_preview() {
+    let (mut app, dir) = live_editing_doc(
+        "footnote-tail",
+        "xyz\n\n[^a]: note\n\nsuffix\n",
+        "xyz",
+        |_| {},
+    );
+    app.insert_typed_text("!".into());
+    settle(&mut app);
+    let after = doc_text(&app);
+    let parsed = app.preview.markdown.session.parsed.as_deref().unwrap();
+    assert_eq!(after, "xyz!\n\n[^a]: note\n\nsuffix\n");
+    assert_eq!(
+        parsed.ranges,
+        plinth_preview::markdown::parse(&after).ranges
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

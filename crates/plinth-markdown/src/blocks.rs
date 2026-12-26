@@ -8,7 +8,10 @@ use std::ops::Range;
 
 use super::{
     Block, Markdown,
-    list_syntax::{ListMarkerKind, indent_columns as indent_cols, parse_list_line_no_quote},
+    list_syntax::{
+        ListMarkerKind, ParsedListLine, indent_columns as indent_cols,
+        parse_list_line_allow_bare_no_quote, parse_list_line_no_quote,
+    },
 };
 
 mod numbering;
@@ -284,8 +287,14 @@ pub fn scan_block_units(
     if rel_start >= rel_end {
         return Vec::new();
     }
-    if matches!(block, Block::List(..)) {
-        let mut items = scan_list_items(slice, block_index, rel_start..rel_end);
+    if let Block::List(_, entries) = block {
+        let mut items = scan_list_items(
+            slice,
+            block_index,
+            rel_start..rel_end,
+            block_range.start - slice_base,
+            entries,
+        );
         for item in &mut items {
             item.range.start += slice_base;
             item.range.end += slice_base;
@@ -516,16 +525,49 @@ fn last_line(s: &str) -> &str {
 }
 
 fn is_list_line(line: &str) -> bool {
-    parse_list_marker_line(line.trim_end_matches('\r')).is_some()
+    parse_list_line_allow_bare_no_quote(line.trim_end_matches('\r')).is_some()
 }
 
 struct ScannedLine<'a> {
     abs_start: usize,
     abs_end: usize,
     text: &'a str,
+    item_end: Option<usize>,
 }
 
-fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<BlockUnit> {
+// 解析器记录的子项范围相对顶层块起点，手柄范围则从整行（含缩进）开始。
+// 同一行嵌套的第二个标记没有独立手柄，不能用它缩短外层项。
+fn index_nested_items(lines: &mut [ScannedLine<'_>], base: usize, entries: &[super::Item]) {
+    for entry in entries {
+        for child in &entry.blocks {
+            let Block::List(_, nested) = child else {
+                continue;
+            };
+            for item in nested {
+                let Some(meta) = &item.meta else { continue };
+                let start = base + meta.range.start;
+                let idx = lines.partition_point(|line| line.abs_end < start);
+                if let Some(line) = lines.get_mut(idx)
+                    && line
+                        .text
+                        .get(..start.saturating_sub(line.abs_start))
+                        .is_some_and(|s| s.trim().is_empty())
+                {
+                    line.item_end = Some(base + meta.range.end);
+                }
+            }
+            index_nested_items(lines, base, nested);
+        }
+    }
+}
+
+fn scan_list_items(
+    source: &str,
+    block_index: usize,
+    span: Range<usize>,
+    base: usize,
+    entries: &[super::Item],
+) -> Vec<BlockUnit> {
     let mut lines = Vec::new();
     let mut pos = span.start;
     for chunk in source[span].split_inclusive('\n') {
@@ -536,12 +578,14 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
             abs_start,
             abs_end: abs_start + text.len(),
             text,
+            item_end: None,
         });
     }
     if lines.is_empty() {
         return Vec::new();
     }
 
+    index_nested_items(&mut lines, base, entries);
     let mut markers: Vec<(usize, usize, usize, ListMarker)> = Vec::new();
     let mut fence: Option<(char, usize, usize)> = None;
     let mut container_stack: Vec<usize> = Vec::new();
@@ -581,12 +625,13 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
             }
         }
         if line_indent.saturating_sub(active_content_col) <= 3
-            && let Some((indent, content_col, marker, parsed_rest, is_task)) =
-                parse_list_marker_line_with_rest(line.text)
+            && let Some(parsed) = parse_list_line_allow_bare_no_quote(line.text)
         {
+            let content_col = parsed.content_col();
             container_stack.push(content_col);
-            markers.push((idx, indent, content_col, marker));
-            if !is_task {
+            markers.push((idx, parsed.indent_cols, content_col, list_marker(&parsed)));
+            if !parsed.is_task() {
+                let parsed_rest = parsed.rest;
                 let rest_trimmed = parsed_rest.trim_start_matches([' ', '\t']);
                 let rest_indent =
                     indent_cols(&parsed_rest[..parsed_rest.len() - rest_trimmed.len()]);
@@ -625,16 +670,32 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
             .iter()
             .find(|&&(_, other_indent, _, _)| other_indent < content_col)
             .map_or(lines.len(), |&(next_line, _, _, _)| next_line);
-        let mut last_line = line_idx;
-        for i in (line_idx..next_boundary).rev() {
-            if !lines[i].text.trim().is_empty() {
-                last_line = i;
-                break;
+        let first = &lines[line_idx];
+        let mut end = first.abs_end;
+        let mut after_blank = false;
+        for line in &lines[line_idx + 1..next_boundary] {
+            if line.text.trim().is_empty() {
+                after_blank = true;
+                continue;
             }
+            // 优先遵守语法树的边界。实时输入的裸标记可能尚未被解析为子项，
+            // 此时空行后退回父级的段落不属于子项，普通懒续行仍保留。
+            if let Some(limit) = first.item_end {
+                if line.abs_end > limit {
+                    break;
+                }
+            } else if after_blank {
+                let rest = line.text.trim_start_matches([' ', '\t']);
+                if indent_cols(&line.text[..line.text.len() - rest.len()]) < content_col {
+                    break;
+                }
+            }
+            after_blank = false;
+            end = line.abs_end;
         }
         units.push(BlockUnit {
             block_index,
-            range: lines[line_idx].abs_start..lines[last_line].abs_end,
+            range: first.abs_start..end,
             kind: BlockUnitKind::ListItem { indent, marker },
             list_depth,
         });
@@ -645,30 +706,16 @@ fn scan_list_items(source: &str, block_index: usize, span: Range<usize>) -> Vec<
 /// 解析单行开头的列表记号，返回 `(缩进列数, 内容列数, 记号, 正文起点字节偏移)`。
 pub fn parse_list_marker_line(line: &str) -> Option<(usize, usize, ListMarker, usize)> {
     let parsed = parse_list_line_no_quote(line)?;
-    let marker = match (parsed.kind, parsed.task) {
-        (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {
-            bullet,
-            checked: task.checked,
-        },
-        (ListMarkerKind::Bullet(bullet), None) => ListMarker::Bullet(bullet),
-        (ListMarkerKind::Ordered { delimiter, .. }, Some(task)) => ListMarker::OrderedTask {
-            delimiter,
-            checked: task.checked,
-        },
-        (ListMarkerKind::Ordered { delimiter, .. }, None) => ListMarker::Ordered(delimiter),
-    };
     Some((
         parsed.indent_cols,
         parsed.content_col(),
-        marker,
+        list_marker(&parsed),
         parsed.body_start(),
     ))
 }
 
-fn parse_list_marker_line_with_rest(line: &str) -> Option<(usize, usize, ListMarker, &str, bool)> {
-    let parsed = crate::list_syntax::parse_list_line_allow_bare_no_quote(line)?;
-    let is_task = parsed.task.is_some();
-    let marker = match (parsed.kind, parsed.task) {
+fn list_marker(parsed: &ParsedListLine<'_>) -> ListMarker {
+    match (parsed.kind, parsed.task) {
         (ListMarkerKind::Bullet(bullet), Some(task)) => ListMarker::Task {
             bullet,
             checked: task.checked,
@@ -679,14 +726,7 @@ fn parse_list_marker_line_with_rest(line: &str) -> Option<(usize, usize, ListMar
             checked: task.checked,
         },
         (ListMarkerKind::Ordered { delimiter, .. }, None) => ListMarker::Ordered(delimiter),
-    };
-    Some((
-        parsed.indent_cols,
-        parsed.content_col(),
-        marker,
-        parsed.rest,
-        is_task,
-    ))
+    }
 }
 
 fn adapt_unit_text(
@@ -698,26 +738,20 @@ fn adapt_unit_text(
     let (prefix, first, delta) = match (src_list, dst_list) {
         (Some((_, src_marker)), Some((dst_indent, dst_marker))) => {
             let first = first_line(chunk).trim_end_matches('\r');
-            let (content, source_cols) = parse_list_line_no_quote(first).map_or_else(
-                || {
-                    (
-                        first,
-                        indent_cols(
-                            &first[..first.len() - first.trim_start_matches([' ', '\t']).len()],
-                        ),
-                    )
-                },
-                |parsed| (parsed.rest, parsed.content_col()),
-            );
+            let Some(parsed) = parse_list_line_allow_bare_no_quote(first) else {
+                return chunk.to_owned();
+            };
             let marker = format_adapted_marker(src_marker, dst_marker);
-            let dest_cols = dst_indent
-                + format_new_marker(dst_marker)
-                    .split_once(' ')
-                    .map_or(marker.len(), |(m, _)| m.len() + 1);
+            let dest_cols = dst_indent + marker.find(' ').map_or(marker.len(), |i| i + 1);
+            let marker = if parsed.gap.is_empty() {
+                marker.trim_end()
+            } else {
+                &marker
+            };
             (
-                format!("{}{marker}{content}", " ".repeat(dst_indent)),
+                format!("{}{marker}{}", " ".repeat(dst_indent), parsed.rest),
                 first,
-                dest_cols as isize - source_cols as isize,
+                dest_cols as isize - parsed.content_col() as isize,
             )
         }
         (Some((indent, _)), None) if indent > 0 => {
@@ -1237,6 +1271,72 @@ mod tests {
     }
 
     #[test]
+    fn moving_or_deleting_a_child_leaves_its_parents_following_paragraph_intact() {
+        for eol in ["\n", "\r\n"] {
+            for child in ["  - 子项", "  -\n    子项", "  1. 子项\n     - 后代"] {
+                let child = child.replace('\n', eol);
+                let doc =
+                    format!("前言{eol}{eol}- 父项{eol}{child}{eol}{eol}  父段{eol}- 末项{eol}");
+                let parsed = parse(&doc);
+                let units = scan_units(&doc, &parsed);
+                let item = &units[2];
+                assert_eq!(&doc[item.range.clone()], child);
+                let selection = std::slice::from_ref(&item.range);
+                assert_eq!(extract_units_markdown(&doc, selection), child);
+                let (range, text, _) =
+                    plan_delete_units(&doc, &parsed, selection, eol == "\r\n").unwrap();
+                assert_eq!(
+                    apply_plan(&doc, range, &text),
+                    format!("前言{eol}{eol}- 父项{eol}{eol}  父段{eol}- 末项{eol}")
+                );
+                let target = DropTarget {
+                    insert_at: units.last().unwrap().range.end,
+                    list_context: Some((0, ListMarker::Bullet('-'))),
+                };
+                let (range, text, _) =
+                    plan_move_units(&doc, &parsed, selection, &target, eol == "\r\n").unwrap();
+                let moved = apply_plan(&doc, range, &text);
+                assert!(
+                    moved.contains(&format!("- 父项{eol}{eol}  父段{eol}- 末项")),
+                    "{moved:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn child_range_keeps_lazy_lines_but_stops_at_parent_heading_without_a_blank_line() {
+        let doc = "intro\n\n- parent\n  - child\n  lazy\n  # heading\n- next\n";
+        let units = scan_units(doc, &parse(doc));
+        assert_eq!(&doc[units[2].range.clone()], "  - child\n  lazy");
+    }
+
+    #[test]
+    fn moving_an_item_with_a_bare_marker_does_not_duplicate_its_marker() {
+        for eol in ["\n", "\r\n"] {
+            let doc = format!("-{eol}  body{eol}- dst{eol}");
+            let parsed = parse(&doc);
+            let units = scan_units(&doc, &parsed);
+            let target = DropTarget {
+                insert_at: units[1].range.end,
+                list_context: Some((0, ListMarker::Bullet('-'))),
+            };
+            let (range, text, _) = plan_move_units(
+                &doc,
+                &parsed,
+                std::slice::from_ref(&units[0].range),
+                &target,
+                eol == "\r\n",
+            )
+            .unwrap();
+            assert_eq!(
+                apply_plan(&doc, range, &text),
+                format!("- dst{eol}-{eol}  body{eol}")
+            );
+        }
+    }
+
+    #[test]
     fn ordered_items_indented_below_parent_content_col_stay_siblings() {
         let doc = "1. first\n  2. second\n     3. nested\n";
         let parsed = parse(doc);
@@ -1259,22 +1359,22 @@ mod tests {
     fn scan_list_items_and_adapt_unit_text_handle_review_edge_cases() {
         // Bare empty markers are kept.
         let bare = "-\n1.\n";
-        let bare_units = scan_list_items(bare, 0, 0..bare.len());
+        let bare_units = scan_list_items(bare, 0, 0..bare.len(), 0, &[]);
         assert_eq!(bare_units.len(), 2);
 
         // Unclosed fence inside list item closes on dedent to next item.
         let unclosed = "- a\n  ```\n  code\n- b\n";
-        let unclosed_units = scan_list_items(unclosed, 0, 0..unclosed.len());
+        let unclosed_units = scan_list_items(unclosed, 0, 0..unclosed.len(), 0, &[]);
         assert_eq!(unclosed_units.len(), 2);
 
         // Over-indented closing fence does not close fence; same-line fence protects interior.
         let same_line = "- ```rust\n  - not item\n      ```\n  - still code\n  ```\n- real\n";
-        let same_line_units = scan_list_items(same_line, 0, 0..same_line.len());
+        let same_line_units = scan_list_items(same_line, 0, 0..same_line.len(), 0, &[]);
         assert_eq!(same_line_units.len(), 2);
 
         // Indented code line inside list item is not parsed as nested item.
         let indented_code = "- a\n\n      - code\n\n- b\n";
-        let code_units = scan_list_items(indented_code, 0, 0..indented_code.len());
+        let code_units = scan_list_items(indented_code, 0, 0..indented_code.len(), 0, &[]);
         assert_eq!(code_units.len(), 2);
 
         // Bare \r / \r\r\n terminates without looping.

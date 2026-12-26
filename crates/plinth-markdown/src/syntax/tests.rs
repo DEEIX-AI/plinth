@@ -44,6 +44,39 @@ fn contiguous_and_nested_emphasis_delimiters_never_overlap() {
 }
 
 #[test]
+fn delimiter_groups_do_not_leak_between_separate_or_mixed_marks() {
+    let text = "***中文*** **a** *b* ___c___ **_d_** ".repeat(64);
+    let syntax = inspect_inline_syntax(&text, ParseOptions::default());
+    assert_eq!(syntax.marks.len(), 64 * 8);
+    for group in syntax.marks.as_chunks::<8>().0 {
+        let full = group
+            .iter()
+            .map(|m| &text[m.full.clone()])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            full,
+            [
+                "***中文***",
+                "***中文***",
+                "**a**",
+                "*b*",
+                "___c___",
+                "___c___",
+                "**_d_**",
+                "_d_"
+            ]
+        );
+        assert_eq!(group[0].full, group[1].full);
+        assert_eq!(group[4].full, group[5].full);
+        assert!(
+            group
+                .iter()
+                .all(|m| m.full.start <= m.open.start && m.full.end >= m.close.end)
+        );
+    }
+}
+
+#[test]
 fn cjk_emphasis_and_scripts_are_scanned_consistently() {
     let text = "**中文（括号）**后续 ***三重（注）***后续 x^2^ H~2~O";
     let syn = inspect_inline_syntax(text, ParseOptions::default());
