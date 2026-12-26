@@ -11,6 +11,7 @@ use winit::keyboard::{Key, KeyLocation, NamedKey, PhysicalKey};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
+use plinth_core::Lines;
 use plinth_core::Selection;
 use plinth_editor::{Command, EntryKind, segment_name};
 
@@ -435,6 +436,13 @@ impl App {
             Key::Named(NamedKey::End) => Command::LineEnd { extend },
             Key::Named(NamedKey::Enter | NamedKey::Tab) if control => return,
             Key::Named(NamedKey::Enter) => Command::Newline,
+            Key::Named(NamedKey::Tab)
+                if !cmd
+                    && !self.pointer.modifiers.alt_key()
+                    && self.step_markdown_source_table(!shift) =>
+            {
+                return;
+            }
             Key::Named(NamedKey::Tab) if shift => Command::Outdent,
             Key::Named(NamedKey::Tab) => Command::Indent,
             Key::Named(NamedKey::Backspace) => Command::Backspace { word },
@@ -444,6 +452,13 @@ impl App {
                     self.close_search();
                 } else if self.virtual_tail_active() {
                     self.clear_virtual_tail();
+                } else if self.caches.source_preview.last_visible
+                    && let Some(doc) = self.editor.active()
+                {
+                    let (line, _) = doc.text().pos_to_line_col(doc.selection.head);
+                    self.caches.source_preview.dismissed = Some((doc.id, doc.revision, line));
+                    self.caches.source_preview.last_visible = false;
+                    self.request_redraw();
                 } else if let Some(doc) = self.editor.active_mut() {
                     doc.selection = Selection::point(doc.selection.head);
                 }

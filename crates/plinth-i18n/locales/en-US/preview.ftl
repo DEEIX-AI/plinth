@@ -83,6 +83,7 @@ preview-source-copy = Copy source
 preview-source-split-side = Side-by-side
 preview-source-split-stack = Top & bottom
 preview-code-copy = Copy code
+preview-code-copied = Code copied
 
 ## Markdown table toolbar
 

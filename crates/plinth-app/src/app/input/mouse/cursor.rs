@@ -107,6 +107,13 @@ impl App {
             Target::Sticky(row) => Hover::Editor(EditorHover::Sticky(row.depth)),
             Target::Folded(line) => Hover::Editor(EditorHover::Folded(line)),
             Target::LongLine(line) => Hover::Editor(EditorHover::LongLine(line)),
+            Target::SourceTableAction(action) => {
+                Hover::Editor(EditorHover::SourceTableAction(action))
+            }
+            Target::SourceFenceAction(action) => {
+                Hover::Editor(EditorHover::SourceFenceAction(action))
+            }
+            Target::SourceTask(pos) => Hover::Editor(EditorHover::SourceTask(pos)),
             Target::Gutter => Hover::Editor(EditorHover::Gutter),
             Target::TerminalDivider => Hover::Editor(EditorHover::TerminalDivider),
             Target::SplitDivider => Hover::Editor(EditorHover::SplitDivider),
@@ -328,6 +335,9 @@ impl App {
                         | Hover::Editor(EditorHover::Sticky(_))
                         | Hover::Editor(EditorHover::Folded(_))
                         | Hover::Editor(EditorHover::LongLine(_))
+                        | Hover::Editor(EditorHover::SourceTableAction(_))
+                        | Hover::Editor(EditorHover::SourceFenceAction(_))
+                        | Hover::Editor(EditorHover::SourceTask(_))
                 )
                 && self.layout.text.contains(x, y)
                 && !self.layout.search.contains(x, y)
@@ -463,6 +473,9 @@ impl App {
                 | Hover::Markdown(MarkdownHover::Link(_))
                 | Hover::Markdown(MarkdownHover::RemoteImage(_))
                 | Hover::Markdown(MarkdownHover::SourceButton(_))
+                | Hover::Editor(EditorHover::SourceTableAction(_))
+                | Hover::Editor(EditorHover::SourceFenceAction(_))
+                | Hover::Editor(EditorHover::SourceTask(_))
                 | Hover::Overlay(OverlayHover::PickerPart(_))
                 | Hover::Overlay(OverlayHover::Start(_))
                 | Hover::Overlay(OverlayHover::Placeholder(_))

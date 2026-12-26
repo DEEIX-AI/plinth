@@ -265,6 +265,7 @@ impl Action {
             MarkdownTableDeleteRow => "Table: Delete Row",
             MarkdownTableDeleteCol => "Table: Delete Column",
             MarkdownTableDelete => "Table: Delete Table",
+            MarkdownTableFormat => "Table: Format & Align",
             MarkdownLink => "Insert Link",
             MarkdownOpenLink => "Open Link",
             MarkdownCopyLinkAddress => "Copy Link Address",

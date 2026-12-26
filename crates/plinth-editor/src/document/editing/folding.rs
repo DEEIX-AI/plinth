@@ -287,6 +287,12 @@ impl Folds {
         !self.is_hidden(line) && self.has(line)
     }
 
+    /// 返回以第 `line` 行为第一行的折叠块的结束行号（含）；未折叠时返回 `None`。
+    pub fn fold_end(&self, line: usize) -> Option<usize> {
+        let i = self.list.binary_search_by_key(&line, |f| f.start).ok()?;
+        Some(self.list[i].end)
+    }
+
     /// 返回不计换行时第 `line` 行所在的显示行号（即在显示的行中的序号，从 0 起）。
     fn visible_index(&self, line: usize) -> usize {
         let line = match self.hidden_span(line) {

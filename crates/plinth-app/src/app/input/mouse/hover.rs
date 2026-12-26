@@ -67,6 +67,9 @@ pub enum EditorHover {
     Gutter,
     Folded(usize),
     LongLine(usize),
+    SourceTableAction(crate::app::hits::SourceTableAction),
+    SourceFenceAction(crate::app::hits::SourceFenceAction),
+    SourceTask(usize),
     Scrollbar(Scrollbar),
     Splitter,
     TerminalDivider,
@@ -178,7 +181,13 @@ impl SidebarHover {
 
 impl EditorHover {
     pub fn has_tooltip(self) -> bool {
-        matches!(self, Self::Search(_))
+        matches!(
+            self,
+            Self::Search(_)
+                | Self::SourceTableAction(_)
+                | Self::SourceFenceAction(_)
+                | Self::Gutter
+        )
     }
 }
 

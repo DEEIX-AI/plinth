@@ -773,6 +773,14 @@ pub(crate) struct Motions {
     pub(crate) gutter_hover_fade: Option<(bool, Clock)>,
     /// 鼠标当前悬停在行号栏中的逻辑行号。
     pub(crate) gutter_hover_line: Option<usize>,
+    /// 源码模式鼠标当前悬停的围栏代码块起始行号。
+    pub(crate) source_hover_fence: Option<usize>,
+    /// 源码模式刚复制的代码块 `(起始行号, 复制时间)`，用于短暂切换勾选图标。
+    pub(crate) source_copied_fence: Option<(usize, Instant)>,
+    /// 源码模式鼠标悬停处的 `(行号, 列号)`，仅在包含链接/图片标记的行上记录。
+    pub(crate) source_hover_pos: Option<(usize, usize)>,
+    /// 专注模式下鼠标悬停的文档行号（用于临时恢复所在段落亮度）。
+    pub(crate) focus_hover_line: Option<usize>,
 }
 
 /// 菜单与快速打开列表选中高亮条的平滑纵向滑动状态（含首帧 25% 前导跃迁）。

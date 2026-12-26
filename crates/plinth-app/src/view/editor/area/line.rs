@@ -12,6 +12,15 @@ use crate::app::EditorHover;
 /// 仅影响边缘处的标记。
 const OCCURRENCE_MARGIN: usize = 256;
 
+#[derive(Clone, Copy)]
+struct MarkdownLineState {
+    line: usize,
+    first_col: usize,
+    state_before: LineState,
+    state_after: LineState,
+    callout_alert: Option<usize>,
+}
+
 impl Screen<'_> {
     /// 绘制行 `line`：`line_start` 是行首的字符偏移，`content` 是本行的文字，`state` 是行首的
     /// 高亮状态，绘制后更新为下一行行首的状态。
@@ -33,9 +42,11 @@ impl Screen<'_> {
             guide_indent,
             folded_hits,
             long_hits,
+            task_hits,
             ime_cursor,
             md_overlay,
             callout_alert,
+            fence_track,
         } = scratch;
         let callout_alert = *callout_alert;
         let (text_rect, lh) = (self.text_rect, self.lh);
@@ -173,95 +184,20 @@ impl Screen<'_> {
         }
         let state_after = *state;
         if self.markdown_styled {
-            use super::super::markdown_source::{
-                BLOCK_BAND_RADIUS, BandKind, FrontmatterLine, OverlayContext, TableLineRole,
-                is_table_delimiter_chars, pill_rect,
+            let line_state = MarkdownLineState {
+                line,
+                first_col,
+                state_before,
+                state_after,
+                callout_alert,
             };
-            let frontmatter = self.frontmatter_end.and_then(|end| {
-                if line == 0 {
-                    Some(FrontmatterLine::Opening)
-                } else if line == end {
-                    Some(FrontmatterLine::Closing)
-                } else if line < end {
-                    Some(FrontmatterLine::Body)
-                } else {
-                    None
-                }
-            });
-            let is_caret_line =
-                line == self.caret_line || self.extra_carets.iter().any(|c| c.0 == line);
-            let table = if let Some(t) = self.active_table
-                && (t.header_line..=t.end_line).contains(&line)
-            {
-                Some(TableLineRole::Active {
-                    is_header: line == t.header_line,
-                    is_caret_row: line == self.caret_line,
-                    active_col: t.active_col,
-                })
-            } else if first_col == 0
-                && chars.contains(&'|')
-                && line + 1 < self.doc.text().line_count()
-                && is_table_delimiter_chars(
-                    self.doc
-                        .text()
-                        .line_prefix(line + 1, MAX_LINE_BYTES)
-                        .slice()
-                        .chars(),
-                )
-            {
-                Some(TableLineRole::Header)
-            } else {
-                None
-            };
-            super::super::markdown_source::build_overlay(
-                md_overlay,
-                super::super::markdown_source::OverlayInput {
-                    chars,
-                    tokens,
-                    state_before,
-                    state_after,
-                    palette: &self.app.palette,
-                    colors: &self.app.theme_variant().colors,
-                    ctx: OverlayContext {
-                        frontmatter,
-                        callout_alert,
-                        col_offset: first_col,
-                        is_caret_line,
-                        table,
-                    },
-                },
+            self.draw_markdown_overlay(
+                frame,
+                &row,
+                (chars, tokens),
+                line_state,
+                (md_overlay, fence_track, task_hits),
             );
-            if let Some((band_color, kind)) = md_overlay.block_band {
-                let band_h = row.breaks.rows() as f32 * self.lh;
-                let band = self.app.editor_row_band(row.y, band_h);
-                let r = BLOCK_BAND_RADIUS;
-                let radii = match kind {
-                    BandKind::Top => [r, r, 0.0, 0.0],
-                    BandKind::Middle => [0.0; 4],
-                    BandKind::Bottom => [0.0, 0.0, r, r],
-                    BandKind::Single => [r; 4],
-                };
-                frame.rect_corners(band, band_color, radii, self.editor);
-            }
-            for &(a, b, color, radius) in &md_overlay.bg_spans {
-                self.spans(
-                    &row,
-                    row.line_start + a,
-                    row.line_start + b,
-                    &mut |top, x0, x1| {
-                        let rect = pill_rect(top, x0, x1, self.lh);
-                        frame.rect_clipped(rect, color, radius, self.text_rect);
-                    },
-                );
-            }
-            if !md_overlay.quote_bars.is_empty() {
-                let bar_h = row.breaks.rows() as f32 * self.lh;
-                for &(col, bar_color) in &md_overlay.quote_bars {
-                    let (_, x) = self.place(&row, row.line_start + col);
-                    let bar = Rect::new(x.round() - 5.0, row.y, 2.0, bar_h);
-                    frame.rect_clipped(bar, bar_color, 0.0, self.text_rect);
-                }
-            }
         } else {
             md_overlay.clear();
         }
@@ -287,6 +223,176 @@ impl Screen<'_> {
         }
         self.draw_tail(frame, &row, cells, (folded_hits, long_hits));
         self.draw_carets(frame, &row, ime_cursor);
+    }
+
+    /// 构建并绘制单行 Markdown 源码的语义装饰、围栏色带追踪与任务复选框命中区域。
+    fn draw_markdown_overlay(
+        &self,
+        frame: &mut Frame<'_>,
+        row: &Row<'_>,
+        (chars, tokens): (&[char], &[Token]),
+        state: MarkdownLineState,
+        (md_overlay, fence_track, task_hits): (
+            &mut super::super::markdown_source::SourceOverlay,
+            &mut Vec<super::source_widgets::VisibleFence>,
+            &mut LineHits,
+        ),
+    ) {
+        use super::super::markdown_source::{
+            BLOCK_BAND_RADIUS, BandKind, FrontmatterLine, OverlayContext, TableLineRole, pill_rect,
+        };
+        use crate::app::editor::markdown_table::is_table_delimiter_chars;
+        let MarkdownLineState {
+            line,
+            first_col,
+            state_before,
+            state_after,
+            callout_alert,
+        } = state;
+        let frontmatter = self.frontmatter_end.and_then(|end| {
+            if line == 0 {
+                Some(FrontmatterLine::Opening)
+            } else if line == end {
+                Some(FrontmatterLine::Closing)
+            } else if line < end {
+                Some(FrontmatterLine::Body)
+            } else {
+                None
+            }
+        });
+        let is_caret_line =
+            line == self.caret_line || self.extra_carets.iter().any(|c| c.0 == line);
+        let table = if let Some(t) = self.active_table
+            && (t.header_line..=t.end_line).contains(&line)
+        {
+            Some(TableLineRole::Active {
+                is_header: line == t.header_line,
+                is_caret_row: line == self.caret_line,
+                active_col: t.active_col,
+            })
+        } else if first_col == 0
+            && chars.contains(&'|')
+            && line + 1 < self.doc.text().line_count()
+            && is_table_delimiter_chars(
+                self.doc
+                    .text()
+                    .line_prefix(line + 1, MAX_LINE_BYTES)
+                    .slice()
+                    .chars(),
+            )
+        {
+            Some(TableLineRole::Header)
+        } else {
+            None
+        };
+        super::super::markdown_source::build_overlay(
+            md_overlay,
+            super::super::markdown_source::OverlayInput {
+                chars,
+                tokens,
+                state_before,
+                state_after,
+                palette: &self.app.palette,
+                colors: &self.app.theme_variant().colors,
+                ctx: OverlayContext {
+                    frontmatter,
+                    callout_alert,
+                    col_offset: first_col,
+                    is_caret_line,
+                    table,
+                },
+            },
+        );
+        if let Some((band_color, kind)) = md_overlay.block_band {
+            let band_h = row.breaks.rows() as f32 * self.lh;
+            let band = self.app.editor_row_band(row.y, band_h);
+            let r = BLOCK_BAND_RADIUS;
+            let radii = match kind {
+                BandKind::Top => [r, r, 0.0, 0.0],
+                BandKind::Middle => [0.0; 4],
+                BandKind::Bottom => [0.0, 0.0, r, r],
+                BandKind::Single => [r; 4],
+            };
+            frame.rect_corners(band, band_color, radii, self.editor);
+        }
+        if matches!(state_before, LineState::Fence { .. })
+            || matches!(state_after, LineState::Fence { .. })
+        {
+            let top_y = row.y;
+            let bot_y = row.y + row.breaks.rows() as f32 * self.lh;
+            let starts_fence = !matches!(state_before, LineState::Fence { .. })
+                && matches!(state_after, LineState::Fence { .. });
+            let closes_fence = matches!(state_before, LineState::Fence { .. })
+                && !matches!(state_after, LineState::Fence { .. });
+            if starts_fence {
+                fence_track.push(super::source_widgets::VisibleFence {
+                    open_line: line,
+                    top_y,
+                    bottom_y: bot_y,
+                });
+            } else if let Some(last) = fence_track.last_mut()
+                && line > last.open_line
+            {
+                last.bottom_y = bot_y;
+            } else {
+                let open_line = crate::app::editor::source_actions::find_fence_open_above(
+                    self.doc.text(),
+                    line,
+                )
+                .unwrap_or(line);
+                fence_track.push(super::source_widgets::VisibleFence {
+                    open_line,
+                    top_y,
+                    bottom_y: bot_y,
+                });
+            }
+            if closes_fence && let Some(last) = fence_track.last_mut() {
+                last.bottom_y = bot_y;
+            }
+        }
+        if let Some(ref range) = md_overlay.task_box
+            && self.doc.readonly_reason().is_none()
+            && self.doc.edits_text()
+        {
+            let pos = row.line_start + range.start + 1;
+            let hovered = self.app.pointer.hover == Hover::Editor(EditorHover::SourceTask(pos));
+            self.spans(
+                row,
+                row.line_start + range.start,
+                row.line_start + range.end,
+                &mut |top, x0, x1| {
+                    let rect = Rect::new(x0 - 1.5, top + 2.0, (x1 - x0) + 3.0, self.lh - 4.0);
+                    if hovered {
+                        frame.rect_clipped(
+                            rect,
+                            self.app.palette.hover_fill(),
+                            3.0,
+                            self.text_rect,
+                        );
+                    }
+                    task_hits.push(rect, pos);
+                },
+            );
+        }
+        for &(a, b, color, radius) in &md_overlay.bg_spans {
+            self.spans(
+                row,
+                row.line_start + a,
+                row.line_start + b,
+                &mut |top, x0, x1| {
+                    let rect = pill_rect(top, x0, x1, self.lh);
+                    frame.rect_clipped(rect, color, radius, self.text_rect);
+                },
+            );
+        }
+        if !md_overlay.quote_bars.is_empty() {
+            let bar_h = row.breaks.rows() as f32 * self.lh;
+            for &(col, bar_color) in &md_overlay.quote_bars {
+                let (_, x) = self.place(row, row.line_start + col);
+                let bar = Rect::new(x.round() - 5.0, row.y, 2.0, bar_h);
+                frame.rect_clipped(bar, bar_color, 0.0, self.text_rect);
+            }
+        }
     }
 
     /// 返回位置 `pos` 在本行中的段号（从 0 起）和 x 坐标。
@@ -649,20 +755,60 @@ impl Screen<'_> {
             }
         }
 
-        // 折叠行之后绘制一个含三个点的圆角小块，点击后展开。
+        // 折叠行之后绘制圆角小块，Markdown 源码模式下附带隐藏行数与类型标签，点击后展开。
         if row.collapsed && row.ends {
             let x = (origin_x + (cells + 1) as f32 * self.cell).round();
-            let chip = Rect::new(x, tail_y + 3.0, 22.0, self.lh - 6.0);
-            frame.rect_clipped(chip, p.selected_inactive, 4.0, text_rect);
-            if app.pointer.hover == Hover::Editor(EditorHover::Folded(row.line)) {
-                frame.rect_clipped(chip, p.hover_fill(), 4.0, text_rect);
+            if self.markdown_styled
+                && let Some(end_line) = self.doc.folds().fold_end(row.line)
+            {
+                let hidden = end_line.saturating_sub(row.line);
+                let label = if row.line == 0 && self.frontmatter_end == Some(end_line) {
+                    format!(
+                        "⋯ Frontmatter · {}",
+                        t!("source-folded-lines", count = hidden)
+                    )
+                } else if let Some(info) =
+                    crate::app::editor::source_actions::fenced_block_at(self.doc.text(), row.line)
+                    && !info.lang.is_empty()
+                {
+                    format!(
+                        "⋯ {} · {}",
+                        info.lang,
+                        t!("source-folded-lines", count = hidden)
+                    )
+                } else {
+                    format!("⋯ {}", t!("source-folded-lines", count = hidden))
+                };
+                let size = app.fonts.ui_small;
+                let w = (frame.measure(FontKind::Ui, size, &label) + 12.0).ceil();
+                let chip = Rect::new(x, tail_y + 2.5, w, (self.lh - 5.0).max(14.0));
+                frame.rect_clipped(chip, p.selected_inactive, 4.0, text_rect);
+                if app.pointer.hover == Hover::Editor(EditorHover::Folded(row.line)) {
+                    frame.rect_clipped(chip, p.hover_fill(), 4.0, text_rect);
+                }
+                frame.text(
+                    FontKind::Ui,
+                    size,
+                    chip.x + 6.0,
+                    tail_baseline,
+                    &label,
+                    p.text_muted,
+                    text_rect,
+                );
+                folded_hits.push(chip, row.line);
+            } else {
+                let chip = Rect::new(x, tail_y + 3.0, 22.0, self.lh - 6.0);
+                frame.rect_clipped(chip, p.selected_inactive, 4.0, text_rect);
+                if app.pointer.hover == Hover::Editor(EditorHover::Folded(row.line)) {
+                    frame.rect_clipped(chip, p.hover_fill(), 4.0, text_rect);
+                }
+                let cy = (chip.y + chip.h / 2.0 - 1.0).round();
+                for i in 0..3 {
+                    let dot = Rect::new(chip.x + 6.0 + i as f32 * 4.0, cy, 2.0, 2.0);
+                    frame.rect_clipped(dot, p.text_muted, 1.0, text_rect);
+                }
+                folded_hits.push(chip, row.line);
             }
-            let cy = (chip.y + chip.h / 2.0 - 1.0).round();
-            for i in 0..3 {
-                let dot = Rect::new(chip.x + 6.0 + i as f32 * 4.0, cy, 2.0, 2.0);
-                frame.rect_clipped(dot, p.text_muted, 1.0, text_rect);
-            }
-            folded_hits.push(chip, row.line);
         }
     }
 

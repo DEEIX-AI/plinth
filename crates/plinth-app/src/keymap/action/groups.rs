@@ -45,6 +45,7 @@ impl Action {
             | MarkdownTableDeleteRow
             | MarkdownTableDeleteCol
             | MarkdownTableDelete
+            | MarkdownTableFormat
             | MarkdownLink
             | MarkdownOpenLink
             | MarkdownCopyLinkAddress

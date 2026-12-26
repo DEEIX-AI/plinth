@@ -11,6 +11,8 @@ mod picture;
 mod placeholder;
 pub(super) mod places;
 mod ruler;
+mod source_preview;
+mod source_widgets;
 mod sticky;
 
 use crate::app::HunkKind;

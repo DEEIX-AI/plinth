@@ -134,9 +134,13 @@ fn fold_ranges_follow_indentation() {
 #[test]
 fn markdown_folds_by_heading() {
     let md = "# 一\n\n## 二\n\ntext\n```sh\n# 不是标题\n```\nmore\n\n## 三\nx\n## 空\n";
-    assert_eq!(folds(md, "a.md"), [(0, 12, 1), (2, 8, 2), (10, 11, 2)]);
+    assert_eq!(
+        folds(md, "a.md"),
+        [(0, 12, 1), (2, 8, 2), (5, 7, 3), (10, 11, 2)]
+    );
     let rope = Rope::from_str(md);
     assert!(starts_block(&rope, language("a.md"), 2, 4, &mut |_| false));
+    assert!(starts_block(&rope, language("a.md"), 5, 4, &mut |_| false));
     assert!(!starts_block(&rope, language("a.md"), 12, 4, &mut |_| {
         false
     }));
@@ -146,6 +150,7 @@ fn markdown_folds_by_heading() {
     let samples = [
         md,
         "# a\n# b\n\n\n## c\n### d\n```\n# e\n```\n## f\n\n",
+        "---\ntitle: Test\ntags: [a]\n---\n\n# Heading\n~~~rs\nfn main() {}\n~~~\n\n# Unclosed\n```\n# still code\n",
         include_str!("sections.md"),
     ];
     for md in samples {
@@ -155,7 +160,7 @@ fn markdown_folds_by_heading() {
             assert_eq!(
                 starts_block(&rope, language("a.md"), line, 4, &mut |_| false),
                 ranges.iter().any(|r| r.start == line),
-                "第 {line} 行"
+                "第 {line} 行 in {md:?}"
             );
         }
         // 成批询问（中间跳过一些行，如被折叠隐藏的行）与逐行询问的结果相同。
@@ -169,4 +174,15 @@ fn markdown_folds_by_heading() {
             single
         );
     }
+}
+
+#[test]
+fn markdown_folds_frontmatter_and_fences_and_skips_unclosed() {
+    let md = "---\ntitle: Demo\n---\n\n# H1\n```rust\nfn f() {}\n```\n~~~\n# not heading\n~~~\n\n```text\nunclosed\n";
+    assert_eq!(
+        folds(md, "a.md"),
+        [(0, 2, 1), (4, 13, 1), (5, 7, 2), (8, 10, 2)]
+    );
+    let toml = "+++\ntitle = \"Demo\"\n+++\n\nbody\n";
+    assert_eq!(folds(toml, "a.md"), [(0, 2, 1)]);
 }

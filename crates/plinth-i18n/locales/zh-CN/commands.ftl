@@ -328,3 +328,5 @@ cmd-insert-current-date = 插入当前日期
 cmd-insert-current-time = 插入当前时间
 cmd-save-as-template = 另存为模板
 cmd-open-templates-folder = 打开模板目录
+
+cmd-markdown-table-format = 表格：格式化并对齐

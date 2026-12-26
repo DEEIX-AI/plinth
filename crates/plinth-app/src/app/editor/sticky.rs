@@ -103,6 +103,7 @@ impl App {
         }
         let max = self.sticky_max();
         let tab_width = self.editor.active_tab_width();
+        let line_height = self.editor_line_height();
         let Some(doc) = self.editor.active_mut().filter(|d| d.shows_text()) else {
             return Vec::new();
         };
@@ -144,11 +145,33 @@ impl App {
         };
 
         // 位置按屏幕上的显示行计算，已折叠的行不占位置。
-        let line_height = self.editor_line_height();
         let first_row = scroll.floor();
-        place_sticky_rows(&cache.scopes, line_height, |last| {
+        let mut pinned = place_sticky_rows(&cache.scopes, line_height, |last| {
             (first_row + last as f64 - scroll) as f32 * line_height
-        })
+        });
+        // Markdown 长表格滚动时将表头固定在标题粘滞行下方，直到表格末行推出顶部。
+        if doc.highlighter.language().id == "markdown" && max > 0 && pinned.len() < max {
+            let probe_row = (first + pinned.len()).min(doc.row_count().saturating_sub(1));
+            let probe_line = doc.line_of_row(probe_row);
+            if let Some((header_line, end_line)) =
+                super::markdown_table::detect_table_at_line(doc.text(), probe_line)
+                && header_line < probe_line
+                && pinned.iter().all(|r| r.line != header_line)
+            {
+                let depth = pinned.len();
+                let natural = depth as f32 * line_height;
+                let end_top = (doc.row_of(end_line) as f64 - scroll) as f32 * line_height;
+                let y = natural.min(end_top);
+                if y + line_height > 0.0 {
+                    pinned.push(StickyRow {
+                        line: header_line,
+                        depth,
+                        y,
+                    });
+                }
+            }
+        }
+        pinned
     }
 
     /// 返回光标在 `line` 行时顶部需要固定的层数（不超过 `sticky_max`）。

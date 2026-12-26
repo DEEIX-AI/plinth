@@ -35,6 +35,7 @@ use crate::theme::Palette;
 mod block_handles;
 mod caret;
 mod decorations;
+pub(in crate::view) use decorations::draw_items;
 mod guides;
 mod items;
 mod layout_pass;

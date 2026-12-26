@@ -187,6 +187,7 @@ pub enum Action {
     MarkdownTableDeleteRow,
     MarkdownTableDeleteCol,
     MarkdownTableDelete,
+    MarkdownTableFormat,
     /// Markdown 中把选中的文字做成链接；剪贴板里是网址时作为地址。
     MarkdownLink,
     MarkdownOpenLink,
@@ -694,6 +695,7 @@ impl Action {
             MarkdownTableDeleteRow => t!("preview-table-delete-row"),
             MarkdownTableDeleteCol => t!("preview-table-delete-column"),
             MarkdownTableDelete => t!("preview-table-delete"),
+            MarkdownTableFormat => t!("cmd-markdown-table-format"),
             MarkdownLink => t!("cmd-markdown-link"),
             MarkdownOpenLink => t!("menu-open-link"),
             MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
@@ -821,6 +823,7 @@ impl Action {
                 | MarkdownTableDeleteRow
                 | MarkdownTableDeleteCol
                 | MarkdownTableDelete
+                | MarkdownTableFormat
                 | MarkdownLink
                 | MarkdownOpenLink
                 | MarkdownCopyLinkAddress
@@ -1096,6 +1099,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownTableDeleteRow,
         MarkdownTableDeleteCol,
         MarkdownTableDelete,
+        MarkdownTableFormat,
         MarkdownLink,
         MarkdownOpenLink,
         MarkdownCopyLinkAddress,

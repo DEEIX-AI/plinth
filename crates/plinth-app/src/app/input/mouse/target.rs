@@ -358,6 +358,18 @@ impl App {
         if let Some(&line) = self.hits.long_lines.at(x, y) {
             return Target::LongLine(line);
         }
+        if let Some(&action) = self.hits.source_table_actions.at(x, y) {
+            return Target::SourceTableAction(action);
+        }
+        if let Some(&action) = self.hits.source_fence_actions.at(x, y) {
+            return Target::SourceFenceAction(action);
+        }
+        if self.editor.active.is_some()
+            && self.active_shows_text()
+            && let Some(&char_pos) = self.hits.source_tasks.at(x, y)
+        {
+            return Target::SourceTask(char_pos);
+        }
         if self.editor.active.is_some()
             && self.active_shows_text()
             && l.gutter.contains(x, y)
@@ -755,6 +767,12 @@ pub(super) enum Target {
     Folded(usize),
     /// 超长行截断说明中的「显示整行」，参数为行号（从 0 起）。
     LongLine(usize),
+    /// 源码模式表格列名胶囊操作按钮。
+    SourceTableAction(crate::app::hits::SourceTableAction),
+    /// 源码模式围栏代码块右上角浮动按钮。
+    SourceFenceAction(crate::app::hits::SourceFenceAction),
+    /// 源码模式任务复选框 `[ ]` / `[x]`（参数为内部字符偏移）。
+    SourceTask(usize),
     /// 行号栏（包含折叠箭头）。
     Gutter,
     Editor,

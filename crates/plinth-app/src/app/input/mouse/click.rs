@@ -521,6 +521,22 @@ impl App {
                 self.focus = Focus::Editor;
                 self.show_whole_line(line);
             }
+            Target::SourceTableAction(crate::app::hits::SourceTableAction::Align) => {
+                self.focus = Focus::Editor;
+                self.format_markdown_source_table();
+            }
+            Target::SourceFenceAction(crate::app::hits::SourceFenceAction::Copy(open_line)) => {
+                self.copy_source_fence(open_line);
+            }
+            Target::SourceFenceAction(crate::app::hits::SourceFenceAction::PreviewMermaid(
+                open_line,
+            )) => {
+                self.preview_source_mermaid(open_line);
+            }
+            Target::SourceTask(pos) => {
+                self.focus = Focus::Editor;
+                self.toggle_source_task(pos);
+            }
             // 行号栏：点折叠箭头折叠或展开，点行号选中整行（由编辑区处理）。
             Target::Gutter => match self.fold_at(x, y) {
                 Some(line) => self.click_fold(line),

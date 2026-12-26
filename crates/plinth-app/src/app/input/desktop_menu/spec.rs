@@ -570,6 +570,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             Some(MenuAnchorIcon::Table),
             vec![
                 MarkdownTable.into(),
+                MarkdownTableFormat.into(),
                 Divider,
                 MarkdownTableInsertRowAbove.into(),
                 MarkdownTableInsertRowBelow.into(),

@@ -554,15 +554,92 @@ fn heading_level(content: RopeSlice<'_>) -> Option<usize> {
     (hashes > 0).then_some(hashes)
 }
 
+/// 解析代码块的围栏行（忽略行首空白后以至少 3 个反引号或波浪号开头），返回 `(字符, 连续个数)`。
+fn fence_marker(slice: RopeSlice<'_>) -> Option<(char, usize)> {
+    let mut chars = slice.chars().skip_while(|c| c.is_whitespace());
+    let ch = chars.next()?;
+    if !matches!(ch, '`' | '~') {
+        return None;
+    }
+    let mut count = 1usize;
+    let mut rest = chars.clone();
+    while rest.next() == Some(ch) {
+        count += 1;
+    }
+    (count >= 3).then_some((ch, count))
+}
+
+fn is_closing_fence_line(slice: RopeSlice<'_>, ch: char, min_count: usize) -> bool {
+    let Some((found, count)) = fence_marker(slice) else {
+        return false;
+    };
+    if found != ch || count < min_count {
+        return false;
+    }
+    slice
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .skip(count)
+        .all(char::is_whitespace)
+}
+
+fn is_opening_fence_line(slice: RopeSlice<'_>) -> Option<(char, usize)> {
+    let (ch, count) = fence_marker(slice)?;
+    if ch == '`' {
+        let has_backtick_in_info = slice
+            .chars()
+            .skip_while(|c| c.is_whitespace())
+            .skip(count)
+            .any(|c| c == '`');
+        if has_backtick_in_info {
+            return None;
+        }
+    }
+    Some((ch, count))
+}
+
+/// 若文档首行是 YAML `---` 或 TOML `+++` 且在前 128 行内闭合，返回其折叠区间。
+pub fn frontmatter_range(text: &impl Lines) -> Option<FoldRange> {
+    if text.line_count() < 2 {
+        return None;
+    }
+    let first = head(text, 0);
+    let mut it = first.slice().chars().skip_while(|c| c.is_whitespace());
+    let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) else {
+        return None;
+    };
+    let is_delim = ((a == '-' && b == '-' && c == '-') || (a == '+' && b == '+' && c == '+'))
+        && it.all(char::is_whitespace);
+    if !is_delim {
+        return None;
+    }
+    let allow_dots = a == '-';
+    let limit = text.line_count().min(128);
+    for line in 1..limit {
+        let s = head(text, line);
+        let mut cit = s.slice().chars().skip_while(|c| c.is_whitespace());
+        let (Some(x), Some(y), Some(z)) = (cit.next(), cit.next(), cit.next()) else {
+            continue;
+        };
+        let closes = ((x == a && y == a && z == a)
+            || (allow_dots && x == '.' && y == '.' && z == '.'))
+            && cit.all(char::is_whitespace);
+        if closes {
+            return Some(FoldRange {
+                start: 0,
+                end: line,
+                level: 1,
+            });
+        }
+    }
+    None
+}
+
 /// 是否为代码块的围栏行（忽略行首空白后以三个反引号或三个波浪号开头）；围栏内的 `#` 不是标题。
 ///
 /// 直接在 `slice` 上检查，不把整行复制为 `String`。
 fn is_fence(slice: RopeSlice<'_>) -> bool {
-    let mut chars = slice.chars().skip_while(|c| c.is_whitespace());
-    match chars.next() {
-        Some(c @ ('`' | '~')) => chars.next() == Some(c) && chars.next() == Some(c),
-        _ => false,
-    }
+    fence_marker(slice).is_some()
 }
 
 /// 是否整行只有空白字符（含空行）；Markdown 节末尾的这类行不计入节。
@@ -825,8 +902,8 @@ pub fn block_starts(
 /// 自上而下依次查询各行时，增量统计行首之前的代码块围栏，判断该行是否位于代码块内。
 #[derive(Default)]
 struct Fences {
-    /// 已统计到的行（不含）及该行之前是否位于代码块内；尚未统计时为 `None`。
-    at: Option<(usize, bool)>,
+    /// 已统计到的行（不含）及该行之前的围栏状态；尚未统计时为 `None`。
+    at: Option<(usize, Option<(char, usize)>)>,
 }
 
 impl Fences {
@@ -835,31 +912,56 @@ impl Fences {
     /// 第一次查询、`line` 早于上次查询的行或与之相隔超过 `SCAN_UP` 行时，与 [`sections`] 相同，
     /// 从向上 `SCAN_UP` 行处开始统计，并假定起点不在代码块内；否则从上次查询的行继续统计。
     fn fenced(&mut self, text: &impl Lines, line: usize) -> bool {
-        let (from, mut fenced) = match self.at {
-            Some((at, fenced)) if at <= line && line - at <= SCAN_UP => (at, fenced),
-            _ => (line.saturating_sub(SCAN_UP), false),
+        let fm_start = frontmatter_range(text).map_or(0, |r| r.end + 1);
+        let (from, mut open) = match self.at {
+            Some((at, state)) if at >= fm_start && at <= line && line - at <= SCAN_UP => {
+                (at, state)
+            }
+            _ => (line.saturating_sub(SCAN_UP).max(fm_start), None),
         };
         for at in from..line {
-            fenced ^= is_fence(head(text, at).slice());
+            let content = head(text, at);
+            let slice = content.slice();
+            match open {
+                None => open = is_opening_fence_line(slice),
+                Some((ch, count)) => {
+                    if is_closing_fence_line(slice, ch, count) {
+                        open = None;
+                    }
+                }
+            }
         }
-        self.at = Some((line, fenced));
-        fenced
+        self.at = Some((line, open));
+        open.is_some()
     }
 }
 
-/// 是否 `line` 为 Markdown 中可折叠的节的开头（即 [`heading_ranges`] 的结果中含该行）。
-///
-/// 条件：`line` 是标题、不在代码块内，且其下到同级或更高级标题之前还有内容。
+/// 是否 `line` 为 Markdown 中可折叠块的开头（Frontmatter、闭合围栏代码块或标题节）。
 ///
 /// 不为此计算整个文件的节：绘制行号栏和粘滞滚动每帧都要查询多行。代码块围栏由 `fences` 统计，
 /// 依次查询多行时共用同一个 `fences`。
 fn heading_starts_section(text: &impl Lines, line: usize, fences: &mut Fences) -> bool {
-    let Some(level) = heading_level(head(text, line).slice()) else {
-        return false;
-    };
+    let fm = frontmatter_range(text);
+    if let Some(fm_range) = fm {
+        if line == 0 {
+            return true;
+        }
+        if line <= fm_range.end {
+            return false;
+        }
+    }
     if fences.fenced(text, line) {
         return false;
     }
+    let slice = head(text, line);
+    if let Some((ch, count)) = is_opening_fence_line(slice.slice()) {
+        let limit = text.line_count().min(line + 1 + 2048);
+        return ((line + 1)..limit)
+            .any(|at| is_closing_fence_line(head(text, at).slice(), ch, count));
+    }
+    let Some(level) = heading_level(slice.slice()) else {
+        return false;
+    };
     // `line` 之下第一个有内容的行是同级或更高级标题时，该节为空，无法折叠。
     for at in line + 1..text.line_count() {
         let content = head(text, at);
@@ -871,13 +973,19 @@ fn heading_starts_section(text: &impl Lines, line: usize, fences: &mut Fences) -
     false
 }
 
-/// 返回 Markdown 中每个标题所在的节对应的折叠块：到下一个同级或更高级标题之前，末尾的空行不计；
+/// 返回 Markdown 中每个可折叠块：YAML/TOML Frontmatter、闭合围栏代码块与标题所在的节；
 /// 代码块内的 `#` 不是标题。
 fn heading_ranges(text: &impl Lines) -> Vec<FoldRange> {
     let mut open: Vec<(usize, usize)> = Vec::new();
     let mut found = Vec::new();
-    let mut fenced = false;
+    let mut active_fence: Option<(usize, char, usize)> = None;
     let mut last = 0;
+    let mut start_line = 0;
+    if let Some(fm) = frontmatter_range(text) {
+        start_line = fm.end + 1;
+        last = fm.end;
+        found.push(fm);
+    }
     let close = |(_, start): (usize, usize), depth: usize, last: usize, found: &mut Vec<_>| {
         if last > start {
             found.push(FoldRange {
@@ -887,17 +995,33 @@ fn heading_ranges(text: &impl Lines) -> Vec<FoldRange> {
             });
         }
     };
-    for line in 0..text.line_count() {
+    for line in start_line..text.line_count() {
         let content = head(text, line);
         let slice = content.slice();
-        if is_fence(slice) {
-            fenced = !fenced;
-        } else if !fenced && let Some(level) = heading_level(slice) {
-            while open.last().is_some_and(|&(l, _)| l >= level) {
-                let depth = open.len();
-                close(open.pop().unwrap(), depth, last, &mut found);
+        match active_fence {
+            Some((fence_start, ch, count)) => {
+                if is_closing_fence_line(slice, ch, count) {
+                    if line > fence_start {
+                        found.push(FoldRange {
+                            start: fence_start,
+                            end: line,
+                            level: open.len() + 1,
+                        });
+                    }
+                    active_fence = None;
+                }
             }
-            open.push((level, line));
+            None => {
+                if let Some((ch, count)) = is_opening_fence_line(slice) {
+                    active_fence = Some((line, ch, count));
+                } else if let Some(level) = heading_level(slice) {
+                    while open.last().is_some_and(|&(l, _)| l >= level) {
+                        let depth = open.len();
+                        close(open.pop().unwrap(), depth, last, &mut found);
+                    }
+                    open.push((level, line));
+                }
+            }
         }
         if !is_empty_line(slice) {
             last = line;
