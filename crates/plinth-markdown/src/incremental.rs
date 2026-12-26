@@ -32,6 +32,14 @@ fn has_global_or_fence_syntax(text: &str) -> bool {
             .any(|w| w.eq_ignore_ascii_case(b"[toc]"))
 }
 
+/// `bytes` 是否包含未配对 LF 的裸 `\r`（会让按 `\n` 计数与按 `\r|\n` 切行的空行边界不一致）。
+fn has_bare_cr(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\r' && bytes.get(i + 1) != Some(&b'\n'))
+}
+
 /// `bytes` 是否以至少一个完整空白行结尾（用于确认窗口与后一块之间仍由空行隔离）。
 fn ends_with_blank_line(bytes: &[u8]) -> bool {
     let Some(last_nl) = bytes.len().checked_sub(1).filter(|&i| bytes[i] == b'\n') else {
@@ -280,6 +288,13 @@ fn plan_local(
     }
 
     let window_text = slice(old_start..new_end);
+    if has_bare_cr(window_text.as_bytes())
+        || (b0 > 0
+            && doc.ranges[b0 - 1].end < old_start
+            && has_bare_cr(slice(doc.ranges[b0 - 1].end..old_start).as_bytes()))
+    {
+        return None;
+    }
     // 局部窗口边界校验：非首块窗口必须仍以空行起头（紧接 YAML 属性头后的首块除外），非文末窗口必须仍以空行结尾。
     if b0 > 0
         && !starts_with_blank_line(window_text.as_bytes())
