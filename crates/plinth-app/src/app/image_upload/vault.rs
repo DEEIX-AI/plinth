@@ -54,6 +54,10 @@ mod native {
     fn target(account: &str) -> Vec<u16> {
         format!("{SERVICE}/{account}\0").encode_utf16().collect()
     }
+    #[allow(
+        unsafe_code,
+        reason = "calls CredReadW and releases its buffer with CredFree"
+    )]
     pub(super) fn read(account: &str) -> Result<Vec<u8>, Failure> {
         let name = target(account);
         let mut item = std::ptr::null_mut();
@@ -73,6 +77,10 @@ mod native {
             result
         }
     }
+    #[allow(
+        unsafe_code,
+        reason = "calls CredWriteW or CredDeleteW with owned buffers"
+    )]
     pub(super) fn set(account: &str, value: Option<&str>) -> Result<(), Failure> {
         let mut name = target(account);
         // SAFETY: both buffers remain valid for the synchronous call. The

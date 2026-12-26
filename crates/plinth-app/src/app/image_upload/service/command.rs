@@ -92,8 +92,7 @@ fn run(mut cmd: Command, cancelled: &AtomicBool, limit: Duration) -> Outcome {
     let s = std::str::from_utf8(&bytes).map_err(|_| Failure::Invalid)?;
     link(
         s.lines()
-            .filter(|s| !s.trim().is_empty())
-            .next_back()
+            .rfind(|s| !s.trim().is_empty())
             .ok_or(Failure::Invalid)?
             .trim(),
     )
