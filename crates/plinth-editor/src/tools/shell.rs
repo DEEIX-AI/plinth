@@ -14,6 +14,27 @@ pub(crate) mod process;
 
 pub use process::Cancel;
 
+/// 捕获无交互本机命令的输出，退出状态交给调用方判断。主进程和两个输出管道共用超时。
+///
+/// # Errors
+/// 无法启动、超时或输出超限时返回错误。
+#[cfg(not(target_arch = "wasm32"))]
+pub fn capture_local(
+    command: &mut Command,
+    timeout: web_time::Duration,
+) -> std::io::Result<std::process::Output> {
+    let out = process::capture_local(command, timeout).map_err(|error| match error {
+        process::RunError::Spawn(error) => error,
+        process::RunError::Timeout => std::io::ErrorKind::TimedOut.into(),
+        other => std::io::Error::other(other.to_string()),
+    })?;
+    Ok(std::process::Output {
+        status: out.status,
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
+}
+
 /// 后台插件命令允许传入或写回的文本大小上限。
 #[cfg(not(target_arch = "wasm32"))]
 pub const PLUGIN_TEXT_LIMIT: usize = 16 << 20;

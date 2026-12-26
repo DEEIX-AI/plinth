@@ -22,7 +22,7 @@ use crate::host_path::{self, Wire};
 mod relay;
 mod save_guard;
 use save_guard::Guard;
-pub(super) mod tree;
+mod tree;
 
 use relay::Relay;
 pub use relay::answer_from_server;
