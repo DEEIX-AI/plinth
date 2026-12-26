@@ -8,7 +8,7 @@ import { checkBytes, download, forAssets, withPublished } from "./published.mjs"
 import { workspaceVersion } from "../common/version.mjs";
 import { join } from "node:path";
 
-// The API upload and the S3 recovery path must resolve the same explicit target.
+// Both release uploads and manual recovery require an explicit target.
 export function mirrorTarget(env = process.env) {
   const account = env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const bucket = env.R2_BUCKET?.trim();
@@ -43,7 +43,7 @@ function metadata(name) {
   return { type, cache };
 }
 
-// Recovery uses S3's conditional create, including when a stale CDN 404 hides an existing key.
+// Use S3's conditional create, including when a stale CDN 404 hides an existing key.
 export function createMissing({ name, tag, path }, run = execFileSync, env = process.env) {
   const { account, bucket } = mirrorTarget(env);
   const { type, cache } = metadata(name);
@@ -82,33 +82,22 @@ export async function verifyMirror({ assets, tag, directory, request }, {
   console.log(`R2 ${tag}: verified ${files.length} files, created ${missing.size}`);
 }
 
-// The initial workflow upload keeps its existing Cloudflare token. Use the authenticated
-// origin for existence checks so a cached public 404 cannot trigger a replacement.
+// CI must not silently fall back to a runner profile. Manual recovery may use AWS_PROFILE.
+export function requireMirrorCredentials(env = process.env) {
+  mirrorTarget(env);
+  if (!env.AWS_ACCESS_KEY_ID?.trim() || !env.AWS_SECRET_ACCESS_KEY?.trim()) {
+    throw new Error("Set both R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY in the release environment");
+  }
+}
+
 async function main() {
   const { values: { tag, dir } } = parseArgs({ options: { tag: { type: "string" }, dir: { type: "string" } } });
   if (!tag || !dir) throw new Error("Usage: node release/distribution/sync-r2.mjs --tag <tag> --dir <dir>");
   if (githubOnly(tag.slice(1))) throw new Error("GitHub-only releases cannot be mirrored");
-  const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
-  if (!token) {
-    console.log("CLOUDFLARE_API_TOKEN is not set; skipping Cloudflare R2 release sync.");
-    return;
-  }
-  const version = workspaceVersion();
-  const { account, bucket } = mirrorTarget();
-  const url = (name) => `https://api.cloudflare.com/client/v4/accounts/${account}/r2/buckets/${bucket}/objects/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
-  const headers = { Authorization: `Bearer ${token}` };
-  await withPublished({ version, tag, expectedSha: process.env.SOURCE_SHA, expectedDirectory: dir }, (release) => verifyMirror(release, {
-    read: (asset) => download(fetch, url(asset.name), asset.size, { headers, optional: true, redirect: "error" }),
-    async create({ name, path }) {
-      const { type, cache } = metadata(name);
-      const response = await fetch(url(name), {
-        method: "PUT", redirect: "error", signal: AbortSignal.timeout(120_000),
-        headers: { ...headers, "Content-Type": type, "Cache-Control": cache, "If-None-Match": "*" },
-        body: readFileSync(path),
-      });
-      if (!response.ok) throw new Error(`R2: failed uploading ${name}: HTTP ${response.status}`);
-    },
-  }));
+  requireMirrorCredentials();
+  await withPublished({
+    version: workspaceVersion(), tag, expectedSha: process.env.SOURCE_SHA, expectedDirectory: dir,
+  }, release => verifyMirror(release, { create: createMissing }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -342,13 +342,16 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   const upload = parent.publish.steps.find(s => s.name === "Upload release assets");
   assert.equal(upload.env.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
   const mirrorSteps = parent.publish.steps.filter(step => step.run?.includes("sync-r2.mjs"));
-  assert.equal(mirrorSteps.length, 2);
-  assert.ok(parent.publish.steps.indexOf(mirrorSteps[0]) < parent.publish.steps.indexOf(upload));
-  assert.ok(parent.publish.steps.indexOf(mirrorSteps[1]) > parent.publish.steps.indexOf(upload));
-  for (const step of mirrorSteps) {
-    assert.equal(step.env.CLOUDFLARE_ACCOUNT_ID, "${{ vars.CLOUDFLARE_ACCOUNT_ID }}");
-    assert.equal(step.env.R2_BUCKET, "${{ vars.R2_BUCKET }}");
-  }
+  assert.equal(mirrorSteps.length, 1);
+  const [mirror] = mirrorSteps;
+  assert.ok(parent.publish.steps.indexOf(mirror) > parent.publish.steps.indexOf(upload));
+  assert.equal(mirror.env.CLOUDFLARE_ACCOUNT_ID, "${{ vars.CLOUDFLARE_ACCOUNT_ID }}");
+  assert.equal(mirror.env.R2_BUCKET, "${{ vars.R2_BUCKET }}");
+  assert.equal(mirror.env.AWS_ACCESS_KEY_ID, "${{ secrets.R2_ACCESS_KEY_ID }}");
+  assert.equal(mirror.env.AWS_SECRET_ACCESS_KEY, "${{ secrets.R2_SECRET_ACCESS_KEY }}");
+  assert.match(mirror.run, /if ! timeout .*sync-r2\.mjs.*; then[\s\S]*::warning::[\s\S]*GITHUB_STEP_SUMMARY/);
+  assert.doesNotMatch(JSON.stringify(parent), /CLOUDFLARE_API_TOKEN/);
+  assert.equal(JSON.stringify(parent).match(/secrets\.R2_/g)?.length, 2);
   assert.doesNotMatch(JSON.stringify(flows), /PUBLIC_RELEASE_TOKEN|DRAFTS_TOKEN/);
   const verify = parent.verify;
   assert.deepEqual(verify.needs, ["prepare", "publish"]);

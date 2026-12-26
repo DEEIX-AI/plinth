@@ -11,7 +11,7 @@ import { api } from "../distribution/published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { publicKey, signFeed, signedAppcast, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
 import { extractAssetSizes, prepareWebsite, websiteRelease } from "../web/sync.mjs";
-import { createMissing, verifyMirror } from "../distribution/sync-r2.mjs";
+import { createMissing, requireMirrorCredentials, verifyMirror } from "../distribution/sync-r2.mjs";
 import { verifyPublished } from "../distribution/verify-published.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -338,6 +338,14 @@ test("repair copies only C signatures to the dedicated Beta branch", async (t) =
   };
   await check({ repair: "beta" }, { ...noWrites, run });
   assert.equal(blobs, 6);
+});
+
+test("release sync reports missing S3 credentials before any downloads", () => {
+  const target = { CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), R2_BUCKET: "example" };
+  for (const keys of [{}, { AWS_ACCESS_KEY_ID: "example" }, { AWS_SECRET_ACCESS_KEY: "example", AWS_ACCESS_KEY_ID: " " }]) {
+    assert.throws(() => requireMirrorCredentials({ ...target, ...keys }), /R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY/);
+  }
+  requireMirrorCredentials({ ...target, AWS_ACCESS_KEY_ID: "example", AWS_SECRET_ACCESS_KEY: "example" });
 });
 
 test("R2 recovery cannot write to a fallback account or bucket", () => {
