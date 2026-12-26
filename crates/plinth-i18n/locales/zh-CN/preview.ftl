@@ -83,6 +83,7 @@ preview-source-copy = 复制源码
 preview-source-split-side = 左右分栏
 preview-source-split-stack = 上下分栏
 preview-code-copy = 复制代码
+preview-code-copied = 已复制代码
 
 ## Markdown 表格工具栏
 

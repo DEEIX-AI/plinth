@@ -13,6 +13,30 @@ pub enum TreeRowAction {
     More,
 }
 
+/// 源码模式表格浮窗上的操作按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceTableAction {
+    /// 格式化并对齐当前 GFM 表格。
+    Align,
+}
+
+/// 源码模式围栏代码块右上角浮动操作条上的按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceFenceAction {
+    /// 复制代码块正文（参数为起始围栏行号）。
+    Copy(usize),
+    /// 全屏预览 Mermaid 图表（参数为起始围栏行号）。
+    PreviewMermaid(usize),
+}
+
+impl SourceFenceAction {
+    pub(crate) fn open_line(self) -> usize {
+        match self {
+            Self::Copy(line) | Self::PreviewMermaid(line) => line,
+        }
+    }
+}
+
 /// 本帧绘制的可编辑表格几何信息，供边缘悬停控件与弹出菜单使用。
 pub(crate) use plinth_richtext::table::TableHit;
 
@@ -97,6 +121,14 @@ pub struct Hits {
     pub(crate) folded: plinth_cpui::HitMap<usize>,
     /// 超长行截断说明中「显示整行」的可点击区域和行号，绘制时记录。
     pub(crate) long_lines: plinth_cpui::HitMap<usize>,
+    /// 源码模式表格列名胶囊中的快捷操作按钮命中表。
+    pub(crate) source_table_actions: plinth_cpui::HitMap<SourceTableAction>,
+    /// 源码模式任务复选框 `[ ]` / `[x]` 的点击区域及内部状态字符偏移。
+    pub(crate) source_tasks: plinth_cpui::HitMap<usize>,
+    /// 源码模式围栏代码块浮动按钮命中表。
+    pub(crate) source_fence_actions: plinth_cpui::HitMap<SourceFenceAction>,
+    /// 源码模式可见围栏代码块色带命中表（映射到起始围栏行号）。
+    pub(crate) source_fence_blocks: plinth_cpui::HitMap<usize>,
     /// 冲突卡片及其按钮的声明式命中表；当前文档没有冲突时为空。
     pub(crate) conflict_card: plinth_cpui::HitMap<ConflictHit>,
     /// 磁盘已删除提示卡片及其按钮的声明式命中表；未显示时为空。
@@ -258,6 +290,10 @@ impl Hits {
             placeholder,
             folded,
             long_lines,
+            source_table_actions,
+            source_tasks,
+            source_fence_actions,
+            source_fence_blocks,
             conflict_card,
             deleted_card,
             sidebar_header,
@@ -306,6 +342,10 @@ impl Hits {
         placeholder.clear();
         folded.clear();
         long_lines.clear();
+        source_table_actions.clear();
+        source_tasks.clear();
+        source_fence_actions.clear();
+        source_fence_blocks.clear();
         conflict_card.clear();
         deleted_card.clear();
         sidebar_header.clear();

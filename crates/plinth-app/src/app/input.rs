@@ -832,6 +832,9 @@ impl App {
             MarkdownTableDelete => {
                 self.live_table_tool("delete");
             }
+            MarkdownTableFormat => {
+                self.format_markdown_source_table();
+            }
             MarkdownTaskList => self.markdown_paragraph(Kind::Task),
             MarkdownPromoteHeading => self.markdown_paragraph(Kind::PromoteHeading),
             MarkdownDemoteHeading => self.markdown_paragraph(Kind::DemoteHeading),
@@ -1100,6 +1103,9 @@ impl App {
             | Action::MarkdownTableDelete
                 if !self.markdown_live() || !self.live_leaf().is_some_and(|l| l.table) =>
             {
+                return false;
+            }
+            Action::MarkdownTableFormat if !self.markdown_writing() => {
                 return false;
             }
             Action::MarkdownOpenLink | Action::MarkdownCopyLinkAddress

@@ -12,10 +12,12 @@ pub(super) mod cursors;
 pub(super) mod editing;
 pub(super) mod find;
 pub(super) mod folding;
+pub(crate) mod markdown_table;
 pub(super) mod navigation;
 pub(super) mod paste;
 pub(crate) mod places;
 pub(super) mod scrollbar;
+pub(crate) mod source_actions;
 pub(crate) mod spell;
 pub(super) mod sticky;
 pub(super) mod symbols;
@@ -40,6 +42,8 @@ pub(crate) struct EditorCaches {
     pub highlight_pending: bool,
     /// 光标旁括号的配对结果缓存。
     pub brace_cache: Option<(BraceKey, Option<(usize, usize)>)>,
+    /// 源码模式轻量悬浮预览缓存。
+    pub(crate) source_preview: editor::source_actions::SourcePreviewCache,
 }
 
 /// 编辑区顶部的输入条：查找条与跳转条。

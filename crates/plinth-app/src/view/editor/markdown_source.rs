@@ -106,6 +106,8 @@ pub(super) struct SourceOverlay {
     pub quote_bars: Vec<(usize, Color)>,
     /// 块级背景色带（围栏代码块、YAML Frontmatter）及其圆角位置。
     pub block_band: Option<(Color, BandKind)>,
+    /// 可点击的任务复选框字符区间（`[ ]` / `[x]` / `[X]`），仅在列表项前缀处记录。
+    pub task_box: Option<std::ops::Range<usize>>,
 }
 
 impl SourceOverlay {
@@ -115,6 +117,7 @@ impl SourceOverlay {
         self.strike_spans.clear();
         self.quote_bars.clear();
         self.block_band = None;
+        self.task_box = None;
     }
 
     pub(super) fn cells_slice(&self) -> &[Option<CellStyle>] {
@@ -376,6 +379,9 @@ pub(super) fn build_overlay(out: &mut SourceOverlay, input: OverlayInput<'_>) {
                     }
                     fill_cells(&mut out.cells, start, end, marker_style);
                 } else if slice == ['[', 'x', ']'] || slice == ['[', 'X', ']'] {
+                    if ctx.col_offset == 0 && is_task_list_prefix(&chars[..start]) {
+                        out.task_box = Some(start..end);
+                    }
                     fill_cells(&mut out.cells, start, start + 1, marker_style);
                     fill_cells(
                         &mut out.cells,
@@ -390,6 +396,9 @@ pub(super) fn build_overlay(out: &mut SourceOverlay, input: OverlayInput<'_>) {
                     fill_cells(&mut out.cells, start + 2, end, marker_style);
                     completed_task_start = Some(end);
                 } else if slice == ['[', ' ', ']'] {
+                    if ctx.col_offset == 0 && is_task_list_prefix(&chars[..start]) {
+                        out.task_box = Some(start..end);
+                    }
                     fill_cells(
                         &mut out.cells,
                         start,
@@ -533,101 +542,36 @@ fn style_completed_task(
     }
 }
 
-/// 判断字符序列是否为 GFM 表格分隔行（例如 `| :--- | ---: |`）。
-pub(super) fn is_table_delimiter_chars(chars: impl Iterator<Item = char>) -> bool {
-    let mut saw_pipe = false;
-    let mut saw_dash = false;
-    for c in chars {
-        match c {
-            '|' => saw_pipe = true,
-            '-' => saw_dash = true,
-            ':' | ' ' | '\t' => {}
-            _ => return false,
-        }
-    }
-    saw_pipe && saw_dash
-}
+use crate::app::editor::markdown_table::table_cells;
 
-/// 返回光标 `caret_col` 在表格行 `chars` 中所在的 0-based 列下标。
-pub(super) fn table_col_at(chars: &[char], caret_col: usize) -> Option<usize> {
-    let cells = table_cells(chars);
-    if cells.is_empty() {
-        return None;
-    }
-    for (idx, (range, lp, rp)) in cells.iter().enumerate() {
-        let lo = lp.unwrap_or(range.start);
-        let hi = rp.unwrap_or(range.end);
-        if caret_col >= lo && caret_col <= hi {
-            if Some(caret_col) == *rp && idx + 1 < cells.len() {
-                return Some(idx + 1);
-            }
-            return Some(idx);
-        }
-    }
-    if caret_col < cells[0].0.start {
-        Some(0)
-    } else {
-        Some(cells.len() - 1)
-    }
-}
-
-fn table_cells(chars: &[char]) -> Vec<(std::ops::Range<usize>, Option<usize>, Option<usize>)> {
-    let mut pipes = Vec::new();
+/// 判断 `[ ]` / `[x]` 之前的行首字符是否构成 Markdown 任务列表前缀（允许缩进与引用 `>`）。
+fn is_task_list_prefix(prefix: &[char]) -> bool {
     let mut i = 0;
-    while i < chars.len() {
-        match chars[i] {
-            '\\' if i + 1 < chars.len() => i += 2,
-            '`' => {
-                let open_end = i + chars[i..].iter().take_while(|&&c| c == '`').count();
-                let d = open_end - i;
-                let mut k = open_end;
-                let mut closed = None;
-                while k < chars.len() {
-                    if chars[k] == '`' {
-                        let run_end = k + chars[k..].iter().take_while(|&&c| c == '`').count();
-                        if run_end - k == d {
-                            closed = Some(run_end);
-                            break;
-                        }
-                        k = run_end;
-                    } else {
-                        k += 1;
-                    }
-                }
-                i = closed.unwrap_or(open_end);
-            }
-            '|' => {
-                pipes.push(i);
-                i += 1;
-            }
-            _ => i += 1,
+    while i < prefix.len() {
+        while i < prefix.len() && prefix[i].is_whitespace() {
+            i += 1;
+        }
+        if prefix.get(i) == Some(&'>') {
+            i += 1;
+        } else {
+            break;
         }
     }
-    if pipes.is_empty() {
-        return Vec::new();
+    let rest = &prefix[i..];
+    if rest.is_empty() {
+        return false;
     }
-    let first_non_ws = chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
-    let last_non_ws = chars.iter().rposition(|c| !c.is_whitespace()).unwrap_or(0);
-    let leading = pipes.first().copied() == Some(first_non_ws);
-    let trailing = pipes.last().copied() == Some(last_non_ws);
-    let mut bounds = Vec::with_capacity(pipes.len() + 2);
-    if !leading {
-        bounds.push((None, 0));
-    }
-    for &p in &pipes {
-        bounds.push((Some(p), p));
-    }
-    if !trailing {
-        bounds.push((None, chars.len()));
-    }
-    let mut out = Vec::with_capacity(bounds.len().saturating_sub(1));
-    for pair in bounds.windows(2) {
-        let (lp, l_at) = pair[0];
-        let (rp, r_at) = pair[1];
-        let start = if lp.is_some() { l_at + 1 } else { l_at };
-        out.push((start..r_at, lp, rp));
-    }
-    out
+    let marker_end = if matches!(rest[0], '-' | '*' | '+') {
+        1
+    } else {
+        let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && matches!(rest.get(digits), Some('.' | ')')) {
+            digits + 1
+        } else {
+            return false;
+        }
+    };
+    marker_end < rest.len() && rest[marker_end..].iter().all(|c| c.is_whitespace())
 }
 
 fn style_table_line(
@@ -1320,14 +1264,32 @@ mod tests {
     #[test]
     fn table_column_detection_and_highlight() {
         let row: Vec<char> = "| `a|b` | c\\|d | value |".chars().collect();
-        assert_eq!(table_col_at(&row, 2), Some(0));
-        assert_eq!(table_col_at(&row, 10), Some(1));
-        assert_eq!(table_col_at(&row, 18), Some(2));
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&row, 2),
+            Some(0)
+        );
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&row, 10),
+            Some(1)
+        );
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&row, 18),
+            Some(2)
+        );
 
         let no_edges: Vec<char> = "one | two | three".chars().collect();
-        assert_eq!(table_col_at(&no_edges, 0), Some(0));
-        assert_eq!(table_col_at(&no_edges, 6), Some(1));
-        assert_eq!(table_col_at(&no_edges, 14), Some(2));
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&no_edges, 0),
+            Some(0)
+        );
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&no_edges, 6),
+            Some(1)
+        );
+        assert_eq!(
+            crate::app::editor::markdown_table::table_col_at(&no_edges, 14),
+            Some(2)
+        );
 
         let palette = Palette::for_dark(false);
         let colors = DocColors::default();
@@ -1378,13 +1340,18 @@ mod tests {
         assert!(active.cells[0].unwrap().color.a > idle.cells[0].unwrap().color.a);
 
         let (_, done, _) = style_line("- [x] finished", LineState::Normal);
+        assert_eq!(done.task_box, Some(2..5));
         assert_eq!(done.cells[3].unwrap().color, palette.git_added);
         assert!(done.cells[3].unwrap().bold);
         assert_eq!(done.strike_spans.len(), 1);
         assert_eq!((done.strike_spans[0].0, done.strike_spans[0].1), (6, 14));
 
         let (_, open, _) = style_line("- [ ] todo", LineState::Normal);
+        assert_eq!(open.task_box, Some(2..5));
         assert_eq!(open.cells[2].unwrap().color, palette.accent);
         assert!(open.strike_spans.is_empty());
+
+        let (_, not_task, _) = style_line("inline [x] text", LineState::Normal);
+        assert_eq!(not_task.task_box, None);
     }
 }

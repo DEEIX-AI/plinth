@@ -187,6 +187,7 @@ impl App {
                 ruler_cache: None,
                 highlight_pending: false,
                 brace_cache: None,
+                source_preview: Default::default(),
             },
             preview: crate::app::preview::PreviewState {
                 picture_cache: None,
@@ -216,6 +217,10 @@ impl App {
                 sidebar_pill: Default::default(),
                 gutter_hover_fade: None,
                 gutter_hover_line: None,
+                source_hover_fence: None,
+                source_copied_fence: None,
+                source_hover_pos: None,
+                focus_hover_line: None,
             },
             release_notes: Default::default(),
             key_path: Default::default(),

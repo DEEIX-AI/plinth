@@ -186,6 +186,17 @@ pub fn layout_inline_math(
     layout(fonts, dark, tex, size, false, color)
 }
 
+/// 按显示公式样式排 `tex`（用于源码模式编辑 `$$…$$` 时的实时浮动预览）。
+pub fn layout_display_math(
+    fonts: &mut FontMeasurer<'_>,
+    dark: bool,
+    tex: &str,
+    size: f32,
+    color: Color,
+) -> MathBox {
+    layout(fonts, dark, tex, size, true, color)
+}
+
 struct Math<'c, 'f> {
     fonts: &'c mut FontMeasurer<'f>,
     dark: bool,

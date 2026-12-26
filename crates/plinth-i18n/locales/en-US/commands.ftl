@@ -328,3 +328,5 @@ cmd-insert-current-date = Insert Current Date
 cmd-insert-current-time = Insert Current Time
 cmd-save-as-template = Save as Template
 cmd-open-templates-folder = Open Templates Folder
+
+cmd-markdown-table-format = Table: Format & Align

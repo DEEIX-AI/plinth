@@ -121,37 +121,11 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         };
         let visible = segments.first().map_or(0, |r| r.start)..segments.last().map_or(0, |r| r.end);
         // 专注模式：计算聚焦的行范围，以及按句专注时的精确字符范围。
-        let (focus, focus_sentence) = if app.markdown_focus() && app.focus == Focus::Editor {
-            if let Some(rope) = text.rope() {
-                match app.markdown_focus_mode() {
-                    plinth_config::FocusMode::Off => (None, None),
-                    plinth_config::FocusMode::Paragraph => (
-                        Some(crate::app::preview::markdown::paragraph_lines(
-                            rope,
-                            doc.selection.head,
-                        )),
-                        None,
-                    ),
-                    plinth_config::FocusMode::Sentence => {
-                        let sent = plinth_richtext::sentence_char_range(rope, doc.selection.head);
-                        let lines = if sent.start < sent.end {
-                            (
-                                text.pos_to_line_col(sent.start).0,
-                                text.pos_to_line_col(sent.end - 1).0,
-                            )
-                        } else {
-                            let l = text.pos_to_line_col(doc.selection.head).0;
-                            (l, l)
-                        };
-                        (Some(lines), (sent.start < sent.end).then_some(sent))
-                    }
-                }
-            } else {
-                (None, None)
-            }
-        } else {
-            (None, None)
-        };
+        let FocusRanges {
+            lines: focus,
+            sentence: focus_sentence,
+            hover: hover_para,
+        } = compute_focus_ranges(app, doc);
         let markdown_styled = app.markdown_source_styled(doc);
         let frontmatter_end = if markdown_styled && visible.start < 128 {
             detect_frontmatter_end(text)
@@ -254,9 +228,15 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                     scratch.callout_alert = line_callout;
                     screen.draw_line(frame, &mut scratch, line, line_start, content, &mut state)
                 };
-                let opacity = match focus {
-                    Some((first, last)) if line < first || line > last => app.palette.focus_dim,
-                    _ => 1.0,
+                let in_focus = match focus {
+                    Some((first, last)) => line >= first && line <= last,
+                    None => true,
+                };
+                let in_hover = hover_para.is_some_and(|(h0, h1)| line >= h0 && line <= h1);
+                let opacity = if in_focus || in_hover {
+                    1.0
+                } else {
+                    app.palette.focus_dim
                 };
                 frame.with_opacity(opacity, |frame| {
                     match curtain.filter(|_| screen.in_curtain(line)) {
@@ -271,7 +251,25 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
 
     app.hits.folded = scratch.folded_hits;
     app.hits.long_lines = scratch.long_hits;
+    app.hits.source_tasks = scratch.task_hits;
     draw_sticky(app, frame, index);
+    let mut overlay_out = super::source_widgets::SourceOverlayOut {
+        table_actions: std::mem::take(&mut app.hits.source_table_actions),
+        fence_blocks: std::mem::take(&mut app.hits.source_fence_blocks),
+        fence_actions: std::mem::take(&mut app.hits.source_fence_actions),
+        preview: std::mem::take(&mut app.caches.source_preview),
+    };
+    super::source_widgets::draw_all_source_overlays(
+        &*app,
+        frame,
+        index,
+        &scratch.fence_track,
+        &mut overlay_out,
+    );
+    app.hits.source_table_actions = overlay_out.table_actions;
+    app.hits.source_fence_blocks = overlay_out.fence_blocks;
+    app.hits.source_fence_actions = overlay_out.fence_actions;
+    app.caches.source_preview = overlay_out.preview;
     minimap::draw_minimap(app, frame, index);
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
     draw_editor_scrollbar(app, frame, index);
@@ -343,10 +341,10 @@ struct Screen<'a> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ActiveTable {
-    header_line: usize,
-    end_line: usize,
-    active_col: usize,
+pub(super) struct ActiveTable {
+    pub(super) header_line: usize,
+    pub(super) end_line: usize,
+    pub(super) active_col: usize,
 }
 
 /// 行尾可点击的区域及其所在的行。
@@ -366,12 +364,16 @@ struct Scratch {
     folded_hits: LineHits,
     /// 截断说明中「显示整行」的位置及其所在的行。
     long_hits: LineHits,
+    /// 源码模式任务复选框 `[ ]` / `[x]` 的点击区域及内部字符偏移。
+    task_hits: LineHits,
     /// 主光标的位置；输入法候选框跟随该位置。
     ime_cursor: Option<Rect>,
     /// Markdown 源码语法降噪与行内样式覆盖层。
     md_overlay: super::markdown_source::SourceOverlay,
     /// 当前行的 GFM Callout 类型下标（跨引用块续行继承）。
     callout_alert: Option<usize>,
+    /// 本帧绘制的可见围栏代码块纵向区间。
+    fence_track: Vec<super::source_widgets::VisibleFence>,
 }
 
 impl Scratch {
@@ -385,9 +387,11 @@ impl Scratch {
             guide_indent: 0,
             folded_hits: plinth_cpui::HitMap::new(),
             long_hits: plinth_cpui::HitMap::new(),
+            task_hits: plinth_cpui::HitMap::new(),
             ime_cursor: None,
             md_overlay: super::markdown_source::SourceOverlay::default(),
             callout_alert: None,
+            fence_track: Vec::new(),
         }
     }
 }
@@ -600,51 +604,83 @@ pub(super) fn visible_selections<'a>(
     &all[first..last]
 }
 
+struct FocusRanges {
+    lines: Option<(usize, usize)>,
+    sentence: Option<Range<usize>>,
+    hover: Option<(usize, usize)>,
+}
+
+/// 计算专注模式下的聚焦行范围、句内高亮范围以及鼠标悬停段落的行范围。
+fn compute_focus_ranges(app: &App, doc: &Document) -> FocusRanges {
+    let empty = FocusRanges {
+        lines: None,
+        sentence: None,
+        hover: None,
+    };
+    if !app.markdown_focus() || app.focus != Focus::Editor {
+        return empty;
+    }
+    let text = doc.text();
+    let Some(rope) = text.rope() else {
+        return empty;
+    };
+    let hover = app.motion.focus_hover_line.and_then(|hover_line| {
+        if hover_line >= text.line_count() {
+            return None;
+        }
+        Some(crate::app::preview::markdown::paragraph_lines(
+            rope,
+            text.line_start(hover_line),
+        ))
+    });
+    match app.markdown_focus_mode() {
+        plinth_config::FocusMode::Off => empty,
+        plinth_config::FocusMode::Paragraph => FocusRanges {
+            lines: Some(crate::app::preview::markdown::paragraph_lines(
+                rope,
+                doc.selection.head,
+            )),
+            sentence: None,
+            hover,
+        },
+        plinth_config::FocusMode::Sentence => {
+            let sent = plinth_richtext::sentence_char_range(rope, doc.selection.head);
+            let lines = if sent.start < sent.end {
+                (
+                    text.pos_to_line_col(sent.start).0,
+                    text.pos_to_line_col(sent.end - 1).0,
+                )
+            } else {
+                let l = text.pos_to_line_col(doc.selection.head).0;
+                (l, l)
+            };
+            FocusRanges {
+                lines: Some(lines),
+                sentence: (sent.start < sent.end).then_some(sent),
+                hover,
+            }
+        }
+    }
+}
+
 /// 围绕光标行 `caret_line` 在上下最多 256 行内定位连续 GFM 表格与光标所在列。
 fn detect_active_table(
     text: &impl Lines,
     caret_line: usize,
     caret_col: usize,
 ) -> Option<ActiveTable> {
-    let line_count = text.line_count();
-    if caret_line >= line_count {
-        return None;
-    }
-    let has_pipe = |line: usize| {
-        text.line_prefix(line, MAX_LINE_BYTES)
-            .slice()
-            .chars()
-            .any(|c| c == '|')
-    };
-    if !has_pipe(caret_line) {
-        return None;
-    }
-    let mut start = caret_line;
-    while start > 0 && caret_line - start < 256 && has_pipe(start - 1) {
-        start -= 1;
-    }
-    let mut end = caret_line;
-    while end + 1 < line_count && end - caret_line < 256 && has_pipe(end + 1) {
-        end += 1;
-    }
-    if start + 1 > end {
-        return None;
-    }
-    if !super::markdown_source::is_table_delimiter_chars(
-        text.line_prefix(start + 1, MAX_LINE_BYTES).slice().chars(),
-    ) {
-        return None;
-    }
+    let (header_line, end_line) =
+        crate::app::editor::markdown_table::detect_table_at_line(text, caret_line)?;
     let caret_chars: Vec<char> = text
         .line_prefix(caret_line, MAX_LINE_BYTES)
         .slice()
         .chars()
         .take(MAX_LINE_CHARS)
         .collect();
-    let active_col = super::markdown_source::table_col_at(&caret_chars, caret_col)?;
+    let active_col = crate::app::editor::markdown_table::table_col_at(&caret_chars, caret_col)?;
     Some(ActiveTable {
-        header_line: start,
-        end_line: end,
+        header_line,
+        end_line,
         active_col,
     })
 }

@@ -10,7 +10,7 @@ use crate::layout::APP_SCROLLBAR;
 
 impl App {
     /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签、终端标签或外部拖入）。
-    pub(in crate::app) fn has_active_drag(&self) -> bool {
+    pub(crate) fn has_active_drag(&self) -> bool {
         self.has_pending_or_active_drag()
     }
 
@@ -204,17 +204,69 @@ impl App {
             }
         }
         self.set_hover(hover);
-        let next_gutter_line = (self.pointer.hover == Hover::Editor(EditorHover::Gutter)
-            && self.line_numbers_mode().is_shown())
-        .then(|| {
-            let doc = self.editor.active()?;
-            let row = self.editor_row_at(doc, y);
-            (row < doc.row_count()).then(|| doc.line_of_row(row))
-        })
-        .flatten();
+        let next_gutter_line = (self.pointer.hover == Hover::Editor(EditorHover::Gutter))
+            .then(|| {
+                let doc = self.editor.active()?;
+                let row = self.editor_row_at(doc, y);
+                (row < doc.row_count()).then(|| doc.line_of_row(row))
+            })
+            .flatten();
         if next_gutter_line != self.motion.gutter_hover_line {
             self.motion.gutter_hover_line = next_gutter_line;
             self.request_redraw();
+        }
+        let next_fence = if self.writing_markdown_source() && self.layout.editor.contains(x, y) {
+            self.hits
+                .source_fence_actions
+                .at(x, y)
+                .map(|a| a.open_line())
+                .or_else(|| self.hits.source_fence_blocks.at(x, y).copied())
+        } else {
+            None
+        };
+        if next_fence != self.motion.source_hover_fence {
+            self.motion.source_hover_fence = next_fence;
+            self.request_redraw();
+        }
+        let next_focus_line =
+            if self.markdown_focus() && self.active_shows_text() && self.layout.text.contains(x, y)
+            {
+                self.editor.active().and_then(|doc| {
+                    let row = self.editor_row_at(doc, y);
+                    (row < doc.row_count()).then(|| doc.line_of_row(row))
+                })
+            } else {
+                None
+            };
+        if next_focus_line != self.motion.focus_hover_line {
+            self.motion.focus_hover_line = next_focus_line;
+            self.request_redraw();
+        }
+        let next_hover_pos = if self.writing_markdown_source()
+            && !self.has_active_drag()
+            && self.layout.text.contains(x, y)
+        {
+            self.pos_at(x, y).and_then(|pos| {
+                let doc = self.editor.active()?;
+                let (line, col) = doc.text().pos_to_line_col(pos);
+                let slice = doc
+                    .text()
+                    .line_prefix(line, plinth_core::text::MAX_LINE_BYTES);
+                slice
+                    .slice()
+                    .chars()
+                    .any(|c| matches!(c, '[' | '!'))
+                    .then_some((line, col))
+            })
+        } else {
+            None
+        };
+        if next_hover_pos != self.motion.source_hover_pos {
+            let had = self.motion.source_hover_pos.is_some();
+            self.motion.source_hover_pos = next_hover_pos;
+            if had || next_hover_pos.is_some() {
+                self.request_redraw();
+            }
         }
         self.track_tree_segment();
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {

@@ -1,5 +1,6 @@
 //! 悬停提示绘制：紧凑反色「标签 + 指向三角箭头」样式。
 
+use plinth_core::Lines;
 use plinth_i18n::t;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
@@ -47,6 +48,36 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 SearchParts::new(app.layout.search).rect(button),
                 button.label(),
             ),
+            Hover::Editor(EditorHover::SourceTableAction(
+                crate::app::hits::SourceTableAction::Align,
+            )) => {
+                let Some(rect) = app
+                    .hits
+                    .source_table_actions
+                    .rect_of(&crate::app::hits::SourceTableAction::Align)
+                else {
+                    return;
+                };
+                (rect, t!("source-table-align-tip").to_owned())
+            }
+            Hover::Editor(EditorHover::SourceFenceAction(action)) => {
+                let Some(rect) = app.hits.source_fence_actions.rect_of(&action) else {
+                    return;
+                };
+                let label = match action {
+                    crate::app::hits::SourceFenceAction::Copy(_) => t!("preview-code-copy"),
+                    crate::app::hits::SourceFenceAction::PreviewMermaid(_) => {
+                        t!("source-fence-preview")
+                    }
+                };
+                (rect, label.to_owned())
+            }
+            Hover::Editor(EditorHover::Gutter) => {
+                let Some((rect, label)) = gutter_fold_tooltip(app) else {
+                    return;
+                };
+                (rect, label)
+            }
             Hover::Sidebar(SidebarHover::TreeTool(tool)) => match app
                 .hits
                 .sidebar_header
@@ -734,4 +765,69 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         }
         _ => None,
     }
+}
+
+/// 为 Markdown 源码模式下行号栏悬停的可折叠/已折叠块（Frontmatter、围栏代码块、标题节）生成摘要提示。
+fn gutter_fold_tooltip(app: &App) -> Option<(Rect, String)> {
+    if !app.writing_markdown_source() {
+        return None;
+    }
+    let line = app.motion.gutter_hover_line?;
+    let doc = app.editor.active()?;
+    let text = doc.text();
+    if line >= text.line_count() {
+        return None;
+    }
+    let end_line = doc.folds().fold_end(line).or_else(|| {
+        let ranges = plinth_editor::scopes::fold_ranges(
+            text,
+            doc.highlighter.language(),
+            doc.tab_width(app.editor.tab_width),
+            &mut |_| false,
+        );
+        ranges.into_iter().find(|r| r.start == line).map(|r| r.end)
+    })?;
+    let lines = end_line.saturating_sub(line);
+    if lines == 0 {
+        return None;
+    }
+    let label = if line == 0
+        && plinth_editor::scopes::frontmatter_range(text).is_some_and(|r| r.end == end_line)
+    {
+        t!("source-fold-tip-frontmatter", lines = lines)
+    } else if let Some(info) = crate::app::editor::source_actions::fenced_block_at(text, line) {
+        if info.lang.is_empty() {
+            t!("source-fold-tip-fence", lines = lines)
+        } else {
+            t!(
+                "source-fold-tip-fence-lang",
+                lang = info.lang.as_str(),
+                lines = lines
+            )
+        }
+    } else {
+        let cap = end_line.min(line.saturating_add(500));
+        let mut words = 0usize;
+        for l in (line + 1)..=cap {
+            let s = text.line_prefix(l, plinth_core::text::MAX_LINE_BYTES);
+            for ch in s.slice().chars() {
+                if ('\u{4E00}'..='\u{9FFF}').contains(&ch) {
+                    words += 1;
+                }
+            }
+            words += s
+                .slice()
+                .chars()
+                .collect::<String>()
+                .split_whitespace()
+                .filter(|w| !w.chars().all(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c)))
+                .count();
+        }
+        t!("source-fold-tip-heading", lines = lines, words = words)
+    };
+    let scroll = app.editor_view_line(doc);
+    let lh = app.editor_line_height();
+    let y = app.layout.text.y + (doc.row_of(line) as f64 - scroll) as f32 * lh;
+    let rect = Rect::new(app.layout.gutter.x, y, app.layout.gutter.w, lh);
+    Some((rect, label))
 }

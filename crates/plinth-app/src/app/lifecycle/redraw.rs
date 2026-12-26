@@ -778,6 +778,10 @@ impl App {
         let clean_ui = self.clean_scroll_chrome()
             && !self.markdown_focus()
             && self.pointer.hover != Hover::Editor(EditorHover::Gutter)
+            && self.motion.source_hover_fence.is_none()
+            && !self.caches.source_preview.last_visible
+            && self.motion.focus_hover_line.is_none()
+            && self.hits.source_table_actions.is_empty()
             && self.text_content_w == 0.0
             && self.sticky_rows().is_empty();
         if !clean_ui {

@@ -85,6 +85,37 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
             }
         };
         if markdown_styled {
+            let table_role = if row.line + 1 < text.line_count()
+                && chars.contains(&'|')
+                && crate::app::editor::markdown_table::is_table_delimiter_chars(
+                    text.line_prefix(row.line + 1, MAX_LINE_BYTES)
+                        .slice()
+                        .chars(),
+                ) {
+                let (caret_line, caret_col) = text.pos_to_line_col(doc.selection.head);
+                if let Some((header_line, _)) =
+                    crate::app::editor::markdown_table::detect_table_at_line(text, caret_line)
+                    && header_line == row.line
+                {
+                    let caret_chars: Vec<char> = text
+                        .line_prefix(caret_line, MAX_LINE_BYTES)
+                        .slice()
+                        .chars()
+                        .take(MAX_LINE_CHARS)
+                        .collect();
+                    crate::app::editor::markdown_table::table_col_at(&caret_chars, caret_col).map(
+                        |active_col| markdown_source::TableLineRole::Active {
+                            is_header: true,
+                            is_caret_row: false,
+                            active_col,
+                        },
+                    )
+                } else {
+                    Some(markdown_source::TableLineRole::Header)
+                }
+            } else {
+                None
+            };
             markdown_source::build_overlay(
                 &mut overlay,
                 markdown_source::OverlayInput {
@@ -94,7 +125,10 @@ pub(super) fn draw_sticky(app: &mut App, frame: &mut Frame<'_>, index: usize) {
                     state_after,
                     palette: p,
                     colors: &app.theme_variant().colors,
-                    ctx: markdown_source::OverlayContext::default(),
+                    ctx: markdown_source::OverlayContext {
+                        table: table_role,
+                        ..markdown_source::OverlayContext::default()
+                    },
                 },
             );
             let band_top = area.y + row.y;

@@ -137,7 +137,7 @@ pub use item::PreviewAction;
 pub use plinth_markdown::note_links::LinkTarget;
 mod line_box;
 pub use line_box::{LineBox, LineCell};
-pub use math::{MathBox, layout_inline_math};
+pub use math::{MathBox, layout_display_math, layout_inline_math};
 pub use memo::Memo;
 pub use memo::key as memo_key;
 use raw::{LiveCell, RawState, trailing_blank};
