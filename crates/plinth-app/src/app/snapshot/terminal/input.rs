@@ -91,3 +91,36 @@ fn multiline_drop_cannot_write_to_a_terminal_before_confirmation() {
     assert!(!sent_input(&app, &log).is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn file_drops_confirm_the_whole_batch_before_typing_any_path() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = sample_folder("terminal-confirm-paths");
+    let mut app = blank_app(true);
+    show_terminal(&mut app, "$ ");
+    let log = app.attach_recording_helper(&dir);
+    let at = cell_center(&app, 0, 4);
+    let paths = [dir.join("a.txt"), dir.join("two\nlines.txt")];
+    std::fs::write(&paths[1], "sample").unwrap();
+    app.drop_paths_at(&paths, at.0, at.1);
+    assert!(
+        sent_input(&app, &log).is_empty(),
+        "the first path must wait too"
+    );
+    assert!(app.overlays.alert.is_some());
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert!(sent_input(&app, &log).is_empty());
+    assert!(app.overlays.alert.is_none());
+
+    app.drop_paths_at(&paths, at.0, at.1);
+    app.alert_key(&Key::Named(NamedKey::Enter), false);
+    let expected = format!(
+        "{} {} ",
+        terminal::shell_quote(&paths[0]),
+        terminal::shell_quote(&paths[1])
+    )
+    .replace('\n', "\r");
+    assert_eq!(sent_input(&app, &log), expected.as_bytes());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
