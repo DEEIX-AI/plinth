@@ -19,6 +19,7 @@ impl MarkdownPreview {
                     revision,
                     opts,
                     Some(parsed),
+                    None,
                     std::time::Duration::ZERO
                 ))
                 .is_ok()

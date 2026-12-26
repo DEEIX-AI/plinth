@@ -18,6 +18,7 @@ pub(super) enum Done {
         u64,
         markdown::ParseOptions,
         Option<Markdown>,
+        Option<markdown_budget::Budget>,
         std::time::Duration,
     ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
@@ -118,18 +119,34 @@ impl MarkdownPreview {
         doc: &plinth_editor::Document,
         rope: &ropey::Rope,
     ) -> bool {
-        if rope.len_bytes() as u64 <= plinth_editor::LARGE_FILE || self.is_checked(doc) {
-            return true;
+        markdown_budget::disk_bytes(rope.len_bytes(), doc.encoding) as u64
+            <= plinth_editor::LARGE_FILE
+            || self.is_checked(doc)
+            || self.local_budget(doc, rope).is_some()
+    }
+
+    fn local_budget(
+        &self,
+        doc: &plinth_editor::Document,
+        rope: &ropey::Rope,
+    ) -> Option<markdown_budget::Edit> {
+        let rev = self.checked_revision_for(doc.id)?;
+        let (old, new) = doc.byte_edit_since(rev)?;
+        let parsed = self.session.parsed.as_ref()?;
+        // 窗口重解析最多生成 16 KiB 的块，但单项更新可以扩大它所在的整个列表。
+        let growth = new.len().saturating_sub(old.len());
+        if growth > 0 {
+            let main = &parsed.ranges[..parsed.blank_rows.before_len()];
+            let index = main.partition_point(|r| r.end <= old.start);
+            if main.get(index).is_some_and(|r| {
+                r.contains(&old.start) && r.len() + growth > markdown_budget::MAX_RUN_BYTES
+            }) {
+                return None;
+            }
         }
-        let Some((old, new)) = self
-            .checked_revision_for(doc.id)
-            .and_then(|rev| doc.byte_edit_since(rev))
-        else {
-            return false;
-        };
-        self.session.parsed.as_ref().is_some_and(|p| {
-            p.len as u64 > plinth_editor::LARGE_FILE && p.blocks.len() < markdown_budget::MAX_BLOCKS
-        }) && markdown_budget::allows_edit(rope, old, new)
+        self.large_budget
+            .as_ref()?
+            .check_edit(rope, doc.encoding, old, new)
     }
 }
 
@@ -480,15 +497,24 @@ impl App {
         }
         let (sender, proxy) = (md.sender.clone(), self.link.proxy.clone());
         let html_path = md.doc_path.as_ref().filter(|_| html).cloned();
-        let bounded = !html && reading.is_none() && bytes as u64 > plinth_editor::LARGE_FILE;
+        let encoding = doc.encoding;
+        let disk_bytes = markdown_budget::disk_bytes(bytes, encoding);
+        let bounded = !html && reading.is_none() && disk_bytes as u64 > plinth_editor::LARGE_FILE;
         let scope = bounded.then(|| Arc::downgrade(md.large_parse.insert(Arc::new(()))));
         plinth_editor::background::spawn(move || {
             let cancelled = || scope.as_ref().is_some_and(|s| s.strong_count() == 0);
             let started = web_time::Instant::now();
-            let publish = |parsed| {
+            let publish = |parsed, budget| {
                 if !cancelled()
                     && sender
-                        .send(Done::Parsed(id, revision, opts, parsed, started.elapsed()))
+                        .send(Done::Parsed(
+                            id,
+                            revision,
+                            opts,
+                            parsed,
+                            budget,
+                            started.elapsed(),
+                        ))
                         .is_ok()
                     && let Some(proxy) = proxy
                 {
@@ -496,15 +522,20 @@ impl App {
                 }
             };
             // 超大粘贴和撤销也可能越过大小上限，先检查再拼接全文。
-            if cancelled() || (bounded && bytes > markdown_budget::MAX_BYTES) {
-                publish(None);
+            if cancelled() || (bounded && disk_bytes > markdown_budget::MAX_BYTES) {
+                publish(None, None);
                 return;
             }
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            if bounded && !markdown_budget::allows_with_cancel(&text, cancelled) {
-                publish(None);
-                return;
-            }
+            let budget = if bounded {
+                let Some(budget) = markdown_budget::Budget::scan(&text, encoding, cancelled) else {
+                    publish(None, None);
+                    return;
+                };
+                Some(budget)
+            } else {
+                None
+            };
             let parsed = if html {
                 parse_html_preview(&text, html_path.as_deref())
             } else {
@@ -517,7 +548,7 @@ impl App {
                         .ranges
                         .iter()
                         .all(|r| r.len() <= markdown_budget::MAX_RUN_BYTES));
-            publish(fits.then_some(parsed));
+            publish(fits.then_some(parsed), budget);
         });
     }
 
@@ -550,9 +581,16 @@ impl App {
             return false;
         };
         let bytes = rope.len_bytes();
-        if !md.allows_local_edit(doc, rope) {
-            return false;
-        }
+        let budget_edit = if markdown_budget::disk_bytes(bytes, doc.encoding) as u64
+            > plinth_editor::LARGE_FILE
+        {
+            let Some(edit) = md.local_budget(doc, rope) else {
+                return false;
+            };
+            Some(edit)
+        } else {
+            None
+        };
         let local_window_bytes = if bytes > INLINE_PARSE_BYTES {
             LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
         } else {
@@ -579,7 +617,7 @@ impl App {
             }
         });
         if incremental_ok {
-            if bytes as u64 > plinth_editor::LARGE_FILE
+            if budget_edit.is_some()
                 && md
                     .session
                     .parsed
@@ -590,6 +628,11 @@ impl App {
                 md.session.parsed = None;
                 md.session.invalidate_parsed();
                 return false;
+            }
+            if let (Some(budget), Some(edit)) = (&mut md.large_budget, budget_edit) {
+                budget.commit(edit);
+            } else {
+                md.large_budget = None;
             }
             md.commit_reparse(revision);
             return true;
@@ -617,7 +660,7 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
-                Done::Parsed(id, revision, opts, parsed, cost)
+                Done::Parsed(id, revision, opts, parsed, budget, cost)
                     if opts == md.session.parse_options() =>
                 {
                     if md.session.doc_id != Some(id) || md.pending != Some(revision) {
@@ -637,6 +680,7 @@ impl App {
                     }
                     if let Some(parsed) = parsed {
                         md.commit_parsed(revision, Some(parsed), Some(cost));
+                        md.large_budget = budget;
                     } else {
                         // 只切当前标签，保留原 Rope、撤销栈和用户的默认视图。
                         md.cancel_parse();

@@ -105,6 +105,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) pending: Option<u64>,
     /// 大文档预检和解析的有效期。切换标签、视图或解析选项时丢弃。
     large_parse: Option<Arc<()>>,
+    /// 当前已解析修订的计数，后台任务完成前不变。
+    large_budget: Option<plinth_editor::markdown_budget::Budget>,
     /// 分帧排版未完成时不向命中测试和编辑命令暴露半份布局。
     pub(crate) building: Option<plinth_richtext::layout::Building>,
     /// 时序回放用真实后台队列，直到测试主动轮询才接收结果。
@@ -335,6 +337,7 @@ impl Default for MarkdownPreview {
             doc_path: None,
             pending: None,
             large_parse: None,
+            large_budget: None,
             building: None,
             #[cfg(test)]
             background_only: false,
@@ -635,6 +638,7 @@ impl MarkdownPreview {
             self.cost = Some(cost);
         }
         self.cancel_parse();
+        self.large_budget = None;
         self.session.commit_parsed(revision, parsed);
     }
 
@@ -718,6 +722,7 @@ impl MarkdownPreview {
         }
         self.take_source_drawer();
         self.session.reset(doc);
+        self.large_budget = None;
         self.building = None;
         self.base_embeds_cache = None;
         self.cancel_parse();

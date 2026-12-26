@@ -103,6 +103,38 @@ fn prose_app(name: &str, size: usize) -> (App, PathBuf, std::time::Instant) {
 }
 
 #[test]
+fn large_markdown_edits_obey_the_same_mark_limit_as_reopening() {
+    use plinth_editor::Command;
+    let dir = empty_folder("markdown-edit-budget");
+    let path = dir.join("note.md");
+    // 17,301,504 字节，距全文标记上限只差一个冒号。
+    let mut source = format!("{}::\n\n", "a".repeat(260)).repeat(65_536);
+    source.replace_range(260..261, "a");
+    std::fs::write(&path, &source).unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.wait_for_markdown();
+    for text in ["字", ":"] {
+        app.editor
+            .active_mut()
+            .unwrap()
+            .execute(Command::Insert(text.into()), 10, 4);
+        assert!(app.parse_markdown_inline(), "ordinary input stays local");
+    }
+    app.editor
+        .active_mut()
+        .unwrap()
+        .execute(Command::Insert(":".into()), 10, 4);
+    assert!(!app.parse_markdown_inline());
+    app.wait_for_markdown();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.preview_mode(), PreviewMode::Source);
+    assert!(doc.is_dirty());
+    assert_eq!(doc.text_range(0, 3).unwrap(), "字::");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn large_markdown_rejection_preserves_edits_undo_and_view_preference() {
     use plinth_editor::Command;
 
