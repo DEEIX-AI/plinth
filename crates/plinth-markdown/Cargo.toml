@@ -13,5 +13,8 @@ memchr.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 serde_yaml = "0.9"
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

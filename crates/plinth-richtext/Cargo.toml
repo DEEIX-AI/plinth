@@ -18,5 +18,8 @@ plinth-render.workspace = true
 plinth-syntax.workspace = true
 plinth-typeset.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true
