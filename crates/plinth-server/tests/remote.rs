@@ -877,7 +877,9 @@ fn the_server_watches_a_folder_and_reports_changes() {
     let watch = remote::Exec::this_server()
         .arg("watch")
         .arg(dir.as_os_str().as_bytes());
-    let running = remote::spawn(&far, &watch).unwrap();
+    let mut running = remote::spawn(&far, &watch).unwrap();
+    // Bound both startup and the event stream. Running cancels the command on drop.
+    running.read_until(Some(Instant::now() + Duration::from_secs(10)));
     let stopper = running.stopper();
     let mut messages = BufReader::new(running).split(0).map(Result::unwrap);
     assert_eq!(messages.next().unwrap(), b"S");

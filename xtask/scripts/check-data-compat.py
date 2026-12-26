@@ -138,11 +138,15 @@ def main():
         root = Path(tmp).resolve()
         current = root / "candidate"
         checkout(current, tree)
-        for tag in dict.fromkeys(args.tags):
-            old, data = root / tag, root / f"data-{tag}"
+        # Validate every baseline before spending time compiling any of them.
+        tags = list(dict.fromkeys(args.tags))
+        for tag in tags:
+            old = root / tag
             checkout(old, f"refs/tags/{tag}")
             if (old / "VERSION").read_text().strip() != tag[1:]:
                 raise RuntimeError(f"VERSION does not match {tag}")
+        for tag in tags:
+            old, data = root / tag, root / f"data-{tag}"
             data.mkdir(mode=0o700)
             (data / "config.json").write_text('{"future":{"key":"future-value"}}', encoding="utf-8")
             run_step(data, old, "create")

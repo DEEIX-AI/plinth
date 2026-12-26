@@ -79,82 +79,85 @@ fn resolve_commit(repo_root: &Path, rev: &str) -> Result<String, String> {
 }
 
 fn prepare_base_worktree(repo_root: &Path, wt_path: &Path, target_sha: &str) -> Result<(), String> {
-    if wt_path.join(".git").exists() {
-        let head = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(wt_path)
-            .output();
+    let refuse = || {
+        format!(
+            "基线目录不是本工具创建的干净分离工作树，已保留内容：{}。可用独立的 CARGO_TARGET_DIR 重试。",
+            wt_path.display()
+        )
+    };
+    let created = !wt_path.try_exists().map_err(|e| e.to_string())?;
+    if created {
+        if let Some(parent) = wt_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
         let status = Command::new("git")
-            .args(["status", "--porcelain"])
-            .current_dir(wt_path)
-            .output();
-        if let (Ok(head_out), Ok(status_out)) = (head, status)
-            && head_out.status.success()
-            && status_out.status.success()
-        {
-            let cur_sha = String::from_utf8_lossy(&head_out.stdout);
-            if cur_sha.trim() == target_sha && status_out.stdout.is_empty() {
-                return Ok(());
-            }
-        }
-
-        let checkout_ok = Command::new("git")
-            .args(["checkout", "--force", "--detach", target_sha])
-            .current_dir(wt_path)
-            .status()
-            .is_ok_and(|s| s.success());
-        let clean_ok = checkout_ok
-            && Command::new("git")
-                .args(["clean", "-fd"])
-                .current_dir(wt_path)
-                .status()
-                .is_ok_and(|s| s.success());
-        if clean_ok {
-            return Ok(());
-        }
-
-        // 目录或 git 元数据损坏时回退为重建分离工作树。
-        let _ = Command::new("git")
-            .args(["worktree", "remove", "--force"])
+            .args(["worktree", "add", "--detach"])
             .arg(wt_path)
+            .arg(target_sha)
             .current_dir(repo_root)
-            .status();
-        let _ = Command::new("git")
-            .args(["worktree", "prune"])
-            .current_dir(repo_root)
-            .status();
-        match std::fs::remove_dir_all(wt_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(format!(
-                    "无法清理损坏的基线工作树 {}：{e}",
-                    wt_path.display()
-                ));
-            }
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !status.success() {
+            return Err(format!("git worktree add 失败（{status}）"));
         }
-    } else if wt_path.exists() {
-        std::fs::remove_dir_all(wt_path)
-            .map_err(|e| format!("无法清理无效的基线目录 {}：{e}", wt_path.display()))?;
     }
-
-    if let Some(parent) = wt_path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("无法创建基线工作树父目录 {}：{e}", parent.display()))?;
+    if wt_path.is_symlink() || !wt_path.join(".git").is_file() {
+        return Err(refuse());
     }
-    let _ = Command::new("git")
-        .args(["worktree", "prune"])
-        .current_dir(repo_root)
-        .status();
-    let status = Command::new("git")
-        .args(["worktree", "add", "--detach"])
-        .arg(wt_path)
-        .arg(target_sha)
-        .current_dir(repo_root)
-        .status()
-        .map_err(|e| format!("无法启动 git worktree add：{e}"))?;
-    if !status.success() {
-        return Err(format!("git worktree add 失败（{status}）"));
+    // Keep ownership in Git's private worktree metadata, outside the checked-out tree.
+    let git_path = |root: &Path, arg: &str| -> Result<PathBuf, String> {
+        let out = Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", arg])
+            .current_dir(root)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(refuse());
+        }
+        let path = Path::new(
+            std::str::from_utf8(&out.stdout)
+                .map_err(|_| refuse())?
+                .trim_end(),
+        );
+        plinth_config::files::canonicalize(path).map_err(|e| e.to_string())
+    };
+    let admin = git_path(wt_path, "--git-dir")?;
+    let common = git_path(repo_root, "--git-common-dir")?;
+    if admin.parent() != Some(common.join("worktrees").as_path()) {
+        return Err(refuse());
+    }
+    let marker = admin.join("plinth-snapshot-base");
+    if created {
+        std::fs::File::create_new(marker).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let inspect = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(wt_path)
+            .output()
+            .map_err(|e| e.to_string())
+    };
+    if !marker.is_file() || inspect(&["symbolic-ref", "-q", "HEAD"])?.status.code() != Some(1) {
+        return Err(refuse());
+    }
+    let status = inspect(&[
+        "status",
+        "--porcelain",
+        "--ignored",
+        "--untracked-files=all",
+    ])?;
+    if !status.status.success() || !status.stdout.is_empty() {
+        return Err(refuse());
+    }
+    if resolve_commit(wt_path, "HEAD")? != target_sha {
+        let result = inspect(&["checkout", "--detach", "--no-overwrite-ignore", target_sha])?;
+        if !result.status.success() {
+            return Err(format!(
+                "切换基线失败：{}",
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
     }
     Ok(())
 }
@@ -341,6 +344,9 @@ fn compare_dirs(
         .chain(head_files.keys())
         .cloned()
         .collect();
+    if !all_names.iter().any(|name| !ignore.contains_key(name)) {
+        return Err("没有可比较的快照，请检查筛选条件和排除清单".to_owned());
+    }
     let total = all_names.len();
     let mut skipped_entries = Vec::new();
     let mut diffs = Vec::new();
@@ -1073,6 +1079,17 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_comparison_needs_at_least_one_non_ignored_example() {
+        let base = tempfile::tempdir().unwrap();
+        let head = tempfile::tempdir().unwrap();
+        assert!(compare_dirs(base.path(), head.path(), &BTreeMap::new()).is_err());
+        let ignore = BTreeMap::from([("ignored.png".to_owned(), "unstable".to_owned())]);
+        std::fs::write(base.path().join("ignored.png"), b"same").unwrap();
+        std::fs::write(head.path().join("ignored.png"), b"same").unwrap();
+        assert!(compare_dirs(base.path(), head.path(), &ignore).is_err());
+    }
+
+    #[test]
     fn prepare_base_worktree_reuses_clean_head_and_updates_on_new_commit() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path().join("repo");
@@ -1113,6 +1130,12 @@ mod tests {
         commit("second");
         let rev2 = resolve_commit(&repo, "HEAD").unwrap();
 
+        let foreign = tmp.path().join("foreign");
+        std::fs::create_dir(&foreign).unwrap();
+        std::fs::write(foreign.join("notes.md"), b"keep").unwrap();
+        assert!(prepare_base_worktree(&repo, &foreign, &rev1).is_err());
+        assert_eq!(std::fs::read(foreign.join("notes.md")).unwrap(), b"keep");
+
         // 首次创建在 rev1
         prepare_base_worktree(&repo, &wt, &rev1).unwrap();
         assert_eq!(
@@ -1132,8 +1155,12 @@ mod tests {
             .unwrap();
         assert_eq!(mtime_before, mtime_after);
 
-        // 放入未跟踪文件后切换到 rev2：内容更新且未跟踪文件被清理
+        // A dirty checkout does not belong to the benchmark. Never discard its files.
         std::fs::write(wt.join("stray.txt"), "temp\n").unwrap();
+        assert!(prepare_base_worktree(&repo, &wt, &rev2).is_err());
+        assert_eq!(std::fs::read(wt.join("stray.txt")).unwrap(), b"temp\n");
+        assert_eq!(resolve_commit(&wt, "HEAD").unwrap(), rev1);
+        std::fs::remove_file(wt.join("stray.txt")).unwrap();
         prepare_base_worktree(&repo, &wt, &rev2).unwrap();
         assert_eq!(
             std::fs::read_to_string(wt.join("sample.txt")).unwrap(),
