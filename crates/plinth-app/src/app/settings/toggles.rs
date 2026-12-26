@@ -919,11 +919,7 @@ impl App {
             }
             Setting::MarkdownCollapsibleHeadings => {
                 self.config.markdown_collapsible_headings = Some(on);
-                self.preview.markdown.session.folds.bump_rev();
-                self.preview.markdown.heading_fold_hits.clear();
-                self.preview.markdown.hover_heading_fold = None;
-                self.preview.markdown.hover_heading_row = None;
-                self.request_redraw();
+                self.on_markdown_collapsible_headings_changed();
             }
             Setting::MarkdownDragHeadingSection => {
                 self.config.markdown_drag_heading_section = Some(on);

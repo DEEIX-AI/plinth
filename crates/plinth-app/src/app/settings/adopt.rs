@@ -174,6 +174,11 @@ impl App {
         if markdown_parse_changed {
             self.advance_markdown();
         }
+        if old.markdown_collapsible_headings.unwrap_or(true)
+            != self.markdown_collapsible_headings_on()
+        {
+            self.on_markdown_collapsible_headings_changed();
+        }
         if diff_layout {
             self.apply_diff_layout();
         }
