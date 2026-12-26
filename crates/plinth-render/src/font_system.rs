@@ -262,6 +262,11 @@ impl FontSystem {
         Ok(())
     }
 
+    /// 判断当前生效的正文字体是否原生支持偏细字重（`<= 350`）。
+    pub fn body_supports_light(&self) -> bool {
+        self.0.borrow_mut().fonts.body_supports_light()
+    }
+
     /// 更新桌面环境文字渲染偏好；若配置实际改变则清空相关字形缓存、递增 [`Self::revision`] 并返回
     /// `true`。
     pub fn set_desktop_text_settings(&self, settings: DesktopTextSettings) -> bool {

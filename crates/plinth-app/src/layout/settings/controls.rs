@@ -193,11 +193,11 @@ pub(super) fn control_rect(
             if setting.is_typography_slider() {
                 const TYPOGRAPHY_SLIDERS: [Setting; 6] = [
                     Setting::MarkdownFontSize,
+                    Setting::BodyFontWeight,
                     Setting::LineHeight,
-                    Setting::ParagraphSpacing,
-                    Setting::FirstLineIndent,
                     Setting::LetterSpacing,
                     Setting::ContentWidth,
+                    Setting::ParagraphSpacing,
                 ];
                 let max_title = TYPOGRAPHY_SLIDERS
                     .into_iter()
@@ -268,7 +268,7 @@ impl SliderParts {
     }
 }
 
-/// 带刻度的排版滑杆：完整凹槽条、滑块中心拖动范围与右侧对齐的数值读数（支持点击内联编辑）。
+/// 带刻度的排版滑杆：精致凹槽轨道、滑块中心拖动范围与右侧对齐的两段式数值读数（支持点击内联编辑）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TickSliderParts {
     pub bar: Rect,
@@ -277,16 +277,16 @@ pub struct TickSliderParts {
 }
 
 impl TickSliderParts {
-    pub const THUMB_W: f32 = 22.0;
-    pub const THUMB_H: f32 = 14.0;
+    pub const THUMB_W: f32 = 20.0;
+    pub const THUMB_H: f32 = 13.0;
 
     pub fn new(control: Rect) -> Self {
-        let value_w = 60.0_f32.min(control.w * 0.34);
+        let value_w = 64.0_f32.min(control.w * 0.36);
         let value = Rect::new(control.right() - value_w, control.y, value_w, control.h);
         let bar = Rect::new(
             control.x,
             control.y,
-            (value.x - 12.0 - control.x).max(Self::THUMB_W + 2.0),
+            (value.x - 10.0 - control.x).max(Self::THUMB_W + 2.0),
             control.h,
         );
         let half = Self::THUMB_W / 2.0;

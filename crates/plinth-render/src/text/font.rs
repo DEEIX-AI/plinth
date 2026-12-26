@@ -1044,6 +1044,21 @@ impl Fonts {
         (slot, glyph)
     }
 
+    /// 判断当前生效的正文字体（`BODY`，未设置时退回 `UI`）是否原生支持偏细字重（`<= 350`）。
+    pub(crate) fn body_supports_light(&mut self) -> bool {
+        self.ensure_loaded(BODY);
+        let slot = if matches!(self.slots.get(BODY as usize), Some(Slot::Ready(..))) {
+            BODY
+        } else {
+            self.ensure_loaded(UI);
+            UI
+        };
+        match self.slots.get(slot as usize) {
+            Some(Slot::Ready(face, file)) => face.supports_light(file.as_ref()),
+            _ => false,
+        }
+    }
+
     /// 槽位 `slot` 仍是 `Pending` 时，尝试映射其候选文件，并把槽位更新为 `Ready` 或 `Missing`。
     fn ensure_loaded(&mut self, slot: u16) {
         let Some(entry) = self.slots.get_mut(slot as usize) else {

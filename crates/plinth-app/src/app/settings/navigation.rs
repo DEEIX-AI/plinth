@@ -375,7 +375,7 @@ impl App {
                 }
             }
             SettingControl::Segmented => {
-                let Some(labels) = setting.segmented_labels() else {
+                let Some(labels) = setting.segmented_labels_for(self.body_supports_light()) else {
                     return;
                 };
                 let current = self.segmented_index(setting);

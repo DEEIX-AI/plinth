@@ -993,6 +993,8 @@ pub struct Cx<'a, 'f> {
     pub text_direction: TextDirection,
     /// 正文字间距（em），默认 0。
     pub letter_spacing: f32,
+    /// 正文字重覆盖（如 `350` / `400` / `450`）；为空时保持默认常规体。
+    pub body_weight: Option<u16>,
     /// 返回语法标记对应的颜色，用于代码的高亮。
     pub token: &'a dyn Fn(TokenKind) -> Color,
     /// 可选的完整语法样式回调（颜色 + 粗体/斜体）；为空时回退到 [`Self::token`]。

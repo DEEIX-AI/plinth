@@ -497,6 +497,7 @@ fn build_layout_key(app: &App, area: Rect, input: LayoutKeyInput) -> Key {
         paragraph_gap: app.markdown_paragraph_gap(),
         first_line_indent: app.markdown_first_line_indent(),
         letter_spacing: app.markdown_letter_spacing(),
+        body_weight: app.markdown_body_weight(),
         text_direction: crate::app::to_typeset_text_direction(app.markdown_text_direction()),
         fonts: app.font_rev,
         text: p.text,

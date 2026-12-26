@@ -703,6 +703,13 @@
           "minimum": 12,
           "type": "number"
         },
+        "fontWeight": {
+          "default": 400,
+          "description": "Body font weight override (integer 300–500, e.g. 350 Light, 400 Regular, 450 Medium). 正文字重（整数 300–500，如 350 偏细、400 标准、450 稍粗）。",
+          "maximum": 500,
+          "minimum": 300,
+          "type": "integer"
+        },
         "footnotes": {
           "default": true,
           "description": "Enable [^id] footnotes syntax. 启用脚注语法。",

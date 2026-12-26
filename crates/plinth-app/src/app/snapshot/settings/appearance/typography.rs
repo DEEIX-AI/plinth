@@ -54,8 +54,8 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     // 2. 验证排版步进器：直接显示带空格单位数值（px/em），支持点击中间数字内联修改与最小/最大边界限制
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.62");
-    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.72 em");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.65");
+    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.7 em");
     assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
     let value_rect = TickSliderParts::new(
         app.settings_layout()
@@ -78,7 +78,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
         true
     });
     app.settings_commit_field();
-    assert_eq!(app.config.markdown_font_size, Some(28.0));
+    assert_eq!(app.config.markdown_font_size, Some(24.0));
     assert!(app.setting_value(Setting::MarkdownFontSize).2);
 
     app.settings_start_editing(Setting::MarkdownFontSize);
@@ -94,15 +94,18 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.settings_adjust(Setting::MarkdownFontSize, true);
     assert_eq!(app.config.markdown_font_size, Some(13.0));
     app.settings_adjust(Setting::LineHeight, true);
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.72");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.7");
+    app.settings_adjust(Setting::BodyFontWeight, true);
+    assert_eq!(app.config.markdown_font_weight, Some(450));
     assert!(!app.typography_is_default());
     maybe_shoot(&mut app, "v2_01c_appearance_typography_modified");
 
     // 点击「排版」右侧「恢复默认」后全部排版覆写清空并恢复默认。
     click_part(&mut app, SettingsPart::TypographyReset);
     assert!(app.typography_is_default());
+    assert_eq!(app.config.markdown_font_weight, None);
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
-    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.62");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.65");
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
 
     // 深色模式 + 显式强调色外观预览
@@ -156,14 +159,14 @@ fn typography_tick_sliders_drag_snap_and_render() {
         SettingsPart::NavSection(SettingsPage::Appearance, typ_idx),
     );
 
-    // 所有 6 个排版刻度滑杆应具有统一加长控件宽度（>= 300px）与对齐轨道，且无描述文字。
+    // 全部 6 个排版滑杆保持统一加长宽度与对齐轨道，集中在上方且不夹杂 tab。
     let sliders = [
         Setting::MarkdownFontSize,
+        Setting::BodyFontWeight,
         Setting::LineHeight,
-        Setting::ParagraphSpacing,
-        Setting::FirstLineIndent,
         Setting::LetterSpacing,
         Setting::ContentWidth,
+        Setting::ParagraphSpacing,
     ];
     let after = app.settings_layout();
     let first_control = after.row(sliders[0]).unwrap().control;
@@ -172,6 +175,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
         "expected longer slider control width, got {}",
         first_control.w
     );
+    let mut prev_bottom: Option<f32> = None;
     for &setting in &sliders {
         assert_eq!(setting.control(), SettingControl::Slider);
         assert_eq!(
@@ -180,9 +184,25 @@ fn typography_tick_sliders_drag_snap_and_render() {
             "{setting:?} should have no description"
         );
         let c = after.row(setting).unwrap().control;
-        assert_eq!(c.w, first_control.w);
         assert_eq!(c.x, first_control.x);
+        assert_eq!(c.w, first_control.w);
+        if let Some(pb) = prev_bottom {
+            assert!(c.y > pb, "each slider should sit on its own row");
+        }
+        prev_bottom = Some(c.bottom());
     }
+    let last_pill_bottom = after
+        .row(Setting::ParagraphSpacing)
+        .unwrap()
+        .control
+        .bottom();
+    assert!(after.row(Setting::FirstLineIndent).unwrap().row.y > last_pill_bottom);
+    assert!(after.row(Setting::TextDirection).unwrap().row.y > last_pill_bottom);
+    assert!(after.row(Setting::MarkdownLineNumbers).unwrap().row.y > last_pill_bottom);
+    assert_eq!(
+        Setting::FirstLineIndent.control(),
+        SettingControl::Segmented
+    );
     assert_eq!(Setting::TextDirection.description(false), None);
     assert_eq!(Setting::MarkdownLineNumbers.description(false), None);
     assert!(
@@ -201,6 +221,20 @@ fn typography_tick_sliders_drag_snap_and_render() {
             .is_some()
     );
 
+    // `body_supports_light()` 在绘制期间（`renderer` 暂被移出）仍保持一致。
+    let supports_before = app.body_supports_light();
+    paint(&mut app);
+    assert_eq!(app.body_supports_light(), supports_before);
+
+    // 拖动「字重」到最右端应设为 450。
+    let bw_parts = TickSliderParts::new(after.row(Setting::BodyFontWeight).unwrap().control);
+    let bw_y = bw_parts.track.y + bw_parts.track.h * 0.5;
+    app.on_mouse_move(bw_parts.track.right(), bw_y);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    assert_eq!(app.config.markdown_font_weight, Some(450));
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    app.config.markdown_font_weight = None;
+
     // 拖动「正文字号」到约 50% 位置：拖拽中实时递增 config_rev，吸附整数刻度，松手后持久化。
     let rev_before = app.store.config_rev;
     let font_parts = TickSliderParts::new(after.row(Setting::MarkdownFontSize).unwrap().control);
@@ -209,7 +243,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
     app.on_mouse_move(mid_x, mid_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
     assert!(app.store.config_rev > rev_before);
-    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    assert_eq!(app.config.markdown_font_size, Some(18.0));
     assert!(matches!(
         app.pointer.drag,
         crate::app::Drag::Settings(SettingsDrag::Slider {
@@ -230,17 +264,17 @@ fn typography_tick_sliders_drag_snap_and_render() {
     let ls_y = ls_parts.track.y + ls_parts.track.h * 0.5;
     app.on_mouse_move(ls_parts.track.x, ls_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
-    assert_eq!(app.config.markdown_letter_spacing, Some(-0.05));
+    assert_eq!(app.config.markdown_letter_spacing, Some(-0.03));
     app.on_mouse_up(winit::event::MouseButton::Left);
 
-    // 「段落首行缩进」默认 0 显示「关闭」，键盘步进 +1 字符。
+    // 「段落首行缩进」为 2 档分段控件：关闭 (0) / 2 字符 (2)。
     assert_eq!(app.markdown_first_line_indent(), 0);
-    app.settings_adjust(Setting::FirstLineIndent, true);
-    assert_eq!(app.config.markdown_first_line_indent, Some(1));
-    assert_eq!(
-        app.slider_label(Setting::FirstLineIndent),
-        crate::layout::first_line_indent_label(1)
-    );
+    assert_eq!(app.segmented_index(Setting::FirstLineIndent), 0);
+    app.set_segmented_choice(Setting::FirstLineIndent, 1);
+    assert_eq!(app.config.markdown_first_line_indent, Some(2));
+    assert_eq!(app.segmented_index(Setting::FirstLineIndent), 1);
+    app.set_segmented_choice(Setting::FirstLineIndent, 0);
+    assert_eq!(app.config.markdown_first_line_indent, None);
 
     // 拖动「内容宽度」到「宽」（第 2 档）和「全宽」（第 3 档）。
     let cw_parts = TickSliderParts::new(after.row(Setting::ContentWidth).unwrap().control);
@@ -293,7 +327,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     // 左键开始拖拽后，右键抬起不应清除拖拽状态或提前丢失待提交标记。
     app.on_mouse_move(mid_x, mid_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
-    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    assert_eq!(app.config.markdown_font_size, Some(18.0));
     app.on_mouse_up(winit::event::MouseButton::Right);
     assert!(matches!(
         app.pointer.drag,
@@ -306,7 +340,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
 
     // 独立设置窗口移出窗口边界（!under_cursor）仍应持续更新滑杆到最大值。
     app.window_cursor_moved(font_parts.track.right() + 120.0, mid_y, false);
-    assert_eq!(app.config.markdown_font_size, Some(28.0));
+    assert_eq!(app.config.markdown_font_size, Some(24.0));
 
     // 左键抬起正常提交并清空拖拽状态。
     app.on_mouse_up(winit::event::MouseButton::Left);
@@ -315,7 +349,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     // 段落间距滑杆步长与键盘步进统一为 0.1 em，可精确吸附 0.5 em。
     let ps_spec = Setting::ParagraphSpacing.slider_spec().unwrap();
     assert!((ps_spec.step - 0.1).abs() < 1e-6);
-    assert!((ps_spec.snap(0.5 / 3.0) - 0.5).abs() < 1e-4);
+    assert!((ps_spec.snap(0.5 / 2.0) - 0.5).abs() < 1e-4);
     app.config.markdown_paragraph_spacing = Some(0.4);
     app.settings_adjust(Setting::ParagraphSpacing, true);
     assert_eq!(app.config.markdown_paragraph_spacing, Some(0.5));

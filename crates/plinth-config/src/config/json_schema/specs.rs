@@ -762,6 +762,13 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Top-level paragraph first-line indent in characters/em (integer 0–8, 0 disables). 正文段落首行缩进格数/字符数（整数 0–8，0 为关闭，如设为 4 即首行缩进四格）。",
                 ),
                 n(
+                    "fontWeight",
+                    ConfigValueKind::Integer,
+                    Some(400.0),
+                    Config::MARKDOWN_FONT_WEIGHT_RANGE,
+                    "Body font weight override (integer 300–500, e.g. 350 Light, 400 Regular, 450 Medium). 正文字重（整数 300–500，如 350 偏细、400 标准、450 稍粗）。",
+                ),
+                n(
                     "letterSpacing",
                     ConfigValueKind::Number,
                     None,

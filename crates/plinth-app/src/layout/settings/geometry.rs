@@ -228,6 +228,8 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 当前正文字体是否原生支持偏细（350）字重。
+    pub body_supports_light: bool,
     /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
     pub about_update_label: Option<&'a str>,
 }
@@ -923,7 +925,9 @@ impl SettingsLayout {
                     let parts = TickSliderParts::new(row.control);
                     if row.setting.stepper_editable() && parts.value.contains(x, y) {
                         Some(SettingsPart::Field(row.setting))
-                    } else if x < parts.value.x {
+                    } else if x < parts.value.x
+                        || (!row.setting.stepper_editable() && row.control.contains(x, y))
+                    {
                         Some(SettingsPart::Slider(row.setting))
                     } else {
                         None
@@ -1387,7 +1391,7 @@ fn layout_section_row(
         return row.h;
     }
     let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
-        && let Some(labels) = setting.segmented_labels()
+        && let Some(labels) = setting.segmented_labels_for(view.body_supports_light)
     {
         let (track, segs) = if setting == Setting::Theme {
             let width = (row.w - SETTINGS_INSET * 2.0).clamp(0.0, 98.0);

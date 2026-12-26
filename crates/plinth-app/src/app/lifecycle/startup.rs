@@ -27,6 +27,33 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
     }
 }
 
+fn initial_frame_state(bench: Bench) -> crate::app::lifecycle::FrameState {
+    crate::app::lifecycle::FrameState {
+        #[cfg(target_os = "macos")]
+        system_icons: crate::app::file_icons::SystemIcons::new(),
+        renderer: None,
+        body_supports_light: std::cell::Cell::new(false),
+        next_frame: None,
+        resize_wrap: None,
+        #[cfg(test)]
+        resize_wrap_now: None,
+        #[cfg(any(target_os = "macos", windows))]
+        display_link: None,
+        frame_interval: Duration::from_micros(16_667),
+        bench,
+        frame_log: crate::frame_log::FrameLog::from_env(),
+        monitor: None,
+        panel_cache: Default::default(),
+        presented: 0,
+        dirty: true,
+        damage: crate::app::lifecycle::FrameDamage::Full,
+        scroll_snapshot: None,
+        backdrop: crate::ui::SurfaceCache::default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        backdrop_image: None,
+    }
+}
+
 impl App {
     /// 创建应用状态：窗口、渲染器和字体度量在窗口创建后才会填入。
     ///
@@ -286,29 +313,7 @@ impl App {
             deleted_told: HashSet::new(),
             auto_save_watch: Default::default(),
             notice: Default::default(),
-            frame: crate::app::lifecycle::FrameState {
-                #[cfg(target_os = "macos")]
-                system_icons: crate::app::file_icons::SystemIcons::new(),
-                renderer: None,
-                next_frame: None,
-                resize_wrap: None,
-                #[cfg(test)]
-                resize_wrap_now: None,
-                #[cfg(any(target_os = "macos", windows))]
-                display_link: None,
-                frame_interval: Duration::from_micros(16_667),
-                bench,
-                frame_log: crate::frame_log::FrameLog::from_env(),
-                monitor: None,
-                panel_cache: Default::default(),
-                presented: 0,
-                dirty: true,
-                damage: crate::app::lifecycle::FrameDamage::Full,
-                scroll_snapshot: None,
-                backdrop: crate::ui::SurfaceCache::default(),
-                #[cfg(not(target_arch = "wasm32"))]
-                backdrop_image: None,
-            },
+            frame: initial_frame_state(bench),
             link: crate::app::lifecycle::AppLink {
                 proxy,
                 #[cfg(target_os = "macos")]

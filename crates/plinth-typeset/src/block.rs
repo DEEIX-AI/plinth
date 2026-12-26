@@ -895,7 +895,7 @@ impl Cx<'_, '_> {
         };
         Para {
             font: FontKind::Body,
-            weight: None,
+            weight: self.body_weight,
             size: self.base,
             bold: false,
             strike: env.strike,

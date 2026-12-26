@@ -29,7 +29,7 @@ fn group_for(pkg: &Package, slot: QuickFont) -> Option<FontFilter> {
         return None;
     }
     if language.is_some() {
-        // BIZ UD 系列为日文阅读字体，尽管其字面宽度固定。
+        // BIZ UDP 系列为日文比例阅读字体。
         return if (slot.code() && has(Monospace) && roles.contains(&FontTag::Code))
             || (!slot.code()
                 && (roles.contains(&FontTag::Reading) || roles.contains(&FontTag::Heading)))
@@ -45,69 +45,137 @@ fn group_for(pkg: &Package, slot: QuickFont) -> Option<FontFilter> {
     [Monospace, Sans, Serif].into_iter().find(|&f| has(f))
 }
 
-/// 扁平化添加某一组推荐字体：精选本机字体优先，随后按精选顺序列出全部可下载/已安装在线字族。
+/// 分组内优先展示的精选字体列表（其余字体收入「查看更多 (+N)」）。
+fn featured_for(kind: FontFilter, slot: QuickFont) -> &'static [&'static str] {
+    use FontFilter::*;
+    match kind {
+        Sans => &[
+            "Inter",
+            "Geist",
+            "SN Pro",
+            "IBM Plex Sans",
+            "Atkinson Hyperlegible Next",
+            "iA Writer Quattro V",
+        ],
+        Serif => &[
+            "Newsreader",
+            "Source Serif 4",
+            "Literata",
+            "Lora",
+            "Merriweather",
+            "Halant",
+        ],
+        Monospace => &[
+            "JetBrains Mono",
+            "Geist Mono",
+            "Maple Mono",
+            "Paper Mono",
+            "IBM Plex Mono",
+            "Fira Code",
+            "CommitMono",
+            "Monaspace Neon Var",
+        ],
+        Simplified if slot.code() => &["Sarasa Mono SC", "LXGW WenKai Mono GB"],
+        Traditional if slot.code() => &["Sarasa Mono TC", "LXGW WenKai Mono TC"],
+        HongKong if slot.code() => &["Sarasa Mono HC"],
+        Japanese if slot.code() => &["HackGen", "M PLUS 1 Code", "Sarasa Mono J"],
+        Korean if slot.code() => &["Monoplex KR", "D2Coding", "Sarasa Mono K"],
+        Simplified => &["Noto Sans SC", "Noto Serif SC", "LXGW WenKai GB"],
+        Traditional => &["Noto Sans TC", "Noto Serif TC", "LXGW WenKai TC"],
+        HongKong => &["Noto Sans HK", "Noto Serif HK"],
+        Japanese => &[
+            "Noto Sans JP",
+            "Noto Serif JP",
+            "BIZ UDPGothic",
+            "BIZ UDPMincho",
+            "IBM Plex Sans JP",
+        ],
+        Korean => &[
+            "Pretendard Variable",
+            "Wanted Sans Variable",
+            "Noto Sans KR",
+            "Noto Serif KR",
+            "Gowun Batang",
+        ],
+        _ => &[],
+    }
+}
+
+/// 为某个分类添加精选行，并将同分类下的其余推荐字体收入就地展开的「查看更多 (+N)」。
 fn add_group(
     menu: &mut Vec<MenuEntry>,
     seen: &mut HashSet<usize>,
+    seen_packages: &mut HashSet<usize>,
     slot: QuickFont,
     kind: FontFilter,
     local: &[&'static str],
     indices: &[usize],
 ) {
-    use FontFilter::*;
-    let featured: &[&str] = match kind {
-        Sans => &["Inter", "Geist", "Noto Sans"],
-        Serif => &["Source Serif 4", "Merriweather", "Lora"],
-        Monospace => &["JetBrains Mono", "Fira Code", "Geist Mono"],
-        Simplified if slot == QuickFont::UiCjk => &["Source Han Sans SC", "Noto Sans SC"],
-        Traditional if slot == QuickFont::UiCjk => &["Source Han Sans TC", "Noto Sans TC"],
-        Japanese if slot == QuickFont::UiCjk => &["Source Han Sans", "BIZ UDGothic"],
-        Korean if slot == QuickFont::UiCjk => &["Pretendard", "Source Han Sans K"],
-        Simplified => &["Source Han Sans SC", "LXGW WenKai GB"],
-        Traditional => &["Source Han Sans TC", "LXGW WenKai TC"],
-        Japanese => &["Source Han Sans", "BIZ UDMincho"],
-        Korean => &["Pretendard", "Source Han Serif K"],
-        _ => &[],
-    };
-    let mut families: Vec<&'static str> = local
+    let featured = featured_for(kind, slot);
+    let local_limit = if slot.cjk() { 1 } else { 2 };
+    let local_found: Vec<&'static str> = local
         .iter()
         .copied()
         .filter(|f| find_installed_family(f).is_some())
         .collect();
-    let mut online: Vec<&'static str> = indices.iter().map(|&i| PACKAGES[i].family).collect();
-    online.sort_by_key(|family| {
-        featured
-            .iter()
-            .position(|f| f == family)
-            .unwrap_or(usize::MAX)
-    });
-    let locals = families.len().min(if slot.cjk() { 1 } else { 2 });
-    families.splice(locals..locals, online);
-    if families.is_empty() {
-        return;
+    let mut online_featured: Vec<(usize, &'static str)> = Vec::new();
+    let mut online_rest: Vec<&'static str> = Vec::new();
+    for &i in indices {
+        seen_packages.insert(i);
+        let family = PACKAGES[i].family;
+        if let Some(pos) = featured.iter().position(|&f| f == family) {
+            online_featured.push((pos, family));
+        } else {
+            online_rest.push(family);
+        }
     }
+    online_featured.sort_by_key(|(pos, _)| *pos);
+
     let mut emitted = HashSet::new();
-    let mut entries = Vec::new();
-    for family in families {
+    let mut primary = Vec::new();
+    let mut rest = Vec::new();
+    let mut push_family = |family: &'static str, target: &mut Vec<MenuEntry>| {
         if !emitted.insert(family) {
-            continue;
+            return;
         }
         if let Some(idx) = find_installed_family(family) {
             seen.insert(idx);
         }
-        entries.push(MenuEntry::Item(MenuCommand::QuickFont(family, kind), true));
+        target.push(MenuEntry::Item(MenuCommand::QuickFont(family, kind), true));
+    };
+
+    for family in local_found.iter().take(local_limit) {
+        push_family(family, &mut primary);
     }
-    if !entries.is_empty() {
-        menu.push(MenuEntry::Heading(kind.label().to_owned()));
-        menu.extend(entries);
+    for (_, family) in online_featured {
+        push_family(family, &mut primary);
+    }
+    for family in local_found.iter().skip(local_limit) {
+        push_family(family, &mut rest);
+    }
+    for family in online_rest {
+        push_family(family, &mut rest);
+    }
+    if primary.is_empty() && rest.is_empty() {
+        return;
+    }
+    menu.push(MenuEntry::Heading(kind.label().to_owned()));
+    menu.extend(primary);
+    if !rest.is_empty() {
+        let count = rest.len();
+        menu.push(MenuEntry::More {
+            label: t!("settings-font-picker-more", count = count),
+            expanded_label: t!("settings-font-picker-less").to_owned(),
+            items: rest,
+        });
     }
 }
 
 impl App {
-    /// 扁平化构建可搜索字体选择器：默认项 + 全部推荐分组 + 其余已安装字体。
+    /// 构建可搜索字体选择器：默认项 + 各分类精选 + 每类「查看更多 (+N)」 + 底部「其他」。
     pub(in crate::app) fn quick_font_picker_entries(&self, slot: QuickFont) -> Vec<MenuEntry> {
         use FontFilter::*;
-        use MenuEntry::{Heading, Item, Separator};
+        use MenuEntry::{Heading, Item, More, Separator};
         let mut menu = vec![Item(MenuCommand::FontDefault, true), Separator];
         let packages: Vec<_> = PACKAGES
             .iter()
@@ -115,13 +183,22 @@ impl App {
             .filter_map(|(i, p)| group_for(p, slot).map(|group| (group, i)))
             .collect();
         let mut seen = HashSet::new();
+        let mut seen_packages = HashSet::new();
         let mut group = |kind: FontFilter, local: &[&'static str]| {
             let indices: Vec<_> = packages
                 .iter()
                 .filter(|(k, _)| *k == kind)
                 .map(|&(_, i)| i)
                 .collect();
-            add_group(&mut menu, &mut seen, slot, kind, local, &indices);
+            add_group(
+                &mut menu,
+                &mut seen,
+                &mut seen_packages,
+                slot,
+                kind,
+                local,
+                &indices,
+            );
         };
         match slot {
             QuickFont::UiLatin | QuickFont::BodyLatin | QuickFont::CodeLatin => {
@@ -180,6 +257,39 @@ impl App {
                 group(Korean, &["GulimChe"]);
             }
         }
+        // 将未归入主要分类的特色/像素字体及其他本机已安装字体收纳至底部「其他」折叠组。
+        let mut other_items: Vec<MenuEntry> = Vec::new();
+        for (i, pkg) in PACKAGES.iter().enumerate() {
+            if seen_packages.contains(&i) {
+                continue;
+            }
+            let has_cjk = [HongKong, Traditional, Simplified, Japanese, Korean]
+                .into_iter()
+                .any(|f| pkg.tags.contains(&f));
+            if has_cjk != slot.cjk() {
+                continue;
+            }
+            if slot.code() && !pkg.tags.contains(&Monospace) {
+                continue;
+            }
+            if let Some(idx) = find_installed_family(pkg.family) {
+                seen.insert(idx);
+            }
+            let kind = [
+                HongKong,
+                Traditional,
+                Simplified,
+                Japanese,
+                Korean,
+                Monospace,
+                Serif,
+                Sans,
+            ]
+            .into_iter()
+            .find(|f| pkg.tags.contains(f))
+            .unwrap_or(Sans);
+            other_items.push(Item(MenuCommand::QuickFont(pkg.family, kind), true));
+        }
         let installed = plinth_render::installed_fonts();
         let mut others: Vec<(usize, bool)> = installed
             .iter()
@@ -190,14 +300,20 @@ impl App {
         if slot == QuickFont::CodeLatin {
             others.sort_by_key(|&(_, mono)| !mono);
         }
-        if !others.is_empty() {
+        other_items.extend(
+            others
+                .into_iter()
+                .map(|(i, _)| Item(MenuCommand::Font(i), true)),
+        );
+        if !other_items.is_empty() {
+            let count = other_items.len();
             menu.push(Separator);
-            menu.push(Heading(t!("settings-font-installed-other").to_owned()));
-            menu.extend(
-                others
-                    .into_iter()
-                    .map(|(i, _)| Item(MenuCommand::Font(i), true)),
-            );
+            menu.push(Heading(t!("settings-font-group-other").to_owned()));
+            menu.push(More {
+                label: t!("settings-font-picker-more", count = count),
+                expanded_label: t!("settings-font-picker-less").to_owned(),
+                items: other_items,
+            });
         }
         menu
     }
