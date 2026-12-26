@@ -39,6 +39,7 @@ libc.workspace = true
 
 [dev-dependencies]
 plinth-backend = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
 
 [lints]
 workspace = true
