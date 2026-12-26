@@ -1196,7 +1196,7 @@ fn draw_field(
         }
         Setting::ImageHost(field) => (
             Some(app.host_value(field)).filter(|s| !s.is_empty()),
-            field.hint(),
+            field.hint(app.host_summary().0),
         ),
         s if s.is_image_upload_port() => (app.host_port().map(|port| port.to_string()), "36677"),
         Setting::ImageName => (app.effective_image_name().map(str::to_owned), "image"),

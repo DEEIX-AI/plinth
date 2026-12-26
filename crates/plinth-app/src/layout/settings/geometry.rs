@@ -603,7 +603,8 @@ impl SettingsLayout {
                         }
                         match setting {
                             Setting::ImageHost(field) => {
-                                field.visible(provider, saved, view.host_expanded)
+                                field.in_summary()
+                                    || view.host_expanded && field.in_form(provider, saved)
                             }
                             s if s.is_image_upload_port() => view.host_expanded && provider.local(),
                             _ => true,

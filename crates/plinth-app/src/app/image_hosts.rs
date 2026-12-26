@@ -112,11 +112,14 @@ impl Field {
         Self::Header,
         Self::Secret,
     ];
-    pub(crate) fn visible(self, p: Provider, saved: bool, expanded: bool) -> bool {
+    pub(crate) fn in_summary(self) -> bool {
+        matches!(self, Self::Profile | Self::Auto | Self::Edit)
+    }
+
+    pub(crate) fn in_form(self, p: Provider, saved: bool) -> bool {
         use Field::*;
         match self {
-            Profile | Auto | Edit => true,
-            _ if !expanded => false,
+            Profile | Auto | Edit => false,
             Name | Remove => true,
             Repo | Branch => p == Provider::Github,
             Bucket | Access => p.storage(),
@@ -183,14 +186,24 @@ impl Field {
             _ => return None,
         })
     }
-    pub(crate) fn hint(self) -> &'static str {
+    pub(crate) fn hint(self, provider: Provider) -> &'static str {
         use Field::*;
         match self {
             Repo => "owner/repo",
             Branch => t!("host-default-branch"),
+            Bucket if provider == Provider::Cos => "images-APPID",
             Bucket => "my-images",
-            Region => "cn-hangzhou / ap-guangzhou / cn-east-1 / us-east-1",
+            Region => match provider {
+                Provider::Oss => "cn-hangzhou",
+                Provider::Cos => "ap-guangzhou",
+                Provider::Qiniu => "cn-east-1",
+                _ => "us-east-1",
+            },
+            Endpoint if provider == Provider::Http => "https://…/upload",
             Endpoint => "https://…",
+            Domain if matches!(provider, Provider::Qiniu | Provider::R2) => {
+                t!("host-domain-required")
+            }
             Domain => "https://images.example.org",
             Prefix => "images",
             Arguments => r#"["upload", "{file}"]"#,

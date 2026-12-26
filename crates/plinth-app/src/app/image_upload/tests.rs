@@ -517,6 +517,11 @@ fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
         "owner/images"
     );
     assert!(plan.check(&app).is_err());
+    assert_eq!(
+        Field::Domain.hint(Provider::Github),
+        "https://images.example.org"
+    );
+    assert_eq!(Field::Domain.hint(Provider::R2), t!("host-domain-required"));
     let remove = Setting::ImageHost(Field::Remove);
     assert!(app.settings_layout().row(remove).is_some());
     assert!(app.close_settings_subpage());
