@@ -684,3 +684,44 @@ fn quick_search_preview_survives_reopening_and_can_be_disabled() {
         );
     }
 }
+
+#[test]
+fn quick_search_empty_badge_keeps_the_icon_legible_in_light_and_dark() {
+    use crate::app::workspace::picker::picker_parts;
+    use plinth_render::Color;
+
+    let root = sample_folder("quick-empty-badge");
+    for dark in [false, true] {
+        let mut app = app_with(&root, dark);
+        app.panels.sidebar.legacy_chrome = false;
+        app.config.ui_animations = Some(false);
+        app.state.quick_search_preview = false;
+        app.open_picker();
+        app.overlays.picker.search_field = SearchField::Name;
+        app.overlays.picker.input.set_text("arm64");
+        app.picker_refresh();
+        assert!(app.overlays.picker.hits.is_empty());
+        shoot(
+            &mut app,
+            if dark {
+                "quick-empty-dark"
+            } else {
+                "quick-empty-light"
+            },
+        );
+
+        // Sample inside the 44px badge, to the left of the 20px search glyph.
+        let list = picker_parts(&app, app.picker_rect()).list;
+        let x = list.x + list.w * 0.5 - 16.0;
+        let y = list.y + list.h * 0.42 - 27.0;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let pixel =
+            image.pixels[(y * SCALE) as usize * image.width as usize + (x * SCALE) as usize];
+        let fill = Color::hex(pixel);
+        assert!(fill.contrast(app.palette.popup_bg) > 1.05, "missing badge");
+        assert!(
+            fill.contrast(app.palette.text_muted) >= 3.0,
+            "dark={dark}, badge={pixel:08x}"
+        );
+    }
+}
