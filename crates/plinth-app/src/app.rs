@@ -360,6 +360,7 @@ pub enum PromptKind {
         doc_id: plinth_editor::DocumentId,
         revision: u64,
         selection: plinth_core::Selection,
+        table_selection: Option<Box<preview::markdown::TableSelection>>,
         document: PathBuf,
         folder: PathBuf,
     },

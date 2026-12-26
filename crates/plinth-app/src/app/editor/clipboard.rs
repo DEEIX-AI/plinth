@@ -184,13 +184,20 @@ impl Clipboard {
     ///
     /// `whole_line` 为 `true` 表示 `text` 是整行，见 [`Self::holds_line`]。
     pub(in crate::app) fn set_text(&mut self, text: String, whole_line: bool) -> bool {
-        #[cfg(test)]
-        if self.unavailable {
+        let line = whole_line.then(|| text.clone());
+        if !self.write_text(text) {
             return false;
         }
-        self.whole_line = whole_line.then(|| text.clone());
+        self.whole_line = line;
+        true
+    }
+
+    fn write_text(&mut self, text: String) -> bool {
         #[cfg(test)]
         {
+            if self.unavailable {
+                return false;
+            }
             self.copied = Some(text);
             self.copied_html = None;
             self.copied_editor_data = None;
@@ -200,12 +207,13 @@ impl Clipboard {
         }
         #[cfg(all(not(test), target_arch = "wasm32"))]
         {
-            if let Ok(mut guard) = WASM_CLIPBOARD.lock() {
-                *guard = Some(text.clone());
-            }
-            if let Ok(mut pending) = WASM_PENDING_COPY.lock() {
-                *pending = Some(text);
-            }
+            let (Ok(mut guard), Ok(mut pending)) =
+                (WASM_CLIPBOARD.lock(), WASM_PENDING_COPY.lock())
+            else {
+                return false;
+            };
+            *guard = Some(text.clone());
+            *pending = Some(text);
             true
         }
         #[cfg(all(not(test), not(target_arch = "wasm32")))]

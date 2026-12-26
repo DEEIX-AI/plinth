@@ -14,6 +14,7 @@ mod localize;
 
 use super::*;
 use crate::app::UserEvent;
+use crate::app::preview::markdown::TableSelection;
 use crate::app::workspace::copying::copy_outcome;
 use crate::app::workspace::note_io;
 #[cfg(not(target_arch = "wasm32"))]
@@ -153,10 +154,7 @@ impl App {
         let missing = self.selected_missing_cell().is_some();
         let files = self.clipboard_files();
         if !files.is_empty() {
-            if let Some(sel) = table_sel.filter(|_| !missing) {
-                let _ = self.clear_table_selection(sel);
-            }
-            self.paste_files(&files);
+            self.paste_files_at(&files, table_sel.filter(|_| !missing));
             return;
         }
         let text = self.clipboard_text();
@@ -172,20 +170,18 @@ impl App {
             .then(|| self.clipboard.html())
             .flatten()
             .and_then(|html| plinth_preview::markdown::from_html::html_table_tsv(&html));
-        if let Some(sel) = table_sel {
-            if !raw_markdown
-                && let Some(tsv) = html_table_tsv.as_deref().or_else(|| {
-                    text.as_deref()
-                        .filter(|t| !t.is_empty() && (!missing || t.contains('\t')))
-                })
-                && self.paste_into_table_selection(sel.clone(), tsv)
-            {
-                return;
-            }
-            if !missing {
-                let _ = self.clear_table_selection(sel);
-            }
+        if let Some(sel) = table_sel.as_ref()
+            && !raw_markdown
+            && let Some(tsv) = html_table_tsv.as_deref().or_else(|| {
+                text.as_deref()
+                    .filter(|t| !t.is_empty() && (!missing || t.contains('\t')))
+            })
+        {
+            // 失败时也不应回落到普通光标粘贴。
+            self.paste_into_table_selection(sel.clone(), tsv);
+            return;
         }
+        let rectangle = table_sel.filter(|_| !missing);
         let prefer_plain = !self.markdown_live()
             && self.editor.active().is_some_and(|doc| {
                 doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
@@ -246,12 +242,20 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 plan.text = self.rewrite_cross_doc_paste(src, plan.text);
             }
+            if let Some(sel) = rectangle {
+                self.replace_table_selection(sel, &plan.text, None);
+                return;
+            }
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
             self.maybe_schedule_remote_image_localization(before);
         } else if let Some(mut text) = text.filter(|text| !text.is_empty()) {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
+            }
+            if let Some(sel) = rectangle {
+                self.replace_table_selection(sel, &text, None);
+                return;
             }
             let mut before = doc_before;
             if raw_markdown {
@@ -268,7 +272,7 @@ impl App {
                 self.paste_text(text);
             }
         } else if let Some(png) = self.clipboard_png() {
-            self.paste_image(&png);
+            self.paste_image_at(&png, rectangle);
         }
     }
 
@@ -310,6 +314,10 @@ impl App {
     /// Markdown 文档中写成链接（图片写成 `![…](…)`），项目之外的图片先复制到图片目录；其他文档
     /// 中写成文件的绝对路径，每行一个。
     pub(in crate::app) fn paste_files(&mut self, files: &[PathBuf]) {
+        self.paste_files_at(files, None);
+    }
+
+    fn paste_files_at(&mut self, files: &[PathBuf], rectangle: Option<TableSelection>) {
         if !self.can_paste_into_document() {
             return;
         }
@@ -374,7 +382,7 @@ impl App {
             &targets,
             self.image_link_options(),
         );
-        self.insert_snippet(snippet);
+        self.insert_snippet(snippet, rectangle);
         self.files_created(copied);
     }
 
@@ -391,6 +399,10 @@ impl App {
     ///
     /// 其他文档、尚未保存的 Markdown 文档中不能粘贴图片，提示原因。
     pub(in crate::app) fn paste_image(&mut self, png: &[u8]) {
+        self.paste_image_at(png, None);
+    }
+
+    fn paste_image_at(&mut self, png: &[u8], rectangle: Option<TableSelection>) {
         let dir = match self.markdown_dir() {
             Some(Some(dir)) => dir,
             Some(None) => {
@@ -426,6 +438,7 @@ impl App {
                     doc_id: doc.id,
                     revision: doc.revision,
                     selection: doc.selection,
+                    table_selection: rectangle.map(Box::new),
                     document: document.clone(),
                     folder,
                 },
@@ -433,7 +446,7 @@ impl App {
             );
             return;
         }
-        self.insert_clipboard_image(dir, folder, &name, png);
+        self.insert_clipboard_image(dir, folder, &name, png, rectangle);
     }
 
     pub(super) fn confirm_image_name(&mut self, kind: PromptKind, mut field: TextField) {
@@ -442,6 +455,7 @@ impl App {
             doc_id,
             revision,
             selection,
+            ref table_selection,
             ref document,
             ref folder,
         } = kind
@@ -470,6 +484,9 @@ impl App {
                 && doc.revision == revision
                 && doc.selection == selection
         }) || self.markdown_image_folder().as_ref() != Some(folder)
+            || table_selection
+                .as_deref()
+                .is_some_and(|sel| self.active_table_selection().as_ref() != Some(sel))
         {
             self.flash(t!("editor-image-prompt-stale"));
             return;
@@ -477,11 +494,24 @@ impl App {
         if self.can_paste_into_document()
             && let Some(Some(dir)) = self.markdown_dir()
         {
-            self.insert_clipboard_image(dir, folder.clone(), &format!("{stem}.png"), png);
+            self.insert_clipboard_image(
+                dir,
+                folder.clone(),
+                &format!("{stem}.png"),
+                png,
+                table_selection.as_deref().cloned(),
+            );
         }
     }
 
-    fn insert_clipboard_image(&mut self, dir: PathBuf, folder: PathBuf, name: &str, png: &[u8]) {
+    fn insert_clipboard_image(
+        &mut self,
+        dir: PathBuf,
+        folder: PathBuf,
+        name: &str,
+        png: &[u8],
+        rectangle: Option<TableSelection>,
+    ) {
         let result = self.lock_image_folder(&folder).and_then(|_lock| {
             paste::save_image(&folder, name, png)
                 .map_err(|e| t!("editor-paste-image-save-failed", error = e.to_string()))
@@ -494,7 +524,7 @@ impl App {
                     std::slice::from_ref(&path),
                     self.image_link_options(),
                 );
-                self.insert_snippet(snippet);
+                self.insert_snippet(snippet, rectangle);
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
                 self.files_created(created);
@@ -556,7 +586,11 @@ impl App {
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
-    fn insert_snippet(&mut self, snippet: Snippet) {
+    fn insert_snippet(&mut self, snippet: Snippet, rectangle: Option<TableSelection>) {
+        if let Some(sel) = rectangle {
+            self.replace_table_selection(sel, &snippet.text, snippet.placeholder);
+            return;
+        }
         let length = snippet.text.chars().count();
         self.run(Command::Paste(snippet.text));
         if let (Some(range), Some(doc)) = (snippet.placeholder, self.editor.active()) {

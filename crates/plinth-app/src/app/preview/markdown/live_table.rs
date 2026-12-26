@@ -153,71 +153,64 @@ impl App {
         match op {
             "copy-table" => {
                 let markdown = text.trim_end();
-                if self.clipboard.set_text(markdown.to_owned(), false) {
+                if self.set_clipboard(markdown.to_owned(), false) {
                     self.sync_markdown_copy_source(&[markdown]);
                     self.flash(t!("preview-table-copied"));
-                } else {
-                    self.link.shared.copied_markdown_source.borrow_mut().take();
-                    self.flash(t!("editor-paste-clipboard-unavailable"));
                 }
                 return true;
             }
-            "copy-row" => {
-                if let Some(row_text) = copy_table_row(opts, &text, row) {
-                    self.set_clipboard(row_text, false);
-                    self.flash(t!("preview-table-row-copied"));
-                    return true;
-                }
-                return false;
-            }
-            "copy-column" => {
-                if let Some(col_text) = copy_table_column(opts, &text, col) {
-                    self.set_clipboard(col_text, false);
-                    self.flash(t!("preview-table-column-copied"));
-                    return true;
-                }
-                return false;
-            }
-            "cut-row" => {
-                if readonly {
+            "copy-row" | "copy-column" | "cut-row" | "cut-column" => {
+                let cut = matches!(op, "cut-row" | "cut-column");
+                if cut && readonly {
                     return false;
                 }
-                if let Some(row_text) = copy_table_row(opts, &text, row)
-                    && let Some(plan) =
-                        commands::plan_table_op(opts, rope, range, row, col, "delete-row")
-                {
-                    self.focus = Focus::Editor;
-                    if !self.apply_table_plan(plan) {
-                        return false;
+                let column = matches!(op, "copy-column" | "cut-column");
+                let content = if column {
+                    copy_table_column(opts, &text, col)
+                } else {
+                    copy_table_row(opts, &text, row)
+                };
+                let Some(content) = content else {
+                    return false;
+                };
+                if !cut {
+                    if self.set_clipboard(content, false) {
+                        self.flash(if column {
+                            t!("preview-table-column-copied")
+                        } else {
+                            t!("preview-table-row-copied")
+                        });
                     }
-                    self.reset_blink();
-                    self.set_clipboard(row_text, false);
-                    self.flash(t!("preview-table-row-cut"));
                     return true;
                 }
-                return false;
-            }
-            "cut-column" => {
-                if readonly {
+
+                // 先验证能删除，再写剪贴板。两步都成功才改动表格、焦点和列宽。
+                let delete = if column {
+                    "delete-column"
+                } else {
+                    "delete-row"
+                };
+                let Some(plan) = commands::plan_table_op(opts, rope, range, row, col, delete)
+                else {
+                    return false;
+                };
+                if !self.set_clipboard(content, false) {
+                    return true;
+                }
+                self.focus = Focus::Editor;
+                if !self.apply_table_plan(plan) {
                     return false;
                 }
-                if let Some(col_text) = copy_table_column(opts, &text, col)
-                    && let Some(plan) =
-                        commands::plan_table_op(opts, rope, range, row, col, "delete-column")
-                {
-                    self.focus = Focus::Editor;
-                    if !self.apply_table_plan(plan) {
-                        return false;
-                    }
-                    if let Some(block) = table_block {
-                        self.reset_table_col_widths(block);
-                    }
-                    self.reset_blink();
-                    self.set_clipboard(col_text, false);
-                    self.flash(t!("preview-table-column-cut"));
-                    return true;
+                if column && let Some(block) = table_block {
+                    self.reset_table_col_widths(block);
                 }
-                return false;
+                self.reset_blink();
+                self.flash(if column {
+                    t!("preview-table-column-cut")
+                } else {
+                    t!("preview-table-row-cut")
+                });
+                return true;
             }
             "select-table" => {
                 let Some(hit) = self
@@ -353,6 +346,36 @@ impl App {
         self.request_redraw();
     }
 
+    /// 仅在内容准备好、目标仍是原来的选区时提交整笔替换。
+    pub(in crate::app) fn replace_table_selection(
+        &mut self,
+        sel: super::TableSelection,
+        text: &str,
+        placeholder: Option<std::ops::Range<usize>>,
+    ) {
+        if self.active_table_selection().as_ref() != Some(&sel) {
+            return;
+        }
+        let Some(rope) = self.editor.active().and_then(|doc| doc.text().rope()) else {
+            return;
+        };
+        let Some(plan) = commands::plan_replace_table_cells(
+            self.markdown_parse_options(),
+            rope,
+            sel.range.clone(),
+            sel.rows(),
+            sel.cols(),
+            text,
+            placeholder,
+        ) else {
+            return;
+        };
+        if self.apply_table_plan(plan) {
+            self.clear_table_selection_overlay();
+            self.reset_blink();
+        }
+    }
+
     /// 将多格或单值 TSV 文本写入表格矩形选区，按需自动扩充行列并保留更新后的表格选区。
     pub(in crate::app) fn paste_into_table_selection(
         &mut self,
@@ -377,11 +400,11 @@ impl App {
         let inserted_bytes = plan.insert.len();
         let block = sel.block;
         let old_range = sel.range;
-        self.clear_table_selection_overlay();
         self.focus = Focus::Editor;
         if !self.apply_table_plan(plan) {
             return false;
         }
+        self.clear_table_selection_overlay();
         if let Some(doc) = self.editor.active()
             && let Some(rope) = doc.text().rope()
         {
