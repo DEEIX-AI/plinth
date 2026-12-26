@@ -73,6 +73,38 @@ fn changed_paths_are_probed_like_the_walk_sees_them() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn workspace_metadata_is_not_a_remote_listing_or_search_target() {
+    let root = std::env::temp_dir().join(format!("plinth-search-meta-{}", std::process::id()));
+    let private = "nested/.Plinth/history/plain.txt";
+    std::fs::create_dir_all(root.join("nested/.Plinth/history")).unwrap();
+    std::fs::write(root.join(private), "fixture").unwrap();
+    std::fs::write(root.join(".public"), "fixture").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join(private), root.join("link")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let listed = probe(&root, &[String::new()], None, &cancel);
+    let Probe::Dir { files, .. } = &listed[0] else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(files, &[".public"]);
+    assert_eq!(
+        probe(&root, &[private.to_owned()], None, &cancel),
+        [Probe::Unlisted]
+    );
+    let scope = crate::Scope::Files(vec![
+        root.join(private),
+        #[cfg(unix)]
+        root.join("link"),
+        root.join(".public"),
+    ]);
+    assert_eq!(
+        scope.paths(&cancel).collect::<Vec<_>>(),
+        [root.join(".public")]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// 被上级版本库整个忽略、自身又是版本库的目录是嵌套版本库；被忽略的普通目录（及其中的版本库）、
 /// 没被忽略的版本库都不算，嵌套版本库里再被忽略的版本库一并找出。
 #[test]

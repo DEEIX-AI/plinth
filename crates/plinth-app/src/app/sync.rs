@@ -20,6 +20,9 @@ use crate::app::App;
 ///
 /// 目录受系统云盘托管或与私有恢复数据重叠时返回原因。
 pub(crate) fn validate_sync_binding(path: &Path) -> Result<(), String> {
+    if plinth_config::WorkspaceLayout::is_metadata_root(path) {
+        return Err(t!("sync-metadata-root-blocked").to_owned());
+    }
     if plinth_config::files::state_dir()
         .is_some_and(|state| plinth_config::files::overlaps_private_state(path, &state))
     {

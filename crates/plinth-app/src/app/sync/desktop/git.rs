@@ -34,10 +34,33 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
             &[&["--git-dir=.git", "--work-tree=."][..], args].concat(),
         )
     };
+    // Git ignores do not cover tracked files or every historical template.
+    // Inspect names only. Never silently unstage the user's own changes.
+    let check_metadata = || -> Result<(), String> {
+        let files = git(&[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            ":(glob,icase)**/.plinth",
+            ":(glob,icase)**/.plinth/**",
+        ])?;
+        if files
+            .split('\0')
+            .any(plinth_config::sync::engine::private_metadata_file)
+        {
+            return Err(t!("sync-git-metadata-blocked").to_owned());
+        }
+        Ok(())
+    };
+    check_metadata()?;
     let status = git(&["status", "--porcelain"])?;
     let had_changes = !status.trim().is_empty();
     if had_changes {
         git(&["add", "-A"])?;
+        check_metadata()?;
         git(&["commit", "-m", "chore(notes): sync workspace"])?;
     }
 
@@ -82,9 +105,10 @@ pub(super) fn run_command_with_timeout(
         .map_err(|e| format!("Failed to invoke {program}: {e}"))?;
     let stdout_reader = child.stdout.take().map(|mut stdout| {
         thread::spawn(move || {
-            let mut buf = String::new();
-            let _ = stdout.read_to_string(&mut buf);
-            buf
+            // A single non-UTF-8 Git path must not silently discard the entire listing.
+            let mut buf = Vec::new();
+            stdout.read_to_end(&mut buf)?;
+            Ok::<_, std::io::Error>(String::from_utf8_lossy(&buf).into_owned())
         })
     });
     let stderr_reader = child.stderr.take().map(|mut stderr| {
@@ -98,9 +122,13 @@ pub(super) fn run_command_with_timeout(
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = stdout_reader
-                    .and_then(|h| h.join().ok())
-                    .unwrap_or_default();
+                let stdout = match stdout_reader {
+                    Some(reader) => reader
+                        .join()
+                        .map_err(|_| format!("Failed reading {program} output"))?
+                        .map_err(|e| e.to_string())?,
+                    None => String::new(),
+                };
                 let stderr = stderr_reader
                     .and_then(|h| h.join().ok())
                     .unwrap_or_default();
@@ -189,6 +217,38 @@ mod tests {
         let before = std::fs::read(&index).unwrap();
         assert!(super::super::validate_git_binding(&child).is_err());
         assert_eq!(std::fs::read(index).unwrap(), before);
+    }
+
+    #[test]
+    fn git_sync_blocks_unignored_and_staged_private_metadata_before_committing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "--quiet"]).unwrap();
+        let private = "nested/.PLINTH/attribution/a.json";
+        let path = root.join(private);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "example").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let unusual = path.with_file_name(std::ffi::OsStr::from_bytes(b"file-\xff"));
+            if std::fs::write(&unusual, "other").is_ok() {
+                assert_eq!(
+                    sync_git_repo(root),
+                    Err(t!("sync-git-metadata-blocked").to_owned())
+                );
+                std::fs::remove_file(unusual).unwrap();
+            }
+        }
+        let expected = t!("sync-git-metadata-blocked").to_owned();
+        assert_eq!(sync_git_repo(root), Err(expected.clone()));
+        assert!(run_git(root, &["ls-files"]).unwrap().is_empty());
+        run_git(root, &["add", "-f", "--", private]).unwrap();
+        std::fs::write(root.join("nested/.PLINTH/.gitignore"), "attribution/\n").unwrap();
+        let before = std::fs::read(root.join(".git/index")).unwrap();
+        assert_eq!(sync_git_repo(root), Err(expected));
+        assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "example");
     }
 
     #[test]

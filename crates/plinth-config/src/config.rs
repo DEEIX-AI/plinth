@@ -638,51 +638,21 @@ impl Config {
         }
     }
 
-    /// 读取项目配置，仅应用 `format` 与 `markdown` 附件白名单，忽略旧版归属开关。
-    /// 其他内容报告后忽略。
-    ///
-    /// 文件不存在时返回 `None`；无法读取或无法理解的部分与用户配置相同，退回默认值并报告。
+    /// Read shared settings without creating metadata or editing Git rules.
+    /// Missing settings return None. Rejected files and malformed values return diagnostics.
     pub fn load_project(root: &Path) -> Option<(Config, Vec<String>)> {
-        let layout = crate::WorkspaceLayout::new(root);
-        // 已有目录补建忽略规则。只读工作区仍可加载配置。
-        if !plinth_backend::fs::symlink_metadata(layout.plinth_dir())
-            .ok()?
-            .is_dir()
-        {
-            return None;
-        }
-        let _ = layout.ensure_gitignore();
-        Self::read_project_config(&layout)
-    }
-
-    /// 只读读取项目配置，不创建或修改 `.plinth/.gitignore`（适用于后台扫描等只读路径）。
-    pub fn load_project_readonly(root: &Path) -> Option<(Config, Vec<String>)> {
-        let layout = crate::WorkspaceLayout::new(root);
-        if !plinth_backend::fs::symlink_metadata(layout.plinth_dir())
-            .ok()?
-            .is_dir()
-        {
-            return None;
-        }
-        Self::read_project_config(&layout)
-    }
-
-    fn read_project_config(layout: &crate::WorkspaceLayout) -> Option<(Config, Vec<String>)> {
-        let path = layout.config_path();
-        if plinth_backend::fs::symlink_metadata(&path)
-            .is_ok_and(|m| !m.is_file() || m.len > 4 << 20)
-        {
-            return None;
-        }
-        let text = match plinth_backend::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        match crate::WorkspaceLayout::new(root).read_config() {
+            Ok(text) => Some(Config::parse_project(&text?)),
             Err(e) => {
                 let problem = t!("config-project-read-failed", error = e.to_string());
-                return Some((Config::default(), vec![problem]));
+                Some((Config::default(), vec![problem]))
             }
-        };
-        Some(Config::parse_project(&text))
+        }
+    }
+
+    /// Compatibility alias. All project reads are side-effect free.
+    pub fn load_project_readonly(root: &Path) -> Option<(Config, Vec<String>)> {
+        Self::load_project(root)
     }
 
     /// 解析项目配置的内容，规则见 [`Config::load_project`]。
@@ -769,7 +739,7 @@ impl Config {
     ///
     /// # Errors
     ///
-    /// 初始化 `.plinth/` 目录或读取、原子写回 `.plinth/config.json` 失败时返回 `std::io::Error`。
+    /// 路径包含保留目录 `.plinth`、初始化目录或读写配置失败时返回 `std::io::Error`。
     pub fn save_project_image_folder(root: &Path, folder: Option<&str>) -> std::io::Result<()> {
         Self::save_project_image_folder_at(
             root,
@@ -783,6 +753,14 @@ impl Config {
         folder: Option<&str>,
         history: Option<&Path>,
     ) -> std::io::Result<()> {
+        // A shared setting may later be opened on a platform with different separators.
+        if folder.is_some_and(|path| {
+            path.trim()
+                .split('\\')
+                .any(|part| plinth_backend::is_workspace_metadata(Path::new(part)))
+        }) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
         Self::save_project_image_value(root, "imageFolder", folder, history)
     }
 
@@ -806,55 +784,59 @@ impl Config {
         history: Option<&Path>,
     ) -> std::io::Result<()> {
         let layout = crate::WorkspaceLayout::new(root);
-        layout.ensure_initialized()?;
-        let path = layout.config_path();
-        if plinth_backend::fs::symlink_metadata(&path)
-            .is_ok_and(|m| !m.is_file() || m.len > 4 << 20)
-        {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        let old = match plinth_backend::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e),
-        };
-        let parsed = if old.trim_ascii().is_empty() {
-            Some((Json::Object(BTreeMap::new()), false))
-        } else {
-            std::str::from_utf8(&old).ok().and_then(Json::parse_jsonc)
-        };
-        let Some((Json::Object(mut root_map), comments)) = parsed else {
-            return Err(std::io::ErrorKind::InvalidData.into());
-        };
-        // An unknown section must survive edits made by this version of Plinth.
-        let mut markdown_map = match root_map.remove("markdown") {
-            None => BTreeMap::new(),
-            Some(Json::Object(map)) => map,
-            Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
-        };
-        // JSON 序列化会丢失注释，保留旧版备份行为，但备份只留在本机。
-        if comments {
-            let history = history.ok_or(std::io::ErrorKind::NotFound)?;
-            let backup = crate::local_history::snapshot_dir(history, &path).join("config.json.bak");
-            crate::files::write_atomic_bytes(&backup, &old)?;
-        }
-
         let clean = value.map(str::trim).filter(|s| !s.is_empty());
-        match clean {
-            Some(value) => {
-                markdown_map.insert(key.to_owned(), Json::String(value.to_owned()));
+        layout.update_config(|old| {
+            let parsed = if old.trim_ascii().is_empty() {
+                Some((Json::Object(BTreeMap::new()), false))
+            } else {
+                std::str::from_utf8(old).ok().and_then(Json::parse_jsonc)
+            };
+            let Some((Json::Object(mut root_map), comments)) = parsed else {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            };
+            let mut markdown = match root_map.remove("markdown") {
+                None => BTreeMap::new(),
+                Some(Json::Object(map)) => map,
+                Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
+            };
+            match clean {
+                Some(value) if markdown.get(key).and_then(Json::as_str) == Some(value) => {
+                    return Ok(None);
+                }
+                Some(value) => {
+                    if value.len() > crate::workspace::CONFIG_LIMIT {
+                        return Err(std::io::ErrorKind::FileTooLarge.into());
+                    }
+                    markdown.insert(key.to_owned(), Json::String(value.to_owned()));
+                }
+                None if markdown.remove(key).is_none() => return Ok(None),
+                None => {}
             }
-            None => {
-                markdown_map.remove(key);
+            if !markdown.is_empty() {
+                root_map.insert("markdown".to_owned(), Json::Object(markdown));
             }
-        }
-        if !markdown_map.is_empty() {
-            root_map.insert("markdown".to_owned(), Json::Object(markdown_map));
-        }
 
-        let mut text = Json::Object(root_map).write(0);
-        text.push('\n');
-        write_atomic(&path, &text)
+            let mut text = String::new();
+            Json::Object(root_map)
+                .write_limited(&mut text, 0, crate::workspace::CONFIG_LIMIT - 1)
+                .ok_or(std::io::ErrorKind::FileTooLarge)?;
+            text.push('\n');
+            if comments {
+                let history = history.ok_or(std::io::ErrorKind::NotFound)?;
+                let dir = crate::local_history::snapshot_dir(history, &layout.config_path());
+                crate::files::ensure_private_dir(&dir)?;
+                let backup = dir.join("config.json.bak");
+                match plinth_backend::fs::symlink_metadata(&backup) {
+                    Ok(meta) if !meta.is_file() => {
+                        return Err(std::io::ErrorKind::InvalidInput.into());
+                    }
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                    _ => {}
+                }
+                crate::files::write_atomic_bytes(&backup, old)?;
+            }
+            Ok(Some(text))
+        })
     }
 }
 

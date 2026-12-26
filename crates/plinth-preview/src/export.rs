@@ -95,6 +95,7 @@ pub(crate) fn resolve_local_asset(
     }
     let rel = Path::new(decoded.as_ref());
     if rel.is_absolute()
+        || plinth_backend::is_workspace_metadata(rel)
         || rel
             .components()
             .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
@@ -103,6 +104,9 @@ pub(crate) fn resolve_local_asset(
     }
 
     let base = base_dir?;
+    if plinth_backend::is_workspace_metadata(base) {
+        return None;
+    }
     let base_canon = canonicalize_local(base)?;
     let boundary_canon = root_dir
         .and_then(canonicalize_local)
@@ -110,7 +114,9 @@ pub(crate) fn resolve_local_asset(
         .unwrap_or_else(|| base_canon.clone());
 
     let candidate_canon = canonicalize_local(&base_canon.join(rel))?;
-    if !candidate_canon.starts_with(&boundary_canon) {
+    if !candidate_canon.starts_with(&boundary_canon)
+        || plinth_backend::is_workspace_metadata(&candidate_canon)
+    {
         return None;
     }
     let meta = plinth_backend::fs::metadata(&candidate_canon).ok()?;
@@ -178,6 +184,7 @@ pub(crate) fn sanitize_image_url(url: &str) -> bool {
     }
     let rel = Path::new(decoded.as_ref());
     !rel.is_absolute()
+        && !plinth_backend::is_workspace_metadata(rel)
         && !rel.components().any(|c| {
             matches!(
                 c,

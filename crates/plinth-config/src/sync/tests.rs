@@ -454,3 +454,35 @@ fn nested_workspaces_sync_only_shared_metadata() {
     assert!(a.join(metadata).join("history/events/old").is_file());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn metadata_cannot_become_a_sync_root() {
+    use super::{MemoryStore, RemoteStore};
+    let dir = tempfile::tempdir().unwrap();
+    let metadata = dir.path().join("project/.Plinth");
+    let history = metadata.join("history");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(history.join("old.txt"), "private").unwrap();
+    let store = MemoryStore::default();
+    let check = |root: &std::path::Path| {
+        assert!(
+            sync_workspace(
+                root,
+                &dir.path().join("state"),
+                &store,
+                None,
+                SyncConflictPolicy::AutoMerge
+            )
+            .is_err()
+        );
+        assert!(store.get_object("manifest.json").unwrap().is_none());
+    };
+    check(&metadata);
+    check(&history);
+    #[cfg(unix)]
+    {
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&history, &alias).unwrap();
+        check(&alias);
+    }
+}

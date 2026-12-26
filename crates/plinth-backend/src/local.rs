@@ -14,6 +14,19 @@ use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
+/// 仅对索引时遇到的本机符号链接解析最终目标，跳过目录、失效链接和工作区元数据。
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只在本机检查链接目标，Windows 扩展路径不返回给调用方"
+)]
+pub fn is_searchable_file_link(path: &Path) -> bool {
+    !crate::is_remote(path)
+        && std::fs::canonicalize(path).is_ok_and(|target| {
+            !crate::is_workspace_metadata(&target) && crate::fs::is_file(target)
+        })
+}
+
 /// 把写好的临时文件 `temp` 改名为 `path`，替换原有的文件。
 ///
 /// Windows 上目标正被打开时直接改名会报拒绝访问：先每隔几毫秒重试，累计约一秒；文件一直被

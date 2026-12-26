@@ -265,6 +265,7 @@ cmd-cli-usage =
       plinth mv [--dry-run] SRC DST           Move a file and update links in the current folder
       plinth workspaces [ID|NAME]             List workspaces or open one by ID or unique name
       plinth config path                      Print the user configuration path
+      plinth config inspect-workspace         Show .plinth file counts and bytes in the current folder
       plinth -- PATH                          Treat a command name as a path
       plinth ssh://host/folder [ssh://host/file:line[:col]]
                             Open a folder on a remote host and files in it (needs the Remote module)
@@ -274,6 +275,8 @@ cmd-cli-usage =
       -h, --help            Show this help
       -v, --version         Show the version
 cmd-cli-no-config = Cannot determine the user configuration directory
+cmd-cli-inspect-incomplete = Partial results. Some entries were unavailable, were links or cloud placeholders, or exceeded the scan limits.
+cmd-cli-inspect-review = Review files outside the settings category before sharing or removing them.
 cmd-cli-missing-path = File or folder unavailable: { $path }
 cmd-cli-workspace-unknown = No unique workspace matches “{ $key }”. Use an ID from plinth workspaces.
 cmd-cli-invalid-path = Expected a local path inside the working folder without symlinks: { $path }

@@ -372,6 +372,9 @@ pub fn sync_workspace_guarded(
     policy: SyncConflictPolicy,
     allowed: &dyn Fn(&Path) -> bool,
 ) -> Result<SyncSummary, String> {
+    if WorkspaceLayout::is_metadata_root(root) {
+        return Err(plinth_i18n::t!("sync-metadata-root-blocked").to_owned());
+    }
     if crate::files::overlaps_private_state(root, state_dir) {
         return Err("Workspace overlaps private sync state".into());
     }
@@ -410,7 +413,7 @@ pub fn sync_workspace_guarded(
     let mut uploaded = HashSet::new();
     let mut transfers = Transfers::default();
     for rel in paths {
-        if private_metadata(rel, false) || rel.split('/').any(should_ignore_entry) {
+        if private_metadata_file(rel) || rel.split('/').any(should_ignore_entry) {
             continue;
         }
         let local = scanned.files.get(rel);
@@ -733,10 +736,15 @@ fn should_ignore_entry(name: &str) -> bool {
         || name.contains(".sync-conflict-")
 }
 
+/// Whether a slash-separated Git or object-store path is private workspace data.
+pub fn private_metadata_file(rel: &str) -> bool {
+    private_metadata(rel, false)
+}
+
 // 目录扫描和远端清单共用边界。只允许进入元数据目录本身和传输两个直接子文件。
 fn private_metadata(rel: &str, directory: bool) -> bool {
     let mut parts = rel.split('/');
-    if !parts.any(|part| part.eq_ignore_ascii_case(".plinth")) {
+    if !parts.any(|part| part.eq_ignore_ascii_case(crate::WORKSPACE_DIR)) {
         return false;
     }
     match parts.next() {
@@ -782,7 +790,7 @@ fn is_safe_sync_rel(rel: &str) -> bool {
         if !valid_part(second) {
             return false;
         }
-        if first.eq_ignore_ascii_case(".plinth")
+        if first.eq_ignore_ascii_case(crate::WORKSPACE_DIR)
             && (second.eq_ignore_ascii_case("cache") || second.eq_ignore_ascii_case("locks"))
         {
             return false;

@@ -126,6 +126,48 @@ fn image_storage_native_picker_rejects_escapes_and_unrepresentable_names() {
 }
 
 #[test]
+fn image_storage_rejects_metadata_and_saves_workspace_paths_without_host_prefixes() {
+    let root = sample_folder("image-picker-metadata");
+    let mut app = settings(&root);
+    let metadata = root.join("notes/.Plinth");
+    std::fs::create_dir_all(&metadata).unwrap();
+    select(&mut app, &metadata);
+    assert!(app.settings.error.is_some());
+    #[cfg(unix)]
+    {
+        let link = root.join("notes/private");
+        std::os::unix::fs::symlink(&metadata, &link).unwrap();
+        select(&mut app, &link);
+        assert!(app.settings.error.is_some());
+        app.choose_image_location(ImageLocation::DocumentFolder);
+        app.edit_field(|f| f.insert("private/assets"));
+        app.settings_commit_field();
+        assert!(app.settings.error.is_some());
+        app.settings_cancel_field();
+    }
+    assert_eq!(app.config.markdown_image_folder.as_deref(), Some("assets"));
+    app.change_image_scope();
+    app.choose_image_location(ImageLocation::WorkspaceFolder);
+    app.edit_field(|f| f.insert("notes/.Plinth/assets"));
+    app.settings_commit_field();
+    assert!(app.settings.error.is_some());
+    app.settings_cancel_field();
+    app.choose_image_location(ImageLocation::Custom);
+    let template = root.join("images/${filename}");
+    app.edit_field(|f| f.insert(template.to_str().unwrap()));
+    app.settings_commit_field();
+    app.settings_open_menu(Setting::ImageWorkspaceOverride);
+    assert_eq!(
+        Config::load_project(&root)
+            .unwrap()
+            .0
+            .markdown_image_folder
+            .as_deref(),
+        Some("${workspace}/images/${filename}")
+    );
+}
+
+#[test]
 fn image_storage_native_picker_cancellation_and_stale_callbacks_do_not_commit() {
     let root = sample_folder("image-picker-cancel");
     let mut app = settings(&root);

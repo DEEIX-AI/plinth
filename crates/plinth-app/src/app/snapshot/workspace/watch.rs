@@ -30,6 +30,33 @@ fn tree_names(app: &App) -> Vec<String> {
 }
 
 #[test]
+fn project_settings_warn_once_and_reload_without_writing() {
+    let dir = sample_folder("watch-project-config");
+    let dir = plinth_config::files::canonicalize(dir).unwrap();
+    let mut app = app_with(&dir, false);
+    let metadata = dir.join(".plinth");
+    assert!(!metadata.exists());
+    std::fs::create_dir(&metadata).unwrap();
+    let config = metadata.join("config.json");
+    std::fs::write(&config, "{").unwrap();
+    app.apply_changes(changes(&dir, &[".plinth"]));
+    assert!(app.panels.project_warning.is_some());
+    assert!(app.notice.text.take().is_some());
+    app.apply_changes(changes(&dir, &[".plinth/config.json"]));
+    assert!(app.notice.text.is_none());
+    std::fs::write(&config, r#"{"markdown":{"imageFolder":"media"}}"#).unwrap();
+    app.apply_changes(changes(
+        &dir,
+        &[".plinth/history/a", "nested/.plinth/config.json"],
+    ));
+    assert!(app.panels.project_warning.is_some());
+    app.apply_changes(changes(&dir, &[".plinth/config.json"]));
+    assert!(app.panels.project_warning.is_none());
+    assert_eq!(app.panels.project_image_folder.as_deref(), Some("media"));
+    assert!(!metadata.join(".gitignore").exists());
+}
+
+#[test]
 fn outside_changes_reach_the_tree_the_index_and_open_files() {
     let dir = sample_folder("watch-outside");
     let dir = plinth_config::files::canonicalize(&dir).unwrap();

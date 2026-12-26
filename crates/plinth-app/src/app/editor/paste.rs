@@ -536,8 +536,7 @@ impl App {
     }
 
     fn image_folder_allowed(&self, folder: &Path) -> bool {
-        self.image_boundary()
-            .is_none_or(|root| image_folder_inside(root, folder))
+        paste::image_folder_allowed(self.image_boundary(), folder)
     }
 
     fn lock_image_folder(
@@ -701,32 +700,6 @@ impl App {
         self.picker_touched(pasted);
         self.relayout();
         self.request_redraw();
-    }
-}
-
-/// Resolve the deepest existing ancestor before creating any missing subdirectories.
-pub(in crate::app) fn image_folder_inside(root: &Path, folder: &Path) -> bool {
-    let Ok(root) = plinth_config::files::canonicalize(root) else {
-        return false;
-    };
-    let mut ancestor = folder;
-    loop {
-        match plinth_backend::fs::symlink_metadata(ancestor) {
-            Ok(_) => {
-                return plinth_config::files::canonicalize(ancestor)
-                    .is_ok_and(|real| real.starts_with(&root));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                if ancestor.file_name().is_none() {
-                    return false;
-                }
-                let Some(parent) = ancestor.parent() else {
-                    return false;
-                };
-                ancestor = parent;
-            }
-            Err(_) => return false,
-        }
     }
 }
 

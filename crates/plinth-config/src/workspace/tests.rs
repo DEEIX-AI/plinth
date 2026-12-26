@@ -185,7 +185,7 @@ fn ignore_repair_does_not_follow_a_workspace_metadata_symlink() {
 }
 
 #[test]
-fn configuration_is_opt_in_and_missing_ignore_rules_are_repaired() {
+fn configuration_is_opt_in_and_only_writes_repair_ignore_rules() {
     let root = temp_dir("metadata-v2");
     let layout = WorkspaceLayout::new(&root);
     let dir = layout.plinth_dir();
@@ -197,6 +197,8 @@ fn configuration_is_opt_in_and_missing_ignore_rules_are_repaired() {
     let (config, errors) = crate::Config::load_project(&root).unwrap();
     assert!(errors.is_empty());
     assert_eq!(config.markdown_image_folder.as_deref(), Some("images"));
+    assert!(!layout.gitignore_path().exists());
+    crate::Config::save_project_image_folder(&root, Some("updated")).unwrap();
     let rules = std::fs::read_to_string(layout.gitignore_path()).unwrap();
     for rule in [
         "cache/",
@@ -213,13 +215,6 @@ fn configuration_is_opt_in_and_missing_ignore_rules_are_repaired() {
     assert_eq!(
         std::fs::read_to_string(layout.gitignore_path()).unwrap(),
         "personal\n"
-    );
-    // 旧版默认 .gitignore 在打开已有 .plinth/ 目录时自动升级为新版。
-    std::fs::write(layout.gitignore_path(), V1_GITIGNORE).unwrap();
-    let _ = crate::Config::load_project(&root);
-    assert_eq!(
-        std::fs::read_to_string(layout.gitignore_path()).unwrap(),
-        DEFAULT_GITIGNORE
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -277,18 +272,70 @@ fn legacy_history_is_read_only_and_bad_records_are_skipped() {
 }
 
 #[test]
-fn upgrade_only_the_unmodified_v1_gitignore() {
-    let root = temp_dir("old-ignore");
-    let layout = WorkspaceLayout::new(&root);
+fn upgrade_only_stock_ignore_rules_on_explicit_save() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
     std::fs::create_dir(layout.plinth_dir()).unwrap();
-    let old = "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n";
     let path = layout.gitignore_path();
-    std::fs::write(&path, old).unwrap();
-    assert!(crate::Config::load_project(&root).is_none());
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_GITIGNORE);
-    let custom = format!("{old}!cache/\n");
-    std::fs::write(&path, &custom).unwrap();
-    layout.ensure_initialized().unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), custom);
-    std::fs::remove_dir_all(root).unwrap();
+    // Actual bytes from v0.0.8 and the later workspace history implementation.
+    for old in [
+        "# Plinth: 本机缓存与临时文件，不进 git\ncache/\n*.tmp\n*.bak\n.DS_Store\n",
+        "# Plinth: 本机缓存、历史对象与临时文件，不进 git\ncache/\nhistory/\n*.tmp\n*.bak\n.DS_Store\n",
+    ] {
+        std::fs::write(&path, old).unwrap();
+        let _ = crate::Config::load_project(root.path());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+        crate::Config::save_project_image_folder(root.path(), Some("assets")).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_GITIGNORE);
+        let custom = format!("{old}!cache/\n");
+        std::fs::write(&path, &custom).unwrap();
+        layout.ensure_initialized().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), custom);
+    }
+}
+
+#[test]
+fn loading_a_legacy_directory_never_creates_an_ignore_file() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    std::fs::create_dir_all(layout.history_events_dir()).unwrap();
+    assert!(crate::Config::load_project(root.path()).is_none());
+    assert!(!layout.gitignore_path().exists());
+}
+
+#[test]
+fn resetting_absent_settings_and_contended_writes_leave_no_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    crate::Config::save_project_image_folder(root.path(), None).unwrap();
+    assert!(!layout.plinth_dir().exists());
+    let lock = layout.try_write_lock().unwrap();
+    let result = crate::Config::save_project_image_folder(root.path(), Some("assets"));
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    assert!(!layout.plinth_dir().exists());
+    drop(lock);
+    crate::Config::save_project_image_folder(root.path(), Some("assets")).unwrap();
+    let _held = layout.try_write_lock().unwrap();
+    let bytes = std::fs::read(layout.config_path()).unwrap();
+    assert!(crate::Config::save_project_image_name(root.path(), Some("photo")).is_err());
+    assert_eq!(std::fs::read(layout.config_path()).unwrap(), bytes);
+}
+
+#[test]
+fn oversized_project_update_is_rejected_before_any_workspace_write() {
+    let root = tempfile::tempdir().unwrap();
+    let layout = WorkspaceLayout::new(root.path());
+    std::fs::create_dir(layout.plinth_dir()).unwrap();
+    let original = format!(r#"{{"other":"{}"}}"#, "x".repeat((4 << 20) - 32));
+    std::fs::write(layout.config_path(), &original).unwrap();
+    assert!(crate::Config::save_project_image_folder(root.path(), Some("assets")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(layout.config_path()).unwrap(),
+        original
+    );
+    assert!(!layout.gitignore_path().exists());
+    std::fs::write(layout.config_path(), " ".repeat((4 << 20) + 1)).unwrap();
+    let (_, issues) = crate::Config::load_project(root.path()).unwrap();
+    assert!(!issues.is_empty());
+    assert!(crate::Config::save_project_image_name(root.path(), Some("photo")).is_err());
 }

@@ -222,11 +222,21 @@ impl App {
             .images
             .evict_paths(changes.rescan, &changes.paths);
         self.sync_documents((!changes.rescan).then_some(changes.paths.as_slice()));
-        if self.editor.root().is_some()
+        // Legacy history, attachments and nested projects cannot change this configuration.
+        if let Some(root) = self.workspace_config_root()
             && (changes.rescan
-                || changes.paths.iter().any(|p| {
-                    p.components()
-                        .any(|c| c.as_os_str() == plinth_config::WORKSPACE_DIR)
+                || changes.paths.iter().any(|path| {
+                    let Ok(relative) = path.strip_prefix(root) else {
+                        return false;
+                    };
+                    let mut parts = relative.iter();
+                    parts.next().is_some_and(|part| {
+                        part.eq_ignore_ascii_case(std::ffi::OsStr::new(
+                            plinth_config::WORKSPACE_DIR,
+                        ))
+                    }) && parts.next().is_none_or(|part| {
+                        part.eq_ignore_ascii_case(std::ffi::OsStr::new("config.json"))
+                    }) && parts.next().is_none()
                 }))
         {
             self.refresh_project_markdown();

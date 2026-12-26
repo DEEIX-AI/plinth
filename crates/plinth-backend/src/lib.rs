@@ -33,6 +33,27 @@ pub use path::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use target::Target;
 
+/// Directory reserved for Plinth workspace metadata on every supported host.
+pub const WORKSPACE_DIR: &str = ".plinth";
+
+/// Test path components without filesystem access. Callers following links must
+/// check the resolved path as well as the spelling supplied by the user.
+pub fn is_workspace_metadata(path: &std::path::Path) -> bool {
+    path.iter()
+        .any(|name| name.eq_ignore_ascii_case(std::ffi::OsStr::new(WORKSPACE_DIR)))
+}
+
+#[test]
+fn metadata_is_a_complete_component_at_any_depth() {
+    use std::path::Path;
+    for name in [".plinth", "a/.PLINTH/cache", ".Plinth/../outside"] {
+        assert!(is_workspace_metadata(Path::new(name)));
+    }
+    for name in ["notes.plinth", ".plinth-copy", "a/.other/b"] {
+        assert!(!is_workspace_metadata(Path::new(name)));
+    }
+}
+
 /// Web 构建的路径只指向内存文件系统，没有远端主机挂载。
 #[cfg(target_arch = "wasm32")]
 pub fn is_remote(_path: &std::path::Path) -> bool {

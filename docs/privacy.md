@@ -45,6 +45,16 @@ On Linux, downloaded and imported fonts and custom tags live in `$XDG_DATA_HOME/
 
 Recovery copies, discarded drafts and local history can contain note text. Workspace locks use the system runtime or temporary directory by default. Upgrading leaves old files in place. See the [test isolation guide](../.github/CONTRIBUTING.md#test-isolation) for directory overrides.
 
+## The .plinth folder in a workspace
+
+Opening a workspace or editing and saving ordinary notes does not create `.plinth/`. Saving workspace image settings writes `.plinth/config.json` and adds `.plinth/.gitignore` if missing. Plinth upgrades only exact matches for older built-in ignore templates and preserves custom rules. Clearing the last setting leaves existing files in place. The configuration limit is 4 MiB for both reads and writes.
+
+Older versions may have stored note text or excerpts in `history/`, `attribution/` and `cache/baselines/`. Plinth leaves those files in place. Opening the history panel reads up to 4 MiB and 8,192 lines of legacy logs and displays at most 30 legacy versions with an 8 MiB preview budget. The panel warns when a limit is reached. New history lives in the local storage listed above.
+
+If you have the CLI installed, run `plinth config inspect-workspace` from the workspace root. This on-demand report counts files and bytes without reading file contents or printing filenames. It marks results as incomplete and exits with code 2 if it skips entries such as links or cloud placeholders, encounters access errors or exceeds limits of 50,000 entries or 32 levels. Before removing anything, back up the folder and check note references and recovery needs, especially for attachments or custom files grouped under `other`.
+
+With experimental sync enabled, object storage includes only the direct children `config.json` and `.gitignore` of each `.plinth/` folder. Git sync stops if other metadata files are tracked or unignored. Ignore rules cannot remove previously committed data. Check the settings of any third-party sync tools separately.
+
 ## Reporting a problem
 
 Use [GitHub Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) for public feedback. Include the

@@ -53,6 +53,63 @@ fn files(search: &ProjectSearch) -> Vec<&str> {
 }
 
 #[test]
+fn workspace_metadata_stays_out_of_search_refresh_and_cross_file_edits() {
+    let root = scratch("metadata");
+    for name in [
+        ".plinth/config.json",
+        "nested/.PLINTH/history/needle.txt",
+        ".public/needle.md",
+    ] {
+        write(&root, name, b"needle");
+    }
+    let config = root.join(".plinth/config.json");
+    let alias = root.join("needle.txt");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&config, &alias).unwrap();
+    for include_ignored in [false, true] {
+        let mut q = query("needle");
+        q.include_ignored = include_ignored;
+        let mut hits = search(&root, &q);
+        assert_eq!(files(&hits), [".public/needle.md"]);
+        let text = Rope::from_str("needle");
+        hits.refresh_file(&config, Some(&text));
+        hits.refresh_files([(alias.clone(), None), (config.clone(), None)]);
+        hits.wait();
+        assert_eq!(files(&hits), [".public/needle.md"]);
+        q.file_names = true;
+        assert_eq!(files(&search(&root, &q)), [".public/needle.md"]);
+    }
+
+    let q = query("needle");
+    assert!(files(&search(&root.join(".plinth"), &q)).is_empty());
+    for path in [
+        config,
+        #[cfg(unix)]
+        alias,
+    ] {
+        let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+        let mut tabs = ProjectSearch::default();
+        tabs.start_open_documents(
+            &q,
+            vec![(
+                doc.id,
+                Some(path),
+                "config".into(),
+                doc.text().rope().unwrap().clone(),
+            )],
+            || {},
+        );
+        tabs.wait();
+        assert!(tabs.results.is_empty());
+        assert!(replace_in_document(&mut doc, &q, "changed", &[at("needle", 0..6)]).is_err());
+        assert_eq!(doc.text().rope().unwrap(), "needle");
+        let mut in_file = q.in_file_search("");
+        in_file.update(&doc);
+        assert_eq!(in_file.matches(), [(0, 6)]);
+    }
+}
+
+#[test]
 fn finds_matches_and_respects_ignore_rules() {
     let dir = scratch("ignore");
     write(&dir, ".gitignore", b"target/\n*.log\n!keep.log\n");
