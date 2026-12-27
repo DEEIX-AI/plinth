@@ -20,6 +20,13 @@ LIBS = {
                 #[test] fn hard_break() { std::fs::File::create_new("ran-boundary").unwrap(); }
             }
             mod replay {
+                mod paths {
+                    #[test] fn generated_edit_paths() {
+                        if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
+                            std::fs::write("ran-path", spec).unwrap();
+                        }
+                    }
+                }
                 mod containers {
                     #[test] fn deleting_task_separator_keeps_the_outer_bullet() {}
                     #[test] fn typed_item_paragraphs_keep_siblings_and_pasted_structure() {}
@@ -192,14 +199,14 @@ class MarkdownCheckTests(unittest.TestCase):
             (package / "src/lib.rs").write_text(source)
         subprocess.run(["cargo", "generate-lockfile"], cwd=root, env=cls.env, check=True)
 
-    def check_script(self, source, mode="--quick"):
+    def check_script(self, source, mode="--quick", *args):
         self.probe.unlink(missing_ok=True)
         (self.app / "src/lib.rs").write_text(source)
         (self.app.parent / "plinth-preview/ran-export").unlink(missing_ok=True)
-        for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new"):
+        for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new", "ran-path"):
             (self.app / marker).unlink(missing_ok=True)
         return subprocess.run(
-            ["bash", str(self.script), mode], cwd=self.app, env=self.env,
+            ["bash", str(self.script), mode, *args], cwd=self.app, env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
 
@@ -355,6 +362,29 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(source)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("replay_one", result.stdout)
+
+    def test_replay_targets_one_test_and_passes_the_exact_case(self):
+        source = LIBS["plinth-app"].replace(
+            "fn generated_edit_paths()",
+            "fn generated_edit_paths_extra() { panic!() } #[test] fn generated_edit_paths()",
+        )
+        for args, count in [((), 1), (("12",), 12)]:
+            result = self.check_script(source, "--replay", "233729", "20", "16", *args)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual((self.app / "ran-path").read_text(), f"233729 20 16 {count}")
+            self.assertFalse((self.app / "ran-edit").exists())
+
+    def test_replay_rejects_invalid_arguments_or_a_missing_test(self):
+        source = LIBS["plinth-app"]
+        for args in [("0",), ("x", "0", "5"), ("1", "-1", "5"), ("1", "0", "0"),
+                     ("1", "0", "4", "0"), ("1", "0", "4", "2", "3")]:
+            result = self.check_script(source, "--replay", *args)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertFalse((self.app / "ran-path").exists())
+        source = source.replace("fn generated_edit_paths()", "fn generated_edit_paths_extra()")
+        result = self.check_script(source, "--replay", "1", "0", "4")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("No matching tests", result.stdout)
 
     def test_latency_only_runs_the_exact_ignored_test_in_release(self):
         source = LIBS["plinth-app"].replace(

@@ -2,7 +2,7 @@
 
 在 Plinth 的可编辑 Markdown 预览中复现。每一节解释一个动作，也给出会迫使它走另一条路的条件。图里的箭头是可以复现的操作。只有当前原文推不出的经历，才需要写进会话。图中出现一个框，并不意味着 Rust 里要增加一个字段。
 
-**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST。排查“偶尔才发生”先读 FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
+**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
 
 - `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
 - 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。`cargo xtask markdown --quick` 会核对并执行这些用例。也可以从仓库根目录运行 `cargo test --locked -p plinth-app --lib divider_selection_is_editable_without_test_switches`。
@@ -241,6 +241,8 @@ stateDiagram-v2
 | 连续处理两处引用，再撤销第二处 | 能找到第一处仍有效的记录 | `undoing_the_second_quote_restores_the_first_generated_gap` |
 | 双层空引用退出 | 一次退出一层，手写间隔保留 | `empty_quote_exits_one_level_and_keeps_handwritten_gaps` |
 | 在引用内输标题后换段 | 确认标题，不给后文留下多余引用标记 | `quoted_heading_waits_for_enter_and_leaves_no_trailing_quote` |
+| 引用中连续两个空行，移向后面的列表 | 空行不重复计数，下面的项仍可抵达 | `navigating_across_two_empty_quote_lines_keeps_the_following_list` |
+| `>··甲¶=` 逐个位置显露或组字 | 多出的缩进只算一次，汉字两端和换行仍对得上 | `quoted_setext_lookalikes_preserve_indent_utf8_and_ime_positions` |
 
 ## SPACE 空格、Tab 和行尾
 
@@ -288,6 +290,7 @@ flowchart TD
 | 在列表内插入硬换行 | 仍是同一段，不新增独立列表段落 | `a_hard_break_does_not_create_an_independent_list_paragraph` |
 | 点击末尾标题下方 | 确认标题，点击本身不插入换行 | `clicking_below_the_last_heading_confirms_without_inserting_a_line` |
 | 在末尾虚拟行期间勾选任务再撤销 | 继续输入时仍在文末空行 | `task_undo_keeps_typing_on_the_empty_line_below_the_document` |
+| 子项里写一个 `#`，向左，按 Shift+回车再补空格 | 原文留下硬换行，空格仍在井号之前 | `indented_hash_in_a_child_item_survives_a_hard_break` |
 
 ## INLINE 加粗闭合后，下一字写在哪里
 
@@ -412,6 +415,11 @@ flowchart TD
 | 追加一行再反向 Tab，按回车 | 返回上一行末格，再到同列下一格 | `tables_are_edited_cell_by_cell` |
 | 走到没有写出管线的格子 | 仅导航不改原文 | `navigating_omitted_cells_is_read_only_until_the_first_input` |
 | 从表格离开 | 有无现成空行都能到达表外段落 | `table_exit_reserves_the_same_paragraph_with_or_without_empty_row` |
+| 在表头第一根竖线前加字使表格失效，立即粘贴两行 | 保留笔记行尾，撤销只收回粘贴 | `a_former_table_header_cannot_rewrite_an_ordinary_paste` |
+| 旧表格正在被借用，分别在失效表头和有效格中粘贴两行 | 前者保留换行，后者用 `<br>`，均可一次撤回 | `shared_parse_must_verify_the_current_table_before_escaping_a_paste` |
+| 修改分隔行或在远处加开围栏，旧表格范围仍覆盖光标 | 原文已不能证明这里是格子，停止自动改表 | `only_a_verified_table_can_own_an_edit_while_parsing_is_behind` |
+| 选中格中的「左」，加 `*` 或 `~` 再写 `7` | 两端符号仍在，撤销回到标记内原选区，重做只替换格内文字 | `replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers` |
+| 在表头前打字后退格，再把首根竖线换成 `#` 并按 ↑ | 表头恢复期间不产生标题草稿，上键回到「前」字之前，下一字写在这里 | `heading_replacing_a_table_header_moves_up_from_its_first_column` |
 
 ## GRID 从编辑文字到选择一片单元格
 
@@ -506,6 +514,37 @@ flowchart TD
 | 从上一帧看到的线前删掉空行，再点旧位置 | 变成标题下划线后不再整条选中 | `removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame` |
 | 在 Setext 标题中按回车 | 下划线仍跟着对应标题 | `setext_enter_keeps_the_underline_attached_to_its_heading` |
 | 改动目录后的段落和真正列表后的间隔 | 目录外观像列表，两者拥有的间隔不同 | `editing_prose_after_a_generated_toc_stays_local` |
+| 正文下方打两个 `-`，对照文末、中间和三个 `-` | 一两个符号在本次输入时仍可逐字修改，达到三个就成为标题。重开文件按完整语法解释 | `short_setext_underlines_depend_on_the_edit_not_on_a_following_newline` |
+| 先写文末再写标题下划线，对照相反次序 | 只让最后一处内容修改决定临时语法。画面更新前移动光标也不改那次输入 | `only_the_last_change_can_keep_a_short_setext_underline_in_progress` |
+| 两个 `-` 之间移动，再对照从三个删回两个 | 文末和中间的原文字节、光标、重新排版结果一致 | `a_partial_underline_retains_its_source_range_after_navigation` |
+| 删除属性头后的全部正文，空格后输入方括号和汉字 | 保留原有字段，撤销只收回刚输入的字 | `the_first_word_after_clearing_a_note_does_not_touch_properties` |
+| 只剩属性头，空白后第一次写入 | 允许回退全文解析，不把不存在的正文当成可替换块 | `first_body_after_properties_does_not_require_an_old_body_range` |
+
+## BODY 属性面板下方从哪里开始写
+
+有些笔记只有一个 YAML 属性头。切回即时预览以后，源码光标原先所在的那行可能已经折叠。全选、退格和粘贴必须对同一个正文起点达成一致。后台还在解析时也要守住这个起点。
+
+```mermaid
+flowchart TD
+    A[原光标在属性字段内] -->|留在源码模式| B[直接编辑字段]
+    A -->|回到正文输入| C{还有正文或额外空行吗}
+    C -->|有| D[把跨界选区裁到正文内]
+    C -->|没有| E[在文末等待第一次输入]
+    D -->|选字后粘贴网址| F[只有正文文字被包成链接]
+    D -->|一个光标在正文开头退格| G[整笔删除不执行]
+    E -->|全选或退格| E
+    E -->|输入首字| H[补齐缺的换行并写入正文]
+    H -->|撤销一次| E
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在折叠的字段处输入成对标记再组字 | 两个符号都写在正文，汉字在符号之间，撤销不改属性 | `typing_from_a_collapsed_property_moves_into_the_body_before_pairing` |
+| 只有属性头，分别保留零、一、两个行尾再全选、写首字 | 属性不会被选中，补换行和首字一起撤销 | `select_all_and_the_first_keystroke_preserve_a_properties_only_note` |
+| 额外留两个空白行，替换后切回源码 | 额外空行可以全选，源码仍可主动改字段 | `extra_blank_lines_belong_to_the_body_and_source_can_edit_the_fields` |
+| 在旧解析下移动到正文开头退格 | 分隔空行不消失，原文修订号不增加 | `a_late_parse_never_exposes_the_header_to_body_backspace` |
+| 正向或反向跨过面板选字，再粘贴网址 | 链接文字不含属性，撤销恢复原文 | `pasting_a_url_uses_only_the_selected_body_even_when_the_anchor_is_hidden` |
+| 多光标输入后撤销，再从正文开头和别处一起退格 | 越界的光标移到开头，不能只做一半删除 | `extra_carets_never_write_to_collapsed_metadata` |
 
 ## SELECT 选字、选块和修改跨段内容
 
@@ -627,6 +666,32 @@ stateDiagram-v2
 | 从链接文字点到网址栏 | 旧候选立即清除，新一轮输入在新位置生效 | `a_click_in_the_url_clears_the_previous_fields_candidate_before_paint` |
 | 刚清空候选时编辑输入框再撤销 | 字和选区复原，旧候选不会复活 | `link_field_undo_does_not_restore_an_old_candidate` |
 | 关掉链接编辑框，立即重开同一个 | 同一个链接的新编辑框不收旧提交 | `reopening_the_same_link_popover_does_not_reuse_a_cleared_candidate` |
+
+## NAV 刚换段，马上往回走
+
+在引用的子列表里，停在 `工具│` 之后，按回车，马上按 ↑，再打一个「界」。如果看到 `界工具`，说明光标回到了上一项的正文开头。落在父项、缩进或 `>` 前面都会改变下一字的含义。把按键慢慢重复一遍，再连打一次，中途无须等画面更新。
+
+```mermaid
+stateDiagram-v2
+    state "子项末尾" as Tail
+    state "新建空子项" as Empty
+    state "上一项的正文开头" as Body
+    state "写成界工具" as Typed
+    Tail --> Empty : 回车
+    Empty --> Empty : 显示或收到旧结果
+    Empty --> Body : 上键
+    Body --> Typed : 输入界
+    Typed --> Body : 撤销这一字
+    Body --> Typed : 重做
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 引用中的子列表回车、上键、上屏、撤销、重做 | 输入点回到「工具」前，退出任务项和新建引用各有自己的落点 | `a_new_quote_or_item_is_navigable_before_the_background_result` |
+| 长文开头同样操作，后台已经排队 | 不等整篇回来，当前区段足以定位，旧回复不能改回去 | `navigation_in_a_long_note_can_use_a_small_window_while_a_parse_is_pending` |
+| 项内粘贴标题，立即下、上 | 按已经显露的正文计算横坐标，验证下一字 | `moving_to_a_different_leaf_before_paint_uses_the_new_reveal_position` |
+| 删空子项、拆段、回到上一段 | 保留原缩进，回到续段开头 | `queued_navigation_after_a_multi_range_command_uses_the_final_source` |
+| 在短横线后连建空行，上下移动 | 临时空行有独立位置，上一段的原文范围不变长 | `navigating_between_created_rows_keeps_the_current_source_range` |
 
 ## FRAME 画面还没刷新就点击
 
@@ -752,6 +817,7 @@ flowchart TD
 | 焦点在搜索框，随后换文档 | 不收录输入框动作，不带出旧会话的记录 | `input_trace_does_not_follow_a_switch_or_record_a_field` |
 | 中文旧项之后写空任务 | 用字节位置识别待确认区间 | `input_trace_uses_source_bytes_for_a_task_after_chinese_prose` |
 | 负号、旧横线、缩进代码和属性中的短横线 | 不把单个减号当横线，候选也不授予删除权限 | `input_trace_only_calls_a_complete_marker_a_handwritten_rule` |
+| 让同一组合经历逐键绘制、连打和解析延迟 | 比较每步原文和选区，末尾重建布局。用 `cargo xtask markdown --replay 233729 20 16` 看其中一组 | `generated_edit_paths` |
 
 ### 怎样改这份图谱
 

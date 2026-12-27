@@ -1150,6 +1150,7 @@ mod input_trace;
 mod lifecycle;
 mod markers;
 mod navigation;
+mod paths;
 mod prior_hits;
 mod properties;
 mod rule_revisit;

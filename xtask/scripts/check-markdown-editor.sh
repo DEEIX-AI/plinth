@@ -149,11 +149,20 @@ if [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; th
     elif [[ $1 == --quick ]]; then
         "${quick[@]}" -- "${filters[@]}" | require_tests
     fi
+elif [[ ( $# == 4 || $# == 5 ) && $1 == --replay ]]; then
+    count=${5-1}
+    if ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
+        echo "Expected --replay SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
+        exit 2
+    fi
+    PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count" cargo test --locked --quiet --lib -p plinth-app -- \
+        app::snapshot::preview::replay::paths::generated_edit_paths \
+        --exact --nocapture --test-threads=1 | require_tests
 elif [[ $# == 1 && $1 == --latency ]]; then
     cargo test --locked --quiet --release --lib -p plinth-app -- \
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
     exit 2
 fi
