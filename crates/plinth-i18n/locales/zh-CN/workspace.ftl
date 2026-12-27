@@ -368,6 +368,7 @@ workspace-reopen-discard = 放弃修改并重新打开
 workspace-reopen-confirm = 要放弃修改并使用其他编码重新打开吗？
 workspace-reopen-confirm-detail = 所有未保存的修改都将丢失。
 workspace-reopen-dirty = 有未保存的修改，请先保存或撤销后再重新打开
+workspace-reopen-changed = 文档已变更，已取消重新打开
 workspace-reopen-failed = 无法重新打开：{ $error }
 workspace-reopen-lossy = 部分内容无法按 { $encoding } 解码，已以只读方式打开
 workspace-indent-detected = 已从内容中检测缩进方式：{ $indent }

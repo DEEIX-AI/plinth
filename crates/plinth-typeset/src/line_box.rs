@@ -214,6 +214,10 @@ pub(crate) fn build_line_boxes(
 
     let mut builders: Vec<LineBuilder> = Vec::new();
     let mut scroll_cursor = 0usize;
+    // 顺排长列表时，每行的第一个文字片段通常已经在所有旧行下方。
+    // 纯图行按相交判定，含文字的行按基线判定，两种上界都只能用于排除。
+    let mut max_text_baseline = f32::NEG_INFINITY;
+    let mut max_object_bottom = f32::NEG_INFINITY;
     for (k, item) in items.iter().enumerate() {
         let k_u32 = u32::try_from(k).unwrap_or(u32::MAX);
         while scroll_cursor < scrolls.len() && scrolls[scroll_cursor].items.end <= k_u32 {
@@ -259,14 +263,21 @@ pub(crate) fn build_line_boxes(
                         .unwrap_or(s0);
                     s0..s1.max(s0)
                 });
-                let merged = builders.iter_mut().rev().take(64).find(|b| {
-                    b.owner == owner
-                        && if b.has_text {
+                let starts_below =
+                    row_baseline - max_text_baseline > 0.5 && top + 0.5 >= max_object_bottom;
+                max_text_baseline = max_text_baseline.max(row_baseline);
+                let merged = if starts_below {
+                    None
+                } else {
+                    builders.iter_mut().rev().take(64).find(|b| {
+                        let aligned = if b.has_text {
                             (b.baseline - row_baseline).abs() <= 0.5
                         } else {
                             b.bottom > top + 0.5 && b.top < bottom - 0.5
-                        }
-                });
+                        };
+                        aligned && b.owner == owner
+                    })
+                };
                 if let Some(b) = merged {
                     if !b.has_text {
                         b.has_text = true;
@@ -305,6 +316,7 @@ pub(crate) fn build_line_boxes(
                 ..
             } => {
                 let (left, right, top, bottom) = (rect.x, rect.right(), rect.y, rect.bottom());
+                max_object_bottom = max_object_bottom.max(bottom);
                 let cx = rect.x + rect.w * 0.5;
                 let cy = rect.y + rect.h * 0.5;
                 let drawer = find_drawer(&open_drawers, left, right, cy);
@@ -355,6 +367,7 @@ pub(crate) fn build_line_boxes(
                 at: (ch, src),
             } => {
                 let (left, right, top, bottom) = (rect.x, rect.right(), rect.y, rect.bottom());
+                max_object_bottom = max_object_bottom.max(bottom);
                 let cx = rect.x + rect.w * 0.5;
                 let cy = rect.y + rect.h * 0.5;
                 let drawer = find_drawer(&open_drawers, left, right, cy);

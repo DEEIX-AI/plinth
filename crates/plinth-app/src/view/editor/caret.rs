@@ -69,14 +69,19 @@ pub(super) fn line_read_cap(
 /// 各行的开头都已滚出屏幕时逐行读取的字节数（字节），见 [`line_read_cap`]。
 const HEAD_PROBE: usize = 64;
 
-/// 返回只保留 `len` 个字符之内的断点的 `breaks`。
-///
-/// 断行结果与绘制的字符不同步（等待重新断行）时，断点可能超出只取了行首部分的字符。
+/// 整行已读出时直接复用字符。只拿到行首时保留原有的完整断行逻辑，
+/// 裁去超出可见字符的断点，避免截断处的半个词改变上一行的断点。
 pub(super) fn fit_breaks(
-    mut breaks: plinth_core::wrap::Breaks,
-    len: usize,
+    doc: &plinth_editor::Document,
+    line: usize,
+    chars: &[char],
+    truncated: bool,
 ) -> plinth_core::wrap::Breaks {
-    let kept = breaks.starts.partition_point(|&start| start < len);
+    if !truncated {
+        return doc.line_breaks_for_chars(line, chars);
+    }
+    let mut breaks = doc.line_breaks(line);
+    let kept = breaks.starts.partition_point(|&start| start < chars.len());
     breaks.starts.truncate(kept);
     breaks
 }
@@ -160,7 +165,8 @@ pub(super) fn draw_wrapped_selection(
                     chars.extend(content.chars().take(MAX_LINE_CHARS + 1));
                     let truncated = chars.len() > MAX_LINE_CHARS;
                     chars.truncate(MAX_LINE_CHARS);
-                    let breaks = fit_breaks(doc.line_breaks(line), chars.len());
+                    let breaks =
+                        fit_breaks(doc, line, &chars, truncated || reads_head_only(content));
                     (&chars[..], breaks, truncated)
                 }
             };

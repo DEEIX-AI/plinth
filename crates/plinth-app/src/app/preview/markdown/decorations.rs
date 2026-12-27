@@ -26,11 +26,30 @@ impl App {
         if self.preview.markdown.session.doc_id != Some(doc_id) {
             return;
         }
+        let md = &self.preview.markdown;
+        let refresh = (md.is_checked(doc) && md.session.parsed.is_some())
+            .then(|| {
+                (
+                    doc_id,
+                    md.session.parse_serial,
+                    md.links.generation,
+                    color_bits(self.palette.error),
+                )
+            })
+            .filter(|key| md.diag_deco_key.as_ref() != Some(key));
         // 1. 先按精确顺序字节替换步骤推进已有的持久装饰（批注、AI 原位预览、块级挂件等）；
         // 无法追溯逐条步骤（如外部重载或超出日志上限）时清除瞬态 AI 预览并把存留装饰夹紧到合法字符边界。
         if let Some(prev_rev) = self.preview.markdown.decorations_revision
             && prev_rev != doc_rev
         {
+            // 只有确定本帧会重建诊断时，才省去旧诊断的映射。异步解析落后时仍需映射。
+            if refresh.is_some() {
+                self.preview
+                    .markdown
+                    .session
+                    .decorations
+                    .clear_layer(plinth_richtext::DecorationLayer::Diagnostic);
+            }
             let has_decos = !self.preview.markdown.session.decorations.is_empty();
             let has_drawer = self
                 .preview
@@ -200,36 +219,30 @@ impl App {
 
         // 3. 同步断链诊断层（`DecorationLayer::Diagnostic`）：仅在解析结果追上当前版本时重算，
         // 异步重解析期间保留上一步 `ChangeMap` 映射后的锚点。
-        if self.preview.markdown.is_checked(doc) && self.preview.markdown.session.parsed.is_some() {
-            let diag_key = Some((
-                doc_id,
-                self.preview.markdown.session.parse_serial,
-                self.preview.markdown.links.generation,
-                color_bits(self.palette.error),
-            ));
-            if self.preview.markdown.diag_deco_key != diag_key
-                && let Some(parsed) = self.preview.markdown.session.parsed.clone()
-            {
-                let color = self.palette.error.alpha(0.7);
-                let mut built = Vec::new();
-                parsed.visit_link_ranges(|idx, range, target| {
-                    if self.check_markdown_link(target).is_none() {
-                        return;
+        if let Some(key) = refresh
+            && let Some(parsed) = self.preview.markdown.session.parsed.clone()
+        {
+            let color = self.palette.error.alpha(0.7);
+            let mut built = Vec::new();
+            parsed.visit_mapped_link_ranges(
+                |target| self.check_markdown_link(&target).is_some(),
+                |idx, range, &broken| {
+                    if broken {
+                        built.push(plinth_richtext::Decoration::mark(
+                            plinth_richtext::DecorationId(DIAG_DECO_BASE + idx as u64),
+                            plinth_richtext::DecorationLayer::Diagnostic,
+                            plinth_richtext::ByteOffset::range(range),
+                            plinth_richtext::MarkStyle::DashedUnderline(color),
+                        ));
                     }
-                    built.push(plinth_richtext::Decoration::mark(
-                        plinth_richtext::DecorationId(DIAG_DECO_BASE + idx as u64),
-                        plinth_richtext::DecorationLayer::Diagnostic,
-                        plinth_richtext::ByteOffset::range(range),
-                        plinth_richtext::MarkStyle::DashedUnderline(color),
-                    ));
-                });
-                self.preview
-                    .markdown
-                    .session
-                    .decorations
-                    .replace_layer(plinth_richtext::DecorationLayer::Diagnostic, built);
-                self.preview.markdown.diag_deco_key = diag_key;
-            }
+                },
+            );
+            self.preview
+                .markdown
+                .session
+                .decorations
+                .replace_layer(plinth_richtext::DecorationLayer::Diagnostic, built);
+            self.preview.markdown.diag_deco_key = Some(key);
         }
 
         // 4. 同步英文拼写检查波浪线层（`DecorationLayer::SpellCheck`）。

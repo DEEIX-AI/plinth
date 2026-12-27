@@ -3,6 +3,7 @@
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use super::{BlankRows, SourceMap, properties};
 
@@ -30,11 +31,151 @@ pub struct LeafRange {
     pub table: bool,
 }
 
+fn collect_inline_links<'a>(
+    inline: &'a Inline,
+    block_start: usize,
+    visit: &mut impl FnMut(Range<usize>, &'a str, &'a str),
+) {
+    if inline.links.is_empty() || inline.map.is_empty() {
+        return;
+    }
+    let base = block_start.saturating_add(inline.source);
+    let mut run_start = 0usize;
+    let mut active: Option<(u16, usize, usize)> = None;
+    let mut flush = |active: Option<(u16, usize, usize)>| {
+        if let Some((link, from, to)) = active
+            && let Some(target) = inline.links.get(usize::from(link - 1))
+            && let (Some(a), Some(b)) = (inline.map.source(from), inline.map.source_end(to))
+            && a < b
+        {
+            visit(base + a..base + b, target, &inline.text[from..to]);
+        }
+    };
+    for run in &inline.runs {
+        let link = run.style.link;
+        if link > 0 {
+            match active {
+                Some((cur, from, _)) if cur == link => {
+                    active = Some((cur, from, run.end));
+                }
+                _ => {
+                    flush(active);
+                    active = Some((link, run_start, run.end));
+                }
+            }
+        } else {
+            flush(active);
+            active = None;
+        }
+        run_start = run.end;
+    }
+    flush(active);
+}
+
+/// 在顶层块内记录可映射的链接。只缓存静态语法信息，断链状态由访问者实时判断。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BodyLink {
+    block: usize,
+    range: Range<usize>,
+    raw: Arc<str>,
+}
+
+/// 排版资源统计和链接索引。局部重解析只更新受影响的片段，
+/// 避免每次按键都遍历整篇文档来确认不存在这些元素。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RenderIndex {
+    /// 行内图片，含 Wiki 嵌入。
+    pub images: usize,
+    /// 语言为 base 的代码块。
+    pub base_fences: usize,
+    /// 可折叠的 details 块和 Mermaid 图。
+    pub toggles: usize,
+    links: Vec<BodyLink>,
+}
+
+impl RenderIndex {
+    pub(crate) fn build(blocks: &[Block]) -> Self {
+        Self::scan(blocks, true)
+    }
+
+    fn scan(blocks: &[Block], index_links: bool) -> Self {
+        let mut counts = Self::default();
+        for (i, block) in blocks.iter().enumerate() {
+            block.visit_parts(
+                &mut |block| match block {
+                    Block::Details { .. } => counts.toggles += 1,
+                    Block::Code { lang, .. } if lang == "mermaid" => counts.toggles += 1,
+                    Block::Code { lang, .. } if lang.eq_ignore_ascii_case("base") => {
+                        counts.base_fences += 1
+                    }
+                    _ => {}
+                },
+                &mut |inline| {
+                    counts.images += inline.images.len();
+                    if !index_links {
+                        return;
+                    }
+                    collect_inline_links(inline, 0, &mut |range, raw, _| {
+                        let raw = counts
+                            .links
+                            .last()
+                            .filter(|link| &*link.raw == raw)
+                            .map_or_else(|| Arc::from(raw), |link| Arc::clone(&link.raw));
+                        counts.links.push(BodyLink {
+                            block: i,
+                            range,
+                            raw,
+                        });
+                    });
+                },
+            );
+        }
+        counts
+    }
+
+    /// 纯文本列表项在同一个顶层块内变化。后续列表项仍属该块，但块内字节位置改变。
+    pub(crate) fn shift_list_links(&mut self, block: usize, after: usize, delta: isize) {
+        let start = self.links.partition_point(|l| l.block < block);
+        for link in self.links[start..]
+            .iter_mut()
+            .take_while(|l| l.block == block)
+        {
+            if link.range.start >= after {
+                link.range.start = link.range.start.saturating_add_signed(delta);
+                link.range.end = link.range.end.saturating_add_signed(delta);
+            }
+        }
+    }
+
+    pub(crate) fn replace(&mut self, start: usize, old: &[Block], new_len: usize, mut new: Self) {
+        let end = start + old.len();
+        let a = self.links.partition_point(|l| l.block < start);
+        let b = self.links.partition_point(|l| l.block < end);
+        if new_len != old.len() {
+            for link in &mut self.links[b..] {
+                link.block = link.block - old.len() + new_len;
+            }
+        }
+        for link in &mut new.links {
+            link.block += start;
+        }
+        self.links.splice(a..b, new.links);
+
+        // 这里只需减去旧计数，不再分配已经移除的链接。
+        let old = Self::scan(old, false);
+        self.images = self.images - old.images + new.images;
+        self.base_fences = self.base_fences - old.base_fences + new.base_fences;
+        self.toggles = self.toggles - old.toggles + new.toggles;
+    }
+}
+
 /// 解析完成的 Markdown 文档。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Markdown {
     /// 顶层的块，依次排列；脚注的内容统一放在最后。
     pub blocks: Vec<Block>,
+    /// 与 blocks 同步的渲染元素统计和链接索引，含嵌套的内容。
+    pub render_index: RenderIndex,
     /// 每个顶层块的内容哈希，与 `blocks` 一一对应。
     pub hashes: Vec<u64>,
     /// 每个顶层块的起始行号（从 0 起），与 `blocks` 一一对应，单调不减；分栏预览时两侧按它对齐
@@ -108,65 +249,44 @@ impl Markdown {
     /// 依次访问链接，不为整篇文档分配临时列表。相邻的相同目标只解析一次。
     pub fn visit_link_ranges(
         &self,
-        mut visit: impl FnMut(usize, Range<usize>, &crate::note_links::LinkTarget),
+        visit: impl FnMut(usize, Range<usize>, &crate::note_links::LinkTarget),
+    ) {
+        self.visit_mapped_link_ranges(std::convert::identity, visit);
+    }
+
+    /// 将连续相同的链接目标只转换一次。访问每处链接时保留原序号、范围，
+    /// 转换结果仅在本次遍历中复用，文档和工作区变化后重新计算。
+    pub fn visit_mapped_link_ranges<T>(
+        &self,
+        mut map: impl FnMut(crate::note_links::LinkTarget) -> T,
+        mut visit: impl FnMut(usize, Range<usize>, &T),
     ) {
         let mut previous = None;
         let mut index = 0;
-        self.visit_raw_links(|range, raw, _| {
+        for link in &self.render_index.links {
+            let raw = &*link.raw;
             if !matches!(previous, Some((last, _)) if last == raw) {
-                previous = Some((raw, crate::note_links::LinkTarget::from_inline_url(raw)));
+                previous = Some((
+                    raw,
+                    crate::note_links::LinkTarget::from_inline_url(raw).map(&mut map),
+                ));
             }
             if let Some((_, Some(target))) = &previous {
-                visit(index, range, target);
+                let base = self.ranges[link.block].start;
+                visit(
+                    index,
+                    base + link.range.start..base + link.range.end,
+                    target,
+                );
                 index += 1;
             }
-        });
+        }
     }
 
     fn visit_raw_links<'a>(&'a self, mut visit: impl FnMut(Range<usize>, &'a str, &'a str)) {
-        fn collect_inline<'a>(
-            inline: &'a Inline,
-            block_start: usize,
-            visit: &mut impl FnMut(Range<usize>, &'a str, &'a str),
-        ) {
-            if inline.links.is_empty() || inline.map.is_empty() {
-                return;
-            }
-            let base = block_start.saturating_add(inline.source);
-            let mut run_start = 0usize;
-            let mut active: Option<(u16, usize, usize)> = None;
-            let mut flush = |active: Option<(u16, usize, usize)>| {
-                if let Some((link, from, to)) = active
-                    && let Some(target) = inline.links.get(usize::from(link - 1))
-                    && let (Some(a), Some(b)) = (inline.map.source(from), inline.map.source_end(to))
-                    && a < b
-                {
-                    visit(base + a..base + b, target, &inline.text[from..to]);
-                }
-            };
-            for run in &inline.runs {
-                let link = run.style.link;
-                if link > 0 {
-                    match active {
-                        Some((cur, from, _)) if cur == link => {
-                            active = Some((cur, from, run.end));
-                        }
-                        _ => {
-                            flush(active);
-                            active = Some((link, run_start, run.end));
-                        }
-                    }
-                } else {
-                    flush(active);
-                    active = None;
-                }
-                run_start = run.end;
-            }
-            flush(active);
-        }
-
         for (block, range) in self.blocks.iter().zip(&self.ranges) {
-            block.visit_inlines(&mut |inline| collect_inline(inline, range.start, &mut visit));
+            block
+                .visit_inlines(&mut |inline| collect_inline_links(inline, range.start, &mut visit));
         }
     }
 }
@@ -241,19 +361,28 @@ pub enum Block {
 
 impl Block {
     pub(super) fn visit_inlines<'a>(&'a self, visit: &mut impl FnMut(&'a Inline)) {
+        self.visit_parts(&mut |_| {}, visit);
+    }
+
+    fn visit_parts<'a>(
+        &'a self,
+        block: &mut impl FnMut(&'a Block),
+        visit: &mut impl FnMut(&'a Inline),
+    ) {
+        block(self);
         match self {
             Block::Paragraph(inline) | Block::Heading(_, inline) => {
                 visit(inline);
             }
             Block::Quote(_, blocks) | Block::Footnote(_, blocks) => {
                 for b in blocks {
-                    b.visit_inlines(visit);
+                    b.visit_parts(block, visit);
                 }
             }
             Block::List(_, items) => {
                 for item in items {
                     for b in &item.blocks {
-                        b.visit_inlines(visit);
+                        b.visit_parts(block, visit);
                     }
                 }
             }
@@ -269,7 +398,7 @@ impl Block {
             } => {
                 visit(summary);
                 for b in blocks {
-                    b.visit_inlines(visit);
+                    b.visit_parts(block, visit);
                 }
             }
             Block::Code { .. } | Block::Math(..) | Block::Rule(_) => {}
@@ -628,4 +757,41 @@ fn link_visitor_preserves_order_targets_and_ranges() {
     assert_ne!(found[1].1, found[2].1);
     assert_eq!(&source[found[3].0.clone()], "四");
     assert_eq!(found[0].1, found[4].1);
+}
+
+#[test]
+fn render_index_includes_nested_blocks_and_inline_images() {
+    let plain = crate::parse("a\n\n- one\n- two\n- three\n");
+    assert_eq!(plain.render_index, RenderIndex::default());
+    let source = "> ![cover](cover.png)\n\n- ![pic](pic.png)\n\n> ```BaSe\n> key\n> ```\n\n```mermaid\ngraph TD\n```\n\n<details><summary>Open</summary>\n\nText\n\n</details>\n";
+    let parsed = crate::parse(source);
+    assert_eq!(
+        parsed.render_index,
+        RenderIndex {
+            images: 2,
+            base_fences: 1,
+            toggles: 2,
+            ..Default::default()
+        }
+    );
+}
+
+#[test]
+fn repeated_link_targets_are_resolved_once_without_renumbering() {
+    let md = crate::parse("[a](a.md) [**two**](a.md)\n\n> [b](b.md) [c](a.md)");
+    let mut calls = 0;
+    let mut links = Vec::new();
+    md.visit_mapped_link_ranges(
+        |target| {
+            calls += 1;
+            target
+        },
+        |index, range, target| {
+            assert_eq!(links.len(), index);
+            links.push((range, target.clone()));
+        },
+    );
+    assert_eq!(links, md.links_with_ranges());
+    assert_eq!(links.len(), 4);
+    assert_eq!(calls, 3);
 }

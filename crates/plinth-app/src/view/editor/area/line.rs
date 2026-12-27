@@ -86,7 +86,7 @@ impl Screen<'_> {
             (Some(w), _) => (&w.chars[..], &w.text[..], w.breaks.clone(), false),
             (None, Some(s)) => (&s.chars[..], &s.text[..], Default::default(), false),
             (None, None) => {
-                let breaks = fit_breaks(self.doc.line_breaks(line), head.len());
+                let breaks = fit_breaks(self.doc, line, head, long);
                 (head, content, breaks, long)
             }
         };

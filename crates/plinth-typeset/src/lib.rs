@@ -876,6 +876,10 @@ impl Span {
             .rev()
             .find(|&&(i, _)| i as usize <= k)
             .map_or((0, 0), |&(i, d)| (i as usize, d as usize));
+        // 建立行框时通常只需要整段的末端。跳转点之后的偏移仍逐字换算。
+        if from == 0 && k == self.advances.len() && (k >= text.len() || k >= text.chars().count()) {
+            return Some(at + base + text.len());
+        }
         let bytes: usize = text
             .chars()
             .skip(from)

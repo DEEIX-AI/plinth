@@ -689,14 +689,21 @@ impl Folds {
     /// 字符数上限，`revision` 是此时的文档版本号。
     pub(crate) fn set_wrap(
         &mut self,
-        text: &impl Lines,
+        text: &Content,
         wrap: Option<(usize, usize)>,
         limits: Limits<'_>,
         markdown: bool,
         revision: u64,
     ) {
         self.wrap = wrap.map(|(width, tab_width)| {
-            let rows = wrapped_lines(text, 0..usize::MAX, width, tab_width, limits, markdown);
+            let rows = if text
+                .rope()
+                .is_some_and(|rope| all_lines_fit(rope, width, tab_width))
+            {
+                WrapRows::default()
+            } else {
+                wrapped_lines(text, 0..usize::MAX, width, tab_width, limits, markdown)
+            };
             Wrap {
                 width,
                 tab_width,

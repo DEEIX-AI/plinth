@@ -1072,7 +1072,9 @@ impl App {
         let dark = self.palette.dark;
         let doc_path = doc_path.map(Path::to_path_buf);
         let mut urls = Vec::new();
-        collect_inline_images(&parsed.blocks, dark, &mut urls);
+        if parsed.render_index.images > 0 {
+            collect_inline_images(&parsed.blocks, dark, &mut urls);
+        }
         let mut notes = HashMap::new();
         if urls
             .iter()

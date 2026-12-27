@@ -27,9 +27,11 @@ impl Gate {
         let inner = Arc::clone(&self.0);
         Box::new(move || {
             inner.calls.fetch_add(1, Ordering::SeqCst);
+            // Publish under the waiter's lock so notification cannot land between
+            // the predicate check in wait_entered and the start of its wait.
+            let guard = inner.open.lock().unwrap();
             inner.entered.store(true, Ordering::SeqCst);
             inner.cv.notify_all();
-            let guard = inner.open.lock().unwrap();
             let (_guard, timed_out) = inner
                 .cv
                 .wait_timeout_while(guard, Duration::from_secs(5), |open| !*open)

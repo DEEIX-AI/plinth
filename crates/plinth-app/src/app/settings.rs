@@ -1469,6 +1469,15 @@ mod update_channel_tests {
             crate::bench::Bench::off(),
             plinth_config::Config::default(),
         );
+        // 预发布构建默认使用 Beta。选择当前通道不应把推断值写成用户偏好。
+        let default = UpdateChannel::for_version(plinth_version::VERSION);
+        assert_eq!(app.effective_update_channel(), default);
+        app.set_update_channel(default);
+        assert_eq!(app.config.update_channel, None);
+
+        // 明确从稳定通道开始，确保两种构建都会实际切换两次。
+        app.config.update_channel = Some(UpdateChannel::Stable);
+        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
         app.set_update_channel(UpdateChannel::Beta);
         assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
         assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);

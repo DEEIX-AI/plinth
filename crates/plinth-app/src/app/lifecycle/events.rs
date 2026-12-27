@@ -745,6 +745,7 @@ impl App {
             }
         }
         earliest(&mut wake, self.reading_tick(now));
+        earliest(&mut wake, self.word_count_tick(now));
         earliest(&mut wake, self.cloud_rows_tick(now));
         earliest(&mut wake, self.cloud_badge_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));

@@ -709,8 +709,14 @@ pub fn reparse_list_items_local(
     let Block::List(_, items) = block else {
         return false;
     };
+    // 两侧都通过 plain_list_content，不能增删图像、围栏和折叠块。
     items[index] = item;
     if delta != 0 {
+        doc.render_index.shift_list_links(
+            block_index,
+            old_edit.end - doc.ranges[block_index].start,
+            delta,
+        );
         for item in &mut items[index + 1..] {
             shift_item(item, delta);
         }
@@ -834,6 +840,8 @@ fn reparse_window(
     let local_len = local.blocks.len();
     doc.has_transient_blocks = local.has_transient_blocks;
 
+    doc.render_index
+        .replace(b0, &doc.blocks[b0..b1], local_len, local.render_index);
     // 1. 就地替换 blocks 与 hashes（未改动的块零拷贝）。
     if local_len == b1 - b0 {
         for (dst, src) in doc.blocks[b0..b1].iter_mut().zip(local.blocks) {
@@ -1108,6 +1116,12 @@ mod tests {
             );
             assert_eq!(inc.properties, full.properties);
             assert_eq!(inc.len, full.len);
+            let mut found = Vec::new();
+            inc.visit_link_ranges(|i, r, t| {
+                assert_eq!(i, found.len());
+                found.push((r, t.clone()));
+            });
+            assert_eq!(found, full.links_with_ranges());
             assert_eq!(inc, full);
         } else {
             assert!(
@@ -1143,6 +1157,53 @@ mod tests {
                 ));
                 assert_eq!(doc, parse(&source));
             }
+        }
+    }
+
+    #[test]
+    fn changed_blocks_preserve_link_order_and_source_ranges() {
+        let before = "[head](h)\n\nplain\n\n> [尾](t)\n";
+        let at = before.find("plain").unwrap();
+        for inserted in ["[一](a) [二](b)", "[一](a)\n\nnew\n\n[二](b)", "a\n\nb"] {
+            let after = before.replace("plain", inserted);
+            apply_and_check(before, at..at + 5, inserted, true);
+            apply_and_check(&after, at..at + inserted.len(), "plain", true);
+        }
+        let list = "- first\n- [link](a)\n- last\n";
+        apply_and_check(list, 2..2, "中文", true);
+    }
+
+    #[test]
+    fn list_edits_shift_only_later_link_ranges_in_the_same_block() {
+        let mut source = "- [前](a)\n- abcd\n- [后](b)\n\n[尾](c)\n".to_string();
+        let mut doc = parse(&source);
+        let at = source.find("bc").unwrap();
+        for (removed, inserted) in [(2, "中文"), ("中文".len(), "bc")] {
+            let old = at..at + removed;
+            source.replace_range(old.clone(), inserted);
+            assert!(reparse_list_items_local(
+                &mut doc,
+                old,
+                at..at + inserted.len(),
+                source.len(),
+                |r| source[r].to_owned(),
+                64,
+            ));
+            let mut links = Vec::new();
+            doc.visit_link_ranges(|_, range, target| links.push((range, target.clone())));
+            assert_eq!(links, parse(&source).links_with_ranges());
+            assert_eq!(links.len(), 3);
+            assert_eq!(doc, parse(&source));
+        }
+    }
+
+    #[test]
+    fn local_reparse_adds_and_removes_render_features() {
+        for middle in ["![cover](image.png)", "![one](1) ![two](2)"] {
+            let before = "top\n\nplain\n\nend\n";
+            let after = before.replace("plain", middle);
+            apply_and_check(before, 5..10, middle, true);
+            apply_and_check(&after, 5..5 + middle.len(), "plain", true);
         }
     }
 
