@@ -131,3 +131,29 @@ fn revealing_a_search_match_is_an_explicit_selection_before_paint() {
     assert_eq!(app.editor.active().unwrap().selection, selected.selection);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn final_frame_requires_two_current_observations_and_reports_exhaustion() {
+    let (mut app, dir) = live_editing_doc(
+        "md-observations",
+        "第一段\n\n中间\n\n后文",
+        "中间",
+        |app| app.config.ui_animations = Some(false),
+    );
+    let expected = app.markdown_point();
+    let reason = settlement::converge(&mut app, 1).unwrap_err();
+    assert!(
+        reason.contains("未收敛") && reason.contains("两次"),
+        "{reason}"
+    );
+    assert_eq!(settlement::converge(&mut app, 2), Ok(2));
+    assert_eq!(app.markdown_point(), expected);
+    app.preview.markdown.background_only = true;
+    Commit("字").apply(&mut app);
+    paint_once(&mut app);
+    assert_eq!(doc_text(&app), "第一段\n\n中间字\n\n后文");
+    assert_live_settled(&mut app);
+    assert!(app.markdown_hits_current());
+    assert_parsed_matches_full(&app);
+    std::fs::remove_dir_all(dir).unwrap();
+}

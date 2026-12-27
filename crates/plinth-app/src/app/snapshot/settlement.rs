@@ -1,0 +1,211 @@
+//! 早期帧保留原先的尽力等待。最终验收必须在同一版本上连续得到两个
+//! 已完成的观测。任何一步超出预算都不能把最后一帧当作稳定结果。
+use super::*;
+use plinth_richtext::lifecycle::EditPoint;
+
+type Point = [f32; 3];
+
+#[derive(PartialEq)]
+struct Geometry {
+    area: [f32; 4],
+    offset: f32,
+    content: f32,
+    tops: Option<Vec<f32>>,
+    images_rev: u64,
+    cursor: Option<[f32; 4]>,
+}
+
+impl Geometry {
+    fn read(app: &App) -> Self {
+        let md = &app.preview.markdown;
+        let metrics = md.drawn.metrics();
+        let rect = |r: Rect| [r.x, r.y, r.w, r.h];
+        Self {
+            area: rect(md.area),
+            offset: metrics.offset,
+            content: metrics.content,
+            tops: md.session.layout.as_ref().map(|l| l.tops().to_vec()),
+            images_rev: md.images.paint_rev(),
+            cursor: app.ime.cursor.map(rect),
+        }
+    }
+
+    fn finite(&self) -> bool {
+        self.area
+            .iter()
+            .chain([&self.offset, &self.content])
+            .chain(self.tops.iter().flatten())
+            .chain(self.cursor.iter().flatten())
+            .all(|x| x.is_finite())
+    }
+}
+
+fn pending(app: &App) -> Option<&'static str> {
+    let md = &app.preview.markdown;
+    if md.is_busy() {
+        Some("后台任务")
+    } else if md.pending_anchor.is_some() || md.pending_source_jump.is_some() {
+        Some("等待滚动定位")
+    } else if md.property_layout_dirty {
+        Some("属性面板待排版")
+    } else if md.animating() {
+        Some("过渡或补排中")
+    } else {
+        None
+    }
+}
+
+/// 旧截图与中间观察保留原来的次数上限，包含分栏、只读和非 Markdown 文档。
+pub(in crate::app) fn settle_markdown(app: &mut App, max_passes: usize) {
+    for _ in 0..max_passes {
+        app.wait_for_markdown();
+        let before = Geometry::read(app);
+        paint(app);
+        app.advance_markdown();
+        if pending(app).is_none() && Geometry::read(app) == before {
+            break;
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Anchors {
+    input: EditPoint<plinth_editor::DocumentId>,
+    parsed: usize,
+    at: Option<usize>,
+    caret: Option<Point>,
+    last: Option<Point>,
+    bottom: f32,
+    heading: Option<usize>,
+    selected_rule: Option<std::ops::Range<usize>>,
+    reveal: Option<usize>,
+}
+
+#[derive(PartialEq)]
+struct Observation {
+    screen: Geometry,
+    anchors: Anchors,
+}
+
+impl Observation {
+    fn read(app: &App) -> Result<Self, &'static str> {
+        if let Some(reason) = pending(app) {
+            return Err(reason);
+        }
+        let input = app.markdown_point().ok_or("不在即时编辑视图")?;
+        let doc = app.editor.active().ok_or("没有文档")?;
+        let md = &app.preview.markdown;
+        if md.motion.is_some() {
+            return Err("块仍在过渡");
+        }
+        if !md.is_checked(doc) {
+            return Err("解析版本未追平");
+        }
+        if !app.markdown_hits_current() {
+            return Err("点击位置仍属于旧帧");
+        }
+        let layout = md.session.layout.as_ref().ok_or("无布局")?;
+        if md.building.is_some() || layout.pending() || layout.source != md.session.parse_serial {
+            return Err("布局有待更新的块");
+        }
+        if layout.live_revision().is_some_and(|v| v != doc.revision) {
+            return Err("实时排版版本未追平");
+        }
+        let text = doc.text().rope().ok_or("无原文")?;
+        let at = app.live_caret_source();
+        let point = |(x, y, h)| [x, y, h];
+        let anchors = Anchors {
+            input,
+            parsed: md.session.parse_serial,
+            at,
+            caret: at
+                .and_then(|s| layout.caret_point_with_affinity(s, app.live_upstream() == Some(s)))
+                .map(point),
+            last: layout.caret_point(text.len_bytes()).map(point),
+            bottom: layout.body_bottom(),
+            heading: app.draft_heading_start(),
+            selected_rule: app.selected_rule(),
+            reveal: md.session.live.layout_caret_for(doc.id, doc.revision),
+        };
+        let screen = Geometry::read(app);
+        if !screen.finite()
+            || !anchors.bottom.is_finite()
+            || !anchors
+                .caret
+                .iter()
+                .chain(anchors.last.iter())
+                .flatten()
+                .all(|x| x.is_finite())
+        {
+            return Err("坐标含无效数值");
+        }
+        Ok(Self { screen, anchors })
+    }
+
+    /// 不输出正文，也不倾倒长文中几万个相同的块位置。
+    fn difference(&self, next: &Self) -> String {
+        let (a, b) = (&self.screen, &next.screen);
+        let tops = |g: &Geometry| g.tops.as_ref().map_or(0, Vec::len);
+        let first = a
+            .tops
+            .iter()
+            .flatten()
+            .zip(b.tops.iter().flatten())
+            .enumerate()
+            .find(|(_, (x, y))| x != y);
+        format!(
+            "视口 {:?} → {:?}，滚动 {} → {}，内容高度 {} → {}，块数 {} → {}，首个变化块 {first:?}，图像修订 {} → {}，输入框 {:?} → {:?}，落点 {:?} → {:?}",
+            a.area,
+            b.area,
+            a.offset,
+            b.offset,
+            a.content,
+            b.content,
+            tops(a),
+            tops(b),
+            a.images_rev,
+            b.images_rev,
+            a.cursor,
+            b.cursor,
+            self.anchors,
+            next.anchors
+        )
+    }
+}
+
+pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String> {
+    let mut previous: Option<Observation> = None;
+    let mut reason = "缺少两次连续测量".to_string();
+    let expected = app.markdown_point();
+    for pass in 1..=max_passes {
+        app.wait_for_markdown();
+        paint(app);
+        app.advance_markdown();
+        if app.markdown_point() != expected {
+            return Err(format!(
+                "第 {pass} 轮等待改变了文档或光标，{expected:?} → {:?}",
+                app.markdown_point()
+            ));
+        }
+        match Observation::read(app) {
+            Ok(now) => {
+                if let Some(prev) = previous {
+                    if prev == now {
+                        return Ok(pass);
+                    }
+                    reason = prev.difference(&now);
+                }
+                previous = Some(now);
+            }
+            Err(why) => {
+                previous = None;
+                reason = why.into();
+            }
+        }
+    }
+    Err(format!("{max_passes} 轮后仍未收敛，{reason}"))
+}
+
+pub(super) fn assert_live_settled(app: &mut App) {
+    converge(app, 8).unwrap_or_else(|why| panic!("{why}"));
+}

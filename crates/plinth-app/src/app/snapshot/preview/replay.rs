@@ -164,7 +164,7 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
     let warm = md.session.unmount_view().unwrap();
     md.memo = Default::default();
     md.session.parsed = Some(std::sync::Arc::new(parsed));
-    settle(app);
+    assert_live_settled(app);
     let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.selection, state.selection);
@@ -235,7 +235,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         }
         record(&app);
     }
-    settle(&mut app);
+    assert_live_settled(&mut app);
     record(&app);
     // 连按与后台组的按键之间不绘制，先记录真实路径的最终帧。
     let tops = app

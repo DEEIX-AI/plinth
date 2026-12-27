@@ -51,7 +51,7 @@ fn quoted_reference_survives_typing_commit_undo_and_redo() {
                         let revision = app.editor.active().unwrap().revision;
                         assert_ne!(revision, before, "{action:?}");
                         check_frame(&app, text, caret, false);
-                        settle(&mut app);
+                        assert_live_settled(&mut app);
                         assert_eq!(app.editor.active().unwrap().revision, revision);
                         check_frame(&app, text, caret, true);
                     }
@@ -70,7 +70,7 @@ fn quoted_reference_tracks_definition_edits() {
         let at = source.rfind(old).unwrap();
         app.editor.active_mut().unwrap().selection = Selection::new(at, at + old.len());
         Type(new).apply(&mut app);
-        settle(&mut app);
+        assert_live_settled(&mut app);
         assert_eq!(
             doc_text(&app),
             format!("{}{}{}", &source[..at], new, &source[at + old.len()..])
@@ -143,7 +143,7 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
                         app.editor.active().unwrap().selection,
                         Selection::point(expected[..end].chars().count())
                     );
-                    settle(&mut app);
+                    assert_live_settled(&mut app);
                     let full = assert_parsed_for_editing(&app, plinth_richtext::ByteOffset(end));
                     assert_eq!(full.has_transient_blocks, open);
                     assert_eq!(

@@ -723,6 +723,7 @@ flowchart TD
 | 保留短横线但改动前方结构 | 单靠字符相同不足以授予对象操作 | `retained_rule_requires_more_than_unchanged_dashes` |
 | 方向键移动后只量一次新行高，再模拟点击前的画面 | 键盘测量不会提前更新指针看到的标记位置 | `keyboard_measurement_does_not_move_the_pointer_reveal_anchor` |
 | 从键盘改用鼠标扩选 | 鼠标使用已呈现的起点，其他文档、修订号不会继承这个位置 | `keyboard_selection_does_not_impersonate_a_painted_pointer_target` |
+| 给最终画面一次和两次测量的预算 | 一次测量必须报告证据不足，追平后需连续两次相同才能验收 | `final_frame_requires_two_current_observations_and_reports_exhaustion` |
 
 ## MENU 右键按下和选择菜单命令
 

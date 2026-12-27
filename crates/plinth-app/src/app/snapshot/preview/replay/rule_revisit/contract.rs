@@ -49,7 +49,7 @@ fn divider_draft_keeps_geometry_on_the_same_line_only() {
                 if expected == "--|-" {
                     gap(&mut app, frames);
                 } else {
-                    settle(&mut app);
+                    assert_live_settled(&mut app);
                 }
                 if matches!(step, Key(NamedKey::ArrowLeft | NamedKey::ArrowRight)) {
                     assert_eq!(app.editor.active().unwrap().history.version(), history);
@@ -144,13 +144,13 @@ fn divider_ime_paints_the_candidate_anchor_and_commits_once() {
         type_line(&mut app);
         DOWN.apply(&mut app);
         UP.apply(&mut app);
-        settle(&mut app);
+        assert_live_settled(&mut app);
         assert_selected(&app, &prefix);
         let version = app.editor.active().unwrap().history.version();
         let mut positions = vec![];
         for text in ["p", "pinyin"] {
             app.on_ime(Ime::Preedit(text.into(), Some((text.len(), text.len()))));
-            settle(&mut app);
+            assert_live_settled(&mut app);
             let rect = app.ime.cursor.expect("candidate anchor");
             assert!(rect.h > 0.);
             positions.push(rect);
@@ -164,7 +164,7 @@ fn divider_ime_paints_the_candidate_anchor_and_commits_once() {
             "{positions:?}"
         );
         app.on_ime(Ime::Preedit(String::new(), None));
-        settle(&mut app);
+        assert_live_settled(&mut app);
         assert_selected(&app, &prefix);
         assert_feedback(&app, &prefix);
         Commit("拼音").apply(&mut app);
@@ -198,7 +198,7 @@ fn spaces_inside_a_handwritten_divider_hold_the_row_and_preserve_the_bytes() {
                 assert_eq!(with_caret(&app), format!("{prefix}{expected}{suffix}"));
                 gap(&mut app, frames);
                 if matches!(step, Character(..) | Key(NamedKey::Delete)) {
-                    settle(&mut app);
+                    assert_live_settled(&mut app);
                     let actual = positions(&app);
                     assert!(
                         (base.0 - actual.0).abs() < 2. && (base.1 - actual.1).abs() < 1.,
@@ -256,7 +256,7 @@ fn a_second_pasted_divider_does_not_inherit_the_first_lines_handwriting() {
             format!("{prefix}---{eol}{eol}---|{suffix}")
         );
         assert!(app.preview.markdown.editing.typed_rule.is_none());
-        settle(&mut app);
+        assert_live_settled(&mut app);
         DOWN.apply(&mut app);
         UP.apply(&mut app);
         let start = prefix.len() + 3 + eol.len() * 2;
