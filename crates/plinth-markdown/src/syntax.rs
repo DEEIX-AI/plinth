@@ -698,10 +698,7 @@ fn push_prose_chunk(
         }
     };
 
-    if !autolink
-        || group != 0
-        || (!text[range.clone()].contains("http") && !text[range.clone()].contains("www."))
-    {
+    if !autolink || group != 0 || !super::autolink::candidate(&text[range.clone()]) {
         push_merged(chunks, range);
         return;
     }

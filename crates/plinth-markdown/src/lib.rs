@@ -754,7 +754,7 @@ impl Builder<'_> {
             emoji::shortcodes(&mut inline);
         }
         if self.options.autolink {
-            autolink::autolink(&mut inline);
+            autolink::autolink(&mut inline, self.source);
         }
         if self.options.highlight {
             mark::apply(&mut inline, self.source);
@@ -999,6 +999,7 @@ impl Builder<'_> {
                 pulldown_cmark::LinkType::WikiLink { .. } => {
                     format!("{}{dest_url}", crate::note_links::WIKI_TARGET)
                 }
+                pulldown_cmark::LinkType::Email => format!("mailto:{dest_url}"),
                 _ => dest_url.into_string(),
             }),
             Tag::Image {

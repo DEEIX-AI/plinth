@@ -1,5 +1,5 @@
 //! 裸网址自动变成链接（GFM 的扩展自动链接）：正文里直接写的 `https://…`、`http://…`、
-//! `www.…` 不加尖括号也会变成链接。
+//! `www.…` 和邮箱不加尖括号也会变成链接。
 //!
 //! 规则取自 GFM：网址前面必须是开头、空白、`*_~(` 或中日韩文字；遇到空白、`<` 为止，末尾的
 //! `?!.,:*_~`、`'"` 和没配对的 `)` 不计入。遇到中日韩文字和全角标点也为止：中文里常常紧挨着
@@ -8,8 +8,8 @@
 use super::{Inline, Run, Style, is_cjk};
 
 /// 把 `inline` 里不在链接和行内代码中的裸网址标成链接。
-pub(super) fn autolink(inline: &mut Inline) {
-    if !inline.text.contains("http") && !inline.text.contains("www.") {
+pub(super) fn autolink(inline: &mut Inline, source: &str) {
+    if !candidate(&inline.text) {
         return;
     }
     let mut runs = Vec::with_capacity(inline.runs.len());
@@ -22,15 +22,13 @@ pub(super) fn autolink(inline: &mut Inline) {
             continue;
         }
         let mut at = start;
-        while let Some((from, to)) = find(&inline.text, at, run.end) {
-            let url = &inline.text[from..to];
-            let url = if url.starts_with("www.") {
-                format!("http://{url}")
-            } else {
-                url.to_owned()
+        while let Some((from, to, kind)) = next_link(&inline.text, at, run.end) {
+            // 已解码的 HTML 实体在屏幕上可能只剩一个字符。
+            let to = trim_decoded_entity(&inline.text, from, to, source, &inline.map);
+            let Ok(link) = u16::try_from(inline.links.len() + 1) else {
+                break;
             };
-            inline.links.push(url);
-            let link = u16::try_from(inline.links.len()).unwrap_or(u16::MAX);
+            inline.links.push(kind.destination(&inline.text[from..to]));
             if from > at {
                 runs.push(Run { end: from, style });
             }
@@ -54,49 +52,126 @@ pub(super) fn autolink(inline: &mut Inline) {
 /// 网址末尾不计入的标点；`)` 另按是否配对处理。
 const TRAILING: &str = "?!.,:*_~'\"";
 
-/// 在 `text[from..to]` 里找第一个网址，返回它的字节范围。
-///
-/// 每个候选都只花常数时间（均摊）：记下各前缀下一次出现的位置，`at` 越过时才重新查找；同一段
-/// 不含空白的文字（`Token`）里的候选共用同一次扫描的结果。若每个候选都从头扫描，
-/// `www.www.www.…` 这样的文字是平方级。
-pub(super) fn find(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
-    const PREFIXES: [&str; 3] = ["https://", "http://", "www."];
-    // 各前缀不早于 `at` 的下一次出现；没有时为 `to`。
-    let mut next: [Option<usize>; 3] = [None; 3];
-    let mut token: Option<Token> = None;
-    let mut at = from;
-    while at < to {
-        let mut best: Option<(usize, usize)> = None;
-        for (slot, prefix) in next.iter_mut().zip(PREFIXES) {
-            let pos = match *slot {
-                Some(pos) if pos >= at => pos,
-                _ => {
-                    let pos = text[at..to].find(prefix).map_or(to, |i| at + i);
-                    *slot = Some(pos);
-                    pos
-                }
-            };
-            if pos < to && best.is_none_or(|(b, _)| pos < b) {
-                best = Some((pos, prefix.len()));
-            }
+pub(super) fn candidate(text: &str) -> bool {
+    text.contains('@') || text.contains("http") || text.contains("www.")
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Url,
+    Web,
+    Email,
+}
+
+impl Kind {
+    fn destination(self, text: &str) -> String {
+        match self {
+            Self::Email => format!("mailto:{text}"),
+            Self::Web => format!("http://{text}"),
+            Self::Url => text.to_owned(),
         }
-        let (begin, prefix) = best?;
+    }
+}
+
+pub(super) fn find(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+    next_link(text, from, to).map(|(a, b, _)| (a, b))
+}
+
+fn trim_decoded_entity(
+    text: &str,
+    from: usize,
+    end: usize,
+    source: &str,
+    map: &super::SourceMap,
+) -> usize {
+    let Some((i, _)) = text[from..end].char_indices().next_back() else {
+        return end;
+    };
+    let at = from + i;
+    if at > from
+        && let Some(raw) = map.source(at).and_then(|byte| source.get(byte..))
+        && let Some(tail) = raw.strip_prefix('&')
+        && tail
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && tail
+            .trim_start_matches(|ch: char| ch.is_ascii_alphanumeric())
+            .starts_with(';')
+    {
+        return at;
+    }
+    end
+}
+
+/// 按字节单向查找候选。前缀都是 ASCII，命中处必为字符边界。每个 `@` 最多
+/// 检查其两侧相邻片段，每个网址候选复用当前单词的标点和主机名位置。
+fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)> {
+    let mut token: Option<Token> = None;
+    for i in memchr::memchr3_iter(b'h', b'w', b'@', &text.as_bytes()[from..to]) {
+        let begin = from + i;
+        if text.as_bytes()[begin] == b'@' {
+            if let Some(mail) = email(text, from, begin, to) {
+                return Some((mail.0, mail.1, Kind::Email));
+            }
+            continue;
+        }
+        let rest = &text[begin..to];
+        let Some(prefix) = ["https://", "http://", "www."]
+            .into_iter()
+            .find(|s| rest.starts_with(s))
+        else {
+            continue;
+        };
         let before = text[..begin].chars().next_back();
         if before.is_none_or(|c| c.is_whitespace() || "*_~(".contains(c) || is_cjk(c)) {
-            let body = begin + prefix;
+            let body = begin + prefix.len();
             let token = match &mut token {
                 Some(t) if body <= t.end => t,
                 slot => slot.insert(Token::new(text, body, to)),
             };
             if let Some(end) = token.url_end(text, body)
-                && token.host_ok(text, body, end, prefix == 4)
+                && token.host_ok(text, body, end, prefix == "www.")
             {
-                return Some((begin, end));
+                return Some((
+                    begin,
+                    end,
+                    if prefix == "www." {
+                        Kind::Web
+                    } else {
+                        Kind::Url
+                    },
+                ));
             }
         }
-        at = begin + prefix;
     }
     None
+}
+
+fn email(text: &str, from: usize, at: usize, to: usize) -> Option<(usize, usize)> {
+    let label = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let bytes = text.as_bytes();
+    let left = bytes[from..at]
+        .iter()
+        .rev()
+        .take_while(|&&b| label(b) || matches!(b, b'+' | b'.'))
+        .count();
+    if left == 0 || text[..at - left].ends_with('@') {
+        return None;
+    }
+    let right = bytes[at + 1..to]
+        .iter()
+        .take_while(|&&b| label(b) || b == b'.')
+        .count();
+    let host = text[at + 1..at + 1 + right].trim_end_matches('.');
+    if !host.contains('.')
+        || host.split('.').any(str::is_empty)
+        || host.ends_with(['-', '_'])
+        || bytes.get(at + 1 + right) == Some(&b'@')
+    {
+        return None;
+    }
+    Some((at - left, at + 1 + host.len()))
 }
 
 /// 一段不含空白（以及 `<`、中日韩文字）的文字：其中各候选网址的终点、主机名都在这里查找，
@@ -115,7 +190,6 @@ struct Token {
     /// 不早于上次查找处的下一个主机名分隔符（`/?#:`）、不能出现在主机名里的字符、点。
     delimiter: Option<usize>,
     bad: Option<usize>,
-    dot: Option<usize>,
 }
 
 impl Token {
@@ -135,6 +209,13 @@ impl Token {
             }
             run = from + i;
         }
+        // GFM 的 `&name;` 形状留在链接外，`&name=value` 仍是查询参数。
+        if let Some(head) = text[from..run].strip_suffix(';') {
+            let stripped = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+            if stripped.len() < head.len() && stripped.ends_with('&') {
+                run = from + stripped.len() - 1;
+            }
+        }
         let closes_in_run = text[run..end]
             .match_indices(')')
             .map(|(i, _)| run + i)
@@ -148,7 +229,6 @@ impl Token {
             closes: 0,
             delimiter: None,
             bad: None,
-            dot: None,
         }
     }
 
@@ -200,7 +280,17 @@ impl Token {
         let bad = seek(&mut self.bad, |c| {
             !c.is_alphanumeric() && !"-_.".contains(c)
         });
-        // `www.` 后面必须有一段带点的域名，`https://` 后面至少要有主机名。
-        host_end > body && bad >= host_end && (!www || seek(&mut self.dot, |c| c == '.') < host_end)
+        if host_end <= body || bad < host_end {
+            return false;
+        }
+        let host = &text[body..host_end];
+        let mut segments = host.rsplit('.');
+        let last = segments.next().unwrap_or_default();
+        let second = segments.next();
+        // 允许显式协议指向本机开发服务。www. 必须带公开域名形状。
+        !last.contains('_')
+            && !second.is_some_and(|s| s.contains('_'))
+            && (!www || second.is_some())
+            && !host.split('.').any(str::is_empty)
     }
 }

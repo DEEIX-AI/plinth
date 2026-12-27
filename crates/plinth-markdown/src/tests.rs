@@ -318,3 +318,90 @@ fn image_source_window_excludes_following_prose() {
     );
     assert_eq!(block.image_source_window(image.len(), text.len()), None);
 }
+
+#[test]
+fn autolink_email_boundaries_are_mapped_to_the_original_bytes() {
+    let raw = "联系甲：a.b-c_d+e@sub.example.cn。例 no@x+y.com m@host m@a.b- n@a.b_ via x@y.io.";
+    let doc = parse(raw);
+    let expected = ["a.b-c_d+e@sub.example.cn", "x@y.io"].map(|address| {
+        let start = raw.find(address).unwrap();
+        (
+            start..start + address.len(),
+            LinkTarget::External(format!("mailto:{address}")),
+            address,
+        )
+    });
+    assert_eq!(doc.links_with_text(), expected);
+    let literal = parse_with_options(
+        raw,
+        ParseOptions {
+            autolink: false,
+            ..ParseOptions::default()
+        },
+    );
+    assert!(literal.links_with_text().is_empty());
+}
+
+#[test]
+fn autolink_url_suffix_is_distinct_from_a_query_parameter() {
+    let raw = "见www.a.test/x?i=1&lang; 与 www.a.test/x?i=1&lang=zh 以及 www.a.test/a;b";
+    let doc = parse(raw);
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        [
+            "http://www.a.test/x?i=1",
+            "http://www.a.test/x?i=1&lang=zh",
+            "http://www.a.test/a;b"
+        ]
+    );
+    for (r, _, s) in doc.links_with_text() {
+        assert_eq!(&raw[r], s);
+    }
+}
+
+#[test]
+fn autolink_never_overrides_explicit_targets_code_or_math() {
+    let doc = parse("`first@ex.com` [second@ex.com](/actual) <third@ex.com> $fourth@ex.com$");
+    let links: Vec<_> = doc
+        .links_with_text()
+        .into_iter()
+        .map(|(_, dest, _)| dest)
+        .collect();
+    assert_eq!(
+        links,
+        [
+            LinkTarget::LocalPath("/actual".into()),
+            LinkTarget::External("mailto:third@ex.com".into())
+        ]
+    );
+}
+
+#[test]
+fn autolink_domains_keep_local_http_but_reject_invalid_public_hosts() {
+    let doc = parse(
+        "www.x_y.dev www.local www.a..t www.a_b.x.net https://localhost:8080/a ftp://example.test",
+    );
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        ["http://www.a_b.x.net", "https://localhost:8080/a"]
+    );
+}
+
+#[test]
+fn email_candidates_do_not_restart_a_url_or_rebind_at_the_link_limit() {
+    let raw = "www.a.test?to=x@y.z https://example.com/a@b.c ";
+    let doc = parse(raw);
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        ["http://www.a.test?to=x@y.z", "https://example.com/a@b.c"]
+    );
+    let email = "a@b.c ";
+    let text = email.repeat(usize::from(u16::MAX) + 1);
+    let mut inline = Inline::default();
+    inline.push(&text, Style::default());
+    autolink::autolink(&mut inline, &text);
+    assert_eq!(inline.links.len(), usize::from(u16::MAX));
+    let (range, style) = inline.runs().last().unwrap();
+    assert!(inline.text[range].ends_with(email));
+    assert_eq!(style.link, 0);
+}
