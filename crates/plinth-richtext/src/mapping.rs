@@ -25,6 +25,64 @@ pub(crate) fn source_candidates(
     (start..end).chain(ordered..ranges.len())
 }
 
+/// 找到本行能延续的最深列表。源文件缩进由标记决定，屏幕上每级宽度交给当前主题测量。
+pub(crate) fn list_continuation_at(
+    md: &Markdown,
+    rope: &Rope,
+    start: usize,
+    line: &str,
+    mut measure: impl FnMut(Option<u64>, usize) -> f32,
+) -> Option<(usize, f32)> {
+    use markdown::{Block, list_syntax};
+    let ranges = md.ranges.get(..md.blank_rows.before_len())?;
+    let index = ranges.partition_point(|r| r.start < start).checked_sub(1)?;
+    let base = ranges[index].start;
+    let relative = start - base;
+    let precedes = |block: &&Block| match block {
+        Block::List(_, items) => items
+            .first()
+            .and_then(|item| item.meta.as_ref())
+            .is_some_and(|meta| meta.range.start < relative),
+        _ => false,
+    };
+    let mut list = md.blocks.get(index)?;
+    while let Block::Quote(_, blocks) = list {
+        list = blocks
+            .iter()
+            .rev()
+            .find(|block| matches!(block, Block::Quote(..)) || precedes(block))?;
+    }
+    let mut indent = 0.;
+    let mut result = None;
+    while let Block::List(first, items) = list {
+        let n = items
+            .partition_point(|item| item.meta.as_ref().is_some_and(|m| m.range.start < relative));
+        let Some(item) = n.checked_sub(1).and_then(|i| items.get(i)) else {
+            break;
+        };
+        let Some(meta) = &item.meta else { break };
+        let at = base + meta.range.start;
+        let marker_line = rope.byte_to_line(at);
+        let marker = Cow::<str>::from(rope.line(marker_line));
+        let Some(parsed) = list_syntax::parse_list_line(&marker) else {
+            break;
+        };
+        if rope.line_to_byte(marker_line) + parsed.marker_start != at {
+            break;
+        };
+        let Some(prefix) = parsed.continuation_bytes(line) else {
+            break;
+        };
+        indent += measure(*first, items.len());
+        result = Some((prefix, indent));
+        let Some(child) = item.blocks.iter().rev().find(precedes) else {
+            break;
+        };
+        list = child;
+    }
+    result
+}
+
 /// 将字节区间夹紧到 `rope` 长度并向下对齐到 UTF-8 字符边界，避免过期解析区间导致切片 panic。
 pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> {
     let len = rope.len_bytes();
@@ -41,6 +99,7 @@ pub type LiveKey = (
     Option<usize>,
     String,
     Option<usize>,
+    bool,
 );
 
 /// 可编辑的预览中光标所在的叶子块（见 [`plinth_markdown::Markdown::leaves`]），该块显示原文。
@@ -72,6 +131,8 @@ pub struct LiveLeaf {
     pub preedit_end: Option<usize>,
     /// 非正文块中光标位于首行或末行时的行号。
     pub edge: Option<usize>,
+    /// 手写分隔线时保留原先的正文行高。
+    pub typing_rule: bool,
 }
 
 impl LiveLeaf {
@@ -97,6 +158,7 @@ impl LiveLeaf {
                 String::new()
             },
             self.preedit_end,
+            self.typing_rule,
         )
     }
 }
@@ -507,7 +569,7 @@ impl<'a> SourceBridge<'a> {
         };
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
-        let (found, leaf, gap) = match (prev, next) {
+        let (found, mut leaf, gap) = match (prev, next) {
             (Some(leaf), _)
                 if caret
                     <= self
@@ -568,13 +630,51 @@ impl<'a> SourceBridge<'a> {
             (None, None) => return None,
         };
         // 块之间的空行视为正文：回车另起一段。
-        let prose = gap || found.prose;
+        let mut prose = gap || found.prose;
         let table = !gap && found.table;
         let before = self.rope.byte_slice(line_start..caret.max(line_start));
         let blank = line_start > self.mapped_start(found.range.start)
             && found.prose
             && before.chars().all(char::is_whitespace);
-        let block = block_of(found.range.start)?;
+        // 文末空项的锚点恰在顶层块半开范围的右端，由左边的列表承接。
+        let block = block_of(found.range.start).or_else(|| {
+            if !found.range.is_empty() {
+                return None;
+            }
+            let previous = block_of(found.range.start.checked_sub(1)?)?;
+            matches!(
+                self.parsed.blocks.get(previous),
+                Some(markdown::Block::List(..) | markdown::Block::Quote(..))
+            )
+            .then_some(previous)
+        })?;
+        // 解析器把空项的空白归入列表前缀，填字后还可能转为缩进代码。
+        // 在活动首行保留相同的可编辑范围，阅读和导出仍沿用原来的块结构。
+        if !gap
+            && !table
+            && (line_start..=line_end).contains(&leaf.start)
+            && matches!(
+                self.parsed.blocks.get(block),
+                Some(markdown::Block::List(..) | markdown::Block::Quote(..))
+            )
+        {
+            let text = Cow::<str>::from(row);
+            let text = text.trim_end_matches(['\r', '\n']);
+            if let Some(body) = self.list_body_start(line_start, text) {
+                let extra = text[body..]
+                    .bytes()
+                    .take_while(|b| matches!(b, b' ' | b'\t'))
+                    .count();
+                let start = line_start + body;
+                if extra > 0
+                    && (start..=start + extra).contains(&leaf.start)
+                    && (prose || (extra >= 4 && leaf.end <= line_start + row.len_bytes()))
+                {
+                    leaf.start = start;
+                    prose = true;
+                }
+            }
+        }
         let range = self.mapped_start(self.parsed.ranges[block].start)
             ..self
                 .shift_parsed(self.parsed.ranges[block].end)
@@ -603,6 +703,7 @@ impl<'a> SourceBridge<'a> {
             at: caret,
             preedit_end: None,
             edge,
+            typing_rule: false,
         })
     }
 
@@ -615,6 +716,25 @@ impl<'a> SourceBridge<'a> {
             leaf_at_or_before(self.parsed, at)
                 .is_some_and(|leaf| leaf.prose && at <= leaf.range.end),
         )
+    }
+
+    fn list_body_start(&self, start: usize, text: &str) -> Option<usize> {
+        if let Some(list) = markdown::list_syntax::parse_list_line(text) {
+            return Some(list.editing_start());
+        }
+        if !text.starts_with([' ', '\t', '>']) {
+            return None;
+        }
+        self.list_continuation_bytes(start, text)
+    }
+
+    /// 续段的结构前缀字节数，供光标映射和缩进决策共用。
+    /// 与本行可见的列表标记不同，续段依赖祖先列表，不能套用旧版解析。
+    pub(crate) fn list_continuation_bytes(&self, start: usize, text: &str) -> Option<usize> {
+        if !self.is_fresh() {
+            return None;
+        }
+        list_continuation_at(self.parsed, self.rope, start, text, |_, _| 0.).map(|(bytes, _)| bytes)
     }
 
     /// 返回第 `line` 行开头在预览中不显示的块标记长度（字符）；解析结果落后时返回 0。
@@ -630,6 +750,14 @@ impl<'a> SourceBridge<'a> {
         };
         let hidden = if leaf.range.start >= start {
             let mut prefix = leaf.range.start - start;
+            if let Some(body) = self.list_body_start(start, text)
+                && body < prefix
+                && text[body..prefix]
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t'))
+            {
+                prefix = body;
+            }
             if leaf.prose
                 && let Some(atx) = markdown::line_prefix::atx_heading_prefix_len(&text[prefix..])
             {
@@ -1097,6 +1225,24 @@ mod tests {
         assert!(leaf.leaf.end >= caret);
         assert!(typed.is_char_boundary(leaf.leaf.start));
         assert!(typed.is_char_boundary(leaf.leaf.end));
+    }
+
+    #[test]
+    fn navigation_window_requires_current_parse_for_list_continuations_only() {
+        for eol in ["\n", "\r\n"] {
+            let first = "> 10. 准备";
+            let second = ">       说明";
+            let text = format!("{first}{eol}>{eol}{second}");
+            let rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let at = rope.line_to_byte(2);
+            for (revision, continuation) in [(1, Some(6)), (2, None)] {
+                let src = SourceBridge::new(&rope, &parsed, revision, Some(1));
+                // 本行的标记可直接读，续段只能由当前解析确认，额外两个空格属于正文。
+                assert_eq!(src.list_body_start(0, first), Some(6));
+                assert_eq!(src.list_body_start(at, second), continuation);
+            }
+        }
     }
 
     #[test]

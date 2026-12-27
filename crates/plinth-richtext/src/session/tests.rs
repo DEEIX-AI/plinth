@@ -360,3 +360,52 @@ fn large_document_single_char_edit_reparses_within_small_local_window() {
     assert_eq!(actual.ranges, expected.ranges);
     assert_eq!(actual.hashes, expected.hashes);
 }
+
+#[test]
+fn navigation_window_clears_position_bound_state_but_keeps_table_edits() {
+    let point = Selection::point(5);
+    let plan = EditPlan {
+        replace: 1..5,
+        insert: "- ".into(),
+        selection: Selection::point(3),
+        paste: false,
+        slide: false,
+    };
+    for vertical in [false, true] {
+        let mut live = LiveState::default();
+        live.begin_editing(Some(1));
+        let navigate = |state: &mut LiveState<i32>| {
+            if vertical {
+                state.finish_vertical_move(Some(1), false, 5, 2, 42.);
+            } else {
+                state.finish_line_end_move(Some(1), false, 5, 2);
+            }
+        };
+        live.remember_nested_empty(1, 2, point, Box::new(plan.clone()));
+        assert_eq!(live.nested_empty_outdent(1, 2, point), Some(plan.clone()));
+        assert_eq!(live.nested_empty_outdent(2, 2, point), None);
+        assert_eq!(live.nested_empty_outdent(1, 3, point), None);
+        assert_eq!(live.nested_empty_outdent(1, 2, Selection::new(4, 5)), None);
+        navigate(&mut live);
+        assert_eq!(live.nested_empty_outdent(1, 2, point), None);
+        live.remember_empty(
+            1,
+            2,
+            ParagraphRetraction {
+                inserted: CharOffset::range(3..5),
+                restore: Selection::point(3),
+            },
+            5,
+        );
+        navigate(&mut live);
+        assert_eq!(live.matching_empty_paragraph(1, 2, point, false), None);
+        live.enter_virtual_tail(1, 2);
+        navigate(&mut live);
+        assert!(!live.is_virtual_tail(1, 2));
+        live.record_table_edit(1, 2);
+        navigate(&mut live);
+        assert!(live.is_table_edit(1, 2));
+        live.reset_doc();
+        assert!(!live.is_table_edit(1, 2));
+    }
+}

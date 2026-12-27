@@ -1249,6 +1249,43 @@ mod tests {
     }
 
     #[test]
+    fn body_rules_after_front_matter_survive_incremental_edits() {
+        for nl in ["\n", "\r\n"] {
+            let doc =
+                "---\ntitle: 文件属性\n---\n\n开场\n\n---\n第一段\n\n第二段\n\n第三段\n\n---\n末尾"
+                    .replace('\n', nl);
+            let parsed = parse(&doc);
+            assert!(parsed.properties.is_some());
+            assert_eq!(
+                parsed
+                    .blocks
+                    .iter()
+                    .filter(|b| matches!(b, Block::Rule(_)))
+                    .count(),
+                2
+            );
+            let at = doc.find("第二段").unwrap();
+            apply_and_check(&doc, at..at, "插入", true);
+            let mut changed = doc.clone();
+            changed.replace_range(at - nl.len()..at, "");
+            let edit = at - nl.len()..at;
+            let mut current = parsed;
+            if !reparse_for_editing(
+                &mut current,
+                edit.clone(),
+                edit.start..edit.start,
+                changed.len(),
+                |pos| changed[..pos].matches('\n').count(),
+                |range| changed[range].to_owned(),
+                65536,
+            ) {
+                current = crate::parse_for_editing(&changed, Default::default(), edit.start);
+            }
+            assert_eq!(current, parse(&changed));
+        }
+    }
+
+    #[test]
     fn front_matter_without_blank_line_reparses_incrementally_and_guards_hr() {
         for nl in ["\n", "\r\n"] {
             let doc = "---\ntitle: Note\n---\n# Heading\n\nBody text.\n".replace('\n', nl);

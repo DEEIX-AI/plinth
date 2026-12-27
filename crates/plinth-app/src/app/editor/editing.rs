@@ -795,7 +795,17 @@ impl App {
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
+        let rule_input = self.typing_rule(&command);
+        let task = self.task_input_version(&command);
+        let draft = self.heading_before_edit(Some(&command));
         self.execute_text_command(command, EditTarget::Selection);
+        if rule_input && let Some(doc) = self.editor.active() {
+            self.preview.markdown.typed_rule = Some((doc.id, doc.revision, doc.selection.head));
+        }
+        self.heading_after_edit(draft);
+        if let Some(version) = task {
+            self.record_task_input(version);
+        }
     }
 
     /// 工作区命令直接作用于源码选区，跳过 Markdown 输入规则。

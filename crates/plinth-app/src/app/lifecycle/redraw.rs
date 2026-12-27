@@ -966,6 +966,7 @@ impl App {
             self.markdown_letter_spacing().to_bits().hash(&mut h);
             std::mem::discriminant(&self.markdown_text_direction()).hash(&mut h);
             self.markdown_code_line_numbers_on().hash(&mut h);
+            self.editor.active_tab_width().hash(&mut h);
             self.markdown_line_numbers_on().hash(&mut h);
             self.markdown_diagram_collapse_tall_on().hash(&mut h);
             self.markdown_code_word_wrap_on().hash(&mut h);

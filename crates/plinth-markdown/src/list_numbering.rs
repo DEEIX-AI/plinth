@@ -1,7 +1,7 @@
 //! 编号与子树共用同一份原文坐标。编辑命令决定从几开始编，解析器决定哪些行属于哪一项。
 
 use crate::list_syntax::{advance_column, content_column, indent_columns};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, Tag, TagEnd};
 use std::{collections::BTreeMap, ops::Range};
 
 /// 编号编辑。依次是行索引、行内字节范围、替换文本。
@@ -18,7 +18,7 @@ pub(crate) fn ordered_lists(source: &str, starts: &[usize]) -> Vec<OrderedList> 
     let mut lists = Vec::new();
     let mut parents = Vec::new();
     let row = |at| starts.partition_point(|&offset| offset <= at) - 1;
-    for (event, range) in Parser::new_ext(source, crate::options()).into_offset_iter() {
+    for (event, range) in crate::math_source::block_events(source, crate::options()) {
         match event {
             Event::Start(Tag::List(number)) => {
                 // 同行也能嵌套列表（8. 1. 内容）。这里只改行首序号，内层不能重写外层标记。

@@ -184,7 +184,7 @@ impl App {
             code_font: &code_font,
         };
         let (plain, html) =
-            render_rich_html_with_options(source, &style, self.markdown_parse_options());
+            render_rich_html_with_options(source, &style, self.markdown_export_options());
         let plain_key = plain.clone();
         let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
@@ -210,7 +210,7 @@ impl App {
     pub(in crate::app) fn copy_markdown_source_as_plain_text(&mut self, source: &str) {
         let (plain, _) = plinth_preview::markdown::clipboard::formatted_with_options(
             source,
-            self.markdown_parse_options(),
+            self.markdown_export_options(),
         );
         let text = if plain.is_empty() {
             source.to_owned()
@@ -237,7 +237,7 @@ impl App {
     pub(in crate::app) fn copy_markdown_source_as_html(&mut self, source: &str) {
         let (_, html) = plinth_preview::markdown::clipboard::formatted_with_options(
             source,
-            self.markdown_parse_options(),
+            self.markdown_export_options(),
         );
         if self.clipboard.set_text(html, false) {
             self.flash_done(t!("export-copied-html"));

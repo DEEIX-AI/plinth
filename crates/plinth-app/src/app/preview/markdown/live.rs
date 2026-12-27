@@ -420,9 +420,19 @@ impl App {
             }
             LiveKeyAction::LeaveTable => self.live_key_context().and_then(|ctx| ctx.leave_table()),
             LiveKeyAction::TabOrListShift { reverse } => self.live_key_context().and_then(|ctx| {
+                let doc = self.editor.active()?;
+                if reverse
+                    && let Some(plan) = self.preview.markdown.session.live.nested_empty_outdent(
+                        doc.id,
+                        doc.revision,
+                        doc.selection,
+                    )
+                {
+                    return Some(KeyPlan::Edit(plan));
+                }
                 ctx.tab(
                     reverse,
-                    self.editor.active()?.indent().unit(),
+                    doc.indent().unit(),
                     self.editor.active_tab_width(),
                     self.config.markdown_tab_escape != Some(false),
                 )
@@ -430,6 +440,7 @@ impl App {
             LiveKeyAction::Enter { shift } => self
                 .live_key_context()
                 .and_then(|ctx| ctx.enter(shift, self.markdown_operation_range())),
+            LiveKeyAction::SpaceRule if self.inside_list_brackets() => return false,
             LiveKeyAction::SpaceRule => self
                 .live_key_context()
                 .and_then(|ctx| ctx.space(self.config.markdown_cjk_shortcuts != Some(false))),
@@ -458,6 +469,14 @@ impl App {
     }
 
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
+        if !forward && let Some(edit) = self.retract_just_confirmed_task() {
+            return Some(KeyPlan::Edit(edit));
+        }
+        if self.in_visible_prefix(forward)
+            && self.editor.active().is_some_and(|d| d.selection.is_empty())
+        {
+            return None;
+        }
         let ctx = self.live_key_context()?;
         let doc = self.editor.active()?;
         let empty_paragraph = self.preview.markdown.session.live.matching_empty_paragraph(

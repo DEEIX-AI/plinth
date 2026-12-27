@@ -640,6 +640,7 @@ pub(in crate::view) fn with_isolated_typesetter<R>(
         cell: None,
         preedit: false,
         line_numbers: false,
+        code_tab_width: app.editor.active_tab_width(),
         tall: f32::INFINITY,
         horizontal_scroll: false,
         repeat: 0,

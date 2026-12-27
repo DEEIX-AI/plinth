@@ -1,5 +1,5 @@
 //! Readable text for the notebook index. No layout, link resolution or asset loading.
-use super::{Event, HeadingLevel, Parser, Tag, TagEnd, options};
+use super::{Event, HeadingLevel, Tag, TagEnd, options};
 
 /// Text prepared for matching without resolving any external resources.
 #[derive(Default)]
@@ -99,8 +99,8 @@ fn collect(source: &str, mut locate: impl FnMut(usize, usize)) -> SearchText {
     let mut out = SearchText::default();
     let mut skip = 0usize;
     let mut heading = None;
-    let parser = Parser::new_ext(source.trim_start_matches('\u{feff}'), options());
-    for (event, range) in parser.into_offset_iter() {
+    let events = super::math_source::block_events(source.trim_start_matches('\u{feff}'), options());
+    for (event, range) in events {
         match event {
             Event::Start(Tag::MetadataBlock(_) | Tag::Image { .. }) => skip += 1,
             Event::End(TagEnd::MetadataBlock(_) | TagEnd::Image) => skip = skip.saturating_sub(1),

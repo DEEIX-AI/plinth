@@ -129,6 +129,8 @@ struct BlankRow {
     center: f32,
     /// 换行符之前的水平空白字节数。
     cols: usize,
+    /// 列表续段的结构前缀字节数及其排版后的正文起点。
+    list: Option<(usize, f32)>,
 }
 
 /// 一段连续可编辑空行及其真实源码偏移。
@@ -270,6 +272,7 @@ impl ParagraphRows<'_> {
             };
             rows.push(BlankRow {
                 cols,
+                list: None,
                 center: top + self.center,
             });
             while self.paragraphs.get(marked).is_some_and(|&at| at < start) {
@@ -322,13 +325,20 @@ impl BlankGap {
     }
 
     fn row_indent_x(&self, row: usize) -> f32 {
-        if matches!(self.owner, GapOwner::AfterText(_)) {
+        if let Some((_, x)) = self.rows[row].list {
+            x
+        } else if matches!(self.owner, GapOwner::AfterText(_)) {
             self.indent_x
         } else if row == 0 && self.first != FirstLine::Paragraph {
             0.0
         } else {
             self.indent_x
         }
+    }
+
+    fn x_at(&self, row: usize, col: usize, space: f32) -> f32 {
+        let prefix = self.rows[row].list.map_or(0, |(bytes, _)| bytes);
+        self.row_indent_x(row) + col.saturating_sub(prefix) as f32 * self.column_width(space)
     }
 
     /// 相邻两行的命中边界取两个光标中心的中点。
@@ -393,6 +403,39 @@ impl BlankGaps {
         height
     }
 
+    /// 只处理会话创建的缩进段首。段内换行已有排版原点，普通空白仍逐列测量。
+    pub(super) fn align_list_rows(
+        &mut self,
+        md: &Markdown,
+        rope: &ropey::Rope,
+        cx: &mut plinth_typeset::Cx<'_, '_>,
+    ) {
+        for gap in &mut self.gaps {
+            let offsets = match gap.owner {
+                GapOwner::AfterText(_) => continue,
+                GapOwner::InBlock(_) => &self.in_offsets,
+                _ => &self.offsets,
+            };
+            for &i in &gap.stops {
+                let row = &mut gap.rows[i];
+                if row.cols == 0 {
+                    continue;
+                }
+                let start = offsets[gap.offsets.start + i];
+                let line = rope.byte_to_line(start);
+                let current = rope.line(line);
+                let current = std::borrow::Cow::<str>::from(current);
+                row.list = crate::mapping::list_continuation_at(
+                    md,
+                    rope,
+                    start,
+                    &current,
+                    |first, count| cx.list_indent(first, count),
+                );
+            }
+        }
+    }
+
     /// 当前排版是否包含任意段内空续行。
     pub(super) fn has_continuations(&self) -> bool {
         !self.continuations.runs.is_empty()
@@ -445,7 +488,17 @@ impl BlankGaps {
                     (blank.in_offsets(), range)
                 }
             };
-            if gap.offsets != expected {
+            let parent = match gap.owner {
+                GapOwner::BeforeBlock(i) => i.checked_sub(1),
+                GapOwner::Trailing => blank.before_len().checked_sub(1),
+                GapOwner::InBlock(i) => Some(i),
+                GapOwner::AfterText(_) => None,
+            };
+            // 列表标记或层级变化时需要重算空段的可见前缀。
+            if gap.offsets != expected
+                || (parent.is_some_and(|i| dirty.contains(&i))
+                    && gap.rows.iter().any(|r| r.cols > 0))
+            {
                 return false;
             }
             // 行数相同的替换也可能移动段首。所有可写位置都吻合才能复用几何。
@@ -562,7 +615,8 @@ impl BlankGaps {
         } else {
             0
         };
-        Some(start + col)
+        let prefix = gap.rows[row].list.map_or(0, |(bytes, _)| bytes);
+        Some(start + (prefix + col).min(max_col))
     }
 
     fn locate(&self, source: usize) -> Option<(&BlankGap, usize, &[usize])> {
@@ -613,7 +667,7 @@ impl BlankGaps {
             return None;
         }
         let col = source.saturating_sub(starts[row]).min(gap.rows[row].cols);
-        let x = gap.row_indent_x(row) + col as f32 * gap.column_width(self.space_width);
+        let x = gap.x_at(row, col, self.space_width);
         let center = gap.top + gap.rows[row].center;
         let (_, body_height) = line_box(0.0, base);
         Some((x, pad + center - body_height * 0.5, body_height))
@@ -682,12 +736,11 @@ impl BlankGaps {
                 let a = from.saturating_sub(row_start).min(cols);
                 let b = to.saturating_sub(row_start).min(cols);
                 let continues = to > text_end;
-                let indent = gap.row_indent_x(row);
-                let x0 = indent + a as f32 * gap.column_width(self.space_width);
+                let x0 = gap.x_at(row, a, self.space_width);
                 let x1 = if continues {
                     width
                 } else {
-                    indent + b as f32 * gap.column_width(self.space_width)
+                    gap.x_at(row, b, self.space_width)
                 };
                 if x1 <= x0 {
                     continue;

@@ -495,6 +495,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         background: plinth_render::Color::hex(0xffffff),
         images: 0,
         numbers: false,
+        draft_heading: None,
+        code_tab_width: 4,
         tall: 400.0,
         horizontal_scroll: true,
         code_toolbar: false,

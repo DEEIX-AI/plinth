@@ -1,6 +1,8 @@
 //! 按键路由完成后，在同一份原文和解析快照上选择一个操作。
 //! `None` 交还普通编辑器，`Some(Consume)` 明确吞键。执行失败不能再尝试其他规则。
 
+mod indentation;
+
 use super::*;
 use crate::{
     TableStep,
@@ -28,6 +30,13 @@ pub enum KeyPlan {
     Enter(EnterPlan),
     /// 缩进或围栏内换行。
     Edit(EditPlan),
+    /// 空子项需要额外的分隔行，保留同一位置反缩进的逆操作。
+    NestEmpty {
+        /// 插入分隔行并缩进空项。
+        plan: EditPlan,
+        /// 在同一位置反缩进时还原的列表前缀与光标。
+        restore: Box<EditPlan>,
+    },
     /// 原样替换，禁止再次触发输入规则。
     Replace {
         /// 字符范围。
@@ -45,6 +54,8 @@ pub enum KeyPlan {
     Retract(ParagraphRetraction),
     /// 删除空的成对符号。
     Pair(Transaction),
+    /// 只调整可见正文缩进，选区方向、行尾与结构标记保持不变。
+    Indent(Transaction),
     /// 单元格内换行。
     TableEdit(EditPlan),
     /// 移除空尾行并在表后建立正文，保留表格结构变动的刷新语义。
@@ -237,36 +248,69 @@ impl<'a> KeyContext<'a> {
         if let Some(plan) = self.table_step(step, None) {
             return Some(plan);
         }
-        let indent = self
-            .fenced()
-            .and_then(|f| {
-                plan_fenced_indent(
-                    self.rope,
-                    &f,
-                    self.selection,
-                    reverse,
-                    indent,
-                    tab_width,
-                    self.ending == LineEnding::CrLf,
-                )
-            })
-            .or_else(|| {
-                plan_list_shift_in(
-                    self.rope,
-                    self.selection,
-                    self.leaf.as_ref(),
-                    reverse,
-                    self.ending,
-                )
-            });
-        if let Some(plan) = indent {
+        if let Some(plan) = self.fenced().and_then(|f| {
+            plan_fenced_indent(
+                self.rope,
+                &f,
+                self.selection,
+                reverse,
+                indent,
+                tab_width,
+                self.ending == LineEnding::CrLf,
+            )
+        }) {
             return Some(plan.map_or(KeyPlan::Consume, KeyPlan::Edit));
         }
-        if !escape || !self.selection.is_empty() {
-            return None;
+        // 嵌套列表首项可能只有正文缩进可加。先撤回这一级，再移动子树。
+        if reverse
+            && self.selection.is_empty()
+            && self
+                .selection
+                .head
+                .checked_sub(1)
+                .and_then(|i| self.rope.get_char(i))
+                == Some(indentation::PROSE_INDENT)
+            && let Some(plan) = self.prose_indent(reverse, indent, tab_width)
+        {
+            return Some(plan);
         }
-        input_rules::inline_tab_target(self.rope, self.selection.head, reverse)
-            .map(|at| KeyPlan::Move(Selection::point(at)))
+        let list = list_shift(
+            self.rope,
+            self.selection,
+            self.leaf.as_ref(),
+            reverse,
+            self.ending,
+        );
+        if let Some(Some(ListShift { plan, restore })) = list {
+            return Some(match restore {
+                Some(restore) => KeyPlan::NestEmpty {
+                    plan,
+                    restore: Box::new(restore),
+                },
+                None => KeyPlan::Edit(plan),
+            });
+        }
+        if list.is_some() && !self.selection.is_empty() {
+            return Some(KeyPlan::Consume);
+        }
+        if escape
+            && self.selection.is_empty()
+            && let Some(at) = input_rules::inline_tab_target_with_options(
+                self.rope,
+                self.selection.head,
+                reverse,
+                self.leaf
+                    .as_ref()
+                    .map(|leaf| leaf.parse_options)
+                    .unwrap_or_default(),
+            )
+        {
+            return Some(KeyPlan::Move(Selection::point(at)));
+        }
+        if let Some(plan) = self.prose_indent(reverse, indent, tab_width) {
+            return Some(plan);
+        }
+        list.map(|_| KeyPlan::Consume)
     }
 
     /// 空格简写只使用当前叶子和当前文档的换行风格。

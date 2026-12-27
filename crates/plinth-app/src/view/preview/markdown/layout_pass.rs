@@ -558,6 +558,8 @@ fn build_layout_key(app: &App, area: Rect, input: LayoutKeyInput) -> Key {
         background: p.editor_bg,
         images: input.images_version,
         numbers: app.markdown_code_line_numbers_on(),
+        draft_heading: app.draft_heading_start(),
+        code_tab_width: app.editor.active_tab_width(),
         tall: if app.markdown_diagram_collapse_tall_on() {
             (area.h * TALL_SHARE).round().max(TALL_MIN)
         } else {

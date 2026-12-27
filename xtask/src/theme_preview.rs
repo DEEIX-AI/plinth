@@ -182,6 +182,7 @@ fn render(
             cell: None,
             preedit: false,
             line_numbers: false,
+            code_tab_width: 4,
             tall: 880.0,
             horizontal_scroll: false,
             repeat: 0,

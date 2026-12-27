@@ -3,7 +3,7 @@
 //! 当用户在正文或列表上方刚输入开围栏或 `$$` 尚未闭合时，防止解析器临时将后文全部吞成代码块
 //! 或数学块导致视口跳变与样式丢失；输入闭合定界符后立即无缝恢复完整解析。
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Tag};
 use std::ops::Range;
 
 /// 正在拆分的解析片段类型。
@@ -169,7 +169,7 @@ pub(super) fn split_transient_chunks(
     let mut depth = 0usize;
     let mut protected = Vec::new();
     let mut cut = None;
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    for (event, range) in crate::math_source::block_events(text, options) {
         match event {
             Event::Start(tag) => {
                 if depth == 0 && !matches!(tag, Tag::Paragraph) {

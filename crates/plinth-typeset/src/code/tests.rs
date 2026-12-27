@@ -454,74 +454,75 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
 }
 
 #[test]
-fn inline_code_capsule_coalesces_revealed_backticks_into_one_fill() {
-    let source = "前 `alpha` 后";
-    let parsed = plinth_markdown::parse(source);
-    let caret = source.find("alpha").unwrap();
-    let raw = Raw::new(
-        source.into(),
-        0..source.len(),
-        source.len(),
-        caret,
-        true,
-        None,
-    );
+fn inline_code_only_takes_space_for_visible_delimiters() {
+    let bounds = |laid: &LaidBlock, needle: &str| {
+        laid.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text {
+                    x,
+                    text,
+                    span: Some(span),
+                    ..
+                } if text.as_ref() == needle => Some((*x, *x + span.x_at(span.advances.len()))),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing text {needle:?} in {:?}", laid.text()))
+    };
     crate::tests::draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
-        let closed = cx.layout_block(&parsed.blocks[0], 400.0, env, None);
-        let opened = cx.layout_block(&parsed.blocks[0], 400.0, env, Some(&raw));
         let bg = cx.colors.code_inline;
-        let closed_fills: Vec<Rect> = closed
-            .items
-            .iter()
-            .filter_map(|it| match it {
+        let capsule = |laid: &LaidBlock| {
+            let mut fills = laid.items.iter().filter_map(|it| match it {
                 Item::Fill { rect, color, .. } if *color == bg => Some(*rect),
                 _ => None,
-            })
-            .collect();
-        let opened_fills: Vec<Rect> = opened
-            .items
-            .iter()
-            .filter_map(|it| match it {
-                Item::Fill { rect, color, .. } if *color == bg => Some(*rect),
-                _ => None,
-            })
-            .collect();
-        let text_x = |laid: &LaidBlock, needle: &str| {
-            laid.items
-                .iter()
-                .find_map(|it| match it {
-                    Item::Text { x, text, .. } if text.as_ref() == needle => Some(*x),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("missing text {needle:?} in {:?}", laid.text()))
+            });
+            let rect = fills.next().expect("missing inline code background");
+            assert!(
+                fills.next().is_none(),
+                "one background including visible delimiters"
+            );
+            rect
         };
-        assert!(
-            (text_x(&opened, "alpha") - text_x(&closed, "alpha")).abs() < 0.01,
-            "inner inline code text must stay zero-shift"
-        );
-        assert!(
-            (text_x(&opened, " 后") - text_x(&closed, " 后")).abs() < 0.01,
-            "trailing prose must stay zero-shift"
-        );
-        assert_eq!(closed_fills.len(), 1);
-        assert_eq!(
-            opened_fills.len(),
-            1,
-            "revealed backticks must share one capsule"
-        );
-        assert!(
-            opened_fills[0].x < closed_fills[0].x,
-            "capsule must expand outward to the left: {:?} vs {:?}",
-            opened_fills[0],
-            closed_fills[0]
-        );
-        assert!(
-            opened_fills[0].right() > closed_fills[0].right(),
-            "capsule must expand outward to the right: {:?} vs {:?}",
-            opened_fills[0],
-            closed_fills[0]
-        );
-        assert!(opened.text().contains("`alpha`"));
+        for (left, ticks, right) in [("前", "`", "、后"), ("前 ", "`", " 后"), ("前", "``", "后")]
+        {
+            let source = format!("{left}{ticks}alpha{ticks}{right}");
+            let parsed = plinth_markdown::parse(&source);
+            let raw = Raw::new(
+                source.as_str().into(),
+                0..source.len(),
+                source.len(),
+                source.find("alpha").unwrap(),
+                true,
+                None,
+            );
+            let closed = cx.layout_block(&parsed.blocks[0], 400.0, env, None);
+            let opened = cx.layout_block(&parsed.blocks[0], 400.0, env, Some(&raw));
+            assert_eq!(closed.text(), format!("{left}alpha{right}\n"));
+            assert_eq!(opened.text(), format!("{source}\n"));
+            for laid in [&closed, &opened] {
+                let rect = capsule(laid);
+                let before = bounds(laid, left).1;
+                let after = bounds(laid, right).0;
+                assert!(
+                    (rect.x - before).abs() < 0.01 && (rect.right() - after).abs() < 0.01,
+                    "{source:?}: unexpected outer gaps between {before}, {rect:?} and {after}"
+                );
+            }
+            let (start, end) = bounds(&opened, ticks);
+            let advance = end - start;
+            let shift = |needle| bounds(&opened, needle).0 - bounds(&closed, needle).0;
+            assert!(advance > 0.0);
+            assert!((shift("alpha") - advance).abs() < 0.01, "{source:?}");
+            assert!((shift(right) - 2.0 * advance).abs() < 0.01, "{source:?}");
+            assert!(bounds(&closed, "alpha").0 > capsule(&closed).x);
+
+            // The compact line just fits. Only revealing real glyphs should wrap it.
+            let width = bounds(&closed, right).1 + 1.0;
+            let compact = cx.layout_block(&parsed.blocks[0], width, env, None);
+            let expanded = cx.layout_block(&parsed.blocks[0], width, env, Some(&raw));
+            assert_eq!(compact.height, closed.height, "{source:?}");
+            assert!(expanded.height > compact.height, "{source:?}");
+        }
     });
 }
 
@@ -544,6 +545,10 @@ fn adjacent_distinct_inline_code_runs_keep_separate_capsules() {
             fills.len(),
             2,
             "distinct adjacent code spans must not merge: {fills:?}"
+        );
+        assert!(
+            (fills[0].right() - fills[1].x).abs() < 0.01,
+            "no delimiter-sized gap between adjacent spans: {fills:?}"
         );
     });
 }

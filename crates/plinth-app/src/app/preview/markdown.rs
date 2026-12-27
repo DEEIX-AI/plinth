@@ -29,9 +29,11 @@ pub(crate) mod block_drag_fx;
 pub(crate) mod block_ops;
 mod book;
 mod decorations;
+mod heading_draft;
 pub(crate) mod heading_folds;
 mod images;
 pub(crate) mod table_drag_fx;
+mod task_draft;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 pub(crate) use images::{ImageTarget, image_path};
@@ -101,6 +103,11 @@ pub(crate) struct MarkdownPreview {
     doc_path: Option<PathBuf>,
     /// 无窗口的解析、排版及交互状态。
     pub(crate) session: DocumentSession<DocumentId>,
+    heading_draft: Option<heading_draft::HeadingDraft>,
+    task_draft: Option<task_draft::TaskDraft>,
+    quote_gap: Option<live_edit::QuoteGap>,
+    /// 刚输入分隔符后的版本与光标，用来区分连续键入与进入已有横线。
+    pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
     /// 大文档预检和解析的有效期。切换标签、视图或解析选项时丢弃。
@@ -334,6 +341,10 @@ impl Default for MarkdownPreview {
         let (sender, receiver) = mpsc::channel();
         Self {
             session: DocumentSession::default(),
+            heading_draft: None,
+            task_draft: None,
+            quote_gap: None,
+            typed_rule: None,
             doc_path: None,
             pending: None,
             large_parse: None,
@@ -721,6 +732,10 @@ impl MarkdownPreview {
             }
         }
         self.take_source_drawer();
+        self.heading_draft = None;
+        self.task_draft = None;
+        self.quote_gap = None;
+        self.typed_rule = None;
         self.session.reset(doc);
         self.large_budget = None;
         self.building = None;

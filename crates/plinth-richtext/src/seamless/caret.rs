@@ -25,6 +25,12 @@ pub struct PendingMarks<D> {
     pub marks: Vec<&'static str>,
 }
 
+impl<D: Eq> PendingMarks<D> {
+    fn matches(&self, document: D, revision: u64, head: usize) -> bool {
+        self.document == document && self.revision == revision && self.head == head
+    }
+}
+
 /// 纯净写作模式的会话状态（独立于主干 `LiveState`，可随模式关闭瞬间清空）。
 #[derive(Debug)]
 pub struct SeamlessState<D> {
@@ -47,17 +53,14 @@ impl<D: Copy + Eq> SeamlessState<D> {
     pub fn active_pending(&self, document: D, revision: u64, head: usize) -> &[&'static str] {
         self.pending
             .as_ref()
-            .filter(|p| p.document == document && p.revision == revision && p.head == head)
+            .filter(|p| p.matches(document, revision, head))
             .map_or(&[], |p| p.marks.as_slice())
     }
 
     /// 光标/版本变动后清理失效的待应用格式。
     pub fn prune(&mut self, document: D, revision: u64, selection: Selection) {
         if let Some(p) = &self.pending
-            && (p.document != document
-                || p.revision != revision
-                || !selection.is_empty()
-                || p.head != selection.head)
+            && (!selection.is_empty() || !p.matches(document, revision, selection.head))
         {
             self.pending = None;
         }
@@ -74,7 +77,7 @@ impl<D: Copy + Eq> SeamlessState<D> {
         let same = self
             .pending
             .as_ref()
-            .is_some_and(|p| p.document == document && p.revision == revision && p.head == head);
+            .is_some_and(|p| p.matches(document, revision, head));
         if !same {
             self.pending = Some(PendingMarks {
                 document,

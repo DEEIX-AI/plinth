@@ -133,6 +133,10 @@ pub struct Key {
     pub images: u64,
     /// 代码块是否显示行号。
     pub numbers: bool,
+    /// 正在手写的 ATX 标题首个井号（原文字节位置）。由编辑宿主决定何时确认。
+    pub draft_heading: Option<usize>,
+    /// 代码行中真实制表符的显示列宽，沿用文档的制表位。
+    pub code_tab_width: usize,
     /// Preview viewport height used to scale tall diagrams/math.
     pub tall: f32,
     /// Whether wide elements can scroll independently in this view.
@@ -339,8 +343,135 @@ pub(super) fn build_live_raw(
             .with_preedit_end(live.preedit_end.map(|end| snap(end).saturating_sub(start)))
             .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
             .with_parse_options(parsed.parse_options)
+            .with_typing_rule(live.typing_rule)
             .with_hide_syntax(hide_syntax),
     ))
+}
+
+/// 只替换当前行的标题，保留引用容器、同级段落与其他同名标题。
+fn quoted_heading(
+    block: &mut plinth_markdown::Block,
+    row: std::ops::RangeInclusive<usize>,
+) -> Option<&mut plinth_markdown::Block> {
+    use plinth_markdown::Block;
+    match block {
+        Block::Heading(_, inline) if row.contains(&inline.source) => Some(block),
+        Block::Quote(_, children) => children
+            .iter_mut()
+            .find_map(|child| quoted_heading(child, row.clone())),
+        _ => None,
+    }
+}
+
+/// 只覆盖排版，保持共享解析结果、导出及目录不变。
+#[derive(Default)]
+pub(super) struct DraftHeading {
+    replacement: Option<(usize, plinth_markdown::Block, u64)>,
+    active: bool,
+}
+
+impl DraftHeading {
+    pub(super) fn new(
+        key: Key,
+        input: &LayoutInput<'_>,
+        parsed: &plinth_markdown::Markdown,
+        live: Option<&LiveLeaf>,
+    ) -> Self {
+        use plinth_markdown::Block;
+        let Some(start) = key.draft_heading else {
+            return Self::default();
+        };
+        let Some(rope) = input.rope else {
+            return Self::default();
+        };
+        if rope.get_byte(start) != Some(b'#') {
+            return Self::default();
+        }
+        let line = rope.byte_to_line(start);
+        let row_start = rope.line_to_byte(line);
+        let Some(i) = parsed
+            .ranges
+            .partition_point(|r| r.start <= start)
+            .checked_sub(1)
+        else {
+            return Self::default();
+        };
+        let origin = parsed.ranges[i].start;
+        let quoted = row_start < start;
+        if quoted {
+            if !matches!(parsed.blocks[i], Block::Quote(..)) {
+                return Self::default();
+            }
+        } else if origin != start
+            || !matches!(parsed.blocks[i], Block::Heading(..) | Block::Paragraph(_))
+        {
+            return Self::default();
+        }
+        let row =
+            std::borrow::Cow::<str>::from(rope.byte_slice(start..rope.line_to_byte(line + 1)));
+        let text = row.trim_end_matches(['\r', '\n']);
+        let leaf = live.filter(|l| l.block == i && (start..=start + text.len()).contains(&l.at));
+        let caret = leaf.map(|l| l.at - start);
+        let preedit = (!input.preedit.is_empty()).then_some(input.preedit);
+        let Some(mut block) =
+            plinth_markdown::reveal::draft_heading(text, caret, preedit, parsed.parse_options)
+        else {
+            return Self::default();
+        };
+        if let Some(l) = leaf
+            && let Some(end) = l.preedit_end
+            && let Some(selection) = text.get(l.at - start..end.saturating_sub(start))
+            && let plinth_markdown::Block::Paragraph(inline) = &mut block
+        {
+            inline.hide_preedit_selection(l.at - start, selection);
+        }
+        if quoted {
+            let offset = start - origin;
+            let mut quote = parsed.blocks[i].clone();
+            let Some(target) = quoted_heading(&mut quote, offset..=offset + text.len()) else {
+                return Self::default();
+            };
+            if let Block::Paragraph(inline) = &mut block {
+                inline.source = offset;
+            }
+            *target = block;
+            block = quote;
+        }
+        let hash = plinth_typeset::memo_key(|h| {
+            std::hash::Hash::hash(&("draft_heading", start - origin, &block), h)
+        });
+        Self {
+            replacement: Some((i, block, hash)),
+            active: leaf.is_some(),
+        }
+    }
+
+    // 引用内移到其他段时，仍需为当前段排版组字与行内标记。
+    pub(super) fn at(&self, i: usize) -> bool {
+        self.active
+            && self
+                .replacement
+                .as_ref()
+                .is_some_and(|(index, ..)| *index == i)
+    }
+
+    pub(super) fn block<'a>(
+        &'a self,
+        i: usize,
+        original: &'a plinth_markdown::Block,
+    ) -> &'a plinth_markdown::Block {
+        match &self.replacement {
+            Some((index, block, _)) if *index == i => block,
+            _ => original,
+        }
+    }
+
+    pub(super) fn hash(&self, i: usize, original: u64) -> u64 {
+        match &self.replacement {
+            Some((index, _, hash)) if *index == i => *hash,
+            _ => original,
+        }
+    }
 }
 
 /// 用外部排版条件键刷新测字缓存环境。
@@ -367,6 +498,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.body_weight.hash(h);
         key.text_direction.hash(h);
         key.numbers.hash(h);
+        key.code_tab_width.hash(h);
         key.code_toolbar.hash(h);
         key.code_word_wrap.hash(h);
         key.table_horizontal_scroll.hash(h);
@@ -414,6 +546,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         cell: None,
         preedit: false,
         line_numbers: key.numbers,
+        code_tab_width: key.code_tab_width,
         tall: key.tall,
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
@@ -472,6 +605,7 @@ pub(super) fn build_cx<'a, 'f>(
         cell: None,
         preedit: false,
         line_numbers: key.numbers,
+        code_tab_width: key.code_tab_width,
         tall: key.tall,
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,

@@ -861,6 +861,41 @@ impl Inline {
     }
 }
 
+/// 手写 ATX 标题确认前仍按正文排版。保留语法、行内样式和组字的原文映射。
+pub fn draft_heading(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    options: super::ParseOptions,
+) -> Option<Block> {
+    let prefix = super::enter::atx_heading_prefix_len(text)?;
+    let mut blocks = reveal_blocks_with_options(text, caret, insert, false, options);
+    let Block::Heading(_, mut inline) = blocks.pop()? else {
+        return None;
+    };
+    if !blocks.is_empty() {
+        return None;
+    }
+    for run in &mut inline.runs {
+        run.style.flags |= Style::STRONG;
+    }
+    // 前缀内组字时，候选串应插入井号之间，而非正文前。
+    if let Some((at, preedit)) = caret.zip(insert).filter(|(at, _)| *at < prefix) {
+        return Some(Block::Paragraph(verbatim(text, Some((at, preedit)), Some)));
+    }
+    inline.source = 0;
+    Builder::prepend_prefix(
+        &mut inline,
+        0,
+        &text[..prefix],
+        Style {
+            flags: Style::SYNTAX,
+            link: 0,
+        },
+    );
+    Some(Block::Paragraph(inline))
+}
+
 /// 逐字显示时也在原文位置插入组字。
 fn verbatim(
     text: &str,
@@ -1053,9 +1088,12 @@ impl Out<'_> {
                     let p = piece(i);
                     let p = gap.start + p.start..gap.start + p.end;
                     if plain[p.clone()].trim().is_empty() {
-                        // 光标接触空白段（含段落首尾空格与多行段落行尾空格）时按普通文字保留，
-                        // 确保键入空格、移动光标与拖选空格都有真实宽度。
-                        (touches(&p, caret), Style::default())
+                        // 活动段首尾的空白始终占宽度。否则首次按 End 或点击时，
+                        // 行尾所有空格都映射到最后一个可见字的右边界。
+                        (
+                            p.start == 0 || p.end == plain.len() || touches(&p, caret),
+                            Style::default(),
+                        )
                     } else {
                         (
                             !hide_syntax && touches(&p, caret),

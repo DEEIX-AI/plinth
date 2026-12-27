@@ -1475,3 +1475,98 @@ fn container_exit_returns_to_the_owner_of_tables_and_fences() {
         }
     }
 }
+
+#[test]
+fn markdown_byte_changes_keep_item_enter_independent_of_partial_parse_progress() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        for quote in ["", "> ", "> > "] {
+            for (marker, next, width) in [
+                ("-", "-", 2),
+                ("*", "*", 2),
+                ("+", "+", 2),
+                ("1.", "2.", 3),
+                ("9)", "10)", 3),
+                ("10.", "11.", 4),
+                ("- [x]", "- [ ]", 2),
+            ] {
+                let nl = ending.as_str();
+                let margin = format!("{quote}{}", " ".repeat(width));
+                let start = format!("{quote}{marker} 准备{nl}{}{nl}{margin}", quote.trim_end());
+                let tail = format!("{nl}{quote}{next} 验收{nl}");
+                for extra in 0..=5 {
+                    let prefix = format!("{start}{}", " ".repeat(extra));
+                    check_item_enter_and_paste(&prefix, &tail, &margin, ending);
+                }
+            }
+        }
+    }
+}
+
+fn check_item_enter_and_paste(prefix: &str, tail: &str, margin: &str, ending: LineEnding) {
+    use crate::clipboard::{plan_paste_list, plan_paste_text, prose_spot};
+    let head = format!("{prefix}说明");
+    let rope = Rope::from_str(&format!("{head}{tail}"));
+    let sel = Selection::point(head.chars().count());
+    let nl = ending.as_str();
+    let blank = margin.trim_end();
+    let expected = format!("{head}{nl}{blank}{nl}{margin}");
+    for prior in [Some("说明"), Some("说"), Some(""), None] {
+        let old = format!("{prefix}{}", prior.unwrap_or_default());
+        let snapshot = markdown::parse(&format!("{old}{tail}"));
+        let ctx = match prior {
+            Some("说明") => KeyContext::new(SourceBridge::current(&rope, &snapshot), sel, ending),
+            Some(_) => KeyContext::new(
+                SourceBridge::new(&rope, &snapshot, 2, Some(1)).with_byte_changes(vec![(
+                    old.len(),
+                    0,
+                    head.len() - old.len(),
+                )]),
+                sel,
+                ending,
+            ),
+            None => KeyContext::unparsed(&rope, sel, ending),
+        };
+        let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+            panic!("enter {prior:?} {head:?}");
+        };
+        let tx = plan.into_transaction(&rope, sel);
+        let mut edited = rope.clone();
+        tx.apply(&mut edited);
+        assert_eq!(
+            edited.to_string(),
+            format!("{expected}{tail}"),
+            "{prior:?} {head:?}"
+        );
+        assert_eq!(tx.after, Selection::point(expected.chars().count()));
+
+        let parsed = markdown::parse(&edited.to_string());
+        let (view, fresh) = match prior {
+            Some("说明") => (Some(&parsed), true),
+            Some(_) => (Some(&snapshot), false),
+            None => (None, false),
+        };
+        let spot = prose_spot(&edited, tx.after, view, fresh).unwrap();
+        for input in [
+            "- 甲\n- 乙",
+            "1. 甲\n2. 乙",
+            "- [ ] 甲\n- [x] 乙",
+            "甲\n乙",
+            "甲\n\n乙",
+        ] {
+            let pasted = if let Some(plan) = plan_paste_list(tx.after, &spot, input) {
+                assert_eq!(plan.replace_before, 0);
+                plan.text
+            } else {
+                plan_paste_text(&edited, tx.after, &spot, input, true)
+                    .unwrap_or_else(|| input.to_owned())
+            };
+            // 编辑器最后统一行尾。每一行的前缀必须已由粘贴计划给出。
+            let expected = if input.contains("\n\n") {
+                format!("甲\n{blank}\n{margin}乙")
+            } else {
+                input.replace('\n', &format!("\n{margin}"))
+            };
+            assert_eq!(pasted, expected, "{prior:?} {head:?} {input:?}");
+        }
+    }
+}

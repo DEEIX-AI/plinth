@@ -660,9 +660,6 @@ pub fn plan_enter(
     shift: bool,
     line_ending: LineEnding,
 ) -> Option<EnterPlan> {
-    if leaf.is_some_and(|l| !l.prose) {
-        return None;
-    }
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
@@ -673,6 +670,32 @@ pub fn plan_enter(
     let before = rope.byte_slice(start..from).to_string();
     let rest = line_text(rope, to_line);
     let after = rest[(to - rope.line_to_byte(to_line)).min(rest.len())..].to_owned();
+    // 首行有四格额外缩进时，旧快照可能仍指向代码，或尚未包含这一行。
+    // 在独立行末依据当前原文返回父项；不改写已有代码，也不拆开多行代码。
+    const MIN_ITEM_CODE_INDENT: usize = 2 + 4; // 最短列表前缀加代码缩进
+    if !shift
+        && from == to
+        && selection.is_empty()
+        && after.is_empty()
+        && from == rope.char_to_byte(selection.head.min(chars))
+        && enter::margin_columns(&before).1 >= MIN_ITEM_CODE_INDENT
+        && let Some(margin) = enter::indented_item_margin(
+            &before,
+            lines_above(rope, from_line).iter().map(String::as_str),
+        )
+        && (to_line + 1 >= rope.len_lines()
+            || enter::margin_columns(&line_text(rope, to_line + 1)).1
+                < enter::margin_columns(&margin).1 + 4)
+    {
+        return Some(EnterPlan::after_container(
+            rope.byte_to_char(from),
+            &margin,
+            line_ending == LineEnding::CrLf,
+        ));
+    }
+    if leaf.is_some_and(|l| !l.prose) {
+        return None;
+    }
     if leaf.is_none() {
         if from_line == to_line {
             if let Some((ctx, still_open)) =
@@ -711,6 +734,19 @@ pub fn plan_enter(
         enter::Plan::new(enter::hard_break(&before), Action::LineBreak)
     } else if before.is_empty() && after.is_empty() {
         enter::Plan::paragraph()
+    } else if from_line == 0
+        && from == to
+        && after.is_empty()
+        && enter::quote_prefix_bytes(&before, usize::MAX) == before.len()
+        && let Some(exit) = enter::backspace(&before)
+    {
+        // 文首空引用没有上段需要隔开，保留外层并在原位继续写。
+        let action = if exit.text.is_empty() {
+            Action::ExitBlock
+        } else {
+            Action::ContinueBlock
+        };
+        enter::Plan::new(exit, action)
     } else {
         let next_line = to_line + 1;
         let next = if next_line >= rope.len_lines()
@@ -849,6 +885,21 @@ pub fn plan_list_shift_in(
     outdent: bool,
     line_ending: LineEnding,
 ) -> Option<Option<EditPlan>> {
+    list_shift(rope, selection, leaf, outdent, line_ending).map(|shift| shift.map(|s| s.plan))
+}
+
+struct ListShift {
+    plan: EditPlan,
+    restore: Option<EditPlan>,
+}
+
+fn list_shift(
+    rope: &Rope,
+    selection: Selection,
+    leaf: Option<&LiveLeaf>,
+    outdent: bool,
+    line_ending: LineEnding,
+) -> Option<Option<ListShift>> {
     let crlf = line_ending == LineEnding::CrLf;
     if leaf.is_some_and(|l| !l.prose) {
         return None;
@@ -1239,6 +1290,7 @@ pub fn plan_list_shift_in(
 
     let start = rope.line_to_char(first);
     let end = line_end(rope, last);
+    let mut restore = None;
     let (mut replace, mut insert, after) = if let Some((range, indent)) = single_no_children_edit
         && changes.is_empty()
     {
@@ -1248,6 +1300,17 @@ pub fn plan_list_shift_in(
         let range_len_chars = range_end_chars - range_start_chars;
         let indent_chars = writing::chars_in(&indent, indent.len(), crlf);
         let (a, b) = (start + range_start_chars, start + range_end_chars);
+        // 只有为避免 Setext 歧义而新加的缩进前缀才含换行。
+        // 保存被替换的精确前缀，不推测已有空行是否可以删除。
+        if indent.contains('\n') {
+            restore = Some(EditPlan {
+                replace: a..a + indent_chars,
+                insert: text[range].to_owned(),
+                selection,
+                paste: false,
+                slide: false,
+            });
+        }
         let moved = |c: usize| {
             if c >= b {
                 (c + indent_chars).saturating_sub(range_len_chars)
@@ -1316,12 +1379,15 @@ pub fn plan_list_shift_in(
         }
         replace.end = rope.byte_to_char(end_byte);
     }
-    Some(Some(EditPlan {
-        replace,
-        insert,
-        selection: after,
-        paste: false,
-        slide: false,
+    Some(Some(ListShift {
+        plan: EditPlan {
+            replace,
+            insert,
+            selection: after,
+            paste: false,
+            slide: false,
+        },
+        restore,
     }))
 }
 
@@ -1582,6 +1648,16 @@ pub fn plan_backspace(
             caret: Some(prev),
         });
     }
+    // 只有分隔符左边是结构记号。逐个退掉多输入的空格后，才执行空项退格。
+    if before.ends_with([' ', '\t'])
+        && let Some(list) = plinth_markdown::list_syntax::parse_list_line(&text)
+        && at > list.editing_start()
+        && text[list.editing_start()..at]
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
     let task = enter::backspace_empty_task(before, after);
     let keeps_indent = task.is_some();
     if let Some(edit) = task.or_else(|| enter::backspace(before)) {
@@ -1631,7 +1707,20 @@ pub fn plan_backspace(
             caret: None,
         });
     }
-    if line == 0 || !before.trim().is_empty() {
+    // 正文开头的空格逐字退格。不能交给源码编辑器按缩进列删除，
+    // 也不能让全角空格等正文字符触发跨段合并。
+    if !before.is_empty()
+        && before.bytes().all(|b| b == b' ')
+        && !after.trim().is_empty()
+        && leaf.is_none_or(|l| l.leaf.start <= start)
+    {
+        return Some(BackspaceAction::Replace {
+            range: caret_char - 1..caret_char,
+            insert: String::new(),
+            caret: None,
+        });
+    }
+    if line == 0 || !before.trim_matches([' ', '\t']).is_empty() {
         return None;
     }
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);

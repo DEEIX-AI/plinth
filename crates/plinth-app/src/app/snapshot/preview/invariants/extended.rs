@@ -13,7 +13,8 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
         "[TOC]\n\n",
         "第一段正文内容，包含 **加粗** 与 $R_0$。\n\n",
         "- 列表甲\n",
-        "- 列表乙\n\n",
+        "-    列表乙\n",
+        "-         列表丙\n\n",
         "> 引用内容\n\n",
         "| 列一 | 列二 |\n",
         "|---|---|\n",
@@ -34,6 +35,8 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
     for (name, needle, insert) in [
         ("正文输入", "第一段正文内容", " 同步增量"),
         ("列表输入", "列表甲", " 增量"),
+        ("列表短间距", "列表乙", " 增量"),
+        ("列表长间距", "列表丙", " 增量"),
         ("引用输入", "引用内容", " 续写"),
         ("表格输入", "甲", " 数值"),
     ] {
@@ -58,9 +61,9 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
             .unwrap()
             .as_ref()
             .clone();
-        let full = plinth_preview::markdown::parse_with_line_breaks(
+        let full = plinth_preview::markdown::parse_with_options(
             &doc_text(&app),
-            app.markdown_preserve_line_breaks(),
+            app.markdown_parse_options(),
         );
         assert_eq!(inc, full, "[{name}] 增量解析结果与全文解析存在差异");
     }

@@ -69,7 +69,7 @@ impl Marker<'_> {
             _ => self.bullet.to_owned(),
         };
         let task = if self.task { "[ ] " } else { "" };
-        format!("{bullet}{}{task}", self.gap)
+        format!("{bullet} {task}")
     }
 
     /// 是否为有序列表项。
@@ -427,7 +427,16 @@ pub fn plan<'a>(
     mut above: impl Iterator<Item = &'a str>,
 ) -> Plan {
     let p = parse(before);
-    let empty = p.rest.trim().is_empty() && after.trim().is_empty();
+    // 除了必需的分隔符，用户在正文位置键入的空格也算内容。
+    let empty = p.rest.trim().is_empty()
+        && after.trim().is_empty()
+        && !p.marker.as_ref().is_some_and(|m| {
+            if m.task {
+                p.rest.starts_with(' ')
+            } else {
+                m.gap.starts_with("  ")
+            }
+        });
     // 缩进正文和空项共享容器判断。普通正文、非空列表项无需解析上下文。
     let mut above = above.by_ref().peekable();
     let after_blank = p.marker.is_none()
@@ -585,7 +594,9 @@ pub fn plan<'a>(
 }
 
 mod continuation;
-pub use continuation::{empty_item_paragraph, item_paragraph};
+pub use continuation::{
+    empty_item_paragraph, indented_item_margin, item_paragraph, item_paste_line,
+};
 mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
 
@@ -827,7 +838,7 @@ pub fn backspace_empty_task(before: &str, after: &str) -> Option<Edit> {
 }
 
 /// 若行首为有效的 ATX 标题前缀（最多 3 个前导空格 + 1–6 个 `#` + 至少 1 个空格或制表符），
-/// 返回该前缀的字节长度；裸 `#` / `##`（尚未输入空格）返回 `None`。
+/// 只隐藏一个分隔符，返回可编辑正文的起始字节；裸 `#` / `##`（尚未输入空格）返回 `None`。
 pub fn atx_heading_prefix_len(line: &str) -> Option<usize> {
     let indent = line.bytes().take_while(|&b| b == b' ').count();
     if indent > 3 {
@@ -839,11 +850,7 @@ pub fn atx_heading_prefix_len(line: &str) -> Option<usize> {
         return None;
     }
     let rest = &after_indent[hashes..];
-    let ws = rest
-        .bytes()
-        .take_while(|&b| matches!(b, b' ' | b'\t'))
-        .count();
-    (ws >= 1).then_some(indent + hashes + ws)
+    rest.starts_with([' ', '\t']).then_some(indent + hashes + 1)
 }
 
 /// 返回在光标紧跟块标记（光标前只有标记）时按删除键要做的修改；否则返回 `None`，按普通删除
@@ -859,14 +866,8 @@ pub fn backspace(before: &str) -> Option<Edit> {
         after: 0,
         text,
     };
-    // 标题：行首最多 3 个空格，1 到 6 个 `#`，再是空格。
-    let body = p.rest.trim_start_matches(' ');
-    let level = body.bytes().take_while(|&b| b == b'#').count();
-    if (1..=6).contains(&level)
-        && p.rest.len() - body.len() <= 3
-        && body[level..].starts_with([' ', '\t'])
-        && body[level..].trim().is_empty()
-    {
+    // 标题的额外空白逐字退格。只有紧跟语法分隔符时才移除标题。
+    if atx_heading_prefix_len(p.rest) == Some(p.rest.len()) {
         return Some(replace(p.rest.len(), String::new()));
     }
     if !p.rest.is_empty() {

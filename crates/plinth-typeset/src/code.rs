@@ -327,6 +327,7 @@ impl Cx<'_, '_> {
             row.size.to_bits().hash(h);
             row.line_h.to_bits().hash(h);
             self.style.code_letter_spacing.to_bits().hash(h);
+            self.code_tab_width.hash(h);
         });
         if let Some((piece, next)) = self.memo.get_line(key) {
             *state = next;
@@ -351,7 +352,8 @@ impl Cx<'_, '_> {
         row: Row,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let chars: Vec<char> = line
+        // 用空白字形测量 Tab，始终保留一个字宽和两个光标边界。
+        let mut chars: Vec<char> = line
             .chars()
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
@@ -454,6 +456,29 @@ impl Cx<'_, '_> {
                 *w = (*w + extra).max(0.5);
             }
         }
+        if line.contains('\t') {
+            use unicode_width::UnicodeWidthStr;
+            // 制表位由逻辑列决定。回退字体的汉字未必恰好宽两格，须减去实际排出的
+            // 字宽，避免每遇到一个汉字就多积累一份偏差。每个 Tab 重新对齐一次。
+            let width = self.code_tab_width.max(1);
+            let space = self
+                .fonts
+                .advance_faux(FontKind::Mono, Faux::default(), size, ' ');
+            let step = (space + self.style.code_letter_spacing * size).max(0.5) * width as f32;
+            let mut start = 0;
+            let mut used = 0.0;
+            for (i, (byte, c)) in line.char_indices().enumerate() {
+                if c == '\t' {
+                    let stop = (line[start..byte].width() / width + 1) as f32 * step;
+                    widths[i] = (stop - used).max(0.5);
+                    chars[i] = c;
+                    start = byte + 1;
+                    used = 0.0;
+                } else {
+                    used += widths[i];
+                }
+            }
+        }
         for (i, &c) in chars.iter().enumerate() {
             let w = widths[i];
             if pen + w > row.room && pen > 0.0 {
@@ -471,7 +496,7 @@ impl Cx<'_, '_> {
             }
             byte += c.len_utf8() as u32;
             run.4 = Some(styles[i]);
-            run.0.push(c);
+            run.0.push(if c == '\t' { ' ' } else { c });
             run.1.push(w);
             self.text.push(c);
             self.chars += 1;

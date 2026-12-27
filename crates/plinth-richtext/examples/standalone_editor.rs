@@ -97,6 +97,8 @@ impl StandaloneHost {
             background: Color::hex(0xffffff),
             images: 0,
             numbers: false,
+            draft_heading: None,
+            code_tab_width: 4,
             tall: 400.0,
             horizontal_scroll: true,
             code_toolbar: false,

@@ -496,6 +496,7 @@ fn stale_mid_char_leaf_bounds_do_not_panic_during_slicing_or_navigation() {
         at: mid_cjk,
         preedit_end: None,
         edge: None,
+        typing_rule: false,
     };
 
     // snap_in_leaf / plan_delete / plan_backspace / visible_position 均不应因非字符边界切片 panic。
@@ -513,4 +514,26 @@ fn stale_mid_char_leaf_bounds_do_not_panic_during_slicing_or_navigation() {
     let vis_back = crate::visible_position(&bridge, None, 2, false, 0);
     assert!(vis_back <= rope.len_chars());
     assert!(crate::mapping::fenced_lines(&rope, mid_cjk..mid_emoji).is_none());
+}
+
+#[test]
+fn pending_marks_expire_on_document_revision_or_selection_changes() {
+    for (doc, revision, selection) in [
+        (2, 4, Selection::point(7)),
+        (1, 5, Selection::point(7)),
+        (1, 4, Selection::point(8)),
+        (1, 4, Selection::new(8, 7)),
+    ] {
+        let mut state = SeamlessState::default();
+        state.toggle_pending(1, 4, 7, "**");
+        assert_eq!(state.toggle_pending(1, 4, 7, "~~"), &["**", "~~"]);
+        state.prune(1, 4, Selection::point(7));
+        assert_eq!(state.active_pending(1, 4, 7), &["**", "~~"]);
+        state.prune(doc, revision, selection);
+        assert!(state.active_pending(1, 4, 7).is_empty());
+        assert_eq!(
+            state.toggle_pending(doc, revision, selection.head, "*"),
+            &["*"]
+        );
+    }
 }

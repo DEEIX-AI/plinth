@@ -512,6 +512,15 @@ pub fn plan_table_header_enter_rule(
 /// 在行内格式或配对符号的边缘，返回 Tab / Shift+Tab 的目标字符位置。
 /// 调用方先判断编辑模式、选区以及表格、列表等优先于行内跳出的按键规则。
 pub fn inline_tab_target(rope: &Rope, caret: usize, reverse: bool) -> Option<usize> {
+    inline_tab_target_with_options(rope, caret, reverse, Default::default())
+}
+
+pub(crate) fn inline_tab_target_with_options(
+    rope: &Rope,
+    caret: usize,
+    reverse: bool,
+    opts: plinth_markdown::ParseOptions,
+) -> Option<usize> {
     if caret > rope.len_chars() {
         return None;
     }
@@ -552,23 +561,52 @@ pub fn inline_tab_target(rope: &Rope, caret: usize, reverse: bool) -> Option<usi
     let (before, after) = line.split_at(col_byte);
 
     if !reverse {
-        if let Some(rest) = after.strip_prefix("](")
-            && before.contains('[')
-            && let Some(close) = rest.find(')')
-        {
-            Some(caret + 2 + rest[..=close].chars().count())
-        } else {
-            PAIRS
+        // 仅在链接文字的右边界解析本行。地址内的括号、转义和标题均由 Markdown 决定。
+        if after.starts_with("](") && before.contains('[') {
+            let syntax = plinth_markdown::syntax::inspect_inline_syntax(line, opts);
+            let end = syntax
+                .links
                 .iter()
-                .find(|&&(open, close)| after.starts_with(close) && before.contains(open))
-                .map(|&(_, close)| caret + close.chars().count())
+                .find(|link| link.editable && link.suffix.start == col_byte)
+                .map(|link| link.full.end)
+                .or_else(|| {
+                    syntax
+                        .images
+                        .iter()
+                        .find(|image| image.full.contains(&col_byte))
+                        .map(|image| image.full.end)
+                });
+            if let Some(end) = end {
+                return Some(line_start + line[..end].chars().count());
+            }
         }
+        PAIRS
+            .iter()
+            .find(|&&(open, close)| after.starts_with(close) && before.contains(open))
+            .map(|&(_, close)| caret + close.chars().count())
     } else {
         PAIRS
             .iter()
             .find(|&&(open, close)| before.ends_with(open) && after.contains(close))
             .map(|&(open, _)| caret.saturating_sub(open.chars().count()))
     }
+}
+
+// 补对、越过右侧符号和删除空对必须使用同一套编辑范围与符号集合。
+fn inline_pair_caret(
+    rope: &Rope,
+    selection: Selection,
+    leaf: Option<&LiveLeaf>,
+    enabled: bool,
+) -> Option<usize> {
+    if !enabled || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+        return None;
+    }
+    Some(selection.head.min(rope.len_chars()))
+}
+
+fn is_inline_delimiter(ch: char) -> bool {
+    matches!(ch, '*' | '_' | '`' | '~' | '$')
 }
 
 /// 可选（B-05）：行内成对定界符（`*` / `_` / `` ` `` / `~` / `$`）自动补全右侧定界符的两段式事务。
@@ -582,14 +620,10 @@ pub fn plan_inline_pair_rule(
     ch: char,
     enabled: bool,
 ) -> Option<InputRulePlan> {
-    if !enabled
-        || !selection.is_empty()
-        || !matches!(ch, '*' | '_' | '`' | '~' | '$')
-        || leaf.is_some_and(|l| !l.prose && !l.table)
-    {
+    let caret_char = inline_pair_caret(rope, selection, leaf, enabled)?;
+    if !is_inline_delimiter(ch) {
         return None;
     }
-    let caret_char = selection.head.min(rope.len_chars());
     if caret_char > 0 {
         let prev = rope.char(caret_char - 1);
         if prev == '\\' || (ch == '_' && prev.is_alphanumeric()) {
@@ -632,14 +666,10 @@ pub fn plan_inline_pair_skip(
     ch: char,
     enabled: bool,
 ) -> Option<Selection> {
-    if !enabled
-        || !selection.is_empty()
-        || !matches!(ch, '*' | '_' | '`' | '~' | '$')
-        || leaf.is_some_and(|l| !l.prose && !l.table)
-    {
+    let caret_char = inline_pair_caret(rope, selection, leaf, enabled)?;
+    if !is_inline_delimiter(ch) {
         return None;
     }
-    let caret_char = selection.head.min(rope.len_chars());
     if caret_char < rope.len_chars() && rope.char(caret_char) == ch {
         Some(Selection::point(caret_char + 1))
     } else {
@@ -654,16 +684,13 @@ pub fn plan_inline_pair_backspace(
     leaf: Option<&LiveLeaf>,
     enabled: bool,
 ) -> Option<Transaction> {
-    if !enabled || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
-        return None;
-    }
-    let caret_char = selection.head.min(rope.len_chars());
+    let caret_char = inline_pair_caret(rope, selection, leaf, enabled)?;
     if caret_char == 0 || caret_char >= rope.len_chars() {
         return None;
     }
     let open = rope.char(caret_char - 1);
     let close = rope.char(caret_char);
-    if open != close || !matches!(open, '*' | '_' | '`' | '~' | '$') {
+    if open != close || !is_inline_delimiter(open) {
         return None;
     }
     if caret_char >= 2 && rope.char(caret_char - 2) == '\\' {
@@ -763,6 +790,28 @@ mod tests {
         assert_eq!(inline_tab_target(&rope, 6, true), None);
         let link = Rope::from_str("[这里](笔记.md)");
         assert_eq!(inline_tab_target(&link, 3, false), Some(link.len_chars()));
+    }
+
+    #[test]
+    fn inline_tab_target_uses_only_the_current_link_span() {
+        for link in [
+            "[中](文(一).md)",
+            r"[中](文\)稿.md)",
+            r#"[中](a.md "注)释")"#,
+            "[中](<文)稿.md>)",
+            "[中]()",
+            "![中](图(一).png)",
+            "[**中**](a(b(c)))",
+        ] {
+            let prefix = "上文\r\n> [甲](一) 👩‍💻 ";
+            let text = format!("{prefix}{link} 后[乙](二)");
+            let at = prefix.chars().count() + link.split_once("](").unwrap().0.chars().count();
+            assert_eq!(
+                inline_tab_target(&Rope::from_str(&text), at, false),
+                Some(prefix.chars().count() + link.chars().count()),
+                "{link}"
+            );
+        }
     }
 
     #[test]

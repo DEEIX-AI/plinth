@@ -12,7 +12,7 @@ use std::ops::Range;
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_markdown::{
     self as markdown, Block, Markdown, cells, clipboard, enter, format, from_html::from_html,
-    reveal,
+    list_syntax, reveal,
 };
 use ropey::Rope;
 
@@ -33,11 +33,21 @@ pub struct PasteSpot {
     pub after: String,
     /// 上一行是否为空行（或当前就是首行）。
     pub blank_above: bool,
-    /// 空白行已经是列表项内独立的说明段，保留其容器前缀。
+    /// 空白行是列表项内的说明段或显式硬换行，保留其容器前缀。
     pub item_paragraph: bool,
 }
 
 impl PasteSpot {
+    /// 光标前只有容器前缀。硬换行后的引用没有分隔空行，仍要逐行续上。
+    fn margin(&self) -> Option<&str> {
+        if !self.after.trim().is_empty() {
+            return None;
+        }
+        let (quote, indent) = enter::margins(&self.before);
+        (self.item_paragraph || (quote > 0 && quote + indent == self.before.len()))
+            .then_some(&self.before)
+    }
+
     /// 在当前位置插入块级 Markdown（如表格、多块 HTML）时补足前后空行分隔。
     pub fn block(&self, text: &str, continue_after: bool) -> String {
         let lead = if !self.before.trim().is_empty() {
@@ -98,7 +108,7 @@ pub fn prose_spot(
         && !before.is_empty()
         && after.trim().is_empty()
         && before.trim_matches([' ', '\t', '>']).is_empty()
-        && enter::empty_item_paragraph(
+        && enter::item_paste_line(
             &before,
             crate::commands::lines_above(rope, line)
                 .iter()
@@ -190,11 +200,13 @@ pub fn operation_range(
         } else {
             clipboard::include_hidden_markers(text, part, relative_caret(base, text.len()), options)
         };
-        if let Some(marker) = enter::list_prefix(text)
-            && expanded.start <= marker.end
+        // 前缀后的空格可单独选中。解析落后时也不能把纯空白选区扩到列表标记。
+        if let Some(list) = markdown::list_syntax::parse_list_line(text)
+            && expanded.start <= list.editing_start()
+            && !list.rest.trim().is_empty()
             && expanded.end >= text.trim_end().len()
         {
-            expanded.start = expanded.start.min(marker.start);
+            expanded.start = expanded.start.min(list.marker_start);
         }
         start = start.min(base + expanded.start);
         end = end.max(base + expanded.end);
@@ -219,8 +231,8 @@ pub fn preserve_single_line_list_prefix(
         return range;
     }
     let text = line_text(rope, line);
-    if let Some(marker) = enter::list_prefix(&text) {
-        let marker_end = rope.byte_to_char(rope.line_to_byte(line) + marker.end);
+    if let Some(list) = markdown::list_syntax::parse_list_line(&text) {
+        let marker_end = rope.byte_to_char(rope.line_to_byte(line) + list.editing_start());
         if from >= marker_end && range.start < marker_end {
             range.start = marker_end.min(range.end);
         }
@@ -356,6 +368,56 @@ pub fn plan_paste_text(
 ) -> Option<String> {
     plan_paste_url(rope, selection, content)
         .or_else(|| plan_paste_tsv(selection, spot, content, live))
+        .or_else(|| {
+            if !live || !selection.is_empty() || !content.contains(['\r', '\n']) {
+                return None;
+            }
+            if let Some(margin) = spot.margin() {
+                return Some(paste_in_container(content, margin));
+            }
+            // 空项接收正文只使用一次原标记，续行按内容列缩进，任务框不计入列宽。
+            let item = enter::parse(&spot.before);
+            item.marker.as_ref()?;
+            if !item.rest.is_empty() || !spot.after.trim().is_empty() {
+                return None;
+            }
+            let margin = format!("{}{}", item.quote, enter::list_continuation(&item));
+            Some(paste_in_container(content, &margin))
+        })
+}
+
+/// 仅在独占空行且后面还有正文时补闭围栏。已有闭围栏时保留原文。
+pub fn plan_paste_fence_opener(
+    rope: &Rope,
+    selection: Selection,
+    spot: &PasteSpot,
+    content: &str,
+) -> Option<crate::EditPlan> {
+    if !selection.is_empty()
+        || !spot.before.is_empty()
+        || !matches!(spot.after.as_str(), "\n" | "\r\n")
+        || !content.starts_with(['`', '~'])
+        || content.contains(['\r', '\n'])
+    {
+        return None;
+    }
+    let row = rope.try_char_to_line(selection.head).ok()?;
+    let mut below = rope
+        .lines_at(row + 1)
+        .map(Cow::<str>::from)
+        .skip_while(|line| line.trim().is_empty())
+        .peekable();
+    below.peek()?;
+    let enter::Fence::Open { tail, .. } = enter::fence_lazy(content, "", below)? else {
+        return None;
+    };
+    Some(crate::EditPlan {
+        replace: selection.range(),
+        insert: format!("{content}{tail}"),
+        selection: Selection::point(selection.head + content.chars().count()),
+        paste: true,
+        slide: false,
+    })
 }
 
 /// Planned replacement for pasting structured Markdown content (e.g., dedented lists).
@@ -430,34 +492,92 @@ pub(crate) fn continue_with_margin(text: &str, margin: &str) -> String {
         .replace('\n', &format!("\n{margin}"))
 }
 
+// 空行保留引用深度，但不写入段落缩进或行尾空格。围栏内仍使用逐字保留的版本。
+fn paste_in_container(text: &str, margin: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines = normalized.split('\n');
+    let mut result = lines.next().unwrap_or_default().to_owned();
+    for line in lines {
+        result.push('\n');
+        result.push_str(if line.is_empty() {
+            margin.trim_end()
+        } else {
+            margin
+        });
+        result.push_str(line);
+    }
+    result
+}
+
+/// 空有序项接收列表时，沿用目标序号和分隔符。复选框属于粘贴内容，
+/// 子项跟随父项标记的宽度变化，不把嵌套序号当成同级序号。
+fn ordered_paste(target: &list_syntax::ParsedListLine<'_>, text: &str) -> Option<String> {
+    use std::fmt::Write;
+    let mut number = target.number()?;
+    let delimiter = char::from(target.delimiter_byte());
+    let mut result = String::new();
+    let mut columns = None;
+    for (i, line) in text.split('\n').enumerate() {
+        let line = line.trim_end_matches('\r');
+        if i > 0 {
+            result.push('\n');
+        }
+        if line.trim().is_empty() {
+            result.push_str(line);
+        } else if line.starts_with([' ', '\t']) {
+            let (old, new) = columns?;
+            if enter::margin_columns(line).1 < old {
+                return None;
+            }
+            result.push_str(&" ".repeat(new));
+            result.push_str(&list_syntax::strip_columns(line, old));
+        } else {
+            let marker = list_syntax::parse_list_line_no_quote(line)?;
+            if number > 999_999_999 {
+                return None;
+            }
+            let start = result.len();
+            write!(result, "{number}{delimiter}").ok()?;
+            result.push_str(&line[marker.bullet.len()..]);
+            let new = list_syntax::parse_list_line_no_quote(&result[start..])?;
+            columns = Some((marker.content_col(), new.content_col()));
+            number += 1;
+        }
+    }
+    Some(result)
+}
+
 /// Preserve relative nesting at the insertion point, stripping only clipboard indentation.
 pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) -> Option<PastePlan> {
     if !selection.is_empty() || !spot.after.trim().is_empty() || !is_markdown_list_block(content) {
         return None;
     }
     let normalized = dedent_common_indent(content);
-    if spot.item_paragraph {
+    if let Some(margin) = spot.margin() {
         return Some(PastePlan {
             replace_before: 0,
-            text: continue_with_margin(&normalized, &spot.before),
+            text: paste_in_container(&normalized, margin),
         });
     }
-    let whitespace_only_before = spot.before.trim().is_empty() && !spot.before.is_empty();
-    let empty_marker_before = enter::list_prefix(&spot.before).is_some_and(|m| {
-        spot.before[m.end..].trim().is_empty()
-            && (spot.blank_above || enter::margins(&spot.before).1 == 0)
-    });
-    if whitespace_only_before || empty_marker_before {
-        let replace_before = spot.before.len();
-        let needs_leading_newline =
-            whitespace_only_before && !spot.blank_above && !normalized.starts_with('\n');
+    if let Some(marker) = list_syntax::parse_list_line(&spot.before)
+        && marker.rest.trim().is_empty()
+    {
+        let margin = &spot.before[..marker.marker_start];
+        let body = ordered_paste(&marker, &normalized).unwrap_or(normalized);
+        return Some(PastePlan {
+            replace_before: spot.before.len() - marker.marker_start,
+            text: paste_in_container(&body, margin),
+        });
+    }
+    if spot.before.trim().is_empty() && !spot.before.is_empty() {
+        let needs_leading_newline = !spot.blank_above && !normalized.starts_with('\n');
         let text = if needs_leading_newline {
             format!("\n{normalized}")
         } else {
             normalized
         };
         return Some(PastePlan {
-            replace_before,
+            replace_before: spot.before.len(),
             text,
         });
     }
@@ -519,20 +639,8 @@ pub fn plan_paste_html_action(
             .next_back()
             .is_some_and(|line| line.starts_with('|') && line.ends_with('|'))
         && matches!(markdown::parse(body).blocks.last(), Some(Block::Table(..)));
-    if spot.item_paragraph && is_markdown_list_block(body) {
-        return plan_paste_list(Selection::point(0), spot, body);
-    }
-    if spot.before.trim().is_empty() && !spot.before.is_empty() && is_markdown_list_block(body) {
-        let normalized = dedent_common_indent(&converted.text);
-        let text = if spot.blank_above {
-            normalized
-        } else {
-            format!("\n{normalized}")
-        };
-        return Some(PastePlan {
-            replace_before: spot.before.len(),
-            text,
-        });
+    if let Some(plan) = plan_paste_list(Selection::point(0), spot, body) {
+        return Some(plan);
     }
     Some(PastePlan {
         replace_before: 0,
@@ -779,31 +887,34 @@ fn selection_renumber_changes(
         below.push(line_text(rope, line));
     }
 
-    let raw_changes = if suffix_standalone {
-        let edited_anchor = (!inserted.is_empty())
-            .then(|| inserted.lines().rfind(|l| !l.trim().is_empty()))
-            .flatten();
-        if let Some(anchor) = edited_anchor {
-            if is_ordered_line(anchor) {
-                enter::renumber(anchor, below.iter().map(String::as_str))
-            } else {
-                Vec::new()
-            }
-        } else {
-            ordered_line_anchor(rope, first_line, last_line, b_byte, &below)
-        }
+    // 空项接收整棵子树时，最后一行可能是子项、代码或引用空行。
+    // 只从替换进来的最后一个同层项继续编号，不能沿用子项的序号。
+    let replaced_level = list_syntax::parse_list_line(&first_raw)
+        .filter(|m| {
+            first_line == last_line
+                && m.is_ordered()
+                && m.rest.is_empty()
+                && prefix.len() == m.marker_start
+                && suffix.is_empty()
+        })
+        .and_then(|_| enter::list_level(&first_raw));
+    let merged;
+    let edited = if suffix_standalone {
+        inserted
     } else {
-        let merged = format!("{prefix}{inserted}{suffix}");
-        let anchor = merged.lines().rfind(|l| !l.trim().is_empty());
-        if let Some(anchor) = anchor {
-            if is_ordered_line(anchor) {
-                enter::renumber(anchor, below.iter().map(String::as_str))
-            } else {
-                Vec::new()
-            }
-        } else {
-            ordered_line_anchor(rope, first_line, last_line, b_byte, &below)
+        merged = format!("{prefix}{inserted}{suffix}");
+        &merged
+    };
+    let anchor = edited.lines().rfind(|line| {
+        !line.trim().is_empty()
+            && replaced_level.is_none_or(|level| enter::list_level(line) == Some(level))
+    });
+    let raw_changes = match anchor {
+        Some(line) if is_ordered_line(line) => {
+            enter::renumber(line, below.iter().map(String::as_str))
         }
+        Some(_) => Vec::new(),
+        None => ordered_line_anchor(rope, first_line, last_line, b_byte, &below),
     };
 
     raw_changes
@@ -890,6 +1001,31 @@ fn escape_markdown_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_list_selection_preserves_unselected_spaces_and_marker() {
+        for marker in ["- ", "12. ", "- [x] "] {
+            for suffix in ["  ", "  甲"] {
+                let text = format!("{marker}{suffix}");
+                let rope = Rope::from_str(&text);
+                let parsed = markdown::parse(&text);
+                let end = rope.len_chars();
+                for fresh in [true, false] {
+                    let select = |start| {
+                        let sel = Selection::new(end, start);
+                        let range = operation_range(&rope, sel, Some(&parsed), fresh, None);
+                        let replace =
+                            preserve_single_line_list_prefix(&rope, sel, range.clone(), "乙");
+                        assert_eq!(replace, start..end, "{text:?} fresh={fresh}");
+                        range
+                    };
+                    assert_eq!(select(end - 1), end - 1..end);
+                    let full = select(marker.len());
+                    assert_eq!(full.start, if suffix == "  " { marker.len() } else { 0 });
+                }
+            }
+        }
+    }
 
     #[test]
     fn operation_range_expands_single_line_markers_when_parse_is_stale() {

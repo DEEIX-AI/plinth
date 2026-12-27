@@ -17,7 +17,72 @@ LIBS = {
             mod line_boundaries {
                 #[test] fn hard_break() { std::fs::File::create_new("ran-boundary").unwrap(); }
             }
-            mod replay { #[test] fn replay_one() {} }
+            mod replay {
+                mod containers {
+                    #[test] fn deleting_task_separator_keeps_the_outer_bullet() {}
+                    #[test] fn typed_item_paragraphs_keep_siblings_and_pasted_structure() {}
+                    #[test] fn existing_item_paragraphs_keep_the_parent_content_column() {}
+                    #[test] fn quote_depth_and_siblings_survive_replacing_an_empty_item() {}
+                    #[test] fn hard_break_keeps_both_pasted_items_inside_the_quote() {}
+                    #[test] fn saved_quote_retains_two_ordered_items_and_their_original_children() {}
+                }
+                #[test] fn replay_one() {}
+                mod headings {
+                    mod quoted {
+                        #[test] fn arrows_keep_the_quoted_draft_while_composing_in_another_leaf() {}
+                        #[test] fn empty_quote_exits_one_level_and_keeps_handwritten_gaps() {}
+                        #[test] fn quote_backspace_only_retracts_the_typed_separator() {}
+                        #[test] fn quoted_heading_burst_and_composition_preserve_siblings() {}
+                        #[test] fn quoted_heading_waits_for_enter_and_leaves_no_trailing_quote() {}
+                    }
+                    #[test] fn saving_keeps_the_draft_but_reopening_shows_a_heading() {}
+                    #[test] fn hand_typed_heading_stays_at_body_size_through_composition() {}
+                    #[test] fn split_and_undo_restore_both_draft_and_caret() {}
+                }
+                mod inline {
+                    mod visual {
+                        #[test] fn heading_list_and_tab_inside_a_pasted_fence_are_code() {}
+                        #[test] fn inline_code_expands_on_click_without_changing_the_hit() {}
+                        #[test] fn inline_style_stays_inside_delimiters_when_reentering() {}
+                        #[test] fn marker_retraction_and_decimal_to_list_leave_normal_prose() {}
+                        #[test] fn rule_preview_tracks_typing_without_jumping() {}
+                        #[test] fn saved_draft_confirms_and_supports_reentry_from_the_next_line() {}
+                        #[test] fn select_all_after_typing_expands_from_block_to_document() {}
+                        #[test] fn typed_prefixes_keep_tags_breaks_and_reversible_indents() {}
+                    }
+                    #[test] fn typed_delimiters_close_once_and_reenter_at_the_inner_edge() {}
+                    #[test] fn pasted_code_and_typed_pairs_keep_following_text_outside() {}
+                    #[test] fn tab_exits_the_entire_link_before_typing() {}
+                }
+                mod markers {
+                    #[test] fn clicking_an_existing_rule_keeps_following_prose_in_place() {}
+                    #[test] fn rule_fourth_dash_and_backspace_keep_the_same_row() {}
+                    mod fences {
+                        #[test] fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {}
+                        #[test] fn paired_paste_in_the_middle_undoes_in_one_step() {}
+                        #[test] fn paste_leaves_existing_fences_tables_and_literal_text_alone() {}
+                        #[test] fn paste_then_click_away_keeps_following_text_outside_code() {}
+                        #[test] fn pasted_opener_then_enter_closes_before_existing_prose() {}
+                        #[test] fn source_mode_pastes_an_opener_literally() {}
+                    }
+                    mod line_end {
+                        #[test] fn click_at_right_edge_of_inactive_row_reaches_its_trailing_space() {}
+                        #[test] fn newly_opened_trailing_space_precedes_typed_bold_and_pasted_code() {}
+                    }
+                    #[test] fn task_pasted_brackets_need_a_separator_before_conversion() {}
+                    #[test] fn task_typing_and_backspace_edit_literal_brackets() {}
+                    #[test] fn task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings() {}
+                    #[test] fn task_history_branch_at_the_same_position_cannot_reuse_confirmation() {}
+                    #[test] fn list_enter_preserves_previous_body_and_resets_separator() {}
+                    #[test] fn first_character_in_an_empty_note_survives_a_slow_initial_parse() {}
+                }
+                mod tabs {
+                    #[test] fn outdent_reverses_only_the_separator_added_by_tab() {}
+                    #[test] fn code_tabs_follow_document_stops_without_expanding_source() {}
+                    #[test] fn seeded_indent_edits_preserve_neighbors_and_caret() {}
+                    #[test] fn typed_indent_survives_focus_changes_and_reopen() {}
+                }
+            }
             mod writing_latency {
                 #[test] fn ime_caret_matches_the_settled_frame() {}
                 #[test] #[ignore] fn long_document_ime_latency() {
@@ -31,9 +96,29 @@ LIBS = {
         }}}
     """,
     "plinth-editor": "#[test] fn markdown_byte_steps() {}",
-    "plinth-markdown": "#[test] fn image_source_window_wiki() {}",
+    "plinth-typeset": """
+        mod code { mod tests {
+            #[test] fn inline_code_only_takes_space_for_visible_delimiters() {}
+        }}
+    """,
+    "plinth-markdown": """
+        #[test] fn image_source_window_wiki() {}
+        #[test] fn body_rules_after_front_matter_survive_incremental_edits() {}
+        #[test] fn body_rules_inside_and_outside_quotes_are_never_metadata() {}
+        #[test] fn body_rules_keep_search_hits_at_source_lines() {}
+    """,
+    "plinth-preview": """
+        #[test] fn body_rules_after_a_header_are_exported_as_markdown_content() {}
+        #[test] fn body_rules_opened_with_a_blank_line_keep_fields_in_the_body() {
+            std::fs::File::create_new("ran-export").unwrap();
+        }
+    """,
     "plinth-richtext": """
         #[test] fn navigation_window_tracks_edits() {}
+        #[test] fn navigation_window_clears_position_bound_state_but_keeps_table_edits() {}
+        #[test] fn pending_marks_expire_on_document_revision_or_selection_changes() {}
+        #[test] fn inline_pair_supports_underscore_with_word_guard_and_backspace_pair_delete() {}
+        #[test] fn inline_tab_target_uses_only_the_current_link_span() {}
         #[test] fn ordinary_typing_without_parse_skips_scans() {}
     """,
 }
@@ -62,6 +147,7 @@ class MarkdownCheckTests(unittest.TestCase):
 
     def check_script(self, source, mode="--quick"):
         (self.app / "src/lib.rs").write_text(source)
+        (self.app.parent / "plinth-preview/ran-export").unlink(missing_ok=True)
         for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new"):
             (self.app / marker).unlink(missing_ok=True)
         return subprocess.run(
@@ -75,6 +161,41 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertIn("preview::replay::", result.stdout)
         self.assertFalse((self.app / "ran-edit").exists())
 
+    def test_missing_replay_subgroup_fails_even_with_other_replays(self):
+        result = self.check_script(LIBS["plinth-app"].replace("mod tabs", "mod renamed"))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("preview::replay::tabs::", result.stdout)
+        self.assertFalse((self.app / "ran-edit").exists())
+
+    def test_ci_reports_missing_visual_quote_and_fence_checks_together(self):
+        cases = (
+            "clicking_an_existing_rule_keeps_following_prose_in_place",
+            "rule_fourth_dash_and_backspace_keep_the_same_row",
+            "rule_preview_tracks_typing_without_jumping",
+            "typed_indent_survives_focus_changes_and_reopen",
+            "inline_style_stays_inside_delimiters_when_reentering",
+            "inline_code_expands_on_click_without_changing_the_hit",
+            "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
+            "paste_then_click_away_keeps_following_text_outside_code",
+        )
+        source = LIBS["plinth-app"]
+        for case in cases:
+            source = source.replace(f"fn {case}", f"#[ignore] fn {case}")
+        result = self.check_script(source, "--check-groups")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        for case in cases:
+            self.assertIn(case, result.stdout)
+
+    def test_missing_export_case_fails_even_with_other_body_rules(self):
+        lib = self.app.parent / "plinth-preview/src/lib.rs"
+        self.addCleanup(lib.write_text, LIBS["plinth-preview"])
+        name = "body_rules_opened_with_a_blank_line_keep_fields_in_the_body"
+        lib.write_text(LIBS["plinth-preview"].replace(name, f"{name}_extra"))
+        result = self.check_script(LIBS["plinth-app"])
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(name, result.stdout)
+        self.assertFalse((self.app / "ran-edit").exists())
+
     def test_reports_all_misspelled_filters(self):
         original = self.script.read_bytes()
         self.addCleanup(self.script.write_bytes, original)
@@ -86,11 +207,18 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertIn("navigation_wndow_", result.stdout)
         self.assertFalse((self.app / "ran-edit").exists())
 
-    def test_only_ignored_tests_do_not_count(self):
-        source = LIBS["plinth-app"].replace("fn replay_one", "#[ignore] fn replay_one")
-        result = self.check_script(source)
+    def test_ci_lists_without_running_tests(self):
+        result = self.check_script(LIBS["plinth-app"], "--check-groups")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.app / "ran-edit").exists())
+        self.assertFalse((self.app.parent / "plinth-preview/ran-export").exists())
+
+    def test_ignored_required_case_does_not_count(self):
+        name = "quote_depth_and_siblings_survive_replacing_an_empty_item"
+        source = LIBS["plinth-app"].replace(f"fn {name}", f"#[ignore] fn {name}")
+        result = self.check_script(source, "--check-groups")
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("preview::replay::", result.stdout)
+        self.assertIn(name, result.stdout)
         self.assertFalse((self.app / "ran-edit").exists())
 
     def test_new_tests_run_alongside_ignored_tests(self):
@@ -102,6 +230,7 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(source)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.app / "ran-new").exists())
+        self.assertTrue((self.app.parent / "plinth-preview/ran-export").exists())
         self.assertTrue((self.app / "ran-edit").exists())
         self.assertTrue((self.app / "ran-boundary").exists())
         self.assertFalse((self.app / "ran-latency").exists())

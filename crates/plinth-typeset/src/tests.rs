@@ -119,6 +119,7 @@ pub(super) fn draw_typeset(
         cell: None,
         preedit: false,
         line_numbers: false,
+        code_tab_width: 4,
         tall: f32::INFINITY,
         horizontal_scroll: true,
         repeat: 0,
@@ -1100,6 +1101,91 @@ fn body_rhythm_follows_the_same_metrics_in_lists_quotes_and_paragraphs() {
             assert!((laid.blank_slots()[0].origin().unwrap().1 - line).abs() < 0.01);
         });
     }
+}
+
+#[test]
+fn quote_body_start_stays_aligned_while_the_marker_remains_editable() {
+    for prefix in ["> ", "> > "] {
+        let text = format!("{prefix}中文");
+        let start = prefix.len();
+        for at in [0, start - 1, start, text.len()] {
+            let raw = Raw::new(
+                text.as_str().into(),
+                start..text.len(),
+                text.len(),
+                at,
+                true,
+                None,
+            );
+            let shown = raw::reveal(&raw);
+            let [Block::Paragraph(inline)] = shown.blocks.as_slice() else {
+                panic!("expected quoted paragraph");
+            };
+            assert_eq!(inline.text, if at < start { text.as_str() } else { "中文" });
+            assert_eq!(
+                inline.char_source_of(inline.text.find('中').unwrap()),
+                Some(start)
+            );
+        }
+    }
+}
+
+#[test]
+fn active_rule_centers_the_stroke_in_a_text_row_only_while_editing() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.hr_height = 2.5;
+    draw_typeset(&(), 0., &style, |cx, env| {
+        let body = cx.body_line();
+        let line = body.height();
+        for source in ["---", "***", "___"] {
+            let parsed = plinth_markdown::parse(source);
+            let rule = &parsed.blocks[0];
+            assert!(matches!(rule, Block::Rule(_)));
+            let raw = Raw::new(Arc::from(source), 0..3, 3, 3, false, None);
+            let typed = raw.clone().with_typing_rule(true);
+            for (state, height, typing) in [
+                (None, style.hr_height, false),
+                (Some(&raw), style.hr_height, false),
+                (Some(&typed), line, true),
+                (None, style.hr_height, false),
+            ] {
+                let active = state.is_some();
+                let block = cx.layout_block(rule, 420., env, state);
+                assert!(
+                    (block.height - height).abs() < 0.01,
+                    "{source:?} {active} {}",
+                    block.height
+                );
+                let fill = block
+                    .items()
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Fill { rect, .. } if rect.w > 100. => Some(rect),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!((fill.h - style.hr_height).abs() < 0.01);
+                assert!((fill.y + fill.h / 2. - height / 2.).abs() < 0.01);
+                assert_eq!(
+                    block
+                        .items()
+                        .iter()
+                        .any(|item| matches!(item, Item::Text { .. })),
+                    active
+                );
+                if typing {
+                    let [row] = block.lines() else {
+                        panic!("expected one rule row")
+                    };
+                    assert!(
+                        (row.baseline - body.above).abs() < 0.01,
+                        "{source:?} {row:?}"
+                    );
+                    assert_eq!(row.font_size, cx.base);
+                }
+            }
+        }
+    });
 }
 
 #[test]
@@ -2271,7 +2357,7 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
         "inline code background ({fill_x}) should overflow left of body margin ({plain_x})"
     );
 
-    // 2. Live-editing with revealed opening backtick keeps `./wt` flush with plain text.
+    // 2. The opening backtick becomes the first visible glyph, just like a bold delimiter.
     let src = "`./wt` 说明";
     let parsed = plinth_markdown::parse(src);
     let mut edited_out = Out::default();
@@ -2283,12 +2369,12 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
     let edited_code_x = first_text_x(&edited_out.items, "./wt");
     let bt_x = first_text_x(&edited_out.items, "`");
     assert!(
-        (edited_code_x - plain_x).abs() < 0.01,
-        "edited inline code text ({edited_code_x}) should remain aligned with plain text ({plain_x})"
+        (bt_x - plain_x).abs() < 0.01,
+        "the opening backtick ({bt_x}) should start at the body margin ({plain_x})"
     );
     assert!(
-        bt_x < plain_x,
-        "revealed opening backtick ({bt_x}) should overflow left of body margin ({plain_x})"
+        edited_code_x > code_x,
+        "revealing the opening backtick should move the text from {code_x} to the right"
     );
 
     // 3. Nested list item and blockquote must NOT overflow their container content edge.
@@ -2328,8 +2414,7 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
         "mid-line inline code ({mid_code_x}) should keep left padding inside fill ({mid_fill_x})"
     );
 
-    // 5. A syntax-only leading code span followed by plain text and a later inline code span
-    // must NOT steal `has_code_after` from the second span.
+    // 5. A syntax-only span also starts at the margin, even with another code span later.
     let syntax_only_inline = plinth_markdown::Inline {
         text: "` plain second".to_owned(),
         runs: vec![
