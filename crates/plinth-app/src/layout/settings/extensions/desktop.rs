@@ -308,11 +308,7 @@ impl Page<'_> {
         let installed_count = app.extensions.entries.len();
         let updates_count = catalog_releases
             .iter()
-            .filter(|r| {
-                app.extensions.entries.iter().any(|e| {
-                    e.id == r.id && e.managed && r.compatible() && r.newer_than(&e.version)
-                })
-            })
+            .filter(|r| app.extensions.entries.iter().any(|e| e.can_update_to(r)))
             .count();
 
         let installed_label = if installed_count > 0 {
@@ -620,9 +616,7 @@ impl Page<'_> {
             };
 
             let mut footer_actions = Vec::new();
-            let has_update = release
-                .filter(|(_, r)| e.managed && r.compatible() && r.newer_than(&e.version))
-                .map(|(j, _)| *j);
+            let has_update = release.filter(|(_, r)| e.can_update_to(r)).map(|(j, _)| *j);
 
             if let Some(j) = has_update {
                 footer_actions.push(ButtonSpec {
@@ -780,7 +774,7 @@ impl Page<'_> {
         let mut already_installed = false;
         for (i, r) in catalog_releases.iter().enumerate() {
             let local = installed.get(r.id.as_str());
-            let update = local.is_some_and(|e| e.managed && r.newer_than(&e.version));
+            let update = local.is_some_and(|e| e.can_update_to(r));
             if !browser.matches(r, update, query) {
                 continue;
             }

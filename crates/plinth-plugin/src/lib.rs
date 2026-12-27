@@ -20,7 +20,8 @@ pub mod state;
 mod themes;
 pub use icons::{IconPack, read_icon};
 pub use install::{
-    Backup, Change, Preview, backups, install, install_language, pack, remove, update,
+    Backup, Change, Preview, backups, install, install_language, installed_language_version, pack,
+    remove, update,
 };
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
@@ -32,6 +33,8 @@ mod tests;
 #[derive(Debug)]
 pub struct Package {
     resource_issue: Option<String>,
+    /// Installed with a pre-alignment `WinC` language manifest.
+    pub legacy_language: bool,
     /// 经过本地化的清单。
     pub manifest: Plugin,
     /// 可由宿主加载的配色主题。
@@ -49,6 +52,21 @@ pub struct Package {
     )>,
     /// 不影响资源加载的提示。
     pub warnings: Vec<String>,
+}
+
+fn legacy_version(id: &str, version: &str) -> bool {
+    matches!(
+        id,
+        "plinth.locale-de-de"
+            | "plinth.locale-fr-fr"
+            | "plinth.locale-ja-jp"
+            | "plinth.locale-ko-kr"
+    ) && matches!(version, "0.3.0" | "0.3.1" | "0.3.2")
+}
+
+fn legacy_language(id: &str, version: &str, document: &plinth_config::Json) -> bool {
+    legacy_version(id, version)
+        && document.get("winc").and_then(plinth_config::Json::as_str) == Some(">=0.3.0")
 }
 
 impl Package {
@@ -244,6 +262,7 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     let style_overlays = themes::load_overlays(root, &manifest)?;
     let package = Package {
         resource_issue,
+        legacy_language: legacy_language(&manifest.id, &manifest.version, &document),
         manifest,
         localizations,
         themes,

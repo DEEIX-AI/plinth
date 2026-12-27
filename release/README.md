@@ -182,8 +182,19 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. Give R2 Object Read & Write access only to the release bucket. Use the same destination for recovery. |
+| `language-packs` | Secret `PLINTH_EXTENSIONS_DISPATCH_TOKEN` | Optional for immediate sync. A fine-grained token limited to **Actions write** on `DEEIX-AI/plinth-extensions` for the Catalog workflow. |
 | `website` | Variable `PLINTH_SITE_REPO` | Set `owner/name` for the separate website repository. |
 | `website` | Secret `PLINTH_SITE_DISPATCH_TOKEN` | Optional. A fine-grained token for the website repository alone with **Contents: read and write**, which GitHub requires to send a repository dispatch. Without it the website syncs daily. |
+
+### Official language packs
+
+Starting with 0.1.3, prepare all translations in `DEEIX-AI/plinth-extensions` before releasing a stable desktop. Merge the catalog workflow there first. The release job dispatches Catalog after public verification and promotion to main. Drafts, prereleases and tag replays skip this step. No desktop version change is needed for a translation-only revision.
+
+For immediate sync, restrict the `language-packs` environment to protected `main` and any explicitly approved hotfix branch before adding its dispatch token. Without a token, the hourly Catalog check picks up the latest public stable release. Check the separate Catalog run and its generated index. It compares the public Fluent export from the published tag with the prepared translations. Changed messages require a translation update before retrying. A failed dispatch or Catalog run leaves the desktop release intact. After correcting the problem, retry for the same published tag, for example
+
+```sh
+gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f release_tag=v0.1.3
+```
 
 ### Enable website sync
 

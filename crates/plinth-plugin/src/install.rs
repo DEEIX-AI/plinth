@@ -308,6 +308,29 @@ pub fn remove(id: &str, root: &Path) -> Result<PathBuf, String> {
     move_to_backup(id, root)
 }
 
+/// Recover the version and legacy marker for updates when an old translation
+/// no longer passes the current host's message checks. Never activate it here.
+pub fn installed_language_version(dir: &Path) -> Option<(String, bool)> {
+    let id = dir.file_name()?.to_str()?;
+    if !id.starts_with("plinth.locale-") {
+        return None;
+    }
+    let header = installed_header(id, dir.parent()?).ok()?;
+    let [_] = header
+        .get("contributes")?
+        .get("localizations")?
+        .as_array()?
+    else {
+        return None;
+    };
+    let version = header.get("version")?.as_str()?;
+    semver::Version::parse(version).ok()?;
+    Some((
+        version.to_owned(),
+        crate::legacy_language(id, version, &header),
+    ))
+}
+
 fn installed_header(id: &str, root: &Path) -> Result<plinth_config::Json, String> {
     if !valid_id(id) || id.starts_with('.') {
         return Err("invalid plugin id".into());

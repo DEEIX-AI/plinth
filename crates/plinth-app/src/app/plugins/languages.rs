@@ -39,8 +39,7 @@ impl App {
 
     pub(in crate::app) fn catalog_language_update(
         &self,
-        entry_id: &str,
-        installed_version: &str,
+        entry: &crate::extensions::registry::ExtensionEntry,
     ) -> Option<CatalogLanguage> {
         if !self.extensions_enabled() {
             return None;
@@ -49,9 +48,7 @@ impl App {
         catalog
             .releases
             .iter()
-            .position(|r| {
-                r.id == entry_id && official_language(r) && r.newer_than(installed_version)
-            })
+            .position(|r| official_language(r) && entry.can_update_to(r))
             .map(|index| CatalogLanguage {
                 index,
                 revision: catalog.revision,
@@ -85,7 +82,7 @@ impl App {
             return;
         };
         let installed = self.extensions.entries.iter().find(|e| e.id == release.id);
-        if installed.is_some_and(|e| !e.managed || !release.newer_than(&e.version)) {
+        if installed.is_some_and(|e| !e.can_update_to(&release)) {
             return;
         }
         let previous = installed.map(|e| e.version.clone());

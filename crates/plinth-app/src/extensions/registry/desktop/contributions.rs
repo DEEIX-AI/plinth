@@ -21,6 +21,7 @@ impl ExtensionRegistry {
     ) {
         let mut entry = ExtensionEntry {
             managed: true,
+            legacy_language: false,
             name: folder.clone(),
             id: folder,
             version: String::new(),
@@ -35,8 +36,17 @@ impl ExtensionRegistry {
             contributed_icons: Vec::new(),
         };
         match scanned.map(plinth_plugin::ScannedPackage::resolve_current) {
-            Err(reason) => entry.errors.push(reason),
+            Err(reason) => {
+                if let Some((version, legacy)) =
+                    plinth_plugin::installed_language_version(&entry.dir)
+                {
+                    entry.version = version;
+                    entry.legacy_language = legacy;
+                }
+                entry.errors.push(reason);
+            }
             Ok(package) => {
+                entry.legacy_language = package.legacy_language;
                 entry.platform_supported = package.supported();
                 entry.primary_resource = package
                     .manifest

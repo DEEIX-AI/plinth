@@ -1681,7 +1681,7 @@ impl App {
                             .strip_prefix(e.id.as_str())
                             .is_some_and(|rest| rest.starts_with(':'))
                 })
-                .and_then(|e| self.catalog_language_update(&e.id, &e.version));
+                .and_then(|e| self.catalog_language_update(e));
             if let Some(release_idx) = update {
                 extra.push(MenuEntry::Item(
                     MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(release_idx)),

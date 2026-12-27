@@ -14,6 +14,13 @@ pub(super) struct PendingPlugin {
 }
 
 impl ExtensionEntry {
+    pub(crate) fn can_update_to(&self, release: &plinth_plugin::catalog::Release) -> bool {
+        self.managed
+            && self.id == release.id
+            && release.compatible()
+            && release.is_update_for(&self.version, self.legacy_language)
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         self.errors.is_empty()
     }
