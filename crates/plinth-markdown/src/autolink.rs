@@ -1,5 +1,5 @@
 //! 裸网址自动变成链接（GFM 的扩展自动链接）：正文里直接写的 `https://…`、`http://…`、
-//! `www.…` 和邮箱不加尖括号也会变成链接。
+//! `www.…`、邮箱、`mailto:` 和 `xmpp:` 不加尖括号也会变成链接。
 //!
 //! 规则取自 GFM：网址前面必须是开头、空白、`*_~(` 或中日韩文字；遇到空白、`<` 为止，末尾的
 //! `?!.,:*_~`、`'"` 和没配对的 `)` 不计入。遇到中日韩文字和全角标点也为止：中文里常常紧挨着
@@ -121,10 +121,10 @@ fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)>
     for i in memchr::memchr3_iter(b'h', b'w', b'@', &text.as_bytes()[from..to]) {
         let begin = from + i;
         if text.as_bytes()[begin] == b'@' {
-            if let Some(mail) = email(text, from, begin, to)
-                && !literal_angles(text, mail.0, mail.1)
+            if let Some((start, end, kind)) = email(text, from, begin, to)
+                && !literal_angles(text, start, end)
             {
-                return Some((mail.0, mail.1, Kind::Email));
+                return Some((start, end, kind));
             }
             continue;
         }
@@ -161,7 +161,7 @@ fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)>
     None
 }
 
-fn email(text: &str, from: usize, at: usize, to: usize) -> Option<(usize, usize)> {
+fn email(text: &str, from: usize, at: usize, to: usize) -> Option<(usize, usize, Kind)> {
     let label = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
     let bytes = text.as_bytes();
     let left = bytes[from..at]
@@ -184,7 +184,36 @@ fn email(text: &str, from: usize, at: usize, to: usize) -> Option<(usize, usize)
     {
         return None;
     }
-    Some((at - left, at + 1 + host.len()))
+    let start = at - left;
+    let end = at + 1 + host.len();
+    // 地址本身已带协议时保留完整目标。特别是 xmpp 的资源也可能含 @，
+    // 不能把会话地址拆成两个 mailto。是否能打开仍由调用者单独判断。
+    let before = &bytes[from..start];
+    for scheme in [b"mailto:".as_slice(), b"xmpp:"] {
+        if before.len() < scheme.len()
+            || !before[before.len() - scheme.len()..].eq_ignore_ascii_case(scheme)
+        {
+            continue;
+        }
+        let begin = start - scheme.len();
+        if text[..begin].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            break;
+        }
+        let mut limit = end;
+        if scheme == b"xmpp:"
+            && let Some(resource) = text[end..to].strip_prefix('/')
+        {
+            let len = resource
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'@' | b'.'))
+                .count();
+            if len > 0 {
+                limit += 1 + len;
+            }
+        }
+        return Some((begin, limit, Kind::Url));
+    }
+    Some((start, end, Kind::Email))
 }
 
 /// 一段不含空白（以及 `<`、中日韩文字）的文字：其中各候选网址的终点、主机名都在这里查找，

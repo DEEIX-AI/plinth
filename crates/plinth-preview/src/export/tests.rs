@@ -866,7 +866,7 @@ fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
         body_font: theme.body_font,
         code_font: theme.code_font,
     };
-    let source = "联系a.b+tag@host.test，或 <explicit@example.net>。\n\n见www.example.net?a=1&lang; 和 https://localhost:8080/?x=y&k=3。\n\n`hidden@site.com` [www.wrapped.test](/go) $math@mail.com$\n\n```\nwww.code.example\n```\n";
+    let source = "联系a.b+tag@host.test，或 <explicit@example.net>。mailto:editor@host.dev，xmpp:reader@lab.test/desk@lab.test。\n\n见www.example.net?a=1&lang; 和 https://localhost:8080/?x=y&k=3。\n\n`hidden@site.com` [www.wrapped.test](/go) $math@mail.com$\n\n```\nwww.code.example\n```\n";
     for autolink in [true, false] {
         let parse_options = crate::markdown::ParseOptions {
             autolink,
@@ -892,6 +892,7 @@ fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
         for out in [&html, &rich] {
             for target in [
                 "mailto:a.b+tag@host.test",
+                "mailto:editor@host.dev",
                 "http://www.example.net?a=1",
                 "https://localhost:8080/?x=y&amp;k=3",
             ] {
@@ -901,6 +902,7 @@ fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
                     "{target} {autolink}"
                 );
             }
+            assert!(out.contains("xmpp:reader@lab.test/desk@lab.test"));
             for target in ["/go", "mailto:explicit@example.net"] {
                 assert_eq!(
                     out.matches(&format!("href=\"{target}\"")).count(),
@@ -914,6 +916,9 @@ fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
                 "mailto:hidden",
                 "mailto:math",
                 "mailto:mailto:",
+                "href=\"xmpp:",
+                "mailto:reader@",
+                "mailto:desk@",
             ] {
                 assert!(!out.contains(bad), "{bad}");
             }

@@ -343,6 +343,30 @@ fn autolink_email_boundaries_are_mapped_to_the_original_bytes() {
 }
 
 #[test]
+fn autolink_protocols_keep_the_address_resource_and_source_span() {
+    let raw = "邮件mailto:a+b@domain.dev/ 或 xmpp:dev@chat.dev/lab@b.c/more；(XMPP:you@chat.dev) xmpp:bad@chat.dev-";
+    let expected = [
+        "mailto:a+b@domain.dev",
+        "xmpp:dev@chat.dev/lab@b.c",
+        "XMPP:you@chat.dev",
+    ]
+    .map(|address| {
+        let start = raw.find(address).unwrap();
+        (
+            start..start + address.len(),
+            LinkTarget::External(address.into()),
+            address,
+        )
+    });
+    assert_eq!(parse(raw).links_with_text(), expected);
+    let off = ParseOptions {
+        autolink: false,
+        ..Default::default()
+    };
+    assert!(parse_with_options(raw, off).links_with_text().is_empty());
+}
+
+#[test]
 fn autolink_url_suffix_is_distinct_from_a_query_parameter() {
     let raw = "见www.a.test/x?i=1&lang; 与 www.a.test/x?i=1&lang=zh 以及 www.a.test/a;b";
     let doc = parse(raw);
