@@ -886,4 +886,6 @@ impl App {
 }
 
 #[cfg(test)]
+pub(in crate::app) mod test_evidence;
+#[cfg(test)]
 mod tests;

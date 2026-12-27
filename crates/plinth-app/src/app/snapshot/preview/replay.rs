@@ -1,5 +1,6 @@
 //! 同一串真实按键在不同的解析与绘制时序下，原文、选区和主动段首逐步一致，追平后再比较排版。
 use super::*;
+use crate::app::preview::markdown::test_evidence::EditEvidence;
 use winit::event::Ime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
@@ -117,6 +118,9 @@ fn click_at(app: &mut App, byte: usize) {
 
 struct Replay {
     states: Vec<State>,
+    // 撤销可恢复选区和文字，修订号仍会增长。只有在对比不同调度下
+    // 的同一步时才要求历史位置和当前可用操作也逐项相同。
+    evidence: Vec<EditEvidence>,
     tops: Vec<f32>,
     ime_y: Option<f32>,
 }
@@ -160,6 +164,7 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
         _ => assert_parsed_matches_full(app),
     };
     let ime = app.ime.cursor;
+    let evidence = app.edit_evidence();
     let md = &mut app.preview.markdown;
     let warm = md.session.unmount_view().unwrap();
     md.memo = Default::default();
@@ -167,6 +172,11 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
     assert_live_settled(app);
     let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
     let doc = app.editor.active().unwrap();
+    assert_eq!(
+        app.edit_evidence(),
+        evidence,
+        "重建布局不能改变下一步可用的操作"
+    );
     assert_eq!(doc.selection, state.selection);
     assert_eq!(doc.paragraph_starts(), state.paragraph_starts);
     assert_eq!(doc.text().rope().unwrap(), &state.text);
@@ -215,16 +225,20 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
     app.preview.markdown.background_only = schedule == Schedule::Background;
     let initial_revision = app.editor.active().unwrap().revision;
     let mut states = Vec::new();
+    let mut evidence = Vec::new();
     let mut record = |app: &App| {
         let doc = app.editor.active().unwrap();
         states.push(State {
             text: doc.text().rope().unwrap().clone(),
             selection: doc.selection,
             paragraph_starts: doc.paragraph_starts().to_vec(),
-        })
+        });
+        evidence.push(app.edit_evidence());
     };
     for action in actions {
         action.apply(&mut app);
+        let point = app.markdown_point();
+        let evidence = app.edit_evidence();
         match schedule {
             Schedule::Frame => {
                 app.wait_for_markdown();
@@ -233,6 +247,16 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
             Schedule::Burst => {}
             Schedule::Background => app.advance_markdown(),
         }
+        assert_eq!(
+            app.markdown_point(),
+            point,
+            "{schedule:?} {action:?} 后续刷新改变选区或历史"
+        );
+        assert_eq!(
+            app.edit_evidence(),
+            evidence,
+            "{schedule:?} {action:?} 后续刷新改变编辑经历"
+        );
         record(&app);
     }
     assert_live_settled(&mut app);
@@ -252,6 +276,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
     std::fs::remove_dir_all(dir).unwrap();
     Replay {
         states,
+        evidence,
         tops,
         ime_y,
     }
@@ -294,32 +319,39 @@ fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay
     let reference = run(source, anchor, actions, Schedule::Frame);
     for schedule in [Schedule::Burst, Schedule::Background] {
         let observed = run(source, anchor, actions, schedule);
-        let diff = |a: &[State], b: &[State]| a.iter().zip(b).position(|(x, y)| x != y);
-        if let Some(index) = diff(&reference.states, &observed.states) {
-            let signature = |i: usize, ops: &[Action], a: &[State], b: &[State]| {
+        let diff = |a: &Replay, b: &Replay| {
+            assert_eq!(a.states.len(), b.states.len());
+            (0..a.states.len())
+                .find(|&i| a.states[i] != b.states[i] || a.evidence[i] != b.evidence[i])
+        };
+        if let Some(index) = diff(&reference, &observed) {
+            let signature = |i: usize, ops: &[Action], a: &Replay, b: &Replay| {
                 (
                     ops.get(i).copied(),
-                    a[i].text != b[i].text,
-                    a[i].selection != b[i].selection,
-                    a[i].paragraph_starts != b[i].paragraph_starts,
+                    a.states[i].text != b.states[i].text,
+                    a.states[i].selection != b.states[i].selection,
+                    a.states[i].paragraph_starts != b.states[i].paragraph_starts,
+                    a.evidence[i] != b.evidence[i],
                 )
             };
-            let cause = signature(index, actions, &reference.states, &observed.states);
+            let cause = signature(index, actions, &reference, &observed);
             eprintln!("{name} {schedule:?} step={} cause={cause:?}", index + 1);
             let minimal = shrink(&actions[..(index + 1).min(actions.len())], |ops| {
-                let a = run(source, anchor, ops, Schedule::Frame).states;
-                let b = run(source, anchor, ops, schedule).states;
+                let a = run(source, anchor, ops, Schedule::Frame);
+                let b = run(source, anchor, ops, schedule);
                 diff(&a, &b).is_some_and(|i| signature(i, ops, &a, &b) == cause)
             });
-            let a = run(source, anchor, &minimal, Schedule::Frame).states;
-            let b = run(source, anchor, &minimal, schedule).states;
+            let a = run(source, anchor, &minimal, Schedule::Frame);
+            let b = run(source, anchor, &minimal, schedule);
             let at = diff(&a, &b).expect("缩减结果必须仍可复现");
             panic!(
-                "{name} {schedule:?} step={} ops={minimal:?} reduced_step={}\nexpected={:?}\nactual={:?}",
+                "{name} {schedule:?} step={} ops={minimal:?} reduced_step={}\nexpected={:?}\nactual={:?}\nexpected_input={:?}\nactual_input={:?}",
                 index + 1,
                 at + 1,
-                a[at],
-                b[at]
+                a.states[at],
+                b.states[at],
+                a.evidence[at],
+                b.evidence[at]
             );
         }
         reference.assert_layout(&observed, name, schedule);

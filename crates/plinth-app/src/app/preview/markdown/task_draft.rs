@@ -12,6 +12,7 @@ use std::ops::RangeInclusive;
 /// One marker per exact history position. Never infer a hand-confirmed
 /// action from an identical line loaded from disk or a discarded branch.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub(super) enum TaskDraft {
     Pending(usize),
     Confirmed(usize),

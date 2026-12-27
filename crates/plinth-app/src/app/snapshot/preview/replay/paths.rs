@@ -108,11 +108,12 @@ fn trace(seed: u64, index: usize, keys: usize, verbose: bool) {
         println!("初稿 {source:?}　起点 {anchor:?} 后");
         for (i, (action, state)) in actions.iter().zip(&replay.states).enumerate() {
             println!(
-                "{:02} {action:?} → {:?}　选区 {} → {}",
+                "{:02} {action:?} → {:?}　选区 {} → {}　{}",
                 i + 1,
                 state.text.to_string(),
                 state.selection.anchor,
-                state.selection.head
+                state.selection.head,
+                replay.evidence[i]
             );
         }
     }

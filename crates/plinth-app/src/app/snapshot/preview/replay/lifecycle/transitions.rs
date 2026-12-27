@@ -408,3 +408,41 @@ fn list_empty_tab_inverse_is_gone_after_vertical_departure() {
 }
 
 mod draft_edges;
+
+#[test]
+fn replay_distinguishes_a_pending_task_from_its_confirmation_and_redo() {
+    let trace = compare(
+        "任务的编辑经历",
+        "- \n- 后文",
+        "- ",
+        &[Clipboard("[ ]"), SPACE, Undo, Redo],
+    );
+    for (i, phase) in [
+        (0, "任务待确认"),
+        (1, "任务已确认"),
+        (2, "任务待确认"),
+        (3, "任务已确认"),
+    ] {
+        let visible = trace.evidence[i].to_string();
+        assert!(visible.contains(phase), "第 {i} 步，{visible}");
+        assert_eq!(visible.contains("任务可退回普通项"), matches!(i, 1 | 3));
+    }
+    assert_eq!(trace.states[0], trace.states[2]);
+    assert_eq!(trace.states[1], trace.states[3]);
+    assert_ne!(trace.evidence[0], trace.evidence[2]);
+    assert_ne!(trace.evidence[1], trace.evidence[3]);
+    let loaded = compare("已有任务", "- [ ] \n- 后文", "- [ ] ", &[]);
+    assert_eq!(trace.states[1].text, loaded.states[0].text);
+    assert_eq!(trace.states[1].selection, loaded.states[0].selection);
+    assert!(!loaded.evidence[0].to_string().contains("任务已确认"));
+    assert!(!loaded.evidence[0].to_string().contains("任务可退回普通项"));
+    let left = compare(
+        "离开刚确认的任务",
+        "- \n- 后文",
+        "- ",
+        &[Clipboard("[ ]"), SPACE, DOWN],
+    );
+    let after_move = left.evidence[2].to_string();
+    assert!(after_move.contains("任务已确认"));
+    assert!(!after_move.contains("任务可退回普通项"));
+}

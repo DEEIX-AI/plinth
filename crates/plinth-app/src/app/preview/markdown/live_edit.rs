@@ -14,6 +14,7 @@ use crate::app::App;
 
 /// 只收回上次回车自动补出的引用空行。文件中原有的同形空行没有此记录。
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(super) struct QuoteGap {
     start: CharOffset,
     caret: CharOffset,

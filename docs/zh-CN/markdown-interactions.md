@@ -93,6 +93,7 @@ stateDiagram-v2
 | 新确认和已有的空任务，分别离开、回来、退格 | 新任务留下列表前缀，已有任务样本回空行 | `d03_new_and_existing_tasks_have_different_revisit_backspace_targets` |
 | 在嵌套项里撤销，组字取消并保存，再重做 | 待确认和已确认能分别恢复 | `d07_nested_pending_after_undo_survives_cancel_save_and_redo` |
 | 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
+| 在普通项粘贴方括号并按空格，撤销、重做、下移 | 回放区分待确认、已确认及当前能否一键退回普通项。同文重开没有这段经历 | `replay_distinguishes_a_pending_task_from_its_confirmation_and_redo` |
 
 ## CHECK 点击一个任务框时光标还在别处
 

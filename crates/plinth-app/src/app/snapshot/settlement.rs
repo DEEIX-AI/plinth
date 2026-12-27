@@ -177,6 +177,7 @@ pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String
     let mut previous: Option<Observation> = None;
     let mut reason = "缺少两次连续测量".to_string();
     let expected = app.markdown_point();
+    let evidence = expected.map(|_| app.edit_evidence());
     for pass in 1..=max_passes {
         app.wait_for_markdown();
         paint(app);
@@ -186,6 +187,14 @@ pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String
                 "第 {pass} 轮等待改变了文档或光标，{expected:?} → {:?}",
                 app.markdown_point()
             ));
+        }
+        if let Some(previous) = &evidence {
+            let current = app.edit_evidence();
+            if &current != previous {
+                return Err(format!(
+                    "第 {pass} 轮等待改变了编辑经历，{previous:?} → {current:?}"
+                ));
+            }
         }
         match Observation::read(app) {
             Ok(now) => {
