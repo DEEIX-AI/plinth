@@ -2,6 +2,7 @@
 
 mod fence_tabs;
 
+use super::references::{Capture, Scope};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -381,33 +382,14 @@ fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Optio
     })
 }
 
-// 解析器的定义表已处理引用、列表和跨行定义。范围包含前缀与换行，
-// 以便删除容器标记时也能判定旧窗口是否碰到定义。
 struct Definitions<'a> {
     base: usize,
-    ranges: &'a mut Vec<Range<usize>>,
-}
-
-impl Definitions<'_> {
-    fn collect(self, source: &str, events: &pulldown_cmark::OffsetIter<'_>) {
-        let first = self.ranges.len();
-        for (_, def) in events.reference_definitions().iter() {
-            let start = source[..def.span.start]
-                .rfind(['\r', '\n'])
-                .map_or(0, |i| i + 1);
-            let end = def.span.end
-                + crate::source_map::lines_inclusive(&source[def.span.end..])
-                    .next()
-                    .map_or(0, str::len);
-            self.ranges.push(self.base + start..self.base + end);
-        }
-        self.ranges[first..].sort_unstable_by_key(|r| r.start);
-    }
+    capture: &'a mut Capture,
 }
 
 // 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
 struct OffsetEvents<'a, const REWRITE: bool> {
-    events: pulldown_cmark::OffsetIter<'a>,
+    events: pulldown_cmark::OffsetIter<'a, Scope>,
     source: &'a str,
     options: Options,
     codes: Option<std::collections::BTreeMap<usize, pulldown_cmark::CowStr<'static>>>,
@@ -415,9 +397,14 @@ struct OffsetEvents<'a, const REWRITE: bool> {
 
 impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
     fn new(source: &'a str, options: Options, defs: Option<Definitions<'_>>) -> Self {
-        let events = Parser::new_ext(source, options).into_offset_iter();
+        let inherited = defs
+            .as_ref()
+            .and_then(|defs| defs.capture.inherited.clone());
+        let events =
+            Parser::new_with_broken_link_callback(source, options, inherited).into_offset_iter();
         if let Some(defs) = defs {
-            defs.collect(source, &events);
+            defs.capture
+                .collect(defs.base, source, events.reference_definitions());
         }
         Self {
             events,
@@ -534,43 +521,68 @@ pub fn source_events_with(
     configured_events(text, opts, None, None)
 }
 
+// 被正在输入的开围栏暂时截断的两侧，仍共享同一篇笔记的链接定义。
+// 首次解析得到正确的容器、代码和定义范围，确有跨段定义时再补齐引用。
+fn chunk_events<'a>(
+    text: &'a str,
+    options: Options,
+    eff: super::ParseOptions,
+    chunks: &[super::transient::Chunk],
+    capture: &mut Capture,
+) -> Vec<(Event<'a>, Range<usize>)> {
+    let mut events = Vec::new();
+    for chunk in chunks.iter().cloned() {
+        match chunk {
+            super::transient::Chunk::Parse(range) => {
+                let base = range.start;
+                let mut local = options;
+                if base != 0 {
+                    local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
+                }
+                events.extend(
+                    source_events_inner::<false>(
+                        &text[range],
+                        local,
+                        eff,
+                        Some(Definitions { base, capture }),
+                    )
+                    .map(|(event, r)| (event, base + r.start..base + r.end)),
+                );
+            }
+            super::transient::Chunk::Literal(range) => {
+                events.push((Event::Start(Tag::Paragraph), range.clone()));
+                events.push((Event::Text(text[range.clone()].into()), range.clone()));
+                events.push((Event::End(TagEnd::Paragraph), range));
+            }
+        }
+    }
+    events
+}
+
 pub(super) fn configured_events<'a>(
     text: &'a str,
     opts: super::ParseOptions,
     chunks: Option<Vec<super::transient::Chunk>>,
-    mut definitions: Option<&mut Vec<Range<usize>>>,
+    definitions: Option<&mut Capture>,
 ) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     let eff = opts.effective();
     let options = eff.cmark_options();
     let (buffered, direct) = if let Some(chunks) = chunks {
-        let mut events = Vec::new();
-        for chunk in chunks {
-            match chunk {
-                super::transient::Chunk::Parse(range) => {
-                    let base = range.start;
-                    let slice = &text[range];
-                    let mut local = options;
-                    if base != 0 {
-                        local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
-                    }
-                    events.extend(
-                        source_events_inner::<false>(
-                            slice,
-                            local,
-                            eff,
-                            definitions
-                                .as_deref_mut()
-                                .map(|ranges| Definitions { base, ranges }),
-                        )
-                        .map(|(event, r)| (event, base + r.start..base + r.end)),
-                    );
-                }
-                super::transient::Chunk::Literal(range) => {
-                    events.push((Event::Start(Tag::Paragraph), range.clone()));
-                    events.push((Event::Text(text[range.clone()].into()), range.clone()));
-                    events.push((Event::End(TagEnd::Paragraph), range));
-                }
-            }
+        let mut capture = Capture::fragments();
+        let mut events = chunk_events(text, options, eff, &chunks, &mut capture);
+        if chunks
+            .iter()
+            .filter(|c| matches!(c, super::transient::Chunk::Parse(_)))
+            .count()
+            > 1
+            && let Some(scope) = capture.take_scope()
+        {
+            let mut inherited = Capture::new(Some(scope.clone()));
+            events = chunk_events(text, options, eff, &chunks, &mut inherited);
+            scope.reconcile_chunks(text, &mut events);
+        }
+        if let Some(output) = definitions {
+            output.ranges = capture.ranges;
         }
         (events, None)
     } else {
@@ -580,7 +592,7 @@ pub(super) fn configured_events<'a>(
                 text,
                 options,
                 eff,
-                definitions.map(|ranges| Definitions { base: 0, ranges }),
+                definitions.map(|capture| Definitions { base: 0, capture }),
             )),
         )
     };

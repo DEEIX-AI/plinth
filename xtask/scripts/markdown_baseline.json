@@ -32,7 +32,7 @@
     },
     "refusals": {
       "document,editing/==R": [
-        "cm91","cm227","cm546","cm547","cm548","cm551","cm552","cm590"
+        "cm91","cm218","cm227","cm546","cm547","cm548","cm551","cm552","cm590"
       ],
       "document,editing/=RR": [
         "cm96","cm98"
@@ -57,7 +57,7 @@
         "cm175","cm176","cm177","cm178","cm179","cm180","cm181","cm182","cm183","cm184","cm185","cm186",
         "cm187","cm188","cm189","cm190","cm191","cm192","cm193","cm194","cm195","cm196","cm198","cm200",
         "cm202","cm203","cm204","cm205","cm206","cm207","cm208","cm209","cm210","cm214","cm215","cm216",
-        "cm217","cm218","cm225","cm231","cm236","cm237","cm257","cm263","cm272","cm278","cm289","cm308",
+        "cm217","cm225","cm231","cm236","cm237","cm257","cm263","cm272","cm278","cm289","cm308",
         "cm309","cm313","cm317","cm318","cm321","cm324","cm334","cm343","cm344","cm345","cm346","cm347",
         "cm475","cm476","cm477","cm480","cm481","cm484","cm486","cm487","cm489","cm491","cm492","cm493",
         "cm494","cm499","cm515","cm524","cm526","cm527","cm528","cm529","cm530","cm531","cm532","cm533",
@@ -132,7 +132,7 @@
     },
     "refusals": {
       "document,editing/==R": [
-        "gfm61","gfm197","gfm555","gfm556","gfm557","gfm560","gfm561","gfm599"
+        "gfm61","gfm187","gfm197","gfm555","gfm556","gfm557","gfm560","gfm561","gfm599"
       ],
       "document,editing/=RR": [
         "gfm66","gfm68"
@@ -156,7 +156,7 @@
         "gfm142","gfm144","gfm145","gfm146","gfm147","gfm148","gfm149","gfm150","gfm151","gfm152","gfm153","gfm154",
         "gfm155","gfm156","gfm157","gfm158","gfm159","gfm160","gfm161","gfm162","gfm163","gfm164","gfm165","gfm167",
         "gfm169","gfm171","gfm172","gfm173","gfm174","gfm175","gfm176","gfm177","gfm178","gfm179","gfm183","gfm184",
-        "gfm185","gfm186","gfm187","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
+        "gfm185","gfm186","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
         "gfm267","gfm288","gfm289","gfm293","gfm297","gfm298","gfm301","gfm304","gfm308","gfm310","gfm313","gfm314",
         "gfm316","gfm317","gfm319","gfm327","gfm329","gfm332","gfm344","gfm353","gfm354","gfm355","gfm356","gfm357",
         "gfm484","gfm485","gfm486","gfm489","gfm490","gfm493","gfm497","gfm499","gfm501","gfm502","gfm503","gfm504",
@@ -237,7 +237,7 @@
     },
     "refusals": {
       "document,editing/==R": [
-        "gfm61","gfm197","gfm554","gfm555","gfm556","gfm559","gfm560","gfm598"
+        "gfm61","gfm187","gfm197","gfm554","gfm555","gfm556","gfm559","gfm560","gfm598"
       ],
       "document,editing/=RR": [
         "gfm66","gfm68"
@@ -261,7 +261,7 @@
         "gfm142","gfm144","gfm145","gfm146","gfm147","gfm148","gfm149","gfm150","gfm151","gfm152","gfm153","gfm154",
         "gfm155","gfm156","gfm157","gfm158","gfm159","gfm160","gfm161","gfm162","gfm163","gfm164","gfm165","gfm167",
         "gfm169","gfm171","gfm172","gfm173","gfm174","gfm175","gfm176","gfm177","gfm178","gfm179","gfm183","gfm184",
-        "gfm185","gfm186","gfm187","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
+        "gfm185","gfm186","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
         "gfm267","gfm288","gfm289","gfm293","gfm297","gfm298","gfm301","gfm304","gfm308","gfm310","gfm313","gfm314",
         "gfm316","gfm317","gfm319","gfm327","gfm329","gfm332","gfm344","gfm353","gfm354","gfm355","gfm356","gfm357",
         "gfm484","gfm485","gfm486","gfm489","gfm490","gfm496","gfm498","gfm500","gfm501","gfm502","gfm503","gfm507",

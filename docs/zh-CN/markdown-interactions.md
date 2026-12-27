@@ -321,10 +321,11 @@ flowchart TD
     A[光标在链接标签内] -->|按 Tab| B{所在容器}
     B -->|普通正文| C[跨过完整链接]
     B -->|表格单元格| D[由表格处理换格]
-    A -->|修改标签| E[保留目标并重定位标签]
-    E -->|引用式链接| F[查找文档中的定义]
+    A -->|修改标签| E[重算链接和文字范围]
+    E -->|引用式链接| F[查找文档中的首个有效定义]
     F -->|更改定义| G[更新实际跳转目标]
-    F -->|只在别处输入| H[仍指向同一目标]
+    F -->|在两段之间写开围栏| H[临时分段仍共用定义]
+    F -->|超出局部预算| I[交回全文重算]
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -332,6 +333,11 @@ flowchart TD
 | 标签内按 Tab、打 7，撤销重做 | 地址含嵌套或转义括号时也在外侧输入 | `tab_exits_the_entire_link_before_typing` |
 | `[foo]` 的定义位于引用或列表里，前方输入中文 | 链接、字节范围、撤销重做都保持一致 | `quoted_reference_survives_typing_commit_undo_and_redo` |
 | 修改定义再撤销 | 目标随原文更新 | `quoted_reference_tracks_definition_edits` |
+| 引用文字与定义之间打一个开围栏，撤销再重做 | 后文仍有定义，前文仍能指向它 | `quoted_reference_still_points_across_a_half_typed_fence` |
+| 两个片段各有同名定义，输入开围栏或公式 | 两侧服从全文首个有效定义 | `quoted_reference_across_a_transient_cut_keeps_the_first_definition` |
+| 持续编辑引用所在段落 | 链接、图片和未定义标签与全文结果相同 | `quoted_reference_reads_unchanged_definitions_without_reparsing_the_whole_note` |
+| 在大量引用的长文开头增删一个字 | 可能跨过解析器的地址展开上限时拒绝局部修补，旧树完整 | `quoted_reference_respects_the_parsers_global_expansion_limit` |
+| 代码块里的方括号超出索引容量 | 仍能显示普通正文中的引用 | `quoted_reference_remains_visible_even_when_the_incremental_index_is_too_large` |
 | 输入后点击引用链接 | 实际打开定义指定的本地样文 | `quoted_reference_click_opens_the_local_note_after_typing` |
 | 在带中文标点的协议地址旁继续写 | 保留地址、资源段与原文边界 | `autolink_protocols_keep_the_address_resource_and_source_span` |
 

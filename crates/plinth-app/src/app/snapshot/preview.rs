@@ -125,6 +125,22 @@ fn named_key(app: &mut App, key: winit::keyboard::NamedKey) {
 }
 
 fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
+    check_parsed(app, None)
+}
+
+/// Compare with the full editing parser at the byte offset sent to the parser.
+/// Navigation may have moved the visible caret since that request.
+fn assert_parsed_for_editing(
+    app: &App,
+    at: plinth_richtext::ByteOffset,
+) -> plinth_preview::markdown::Markdown {
+    check_parsed(app, Some(at))
+}
+
+fn check_parsed(
+    app: &App,
+    at: Option<plinth_richtext::ByteOffset>,
+) -> plinth_preview::markdown::Markdown {
     assert!(
         app.preview
             .markdown
@@ -139,7 +155,14 @@ fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
         .parsed
         .as_deref()
         .expect("live session parsed AST must exist");
-    let full = plinth_preview::markdown::parse_with_options(&text, app.markdown_parse_options());
+    let options = app.markdown_parse_options();
+    let full = match at {
+        None => plinth_preview::markdown::parse_with_options(&text, options),
+        Some(at) => {
+            assert!(text.is_char_boundary(at.0));
+            plinth_preview::markdown::parse_for_editing(&text, options, at.0)
+        }
+    };
     assert_eq!(
         parsed, &full,
         "incremental AST drifted from full parse for {text:?}"

@@ -34,6 +34,7 @@ pub mod note_links;
 pub use note_links::LinkTarget;
 mod parse_options;
 pub use parse_options::ParseOptions;
+mod references;
 mod search_text;
 pub use search_text::{SearchPassage, SearchText, search_source_line, search_text};
 mod types;
@@ -121,6 +122,15 @@ impl ParseMode {
 }
 
 fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
+    parse_with_scope(text, options, mode, None)
+}
+
+fn parse_with_scope(
+    text: &str,
+    options: ParseOptions,
+    mode: ParseMode,
+    scope: Option<references::Scope>,
+) -> Markdown {
     let eff = options.effective();
     let chunks = mode
         .at()
@@ -132,12 +142,12 @@ fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
         source: text,
         ..Builder::default()
     };
-    let mut link_def_ranges = Vec::new();
-    let events = math_source::configured_events(text, eff, chunks, Some(&mut link_def_ranges));
+    let mut capture = references::Capture::new(scope);
+    let events = math_source::configured_events(text, eff, chunks, Some(&mut capture));
     for (event, range) in note_links::events_stream(events, text, eff.wiki_links) {
         builder.step(event, range);
     }
-    builder.finish(text, link_def_ranges)
+    builder.finish(text, capture)
 }
 
 /// Return the source byte and state of each real Markdown task checkbox.
@@ -1243,7 +1253,7 @@ impl Builder<'_> {
         inline.push(IMAGE_MARK.encode_utf8(&mut [0; 4]), style);
     }
 
-    fn finish(mut self, source: &str, link_def_ranges: Vec<Range<usize>>) -> Markdown {
+    fn finish(mut self, source: &str, mut capture: references::Capture) -> Markdown {
         self.finish_inline();
         // 文末可能还有未结束的 HTML 标签。
         self.finish_nested_html();
@@ -1346,8 +1356,9 @@ impl Builder<'_> {
             parse_options: self.options,
             has_transient_blocks: self.has_transient_blocks,
             has_cross_block_html: self.has_cross_block_html,
-            has_link_defs: !link_def_ranges.is_empty(),
-            link_def_ranges,
+            has_link_defs: !capture.ranges.is_empty(),
+            reference_index: capture.finish(source),
+            link_def_ranges: capture.ranges,
             has_toc,
             double_dollars: types::double_dollars(source),
         }
@@ -1666,6 +1677,8 @@ pub use html::{named_entity, single_html_image};
 mod corpus;
 pub mod math;
 pub mod mermaid;
+#[cfg(test)]
+mod reference_tests;
 pub mod resize;
 pub mod reveal;
 mod sections;

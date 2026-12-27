@@ -117,3 +117,46 @@ fn quoted_reference_click_opens_the_local_note_after_typing() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn quoted_reference_still_points_across_a_half_typed_fence() {
+    for eol in ["\n", "\r\n"] {
+        for mark in ["```", "~~~"] {
+            let original = format!("文中 [Foo]{eol}{eol}{eol}{eol}> - [foo]: /url{eol}");
+            let prefix = format!("文中 [Foo]{eol}{eol}");
+            let at = prefix.len();
+            let mut draft = original.clone();
+            draft.insert_str(at, mark);
+            for background in [false, true] {
+                let (mut app, dir) = live_editing_doc("md-ref-fence", &original, &prefix, |app| {
+                    app.config.ui_animations = Some(false);
+                });
+                app.preview.markdown.background_only = background;
+                let label = "文中 [".len();
+                for (action, open) in [(Type(mark), true), (Undo, false), (Redo, true)] {
+                    action.apply(&mut app);
+                    paint_once(&mut app);
+                    let expected = if open { &draft } else { &original };
+                    assert_eq!(&doc_text(&app), expected);
+                    let end = if open { at + mark.len() } else { at };
+                    assert_eq!(
+                        app.editor.active().unwrap().selection,
+                        Selection::point(expected[..end].chars().count())
+                    );
+                    settle(&mut app);
+                    let full = assert_parsed_for_editing(&app, plinth_richtext::ByteOffset(end));
+                    assert_eq!(full.has_transient_blocks, open);
+                    assert_eq!(
+                        full.links_with_text(),
+                        [(
+                            label..label + 3,
+                            LinkTarget::LocalPath("/url".into()),
+                            "Foo"
+                        )]
+                    );
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}

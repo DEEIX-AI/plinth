@@ -208,6 +208,8 @@ pub struct Markdown {
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。
     pub link_def_ranges: Vec<Range<usize>>,
+    /// 定义表与引用展开的保守上界。无定义或超出缓存预算时不建索引。
+    pub(crate) reference_index: Option<crate::references::Index>,
     /// 原文是否包含已展开的 `[TOC]` 目录块，标题变化时需整篇重解析以刷新目录。
     pub has_toc: bool,
     /// 每行第一个双美元号的原文字节位置。未闭合的标记也会影响实时编辑。

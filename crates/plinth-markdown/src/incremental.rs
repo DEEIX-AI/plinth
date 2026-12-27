@@ -143,6 +143,7 @@ struct LocalPlan {
     start_line: usize,
     prefix_leaves: usize,
     suffix_leaves: usize,
+    opening_updates: Vec<usize>,
     local: Markdown,
 }
 
@@ -349,21 +350,31 @@ fn plan_local(
     if !editing_closed_block && has_global_or_fence_syntax(&window_text) {
         return None;
     }
-    if doc.has_link_defs
-        && ((!editing_closed_block && window_text.contains('['))
-            || doc
-                .link_def_ranges
-                .iter()
-                .any(|r| r.start < old_end && r.end > old_start))
-    {
-        return None;
+    let mut opening_updates = Vec::new();
+    let mut scope = None;
+    if doc.has_link_defs {
+        let index = doc.reference_index.as_ref()?;
+        // 改动覆盖定义本身或其容器时，文档里任何一处引用都可能换目标。
+        let first = doc.link_def_ranges.partition_point(|r| r.end <= old_start);
+        if doc
+            .link_def_ranges
+            .get(first)
+            .is_some_and(|r| r.start < old_end)
+        {
+            return None;
+        }
+        opening_updates = index.plan(old_start..old_end, &window_text)?;
+        if !opening_updates.is_empty() {
+            scope = Some(index.scope.clone());
+        }
     }
 
-    let local = if window.editing {
-        super::parse_for_editing(&window_text, doc.parse_options, new_edit.end - old_start)
+    let mode = if window.editing {
+        super::ParseMode::Editing(new_edit.end - old_start)
     } else {
-        super::parse_with_options(&window_text, doc.parse_options)
+        super::ParseMode::Document
     };
+    let local = super::parse_with_scope(&window_text, doc.parse_options, mode, scope);
     if local.blocks.is_empty()
         || local.properties.is_some()
         || local.has_cross_block_html
@@ -515,6 +526,7 @@ fn plan_local(
         start_line,
         prefix_leaves,
         suffix_leaves,
+        opening_updates,
         local,
     })
 }
@@ -937,10 +949,14 @@ fn reparse_window(
         start_line,
         prefix_leaves,
         suffix_leaves,
+        opening_updates,
         local,
     } = plan;
     let local_len = local.blocks.len();
     doc.has_transient_blocks = local.has_transient_blocks;
+    if let Some(index) = &mut doc.reference_index {
+        index.update(old_start..old_end, opening_updates, byte_delta);
+    }
 
     // 同一窗口一次性替换，保留首尾未受影响的候选。所有可能失败的检查均已完成。
     if !doc.double_dollars.is_empty() || !local.double_dollars.is_empty() {
@@ -982,10 +998,9 @@ fn reparse_window(
                 *range = shift_range(range, byte_delta);
             }
         }
-        for range in &mut doc.link_def_ranges {
-            if range.start >= old_end {
-                *range = shift_range(range, byte_delta);
-            }
+        let first = doc.link_def_ranges.partition_point(|r| r.start < old_end);
+        for range in &mut doc.link_def_ranges[first..] {
+            *range = shift_range(range, byte_delta);
         }
     }
     let local_ranges = local
@@ -1557,8 +1572,9 @@ mod tests {
                     body.len()..source.len(),
                     "{source:?}"
                 );
-                apply_and_check(&source, 0..0, "中", false);
-                apply_and_check(&source, 5..5, "中", false);
+                // 正文窗口能从原解析取得已知定义。命中定义本身时仍须全文解析。
+                apply_and_check(&source, 0..0, "中", true);
+                apply_and_check(&source, 5..5, "中", true);
                 apply_and_check(&source, body.len()..source.len(), "text", false);
             }
             let inline = format!("[foo](/url){eol}{eol}> - [bar](/other){eol}");
