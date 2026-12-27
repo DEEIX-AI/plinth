@@ -102,6 +102,7 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Pick::Desktop(desktop) => match desktop {
+                DesktopPick::ExportTheme(_) => ("theme.toml".to_owned(), None),
                 DesktopPick::Export(format, id) => {
                     let doc = self.editor.document(*id);
                     let name = format.default_filename(doc.and_then(|d| d.path.as_deref()));
@@ -234,7 +235,9 @@ impl App {
                 extensions: None,
             },
             Pick::SaveAs(_)
-            | Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => Panel::Save {
+            | Pick::Desktop(
+                DesktopPick::Export(..) | DesktopPick::ExportPath(..) | DesktopPick::ExportTheme(_),
+            ) => Panel::Save {
                 name,
                 dir,
                 message: match &kind {
@@ -284,7 +287,9 @@ impl App {
             }
             Pick::Desktop(DesktopPick::Import(..)) => t!("menu-import-group"),
             Pick::SaveAs(_) => t!("cmd-save-as"),
-            Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
+            Pick::Desktop(
+                DesktopPick::Export(..) | DesktopPick::ExportPath(..) | DesktopPick::ExportTheme(_),
+            ) => {
                 t!("menu-export-group")
             }
             Pick::InsertImage(_) => t!("preview-slash-image"),
@@ -305,7 +310,10 @@ impl App {
         if matches!(kind, Pick::Desktop(DesktopPick::ImportFonts)) {
             dialog = dialog.add_filter("TTF, OTF, ZIP", &["ttf", "otf", "zip"]);
         }
-        if matches!(kind, Pick::Desktop(DesktopPick::InstallTheme)) {
+        if matches!(
+            kind,
+            Pick::Desktop(DesktopPick::InstallTheme | DesktopPick::ExportTheme(_))
+        ) {
             dialog = dialog.add_filter("TOML", &["toml"]);
         }
         if let Pick::Desktop(DesktopPick::Export(format, _) | DesktopPick::ExportPath(format, _)) =
@@ -362,9 +370,11 @@ impl App {
                 ) => dialog.pick_folder(),
                 Pick::Desktop(DesktopPick::Import(_)) => dialog.pick_file(),
                 Pick::SaveAs(_)
-                | Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
-                    dialog.set_file_name(&name).save_file()
-                }
+                | Pick::Desktop(
+                    DesktopPick::Export(..)
+                    | DesktopPick::ExportPath(..)
+                    | DesktopPick::ExportTheme(_),
+                ) => dialog.set_file_name(&name).save_file(),
             };
             let _ = proxy.send_event(PickEvent::Picked(kind, path).into());
         });
@@ -466,9 +476,9 @@ fn open_portal_panel(
             )
         }
         Pick::SaveAs(_) => (Choose::Save { name, dir }, t!("cmd-save-as")),
-        Pick::Desktop(DesktopPick::Export(..) | DesktopPick::ExportPath(..)) => {
-            (Choose::Save { name, dir }, t!("menu-export-group"))
-        }
+        Pick::Desktop(
+            DesktopPick::Export(..) | DesktopPick::ExportPath(..) | DesktopPick::ExportTheme(_),
+        ) => (Choose::Save { name, dir }, t!("menu-export-group")),
     };
     // 面板的标题不带省略号。
     let title = title.trim_end_matches('…');

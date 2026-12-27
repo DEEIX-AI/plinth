@@ -115,10 +115,7 @@ pub use self::{
     export::ExportEvent,
     lifecycle::recovery::RecoveryEvent,
     plugins::PluginEvent,
-    settings::{
-        events::SettingsEvent,
-        themes::{ThemeEvent, ThemeInstallSource},
-    },
+    settings::{events::SettingsEvent, themes::ThemeEvent},
     workspace::files::DesktopPick,
 };
 #[cfg(not(target_arch = "wasm32"))]

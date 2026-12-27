@@ -3,7 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 #[cfg(not(target_arch = "wasm32"))]
-pub use desktop::{ThemeEvent, ThemeInstallSource};
+pub use desktop::ThemeEvent;
 
 use plinth_i18n::t;
 use plinth_theme::{ThemeLocks, ThemeOption, ThemeRecipe};
@@ -279,6 +279,12 @@ impl App {
         self.apply_theme(self.theme.choice);
         self.save_config();
         self.request_redraw();
+    }
+
+    pub(super) fn active_theme_is_builtin(&self) -> bool {
+        ThemeRegistry::builtins()
+            .iter()
+            .any(|theme| theme.meta.id == self.theme.active.meta.id)
     }
 
     /// 若当前激活主题存在可编辑的 `theme.toml`（用户主题目录或已启用扩展主题），返回其安全路径。
@@ -567,6 +573,8 @@ impl App {
     fn edit_active_theme_file_platform(&mut self) {
         if let Some(path) = self.active_theme_source_path() {
             self.open_file_from_settings(path);
+        } else if self.theme.preview.is_none() && self.active_theme_is_builtin() {
+            self.open_builtin_theme_source();
         }
     }
 

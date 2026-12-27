@@ -48,7 +48,7 @@ impl App {
         }
     }
 
-    fn has_theme_inks(&self, id: &str, saved: bool) -> bool {
+    pub(super) fn has_theme_inks(&self, id: &str, saved: bool) -> bool {
         !self.config.theme_colors.is_empty()
             && [false, true].into_iter().any(|dark| {
                 keys(id, dark, InkSlot::from_saved(saved))

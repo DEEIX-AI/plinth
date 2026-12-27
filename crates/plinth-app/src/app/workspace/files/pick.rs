@@ -107,6 +107,7 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     fn on_picked_desktop(&mut self, kind: DesktopPick, path: PathBuf) {
         match kind {
+            DesktopPick::ExportTheme(source) => self.finish_theme_export(&path, &source),
             DesktopPick::InstallTheme => self.install_theme_file(&path),
             DesktopPick::PluginPackage { target, .. } => self.prepare_local_plugin(target, path),
             DesktopPick::ImportFonts => self.font_import(path),

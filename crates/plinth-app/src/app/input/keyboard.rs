@@ -723,6 +723,12 @@ impl App {
                     self.focus = Focus::Settings;
                     self.request_redraw();
                 }
+                _ if cmd
+                    && base == "s"
+                    && self.settings.theme_studio().is_some_and(|s| s.source_copy) =>
+                {
+                    self.theme_studio_save();
+                }
                 _ if cmd && matches!(base, "s" | "Enter") => {
                     self.theme_studio_apply_source();
                 }

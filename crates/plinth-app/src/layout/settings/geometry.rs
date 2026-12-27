@@ -542,6 +542,8 @@ impl SettingsLayout {
         });
         let subpage_title = if active_font_subpage.is_some() {
             font_subpage_title.map(str::to_owned)
+        } else if active_theme_studio.is_some_and(|(s, _)| s.source_copy) {
+            Some(t!("settings-theme-edit-file-btn").to_owned())
         } else {
             None
         };

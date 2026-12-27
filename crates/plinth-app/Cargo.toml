@@ -45,6 +45,7 @@ web-time.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 base64ct = { version = "1.8", features = ["alloc"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 rusqlite.workspace = true
 ed25519-dalek.workspace = true
 plinth-update.workspace = true

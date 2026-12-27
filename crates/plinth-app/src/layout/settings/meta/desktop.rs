@@ -20,6 +20,9 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::TestImageUpload => t!("settings-image-upload-test"),
         DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
         DesktopSetting::ThemesDirectory => t!("settings-themes-directory"),
+        DesktopSetting::ThemeBuilder => t!("settings-theme-builder"),
+        DesktopSetting::ExportTheme => t!("settings-theme-export"),
+        DesktopSetting::ResetTheme => t!("settings-theme-defaults"),
         DesktopSetting::InstallTheme => t!("settings-theme-package"),
         DesktopSetting::ShellCommand => t!("settings-shell-command"),
     }
@@ -42,7 +45,11 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
         DesktopSetting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
         DesktopSetting::ShellCommand => Some(t!("settings-shell-command-desc")),
-        DesktopSetting::ThemesDirectory | DesktopSetting::InstallTheme => None,
+        DesktopSetting::ThemeBuilder => Some(t!("settings-theme-builder-desc")),
+        DesktopSetting::ExportTheme => Some(t!("settings-theme-export-desc")),
+        DesktopSetting::InstallTheme => Some(t!("settings-theme-import-desc")),
+        DesktopSetting::ResetTheme => Some(t!("settings-theme-defaults-desc")),
+        DesktopSetting::ThemesDirectory => None,
     }
 }
 
@@ -53,6 +60,9 @@ pub(super) fn control(setting: DesktopSetting) -> SettingControl {
         DesktopSetting::TestImageUpload => SettingControl::Button,
         DesktopSetting::ExportPandocPath => SettingControl::Text,
         DesktopSetting::ThemesDirectory
+        | DesktopSetting::ThemeBuilder
+        | DesktopSetting::ExportTheme
+        | DesktopSetting::ResetTheme
         | DesktopSetting::InstallTheme
         | DesktopSetting::WorkspaceNewManaged
         | DesktopSetting::SyncAddICloudFolder

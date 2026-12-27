@@ -329,6 +329,12 @@ pub enum DesktopSetting {
     ExportPandocPath,
     /// Open the user themes directory.
     ThemesDirectory,
+    /// Open the official theme builder in the browser.
+    ThemeBuilder,
+    /// Save the active palette and styles as a standalone manifest.
+    ExportTheme,
+    /// Return both appearances to the built-in default.
+    ResetTheme,
     /// Install a theme package from disk.
     InstallTheme,
     /// Open the discarded-drafts recovery folder.
@@ -820,6 +826,19 @@ impl Setting {
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
             Self::Theme => &["主题", "背景颜色", "theme"],
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Desktop(setting) => match setting {
+                DesktopSetting::ThemeBuilder => &[
+                    "去官网定制",
+                    "在线定制",
+                    "主题定制器",
+                    "theme builder",
+                    "customize online",
+                ],
+                DesktopSetting::InstallTheme => &["导入主题", "import theme"],
+                DesktopSetting::ExportTheme => &["导出主题", "export theme"],
+                _ => &[],
+            },
             Self::ImageUploads => &[
                 "图床",
                 "自动上传",

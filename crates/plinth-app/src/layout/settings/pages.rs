@@ -366,8 +366,9 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
     ];
     let mut icons = vec![Setting::IconStyle];
     desktop::extend_appearance_theme_and_icons(macos, &mut theme, &mut icons);
-    let mut sections = vec![
-        group(t!("settings-section-theme"), theme),
+    let mut sections = vec![group(t!("settings-section-theme"), theme)];
+    sections.extend(desktop::theme_files_sections());
+    sections.extend([
         group(t!("settings-section-icons"), icons),
         group(
             t!("settings-ui-font"),
@@ -404,8 +405,7 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
                 Setting::MarkdownLineNumbers,
             ],
         ),
-    ];
-    sections.extend(desktop::theme_files_sections());
+    ]);
     sections
 }
 
@@ -1061,8 +1061,11 @@ mod desktop {
         vec![beta_group(
             t!("settings-section-theme-files"),
             vec![
+                Setting::Desktop(DesktopSetting::ThemeBuilder),
                 Setting::Desktop(DesktopSetting::InstallTheme),
+                Setting::Desktop(DesktopSetting::ExportTheme),
                 Setting::Desktop(DesktopSetting::ThemesDirectory),
+                Setting::Desktop(DesktopSetting::ResetTheme),
             ],
         )]
     }

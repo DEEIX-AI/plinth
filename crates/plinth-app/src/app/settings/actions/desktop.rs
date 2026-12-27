@@ -56,6 +56,17 @@ impl App {
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 normal(t!("settings-themes-open"), true)
             }
+            Setting::Desktop(DesktopSetting::ThemeBuilder) => Some(SettingsButtonSpec {
+                label: t!("settings-theme-builder-btn"),
+                enabled: true,
+                role: ButtonKind::Primary,
+            }),
+            Setting::Desktop(DesktopSetting::ExportTheme) => {
+                normal(t!("settings-theme-export-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::ResetTheme) => {
+                normal(t!("settings-theme-defaults-btn"), self.can_reset_theme())
+            }
             Setting::Desktop(DesktopSetting::InstallTheme) => {
                 normal(t!("settings-install-theme"), true)
             }
@@ -138,26 +149,29 @@ impl App {
             }
             Setting::Desktop(DesktopSetting::InstallTheme) => {
                 self.settings.selected = setting;
-                if self.extensions_enabled() {
-                    use crate::app::{AlertButton, ThemeEvent, ThemeInstallSource};
-                    self.show_alert(
-                        t!("settings-install-theme"),
-                        t!("catalog-source"),
-                        vec![
-                            AlertButton::new(t!("catalog-more-themes")),
-                            AlertButton::new(t!("settings-install-theme")),
-                            AlertButton::cancel(t!("common-cancel")),
-                        ],
-                        None,
-                        |i, _| match i {
-                            0 => Some(ThemeEvent::Source(ThemeInstallSource::Catalog).into()),
-                            1 => Some(ThemeEvent::Source(ThemeInstallSource::LocalFile).into()),
-                            _ => None,
-                        },
-                    );
-                } else {
-                    self.pick(Pick::Desktop(DesktopPick::InstallTheme));
+                self.pick(Pick::Desktop(DesktopPick::InstallTheme));
+            }
+            Setting::Desktop(DesktopSetting::ThemeBuilder) => {
+                self.settings.selected = setting;
+                match self.theme_builder_url() {
+                    Some(url) => {
+                        if let Err(error) = crate::system::open_url(&url) {
+                            self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                        }
+                    }
+                    None => self.notify(
+                        crate::app::NoticeKind::Error,
+                        t!("settings-theme-builder-large").to_owned(),
+                    ),
                 }
+            }
+            Setting::Desktop(DesktopSetting::ExportTheme) => {
+                self.settings.selected = setting;
+                self.export_active_theme();
+            }
+            Setting::Desktop(DesktopSetting::ResetTheme) => {
+                self.settings.selected = setting;
+                self.reset_default_theme();
             }
             Setting::OpenLogsDirectory => {
                 self.settings.selected = setting;

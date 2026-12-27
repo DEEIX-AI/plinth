@@ -797,3 +797,160 @@ accent = "#0969da"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn builtin_theme_source_opens_without_developer_mode() {
+    use crate::app::settings::theme_studio::ThemeStudioTab;
+
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    shoot(&mut app, "appearance");
+    assert!(app.settings_layout().edit_theme.is_some());
+    click_part(&mut app, SettingsPart::EditActiveTheme);
+    let studio = app.settings.theme_studio().unwrap();
+    assert_eq!(studio.tab, ThemeStudioTab::Source);
+    assert!(studio.draft.is_adaptive());
+    assert!(plinth_theme::installable_id(&studio.draft.id));
+    shoot(&mut app, "source");
+    app.close_theme_studio();
+    assert_eq!(app.theme.active.meta.id, plinth_theme::DEFAULT_THEME_ID);
+}
+
+#[test]
+fn builtin_theme_copy_previews_saves_and_restores_without_deleting_the_copy() {
+    use crate::layout::DesktopSetting;
+    let dir = empty_folder("theme-copy");
+    let root = dir.join("themes");
+    let mut app = blank_app(false);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.theme.registry.scan(&root);
+    app.apply_theme(ThemeChoice::Light);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let original = app.palette.accent;
+    assert!(!app.can_reset_theme());
+    app.edit_active_theme_file();
+    let studio = app.settings.theme_studio_mut().unwrap();
+    let id = studio.draft.id.clone();
+    let initial = studio.source_editor.text().to_owned();
+    studio.source_editor.set_text("name = [");
+    studio.source_dirty = true;
+    app.theme_studio_save();
+    let studio = app.settings.theme_studio().unwrap();
+    assert!(studio.source_error.is_some() && studio.source_dirty);
+    assert!(!root.join(&id).exists());
+    app.theme_studio_reset();
+    let studio = app.settings.theme_studio_mut().unwrap();
+    assert_eq!(studio.source_editor.text(), initial);
+    let edited = format!(
+        "# keep this comment\n{}",
+        initial.replacen(&studio.draft.accent, "#8B320F", 1)
+    );
+    studio.source_editor.set_text(&edited);
+    studio.source_dirty = true;
+    assert!(app.theme_studio_apply_source());
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x8B320F));
+    app.theme_studio_set_polarity(true);
+    assert!(app.palette.dark);
+    assert_eq!(
+        app.settings.theme_studio().unwrap().source_editor.text(),
+        edited
+    );
+    app.theme_studio_save();
+    assert!(app.settings.theme_studio().is_none());
+    assert_eq!(app.theme.active.meta.id, id);
+    assert_eq!(app.configured_theme(true), Some(id.as_str()));
+    assert_eq!(app.palette.accent, plinth_theme::Rgba::hex(0x8B320F));
+    let path = root.join(&id).join("theme.toml");
+    assert_eq!(app.active_theme_source_path(), Some(path.clone()));
+    app.set_accent_color(Some("#227733".into()));
+    app.settings_open_menu(Setting::Desktop(DesktopSetting::ResetTheme));
+    assert!(!app.can_reset_theme());
+    assert_eq!(app.palette.accent, original);
+    assert_eq!(app.theme.active.meta.id, plinth_theme::DEFAULT_THEME_ID);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+    app.edit_active_theme_file();
+    assert_ne!(app.settings.theme_studio().unwrap().draft.id, id);
+    let studio = app.settings.theme_studio_mut().unwrap();
+    studio.source_editor.set_text(&initial);
+    studio.source_dirty = true;
+    app.theme_studio_save();
+    assert!(app.settings.theme_studio().unwrap().source_error.is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+}
+
+#[test]
+fn exported_theme_is_a_standalone_snapshot_for_both_appearances() {
+    use crate::app::{DesktopPick, Pick};
+    let dir = empty_folder("theme-export");
+    let mut app = blank_app(true);
+    app.store.config_path = Some(dir.join("config.json"));
+    app.theme.registry.scan(&dir.join("installed"));
+    app.apply_theme(ThemeChoice::Dark);
+    let draft = app.active_theme_draft();
+    let toml = draft.to_toml();
+    let pick = Pick::Desktop(DesktopPick::ExportTheme(toml.clone().into()));
+    let path = dir.join("theme.toml");
+    app.on_picked(pick.clone(), None);
+    assert!(!path.exists());
+    app.config.dark_theme = Some("plinth.github".to_owned());
+    app.apply_theme(ThemeChoice::Dark);
+    app.on_picked(pick, Some(path.clone()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), toml);
+    app.finish_theme_export(&path, "must not overwrite");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), toml);
+    app.install_theme_file(&path);
+    for dark in [true, false] {
+        assert_eq!(app.configured_theme(dark), Some(draft.id.as_str()));
+        let variant = app.theme.active.variant(dark).unwrap();
+        let original = if dark {
+            plinth_theme::PLINTH_NIGHT
+        } else {
+            plinth_theme::PLINTH_DAY
+        };
+        assert_eq!(variant.palette.accent, original.accent);
+        assert_eq!(variant.palette.editor_bg, original.editor_bg);
+        assert_eq!(variant.palette.text, original.text);
+    }
+}
+
+#[test]
+fn theme_builder_link_carries_the_active_theme_and_mode_only_in_the_fragment() {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let mut app = blank_app(false);
+    app.config.dark_theme = Some("plinth.github".into());
+    app.set_accent_color(Some("#8B320F".into()));
+    for (choice, dark) in [(ThemeChoice::Light, false), (ThemeChoice::Dark, true)] {
+        app.apply_theme(choice);
+        let url = app.theme_builder_url().unwrap();
+        let (address, encoded) = url.split_once("#from=plinth&t=z.").unwrap();
+        assert_eq!(
+            address,
+            format!(
+                "https://plinthwrite.com/theme-builder?lang={}",
+                plinth_i18n::locale().tag()
+            )
+        );
+        let bytes = Base64UrlUnpadded::decode_vec(encoded).unwrap();
+        let raw = miniz_oxide::inflate::decompress_to_vec(&bytes).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(data["d"], u8::from(dark));
+        let toml = data["t"].as_str().unwrap();
+        let draft = plinth_theme::ThemeDraft::from_toml(toml, dark).unwrap();
+        assert!(draft.is_adaptive());
+        assert_eq!(draft.dark, dark);
+        assert_eq!(draft.accent, "#8B320F");
+        assert_eq!(draft.accent_fill.as_deref(), Some("#8B320F"));
+        assert_eq!(draft.selection.as_deref(), Some("#8B320F3D"));
+        assert!(!toml.contains("[elements.wikilink]"));
+        let (theme, diagnostics) = draft.resolve().unwrap();
+        assert_eq!(theme, app.active_theme_draft().resolve().unwrap().0);
+        assert!(diagnostics.passed(), "{:?}", diagnostics.errors);
+        if let Some(dir) = std::env::var_os("PLINTH_SNAPSHOT_DIR") {
+            let dir = PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mode = if dark { "dark" } else { "light" };
+            std::fs::write(dir.join(format!("builder-{mode}.txt")), url).unwrap();
+        }
+    }
+}

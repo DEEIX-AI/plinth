@@ -127,7 +127,7 @@ pub enum StudioRow {
     },
     Source {
         apply_btn: Rect,
-        sync_btn: Rect,
+        sync_btn: Option<Rect>,
         open_btn: Option<Rect>,
         editor_card: Rect,
         editor_rect: Rect,
@@ -180,13 +180,16 @@ impl ThemeStudioLayout {
         let mut slot = place_segment(polarity_track);
         let polarity_rects = [false, true].map(|dark| (dark, slot(seg_w)));
 
-        let can_reset = studio.draft != studio.baseline;
-        let mut specs: Vec<(ThemeStudioPart, &str, bool, bool)> = vec![(
-            ThemeStudioPart::Shuffle,
-            t!("settings-theme-mix-shuffle"),
-            false,
-            true,
-        )];
+        let can_reset = studio.source_dirty || studio.draft != studio.baseline;
+        let mut specs = Vec::new();
+        if !studio.source_copy {
+            specs.push((
+                ThemeStudioPart::Shuffle,
+                t!("settings-theme-mix-shuffle"),
+                false,
+                true,
+            ));
+        }
         specs.push((
             ThemeStudioPart::Reset,
             t!("settings-theme-mix-reset"),
@@ -196,7 +199,11 @@ impl ThemeStudioLayout {
         if !cfg!(target_arch = "wasm32") {
             specs.push((
                 ThemeStudioPart::Save,
-                t!("settings-studio-save"),
+                if studio.source_copy {
+                    t!("settings-theme-copy-save")
+                } else {
+                    t!("settings-studio-save")
+                },
                 true,
                 true,
             ));
@@ -225,11 +232,15 @@ impl ThemeStudioLayout {
 
         // 2. 六分页分段条
         let tab_track = Rect::new(x, sy, group_w, SETTINGS_CONTROL_H);
-        let tab_rects = ThemeStudioTab::ALL
-            .into_iter()
-            .zip(equal_segments(tab_track, ThemeStudioTab::ALL.len()))
-            .collect();
-        sy += SETTINGS_CONTROL_H + 8.0;
+        let tab_rects = if studio.source_copy {
+            Vec::new()
+        } else {
+            sy += SETTINGS_CONTROL_H + 8.0;
+            ThemeStudioTab::ALL
+                .into_iter()
+                .zip(equal_segments(tab_track, ThemeStudioTab::ALL.len()))
+                .collect()
+        };
 
         let mut field_error_rect = None;
         if studio.field_error.is_some() {
@@ -535,7 +546,7 @@ impl ThemeStudioLayout {
                     if apply_btn.contains(x, y) {
                         return Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply));
                     }
-                    if sync_btn.contains(x, y) {
+                    if sync_btn.is_some_and(|r| r.contains(x, y)) {
                         return Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync));
                     }
                     if open_btn.is_some_and(|r| r.contains(x, y)) {

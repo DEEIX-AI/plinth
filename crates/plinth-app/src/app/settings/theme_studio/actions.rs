@@ -92,12 +92,21 @@ impl App {
         self.enter_theme_studio(draft, seed, ThemeStudioTab::Colors);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn open_builtin_theme_source(&mut self) {
+        let draft = self.active_theme_draft();
+        self.enter_theme_studio(draft, 0, ThemeStudioTab::Source);
+        self.focus = Focus::ThemeStudioSource;
+        self.reset_blink();
+    }
+
     fn enter_theme_studio(&mut self, draft: ThemeDraft, seed: u64, tab: ThemeStudioTab) {
         self.prepare_settings_subpage(self.settings.selected);
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let mut state = ThemeStudioState::new(draft, seed, return_scroll, return_selected);
         state.tab = tab;
+        state.source_copy = tab == ThemeStudioTab::Source;
         self.enter_settings_subpage(
             ActiveSubpage::ThemeStudio(Box::new(state)),
             Setting::ThemeStudio,
@@ -439,7 +448,7 @@ impl App {
         }
         self.theme_studio_cancel_field();
         let changed = if let Some(studio) = self.settings.theme_studio_mut() {
-            if studio.draft.dark == dark {
+            if studio.draft.dark == dark || (studio.source_copy && !studio.draft.is_adaptive()) {
                 false
             } else {
                 if studio.draft.is_adaptive() {
@@ -459,7 +468,9 @@ impl App {
             false
         };
         if changed {
-            self.theme_studio_sync_preview(true);
+            // A source-only preview switches variants without reformatting hand-written TOML.
+            let refresh = !self.settings.theme_studio().is_some_and(|s| s.source_copy);
+            self.theme_studio_sync_preview(refresh);
         }
     }
 
@@ -923,18 +934,26 @@ impl App {
         if !self.theme_studio_commit_pending_source() {
             return;
         }
-        let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {
+        let Some(studio) = self.settings.theme_studio() else {
             return;
         };
+        let draft = studio.draft.clone();
         let id = &draft.id;
         let name = draft.name.clone();
-        let toml = draft.to_toml();
+        let source_copy = studio.source_copy;
         let result = self
             .theme
             .registry
             .ensure_directory()
             .map_err(|e| e.to_string())
-            .and_then(|root| crate::theme::install::upsert_toml(id, &toml, &root));
+            .and_then(|root| {
+                if source_copy {
+                    crate::theme::install::from_toml(id, studio.source_editor.text(), &root)
+                        .map_err(|e| e.message())
+                } else {
+                    crate::theme::install::upsert_toml(id, &draft.to_toml(), &root)
+                }
+            });
         match result {
             Ok(saved_id) => {
                 self.settings.theme_mixer.recipe = None;
@@ -942,7 +961,9 @@ impl App {
                 self.theme.preview_rev = self.theme.preview_rev.wrapping_add(1);
                 self.reload_themes();
                 self.activate_saved_draft(&saved_id, &draft);
-                if let Some(studio) = self.settings.theme_studio_mut() {
+                if source_copy {
+                    self.close_theme_studio();
+                } else if let Some(studio) = self.settings.theme_studio_mut() {
                     studio.baseline = studio.draft.clone();
                     studio.preview_theme = Some(Arc::clone(&self.theme.active));
                     studio.source_dirty = false;
