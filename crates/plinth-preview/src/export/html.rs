@@ -498,6 +498,42 @@ pub fn document_events(
     (title, events)
 }
 
+/// GFM tagfilter 只转义正文指定标签的左尖括号。它保留普通 HTML，
+/// 不能代替显示不受信任网页所需的隔离和完整过滤。
+fn filter_raw_tags(raw: &str) -> Option<String> {
+    const TAGS: [&str; 9] = [
+        "title",
+        "textarea",
+        "style",
+        "xmp",
+        "iframe",
+        "noembed",
+        "noframes",
+        "script",
+        "plaintext",
+    ];
+    let mut out = String::new();
+    let mut start = 0;
+    for (i, _) in raw.match_indices('<') {
+        let rest = &raw[i + 1..];
+        let tag = rest.strip_prefix('/').unwrap_or(rest);
+        let name = tag
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>' | '<'))
+            .next()
+            .unwrap_or_default();
+        if TAGS.iter().any(|t| name.eq_ignore_ascii_case(t)) {
+            out.push_str(&raw[start..i]);
+            out.push_str("&lt;");
+            start = i + 1;
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    out.push_str(&raw[start..]);
+    Some(out)
+}
+
 /// 将 Markdown 文本渲染为带完整样式与打印分节保护的 HTML5 文档。
 pub fn render_html(
     source: &str,
@@ -516,6 +552,11 @@ pub fn render_html(
 
     let events = parser.map(|mut event| {
         match &mut event {
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                if let Some(filtered) = filter_raw_tags(raw) {
+                    *raw = filtered.into();
+                }
+            }
             Event::Start(Tag::Link { dest_url, .. }) => {
                 if !sanitize_link_url(dest_url) {
                     *dest_url = "#".into();
