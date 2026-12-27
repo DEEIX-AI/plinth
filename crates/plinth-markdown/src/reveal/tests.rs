@@ -351,3 +351,48 @@ fn indented_bare_heading_keeps_each_source_byte() {
         }
     }
 }
+
+#[test]
+fn quoted_setext_lookalikes_preserve_indent_utf8_and_ime_positions() {
+    let opts = crate::ParseOptions {
+        show_marker_spaces: true,
+        preserve_line_breaks: true,
+        ..Default::default()
+    };
+    for eol in ["\n", "\r\n"] {
+        for extra in [" ", "  ", "   "] {
+            let source = format!("> {extra}甲{eol}=");
+            let at = source.find('甲').unwrap();
+            for caret in [0, 1, 2, at, at + "甲".len(), source.len()] {
+                for hide in [true, false] {
+                    let reveal = if hide {
+                        reveal_blocks_hidden
+                    } else {
+                        reveal_blocks_with_options
+                    };
+                    for preedit in [None, Some("拼")] {
+                        let blocks = reveal(&source, Some(caret), preedit, true, opts);
+                        let [Block::Paragraph(line)] = blocks.as_slice() else {
+                            panic!("quote continuation became a heading at {caret} in {source:?}");
+                        };
+                        let prefix = if !hide && caret <= at { "> " } else { "" };
+                        assert_eq!(line.text.replace('拼', ""), format!("{prefix}{extra}甲\n="));
+                        for (ch, offset) in [('甲', at), ('=', source.len() - 1)] {
+                            assert_eq!(
+                                line.char_source_of(line.text.find(ch).unwrap()),
+                                Some(offset)
+                            );
+                        }
+                        if preedit.is_some() {
+                            assert_eq!(line.text.matches('拼').count(), 1);
+                            assert_eq!(line.char_source_of(line.text.find('拼').unwrap()), None);
+                        }
+                    }
+                }
+            }
+        }
+        let heading = format!("> 文{eol}> ===");
+        let blocks = reveal_blocks_with_options(&heading, Some(2), None, true, opts);
+        assert!(matches!(&blocks[..], [Block::Heading(1, _)]));
+    }
+}

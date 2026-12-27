@@ -148,6 +148,12 @@ pub(crate) struct StrippedLines {
 impl StrippedLines {
     /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
     pub(crate) fn strip(text: &str, leading_quote: bool) -> Self {
+        Self::strip_preserving(text, leading_quote, &[])
+    }
+
+    /// 已按完整容器解析的正文可能保留额外空格，甚至包含字面量 `>`。
+    /// 一个原文映射段中的字节必须在去前缀后仍然连续。
+    pub(crate) fn strip_preserving(text: &str, leading_quote: bool, mapped: &[bool]) -> Self {
         let mut plain = String::with_capacity(text.len());
         let mut starts = Vec::new();
         let mut start = 0;
@@ -160,6 +166,10 @@ impl StrippedLines {
             } else {
                 line.len() - line.trim_start_matches([' ', '\t', '>']).len()
             };
+            let skip = mapped
+                .get(start..start + skip)
+                .and_then(|prefix| prefix.iter().position(|&keep| keep))
+                .unwrap_or(skip);
             starts.push((plain.len(), start + skip));
             plain.push_str(&line[skip..]);
             start += line.len() + 1;

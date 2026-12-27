@@ -165,6 +165,42 @@ proptest! {
         }
     }
 
+    // 组合标记、缩进、混合行尾在显露和隐藏路径都可能改变字节映射。
+    // 用户逐字输入时的前缀也必须可显示，不以语法是否完整为前提。
+    #[test]
+    fn revealing_markup_preserves_utf8_source_positions(
+        prefix in prop::sample::select(vec!["", "> ", ">  ", "  >", "> > ", "- ", "1. ", "   "]),
+        parts in prop::collection::vec(prop::sample::select(vec![
+            " ", "  ", "   ", "\t", "\n", "\r", "\r\n", "\n> ", "    > ", "#", "## ",
+            "-", "- [ ] ", "=", "===", "---", "[", "]", "](/a)", "![图](x)", "\\",
+            "~~", "`", "*", "**", "_", ">", "%%", "$", "<br>", "&amp;", "文", "👩‍💻", "e\u{301}",
+        ]), 1..=16),
+        suffix in prop::sample::select(vec!["", "字", "#", "\n-", "\r\n=", "\n    >---", "\n> ==="]),
+        point in 0usize..256,
+        preserve_line_breaks in any::<bool>(),
+        composing in any::<bool>(),
+    ) {
+        let text = format!("{prefix}{}{suffix}", parts.concat());
+        let stops = char_boundary_offsets(&text);
+        let caret = stops[point % stops.len()];
+        let opts = ParseOptions { show_marker_spaces: true, preserve_line_breaks, ..Default::default() };
+        let quote = text.trim_start_matches([' ', '\t']).starts_with('>');
+        for reveal in [
+            plinth_markdown::reveal::reveal_blocks_with_options,
+            plinth_markdown::reveal::reveal_blocks_hidden,
+        ] {
+            for block in reveal(&text, Some(caret), composing.then_some("拼"), quote, opts) {
+                if let plinth_markdown::Block::Heading(_, line) | plinth_markdown::Block::Paragraph(line) = block {
+                    for at in char_boundary_offsets(&line.text) {
+                        if let Some(src) = line.char_source_of(at) {
+                            prop_assert!(text.is_char_boundary(src), "{:?} @ {} -> {} in {:?}", line.text, at, src, text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn parse_and_mermaid_never_panic_and_keep_valid_utf8_ranges(
         header in prop_oneof![
