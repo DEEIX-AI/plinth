@@ -1041,7 +1041,11 @@ fn sentence_spans_in_paragraph(para: &str) -> Vec<Range<usize>> {
                         && next_after_ch.is_some_and(|n| {
                             n.is_ascii_alphanumeric() || matches!(n, '/' | ':' | '_' | '-')
                         })));
-            if is_decimal_or_identifier_dot {
+            if is_decimal_or_identifier_dot
+                || (ch == '.'
+                    && next_after_ch.is_some_and(char::is_whitespace)
+                    && crate::cjk::is_non_breaking_period(para, i))
+            {
                 i = next_i;
                 continue;
             }
@@ -1349,5 +1353,17 @@ mod tests {
         let at_next = text.find("Next").unwrap();
         let s5 = sentence_char_range(&rope, rope.byte_to_char(at_next));
         assert_eq!(rope.slice(s5).to_string(), "Next paragraph.");
+    }
+}
+
+#[test]
+fn source_focus_keeps_abbreviations_inside_sentences() {
+    for text in [
+        "Use e.g. v0.1.0-beta.3 here.",
+        "Try i.e. this.",
+        "Dr. Lee wrote it.",
+    ] {
+        let r = Rope::from_str(text);
+        assert_eq!(sentence_byte_range(&r, 1), 0..text.len());
     }
 }

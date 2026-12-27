@@ -75,7 +75,7 @@ pub(crate) fn wrapped_lines(
             wrap::each_break(text, width, tab_width, &mut push_stop)
         };
         if count > 1 {
-            rows.extra.push((line, count - 1));
+            rows.push_extra(line, count - 1);
         }
         if whole && count > ROW_STRIDE {
             rows.long.push(LongRows {
@@ -149,8 +149,7 @@ impl WrapJob {
         });
         let mut rows = WrapRows::default();
         for piece in pieces {
-            rows.extra.extend(piece.extra);
-            rows.long.extend(piece.long);
+            rows.append(piece);
         }
         WrapResult {
             key: self.key,
@@ -343,9 +342,8 @@ impl Document {
                 WHOLE,
                 key.markdown,
             );
-            shown += 1 + part.extra.first().map_or(0, |&(_, extra)| extra);
-            preview.extra.extend(part.extra);
-            preview.long.extend(part.long);
+            shown += 1 + part.extra.first().map_or(0, |r| r.extra);
+            preview.append(part);
         }
         self.folds.install_wrap(Wrap {
             width: key.width,

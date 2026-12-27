@@ -2496,6 +2496,7 @@ dependencies = [
 name = "plinth-preview"
 version = "0.0.0"
 dependencies = [
+ "base64ct",
  "gif",
  "image-webp",
  "memchr",

@@ -4,6 +4,28 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
 
+/// Encode raw UTF-8 components once. Keep only hierarchy separators in paths.
+pub(super) fn encode_component(value: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+pub(super) fn encode_path(value: &str) -> String {
+    value
+        .split('/')
+        .map(encode_component)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 pub(crate) struct HttpResponse {
     pub status: u16,
     pub etag: Option<String>,

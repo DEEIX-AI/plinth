@@ -96,10 +96,38 @@ impl Markdown {
 
     /// Source range, typed destination and visible text for each body link.
     pub fn links_with_text(&self) -> Vec<(Range<usize>, crate::note_links::LinkTarget, &str)> {
+        let mut out = Vec::new();
+        self.visit_raw_links(|range, raw, text| {
+            if let Some(target) = crate::note_links::LinkTarget::from_inline_url(raw) {
+                out.push((range, target, text));
+            }
+        });
+        out
+    }
+
+    /// 依次访问链接，不为整篇文档分配临时列表。相邻的相同目标只解析一次。
+    pub fn visit_link_ranges(
+        &self,
+        mut visit: impl FnMut(usize, Range<usize>, &crate::note_links::LinkTarget),
+    ) {
+        let mut previous = None;
+        let mut index = 0;
+        self.visit_raw_links(|range, raw, _| {
+            if !matches!(previous, Some((last, _)) if last == raw) {
+                previous = Some((raw, crate::note_links::LinkTarget::from_inline_url(raw)));
+            }
+            if let Some((_, Some(target))) = &previous {
+                visit(index, range, target);
+                index += 1;
+            }
+        });
+    }
+
+    fn visit_raw_links<'a>(&'a self, mut visit: impl FnMut(Range<usize>, &'a str, &'a str)) {
         fn collect_inline<'a>(
             inline: &'a Inline,
             block_start: usize,
-            out: &mut Vec<(Range<usize>, crate::note_links::LinkTarget, &'a str)>,
+            visit: &mut impl FnMut(Range<usize>, &'a str, &'a str),
         ) {
             if inline.links.is_empty() || inline.map.is_empty() {
                 return;
@@ -107,14 +135,13 @@ impl Markdown {
             let base = block_start.saturating_add(inline.source);
             let mut run_start = 0usize;
             let mut active: Option<(u16, usize, usize)> = None;
-            let flush = |active: Option<(u16, usize, usize)>,
-                         out: &mut Vec<(Range<usize>, crate::note_links::LinkTarget, &'a str)>| {
+            let mut flush = |active: Option<(u16, usize, usize)>| {
                 if let Some((link, from, to)) = active
-                    && let Some(target) = inline.link_target(link)
+                    && let Some(target) = inline.links.get(usize::from(link - 1))
                     && let (Some(a), Some(b)) = (inline.map.source(from), inline.map.source_end(to))
                     && a < b
                 {
-                    out.push((base + a..base + b, target, &inline.text[from..to]));
+                    visit(base + a..base + b, target, &inline.text[from..to]);
                 }
             };
             for run in &inline.runs {
@@ -125,24 +152,22 @@ impl Markdown {
                             active = Some((cur, from, run.end));
                         }
                         _ => {
-                            flush(active, out);
+                            flush(active);
                             active = Some((link, run_start, run.end));
                         }
                     }
                 } else {
-                    flush(active, out);
+                    flush(active);
                     active = None;
                 }
                 run_start = run.end;
             }
-            flush(active, out);
+            flush(active);
         }
 
-        let mut out = Vec::new();
         for (block, range) in self.blocks.iter().zip(&self.ranges) {
-            block.visit_inlines(&mut |inline| collect_inline(inline, range.start, &mut out));
+            block.visit_inlines(&mut |inline| collect_inline(inline, range.start, &mut visit));
         }
-        out
     }
 }
 
@@ -586,4 +611,21 @@ impl Inline {
         self.runs = runs;
         self
     }
+}
+
+#[test]
+fn link_visitor_preserves_order_targets_and_ranges() {
+    let source = "[one](a.md) [**two**](a.md) [three](#here)\n\n> [四](b.md) [five](a.md)";
+    let parsed = crate::parse(source);
+    let mut found = Vec::new();
+    parsed.visit_link_ranges(|index, range, target| {
+        assert_eq!(index, found.len());
+        found.push((range, target.clone()));
+    });
+    assert_eq!(found.len(), 5);
+    assert_eq!(found, parsed.links_with_ranges());
+    assert_eq!(found[0].1, found[1].1);
+    assert_ne!(found[1].1, found[2].1);
+    assert_eq!(&source[found[3].0.clone()], "四");
+    assert_eq!(found[0].1, found[4].1);
 }

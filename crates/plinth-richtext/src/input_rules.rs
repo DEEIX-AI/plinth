@@ -48,6 +48,47 @@ pub enum FenceEnterRule {
     AutoClose(Box<InputRulePlan>),
 }
 
+// A leading rule can also be a divider. Protect incomplete metadata only
+// while the lines before the shortcut still look like property entries.
+fn unfinished_properties(rope: &Rope, line: usize) -> bool {
+    if line == 0 {
+        return false;
+    }
+    let first = rope.line(0);
+    let sep = match first.to_string().trim() {
+        "---" => ':',
+        "+++" => '=',
+        _ => return false,
+    };
+    if crate::context::frontmatter_end_line(rope).is_some() {
+        return false;
+    }
+    let mut property = false;
+    for raw in rope.lines().take(line).skip(1) {
+        let s = raw.to_string();
+        let t = s.trim();
+        if t.is_empty() {
+            if !property {
+                return false;
+            }
+            continue;
+        }
+        if t.starts_with('#')
+            || (property && (s.starts_with(char::is_whitespace) || t.starts_with("- ")))
+        {
+            continue;
+        }
+        if !t.split_once(sep).is_some_and(|(k, rest)| {
+            !k.trim().is_empty()
+                && (sep == '=' || rest.is_empty() || rest.starts_with(char::is_whitespace))
+        }) {
+            return false;
+        }
+        property = true;
+    }
+    line == 1 || property
+}
+
 /// 规划空格触发的行首输入规则（如 `[]` / `-[]` / `- [` + 空格 -> `- [ ] `）。
 ///
 /// 第 1 次撤销还原为用户敲完空格后的原文（如 `[] `），第 2 次撤销再撤回该空格。
@@ -91,7 +132,9 @@ pub fn plan_space_input_rule_with(
         } else {
             return None;
         };
-    if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
+    if unfinished_properties(rope, line)
+        || !crate::context::cursor_context(rope, caret_char, leaf).is_prose()
+    {
         return None;
     }
     let after_raw_caret = caret_char + 1;
@@ -633,6 +676,15 @@ pub fn plan_inline_pair_rule(
     if caret_char < rope.len_chars() && rope.char(caret_char) == ch {
         return None;
     }
+    if ch == '`' && caret_char > 0 && rope.char(caret_char - 1) != '`' {
+        let start = rope.line_to_char(rope.char_to_line(caret_char));
+        let prefix = rope.slice(start..caret_char).to_string();
+        if crate::context::inline_context(&prefix, prefix.len())
+            == crate::context::CursorContext::InlineCode
+        {
+            return None;
+        }
+    }
     let mark = ch.to_string();
     let after_raw = caret_char + 1;
     let raw = Transaction::new(
@@ -918,6 +970,49 @@ mod tests {
                 true,
             )
             .is_none()
+        );
+    }
+}
+
+#[test]
+fn closing_single_backtick_after_ime_does_not_open_another_pair() {
+    for (text, pair) in [
+        ("`abc", false),
+        ("`中文", false),
+        ("abc", true),
+        ("\\`x", true),
+        ("`a` ", true),
+        ("``", true),
+        ("`a\ntext", true),
+    ] {
+        let rope = Rope::from_str(text);
+        assert_eq!(
+            plan_inline_pair_rule(&rope, Selection::point(rope.len_chars()), None, '`', true)
+                .is_some(),
+            pair,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn space_respects_unfinished_metadata_but_not_body_dividers() {
+    for (s, trigger) in [
+        ("---\n[]", false),
+        ("+++\r\n[]", false),
+        ("---\n1、", false),
+        ("---\ntitle: test\n[]", false),
+        ("+++\r\ntitle = 'x'\r\n[]", false),
+        ("---\ntitle: test\n---\n[]", true),
+        ("---\n\n[]", true),
+        ("intro\n---\n[]", true),
+    ] {
+        let r = Rope::from_str(s);
+        assert_eq!(
+            plan_space_input_rule(&r, Selection::point(r.len_chars()), None, LineEnding::Lf)
+                .is_some(),
+            trigger,
+            "{s}"
         );
     }
 }

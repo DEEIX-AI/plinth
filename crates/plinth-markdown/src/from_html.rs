@@ -23,10 +23,29 @@ pub fn from_html(html: &str) -> Converted {
 
 /// Convert HTML and retain only images whose source is accepted by the caller.
 pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) -> Converted {
-    convert(html, allow_image, false).finish()
+    let mut allow_image = allow_image;
+    convert(
+        html,
+        |src| (usable_url(src) && allow_image(src)).then(|| src.to_owned()),
+        false,
+    )
+    .finish()
 }
 
-fn convert(html: &str, mut allow_image: impl FnMut(&str) -> bool, collect_tables: bool) -> Writer {
+/// Resolve imported images to safe document-relative links. The callback
+/// receives the original source, including embedded data, before URL filtering.
+pub fn from_html_resolving_images(
+    html: &str,
+    resolve: impl FnMut(&str) -> Option<String>,
+) -> Converted {
+    convert(html, resolve, false).finish()
+}
+
+fn convert(
+    html: &str,
+    mut resolve: impl FnMut(&str) -> Option<String>,
+    collect_tables: bool,
+) -> Writer {
     let mut w = Writer {
         collect_tables,
         ..Writer::default()
@@ -40,7 +59,7 @@ fn convert(html: &str, mut allow_image: impl FnMut(&str) -> bool, collect_tables
                 {
                     w.math(&tex, display);
                 } else {
-                    w.open(&name, attrs, &mut allow_image);
+                    w.open(&name, attrs, &mut resolve);
                 }
             }
             Token::Tex(tex, display) => w.math(tex, display),
@@ -54,7 +73,7 @@ fn convert(html: &str, mut allow_image: impl FnMut(&str) -> bool, collect_tables
 /// 从剪贴板 HTML 中提取结构化表格并序列化为制表符分隔文本（TSV）；
 /// 仅当存在至少两行或两列的 `<table>` 时返回 `Some`，供表格框选粘贴优先保持单元格结构。
 pub fn html_table_tsv(html: &str) -> Option<String> {
-    let w = convert(html, |_| true, true);
+    let w = convert(html, |src| Some(src.to_owned()), true);
     let rows = w.tables.into_iter().find(|rows| {
         let non_empty: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
         let cols = non_empty.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -242,7 +261,7 @@ struct Table {
 }
 
 impl Writer {
-    fn open(&mut self, name: &str, attrs: &str, allow_image: &mut impl FnMut(&str) -> bool) {
+    fn open(&mut self, name: &str, attrs: &str, resolve: &mut impl FnMut(&str) -> Option<String>) {
         // 只按同类的开始、结束标签计层数，其中的其他标签不计入。
         if is_skipped(name) {
             self.skip += 1;
@@ -338,7 +357,10 @@ impl Writer {
             "br" => self.inline.push_str("\\\n"),
             "img" => {
                 let alt = attr(attrs, "alt").unwrap_or_default();
-                match attr(attrs, "src").filter(|s| usable_url(s) && allow_image(s)) {
+                match attr(attrs, "src")
+                    .and_then(|s| resolve(&s))
+                    .filter(|s| usable_url(s))
+                {
                     Some(src) => self.image(&alt, &src),
                     None => self.inline.push_str(&escape(&alt)),
                 }

@@ -64,11 +64,72 @@ pub(crate) fn sync_git_repo(root: &Path) -> Result<String, String> {
             &[&["--git-dir=.git", "--work-tree=."][..], args].concat(),
         )
     };
-    sync_branch(run)
+    let git_dir = run_git(root, &["rev-parse", "--absolute-git-dir"])?;
+    let dir = Path::new(git_dir.trim_end_matches(['\r', '\n']));
+    ensure_idle(dir)?;
+    sync_branch(dir, run)
+}
+
+fn ensure_idle(dir: &Path) -> Result<(), String> {
+    for marker in [
+        "rebase-merge",
+        "rebase-apply",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "sequencer",
+    ] {
+        if dir.join(marker).try_exists().map_err(|e| e.to_string())? {
+            return Err(t!("sync-git-operation-active").to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn pull(dir: &Path, git: &impl Fn(&[&str]) -> Result<String, String>) -> Result<(), String> {
+    let head = git(&["rev-parse", "--verify", "HEAD"])?;
+    let branch = git(&["symbolic-ref", "HEAD"])?;
+    ensure_idle(dir)?;
+    let Err(error) = git(&["pull", "--rebase", "--autostash"]) else {
+        return Ok(());
+    };
+    // Only unwind a conflict for the branch and commit this pull started on.
+    let Some(state) = ["rebase-merge", "rebase-apply"]
+        .into_iter()
+        .map(|s| dir.join(s))
+        .find(|p| p.is_dir())
+    else {
+        return Err(error);
+    };
+    let matches = |name: &str, value: &str| {
+        std::fs::read_to_string(state.join(name)).is_ok_and(|s| s.trim_end() == value.trim_end())
+    };
+    if !matches("orig-head", &head)
+        || !matches("head-name", &branch)
+        || !git(&["ls-files", "--unmerged"]).is_ok_and(|s| !s.is_empty())
+    {
+        return Err(format!("{}\n{error}", t!("sync-git-operation-active")));
+    }
+    match git(&["rebase", "--abort"]) {
+        Ok(_)
+            if git(&["rev-parse", "HEAD"]).as_ref() == Ok(&head)
+                && git(&["symbolic-ref", "HEAD"]).as_ref() == Ok(&branch) =>
+        {
+            Err(t!("sync-git-conflict-restored").to_owned())
+        }
+        Err(reason) => Err(format!(
+            "{}\n{error}\n{reason}",
+            t!("sync-git-operation-active")
+        )),
+        _ => Err(format!("{}\n{error}", t!("sync-git-operation-active"))),
+    }
 }
 
 /// 工作树已经固定。启动命令失败和 Git 正常退出但未找到上游是两种不同结果。
-fn sync_branch(run: impl Fn(&[&str]) -> Result<Output, String>) -> Result<String, String> {
+fn sync_branch(
+    dir: &Path,
+    run: impl Fn(&[&str]) -> Result<Output, String>,
+) -> Result<String, String> {
     let git = |args: &[&str]| -> Result<String, String> {
         let bytes = checked_stdout(run(args)?)?;
         // 非 UTF-8 文件名也不能让整个元数据列表失效。路径分隔符和 NUL 保持原样。
@@ -136,7 +197,7 @@ fn sync_branch(run: impl Fn(&[&str]) -> Result<Output, String>) -> Result<String
     }
 
     if let Some((remote, reference)) = destination {
-        git(&["pull", "--rebase", "--autostash"])?;
+        pull(dir, &git)?;
         check_metadata()?;
         let head = git(&["rev-parse", "--verify", "HEAD"])?;
         let base = git(&["rev-parse", "--verify", "@{u}"])?;
@@ -161,7 +222,7 @@ fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn git_output(root: &Path, args: &[&str]) -> Result<Output, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::web::command("git");
     cmd.arg("-C")
         .arg(root)
         .args(args)
@@ -335,11 +396,52 @@ mod tests {
     }
 
     #[test]
+    fn git_pull_restores_own_conflict_and_preserves_existing_rebase() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let git = |args: &[&str]| run_git(root, args).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.invalid"]);
+        git(&["config", "commit.gpgSign", "false"]);
+        let note = root.join("note.md");
+        for value in ["base", "remote", "local"] {
+            if value == "remote" {
+                git(&["checkout", "-qb", "upstream"]);
+            }
+            if value == "local" {
+                git(&["checkout", "-q", "main"]);
+            }
+            std::fs::write(&note, value).unwrap();
+            git(&["add", "note.md"]);
+            git(&["commit", "-qm", value]);
+        }
+        git(&["branch", "--set-upstream-to=upstream"]);
+        let dir = root.join(".git");
+        let head = git(&["rev-parse", "HEAD"]);
+        assert_eq!(
+            pull(&dir, &|args| run_git(root, args)),
+            Err(t!("sync-git-conflict-restored").to_owned())
+        );
+        ensure_idle(&dir).unwrap();
+        assert_eq!(git(&["rev-parse", "HEAD"]), head);
+        assert_eq!(std::fs::read(&note).unwrap(), b"local");
+        assert!(run_git(root, &["rebase", "upstream"]).is_err());
+        let before = std::fs::read(&note).unwrap();
+        assert_eq!(
+            sync_git_repo(root),
+            Err(t!("sync-git-operation-active").to_owned())
+        );
+        assert_eq!(std::fs::read(&note).unwrap(), before);
+        assert!(!git(&["ls-files", "--unmerged"]).is_empty());
+    }
+
+    #[test]
     fn failed_upstream_probe_does_not_report_local_success() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         run_git(root, &["init", "--quiet"]).unwrap();
-        let result = sync_branch(|args| match args {
+        let result = sync_branch(root, |args| match args {
             ["ls-files", ..] => git_output(root, args),
             ["rev-parse", ..] => Err("git timed out".into()),
             _ => panic!("unexpected git command: {args:?}"),

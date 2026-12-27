@@ -179,6 +179,7 @@ fn resolve_import_assets_dir(
     ) {
         return "assets".to_owned();
     }
+    let raw = crate::app::editor::paste::expand_folder_date(raw);
     let trimmed = raw
         .trim()
         .trim_start_matches("./")

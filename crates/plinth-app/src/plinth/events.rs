@@ -131,6 +131,12 @@ impl ApplicationHandler<Envelope> for Plinth {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, envelope: Envelope) {
         match envelope {
             Envelope::Process(process) => match process {
+                #[cfg(target_os = "linux")]
+                ProcessEvent::AppearanceChanged => {
+                    for slot in self.windows.iter_mut().chain(&mut self.settings) {
+                        slot.app.refresh_portal_theme();
+                    }
+                }
                 ProcessEvent::Launched(launch, answer) => self.launched(event_loop, launch, answer),
                 ProcessEvent::Opened(targets) => self.opened(event_loop, &targets),
                 #[cfg(not(target_arch = "wasm32"))]

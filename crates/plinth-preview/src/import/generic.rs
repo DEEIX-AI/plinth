@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::convert::destination;
 use crate::epub;
-use crate::markdown::from_html::from_html;
+use crate::markdown::from_html::from_html_resolving_images;
 
 use super::feishu::{import_docx_entry, import_docxml_entry};
 use super::localize::{fence_marker, map_markdown_links};
@@ -27,11 +27,23 @@ pub(crate) fn convert(
     let mut used_docs = HashSet::new();
     let mut used_assets = HashSet::new();
     let mut copied_sources: HashMap<String, String> = HashMap::new();
+    let mut embedded = HashMap::<String, String>::new();
     let asset_index = build_asset_index(tree);
 
     for (old_rel, bytes) in &tree.files {
         let ext = ext_lower(old_rel);
-        if kind == ImportSource::Docx || is_docx_path(old_rel) {
+        if !tree.single_file {
+            let matches = match kind {
+                ImportSource::Docx => is_docx_path(old_rel) || is_docxml_entry(old_rel, bytes),
+                ImportSource::Epub => ext == "epub",
+                ImportSource::Html => matches!(ext.as_str(), "html" | "htm"),
+                _ => true,
+            };
+            if !matches {
+                continue;
+            }
+        }
+        if (tree.single_file && kind == ImportSource::Docx) || is_docx_path(old_rel) {
             import_docx_entry(
                 old_rel,
                 bytes,
@@ -65,7 +77,7 @@ pub(crate) fn convert(
         }
         if kind == ImportSource::Html || matches!(ext.as_str(), "html" | "htm") {
             let html = decode_text(bytes, old_rel, &mut plan.warnings);
-            let converted = from_html(&html);
+
             let dir = dir_of_posix(old_rel);
             let stem = sanitize_file_name(stem_posix(old_rel));
             let desired = join_posix(dir, &format!("{stem}.md"));
@@ -73,6 +85,56 @@ pub(crate) fn convert(
             if plan.entry_rel.is_none() {
                 plan.entry_rel = Some(doc_rel.clone());
             }
+            let doc_dir = dir_of_posix(&doc_rel);
+            let converted = from_html_resolving_images(&html, |src| {
+                let target = if src
+                    .get(..5)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+                {
+                    if let Some(rel) = embedded.get(src) {
+                        rel.clone()
+                    } else {
+                        let Some((suffix, data)) = inline_image(src) else {
+                            plan.warnings.push(ImportWarning {
+                                path: old_rel.clone(),
+                                message: "Invalid, oversized or unsupported embedded image".into(),
+                            });
+                            return None;
+                        };
+                        let rel = unique_rel_path(
+                            &join_posix(assets_dir, &format!("image.{suffix}")),
+                            &mut used_assets,
+                        );
+                        plan.assets.insert(rel.clone(), data);
+                        embedded.insert(src.to_owned(), rel.clone());
+                        rel
+                    }
+                } else {
+                    let Some((old, anchor)) = resolve_source_target(dir, src) else {
+                        return Some(src.to_owned());
+                    };
+                    let Some(data) = tree.files.get(&old) else {
+                        plan.warnings.push(ImportWarning {
+                            path: old_rel.clone(),
+                            message: "Image missing from import source".into(),
+                        });
+                        return Some(src.to_owned());
+                    };
+                    if !crate::image::is_image(std::path::Path::new(&old)) {
+                        return Some(src.to_owned());
+                    }
+                    let asset = copied_sources.entry(old.clone()).or_insert_with(|| {
+                        let name =
+                            join_posix(assets_dir, &sanitize_file_name(file_name_posix(&old)));
+                        let rel = unique_rel_path(&name, &mut used_assets);
+                        plan.assets.insert(rel.clone(), data.clone());
+                        rel
+                    });
+                    format!("{asset}{anchor}")
+                };
+                plan.links_rewritten += 1;
+                Some(relative_posix_path(doc_dir, &target))
+            });
             plan.documents.insert(doc_rel, converted.text);
             continue;
         }
@@ -144,6 +206,28 @@ pub(crate) fn convert(
     }
 
     plan
+}
+
+fn inline_image(src: &str) -> Option<(&'static str, Vec<u8>)> {
+    use base64ct::{Base64, Encoding};
+    let (meta, body) = src.split_once(',')?;
+    let subtype = match meta.to_ascii_lowercase().as_str() {
+        "data:image/png;base64" => "png",
+        "data:image/jpeg;base64" | "data:image/jpg;base64" => "jpeg",
+        "data:image/webp;base64" => "webp",
+        "data:image/gif;base64" => "gif",
+        _ => return None,
+    };
+    let limit = crate::export::MAX_INLINE_ASSET_BYTES as usize;
+    if body.len() > limit.div_ceil(3) * 4 {
+        return None;
+    }
+    let bytes = Base64::decode_vec(body).ok()?;
+    if bytes.len() > limit {
+        return None;
+    }
+    crate::image::probe_inline(&bytes, subtype)?;
+    Some((subtype, bytes))
 }
 
 fn import_epub_entry(

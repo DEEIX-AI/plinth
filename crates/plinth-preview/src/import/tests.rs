@@ -336,3 +336,30 @@ fn validate_remote_image_url_allows_public_and_blocks_ssrf() {
         );
     }
 }
+
+#[test]
+fn html_import_preserves_relative_and_inline_images_without_decoding_binary_notes() {
+    let root = temp_dir("html-assets");
+    let src = root.join("src");
+    std::fs::create_dir(&src).unwrap();
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    std::fs::write(src.join("route.png"), b"\x89PNG\r\n\x1a\nlocal").unwrap();
+    std::fs::write(src.join("page.html"),format!(r#"<p><img src="route.png"><img src="data:image/png;base64,{png}"><img src="data:image/png;base64,{png}"></p>"#)).unwrap();
+    let report = import_path(
+        &src,
+        &root.join("out"),
+        &ImportOptions {
+            source: ImportSource::Html,
+            localize_images: false,
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert_eq!(report.documents_imported, 1);
+    assert_eq!(report.assets_copied, 2);
+    let body = std::fs::read_to_string(report.entry_document.unwrap()).unwrap();
+    assert_eq!(body.matches("assets/").count(), 3, "{body}");
+    assert!(!report.output_dir.join("route.md").exists());
+    std::fs::remove_dir_all(root).unwrap();
+}

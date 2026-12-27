@@ -368,3 +368,10 @@ mod tests {
         );
     }
 }
+
+#[test]
+fn common_words_do_not_depend_on_unix_system_dictionary() {
+    for word in ["of", "chance", "the", "or", "by", "if", "to", "be", "in"] {
+        assert!(builtin_lexicon().contains(word), "{word}");
+    }
+}

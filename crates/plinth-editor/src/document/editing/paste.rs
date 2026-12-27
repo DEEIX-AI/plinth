@@ -463,14 +463,20 @@ pub fn copy_into(
             Some(parent) if same(source, dir) => parent,
             _ => dir,
         };
-        copy_one(source, dir, Naming::Copy, copying)
+        copy_one(source, dir, Naming::Copy, copying, None)
     })
 }
 
 /// 把 `source` 复制到目录 `dir` 中，重名时按 `naming` 取名，返回新路径。
-fn copy_one(source: &Path, dir: &Path, naming: Naming, copying: &Copying) -> io::Result<PathBuf> {
+fn copy_one(
+    source: &Path,
+    dir: &Path,
+    naming: Naming,
+    copying: &Copying,
+    renamed: Option<&OsStr>,
+) -> io::Result<PathBuf> {
     let meta = plinth_backend::fs::symlink_metadata(source)?;
-    let name = source.file_name().ok_or_else(|| {
+    let name = renamed.or_else(|| source.file_name()).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, t!("editor-paste-cannot-copy"))
     })?;
 
@@ -538,9 +544,40 @@ impl ImageCopyPolicy<'_> {
     /// # Errors
     /// A failed copy returns the source, the cause and any files already processed.
     pub fn bring_files(self, files: &[PathBuf]) -> Result<Vec<PathBuf>, CopyError> {
+        self.bring_named_files(files, None)
+    }
+
+    /// Use a resolved template for newly copied images, retaining each source extension.
+    /// # Errors
+    /// Keeps the same partial-copy information as [`Self::bring_files`].
+    pub fn bring_named_files(
+        self,
+        files: &[PathBuf],
+        name: Option<&str>,
+    ) -> Result<Vec<PathBuf>, CopyError> {
         each_until_error(files, |file| {
             if is_markdown_image(file) && self.needs_copy(file) {
-                self.copy(file)
+                if let Some(name) = name {
+                    let stem = Path::new(name)
+                        .file_stem()
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+                    let mut filename = OsString::from(stem);
+                    filename.push(".");
+                    filename.push(
+                        file.extension()
+                            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+                    );
+                    prepare_image_folder(self.into)?;
+                    copy_one(
+                        file,
+                        self.into,
+                        Naming::Numbered,
+                        &Copying::default(),
+                        Some(&filename),
+                    )
+                } else {
+                    self.copy(file)
+                }
             } else {
                 Ok(file.to_path_buf())
             }
@@ -549,7 +586,13 @@ impl ImageCopyPolicy<'_> {
 
     fn copy(self, source: &Path) -> io::Result<PathBuf> {
         prepare_image_folder(self.into)?;
-        copy_one(source, self.into, Naming::Numbered, &Copying::default())
+        copy_one(
+            source,
+            self.into,
+            Naming::Numbered,
+            &Copying::default(),
+            None,
+        )
     }
 }
 

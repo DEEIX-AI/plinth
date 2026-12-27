@@ -180,3 +180,77 @@ fn file_path(uri: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests;
+
+/// The Settings portal uses 0 for no preference, 1 for dark, 2 for light.
+/// A missing portal leaves the platform fallback alone.
+#[cfg(target_os = "linux")]
+pub(crate) mod appearance {
+    use super::*;
+    use std::sync::atomic::AtomicU8;
+    use winit::window::Theme;
+
+    const NAMESPACE: &str = "org.freedesktop.appearance";
+    const KEY: &str = "color-scheme";
+    static SCHEME: AtomicU8 = AtomicU8::new(u8::MAX);
+
+    pub(crate) fn current() -> Option<Theme> {
+        match SCHEME.load(Ordering::Relaxed) {
+            0 | 2 => Some(Theme::Light),
+            1 => Some(Theme::Dark),
+            _ => None,
+        }
+    }
+
+    fn scheme(value: &Value<'_>) -> Option<u8> {
+        match value {
+            Value::U32(n) if *n <= 2 => Some(*n as u8),
+            Value::Value(inner) => scheme(inner),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn watch(notify: impl Fn() -> bool) -> zbus::Result<()> {
+        let connection = Connection::session()?;
+        let settings = Proxy::new(
+            &connection,
+            "org.freedesktop.portal.Desktop",
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+        )?;
+        let changes = settings.receive_signal("SettingChanged")?;
+        let update = |v: OwnedValue| {
+            if let Some(n) = scheme(&v)
+                && SCHEME.swap(n, Ordering::Relaxed) != n
+            {
+                return notify();
+            }
+            true
+        };
+        let initial: zbus::Result<OwnedValue> = settings
+            .call("ReadOne", &(NAMESPACE, KEY))
+            .or_else(|_| settings.call("Read", &(NAMESPACE, KEY)));
+        if let Ok(value) = initial
+            && !update(value)
+        {
+            return Ok(());
+        }
+        for message in changes {
+            let body = message.body();
+            if let Ok((ns, key, value)) = body.deserialize::<(&str, &str, OwnedValue)>()
+                && ns == NAMESPACE
+                && key == KEY
+                && !update(value)
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn reads_both_portal_variant_depths() {
+        assert_eq!(scheme(&Value::U32(1)), Some(1));
+        assert_eq!(scheme(&Value::Value(Box::new(Value::U32(0)))), Some(0));
+        assert_eq!(scheme(&Value::U32(3)), None);
+    }
+}

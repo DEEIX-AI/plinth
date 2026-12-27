@@ -89,8 +89,8 @@ pub(crate) struct Wrap {
     pub limit: usize,
     /// 是否按 Markdown 语法启用列表/引用悬挂缩进。
     pub markdown: bool,
-    /// 被断开的行及各自额外占用的显示行数：（行号，额外显示行数），按行号排序。
-    extra: Vec<(usize, usize)>,
+    /// 连续且额外显示行数相同的行合并成一段。
+    extra: Vec<WrapRun>,
     /// 长行的行内断点索引，按行号排序；只在整行断开（`limit` 不设上限）时建立。
     long: Vec<LongRows>,
     /// 是否只断开了屏幕附近的行（见 [`Document::preview_wrap`]）：其余行暂按一段显示，
@@ -117,8 +117,8 @@ impl Wrap {
             whole: Some(whole),
         };
         let delta = new_last as isize - old_last as isize;
-        let from = self.extra.partition_point(|&(l, _)| l < first);
-        let to = self.extra.partition_point(|&(l, _)| l <= old_last);
+        let from = self.extra.partition_point(|run| run.end <= first);
+        let to = self.extra.partition_point(|run| run.start <= old_last);
         let mut fresh = WrapRows::default();
         for line in first..=new_last.min(text.line_count().saturating_sub(1)) {
             let limit = limits.of(line);
@@ -131,20 +131,55 @@ impl Wrap {
         let mut changed = false;
         // 行数不变（行内输入、同一行内的全部替换）时其后的行号无需移动：全部替换一次可能修改
         // 上万处，每处都遍历其后所有被断开的行会显著增加耗时。
-        if delta != 0 && to < self.extra.len() {
-            for entry in &mut self.extra[to..] {
-                entry.0 = entry.0.saturating_add_signed(delta);
-            }
-            changed = true;
-        }
         if delta != 0 {
+            for run in &mut self.extra[to..] {
+                run.start = run.start.saturating_add_signed(delta);
+                run.end = run.end.saturating_add_signed(delta);
+                changed = true;
+            }
             for entry in &mut self.long[long_to..] {
                 entry.line = entry.line.saturating_add_signed(delta);
             }
         }
-        if self.extra[from..to] != fresh.extra[..] {
-            self.extra.splice(from..to, fresh.extra);
-            changed = true;
+        // Include one neighbour on each side to coalesce runs after deletion or undo.
+        let left = from.saturating_sub(1);
+        let right = (to + 1).min(self.extra.len());
+        if left != right || !fresh.extra.is_empty() {
+            let mut replacement = Vec::new();
+            for &run in &self.extra[left..to] {
+                if run.start < first {
+                    push_run(
+                        &mut replacement,
+                        WrapRun {
+                            end: run.end.min(first),
+                            ..run
+                        },
+                    );
+                }
+            }
+            for run in fresh.extra {
+                push_run(&mut replacement, run);
+            }
+            if from < to {
+                let run = self.extra[to - 1];
+                if run.end > old_last + 1 {
+                    push_run(
+                        &mut replacement,
+                        WrapRun {
+                            start: new_last + 1,
+                            end: run.end.saturating_add_signed(delta),
+                            ..run
+                        },
+                    );
+                }
+            }
+            if to < right {
+                push_run(&mut replacement, self.extra[to]);
+            }
+            if self.extra[left..right] != replacement {
+                self.extra.splice(left..right, replacement);
+                changed = true;
+            }
         }
         // 行内文字变化后断点随之移动，即使段数不变也要替换索引。
         self.long.splice(long_from..long_to, fresh.long);
@@ -153,7 +188,9 @@ impl Wrap {
 
     /// 第 `line` 行是否被断成了多段（二分查找，不读文字）。
     pub fn breaks_line(&self, line: usize) -> bool {
-        self.extra.binary_search_by_key(&line, |&(l, _)| l).is_ok()
+        self.extra
+            .get(self.extra.partition_point(|r| r.end <= line))
+            .is_some_and(|r| r.start <= line)
     }
 
     /// 返回第 `line` 行的行内断点索引；该行不是长行时返回 `None`。
@@ -202,20 +239,56 @@ impl LongRows {
     }
 }
 
+/// Half-open interval of consecutive lines with the same number of extra rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WrapRun {
+    start: usize,
+    end: usize,
+    extra: usize,
+}
+
+fn push_run(runs: &mut Vec<WrapRun>, run: WrapRun) {
+    if let Some(prev) = runs.last_mut()
+        && prev.end == run.start
+        && prev.extra == run.extra
+    {
+        prev.end = run.end;
+    } else {
+        runs.push(run);
+    }
+}
+
 /// 一批行的断行结果：被断开的行各自额外占用的显示行数，以及其中长行的行内断点索引。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct WrapRows {
-    /// （行号，额外占用的显示行数），按行号排序。
-    pub extra: Vec<(usize, usize)>,
+    /// 按行号排序的换行区间。
+    pub extra: Vec<WrapRun>,
     /// 长行的行内断点索引，按行号排序。
     pub long: Vec<LongRows>,
 }
 
 impl WrapRows {
+    fn push_extra(&mut self, line: usize, extra: usize) {
+        push_run(
+            &mut self.extra,
+            WrapRun {
+                start: line,
+                end: line + 1,
+                extra,
+            },
+        );
+    }
+    fn append(&mut self, other: Self) {
+        for run in other.extra {
+            push_run(&mut self.extra, run);
+        }
+        self.long.extend(other.long);
+    }
+
     /// 记入第 `line` 行（共 `len` 个字符）的断行结果；`index` 表示是否为长行建立行内索引。
     fn push(&mut self, line: usize, len: usize, breaks: &Breaks, index: bool) {
         if breaks.rows() > 1 {
-            self.extra.push((line, breaks.rows() - 1));
+            self.push_extra(line, breaks.rows() - 1);
         }
         if index {
             self.long.extend(LongRows::of(line, len, breaks));
@@ -223,9 +296,10 @@ impl WrapRows {
     }
 }
 
-/// 一个处于显示状态且被断成多段的行。
+/// 连续可见、换行段数相同的行。
 #[derive(Debug, Clone, Copy)]
 struct Wrapped {
+    count: usize,
     /// 行号（从 0 起）。
     line: usize,
     /// 不计换行时该行的显示行号（从 0 起，见 [`Folds::visible_index`]）。
@@ -306,8 +380,10 @@ impl Folds {
     /// 返回第 `line` 行之前处于显示状态、被断开的行共额外占用的显示行数。
     fn extra_before_line(&self, line: usize) -> usize {
         let i = self.wrapped.partition_point(|w| w.line < line);
-        i.checked_sub(1)
-            .map_or(0, |j| self.wrapped[j].before + self.wrapped[j].extra)
+        i.checked_sub(1).map_or(0, |j| {
+            let w = self.wrapped[j];
+            w.before + (line - w.line).min(w.count) * w.extra
+        })
     }
 
     /// 返回第 `line` 行的第一段所在的显示行号（从 0 起）。
@@ -324,11 +400,11 @@ impl Folds {
 
     /// 返回第 `line` 行（应为处于显示状态的行）占用的显示行数。
     pub fn rows_of(&self, line: usize) -> usize {
-        let i = self.wrapped.partition_point(|w| w.line < line);
+        let i = self.wrapped.partition_point(|w| w.line + w.count <= line);
         1 + self
             .wrapped
             .get(i)
-            .filter(|w| w.line == line)
+            .filter(|w| w.line <= line)
             .map_or(0, |w| w.extra)
     }
 
@@ -338,10 +414,13 @@ impl Folds {
         let i = self.wrapped.partition_point(|w| w.vis + w.before <= row);
         if let Some(w) = i.checked_sub(1).map(|j| self.wrapped[j]) {
             let start = w.vis + w.before;
-            if row <= start + w.extra {
-                return (w.line, row - start);
+            if row - start < w.count * (w.extra + 1) {
+                return (
+                    w.line + (row - start) / (w.extra + 1),
+                    (row - start) % (w.extra + 1),
+                );
             }
-            return (self.line_of_visible(row - w.before - w.extra), 0);
+            return (self.line_of_visible(row - w.before - w.count * w.extra), 0);
         }
         (self.line_of_visible(row), 0)
     }
@@ -369,7 +448,10 @@ impl Folds {
     /// 返回共 `line_count` 行的文件的显示行数（至少 1 个）。
     pub fn row_count(&self, line_count: usize) -> usize {
         let hidden = self.before.last().copied().unwrap_or(0);
-        let extra = self.wrapped.last().map_or(0, |w| w.before + w.extra);
+        let extra = self
+            .wrapped
+            .last()
+            .map_or(0, |w| w.before + w.count * w.extra);
         line_count.saturating_sub(hidden).max(1) + extra
     }
 
@@ -571,18 +653,32 @@ impl Folds {
             return;
         };
         let mut before = 0;
-        for &(line, extra) in &wrap.extra {
-            if self.is_hidden(line) {
-                continue;
+        let mut hidden = self.hidden.iter().copied().peekable();
+        for run in &wrap.extra {
+            let mut line = run.start;
+            while line < run.end {
+                while hidden.peek().is_some_and(|&(_, last)| last < line) {
+                    hidden.next();
+                }
+                let mut end = run.end;
+                if let Some(&(start, last)) = hidden.peek() {
+                    if start <= line {
+                        line = last + 1;
+                        continue;
+                    }
+                    end = end.min(start);
+                }
+                let count = end - line;
+                self.wrapped.push(Wrapped {
+                    line,
+                    count,
+                    vis: self.visible_index(line),
+                    before,
+                    extra: run.extra,
+                });
+                before += count * run.extra;
+                line = end;
             }
-            let vis = self.visible_index(line);
-            self.wrapped.push(Wrapped {
-                line,
-                vis,
-                before,
-                extra,
-            });
-            before += extra;
         }
         self.wrap = Some(wrap);
     }
