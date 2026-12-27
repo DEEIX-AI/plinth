@@ -82,3 +82,39 @@ fn a_partial_underline_retains_its_source_range_after_navigation() {
         }
     }
 }
+
+#[test]
+fn the_first_word_after_clearing_a_note_does_not_touch_properties() {
+    use winit::keyboard::KeyCode;
+    for eol in ["\n", "\r\n"] {
+        let header = "---\nname: 笔记\n---\n\n".replace('\n', eol);
+        let source = format!("{header}写作");
+        let trace = compare(
+            "删光正文再写",
+            &source,
+            &header,
+            &[
+                Character(" ", KeyCode::Space),
+                Key(NamedKey::Delete),
+                Key(NamedKey::Delete),
+                Character("[", KeyCode::BracketLeft),
+                Commit("新"),
+                Undo,
+                Redo,
+            ],
+        );
+        for (step, suffix) in [
+            (2, " |"),
+            (3, " [|]"),
+            (4, " [新|]"),
+            (5, " [|]"),
+            (6, " [新|]"),
+        ] {
+            check_state(
+                &trace.states[step],
+                &format!("{header}{suffix}"),
+                "文件头后的首段",
+            );
+        }
+    }
+}

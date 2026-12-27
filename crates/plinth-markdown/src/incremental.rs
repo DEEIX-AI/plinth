@@ -227,7 +227,9 @@ fn plan_local(
         }
         b0 -= 1;
     }
-    if b0 == 0 && doc.properties.is_some() {
+    // 只剩属性头和空白时，正文起点恰等于 main，那里没有旧块也没有
+    // 旧叶子可分割。插入首段交给完整解析，不能借用文末脚注的范围。
+    if b0 >= main || (b0 == 0 && doc.properties.is_some()) {
         return None;
     }
     let after_front_matter = b0 == 1 && doc.properties.is_some();
@@ -1789,6 +1791,40 @@ mod tests {
                 current = crate::parse_for_editing(&changed, Default::default(), edit.start);
             }
             assert_eq!(current, parse(&changed));
+        }
+    }
+
+    #[test]
+    fn first_body_after_properties_does_not_require_an_old_body_range() {
+        for nl in ["\n", "\r\n"] {
+            for gap in [" ", "\n ", "\n\n", "\n\t"] {
+                let text = format!("---\nname: 笔记\n---\n{gap}").replace('\n', nl);
+                let at = text.len();
+                let before = parse(&text);
+                assert!(before.properties.is_some());
+                assert_eq!(before.blank_rows.before_len(), 1);
+                for insert in ["[]", "甲", "# 标题", "---"] {
+                    let next = format!("{text}{insert}");
+                    let mut changed = before.clone();
+                    let accepted = reparse_for_editing(
+                        &mut changed,
+                        at..at,
+                        at..next.len(),
+                        next.len(),
+                        |n| next[..n].matches('\n').count(),
+                        |range| next[range].to_owned(),
+                        16384,
+                    );
+                    if accepted {
+                        assert_eq!(
+                            changed,
+                            crate::parse_for_editing(&next, Default::default(), next.len())
+                        );
+                    } else {
+                        assert_eq!(changed, before);
+                    }
+                }
+            }
         }
     }
 
