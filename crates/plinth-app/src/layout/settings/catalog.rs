@@ -707,7 +707,7 @@ pub enum Setting {
     NewDocDefaultH1,
     /// Markdown 页：长代码段或表格默认折叠，点击展开阅读。
     CollapseTallBlocks,
-    /// Markdown 页：支持 Typora 风格 `⌘1–⌘6` 快速切换标题层级。
+    /// Markdown 页：支持用 `⌘1–⌘6` 快速切换标题层级。
     HeadingShortcutsTypora,
     /// Markdown 页：启用可折叠 Markdown 标题（H1–H6 嵌套折叠并记住每篇文档的折叠状态）。
     MarkdownCollapsibleHeadings,

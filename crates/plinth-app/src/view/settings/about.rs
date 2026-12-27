@@ -1,4 +1,4 @@
-//! 「关于」页方案 3 渲染：Typora 式一卡合一 + Winc 友链卡 + 四层可交互动态「小隙」徽标。
+//! 「关于」页的主卡片、Winc 友链卡与四层可交互动态「小隙」徽标。
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -287,7 +287,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, about: &AboutLayout) {
     let pill_bg = p.tint_neutral(TintTier::Soft);
     let pill_hover = p.tint_neutral(TintTier::Hover);
 
-    // 主卡片（Typora 式一卡合一）
+    // 主卡片
     widgets::card_surface(frame, p, about.main_card, body);
     for &sep in &about.separators {
         frame.rect_clipped(sep, divider, 0.0, body);

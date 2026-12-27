@@ -165,7 +165,7 @@ impl App {
             return;
         }
 
-        // 启用 Typora 风格标题快捷键时，源码/实时 Markdown 下均支持 ⌘1–⌘6 快速套用对应级标题。
+        // 启用标题级别快捷键时，源码/实时 Markdown 下均支持 ⌘1–⌘6 快速套用对应级标题。
         if self.config.markdown_heading_shortcuts_typora == Some(true)
             && self.focus == Focus::Editor
             && self.active_is_markdown()

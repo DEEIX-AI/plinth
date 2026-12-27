@@ -1,4 +1,4 @@
-//! 识别并转换飞书 / Quiet `DocxXML` 文档（`.xml`）为 Markdown，用于只读预览与导入迁移。
+//! 识别并转换 `DocxXML` 文档（`.xml`）为 Markdown，用于只读预览与导入迁移。
 //!
 //! `DocxXML` 常为多顶层元素片段（例如 `<title>...</title><p>...</p>`），且可能带有可选的
 //! `<?xml ...?>` 声明或 BOM。本模块先通过前缀标签白名单严格区分 `DocxXML` 与普通 XML
@@ -20,7 +20,7 @@ const MAX_FILE: u64 = 64 * 1024 * 1024;
 /// 探测时最多检查的文件开头字节数，与普通 XML 区分。
 const SNIFF_BYTES: usize = 4096;
 
-/// 沿父目录向上查找库根目录相对资源（如 Quiet 的 `.assets/` / `assets/`）的最大层级。
+/// 沿父目录向上查找库根目录相对资源（如 `.assets/` / `assets/`）的最大层级。
 const MAX_ASSET_ANCESTORS: usize = 4;
 
 /// 转换结果：Markdown 文本及按需收集到的本地相对图片资源。
@@ -39,7 +39,7 @@ pub fn is_docxml_extension(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
 }
 
-/// 判断内存片段 `bytes` 是否属于飞书 / Quiet `DocxXML` 文档。
+/// 判断内存片段 `bytes` 是否属于 `DocxXML` 文档。
 ///
 /// 仅检查前 4 KiB：跳过 UTF-8 BOM、空白、`<?xml ...?>` 与 `<!-- ... -->` 后，要求首个元素
 /// 属于 `DocxXML` 块/文档标签白名单，且排除显式声明 XHTML/SVG 命名空间的文档。
@@ -1205,7 +1205,7 @@ mod tests {
 tags:
   - guide
 </properties>
-<title>Welcome to Quiet</title>
+<title>Welcome to the workspace</title>
 <callout emoji="💡" background-color="light-blue"><p>Press <code>⌘ N</code> to start.</p></callout>
 <h2 seq="auto">First Section</h2>
 <h3 seq="auto">Sub Section</h3>
@@ -1222,7 +1222,7 @@ tags:
 
         let converted = convert(xml.as_bytes()).expect("docxml converts");
         assert!(converted.markdown.starts_with("---\nauthor: Alice\n"));
-        assert!(converted.markdown.contains("# Welcome to Quiet"));
+        assert!(converted.markdown.contains("# Welcome to the workspace"));
         assert!(
             converted
                 .markdown

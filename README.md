@@ -92,6 +92,17 @@ Issues and pull requests are welcome. See [Contributing](.github/CONTRIBUTING.md
 
 [Changelog](docs/changelog/en.md) · [Privacy](docs/privacy.md) · [Release & Benchmarks](release/README.md)
 
+## Acknowledgements
+
+Plinth grew out of [Winc](https://github.com/DEEIX-AI/Winc), a Rust desktop editor built with [CPUI](https://github.com/DEEIX-AI/cpui), a native UI framework that renders on the CPU. Winc gave us the foundation for a local-first Markdown editor. Today we maintain our own [plinth-cpui](crates/plinth-cpui) library for Plinth’s desktop interface.
+
+Plain Markdown remains the single source of truth for document content. Two other open-source projects helped shape our editing engine.
+
+- [CodeMirror 6](https://codemirror.net/) influenced how we group edits into transactions and keep selections and highlights aligned with the text as it changes.
+- [ProseMirror](https://prosemirror.net/) showed us how input rules and commands can give the same key different meanings in a paragraph, a list item, or a blockquote.
+
+**We stand on the shoulders of giants.** Our thanks go to the creators, maintainers, and contributors behind these projects.
+
 ## License
 
 Licensed under [GPL-3.0-or-later](LICENSE). Earlier releases retain their original terms (including [Apache-2.0 for v0.0.8](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE)). Plinth began as a derivative of [Winc](https://github.com/DEEIX-AI/Winc); see [NOTICE](NOTICE) for credits.

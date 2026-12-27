@@ -189,7 +189,7 @@ menu-tree-copy-as-plain-text = 纯文本
 menu-tree-duplicate-note = 创建笔记副本
 menu-tree-file-ops-group = 文件与路径
 
-## 桌面菜单 方案 A 重构（Bear 极简一级 + Typora 2 完整二级）
+## 桌面菜单
 menu-recent-group = 打开最近
 menu-duplicate = 创建副本
 menu-encoding-group = 文件编码

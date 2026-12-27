@@ -208,7 +208,7 @@ impl<'a, A> Button<'a, A> {
 
 /// 声明式轻量图标按钮 Builder（目前内建关闭叉号图标，可扩展更多图标种类）。
 ///
-/// 支持 `visible_on_group_hover(group)` 对齐 Zed `VisibleOnHover` 模式：常态隐藏、祖先
+/// 启用 `visible_on_group_hover(group)` 后，按钮默认隐藏，祖先
 /// `.group(group)` 悬停时自动显现。
 pub struct IconButton<A> {
     action: A,

@@ -548,12 +548,12 @@ impl FileFilterMode {
 /// 整体界面布局预设：按使用场景切换顶栏、侧栏与状态栏组合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LayoutPreset {
-    /// 极简沉浸（Bear / iA Writer 风格）：隐藏杂项，单文件面包屑，专注正文。
+    /// 极简沉浸：隐藏杂项，单文件面包屑，专注正文。
     Minimal,
-    /// 清透文档（QuietMD 风格，默认）：单文件面包屑，多文件自动切换标签栏，隐藏 `.md` 扩展名。
+    /// 清透文档（默认）：单文件面包屑，多文件自动切换标签栏，隐藏 `.md` 扩展名。
     #[default]
     Document,
-    /// 全面工作台（Obsidian / IDE 风格）：常驻多标签与完整底部状态栏。
+    /// 全面工作台：常驻多标签与完整底部状态栏。
     Workbench,
 }
 
@@ -695,10 +695,10 @@ impl FileIcons {
 /// 侧栏文件树右键菜单风格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TreeMenuStyle {
-    /// 笔记优先（Bear 风格）：笔记操作置顶，文件管理操作折叠到「文件与路径」子菜单。
+    /// 笔记优先：笔记操作置顶，文件管理操作折叠到「文件与路径」子菜单。
     #[default]
     NoteFirst,
-    /// 传统文件树（Obsidian / IDE 风格）：直接展开文件与路径管理操作。
+    /// 传统文件树：直接展开文件与路径管理操作。
     FileExplorer,
 }
 

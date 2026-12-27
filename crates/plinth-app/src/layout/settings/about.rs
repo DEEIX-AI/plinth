@@ -112,7 +112,7 @@ pub struct AboutPill {
     pub rect: Rect,
 }
 
-/// 「关于」页方案 3 布局：Typora 式一卡合一 + Winc 友链卡。
+/// 「关于」页的主卡片与 Winc 友链卡布局。
 #[derive(Debug, Clone, PartialEq)]
 pub struct AboutLayout {
     pub body: Rect,

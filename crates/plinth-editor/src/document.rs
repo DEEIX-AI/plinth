@@ -242,7 +242,7 @@ pub enum Unsupported {
     Workbook,
     /// docx 文字文档：编辑区显示转换成 Markdown 后排版的阅读视图，由界面读取和转换。
     Docx,
-    /// 飞书 / Quiet `DocxXML` 文档：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
+    /// `DocxXML` 文档：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     DocxXml,
     /// EPUB 电子书：与 [`Unsupported::Docx`] 相同，显示转换成 Markdown 后排版的阅读视图。
     Epub,

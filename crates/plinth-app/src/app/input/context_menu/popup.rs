@@ -263,7 +263,7 @@ pub(crate) struct PopupMenu {
     pub(crate) more_groups: Vec<MoreGroup>,
     /// 搜索框为空且无拼音组字时显示的占位提示；仅桌面主菜单或搜索选择器设置。
     pub search_placeholder: Option<String>,
-    /// 仿 Zed `Picker` 的无动画固定搜索框下拉样式（用于主题选择器）。
+    /// 主题选择器的下拉菜单使用固定搜索框，不播放展开动画。
     pub picker_style: bool,
     /// 弹窗最大高度（逻辑像素）；超出后仅列表区域可滚动。
     pub max_height: Option<f32>,

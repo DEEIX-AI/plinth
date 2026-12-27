@@ -170,7 +170,7 @@ gantt
   dateFormat YYYY-MM-DD
   section 黑盒性能对比
   搭建 ScreenCaptureKit 探针 :done, p1, 2026-12-03, 1d
-  完成 Plinth vs Typora 36 轮压测 :done, p2, after p1, 1d
+  完成 36 轮文档加载压测 :done, p2, after p1, 1d
   硬件 CALayer 光标静置降到 0% :done, p3, after p2, 1d
   section 侧栏打磨
   根目录主页行与百叶窗图标 :done, s1, 2026-12-03, 1d
@@ -181,43 +181,43 @@ gantt
 
 ---
 
-## 9. 饼图（`pie`）：Typora 1.14.18 打开 1 MB 文档内存构成（实测中位数）
+## 9. 饼图（`pie`）：打开 1 MB 文档的内存构成（示例数据）
 
 ```mermaid
 pie showData
-  title Typora 1.14.18 1 MB 文档物理内存构成 (MB)
-  "WebKit Helper 进程" : 547
-  "Typora 主进程" : 45
+  title 方案 B 1 MB 文档物理内存构成 (MB)
+  "辅助进程" : 547
+  "主进程" : 45
 ```
 
 ---
 
-## 10. 桑基图（`sankey-beta`）：1 MB 文档下三款应用物理内存流向对比（MB）
+## 10. 桑基图（`sankey-beta`）：三种方案打开 1 MB 文档时的内存分配（示例数据，MB）
 
 ```mermaid
 sankey-beta
-1 MB 实测样本,Plinth (release),68
-1 MB 实测样本,Typora 1.14.18,592
-1 MB 实测样本,Typora 2.0-beta2,552.6
-Plinth (release),Plinth 单进程,68
-Typora 1.14.18,Typora 1 主进程,45
-Typora 1.14.18,Typora 1 WebKit Helpers,547
-Typora 2.0-beta2,Typora 2 主进程,92
-Typora 2.0-beta2,Typora 2 WebKit Helpers,460.6
+1 MB 文档,方案 A,68
+1 MB 文档,方案 B,592
+1 MB 文档,方案 C,552.6
+方案 A,A 单进程,68
+方案 B,B 主进程,45
+方案 B,B 辅助进程,547
+方案 C,C 主进程,92
+方案 C,C 辅助进程,460.6
 ```
 
 ---
 
-## 11. XY 图表（`xychart-beta`）：不同文档体积的物理内存占用对比（MB）
+## 11. XY 图表（`xychart-beta`）：不同文档体积的物理内存占用对比（示例数据，MB）
 
 ```mermaid
 xychart-beta
   title "不同文档体积下总物理内存占用对比（越低越好）"
   x-axis ["10 KB", "200 KB", "1 MB"]
   y-axis "物理内存 (MB)" 0 --> 620
-  bar "Plinth (release)" [51, 53, 68]
-  bar "Typora 1.14.18" [263, 316, 594]
-  bar "Typora 2.0-beta2" [420.5, 386.4, 551.6]
+  bar "方案 A" [51, 53, 68]
+  bar "方案 B" [263, 316, 594]
+  bar "方案 C" [420.5, 386.4, 551.6]
 ```
 
 ---
@@ -274,7 +274,7 @@ kanban
     t4[桌面端实景视觉走查]
     t5[更多主题与截图回归]
   done[今日已完成]
-    t6[Plinth vs Typora 黑盒对比]
+    t6[文档加载性能对比]
     t7[CALayer 硬件光标 0% 静置 CPU]
     t8[侧栏根目录主页行与百叶窗图标]
     t9[16 种 Mermaid 图表全量原生支持]
@@ -286,11 +286,11 @@ kanban
 
 ```mermaid
 radar-beta
-  title 1 MB Markdown 实测综合对比（越高越好）
+  title 1 MB Markdown 示例评分（越高越好）
   axis open["首帧启动"], mem["内存克制"], fps["滚动帧率"], cpu["低 CPU 开销"], huge["5 MB 完整性"]
-  curve plinth["Plinth (release)"]{96, 98, 95, 96, 98}
-  curve typora1["Typora 1.14.18"]{58, 35, 78, 72, 30}
-  curve typora2["Typora 2.0-beta2"]{42, 38, 25, 35, 25}
+  curve planA["方案 A"]{96, 98, 95, 96, 98}
+  curve planB["方案 B"]{58, 35, 78, 72, 30}
+  curve planC["方案 C"]{42, 38, 25, 35, 25}
   min 0
   max 100
   ticks 5

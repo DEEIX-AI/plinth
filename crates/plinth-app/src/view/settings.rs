@@ -144,7 +144,7 @@ fn draw_search(
     )
 }
 
-/// 绘制分类栏：支持 Zed 风格的折叠树子分组、垂直缩进引导线与独立滚动条。
+/// 绘制分类栏：支持可折叠的子分组、垂直缩进引导线与独立滚动条。
 fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
     let clip = layout.nav_list_clip;
     let active_section = layout.active_nav_section(app.settings.scroll);
@@ -330,7 +330,7 @@ fn draw_nav_row(
     }
 }
 
-/// 绘制右栏顶部页面大标题（与右上角按钮/关闭按钮）；仿 Zed 不在主区 header 下画横线。
+/// 绘制右栏顶部页面大标题（与右上角按钮/关闭按钮），标题下方不绘制分隔线。
 fn draw_header(
     app: &App,
     frame: &mut Frame<'_>,

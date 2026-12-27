@@ -1018,7 +1018,7 @@ impl App {
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = Self::menu_setting_anchor(&target);
-        // 主题、语言、字体及通用/外观页的下拉菜单统一使用仿 Zed 的非原生弹出菜单。
+        // 主题、语言、字体及通用/外观页的下拉菜单统一使用自绘弹出菜单。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
         let language_menu = matches!(target, MenuTarget::SettingsLanguage);
         let font_menu_target = matches!(target, MenuTarget::Font(_));

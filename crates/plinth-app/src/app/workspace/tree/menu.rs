@@ -577,7 +577,7 @@ struct NoteFirstFileMenu {
     pinned: Option<bool>,
 }
 
-/// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
+/// 单篇笔记右键菜单的笔记优先模式：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
 fn notebook_note_first_file_menu(menu: NoteFirstFileMenu) -> Vec<MenuEntry> {
     let NoteFirstFileMenu {
         can_paste,

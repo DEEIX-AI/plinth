@@ -1,5 +1,5 @@
 /target/
-/fixtures/quiet-md/
+/fixtures/*-md/
 samples/
 .DS_Store
 release/out/

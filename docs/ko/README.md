@@ -92,6 +92,17 @@ plinth --help                          # 전체 명령어 도움말
 
 [변경 로그](../changelog/en.md) · [개인정보 처리방침](../privacy.md) · [릴리스 및 벤치마크](../../release/README.md)
 
+## 감사의 말
+
+Plinth는 [Winc](https://github.com/DEEIX-AI/Winc)를 기반으로 개발을 시작했습니다. Winc는 Rust로 만든 데스크톱 편집기로, CPU로 화면을 그리는 네이티브 UI 프레임워크 [CPUI](https://github.com/DEEIX-AI/cpui)를 사용합니다. Winc 덕분에 로컬 우선 Markdown 편집기의 토대를 마련할 수 있었습니다. 지금은 Plinth만의 데스크톱 UI 라이브러리인 [plinth-cpui](../../crates/plinth-cpui)를 직접 유지·관리하고 있습니다.
+
+Plinth에서는 일반 텍스트로 된 Markdown 원문을 문서 내용의 유일한 기준으로 삼습니다. 편집 엔진을 설계할 때는 두 오픈 소스 프로젝트에서도 영감을 받았습니다.
+
+- [CodeMirror 6](https://codemirror.net/)에서 편집 작업을 트랜잭션으로 묶고 텍스트가 바뀔 때 선택 영역과 강조 표시의 위치를 함께 조정하는 방법을 배웠습니다.
+- [ProseMirror](https://prosemirror.net/)의 입력 규칙과 명령 설계를 통해 문단, 목록 항목, 인용 블록 등 문맥에 따라 같은 키에 서로 다른 역할을 부여하는 방법을 배웠습니다.
+
+**우리는 거인의 어깨 위에 서 있습니다.** 이 프로젝트들을 시작하고 유지해 오신 분들과 모든 기여자께 진심으로 감사드립니다.
+
 ## 라이선스
 
 [GPL-3.0-or-later](../../LICENSE) 라이선스로 배포됩니다. 이전 릴리스는 원래 조건([v0.0.8의 Apache-2.0](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE) 포함)을 유지합니다. Plinth는 [Winc](https://github.com/DEEIX-AI/Winc)에서 파생되어 시작되었습니다. 출처와 감사는 [NOTICE](../../NOTICE)를 확인하세요.
