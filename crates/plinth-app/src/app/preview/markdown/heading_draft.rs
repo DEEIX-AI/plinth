@@ -3,7 +3,9 @@
 use crate::app::App;
 use plinth_editor::{Command, Document, DocumentId};
 use plinth_preview::markdown::line_prefix::{atx_heading_prefix_len, quote_prefix_bytes};
+use plinth_preview::markdown::reveal::bare_heading_marks;
 use ropey::Rope;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 pub(in crate::app) struct HeadingDraft {
@@ -15,13 +17,25 @@ pub(in crate::app) struct HeadingDraft {
     last: u64,
 }
 
-fn prefix_len(rope: &Rope, start: usize) -> Option<usize> {
+fn prefix_text(rope: &Rope, start: usize) -> Option<Cow<'_, str>> {
     if rope.get_byte(start) != Some(b'#') {
         return None;
     }
-    let end = (start + 7).min(rope.len_bytes());
-    let end = rope.char_to_byte(rope.byte_to_char(end));
-    atx_heading_prefix_len(&std::borrow::Cow::<str>::from(rope.byte_slice(start..end)))
+    // 读完整的第七个字符，避免把「######中」截成六个独立井号。
+    let from = rope.byte_to_char(start);
+    Some(Cow::from(
+        rope.slice(from..(from + 7).min(rope.len_chars())),
+    ))
+}
+
+fn prefix_len(rope: &Rope, start: usize) -> Option<usize> {
+    let text = prefix_text(rope, start)?;
+    let line = text.split(['\r', '\n']).next()?;
+    if bare_heading_marks(line) {
+        Some(line.len())
+    } else {
+        atx_heading_prefix_len(line)
+    }
 }
 
 impl HeadingDraft {
@@ -101,14 +115,14 @@ impl App {
             return None;
         }
         let start = if matches!(rope.get_byte(row), Some(b'>' | b' ')) {
-            let before = std::borrow::Cow::<str>::from(rope.byte_slice(row..at));
+            let before = Cow::<str>::from(rope.byte_slice(row..at));
             row + quote_prefix_bytes(&before, usize::MAX)
         } else {
             row
         };
         if at - start > 6
             || !rope.byte_slice(start..at).bytes().all(|b| b == b'#')
-            || prefix_len(rope, start).is_some()
+            || prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some())
             || self.live_fenced().is_some()
         {
             return None;
@@ -130,7 +144,7 @@ impl App {
             return;
         };
         let at = rope.char_to_byte(doc.selection.head.min(rope.len_chars()));
-        // 回车或在别段落笔确认非空标题。空标题保留可返回的井号。
+        // 回车拆开非空标题后保留原版本的草稿，撤销回车时仍可继续编辑。
         if !draft.on_row(rope, at) && !draft.empty(rope) {
             return;
         }
@@ -144,12 +158,17 @@ impl App {
         self.preview.markdown.heading_draft = Some(draft);
     }
 
-    pub(super) fn confirm_heading_on_click(&mut self, source: usize) {
+    /// 导航不写历史。按实际落点确认一次，同段折行和扩展选区不改变排版。
+    pub(in crate::app) fn confirm_heading_if_left(&mut self) {
         if let Some(draft) = self.preview.markdown.heading_draft
             && let Some(doc) = self.editor.active()
             && draft.current(doc)
+            && doc.selection.is_empty()
             && let Some(rope) = doc.text().rope()
-            && !draft.on_row(rope, source)
+            && rope.get_byte(draft.start) == Some(b'#')
+            && (self.virtual_tail_active()
+                || rope.char_to_line(doc.selection.head.min(rope.len_chars()))
+                    != rope.byte_to_line(draft.start))
             && !draft.empty(rope)
         {
             self.preview.markdown.heading_draft = None;

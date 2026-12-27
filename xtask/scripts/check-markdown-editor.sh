@@ -40,6 +40,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
     quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
     # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
     required_cases=(
+        bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
         body_rules_inside_and_outside_quotes_are_never_metadata
@@ -56,13 +57,18 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::containers::saved_quote_retains_two_ordered_items_and_their_original_children
         preview::replay::containers::typed_item_paragraphs_keep_siblings_and_pasted_structure
         preview::replay::headings::hand_typed_heading_stays_at_body_size_through_composition
-        preview::replay::headings::quoted::arrows_keep_the_quoted_draft_while_composing_in_another_leaf
+        preview::replay::headings::quoted::arrows_confirm_the_quoted_heading_before_composing_in_another_leaf
         preview::replay::headings::quoted::empty_quote_exits_one_level_and_keeps_handwritten_gaps
         preview::replay::headings::quoted::quote_backspace_only_retracts_the_typed_separator
         preview::replay::headings::quoted::quoted_heading_burst_and_composition_preserve_siblings
         preview::replay::headings::quoted::quoted_heading_waits_for_enter_and_leaves_no_trailing_quote
         preview::replay::headings::saving_keeps_the_draft_but_reopening_shows_a_heading
         preview::replay::headings::split_and_undo_restore_both_draft_and_caret
+        preview::replay::headings::transitions::backspacing_a_saved_literal_to_bare_marks_keeps_the_row
+        preview::replay::headings::transitions::crossing_matches_reopened_heading_and_body_on_the_first_frame
+        preview::replay::headings::transitions::hashes_after_prose_keep_the_body_row_until_confirmation
+        preview::replay::headings::transitions::leaving_a_filled_heading_confirms_before_the_next_keystroke
+        preview::replay::headings::transitions::leaving_and_returning_between_frames_does_not_reopen_the_draft
         preview::replay::inline::pasted_code_and_typed_pairs_keep_following_text_outside
         preview::replay::inline::tab_exits_the_entire_link_before_typing
         preview::replay::inline::typed_delimiters_close_once_and_reenter_at_the_inner_edge
@@ -99,7 +105,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
         navigation_window_ image_source_window_ ordinary_typing_without_parse
-        body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
+        bare_heading_marks_ body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )
     require_quick_groups
     if [[ $1 == --quick ]]; then

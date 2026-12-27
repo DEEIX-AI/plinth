@@ -148,13 +148,13 @@ fn quoted_heading_burst_and_composition_preserve_siblings() {
 }
 
 #[test]
-fn arrows_keep_the_quoted_draft_while_composing_in_another_leaf() {
+fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {
     let (mut app, dir) = quoted("> \n>\n> 下文", "> ");
     steps(
         &mut app,
         &[HASH, SPACE, Type("6"), Key(NamedKey::ArrowDown)],
     );
-    assert!(visible(&app).contains("# 6"));
+    assert!(!visible(&app).contains('#'));
     assert!(
         app.live_caret_source().unwrap() >= "> # 6\n>\n> ".len(),
         "{:?}",
@@ -164,7 +164,7 @@ fn arrows_keep_the_quoted_draft_while_composing_in_another_leaf() {
     settle(&mut app);
     let shown = visible(&app);
     assert!(
-        shown.contains("wen") && shown.starts_with("# 6\n"),
+        shown.contains("wen") && shown.starts_with("6\n"),
         "{shown:?}"
     );
     app.on_ime(Ime::Preedit(String::new(), None));

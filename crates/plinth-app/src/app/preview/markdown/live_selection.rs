@@ -12,6 +12,8 @@ pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
+        // 鼠标、跳转和其他直接设置光标的路径，以最终选区为准。
+        self.confirm_heading_if_left();
         if !self.live_editing() || self.virtual_tail_active() {
             self.preview.markdown.session.live.clear_layout_caret();
             return None;
@@ -256,7 +258,6 @@ impl App {
             target.selection = clamped;
             target.position = pos;
         }
-        self.confirm_heading_on_click(source);
         let upstream = image.is_none() && count == 1 && self.live_row_affinity(source, y);
 
         let Some(doc) = self.editor.active_mut() else {

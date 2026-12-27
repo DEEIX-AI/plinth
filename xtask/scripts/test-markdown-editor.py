@@ -29,11 +29,18 @@ LIBS = {
                 #[test] fn replay_one() {}
                 mod headings {
                     mod quoted {
-                        #[test] fn arrows_keep_the_quoted_draft_while_composing_in_another_leaf() {}
+                        #[test] fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {}
                         #[test] fn empty_quote_exits_one_level_and_keeps_handwritten_gaps() {}
                         #[test] fn quote_backspace_only_retracts_the_typed_separator() {}
                         #[test] fn quoted_heading_burst_and_composition_preserve_siblings() {}
                         #[test] fn quoted_heading_waits_for_enter_and_leaves_no_trailing_quote() {}
+                    }
+                    mod transitions {
+                        #[test] fn backspacing_a_saved_literal_to_bare_marks_keeps_the_row() {}
+                        #[test] fn crossing_matches_reopened_heading_and_body_on_the_first_frame() {}
+                        #[test] fn hashes_after_prose_keep_the_body_row_until_confirmation() {}
+                        #[test] fn leaving_a_filled_heading_confirms_before_the_next_keystroke() {}
+                        #[test] fn leaving_and_returning_between_frames_does_not_reopen_the_draft() {}
                     }
                     #[test] fn saving_keeps_the_draft_but_reopening_shows_a_heading() {}
                     #[test] fn hand_typed_heading_stays_at_body_size_through_composition() {}
@@ -102,6 +109,7 @@ LIBS = {
         }}
     """,
     "plinth-markdown": """
+        #[test] fn bare_heading_marks_keep_source_positions_while_composing() {}
         #[test] fn image_source_window_wiki() {}
         #[test] fn body_rules_after_front_matter_survive_incremental_edits() {}
         #[test] fn body_rules_inside_and_outside_quotes_are_never_metadata() {}
@@ -175,6 +183,10 @@ class MarkdownCheckTests(unittest.TestCase):
             "typed_indent_survives_focus_changes_and_reopen",
             "inline_style_stays_inside_delimiters_when_reentering",
             "inline_code_expands_on_click_without_changing_the_hit",
+            "backspacing_a_saved_literal_to_bare_marks_keeps_the_row",
+            "crossing_matches_reopened_heading_and_body_on_the_first_frame",
+            "hashes_after_prose_keep_the_body_row_until_confirmation",
+            "leaving_a_filled_heading_confirms_before_the_next_keystroke",
             "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
             "paste_then_click_away_keeps_following_text_outside_code",
         )

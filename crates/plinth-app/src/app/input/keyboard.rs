@@ -237,7 +237,11 @@ impl App {
                 self.open_picker();
                 self.on_key_picker(event, base, cmd);
             }
-            Focus::Editor => self.on_key_editor(event, cmd),
+            Focus::Editor => {
+                self.on_key_editor(event, cmd);
+                // 两次方向键可能在同一帧内离开标题又返回。
+                self.confirm_heading_if_left();
+            }
             Focus::Search | Focus::Replace => self.on_key_search(event, base, cmd),
             Focus::Prompt => self.on_key_prompt(event, base, cmd),
             Focus::Picker => self.on_key_picker(event, base, cmd),

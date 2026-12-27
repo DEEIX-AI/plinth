@@ -152,7 +152,7 @@ fn saving_keeps_the_draft_but_reopening_shows_a_heading() {
 }
 
 #[test]
-fn arrow_navigation_keeps_the_draft_and_clicking_away_confirms_it() {
+fn moving_within_the_row_keeps_the_draft_and_clicking_away_confirms_it() {
     let (mut app, dir) = note();
     for key in [
         Type("9"),
@@ -160,7 +160,8 @@ fn arrow_navigation_keeps_the_draft_and_clicking_away_confirms_it() {
         Type("#"),
         Type(" "),
         Type("2"),
-        Key(NamedKey::ArrowUp),
+        LEFT,
+        Key(NamedKey::ArrowRight),
     ] {
         key.apply(&mut app);
         settle(&mut app);
@@ -194,7 +195,7 @@ fn blank_heading_is_discoverable_until_filled() {
     settle(&mut app);
     Key(NamedKey::ArrowDown).apply(&mut app);
     settle(&mut app);
-    assert!(visible(&app).contains("# 8"));
+    assert!(!visible(&app).contains('#'));
     Type("9").apply(&mut app);
     settle(&mut app);
     assert_eq!(doc_text(&app), "# 8\n\n79");
@@ -221,6 +222,7 @@ fn visible_hashes_are_individually_navigable() {
 fn literal_hashes_and_multiline_paste_do_not_start_a_heading_draft() {
     for (source, expected) in [
         ("#12", "#12"),
+        ("######中", "######中"),
         ("####### 7", "####### 7"),
         ("# 标题\n\n正文", "标题"),
     ] {
@@ -266,7 +268,7 @@ fn same_text_in_an_existing_heading_keeps_its_size_and_line_endings() {
         assert_eq!(app.ime.cursor.unwrap().h, h);
         put_caret(&mut app, "同文", true);
         assert!(app.ime.cursor.unwrap().h > h);
-        assert_eq!(visible(&app).matches("# 同文").count(), 1);
+        assert!(!visible(&app).contains('#'));
         Type("1").apply(&mut app);
         settle(&mut app);
         assert!(!visible(&app).contains('#'));
@@ -274,9 +276,10 @@ fn same_text_in_an_existing_heading_keeps_its_size_and_line_endings() {
         Undo.apply(&mut app);
         settle(&mut app);
         assert_eq!(doc_text(&app), typed);
-        assert_eq!(visible(&app).matches("# 同文").count(), 1);
+        assert!(!visible(&app).contains('#'));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 mod quoted;
+mod transitions;
