@@ -212,7 +212,7 @@ fn attr(attrs: &str, key: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Frame {
     Quote,
-    List { ordered: bool, next: u32 },
+    List { ordered: bool, next: u64 },
     Item { indent: usize },
 }
 
@@ -316,7 +316,7 @@ impl Writer {
                 // 有序列表的序号最多 9 位。
                 let next = attr(attrs, "start")
                     .and_then(|s| s.trim().parse().ok())
-                    .filter(|&n| n <= 999_999_999)
+                    .filter(|&n| n <= crate::list_syntax::MAX_ORDERED_MARKER)
                     .unwrap_or(1);
                 let ordered = name == "ol";
                 self.stack.push(Frame::List { ordered, next });
@@ -331,7 +331,7 @@ impl Writer {
                 let marker = match list {
                     Some((true, next)) => {
                         let number = *next;
-                        *next = (number + 1).min(999_999_999);
+                        *next = crate::list_syntax::next_marker(number);
                         format!("{number}. ")
                     }
                     _ => "- ".to_owned(),

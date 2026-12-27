@@ -64,7 +64,7 @@ impl NumberingPlan {
         if digits == 0
             || !matches!(body.as_bytes().get(digits), Some(b'.' | b')'))
             || body[..digits].parse::<u64>() == Ok(number)
-            || number > 999_999_999
+            || number > crate::list_syntax::MAX_ORDERED_MARKER
         {
             return false;
         }

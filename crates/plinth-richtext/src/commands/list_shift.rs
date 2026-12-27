@@ -389,7 +389,7 @@ fn renumber_unchanged_ordered_line<'a>(
         }
     }
     let target = prev_num?.checked_add(1)?;
-    if target == cur_num || target > 999_999_999 {
+    if target == cur_num || target > syntax::MAX_ORDERED_MARKER {
         return None;
     }
     let digits = cur.bullet.len() - 1;

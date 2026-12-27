@@ -325,3 +325,23 @@ fn list_indent_uses_the_nearest_owner_and_excludes_extra_spaces() {
     let far = std::iter::repeat_n("  续行", LOOKBACK).chain(["- 远处"]);
     assert_eq!(item_continuation_bytes("  ", far), None);
 }
+
+#[test]
+fn generated_markers_stay_valid_at_the_nine_digit_limit() {
+    assert_eq!(press("999999998. 九|"), "999999998. 九\n999999999. |");
+    assert_eq!(press("999999999. 九|"), "999999999. 九\n999999999. |");
+    assert_eq!(
+        press("> 999999999) [x] 好|"),
+        "> 999999999) [x] 好\n> 999999999) [ ] |"
+    );
+    assert_eq!(
+        tab("999999999. 父\n           1. 子", true).as_deref(),
+        Some("999999999. 父\n999999999. 子")
+    );
+    assert_eq!(
+        tab("1. 父\n   999999999. 子\n2. 新", false).as_deref(),
+        Some("1. 父\n   999999999. 子\n   999999999. 新")
+    );
+    assert!(parse("1000000000. 手写").marker.is_none());
+    assert_eq!(press("1000000000. 手写|"), "1000000000. 手写\n\n|");
+}

@@ -533,7 +533,7 @@ fn ordered_paste(target: &list_syntax::ParsedListLine<'_>, text: &str) -> Option
             result.push_str(&list_syntax::strip_columns(line, old));
         } else {
             let marker = list_syntax::parse_list_line_no_quote(line)?;
-            if number > 999_999_999 {
+            if number > list_syntax::MAX_ORDERED_MARKER {
                 return None;
             }
             let start = result.len();

@@ -5,6 +5,8 @@
 //! ⇧Tab 的列表缩进与退出；`fence` 在围栏行末尾补全闭围栏。只读光标所在行及其上方若干行，
 //! 不依赖解析结果，因此输入快于后台解析时结果仍正确。
 
+use crate::list_syntax::next_marker;
+
 /// 往上找上一层列表项时最多读取的行数（行，经验值）。
 ///
 /// 列表项之间隔着很多空行时不再向上找，避免每次回车都扫描到文档开头。
@@ -63,7 +65,7 @@ impl Marker<'_> {
     fn next(&self) -> String {
         let bullet = match self.bullet.split_at(self.bullet.len() - 1) {
             (digits, delim) if !digits.is_empty() => match digits.parse::<u64>() {
-                Ok(n) => format!("{}{delim}", n + 1),
+                Ok(n) => format!("{}{delim}", next_marker(n)),
                 Err(_) => self.bullet.to_owned(),
             },
             _ => self.bullet.to_owned(),
@@ -774,7 +776,7 @@ pub fn shift<'a>(
             }
             Some((q, _)) => (
                 q.indent.to_owned(),
-                q.marker.as_ref().and_then(Marker::number).map(|n| n + 1),
+                q.marker.as_ref().and_then(Marker::number).map(next_marker),
             ),
             None => (String::new(), None),
         }
@@ -795,7 +797,7 @@ pub fn shift<'a>(
                 let number = sibling
                     .and_then(|(r, _)| r.marker.as_ref())
                     .and_then(Marker::number)
-                    .map_or(1, |n| n + 1);
+                    .map_or(1, next_marker);
                 (indent, Some(number))
             }
             _ => (p.indent.to_owned(), None),
