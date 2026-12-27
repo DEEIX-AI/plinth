@@ -281,8 +281,9 @@ impl Laid {
             || self.hidden_blocks_rev != input.hidden_blocks_rev
             || self.hidden.as_slice() != input.hidden_blocks
             || live.is_some_and(|l| l.blank)
-            || (input.editable
-                && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
+            // 临时预览跳过了空行。仅遍历已有槽位无法发现这些缺失的行。
+            || self.source_rows != input.has_current_source(parsed)
+            || (input.editable && (!self.source_rows || live_on_blank_gap(parsed, live)))
             || !self
                 .blanks
                 .matches_continuations(parsed, input.rope, input.paragraph_starts)

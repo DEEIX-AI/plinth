@@ -108,6 +108,9 @@ impl Observation {
         if md.building.is_some() || layout.pending() || layout.source != md.session.parse_serial {
             return Err("布局有待更新的块");
         }
+        if !layout.has_source_rows() {
+            return Err("画面仍沿用未核对原文的临时排版");
+        }
         if layout.live_revision().is_some_and(|v| v != doc.revision) {
             return Err("实时排版版本未追平");
         }

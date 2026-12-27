@@ -456,7 +456,12 @@ impl DraftHeading {
             block = container;
         }
         let hash = plinth_typeset::memo_key(|h| {
-            std::hash::Hash::hash(&("draft_heading", start - origin, &block), h)
+            // 草稿先用当前行覆盖旧标题。其余子段的 Inline 哈希不含段首位置，
+            // 仍取自当时的容器。标题增删字符后，必须随容器原文一起换键。
+            std::hash::Hash::hash(
+                &("draft_heading", parsed.hashes[i], start - origin, &block),
+                h,
+            )
         });
         Self {
             replacement: Some((i, block, hash)),

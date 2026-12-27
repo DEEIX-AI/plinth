@@ -47,6 +47,8 @@ pub struct Laid {
     pub body_line: plinth_typeset::TextLine,
     /// 排版依据的解析结果（`Arc` 的地址），换了说明文字改了。
     pub source: usize,
+    /// 建立排版时可否按当前原文测量块间和块内可写行。临时预览可能只画了正文。
+    source_rows: bool,
     /// 各顶层块：内容哈希和排版结果。
     blocks: Vec<(u64, Arc<LaidBlock>)>,
     /// 各顶层块的上边缘（相对内容顶部）。
@@ -305,6 +307,12 @@ impl Laid {
     /// 正文末尾（含上留白、不含下留白）相对预览顶部的纵坐标。
     pub fn body_bottom(&self) -> f32 {
         self.height + self.pad
+    }
+
+    /// 当时的解析和可编辑原文一致，已经处理了可写空行。即使稍后接到
+    /// 更新的解析，旧画面中省略的空行也不能通过简单的坐标平移补回。
+    pub fn has_source_rows(&self) -> bool {
+        self.source_rows
     }
 
     /// 光标所在叶子块对应的文档版本号；不在实时编辑态时为 `None`。

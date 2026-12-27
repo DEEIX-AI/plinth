@@ -547,6 +547,16 @@ impl Laid {
                 live_key_for_hash.as_ref(),
                 drawer_i.as_ref(),
             );
+            // 后台解析期间，实时叶子使用旧树的末端与原文长度差，还会代画新增
+            // 的空段。解析追平时，纵使正文、选区和修订号都未变，也不能沿用它。
+            // 只隔离这一块，其余数千个普通块仍可按内容复用。
+            let hash = if raw.is_some() && !checked {
+                plinth_typeset::memo_key(|h| {
+                    std::hash::Hash::hash(&("pending-live", source, hash), h)
+                })
+            } else {
+                hash
+            };
             let (slots, projected) =
                 block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
             let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
@@ -732,6 +742,7 @@ impl Laid {
         let laid = Laid {
             key,
             source,
+            source_rows: checked,
             blocks,
             tops,
             starts,

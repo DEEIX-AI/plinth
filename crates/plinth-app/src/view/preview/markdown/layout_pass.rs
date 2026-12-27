@@ -606,6 +606,7 @@ fn compute_height_with_overscroll(app: &App, laid: &Laid, area_h: f32, pad: f32)
 #[derive(Clone, Copy)]
 struct FrameMatch<'a> {
     key: Key,
+    source_rows: bool,
     source: usize,
     live_key: Option<&'a plinth_richtext::LayoutLiveKey>,
     widgets_hash: u64,
@@ -614,27 +615,29 @@ struct FrameMatch<'a> {
 }
 
 fn laid_matches_frame(laid: &Laid, m: FrameMatch<'_>, near: &Near, area_h: f32) -> bool {
-    laid.matches_frame(
-        m.key,
-        m.source,
-        m.live_key,
-        m.widgets_hash,
-        m.table_widths_rev,
-        m.hidden_blocks_rev,
-        near,
-        area_h,
-    )
+    laid.has_source_rows() == m.source_rows
+        && laid.matches_frame(
+            m.key,
+            m.source,
+            m.live_key,
+            m.widgets_hash,
+            m.table_widths_rev,
+            m.hidden_blocks_rev,
+            near,
+            area_h,
+        )
 }
 
 fn laid_can_resume(laid: &Laid, m: FrameMatch<'_>) -> bool {
-    laid.can_resume(
-        m.key,
-        m.source,
-        m.live_key,
-        m.widgets_hash,
-        m.table_widths_rev,
-        m.hidden_blocks_rev,
-    )
+    laid.has_source_rows() == m.source_rows
+        && laid.can_resume(
+            m.key,
+            m.source,
+            m.live_key,
+            m.widgets_hash,
+            m.table_widths_rev,
+            m.hidden_blocks_rev,
+        )
 }
 
 fn markdown_properties_panel(
@@ -679,6 +682,11 @@ fn build_frame_match<'a>(
 ) -> FrameMatch<'a> {
     FrameMatch {
         key,
+        source_rows: app.markdown_live()
+            && app
+                .editor
+                .active()
+                .is_some_and(|doc| app.preview.markdown.is_checked(doc)),
         source,
         live_key,
         widgets_hash: app
