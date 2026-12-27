@@ -915,14 +915,24 @@ impl<'a> SourceBridge<'a> {
             (Some(leaf), _) => (leaf, self.mapped_start(leaf.range.start)..line_end, true),
             (None, Some(leaf)) => {
                 let start = self.mapped_start(leaf.range.start);
+                // 文首的空行没有前一块。可以借下一块测量，不能继承它的表格、
+                // 分隔线或代码语义。首行内部的标记仍归该块。
                 (
                     leaf,
                     start..self.shift_parsed(leaf.range.end).max(start),
-                    false,
+                    line_end < start,
                 )
             }
             (None, None) => return None,
         };
+        // 解析范围可能包含末尾换行。换行之后是另一行，即使没有下一块。
+        // 未闭合的代码或公式围栏仍拥有自己的尾行。
+        let gap = gap
+            || (!found.prose
+                && caret == line_start
+                && caret == leaf.end
+                && leaf.start < caret
+                && fenced_lines(self.rope, leaf.clone()).is_none_or(|f| f.closed));
         // 块之间的空行视为正文：回车另起一段。
         let mut prose = gap || found.prose;
         let table = !gap && found.table;
@@ -1421,6 +1431,43 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_leading_blank_never_belongs_to_a_later_table_fence_or_rule() {
+        for tail in [
+            "---\n\n末",
+            "~~~md\nx\n~~~",
+            "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |",
+            "$$\n1\n$$",
+            "> 引用",
+            "- 普通项",
+        ] {
+            for eol in ["\n", "\r\n"] {
+                let text = format!("\n\n{tail}").replace('\n', eol);
+                let rope = Rope::from_str(&text);
+                let parsed = markdown::parse(&text);
+                let bridge = SourceBridge::current(&rope, &parsed);
+                for at in [0, eol.len()] {
+                    let leaf = bridge.command_leaf_at(at);
+                    assert!(
+                        leaf.as_ref().is_none_or(|l| l.prose && !l.table),
+                        "{text:?} {at} {leaf:?}"
+                    );
+                    assert_eq!(
+                        crate::commands::heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                        Some(at),
+                        "{text:?}"
+                    );
+                }
+                let at = 2 * eol.len();
+                if tail.starts_with('|') || tail.starts_with("~~~") || tail.starts_with("---") {
+                    let leaf = bridge.command_leaf_at(at).unwrap();
+                    assert!(!leaf.prose && leaf.fresh, "{text:?} {at} {leaf:?}");
+                    assert_eq!(leaf.table, tail.starts_with('|'));
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_a_verified_table_can_own_an_edit_while_parsing_is_behind() {

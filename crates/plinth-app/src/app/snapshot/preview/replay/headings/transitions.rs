@@ -315,3 +315,89 @@ fn wrapping_and_extending_a_selection_do_not_confirm_the_heading() {
     assert!(!visible(&app).contains('#'));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn heading_before_the_first_block_survives_undo_and_a_slow_parse() {
+    const OPEN: Action = Character("[", KeyCode::BracketLeft);
+    for eol in ["\n", "\r\n"] {
+        let source = "前\n\n\n\n---\n\n末".replace('\n', eol);
+        let anchor = "前\n\n".replace('\n', eol);
+        let steps = [LEFT, BACK, OPEN, Undo, HASH, SPACE, Commit("题")];
+        let result = compare("撤销后在文首起草标题", &source, &anchor, &steps);
+        check_state(
+            &result.states[6],
+            &"# 题|\n\n\n\n---\n\n末".replace('\n', eol),
+            "原有横线应保持",
+        );
+        for tail in [
+            "---\n\n末",
+            "~~~md\nx\n~~~",
+            "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |",
+        ] {
+            let initial = format!("\n\n{tail}").replace('\n', eol);
+            let (mut app, dir) = sample(&initial, "");
+            for op in [HASH, SPACE, Commit("题")] {
+                op.apply(&mut app);
+                assert_eq!(app.draft_heading_start(), Some(0), "{tail:?} {op:?}");
+                assert_live_settled(&mut app);
+            }
+            assert_eq!(with_caret(&app), format!("# 题|{initial}"));
+            if !tail.starts_with("---") {
+                DOWN.apply(&mut app);
+                assert_eq!(
+                    app.draft_heading_start(),
+                    None,
+                    "{tail:?} {:?}",
+                    with_caret(&app)
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
+    for eol in ["\n", "\r\n"] {
+        let note = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后".replace('\n', eol);
+        let steps = [
+            DOWN,
+            HardBreak,
+            Character(">", KeyCode::Period),
+            Clipboard("---"),
+            ENTER,
+            HardBreak,
+            Undo,
+            HASH,
+            SPACE,
+            Commit("题"),
+        ];
+        let replay = compare("退出引用中的横线后起草标题", &note, "左", &steps);
+        let expected = format!("{note}  {eol}>---{eol}# 题");
+        let end = replay.states.last().unwrap();
+        assert_eq!(end.text.to_string(), expected);
+        assert_eq!(
+            end.selection,
+            plinth_core::Selection::point(expected.chars().count())
+        );
+        for (prefix, draft) in [
+            ("---\n", true),
+            (">---\n", true),
+            ("~~~\nx\n~~~\n", true),
+            ("~~~md\nx\n", false),
+            ("$$\nx\n", false),
+        ] {
+            let text = prefix.replace('\n', eol);
+            let (mut app, dir) = sample(&text, &text);
+            HASH.apply(&mut app);
+            assert_eq!(
+                app.draft_heading_start(),
+                draft.then_some(text.len()),
+                "{prefix:?} {:?}",
+                app.live_leaf()
+            );
+            assert_eq!(with_caret(&app), format!("{text}#|"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
