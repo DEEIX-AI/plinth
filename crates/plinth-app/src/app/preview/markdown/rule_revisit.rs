@@ -144,10 +144,9 @@ impl App {
         }
     }
 
-    // A shared tree or an oversized neighbor can prevent local reparse. Only
-    // admit an exact insertion into the middle blank row between two known
-    // top-level paragraphs. Both separating blank rows must remain intact.
+    // An in-use tree or oversized neighbor can prevent a local reparse.
     fn inserted_rule(&self, head: usize) -> Option<Rule> {
+        use plinth_richtext::ByteOffset;
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
         if md.is_checked(doc)
@@ -157,43 +156,25 @@ impl App {
             return None;
         }
         let parsed = md.parsed_for(doc.id)?;
-        let (old, bytes) = doc.byte_edit_since(md.checked_revision_for(doc.id)?)?;
+        if parsed.parse_options != md.session.parse_options() {
+            return None;
+        }
+        let parsed_revision = md.checked_revision_for(doc.id)?;
+        let (old, new) = doc.byte_edit_since(parsed_revision)?;
+        let (selection, next) = self.live_source()?.inserted_rule_in_gap(
+            CharOffset(head),
+            ByteOffset::range(old),
+            ByteOffset::range(new),
+        )?;
         let rope = doc.text().rope()?;
-        if !old.is_empty()
-            || old.start != bytes.start
-            || bytes.len() != 3
-            || parsed.len.checked_add(3)? != rope.len_bytes()
-            || rope.char_to_byte(head) != bytes.end
-            || rope.get_byte_slice(bytes.clone())? != "---"
-            || parsed.parse_options != md.session.parse_options()
-        {
-            return None;
-        }
-        let rows = &parsed.blank_rows;
-        let next = parsed.ranges[..rows.before_len()].partition_point(|r| r.start < old.start);
-        if next == 0
-            || next >= rows.before_len()
-            || !matches!(parsed.blocks[next - 1], markdown::Block::Paragraph(_))
-            || !matches!(parsed.blocks[next], markdown::Block::Paragraph(_))
-        {
-            return None;
-        }
-        let gap = &rows.offsets()[rows.before(next)];
-        if gap.len() != 4
-            || gap[1] != old.start
-            || rope.line_to_char(rope.char_to_line(head)) + 3 != head
-            || plinth_richtext::line_end(rope, rope.char_to_line(head)) != head
-        {
-            return None;
-        }
         Some(Rule {
             id: doc.id,
             revision: doc.revision,
-            parsed_revision: md.checked_revision_for(doc.id)?,
+            parsed_revision,
             gap_before: Some(next),
             options: parsed.parse_options,
-            bytes,
-            selection: Selection::new(head - 3, head),
+            bytes: rope.char_to_byte(selection.anchor)..rope.char_to_byte(selection.head),
+            selection,
         })
     }
 
@@ -280,6 +261,30 @@ impl App {
         self.rule_at(at).map(|_| at)
     }
 
+    /// A single click on a formed rule targets the line. A double click
+    /// reopens the source. While the source is already open a click places
+    /// the caret normally, including inside a handwritten marker.
+    pub(super) fn rule_click(&mut self, byte: usize, clicks: u8) -> Option<Selection> {
+        if !matches!(clicks, 1 | 2) || !self.markdown_hits_current() {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        let pos = doc.text().rope()?.try_byte_to_char(byte).ok()?;
+        let rule = self.rule_at(pos)?;
+        if clicks == 2 {
+            return Some(Selection::point(rule.selection.head));
+        }
+        if doc.selection.is_empty()
+            && (rule.selection.anchor..=rule.selection.head).contains(&doc.selection.head)
+            && !self.virtual_tail_active()
+        {
+            return None;
+        }
+        let selection = rule.selection;
+        self.preview.markdown.editing.revisit.phase = Phase::Selected(rule);
+        Some(selection)
+    }
+
     // Run once after navigation resolves a destination, before publishing
     // the selection and the goal column. A frame never advances this state.
     pub(super) fn rule_move(&mut self, proposed: usize, down: bool) -> Option<Selection> {
@@ -329,6 +334,13 @@ impl App {
         {
             let selection = rule.selection;
             self.preview.markdown.editing.revisit.phase = Phase::Selected(rule.clone());
+            return Some(selection);
+        }
+        // A fresh, top-level rule can also be entered for the first time
+        // from an adjacent paragraph, including one reopened from disk.
+        if let Some(rule) = self.rule_at(to) {
+            let selection = rule.selection;
+            self.preview.markdown.editing.revisit.phase = Phase::Selected(rule);
             return Some(selection);
         }
         if let Some(rule) = departure.or(away) {

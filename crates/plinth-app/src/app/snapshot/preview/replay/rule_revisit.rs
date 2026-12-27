@@ -227,7 +227,7 @@ fn rule_revisit_local_window_is_independent_of_trailing_prose() {
 }
 
 #[test]
-fn rule_revisit_does_not_select_a_first_visit_or_a_neighbor() {
+fn arrow_visits_each_verified_neighbor_once_in_both_directions() {
     for eol in ["\n", "\r\n"] {
         let prefix = format!("前文{eol}{eol}");
         let second = format!("{prefix}---{eol}{eol}");
@@ -235,26 +235,20 @@ fn rule_revisit_does_not_select_a_first_visit_or_a_neighbor() {
         for frames in GAPS {
             let (mut app, dir) = live_editing_doc("md-rule-neighbor", &text, "前文", setup);
             let history = app.editor.active().unwrap().history.version();
-            for start in [prefix.len(), second.len()] {
-                DOWN.apply(&mut app);
-                assert!(
-                    (start..=start + 3).contains(&app.live_caret_source().unwrap()),
-                    "{frames:?} {start} {:?}",
-                    with_caret(&app)
-                );
-                assert!(app.selected_rule().is_none());
-                assert!(app.editor.active().unwrap().selection.is_empty());
+            for (action, line) in [
+                (DOWN, &prefix),
+                (DOWN, &second),
+                (UP, &prefix),
+                (DOWN, &second),
+                (UP, &prefix),
+            ] {
+                action.apply(&mut app);
+                assert_selected(&app, line);
                 gap(&mut app, frames);
+                if !matches!(frames, Gap::None) {
+                    assert_feedback(&app, line);
+                }
             }
-            UP.apply(&mut app);
-            assert_selected(&app, &prefix);
-            gap(&mut app, frames);
-            DOWN.apply(&mut app);
-            assert!(app.editor.active().unwrap().selection.is_empty());
-            assert_eq!(app.live_caret_source(), Some(second.len()));
-            gap(&mut app, frames);
-            UP.apply(&mut app);
-            assert_selected(&app, &prefix);
             assert_eq!(app.editor.active().unwrap().history.version(), history);
             assert_eq!(doc_text(&app), text);
             std::fs::remove_dir_all(dir).unwrap();
@@ -358,7 +352,7 @@ fn rule_revisit_horizontal_motion_still_edits_characters() {
 }
 
 #[test]
-fn rule_revisit_rejects_an_old_revision() {
+fn rule_revisit_uses_fresh_evidence_after_an_edit() {
     let prefix = "前文\n\n";
     let (mut app, dir) = live_editing_doc("md-rule-revision", "前文\n\n\n\n后文", prefix, setup);
     for _ in 0..3 {
@@ -374,9 +368,20 @@ fn rule_revisit_rejects_an_old_revision() {
     assert_ne!(app.editor.active().unwrap().revision, rev);
     assert_eq!(app.editor.active().unwrap().selection, away);
     UP.apply(&mut app);
+    assert_selected(&app, prefix);
+    assert_eq!(doc_text(&app), "前文\n\n---\n\n后文新");
+    DOWN.apply(&mut app);
+    // A host-side edit can invalidate the same position without moving
+    // our caret or dispatching another Plinth command.
+    let doc = app.editor.active_mut().unwrap();
+    let mut tx = doc.literal_replacement(4..7, "abc").unwrap();
+    tx.after = doc.selection;
+    doc.apply(tx);
+    settle(&mut app);
+    UP.apply(&mut app);
     assert!(app.selected_rule().is_none());
     assert!(app.editor.active().unwrap().selection.is_empty());
-    assert_eq!(doc_text(&app), "前文\n\n---\n\n后文新");
+    assert_eq!(doc_text(&app), "前文\n\nabc\n\n后文新");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -511,6 +516,7 @@ fn rule_revisit_rejects_indented_code_nested_rules_and_setext() {
 }
 
 mod contract;
+mod entry;
 mod operations;
 
 #[test]
@@ -579,7 +585,6 @@ fn rule_revisit_shared_tree_requires_an_isolated_top_level_gap() {
         ("前文\n\n> ", "\n\n后文"),
         ("- 前文\n\n  ", "\n\n后文"),
         ("前文\n\n    ", "\n\n后文"),
-        ("# 标题\n\n", "\n\n后文"),
     ] {
         for frames in GAPS {
             let (mut app, dir) = live_editing_doc(
@@ -633,8 +638,13 @@ fn rule_revisit_shared_gap_cannot_follow_a_tab_switch() {
     assert_ne!(app.editor.active().unwrap().id, first);
     put_caret(&mut app, "后文", true);
     UP.apply(&mut app);
-    assert!((prefix.len()..=prefix.len() + 3).contains(&app.live_caret_source().unwrap()));
-    assert!(app.selected_rule().is_none());
+    assert_selected(&app, prefix);
+    assert!(app.selected_rule_gap().is_none());
+    Key(NamedKey::Enter).apply(&mut app);
+    assert_eq!(with_caret(&app), "前文\n\n---\n\n|\n\n后文");
+    Undo.apply(&mut app);
+    assert_selected(&app, prefix);
+    assert!(app.selected_rule_gap().is_none());
     drop(held);
     std::fs::remove_dir_all(dir).unwrap();
 }

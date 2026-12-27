@@ -465,6 +465,63 @@ impl<'a> SourceBridge<'a> {
             .then(|| Selection::new(start, end))
     }
 
+    /// A new rule between two known root paragraphs or headings can be
+    /// verified even while a worker still holds the old tree. Require a pure
+    /// insertion within one pre-existing blank row and a blank on both sides.
+    /// Never infer a root from the spelling of a line inside a container.
+    pub fn inserted_rule_in_gap(
+        &self,
+        head: CharOffset,
+        old: crate::ByteRange,
+        new: crate::ByteRange,
+    ) -> Option<(Selection, usize)> {
+        use markdown::{Block, list_syntax::is_thematic_break};
+        let (rope, parsed) = (self.rope, self.parsed);
+        let bytes = ByteOffset::raw_range(&new);
+        if self.is_fresh()
+            || !old.is_empty()
+            || old.start != new.start
+            || bytes.is_empty()
+            || head.0 > rope.len_chars()
+            || parsed.len.checked_add(bytes.len())? != rope.len_bytes()
+        {
+            return None;
+        }
+        let line = rope.char_to_line(head.0);
+        let start = rope.line_to_byte(line);
+        let end = rope.char_to_byte(line_end(rope, line));
+        if bytes.start < start || bytes.end > end || end - start > 16 * 1024 {
+            return None;
+        }
+        let rows = &parsed.blank_rows;
+        let next = parsed
+            .ranges
+            .get(..rows.before_len())?
+            .partition_point(|r| r.start < start);
+        let known = |i| {
+            matches!(
+                parsed.blocks.get(i),
+                Some(Block::Paragraph(_) | Block::Heading(..))
+            )
+        };
+        if next >= rows.before_len() || !known(next.checked_sub(1)?) || !known(next) {
+            return None;
+        }
+        let gap = &rows.offsets()[rows.before(next)];
+        if gap.len() != 4 || gap[1] != start {
+            return None;
+        }
+
+        let text = Cow::<str>::from(rope.get_byte_slice(start..end)?);
+        let mark = text.trim_start_matches(' ');
+        (text.len() - mark.len() <= 3 && is_thematic_break(mark)).then(|| {
+            (
+                Selection::new(rope.line_to_char(line), rope.byte_to_char(end)),
+                next,
+            )
+        })
+    }
+
     /// 解析未追平时，只给导航临时解析光标所在的正文及相邻行。保留行首标记与
     /// 段间空行，不把临时结果提交给会话，也不在键盘事件里重解析长篇文档。
     pub(crate) fn navigation_window(&self, leaf: &LiveLeaf) -> Option<(usize, Rope, Markdown)> {

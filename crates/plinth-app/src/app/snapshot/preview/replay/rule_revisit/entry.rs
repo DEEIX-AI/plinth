@@ -1,0 +1,134 @@
+//! Object entry is visible on the first visit. Text gestures remain textual.
+use super::*;
+use winit::event::MouseButton;
+
+fn rule_pixel(app: &App, start: usize, frac: f32) -> (f32, f32) {
+    let md = &app.preview.markdown;
+    let l = md.session.layout.as_ref().unwrap();
+    let i = l.block_at_source(start).unwrap();
+    (
+        l.left() + l.width() * frac,
+        md.drawn.screen_y(l.top(i) + l.pad() + 0.5),
+    )
+}
+
+fn point(app: &mut App, pt: (f32, f32), clicks: u8) {
+    app.on_mouse_move(pt.0, pt.1);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(clicks));
+    app.on_mouse_up(MouseButton::Left);
+}
+
+#[test]
+fn saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文");
+        for marker in ["---", "***", "___", "  - - - ", "----"] {
+            let text = format!("{prefix}{marker}{suffix}");
+            for x in [None, Some(0.2), Some(0.8)] {
+                let (mut app, dir) = live_editing_doc("md-rule-entry", &text, &text, setup);
+                let v = app.editor.active().unwrap().history.version();
+                let ink = format!(
+                    "{prefix}{}",
+                    &marker[..marker.len() - marker.trim_start().len()]
+                );
+                let pt = rule_pixel(&app, ink.len(), 0.2);
+                if let Some(frac) = x {
+                    let at = rule_pixel(&app, ink.len(), frac);
+                    point(&mut app, at, 1);
+                } else {
+                    UP.apply(&mut app);
+                }
+                let range = prefix.len()..prefix.len() + marker.len();
+                assert_eq!(
+                    app.selected_rule(),
+                    Some(range.clone()),
+                    "{x:?} {marker:?} {:?}",
+                    with_caret(&app)
+                );
+                settle(&mut app);
+                assert_eq!(app.selected_rule(), Some(range));
+                assert_feedback(&app, &ink);
+                point(&mut app, pt, 2);
+                assert!(app.selected_rule().is_none());
+                assert_eq!(with_caret(&app), format!("{prefix}{marker}|{suffix}"));
+                assert_eq!(app.editor.active().unwrap().history.version(), v);
+                Character("7", KeyCode::Digit7).apply(&mut app);
+                assert_eq!(with_caret(&app), format!("{prefix}{marker}7|{suffix}"));
+                Undo.apply(&mut app);
+                assert_eq!(doc_text(&app), text);
+                assert!(app.selected_rule().is_none());
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn shift_click_and_click_inside_handwriting_are_text_gestures() {
+    let prefix = "前文\n\n";
+    let (mut app, dir) = live_editing_doc("md-rule-mod", "前文\n\n\n\n后文", prefix, setup);
+    for _ in 0..3 {
+        DASH.apply(&mut app);
+        settle(&mut app);
+    }
+    click_at(&mut app, prefix.len() + 1);
+    assert_eq!(with_caret(&app), "前文\n\n-|--\n\n后文");
+    assert!(app.selected_rule().is_none());
+    DOWN.apply(&mut app);
+    settle(&mut app);
+    let anchor = app.editor.active().unwrap().selection.head;
+    let pt = rule_pixel(&app, prefix.len(), 0.5);
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    point(&mut app, pt, 1);
+    app.pointer.modifiers = ModifiersState::empty();
+    let sel = app.editor.active().unwrap().selection;
+    assert_eq!(sel.anchor, anchor);
+    assert!(sel.head < anchor);
+    assert!(app.selected_rule().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn handwritten_variants_can_return_even_with_a_busy_parser() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("# 标题{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文");
+        for (mark, count) in [("-", 3), ("-", 5), ("*", 3), ("_", 3)] {
+            for frames in GAPS {
+                let (mut app, dir) = live_editing_doc(
+                    "md-rule-variants",
+                    &format!("{prefix}{suffix}"),
+                    &prefix,
+                    setup,
+                );
+                app.preview.markdown.background_only = true;
+                let held = app.preview.markdown.session.parsed.clone().unwrap();
+                for _ in 0..count {
+                    Type(mark).apply(&mut app);
+                    app.advance_markdown();
+                }
+                let marker = mark.repeat(count);
+                assert_eq!(doc_text(&app), format!("{prefix}{marker}{suffix}"));
+                LEFT.apply(&mut app);
+                DOWN.apply(&mut app);
+                gap(&mut app, frames);
+                UP.apply(&mut app);
+                assert_eq!(
+                    app.selected_rule(),
+                    Some(prefix.len()..prefix.len() + marker.len()),
+                    "{marker} {frames:?} {:?}",
+                    with_caret(&app)
+                );
+                paint_once(&mut app);
+                assert_feedback(&app, &prefix);
+                drop(held);
+                settle(&mut app);
+                assert_feedback(&app, &prefix);
+                Character("7", KeyCode::Digit7).apply(&mut app);
+                assert_eq!(with_caret(&app), format!("{prefix}7|{suffix}"));
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}

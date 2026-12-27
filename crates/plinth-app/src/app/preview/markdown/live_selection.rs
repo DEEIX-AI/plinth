@@ -256,7 +256,7 @@ impl App {
         } else {
             source
         };
-        let Some((unit, mut target)) = self.selection_from_click(
+        let Some((mut unit, mut target)) = self.selection_from_click(
             source,
             if missing.is_some() { 1 } else { count },
             image.as_ref(),
@@ -281,6 +281,16 @@ impl App {
         }
         if !hit.accepts(self, target.selection) {
             return;
+        }
+        if self.pointer.modifiers.is_empty()
+            && !tail
+            && clicked_cell.is_none()
+            && image.is_none()
+            && let Some(selection) = self.rule_click(source, count)
+        {
+            unit = SelectionUnit::Character;
+            target.selection = selection;
+            target.position = selection.head;
         }
         let upstream =
             !hit.shifted() && image.is_none() && count == 1 && self.live_row_affinity(source, y);
