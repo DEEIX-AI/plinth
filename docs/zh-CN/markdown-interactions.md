@@ -321,6 +321,7 @@ flowchart TD
 | 点击末尾标题下方 | 确认标题，点击本身不插入换行 | `clicking_below_the_last_heading_confirms_without_inserting_a_line` |
 | 在末尾虚拟行期间勾选任务再撤销 | 继续输入时仍在文末空行 | `task_undo_keeps_typing_on_the_empty_line_below_the_document` |
 | 子项里写一个 `#`，向左，按 Shift+回车再补空格 | 原文留下硬换行，空格仍在井号之前 | `indented_hash_in_a_child_item_survives_a_hard_break` |
+| 有序项开头粘两行，回车、上移、回车、向左扩选、硬换行、回车 | 空行里的三个空格各占一列。逐个比较连打后的落点和清空缓存重排后的落点 | `a_list_break_then_enter_preserves_each_space_in_the_separator` |
 
 ## INLINE 加粗闭合后，下一字写在哪里
 
@@ -754,6 +755,7 @@ flowchart TD
 | 方向键移动后只量一次新行高，再模拟点击前的画面 | 键盘测量不会提前更新指针看到的标记位置 | `keyboard_measurement_does_not_move_the_pointer_reveal_anchor` |
 | 从键盘改用鼠标扩选 | 鼠标使用已呈现的起点，其他文档、修订号不会继承这个位置 | `keyboard_selection_does_not_impersonate_a_painted_pointer_target` |
 | 给最终画面一次和两次测量的预算 | 一次测量必须报告证据不足，追平后需连续两次相同才能验收 | `final_frame_requires_two_current_observations_and_reports_exhaustion` |
+| 用空格加 LF 替换同样长的 CRLF 空行 | 两行占的字节数相同，光标却应多出一列。即使是折叠的空行也不能复用旧宽度 | `equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` |
 
 ## MENU 右键按下和选择菜单命令
 

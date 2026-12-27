@@ -374,3 +374,41 @@ fn a_new_table_selection_keeps_the_previous_typing_anchor_before_paint() {
         });
     }
 }
+
+#[test]
+fn a_list_break_then_enter_preserves_each_space_in_the_separator() {
+    let path = [
+        Clipboard("一\n二"),
+        Key(Enter),
+        Key(ArrowUp),
+        Key(Enter),
+        ExtendLeft,
+        HardBreak,
+        Key(Enter),
+    ];
+    with_endings(|eol| {
+        let src = "1. 项\n2. 次\n3. 末".replace('\n', eol);
+        let expected = "1. 一  \n   \n\n|二\n\n项\n2. 次\n3. 末".replace('\n', eol);
+        let trace = compare("有序项中的硬换行与空行", &src, "1. ", &path);
+        check_state(&trace.states[6], &expected, "硬换行后空行");
+        // 冷热两次排版若同时把缩进吞掉，单靠两者相等无法发现。
+        let (mut app, dir) = live_editing_doc("md-row-columns", &src, "1. ", |app| {
+            app.config.ui_animations = Some(false)
+        });
+        for action in path {
+            action.apply(&mut app);
+        }
+        assert_live_settled(&mut app);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        let start = "1. 一  ".len() + eol.len();
+        let (x, y, h) = layout.blank_point(start).unwrap();
+        let width = layout.blank_point(start + 1).unwrap().0 - x;
+        assert!(width > 0.5);
+        for col in 1..=3 {
+            let (a, b, c) = layout.blank_point(start + col).unwrap();
+            assert!((a - x - width * col as f32).abs() < 0.5);
+            assert_eq!((y, h), (b, c));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}

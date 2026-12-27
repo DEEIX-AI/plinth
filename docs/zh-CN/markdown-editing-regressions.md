@@ -39,6 +39,8 @@ python3 -B xtask/scripts/test-markdown-editor.py
 - [生成器](../../crates/plinth-app/src/app/snapshot/preview/replay/paths.rs) 的样例顺序和按键表会影响编号。保留原分支提交和失败命令。快检默认按 30 份初稿各走一组。这里的延迟通过控制应用层解析队列模拟，不测系统输入法或硬件延迟。
 - 原文、选区、段首或编辑经历有分歧时会尝试缩短操作。布局或解析异常先用同一编号单独复现。将最短路径写成新测试，给出独立预期，再更新图谱并回跑原组。
 
+另一类失败只在查询光标位置时暴露。`cargo xtask markdown --replay 96305 2188 34` 曾在相同原文、选区和空行数量下，给出差一列的横坐标。缩到七步后，`a_list_break_then_enter_preserves_each_space_in_the_separator` 既对照增量和全新排版，也要求三个空格都能让光标独立向右移动一列。`equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` 另外检查等长的 CRLF 与空格加 LF。
+
 ## 从实机问题找测试
 
 以下为验收编号。函数名可直接作为 `cargo test` 的过滤词。表内的历史编号用于复现同一条路径，不能据此推算日常故障率。

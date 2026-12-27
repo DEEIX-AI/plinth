@@ -124,6 +124,48 @@ pub(crate) fn blank_separator_at(
     Some(left..right)
 }
 
+/// 初次排版和增量复用都需要扣除换行符。跨度相同的 CRLF 和“空格 + LF”
+/// 不能混用。连续读取相邻行时复用当前 Rope 片段，避免每行多次遍历原文树。
+struct RowColumns<'a> {
+    rope: Option<&'a ropey::Rope>,
+    chunk: &'a str,
+    base: usize,
+}
+
+impl<'a> RowColumns<'a> {
+    fn new(rope: Option<&'a ropey::Rope>) -> Self {
+        Self {
+            rope,
+            chunk: "",
+            base: 0,
+        }
+    }
+
+    fn at(&mut self, start: usize, next: usize) -> usize {
+        let Some(rope) = self.rope else {
+            return 0;
+        };
+        // 文末边界 EOF + 1 是索引哨兵，不属于原文。
+        let end = next.min(rope.len_bytes());
+        if start >= end {
+            return 0;
+        }
+        if start < self.base || start >= self.base + self.chunk.len() {
+            (self.chunk, self.base, _, _) = rope.chunk_at_byte(start);
+        }
+        if let Some(text) = self.chunk.get(start - self.base..end - self.base) {
+            return text.trim_end_matches(['\r', '\n']).len();
+        }
+        // 很长的缩进可能横跨多个片段。旧解析指向多字节字符内部时也走保护路径。
+        let slice = rope.byte_slice(crate::mapping::snap_byte_range(rope, start..end));
+        let mut len = slice.len_bytes();
+        while len > 0 && matches!(slice.byte(len - 1), b'\r' | b'\n') {
+            len -= 1;
+        }
+        len
+    }
+}
+
 struct BlankRow {
     /// 光标中心相对于空行组顶部的距离。命中、选区和方向键使用同一个中心。
     center: f32,
@@ -246,25 +288,13 @@ impl ParagraphRows<'_> {
         first: FirstLine,
     ) -> BlankGap {
         let starts = &all[offsets.clone()];
-        let rope = self.rope;
+        let mut columns = RowColumns::new(self.rope);
         let mut rows = Vec::with_capacity(starts.len() - 1);
         let mut stops = Vec::new();
         let mut marked = self.paragraphs.partition_point(|&at| at < starts[0]);
         for (i, pair) in starts.windows(2).enumerate() {
             let (start, next) = (pair[0], pair[1]);
-            // 文末空行的右边界是 EOF + 1，哨兵不属于原文。
-            let next = rope.map_or(next, |r| next.min(r.len_bytes()));
-            let cols = rope
-                .filter(|r| start <= next && next <= r.len_bytes())
-                .map_or(0, |r| {
-                    let range = crate::mapping::snap_byte_range(r, start..next);
-                    let slice = r.byte_slice(range);
-                    let mut len = slice.len_bytes();
-                    while len > 0 && matches!(slice.byte(len - 1), b'\r' | b'\n') {
-                        len -= 1;
-                    }
-                    len
-                });
+            let cols = columns.at(start, next);
             let top = if i == 0 && first != FirstLine::Paragraph {
                 0.0
             } else {
@@ -306,6 +336,19 @@ impl ParagraphRows<'_> {
 }
 
 impl BlankGap {
+    /// 不能只比较可见段首。折叠行依然可能通过原文定位或扩选访问。
+    fn same_columns(&self, columns: &mut RowColumns, offsets: &[usize]) -> bool {
+        offsets.len() == self.rows.len() + 1
+            && self.rows.iter().zip(offsets.windows(2)).all(|(row, pair)| {
+                // 单字节跨度只能是换行或文末哨兵。常见的 LF 空行不再查询 Rope。
+                if pair[1] == pair[0] + 1 {
+                    row.cols == 0
+                } else {
+                    row.cols == columns.at(pair[0], pair[1])
+                }
+            })
+    }
+
     fn bottom(&self) -> f32 {
         self.top + self.height
     }
@@ -525,10 +568,16 @@ impl BlankGaps {
         dirty: &[usize],
     ) -> bool {
         let blank = &md.blank_rows;
+        let mut columns = RowColumns::new(rope);
         let mut marked = marked_gaps(blank, paragraphs, &self.continuations);
         for gap in &self.gaps {
             let (all, expected) = match gap.owner {
-                GapOwner::AfterText(_) => continue,
+                GapOwner::AfterText(_) => {
+                    if !gap.same_columns(&mut columns, self.slice_for(gap)) {
+                        return false;
+                    }
+                    continue;
+                }
                 GapOwner::BeforeBlock(b) => (
                     blank.offsets(),
                     self.continuations
@@ -563,6 +612,9 @@ impl BlankGaps {
             }
             // 行数相同的替换也可能移动段首。所有可写位置都吻合才能复用几何。
             let offsets = &all[expected];
+            if !gap.same_columns(&mut columns, offsets) {
+                return false;
+            }
             let first = paragraphs.partition_point(|&p| p < offsets[0]);
             let end = paragraphs.partition_point(|&p| p < offsets[offsets.len() - 1]);
             // 修改前一行末尾的空格就可能切换续行与段首，空行数量不一定改变；仅前一块可能变化时重查原文。
@@ -855,6 +907,69 @@ impl BlankGaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column() {
+        let old = ropey::Rope::from_str("甲\n\r\n\n乙");
+        let new = ropey::Rope::from_str("甲\n \n\n乙");
+        let shifted = ropey::Rope::from_str("甲乙\n\r\n\n丙");
+        for (rope, cols) in [(&old, 0), (&new, 1)] {
+            let rows = ParagraphRows {
+                rope: Some(rope),
+                paragraphs: &[],
+                indent: 0.,
+                center: 10.,
+            };
+            let gap = rows.measure(
+                0..3,
+                &[4, 6, 7],
+                GapOwner::BeforeBlock(1),
+                ParagraphGap::between(10., 0., 10., 36.),
+                FirstLine::Paragraph,
+            );
+            assert!(gap.stops.is_empty());
+            assert_eq!(gap.rows[0].cols, cols);
+            assert_eq!(
+                gap.same_columns(&mut RowColumns::new(Some(&old)), &[4, 6, 7]),
+                cols == 0
+            );
+            assert_eq!(
+                gap.same_columns(&mut RowColumns::new(Some(&new)), &[4, 6, 7]),
+                cols == 1
+            );
+            assert_eq!(
+                gap.same_columns(&mut RowColumns::new(Some(&shifted)), &[7, 9, 10]),
+                cols == 0
+            );
+        }
+        for (text, cols) in [("", 0), (" ", 1), ("\r\n", 0), (" \t\r\n", 2), ("  \r", 2)] {
+            let rope = ropey::Rope::from_str(text);
+            assert_eq!(RowColumns::new(Some(&rope)).at(0, text.len() + 1), cols);
+        }
+    }
+
+    #[test]
+    fn blank_widths_match_the_source_across_chunks_and_reverse_lookups() {
+        let text = "甲\n \r\n\t\n> \n\r\n".repeat(300) + &" ".repeat(4096) + "\r\n   ";
+        let rope = ropey::Rope::from_str(&text);
+        let mut widths = RowColumns::new(Some(&rope));
+        for i in (0..rope.len_lines()).chain((0..rope.len_lines()).rev()) {
+            let start = rope.line_to_byte(i);
+            let next = if i + 1 == rope.len_lines() {
+                text.len() + 1
+            } else {
+                rope.line_to_byte(i + 1)
+            };
+            let expected = rope.line(i).to_string();
+            assert_eq!(
+                widths.at(start, next),
+                expected.trim_end_matches(['\r', '\n']).len()
+            );
+        }
+        // 老偏移落在“甲”内部，向前夹到字符边界，不越界。
+        assert_eq!(widths.at(1, 4), 3);
+        assert_eq!(widths.at(text.len() + 1, text.len() + 2), 0);
+    }
 
     #[test]
     fn paragraph_gap_clicks_and_arrows_use_the_visible_caret_centers() {

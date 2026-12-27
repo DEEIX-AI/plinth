@@ -197,7 +197,13 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
         (Some((x, y, h)), Some((u, v, k)))
             if (x - u).abs() < 0.5 && (y - v).abs() < 0.5 && (h - k).abs() < 0.5 => {}
         (None, None) => (),
-        _ => panic!("原文位置 {at} 增量 {a:?} 全量 {b:?}，原文 {:?}", state.text),
+        _ => panic!(
+            "原文位置 {at} 增量 {a:?} 全量 {b:?}，空行 {:?} vs {:?}，段首 {:?}，原文 {:?}",
+            warm.blank_point(at),
+            fresh.blank_point(at),
+            state.paragraph_starts,
+            state.text
+        ),
     };
     // 遍历合法字符边界，包括被折叠的标记、空行和文末。
     for c in 0..=state.text.len_chars() {
