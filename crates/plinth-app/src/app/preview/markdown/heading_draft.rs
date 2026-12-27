@@ -62,12 +62,12 @@ impl HeadingDraft {
 
     // Raw programmatic selections can arrive before the navigation callback.
     // A layout may hide an out-of-scope draft, but must never confirm it.
-    fn left(self, doc: &Document, rope: &Rope, virtual_tail: bool) -> bool {
-        doc.selection.is_empty()
-            && rope.get_byte(self.start) == Some(b'#')
-            && (virtual_tail
-                || rope.char_to_line(doc.selection.head.min(rope.len_chars()))
-                    != rope.byte_to_line(self.start))
+    fn left(self, doc: &Document, rope: &Rope, outside_text: bool) -> bool {
+        rope.get_byte(self.start) == Some(b'#')
+            && (outside_text
+                || (doc.selection.is_empty()
+                    && rope.char_to_line(doc.selection.head.min(rope.len_chars()))
+                        != rope.byte_to_line(self.start)))
             && !self.empty(rope)
     }
 
@@ -83,6 +83,12 @@ impl HeadingDraft {
 }
 
 impl App {
+    // 整线命中是一次明确离开，即使底层用非空选区表示。手动选择同一段
+    // 字符或用 Shift 跨行仍是文本扩选，不能按选区形状推断目标身份。
+    fn outside_heading_text(&self) -> bool {
+        self.virtual_tail_active() || self.selected_rule().is_some()
+    }
+
     pub(crate) fn draft_heading_start(&self) -> Option<usize> {
         let draft = self.preview.markdown.editing.heading_draft?;
         let doc = self.editor.active()?;
@@ -91,7 +97,7 @@ impl App {
         }
         let rope = doc.text().rope()?;
         prefix_len(rope, draft.start)?;
-        (!draft.left(doc, rope, self.virtual_tail_active())).then_some(draft.start)
+        (!draft.left(doc, rope, self.outside_heading_text())).then_some(draft.start)
     }
 
     /// 只有手写或单行粘贴才能开始草稿。打开文件、移入既有标题和格式命令不触发。
@@ -175,13 +181,13 @@ impl App {
         self.preview.markdown.editing.heading_draft = Some(draft);
     }
 
-    /// 导航不写历史。按实际落点确认一次，同段折行和扩展选区不改变排版。
+    /// 导航不写历史。按实际落点确认一次，同段折行和文本扩选不改变排版。
     pub(in crate::app) fn confirm_heading_if_left(&mut self) {
         if let Some(draft) = self.preview.markdown.editing.heading_draft
             && let Some(doc) = self.editor.active()
             && draft.current(doc)
             && let Some(rope) = doc.text().rope()
-            && draft.left(doc, rope, self.virtual_tail_active())
+            && draft.left(doc, rope, self.outside_heading_text())
         {
             self.preview.markdown.editing.heading_draft = None;
         }

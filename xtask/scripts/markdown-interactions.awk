@@ -3,7 +3,7 @@
 # run immediately. Raise the floor when they become part of the contract.
 BEGIN {
     FS = "[|]"
-    n = split("HR=7 HRKEY=5 TASK=6 CHECK=5 HEAD=5 ITEM=5 NEST=5 BOUNDARY=4 PASTE=5 QUOTE=6 SPACE=5 PARA=8 INLINE=4 LINK=10 FENCE=5 MATH=4 TABLE=11 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=7 SELECT=6 COPY=5 IME=17 POPOVER=7 NAV=7 FRAME=11 MENU=5 UNDO=4 MODE=9 VIEW=4 LONG=7 TRACE=6", items, " ")
+    n = split("HR=7 HRKEY=5 TASK=6 CHECK=5 HEAD=7 ITEM=5 NEST=5 BOUNDARY=4 PASTE=5 QUOTE=6 SPACE=5 PARA=9 INLINE=4 LINK=10 FENCE=6 MATH=4 TABLE=11 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=7 SELECT=6 COPY=5 IME=17 POPOVER=7 NAV=7 FRAME=11 MENU=5 UNDO=4 MODE=9 VIEW=4 LONG=7 TRACE=6", items, " ")
     for (i = 1; i <= n; i++) {
         split(items[i], pair, "=")
         minimum[pair[1]] = pair[2] + 0

@@ -235,3 +235,49 @@ fn removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame() {
         }
     }
 }
+
+#[test]
+fn a_whole_rule_target_confirms_the_nonempty_heading_above_it() {
+    for eol in ["\n", "\r\n"] {
+        for mouse in [false, true] {
+            let text = format!("{eol}{eol}---{eol}{eol}后文");
+            let (mut app, dir) = live_editing_doc("md-heading-rule", &text, "", setup);
+            Clipboard("# 题").apply(&mut app);
+            assert_live_settled(&mut app);
+            assert_eq!(app.draft_heading_start(), Some(0));
+            let prefix = format!("# 题{eol}{eol}");
+            if mouse {
+                let pt = rule_pixel(&app, prefix.len(), 0.5);
+                point(&mut app, pt, 1);
+            } else {
+                Key(NamedKey::ArrowDown).apply(&mut app);
+            }
+            assert_selected(&app, &prefix);
+            assert_eq!(app.draft_heading_start(), None, "mouse={mouse}");
+            assert_live_settled(&mut app);
+            assert_feedback(&app, &prefix);
+            assert!(
+                !app.preview
+                    .markdown
+                    .session
+                    .layout
+                    .as_ref()
+                    .unwrap()
+                    .full_text()
+                    .contains("# 题")
+            );
+            Commit("新").apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}新|{eol}{eol}后文"));
+            Undo.apply(&mut app);
+            assert_selected(&app, &prefix);
+            Key(NamedKey::ArrowUp).apply(&mut app);
+            assert_eq!(
+                app.draft_heading_start(),
+                None,
+                "返回已确认标题不能再变成草稿"
+            );
+            assert_eq!(doc_text(&app), format!("# 题{text}"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

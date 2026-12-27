@@ -120,7 +120,7 @@ flowchart TD
 
 ## HEAD 手写标题、粘贴和离开
 
-`#·标题` 描述保存后的结构。手写时先给正文高度，允许继续改层级。D04 以收起的光标真正跨过原文行作为确认信号。光标所在的屏幕行会受窗宽影响。D05 区分继续起草与一次导入多段内容。
+`#·标题` 描述保存后的结构。手写时先给正文高度，允许继续改层级。D04 以光标真正跨过原文行、或明确选中整条分隔线作为确认信号。按住 Shift 扩选仍在编辑文字。光标所在的屏幕行会受窗宽影响。D05 区分继续起草与一次导入多段内容。
 
 ```mermaid
 stateDiagram-v2
@@ -132,7 +132,7 @@ stateDiagram-v2
     Hash --> Plain : 接普通字符
     Draft --> Draft : 组字或折行或扩选
     Draft --> Hash : 空标题退掉分隔空格
-    Draft --> Ready : 非空标题实际离行
+    Draft --> Ready : 非空标题实际离行或转到整线
     Plain --> Draft : 在空段粘贴单行标题
     Plain --> Ready : 导入含标题的多个块
     Draft --> Ready : 保存并重开非空标题
@@ -145,6 +145,8 @@ stateDiagram-v2
 | 只多绘一帧，与明确跳到别处比较 | 绘制次数不确认标题 | `a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can` |
 | 保存、关闭再打开 | 保存时能继续起草，重开按原文排标题 | `saving_keeps_the_draft_but_reopening_shows_a_heading` |
 | 粘贴单行、撤销重做，再另起历史分支粘贴多段 | 两种导入保留不同起草状态 | `d05_redo_preserves_single_line_paste_and_branch_imports_multiple_blocks` |
+| 在分隔线、代码块或表格前面的空行写标题 | 标题有自己的起草阶段，下一块的控制规则不能接管它 | `heading_before_the_first_block_survives_undo_and_a_slow_parse` |
+| 从标题按 ↓ 或点击选中下一条横线 | 确认非空标题，输入替换横线后撤销，返回标题也不开新草稿 | `a_whole_rule_target_confirms_the_nonempty_heading_above_it` |
 
 ## ITEM 列表标题后回车
 
@@ -322,6 +324,7 @@ flowchart TD
 | 在末尾虚拟行期间勾选任务再撤销 | 继续输入时仍在文末空行 | `task_undo_keeps_typing_on_the_empty_line_below_the_document` |
 | 子项里写一个 `#`，向左，按 Shift+回车再补空格 | 原文留下硬换行，空格仍在井号之前 | `indented_hash_in_a_child_item_survives_a_hard_break` |
 | 有序项开头粘两行，回车、上移、回车、向左扩选、硬换行、回车 | 空行里的三个空格各占一列。逐个比较连打后的落点和清空缓存重排后的落点 | `a_list_break_then_enter_preserves_each_space_in_the_separator` |
+| 在文首空白处对照下一行的表格、引用、列表、分隔线与代码 | 空白是正文，进入非正文块后才使用该块的命令 | `a_leading_blank_never_belongs_to_a_later_table_fence_or_rule` |
 
 ## INLINE 加粗闭合后，下一字写在哪里
 
@@ -399,6 +402,7 @@ flowchart TD
 | 在代码里输入标题、列表和 Tab | 这些字符仍属代码 | `heading_list_and_tab_inside_a_pasted_fence_are_code` |
 | 闭围栏后加 Tab，下一段是标题 | 标题不会被并入代码 | `tab_after_closing_fence_cannot_take_the_following_heading` |
 | 解除代码围栏 | 代码内容与光标可恢复 | `unwrapping_a_fence_keeps_literal_content_and_restores_the_caret` |
+| 在引用横线、已闭合或未闭合的围栏最后一个换行后写 `#` | 横线和已闭合围栏允许下行起草。未闭合的代码及公式保留原文 | `a_newline_ends_the_quoted_rule_but_not_an_open_code_fence` |
 
 ## MATH 美元符号、公式与保护范围
 
