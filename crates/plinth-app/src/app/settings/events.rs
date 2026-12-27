@@ -7,7 +7,7 @@ use crate::app::{App, UserEvent};
 pub enum SettingsEvent {
     /// Global user configuration file (`config.json`) changed on disk.
     ConfigFileChanged,
-    /// Offline language pack selected from the language menu finished installing.
+    /// A language pack installation requested from the language menu succeeded or failed.
     LanguageInstalled(Result<super::LanguageInstall, String>),
     /// Background-opened preview faces ready to install into the preview cache.
     PreviewFacesLoaded {

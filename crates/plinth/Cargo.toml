@@ -9,7 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-# Desktop ships only the resource host. Command plugins require an explicit experimental build.
+# The desktop build enables resource extensions. Command plugins are unsupported.
 plinth-app = { workspace = true, features = ["resource-extensions"] }
 
 [dev-dependencies]

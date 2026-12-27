@@ -108,8 +108,7 @@ impl SettingsPage {
 
     /// 返回该设置页在当前构建配置下是否对外展示。
     ///
-    /// `v0.1.0` 默认构建暂不考虑扩展模块，隐藏对应设置页；
-    /// 桌面端开启 `resource-extensions` 后可单独展示该页面。
+    /// 标准桌面版启用 `resource-extensions`，可显示扩展页。用户关闭扩展后仍可在此重新开启。
     pub fn available_in_build(self) -> bool {
         crate::extensions::AVAILABLE || !matches!(self, SettingsPage::Extensions)
     }
