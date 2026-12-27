@@ -833,7 +833,7 @@ impl App {
             DropAction::OpenNewTab
         };
         self.show_alert(
-            t!("workspace-drop-file-ask"),
+            t!("workspace-drop-files-ask"),
             "",
             vec![
                 AlertButton::new(t!("workspace-drop-file-open")),

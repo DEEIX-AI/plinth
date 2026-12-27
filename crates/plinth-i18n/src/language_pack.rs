@@ -205,6 +205,22 @@ pub(super) const RETIRED_MESSAGES: &[&str] = &[
     "settings-plugin-permission-program",
     "workspace-drop-file-ask",
     "workspace-drop-file-ask-detail",
+    // 0.1.2 语言包中已移除的字体、笔记本和搜索提示。
+    "settings-font-installed-other",
+    "workspace-library-notes",
+    "workspace-notebook-recent-folders",
+    "workspace-notebook-search-keys",
+    "workspace-notebook-search-limited",
+    "workspace-notebook-search-placeholder",
+    "workspace-notebook-search-results",
+    "workspace-notebook-titles-only",
+    "workspace-search-dialog-all",
+    "workspace-search-dialog-all-types",
+    "workspace-search-dialog-body",
+    "workspace-search-dialog-filename",
+    "workspace-search-dialog-hide-preview",
+    "workspace-search-dialog-preview",
+    "workspace-search-dialog-preview-select",
 ];
 
 fn english() -> &'static Messages {

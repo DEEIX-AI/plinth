@@ -217,8 +217,21 @@ fn source_calls_match_the_catalog() {
 }
 
 #[test]
+fn retired_message_ids_are_never_reused() {
+    for (file, keys) in messages(Locale::FALLBACK) {
+        for id in language_pack::RETIRED_MESSAGES {
+            assert!(
+                !keys.contains_key(*id),
+                "{file}: retired message {id} reused"
+            );
+        }
+    }
+}
+
+#[test]
 fn retired_pack_messages_do_not_count_as_translations_or_mask_typos() {
-    let retired = "cmd-clean-unused-images = Nettoyer";
+    let retired =
+        "cmd-clean-unused-images = Nettoyer\nworkspace-drop-file-ask = Ouvrir { $name } ?";
     assert!(check_language_pack("fr", &[("ui.ftl", retired)]).is_err());
     let source = format!("{retired}\ncommon-save = Enregistrer\ncmd-typo = Test");
     let coverage = check_language_pack("fr", &[("ui.ftl", &source)]).unwrap();
