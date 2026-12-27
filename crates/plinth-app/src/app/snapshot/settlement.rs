@@ -155,35 +155,38 @@ impl Observation {
 
     /// 同一输入在不同调度下可以有不同的文档编号、解析次数与解码次数。
     /// 精确比较语义位置，几何沿用回放的半个逻辑像素容差。
-    fn same_view(&self, next: &Self) -> bool {
+    pub(super) fn first_difference(&self, next: &Self) -> Option<&'static str> {
         let near = |a: f32, b: f32| (a - b).abs() < 0.5;
         let (a, b) = (&self.screen, &next.screen);
         let (left, right) = (&self.anchors, &next.anchors);
-        left.at == right.at
-            && left.reveal == right.reveal
-            && left.selected_rule == right.selected_rule
-            && left.heading == right.heading
-            && near(a.offset, b.offset)
-            && near(a.content, b.content)
-            && near(left.bottom, right.bottom)
-            && close_points(Some(a.area), Some(b.area))
-            && close_points(a.cursor, b.cursor)
-            && close_points(left.caret, right.caret)
-            && close_points(left.last, right.last)
-            && self.tops().len() == next.tops().len()
-            && self
-                .tops()
-                .iter()
-                .zip(next.tops())
-                .all(|(&x, &y)| near(x, y))
-    }
-
-    pub(super) fn assert_same_view(&self, next: &Self, label: impl std::fmt::Display) {
-        assert!(self.same_view(next), "{label} {}", self.difference(next));
+        // 只给偏差分类。精确值留在诊断中，缩短回放时坐标本身可能变化。
+        [
+            ("原文位置", left.at == right.at),
+            ("语法显露", left.reveal == right.reveal),
+            ("分隔线", left.selected_rule == right.selected_rule),
+            ("标题", left.heading == right.heading),
+            ("滚动", near(a.offset, b.offset)),
+            ("内容高度", near(a.content, b.content)),
+            ("正文底部", near(left.bottom, right.bottom)),
+            ("视口", close_points(Some(a.area), Some(b.area))),
+            ("输入法框", close_points(a.cursor, b.cursor)),
+            ("光标", close_points(left.caret, right.caret)),
+            ("文末", close_points(left.last, right.last)),
+            ("块数", self.tops().len() == next.tops().len()),
+            (
+                "块顶部",
+                self.tops()
+                    .iter()
+                    .zip(next.tops())
+                    .all(|(&x, &y)| near(x, y)),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(label, same)| (!same).then_some(label))
     }
 
     /// 不输出正文，也不倾倒长文中几万个相同的块位置。
-    fn difference(&self, next: &Self) -> String {
+    pub(super) fn difference(&self, next: &Self) -> String {
         let (a, b) = (&self.screen, &next.screen);
         let tops = |g: &Geometry| g.tops.as_ref().map_or(0, Vec::len);
         let first = a
@@ -282,23 +285,23 @@ fn view_comparison_separates_pixel_drift_from_background_counters() {
     let mut current = Observation::read(&app).unwrap();
     current.anchors.parsed += 1;
     current.screen.images_rev += 1;
-    assert!(baseline.same_view(&current));
+    assert_eq!(baseline.first_difference(&current), None);
     // 稳定后，不同调度下可容许亚像素误差。同一落点不能错半像素或更多。
     let offset = current.screen.cursor.unwrap();
     for k in 0..4 {
         current.screen.cursor.as_mut().unwrap()[k] += 0.25;
-        assert!(baseline.same_view(&current));
+        assert_eq!(baseline.first_difference(&current), None);
         current.screen.cursor.as_mut().unwrap()[k] += 0.25;
-        assert!(!baseline.same_view(&current));
+        assert_eq!(baseline.first_difference(&current), Some("输入法框"));
         current.screen.cursor = Some(offset);
     }
     current.anchors.last = None;
-    assert!(!baseline.same_view(&current));
+    assert_eq!(baseline.first_difference(&current), Some("文末"));
     current.anchors.last = baseline.anchors.last;
     current.screen.tops.as_mut().unwrap()[1] += 1.;
-    assert!(!baseline.same_view(&current));
+    assert_eq!(baseline.first_difference(&current), Some("块顶部"));
     current.screen.tops.as_mut().unwrap()[1] = baseline.tops()[1];
     current.anchors.at = None;
-    assert!(!baseline.same_view(&current));
+    assert_eq!(baseline.first_difference(&current), Some("原文位置"));
     std::fs::remove_dir_all(dir).unwrap();
 }

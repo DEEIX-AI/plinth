@@ -1,0 +1,335 @@
+//! 回放失败时只缩短能复现同类偏差的操作。原始路径始终完整执行，
+//! 删除操作后的试探可以失败，不能抢走最初的错误。
+
+use super::*;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Kind {
+    Input(Option<Action>, Vec<&'static str>),
+    AcrossSchedules(&'static str),
+    Rebuild(&'static str),
+}
+
+struct Drift {
+    kind: Kind,
+    step: Option<usize>,
+    detail: String,
+}
+
+impl Drift {
+    fn rebuilt(label: &'static str, detail: String) -> Self {
+        Self {
+            kind: Kind::Rebuild(label),
+            step: None,
+            detail,
+        }
+    }
+
+    fn between(a: &Replay, b: &Replay, ops: &[Action]) -> Option<Self> {
+        assert_eq!(a.states.len(), b.states.len());
+        for (i, (x, y)) in a.states.iter().zip(&b.states).enumerate() {
+            let fields = [
+                x.text != y.text,
+                x.selection != y.selection,
+                x.paragraph_starts != y.paragraph_starts,
+                a.evidence[i] != b.evidence[i],
+            ];
+            if fields.contains(&true) {
+                return Some(Self {
+                    kind: Kind::Input(
+                        ops.get(i).copied(),
+                        ["原文", "选区", "段首", "编辑经历"]
+                            .into_iter()
+                            .zip(fields)
+                            .filter_map(|(field, changed)| changed.then_some(field))
+                            .collect(),
+                    ),
+                    step: (i < ops.len()).then_some(i + 1),
+                    detail: format!(
+                        "expected={x:?}\nactual={y:?}\nexpected_input={:?}\nactual_input={:?}",
+                        a.evidence[i], b.evidence[i]
+                    ),
+                });
+            }
+        }
+        a.view.first_difference(&b.view).map(|label| Self {
+            kind: Kind::AcrossSchedules(label),
+            step: None,
+            detail: a.view.difference(&b.view),
+        })
+    }
+
+    fn location(&self) -> String {
+        self.step
+            .map_or_else(|| "稳定后".into(), |i| format!("step={i}"))
+    }
+
+    /// 仅诊断阶段接住候选路径的断言失败。主路径的断言仍直接传播，原失败始终会报告。
+    fn reduce(
+        &self,
+        actions: &[Action],
+        replay: impl Fn(&[Action]) -> Option<Self>,
+    ) -> (Vec<Action>, Option<Self>) {
+        let mut detail = None;
+        let mut matches = |candidate: &[Action]| {
+            let Ok(Some(next)) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay(candidate)))
+            else {
+                return false;
+            };
+            if next.kind != self.kind {
+                return false;
+            }
+            detail = Some(next);
+            true
+        };
+        // 删去最早偏差之后的操作有时会暴露另一种重排错误，先验证前缀。
+        let source = match self.step {
+            Some(end) if end < actions.len() && matches(&actions[..end]) => &actions[..end],
+            _ => actions,
+        };
+        (shrink(source, matches), detail)
+    }
+
+    fn report(
+        self,
+        name: &str,
+        schedule: Schedule,
+        actions: &[Action],
+        replay: impl Fn(&[Action]) -> Option<Self>,
+    ) -> ! {
+        let label = format!(
+            "{name} {schedule:?} {} cause={:?}",
+            self.location(),
+            self.kind
+        );
+        eprintln!("{label}\n{}", self.detail);
+        let (minimal, detail) = self.reduce(actions, replay);
+        let reduced = detail.as_ref().unwrap_or(&self);
+        panic!(
+            "{label} ops={minimal:?} reduced_{}\n{}",
+            reduced.location(),
+            reduced.detail
+        )
+    }
+}
+
+pub(super) fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
+    let attempt = |ops: &[Action]| play(source, anchor, ops, schedule);
+    attempt(actions).unwrap_or_else(|drift| {
+        drift.report("重新排版", schedule, actions, |ops| attempt(ops).err())
+    })
+}
+
+pub(super) fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
+    let reference = run(source, anchor, actions, Schedule::Frame);
+    for schedule in [
+        Schedule::Burst,
+        Schedule::Background,
+        Schedule::PendingFrame,
+        Schedule::Interrupted,
+    ] {
+        let observed = run(source, anchor, actions, schedule);
+        if let Some(drift) = Drift::between(&reference, &observed, actions) {
+            drift.report(name, schedule, actions, |ops| {
+                let a = play(source, anchor, ops, Schedule::Frame).ok()?;
+                let b = play(source, anchor, ops, schedule).ok()?;
+                Drift::between(&a, &b, ops)
+            });
+        }
+    }
+    reference
+}
+
+#[test]
+fn reduction_cannot_exchange_a_caret_regression_for_a_scroll_error() {
+    let actions = [
+        Type("x"),
+        Commit("中"),
+        Type("b"),
+        Key(NamedKey::ArrowDown),
+        Undo,
+    ];
+    let same = || Drift::rebuilt("光标", "原始失败".into());
+    let (reduced, detail) = same().reduce(&actions, |ops| {
+        if ops.contains(&Commit("中")) && ops.contains(&Key(NamedKey::ArrowDown)) {
+            Some(same())
+        } else {
+            Some(Drift::rebuilt("滚动", "缩短后新出现的另一处问题".into()))
+        }
+    });
+    assert_eq!(reduced, [Commit("中"), Key(NamedKey::ArrowDown)]);
+    assert_eq!(detail.unwrap().kind, same().kind);
+}
+
+// 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
+// 不重开文件，保留同一选区、会话段首、视口和输入法状态。
+fn check_rebuild(
+    app: &mut App,
+    state: &State,
+    initial_revision: u64,
+    view: &settlement::Observation,
+) -> Result<(), Drift> {
+    // 从实际提交日志独立重建最后一次单处替换的终点。不能读待验树的
+    // 临时标记，也不能用导航后的光标替代当时的输入位置。
+    let doc = app.editor.active().unwrap();
+    let last = doc
+        .revision
+        .checked_sub(1)
+        .filter(|&revision| revision >= initial_revision)
+        .and_then(|v| doc.byte_changes_since(v));
+    let parsed = match last.as_deref() {
+        Some(&[(start, _, added)]) => {
+            assert_parsed_for_editing(app, plinth_richtext::ByteOffset(start + added))
+        }
+        _ => assert_parsed_matches_full(app),
+    };
+    let evidence = app.edit_evidence();
+    let md = &mut app.preview.markdown;
+    let warm = md.session.unmount_view().unwrap();
+    md.memo = Default::default();
+    md.session.parsed = Some(std::sync::Arc::new(parsed));
+    let rebuilt = assert_live_settled(app);
+    if let Some(label) = view.first_difference(&rebuilt) {
+        return Err(Drift::rebuilt(label, view.difference(&rebuilt)));
+    }
+    let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(
+        app.edit_evidence(),
+        evidence,
+        "重建布局不能改变下一步可用的操作"
+    );
+    assert_eq!(doc.selection, state.selection);
+    assert_eq!(doc.paragraph_starts(), state.paragraph_starts);
+    assert_eq!(doc.text().rope().unwrap(), &state.text);
+    assert!(!warm.pending() && !fresh.pending());
+    if warm.full_text() != fresh.full_text() {
+        return Err(Drift::rebuilt(
+            "可见文字",
+            format!("{:?} vs {:?}", warm.full_text(), fresh.full_text()),
+        ));
+    }
+    // 数量和总体高度已在 view 核对。这里逐块检查原文归属与块内的可见起点。
+    assert_eq!(warm.block_count(), fresh.block_count());
+    if !warm.height().is_finite()
+        || !fresh.height().is_finite()
+        || (warm.height() - fresh.height()).abs() >= 0.5
+    {
+        return Err(Drift::rebuilt(
+            "排版高度",
+            format!("{} → {}", warm.height(), fresh.height()),
+        ));
+    }
+    for (i, top, block) in warm.iter_blocks() {
+        if warm.block_range(i) != fresh.block_range(i)
+            || warm.block_start(i) != fresh.block_start(i)
+        {
+            return Err(Drift::rebuilt(
+                "块起点",
+                format!(
+                    "块 {i} 原文 {:?} → {:?}，可见起点 {} → {}",
+                    warm.block_range(i),
+                    fresh.block_range(i),
+                    warm.block_start(i),
+                    fresh.block_start(i)
+                ),
+            ));
+        }
+        assert!((top - fresh.tops()[i]).abs() < 0.5, "块 {i} 顶部");
+        let h = fresh.block_at(i).unwrap().height;
+        if (block.height - h).abs() >= 0.5 || !block.height.is_finite() || !h.is_finite() {
+            return Err(Drift::rebuilt(
+                "块高度",
+                format!("块 {i} 高度 {} → {h}", block.height),
+            ));
+        }
+    }
+    let point = |kind, a: Option<(f32, f32, f32)>, b: Option<(f32, f32, f32)>, at| match (a, b) {
+        (Some((x, y, h)), Some((u, v, k)))
+            if (x - u).abs() < 0.5 && (y - v).abs() < 0.5 && (h - k).abs() < 0.5 =>
+        {
+            Ok(())
+        }
+        (None, None) => Ok(()),
+        _ => Err(Drift::rebuilt(
+            kind,
+            format!(
+                "原文位置 {at} 增量 {a:?} 全量 {b:?}，空行 {:?} vs {:?}，段首 {:?}，原文 {:?}",
+                warm.blank_point(at),
+                fresh.blank_point(at),
+                state.paragraph_starts,
+                state.text
+            ),
+        )),
+    };
+    // 遍历合法字符边界，包括被折叠的标记、空行和文末。
+    for c in 0..=state.text.len_chars() {
+        let at = state.text.char_to_byte(c);
+        point("空行坐标", warm.blank_point(at), fresh.blank_point(at), at)?;
+        for upstream in [false, true] {
+            point(
+                if upstream {
+                    "上游光标"
+                } else {
+                    "下游光标"
+                },
+                warm.caret_point_with_affinity(at, upstream),
+                fresh.caret_point_with_affinity(at, upstream),
+                at,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn play(
+    source: &str,
+    anchor: &str,
+    actions: &[Action],
+    schedule: Schedule,
+) -> Result<Replay, Drift> {
+    let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
+        app.config.ui_animations = Some(false);
+    });
+    app.preview.markdown.background_only = schedule.delayed();
+    let initial_revision = app.editor.active().unwrap().revision;
+    let mut states = Vec::new();
+    let mut evidence = Vec::new();
+    let mut record = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        states.push(State {
+            text: doc.text().rope().unwrap().clone(),
+            selection: doc.selection,
+            paragraph_starts: doc.paragraph_starts().to_vec(),
+        });
+        evidence.push(app.edit_evidence());
+    };
+    for (step, action) in actions.iter().enumerate() {
+        action.apply(&mut app);
+        let point = app.markdown_point();
+        let evidence = app.edit_evidence();
+        schedule.refresh(&mut app, step);
+        assert_eq!(
+            app.markdown_point(),
+            point,
+            "{schedule:?} {action:?} 后续刷新改变选区或历史"
+        );
+        assert_eq!(
+            app.edit_evidence(),
+            evidence,
+            "{schedule:?} {action:?} 后续刷新改变编辑经历"
+        );
+        record(&app);
+    }
+    // 保留按实际节奏执行后、清空缓存重排前的测量。
+    let view = assert_live_settled(&mut app);
+    record(&app);
+    let result = check_rebuild(&mut app, states.last().unwrap(), initial_revision, &view);
+    std::fs::remove_dir_all(dir).unwrap();
+    result.map(|()| Replay {
+        states,
+        evidence,
+        view,
+    })
+}
