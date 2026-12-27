@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use super::App;
-use super::blocks::path_from_bytes;
 use super::locate::{locations, url_across};
+use super::shells::bytes_path;
 use super::tab::TermTab;
 use crate::app::NoticeKind;
 use crate::system;
@@ -158,7 +158,7 @@ fn link_at(
             .map(|b| &b.cwd)
             .filter(|c| !c.is_empty())
             .or(Some(&tab.cwd).filter(|c| !c.is_empty()))
-            .map(|c| path_from_bytes(c))
+            .map(|c| bytes_path(c))
             .or_else(|| root.map(Path::to_path_buf))?;
         cwd.join(path)
     };
@@ -244,6 +244,39 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_links_prefer_the_command_directory_then_the_tab_then_the_workspace() {
+        use plinth_pty::protocol::{Block, Size};
+
+        let mut tab = TermTab::new(
+            1,
+            Size {
+                rows: 1,
+                cols: 20,
+                ..Size::default()
+            },
+        );
+        tab.rows[0].text = "file.rs:2".into();
+        tab.blocks.push(Block {
+            cwd: b"command".to_vec(),
+            ..Block::default()
+        });
+        tab.cwd = b"tab".to_vec();
+        let resolve = |tab: &TermTab| {
+            let (_, _, Target::File { path, .. }) =
+                link_at(tab, 0, 1, Some(Path::new("root")), &|_, _| true).unwrap()
+            else {
+                panic!("expected a file link");
+            };
+            path
+        };
+        assert_eq!(resolve(&tab), Path::new("command/file.rs"));
+        tab.blocks[0].cwd.clear();
+        assert_eq!(resolve(&tab), Path::new("tab/file.rs"));
+        tab.cwd.clear();
+        assert_eq!(resolve(&tab), Path::new("root/file.rs"));
+    }
 
     #[test]
     fn file_url_strips_windows_drive_leading_slash_and_keeps_unix_root() {
