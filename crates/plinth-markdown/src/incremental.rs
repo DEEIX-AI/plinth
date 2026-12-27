@@ -568,7 +568,11 @@ fn shift_item(item: &mut super::Item, delta: isize) {
 
 fn shift_block(block: &mut Block, delta: isize) {
     let inline = |inline: &mut super::Inline| {
-        inline.source = shift_byte(inline.source, delta);
+        // 此处只移动被编辑项之后的内容，不可能有实际文字仍在整个列表的原点。
+        // 自动补出的 Details 摘要没有原文，保留空映射与零偏移。
+        if inline.source != 0 || inline.map.first().is_some() {
+            inline.source = shift_byte(inline.source, delta);
+        }
     };
     match block {
         Block::Paragraph(text) | Block::Heading(_, text) => inline(text),
@@ -633,8 +637,17 @@ pub fn reparse_list_items_local(
         }
         let ranges = &doc.ranges[..doc.blank_rows.before_len()];
         let block_index = ranges.partition_point(|r| r.end <= old.start);
-        let base = ranges.get(block_index)?.start;
-        if old.start <= base || old.end >= ranges[block_index].end {
+        let current = ranges.get(block_index)?;
+        let base = current.start;
+        // 未完成的 HTML 表格等可能将多个顶层块映射到同一段原文。
+        // 只替换其中一项会把其余块的起点和内容哈希留在旧版本。
+        if old.start <= base
+            || old.end >= current.end
+            || block_index > 0 && ranges[block_index - 1].end > base
+            || ranges
+                .get(block_index + 1)
+                .is_some_and(|next| next.start < current.end)
+        {
             return None;
         }
         let Block::List(_, items) = &doc.blocks[block_index] else {
@@ -1156,6 +1169,32 @@ mod tests {
                     assert_eq!(parsed, parse(&new));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn editing_a_list_does_not_move_synthetic_text_or_ignore_overlapping_html() {
+        for source in [
+            "-\n- b\n- <details>",
+            "- 前\n- b\n- <details>内容</details>",
+        ] {
+            let at = source.find('b').unwrap();
+            apply_and_check(source, at..at + 1, "🐵", true);
+        }
+        let old = "<table>\n\n-\n- c\n-";
+        let at = old.find('c').unwrap() + 1;
+        let mut new = old.to_owned();
+        new.insert(at, '中');
+        let doc = parse(old);
+        if let Some(updated) = reparse_local(
+            &doc,
+            at..at,
+            at..at + 3,
+            new.len(),
+            |pos| new[..pos].matches('\n').count(),
+            |r| new[r].to_owned(),
+        ) {
+            assert_eq!(updated, parse(&new));
         }
     }
 

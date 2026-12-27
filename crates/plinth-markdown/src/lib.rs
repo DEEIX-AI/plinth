@@ -229,6 +229,8 @@ struct Builder<'s> {
     code_map: SourceMap,
     root: Vec<Block>,
     stack: Vec<Container>,
+    /// HTML 容器在栈中的深度。只有 HTML 自己打开的容器才能被结束标签关闭。
+    html_containers: Vec<usize>,
     inline: Option<(Leaf, Inline)>,
     /// 行内样式的栈：强调、链接等开始时压入，结束时弹出。
     styles: Vec<Style>,
@@ -735,21 +737,30 @@ impl Builder<'_> {
         true
     }
 
-    /// 把块放进最内层的容器；没有打开的容器时作为顶层块。
+    fn pop_container(&mut self) -> Option<Container> {
+        if self.html_top().is_some() {
+            self.html_containers.pop();
+        }
+        self.stack.pop()
+    }
+
+    /// 未写完的 HTML 列表或表格可能直接含有文字。把它交给最近
+    /// 能容纳段落的父级，避免越过外层 Markdown 项或引用跑到文首。
     fn place(&mut self, block: Block) {
-        match self.stack.last_mut() {
-            Some(
+        for parent in self.stack.iter_mut().rev() {
+            match parent {
                 Container::Quote(_, blocks)
                 | Container::Item(_, _, blocks)
                 | Container::Footnote(_, blocks)
-                | Container::Details(_, _, blocks),
-            ) => blocks.push(block),
-            // 列表和表格里直接只会有项和行，不会走到这里。
-            Some(Container::List(..) | Container::Table(..)) | None => {
-                self.root.push(block);
-                self.ranges.push(self.start_at..self.end.max(self.start_at));
+                | Container::Details(_, _, blocks) => {
+                    blocks.push(block);
+                    return;
+                }
+                Container::List(..) | Container::Table(..) => {}
             }
         }
+        self.root.push(block);
+        self.ranges.push(self.start_at..self.end.max(self.start_at));
     }
 
     fn finish_inline(&mut self) {
@@ -852,7 +863,19 @@ impl Builder<'_> {
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
+            Event::End(tag) => {
+                if matches!(
+                    tag,
+                    TagEnd::BlockQuote(_)
+                        | TagEnd::List(_)
+                        | TagEnd::Item
+                        | TagEnd::FootnoteDefinition
+                        | TagEnd::Table
+                ) {
+                    self.finish_nested_html();
+                }
+                self.end(tag);
+            }
             Event::Text(text) => self.text(&text, 0),
             Event::Code(text) => self.text(&text, Style::CODE),
             Event::InlineMath(text) => self.text(&text, Style::MATH),
@@ -1053,7 +1076,7 @@ impl Builder<'_> {
                 if let Some(rel) = rel {
                     self.anchor(self.start + rel);
                 }
-                if let Some(Container::Quote(kind, blocks)) = self.stack.pop() {
+                if let Some(Container::Quote(kind, blocks)) = self.pop_container() {
                     match bare {
                         Some(range) if kind.is_none() && blocks.is_empty() => self.literal(range),
                         _ => self.push_container(Block::Quote(kind, blocks)),
@@ -1104,7 +1127,7 @@ impl Builder<'_> {
             }
             TagEnd::List(_) => {
                 self.finish_inline();
-                if let Some(Container::List(start, items)) = self.stack.pop() {
+                if let Some(Container::List(start, items)) = self.pop_container() {
                     self.push_container(Block::List(start, items));
                 }
             }
@@ -1112,7 +1135,7 @@ impl Builder<'_> {
                 self.finish_inline();
                 self.bare_task();
                 let bare = self.empty_item();
-                if let Some(Container::Item(item_start, task, blocks)) = self.stack.pop()
+                if let Some(Container::Item(item_start, task, blocks)) = self.pop_container()
                     && let Some(Container::List(_, items)) = self.stack.last_mut()
                 {
                     let range = item_start..self.end;
@@ -1142,13 +1165,13 @@ impl Builder<'_> {
             }
             TagEnd::FootnoteDefinition => {
                 self.finish_inline();
-                if let Some(Container::Footnote(label, blocks)) = self.stack.pop() {
+                if let Some(Container::Footnote(label, blocks)) = self.pop_container() {
                     self.footnotes.push((label, blocks, self.start..self.end));
                 }
             }
             TagEnd::Table => {
                 self.finish_inline();
-                if let Some(Container::Table(aligns, rows, _, head)) = self.stack.pop() {
+                if let Some(Container::Table(aligns, rows, _, head)) = self.pop_container() {
                     self.push_block(Block::Table(aligns, rows, head));
                 }
             }
@@ -1202,7 +1225,8 @@ impl Builder<'_> {
 
     fn finish(mut self, source: &str, link_def_ranges: Vec<Range<usize>>) -> Markdown {
         self.finish_inline();
-        // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
+        // 文末可能还有未结束的 HTML 标签。
+        self.finish_nested_html();
         while !self.stack.is_empty() {
             self.end_any();
         }

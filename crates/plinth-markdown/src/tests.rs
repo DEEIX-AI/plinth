@@ -150,6 +150,54 @@ fn footnotes_link_both_ways() {
 }
 
 #[test]
+fn raw_html_cannot_pop_or_escape_its_markdown_item() {
+    for middle in [
+        "<table>乙",
+        "<table>乙</table>",
+        "<blockquote>乙",
+        "<ul><li>乙",
+        "<details>乙",
+        "</li>乙",
+        "</ul>乙",
+    ] {
+        let source = format!("- 甲\n\n- {middle}\n\n- 丙\n\n# 尾");
+        let doc = parse(&source);
+        let [Block::List(None, items), Block::Heading(1, tail)] = doc.blocks.as_slice() else {
+            panic!("{source:?} {:?}", doc.ranges);
+        };
+        assert_eq!(items.len(), 3, "{middle}");
+        assert_eq!(paragraph(&items[0].blocks[0]).text, "甲");
+        assert_eq!(paragraph(&items[2].blocks[0]).text, "丙");
+        assert_eq!(tail.text, "尾");
+        let mut shown = String::new();
+        for block in &items[1].blocks {
+            block.visit_inlines(&mut |inline| shown.push_str(&inline.text));
+        }
+        assert!(shown.contains('乙'), "{middle} {shown:?}");
+        assert_eq!(doc.ranges[1].start, source.find('#').unwrap());
+    }
+}
+
+#[test]
+fn unfinished_html_cell_ends_at_its_markdown_parent() {
+    let doc = parse("> <table><tr><th>甲\n\n正文\n\n# 尾");
+    let [
+        Block::Quote(_, quote),
+        Block::Paragraph(p),
+        Block::Heading(1, _),
+    ] = doc.blocks.as_slice()
+    else {
+        panic!("{:?}", doc.ranges);
+    };
+    let [Block::Table(_, rows, true)] = quote.as_slice() else {
+        panic!("{quote:?}")
+    };
+    assert_eq!(rows[0][0].text.trim(), "甲");
+    assert_eq!(p.text, "正文");
+    assert!(!p.runs[0].style.has(Style::STRONG));
+}
+
+#[test]
 fn html_tables_lists_and_pre_become_blocks() {
     let doc = parse(
         "<table>\n<tr><th>名字</th><th align=\"right\">数量</th></tr>\n<tr><td>苹果</td><td>3</td></tr>\n<tr><td>梨\n<td><b>5</b></td>\n</table>\n\n<ul>\n<li>一</li>\n<li>二\n<ol start=\"3\"><li>三</li></ol>\n</li>\n</ul>\n\n<blockquote>引用</blockquote>\n<hr>\n<pre lang=\"x\"><code class=\"language-rust\">fn a() {\n    1 &lt; 2\n}\n</code></pre>\n\n尾\n",
