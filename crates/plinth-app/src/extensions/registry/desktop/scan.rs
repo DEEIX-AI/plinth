@@ -1,5 +1,6 @@
 //! Discover installed resource packages (`plugin.json` only).
 //! JSON labels are resolved later, after the active UI language has been selected.
+use plinth_config::plugin::authoring::MANIFEST_FILE;
 use std::path::Path;
 
 use super::super::*;
@@ -36,7 +37,7 @@ impl ExtensionRegistry {
             if folder_id.starts_with('.') {
                 continue;
             }
-            if fs::symlink_metadata(dir.join("plugin.json")).is_err() {
+            if fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_err() {
                 continue;
             }
             let scanned = plinth_plugin::scan(&dir).and_then(|p| {
