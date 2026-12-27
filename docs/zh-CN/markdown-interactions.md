@@ -578,6 +578,7 @@ stateDiagram-v2
 | 清空候选后粘贴再撤销到相同文字 | 旧提交不能凭相同文字和光标复活 | `returning_to_the_same_text_after_a_replacement_does_not_reuse_a_candidate` |
 | 原地清空候选显示再上屏 | 写入一次，随后切文档也不吞掉下个字 | `clearing_a_candidate_alone_is_not_a_document_switch` |
 | 保存给末行补换行 | 候选随光标留在换行之前，上屏后再保存，文件字节正确 | `save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition` |
+| 在有大量引用定义的稿件和嵌套列表中组字 | 对照首次绘制和追平后的落点，引用文字与目标仍逐一对应 | `ime_keeps_the_same_target_among_references_and_nested_items` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
 
 ## FRAME 画面还没刷新就点击
