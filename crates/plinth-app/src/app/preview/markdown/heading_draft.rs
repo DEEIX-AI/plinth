@@ -49,6 +49,17 @@ impl HeadingDraft {
             && rope.byte_to_line(at) == rope.byte_to_line(self.start)
     }
 
+    // Raw programmatic selections can arrive before the navigation callback.
+    // A layout may hide an out-of-scope draft, but must never confirm it.
+    fn left(self, doc: &Document, rope: &Rope, virtual_tail: bool) -> bool {
+        doc.selection.is_empty()
+            && rope.get_byte(self.start) == Some(b'#')
+            && (virtual_tail
+                || rope.char_to_line(doc.selection.head.min(rope.len_chars()))
+                    != rope.byte_to_line(self.start))
+            && !self.empty(rope)
+    }
+
     fn empty(self, rope: &Rope) -> bool {
         prefix_len(rope, self.start).is_some_and(|prefix| {
             let line = rope.byte_to_line(self.start);
@@ -69,7 +80,7 @@ impl App {
         }
         let rope = doc.text().rope()?;
         prefix_len(rope, draft.start)?;
-        Some(draft.start)
+        (!draft.left(doc, rope, self.virtual_tail_active())).then_some(draft.start)
     }
 
     /// 只有手写或单行粘贴才能开始草稿。打开文件、移入既有标题和格式命令不触发。
@@ -154,13 +165,8 @@ impl App {
         if let Some(draft) = self.preview.markdown.heading_draft
             && let Some(doc) = self.editor.active()
             && draft.current(doc)
-            && doc.selection.is_empty()
             && let Some(rope) = doc.text().rope()
-            && rope.get_byte(draft.start) == Some(b'#')
-            && (self.virtual_tail_active()
-                || rope.char_to_line(doc.selection.head.min(rope.len_chars()))
-                    != rope.byte_to_line(draft.start))
-            && !draft.empty(rope)
+            && draft.left(doc, rope, self.virtual_tail_active())
         {
             self.preview.markdown.heading_draft = None;
         }

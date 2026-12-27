@@ -22,6 +22,7 @@ pub mod drawer;
 pub mod folds;
 pub mod input_rules;
 pub mod layout;
+pub mod lifecycle;
 pub mod mapping;
 pub mod overlay;
 pub mod paragraph;

@@ -270,11 +270,13 @@ impl App {
             .rope()
             .map(|r| r.char_to_byte(end.min(r.len_chars())));
 
+        let before = self.markdown_point();
         self.track_navigation();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = plinth_core::Selection::new(start, end);
             doc.goal_cell = None;
         }
+        self.finish_markdown_navigation(before);
         let was_live_editing = self.live_editing();
         self.preview.markdown.session.live.leave_mode();
         let _ = self

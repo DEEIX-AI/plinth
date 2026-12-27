@@ -985,12 +985,14 @@ impl App {
 
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
+        let before = self.markdown_point();
         #[cfg(test)]
         self.clear_rule_target();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;
         }
+        self.finish_markdown_navigation(before);
 
         self.ensure_caret_visible();
         self.reset_blink();

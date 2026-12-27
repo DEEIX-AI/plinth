@@ -12,8 +12,6 @@ pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
-        // 鼠标、跳转和其他直接设置光标的路径，以最终选区为准。
-        self.confirm_heading_if_left();
         if !self.live_editing() || self.virtual_tail_active() {
             self.preview.markdown.session.live.clear_layout_caret();
             return None;
@@ -75,6 +73,18 @@ impl App {
     }
 
     pub(super) fn click_live_inner(
+        &mut self,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+        allow_margin: bool,
+    ) {
+        let before = self.markdown_point();
+        self.resolve_live_click(x, y, native_click_count, allow_margin);
+        self.finish_markdown_navigation(before);
+    }
+
+    fn resolve_live_click(
         &mut self,
         x: f32,
         y: f32,
@@ -430,6 +440,12 @@ impl App {
 
     /// 按发起拖动时的单位扩展选区。
     pub(super) fn drag_live(&mut self, x: f32, y: f32) {
+        let before = self.markdown_point();
+        self.extend_live_selection(x, y);
+        self.finish_markdown_navigation(before);
+    }
+
+    fn extend_live_selection(&mut self, x: f32, y: f32) {
         let Some(doc) = self.editor.active() else {
             return;
         };

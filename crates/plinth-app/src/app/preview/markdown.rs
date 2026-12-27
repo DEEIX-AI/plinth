@@ -32,6 +32,7 @@ mod decorations;
 mod heading_draft;
 pub(crate) mod heading_folds;
 mod images;
+mod lifecycle;
 pub(crate) mod table_drag_fx;
 mod task_draft;
 #[cfg(all(test, not(target_arch = "wasm32")))]

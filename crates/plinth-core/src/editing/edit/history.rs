@@ -374,6 +374,43 @@ mod identity_tests {
     use super::*;
 
     #[test]
+    fn navigation_seal_separates_even_simultaneous_typing_without_marking_it_saved() {
+        for seal in [false, true] {
+            let mut history = History::default();
+            let mut second = Transaction::new(
+                vec![Change {
+                    start: 3,
+                    removed: String::new(),
+                    inserted: "7".into(),
+                }],
+                Selection::point(3),
+                Selection::point(4),
+                EditKind::Typing,
+            );
+            let first = Transaction::new(
+                vec![Change {
+                    start: 0,
+                    removed: String::new(),
+                    inserted: "abc".into(),
+                }],
+                Selection::point(0),
+                Selection::point(3),
+                EditKind::Typing,
+            );
+            second.time = first.time;
+            history.push(first);
+            let version = history.version();
+            if seal {
+                assert_eq!(history.seal(), version);
+                assert!(history.is_dirty());
+                assert_eq!(history.undo.len(), 1);
+            }
+            history.push(second);
+            assert_eq!(history.undo.len(), if seal { 2 } else { 1 });
+        }
+    }
+
+    #[test]
     fn a_group_with_typing_is_not_an_in_place_toggle() {
         let mut history = History::default();
         history.begin_group();
