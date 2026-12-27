@@ -82,3 +82,75 @@ fn table_last_cell_tab_history_and_first_character_keep_the_container() {
         }
     }
 }
+
+#[test]
+fn replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers() {
+    for eol in ["\n", "\r\n"] {
+        for container in ["", "> "] {
+            let source = format!(
+                "前\n\n{container}| 甲 | 乙 |\n{container}| --- | --- |\n{container}| 左 | 右 |\n\n后"
+            ).replace('\n', eol);
+            for (marker, key) in [("*", KeyCode::Digit8), ("~", KeyCode::Backquote)] {
+                let replay = compare(
+                    "单元格内选字加标记后改写",
+                    &source,
+                    "左",
+                    &[
+                        ExtendLeft,
+                        Character(marker, key),
+                        Character("7", KeyCode::Digit7),
+                        Undo,
+                        Redo,
+                    ],
+                );
+                let wrapped = source.replace('左', &format!("{marker}左{marker}"));
+                let changed = wrapped.replace('左', "7");
+                let at = wrapped.split_once('左').unwrap().0.chars().count();
+                for i in [1, 3] {
+                    assert_eq!(replay.states[i].text, wrapped.as_str());
+                    assert_eq!(replay.states[i].selection.range(), at..at + 1);
+                }
+                for i in [2, 4] {
+                    assert_eq!(replay.states[i].text, changed.as_str());
+                    assert_eq!(
+                        replay.states[i].selection,
+                        plinth_core::Selection::point(at + 1)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn heading_replacing_a_table_header_moves_up_from_its_first_column() {
+    use NamedKey::{ArrowRight, ArrowUp, Backspace, Delete};
+    for eol in ["\n", "\r\n"] {
+        let source = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后".replace('\n', eol);
+        let replay = compare(
+            "用标题替换表头",
+            &source,
+            "前",
+            &[
+                Key(ArrowRight),
+                Character("]", KeyCode::BracketRight),
+                Key(Backspace),
+                Character("#", KeyCode::Digit3),
+                Key(Delete),
+                Key(ArrowUp),
+                Commit("界"),
+                Undo,
+                Redo,
+            ],
+        );
+        let header = source.replacen("| 甲", "# 甲", 1);
+        for i in [5, 7] {
+            assert_eq!(replay.states[i].text, header.as_str());
+            assert_eq!(replay.states[i].selection, plinth_core::Selection::point(0));
+        }
+        let typed = format!("界{header}");
+        for i in [6, 8] {
+            assert_eq!(replay.states[i].text, typed.as_str());
+        }
+    }
+}

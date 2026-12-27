@@ -135,11 +135,12 @@ impl App {
         if !starts_heading || (!hash && rope.get_byte(at.checked_sub(1)?) != Some(b'#')) {
             return None;
         }
-        let start = plinth_richtext::commands::heading_input_start_with_leaf(
-            rope,
-            at,
-            self.live_leaf_at(at).as_ref(),
-        )?;
+        let leaf = self.live_source().and_then(|s| s.command_leaf_at(at));
+        if leaf.as_ref().is_some_and(|l| l.table) {
+            return None;
+        }
+        let start =
+            plinth_richtext::commands::heading_input_start_with_leaf(rope, at, leaf.as_ref())?;
         if prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some()) {
             return None;
         }

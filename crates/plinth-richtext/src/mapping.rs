@@ -741,48 +741,65 @@ impl<'a> SourceBridge<'a> {
             .min(len)
     }
 
-    /// 与 [`Self::leaf_at`] 共用坐标映射。表格按键可能会改写整行，必须先
-    /// 确认当前原文里的表头、分隔行和光标归属。仅供输入决策，不在绘制中调用。
+    /// 输入决策专用。表格按键会改写整行，必须确认当前表头和光标归属。
+    /// 在两帧间删掉多余的一个字也可能让表头重新生效。其余结构仍由各自的
+    /// 保护区规则裁决，局部解析不能给旧树增加新的围栏命令或列表操作。
     pub fn command_leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
+        const LIMIT: usize = 16 * 1024;
         let mut leaf = self.leaf_at(caret)?;
-        if leaf.fresh || !leaf.table {
+        if self.is_fresh() {
             return Some(leaf);
         }
         let rope = self.rope;
         let len = rope.len_bytes();
-        const LIMIT: usize = 16 * 1024;
-        let (start, end) = if len <= LIMIT {
-            (0, len)
-        } else {
-            // 大文档从旧顶层块开始，只有块前未改动且有独立空行时才能截断。
-            // 例如远处新增的开围栏会让竖线和表头整体成为代码。
-            let block = self.parsed.ranges.get(leaf.block)?;
-            let first = rope.try_byte_to_line(block.start).ok()?;
-            let start = rope.line_to_byte(first);
-            let blank_before = first == 0 || {
-                let line = rope.line(first - 1);
-                line.len_bytes() <= LIMIT
-                    && line
-                        .bytes()
-                        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-            };
-            if !blank_before
-                || self
-                    .changes
-                    .as_ref()?
-                    .steps()
-                    .iter()
-                    .any(|s| s.start.0 < start)
+        if len <= LIMIT {
+            if !leaf.table
+                && !rope
+                    .line(rope.byte_to_line(leaf.at))
+                    .bytes()
+                    .any(|c| c == b'|')
             {
-                return None;
+                return Some(leaf);
             }
-            let last = rope.byte_to_line(leaf.range.end);
-            let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
-            if end.checked_sub(start)? > LIMIT {
-                return None;
-            }
-            (start, end)
+            let now = markdown::parse_with_options(&rope.to_string(), self.parsed.parse_options);
+            let current =
+                SourceBridge::new(rope, &now, self.revision, Some(self.revision)).leaf_at(caret)?;
+            return if current.table {
+                Some(current)
+            } else {
+                (!leaf.table).then_some(leaf)
+            };
+        }
+        if !leaf.table {
+            return Some(leaf);
+        }
+        // 大文档从旧顶层块开始，只有块前未改动且有独立空行时才能截断。
+        // 例如远处新增的开围栏会让竖线和表头整体成为代码。
+        let block = self.parsed.ranges.get(leaf.block)?;
+        let first = rope.try_byte_to_line(block.start).ok()?;
+        let start = rope.line_to_byte(first);
+        let blank_before = first == 0 || {
+            let line = rope.line(first - 1);
+            line.len_bytes() <= LIMIT
+                && line
+                    .bytes()
+                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
         };
+        if !blank_before
+            || self
+                .changes
+                .as_ref()?
+                .steps()
+                .iter()
+                .any(|s| s.start.0 < start)
+        {
+            return None;
+        }
+        let last = rope.byte_to_line(leaf.range.end);
+        let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
+        if end.checked_sub(start)? > LIMIT {
+            return None;
+        }
         let slice = rope.get_byte_slice(start..end)?;
         let now = markdown::parse_with_options(&Cow::<str>::from(slice), leaf.parse_options);
         let local = Rope::from(slice);

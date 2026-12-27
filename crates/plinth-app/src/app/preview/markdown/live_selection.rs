@@ -668,6 +668,14 @@ impl App {
             return Some(range);
         }
         let fresh = preview.is_checked(doc);
+        // 新加的强调标记仍包着格内选区。单行回退若把竖线当成普通
+        // 段落的一部分，下一次写入就会连同两端标记一起替换。
+        if !fresh
+            && let Some(leaf) = self.editable_table_leaf()
+            && plinth_richtext::commands::selection_in_table_cell(rope, &leaf, selection)
+        {
+            return Some(selection.range());
+        }
         let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
         Some(plinth_richtext::clipboard::operation_range(
             rope,
