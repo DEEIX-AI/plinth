@@ -37,7 +37,7 @@ require_quick_groups() {
 }
 
 if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
-    quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext)
+    quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
     # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
     required_cases=(
         body_rules_after_a_header_are_exported_as_markdown_content
@@ -45,6 +45,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         body_rules_inside_and_outside_quotes_are_never_metadata
         body_rules_keep_search_hits_at_source_lines
         body_rules_opened_with_a_blank_line_keep_fields_in_the_body
+        code::tests::inline_code_only_takes_space_for_visible_delimiters
         inline_tab_target_uses_only_the_current_link_span
         navigation_window_clears_position_bound_state_but_keeps_table_edits
         pending_marks_expire_on_document_revision_or_selection_changes
@@ -66,6 +67,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::inline::tab_exits_the_entire_link_before_typing
         preview::replay::inline::typed_delimiters_close_once_and_reenter_at_the_inner_edge
         preview::replay::inline::visual::heading_list_and_tab_inside_a_pasted_fence_are_code
+        preview::replay::inline::visual::inline_code_expands_on_click_without_changing_the_hit
         preview::replay::inline::visual::inline_style_stays_inside_delimiters_when_reentering
         preview::replay::inline::visual::marker_retraction_and_decimal_to_list_leave_normal_prose
         preview::replay::inline::visual::rule_preview_tracks_typing_without_jumping
@@ -97,7 +99,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
         navigation_window_ image_source_window_ ordinary_typing_without_parse
-        body_rules_ inline_tab_target_ inline_pair_ pending_marks_
+        body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )
     require_quick_groups
     if [[ $1 == --quick ]]; then

@@ -41,6 +41,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 任务框 L04–L06 | `deleting_task_separator_keeps_the_outer_bullet` 及 markers 中的 `task_` | 手打、粘贴、空格确认、撤销分叉、已有任务和相邻项。比较首帧和稳定帧的方框、可见字符与光标 |
 | 行末空格 | [line_end](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/line_end.rs) | 预存空格再跳到行末、跨空白选取、点击非活动行右侧、逐格命中与保存 |
 | 行内 I01–I03 | [inline](../../crates/plinth-app/src/app/snapshot/preview/replay/inline.rs) | 星号、删除线、反引号分别验证自动补对、半闭合、移回内部插字。检查原文和光标，半闭合时的显示另看实机 |
+| 行内代码 I04 | [排版](../../crates/plinth-typeset/src/code/tests.rs) 和 [点击回放](../../crates/plinth-app/src/app/snapshot/preview/replay/inline/visual.rs) | 隐藏的反引号不占宽，保留底色内边距和实际空格。单、双反引号显露时按字宽展开，点入下一段代码仍能在目标字间插入和撤销 |
 | 样式 I01–I03、标题与标签 H06/H08/H09/H11/H13/H14/H16/H21、全选 S02、列表 L01–L03 | [visual](../../crates/plinth-app/src/app/snapshot/preview/replay/inline/visual.rs) | 粗体、斜体、删除线和代码范围，标题输入后保存与再进入，分级全选，标记撤回及小数转列表 |
 | 引用 Q01、Q02 | [quoted](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/quoted.rs) | 一至三层引用内标题、组字、退格与逐层退出。保留手写空行 |
 | 围栏 F01 与切焦 | [fences](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/fences.rs) 和 `heading_list_and_tab_inside_a_pasted_fence_are_code` | 分开测逐键输入、只粘贴开头、已有闭合行和源码模式，核对后文归属和撤销 |
@@ -75,6 +76,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 6. **代码制表位**　在围栏中预置一个 Tab 后接 X、两个 Tab 后接 X、ab 加 Tab 后接 X。宽度 4 时 X 的零基列为 4、8、4，宽度 2 时为 2、4、4。点击空白两端，复制单个 Tab，保存后检查字符数。
 7. **分隔线**　首次打开 `---¶¶title: 普通文字¶¶---¶¶后文`，搜索「普通文字」应在第 3 行，导出 HTML 后检查正文保留该段和两条分隔线。另用文首合法属性、BOM、CRLF 重做，核对实际行号。
 8. **行内格式**　逐键输入 `9 **1**2`，左移三次再写 7。保存应得到 `9 **17**2`，2 在粗体外。另测删除线和反引号，分别检查符号半闭合和全部闭合时的落点。
+   用 `` 前`ab`、`cd`后 `` 另起一段。光标移开时检查代码底色与顿号之间的空隙。依次点入 a 和 b、c 和 d 之间，输入 7 得到 `` 前`ab`、`c7d`后 ``，撤销后点走，间距应恢复。再加真实空格对照。
 9. **链接**　从 `[中|](文(一).md)尾` 按 Tab、7，得到 `[中](文(一).md)7|尾`。撤销与重做后检查地址不变。用转义右括号和带标题的链接各复验一次。
 10. **中文任务框**　在已有的 `- |` 后用中文输入法依次敲左方括号、空格、右方括号。自动配对时应显示 `- 【 】|`，保存核对没有多余右括号。开启中文快捷输入时，在右括号外补空格得到未勾选的任务，立即退格保留外层圆点。关闭快捷输入时保留全角原文。
 11. **行末导航**　打开只有数字 9 和一个半角空格的文件，按 ⌘→（其他平台按 End）再写 7，保存得到 `9 7`。以从行首两次右移再写 7 为对照。另一份在首行行尾留两个空格，光标先放在末行，点击首行文字右侧后写 7，核对两个空格都在 7 之前。

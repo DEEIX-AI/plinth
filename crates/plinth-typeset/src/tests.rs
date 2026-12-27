@@ -2357,7 +2357,7 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
         "inline code background ({fill_x}) should overflow left of body margin ({plain_x})"
     );
 
-    // 2. Live-editing with revealed opening backtick keeps `./wt` flush with plain text.
+    // 2. The opening backtick becomes the first visible glyph, just like a bold delimiter.
     let src = "`./wt` 说明";
     let parsed = plinth_markdown::parse(src);
     let mut edited_out = Out::default();
@@ -2369,12 +2369,12 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
     let edited_code_x = first_text_x(&edited_out.items, "./wt");
     let bt_x = first_text_x(&edited_out.items, "`");
     assert!(
-        (edited_code_x - plain_x).abs() < 0.01,
-        "edited inline code text ({edited_code_x}) should remain aligned with plain text ({plain_x})"
+        (bt_x - plain_x).abs() < 0.01,
+        "the opening backtick ({bt_x}) should start at the body margin ({plain_x})"
     );
     assert!(
-        bt_x < plain_x,
-        "revealed opening backtick ({bt_x}) should overflow left of body margin ({plain_x})"
+        edited_code_x > code_x,
+        "revealing the opening backtick should move the text from {code_x} to the right"
     );
 
     // 3. Nested list item and blockquote must NOT overflow their container content edge.
@@ -2414,8 +2414,7 @@ fn leading_inline_code_flushes_text_left_in_top_level_paragraphs_only() {
         "mid-line inline code ({mid_code_x}) should keep left padding inside fill ({mid_fill_x})"
     );
 
-    // 5. A syntax-only leading code span followed by plain text and a later inline code span
-    // must NOT steal `has_code_after` from the second span.
+    // 5. A syntax-only span also starts at the margin, even with another code span later.
     let syntax_only_inline = plinth_markdown::Inline {
         text: "` plain second".to_owned(),
         runs: vec![

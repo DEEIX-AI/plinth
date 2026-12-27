@@ -42,6 +42,7 @@ LIBS = {
                 mod inline {
                     mod visual {
                         #[test] fn heading_list_and_tab_inside_a_pasted_fence_are_code() {}
+                        #[test] fn inline_code_expands_on_click_without_changing_the_hit() {}
                         #[test] fn inline_style_stays_inside_delimiters_when_reentering() {}
                         #[test] fn marker_retraction_and_decimal_to_list_leave_normal_prose() {}
                         #[test] fn rule_preview_tracks_typing_without_jumping() {}
@@ -95,6 +96,11 @@ LIBS = {
         }}}
     """,
     "plinth-editor": "#[test] fn markdown_byte_steps() {}",
+    "plinth-typeset": """
+        mod code { mod tests {
+            #[test] fn inline_code_only_takes_space_for_visible_delimiters() {}
+        }}
+    """,
     "plinth-markdown": """
         #[test] fn image_source_window_wiki() {}
         #[test] fn body_rules_after_front_matter_survive_incremental_edits() {}
@@ -168,6 +174,7 @@ class MarkdownCheckTests(unittest.TestCase):
             "rule_preview_tracks_typing_without_jumping",
             "typed_indent_survives_focus_changes_and_reopen",
             "inline_style_stays_inside_delimiters_when_reentering",
+            "inline_code_expands_on_click_without_changing_the_hit",
             "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
             "paste_then_click_away_keeps_following_text_outside_code",
         )

@@ -514,12 +514,6 @@ impl Cx<'_, '_> {
             let next_is_code = code
                 && ri + 1 < runs_list.len()
                 && same_code_capsule_style(style, runs_list[ri + 1].1);
-            let slot_w = if code {
-                self.fonts
-                    .advance_faux(FontKind::Mono, Faux::default(), st.size, '`')
-            } else {
-                0.0
-            };
             let inner_pad = self.style.inline_code_padding_x.map_or_else(
                 || (st.size * 0.28).round().max(3.0),
                 |em| (st.size * em).round(),
@@ -540,42 +534,16 @@ impl Cx<'_, '_> {
                     wiki_outer_gap,
                 );
             } else if code && !prev_is_code {
-                let open_w = if style.has(Style::SYNTAX) {
-                    inline.text[range.clone()]
-                        .chars()
-                        .map(|c| {
-                            let c = if c == '\t' { ' ' } else { c };
-                            self.fonts.advance_faux(st.font, st.faux, st.size, c)
-                        })
-                        .sum()
-                } else {
-                    0.0
-                };
-                let outer_left = (slot_w - open_w).max(0.0);
+                // 底色只加主题内边距。反引号显露时由字形本身占宽，隐藏时不留空位。
                 let can_brk = !atoms.is_empty() && !prev_forbids_break_after(&atoms);
-                if outer_left > 0.01 {
-                    let margin_run = runs.len();
-                    runs.push(margin_st);
-                    atoms.push(Atom {
-                        kind: AtomKind::Pad,
-                        width: outer_left,
-                        trailing_gap: 0.0,
-                        lead_shift: 0.0,
-                        run: margin_run,
-                        brk: can_brk,
-                        attached: false,
-                        space: false,
-                        source: None,
-                    });
-                }
                 atoms.push(Atom {
                     kind: AtomKind::Pad,
                     width: inner_pad,
                     trailing_gap: 0.0,
                     lead_shift: 0.0,
                     run,
-                    brk: outer_left <= 0.01 && can_brk,
-                    attached: outer_left > 0.01,
+                    brk: can_brk,
+                    attached: false,
                     space: false,
                     source: None,
                 });
@@ -774,18 +742,6 @@ impl Cx<'_, '_> {
                     wiki_outer_gap,
                 );
             } else if code && !next_is_code {
-                let close_w = if style.has(Style::SYNTAX) && prev_is_code {
-                    inline.text[range.clone()]
-                        .chars()
-                        .map(|c| {
-                            let c = if c == '\t' { ' ' } else { c };
-                            self.fonts.advance_faux(st.font, st.faux, st.size, c)
-                        })
-                        .sum()
-                } else {
-                    0.0
-                };
-                let outer_right = (slot_w - close_w).max(0.0);
                 atoms.push(Atom {
                     kind: AtomKind::Pad,
                     width: inner_pad,
@@ -797,21 +753,6 @@ impl Cx<'_, '_> {
                     space: false,
                     source: None,
                 });
-                if outer_right > 0.01 {
-                    let margin_run = runs.len();
-                    runs.push(margin_st);
-                    atoms.push(Atom {
-                        kind: AtomKind::Pad,
-                        width: outer_right,
-                        trailing_gap: 0.0,
-                        lead_shift: 0.0,
-                        run: margin_run,
-                        brk: false,
-                        attached: true,
-                        space: false,
-                        source: None,
-                    });
-                }
             }
         }
         // 图片与公式后面可以换行，但附属原子与禁则行首标点应跟随前文。
@@ -1455,63 +1396,16 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 计算行首行内代码的左侧溢出量（逻辑像素）：
-    /// 包含外侧反引号预留槽 `outer_left`、胶囊左内边距 `inner_pad`，
-    /// 以及实时编辑态下显露的开启反引号 `Style::CODE | Style::SYNTAX` 宽度。
+    /// 只将底色的左内边距悬挂到行外，让第一个可见字形（包括显露的反引号）对齐正文。
     fn leading_code_overflow(atoms: &[Atom], runs: &[RunStyle]) -> f32 {
-        let mut i = 0;
-        let mut hang = 0.0;
-        if let Some(first) = atoms.get(i)
+        if let Some(first) = atoms.first()
             && matches!(first.kind, AtomKind::Pad)
-            && runs[first.run].flags & Style::CODE == 0
-            && !runs[first.run].broken
-            && let Some(next) = atoms.get(i + 1)
-            && matches!(next.kind, AtomKind::Pad)
-            && runs[next.run].flags & Style::CODE != 0
+            && runs[first.run].flags & Style::CODE != 0
         {
-            hang += first.width;
-            i += 1;
+            first.width
+        } else {
+            0.0
         }
-        let Some(inner_pad) = atoms.get(i) else {
-            return 0.0;
-        };
-        if !matches!(inner_pad.kind, AtomKind::Pad) || runs[inner_pad.run].flags & Style::CODE == 0
-        {
-            return 0.0;
-        }
-        let capsule_st = runs[inner_pad.run];
-        hang += inner_pad.width;
-        i += 1;
-        if let Some(sym) = atoms.get(i)
-            && matches!(sym.kind, AtomKind::Char(_))
-            && runs[sym.run].flags & (Style::CODE | Style::SYNTAX) == (Style::CODE | Style::SYNTAX)
-        {
-            let syntax_run = sym.run;
-            let mut j = i;
-            let mut syntax_w = 0.0;
-            while let Some(a) = atoms.get(j)
-                && a.run == syntax_run
-                && matches!(a.kind, AtomKind::Char(_))
-            {
-                syntax_w += a.width;
-                j += 1;
-            }
-            let has_code_after = atoms[j..]
-                .iter()
-                .take_while(|a| same_code_capsule_run(capsule_st, runs[a.run]))
-                .any(|a| {
-                    matches!(a.kind, AtomKind::Char(_)) && runs[a.run].flags & Style::SYNTAX == 0
-                });
-            if has_code_after {
-                hang += syntax_w;
-                i = j;
-            }
-        }
-        let has_visible = atoms[i..]
-            .iter()
-            .take_while(|a| same_code_capsule_run(capsule_st, runs[a.run]))
-            .any(|a| matches!(a.kind, AtomKind::Char(_)));
-        if has_visible { hang } else { 0.0 }
     }
 
     /// 同一样式连着的字合成一段文字，行内代码铺底色，删除线、链接范围一起记下。

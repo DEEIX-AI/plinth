@@ -104,6 +104,17 @@ fn check_state(state: &State, expected: &str, name: &str) {
     );
 }
 
+fn click_at(app: &mut App, byte: usize) {
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (x, y, h) = layout.caret_point(byte).unwrap();
+    let point = (
+        layout.left() + x + 0.5,
+        app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.,
+    );
+    click(app, point);
+    settle(app);
+}
+
 struct Replay {
     states: Vec<State>,
     tops: Vec<f32>,

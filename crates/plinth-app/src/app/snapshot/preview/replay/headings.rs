@@ -151,17 +151,6 @@ fn saving_keeps_the_draft_but_reopening_shows_a_heading() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn click_at(app: &mut App, byte: usize) {
-    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
-    let (x, y, h) = layout.caret_point(byte).unwrap();
-    let point = (
-        layout.left() + x + 0.5,
-        app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.,
-    );
-    click(app, point);
-    settle(app);
-}
-
 #[test]
 fn arrow_navigation_keeps_the_draft_and_clicking_away_confirms_it() {
     let (mut app, dir) = note();

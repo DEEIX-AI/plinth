@@ -208,6 +208,39 @@ fn inline_style_stays_inside_delimiters_when_reentering() {
     }
 }
 
+#[test]
+fn inline_code_expands_on_click_without_changing_the_hit() {
+    let x = |app: &App, at| {
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        layout.caret_point(at).unwrap().0
+    };
+    for ticks in ["`", "``"] {
+        let src = format!("前{ticks}ab{ticks}、`cd`后\n\n末行");
+        let (mut app, dir) = live_editing_doc("md-code-click", &src, "末行", setup);
+        let b = src.find('b').unwrap();
+        let d = src.find('d').unwrap();
+        let (before_b, before_d) = (x(&app, b), x(&app, d));
+
+        // 按收起时的坐标点击。展开后光标和后文右移，插入位置仍是原文中的同一字节。
+        click_at(&mut app, b);
+        assert_eq!(with_caret(&app), src.replace("ab", "a|b"));
+        let shift = x(&app, b) - before_b;
+        assert!(shift > 0.0, "{src}");
+        assert!((x(&app, d) - before_d - 2.0 * shift).abs() < 0.1, "{src}");
+        click_at(&mut app, d);
+        assert_eq!(with_caret(&app), src.replace("cd", "c|d"));
+        assert!((x(&app, b) - before_b).abs() < 0.1, "{src}");
+        Type("7").apply(&mut app);
+        assert_eq!(with_caret(&app), src.replace("cd", "c7|d"));
+        Undo.apply(&mut app);
+        settle(&mut app);
+        click_at(&mut app, src.len());
+        assert_eq!(with_caret(&app), format!("{src}|"));
+        assert!((x(&app, d) - before_d).abs() < 0.1, "{src}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 const HASH: Action = Character("#", KeyCode::Digit3);
 
 fn play(app: &mut App, keys: &[Action]) {

@@ -1093,7 +1093,7 @@ struct Para {
     first_line_indent: f32,
     /// 该段文字的基准排向（自动 / LTR / RTL）。
     direction: TextDirection,
-    /// 顶层左对齐段落行首的行内代码允许将左侧留白（含显露反引号）向左溢出，使代码文字对齐版心左边界。
+    /// 顶层左对齐段落行首的行内代码只将底色内边距向左溢出，首个可见字形对齐版心。
     flush_leading_code: bool,
 }
 
