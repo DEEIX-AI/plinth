@@ -1982,6 +1982,64 @@ fn revealing_syntax_or_preedit_freezes_upstream_paragraph_and_heading_lines() {
 }
 
 #[test]
+fn line_boxes_keep_overlapping_objects_and_out_of_order_spans() {
+    let doc = plinth_markdown::parse("word");
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+        let text = laid
+            .items()
+            .iter()
+            .find(|item| matches!(item, Item::Text { span: Some(_), .. }))
+            .unwrap();
+        let shifted = |dy| {
+            let mut item = text.clone();
+            item.shift_in_place(dy, 0, 0);
+            item
+        };
+        let items = vec![
+            shifted(0.0),
+            shifted(60.0),
+            shifted(0.5),
+            shifted(61.0),
+            Item::Spot {
+                rect: Rect::new(0.0, laid.lines()[0].top + 150.0, 8.0, 18.0),
+                at: (0, 0),
+            },
+            shifted(150.0),
+        ];
+        let (lines, _, _) = line_box::build_line_boxes(&items, &[], None, &[]);
+        let grouped: Vec<_> = lines.iter().map(|line| line.items.to_vec()).collect();
+        assert_eq!(grouped, [vec![0, 2], vec![1], vec![3], vec![4, 5]]);
+        assert!(lines.iter().all(|line| line.has_text));
+    });
+}
+
+#[test]
+fn span_end_respects_multibyte_text_and_source_jumps() {
+    let doc = plinth_markdown::parse("word");
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        let laid = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+        let mut span = laid
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Text { span, .. } => span.clone(),
+                _ => None,
+            })
+            .unwrap();
+        span.source = Some(10);
+        span.advances = vec![1.0; 4].into();
+        span.jumps = None;
+        assert_eq!(span.source_of("word", 4), Some(14));
+        assert_eq!(span.source_of("一二三四", 4), Some(22));
+        assert_eq!(span.source_of("一二三四五", 4), Some(22));
+        span.jumps = Some(Arc::new(vec![(0, 2), (2, 12)]));
+        assert_eq!(span.source_of("一二三四", 1), Some(15));
+        assert_eq!(span.source_of("一二三四", 4), Some(28));
+    });
+}
+
+#[test]
 fn line_boxes_merge_more_than_sixteen_alternating_formatted_runs() {
     let md: String = (0..12).map(|_| "**a**b").collect();
     let doc = plinth_markdown::parse(&md);
