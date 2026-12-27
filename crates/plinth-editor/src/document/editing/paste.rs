@@ -549,7 +549,7 @@ impl ImageCopyPolicy<'_> {
 
     /// Use a resolved template for newly copied images, retaining each source extension.
     /// # Errors
-    /// Keeps the same partial-copy information as [Self::bring_files].
+    /// Keeps the same partial-copy information as [`Self::bring_files`].
     pub fn bring_named_files(
         self,
         files: &[PathBuf],
