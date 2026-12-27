@@ -10,6 +10,7 @@ pub(in crate::app) struct EditEvidence {
     history: u64,
     redo_origin: Option<plinth_core::Selection>,
     heading: Option<usize>,
+    heading_record: Option<(usize, u64, u64)>,
     task: Option<TaskDraft>,
     task_backspace: Option<Range<usize>>,
     quote: Option<QuoteGap>,
@@ -58,6 +59,7 @@ impl App {
             history,
             redo_origin: doc.history.redo_origin(),
             heading: self.draft_heading_start(),
+            heading_record: md.editing.heading_draft.and_then(|draft| draft.record(doc)),
             task: md.editing.tasks.at(doc.id, history).copied(),
             task_backspace: self.retract_just_confirmed_task().map(|p| p.replace),
             quote: md.editing.quote_gaps.at(doc.id, history).copied(),
@@ -90,6 +92,8 @@ impl std::fmt::Display for EditEvidence {
         }
         if self.heading.is_some() {
             write!(f, "　标题起草")?;
+        } else if self.heading_record.is_some() {
+            write!(f, "　标题候选记录")?;
         }
         if let Some(task) = self.task {
             write!(

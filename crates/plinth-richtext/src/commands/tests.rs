@@ -1925,3 +1925,64 @@ fn task_like_text_keeps_its_block_protection_without_a_current_parse() {
         assert_eq!(ctx.item_path(), Err(enter::ItemBoundary::Protected));
     }
 }
+
+#[test]
+fn a_container_prefix_can_use_the_next_leaf_for_display_but_not_protection() {
+    for eol in ["\n", "\r\n"] {
+        for long in [false, true] {
+            let lead = if long {
+                format!("{}{}", "序".repeat(6_000), eol.repeat(2))
+            } else {
+                String::new()
+            };
+            for after in [">     - 原有", ">     原有", "> ---"] {
+                let prefix = format!("{lead}> 10. 验收  {eol}>     ");
+                let at = prefix.len();
+                let text = format!("{prefix}{after}");
+                let rope = Rope::from_str(&text);
+                let parsed = markdown::parse(&text);
+                let current = SourceBridge::current(&rope, &parsed);
+                let stale = SourceBridge::new(&rope, &parsed, 2, Some(1));
+                let owner = item_path_at(&rope, at, None).unwrap();
+                assert_eq!(owner.item.line, if long { 2 } else { 0 });
+                assert_eq!(owner.item.content_col, 4);
+                for leaf in [current.command_leaf_at(at), stale.command_leaf_at(at), None] {
+                    assert_eq!(
+                        heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                        Some(at),
+                        "{after} {leaf:?}"
+                    );
+                    assert_eq!(
+                        item_path_at(&rope, at, leaf.as_ref()),
+                        Ok(owner),
+                        "{after} {leaf:?}"
+                    );
+                }
+            }
+        }
+        for raw in [
+            "> 10. 验收  \n>     >     │原有",
+            "> 10. 验收  \n>     │> ~~~\n>     > 代码\n>     > ~~~",
+            "> 10. 验收  \n>     ~~~\n>     │>     原有\n>     ~~~",
+        ] {
+            let raw = raw.replace('\n', eol);
+            let at = raw.find('│').unwrap();
+            let text = raw.replace('│', "");
+            let rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let current = SourceBridge::current(&rope, &parsed);
+            for leaf in [current.command_leaf_at(at), None] {
+                assert_eq!(
+                    heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                    None,
+                    "{raw:?}"
+                );
+                assert_eq!(
+                    item_path_at(&rope, at, leaf.as_ref()),
+                    Err(enter::ItemBoundary::Protected),
+                    "{raw:?}"
+                );
+            }
+        }
+    }
+}

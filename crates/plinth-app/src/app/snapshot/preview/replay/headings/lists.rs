@@ -380,3 +380,48 @@ fn assert_nested_children(app: &App) {
     assert_eq!(rest.len(), 1);
     assert!(matches!(&rest[0].blocks[..], [Block::Paragraph(p)] if p.text == "原有"));
 }
+
+#[test]
+fn a_quoted_item_can_start_a_heading_before_an_inner_block() {
+    for eol in ["\n", "\r\n"] {
+        for inner in [">     - 原有", ">     原有", "> ---"] {
+            let anchor = "> 10. 验收";
+            let text = format!("{anchor}{eol}{inner}");
+            let prefix = format!("{anchor}  {eol}>     ");
+            for (newline, continuation) in [(HardBreak, "  \n>     "), (ENTER, "\n> 11. ")] {
+                let trace = compare(
+                    "引用项内的内容列在子块之前",
+                    &text,
+                    anchor,
+                    &[
+                        Key(NamedKey::Delete),
+                        HardBreak,
+                        HASH,
+                        newline,
+                        Undo,
+                        Redo,
+                        Commit("中"),
+                    ],
+                );
+                let heading = format!("{prefix}#{}", continuation.replace('\n', eol));
+                for (i, want, draft) in [
+                    (0, format!("{anchor}|{inner}"), false),
+                    (1, format!("{prefix}|{inner}"), false),
+                    (2, format!("{prefix}#|{inner}"), false),
+                    (3, format!("{heading}|{inner}"), true),
+                    (4, format!("{prefix}#|{inner}"), false),
+                    (5, format!("{heading}|{inner}"), true),
+                    (6, format!("{heading}中|{inner}"), true),
+                ] {
+                    check_state(&trace.states[i], &want, inner);
+                    assert_eq!(
+                        trace.evidence[i].drafting_heading(),
+                        draft,
+                        "{text:?} {newline:?} step={}",
+                        i + 1
+                    );
+                }
+            }
+        }
+    }
+}

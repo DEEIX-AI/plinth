@@ -150,7 +150,7 @@ pub struct LiveLeaf {
     pub parsed_end: usize,
     /// 当前文档版本号。
     pub revision: u64,
-    /// 叶子来自当前版本且非根据间隙推断的正文。
+    /// 叶子来自当前版本，光标没有从间隙或容器前缀借用相邻的叶子。
     pub fresh: bool,
     /// 截至当前行的原文可能带有公式开栏。过期叶子不得凭此跳过原文核对。
     pub may_have_math_fence: bool,
@@ -1000,7 +1000,9 @@ impl<'a> SourceBridge<'a> {
             parsed_end: found.range.end,
             parse_options: self.parsed.parse_options,
             revision: self.revision,
-            fresh: self.is_fresh() && !gap,
+            // 展开引用标记时，排版会把下一叶子的显示范围延到行首。
+            // 保护区仍从实际语法起点算起，不能用扩大的显示范围阻止项内起草。
+            fresh: self.is_fresh() && !gap && caret >= found.range.start,
             may_have_math_fence: self.parsed.may_have_math_fence_before(line_end),
             prose,
             table,

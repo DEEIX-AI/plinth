@@ -122,6 +122,8 @@ flowchart TD
 
 `#·标题` 描述保存后的结构。手写时先给正文高度，允许继续改层级。D04 以光标真正跨过原文行、或明确选中整条分隔线作为确认信号。按住 Shift 扩选仍在编辑文字。光标所在的屏幕行会受窗宽影响。D05 区分继续起草与一次导入多段内容。
 
+遇到 `>·10.·验收¶>·····│>·····原有`，光标在里面那层引用前。紧接着输入 `#`，此时 `#>` 仍按普通文字显示。再换行，井号可以单独成为空标题。后面的缩进代码可参与排版，但不能替外侧的插入点决定能否写标题。
+
 ```mermaid
 stateDiagram-v2
     state "行首井号" as Hash
@@ -134,6 +136,7 @@ stateDiagram-v2
     Draft --> Hash : 空标题退掉分隔空格
     Draft --> Ready : 非空标题实际离行或转到整线
     Plain --> Draft : 在空段粘贴单行标题
+    Plain --> Draft : 项内刚写的井号独立成行
     Plain --> Ready : 导入含标题的多个块
     Draft --> Ready : 保存并重开非空标题
 ```
@@ -147,6 +150,8 @@ stateDiagram-v2
 | 粘贴单行、撤销重做，再另起历史分支粘贴多段 | 两种导入保留不同起草状态 | `d05_redo_preserves_single_line_paste_and_branch_imports_multiple_blocks` |
 | 在分隔线、代码块或表格前面的空行写标题 | 标题有自己的起草阶段，下一块的控制规则不能接管它 | `heading_before_the_first_block_survives_undo_and_a_slow_parse` |
 | 从标题按 ↓ 或点击选中下一条横线 | 确认非空标题，输入替换横线后撤销，返回标题也不开新草稿 | `a_whole_rule_target_confirms_the_nonempty_heading_above_it` |
+| 在项内第二层引用前写井号，再按回车或 Shift+回车 | 井号独立成行后仍能起草。撤销重做和下一次中文输入保留原有子块文字 | `a_quoted_item_can_start_a_heading_before_an_inner_block` |
+| 把光标放在引用前缀，再移进真正的缩进代码 | 前缀处仍能查到父项，代码内不能起草标题。长文和短文分别检查 | `a_container_prefix_can_use_the_next_leaf_for_display_but_not_protection` |
 
 ## ITEM 列表标题后回车
 

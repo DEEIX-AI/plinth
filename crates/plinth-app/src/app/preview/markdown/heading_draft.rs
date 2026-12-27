@@ -39,6 +39,12 @@ fn prefix_len(rope: &Rope, start: usize) -> Option<usize> {
 }
 
 impl HeadingDraft {
+    // 相同的屏幕文字可能藏着不同的候选记录。下一次退格、拆行或撤销能让它再次生效。
+    #[cfg(test)]
+    pub(super) fn record(self, doc: &Document) -> Option<(usize, u64, u64)> {
+        (self.doc == doc.id).then_some((self.start, self.first, self.last))
+    }
+
     fn current(self, doc: &Document) -> bool {
         self.doc == doc.id && (self.first..=self.last).contains(&doc.history.version())
     }
