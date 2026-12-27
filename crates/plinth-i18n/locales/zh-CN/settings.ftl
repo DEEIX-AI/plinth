@@ -159,6 +159,30 @@ settings-markdown-layout-guides-desc = 在预览中替换性能面板。悬停�
     [macos] ⌥
    *[other] Alt
 } 查看间距、留白和基线。
+settings-markdown-input-trace = Markdown 操作记录
+settings-markdown-input-trace-desc = 在编辑区右下角显示最近四次操作及结果。不记录文字或剪贴板内容，切换文档时清空。
+markdown-trace-recent = 最近操作
+markdown-trace-source = 原文
+markdown-trace-parser = 解析
+markdown-trace-type = 输入
+markdown-trace-command = 快捷键
+markdown-trace-click = 单击
+markdown-trace-double = 双击
+markdown-trace-triple = 连击
+markdown-trace-compose = 组字
+markdown-trace-clear = 清除预编辑
+markdown-trace-commit = 提交组字
+markdown-trace-changed = 改原文
+markdown-trace-line = 跨行
+markdown-trace-position = 改选区
+markdown-trace-no-change = 原文选区未变
+markdown-trace-heading = 标题草稿
+markdown-trace-rule = 整线选中
+markdown-trace-writing = 手写横线
+markdown-trace-task = 任务待确认
+markdown-trace-span = 选中文字
+markdown-trace-caret = 光标
+markdown-trace-tail = 文末空行
 markdown-guide-detail = 详情
 markdown-guide-list-gap = 列表项间隔
 markdown-guide-line = 行高

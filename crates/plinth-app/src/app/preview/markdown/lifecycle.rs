@@ -15,6 +15,7 @@ pub(in crate::app) struct Editing {
     pub(super) quote_gaps: HistoryMarks<DocumentId, QuoteGap>,
     pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
     pub(super) revisit: super::rule_revisit::Revisit,
+    pub(super) trace: super::trace::Trace,
 }
 
 impl Editing {
@@ -43,6 +44,7 @@ impl Editing {
         self.quote_gaps.clear();
         self.typed_rule = None;
         self.revisit.reset_view();
+        self.trace.clear();
     }
 }
 

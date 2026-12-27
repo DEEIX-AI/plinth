@@ -54,6 +54,7 @@ mod paste;
 mod pipeline;
 mod presented;
 mod rule_revisit;
+pub(crate) mod trace;
 use pipeline::Done;
 pub(crate) mod properties;
 pub(crate) mod resize;

@@ -1059,6 +1059,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
 mod containers;
 mod headings;
 mod inline;
+mod input_trace;
 mod lifecycle;
 mod markers;
 mod prior_hits;

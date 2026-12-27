@@ -37,6 +37,7 @@ mod diff;
 mod drag_overlay;
 mod editor;
 mod fields;
+mod input_trace;
 mod note_property;
 mod overlays;
 mod performance;
@@ -553,6 +554,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_window_controls(app, frame);
     draw_status(app, frame);
     performance::draw(app, frame);
+    input_trace::draw(app, frame);
     draw_island_corners(app, frame, !covered);
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;

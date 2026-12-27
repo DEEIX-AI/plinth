@@ -1,0 +1,187 @@
+//! The developer overlay may observe gestures, but cannot participate in them.
+use super::*;
+use crate::app::preview::markdown::trace::{Gesture, Row, State as Phase};
+use plinth_richtext::lifecycle::Change;
+use winit::keyboard::KeyCode;
+
+fn setup(app: &mut App) {
+    app.window.focused = true;
+    app.config.ui_animations = Some(false);
+}
+
+#[test]
+fn input_trace_only_keeps_four_redacted_results_in_the_current_view() {
+    let (mut app, dir) = live_editing_doc("trace-private", "原文", "原文", setup);
+    app.config.ui_markdown_input_trace = Some(true);
+    Character("f", KeyCode::KeyF).apply(&mut app);
+    assert!(app.input_trace_bounds().is_none());
+    assert_eq!(app.recent_markdown_input().len(), 0);
+    app.config.ui_developer_mode = Some(true);
+    let panel = app
+        .input_trace_bounds()
+        .expect("enough room for both panels");
+    assert!(app.performance_bounds().unwrap().bottom() < panel.y);
+    let area = app.layout.editor;
+    app.layout.editor.h = 315.;
+    assert!(app.performance_bounds().is_none());
+    assert!(app.input_trace_bounds().is_some());
+    app.layout.editor.h = 110.;
+    assert!(app.input_trace_bounds().is_none());
+    app.layout.editor = area;
+    Character("p", KeyCode::KeyP).apply(&mut app);
+    app.on_ime(Ime::Preedit("private-candidate".into(), None));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("秘密".into()));
+    assert_eq!(doc_text(&app), "原文fp秘密");
+    let rows = |app: &App| app.recent_markdown_input().copied().collect::<Vec<_>>();
+    assert_eq!(
+        rows(&app),
+        [
+            Row {
+                gesture: Gesture::Text,
+                change: Change::Content,
+                state: Phase::Caret
+            },
+            Row {
+                gesture: Gesture::Compose,
+                change: Change::Unchanged,
+                state: Phase::Composing
+            },
+            Row {
+                gesture: Gesture::EndPreedit,
+                change: Change::Unchanged,
+                state: Phase::Caret
+            },
+            Row {
+                gesture: Gesture::Commit,
+                change: Change::Content,
+                state: Phase::Caret
+            },
+        ]
+    );
+    let last = rows(&app);
+    settle(&mut app);
+    paint_once(&mut app);
+    assert_eq!(rows(&app), last);
+    click_at(&mut app, 0);
+    assert_eq!(rows(&app).len(), 4);
+    assert_eq!(rows(&app)[0].gesture, Gesture::Compose);
+    assert_eq!(rows(&app)[3].gesture, Gesture::Click);
+    app.set_preview_mode(PreviewMode::Source);
+    assert!(app.input_trace_bounds().is_none());
+    assert_eq!(rows(&app).len(), 0);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    Key(NamedKey::ArrowRight).apply(&mut app);
+    assert_eq!(rows(&app).len(), 1);
+    let mut next = app.config.clone();
+    next.ui_markdown_input_trace = Some(false);
+    app.adopt_config(next);
+    assert_eq!(app.recent_markdown_input().len(), 0);
+    assert!(app.input_trace_bounds().is_none());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn input_trace_paints_without_changing_geometry_or_divider_history() {
+    let text = "前文\n\n---\n\n后文";
+    let run = |enabled| {
+        let (mut app, dir) = live_editing_doc("trace-geometry", text, text, setup);
+        app.config.ui_developer_mode = Some(true);
+        app.config.ui_markdown_input_trace = Some(enabled);
+        let mut states = Vec::new();
+        for key in [
+            Key(NamedKey::ArrowUp),
+            Character("6", KeyCode::Digit6),
+            Undo,
+        ] {
+            if key == Undo {
+                super::super::interleaving::character_key(&mut app, "z", KeyCode::KeyZ, true);
+            } else {
+                key.apply(&mut app);
+            }
+            settle(&mut app);
+            let md = &app.preview.markdown;
+            let doc = app.editor.active().unwrap();
+            let layout = md.session.layout.as_ref().unwrap();
+            states.push((
+                doc_text(&app),
+                doc.selection,
+                doc.history.version(),
+                app.selected_rule(),
+                layout.tops().to_vec(),
+                layout.height(),
+            ));
+            if key == Key(NamedKey::ArrowUp) {
+                assert_eq!(app.selected_rule(), Some(8..11));
+                if enabled {
+                    assert_eq!(
+                        app.recent_markdown_input().last().unwrap().state,
+                        Phase::SelectedRule
+                    );
+                }
+            }
+        }
+        assert_eq!(states[1].0, "前文\n\n6\n\n后文");
+        assert_eq!(doc_text(&app), text);
+        assert_eq!(app.selected_rule(), Some(8..11));
+        if !enabled {
+            assert_eq!(app.recent_markdown_input().len(), 0);
+        }
+        if enabled {
+            let last = app.recent_markdown_input().last().unwrap();
+            assert_eq!(last.state, Phase::SelectedRule);
+            assert_eq!(last.change, Change::Content);
+            assert!(matches!(last.gesture, Gesture::Key("⌘Z" | "Ctrl+Z")));
+            shoot(&mut app, "markdown-input-trace-divider");
+        }
+        let frame = app.frame.renderer.as_ref().unwrap();
+        let image = frame.image().unwrap();
+        let pixels = image.pixels.clone();
+        let width = image.width as usize;
+        let scale = frame.scale_factor();
+        let rect = app.input_trace_bounds();
+        std::fs::remove_dir_all(dir).unwrap();
+        (states, pixels, width, scale, rect)
+    };
+    let (expected, clean, _, _, _) = run(false);
+    let (observed, pixels, width, scale, rect) = run(true);
+    assert_eq!(expected, observed);
+    let rect = rect.unwrap();
+    let different = clean
+        .iter()
+        .zip(&pixels)
+        .enumerate()
+        .filter(|(i, (a, b))| {
+            a != b && rect.contains((i % width) as f32 / scale, (i / width) as f32 / scale)
+        })
+        .count();
+    assert!(
+        different > 1000,
+        "overlay missing, {different} changed pixels"
+    );
+}
+
+#[test]
+fn input_trace_does_not_follow_a_switch_or_record_a_field() {
+    let (mut app, dir) = live_editing_doc("trace-scope", "文", "文", setup);
+    app.config.ui_developer_mode = Some(true);
+    app.config.ui_markdown_input_trace = Some(true);
+    app.focus = Focus::GlobalQuery;
+    Key(NamedKey::ArrowLeft).apply(&mut app);
+    assert_eq!(app.recent_markdown_input().len(), 0);
+    app.focus = Focus::Editor;
+    Key(NamedKey::ArrowLeft).apply(&mut app);
+    assert_eq!(app.recent_markdown_input().len(), 1);
+    let first = app.editor.active().unwrap().id;
+    let other = dir.join("SECOND.md");
+    std::fs::write(&other, "文").unwrap();
+    app.open_path(&other);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.start_live_editing();
+    settle(&mut app);
+    assert_ne!(app.editor.active().unwrap().id, first);
+    assert_eq!(app.recent_markdown_input().len(), 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

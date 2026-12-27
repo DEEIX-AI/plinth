@@ -128,6 +128,7 @@ fn round_trips_through_json() {
         ui_word_count_unit: Some(WordCountUnit::Characters),
         ui_developer_mode: Some(true),
         ui_markdown_layout_guides: Some(true),
+        ui_markdown_input_trace: Some(true),
         status_bar_show_words: Some(false),
         status_bar_show_lines: Some(false),
         status_bar_show_read_time: Some(false),
@@ -638,6 +639,7 @@ fn legacy_perf_hud_does_not_opt_in_to_developer_mode() {
     let (config, problems) = Config::parse(r#"{"ui":{"perfHud":true}}"#);
     assert!(problems.is_empty());
     assert_eq!(config.ui_developer_mode, None);
+    assert_eq!(config.ui_markdown_input_trace, None);
 }
 
 #[test]

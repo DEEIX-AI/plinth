@@ -113,6 +113,8 @@ pub struct Config {
     pub ui_developer_mode: Option<bool>,
     /// 开发者模式下，在 Markdown 预览中显示实际排版尺寸。
     pub ui_markdown_layout_guides: Option<bool>,
+    /// 桌面开发者模式下在编辑区显示最近几次操作的类别和结果。默认关闭。
+    pub ui_markdown_input_trace: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
     /// 状态栏是否显示行数，默认为否。

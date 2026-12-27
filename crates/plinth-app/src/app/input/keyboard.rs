@@ -71,6 +71,17 @@ impl App {
         base: &str,
         raw_terminal: Option<&KeyEvent>,
     ) {
+        let observation = self.trace_key(event, base);
+        self.dispatch_key_press(event, base, raw_terminal);
+        self.trace_result(observation);
+    }
+
+    fn dispatch_key_press(
+        &mut self,
+        event: &KeyPress,
+        base: &str,
+        raw_terminal: Option<&KeyEvent>,
+    ) {
         self.motion.caret_glide = None;
         self.cancel_elastic();
         self.track_tap_key(event.state, &event.logical_key, event.repeat);
@@ -1513,6 +1524,12 @@ impl App {
     /// 组字中的文本（`Preedit`）暂存起来用于显示；提交的文本（`Commit`）插入焦点所在的
     /// 编辑区或输入框。文档里只有 `Commit` 进入编辑命令和撤销历史；组字不是文件内容。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        let observation = self.trace_ime(&ime);
+        self.dispatch_ime(ime);
+        self.trace_result(observation);
+    }
+
+    fn dispatch_ime(&mut self, ime: Ime) {
         self.motion.caret_glide = None;
         if self.ime.cancelled_document {
             match &ime {

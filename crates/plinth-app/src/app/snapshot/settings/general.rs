@@ -364,6 +364,9 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     ));
     settings.measure_fonts();
     let item = Setting::DeveloperMode;
+    let trace = Setting::MarkdownInputTrace;
+    assert!(settings.setting_dimmed(trace));
+    assert!(Setting::found("Markdown", settings.settings_modules()).contains(&trace));
     let guides = Setting::MarkdownLayoutGuides;
     assert!(settings.setting_dimmed(guides));
     assert!(Setting::found("Markdown", settings.settings_modules()).contains(&guides));
@@ -377,11 +380,16 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         click_part(settings, SettingsPart::Switch(item));
         assert_eq!(settings.switch_on(item), enabled);
         assert_eq!(settings.setting_dimmed(guides), !enabled);
+        assert_eq!(settings.setting_dimmed(trace), !enabled);
         if enabled {
             settings.settings_scroll_setting_into_view(guides);
             paint(settings);
             click_part(settings, SettingsPart::Switch(guides));
             assert!(settings.switch_on(guides));
+            settings.settings_scroll_setting_into_view(trace);
+            paint(settings);
+            click_part(settings, SettingsPart::Switch(trace));
+            assert!(settings.switch_on(trace));
         }
         assert!(settings.performance_bounds().is_none());
         plinth.settle_for_test();
@@ -389,6 +397,11 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         editor.redraw();
         assert_eq!(editor.frame.monitor.is_some(), enabled);
         assert_eq!(editor.config.ui_markdown_layout_guides, Some(true));
+        assert_eq!(editor.config.ui_markdown_input_trace, Some(true));
+        assert_eq!(
+            Config::load_from(&path).0.ui_markdown_input_trace,
+            Some(true)
+        );
         assert_eq!(
             Config::load_from(&path).0.ui_markdown_layout_guides,
             Some(true)
