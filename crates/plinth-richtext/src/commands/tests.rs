@@ -1741,3 +1741,27 @@ fn list_indent_truncated_window_protects_code_and_unseen_owners() {
         }
     }
 }
+
+#[test]
+fn outdenting_a_root_must_not_promote_its_literal_or_real_children_alone() {
+    for end in [LineEnding::Lf, LineEnding::CrLf] {
+        let eol = if end == LineEnding::Lf { "\n" } else { "\r\n" };
+        for source in [
+            "- 开头\n  ```\n  - 代码\n  ```\n- 尾项",
+            "- 开头\n  ~~~text\n  1. 代码\n  ~~~~~\n- 尾项",
+            "> - 开头\n>   - 子项\n>     - 孙项\n> - 尾项",
+            "- 开头\n  - 子项\n    ```text\n    - 代码\n    ```\n- 尾项",
+        ] {
+            let source = source.replace('\n', eol);
+            let rope = Rope::from_str(&source);
+            let to = rope.len_chars();
+            for selection in [Selection::new(0, to), Selection::new(to, 0)] {
+                let got = plan_list_shift_in(&rope, selection, None, true, end);
+                assert!(
+                    matches!(got, Some(None)),
+                    "root outdent changed {source:?} {got:?}"
+                );
+            }
+        }
+    }
+}

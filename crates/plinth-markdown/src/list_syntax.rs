@@ -5,6 +5,9 @@
 
 use std::ops::Range;
 
+mod containers;
+pub use containers::{ItemMargin, ListFence, ListRow, ListScan, after_quotes};
+
 /// 按 `CommonMark` Tab Stop（4 列对齐）将单个字节推进后的列号返回。
 pub fn advance_column(col: usize, byte: u8) -> usize {
     if byte == b'\t' {

@@ -108,7 +108,7 @@ fn renumber_from<S: AsRef<str>>(
                     }
                 } else if blank
                     || !prefix.quote.is_empty()
-                    || super::parse_fence_line(body).is_some()
+                    || crate::list_syntax::ListFence::open(body).is_some()
                 {
                     break;
                 }
