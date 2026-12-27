@@ -461,19 +461,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 可编辑的预览在本帧是否将光标所在的块显示为原文。
-    pub(crate) fn live_editing(&mut self) -> bool {
-        if !self.markdown_live() {
-            return false;
-        }
-        let (Some(source), Some(doc)) = (self.live_caret_source(), self.editor.active()) else {
-            return false;
-        };
-        self.preview
-            .markdown
-            .session
-            .live
-            .sync_editing(doc.id, source, doc.revision)
+    /// 根据已完成的操作决定标记显隐。读取或测量布局不能进入编辑态。
+    pub(crate) fn live_editing(&self) -> bool {
+        self.markdown_live() && self.live_caret_shown()
     }
 
     /// 可编辑的预览中是否显示文字光标。

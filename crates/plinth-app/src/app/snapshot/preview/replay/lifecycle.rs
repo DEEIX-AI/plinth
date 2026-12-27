@@ -65,3 +65,69 @@ fn a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can() {
 
 mod switches;
 mod transitions;
+
+#[test]
+fn first_direct_edit_activates_the_caret_before_any_paint() {
+    for action in [Type("字"), Clipboard("文"), Key(NamedKey::ArrowRight)] {
+        let (mut app, dir) = live_doc("read-to-write", "开头\n\n后文");
+        assert!(!app.live_caret_shown(), "{action:?}");
+        action.apply(&mut app);
+        assert!(
+            app.live_caret_shown(),
+            "{action:?} 必须在事件结束前进入编辑态"
+        );
+        let id = app.editor.active().unwrap().id;
+        let before = app.markdown_point();
+        for _ in 0..2 {
+            paint_once(&mut app);
+            assert!(app.live_caret_shown());
+            assert_eq!(app.markdown_point(), before);
+            assert_eq!(app.editor.active().unwrap().id, id);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn restoring_a_source_position_while_reading_does_not_start_typing_on_repaint() {
+    let (mut app, dir) = live_doc(
+        "read-with-restored-position",
+        "开头\n\n正文 **粗体**\n\n后文",
+    );
+    assert!(!app.live_caret_shown());
+    // 宿主恢复一个保存位置，未收到点击、输入或导航事件。
+    set_caret(&mut app, "正文 **粗", true);
+    let before = app.markdown_point();
+    let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+    app.layout_markdown_for_navigation(&fonts);
+    assert!(!app.live_caret_shown());
+    settle(&mut app);
+    assert_eq!(app.markdown_point(), before);
+    assert!(!app.live_caret_shown());
+    Key(NamedKey::ArrowLeft).apply(&mut app);
+    assert!(app.live_caret_shown());
+    assert_eq!(
+        app.editor.active().unwrap().selection.head,
+        "开头\n\n正文 **".chars().count()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn revealing_a_search_match_is_an_explicit_selection_before_paint() {
+    let (mut app, dir) = live_doc("read-to-search", "第一段\n\n第二段");
+    assert!(!app.live_caret_shown());
+    let old = app.markdown_point().unwrap();
+    app.reveal_match(5, 8);
+    assert!(app.live_caret_shown());
+    let selected = app.markdown_point().unwrap();
+    assert_eq!(selected.history, old.history);
+    assert_eq!(selected.revision, old.revision);
+    assert_eq!(selected.selection, plinth_core::Selection::new(5, 8));
+    Commit("新").apply(&mut app);
+    assert_eq!(doc_text(&app), "第一段\n\n新");
+    Undo.apply(&mut app);
+    assert_eq!(doc_text(&app), "第一段\n\n第二段");
+    assert_eq!(app.editor.active().unwrap().selection, selected.selection);
+    std::fs::remove_dir_all(dir).unwrap();
+}

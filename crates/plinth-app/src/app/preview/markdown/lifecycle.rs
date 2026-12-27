@@ -129,6 +129,7 @@ impl App {
             }
             Change::Unchanged | Change::Content | Change::SwitchDocument => return,
         }
+        self.preview.markdown.session.live.note_input(now.document);
         if now.selection.is_empty()
             && !before.selection.is_empty()
             && self.preview.markdown.live_drag.is_none()
@@ -226,6 +227,7 @@ impl App {
         if now.document != before.point.document || now.revision == before.point.revision {
             return;
         }
+        self.preview.markdown.session.live.note_input(now.document);
         let typed = before.typed_rule
             && now.selection.is_empty()
             && self

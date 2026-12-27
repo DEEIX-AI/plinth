@@ -774,6 +774,9 @@ flowchart TD
 | 正在组字时遇到外部改动 | 保存保护并保留外部内容 | `live_input_waits_for_ime_and_preserves_a_concurrent_disk_edit` |
 | 从源码模式回来继续写 | 以源码实际光标为准 | `source_round_trip_resumes_typing_at_the_source_caret` |
 | 快速切到源码又回来打字 | 另起一组，撤销时保留切换前的输入 | `d10_switch_to_source_and_back_does_not_extend_prior_typing` |
+| 首次键入、粘贴或右移，先不画下一帧 | 本次动作结束就已进入编辑态，补画不会再次改变文档或选区 | `first_direct_edit_activates_the_caret_before_any_paint` |
+| 宿主恢复阅读位置，量行高、重绘后再按左键 | 前两步仍然阅读，移动时才进入编辑态 | `restoring_a_source_position_while_reading_does_not_start_typing_on_repaint` |
+| 通过查找选中一段，立即输入中文并撤销 | 查找本身不写历史，撤销恢复选中的原文 | `revealing_a_search_match_is_an_explicit_selection_before_paint` |
 
 ## LONG 长文、局部解析和失效边界
 

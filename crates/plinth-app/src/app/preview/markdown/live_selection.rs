@@ -11,7 +11,7 @@ pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
-    pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
+    pub(crate) fn live_layout_leaf(&self) -> Option<super::LiveLeaf> {
         if !self.live_editing() || self.virtual_tail_active() {
             return None;
         }

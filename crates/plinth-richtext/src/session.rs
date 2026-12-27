@@ -471,7 +471,17 @@ impl<D: Copy + Eq> LiveState<D> {
         self.remember_editing_doc(doc);
     }
 
-    /// 排版前同步编辑态：若光标或文档版本相对上一帧发生变化，则自动进入实时编辑态。
+    /// 真实输入已经发生。提交可能刚创建空段、目标列或表格记录，不能
+    /// 再按一次“重新进入文档”清空它们。导航测量和绘制均不应调用。
+    pub fn note_input(&mut self, id: D) {
+        if self.editing != Some(id) {
+            self.editing = Some(id);
+            self.remember_editing_doc(Some(id));
+        }
+    }
+
+    /// 供只上报位置变更的宿主显式同步。Plinth 桌面端按输入事件调用
+    /// [`Self::note_input`]，排版过程中只查询 [`Self::caret_shown_for`]。
     pub fn sync_editing(&mut self, id: D, source: usize, revision: u64) -> bool {
         let now = DocCursor {
             document: id,
@@ -481,8 +491,7 @@ impl<D: Copy + Eq> LiveState<D> {
         if self.editing_docs.contains(&id)
             || self.followed.is_some_and(|f| f.document == id && f != now)
         {
-            self.editing = Some(id);
-            self.remember_editing_doc(Some(id));
+            self.note_input(id);
         }
         self.editing == Some(id)
     }
@@ -502,7 +511,7 @@ impl<D: Copy + Eq> LiveState<D> {
             .followed
             .is_some_and(|f| f.document == document && f != now);
         self.followed = Some(now);
-        moved && self.editing == Some(document)
+        moved && self.caret_shown_for(Some(document))
     }
 
     /// 编程改写源码（任务框勾选、图片缩放）后保持原有编辑态并同步光标跟踪。
