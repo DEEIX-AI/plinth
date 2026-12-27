@@ -211,7 +211,7 @@ impl App {
         self.ime.field_preedit.clear();
         #[cfg(not(target_arch = "wasm32"))]
         if let FormKind::Desktop(form) = dialog.kind {
-            self.close_desktop_form(form);
+            drop(form);
         }
         if self.focus == Focus::Dialog {
             self.focus = dialog.back;

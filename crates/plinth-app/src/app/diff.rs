@@ -68,11 +68,6 @@ impl HunkKind {
     }
 }
 
-/// 正在淡出的替换颜色。
-#[derive(Debug, Clone)]
-#[allow(dead_code, reason = "retained for cross-platform or future callers")]
-pub(crate) struct DiffFade;
-
 /// 同步重新比较的右侧行数上限（行）；超过时在后台比较。
 ///
 /// 取自调参：debug 构建中实测 2000 行的比较约 4 ms；文档更大时若每次按键都同步比较，

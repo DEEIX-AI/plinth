@@ -22,7 +22,6 @@ plinth-ext.workspace = true
 plinth-i18n.workspace = true
 plinth-preview.workspace = true
 plinth-theme.workspace = true
-fancy-regex.workspace = true
 roxmltree.workspace = true
 sha2.workspace = true
 serde.workspace = true

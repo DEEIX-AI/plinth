@@ -12,6 +12,7 @@ use plinth_pty::input::{self, Key as TermKey, Mods};
 use plinth_pty::protocol::{Block, Line, Modes};
 
 use super::locate::locations;
+use super::shells::bytes_path;
 use super::tab::{Point, Selection, Unit};
 use super::{App, Focus, Request};
 use crate::app::NoticeKind;
@@ -460,7 +461,7 @@ impl App {
         let cwd = if block.cwd.is_empty() {
             root
         } else {
-            Some(path_from_bytes(&block.cwd))
+            Some(bytes_path(&block.cwd))
         };
         let (output, end) = (
             block.output.unwrap_or_default(),
@@ -574,19 +575,6 @@ impl App {
         }
         true
     }
-}
-
-/// 把辅助进程报的字节串换成路径（路径不一定是 UTF-8）。
-#[cfg(unix)]
-pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-}
-
-/// 把辅助进程报的字节串换成路径；非 Unix 平台只能按 UTF-8 有损转换。
-#[cfg(not(unix))]
-pub(super) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
 }
 
 #[cfg(test)]

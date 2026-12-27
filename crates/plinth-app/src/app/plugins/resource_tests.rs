@@ -218,6 +218,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     }
     let saved_scroll = app.settings.scroll;
     shoot(&mut app, "catalog-list");
+    let previous_focus = app.focus;
     manage_click(&mut app, Preview(1));
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     let FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(preview)) = &dialog.kind
@@ -233,6 +234,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     shoot(&mut app, "catalog-dialog");
     app.dialog_key(&Key::Named(NamedKey::Escape), "", false);
     assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, previous_focus);
     assert_eq!(app.settings.scroll, saved_scroll);
     app.select_theme(true);
     manage_click(&mut app, Preview(2));

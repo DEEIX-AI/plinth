@@ -9,9 +9,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
-# Deferred post-0.1.0 UI modules (extensions, BYOS sync profiles, batch import, Pandoc DOCX export).
+# Optional UI for sync profiles, batch import, additional export formats and Theme Studio.
 experimental-modules = ["resource-extensions"]
-# Only the desktop resource manager and offline language packs.
+# Enabled by the desktop binary for themes, style overlays, file icons and language packs.
 resource-extensions = []
 
 [dependencies]

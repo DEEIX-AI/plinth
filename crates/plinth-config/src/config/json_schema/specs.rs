@@ -17,12 +17,12 @@ fn motion(effect: Motion, description: &'static str) -> Spec {
     b(effect.key(), effect.default_enabled(), description)
 }
 
-fn b(key: &'static str, default: bool, description: &'static str) -> Spec {
+fn b(key: &'static str, default: impl Into<Option<bool>>, description: &'static str) -> Spec {
     Spec {
         key,
         kind: ConfigValueKind::Boolean,
         description,
-        default_value: Some(Json::Bool(default)),
+        default_value: default.into().map(Json::Bool),
         enum_values: Vec::new(),
         range: None,
         deprecated: false,
@@ -392,7 +392,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 b(
                     "sidebarAutoPeek",
                     true,
-                    "Auto-peek collapsed sidebar when cursor moves near the left window edge. 侧栏收起时鼠标贴近左缘自动滑出预览。",
+                    "Legacy sidebar auto-peek setting. Preserved without affecting the sidebar. 旧版侧栏贴边预览设置，仅保留读写兼容性。",
                 ),
                 e(
                     "sidebarDensity",
@@ -1266,29 +1266,29 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
         ),
         (
             "format",
-            "External formatter and fixer commands on save. 保存时自动格式化与修复设置。",
+            "Legacy formatter and fixer settings. Plinth preserves these values without running commands on save. 保留旧版格式化与修复设置，保存时不执行命令。",
             vec![
                 b(
                     "onSave",
                     false,
-                    "Run configured formatter on save. 保存时自动格式化。",
+                    "Legacy format-on-save setting. Preserved but inactive. 旧版保存时格式化开关，仅保留读写兼容性。",
                 ),
                 arr(
                     "onSaveExclude",
-                    "Language IDs excluded from format-on-save. 不参与保存自动格式化的语言列表。",
+                    "Legacy language IDs excluded from format on save. Preserved but inactive. 旧版保存时跳过格式化的语言 ID 列表，仅保留读写兼容性。",
                 ),
                 map(
                     "commands",
-                    "Per-language custom formatter command strings. 各语言格式化命令映射。",
+                    "Legacy formatter commands by language. Plinth preserves these commands without running them. 保留旧版各语言的格式化命令，不执行。",
                 ),
                 b(
                     "fixOnSave",
                     false,
-                    "Run fix commands before formatting on save. 保存时先执行自动修复。",
+                    "Legacy fix-on-save setting. Preserved but inactive. 旧版保存时自动修复开关，仅保留读写兼容性。",
                 ),
                 map(
                     "fixCommands",
-                    "Per-language custom fix command strings. 各语言修复命令映射。",
+                    "Legacy fix commands by language. Plinth preserves these commands without running them. 保留旧版各语言的修复命令，不执行。",
                 ),
             ],
         ),
@@ -1400,8 +1400,8 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "extensions",
-                    false,
-                    "Enable local L0 extension/plugin system (Beta). 启用本地扩展与插件体系（Beta）。",
+                    None,
+                    "Resource extensions are enabled by default in desktop builds with resource-extensions. Set false to disable them. Unavailable on the web and in builds without this feature. 带有 resource-extensions 的桌面版默认开启资源扩展，可设为 false 关闭。Web 版和未编入该特性的构建不提供资源扩展。",
                 ),
             ],
         ),

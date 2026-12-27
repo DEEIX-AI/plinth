@@ -2,6 +2,16 @@
 
 use super::*;
 
+#[test]
+fn helper_paths_follow_the_platform_encoding_for_non_utf8_bytes() {
+    let raw = b"dir/\xff";
+    let path = bytes_path(raw);
+    #[cfg(unix)]
+    assert_eq!(os_bytes(path.as_os_str()), raw);
+    #[cfg(not(unix))]
+    assert_eq!(path, PathBuf::from("dir/\u{fffd}"));
+}
+
 fn names(shells: &[ShellChoice]) -> Vec<&str> {
     shells.iter().map(|shell| shell.name.as_str()).collect()
 }

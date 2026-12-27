@@ -59,7 +59,7 @@ fn new(dir: &Path, id: &str) -> Result<()> {
         }
     });
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| invalid(e.to_string()))?;
-    save(&dir.join("plugin.json"), text.as_bytes())?;
+    save(&dir.join(authoring::MANIFEST_FILE), text.as_bytes())?;
     save(
         &dir.join("theme.json"),
         br#"{
@@ -130,7 +130,7 @@ fn list() -> Result<Value> {
             let path = entry.path();
             if !entry.file_type().map_err(CliError::io)?.is_dir()
                 || entry.file_name().to_string_lossy().starts_with('.')
-                || !path.join("plugin.json").exists()
+                || !path.join(authoring::MANIFEST_FILE).exists()
             {
                 continue;
             }

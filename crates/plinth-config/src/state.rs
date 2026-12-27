@@ -23,14 +23,14 @@ pub const MAX_SESSIONS: usize = 10;
 /// 项目徽章的颜色数量（种）。
 pub const BADGE_COLORS: usize = 10;
 
-/// 记住的提交信息的条数上限，与输入框的输入历史相同。
+/// 旧版 Git 提交历史中保留的消息条数上限。
 pub const MAX_COMMIT_MESSAGES: usize = 50;
 
 /// 记住的 Markdown 标题折叠状态的文档路径数上限。
 pub const MAX_FOLDED_HEADING_DOCS: usize = 128;
 
 impl State {
-    /// 把提交过的信息 `message` 记为最新的一条：相同的旧条目移到最前，超过上限时丢掉最旧的。
+    /// 更新旧版 Git 提交历史。相同的消息移到最前，超过上限时丢掉最旧的。
     pub fn remember_commit_message(&mut self, message: &str) {
         if message.is_empty() {
             return;
@@ -71,33 +71,24 @@ pub struct State {
     ///
     /// 只在退出时写入。
     pub others: Vec<PathBuf>,
-    /// 提交视图的改动列表是否按目录排成树显示。
-    ///
-    /// `false`（默认）时平铺，每个文件一行。所有窗口和仓库共用，下次启动沿用。
+    // 旧版 Git 界面已移除。保留下列提交和日志偏好，避免保存状态时丢失旧数据。
+    /// 旧版提交列表是否按目录分组。为 `false` 时平铺。
     pub commit_tree: bool,
-    /// 提交视图中各组里文件的排序方式：`name` 按文件名，`status` 按更改的类型；为空（默认）时按
-    /// 路径。所有窗口和仓库共用，下次启动沿用。
+    /// 旧版提交列表的排序方式。`name` 按文件名，`status` 按更改类型，空字符串按路径。
     pub commit_sort: String,
-    /// 提交视图是否在当前仓库的更改之后列出打开的目录中其他仓库的更改。
-    ///
-    /// `None`（没有选过）时由提交视图的样式决定：勾选式列出，暂存区视图只显示当前仓库。所有
-    /// 窗口共用，下次启动沿用。
+    /// 旧版提交列表是否包含其他仓库的更改。`None` 表示沿用当时的视图默认值。
     pub commit_all_repositories: Option<bool>,
-    /// Git 日志左侧是否显示分支面板；`None`（没有选过）时显示。所有窗口共用，下次启动沿用。
+    /// 旧版 Git 日志是否显示分支面板，默认显示。
     pub log_branches: Option<bool>,
-    /// Git 日志列表右边显示的列（`author`、`date`、`hash`）；`None`（没有选过）时显示作者和
-    /// 日期。所有窗口共用，下次启动沿用。
+    /// 旧版 Git 日志的可见列（`author`、`date`、`hash`），默认显示作者和日期。
     pub log_columns: Option<Vec<String>>,
-    /// 提交过的信息，最新的在前，最多 `MAX_COMMIT_MESSAGES` 条。提交信息框里按 `↑` 翻阅，
-    /// 提交按钮的菜单里列出最近的几条；所有窗口和仓库共用，下次启动沿用。
+    /// 旧版 Git 提交信息，最新的在前。读取时最多保留 [`MAX_COMMIT_MESSAGES`] 条非空消息。
     pub commit_messages: Vec<String>,
-    /// 提交前检查这次新增的内容里有没有 TODO、FIXME，有时先确认。所有窗口和仓库共用。
+    /// 旧版提交前是否检查新增内容中的 TODO 和 FIXME。
     pub commit_check_todo: bool,
-    /// 提交前用格式化工具整理要提交的文件。所有窗口和仓库共用。
+    /// 旧版提交前是否格式化待提交的文件。
     pub commit_reformat: bool,
-    /// 提交时附加签署行（`Signed-off-by`）的仓库，元素是仓库的根目录。
-    ///
-    /// 在提交按钮的菜单中逐个仓库打开；所有窗口共用，下次启动沿用。
+    /// 旧版提交时启用签署行（`Signed-off-by`）的仓库根目录。
     pub sign_off_repos: Vec<PathBuf>,
     /// PDF 预览是否隐藏页面缩略图栏；默认显示。所有窗口共用，下次启动沿用。
     pub pdf_thumbnails_hidden: bool,
@@ -135,21 +126,19 @@ pub struct State {
     /// 目录进入这一段时选一个其他目录未使用的颜色，之后保持不变，使项目名旁和最近项目菜单中
     /// 始终显示同一种颜色。
     badges: Vec<(PathBuf, usize)>,
-    /// 用户对项目自带格式化工具（位于 `node_modules/.bin` 等目录）的确认结果，最近的在前。
+    /// 旧版项目格式化工具的确认记录，最近的在前。保留旧选择，不据此运行工具。
     ///
     /// 每项为（工具所在目录，是否运行该目录中的程序）；`false` 表示改用系统安装的程序。
     /// 最多 [`MAX_TOOL_CHOICES`] 项。
     tool_choices: Vec<(PathBuf, bool)>,
-    /// 用户信任了配置的 Git 仓库（根目录）和当时配置的指纹，最近的在前，最多
-    /// [`MAX_TOOL_CHOICES`] 项。
+    /// 按路径记录的信任选择，最近的在前，最多 [`MAX_TOOL_CHOICES`] 项。
     ///
-    /// 仓库的配置变了（指纹不同）要重新确认。
+    /// 旧版 Git 以仓库根目录记录配置指纹。终端以 Python 虚拟环境目录和数值 `1`
+    /// 记录用户同意加载该环境。拒绝只在本次运行中有效，不写入此表。
     trusted_repos: Vec<(PathBuf, u64)>,
 }
 
-/// 最多记录的项目自带工具选择数量（个）。
-///
-/// 取 50（经验值），作用于工具选择和已信任仓库两项列表。
+/// 旧版工具选择和路径信任记录各自的条数上限。
 const MAX_TOOL_CHOICES: usize = 50;
 
 /// 窗口没有最大化、全屏时的大小和位置，以及关闭时是否最大化。
@@ -1243,8 +1232,7 @@ impl State {
         self.assign_badges();
     }
 
-    /// 返回 `folder` 中项目自带格式化工具的上次选择：运行该目录中的程序（`true`），
-    /// 或使用系统安装的程序（`false`）；没有记录时返回 `None`。
+    /// 查找旧版工具选择。`true` 表示选用 `folder` 中的程序，`false` 表示选用系统工具。
     pub fn tool_choice(&self, folder: &Path) -> Option<bool> {
         self.tool_choices
             .iter()
@@ -1259,7 +1247,7 @@ impl State {
         self.tool_choices.truncate(MAX_TOOL_CHOICES);
     }
 
-    /// 返回用户信任 Git 仓库 `root` 的配置时记下的指纹；没有信任过时返回 `None`。
+    /// 查找 `root` 对应的旧版 Git 配置指纹或终端的虚拟环境加载许可。
     pub fn trusted_repo(&self, root: &Path) -> Option<u64> {
         self.trusted_repos
             .iter()
@@ -1267,7 +1255,7 @@ impl State {
             .map(|&(_, fingerprint)| fingerprint)
     }
 
-    /// 记下用户信任了指纹为 `fingerprint` 的 Git 仓库 `root` 配置，移到最前面。
+    /// 更新 `root` 的信任记录并移到最前。终端同意加载虚拟环境时传入 `1`。
     pub fn trust_repo(&mut self, root: &Path, fingerprint: u64) {
         self.trusted_repos.retain(|(p, _)| p != root);
         self.trusted_repos

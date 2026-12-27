@@ -1,6 +1,6 @@
 //! 在扩展目录内暂存、校验后改名。失败时只清理本次创建的临时目录。
 use super::{MAX_ENTRIES, Package, inspect};
-use plinth_config::plugin::{relative_path, valid_id};
+use plinth_config::plugin::{authoring::MANIFEST_FILE, relative_path, valid_id};
 use plinth_ext::{PACKAGE_MAX_BYTES, validate::resolve_safe_file};
 use plinth_preview::zip::{self, Archive};
 use std::{
@@ -243,7 +243,7 @@ fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package
     Ok((staging, package))
 }
 
-/// 安装随应用提供的单语言资源包，使用普通包的校验、写锁和防覆盖规则。
+/// 用清单和翻译文本安装单语言资源包，沿用普通包的校验、写锁和防覆盖规则。
 ///
 /// # Errors
 /// 资源损坏、声明与所选语言不一致、含运行权限或已存在同名包时失败。
@@ -254,7 +254,7 @@ pub fn install_language(
     manifest: &str,
     messages: &str,
 ) -> Result<(), String> {
-    let entries = [("plugin.json", manifest), ("ui/main.ftl", messages)]
+    let entries = [(MANIFEST_FILE, manifest), ("ui/main.ftl", messages)]
         .into_iter()
         .map(|(name, source)| Entry {
             name: name.to_owned(),
@@ -313,10 +313,10 @@ fn installed_header(id: &str, root: &Path) -> Result<plinth_config::Json, String
         return Err("invalid plugin id".into());
     }
     let dir = root.join(id);
-    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) || !dir.join("plugin.json").is_file() {
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) || !dir.join(MANIFEST_FILE).is_file() {
         return Err(format!("plugin {id} not found"));
     }
-    let manifest = super::text(&dir, "plugin.json", plinth_ext::MANIFEST_MAX_BYTES)?;
+    let manifest = super::text(&dir, MANIFEST_FILE, plinth_ext::MANIFEST_MAX_BYTES)?;
     let header = plinth_config::Json::parse_jsonc(&manifest)
         .ok_or("invalid plugin manifest")?
         .0;

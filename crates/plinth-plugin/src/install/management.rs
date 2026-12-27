@@ -26,7 +26,7 @@ pub struct Change {
 }
 
 fn stamp(dir: &Path, id: &str) -> Result<String, String> {
-    let manifest = crate::text(dir, "plugin.json", plinth_ext::MANIFEST_MAX_BYTES)?;
+    let manifest = crate::text(dir, MANIFEST_FILE, plinth_ext::MANIFEST_MAX_BYTES)?;
     fingerprint(dir, &manifest, id)
 }
 
@@ -56,7 +56,7 @@ impl Change {
         let entries = unpack_bytes(data)?;
         let manifest = entries
             .iter()
-            .find(|e| e.name == "plugin.json")
+            .find(|e| e.name == MANIFEST_FILE)
             .ok_or("missing plugin.json")?;
         let document: serde_json::Value =
             serde_json::from_slice(&manifest.bytes).map_err(|e| e.to_string())?;
@@ -205,7 +205,7 @@ pub fn backups(root: &Path) -> Vec<Backup> {
                 continue;
             }
             let path = item.path();
-            if !fs::symlink_metadata(path.join("plugin.json")).is_ok_and(|m| m.is_file()) {
+            if !fs::symlink_metadata(path.join(MANIFEST_FILE)).is_ok_and(|m| m.is_file()) {
                 continue;
             }
             let key = (time, pid, n);

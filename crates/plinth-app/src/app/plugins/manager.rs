@@ -5,6 +5,7 @@ use crate::{
     field::TextField,
     layout::{DialogPart, PluginAction},
 };
+use plinth_config::plugin::authoring::MANIFEST_FILE;
 use plinth_plugin::Change;
 use std::cell::RefCell;
 
@@ -59,7 +60,7 @@ impl App {
                 let Some(e) = self.extensions.entries.get(i) else {
                     return;
                 };
-                match plinth_ext::validate::resolve_safe_file(&e.dir, "plugin.json") {
+                match plinth_ext::validate::resolve_safe_file(&e.dir, MANIFEST_FILE) {
                     Ok(path) => self.open_file_from_settings(path),
                     Err(err) => self.package_error(&err),
                 }

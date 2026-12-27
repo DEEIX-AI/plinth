@@ -185,7 +185,8 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
     shoot(&mut app, "extension-installed");
     app.manage_plugin(Browse(Updates));
     let layout = app.extensions_layout(app.settings_layout().body);
-    assert_eq!(layout.items.len(), 1 + app.extensions.entries.len());
+    assert_eq!(app.extension_browser().view, Updates);
+    assert!(layout.items.is_empty());
     assert!(
         !layout
             .buttons
