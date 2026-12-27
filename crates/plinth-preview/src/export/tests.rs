@@ -852,3 +852,85 @@ fn body_rules_opened_with_a_blank_line_keep_fields_in_the_body() {
         }
     }
 }
+
+#[test]
+fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
+    let theme = sample_theme();
+    let style = RichStyle {
+        fg: theme.fg,
+        muted: theme.muted,
+        accent: theme.accent,
+        code_bg: theme.code_bg,
+        quote_bg: theme.quote_bg,
+        border: theme.border,
+        body_font: theme.body_font,
+        code_font: theme.code_font,
+    };
+    let source = "联系a.b+tag@host.test，或 <explicit@example.net>。\n\n见www.example.net?a=1&lang; 和 https://localhost:8080/?x=y&k=3。\n\n`hidden@site.com` [www.wrapped.test](/go) $math@mail.com$\n\n```\nwww.code.example\n```\n";
+    for autolink in [true, false] {
+        let parse_options = crate::markdown::ParseOptions {
+            autolink,
+            ..Default::default()
+        };
+        let html = render_html(
+            source,
+            "out",
+            &HtmlExportOptions {
+                title: "",
+                source_dir: None,
+                workspace_root: None,
+                inline_assets: false,
+                preserve_line_breaks: false,
+                parse_options,
+                theme: sample_theme(),
+            },
+        )
+        .html;
+        let (plain, rich) =
+            super::rich_html::render_rich_html_with_options(source, &style, parse_options);
+        assert!(plain.contains("a.b+tag@host.test"));
+        for out in [&html, &rich] {
+            for target in [
+                "mailto:a.b+tag@host.test",
+                "http://www.example.net?a=1",
+                "https://localhost:8080/?x=y&amp;k=3",
+            ] {
+                assert_eq!(
+                    out.matches(&format!("href=\"{target}\"")).count(),
+                    usize::from(autolink),
+                    "{target} {autolink}"
+                );
+            }
+            for target in ["/go", "mailto:explicit@example.net"] {
+                assert_eq!(
+                    out.matches(&format!("href=\"{target}\"")).count(),
+                    1,
+                    "{target}"
+                );
+            }
+            for bad in [
+                "http://www.code.example",
+                "http://www.wrapped.test",
+                "mailto:hidden",
+                "mailto:math",
+                "mailto:mailto:",
+            ] {
+                assert!(!out.contains(bad), "{bad}");
+            }
+        }
+    }
+}
+
+#[test]
+fn autolink_respects_existing_markup_and_literal_angle_pairs() {
+    let input = r#"<test\+word@domain.test> < https://abc.example > <a href="/note">www.nested.example</a> <https://ok.test> outside@example.test"#;
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(
+        &mut out,
+        super::html::document_events(input, Default::default()).1,
+    );
+    assert_eq!(out.matches("href=").count(), 3, "{out}");
+    assert!(out.contains("href=\"/note\">www.nested.example</a>"));
+    assert!(out.contains("mailto:outside@example.test"));
+    assert!(out.contains("href=\"https://ok.test\""));
+}

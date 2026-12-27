@@ -405,3 +405,12 @@ fn email_candidates_do_not_restart_a_url_or_rebind_at_the_link_limit() {
     assert!(inline.text[range].ends_with(email));
     assert_eq!(style.link, 0);
 }
+
+#[test]
+fn autolink_a_literal_pair_of_angles_stays_literal() {
+    for src in ["< https://abc.example >", r"<dev\+qa@email.test>"] {
+        assert!(parse(src).links_with_text().is_empty(), "{src}");
+    }
+    let doc = parse("<https://abc.example> <dev+qa@email.test>");
+    assert_eq!(doc.links_with_text().len(), 2);
+}

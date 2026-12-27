@@ -491,11 +491,10 @@ pub fn document_events(
 ) -> (Option<String>, impl Iterator<Item = Event<'_>>) {
     let (title, body) = split_front_matter(source);
     let options = options.effective();
-    let events =
-        crate::markdown::body_events_with(body, options).map(move |(event, _)| match event {
-            Event::SoftBreak if options.preserve_line_breaks => Event::HardBreak,
-            other => other,
-        });
+    let events = crate::markdown::linked_body_events(body, options).map(move |event| match event {
+        Event::SoftBreak if options.preserve_line_breaks => Event::HardBreak,
+        other => other,
+    });
     (title, events)
 }
 

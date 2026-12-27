@@ -1575,6 +1575,7 @@ fn align(align: Alignment) -> Align {
 }
 
 mod autolink;
+pub use autolink::linked_body_events;
 mod source_map;
 pub use source_map::{BlankRows, SourceMap, slug};
 use source_map::{blank_rows, locate};

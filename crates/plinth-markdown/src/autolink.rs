@@ -5,7 +5,9 @@
 //! `?!.,:*_~`、`'"` 和没配对的 `)` 不计入。遇到中日韩文字和全角标点也为止：中文里常常紧挨着
 //! 写「见 `https://x.dev`。」，句号不计入网址。
 
+mod events;
 use super::{Inline, Run, Style, is_cjk};
+pub use events::linked_body_events;
 
 /// 把 `inline` 里不在链接和行内代码中的裸网址标成链接。
 pub(super) fn autolink(inline: &mut Inline, source: &str) {
@@ -104,6 +106,14 @@ fn trim_decoded_entity(
     end
 }
 
+// 合法尖括号链接已由 Markdown 解析器处理。留在文字中的不完整语法不能
+// 因为解码了转义或去掉了前后空格，再被当作一次新的裸链接输入。
+fn literal_angles(text: &str, start: usize, end: usize) -> bool {
+    text[..start].trim_end_matches([' ', '\t']).ends_with('<')
+        && (text[start..end].ends_with('>')
+            || text[end..].trim_start_matches([' ', '\t']).starts_with('>'))
+}
+
 /// 按字节单向查找候选。前缀都是 ASCII，命中处必为字符边界。每个 `@` 最多
 /// 检查其两侧相邻片段，每个网址候选复用当前单词的标点和主机名位置。
 fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)> {
@@ -111,7 +121,9 @@ fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)>
     for i in memchr::memchr3_iter(b'h', b'w', b'@', &text.as_bytes()[from..to]) {
         let begin = from + i;
         if text.as_bytes()[begin] == b'@' {
-            if let Some(mail) = email(text, from, begin, to) {
+            if let Some(mail) = email(text, from, begin, to)
+                && !literal_angles(text, mail.0, mail.1)
+            {
                 return Some((mail.0, mail.1, Kind::Email));
             }
             continue;
@@ -132,6 +144,7 @@ fn next_link(text: &str, from: usize, to: usize) -> Option<(usize, usize, Kind)>
             };
             if let Some(end) = token.url_end(text, body)
                 && token.host_ok(text, body, end, prefix == "www.")
+                && !literal_angles(text, begin, end)
             {
                 return Some((
                     begin,
