@@ -2477,7 +2477,6 @@ dependencies = [
 name = "plinth-plugin"
 version = "0.0.0"
 dependencies = [
- "fancy-regex",
  "plinth-config",
  "plinth-ext",
  "plinth-i18n",
