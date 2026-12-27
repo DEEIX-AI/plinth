@@ -93,7 +93,7 @@ impl App {
         if changed {
             let md = &mut self.preview.markdown;
             #[cfg(test)]
-            if let (Some(state), Some(before)) = (&mut md.revisit, rule_before) {
+            if let (Some(state), Some(before)) = (&mut md.editing.revisit, rule_before) {
                 state.record_edit(before, doc.history.version());
             }
             md.slide |= effects.slide;
@@ -259,7 +259,7 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if let Some(gap) = &self.preview.markdown.quote_gap {
+        if let Some(gap) = &self.preview.markdown.editing.quote_gap {
             gap.reuse(doc, &mut plan);
         }
         let inserted = QuoteGap::inserted(&plan);
@@ -285,7 +285,7 @@ impl App {
             },
         ) {
             if let (Some(start), Some(doc)) = (inserted, self.editor.active()) {
-                self.preview.markdown.quote_gap = Some(QuoteGap {
+                self.preview.markdown.editing.quote_gap = Some(QuoteGap {
                     doc: doc.id,
                     version: doc.history.version(),
                     start,
@@ -431,7 +431,7 @@ impl App {
             return false;
         }
         let head = doc.selection.head;
-        if self.preview.markdown.typed_rule == Some((doc.id, doc.revision, head)) {
+        if self.preview.markdown.editing.typed_rule == Some((doc.id, doc.revision, head)) {
             return true;
         }
         if !mark {

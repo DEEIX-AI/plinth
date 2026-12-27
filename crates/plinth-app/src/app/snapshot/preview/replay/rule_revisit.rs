@@ -7,7 +7,7 @@ const DOWN: Action = Key(NamedKey::ArrowDown);
 const UP: Action = Key(NamedKey::ArrowUp);
 
 fn setup(app: &mut App) {
-    app.preview.markdown.revisit = Some(Default::default());
+    app.preview.markdown.editing.revisit = Some(Default::default());
     app.window.focused = true;
     app.config.ui_animations = Some(false);
 }
@@ -40,7 +40,7 @@ fn assert_selected(app: &App, prefix: &str) {
     assert_eq!(doc.selection, plinth_core::Selection::new(start, start + 3));
     assert_eq!(app.selected_rule(), Some(prefix.len()..prefix.len() + 3));
     assert!(app.active_block_selection().is_none());
-    assert!(app.preview.markdown.typed_rule.is_none());
+    assert!(app.preview.markdown.editing.typed_rule.is_none());
 }
 
 // Sample the actual framebuffer at both ends of the rule, without painting.
@@ -137,7 +137,7 @@ fn trip(
             assert_eq!(at, rule + 2);
             continue;
         }
-        assert!(app.preview.markdown.typed_rule.is_none());
+        assert!(app.preview.markdown.editing.typed_rule.is_none());
         gap(&mut app, frames);
     }
     back.apply(&mut app);
@@ -342,9 +342,9 @@ fn rule_revisit_horizontal_motion_still_edits_characters() {
             let version = app.editor.active().unwrap().history.version();
             Key(NamedKey::ArrowLeft).apply(&mut app);
             assert_eq!(with_caret(&app), format!("{prefix}--|-{suffix}"));
-            let typed = app.preview.markdown.typed_rule;
+            let typed = app.preview.markdown.editing.typed_rule;
             gap(&mut app, frames);
-            assert_eq!(app.preview.markdown.typed_rule, typed);
+            assert_eq!(app.preview.markdown.editing.typed_rule, typed);
             Key(NamedKey::ArrowRight).apply(&mut app);
             assert_eq!(app.editor.active().unwrap().history.version(), version);
             assert!(app.selected_rule().is_none());

@@ -667,6 +667,7 @@ impl App {
             return;
         };
         let source = self.editor.panes.focused;
+        let previous_document = self.editor.active().map(|doc| doc.id);
         let previous = self.active_save_target().map(|doc| doc.id);
         self.settle_editor_glide();
         self.tabs.marked.clear();
@@ -711,6 +712,7 @@ impl App {
         if let Some(index) = self.editor.index_of(shown) {
             self.activate_tab(index);
         }
+        self.finish_document_switch(previous_document);
         self.save_after_pane_change(previous);
         self.focus = Focus::Editor;
         self.relayout();

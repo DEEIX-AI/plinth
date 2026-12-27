@@ -62,3 +62,6 @@ fn a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can() {
     assert_eq!(app.draft_heading_start(), None);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod switches;
+mod transitions;

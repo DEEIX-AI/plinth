@@ -812,7 +812,8 @@ impl App {
         #[cfg(test)]
         self.finish_rule_command(undo_from);
         if rule_input && let Some(doc) = self.editor.active() {
-            self.preview.markdown.typed_rule = Some((doc.id, doc.revision, doc.selection.head));
+            self.preview.markdown.editing.typed_rule =
+                Some((doc.id, doc.revision, doc.selection.head));
         }
         self.heading_after_edit(draft);
         if let Some(version) = task {

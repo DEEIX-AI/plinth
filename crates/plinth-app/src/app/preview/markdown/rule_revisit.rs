@@ -52,7 +52,7 @@ impl App {
             return;
         };
         let md = &self.preview.markdown;
-        if md.revisit.is_none() || doc.has_cursors() {
+        if md.editing.revisit.is_none() || doc.has_cursors() {
             return;
         }
         if !doc.selection.is_empty() {
@@ -85,6 +85,7 @@ impl App {
             return;
         }
         if md
+            .editing
             .typed_rule
             .is_none_or(|(id, rev, _)| (id, rev) != (doc.id, doc.revision))
         {
@@ -156,7 +157,7 @@ impl App {
         let md = &self.preview.markdown;
         if md.is_checked(doc)
             || !self.markdown_live()
-            || md.typed_rule != Some((doc.id, doc.revision, head))
+            || md.editing.typed_rule != Some((doc.id, doc.revision, head))
         {
             return None;
         }
@@ -273,7 +274,7 @@ impl App {
     }
 
     fn selected_rule_identity(&self) -> Option<&Rule> {
-        let Phase::Selected(rule) = &self.preview.markdown.revisit.as_ref()?.phase else {
+        let Phase::Selected(rule) = &self.preview.markdown.editing.revisit.as_ref()?.phase else {
             return None;
         };
         (self.editor.active()?.selection == rule.selection && self.current_rule(rule))
@@ -310,7 +311,7 @@ impl App {
     // the selection and the goal column. A frame never advances this state.
     pub(super) fn rule_move(&mut self, proposed: usize, down: bool) -> Option<Selection> {
         let doc = self.editor.active()?;
-        let phase = &self.preview.markdown.revisit.as_ref()?.phase;
+        let phase = &self.preview.markdown.editing.revisit.as_ref()?.phase;
         let from = doc.selection.head;
         let departure = match phase {
             Phase::Selected(_) => Some(self.selected_rule_identity()?.clone()),
@@ -327,8 +328,8 @@ impl App {
         if rope.char_to_line(from) == rope.char_to_line(to) {
             return None;
         }
-        let previous = std::mem::take(&mut self.preview.markdown.revisit.as_mut()?.phase);
-        self.preview.markdown.typed_rule = None;
+        let previous = std::mem::take(&mut self.preview.markdown.editing.revisit.as_mut()?.phase);
+        self.preview.markdown.editing.typed_rule = None;
         // The departure belongs to the rule, not the intermediate caret.
         // Check the return before recording departure from an adjacent rule.
         let away = match previous {
@@ -354,11 +355,11 @@ impl App {
             && ((rule.selection.anchor..=rule.selection.head).contains(&to) || crossed(rule))
         {
             let selection = rule.selection;
-            self.preview.markdown.revisit.as_mut()?.phase = Phase::Selected(rule.clone());
+            self.preview.markdown.editing.revisit.as_mut()?.phase = Phase::Selected(rule.clone());
             return Some(selection);
         }
         if let Some(rule) = departure.or(away) {
-            self.preview.markdown.revisit.as_mut()?.phase = Phase::Away(rule);
+            self.preview.markdown.editing.revisit.as_mut()?.phase = Phase::Away(rule);
         }
         (to != proposed).then(|| Selection::point(to))
     }
@@ -394,7 +395,7 @@ impl Revisit {
 
 impl App {
     pub(in crate::app) fn clear_rule_target(&mut self) {
-        if let Some(state) = self.preview.markdown.revisit.as_mut() {
+        if let Some(state) = self.preview.markdown.editing.revisit.as_mut() {
             state.phase = Phase::Idle;
         }
     }
@@ -405,7 +406,7 @@ impl App {
     }
 
     pub(in crate::app) fn finish_rule_command(&mut self, undo_from: Option<u64>) {
-        let Some(state) = self.preview.markdown.revisit.as_mut() else {
+        let Some(state) = self.preview.markdown.editing.revisit.as_mut() else {
             return;
         };
         let Some(doc) = self.editor.active() else {
@@ -448,6 +449,7 @@ impl App {
         let Some(trial) = self
             .preview
             .markdown
+            .editing
             .revisit
             .as_ref()
             .and_then(|state| state.trial)

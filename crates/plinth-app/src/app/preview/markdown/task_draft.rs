@@ -76,13 +76,13 @@ impl App {
         }
         let version = doc.history.version();
         if task.len == 3 {
-            self.preview.markdown.task_draft = Some(TaskDraft {
+            self.preview.markdown.editing.task_draft = Some(TaskDraft {
                 doc: doc.id,
                 start,
                 pending: Some(version),
                 confirmed: None,
             });
-        } else if let Some(draft) = self.preview.markdown.task_draft.as_mut()
+        } else if let Some(draft) = self.preview.markdown.editing.task_draft.as_mut()
             && draft.doc == doc.id
             && draft.start == start
             && draft.pending == Some(previous)
@@ -93,7 +93,7 @@ impl App {
     }
 
     pub(super) fn pending_task(&self) -> Option<RangeInclusive<usize>> {
-        let draft = self.preview.markdown.task_draft?;
+        let draft = self.preview.markdown.editing.task_draft?;
         let doc = self.editor.active()?;
         (draft.doc == doc.id && draft.pending == Some(doc.history.version()))
             .then_some(draft.start..=draft.start + 3)
@@ -148,7 +148,7 @@ impl App {
         {
             return;
         }
-        self.preview.markdown.task_draft = Some(TaskDraft {
+        self.preview.markdown.editing.task_draft = Some(TaskDraft {
             doc: doc.id,
             start: rope.char_to_byte(head - 4),
             pending: None,
@@ -157,7 +157,7 @@ impl App {
     }
 
     pub(super) fn retract_just_confirmed_task(&self) -> Option<EditPlan> {
-        let draft = self.preview.markdown.task_draft?;
+        let draft = self.preview.markdown.editing.task_draft?;
         let doc = self.editor.active()?;
         if draft.doc != doc.id
             || draft.confirmed != Some(doc.history.version())

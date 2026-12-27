@@ -73,7 +73,7 @@ impl HeadingDraft {
 
 impl App {
     pub(crate) fn draft_heading_start(&self) -> Option<usize> {
-        let draft = self.preview.markdown.heading_draft?;
+        let draft = self.preview.markdown.editing.heading_draft?;
         let doc = self.editor.active()?;
         if !draft.current(doc) || !self.markdown_live() || self.markdown_hide_syntax() {
             return None;
@@ -98,7 +98,7 @@ impl App {
         let hash = insertion.is_some_and(|s| s.starts_with('#'));
         let starts_heading = insertion
             .is_some_and(|s| (hash || s.starts_with([' ', '\t'])) && !s.contains(['\n', '\r']));
-        if (!starts_heading && self.preview.markdown.heading_draft.is_none())
+        if (!starts_heading && self.preview.markdown.editing.heading_draft.is_none())
             || !self.markdown_live()
             || self.markdown_hide_syntax()
         {
@@ -113,6 +113,7 @@ impl App {
         if let Some(draft) = self
             .preview
             .markdown
+            .editing
             .heading_draft
             .filter(|d| d.current(doc))
             && (draft.on_row(rope, at) || (at > draft.start && draft.empty(rope) && !hash))
@@ -157,18 +158,18 @@ impl App {
         if draft.first == 0 {
             draft.first = draft.last;
         }
-        self.preview.markdown.heading_draft = Some(draft);
+        self.preview.markdown.editing.heading_draft = Some(draft);
     }
 
     /// 导航不写历史。按实际落点确认一次，同段折行和扩展选区不改变排版。
     pub(in crate::app) fn confirm_heading_if_left(&mut self) {
-        if let Some(draft) = self.preview.markdown.heading_draft
+        if let Some(draft) = self.preview.markdown.editing.heading_draft
             && let Some(doc) = self.editor.active()
             && draft.current(doc)
             && let Some(rope) = doc.text().rope()
             && draft.left(doc, rope, self.virtual_tail_active())
         {
-            self.preview.markdown.heading_draft = None;
+            self.preview.markdown.editing.heading_draft = None;
         }
     }
 

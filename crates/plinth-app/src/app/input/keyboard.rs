@@ -77,6 +77,10 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
+        if event.text.as_deref().is_some_and(|s| !s.is_empty()) && self.pointer.modifiers.is_empty()
+        {
+            self.ime.cancelled_document = false;
+        }
         let m = self.pointer.modifiers;
         let cmd = if cfg!(target_os = "macos") {
             m.super_key()
@@ -1510,6 +1514,18 @@ impl App {
     /// 编辑区或输入框。文档里只有 `Commit` 进入编辑命令和撤销历史；组字不是文件内容。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
         self.motion.caret_glide = None;
+        if self.ime.cancelled_document {
+            match &ime {
+                Ime::Preedit(text, _) if text.is_empty() => return,
+                Ime::Commit(_) => {
+                    self.ime.cancelled_document = false;
+                    return;
+                }
+                Ime::Enabled | Ime::Disabled | Ime::Preedit(..) => {
+                    self.ime.cancelled_document = false;
+                }
+            }
+        }
         if self.popup_ime(&ime) {
             return;
         }
@@ -1561,6 +1577,24 @@ impl App {
         }
 
         self.request_redraw();
+    }
+
+    /// Only abandon the editor composition. A find box or palette can stay
+    /// focused while the active document changes under it.
+    pub(in crate::app) fn cancel_document_composition(&mut self) {
+        if !self.ime.preedit.is_empty() {
+            self.ime.preedit.clear();
+            self.ime.cancelled_document = true;
+            if let Some(window) = &self.window.handle {
+                window.set_ime_allowed(false);
+                self.ime.allowed = Some(false);
+            }
+        }
+        if self.ime.field_preedit.is_empty() {
+            self.ime.preedit_cursor = None;
+            self.ime.cursor = None;
+            self.ime.last_area = None;
+        }
     }
 
     /// 输入法正在组字的文字，只在焦点位于 `focus` 时返回。

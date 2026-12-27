@@ -559,10 +559,14 @@ impl App {
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
-        self.preview.markdown.session.live.leave_doc_mode(doc.id);
         if old == mode || doc.preview_kind() != Some(PreviewKind::Markdown) {
             return None;
         }
+        self.preview.markdown.session.live.leave_doc_mode(doc.id);
+        self.preview.markdown.editing.leave();
+        self.cancel_document_composition();
+        let doc = self.editor.active_mut()?;
+        doc.history.seal();
         if mode == PreviewMode::Preview {
             self.preview.markdown.align = Some(doc.id);
             return None;

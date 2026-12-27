@@ -8,7 +8,7 @@ const SEVEN: Action = Character("7", KeyCode::Digit7);
 fn selected(prefix: &str, suffix: &str, trial: Trial) -> (App, PathBuf) {
     let (mut app, dir) =
         live_editing_doc("md-rule-trial", &format!("{prefix}{suffix}"), prefix, setup);
-    app.preview.markdown.revisit.as_mut().unwrap().trial = Some(trial);
+    app.preview.markdown.editing.revisit.as_mut().unwrap().trial = Some(trial);
     for _ in 0..3 {
         DASH.apply(&mut app);
         settle(&mut app);
@@ -183,7 +183,7 @@ fn rule_revisit_manual_selection_and_other_documents_are_not_objects() {
     app.start_live_editing();
     settle(&mut app);
     assert_ne!(app.editor.active().unwrap().id, id);
-    app.preview.markdown.revisit.as_mut().unwrap().trial = Some(Trial::KeepBelow);
+    app.preview.markdown.editing.revisit.as_mut().unwrap().trial = Some(Trial::KeepBelow);
     app.select(range.anchor, range.head);
     assert!(app.selected_rule().is_none());
     SEVEN.apply(&mut app);
@@ -206,7 +206,7 @@ fn rule_revisit_same_history_numbers_in_two_tabs_do_not_share_an_object() {
     UP.apply(&mut app);
     assert_selected(&app, "前文\n\n");
     let range = app.editor.active().unwrap().selection;
-    app.preview.markdown.revisit.as_mut().unwrap().trial = Some(Trial::Replace);
+    app.preview.markdown.editing.revisit.as_mut().unwrap().trial = Some(Trial::Replace);
     SEVEN.apply(&mut app);
     let version = app.editor.active().unwrap().history.version();
     app.open_path(&other);

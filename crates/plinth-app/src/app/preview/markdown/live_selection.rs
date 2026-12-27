@@ -38,18 +38,18 @@ impl App {
             return self.live_leaf_at(at);
         }
         let mut leaf = self.live_leaf_at(caret);
-        if let Some(typed) = preview.typed_rule {
+        if let Some(typed) = preview.editing.typed_rule {
             if !selecting && typed == (doc.id, doc.revision, doc.selection.head) {
                 if let Some(l) = &mut leaf {
                     l.typing_rule = true;
                 }
             } else {
                 #[cfg(test)]
-                let clear = preview.revisit.is_none();
+                let clear = preview.editing.revisit.is_none();
                 #[cfg(not(test))]
                 let clear = true;
                 if clear {
-                    self.preview.markdown.typed_rule = None;
+                    self.preview.markdown.editing.typed_rule = None;
                 }
             }
         }

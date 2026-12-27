@@ -101,6 +101,8 @@ use winit::window::ResizeDirection;
 pub struct ImeState {
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
+    /// 上一篇文档组字期间切走了。忽略该会话晚到的提交，直到新的输入或输入法边界。
+    pub(in crate::app) cancelled_document: bool,
     /// 输入框中输入法正在组字的文字。
     pub field_preedit: String,
     /// 组字串中光标的 UTF-8 字节位置。
