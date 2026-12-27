@@ -14,11 +14,17 @@ list_quick_tests() {
     "${quick[@]}" -- --list "$@" "${filters[@]}" | sed -n 's/^\(.*\): test$/::\1/p' | LC_ALL=C sort
 }
 
+# 两个入口使用同一份可执行清单，排除已忽略项。
+runnable_tests() {
+    local listed ignored
+    listed=$(list_quick_tests) || return 1
+    ignored=$(list_quick_tests --ignored) || return 1
+    LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$ignored")
+}
+
 require_quick_groups() {
-    local listed ignored runnable filter missing=0
-    listed=$(list_quick_tests)
-    ignored=$(list_quick_tests --ignored)
-    runnable=$(LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$ignored"))
+    local runnable filter missing=0
+    runnable=$(runnable_tests)
     for filter in "${groups[@]}"; do
         # libtest 按字面子串匹配，不按正则或通配符匹配。
         if [[ -z "$filter" || "$runnable" != *"$filter"* ]]; then
@@ -26,12 +32,18 @@ require_quick_groups() {
             missing=1
         fi
     done
+    resolve_chart_cases "${required_cases[*]}" 0 <<< "$runnable" || missing=1
+    return "$missing"
+}
+
+resolve_chart_cases() {
     # 一次统计模块路径后缀。同前缀变体不能代替原用例，重名的图谱项要补模块路径。
-    LC_ALL=C awk -v required="${required_cases[*]}" -v guide="${chart_cases//$'\n'/ }" '
+    LC_ALL=C awk -v required="$1" -v emit="$2" -v guide="${chart_cases//$'\n'/ }" '
         {
             # --list 输出的每行已补 :: 前缀。跳过它再按模块逐层缩短。
             sub(/^::/, "")
-            do { count[$0]++ } while (sub(/^[^:]+::/, ""))
+            full = $0
+            do { count[$0]++; path[$0] = full } while (sub(/^[^:]+::/, ""))
         }
         END {
             n = split(required, cases, " ")
@@ -46,12 +58,59 @@ require_quick_groups() {
                 failed = 1
             }
             if (failed) exit 1
-        }' <<< "$runnable" || missing=1
-    return "$missing"
+            if (emit) for (i = 1; i <= n; i++) {
+                name = path[cases[i]]
+                if (!printed[name]++) print name
+            }
+        }'
 }
 
-if [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; then
-    quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
+quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
+
+chart() {
+    LC_ALL=C awk "$@" -f xtask/scripts/markdown-interactions.awk docs/zh-CN/markdown-interactions.md
+}
+
+# 主题可以只覆盖一个包。按完整测试名逐个核对结果，不要求无关包也有命中。
+run_topics() {
+    local topic runnable selected name
+    for topic in "$@"; do
+        if ! [[ $topic =~ ^[a-zA-Z][a-zA-Z0-9_]*$ ]]; then
+            printf 'Invalid interaction topic "%s". Use --topics.\n' "$topic" >&2
+            return 2
+        fi
+    done
+    chart_cases=$(chart -v topics="$*")
+    [[ -n "$chart_cases" ]] || return 1
+    filters=()
+    while IFS= read -r name; do filters+=("$name"); done <<< "$chart_cases"
+    runnable=$(runnable_tests)
+    selected=$(resolve_chart_cases "" 1 <<< "$runnable")
+    [[ -n "$selected" ]] || return 1
+    filters=()
+    while IFS= read -r name; do filters+=("$name"); done <<< "$selected"
+    "${quick[@]}" -- --exact --format pretty --color never "${filters[@]}" |
+        LC_ALL=C awk -v selected="${filters[*]}" '
+            BEGIN { n = split(selected, cases, " ") }
+            /^test [a-zA-Z0-9_:]+ \.\.\. ok$/ { passed[$2]++ }
+            /^running 0 tests$/ || /^test result: ok\. 0 passed/ || /^$/ { next }
+            { print }
+            END {
+                for (i = 1; i <= n; i++) if (passed[cases[i]] != 1) {
+                    printf "Expected one passing test for %s.\n", cases[i] > "/dev/stderr"
+                    failed = 1
+                }
+                if (failed) exit 1
+            }'
+    printf 'Verified %d interaction tests.\n' "${#filters[@]}"
+}
+
+if [[ $# == 1 && $1 == --topics ]]; then
+    chart -v list=1
+elif [[ $# -ge 2 && $1 == --topic ]]; then
+    shift
+    run_topics "$@"
+elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; then
     # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
     required_cases=(
         markdown_interaction_diagrams_render_at_two_widths
@@ -135,7 +194,7 @@ if [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; th
         list_indent_ navigation_window_ image_source_window_ ordinary_typing_without_parse
         bare_heading_marks_ body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )
-    chart_cases=$(LC_ALL=C awk -f xtask/scripts/markdown-interactions.awk docs/zh-CN/markdown-interactions.md)
+    chart_cases=$(chart)
     filters=("${groups[@]}")
     while IFS= read -r name; do
         filters+=("$name")
@@ -163,6 +222,6 @@ elif [[ $# == 1 && $1 == --latency ]]; then
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
     exit 2
 fi

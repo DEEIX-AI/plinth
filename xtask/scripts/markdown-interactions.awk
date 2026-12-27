@@ -3,6 +3,8 @@
 # run immediately. Raise the floor when they become part of the contract.
 BEGIN {
     FS = "[|]"
+    requested = split(toupper(topics), names_by_id, " ")
+    for (i = 1; i <= requested; i++) want[names_by_id[i]] = 1
     n = split("HR=7 HRKEY=5 TASK=6 CHECK=5 HEAD=7 ITEM=5 NEST=5 BOUNDARY=4 PASTE=5 QUOTE=6 SPACE=5 PARA=9 INLINE=4 LINK=10 FENCE=6 MATH=4 TABLE=11 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=7 SELECT=6 COPY=5 IME=17 POPOVER=7 NAV=7 FRAME=11 MENU=5 UNDO=4 MODE=9 VIEW=4 LONG=7 TRACE=6", items, " ")
     for (i = 1; i <= n; i++) {
         split(items[i], pair, "=")
@@ -17,12 +19,14 @@ function finish() {
     if (!id) return
     if (diagram != 1 || inside || !arrow) fail("Expected one Mermaid diagram with a transition")
     if (table != 2 || !rows || rows < minimum[id]) fail("Missing interaction cases")
+    if (list) printf "%-10s %3d  %s\n", id, rows, title
 }
 { sub(/\r$/, "") }
 /^## / {
     finish()
     split($0, fields, " ")
     id = fields[2]
+    title = substr($0, length(id) + 5)
     if (id !~ /^[A-Z][A-Z0-9_]*$/ || seen[id]++) fail("Invalid or duplicate section")
     diagram = inside = arrow = table = rows = 0
     next
@@ -41,10 +45,14 @@ inside { if (/-->/) arrow++; next }
     }
     name = substr($4, 3, length($4) - 4)
     if (!cases[id, name]++) rows++
-    if (!names[name]++) print name
+    if (!list && (!requested || want[id]) && !names[name]++) print name
 }
 END {
     finish()
     for (id in minimum) if (!seen[id]) fail("Missing interaction section")
+    for (topic in want) if (!seen[topic]) {
+        printf "Unknown interaction topic: %s. Use --topics.\n", topic > "/dev/stderr"
+        failed = 1
+    }
     if (failed) exit 1
 }

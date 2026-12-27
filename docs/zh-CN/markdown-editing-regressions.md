@@ -6,7 +6,12 @@
 
 ## 快速复现
 
+想查一条规则可以先用 `--topics` 看编号和用例数。`--topic` 接受一个或多个编号，不区分大小写，合并后每个用例只跑一次。只查按键重访、覆盖和撤销时，选 `HR HRKEY UNDO`。排查滚动和行间跳动时，选 `VIEW NAV FRAME`。命令会列出完整测试名，拒绝未知编号、歧义、被忽略的用例和漏跑。修改共享逻辑后再跑 `--quick`。
+
 ```sh
+cargo xtask markdown --topics
+cargo xtask markdown --topic HR HRKEY UNDO
+cargo xtask markdown --topic VIEW NAV FRAME
 cargo xtask markdown --quick
 cargo test --locked -p plinth-app --lib preview::replay::headings:: -- --nocapture
 cargo test --locked -p plinth-app --lib preview::replay::containers::quote_depth_and_siblings_survive_replacing_an_empty_item -- --nocapture

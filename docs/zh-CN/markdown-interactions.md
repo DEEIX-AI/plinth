@@ -5,7 +5,7 @@
 **找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
 
 - `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
-- 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。`cargo xtask markdown --quick` 会核对并执行这些用例。也可以从仓库根目录运行 `cargo test --locked -p plinth-app --lib divider_selection_is_editable_without_test_switches`。
+- 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。在仓库根目录用 `cargo xtask markdown --topics` 查编号，用 `cargo xtask markdown --topic HR HRKEY` 只测选中的两张图。`cargo xtask markdown --quick` 核对并执行全部图谱用例和相关回放。详见[写作回归](markdown-editing-regressions.md)。
 - D02 的方向键重访和 D13 的项内标题分别采用已选方案。其他操作记录这个开发分支的行为。与 Typora 相同或不同都要能说出理由。外部应用的观察单独记录，不能拿来推断它的源码。
 - 图和文字说明预期。测试直接检查字节、选区、历史或像素，期望值独立写在测试里。改产品规则时同时更新示例和断言。末尾有维护方法。
 

@@ -363,6 +363,59 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("replay_one", result.stdout)
 
+    def test_topics_list_is_derived_from_the_guide_and_needs_no_build(self):
+        result = self.check_script("compile_error!(\"unexpected build\");", "--topics")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        topics = re.findall(r"^## ([A-Z][A-Z0-9_]*) ", self.guide, re.M)
+        self.assertEqual([line.split()[0] for line in result.stdout.splitlines() if line.strip()], topics)
+        self.assertFalse(self.probe.exists())
+
+    def test_topic_runs_exactly_the_cases_on_the_selected_diagrams(self):
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        lib.write_text(self.editor_source + "\n#[test] fn chart_case_0_other() { panic!() }")
+        result = self.check_script(LIBS["plinth-app"], "--topic", "HR", "head", "HR")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        expected = []
+        for section in re.split(r"^## ", self.guide, flags=re.M)[1:]:
+            if section.split()[0] in {"HR", "HEAD"}:
+                expected.extend(re.findall(r"`(chart_case_\d+)`", section))
+        actual = re.findall(r"^test (chart_case_\d+) \.\.\. ok$", result.stdout, re.M)
+        self.assertCountEqual(expected, actual)
+        self.assertTrue(self.probe.exists())
+        self.assertFalse((self.app / "ran-edit").exists())
+        self.assertFalse((self.app.parent / "plinth-preview/ran-export").exists())
+
+    def test_topic_rejects_unknown_names_and_does_not_fall_back_to_all(self):
+        for args in [(), ("?",), ("HR", "MISSING"), ("--ignored",), ("",)]:
+            with self.subTest(args=args):
+                result = self.check_script(LIBS["plinth-app"], "--topic", *args)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertFalse(self.probe.exists())
+                self.assertFalse((self.app / "ran-edit").exists())
+
+    def test_topic_rejects_ignored_or_ambiguous_cases_before_running(self):
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        source = self.editor_source.replace("fn chart_case_1()", "#[ignore] fn chart_case_1()")
+        lib.write_text(source + "\nmod another { #[test] fn chart_case_2() {} }")
+        result = self.check_script(LIBS["plinth-app"], "--topic", "HR")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"chart_case_1" is missing or ignored', result.stdout)
+        self.assertIn('"chart_case_2" is ambiguous', result.stdout)
+        self.assertFalse(self.probe.exists())
+
+    def test_topic_failure_is_not_masked_by_another_success(self):
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        mutated = self.editor_source.replace("fn chart_case_1() {", "fn chart_case_1() { panic!();")
+        self.assertNotEqual(mutated, self.editor_source)
+        lib.write_text(mutated)
+        result = self.check_script(LIBS["plinth-app"], "--topic", "HR")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("chart_case_1", result.stdout)
+        self.assertIn("FAILED", result.stdout)
+
     def test_replay_targets_one_test_and_passes_the_exact_case(self):
         source = LIBS["plinth-app"].replace(
             "fn generated_edit_paths()",
