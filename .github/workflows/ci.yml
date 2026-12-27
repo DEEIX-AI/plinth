@@ -110,7 +110,8 @@ jobs:
             ':!*.md' ':!.github/ISSUE_TEMPLATE/')"
           if [[ -z "${code}" ]]; then
             code="$(git diff --no-renames --name-only "${BASE}...${HEAD}" -- \
-              crates/ testdata/ docs/changelog/ docs/zh-CN/markdown-interactions.md)"
+              crates/ testdata/ docs/changelog/ docs/zh-CN/markdown-interactions.md \
+              docs/zh-CN/markdown-editing-regressions.md)"
           fi
           has_code=$([[ -n "${code}" || "$HAS_FULL_LABEL" == true ]] && echo true || echo false)
           echo "code=${has_code}" >> "$GITHUB_OUTPUT"

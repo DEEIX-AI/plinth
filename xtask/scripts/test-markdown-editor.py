@@ -20,6 +20,13 @@ LIBS = {
                 #[test] fn hard_break() { std::fs::File::create_new("ran-boundary").unwrap(); }
             }
             mod replay {
+                mod examples {
+                    #[test] fn writing_examples_match_every_step() {
+                        if let Some(path) = std::env::var_os("PLINTH_MARKDOWN_CASE") {
+                            std::fs::write("ran-case", std::fs::read(path).unwrap()).unwrap();
+                        }
+                    }
+                }
                 mod paths {
                     #[test] fn generated_edit_paths() {
                         if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
@@ -203,7 +210,7 @@ class MarkdownCheckTests(unittest.TestCase):
         self.probe.unlink(missing_ok=True)
         (self.app / "src/lib.rs").write_text(source)
         (self.app.parent / "plinth-preview/ran-export").unlink(missing_ok=True)
-        for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new", "ran-path"):
+        for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new", "ran-path", "ran-case"):
             (self.app / marker).unlink(missing_ok=True)
         return subprocess.run(
             ["bash", str(self.script), mode, *args], cwd=self.app, env=self.env,
@@ -415,6 +422,38 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("chart_case_1", result.stdout)
         self.assertIn("FAILED", result.stdout)
+
+    def test_case_reads_only_the_explicit_file_and_uses_the_invocation_directory(self):
+        source = LIBS["plinth-app"].replace(
+            "fn writing_examples_match_every_step()",
+            "fn writing_examples_match_every_step_extra() { panic!() } "
+            "#[test] fn writing_examples_match_every_step()",
+        )
+        name = "操作例 $(touch should-not-run).md"
+        fixture = self.app / name
+        fixture.write_text("嵌套和粘贴", encoding="utf-8")
+        for path in (name, str(fixture)):
+            result = self.check_script(source, "--case", path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual((self.app / "ran-case").read_bytes(), fixture.read_bytes())
+            self.assertFalse((self.app / "ran-edit").exists())
+            self.assertFalse((self.app / "should-not-run").exists())
+            self.assertFalse((self.app.parent / "should-not-run").exists())
+
+    def test_case_cannot_fall_back_to_builtin_examples(self):
+        source = LIBS["plinth-app"]
+        for args in [(), ("missing.md",), (".",), ("",), ("Cargo.toml", "other.md")]:
+            result = self.check_script(source, "--case", *args)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertFalse((self.app / "ran-case").exists())
+        ignored = source.replace("fn writing_examples_match_every_step()", "#[ignore] fn writing_examples_match_every_step()")
+        result = self.check_script(ignored, "--case", "Cargo.toml")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("No matching tests", result.stdout)
+        source = source.replace("fn writing_examples_match_every_step()", "fn renamed()")
+        result = self.check_script(source, "--case", "Cargo.toml")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("No matching tests", result.stdout)
 
     def test_replay_targets_one_test_and_passes_the_exact_case(self):
         source = LIBS["plinth-app"].replace(

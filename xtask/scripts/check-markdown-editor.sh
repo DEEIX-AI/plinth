@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 # Markdown 实时预览与编辑器的本地回归。支持从任意目录调用。
 set -euo pipefail
+invocation_dir=$PWD
+unset PLINTH_MARKDOWN_CASE PLINTH_MARKDOWN_REPLAY
 cd "$(dirname "$0")/../.."
 
 # 保留执行时的检查。即使一项都没跑，cargo test 也会成功退出。
 require_tests() {
     awk '{print} /^running [0-9]+ tests?$/ {seen=1; if ($2 == 0) empty=1}
          END {if (!seen || empty) {print "No matching tests. Check the test filters." > "/dev/stderr"; exit 1}}'
+}
+
+# libtest 对单个被忽略的用例也会成功返回。按实际通过数收尾。
+run_one_replay() {
+    cargo test --locked --quiet --lib -p plinth-app -- "app::snapshot::preview::replay::$1" \
+        --exact --nocapture --test-threads=1 |
+        awk '{print} /^test result: ok\. 1 passed; 0 failed; 0 ignored;/ {passed++}
+             /^test result: FAILED/ {failed=1}
+             END {if (failed) exit 1; if (passed != 1) {print "No matching tests passed. Check the replay name." > "/dev/stderr"; exit 1}}'
 }
 
 # --list 也会列出被忽略的用例。两次列举和正式执行使用相同的包、目标与过滤条件。
@@ -114,6 +125,8 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
     # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
     required_cases=(
         markdown_interaction_diagrams_render_at_two_widths
+        preview::replay::examples::writing_examples_match_every_step
+        preview::replay::paths::generated_edit_paths
         bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
@@ -208,20 +221,26 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
     elif [[ $1 == --quick ]]; then
         "${quick[@]}" -- "${filters[@]}" | require_tests
     fi
+elif [[ $# == 2 && $1 == --case ]]; then
+    input=$2
+    if [[ $input != /* ]]; then input="$invocation_dir/$input"; fi
+    if [[ ! -f "$input" ]]; then
+        echo "Expected --case FILE.md with an existing file." >&2
+        exit 2
+    fi
+    PLINTH_MARKDOWN_CASE="$input" run_one_replay examples::writing_examples_match_every_step
 elif [[ ( $# == 4 || $# == 5 ) && $1 == --replay ]]; then
     count=${5-1}
     if ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
         echo "Expected --replay SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
         exit 2
     fi
-    PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count" cargo test --locked --quiet --lib -p plinth-app -- \
-        app::snapshot::preview::replay::paths::generated_edit_paths \
-        --exact --nocapture --test-threads=1 | require_tests
+    PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count" run_one_replay paths::generated_edit_paths
 elif [[ $# == 1 && $1 == --latency ]]; then
     cargo test --locked --quiet --release --lib -p plinth-app -- \
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
     exit 2
 fi

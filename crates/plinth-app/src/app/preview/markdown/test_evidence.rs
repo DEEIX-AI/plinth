@@ -21,6 +21,32 @@ pub(in crate::app) struct EditEvidence {
     tail: bool,
 }
 
+#[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(in crate::app) enum TaskStage {
+    None,
+    Pending,
+    Confirmed,
+}
+
+impl EditEvidence {
+    pub(in crate::app) fn task_stage(&self) -> TaskStage {
+        match self.task {
+            Some(TaskDraft::Pending(_)) => TaskStage::Pending,
+            Some(TaskDraft::Confirmed(_)) => TaskStage::Confirmed,
+            None => TaskStage::None,
+        }
+    }
+
+    pub(in crate::app) fn rule_selected(&self) -> bool {
+        self.rule.is_some()
+    }
+
+    pub(in crate::app) fn drafting_heading(&self) -> bool {
+        self.heading.is_some()
+    }
+}
+
 impl App {
     pub(in crate::app) fn edit_evidence(&self) -> EditEvidence {
         let doc = self.editor.active().expect("回放需要活动文档");

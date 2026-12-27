@@ -5,7 +5,7 @@ use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
-    Input(Option<Action>, Vec<&'static str>),
+    Input(Vec<&'static str>),
     AcrossSchedules(&'static str),
     Rebuild(&'static str),
 }
@@ -25,7 +25,7 @@ impl Drift {
         }
     }
 
-    fn between(a: &Replay, b: &Replay, ops: &[Action]) -> Option<Self> {
+    fn between(a: &Replay, b: &Replay, ops: &[ReplayAction<'_>]) -> Option<Self> {
         assert_eq!(a.states.len(), b.states.len());
         for (i, (x, y)) in a.states.iter().zip(&b.states).enumerate() {
             let fields = [
@@ -37,7 +37,6 @@ impl Drift {
             if fields.contains(&true) {
                 return Some(Self {
                     kind: Kind::Input(
-                        ops.get(i).copied(),
                         ["原文", "选区", "段首", "编辑经历"]
                             .into_iter()
                             .zip(fields)
@@ -64,20 +63,24 @@ impl Drift {
             .map_or_else(|| "稳定后".into(), |i| format!("step={i}"))
     }
 
+    fn action<'a>(&self, ops: &[ReplayAction<'a>]) -> Option<ReplayAction<'a>> {
+        self.step.map(|i| ops[i - 1])
+    }
+
     /// 仅诊断阶段接住候选路径的断言失败。主路径的断言仍直接传播，原失败始终会报告。
-    fn reduce(
+    fn reduce<'input>(
         &self,
-        actions: &[Action],
-        replay: impl Fn(&[Action]) -> Option<Self>,
-    ) -> (Vec<Action>, Option<Self>) {
+        actions: &[ReplayAction<'input>],
+        replay: impl Fn(&[ReplayAction<'_>]) -> Option<Self>,
+    ) -> (Vec<ReplayAction<'input>>, Option<Self>) {
         let mut detail = None;
-        let mut matches = |candidate: &[Action]| {
+        let mut matches = |candidate: &[ReplayAction<'_>]| {
             let Ok(Some(next)) =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay(candidate)))
             else {
                 return false;
             };
-            if next.kind != self.kind {
+            if next.kind != self.kind || next.action(candidate) != self.action(actions) {
                 return false;
             }
             detail = Some(next);
@@ -95,12 +98,13 @@ impl Drift {
         self,
         name: &str,
         schedule: Schedule,
-        actions: &[Action],
-        replay: impl Fn(&[Action]) -> Option<Self>,
+        actions: &[ReplayAction<'_>],
+        replay: impl Fn(&[ReplayAction<'_>]) -> Option<Self>,
     ) -> ! {
         let label = format!(
-            "{name} {schedule:?} {} cause={:?}",
+            "{name} {schedule:?} {} action={:?} cause={:?}",
             self.location(),
+            self.action(actions),
             self.kind
         );
         eprintln!("{label}\n{}", self.detail);
@@ -114,14 +118,24 @@ impl Drift {
     }
 }
 
-pub(super) fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
-    let attempt = |ops: &[Action]| play(source, anchor, ops, schedule);
+pub(super) fn run(
+    source: &str,
+    anchor: &str,
+    actions: &[ReplayAction<'_>],
+    schedule: Schedule,
+) -> Replay {
+    let attempt = |ops: &[ReplayAction<'_>]| play(source, anchor, ops, schedule);
     attempt(actions).unwrap_or_else(|drift| {
         drift.report("重新排版", schedule, actions, |ops| attempt(ops).err())
     })
 }
 
-pub(super) fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
+pub(super) fn compare(
+    name: &str,
+    source: &str,
+    anchor: &str,
+    actions: &[ReplayAction<'_>],
+) -> Replay {
     let reference = run(source, anchor, actions, Schedule::Frame);
     for schedule in [
         Schedule::Burst,
@@ -160,6 +174,24 @@ fn reduction_cannot_exchange_a_caret_regression_for_a_scroll_error() {
     });
     assert_eq!(reduced, [Commit("中"), Key(NamedKey::ArrowDown)]);
     assert_eq!(detail.unwrap().kind, same().kind);
+}
+
+#[test]
+fn reduction_preserves_the_first_differing_input_even_when_text_is_borrowed() {
+    let value = String::from("拼");
+    let actions = [Undo, Type(&value), Commit(&value), Key(NamedKey::Enter)];
+    let drift = |step| Drift {
+        kind: Kind::Input(vec!["选区"]),
+        step: Some(step),
+        detail: String::new(),
+    };
+    let (minimal, _) = drift(3).reduce(&actions, |ops| {
+        let i = ops
+            .iter()
+            .rposition(|op| matches!(op, Type(_) | Commit(_)))?;
+        Some(drift(i + 1))
+    });
+    assert_eq!(minimal, [Commit("拼")]);
 }
 
 // 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
@@ -286,7 +318,7 @@ fn check_rebuild(
 fn play(
     source: &str,
     anchor: &str,
-    actions: &[Action],
+    actions: &[ReplayAction<'_>],
     schedule: Schedule,
 ) -> Result<Replay, Drift> {
     let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {

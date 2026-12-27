@@ -58,6 +58,98 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 另一类失败只在查询光标位置时暴露。`cargo xtask markdown --replay 96305 2188 34` 曾在相同原文、选区和空行数量下，给出差一列的横坐标。缩到七步后，`a_list_break_then_enter_preserves_each_space_in_the_separator` 既对照增量和全新排版，也要求三个空格都能让光标独立向右移动一列。`equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` 另外检查等长的 CRLF 与空格加 LF。
 
+## 直接在 Markdown 里写验收样例
+
+把下面任意一个完整代码块复制到临时文件 `试写.md`，改成自己的虚构例子。在仓库根目录运行 `cargo xtask markdown --case 试写.md`。也可以运行 `cargo xtask markdown --case docs/zh-CN/markdown-editing-regressions.md` 检查本篇。快检和普通测试会自动运行仓库里的这些样例。
+
+先看下面两段。它们都有一刻显示 `- [ ] │`。为什么按退格后，一个留下短横线，一个回到空行？第一个刚确认过，作者还可以退一步改成普通列表。第二个从磁盘打开，编辑器没有那段经历。下面把这个差别写成可以重复检查的约定。
+
+```plinth-case
+{
+  "title": "TASK 新建任务可以退回普通项",
+  "initial": "- │\n- 后文",
+  "steps": [
+    {"paste": "[ ]", "expect": "- [ ]│\n- 后文", "task": "pending"},
+    {"key": "Space", "expect": "- [ ] │\n- 后文", "task": "confirmed"},
+    {"key": "Undo", "expect": "- [ ]│\n- 后文", "task": "pending"},
+    {"key": "Redo", "expect": "- [ ] │\n- 后文", "task": "confirmed"},
+    {"key": "Backspace", "expect": "- │\n- 后文", "task": "none"}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "TASK 打开已有的空任务",
+  "initial": "- [ ] │\n- 后文",
+  "steps": [
+    {"key": "Backspace", "expect": "│\n- 后文", "task": "none"},
+    {"key": "Undo", "expect": "- [ ] │\n- 后文", "task": "none"}
+  ]
+}
+```
+
+**读法。** `initial` 是按键前的完整原文，`expect` 是这一步之后的完整原文。`│` 标光标。`⟦` 是选区起点，`⟧` 是活动端，向左选字时顺序会反过来。三个标记均不会写入文件。表格里的半角竖线 `|` 仍然是正文。`\n` 表示一次换行。只要初稿已有换行，就用 LF 和 CRLF 分别回放。
+
+```plinth-case
+{
+  "title": "HRKEY 选中横线，替换，再撤销",
+  "initial": "前文\n\n---\n\n后文│",
+  "steps": [
+    {"key": "ArrowUp", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true},
+    {"key": "7", "expect": "前文\n\n7│\n\n后文", "ruleSelected": false},
+    {"key": "Undo", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true},
+    {"key": "Escape", "expect": "前文\n\n---│\n\n后文", "ruleSelected": false}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "HEAD 起草标题时向左移动",
+  "initial": "序言\n\n│",
+  "steps": [
+    {"key": "#", "expect": "序言\n\n#│", "headingDraft": true},
+    {"key": "Space", "expect": "序言\n\n# │", "headingDraft": true},
+    {"commit": "小节", "expect": "序言\n\n# 小节│", "headingDraft": true},
+    {"key": "ArrowLeft", "expect": "序言\n\n# 小│节", "headingDraft": true}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "PASTE 引用里插入两项，保留原来的后一项",
+  "initial": "> - 准备\n> - │\n> - 验收",
+  "steps": [
+    {"paste": "- 甲\n- 乙", "expect": "> - 准备\n> - 甲\n> - 乙│\n> - 验收"},
+    {"key": "Undo", "expect": "> - 准备\n> - │\n> - 验收"}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "SELECT 反向选一个字后用中文输入法替换",
+  "initial": "😀乙│丙",
+  "steps": [
+    {"key": "Shift+ArrowLeft", "expect": "😀⟧乙⟦丙"},
+    {"commit": "甲", "expect": "😀甲│丙"},
+    {"key": "Undo", "expect": "😀⟧乙⟦丙"}
+  ]
+}
+```
+
+**怎么扩展。** 每个顶层 `plinth-case` 围栏包一份 JSON，标题唯一，初稿只放一个光标。每步写 `expect` 和一项操作，可额外检查 `ruleSelected`、`headingDraft` 或 `task`。省略的阶段不做产品断言。`task` 记录本次会话对任务的操作经历，已有的任务可以显示为复选框，同时阶段为 `none`。
+
+| 操作 | 可填的值 |
+| --- | --- |
+| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+ArrowLeft`、`Undo`、`Redo` |
+| `paste` | 非空文本，经测试剪贴板走粘贴路径 |
+| `commit` | 非空文本，先发一次模拟组字，再提交这串文字 |
+
+每份文件限 UTF-8、64 KiB、合计 128 步。代码围栏用三个反引号，独占一行，顶格写。只用虚构内容，错误报告会显示原文。第一次练习可以把副本中的 `7│` 改成 `8│`，看看报告是否准确指到第二步。点击、候选窗位置、耗时和像素仍用专项测试或实机观察。
+
 ## 从实机问题找测试
 
 以下为验收编号。函数名可直接作为 `cargo test` 的过滤词。表内的历史编号用于复现同一条路径，不能据此推算日常故障率。

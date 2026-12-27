@@ -4,8 +4,11 @@ use crate::app::preview::markdown::test_evidence::EditEvidence;
 use winit::event::Ime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
+/// 内建序列使用字面量。文档示例借用反序列化出来的字符串，执行同一套按键。
+pub(super) type Action = ReplayAction<'static>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
+pub(super) enum ReplayAction<'input> {
     Key(NamedKey),
     ExtendLeft,
     HardBreak,
@@ -13,16 +16,16 @@ pub(super) enum Action {
     Undo,
     Redo,
     // KeyPress 先走 Markdown 按键规则。Type 仅用于已经交给文本输入层的内容。
-    Character(&'static str, winit::keyboard::KeyCode),
-    Type(&'static str),
-    Paste(&'static str),
-    Clipboard(&'static str),
-    Commit(&'static str),
+    Character(&'input str, winit::keyboard::KeyCode),
+    Type(&'input str),
+    Paste(&'input str),
+    Clipboard(&'input str),
+    Commit(&'input str),
 }
 
-use Action::*;
+use ReplayAction::*;
 
-impl Action {
+impl ReplayAction<'_> {
     pub(super) fn apply(self, app: &mut App) {
         match self {
             Key(key) => named_key(app, key),
@@ -1015,6 +1018,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
 
 mod active_edit;
 mod containers;
+mod examples;
 mod headings;
 mod inline;
 mod input_trace;
