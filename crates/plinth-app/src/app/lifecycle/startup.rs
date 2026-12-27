@@ -24,6 +24,7 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         name_input: None,
         global: GlobalSearch::default(),
         outline: OutlineState::default(),
+        right_sidebar: Default::default(),
     }
 }
 

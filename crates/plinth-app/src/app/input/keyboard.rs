@@ -201,6 +201,12 @@ impl App {
         }
 
         if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.panels.right_sidebar.peek
+        {
+            self.close_right_sidebar_sheet();
+            return;
+        }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
             && self.panels.sidebar.peek
             && !self.sidebar_open()
             && !self.overlays.picker.open

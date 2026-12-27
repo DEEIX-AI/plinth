@@ -207,7 +207,14 @@ impl App {
         } else {
             bar.right() - 8.0
         };
-        let mut hot_left = right_anchor - 80.0;
+        // 右侧栏开关占用顶栏时，预览与终端入口一起左移。
+        let toggle = self.layout.right_sidebar_button;
+        let tools_end = if toggle.w > 0.0 {
+            right_anchor.min(toggle.x - TAB_GAP)
+        } else {
+            right_anchor
+        };
+        let mut hot_left = tools_end - 80.0;
         if self.motion.module_fx.terminal_hover.shown {
             // 让位一个按钮后，还要能跟到同一按钮的最左缘（包括分段间的命中区）。
             hot_left -= 2.0 * (BUTTON + TAB_GAP);

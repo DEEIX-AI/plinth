@@ -427,6 +427,33 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
+            Drag::Divider(DividerDrag::RightSplitter {
+                start_x,
+                start_width,
+            }) => {
+                let width = start_width + (start_x - x);
+                if width < MIN_RIGHT_PANEL_WIDTH / 2.0 {
+                    if self.panels.right_sidebar.visible {
+                        self.panels.right_sidebar.width = start_width;
+                        self.set_right_sidebar(false);
+                    }
+                    return;
+                }
+                let left_w = if self.panels.sidebar.visible {
+                    self.layout.sidebar.right().max(0.0)
+                } else {
+                    0.0
+                };
+                let max = (self.layout.window.w - left_w - 320.0)
+                    .clamp(MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH);
+                self.panels.right_sidebar.width = width.clamp(MIN_RIGHT_PANEL_WIDTH, max);
+                if self.panels.right_sidebar.visible {
+                    self.relayout();
+                    self.request_redraw();
+                } else {
+                    self.set_right_sidebar(true);
+                }
+            }
             Drag::Divider(DividerDrag::Terminal { start, size }) => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖

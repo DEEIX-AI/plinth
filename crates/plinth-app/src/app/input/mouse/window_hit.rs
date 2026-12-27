@@ -80,6 +80,9 @@ impl App {
         if self.sidebar_button_shown() && l.sidebar_button.w > 0.5 {
             client.push(l.sidebar_button);
         }
+        if self.right_sidebar_button_shown() && l.right_sidebar_button.w > 0.5 {
+            client.push(l.right_sidebar_button);
+        }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_rects().map(|(r, _)| r));
@@ -104,6 +107,9 @@ impl App {
         }));
         if self.panels.sidebar.visible {
             client.push(l.splitter);
+        }
+        if self.panels.right_sidebar.visible {
+            client.push(l.right_splitter);
         }
         if self.preview_switch_available() {
             client.push(l.preview);

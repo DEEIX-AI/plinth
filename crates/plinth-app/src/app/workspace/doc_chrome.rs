@@ -27,7 +27,10 @@ impl App {
         self.config.ui_tab_bar_mode = None;
         self.config.status_bar = None;
         match preset {
-            LayoutPreset::Minimal => self.set_sidebar(false),
+            LayoutPreset::Minimal => {
+                self.set_sidebar(false);
+                self.set_right_sidebar(false);
+            }
             LayoutPreset::Document | LayoutPreset::Workbench => self.set_sidebar(true),
         }
         self.save_config();

@@ -15,6 +15,7 @@ menu-theme-group = Theme
 menu-open-file = Open File…
 menu-command-palette = Command Palette…
 menu-sidebar = Sidebar
+menu-right-sidebar = Right Sidebar
 menu-status-bar = Status Bar
 menu-read-only = Read-Only
 menu-source-mode = Source Mode

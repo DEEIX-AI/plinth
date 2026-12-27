@@ -227,6 +227,7 @@ impl Action {
             | UninstallShellCommand
             | AlwaysOnTop
             | ToggleSidebar
+            | ToggleRightSidebar
             | ToggleHiddenFiles
             | FocusSidebar
             | ShowFiles

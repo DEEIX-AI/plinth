@@ -15,6 +15,7 @@ menu-theme-group = 主题
 menu-open-file = 打开文件…
 menu-command-palette = 命令面板…
 menu-sidebar = 侧边栏
+menu-right-sidebar = 右侧边栏
 menu-status-bar = 状态栏
 menu-read-only = 只读
 menu-source-mode = 源码模式

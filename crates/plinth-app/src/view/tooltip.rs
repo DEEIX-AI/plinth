@@ -130,6 +130,14 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (app.layout.sidebar_button, label.to_owned())
             }
+            Hover::Chrome(ChromeHover::RightSidebarButton) => {
+                let label = if app.right_sidebar_open() || app.panels.right_sidebar.peek {
+                    t!("workspace-tip-right-sidebar-hide")
+                } else {
+                    t!("workspace-tip-right-sidebar-show")
+                };
+                (app.layout.right_sidebar_button, label.to_owned())
+            }
             Hover::Chrome(ChromeHover::WorkspaceHistory(step)) => (
                 app.hits
                     .top_bar

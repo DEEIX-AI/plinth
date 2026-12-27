@@ -221,6 +221,12 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     row(ShowCommands, Global, &["shift+cmd+p"], &["ctrl+shift+p"]),
     row(Settings, Global, &["cmd+,"], &["ctrl+,"]),
     row(ToggleSidebar, Global, &["cmd+\\"], &["ctrl+\\"]),
+    row(
+        ToggleRightSidebar,
+        Global,
+        &["shift+cmd+\\"],
+        &["ctrl+shift+\\"],
+    ),
     row(ShowFiles, Global, &["shift+cmd+e"], &["ctrl+shift+e"]),
     row(
         ToggleHiddenFiles,

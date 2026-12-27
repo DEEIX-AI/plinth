@@ -28,6 +28,7 @@ pub enum ChromeHover {
     ResizeEdge(winit::window::ResizeDirection),
     AppMenuButton,
     SidebarButton,
+    RightSidebarButton,
     WorkspaceHistory(HistoryStep),
     Tab(usize, bool),
     NewTab,
@@ -72,6 +73,7 @@ pub enum EditorHover {
     SourceTask(usize),
     Scrollbar(Scrollbar),
     Splitter,
+    RightSplitter,
     TerminalDivider,
     SplitDivider,
     PaneDivider(usize),
@@ -130,6 +132,7 @@ impl ChromeHover {
             self,
             Self::AppMenuButton
                 | Self::SidebarButton
+                | Self::RightSidebarButton
                 | Self::WorkspaceHistory(_)
                 | Self::TabList
                 | Self::NewTab

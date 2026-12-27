@@ -94,6 +94,8 @@ impl App {
         let terminal_header = l.terminal.y + crate::app::terminal::header_height(l.terminal);
         if self.overlays.picker.open && l.picker.contains(x, y) {
             ScrollTarget::Picker
+        } else if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
+            ScrollTarget::Blocked
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
         } else if self.outline_shown()
