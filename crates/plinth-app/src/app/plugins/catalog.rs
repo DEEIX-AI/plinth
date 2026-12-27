@@ -210,6 +210,15 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
     let bytes = std::fs::read(&path).ok()?;
     let mut items = catalog::parse(&bytes).ok()?;
     filter_releases(&mut items);
+    // A catalog cached before a desktop upgrade may have no builds for this host.
+    let age = if items
+        .iter()
+        .any(|r| r.official && r.categories == ["languages"])
+    {
+        age
+    } else {
+        CATALOG_TTL
+    };
     Some((items, age))
 }
 
@@ -516,7 +525,7 @@ impl App {
             return;
         }
         let installed = self.extensions.entries.iter().find(|e| e.id == release.id);
-        if installed.is_some_and(|e| !e.managed || !release.newer_than(&e.version)) {
+        if installed.is_some_and(|e| !e.can_update_to(&release)) {
             return;
         }
         let previous = installed.map(|e| e.version.clone());

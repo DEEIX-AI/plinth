@@ -396,6 +396,33 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   assert.equal(dispatch.env.SOURCE_SHA, "${{ steps.resolve.outputs.sha }}");
 });
 
+test("only verified stable releases dispatch official language packs", t => {
+  const flows = workflows(t);
+  if (!flows) return;
+  const job = flows.release["language-packs"];
+  assert.deepEqual(job.needs, ["prepare", "publish", "verify", "promote"]);
+  for (const condition of ["!inputs.draft", "github.ref_protected", "create-tag == 'true'",
+    "!contains(needs.prepare.outputs.release-tag, '-')", "needs.publish.result == 'success'",
+    "needs.verify.result == 'success'", "needs.promote.result == 'success'"]) {
+    assert.ok(job.if.includes(condition), condition);
+  }
+  assert.deepEqual(job.permissions, {});
+  assert.equal(job.environment, "language-packs");
+  const [step] = job.steps;
+  assert.equal(step.env.GH_TOKEN, "${{ secrets.PLINTH_EXTENSIONS_DISPATCH_TOKEN }}");
+  assert.equal(step.env.RELEASE_TAG, "${{ needs.prepare.outputs.release-tag }}");
+  const run = (tag, token) => spawnSync("bash", ["-eu", "-c", 'gh() { echo "$@"; }\n' + step.run],
+    { encoding: "utf8", env: { GH_TOKEN: token, RELEASE_TAG: tag, GITHUB_STEP_SUMMARY: "/dev/null" } });
+  assert.equal(run("v0.1.3-beta.1", "test").status, 1);
+  const fallback = run("v0.1.3", "");
+  assert.equal(fallback.status, 0);
+  assert.match(fallback.stdout, /hourly Catalog/);
+  assert.doesNotMatch(fallback.stdout, /workflow run/);
+  const sent = run("v0.1.3", "test");
+  assert.equal(sent.status, 0, sent.stderr);
+  assert.equal(sent.stdout.trim(), "workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f release_tag=v0.1.3");
+});
+
 test("website dispatch needs a separate repository and skips without a token", t => {
   const flows = workflows(t);
   if (!flows) return;

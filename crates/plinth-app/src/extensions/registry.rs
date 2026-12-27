@@ -26,6 +26,7 @@ use plinth_theme::Theme;
 )]
 pub(crate) struct ExtensionEntry {
     pub(crate) managed: bool,
+    pub(crate) legacy_language: bool,
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) version: String,

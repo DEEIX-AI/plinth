@@ -1,6 +1,8 @@
 //! Read the public index. Build URLs from GitHub path components only.
 //! Network access and install confirmation are owned by the desktop app.
+mod languages;
 use crate::Change;
+use languages::LanguageBuild;
 use plinth_i18n::t;
 use semver::Version;
 use serde::Deserialize;
@@ -45,6 +47,7 @@ pub struct Release {
     pub categories: Vec<String>,
     /// Minimum desktop version, separate from Winc manifest compatibility.
     pub min_plinth: String,
+    language_history: Option<Vec<LanguageBuild>>,
     tag: String,
     asset: String,
     sha256: String,
@@ -80,10 +83,14 @@ fn display(s: &str, max: usize) -> bool {
 /// # Errors
 /// Rejects unknown schema versions, invalid locations and duplicate IDs.
 pub fn parse(data: &[u8]) -> Result<Vec<Release>, String> {
+    parse_for(data, plinth_version::VERSION)
+}
+
+fn parse_for(data: &[u8], host: &str) -> Result<Vec<Release>, String> {
     if data.len() > INDEX_LIMIT {
         return Err(invalid());
     }
-    let index: Index = serde_json::from_slice(data).map_err(|_| invalid())?;
+    let mut index: Index = serde_json::from_slice(data).map_err(|_| invalid())?;
     let mut ids = HashSet::new();
     if index.schema != 1
         || index.extensions.len() > 1000
@@ -94,6 +101,7 @@ pub fn parse(data: &[u8]) -> Result<Vec<Release>, String> {
     {
         return Err(invalid());
     }
+    index.extensions.retain_mut(|r| r.select_language(host));
     Ok(index.extensions)
 }
 
@@ -139,6 +147,7 @@ impl Release {
             && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && Version::parse(&self.version).is_ok()
             && Version::parse(&self.min_plinth).is_ok()
+            && self.valid_languages()
     }
 
     /// Display the summary in the current built-in language.
@@ -160,6 +169,9 @@ impl Release {
 
     /// Whether this release can be installed by this build.
     pub fn compatible(&self) -> bool {
+        if self.language_history.is_some() {
+            return self.min_plinth == plinth_version::VERSION;
+        }
         match (
             Version::parse(plinth_version::VERSION),
             Version::parse(&self.min_plinth),
@@ -169,8 +181,11 @@ impl Release {
         }
     }
 
-    /// Never replace an equal, newer or unversioned local package through discovery.
+    /// Compare normal `SemVer` precedence or a synchronized language pack revision.
     pub fn newer_than(&self, local: &str) -> bool {
+        if self.language_history.is_some() {
+            return languages::newer(&self.version, local);
+        }
         match (Version::parse(&self.version), Version::parse(local)) {
             (Ok(incoming), Ok(installed)) => incoming.cmp_precedence(&installed).is_gt(),
             _ => false,
@@ -191,15 +206,20 @@ impl Release {
             || !self.compatible()
             || data.len() > ZIP_LIMIT
             || plinth_ext::sha256_hex(data) != self.sha256
-            || installed.is_some_and(|v| !self.newer_than(v))
         {
             return Err(invalid());
         }
-        let change = Change::catalog_archive(root, data, installed.map(|_| self.id.as_str()))?;
+        let change = Change::catalog_archive(
+            root,
+            data,
+            installed.map(|_| self.id.as_str()),
+            self.language_history.is_some(),
+        )?;
         let preview = change.preview();
         if preview.id != self.id
             || preview.to.as_deref() != Some(&self.version)
             || preview.from.as_deref() != installed
+            || installed.is_some_and(|v| !self.is_update_for(v, change.replacing_legacy_language))
         {
             return Err(invalid());
         }

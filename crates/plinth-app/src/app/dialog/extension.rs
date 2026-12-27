@@ -104,7 +104,7 @@ impl ExtensionPreview {
             .iter()
             .find(|e| e.id == self.release.id);
         if local.map(|e| e.version.as_str()) != self.installed.as_deref()
-            || local.is_some_and(|e| !e.managed || !self.release.newer_than(&e.version))
+            || local.is_some_and(|e| !e.can_update_to(&self.release))
         {
             return None;
         }

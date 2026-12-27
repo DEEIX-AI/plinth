@@ -21,6 +21,7 @@ pub struct Preview {
 pub struct Change {
     root: PathBuf,
     before: Option<String>,
+    pub(crate) replacing_legacy_language: bool,
     incoming: Option<(Staging, String)>,
     preview: Preview,
 }
@@ -52,6 +53,7 @@ impl Change {
         root: &Path,
         data: &[u8],
         replace: Option<&str>,
+        synchronized_language: bool,
     ) -> Result<Self, String> {
         let entries = unpack_bytes(data)?;
         let manifest = entries
@@ -60,9 +62,12 @@ impl Change {
             .ok_or("missing plugin.json")?;
         let document: serde_json::Value =
             serde_json::from_slice(&manifest.bytes).map_err(|e| e.to_string())?;
-        if document
-            .get("permissions")
-            .is_some_and(|v| v.as_array().is_none_or(|items| !items.is_empty()))
+        if (synchronized_language
+            && (document.get("winc").is_some()
+                || document.pointer("/contributes/localizations").is_none()))
+            || document
+                .get("permissions")
+                .is_some_and(|v| v.as_array().is_none_or(|items| !items.is_empty()))
         {
             return Err(t!("catalog-invalid").to_owned());
         }
@@ -80,7 +85,7 @@ impl Change {
         pkg.check_resources()?;
         // Keep the displayed version and its fingerprint from the same installation.
         let _lock = lock_packages(root)?;
-        let (before, from) = if let Some(expected) = replace {
+        let (before, replacing_legacy_language, from) = if let Some(expected) = replace {
             if id != expected {
                 return Err(t!(
                     "plugin-update-id-mismatch",
@@ -89,20 +94,23 @@ impl Change {
                 ));
             }
             let header = installed_header(id, root)?;
+            let version = field(&header, "version");
             (
                 Some(stamp(&root.join(id), id)?),
-                Some(field(&header, "version")),
+                crate::legacy_language(id, &version, &header),
+                Some(version),
             )
         } else {
             if root.join(id).try_exists().map_err(|e| e.to_string())? {
                 return Err(t!("plugin-already-installed", id = id.as_str()));
             }
-            (None, None)
+            (None, false, None)
         };
         let hash = stamp(&staging.path, id)?;
         Ok(Self {
             root: root.to_owned(),
             before,
+            replacing_legacy_language,
             incoming: Some((staging, hash)),
             preview: Preview {
                 id: id.clone(),
@@ -124,6 +132,7 @@ impl Change {
             root: root.to_owned(),
             before: Some(stamp(&root.join(id), id)?),
             incoming: None,
+            replacing_legacy_language: false,
             preview: Preview {
                 id: id.to_owned(),
                 name: field(&header, "name"),

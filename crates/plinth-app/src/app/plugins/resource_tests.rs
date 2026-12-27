@@ -197,10 +197,11 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
         "한국어",
         "韩语界面预览，已翻译常用操作和部分设置，其余文案回退到英文。",
     );
-    let list = |items| {
-        plinth_plugin::catalog::parse(
-            &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":items})).unwrap(),
-        )
+    let list = |items: Vec<serde_json::Value>| {
+        items
+            .into_iter()
+            .map(|item| serde_json::from_value(item).map_err(|e| e.to_string()))
+            .collect()
     };
     let locale = plinth_i18n::external_locale();
     app.finish_catalog(list(vec![de.clone(), fr.clone(), ja, ko]));

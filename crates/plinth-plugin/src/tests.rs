@@ -437,6 +437,28 @@ fn language_pack_is_a_reviewed_resource_and_survives_zip() {
 }
 
 #[test]
+fn invalid_translation_can_be_identified_for_update_without_loading_it() {
+    let root = scratch("outdated-language");
+    let dir = root.join("plinth.locale-de-de");
+    fs::create_dir_all(dir.join("ui")).unwrap();
+    let header = r#"{"id":"plinth.locale-de-de","name":"Deutsch","version":"0.3.0","winc":">=0.3.0",
+        "contributes":{"localizations":[{"locale":"de-DE","name":"Deutsch","dir":"ui"}]}}"#;
+    fs::write(dir.join("plugin.json"), header).unwrap();
+    fs::write(dir.join("ui/main.ftl"), "common-save = { $unexpected }").unwrap();
+    assert!(plugin::scan(&dir).is_err());
+    assert_eq!(
+        plugin::installed_language_version(&dir),
+        Some(("0.3.0".to_owned(), true))
+    );
+    fs::write(
+        dir.join("plugin.json"),
+        header.replace("locale-de-de", "locale-fr-fr"),
+    )
+    .unwrap();
+    assert_eq!(plugin::installed_language_version(&dir), None);
+}
+
+#[test]
 fn invalid_language_updates_keep_original_and_cannot_run_code() {
     let dir = scratch("invalid-languages");
     let source = dir.join("source");

@@ -248,6 +248,34 @@ jobs:
             sleep "${PROMOTE_RETRY_SECONDS:-10}"
           done
 
+  language-packs:
+    name: Queue official language packs
+    needs: [prepare, publish, verify, promote]
+    if: >-
+      !cancelled() && !inputs.draft && github.repository == 'DEEIX-AI/plinth' &&
+      github.ref_protected && needs.prepare.outputs.create-tag == 'true' &&
+      !contains(needs.prepare.outputs.release-tag, '-') &&
+      needs.publish.result == 'success' && needs.verify.result == 'success' &&
+      (needs.promote.result == 'success' ||
+       (needs.promote.result == 'skipped' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    permissions: {}
+    environment: language-packs
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the stable release to the extension catalog
+        env:
+          GH_TOKEN: ${{ secrets.PLINTH_EXTENSIONS_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::No PLINTH_EXTENSIONS_DISPATCH_TOKEN. The hourly Catalog check will pick up $RELEASE_TAG."
+            exit 0
+          fi
+          gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f "release_tag=$RELEASE_TAG"
+          echo "Queued official language packs for $RELEASE_TAG. Check Catalog in plinth-extensions." >> "$GITHUB_STEP_SUMMARY"
+
   website:
     name: Queue website sync on main
     needs: [prepare, publish, verify, promote]
