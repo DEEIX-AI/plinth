@@ -404,7 +404,7 @@ impl Laid {
         let has_table_widths = input.table_widths.is_some_and(|m| !m.is_empty());
         let has_continuations = self.blanks.has_continuations();
         // 属性面板来自本次排版输入，不在解析器的统计中。
-        let check_toggles = parsed.render_counts.toggles > 0 || input.properties.is_some();
+        let check_toggles = parsed.render_index.toggles > 0 || input.properties.is_some();
         let mut repeats: Option<HashMap<u64, u32>> = None;
         let mut block_repeats: Vec<(usize, u32)> = Vec::new();
         for i in 0..n {
