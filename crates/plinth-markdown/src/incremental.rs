@@ -329,6 +329,8 @@ fn plan_local(
     }
     if b0 > 0
         && let Block::List(prev_start, _) = &doc.blocks[b0 - 1]
+        // 自动目录只借用列表显示。它的原文仍是一段 [TOC]，不占用段间空行。
+        && !(doc.has_toc && is_toc_block(&doc.blocks[b0 - 1]))
         && changes_previous_list(
             &window_text,
             prev_start.is_some(),
@@ -1321,6 +1323,24 @@ mod tests {
             64,
         ));
         assert_eq!(doc, parse(old));
+    }
+
+    #[test]
+    fn editing_prose_after_a_generated_toc_stays_local() {
+        for eol in ["\n", "\r\n"] {
+            for mark in ["[TOC]", "[[toc]]"] {
+                let doc =
+                    format!("# 目录\n\n{mark}\n\n第一段\n\n- 甲\n\n# 后文").replace('\n', eol);
+                let at = doc.find("第一段").unwrap() + "第一段".len();
+                let prev = parse(&doc);
+                assert!(prev.has_toc && matches!(prev.blocks[1], Block::List(None, _)));
+                apply_and_check(&doc, at..at, " 新", true);
+                // The ordinary list after the generated one still owns its
+                // trailing blank. A change to that gap must invalidate it.
+                let gap = doc.rfind("# 后文").unwrap() - eol.len();
+                apply_and_check(&doc, gap..gap, " ", false);
+            }
+        }
     }
 
     fn apply_and_check(doc: &str, old_range: Range<usize>, insert: &str, expect_incremental: bool) {
