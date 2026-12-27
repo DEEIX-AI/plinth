@@ -40,10 +40,9 @@ pub(super) fn outer_level_known<'a>(
     seen == line
 }
 
-/// 只供观察手写状态。输入过短横线并不表示这一行是分隔线。
-/// 对没有可用结构证据的长文，不为一个调试标签扫描整份文档。
-/// 对象选择仍需 `SourceBridge` 核对实际块与版本。
-pub fn rule_input_candidate(rope: &Rope, head: CharOffset, leaf: Option<&LiveLeaf>) -> bool {
+/// 当前行是否写成完整的分隔线标记。只检查这一行的形状，保留所有原始空白。
+/// 这只能用来延续手写行高。标题下划线等相同形状的原文仍由解析器确定块类型。
+pub fn has_rule_marker(rope: &Rope, head: CharOffset) -> bool {
     use plinth_markdown::list_syntax::{is_thematic_break, parse_quote_prefix};
     let Ok(line) = rope.try_char_to_line(head.0) else {
         return false;
@@ -56,9 +55,16 @@ pub fn rule_input_candidate(rope: &Rope, head: CharOffset, leaf: Option<&LiveLea
     let (prefix, _) = parse_quote_prefix(&raw);
     let body = &raw[prefix.len()..];
     let marker = body.trim_start_matches(' ');
-    if body.len() - marker.len() > 3 || !is_thematic_break(marker) {
+    body.len() - marker.len() <= 3 && is_thematic_break(marker)
+}
+
+/// 只供观察手写状态。没有可用结构证据时，不为调试标签扫描整份长文。
+/// 对象选择仍需 `SourceBridge` 核对实际块与版本。
+pub fn rule_input_candidate(rope: &Rope, head: CharOffset, leaf: Option<&LiveLeaf>) -> bool {
+    if !has_rule_marker(rope, head) {
         return false;
     }
+    let line = rope.char_to_line(head.0);
     if rope.len_bytes() > CONTEXT_BYTES {
         return leaf.is_some_and(|l| l.fresh && l.prose && l.at == rope.char_to_byte(head.0));
     }

@@ -21,7 +21,7 @@ stateDiagram-v2
     state "蓝色整线选中" as Selected
     state "逐字符修改" as Edit
     Plain --> Writing : 独立行敲到第三个短横线
-    Writing --> Writing : 同行左右移动或再补一个符号
+    Writing --> Writing : 同行移动或修改符号和空白
     Writing --> Plain : 删到只剩两个
     Writing --> Closed : 回车或跨行离开
     Closed --> Selected : 上下键进入或单击
@@ -32,6 +32,9 @@ stateDiagram-v2
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
 | `---│` 左、右、再补一个 `-` | 仍能逐字符改写，手写高度和后文不跳 | `divider_draft_keeps_geometry_on_the_same_line_only` |
+| 手写后在末尾、中间补空格，前删一格，再补符号 | 仍是横线就保留手写高度，离开再回来选区包含尾空格，撤销保留原字节 | `spaces_inside_a_handwritten_divider_hold_the_row_and_preserve_the_bytes` |
+| 在文字或不同的符号后打一个短横线 | 未形成分隔线的行不记手写状态 | `a_negative_number_and_mixed_delimiters_have_no_divider_draft` |
+| 在第一条后粘贴两个换行和另一条横线 | 后一条不继承手写状态，离开再进入时只选第二条 | `a_second_pasted_divider_does_not_inherit_the_first_lines_handwriting` |
 | 重开后从下一段按 ↑，或单击横线 | 一次进入就有反馈，双击回符号末尾 | `saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing` |
 | 一边连打、一边让解析落后，再 ↓ ↑ | 可证明是独立行时，横线两端都显示选中 | `handwritten_variants_can_return_even_with_a_busy_parser` |
 | 把符号放到缩进代码、引用或标题下方 | 避免把别人的内容当独立横线选中 | `rule_revisit_rejects_indented_code_nested_rules_and_setext` |

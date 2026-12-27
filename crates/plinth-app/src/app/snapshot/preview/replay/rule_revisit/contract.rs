@@ -23,14 +23,15 @@ fn type_line(app: &mut App) {
     }
 }
 
+fn positions(app: &App) -> (f32, f32) {
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (_, y, _) = layout.caret_point(doc_text(app).len()).unwrap();
+    let rect = app.ime.cursor.unwrap();
+    (rect.y + rect.h / 2., y)
+}
+
 #[test]
 fn divider_draft_keeps_geometry_on_the_same_line_only() {
-    fn positions(app: &App) -> (f32, f32) {
-        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
-        let (_, y, _) = layout.caret_point(doc_text(app).len()).unwrap();
-        let rect = app.ime.cursor.unwrap();
-        (rect.y + rect.h / 2., y)
-    }
     for eol in ["\n", "\r\n"] {
         for frames in GAPS {
             let (mut app, dir, prefix, suffix) = plain(eol);
@@ -171,6 +172,95 @@ fn divider_ime_paints_the_candidate_anchor_and_commits_once() {
         Undo.apply(&mut app);
         assert_selected(&app, &prefix);
         assert_eq!(app.editor.active().unwrap().history.version(), version);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn spaces_inside_a_handwritten_divider_hold_the_row_and_preserve_the_bytes() {
+    let space = Character(" ", KeyCode::Space);
+    for eol in ["\n", "\r\n"] {
+        for frames in GAPS {
+            let (mut app, dir, prefix, suffix) = plain(eol);
+            type_line(&mut app);
+            let base = positions(&app);
+            for (step, expected) in [
+                (space, "--- |"),
+                (Key(NamedKey::ArrowLeft), "---| "),
+                (Key(NamedKey::ArrowLeft), "--|- "),
+                (space, "-- |- "),
+                (Key(NamedKey::ArrowLeft), "--| - "),
+                (Key(NamedKey::Delete), "--|- "),
+                (Key(NamedKey::ArrowRight), "---| "),
+                (DASH, "----| "),
+            ] {
+                step.apply(&mut app);
+                assert_eq!(with_caret(&app), format!("{prefix}{expected}{suffix}"));
+                gap(&mut app, frames);
+                if matches!(step, Character(..) | Key(NamedKey::Delete)) {
+                    settle(&mut app);
+                    let actual = positions(&app);
+                    assert!(
+                        (base.0 - actual.0).abs() < 2. && (base.1 - actual.1).abs() < 1.,
+                        "{step:?} {expected} {base:?} -> {actual:?}"
+                    );
+                    assert!(app.preview.markdown.editing.typed_rule.is_some());
+                }
+            }
+            DOWN.apply(&mut app);
+            gap(&mut app, frames);
+            UP.apply(&mut app);
+            assert_eq!(app.selected_rule(), Some(prefix.len()..prefix.len() + 5));
+            assert_eq!(doc_text(&app), format!("{prefix}---- {suffix}"));
+            Type("7").apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}7|{suffix}"));
+            Undo.apply(&mut app);
+            assert_eq!(app.selected_rule(), Some(prefix.len()..prefix.len() + 5));
+            assert_eq!(doc_text(&app), format!("{prefix}---- {suffix}"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_negative_number_and_mixed_delimiters_have_no_divider_draft() {
+    for source in [
+        "甲乙", "x -", "0", "__", "    --", "    1234", "- 列表", "正文**",
+    ] {
+        let prefix = format!("前文\n\n{source}");
+        let (mut app, dir) = live_editing_doc(
+            "md-rule-negative",
+            &format!("{prefix}\n\n后文"),
+            &prefix,
+            setup,
+        );
+        DASH.apply(&mut app);
+        assert_eq!(with_caret(&app), format!("{prefix}-|\n\n后文"));
+        assert!(
+            app.preview.markdown.editing.typed_rule.is_none(),
+            "{source}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_second_pasted_divider_does_not_inherit_the_first_lines_handwriting() {
+    for eol in ["\n", "\r\n"] {
+        let (mut app, dir, prefix, suffix) = plain(eol);
+        type_line(&mut app);
+        assert!(app.preview.markdown.editing.typed_rule.is_some());
+        Paste("\n\n---").apply(&mut app);
+        assert_eq!(
+            with_caret(&app),
+            format!("{prefix}---{eol}{eol}---|{suffix}")
+        );
+        assert!(app.preview.markdown.editing.typed_rule.is_none());
+        settle(&mut app);
+        DOWN.apply(&mut app);
+        UP.apply(&mut app);
+        let start = prefix.len() + 3 + eol.len() * 2;
+        assert_eq!(app.selected_rule(), Some(start..start + 3));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

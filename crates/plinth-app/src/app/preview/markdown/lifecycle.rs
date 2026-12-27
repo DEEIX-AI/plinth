@@ -137,6 +137,31 @@ pub(in crate::app) struct BeforeCommit {
 }
 
 impl App {
+    /// 从普通字打出横线，或在未离开的手写横线上改符号与空白。
+    /// 已存横线的一次改写不能取得手写行高。提交后再看它是否仍是完整标记。
+    fn typing_rule(&self, command: &Command, point: Point) -> bool {
+        use plinth_richtext::{CharOffset, commands::has_rule_marker};
+        let marker = matches!(command, Command::Insert(s) if matches!(s.as_str(), "-" | "*" | "_"));
+        let editing = self.preview.markdown.editing.typed_rule
+            == Some((point.document, point.revision, point.selection.head));
+        if !(marker || editing) || !point.selection.is_empty() {
+            return false;
+        }
+        let Some(doc) = self.editor.active().filter(|doc| !doc.has_cursors()) else {
+            return false;
+        };
+        if editing {
+            return match command {
+                Command::Insert(s) | Command::Paste(s) => !s.contains(['\n', '\r']),
+                Command::Backspace { .. } | Command::Delete { .. } => true,
+                _ => false,
+            };
+        }
+        doc.text()
+            .rope()
+            .is_some_and(|rope| !has_rule_marker(rope, CharOffset(point.selection.head)))
+    }
+
     /// A planned edit (None) can extend a heading, but never invents a
     /// handwritten marker. Undo observes the actual history edge afterwards.
     pub(in crate::app) fn before_markdown_commit(
@@ -149,7 +174,7 @@ impl App {
             heading: self.heading_before_edit(command),
             generated: Generated::None,
             task: command.is_some_and(|cmd| self.may_edit_task(cmd)),
-            typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd)),
+            typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd, point)),
             selected_rule: self.selected_rule().is_some()
                 && !matches!(command, Some(Command::Undo | Command::Redo)),
             undo: matches!(command, Some(Command::Undo)),
@@ -171,11 +196,20 @@ impl App {
         if now.document != before.point.document || now.revision == before.point.revision {
             return;
         }
+        let typed = before.typed_rule
+            && now.selection.is_empty()
+            && self
+                .editor
+                .active()
+                .and_then(|d| d.text().rope())
+                .is_some_and(|rope| {
+                    plinth_richtext::commands::has_rule_marker(
+                        rope,
+                        plinth_richtext::CharOffset(now.selection.head),
+                    )
+                });
         let state = &mut self.preview.markdown.editing;
-        state.typed_rule =
-            before
-                .typed_rule
-                .then_some((now.document, now.revision, now.selection.head));
+        state.typed_rule = typed.then_some((now.document, now.revision, now.selection.head));
         if before.selected_rule {
             state.revisit.record_edit(before.point.history, now.history);
         }

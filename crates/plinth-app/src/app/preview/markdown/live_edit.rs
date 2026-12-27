@@ -413,32 +413,3 @@ impl App {
         true
     }
 }
-
-impl App {
-    /// 只有从普通文字打成横线时才沿用正文高度。编辑已有横线不改变它的占位。
-    pub(in crate::app) fn typing_rule(&self, command: &Command) -> bool {
-        use plinth_preview::markdown::list_syntax::is_thematic_break;
-        let mark = matches!(command, Command::Insert(s) if matches!(s.as_str(), "-" | "*" | "_"));
-        if !mark && !matches!(command, Command::Backspace { .. }) {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !self.markdown_live() || !doc.selection.is_empty() || doc.has_cursors() {
-            return false;
-        }
-        let head = doc.selection.head;
-        if self.preview.markdown.editing.typed_rule == Some((doc.id, doc.revision, head)) {
-            return true;
-        }
-        if !mark {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let line = std::borrow::Cow::<str>::from(rope.line(rope.char_to_line(head)));
-        !is_thematic_break(line.trim_start_matches([' ', '\t', '>']))
-    }
-}
