@@ -121,34 +121,24 @@ struct Replay {
     // 撤销可恢复选区和文字，修订号仍会增长。只有在对比不同调度下
     // 的同一步时才要求历史位置和当前可用操作也逐项相同。
     evidence: Vec<EditEvidence>,
-    tops: Vec<f32>,
-    ime_y: Option<f32>,
+    view: settlement::Observation,
 }
 
 impl Replay {
     fn assert_layout(&self, other: &Self, name: &str, schedule: Schedule) {
-        assert_eq!(
-            self.tops.len(),
-            other.tops.len(),
-            "{name} {schedule:?} 块数"
-        );
-        for (i, (a, b)) in self.tops.iter().zip(&other.tops).enumerate() {
-            assert!(
-                (a - b).abs() < 0.5,
-                "{name} {schedule:?} 块 {i} 顶部 {a} -> {b}"
-            );
-        }
-        match (self.ime_y, other.ime_y) {
-            (Some(a), Some(b)) if (a - b).abs() < 0.5 => {}
-            (None, None) => {}
-            (a, b) => panic!("{name} {schedule:?} 输入法锚点 Y {a:?} -> {b:?}"),
-        }
+        self.view
+            .assert_same_view(&other.view, format_args!("{name} {schedule:?}"));
     }
 }
 
 // 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
 // 不重开文件，保留同一选区、会话段首、视口和输入法状态。
-fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
+fn assert_fresh_layout(
+    app: &mut App,
+    state: &State,
+    initial_revision: u64,
+    view: &settlement::Observation,
+) {
     // 从实际提交日志独立重建最后一次单处替换的终点。不能读待验树的
     // 临时标记，也不能用导航后的光标替代当时的输入位置。
     let doc = app.editor.active().unwrap();
@@ -163,13 +153,13 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
         }
         _ => assert_parsed_matches_full(app),
     };
-    let ime = app.ime.cursor;
     let evidence = app.edit_evidence();
     let md = &mut app.preview.markdown;
     let warm = md.session.unmount_view().unwrap();
     md.memo = Default::default();
     md.session.parsed = Some(std::sync::Arc::new(parsed));
-    assert_live_settled(app);
+    let rebuilt = assert_live_settled(app);
+    view.assert_same_view(&rebuilt, "重新排版");
     let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
     let doc = app.editor.active().unwrap();
     assert_eq!(
@@ -217,11 +207,6 @@ fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
             );
         }
     }
-    point(
-        ime.map(|r| (r.x, r.y, r.h)),
-        app.ime.cursor.map(|r| (r.x, r.y, r.h)),
-        state.text.char_to_byte(state.selection.head),
-    );
 }
 
 fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
@@ -265,26 +250,15 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         );
         record(&app);
     }
-    assert_live_settled(&mut app);
+    // 连按与后台组的按键之间不绘制，保留重排前最后一帧的实际测量。
+    let view = assert_live_settled(&mut app);
     record(&app);
-    // 连按与后台组的按键之间不绘制，先记录真实路径的最终帧。
-    let tops = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .as_ref()
-        .unwrap()
-        .tops()
-        .to_vec();
-    let ime_y = app.ime.cursor.map(|cursor| cursor.y);
-    assert_fresh_layout(&mut app, states.last().unwrap(), initial_revision);
+    assert_fresh_layout(&mut app, states.last().unwrap(), initial_revision, &view);
     std::fs::remove_dir_all(dir).unwrap();
     Replay {
         states,
         evidence,
-        tops,
-        ime_y,
+        view,
     }
 }
 
@@ -386,7 +360,7 @@ fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
         let restored = compare("删空", source, "甲", &actions);
         for result in [typed, restored] {
             assert!(
-                (result.ime_y.unwrap() - empty.ime_y.unwrap()).abs() < 0.5,
+                (result.view.ime_y().unwrap() - empty.view.ime_y().unwrap()).abs() < 0.5,
                 "{source:?}"
             );
         }
@@ -422,16 +396,16 @@ fn exiting_a_list_and_typing_keep_the_reserved_row_across_schedules() {
         let start = head.len() + 2 * eol.len();
         // 分别回放前缀，给每个检查点保留完整的连按时序。
         let item = compare("续项", &source, &head, &actions[..1]);
-        let y = item.ime_y.unwrap();
-        let top = item.tops.last().unwrap();
+        let y = item.view.ime_y().unwrap();
+        let top = item.view.tops().last().unwrap();
         for end in 2..=actions.len() {
             let trace = compare("退出列表", &source, &head, &actions[..end]);
             let state = &trace.states[end - 1];
             let word = if matches!(end, 3 | 5) { "字" } else { "" };
             assert_eq!(state.text, format!("{head}{eol}{eol}{word}{eol}{eol}正文"));
             assert_eq!(state.paragraph_starts, [start]);
-            let caret = trace.ime_y.unwrap();
-            let next = trace.tops.last().unwrap();
+            let caret = trace.view.ime_y().unwrap();
+            let next = trace.view.tops().last().unwrap();
             assert!((caret - y).abs() < 0.5, "step={end} caret={y} -> {caret}");
             assert!((next - top).abs() < 0.5, "step={end} top={top} -> {next}");
         }

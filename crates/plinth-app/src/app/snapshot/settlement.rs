@@ -5,7 +5,7 @@ use plinth_richtext::lifecycle::EditPoint;
 
 type Point = [f32; 3];
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Geometry {
     area: [f32; 4],
     offset: f32,
@@ -81,8 +81,8 @@ struct Anchors {
     reveal: Option<usize>,
 }
 
-#[derive(PartialEq)]
-struct Observation {
+#[derive(Debug, PartialEq)]
+pub(super) struct Observation {
     screen: Geometry,
     anchors: Anchors,
 }
@@ -142,6 +142,43 @@ impl Observation {
         Ok(Self { screen, anchors })
     }
 
+    pub(super) fn tops(&self) -> &[f32] {
+        self.screen.tops.as_deref().expect("已排版")
+    }
+
+    pub(super) fn ime_y(&self) -> Option<f32> {
+        self.screen.cursor.map(|r| r[1])
+    }
+
+    /// 同一输入在不同调度下可以有不同的文档编号、解析次数与解码次数。
+    /// 精确比较语义位置，几何沿用回放的半个逻辑像素容差。
+    fn same_view(&self, next: &Self) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+        let (a, b) = (&self.screen, &next.screen);
+        let (left, right) = (&self.anchors, &next.anchors);
+        left.at == right.at
+            && left.reveal == right.reveal
+            && left.selected_rule == right.selected_rule
+            && left.heading == right.heading
+            && near(a.offset, b.offset)
+            && near(a.content, b.content)
+            && near(left.bottom, right.bottom)
+            && close_points(Some(a.area), Some(b.area))
+            && close_points(a.cursor, b.cursor)
+            && close_points(left.caret, right.caret)
+            && close_points(left.last, right.last)
+            && self.tops().len() == next.tops().len()
+            && self
+                .tops()
+                .iter()
+                .zip(next.tops())
+                .all(|(&x, &y)| near(x, y))
+    }
+
+    pub(super) fn assert_same_view(&self, next: &Self, label: impl std::fmt::Display) {
+        assert!(self.same_view(next), "{label} {}", self.difference(next));
+    }
+
     /// 不输出正文，也不倾倒长文中几万个相同的块位置。
     fn difference(&self, next: &Self) -> String {
         let (a, b) = (&self.screen, &next.screen);
@@ -173,7 +210,15 @@ impl Observation {
     }
 }
 
-pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String> {
+fn close_points<const N: usize>(left: Option<[f32; N]>, right: Option<[f32; N]>) -> bool {
+    match (left, right) {
+        (Some(a), Some(b)) => a.into_iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<(usize, Observation), String> {
     let mut previous: Option<Observation> = None;
     let mut reason = "缺少两次连续测量".to_string();
     let expected = app.markdown_point();
@@ -200,7 +245,7 @@ pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String
             Ok(now) => {
                 if let Some(prev) = previous {
                     if prev == now {
-                        return Ok(pass);
+                        return Ok((pass, now));
                     }
                     reason = prev.difference(&now);
                 }
@@ -215,6 +260,42 @@ pub(super) fn converge(app: &mut App, max_passes: usize) -> Result<usize, String
     Err(format!("{max_passes} 轮后仍未收敛，{reason}"))
 }
 
-pub(super) fn assert_live_settled(app: &mut App) {
-    converge(app, 8).unwrap_or_else(|why| panic!("{why}"));
+pub(super) fn assert_live_settled(app: &mut App) -> Observation {
+    converge(app, 8).unwrap_or_else(|why| panic!("{why}")).1
+}
+
+#[test]
+fn view_comparison_separates_pixel_drift_from_background_counters() {
+    let (mut app, dir) = preview::live_editing_doc(
+        "md-screen-comparison",
+        "甲 **乙**\n\n后文",
+        "乙",
+        |app| {
+            app.config.ui_animations = Some(false);
+            app.window.focused = true;
+        },
+    );
+    let baseline = assert_live_settled(&mut app);
+    let mut current = Observation::read(&app).unwrap();
+    current.anchors.parsed += 1;
+    current.screen.images_rev += 1;
+    assert!(baseline.same_view(&current));
+    // 稳定后，不同调度下可容许亚像素误差。同一落点不能错半像素或更多。
+    let offset = current.screen.cursor.unwrap();
+    for k in 0..4 {
+        current.screen.cursor.as_mut().unwrap()[k] += 0.25;
+        assert!(baseline.same_view(&current));
+        current.screen.cursor.as_mut().unwrap()[k] += 0.25;
+        assert!(!baseline.same_view(&current));
+        current.screen.cursor = Some(offset);
+    }
+    current.anchors.last = None;
+    assert!(!baseline.same_view(&current));
+    current.anchors.last = baseline.anchors.last;
+    current.screen.tops.as_mut().unwrap()[1] += 1.;
+    assert!(!baseline.same_view(&current));
+    current.screen.tops.as_mut().unwrap()[1] = baseline.tops()[1];
+    current.anchors.at = None;
+    assert!(!baseline.same_view(&current));
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -283,7 +283,7 @@ fn live_doc(name: &str, text: &str) -> (App, PathBuf) {
 }
 
 /// 打开内容为 `text` 的 Markdown 文件并直接进入可编辑预览，只做一次 `settle`。
-fn live_editing_doc(
+pub(super) fn live_editing_doc(
     name: &str,
     text: &str,
     anchor: &str,

@@ -146,7 +146,10 @@ fn final_frame_requires_two_current_observations_and_reports_exhaustion() {
         reason.contains("未收敛") && reason.contains("两次"),
         "{reason}"
     );
-    assert_eq!(settlement::converge(&mut app, 2), Ok(2));
+    assert_eq!(
+        settlement::converge(&mut app, 2).map(|(rounds, _)| rounds),
+        Ok(2)
+    );
     assert_eq!(app.markdown_point(), expected);
     app.preview.markdown.background_only = true;
     Commit("字").apply(&mut app);

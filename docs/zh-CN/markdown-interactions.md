@@ -756,6 +756,7 @@ flowchart TD
 | 从键盘改用鼠标扩选 | 鼠标使用已呈现的起点，其他文档、修订号不会继承这个位置 | `keyboard_selection_does_not_impersonate_a_painted_pointer_target` |
 | 给最终画面一次和两次测量的预算 | 一次测量必须报告证据不足，追平后需连续两次相同才能验收 | `final_frame_requires_two_current_observations_and_reports_exhaustion` |
 | 用空格加 LF 替换同样长的 CRLF 空行 | 两行占的字节数相同，光标却应多出一列。即使是折叠的空行也不能复用旧宽度 | `equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` |
+| 给相同画面的锚点逐个方向加 0.25、0.5 个逻辑像素，再移除文末位置 | 重排次数可不同。测试应放过四分之一像素的误差，拒绝半像素漂移和落点消失 | `view_comparison_separates_pixel_drift_from_background_counters` |
 
 ## MENU 右键按下和选择菜单命令
 
