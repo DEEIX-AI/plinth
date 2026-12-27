@@ -1,3 +1,24 @@
+## 0.1.3-rc.1 · 2026-12-27
+
+### ✨ Feature
+
+- Collapse a Markdown heading or drag it to move the whole section, including nested headings.
+- Create notes from Markdown templates in your workspace.
+- Preview matching passages in the search dialog and jump directly to a result.
+- Review a merge with external file changes and undo it from the editor.
+
+### ⚡ Optimization
+
+- Reduce repeated layout and link checks while typing in long Markdown notes.
+- Reuse decoded text when drawing wrapped lines, selections and the minimap in large files.
+- Keep wrapped lines readable by default in source view. Comparisons still open with wrapping off unless you enable it.
+
+### 🐛 Fixed
+
+- Headings and continuation paragraphs stay inside their list items when you edit nearby text.
+- Copying the contents of a Markdown code block stops at the closing fence.
+- During IME composition, replacing text across wrapped lines keeps the caret with the edited text.
+
 ## 0.1.2 · 2026-12-23
 
 On Plinth 0.1.0 or 0.1.1 stable, check for updates on the Stable channel. If you use 0.0.x or a 0.1.0 beta, save your work, quit Plinth and manually install the matching package once. Keep your settings and workspaces.
