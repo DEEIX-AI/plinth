@@ -147,6 +147,15 @@ fn search_finds_settings_on_every_page() {
     );
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
+    for (query, action) in [
+        ("去官网定制", crate::layout::DesktopSetting::ThemeBuilder),
+        ("导入主题", crate::layout::DesktopSetting::InstallTheme),
+        ("export theme", crate::layout::DesktopSetting::ExportTheme),
+    ] {
+        search(&mut app, query);
+        assert_eq!(app.settings.selected, Setting::Desktop(action));
+    }
+
     // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
     search(&mut app, "严格模式");
     assert!(listed(&app).0.contains(&Setting::MarkdownStrictMode));

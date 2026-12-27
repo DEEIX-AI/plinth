@@ -826,6 +826,18 @@ impl Setting {
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
             Self::Theme => &["主题", "背景颜色", "theme"],
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Desktop(DesktopSetting::ThemeBuilder) => &[
+                "去官网定制",
+                "在线定制",
+                "主题定制器",
+                "theme builder",
+                "customize online",
+            ],
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Desktop(DesktopSetting::InstallTheme) => &["导入主题", "import theme"],
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Desktop(DesktopSetting::ExportTheme) => &["导出主题", "export theme"],
             Self::ImageUploads => &[
                 "图床",
                 "自动上传",

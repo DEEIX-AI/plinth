@@ -1062,8 +1062,8 @@ mod desktop {
             t!("settings-section-theme-files"),
             vec![
                 Setting::Desktop(DesktopSetting::ThemeBuilder),
-                Setting::Desktop(DesktopSetting::ExportTheme),
                 Setting::Desktop(DesktopSetting::InstallTheme),
+                Setting::Desktop(DesktopSetting::ExportTheme),
                 Setting::Desktop(DesktopSetting::ThemesDirectory),
                 Setting::Desktop(DesktopSetting::ResetTheme),
             ],

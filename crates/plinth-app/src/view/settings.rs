@@ -712,7 +712,14 @@ fn draw_row(
         // 未悬停时也预留按钮宽度，避免鼠标移入后长标题突然重新截断。
         row.preview.map_or(room, |r| r.x - x - 4.0).max(0.0)
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let current_theme;
     let title_text = match row.setting {
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::Desktop(crate::layout::DesktopSetting::ThemeBuilder) => {
+            current_theme = format!("{} · {}", row.setting.label(), app.theme.active.meta.name);
+            &current_theme
+        }
         Setting::ThemeGroup { index, .. } => app.theme_group_title(index),
         other => other.label(),
     };

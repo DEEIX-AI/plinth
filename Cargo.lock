@@ -2320,6 +2320,7 @@ dependencies = [
  "hashlink",
  "libc",
  "memchr",
+ "miniz_oxide 0.9.1",
  "notify",
  "objc2 0.6.5",
  "objc2-core-foundation",

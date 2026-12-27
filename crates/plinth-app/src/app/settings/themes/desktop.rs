@@ -36,11 +36,26 @@ impl App {
 
     /// 只导出当前主题的配色和样式。两个外观槽位可能指向不同主题，不能拼接它们。
     pub(in crate::app) fn active_theme_draft(&self) -> plinth_theme::ThemeDraft {
-        let mut theme = self.theme.active.as_ref().clone();
-        for variant in theme.light.iter_mut().chain(&mut theme.dark) {
-            variant.palette = self.palette_for_preset(&theme.meta.id, variant.palette);
+        let theme = &self.theme.active;
+        let mut draft = plinth_theme::ThemeDraft::from_variants(theme, self.palette.dark);
+        for variant in theme.light.iter().chain(&theme.dark) {
+            let palette = self.palette_for_preset(&theme.meta.id, variant.palette);
+            // 本地调色后，填充色和选区等派生值也要与正在显示的界面一致。
+            if palette != variant.palette {
+                draft.apply_palette(&palette);
+                // 本地强调色可跨明暗模式使用。链接继承它时可能无法通过主题安装检查，
+                // 仅为该变体补上可读的链接色，保留用户选择的强调色。
+                if draft.link.color.is_none() && palette.accent.contrast(palette.editor_bg) < 4.5 {
+                    let link = if palette.accent == palette.editor_bg {
+                        palette.text
+                    } else {
+                        palette.accent.readable(palette.editor_bg, 4.6)
+                    };
+                    draft.link.color = Some(plinth_theme::format_color(link));
+                }
+            }
         }
-        let mut draft = plinth_theme::ThemeDraft::from_variants(&theme, self.palette.dark);
+        draft.select_variant(self.palette.dark);
         if self.active_theme_is_builtin() {
             let id = draft.id.clone();
             let name = t!(
@@ -56,6 +71,38 @@ impl App {
             }
         }
         draft
+    }
+
+    /// 与官网 share.ts 共用分享格式。主题只放在片段里，HTTP 请求只包含语言。
+    pub(in crate::app) fn theme_builder_url(&self) -> Option<String> {
+        use base64ct::{Base64UrlUnpadded, Encoding};
+
+        let mut draft = self.active_theme_draft();
+        // 旧版官网不识别双链按钮的样式和圆角。省略与内置值相同的字段，
+        // 新版仍会解析出相同的外观，用户自定义的值也会保留。
+        let defaults = plinth_theme::TypesetStyle::BUILTIN;
+        if draft.wikilink.style == Some(defaults.wikilink_style) {
+            draft.wikilink.style = None;
+        }
+        if draft.wikilink.radius == Some(defaults.wikilink_radius) {
+            draft.wikilink.radius = None;
+        }
+        let payload = serde_json::json!({"d": u8::from(draft.dark), "t": draft.to_toml()});
+        let bytes = payload.to_string();
+        // 避免超过浏览器解码限制或系统启动命令的长度上限。
+        if bytes.len() > 1024 * 1024 {
+            return None;
+        }
+        let compressed = miniz_oxide::deflate::compress_to_vec(bytes.as_bytes(), 6);
+        let locale = plinth_i18n::external_locale()
+            .filter(|tag| tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
+        let url = format!(
+            "{}/theme-builder?lang={locale}#from=plinth&t=z.{}",
+            env!("CARGO_PKG_HOMEPAGE"),
+            Base64UrlUnpadded::encode_string(&compressed)
+        );
+        (url.len() <= 24 * 1024).then_some(url)
     }
 
     pub(in crate::app) fn export_active_theme(&mut self) {

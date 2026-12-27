@@ -913,3 +913,44 @@ fn exported_theme_is_a_standalone_snapshot_for_both_appearances() {
         assert_eq!(variant.palette.text, original.text);
     }
 }
+
+#[test]
+fn theme_builder_link_carries_the_active_theme_and_mode_only_in_the_fragment() {
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let mut app = blank_app(false);
+    app.config.dark_theme = Some("plinth.github".into());
+    app.set_accent_color(Some("#8B320F".into()));
+    for (choice, dark) in [(ThemeChoice::Light, false), (ThemeChoice::Dark, true)] {
+        app.apply_theme(choice);
+        let url = app.theme_builder_url().unwrap();
+        let (address, encoded) = url.split_once("#from=plinth&t=z.").unwrap();
+        assert_eq!(
+            address,
+            format!(
+                "https://plinthwrite.com/theme-builder?lang={}",
+                plinth_i18n::locale().tag()
+            )
+        );
+        let bytes = Base64UrlUnpadded::decode_vec(encoded).unwrap();
+        let raw = miniz_oxide::inflate::decompress_to_vec(&bytes).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(data["d"], u8::from(dark));
+        let toml = data["t"].as_str().unwrap();
+        let draft = plinth_theme::ThemeDraft::from_toml(toml, dark).unwrap();
+        assert!(draft.is_adaptive());
+        assert_eq!(draft.dark, dark);
+        assert_eq!(draft.accent, "#8B320F");
+        assert_eq!(draft.accent_fill.as_deref(), Some("#8B320F"));
+        assert_eq!(draft.selection.as_deref(), Some("#8B320F3D"));
+        assert!(!toml.contains("[elements.wikilink]"));
+        let (theme, diagnostics) = draft.resolve().unwrap();
+        assert_eq!(theme, app.active_theme_draft().resolve().unwrap().0);
+        assert!(diagnostics.passed(), "{:?}", diagnostics.errors);
+        if let Some(dir) = std::env::var_os("PLINTH_SNAPSHOT_DIR") {
+            let dir = PathBuf::from(dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mode = if dark { "dark" } else { "light" };
+            std::fs::write(dir.join(format!("builder-{mode}.txt")), url).unwrap();
+        }
+    }
+}

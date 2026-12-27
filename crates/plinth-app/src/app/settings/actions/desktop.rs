@@ -56,9 +56,11 @@ impl App {
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 normal(t!("settings-themes-open"), true)
             }
-            Setting::Desktop(DesktopSetting::ThemeBuilder) => {
-                normal(t!("settings-theme-builder-btn"), true)
-            }
+            Setting::Desktop(DesktopSetting::ThemeBuilder) => Some(SettingsButtonSpec {
+                label: t!("settings-theme-builder-btn"),
+                enabled: true,
+                role: ButtonKind::Primary,
+            }),
             Setting::Desktop(DesktopSetting::ExportTheme) => {
                 normal(t!("settings-theme-export-btn"), true)
             }
@@ -151,18 +153,16 @@ impl App {
             }
             Setting::Desktop(DesktopSetting::ThemeBuilder) => {
                 self.settings.selected = setting;
-                let locale = plinth_i18n::external_locale()
-                    .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
-                let mut url = concat!(env!("CARGO_PKG_HOMEPAGE"), "/theme-builder").to_owned();
-                if locale
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                {
-                    url.push_str("?lang=");
-                    url.push_str(&locale);
-                }
-                if let Err(error) = crate::system::open_url(&url) {
-                    self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                match self.theme_builder_url() {
+                    Some(url) => {
+                        if let Err(error) = crate::system::open_url(&url) {
+                            self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                        }
+                    }
+                    None => self.notify(
+                        crate::app::NoticeKind::Error,
+                        t!("settings-theme-builder-large").to_owned(),
+                    ),
                 }
             }
             Setting::Desktop(DesktopSetting::ExportTheme) => {
