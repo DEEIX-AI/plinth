@@ -182,7 +182,7 @@ fn locate(source: &str, start: usize, separated: bool) -> Result<Location, ItemB
     let mut owner = None;
     let mut enclosing_item = None;
     let mut position = ItemPart::FirstParagraph;
-    for (event, range) in crate::math_source::block_events(source, crate::options()) {
+    for (event, range) in crate::source_events(source, crate::options()) {
         if !range.contains(&probe) {
             match event {
                 Event::Start(Tag::Item)

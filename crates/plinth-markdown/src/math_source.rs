@@ -631,28 +631,6 @@ where
         .chain(body.map(move |(event, range)| (event, base + range.start..base + range.end)))
 }
 
-/// 仅需块边界的调用方与预览共用属性范围，不做公式和表格预处理。
-pub(super) fn block_events(
-    text: &str,
-    options: Options,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    scoped_events(text, options, |body, opts| {
-        let (buffered, direct) = if let Some(masked) = fence_tabs::normalized(body, opts) {
-            let events: Vec<_> = Parser::new_ext(&masked, opts)
-                .into_offset_iter()
-                .map(|(event, range)| (event.into_static(), range))
-                .collect();
-            (events, None)
-        } else {
-            (
-                Vec::new(),
-                Some(Parser::new_ext(body, opts).into_offset_iter()),
-            )
-        };
-        buffered.into_iter().chain(direct.into_iter().flatten())
-    })
-}
-
 fn source_events_inner<'a, const REWRITE: bool>(
     text: &'a str,
     options: Options,

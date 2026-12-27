@@ -54,7 +54,7 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
     }
     if text.starts_with("![") {
         let mut range = None;
-        for (event, at) in crate::math_source::block_events(text, super::options()) {
+        for (event, at) in crate::source_events(text, super::options()) {
             match event {
                 Event::Start(Tag::Image { .. }) if at.start == 0 => range = Some(at),
                 Event::End(TagEnd::Image) if range.is_some() => return range,
@@ -81,7 +81,7 @@ pub fn image_span(text: &str) -> Option<Range<usize>> {
 pub fn replace_src(text: &str, new_src: &str) -> Option<(Range<usize>, String)> {
     if text.starts_with("![") {
         let (mut range, mut found) = (0..0, None);
-        for (event, at) in crate::math_source::block_events(text, super::options()) {
+        for (event, at) in crate::source_events(text, super::options()) {
             match event {
                 Event::Start(Tag::Image { title, .. }) if at.start == 0 => {
                     range = at;
@@ -316,7 +316,7 @@ fn markdown(
     column_width: Option<f32>,
 ) -> Option<(Range<usize>, String)> {
     let (mut alt, mut range, mut found) = (String::new(), 0..0, None);
-    for (event, at) in crate::math_source::block_events(text, super::options()) {
+    for (event, at) in crate::source_events(text, super::options()) {
         match event {
             Event::Start(Tag::Image {
                 link_type: pulldown_cmark::LinkType::WikiLink { .. },

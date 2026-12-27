@@ -75,7 +75,7 @@ impl ClosingEdge {
         let mut edge = Self::default();
         let mut depth = 0;
         let mut container = false;
-        for (event, range) in crate::math_source::block_events(text, crate::options()) {
+        for (event, range) in crate::source_events(text, crate::options()) {
             match event {
                 Event::Start(tag) => {
                     if depth == 0 {

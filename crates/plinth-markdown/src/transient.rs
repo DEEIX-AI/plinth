@@ -3,7 +3,7 @@
 //! 当用户在正文或列表上方刚输入开围栏或 `$$` 尚未闭合时，防止解析器临时将后文全部吞成代码块
 //! 或数学块导致视口跳变与样式丢失；输入闭合定界符后立即无缝恢复完整解析。
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Tag};
 use std::ops::Range;
 
 /// 正在拆分的解析片段类型。
@@ -154,12 +154,12 @@ fn fence_cut(text: &str, range: Range<usize>) -> Option<Cut> {
 /// 扫描源码中的未闭合顶层代码围栏与跨空行未配对 `$$`，若无需隔离则返回 `None`。
 pub(super) fn split_transient_chunks(
     text: &str,
-    options: Options,
+    options: crate::ParseOptions,
     at: usize,
 ) -> Option<Vec<Chunk>> {
     let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
     let active = text[start..].lines().next()?;
-    let math = options.contains(Options::ENABLE_MATH) && is_standalone_dollar(active);
+    let math = options.math_enabled && is_standalone_dollar(active);
     if !math && parse_fence_open(active).is_none() {
         return None;
     }
@@ -169,7 +169,7 @@ pub(super) fn split_transient_chunks(
     let mut depth = 0usize;
     let mut protected = Vec::new();
     let mut cut = None;
-    for (event, range) in crate::math_source::block_events(text, options) {
+    for (event, range) in crate::source_events_with(text, options) {
         match event {
             Event::Start(tag) => {
                 if depth == 0 && !matches!(tag, Tag::Paragraph) {
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn valid_closed_fences_and_empty_dollar_blocks_stay_untouched() {
         let split_transient_chunks =
-            |text| super::split_transient_chunks(text, crate::options(), 0);
+            |text| super::split_transient_chunks(text, Default::default(), 0);
         assert!(split_transient_chunks("普通\n\n$$\n\n$$").is_none());
         assert!(split_transient_chunks("```rust\nlet x = 1;\n\nlet y = 2;\n```").is_none());
         assert!(split_transient_chunks("```rust\ncode").is_none());
@@ -285,6 +285,36 @@ mod tests {
 mod structure_tests {
     use crate::{Block, ParseOptions, parse, source_events_with};
     use pulldown_cmark::{Event, Tag};
+
+    #[test]
+    fn a_fence_token_inside_display_math_cannot_claim_the_next_paragraph() {
+        for marker in ["```", "~~~"] {
+            let text = format!("$$\n{marker}\n$$\n\n后文");
+            let at = text.find(marker).unwrap();
+            let full = parse(&text);
+            assert!(matches!(
+                full.blocks.as_slice(),
+                [Block::Math(..), Block::Paragraph(_)]
+            ));
+            assert_eq!(
+                crate::parse_for_editing(&text, ParseOptions::default(), at + 3),
+                full
+            );
+            assert_eq!(crate::code_fences(&text).count(), 0);
+            let raw = ParseOptions {
+                math_enabled: false,
+                ..Default::default()
+            };
+            let literal = crate::parse_for_editing(&text, raw, at + 3);
+            assert!(literal.has_transient_blocks);
+            assert!(
+                literal
+                    .blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::Code { .. }))
+            );
+        }
+    }
 
     #[test]
     fn nested_closers_cannot_split_an_item() {

@@ -117,7 +117,7 @@ fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
     let eff = options.effective();
     let chunks = mode
         .at()
-        .and_then(|at| transient::split_transient_chunks(text, eff.cmark_options(), at));
+        .and_then(|at| transient::split_transient_chunks(text, eff, at));
     let mut builder = Builder {
         mode,
         has_transient_blocks: chunks.is_some(),
@@ -157,7 +157,7 @@ pub struct CodeFence<'a> {
 /// Find fenced code using the same block syntax as the preview.
 pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
     let mut fence: Option<CodeFence<'_>> = None;
-    math_source::block_events(text, options()).filter_map(move |(event, range)| match event {
+    source_events(text, options()).filter_map(move |(event, range)| match event {
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
             fence = Some(CodeFence {
                 source: range,

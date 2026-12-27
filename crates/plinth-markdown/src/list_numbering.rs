@@ -18,7 +18,7 @@ pub(crate) fn ordered_lists(source: &str, starts: &[usize]) -> Vec<OrderedList> 
     let mut lists = Vec::new();
     let mut parents = Vec::new();
     let row = |at| starts.partition_point(|&offset| offset <= at) - 1;
-    for (event, range) in crate::math_source::block_events(source, crate::options()) {
+    for (event, range) in crate::source_events(source, crate::options()) {
         match event {
             Event::Start(Tag::List(number)) => {
                 // 同行也能嵌套列表（8. 1. 内容）。这里只改行首序号，内层不能重写外层标记。
