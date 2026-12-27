@@ -399,6 +399,43 @@ impl App {
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
 
+    /// 先跟随编辑光标，再处理明确的阅读跳转，最后固定绘制与命中共用的视口。
+    pub(crate) fn position_markdown_frame(
+        &mut self,
+        laid: super::laid::Laid,
+        still: Option<(usize, f32)>,
+        split: bool,
+    ) -> super::laid::Laid {
+        let suppress_scroll = std::mem::take(&mut self.preview.markdown.suppress_caret_scroll_once);
+        if !suppress_scroll {
+            self.keep_markdown_caret_still(still, &laid);
+        }
+        self.preview.markdown.session.mount_view(laid);
+        self.follow_live_caret(suppress_scroll);
+        // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
+        if split {
+            self.sync_markdown_scroll();
+        } else {
+            self.align_markdown_once();
+        }
+        self.scroll_to_pending_anchor();
+        self.scroll_to_pending_source_jump();
+        self.hold_book_place();
+        // `layout` 刚在上面放进去，取出时一定存在。
+        let laid = self
+            .preview
+            .markdown
+            .session
+            .unmount_view()
+            .expect("刚放进去");
+
+        // 临时帧可以裁到可见范围，但不能用尚未计入空行的高度截短阅读位置。
+        self.prepare_markdown_viewport(
+            laid.pending() || (self.markdown_live() && !laid.has_source_rows()),
+        );
+        laid
+    }
+
     /// 固定本帧的绘制与命中坐标。补排或跳转尚未完成时保留逻辑目标。
     pub(crate) fn prepare_markdown_viewport(&mut self, pending: bool) {
         let view = self.markdown_viewport();

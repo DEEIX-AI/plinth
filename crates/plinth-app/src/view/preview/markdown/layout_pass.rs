@@ -167,9 +167,24 @@ fn request_wanted_images(app: &mut App, wanted_images: Vec<(PathBuf, String)>) {
     }
 }
 
+/// 组字只替换本帧的显示范围，保留原文选区和撤销记录。
+fn layout_leaf(app: &App, block_selected: bool) -> Option<LiveLeaf> {
+    if block_selected {
+        return None;
+    }
+    let mut leaf = app.live_layout_leaf()?;
+    if !app.preedit_at(Focus::Editor).is_empty()
+        && let Some((from, to)) = preedit_selection(app, &leaf)
+    {
+        leaf.at = from;
+        leaf.preedit_end = Some(to);
+    }
+    Some(leaf)
+}
+
 /// 组字只覆盖同一正文叶子或单元格内的选区。确认前保留文档的选区方向和历史。
-fn preedit_selection(app: &App, leaf: &LiveLeaf, block_selected: bool) -> Option<(usize, usize)> {
-    let (from, to) = super::active_live_selection(app, block_selected)?;
+fn preedit_selection(app: &App, leaf: &LiveLeaf) -> Option<(usize, usize)> {
+    let (from, to) = super::active_live_selection(app)?;
     if from < leaf.leaf.start || to > leaf.leaf.end {
         return None;
     }
@@ -201,14 +216,7 @@ pub(super) fn resolve_layout(
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
     let source = app.preview.markdown.session.parse_serial;
-    let mut live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
-    if !app.preedit_at(Focus::Editor).is_empty()
-        && let Some(leaf) = live.as_mut()
-        && let Some((from, to)) = preedit_selection(app, leaf, block_selected)
-    {
-        leaf.at = from;
-        leaf.preedit_end = Some(to);
-    }
+    let live = layout_leaf(app, block_selected);
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let active_doc_path = app.editor.active().and_then(|d| d.path.clone());

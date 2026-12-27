@@ -109,12 +109,9 @@ impl App {
     }
 }
 
-/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
-/// 是整个编辑区。
-///
-/// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
-fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usize)> {
-    (app.markdown_live() && !block_selected)
+/// 将当前文字选区转成原文的字节范围。整块选中时另画标记。
+fn active_live_selection(app: &App) -> Option<(usize, usize)> {
+    app.markdown_live()
         .then(|| {
             let doc = app.editor.active()?;
             let rope = doc.text().rope()?;
@@ -126,6 +123,10 @@ fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usiz
         .filter(|(a, b)| a < b)
 }
 
+/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
+/// 是整个编辑区。
+///
+/// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette.clone();
     super::background(app, frame, area);
@@ -173,53 +174,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         block_selected,
     )
     else {
-        if let Some(building) = &app.preview.markdown.building {
-            let percent = (building.completed_blocks() * 100 / parsed.blocks.len().max(1)) as u32;
-            let text = t!("preview-markdown-layout-loading", percent = percent);
-            let size = app.fonts.ui_small;
-            let w = frame.measure(FontKind::Ui, size, &text);
-            frame.text(
-                FontKind::Ui,
-                size,
-                area.x + (area.w - w) * 0.5,
-                area.y + (area.h + size * 0.62) * 0.5,
-                &text,
-                p.text_muted,
-                area,
-            );
-        }
+        draw_layout_progress(app, frame, area, parsed.blocks.len());
         return;
     };
 
-    let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
-    if !suppress_scroll {
-        app.keep_markdown_caret_still(still, &laid);
-    }
-    app.preview.markdown.session.mount_view(laid);
-    app.follow_live_caret(suppress_scroll);
-    // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
-    if split {
-        app.sync_markdown_scroll();
-    } else {
-        app.align_markdown_once();
-    }
-    app.scroll_to_pending_anchor();
-    app.scroll_to_pending_source_jump();
-    app.hold_book_place();
-    // `layout` 刚在上面放进去，取出时一定存在。
-    let mut laid = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .take()
-        .expect("刚放进去");
-
-    // 临时帧可以裁到可见范围，但不能用尚未计入空行的高度截短阅读位置。
-    app.prepare_markdown_viewport(
-        laid.pending() || (app.markdown_live() && !laid.has_source_rows()),
-    );
+    let mut laid = app.position_markdown_frame(laid, still, split);
     let scroll = app.preview.markdown.drawn.visual_offset();
     let origin_y = laid.origin_y(area.y, scroll);
     if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
@@ -253,7 +213,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
-    let live_selection = active_live_selection(app, block_selected);
+    let live_selection = (!block_selected)
+        .then(|| active_live_selection(app))
+        .flatten();
     let drag_paint = block_handles::prepare(
         app,
         frame,
@@ -393,24 +355,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
 
     if rule.is_some()
-        && let Some(top) = (if let Some(next) = app.selected_rule_gap() {
-            // No divider block yet. Use the space between the two measured
-            // paragraph lines, only when both are laid out and leave room.
-            laid.caret_point(parsed.ranges[next - 1].end - 1)
-                .zip(laid.caret_point(parsed.ranges[next].start))
-                .and_then(|((_, y, h), (_, bottom, _))| {
-                    (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5)
-                })
-        } else {
-            app.selected_rule_layout().and_then(|range| {
-                laid.block_at_source(range.end - 1)
-                    .filter(|&i| {
-                        laid.block_range(i)
-                            .is_some_and(|r| range.contains(&r.start) && r.end >= range.end)
-                    })
-                    .map(|i| laid.top(i))
-            })
-        })
+        && let Some(top) = selected_rule_top(app, &parsed, &laid)
     {
         let y = origin_y + top;
         frame.rect_clipped(
@@ -441,8 +386,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .preview
         .markdown
         .session
-        .layout
-        .take()
+        .unmount_view()
         .expect("刚放进去");
     let motion = app.preview.markdown.motion.take();
     post_pass::draw_post_overlays(
@@ -463,6 +407,47 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             bars: &drawn.bars,
         },
     );
+}
+
+fn draw_layout_progress(app: &App, frame: &mut Frame<'_>, area: Rect, blocks: usize) {
+    if let Some(building) = &app.preview.markdown.building {
+        let percent = (building.completed_blocks() * 100 / blocks.max(1)) as u32;
+        let text = t!("preview-markdown-layout-loading", percent = percent);
+        let size = app.fonts.ui_small;
+        let w = frame.measure(FontKind::Ui, size, &text);
+        frame.text(
+            FontKind::Ui,
+            size,
+            area.x + (area.w - w) * 0.5,
+            area.y + (area.h + size * 0.62) * 0.5,
+            &text,
+            app.palette.text_muted,
+            area,
+        );
+    }
+}
+
+/// 优先使用已确认的分隔线坐标。解析仍停在上一版时，只在相邻两段之间有足够空隙才画。
+fn selected_rule_top(
+    app: &App,
+    parsed: &plinth_preview::markdown::Markdown,
+    laid: &Laid,
+) -> Option<f32> {
+    if let Some(next) = app.selected_rule_gap() {
+        let previous = parsed
+            .ranges
+            .get(next.checked_sub(1)?)?
+            .end
+            .checked_sub(1)?;
+        let following = parsed.ranges.get(next)?.start;
+        let (_, y, h) = laid.caret_point(previous)?;
+        let (_, bottom, _) = laid.caret_point(following)?;
+        return (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5);
+    }
+    let range = app.selected_rule_layout()?;
+    let i = laid.block_at_source(range.end.checked_sub(1)?)?;
+    let block = laid.block_range(i)?;
+    (range.contains(&block.start) && block.end >= range.end).then(|| laid.top(i))
 }
 
 fn collect_image_targets_in_band(
