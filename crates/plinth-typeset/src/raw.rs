@@ -466,13 +466,16 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
             raw.parse_options,
         )
     } else {
+        // 叶子之前的引用前缀已有竖线表示。光标进入前缀时仍可编辑它，
+        // 在正文起点则保持收起，避免第一个缩进被消失的前缀抵消。
+        let at_quote_body_start = before_quote && raw.caret == raw.leaf.start;
         plinth_markdown::reveal::reveal_blocks_with_quote_reveal(
             &body_text[..content],
             at,
             preedit,
             leading_quote,
             raw.parse_options,
-            !raw.in_callout,
+            !(raw.in_callout || at_quote_body_start),
         )
     };
     for block in &mut blocks {
@@ -917,10 +920,12 @@ impl Cx<'_, '_> {
             .unwrap_or_default()
             .trim_end_matches('\r');
         let size = self.base * self.style.code_scale;
-        let line_h = if typing {
-            self.body_line().height().max(h)
+        let (line_h, body_baseline) = if typing {
+            let body = self.body_line();
+            let height = body.height().max(h);
+            (height, Some(body.above + (height - body.height()) / 2.))
         } else {
-            (size * self.style.code_line_height).round()
+            ((size * self.style.code_line_height).round(), None)
         };
         let m = self.fonts.metrics(FontKind::Mono, size);
         let row = Row {
@@ -942,8 +947,14 @@ impl Cx<'_, '_> {
         let mut right = x;
         for item in &mut out.items[first..] {
             right = right.max(item.span_x().1);
-            if let Item::Text { color, .. } = item {
+            if let Item::Text { color, span, .. } = item {
                 *color = self.colors.muted;
+                // 保留等宽字形，光标和选区沿用输入前的正文基线与字号。
+                // 只调整本次排版的副本，缓存里的代码行仍使用自己的行框。
+                if let (Some(above), Some(span)) = (body_baseline, span) {
+                    span.rise = above - span.line.above;
+                    span.row_size = self.base;
+                }
             }
         }
         let gap = (self.base * 0.6).round();

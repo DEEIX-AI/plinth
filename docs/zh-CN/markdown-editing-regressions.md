@@ -44,10 +44,11 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 样式 I01–I03、标题与标签 H06/H08/H09/H11/H13/H14/H16/H21、全选 S02、列表 L01–L03 | [visual](../../crates/plinth-app/src/app/snapshot/preview/replay/inline/visual.rs) | 粗体、斜体、删除线和代码范围，标题输入后保存与再进入，分级全选，标记撤回及小数转列表 |
 | 引用 Q01、Q02 | [quoted](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/quoted.rs) | 一至三层引用内标题、组字、退格与逐层退出。保留手写空行 |
 | 围栏 F01 与切焦 | [fences](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/fences.rs) 和 `heading_list_and_tab_inside_a_pasted_fence_are_code` | 分开测逐键输入、只粘贴开头、已有闭合行和源码模式，核对后文归属和撤销 |
-| 分隔线 R01、R02 与已有横线 | `rule_preview_tracks_typing_without_jumping`、`clicking_an_existing_rule_keeps_following_prose_in_place`、`rule_fourth_dash_and_backspace_keep_the_same_row` | 分别测手打时光标的纵向位置、点击前后下段位置、增删第四个符号时两者的位置 |
+| 分隔线 R01、R02 与已有横线 | `rule_preview_tracks_typing_without_jumping`、`clicking_an_existing_rule_keeps_following_prose_in_place`、`rule_fourth_dash_and_backspace_keep_the_same_row` | 同步和后台解析时都检查手打光标的高度与纵向中心。点击已有横线、增删第四个符号时检查下段位置 |
 | 链接文字末尾按 Tab | `tab_exits_the_entire_link_before_typing`、`inline_tab_target_uses_only_the_current_link_span` | 嵌套括号、转义、链接标题、图片和同一行多个目标。核对完整地址与后文 |
 | 切换文档或移动光标 | `pending_marks_expire_on_document_revision_or_selection_changes`、`navigation_window_clears_position_bound_state_but_keeps_table_edits` | 待输入格式不能跟随旧选区，按位置记录的逆操作失效，表格滚动标记仍按版本保留 |
 | 已有标题、空标题、引用、列表首项、选区、独立段落 | [tabs](../../crates/plinth-app/src/app/snapshot/preview/replay/tabs.rs) | 查看 `leading_space_and_tab_round_trips`、`click_then_tab_on_empty_heading`、`outdent_reverses_only_the_separator_added_by_tab` 及同组用例 |
+| 引用正文开头的 Tab | `typed_indent_survives_focus_changes_and_reopen` | 在 `> \|中文` 和 `> > \|中文` 连按三次 Tab。每次检查原位置不偏移、光标向右、插入一个全角空格。切到下一段和保存重开后检查位置 |
 | 混用全角与半角空格、中文提交和左右移动 | `seeded_indent_edits_preserve_neighbors_and_caret` | 4 个固定种子分别配正文、引用、带子项的列表及引用列表，每条用 LF、CRLF 重放。失败报告种子、步号、操作前缀 |
 | 代码内已有 Tab 和手按 Tab | `code_tabs_follow_document_stops_without_expanding_source`、`code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save` | 真正的 U+0009、中文宽度、复制、保存和缩进配置 |
 | YAML 与正文分隔线 | 两个包中的 `body_rules_` | [解析和搜索](../../crates/plinth-markdown/src/math_source.rs)、[增量编辑](../../crates/plinth-markdown/src/incremental.rs)、[HTML 导出](../../crates/plinth-preview/src/export/tests.rs) |

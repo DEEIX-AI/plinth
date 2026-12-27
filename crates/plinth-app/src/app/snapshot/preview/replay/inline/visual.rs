@@ -25,6 +25,7 @@ fn check_rule(app: &mut App, expected: &str, view: RuleView) -> f32 {
         rect.y + rect.h / 2.
     };
     let first = center(app);
+    let first_height = app.ime.cursor.unwrap().h;
     for frame in 0..2 {
         assert_eq!(with_caret(app), expected);
         let layout = app.preview.markdown.session.layout.as_ref().unwrap();
@@ -50,9 +51,15 @@ fn check_rule(app: &mut App, expected: &str, view: RuleView) -> f32 {
             RuleView::PossibleHeader => !pending,
         };
         assert_eq!(fills, usize::from(visible), "{expected:?} frame={frame}");
+        let current = center(app);
         assert!(
-            (first - center(app)).abs() <= 1.,
-            "{expected:?} first={first}"
+            (first - current).abs() <= 1.,
+            "{expected:?} frame={frame} pending={pending} center={first} -> {current}"
+        );
+        assert_eq!(
+            app.ime.cursor.unwrap().h,
+            first_height,
+            "{expected:?} frame={frame}"
         );
         settle(app);
     }
@@ -75,7 +82,7 @@ fn rule_preview_tracks_typing_without_jumping() {
         check_rule(&mut app, &format!("{prefix}-|"), Text);
         DASH.apply(&mut app);
         let y = check_rule(&mut app, &format!("{prefix}--|"), Text);
-        let tolerance = app.ime.cursor.unwrap().h * 0.15;
+        let height = app.ime.cursor.unwrap().h;
         let third = || {
             if prefix.is_empty() && cost_ms > 0 {
                 PossibleHeader
@@ -94,8 +101,9 @@ fn rule_preview_tracks_typing_without_jumping() {
             app.preview.markdown.cost = Some(std::time::Duration::from_millis(cost_ms));
             key.apply(&mut app);
             let actual = check_rule(&mut app, &format!("{prefix}{raw}|"), view);
+            assert_eq!(app.ime.cursor.unwrap().h, height, "{prefix:?} {raw}");
             assert!(
-                (actual - y).abs() <= tolerance,
+                (actual - y).abs() <= 1.,
                 "{prefix:?} {raw} center {y} -> {actual}"
             );
         }

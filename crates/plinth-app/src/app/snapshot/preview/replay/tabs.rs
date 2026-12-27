@@ -195,6 +195,7 @@ fn typed_indent_survives_focus_changes_and_reopen() {
         "> - ",
         "- 父\n  - ",
         "> ",
+        "> > ",
         "",
         "- 甲\n\n",
     ] {
@@ -216,6 +217,7 @@ fn typed_indent_survives_focus_changes_and_reopen() {
         let old = point(&app, prefix.len());
         let mut last = old;
         for _ in 0..3 {
+            let before = app.live_caret_source().unwrap();
             TAB.apply(&mut app);
             paint_once(&mut app);
             let at = app.live_caret_source().unwrap();
@@ -227,6 +229,11 @@ fn typed_indent_survives_focus_changes_and_reopen() {
                 "{prefix:?} {last:?} -> {now:?} {:?}",
                 with_caret(&app)
             );
+            if matches!(prefix, "> " | "> > ") {
+                // 引用正文的起点不能因收起前缀而左移，抵消第一格缩进。
+                assert_eq!(point(&app, before), last, "{prefix:?} {before}");
+                assert_eq!(&doc_text(&app)[before..at], "　");
+            }
             assert_eq!(now, first, "{prefix:?}");
             last = now;
         }

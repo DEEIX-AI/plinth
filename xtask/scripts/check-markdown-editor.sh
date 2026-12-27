@@ -91,6 +91,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::tabs::code_tabs_follow_document_stops_without_expanding_source
         preview::replay::tabs::outdent_reverses_only_the_separator_added_by_tab
         preview::replay::tabs::seeded_indent_edits_preserve_neighbors_and_caret
+        preview::replay::tabs::typed_indent_survives_focus_changes_and_reopen
     )
     filters=(
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame

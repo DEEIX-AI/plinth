@@ -79,6 +79,7 @@ LIBS = {
                     #[test] fn outdent_reverses_only_the_separator_added_by_tab() {}
                     #[test] fn code_tabs_follow_document_stops_without_expanding_source() {}
                     #[test] fn seeded_indent_edits_preserve_neighbors_and_caret() {}
+                    #[test] fn typed_indent_survives_focus_changes_and_reopen() {}
                 }
             }
             mod writing_latency {
@@ -164,6 +165,8 @@ class MarkdownCheckTests(unittest.TestCase):
         cases = (
             "clicking_an_existing_rule_keeps_following_prose_in_place",
             "rule_fourth_dash_and_backspace_keep_the_same_row",
+            "rule_preview_tracks_typing_without_jumping",
+            "typed_indent_survives_focus_changes_and_reopen",
             "inline_style_stays_inside_delimiters_when_reentering",
             "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
             "paste_then_click_away_keeps_following_text_outside_code",
