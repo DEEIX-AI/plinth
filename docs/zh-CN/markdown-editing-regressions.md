@@ -2,6 +2,8 @@
 
 从出问题的**第一步**开始定位。初始原文用 `¶` 表示换行，用 `|` 表示光标。记录选区时分别记锚点和活动端。光标使用字符偏移，解析和排版使用 UTF-8 字节偏移。复现材料只用虚构内容。
 
+先按操作查[交互图谱](markdown-interactions.md)。例如，方向键回到横线先看 HR，选中后下一键看 HRKEY，组字跨文档看 IME 和 MODE。图中每个动作都配了观察点和可执行用例。
+
 ## 快速复现
 
 ```sh
@@ -13,7 +15,9 @@ cargo test --locked -p plinth-app --lib preview::replay::inline:: -- --nocapture
 python3 -B xtask/scripts/test-markdown-editor.py
 ```
 
-[快检](../../xtask/scripts/check-markdown-editor.sh) 运行整个按键回放组和 Markdown 专项。Linux CI 在全工作区或包含 plinth-app 的测试任务中用 `--check-groups` 核对实际可运行的用例名，执行仍由 nextest 负责。改名时同步核对保护清单和脚本自测。存在性检查无法识别空断言或表内少了一行。
+[快检](../../xtask/scripts/check-markdown-editor.sh) 执行按键回放组、Markdown 专项和图谱中的每个用例。`cargo xtask markdown` 再检查七个相关包的格式、测试与 Clippy。Linux CI 在全工作区或包含 plinth-app 的测试任务中先由 nextest 执行用例，再用 `--check-groups` 核对可运行的名字。单独修改图谱也会触发对应的测试。
+
+[图谱检查](../../xtask/scripts/markdown-interactions.awk) 会拒绝整节或整图丢失、低于该节约定的用例数、名字有歧义、被忽略或找不到的用例。改名时同步修改图谱和受保护的路径。增加长期约定时提高该节的最低用例数。排版测试还会在 420 和 720 逻辑像素下逐图检查节点文字与连线数。它们无法发现把用例指向错误的行为、删掉一项又换上一项，或断言本身写错。评审时仍要逐条核对按键、预期和实际断言。
 
 [回放器](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) 的 `compare` 分别逐键绘制、连续输入和推进后台解析。每步比较原文、选区和段首记录，结束后比较排版与输入法位置。不同调度可能一起出错，必须再写独立期望。视觉问题还要比较该键之前、首次绘制和稳定后的标记、光标高度与位置。输入法组字和取消期间检查原文不变。
 

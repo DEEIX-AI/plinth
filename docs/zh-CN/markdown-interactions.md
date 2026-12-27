@@ -1,0 +1,705 @@
+# Plinth 实时编辑交互图谱
+
+在 Plinth 的可编辑 Markdown 预览中复现。每一节解释一个动作，也给出会迫使它走另一条路的条件。图里的箭头是可以复现的操作。只有当前原文推不出的经历，才需要写进会话。图中出现一个框，并不意味着 Rust 里要增加一个字段。
+
+**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST。排查“偶尔才发生”先读 FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
+
+- `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
+- 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。`cargo xtask markdown --quick` 会核对并执行这些用例。也可以从仓库根目录运行 `cargo test --locked -p plinth-app --lib divider_selection_is_editable_without_test_switches`。
+- D02 的方向键重访和 D13 的项内标题分别采用已选方案。其他操作记录这个开发分支的行为。与 Typora 相同或不同都要能说出理由。外部应用的观察单独记录，不能拿来推断它的源码。
+- 图和文字说明预期。测试直接检查字节、选区、历史或像素，期望值独立写在测试里。改产品规则时同时更新示例和断言。末尾有维护方法。
+
+## HR 写完分隔线再回来
+
+从 `前文¶¶│¶¶后文` 开始。输入第三个短横线时，手还在这一行。往左挪一下，可能只是想补一个符号。真正离开再回来时，蓝色整线表示接下来可以操作整条线。D01 管同行高度，D02 管重访目标。
+
+```mermaid
+stateDiagram-v2
+    state "普通字符" as Plain
+    state "正在手写分隔线" as Writing
+    state "已形成的横线" as Closed
+    state "蓝色整线选中" as Selected
+    state "逐字符修改" as Edit
+    Plain --> Writing : 独立行敲到第三个短横线
+    Writing --> Writing : 同行左右移动或再补一个符号
+    Writing --> Plain : 删到只剩两个
+    Writing --> Closed : 回车或跨行离开
+    Closed --> Selected : 上下键进入或单击
+    Selected --> Closed : 移到另一段
+    Selected --> Edit : 按 Esc 或双击
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| `---│` 左、右、再补一个 `-` | 仍能逐字符改写，手写高度和后文不跳 | `divider_draft_keeps_geometry_on_the_same_line_only` |
+| 重开后从下一段按 ↑，或单击横线 | 一次进入就有反馈，双击回符号末尾 | `saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing` |
+| 一边连打、一边让解析落后，再 ↓ ↑ | 可证明是独立行时，横线两端都显示选中 | `handwritten_variants_can_return_even_with_a_busy_parser` |
+| 把符号放到缩进代码、引用或标题下方 | 避免把别人的内容当独立横线选中 | `rule_revisit_rejects_indented_code_nested_rules_and_setext` |
+
+## HRKEY 选中分隔线后的下一键
+
+整线选中时，打字、粘贴和中文上屏都替换选中的符号。想保留横线再写，按回车。这个选择便于预判下一键。它扩展了 D02，尤其需要试写时留意是否经常误替换。
+
+```mermaid
+flowchart TD
+    A[蓝色整线选中] -->|文字或粘贴| B[替换为正文]
+    A -->|回车| C[保留横线并在下方起段]
+    A -->|退格或删除| D[清掉标记并保留原换行]
+    A -->|复制或剪切失败| A
+    A -->|开始组字| E[显示候选位置]
+    E -->|取消| A
+    E -->|上屏| B
+    B -->|撤销替换| A
+    C -->|撤销换行| A
+    D -->|撤销删除| A
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 按 7、撤销、Esc、再按 `-` | 先是 `7│`，撤销恢复整线，最后为 `----│` | `divider_selection_is_editable_without_test_switches` |
+| 回车、删除或粘贴后分别撤销，再改写 | 相邻段落完整，旧选择身份可恢复 | `rule_revisit_commands_restore_the_object_and_accept_the_next_key` |
+| 中文预编辑、取消、重新输入并提交 | 候选框有落点，上屏只写一次 | `divider_ime_paints_the_candidate_anchor_and_commits_once` |
+| 复制，模拟写剪贴板失败后再剪切 | 未写成功前不删字，不含行尾换行 | `divider_copy_cut_and_failure_use_the_same_verified_marker_range` |
+| 手动拖选恰好三个短横线 | 普通文本选区仍按文本处理 | `rule_revisit_manual_selection_and_other_documents_are_not_objects` |
+
+## TASK 一个空框，三种来历
+
+从 `-·│` 开始，先输入或粘贴 `[·]`。手写时，方括号外的那个空格负责确认。D07 管何时画框，D03 管退格能否撤回刚才的转换。比较时，把光标放在没有正文的任务项末尾。
+
+```mermaid
+stateDiagram-v2
+    state "普通列表项" as Bullet
+    state "方括号可见" as Draft
+    state "刚确认的新任务" as New
+    state "打开文件时已有的任务" as Old
+    state "空正文" as Empty
+    Bullet --> Draft : 写完方括号
+    Draft --> New : 在右括号外按空格
+    New --> Draft : 撤销确认
+    Draft --> New : 重做确认
+    New --> New : 仅移开又回来
+    New --> Bullet : 快捷退格
+    Draft --> Old : 保存并重开有效任务
+    Old --> Empty : 已有空任务退格
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 外侧空格、撤销、重做、退格 | 显示框、显示括号、恢复框、留下 `-·│` | `task_space_confirms_an_empty_box_and_undo_restores_the_brackets` |
+| `-·[·]` 原样打开，或用任务命令创建 | 已能看见空框，不依赖再次打空格 | `task_opened_or_created_by_command_is_already_confirmed` |
+| 新确认和已有的空任务，分别离开、回来、退格 | 新任务留下列表前缀，已有任务样本回空行 | `d03_new_and_existing_tasks_have_different_revisit_backspace_targets` |
+| 在嵌套项里撤销，组字取消并保存，再重做 | 待确认和已确认能分别恢复 | `d07_nested_pending_after_undo_survives_cancel_save_and_redo` |
+| 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
+
+## CHECK 点击一个任务框时光标还在别处
+
+鼠标点框只想切换勾选状态。光标可能正在另一个任务、标题、表格甚至最后一行下面。要先验证命中的框，再决定哪些编辑状态仍属于原来的位置。
+
+```mermaid
+flowchart TD
+    A[点击可见任务框] --> B{仍是同一文档同一目标吗}
+    B -->|版本不符| C[忽略失效点击]
+    B -->|确认| D[只替换勾选标记]
+    D -->|点的就是刚建的框| E[结束该框的快捷退格]
+    D -->|点的是别的框| F[保留原光标和有效草稿]
+    E --> G[撤销时查对应历史位置]
+    F --> G
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在同一偏移换掉任务后点旧画面 | 新任务不能被旧点击勾选 | `task_hit_cannot_toggle_a_new_task_at_the_same_offset` |
+| 起草标题时勾选别处，再撤销 | 标题和文字落点不变 | `d04_unrelated_checkbox_keeps_the_same_heading_caret_and_draft` |
+| 刚建第二个任务时勾选第一个，再退格 | 第二个的快捷退格仍有效 | `toggling_another_task_keeps_a_fresh_checkbox_retractable` |
+| 正在表格尚无原文的格子里，撤销勾选再输入 | 继续写在原格子 | `task_undo_keeps_typing_in_a_table_cell_without_source_yet` |
+| 整线选中时勾选和回撤 | 选择身份仍指向原横线 | `task_toggle_preserves_the_visible_divider_target_across_in_place_history` |
+
+## HEAD 手写标题、粘贴和离开
+
+`#·标题` 描述保存后的结构。手写时先给正文高度，允许继续改层级。D04 以收起的光标真正跨过原文行作为确认信号。光标所在的屏幕行会受窗宽影响。D05 区分继续起草与一次导入多段内容。
+
+```mermaid
+stateDiagram-v2
+    state "行首井号" as Hash
+    state "标题草稿" as Draft
+    state "普通文字" as Plain
+    state "按标题排版" as Ready
+    Hash --> Draft : 空格后继续写
+    Hash --> Plain : 接普通字符
+    Draft --> Draft : 组字或折行或扩选
+    Draft --> Hash : 空标题退掉分隔空格
+    Draft --> Ready : 非空标题实际离行
+    Plain --> Draft : 在空段粘贴单行标题
+    Plain --> Ready : 导入含标题的多个块
+    Draft --> Ready : 保存并重开非空标题
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 手写标题并中文组字 | 组字过程中不突然放大 | `hand_typed_heading_stays_at_body_size_through_composition` |
+| 同一原文行折行、扩选、再让光标跨到下一段 | 前两者保留草稿，最后确认 | `d04_confirm_only_when_collapsed_outside_the_logical_line` |
+| 只多绘一帧，与明确跳到别处比较 | 绘制次数不确认标题 | `a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can` |
+| 保存、关闭再打开 | 保存时能继续起草，重开按原文排标题 | `saving_keeps_the_draft_but_reopening_shows_a_heading` |
+| 粘贴单行、撤销重做，再另起历史分支粘贴多段 | 两种导入保留不同起草状态 | `d05_redo_preserves_single_line_paste_and_branch_imports_multiple_blocks` |
+
+## ITEM 列表标题后回车
+
+D13 的关键在于标题是不是列表的第一段。`-·#·准备│` 的下一行是同级列表。`-·准备¶¶··#·说明│` 后面是同一项的说明。看起来都像标题，父项和段落位置决定下一步。
+
+```mermaid
+flowchart TD
+    A[列表标题行末按回车] --> B{标题在哪一段}
+    B -->|跟着列表标记| C[新建同级项]
+    B -->|项内独立段| D[停在同一项的内容列]
+    D -->|写了一段再回车| D
+    D -->|空续段再回车| C
+    D -->|退格| E[撤回这一层分隔]
+    C --> F[同级编号继续]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| `9.·#·准备│` 回车 | 下一项从 `10.·│` 继续 | `first_line_heading_is_a_draft_but_enter_still_continues_the_list` |
+| 项内独立标题下写两段，再空回车 | 前两段仍属本项，空续段才开新项 | `list_heading_keeps_following_paragraphs_until_empty_enter` |
+| 在子项里重复上一步 | 能开子项同级，后面的父项不改号 | `nested_heading_opens_a_child_peer_without_renumbering_the_next_parent` |
+| 打开已有编号、标题和续段 | 保持原内容列与归属 | `saved_heading_and_body_stay_with_their_numbered_parent` |
+| 在空段按退格 | 只撤相应边界，保留下一块 | `retract_spans_the_separator_after_the_caret_but_never_the_next_block` |
+
+## NEST 列表里的 Tab 到底移动什么
+
+`-·甲¶··-·子项¶-·乙` 中，首项正文开头的 Tab 和选中整项后缩进是两个动作。先分清选区作用在哪些行，再决定有没有同级项可挂靠。引用深度、缩进列和编号宽度都要按原文计算。
+
+```mermaid
+flowchart TD
+    A[Tab 或反向缩进] --> B{所在位置}
+    B -->|首项文字起点| C[插入正文缩进]
+    B -->|有可用父项或同级| D[计算要移动的整棵子树]
+    D --> E[子项和项内表格或代码一起移动]
+    B -->|刚缩进的空项| F{还在同一次操作吗}
+    F -->|是| G[只撤回本次增加的分隔]
+    F -->|离开过| D
+    B -->|无法确认外层| H[保留原有层级]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在第一项文字起点 Tab 再反向缩进 | 正文缩进可还原，孩子继续属于甲 | `first_list_item_tab_preserves_children` |
+| 跨列表和项内围栏或表格双向缩进 | 整个选中子树一起移动 | `tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways` |
+| 新空项 Tab，马上反向缩进，再与离开后返回比较 | 离开后不沿用快速逆操作 | `list_empty_tab_inverse_is_gone_after_vertical_departure` |
+| 对同一次空项缩进撤销重做 | 相同文字也要核对修订号 | `list_empty_tab_inverse_is_revision_local_even_after_redo` |
+| 回看窗口找不到父项 | 不能一次跳出数层 | `outdent_does_not_guess_a_hidden_parent_or_skip_a_level` |
+
+## PASTE 把另一张清单粘进引用
+
+在 `>·8)·准备│` 与 `>·9)·验收` 之间回车，再粘贴两项，其中一项有子项。原来的“验收”变成 11，旧子项也应跟到 11 下面。测试要读下一项，不能只看新贴进来的内容。
+
+```mermaid
+flowchart TD
+    A[取得原文选区与粘贴内容] --> B{当前位置}
+    B -->|可确认的空列表项| C{剪贴内容}
+    C -->|多段正文| D[只用一次原项目符号]
+    C -->|多级清单| E[保留子项层级并接续外层编号]
+    E --> F[按编号宽度平移原有孩子]
+    B -->|代码内容| G[保留字面字符]
+    D --> H[核对后文和撤销]
+    F --> H
+    G --> H
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在空项目粘贴多段文字 | 原标记只出现一次 | `multiline_prose_inside_an_empty_item_keeps_its_marker_once` |
+| 在引用里的 8 和 9 之间粘贴多级清单 | 原第 9 项改成 11，孩子内容列也移动 | `ordered_paste_moves_children_when_number_width_changes` |
+| 粘贴含子项和围栏的片段 | 前后的子树不改归属 | `nested_item_and_fence_paste_preserve_existing_children` |
+| 连续两层引用中替换空项 | 引用深度和后续兄弟项相同 | `quote_depth_and_siblings_survive_replacing_an_empty_item` |
+| 在不同解析时序定位同一个列表位置 | 归属取自同一份操作前原文 | `a_list_path_uses_the_pre_edit_source_for_all_parse_timings` |
+
+## QUOTE 连按两次回车离开引用
+
+`>·旧文│` 后按回车，Plinth 会为下一段留出引用内的间隔。如果用户原来就写了一行空引用，退出时要保留它。两条路径的原文可以完全相同，历史位置决定能否收回间隔。
+
+```mermaid
+stateDiagram-v2
+    state "引用正文" as Text
+    state "刚生成的空白间隔" as Auto
+    state "原有的空引用" as Manual
+    state "退出一层并保留手写空行" as Kept
+    state "退出一层并收回自动间隔" as Gone
+    Text --> Auto : 回车
+    Auto --> Text : 在新段继续打字
+    Auto --> Gone : 再回车
+    Manual --> Kept : 回车
+    Auto --> Manual : 撤销后在新分支手写相同间隔
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 连按回车，对照撤销后手动补出相同间隔 | 只收回自动生成的那份 | `quote_gap_reuse_requires_the_generated_history_version` |
+| 连续处理两处引用，再撤销第二处 | 能找到第一处仍有效的记录 | `undoing_the_second_quote_restores_the_first_generated_gap` |
+| 双层空引用退出 | 一次退出一层，手写间隔保留 | `empty_quote_exits_one_level_and_keeps_handwritten_gaps` |
+| 在引用内输标题后换段 | 确认标题，不给后文留下多余引用标记 | `quoted_heading_waits_for_enter_and_leaves_no_trailing_quote` |
+
+## SPACE 空格、Tab 和行尾
+
+D08 沿用中文正文的段首缩进。输入普通空格与按 Tab 产生的字符可以不同。屏幕上看起来一样宽的空白，也可能对应多个可停靠的位置。
+
+```mermaid
+flowchart TD
+    A[准备输入空白] --> B{操作与位置}
+    B -->|正文起点按 Tab| C[写入全角缩进]
+    B -->|代码中按 Tab| D[遵循代码缩进设置]
+    B -->|行末输入空格| E[保留各自原文落点]
+    C -->|退格| F[撤回本次缩进]
+    E -->|点击或移动| G[继续在所选空格旁输入]
+    E -->|到达视觉折行边界| H[End 先停在当前视觉行末]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在标记后输入空格或 Tab，再退格 | 可逆，中文和组合表情不被破坏 | `leading_space_and_tab_round_trips` |
+| 空段缩进后退格 | 光标位置首帧和稳定后相同 | `empty_paragraph_tab_and_backspace` |
+| 点击多个连续空格中的不同位置 | 原文落点可区分 | `active_spaces_keep_distinct_click_positions_before_moving_to_the_end` |
+| 在自动折行处按 End | 先到当前屏幕行末 | `end_on_a_wrapped_row_stays_at_the_visual_boundary` |
+| 在代码区设置缩进，复制、保存再检查 | 代码区遵循设置，保留原字符 | `code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save` |
+
+## PARA 换段、软折行与硬换行
+
+把窗口调窄，看到的下一行可能还是同一个原文段落。回车才会发起结构变换，具体写入内容还要看光标是否在容器中。显式硬换行要留在原容器内。
+
+```mermaid
+flowchart TD
+    A[同一段正文] -->|窗宽变化| B[视觉上分行]
+    B -->|上下移动| C[寻找同一段的上一行或下一行]
+    A -->|段中回车| D[分开原文并安放光标]
+    D -->|撤销| A
+    A -->|显式硬换行| E[在原容器内继续]
+    A -->|点击文末下方| F[虚拟末行]
+    F -->|真正输入| G[产生可保存的正文]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 缩窄窗口再上下移动 | 逐个到达同一段的可见行 | `vertical_arrows_follow_wrapped_rows_in_one_source_line` |
+| 连续换段再逐次撤销、重做 | 每次还原相应文字和落点 | `paragraph_breaks_undo_and_redo_one_keystroke_at_a_time` |
+| 在列表内插入硬换行 | 仍是同一段，不新增独立列表段落 | `a_hard_break_does_not_create_an_independent_list_paragraph` |
+| 点击末尾标题下方 | 确认标题，点击本身不插入换行 | `clicking_below_the_last_heading_confirms_without_inserting_a_line` |
+| 在末尾虚拟行期间勾选任务再撤销 | 继续输入时仍在文末空行 | `task_undo_keeps_typing_on_the_empty_line_below_the_document` |
+
+## INLINE 加粗闭合后，下一字写在哪里
+
+D06 保护的是输入落点。用 `**1**│` 接着打 2，2 应在粗体外。往左回到 `**1│**2` 再打 7，粗体应变成 17。标记露出和收起会改变屏幕宽度，不能趁机改原文位置。
+
+```mermaid
+stateDiagram-v2
+    state "正在写标记" as Pair
+    state "格式外侧" as Outer
+    state "标记内部" as Inner
+    state "后续普通文字" as Body
+    Pair --> Outer : 完成闭合
+    Outer --> Body : 输入下一字
+    Body --> Inner : 左移越过闭合符号
+    Inner --> Inner : 修改格式内文字
+    Inner --> Outer : Tab 跳出
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 星号或波浪线闭合，向左重入再写 | 闭合只发生一次，新字在指定一侧 | `typed_delimiters_close_once_and_reenter_at_the_inner_edge` |
+| 粘贴行内代码、输入、向左、Tab 再上屏 | 上屏文字在反引号外 | `pasted_code_and_typed_pairs_keep_following_text_outside` |
+| 点击收起的行内代码 | 展开标记时保留刚点中的落点 | `inline_code_expands_on_click_without_changing_the_hit` |
+| 隐藏语法再恢复 | 不损失原有 Markdown | `toggle_hide_syntax_hides_markers_and_preserves_lossless_markdown` |
+
+## LINK 链接文字、地址和引用定义
+
+`[中](文(一).md)` 有显示给人看的字，也有可能带括号的地址。`[资料]` 还能使用另一段里的定义。只有定位到整条链接的边界，Tab 才知道要跳多远。
+
+```mermaid
+flowchart TD
+    A[光标在链接标签内] -->|按 Tab| B{所在容器}
+    B -->|普通正文| C[跨过完整链接]
+    B -->|表格单元格| D[由表格处理换格]
+    A -->|修改标签| E[保留目标并重定位标签]
+    E -->|引用式链接| F[查找文档中的定义]
+    F -->|更改定义| G[更新实际跳转目标]
+    F -->|只在别处输入| H[仍指向同一目标]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 标签内按 Tab、打 7，撤销重做 | 地址含嵌套或转义括号时也在外侧输入 | `tab_exits_the_entire_link_before_typing` |
+| `[foo]` 的定义位于引用或列表里，前方输入中文 | 链接、字节范围、撤销重做都保持一致 | `quoted_reference_survives_typing_commit_undo_and_redo` |
+| 修改定义再撤销 | 目标随原文更新 | `quoted_reference_tracks_definition_edits` |
+| 输入后点击引用链接 | 实际打开定义指定的本地样文 | `quoted_reference_click_opens_the_local_note_after_typing` |
+| 在带中文标点的协议地址旁继续写 | 保留地址、资源段与原文边界 | `autolink_protocols_keep_the_address_resource_and_source_span` |
+
+## FENCE 代码围栏的开、关与中间态
+
+写代码示例时，里面的 `#`、`-` 和 Tab 应由代码规则接管。粘贴一个开围栏和直接切到源码里粘贴是两种入口。编辑器主动补全时，闭围栏放在原有后文之前。
+
+```mermaid
+flowchart TD
+    A[粘贴围栏] --> B{当前入口}
+    B -->|源码模式| C[按字面写入]
+    B -->|实时预览中可补全的开栏| D[按回车配好闭栏]
+    B -->|已有成对围栏| E[保持原有配对]
+    D --> F[在代码内继续输入]
+    E --> F
+    F -->|越过有效闭栏| G[回到可写正文]
+    F -->|解除包裹| H[保留代码原文与光标]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在正文前粘贴开栏并回车 | 原后文留在闭栏外 | `pasted_opener_then_enter_closes_before_existing_prose` |
+| 源码模式下粘贴开栏 | 保留字面原文 | `source_mode_pastes_an_opener_literally` |
+| 在代码里输入标题、列表和 Tab | 这些字符仍属代码 | `heading_list_and_tab_inside_a_pasted_fence_are_code` |
+| 闭围栏后加 Tab，下一段是标题 | 标题不会被并入代码 | `tab_after_closing_fence_cannot_take_the_following_heading` |
+| 解除代码围栏 | 代码内容与光标可恢复 | `unwrapping_a_fence_keeps_literal_content_and_restores_the_caret` |
+
+## MATH 美元符号、公式与保护范围
+
+`$10` 可能在写价格。`$$` 也可能是块公式的开始。要同时看配对、上下文和当前选项。把公式里的反引号当作代码开栏，会让下面整段文字改属别处。
+
+```mermaid
+flowchart TD
+    A[读到美元符号] --> B{设置与上下文允许公式吗}
+    B -->|价钱或普通文字| C[保持字面内容]
+    B -->|可识别的行内公式| D[编辑原 LaTeX]
+    B -->|块公式| E[保护公式内部]
+    E -->|遇到反引号| E
+    E -->|确认闭合| F[保留下一个正文段]
+    E -->|破坏闭合边界| G[重新核对上下文]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在正文写价格与变量 | 不误触公式规则 | `m8_1_single_dollar_prices_and_vars_stay_prose` |
+| 关闭单美元公式，再打开公式编辑 | 原 LaTeX 保留 | `math_popover_keeps_latex_when_single_dollars_are_disabled` |
+| 在块公式中放代码围栏字符 | 下一段仍是正文 | `a_fence_token_inside_display_math_cannot_claim_the_next_paragraph` |
+| 改闭合公式，再破坏闭合 | 能局部更新时结果同全文，无法证明则回退 | `closed_math_blocks_reparse_incrementally_and_fallback_when_broken` |
+
+## TABLE 格内文字、换格与增行
+
+D11 让末格 Tab 增加一行。表格优先于普通行内格式。编辑一个单元格时，其他格子保持排版。编辑缺省的格子时，先让用户移动，实际输入才补原文。
+
+```mermaid
+flowchart TD
+    A[光标在单元格] -->|Tab| B{已经是表格最后一格吗}
+    B -->|否| C[选择下一格并跳过分隔行]
+    B -->|是| D[在同一容器内追加一行]
+    D -->|反向 Tab| E[回上一行末格]
+    A -->|回车| F[移动到下一行同列]
+    A -->|Shift 加回车| G[在格内换行]
+    A -->|移动至缺省格| H[暂不补管线字符]
+    H -->|开始写| I[按实际需要补格]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 链接标签内中文上屏、Tab、按 7 | 右格被替换，左格链接完整，撤销恢复选区 | `table_tab_after_composing_in_a_link_targets_the_next_cell` |
+| 比较格内和格外的粗体末尾，试 Tab 和 Shift+回车 | 行内跳出让位给表格，格内换行写 `<br>` | `key_decision_prioritizes_table_navigation_over_inline_escape` |
+| 末格 Tab、撤销重做、输入中文再逐次撤销 | 新行和输入各有来路，保留引用和换行 | `table_last_cell_tab_history_and_first_character_keep_the_container` |
+| 追加一行再反向 Tab，按回车 | 返回上一行末格，再到同列下一格 | `tables_are_edited_cell_by_cell` |
+| 走到没有写出管线的格子 | 仅导航不改原文 | `navigating_omitted_cells_is_read_only_until_the_first_input` |
+| 从表格离开 | 有无现成空行都能到达表外段落 | `table_exit_reserves_the_same_paragraph_with_or_without_empty_row` |
+
+## GRID 从编辑文字到选择一片单元格
+
+拖过几个格子，选择单位就变成区域。把表格缩窄、折叠上一级标题或切到只读，原来的格子可能已经不再可见或可写。旧操作不应落到旁边的文字。
+
+```mermaid
+flowchart TD
+    A[点一个格子] -->|拖到另一格| B[矩形选择]
+    B -->|复制| C[按行列取所选内容]
+    B -->|退格| D[清空选中格]
+    D -->|撤销| E[恢复原有格值]
+    B -->|上级标题折叠| F[清除被隐藏的选择]
+    B -->|命中已失效或只读| G[拒绝改表]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在格间拖动、复制、退格、撤销 | 保持矩形范围，撤销找回原值 | `dragging_across_cells_creates_table_selection_and_supports_copy_backspace_escape` |
+| 改窗宽、编辑、撤销再点格子 | 点击仍落在对应列 | `container_table_hit_grid_survives_resize_edit_and_undo` |
+| 折叠包含表格的标题 | 只清除被折叠隐藏的选择 | `folding_clears_only_the_table_selection_hidden_by_the_heading` |
+| 用旧操作柄或在只读表格中尝试修改 | 不写入另一个格子 | `stale_or_readonly_table_handle_rejects_mutations` |
+
+## IMAGE 图片外侧和图片源码
+
+阅读时，一张图片是一个对象。打开源码后，光标可以进入图片说明和地址。引用标记、列表前缀和旁边另一张图片均不属于这段地址。
+
+```mermaid
+stateDiagram-v2
+    state "图片对象" as Image
+    state "只编辑这一张的源码" as Source
+    state "旁边的正文" as Prose
+    state "整张被删除" as Removed
+    Image --> Source : 打开源码
+    Source --> Source : 在边界内改说明或地址
+    Source --> Prose : 关闭后继续打字
+    Image --> Removed : 在对象边界执行整图删除
+    Removed --> Image : 撤销删除
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 列表中切换两张图的源码 | 第二张及相邻正文不受第一张编辑影响 | `switching_image_drawers_keeps_the_other_image_and_surrounding_text` |
+| 从图片源码里删到行首 | 列表前缀保留 | `image_source_delete_to_line_start_preserves_list_prefix` |
+| 在图的前后分别删除，再对照选中文字 | 区分整图命令和文本替换 | `key_decision_deletes_whole_images_in_both_directions_and_respects_selections` |
+| 先输入多字节文字再立刻操作图片边缘 | 使用位移后的真实地址范围 | `key_decision_maps_stale_image_boundaries_after_multibyte_input` |
+| 粘贴图片时取消、旧提示返回、文件重名 | 不误写文件或目标位置 | `image_paste_prompt_cancel_invalid_stale_and_colliding_names` |
+
+## DRAWER 图表预览和它的源码
+
+以 Mermaid 为例。写到一半时图可能暂时不合法。要继续保留可编辑的原文，并明确画面里的图是否对应这一版文字。其他对象也可以有源码入口，各自保留展示约定。
+
+```mermaid
+stateDiagram-v2
+    state "阅读图表" as Preview
+    state "编辑源码" as Source
+    state "显示旧预览提示" as Stale
+    state "新图已就绪" as Ready
+    Preview --> Source : 打开源码面板
+    Source --> Stale : 已有图被改成无效输入
+    Stale --> Ready : 修好并重新渲染
+    Source --> Ready : 有效改动
+    Ready --> Preview : 关闭面板
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 把已有图改坏再改好 | 旧图提示出现后及时清除 | `invalid_mermaid_edit_shows_stale_preview_notice_and_clears_when_replaced` |
+| 展开高图、修改、收起 | 收起控件和后续章节保持可定位 | `collapsing_tall_mermaid_keeps_toggle_button_and_next_section_in_place` |
+| 在并排图表和其他对象间切换 | 图表的并排偏好不迁移到其他对象 | `side_by_side_mermaid_preference_does_not_leak_to_other_block_drawers` |
+| 分别打开公式、图表、提示块、表格、折叠块和 HTML | 入口随对象变化，普通引用不误开面板 | `source_drawer_covers_math_mermaid_callout_table_details_html_and_excludes_plain_quote` |
+
+## META 文件开头的横线和标题下划线
+
+同样一行 `---`，要先辨认结构再决定是否允许整条选中。下面是阅读顺序的简化图。引用、列表、缩进代码和未完成的语法还要看上下文与解析设置。
+
+```mermaid
+flowchart TD
+    A[一行短横线] --> B{属于有效的文件属性区吗}
+    B -->|是| C[按元数据处理]
+    B -->|否| D{接在可形成标题的段落下面吗}
+    D -->|是| E[归入上方标题]
+    D -->|否| F{能确认独立顶层分隔线吗}
+    F -->|是| G[按分隔线处理]
+    F -->|否或未知| H[保留原文和容器边界]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 修改属性字段并保存 | 保持可重开的 YAML | `notebook_properties_panel_edits_one_field_and_saves_portable_yaml` |
+| 在属性头下输入正文分隔线 | 正文不会变成第二份属性头 | `body_rules_after_front_matter_survive_incremental_edits` |
+| 从上一帧看到的线前删掉空行，再点旧位置 | 变成标题下划线后不再整条选中 | `removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame` |
+| 在 Setext 标题中按回车 | 下划线仍跟着对应标题 | `setext_enter_keeps_the_underline_attached_to_its_heading` |
+| 改动目录后的段落和真正列表后的间隔 | 目录外观像列表，两者拥有的间隔不同 | `editing_prose_after_a_generated_toc_stays_local` |
+
+## SELECT 选字、选块和修改跨段内容
+
+切换选择单位会改变下一键。按住 Shift 跨过段间分隔时，要保留最初的锚点。反向选区撤销后，光标端也要回到原来那边。拖选看起来覆盖整个符号，不自动取得对象命令。
+
+```mermaid
+flowchart TD
+    A[当前光标] -->|按住 Shift 移动| B[有方向的文字选区]
+    B -->|中文上屏| C[只替换选区]
+    B -->|跨格式替换| D[保留未选文字的有效标记]
+    C -->|撤销| B
+    A -->|正文中首次全选| E[当前块]
+    E -->|再全选| F[整篇文档]
+    A -->|从块边缘框选| G[多个块]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在刚输入的块内连续全选 | 从当前块扩大到全文 | `select_all_after_typing_expands_from_block_to_document` |
+| Shift 跨分隔，再输入中文 | 只替换被选中的部分 | `shift_arrows_cross_a_separator_and_ime_replaces_only_the_selection` |
+| 从后往前选择，按回车再撤销 | 选区方向恢复 | `entering_over_a_reversed_selection_restores_its_direction_on_undo` |
+| 跨段替换一部分粗体 | 剩余强调标记仍然配平 | `replacing_across_blocks_keeps_the_unselected_emphasis_balanced` |
+| 从边缘框选多个块、剪切再撤销 | 恢复原块和内容 | `margin_marquee_selects_multiple_blocks_for_copy_cut_and_undo` |
+
+## COPY 复制与剪切失败时保护原文
+
+D09 沿用当前测试配置下的普通复制。若选中了渲染中的粗体“重点”，普通复制保留 `**重点**`。显式排版复制同时给纯文字和 HTML。不同宿主最终选用哪个格式，要另做跨应用实测。
+
+```mermaid
+flowchart TD
+    A[取当前选区] --> B{用户发出哪种命令}
+    B -->|普通复制| C[准备 Markdown]
+    B -->|排版复制| D[准备文字和富文本]
+    B -->|剪切| E[尝试写入剪贴板]
+    E -->|失败| F[保留选区和原文]
+    E -->|成功| G[仅删除原目标]
+    G -->|撤销| H[恢复内容]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 对同一粗体试普通复制、排版复制和 Markdown 复制 | 核对字符和 HTML 两份载荷 | `copy_in_a_note_offers_text_and_html_or_explicit_markdown` |
+| 复制代码片段和普通段落 | 不把代码错误转换成样式 | `plan_copy_generates_formatted_html_for_prose_and_plain_for_code_or_markdown` |
+| 模拟文字剪切失败 | 内容、选区和已有剪贴信息保留 | `failed_cut_preserves_text_lines_cursors_and_copy_source` |
+| 模拟整块剪切失败 | 不删除章节或光标所在行 | `failed_block_cut_consumes_the_action_without_deleting_the_section_or_current_line` |
+| 模拟表格行列剪切失败 | 被选的行列仍在 | `failed_table_handle_cut_preserves_rows_and_columns` |
+
+## IME 拼音、候选字与真正写入
+
+预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。
+
+```mermaid
+stateDiagram-v2
+    state "原文与原选区" as Base
+    state "候选字显示中" as Compose
+    state "候选已清除" as Cleared
+    state "提交一次" as Written
+    state "新文档" as Next
+    Base --> Compose : 开始组字
+    Compose --> Compose : 修改候选
+    Compose --> Cleared : 收到空预编辑
+    Cleared --> Base : 没有上屏
+    Cleared --> Written : 收到上屏文字
+    Compose --> Written : 直接上屏
+    Compose --> Next : 切换文档
+    Next --> Next : 丢弃属于上一文档的迟到提交
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 组字期间按结构键 | 上屏前原文保持不变 | `structural_keys_leave_the_source_intact_until_ime_commit` |
+| 在选中分隔线时组字、取消、撤销 | 恢复对象后还能继续导航 | `rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule` |
+| 在滚动后的单元格中输入 | 候选与文字留在所点的格子 | `scrolled_table_click_and_composition_stay_in_the_clicked_cell` |
+| 切文档后送旧提交，再发起新输入 | 旧候选不串文档，新输入可用 | `stale_commit_cannot_cross_a_document_and_fresh_input_still_works` |
+| 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
+
+## FRAME 画面还没刷新就点击
+
+屏幕上的坐标来自刚才真正显示的那一帧。上面插入一个“新”会让后续文字的 UTF-8 位置向后移三个字节。先按旧画面找到对象，再查这段内容从当时到现在有没有被动过。
+
+```mermaid
+flowchart TD
+    A[点击屏幕上的字] --> B[从实际显示帧找到旧字节位置]
+    B --> C{文档和显示条件仍一致吗}
+    C -->|否| D[不沿用旧目标]
+    C -->|是| E{能映射整个操作范围吗}
+    E -->|途中被修改或缺记录| D
+    E -->|范围完整未碰过| F[换算到当前原文]
+    F -->|普通文字| G[放置光标或选区]
+    F -->|对象动作| H[另验当前结构和权限]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 先用方向键测量，再点尚未刷新的屏幕 | 只使用真正显示过的几何 | `navigation_measurement_cannot_replace_the_pixels_used_for_a_click` |
+| 前面插字或撤销，直接点原先的位置 | 未改动的目标正确平移 | `prior_pixel_tracks_unchanged_prose_and_list_after_insert_or_undo` |
+| 拖选两端没变，中间被替换 | 拒绝跨过未知内容的旧拖选 | `a_drag_cannot_span_an_unseen_replacement_between_unchanged_ends` |
+| 在横线上方输入中文再立即点击 | 第一帧高亮正确，打字只替换横线 | `editing_above_a_saved_divider_keeps_the_first_arrow_and_click_consistent` |
+| 在横线下方输入后立即进入 | 方向键和点击一致 | `editing_below_a_saved_divider_keeps_the_first_arrow_and_click_consistent` |
+| 保留短横线但改动前方结构 | 单靠字符相同不足以授予对象操作 | `retained_rule_requires_more_than_unchanged_dashes` |
+
+## UNDO 离开再回来，撤销该撤多少
+
+D12 的样文是 `前文¶¶abc│¶¶后文`。迅速按 ↓、↑、7、撤销，剩 `abc│`。按方向键后原文没有变化，却有必要记住一次真正的离开。按键之间多画一帧不能替代这个事件。
+
+```mermaid
+stateDiagram-v2
+    state "连续输入 abc" as First
+    state "离开原文行" as Away
+    state "回到 abc 末尾" as Back
+    state "开始另一组输入" as Next
+    state "撤销后保留 abc" as Kept
+    First --> Away : 跨到后文
+    Away --> Back : 返回原位
+    Back --> Next : 输入 7
+    Next --> Kept : 撤销一次
+    Kept --> Next : 重做一次
+    state "新的历史分支" as Fork
+    Kept --> Fork : 接着写别的内容
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| `abc│` 跨段再回，打 7，撤销重做 | 移动不占历史，撤销 7 后仍有 abc | `crossing_a_paragraph_separates_typing_without_a_new_undo_step` |
+| 撤销确认后，在新分支造出相同字节 | 不继承旧分支的退格资格 | `d03_identical_bytes_on_a_new_branch_do_not_inherit_confirmation` |
+| 两份文档碰巧有同一个历史版本号 | 不能借用另一份的对象身份 | `rule_revisit_same_history_numbers_in_two_tabs_do_not_share_an_object` |
+| 连续创建超过 32 个整线编辑记录 | 最旧的临时身份有界淘汰，正文仍能撤销 | `rule_revisit_evicts_only_the_oldest_of_33_object_edits` |
+
+## MODE 保存、暂时失焦和换笔记
+
+D10 区分临时失焦和离开当前编辑会话。保存原文不等于重新读盘。新文档通常能从原文推导出标题、列表和任务框，却无法知道刚才那一步是不是手写简写。
+
+```mermaid
+flowchart TD
+    A[实时预览中的草稿] -->|只保存或短暂失焦| B[保持当前起草状态]
+    A -->|切到源码| C[结束当前连续输入]
+    A -->|切到别的笔记| D[清理当前视图的临时状态]
+    A -->|关闭再重开| E[从文件原文恢复结构]
+    C -->|回来| F[按有效的原文位置继续]
+    D -->|回来| F
+    B -->|收到外部修改| G[按冲突处理路径保护未提交内容]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 短暂失焦再重绘 | 不因画面变化确认草稿 | `d10_focus_flag_and_redraw_preserve_active_drafts` |
+| 切到源码立即切回来，没有中间帧 | 旧标题草稿结束 | `d10_switch_to_source_and_back_without_frame_ends_heading` |
+| 在两份可编辑笔记间切换 | 上一份的预编辑不能带到下一份 | `d10_switch_between_two_editable_notes_cancels_the_old_preedit` |
+| 正在组字时遇到外部改动 | 保存保护并保留外部内容 | `live_input_waits_for_ime_and_preserves_a_concurrent_disk_edit` |
+| 从源码模式回来继续写 | 以源码实际光标为准 | `source_round_trip_resumes_typing_at_the_source_caret` |
+| 快速切到源码又回来打字 | 另起一组，撤销时保留切换前的输入 | `d10_switch_to_source_and_back_does_not_extend_prior_typing` |
+
+## LONG 长文、局部解析和失效边界
+
+一段正文后的空行，可能影响前一个列表的原文范围。能只处理附近几段时要验证得到的结果和重新打开一致。影响扩散到窗口外时，保留输入，等待能确定语义的解析结果。
+
+```mermaid
+flowchart TD
+    A[输入已经写入原文] --> B{能确认局部更新边界吗}
+    B -->|能| C[在预算内替换相关块]
+    B -->|不能| D[保留原文并请求完整解析]
+    D --> E{结果仍属于当前文档和版本吗}
+    E -->|否| F[丢弃旧结果]
+    E -->|是| G[安装新结构]
+    C --> G
+    G --> H[重新排版并核对光标]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在含自动目录、列表、表格和脚注的长文里输入 | 普通输入在下一帧内完成局部更新 | `invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse` |
+| 改变列表后的空白 | 刷新前一块的结束位置 | `changes_to_the_gap_after_a_list_cannot_leave_a_stale_block_end` |
+| 删除或修改跨段 HTML | 下一段不遗留旧样式 | `removing_or_editing_inside_cross_block_html_does_not_keep_stale_styles` |
+| 在刚打出的保护区里回车 | 过期正文解析不能创建列表项 | `stale_prose_cannot_create_a_list_item_inside_a_new_protected_block` |
+| 在很长的普通正文尾部执行结构键 | 已确认归属时不反复扫描整篇前缀 | `resolved_prose_does_not_rescan_the_entire_prefix_for_a_structural_key` |
+| 处理超出当前编辑预算的文档 | 拒绝继续实时排版时保留输入和撤销 | `large_markdown_rejection_preserves_edits_undo_and_view_preference` |
+
+## TRACE 记录现场，检查的仍是编辑结果
+
+在桌面版「通用 → 高级与诊断」同时开启开发者模式和 Markdown 操作记录。右下角显示最近四个操作的类别、原文或选区变化和动作后的可见状态。顶部的“原文”和“解析”是此刻的版本号。录屏时把编辑区和记录一起保留。基准测速时关掉面板。
+
+```mermaid
+flowchart TD
+    A[收到编辑区输入] --> B{开启操作记录且窗口放得下吗}
+    B -->|否| C[照常处理]
+    B -->|是| D[记下操作前位置]
+    D --> E[正常处理按键或点击]
+    E --> F[比对原文版本和选区]
+    F --> G[保留最近四步类别与结果]
+    G -->|仅重绘| G
+    G -->|切换文档或关闭记录| H[清空]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 输入、预编辑、取消、提交再点击 | 不记录字符、剪贴内容或候选字，超出四条时丢最早一条 | `input_trace_only_keeps_four_redacted_results_in_the_current_view` |
+| 开关各一次，选横线、打 6、快捷键撤销 | 面板能画出来，原文、选区、历史和排版相同 | `input_trace_paints_without_changing_geometry_or_divider_history` |
+| 焦点在搜索框，随后换文档 | 不收录输入框动作，不带出旧会话的记录 | `input_trace_does_not_follow_a_switch_or_record_a_field` |
+| 中文旧项之后写空任务 | 用字节位置识别待确认区间 | `input_trace_uses_source_bytes_for_a_task_after_chinese_prose` |
+| 负号、旧横线、缩进代码和属性中的短横线 | 不把单个减号当横线，候选也不授予删除权限 | `input_trace_only_calls_a_complete_marker_a_handwritten_rule` |
+
+### 怎样改这份图谱
+
+1. 先写最短原文、起始选区、输入方式和下一键。能改变判断的条件各留一例。只涉及字号、颜色或文案的变化不必新增状态图。
+2. 先把旧行为跑出来。新预期要独立说明该写哪些字、光标在哪里、撤销回到哪一步。仅仅三种时序结果相同还不够。
+3. 每节保留一个稳定的英文编号、一张带箭头的 Mermaid 图和一张三列表。每行最后一格只放一个可运行且唯一的 Rust 单元测试名。名称过于通用时使用完整模块路径。稳定后在 `xtask/scripts/markdown-interactions.awk` 更新该节最低用例数。
+4. 执行 `cargo xtask markdown --quick`。测试改名、被忽略或图中节点无法排出都要调查。快检只验证文档与测试的连接和已写出的断言，无法替代实际键盘、输入法候选窗或跨应用剪贴板。
+5. 再读[回归与实机验收](markdown-editing-regressions.md)，按风险选择需要在桌面复测的组合。给外部参照记下版本、设置、初始原文和观察到的步骤。不要把某次屏幕观察当作所有平台的通用规则。

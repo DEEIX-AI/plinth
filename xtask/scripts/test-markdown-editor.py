@@ -1,5 +1,6 @@
 """Exercise the Markdown check with real Cargo and libtest in a tiny workspace."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 
 
 SCRIPT = Path(__file__).with_name("check-markdown-editor.sh")
+CHART = Path("docs/zh-CN/markdown-interactions.md")
 LIBS = {
     "plinth-app": """
         mod app { mod snapshot { mod preview {
@@ -115,6 +117,7 @@ LIBS = {
     """,
     "plinth-editor": "#[test] fn markdown_byte_steps() {}",
     "plinth-typeset": """
+        #[test] fn markdown_interaction_diagrams_render_at_two_widths() {}
         mod code { mod tests {
             #[test] fn inline_code_only_takes_space_for_visible_delimiters() {}
         }}
@@ -158,6 +161,24 @@ class MarkdownCheckTests(unittest.TestCase):
         cls.script = root / "xtask/scripts" / SCRIPT.name
         cls.script.parent.mkdir(parents=True)
         cls.script.write_bytes(SCRIPT.read_bytes())
+        reader = SCRIPT.with_name("markdown-interactions.awk")
+        cls.script.with_name(reader.name).write_bytes(reader.read_bytes())
+        cls.chart = root / CHART
+        cls.chart.parent.mkdir(parents=True)
+        cls.editor = root / "plinth-editor"
+        cls.probe = cls.editor / "ran-chart"
+        fixtures = []
+
+        def mock_case(match):
+            name = f"chart_case_{len(fixtures)}"
+            body = '' if fixtures else 'std::fs::File::create_new("ran-chart").unwrap();'
+            fixtures.append(f"#[test] fn {name}() {{ {body} }}")
+            return f"| `{name}` |"
+
+        guide = (SCRIPT.parents[2] / CHART).read_text(encoding="utf-8")
+        cls.guide = re.sub(r"\| `[a-zA-Z_][a-zA-Z0-9_:]*` \|$", mock_case, guide, flags=re.M)
+        cls.chart.write_text(cls.guide, encoding="utf-8")
+        cls.editor_source = LIBS["plinth-editor"] + "\n" + "\n".join(fixtures)
         cls.env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"), CARGO_NET_OFFLINE="true")
         (root / "Cargo.toml").write_text('[workspace]\nmembers = ["plinth-*"]\nresolver = "2"\n')
         for name, source in LIBS.items():
@@ -166,10 +187,13 @@ class MarkdownCheckTests(unittest.TestCase):
             (package / "Cargo.toml").write_text(
                 f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n'
             )
+            if package == cls.editor:
+                source = cls.editor_source
             (package / "src/lib.rs").write_text(source)
         subprocess.run(["cargo", "generate-lockfile"], cwd=root, env=cls.env, check=True)
 
     def check_script(self, source, mode="--quick"):
+        self.probe.unlink(missing_ok=True)
         (self.app / "src/lib.rs").write_text(source)
         (self.app.parent / "plinth-preview/ran-export").unlink(missing_ok=True)
         for marker in ("ran-edit", "ran-boundary", "ran-latency", "ran-new"):
@@ -178,6 +202,46 @@ class MarkdownCheckTests(unittest.TestCase):
             ["bash", str(self.script), mode], cwd=self.app, env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
+
+    def test_guide_rejects_missing_sections_diagrams_rows_and_non_names(self):
+        self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")
+        for change, message in [
+            (self.guide.replace("## HR ", "## OTHER ", 1), "Missing interaction section"),
+            (self.guide.replace("```mermaid", "```text", 1), "Expected one Mermaid"),
+            (re.sub(r"^.*`chart_case_0`.*\n", "", self.guide, flags=re.M), "Missing interaction cases"),
+            (self.guide.replace("`chart_case_0`", "`--ignored`"), "Invalid interaction row"),
+        ]:
+            with self.subTest(expected=message):
+                self.chart.write_text(change, encoding="utf-8")
+                result = self.check_script(LIBS["plinth-app"], "--check-groups")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(message, result.stdout)
+                self.assertFalse(self.probe.exists())
+
+    def test_guide_requires_one_exact_runnable_name_even_outside_replay(self):
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        source = self.editor_source.replace("fn chart_case_0()", "#[ignore] fn chart_case_0()")
+        lib.write_text(source + """
+            #[test] fn chart_case_0_extra() {}
+            mod elsewhere { #[test] fn chart_case_1() {} }
+        """)
+        result = self.check_script(LIBS["plinth-app"])
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"chart_case_0" is missing or ignored', result.stdout)
+        self.assertIn('"chart_case_1" is ambiguous', result.stdout)
+        self.assertFalse((self.app / "ran-edit").exists())
+
+    def test_guide_qualified_path_and_crlf(self):
+        self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")
+        guide = self.guide.replace("`chart_case_1`", "`here::chart_case_1`")
+        self.chart.write_bytes(guide.replace("\n", "\r\n").encode())
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        lib.write_text(self.editor_source + "mod here { #[test] fn chart_case_1() {} }")
+        result = self.check_script(LIBS["plinth-app"])
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(self.probe.exists())
 
     def test_missing_group_fails_before_other_tests_run(self):
         result = self.check_script(LIBS["plinth-app"].replace("mod replay", "mod renamed"))
@@ -258,6 +322,7 @@ class MarkdownCheckTests(unittest.TestCase):
 
     def test_ci_lists_without_running_tests(self):
         result = self.check_script(LIBS["plinth-app"], "--check-groups")
+        self.assertFalse(self.probe.exists())
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertFalse((self.app / "ran-edit").exists())
         self.assertFalse((self.app.parent / "plinth-preview/ran-export").exists())
@@ -279,6 +344,7 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(source)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.app / "ran-new").exists())
+        self.assertTrue(self.probe.exists())
         self.assertTrue((self.app.parent / "plinth-preview/ran-export").exists())
         self.assertTrue((self.app / "ran-edit").exists())
         self.assertTrue((self.app / "ran-boundary").exists())

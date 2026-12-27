@@ -2,6 +2,7 @@
   "crates/plinth-quicklook/Info.plist": ["plinth-quicklook", "plinth-app"],
   "docs/changelog/en.md": ["plinth-app"],
   "docs/changelog/zh-CN.md": ["plinth-app"],
+  "docs/zh-CN/markdown-interactions.md": ["plinth-typeset"],
   "crates/plinth-plugin/testdata/notebook/plugin.json": ["plinth-plugin", "plinth-app"],
   "crates/plinth-typeset/testdata/mermaid-all-diagrams.md": ["plinth-typeset"],
   "crates/plinth-typeset/testdata/mermaid-variants.md": ["plinth-typeset"],

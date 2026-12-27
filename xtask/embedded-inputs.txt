@@ -8,6 +8,7 @@ plinth-theme docs/schemas/theme-v1.schema.json
 plinth-app crates/plinth-theme/testdata/plinth.ash/theme.toml
 plinth-app crates/plinth-theme/testdata/plinth.han/theme.toml
 plinth-config docs/schemas/config-v1.schema.json
+plinth-typeset docs/zh-CN/markdown-interactions.md
 plinth-config docs/schemas/plugin.schema.json
 plinth-app crates/plinth-plugin/testdata
 plinth-app release/tests/appcasts/0.0.11.xml

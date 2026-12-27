@@ -19,27 +19,42 @@ require_quick_groups() {
     listed=$(list_quick_tests)
     ignored=$(list_quick_tests --ignored)
     runnable=$(LC_ALL=C comm -23 <(printf '%s\n' "$listed") <(printf '%s\n' "$ignored"))
-    for filter in "${filters[@]}"; do
+    for filter in "${groups[@]}"; do
         # libtest 按字面子串匹配，不按正则或通配符匹配。
         if [[ -z "$filter" || "$runnable" != *"$filter"* ]]; then
             printf 'Required Markdown group "%s" has no runnable tests.\n' "$filter" >&2
             missing=1
         fi
     done
-    # 用例名按路径后缀匹配到行尾，防止同前缀的变体代替原回归。
-    for filter in "${required_cases[@]}"; do
-        if [[ "$runnable"$'\n' != *"::$filter"$'\n'* ]]; then
-            printf 'Required Markdown test "%s" is missing or ignored.\n' "$filter" >&2
-            missing=1
-        fi
-    done
+    # 一次统计模块路径后缀。同前缀变体不能代替原用例，重名的图谱项要补模块路径。
+    LC_ALL=C awk -v required="${required_cases[*]}" -v guide="${chart_cases//$'\n'/ }" '
+        {
+            # --list 输出的每行已补 :: 前缀。跳过它再按模块逐层缩短。
+            sub(/^::/, "")
+            do { count[$0]++ } while (sub(/^[^:]+::/, ""))
+        }
+        END {
+            n = split(required, cases, " ")
+            for (i = 1; i <= n; ++i) if (!count[cases[i]]) {
+                printf "Required Markdown test \"%s\" is missing or ignored.\n", cases[i] > "/dev/stderr"
+                failed = 1
+            }
+            n = split(guide, cases, " ")
+            for (i = 1; i <= n; ++i) if (count[cases[i]] != 1) {
+                reason = count[cases[i]] ? "ambiguous. Include its module path" : "missing or ignored"
+                printf "Interaction test \"%s\" is %s.\n", cases[i], reason > "/dev/stderr"
+                failed = 1
+            }
+            if (failed) exit 1
+        }' <<< "$runnable" || missing=1
     return "$missing"
 }
 
-if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
+if [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; then
     quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
     # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
     required_cases=(
+        markdown_interaction_diagrams_render_at_two_widths
         bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
@@ -113,25 +128,31 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::tabs::seeded_indent_edits_preserve_neighbors_and_caret
         preview::replay::tabs::typed_indent_survives_focus_changes_and_reopen
     )
-    filters=(
+    groups=(
+        markdown_interaction_diagrams_render_at_two_widths
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
         list_indent_ navigation_window_ image_source_window_ ordinary_typing_without_parse
         bare_heading_marks_ body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )
+    chart_cases=$(LC_ALL=C awk -f xtask/scripts/markdown-interactions.awk docs/zh-CN/markdown-interactions.md)
+    filters=("${groups[@]}")
+    while IFS= read -r name; do
+        filters+=("$name")
+    done <<< "$chart_cases"
     require_quick_groups
-    if [[ $1 == --quick ]]; then
+    if [[ $# == 0 ]]; then
+        packages=(-p plinth-core -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset -p plinth-app)
+        cargo fmt --check "${packages[@]}"
+        cargo test --locked --quiet --no-fail-fast "${packages[@]}"
+        cargo clippy --locked --quiet --all-targets "${packages[@]}" -- -D warnings
+    elif [[ $1 == --quick ]]; then
         "${quick[@]}" -- "${filters[@]}" | require_tests
     fi
 elif [[ $# == 1 && $1 == --latency ]]; then
     cargo test --locked --quiet --release --lib -p plinth-app -- \
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
-elif [[ $# == 0 ]]; then
-    packages=(-p plinth-core -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset -p plinth-app)
-    cargo fmt --check "${packages[@]}"
-    cargo test --locked --quiet --no-fail-fast "${packages[@]}"
-    cargo clippy --locked --quiet --all-targets "${packages[@]}" -- -D warnings
 else
     echo "Usage: $0 [--quick|--check-groups|--latency]" >&2
     exit 2

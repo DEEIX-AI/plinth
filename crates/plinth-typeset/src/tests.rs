@@ -835,6 +835,42 @@ fn mermaid_preview_matrix_renders_all_examples() {
 }
 
 #[test]
+fn markdown_interaction_diagrams_render_at_two_widths() {
+    use plinth_markdown::mermaid::{self, Diagram};
+    let source = include_str!("../../../docs/zh-CN/markdown-interactions.md").replace("\r\n", "\n");
+    let mut count = 0;
+    for block in source.split("```mermaid\n").skip(1) {
+        let body = block.split_once("```").unwrap().0;
+        let Some(Diagram::Flow(flow)) = mermaid::parse(body) else {
+            panic!("Unrecognized interaction diagram\n{body}");
+        };
+        assert_eq!(flow.edges.len(), body.matches("-->").count(), "{body}");
+        assert!(flow.nodes.len() >= 2 && !flow.edges.is_empty(), "{body}");
+        for width in [420., 720.] {
+            let laid = lay(&format!("```mermaid\n{body}```\n"), width);
+            let (out, h) = &laid[0];
+            assert!(h.is_finite() && *h > 0., "{body}");
+            assert!(
+                out.source_targets
+                    .iter()
+                    .any(|t| t.kind == SourceBlockKind::Mermaid),
+                "{body}"
+            );
+            let labels: String = text_rects(&out.items).iter().map(|(s, _)| *s).collect();
+            for node in &flow.nodes {
+                assert!(
+                    labels.contains(&node.label),
+                    "missing {} at {width} in {body}\n{labels}",
+                    node.label
+                );
+            }
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+}
+
+#[test]
 fn mermaid_edges_to_subgraphs_never_produce_duplicate_nodes() {
     let source = "```mermaid\nflowchart LR\nStart --> Cache\nsubgraph Cache[缓存]\ndirection TB\nA --> B\nend\nB --> End\n```\n";
     let laid = lay(source, 800.);

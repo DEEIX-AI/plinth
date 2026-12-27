@@ -55,6 +55,7 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
         ),
         ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
         ("docs/schemas/config-v1.schema.json", "plinth-config"),
+        ("docs/zh-CN/markdown-interactions.md", "plinth-typeset"),
         ("docs/schemas/plugin.schema.json", "plinth-config"),
         (
             "crates/plinth-plugin/testdata/notebook/plugin.json",
