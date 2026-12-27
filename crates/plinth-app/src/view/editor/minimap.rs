@@ -207,7 +207,7 @@ pub(super) fn draw_minimap(app: &App, frame: &mut Frame<'_>, index: usize) {
                     .flatten();
                 let (shown_chars, breaks) = match &window {
                     Some(w) => (&w.chars[..], w.breaks.clone()),
-                    None => (&chars[..], fit_breaks(doc.line_breaks(line), chars.len())),
+                    None => (&chars[..], fit_breaks(doc, line, &chars, long)),
                 };
                 let (first_part, first_col) = window.as_deref().map_or((0, 0), |w| (w.part, w.col));
                 if first_col > 0 {

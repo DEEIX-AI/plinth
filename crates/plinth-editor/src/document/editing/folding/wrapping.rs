@@ -42,6 +42,11 @@ pub(crate) fn wrapped_lines(
     if lines.start >= text.line_count() {
         return rows;
     }
+    // 大文件中重复的日志、输出行只需断开一次。每个分片至多留一行，按原文比较，
+    // 不让数 MB 的长行常驻，也不复用需要单独建立行内索引的结果。
+    const REUSE_BYTES: usize = 1024;
+    let mut previous = String::new();
+    let mut previous_extra = 0;
     text.visit_lines(lines.start, limits.cap(), |line, _, content| {
         if line >= lines.end {
             return ControlFlow::Break(());
@@ -49,13 +54,20 @@ pub(crate) fn wrapped_lines(
         let limit = limits.of(line);
         // 每个字符占的显示列数不超过它的 UTF-8 字节数（Tab 除外），
         // 按字节数可容纳的行无需逐字符测量。
-        let tabs = content.bytes().filter(|&b| b == b'\t').count();
-        let cells = content.len() + tabs * tab_width.saturating_sub(1);
-        if cells <= width {
+        if content.len() <= width {
+            let tabs = content.bytes().filter(|&b| b == b'\t').count();
+            if content.len() + tabs * tab_width.saturating_sub(1) <= width {
+                return ControlFlow::Continue(());
+            }
+        }
+        let whole = limit == usize::MAX;
+        if whole && content == previous {
+            if previous_extra > 0 {
+                rows.push_extra(line, previous_extra);
+            }
             return ControlFlow::Continue(());
         }
         // 只统计段数并记录行内索引需要的断点，不为整行建立字符表和全部断点。
-        let whole = limit == usize::MAX;
         let text = match whole {
             true => content,
             false => {
@@ -84,6 +96,10 @@ pub(crate) fn wrapped_lines(
                 indent,
                 stops,
             });
+        } else if whole && content.len() <= REUSE_BYTES {
+            previous.clear();
+            previous.push_str(content);
+            previous_extra = count - 1;
         }
         ControlFlow::Continue(())
     });
@@ -513,27 +529,34 @@ impl Document {
     /// [`Document::line_window`]、[`Document::part_of`]。记录与文字不同步时只处理行首的
     /// [`MAX_LINE_CHARS`] 个字符：此时没有可用的行内索引，不为屏幕上的每条长行计算全部断点。
     pub fn line_breaks(&self, line: usize) -> Breaks {
-        let (text, count) = (&self.text, self.text.line_count());
-        match self.folds.wrap() {
-            Some(w) if w.revision == self.revision && !w.breaks_line(line) => Breaks::default(),
-            Some(w) if w.revision == self.revision && line < count => line_breaks(
-                text,
-                line,
-                w.width,
-                w.tab_width,
-                self.wrap_limit_of(line),
-                w.markdown,
-            ),
-            Some(w) if line < count => line_breaks(
-                text,
-                line,
-                w.width,
-                w.tab_width,
-                w.limit.min(MAX_LINE_CHARS),
-                w.markdown,
-            ),
-            _ => Breaks::default(),
+        let Some((w, limit)) = self.line_wrap(line) else {
+            return Breaks::default();
+        };
+        line_breaks(&self.text, line, w.width, w.tab_width, limit, w.markdown)
+    }
+
+    /// 对已经读出的完整行（不含换行符）断行，避免绘制时再次按行号定位、读盘和解码。
+    pub fn line_breaks_for_chars(&self, line: usize, chars: &[char]) -> Breaks {
+        let Some((w, limit)) = self.line_wrap(line) else {
+            return Breaks::default();
+        };
+        let chars = &chars[..chars.len().min(limit)];
+        if w.markdown {
+            wrap::breaks_markdown(chars, w.width, w.tab_width)
+        } else {
+            wrap::breaks(chars, w.width, w.tab_width)
         }
+    }
+
+    fn line_wrap(&self, line: usize) -> Option<(&Wrap, usize)> {
+        let w = self.folds.wrap()?;
+        if line >= self.text.line_count() {
+            return None;
+        }
+        if w.revision != self.revision {
+            return Some((w, w.limit.min(MAX_LINE_CHARS)));
+        }
+        w.breaks_line(line).then(|| (w, self.wrap_limit_of(line)))
     }
 
     /// 第 `line` 行是否为有行内索引的长行（见 [`Document::line_window`]）。

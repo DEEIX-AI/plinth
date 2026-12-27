@@ -285,3 +285,50 @@ fn wrap_run_edits_keep_the_same_offsets_as_fresh_layout() {
         }
     }
 }
+
+#[test]
+fn repeated_lines_match_independent_wrapping_and_long_row_indexes() {
+    let text = [
+        "- [x] 列表和 emoji 👩‍💻\t完成\r\n".repeat(7),
+        "短\n".to_owned(),
+        "中".repeat(500) + "\n",
+        "中".repeat(500) + "\n",
+        "a    bb cc d dd e\n".repeat(3),
+        "a    bb cc d  de \n".repeat(3),
+        " abc ".repeat(900),
+    ]
+    .concat();
+    let d = doc(&text);
+    let limits = Limits {
+        base: usize::MAX,
+        whole: None,
+    };
+    for markdown in [false, true] {
+        for width in [2, 7, 18, 120] {
+            let lines = 0..d.text().line_count();
+            let rows = wrapped_lines(d.text(), lines.clone(), width, 4, limits, markdown);
+            let mut expected = WrapRows::default();
+            for line in lines {
+                let (breaks, len) = measure_line(d.text(), line, width, 4, usize::MAX, markdown);
+                expected.push(line, len, &breaks, true);
+            }
+            assert_eq!(rows, expected, "width={width}, markdown={markdown}");
+        }
+    }
+}
+
+#[test]
+fn borrowed_line_breaks_match_the_document_for_selection_text_and_minimap() {
+    let mut d = doc("短行\r\n- [ ] 这是一个\t列表 👋🏽 末尾\r\n\ttext  wrapped again\n");
+    for language in ["a.py", "a.md"] {
+        d.set_language(language);
+        for width in [None, Some(3), Some(14), Some(80)] {
+            d.ensure_wrap(width, 4);
+            for line in 0..d.text().line_count() {
+                let content = d.text().line_content(line);
+                let chars = content.slice().chars().collect::<Vec<_>>();
+                assert_eq!(d.line_breaks_for_chars(line, &chars), d.line_breaks(line));
+            }
+        }
+    }
+}
