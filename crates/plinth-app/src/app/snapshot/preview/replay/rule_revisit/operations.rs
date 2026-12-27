@@ -313,3 +313,48 @@ fn rule_revisit_after_undo_when_the_intervening_edit_was_already_painted() {
         }
     }
 }
+
+#[test]
+fn task_toggle_preserves_the_visible_divider_target_across_in_place_history() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("- [ ] 任务{eol}{eol}前文{eol}{eol}");
+        let tail = format!("{eol}{eol}后文");
+        for undo in [false, true] {
+            let (mut app, dir) = selected(&prefix, &tail);
+            settle(&mut app);
+            assert_feedback(&app, &prefix);
+            let before = app.editor.active().unwrap().history.version();
+            let rect = app
+                .hits
+                .markdown_links
+                .iter()
+                .find(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::Task(_)))
+                .unwrap()
+                .0;
+            app.preview.markdown.background_only = true;
+            click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+            let checked = prefix.replace("[ ]", "[x]");
+            assert_eq!(doc_text(&app), format!("{checked}---{tail}"));
+            let active = if undo {
+                Undo.apply(&mut app);
+                assert_eq!(app.editor.active().unwrap().history.version(), before);
+                &prefix
+            } else {
+                &checked
+            };
+            assert_eq!(doc_text(&app), format!("{active}---{tail}"));
+            assert_selected(&app, active);
+            paint_once(&mut app);
+            assert_feedback(&app, active);
+            settle(&mut app);
+            assert_selected(&app, active);
+            assert_feedback(&app, active);
+            Key(NamedKey::Enter).apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{active}---{eol}{eol}|{tail}"));
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), format!("{active}---{tail}"));
+            assert_selected(&app, active);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

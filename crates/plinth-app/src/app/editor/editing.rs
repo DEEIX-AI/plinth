@@ -954,7 +954,7 @@ impl App {
 
         // Input rules and table edits above have their own planned commit.
         // Capture the ordinary path here, only when it will really execute.
-        let before = if target == EditTarget::Selection && command.is_edit() {
+        let before = if !keep_selection && target == EditTarget::Selection && command.is_edit() {
             self.before_markdown_commit(Some(&command))
         } else {
             None

@@ -483,6 +483,12 @@ impl App {
             return;
         };
         let md = &mut self.preview.markdown;
+        md.editing.revisit.keep_selection(doc, previous);
+        if let Some((id, rev, _)) = &mut md.editing.typed_rule
+            && (*id, *rev) == (doc.id, previous)
+        {
+            *rev = doc.revision;
+        }
         let live = &mut md.session.live;
         if live.is_virtual_tail(doc.id, previous) {
             live.enter_virtual_tail(doc.id, doc.revision);

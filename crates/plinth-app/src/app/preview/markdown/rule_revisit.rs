@@ -371,6 +371,20 @@ impl Revisit {
         }
     }
 
+    /// The only in-place edit is a same-width task check, including its
+    /// history traversal. A task marker cannot overlap a top-level divider.
+    /// Never promote a matching plain selection to an object here.
+    pub(super) fn keep_selection(&mut self, doc: &plinth_editor::Document, previous: u64) {
+        let rule = match &mut self.phase {
+            Phase::Selected(rule) if rule.selection == doc.selection => rule,
+            Phase::Away(rule) => rule,
+            _ => return,
+        };
+        if (rule.id, rule.revision) == (doc.id, previous) {
+            rule.revision = doc.revision;
+        }
+    }
+
     pub(super) fn invalidate_selection(&mut self, now: EditPoint<DocumentId>) {
         if let Phase::Selected(rule) = &self.phase
             && (now.document, now.revision, now.selection)
