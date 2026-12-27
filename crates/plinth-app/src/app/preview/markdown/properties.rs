@@ -189,8 +189,14 @@ impl App {
             || md
                 .checked_revision_for(doc.id)
                 .and_then(|rev| doc.byte_edit_since(rev))
-                .is_some_and(|(old, _)| old.start >= start)
-        {
+                .is_some_and(|(old, _)| {
+                    // 首行从正文变成空行，或多行空白删回一行时，隐藏边界
+                    // 也会变。只有分隔行之后还留着未改过的正文才可复用。
+                    old.start > start
+                        && rope.get_byte_slice(start..old.start).is_some_and(|span| {
+                            span.bytes().take(128).any(|b| !b.is_ascii_whitespace())
+                        })
+                }) {
             start
         } else {
             let prefix = self.property_prefix()?;

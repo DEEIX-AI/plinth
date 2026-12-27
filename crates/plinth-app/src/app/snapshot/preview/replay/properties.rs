@@ -169,3 +169,33 @@ fn extra_carets_never_write_to_collapsed_metadata() {
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn returning_to_a_single_separator_recomputes_the_first_editable_position() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = "---\nname: 笔记\n---\n\n".replace('\n', eol);
+        let note = format!("{prefix}写作");
+        let replay = compare(
+            "连续空行删回一行",
+            &note,
+            "name: ",
+            &[
+                HardBreak,
+                Key(NamedKey::Enter),
+                Key(NamedKey::ArrowUp),
+                Key(NamedKey::Backspace),
+                Commit("中"),
+                Undo,
+                Redo,
+            ],
+        );
+        for (i, suffix) in [(4, "中|写作"), (6, "中|写作")] {
+            check_state(
+                &replay.states[i],
+                &format!("{prefix}{suffix}"),
+                "空行折回分隔行",
+            );
+        }
+        assert_eq!(replay.states[5].text.to_string(), note);
+    }
+}
