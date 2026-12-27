@@ -147,7 +147,10 @@ fn draw_top_controls(
         ));
     }
 
-    if sub.tab_track.bottom() >= clip.y && sub.tab_track.y <= clip.bottom() {
+    if !sub.tab_rects.is_empty()
+        && sub.tab_track.bottom() >= clip.y
+        && sub.tab_track.y <= clip.bottom()
+    {
         let active_tab = app
             .settings
             .theme_studio()
@@ -375,7 +378,11 @@ fn draw_content(
                     frame,
                     *apply_btn,
                     widgets::ButtonStyle {
-                        label: t!("settings-studio-source-apply"),
+                        label: if sync_btn.is_none() {
+                            t!("settings-theme-copy-preview")
+                        } else {
+                            t!("settings-studio-source-apply")
+                        },
                         font_size: app.fonts.ui_small,
                         role: apply_role,
                         enabled: true,
@@ -383,19 +390,30 @@ fn draw_content(
                     },
                     clip,
                 ));
-                hits.merge(widgets::button_sized(
-                    app,
-                    frame,
-                    *sync_btn,
-                    widgets::ButtonStyle {
-                        label: t!("settings-studio-source-sync"),
-                        font_size: app.fonts.ui_small,
-                        role: ButtonRole::Normal,
-                        enabled: true,
-                        action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
-                    },
-                    clip,
-                ));
+                if let Some(sync_btn) = sync_btn {
+                    hits.merge(widgets::button_sized(
+                        app,
+                        frame,
+                        *sync_btn,
+                        widgets::ButtonStyle {
+                            label: t!("settings-studio-source-sync"),
+                            font_size: app.fonts.ui_small,
+                            role: ButtonRole::Normal,
+                            enabled: true,
+                            action: Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
+                        },
+                        clip,
+                    ));
+                } else {
+                    let x = apply_btn.right() + 12.0;
+                    let hint = ellipsize(
+                        frame,
+                        t!("settings-theme-copy-hint"),
+                        app.fonts.ui_small,
+                        (editor_card.right() - x).max(0.0),
+                    );
+                    ui_text_small(frame, app, x, *apply_btn, &hint, p.text_muted, clip);
+                }
                 if let Some(ob) = open_btn {
                     hits.merge(widgets::button_sized(
                         app,

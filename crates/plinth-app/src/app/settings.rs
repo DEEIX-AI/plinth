@@ -1019,7 +1019,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 标准桌面构建的开发者模式控制性能面板和排版标尺，不开放主题编辑。
+    /// 标准桌面构建的开发者模式控制性能面板和排版标尺，不开放完整的实验性主题工作室。
     fn theme_tools_enabled(&self) -> bool {
         #[cfg(test)]
         if self.settings.test_theme_tools {
@@ -1056,7 +1056,8 @@ impl App {
             icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
             theme_groups,
-            editable_theme: self.active_theme_source_path().is_some(),
+            editable_theme: self.theme.preview.is_none()
+                && (self.active_theme_is_builtin() || self.active_theme_source_path().is_some()),
             sidebar_vibrancy: self.sidebar_vibrancy_on(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),

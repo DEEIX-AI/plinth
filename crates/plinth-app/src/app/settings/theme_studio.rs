@@ -263,6 +263,8 @@ pub struct ThemeStudioState {
     pub color_picker: Option<ColorPickerState>,
     pub editing: Option<(ThemeStudioField, TextField)>,
     pub field_error: Option<String>,
+    /// 从内置主题打开的源码页只创建新副本，不更新任何已安装的包。
+    pub source_copy: bool,
     pub source_editor: TextField,
     pub source_dirty: bool,
     pub source_error: Option<String>,
@@ -300,6 +302,7 @@ impl ThemeStudioState {
             color_picker: None,
             editing: None,
             field_error: None,
+            source_copy: false,
             source_editor,
             source_dirty: false,
             source_error: None,

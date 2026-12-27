@@ -742,9 +742,19 @@ impl ThemeDraft {
     ///
     /// 主题必须至少有一个变体。
     pub fn palette_copy(theme: &Theme, dark: bool, id: String, name: String) -> Self {
-        let mut draft = Self::from_theme(theme, dark);
+        let mut draft = Self::from_variants(theme, dark);
         draft.id = id;
         draft.name = name;
+        draft
+    }
+
+    /// 为源码编辑、导出和网页预设保留同一主题的全部明暗变体。
+    ///
+    /// # Panics
+    ///
+    /// 主题必须至少有一个变体。
+    pub fn from_variants(theme: &Theme, dark: bool) -> Self {
+        let mut draft = Self::from_theme(theme, dark);
         if theme.light.is_some() && theme.dark.is_some() {
             draft.alternate = Some(Box::new(Self::from_theme(theme, !dark)));
         }

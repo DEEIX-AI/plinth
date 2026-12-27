@@ -124,7 +124,7 @@ impl WebApp {
         } else {
             !dark
         };
-        let draft = ThemeDraft::from_theme(theme, effective_dark);
+        let draft = ThemeDraft::from_variants(theme, effective_dark);
         self.apply_draft_and_serialize(&draft, None)
     }
 

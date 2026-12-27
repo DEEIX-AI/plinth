@@ -329,6 +329,12 @@ pub enum DesktopSetting {
     ExportPandocPath,
     /// Open the user themes directory.
     ThemesDirectory,
+    /// Open the official theme builder in the browser.
+    ThemeBuilder,
+    /// Save the active palette and styles as a standalone manifest.
+    ExportTheme,
+    /// Return both appearances to the built-in default.
+    ResetTheme,
     /// Install a theme package from disk.
     InstallTheme,
     /// Open the discarded-drafts recovery folder.

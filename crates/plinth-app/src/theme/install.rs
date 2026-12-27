@@ -52,19 +52,59 @@ impl InstallError {
 }
 
 pub(crate) fn local(path: &Path, root: &Path) -> Result<String, InstallError> {
-    local_with_mode(path, root, false)
+    local_with_mode(path, root, None)
 }
 
-pub(crate) fn local_replace(path: &Path, root: &Path) -> Result<String, InstallError> {
-    local_with_mode(path, root, true)
+pub(crate) fn local_replace(
+    path: &Path,
+    root: &Path,
+    expected: &str,
+) -> Result<String, InstallError> {
+    local_with_mode(path, root, Some(expected))
 }
 
-fn local_with_mode(path: &Path, root: &Path, replace: bool) -> Result<String, InstallError> {
+fn local_with_mode(
+    path: &Path,
+    root: &Path,
+    replace: Option<&str>,
+) -> Result<String, InstallError> {
     let metadata = fs::symlink_metadata(path).map_err(|e| InstallError::Io(e.to_string()))?;
     let source = if metadata.is_dir() {
         path
-    } else if metadata.is_file() && path.file_name().is_some_and(|name| name == "theme.toml") {
-        path.parent().ok_or(InstallError::MissingPackageDir)?
+    } else if metadata.is_file()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+    {
+        const LIMIT: u64 = 20 * 1024 * 1024;
+        let mut text = String::new();
+        fs::File::open(path)
+            .and_then(|file| file.take(LIMIT + 1).read_to_string(&mut text))
+            .map_err(|e| InstallError::Io(e.to_string()))?;
+        if text.len() as u64 > LIMIT {
+            return Err(InstallError::Validation(
+                "theme.toml exceeds 20 MiB".to_owned(),
+            ));
+        }
+        let id = plinth_theme::parse_manifest(&text)
+            .and_then(plinth_theme::resolve_theme)
+            .map_err(|e| InstallError::Validation(e.to_string()))?
+            .meta
+            .id;
+        if !plinth_theme::installable_id(&id) || !plinth_theme::valid_id(&id) {
+            return Err(InstallError::InvalidId(id));
+        }
+        let parent = path.parent().ok_or(InstallError::MissingPackageDir)?;
+        // A download is a single manifest. Only an ID-named package owns its siblings.
+        if path.file_name().is_none_or(|name| name != "theme.toml")
+            || parent.file_name().and_then(|s| s.to_str()) != Some(&id)
+        {
+            install(root, &id, replace, |staged| {
+                fs::write(staged.join("theme.toml"), text)
+            })?;
+            return Ok(id);
+        }
+        parent
     } else {
         return Err(InstallError::SelectPackage);
     };
@@ -86,7 +126,7 @@ pub(crate) fn from_toml(id: &str, source: &str, root: &Path) -> Result<String, I
     if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
         return Err(InstallError::InvalidId(id.to_owned()));
     }
-    install(root, id, false, |staged| {
+    install(root, id, None, |staged| {
         fs::write(staged.join("theme.toml"), source)
     })?;
     Ok(id.to_owned())
@@ -171,11 +211,17 @@ fn check_existing_destination(
 fn install(
     root: &Path,
     id: &str,
-    replace: bool,
+    replace: Option<&str>,
     write: impl FnOnce(&Path) -> std::io::Result<()>,
 ) -> Result<(), InstallError> {
     use std::io::ErrorKind;
 
+    if replace.is_some_and(|expected| expected != id) {
+        return Err(InstallError::Validation(
+            t!("settings-theme-import-changed").to_owned(),
+        ));
+    }
+    let replace = replace.is_some();
     fs::create_dir_all(root).map_err(|e| InstallError::Io(e.to_string()))?;
     let destination = root.join(id);
     check_existing_destination(&destination, id, replace)?;
@@ -279,6 +325,37 @@ mod tests {
     }
 
     #[test]
+    fn standalone_theme_import_only_copies_the_download() {
+        let root = temp_root("download");
+        let downloads = root.join("Downloads");
+        let target = root.join("target");
+        fs::create_dir_all(&downloads).unwrap();
+        let manifest = downloads.join("theme (1).toml");
+        let toml = include_str!("../../../plinth-theme/testdata/plinth.han/theme.toml");
+        fs::write(&manifest, toml).unwrap();
+        fs::write(downloads.join("unrelated.txt"), "unrelated").unwrap();
+        let id = local(&manifest, &target).unwrap();
+        let package = target.join(&id);
+        assert_eq!(
+            fs::read_to_string(package.join("theme.toml")).unwrap(),
+            toml
+        );
+        assert_eq!(fs::read_dir(&package).unwrap().count(), 1);
+        assert_eq!(
+            local(&manifest, &target),
+            Err(InstallError::AlreadyExists(id))
+        );
+        assert!(local_replace(&manifest, &target, "another.theme").is_err());
+        fs::write(&manifest, "invalid!").unwrap();
+        assert!(local_replace(&manifest, &target, "plinth.han").is_err());
+        assert_eq!(
+            fs::read_to_string(package.join("theme.toml")).unwrap(),
+            toml
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn local_install_and_remove_validate_and_refuse_existing_ids() {
         let root = temp_root("install");
         let source = root.join("source/plinth.han");
@@ -342,7 +419,7 @@ mod tests {
 
         // Self-import from the already-installed manifest path succeeds cleanly.
         assert_eq!(
-            local_replace(&target.join(&id).join("theme.toml"), &target),
+            local_replace(&target.join(&id).join("theme.toml"), &target, "plinth.han"),
             Ok(id.clone())
         );
         assert!(target.join(&id).join("stale.txt").is_file());
@@ -352,7 +429,7 @@ mod tests {
         fs::create_dir_all(&invalid).unwrap();
         fs::write(invalid.join("theme.toml"), "color_scheme = oops").unwrap();
         assert!(matches!(
-            local_replace(&invalid, &target),
+            local_replace(&invalid, &target, "plinth.han"),
             Err(InstallError::Validation(_))
         ));
         assert_eq!(
@@ -365,7 +442,10 @@ mod tests {
         fs::create_dir_all(&updated_src).unwrap();
         let updated = original.replace("1.0.0", "1.1.0");
         fs::write(updated_src.join("theme.toml"), &updated).unwrap();
-        assert_eq!(local_replace(&updated_src, &target), Ok(id.clone()));
+        assert_eq!(
+            local_replace(&updated_src, &target, "plinth.han"),
+            Ok(id.clone())
+        );
         assert_eq!(
             fs::read_to_string(target.join(&id).join("theme.toml")).unwrap(),
             updated
@@ -380,7 +460,7 @@ mod tests {
         fs::create_dir_all(&file_target).unwrap();
         fs::write(file_target.join("plinth.han"), "keep-me").unwrap();
         assert_eq!(
-            local_replace(&file_pkg, &file_target),
+            local_replace(&file_pkg, &file_target, "plinth.han"),
             Err(InstallError::NotPackageDir("plinth.han".to_owned()))
         );
         assert_eq!(
@@ -394,7 +474,7 @@ mod tests {
             fs::create_dir_all(&link_target).unwrap();
             std::os::unix::fs::symlink(&updated_src, link_target.join("plinth.han")).unwrap();
             assert_eq!(
-                local_replace(&file_pkg, &link_target),
+                local_replace(&file_pkg, &link_target, "plinth.han"),
                 Err(InstallError::NotPackageDir("plinth.han".to_owned()))
             );
         }

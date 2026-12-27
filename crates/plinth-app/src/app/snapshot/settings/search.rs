@@ -394,7 +394,7 @@ fn result_buttons_show_their_detail_page_and_release_keyboard_on_return() {
 }
 
 #[test]
-fn normal_settings_never_offer_theme_editing_from_search_or_navigation() {
+fn normal_settings_keep_experimental_theme_studio_out_of_search_and_navigation() {
     let mut app = blank_app(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
     app.config.ui_developer_mode = Some(!cfg!(feature = "experimental-modules"));

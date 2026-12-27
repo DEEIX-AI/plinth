@@ -56,6 +56,15 @@ impl App {
             Setting::Desktop(DesktopSetting::ThemesDirectory) => {
                 normal(t!("settings-themes-open"), true)
             }
+            Setting::Desktop(DesktopSetting::ThemeBuilder) => {
+                normal(t!("settings-theme-builder-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::ExportTheme) => {
+                normal(t!("settings-theme-export-btn"), true)
+            }
+            Setting::Desktop(DesktopSetting::ResetTheme) => {
+                normal(t!("settings-theme-defaults-btn"), self.can_reset_theme())
+            }
             Setting::Desktop(DesktopSetting::InstallTheme) => {
                 normal(t!("settings-install-theme"), true)
             }
@@ -138,26 +147,31 @@ impl App {
             }
             Setting::Desktop(DesktopSetting::InstallTheme) => {
                 self.settings.selected = setting;
-                if self.extensions_enabled() {
-                    use crate::app::{AlertButton, ThemeEvent, ThemeInstallSource};
-                    self.show_alert(
-                        t!("settings-install-theme"),
-                        t!("catalog-source"),
-                        vec![
-                            AlertButton::new(t!("catalog-more-themes")),
-                            AlertButton::new(t!("settings-install-theme")),
-                            AlertButton::cancel(t!("common-cancel")),
-                        ],
-                        None,
-                        |i, _| match i {
-                            0 => Some(ThemeEvent::Source(ThemeInstallSource::Catalog).into()),
-                            1 => Some(ThemeEvent::Source(ThemeInstallSource::LocalFile).into()),
-                            _ => None,
-                        },
-                    );
-                } else {
-                    self.pick(Pick::Desktop(DesktopPick::InstallTheme));
+                self.pick(Pick::Desktop(DesktopPick::InstallTheme));
+            }
+            Setting::Desktop(DesktopSetting::ThemeBuilder) => {
+                self.settings.selected = setting;
+                let locale = plinth_i18n::external_locale()
+                    .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
+                let mut url = concat!(env!("CARGO_PKG_HOMEPAGE"), "/theme-builder").to_owned();
+                if locale
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                {
+                    url.push_str("?lang=");
+                    url.push_str(&locale);
                 }
+                if let Err(error) = crate::system::open_url(&url) {
+                    self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                }
+            }
+            Setting::Desktop(DesktopSetting::ExportTheme) => {
+                self.settings.selected = setting;
+                self.export_active_theme();
+            }
+            Setting::Desktop(DesktopSetting::ResetTheme) => {
+                self.settings.selected = setting;
+                self.reset_default_theme();
             }
             Setting::OpenLogsDirectory => {
                 self.settings.selected = setting;

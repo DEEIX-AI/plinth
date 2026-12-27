@@ -130,6 +130,8 @@ impl OpenTabOptions {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone)]
 pub enum DesktopPick {
+    /// Keep the exported theme fixed while the save dialog is open.
+    ExportTheme(std::sync::Arc<str>),
     /// Install a local theme package manifest.
     InstallTheme,
     /// Choose a plugin directory or ZIP archive. Updates bind to the existing package ID.

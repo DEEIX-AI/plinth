@@ -826,11 +826,17 @@ impl SectionBuilder<'_> {
     }
 
     pub(super) fn build_source(&mut self, body_bottom: f32) {
-        let apply_w = (self.measure_small(t!("settings-studio-source-apply")) + 20.0).max(74.0);
+        let label = if self.studio.source_copy {
+            t!("settings-theme-copy-preview")
+        } else {
+            t!("settings-studio-source-apply")
+        };
+        let apply_w = (self.measure_small(label) + 20.0).max(74.0);
         let sync_w = (self.measure_small(t!("settings-studio-source-sync")) + 20.0).max(88.0);
         let apply_btn = Rect::new(self.x, *self.y, apply_w, BAR_H);
-        let sync_btn = Rect::new(apply_btn.right() + 8.0, *self.y, sync_w, BAR_H);
-        let open_btn = (!cfg!(target_arch = "wasm32")).then(|| {
+        let sync_btn = (!self.studio.source_copy)
+            .then(|| Rect::new(apply_btn.right() + 8.0, *self.y, sync_w, BAR_H));
+        let open_btn = (!self.studio.source_copy && !cfg!(target_arch = "wasm32")).then(|| {
             let w = (self.measure_small(t!("settings-studio-open-editor")) + 20.0).max(84.0);
             Rect::new(self.x + self.group_w - w, *self.y, w, BAR_H)
         });
