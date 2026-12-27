@@ -101,7 +101,7 @@ pub struct Config {
     pub ui_tree_menu_style: Option<TreeMenuStyle>,
     /// 自定义界面强调色（十六进制 `#RRGGBB`）；未设置时跟随当前主题强调色。
     pub ui_accent_color: Option<String>,
-    /// 侧栏收起时鼠标贴近窗口左缘是否自动滑出预览，默认为是。
+    /// 旧版侧栏贴边预览开关。仅保留读写兼容性，不影响当前侧栏交互。
     pub ui_sidebar_auto_peek: Option<bool>,
     /// 侧栏与大纲行距密度（紧凑 / 舒适），默认为舒适。
     pub ui_sidebar_density: Option<UiDensity>,
@@ -436,9 +436,9 @@ pub struct Config {
     pub system_proxy: Option<bool>,
     /// 自定义网络代理地址（如 `127.0.0.1:7890` 或 `socks5h://127.0.0.1:1080`）；设置后优先使用。
     pub network_proxy: Option<String>,
-    /// 保存时先格式化，默认为否。
+    /// 旧版保存时格式化开关。保留该设置，不触发格式化。
     pub format_on_save: Option<bool>,
-    /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
+    /// 旧版保存时跳过格式化的语言 ID 列表，仅用于兼容旧配置。
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
@@ -486,17 +486,14 @@ pub struct Config {
     pub file_tree_sort_order: Option<FileTreeSortOrder>,
     /// 重命名或移动笔记时是否更新工作区内的内部链接（始终 / 询问 / 从不），默认为始终。
     pub auto_update_links_on_rename: Option<LinkUpdatePolicy>,
-    /// 各语言的格式化命令，键是语言的 id。
-    ///
-    /// 没写的语言自动选择工具。
+    /// 旧版按语言 ID 保存的格式化命令。保留配置，不执行命令。
     pub format_commands: BTreeMap<String, String>,
-    /// 保存时先修复（在格式化之前），默认为否。
+    /// 旧版保存时自动修复开关。保留该设置，不触发修复。
     pub fix_on_save: Option<bool>,
-    /// 各语言的修复命令，键是语言的 id。
-    ///
-    /// 没写的语言自动选择工具。
+    /// 旧版按语言 ID 保存的修复命令。保留配置，不执行命令。
     pub fix_commands: BTreeMap<String, String>,
-    /// 是否启用实验性扩展与插件体系（Beta），默认为否。
+    /// 是否启用资源扩展。带有 `resource-extensions` 的桌面版默认开启，可显式关闭。
+    /// Web 版和未编入该特性的构建不提供资源扩展。
     pub experimental_extensions: Option<bool>,
     /// 导入时是否自动将外链图片下载至工作区附件目录，默认为是。
     pub import_localize_images: Option<bool>,

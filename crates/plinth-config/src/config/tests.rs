@@ -582,6 +582,17 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
 }
 
 #[test]
+fn extension_default_is_left_to_the_application_build() {
+    let entries = config_schema_entries();
+    let extensions = entries
+        .iter()
+        .find(|entry| entry.path == "experimental.extensions")
+        .expect("experimental.extensions schema entry");
+    assert_eq!(extensions.default_value, None);
+    assert_eq!(Config::default().experimental_extensions, None);
+}
+
+#[test]
 fn auto_save_preserves_legacy_choices_and_omits_implicit_defaults() {
     assert!(!Config::default().to_json().contains("autoSave"));
     for (value, mode) in [

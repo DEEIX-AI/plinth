@@ -218,8 +218,7 @@
           "type": "boolean"
         },
         "extensions": {
-          "default": false,
-          "description": "Enable local L0 extension/plugin system (Beta). 启用本地扩展与插件体系（Beta）。",
+          "description": "Resource extensions are enabled by default in desktop builds with resource-extensions. Set false to disable them. Unavailable on the web and in builds without this feature. 带有 resource-extensions 的桌面版默认开启资源扩展，可设为 false 关闭。Web 版和未编入该特性的构建不提供资源扩展。",
           "type": "boolean"
         }
       },
@@ -462,35 +461,35 @@
     },
     "format": {
       "additionalProperties": false,
-      "description": "External formatter and fixer commands on save. 保存时自动格式化与修复设置。",
+      "description": "Legacy formatter and fixer settings. Plinth preserves these values without running commands on save. 保留旧版格式化与修复设置，保存时不执行命令。",
       "properties": {
         "commands": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Per-language custom formatter command strings. 各语言格式化命令映射。",
+          "description": "Legacy formatter commands by language. Plinth preserves these commands without running them. 保留旧版各语言的格式化命令，不执行。",
           "type": "object"
         },
         "fixCommands": {
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Per-language custom fix command strings. 各语言修复命令映射。",
+          "description": "Legacy fix commands by language. Plinth preserves these commands without running them. 保留旧版各语言的修复命令，不执行。",
           "type": "object"
         },
         "fixOnSave": {
           "default": false,
-          "description": "Run fix commands before formatting on save. 保存时先执行自动修复。",
+          "description": "Legacy fix-on-save setting. Preserved but inactive. 旧版保存时自动修复开关，仅保留读写兼容性。",
           "type": "boolean"
         },
         "onSave": {
           "default": false,
-          "description": "Run configured formatter on save. 保存时自动格式化。",
+          "description": "Legacy format-on-save setting. Preserved but inactive. 旧版保存时格式化开关，仅保留读写兼容性。",
           "type": "boolean"
         },
         "onSaveExclude": {
           "default": [],
-          "description": "Language IDs excluded from format-on-save. 不参与保存自动格式化的语言列表。",
+          "description": "Legacy language IDs excluded from format on save. Preserved but inactive. 旧版保存时跳过格式化的语言 ID 列表，仅保留读写兼容性。",
           "items": {
             "type": "string"
           },
@@ -1414,7 +1413,7 @@
         },
         "sidebarAutoPeek": {
           "default": true,
-          "description": "Auto-peek collapsed sidebar when cursor moves near the left window edge. 侧栏收起时鼠标贴近左缘自动滑出预览。",
+          "description": "Legacy sidebar auto-peek setting. Preserved without affecting the sidebar. 旧版侧栏贴边预览设置，仅保留读写兼容性。",
           "type": "boolean"
         },
         "sidebarDensity": {
