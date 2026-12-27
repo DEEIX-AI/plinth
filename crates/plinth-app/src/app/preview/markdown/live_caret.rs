@@ -171,6 +171,7 @@ impl App {
     /// ←→ 略过不显示的块标记和块间分隔行。普通文字和可编辑的空行交给编辑区处理。
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.session.live.set_line_end(false, 0, 0);
+        self.prepare_navigation_layout();
         if self.in_visible_prefix(right) {
             return false;
         }
@@ -254,13 +255,29 @@ impl App {
         ) else {
             return;
         };
-        if md.session.doc_id != Some(doc.id)
-            || (laid.source == md.session.parse_serial
-                && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision)))
-        {
+        if md.session.doc_id != Some(doc.id) {
             return;
         }
         let fonts = renderer.font_system();
+        if laid.source == md.session.parse_serial
+            && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision))
+        {
+            // 即使原文没变，上一键也可能跨到另一个叶子，改变语法显露和行高。
+            let leaf = self.live_layout_leaf();
+            let key = leaf
+                .as_ref()
+                .map(|l| l.key(self.preedit_at(crate::app::Focus::Editor)));
+            if self
+                .preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|l| l.matches_live(key.as_ref()))
+            {
+                return;
+            }
+        }
         self.layout_markdown_for_navigation(&fonts);
     }
 

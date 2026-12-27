@@ -3,7 +3,7 @@
 //! Never install a handle selection: its delete target may be a whole container.
 use super::{App, DocumentId, Focus, markdown};
 use plinth_core::Selection;
-use plinth_editor::{Command, markdown_budget};
+use plinth_editor::Command;
 use plinth_richtext::lifecycle::HistoryMarks;
 use plinth_richtext::{ByteOffset, CharOffset, LiveKey, lifecycle::EditPoint};
 use std::ops::Range;
@@ -40,106 +40,28 @@ enum Phase {
 }
 
 impl App {
-    // A stale layout can skip the newly typed row entirely. Try only an existing
-    // bounded incremental parse, without waiting for a worker or parsing the file.
+    /// 选中的分隔线不绘制文字光标。只为导航测量可编辑行，确认移动前不清除选择。
     pub(super) fn prepare_rule_navigation(&mut self) {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let md = &self.preview.markdown;
         if doc.has_cursors() {
             return;
         }
-        if !doc.selection.is_empty() {
-            // A selected divider is rendered without a text caret. Measure the
-            // editable line only for navigation, keeping the actual selection
-            // until the move succeeds.
-            if let Some(rule) = self.selected_rule_identity()
-                && let Some(renderer) = self.frame.renderer.as_ref()
-            {
-                let fonts = renderer.font_system();
-                // Undo can leave the layout showing the intervening edit.
-                if !md.is_checked(doc)
-                    && md.checked_revision_for(doc.id) != Some(rule.parsed_revision)
-                {
-                    self.reparse_rule_window();
-                }
-                self.layout_markdown_for_navigation(&fonts);
-            }
-            return;
-        }
-        if md.is_checked(doc) {
-            // A just-entered collapsed rule may still have no caret geometry.
-            if let Some(rule) = self.rule_at(doc.selection.head)
-                && let Some(layout) = md.session.layout.as_ref()
-                && layout.caret_point(rule.bytes.start).is_none()
-                && let Some(renderer) = self.frame.renderer.as_ref()
-            {
-                self.layout_markdown_for_navigation(&renderer.font_system());
-            }
-            return;
-        }
-        if md
-            .editing
-            .typed_rule
-            .is_none_or(|(id, rev, _)| (id, rev) != (doc.id, doc.revision))
-        {
-            return;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return;
+        let md = &self.preview.markdown;
+        let measure = if doc.selection.is_empty() {
+            md.is_checked(doc)
+                && self.rule_at(doc.selection.head).is_some_and(|rule| {
+                    md.session
+                        .layout
+                        .as_ref()
+                        .is_some_and(|layout| layout.caret_point(rule.bytes.start).is_none())
+                })
+        } else {
+            self.selected_rule_identity().is_some()
         };
-        let line = rope.char_to_line(doc.selection.head);
-        let start = rope.line_to_char(line);
-        let marker = (start..=start + 3).find(|&at| rope.get_char(at) != Some(' '));
-        if !matches!(
-            marker.and_then(|at| rope.get_char(at)),
-            Some('-' | '*' | '_')
-        ) || plinth_richtext::line_end(rope, line) < start + 3
-        {
-            return;
-        }
-        self.reparse_rule_window();
-    }
-
-    fn reparse_rule_window(&mut self) {
-        const LIMIT: usize = 16 * 1024;
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let md = &mut self.preview.markdown;
-        let Some(rope) = doc.text().rope() else {
-            return;
-        };
-        if rope.len_lines() > markdown_budget::MAX_LINES
-            || markdown_budget::disk_bytes(rope.len_bytes(), doc.encoding) as u64
-                > plinth_editor::LARGE_FILE
-        {
-            return;
-        }
-        let Some((old, new)) = md
-            .checked_revision_for(doc.id)
-            .and_then(|rev| doc.byte_edit_since(rev))
-        else {
-            return;
-        };
-        // Bound the parse window, not the document. Never clone a large shared
-        // tree or fall back to a full parse. Keep index updates within the host budget.
-        let Some(parsed) = md.session.parsed.as_ref() else {
-            return;
-        };
-
-        if parsed.blocks.len() <= markdown_budget::MAX_BLOCKS
-            && parsed.leaves.len() <= markdown_budget::MAX_LINES
-            && md.session.reparse(
-                rope,
-                ByteOffset::range(old),
-                ByteOffset::range(new),
-                LIMIT,
-                false,
-            )
-        {
-            md.commit_reparse(doc.revision);
+        if measure && let Some(renderer) = self.frame.renderer.as_ref() {
+            self.layout_markdown_for_navigation(&renderer.font_system());
         }
     }
 

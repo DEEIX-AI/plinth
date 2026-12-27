@@ -63,7 +63,7 @@ impl App {
             && !doc.has_cursors()
             && let Some(insert) = plinth_richtext::plan_table_paste(
                 rope,
-                self.live_leaf().as_ref(),
+                self.editable_table_leaf().as_ref(),
                 doc.selection,
                 content,
             )
@@ -220,6 +220,7 @@ impl App {
     /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
         if let Some(text) = self.clipboard_text() {
+            self.prepare_markdown_command();
             let text = if let Some(code) = self.fenced_paste_text(&text) {
                 code
             } else if self.prose_spot().is_some() {

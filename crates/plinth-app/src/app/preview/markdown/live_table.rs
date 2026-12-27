@@ -18,6 +18,12 @@ fn is_table_col_mutation(op: &str) -> bool {
 }
 
 impl App {
+    pub(super) fn editable_table_leaf(&self) -> Option<plinth_richtext::LiveLeaf> {
+        self.live_source()?
+            .command_leaf_at(self.live_caret_source()?)
+            .filter(|l| l.table)
+    }
+
     pub(super) fn apply_table_plan(&mut self, plan: plinth_richtext::EditPlan) -> bool {
         if !self.apply_edit_plan(plan, true) {
             return false;
@@ -63,7 +69,7 @@ impl App {
 
     /// 执行表格工具栏或右键菜单「表格」中的操作 `op`。
     pub(crate) fn live_table_tool(&mut self, op: &str) -> bool {
-        let Some(live) = self.live_leaf().filter(|l| l.table) else {
+        let Some(live) = self.editable_table_leaf() else {
             return false;
         };
         if op == "reset-widths" {
@@ -277,7 +283,7 @@ impl App {
         &self,
     ) -> Option<Vec<crate::app::input::context_menu::MenuEntry>> {
         use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-        let live = self.live_leaf().filter(|l| l.table)?;
+        let live = self.editable_table_leaf()?;
         let has_custom = self.table_has_custom_widths(live.block);
         let item = |op| MenuEntry::Item(MenuCommand::Table(op), true);
         Some(vec![
@@ -448,7 +454,7 @@ impl App {
 
     /// 光标位于单个表格单元格内时，将结构化多格 TSV/换行网格从当前单元格起展开粘贴。
     pub(in crate::app) fn paste_grid_at_table_caret(&mut self, grid: &str) -> bool {
-        let Some(live) = self.live_leaf().filter(|l| l.table) else {
+        let Some(live) = self.editable_table_leaf() else {
             return false;
         };
         let Some(caret) = self.live_caret_source() else {

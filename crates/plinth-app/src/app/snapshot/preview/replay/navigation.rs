@@ -2,7 +2,7 @@
 use super::*;
 use winit::keyboard::{
     KeyCode,
-    NamedKey::{ArrowDown, ArrowLeft, ArrowUp, Backspace, Enter},
+    NamedKey::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Backspace, Enter},
 };
 
 fn with_endings(mut check: impl FnMut(&str)) {
@@ -39,7 +39,7 @@ fn navigating_between_created_rows_keeps_the_current_source_range() {
                 "前文\n\n--测\n\n后文\n\n| ",
             ),
         ] {
-            let state = run(&note, "--", keys, Schedule::Frame);
+            let state = compare("空行", &note, "--", keys);
             check_state(
                 state.states.last().unwrap(),
                 &expected.replace('\n', eol),
@@ -53,7 +53,8 @@ fn navigating_between_created_rows_keeps_the_current_source_range() {
 fn indented_hash_in_a_child_item_survives_a_hard_break() {
     with_endings(|eol| {
         let note = "- 父\n  - 子\n\n    续段\n- 末".replace('\n', eol);
-        let state = run(
+        let state = compare(
+            "换行后",
             &note,
             "子",
             &[
@@ -62,7 +63,6 @@ fn indented_hash_in_a_child_item_survives_a_hard_break() {
                 HardBreak,
                 Character(" ", KeyCode::Space),
             ],
-            Schedule::Frame,
         );
         check_state(
             state.states.last().unwrap(),
@@ -76,7 +76,8 @@ fn indented_hash_in_a_child_item_survives_a_hard_break() {
 fn navigating_across_two_empty_quote_lines_keeps_the_following_list() {
     with_endings(|eol| {
         let note = "> - [ ]\n> - 下一项".replace('\n', eol);
-        let state = run(
+        let state = compare(
+            "换行后",
             &note,
             "- [ ]",
             &[
@@ -85,7 +86,6 @@ fn navigating_across_two_empty_quote_lines_keeps_the_following_list() {
                 Key(Backspace),
                 Key(ArrowDown),
             ],
-            Schedule::Frame,
         );
         check_state(
             state.states.last().unwrap(),
@@ -93,4 +93,208 @@ fn navigating_across_two_empty_quote_lines_keeps_the_following_list() {
             "引用空行",
         );
     });
+}
+
+fn expect_next_write(name: &str, source: &str, anchor: &str, actions: &[Action], expected: &str) {
+    let mut steps = actions.to_vec();
+    steps.extend([Commit("界"), Undo, Redo]);
+    with_endings(|eol| {
+        let note = source.replace('\n', eol);
+        let anchor = anchor.replace('\n', eol);
+        let expected = expected.replace('\n', eol);
+        let typed = expected.replacen('|', "界|", 1);
+        let replay = compare(name, &note, &anchor, &steps);
+        for (step, state) in [&expected, &typed, &expected, &typed]
+            .into_iter()
+            .enumerate()
+        {
+            check_state(&replay.states[actions.len() - 1 + step], state, name);
+        }
+    });
+}
+
+#[test]
+fn moving_to_a_different_leaf_before_paint_uses_the_new_reveal_position() {
+    expect_next_write(
+        "父项与子项之间",
+        "- 父\n  - 子\n\n    续段\n- 末",
+        "子",
+        &[Key(ArrowRight), Key(ArrowUp)],
+        "- 父\n  - |子\n\n    续段\n- 末",
+    );
+    expect_next_write(
+        "项内标题往返",
+        "1. 项\n2. 次\n3. 末",
+        "1. ",
+        &[Clipboard("# 标题"), Key(ArrowDown), Key(ArrowUp)],
+        "1. # 标|题项\n2. 次\n3. 末",
+    );
+    expect_next_write(
+        "刚手写的引用前缀",
+        "前文\n\n---\n\n后文",
+        "后文",
+        &[Key(Enter), Character(">", KeyCode::Period), Key(ArrowLeft)],
+        "前文\n\n---\n\n后文\n\n|>",
+    );
+}
+
+#[test]
+fn a_new_quote_or_item_is_navigable_before_the_background_result() {
+    expect_next_write(
+        "新子项向上",
+        "> 9. 准备\n>    - 工具\n> 10. 验收\n>     - 原有",
+        "工具",
+        &[Key(Enter), Key(ArrowUp)],
+        "> 9. 准备\n>    - |工具\n>    - \n> 10. 验收\n>     - 原有",
+    );
+    expect_next_write(
+        "新引用向下",
+        "> 层\n> 第二段\n\n结束",
+        "层",
+        &[Key(Enter), Key(ArrowDown)],
+        "> 层\n>\n> \n> |第二段\n\n结束",
+    );
+    expect_next_write(
+        "任务退出后，输入中文再进入下一项",
+        "- [ ] \n- 后文",
+        "- [ ] ",
+        &[Key(Enter), Commit("中"), Key(ArrowDown)],
+        "中\n\n- |后文",
+    );
+}
+
+#[test]
+fn a_former_table_header_cannot_rewrite_an_ordinary_paste() {
+    with_endings(|eol| {
+        let table = "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后".replace('\n', eol);
+        let replay = compare(
+            "表头不再成立",
+            &format!("前{eol}{eol}{table}"),
+            "前",
+            &[
+                Key(ArrowRight),
+                Commit("测"),
+                Clipboard("一\n二"),
+                Undo,
+                Redo,
+            ],
+        );
+        let original = format!("前{eol}{eol}测|{table}");
+        let pasted = format!("前{eol}{eol}测一{eol}二|{table}");
+        for (state, expected) in replay.states[1..5]
+            .iter()
+            .zip([&original, &pasted, &original, &pasted])
+        {
+            check_state(state, expected, "粘贴必须保留换行");
+        }
+    });
+}
+
+#[test]
+fn queued_navigation_after_a_multi_range_command_uses_the_final_source() {
+    expect_next_write(
+        "删除空的子项后重新拆段",
+        "- 父\n  - 子\n\n    续段\n- 末",
+        "续段",
+        &[
+            Key(ArrowUp),
+            Key(Backspace),
+            Key(Enter),
+            Key(ArrowLeft),
+            Key(Enter),
+            Key(ArrowUp),
+        ],
+        "- 父\n\n    |续段\n\n  \n- \n- 末",
+    );
+    expect_next_write(
+        "含子项的列表退出后粘贴",
+        "- 一\n- 二\n  - 子\n- 三",
+        "二",
+        &[
+            Key(Backspace),
+            Key(Enter),
+            Clipboard("一\n二"),
+            Key(ArrowDown),
+        ],
+        "- 一\n  - 子\n\n一\n二\n\n- |三",
+    );
+}
+
+#[test]
+fn shared_parse_must_verify_the_current_table_before_escaping_a_paste() {
+    use std::sync::Arc;
+    for eol in ["\n", "\r\n"] {
+        let table = "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |".replace('\n', eol);
+        let prefix = format!("前{eol}{eol}");
+        let tail = format!("{eol}{eol}后");
+        for inside in [false, true] {
+            let (mut app, dir) = live_editing_doc(
+                "md-shared-table",
+                &format!("{prefix}{table}{tail}"),
+                if inside { "左" } else { "前" },
+                |app| app.config.ui_animations = Some(false),
+            );
+            let old = app.preview.markdown.session.parsed.clone().unwrap();
+            app.preview.markdown.background_only = true;
+            if !inside {
+                Key(ArrowRight).apply(&mut app);
+            }
+            Commit("测").apply(&mut app);
+            app.advance_markdown();
+            let doc = app.editor.active().unwrap();
+            assert!(!app.preview.markdown.is_checked(doc));
+            let before = doc_text(&app);
+            Clipboard("一\n二").apply(&mut app);
+            let result = if inside {
+                format!("{prefix}{}{tail}", table.replace("左", "左测一<br>二"))
+            } else {
+                format!("{prefix}测一{eol}二{table}{tail}")
+            };
+            assert_eq!(doc_text(&app), result);
+            assert!(Arc::ptr_eq(
+                &old,
+                app.preview.markdown.session.parsed.as_ref().unwrap()
+            ));
+            drop(old);
+            settle(&mut app);
+            assert_parsed_matches_full(&app);
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), before);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn navigation_in_a_long_note_can_use_a_small_window_while_a_parse_is_pending() {
+    let tail = format!("{}\n\n", "普通段落".repeat(50)).repeat(230);
+    let source = format!("> 9. 准备\n>    - 工具\n> 10. 验收\n>     - 原有\n\n{tail}");
+    assert!(source.len() > 128 * 1024);
+    let (mut app, dir) = live_editing_doc("md-large-pending", &source, "工具", |app| {
+        app.config.ui_animations = Some(false);
+    });
+    app.preview.markdown.background_only = true;
+    Key(Enter).apply(&mut app);
+    app.advance_markdown();
+    let revision = app.editor.active().unwrap().revision;
+    assert_eq!(app.preview.markdown.pending, Some(revision));
+    // 真实后台结果还未收取，按键的紧迫性与测试开关无关。
+    app.preview.markdown.background_only = false;
+    Key(ArrowUp).apply(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.revision, revision);
+    assert!(app.preview.markdown.is_checked(doc));
+    assert_eq!(
+        doc.selection,
+        plinth_core::Selection::point("> 9. 准备\n>    - ".chars().count())
+    );
+    let expected = source.replace("工具", "工具\n>    - ");
+    assert_eq!(doc_text(&app), expected);
+    Commit("界").apply(&mut app);
+    assert_eq!(doc_text(&app), expected.replace("工具", "界工具"));
+    Undo.apply(&mut app);
+    assert_eq!(doc_text(&app), expected);
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+    std::fs::remove_dir_all(dir).unwrap();
 }

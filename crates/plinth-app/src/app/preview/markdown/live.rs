@@ -191,7 +191,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
-        self.parse_markdown_inline();
+        self.prepare_markdown_command();
         let body_start_char = self.property_body_start().unwrap_or(0);
         let image = self.focused_image_source();
         let leaf = self.live_leaf();
@@ -346,10 +346,14 @@ impl App {
                 None => {}
             }
         }
-        self.parse_markdown_inline();
         let Some(live_key) = live_key else {
+            self.parse_markdown_inline();
             return false;
         };
+        // 命令键需要先定位表格。其他按键先路由，确定会使用结构时才准备窗口。
+        if cmd {
+            self.prepare_markdown_command();
+        }
         if live_key == LiveKey::Escape && self.escape_source_drawer() {
             return true;
         }
@@ -361,7 +365,7 @@ impl App {
             macos: cfg!(target_os = "macos"),
         };
         // 只有命令修饰键需要提前区分表格，其余编辑在规划时定位一次。
-        let in_table = mods.cmd && !in_drawer && self.live_leaf().is_some_and(|l| l.table);
+        let in_table = mods.cmd && !in_drawer && self.editable_table_leaf().is_some();
         let Some(plinth_richtext::SessionEffect::LiveKey(action)) = self
             .preview
             .markdown
@@ -372,8 +376,14 @@ impl App {
                 in_table,
             })
         else {
+            if !cmd {
+                self.parse_markdown_inline();
+            }
             return false;
         };
+        if !cmd {
+            self.prepare_markdown_command();
+        }
         // 抽屉内只保留显示行导航，编辑交给普通文本路径。
         if in_drawer
             && !matches!(

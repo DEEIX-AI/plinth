@@ -47,6 +47,12 @@ const INLINE_PARSE_BYTES: usize = 128 * 1024;
 // 超大文档仍先在界面线程尝试小窗口局部重解析，避免单字输入退回 source_delta 旧树平移。
 const LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES: usize = 16 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParseDemand {
+    Preview,
+    Command,
+}
+
 /// HTML is laid out as a read-only document using the existing Markdown blocks.
 /// Only relative image files contained in the document's directory are loaded.
 fn parse_html_preview(text: &str, path: Option<&Path>) -> Markdown {
@@ -574,6 +580,16 @@ impl App {
     /// 优先同步重解析受影响的小窗口。全文解析也受体积限制，超限交给 `advance_markdown` 调度。
     /// 同步提交新结构时，正在后台解析的旧版本作废。
     pub(crate) fn parse_markdown_inline(&mut self) -> bool {
+        self.parse_markdown_now(ParseDemand::Preview)
+    }
+
+    /// 命令需要当前结构才能决定光标落点或写入内容。已有后台任务时只借用一个
+    /// 小窗口，不等线程、不复制共享树；无法证明时保留原有的原文映射路径。
+    pub(in crate::app) fn prepare_markdown_command(&mut self) {
+        self.parse_markdown_now(ParseDemand::Command);
+    }
+
+    fn parse_markdown_now(&mut self, demand: ParseDemand) -> bool {
         if !self.markdown_live() {
             return false;
         }
@@ -590,14 +606,33 @@ impl App {
         if md.is_checked(doc) {
             return true;
         }
+        let delayed = md.pending.is_some() || md.cost.is_some_and(|cost| cost > INLINE_PARSE);
+        // 时序回放延迟的是预览队列。命令仍按实际慢解析时的窗口限制执行，
+        // 即使在本次编辑与下一次调度之间（如刚撤销）也不可读取旧几何。
         #[cfg(test)]
-        if md.background_only {
-            return false;
-        }
+        let delayed = if md.background_only {
+            if demand == ParseDemand::Preview {
+                return false;
+            }
+            true
+        } else {
+            delayed
+        };
+        let pending_command = demand == ParseDemand::Command && delayed;
         let Some(rope) = doc.text().rope() else {
             return false;
         };
         let bytes = rope.len_bytes();
+        if pending_command
+            && (rope.len_lines() > markdown_budget::MAX_LINES
+                || md.session.parsed.as_ref().is_none_or(|tree| {
+                    Arc::strong_count(tree) != 1
+                        || tree.blocks.len() > markdown_budget::MAX_BLOCKS
+                        || tree.leaves.len() > markdown_budget::MAX_LINES
+                }))
+        {
+            return false;
+        }
         let budget_edit = if markdown_budget::disk_bytes(bytes, doc.encoding) as u64
             > plinth_editor::LARGE_FILE
         {
@@ -608,7 +643,7 @@ impl App {
         } else {
             None
         };
-        let local_window_bytes = if bytes > INLINE_PARSE_BYTES {
+        let local_window_bytes = if pending_command || bytes > INLINE_PARSE_BYTES {
             LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
         } else {
             INLINE_PARSE_BYTES
@@ -619,11 +654,12 @@ impl App {
             .and_then(|previous| doc.byte_edit_since(previous));
         let incremental_ok = crate::frame_log::time_parse(|| {
             if let Some((old_edit, new_edit)) = edit.clone() {
-                let allow_clone = md
-                    .session
-                    .parsed
-                    .as_ref()
-                    .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
+                let allow_clone = !pending_command
+                    && md
+                        .session
+                        .parsed
+                        .as_ref()
+                        .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
                 md.session.reparse(
                     rope,
                     plinth_richtext::ByteOffset::range(old_edit),
@@ -666,8 +702,15 @@ impl App {
                     && bytes <= LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
             }
         };
-        if bytes > INLINE_PARSE_BYTES || (!first_small && md.cost.is_none_or(|c| c > INLINE_PARSE))
-        {
+        // 跨块语法、多处改动都可能无法作单段增量替换。若整篇仍在命令的
+        // 小窗口内，用当前原文重建，避免下一次导航沿用旧行高或旧块归属。
+        let in_budget = if pending_command {
+            bytes <= local_window_bytes
+        } else {
+            bytes <= INLINE_PARSE_BYTES
+                && (first_small || md.cost.is_some_and(|c| c <= INLINE_PARSE))
+        };
+        if !in_budget {
             return false;
         }
         let started = web_time::Instant::now();

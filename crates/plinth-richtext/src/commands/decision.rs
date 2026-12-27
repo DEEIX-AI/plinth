@@ -92,7 +92,7 @@ impl<'a> KeyContext<'a> {
     /// 直接从坐标桥取得当前原文，避免把另一份原文和解析快照拼在一起。
     pub fn new(source: SourceBridge<'a>, selection: Selection, ending: LineEnding) -> Self {
         let mut ctx = Self::unparsed(source.rope, selection, ending);
-        ctx.leaf = source.leaf_at(ctx.caret_byte.0);
+        ctx.leaf = source.command_leaf_at(ctx.caret_byte.0);
         ctx.source = Some(source);
         ctx
     }

@@ -741,6 +741,60 @@ impl<'a> SourceBridge<'a> {
             .min(len)
     }
 
+    /// 与 [`Self::leaf_at`] 共用坐标映射。表格按键可能会改写整行，必须先
+    /// 确认当前原文里的表头、分隔行和光标归属。仅供输入决策，不在绘制中调用。
+    pub fn command_leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
+        let mut leaf = self.leaf_at(caret)?;
+        if leaf.fresh || !leaf.table {
+            return Some(leaf);
+        }
+        let rope = self.rope;
+        let len = rope.len_bytes();
+        const LIMIT: usize = 16 * 1024;
+        let (start, end) = if len <= LIMIT {
+            (0, len)
+        } else {
+            // 大文档从旧顶层块开始，只有块前未改动且有独立空行时才能截断。
+            // 例如远处新增的开围栏会让竖线和表头整体成为代码。
+            let block = self.parsed.ranges.get(leaf.block)?;
+            let first = rope.try_byte_to_line(block.start).ok()?;
+            let start = rope.line_to_byte(first);
+            let blank_before = first == 0 || {
+                let line = rope.line(first - 1);
+                line.len_bytes() <= LIMIT
+                    && line
+                        .bytes()
+                        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            };
+            if !blank_before
+                || self
+                    .changes
+                    .as_ref()?
+                    .steps()
+                    .iter()
+                    .any(|s| s.start.0 < start)
+            {
+                return None;
+            }
+            let last = rope.byte_to_line(leaf.range.end);
+            let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
+            if end.checked_sub(start)? > LIMIT {
+                return None;
+            }
+            (start, end)
+        };
+        let slice = rope.get_byte_slice(start..end)?;
+        let now = markdown::parse_with_options(&Cow::<str>::from(slice), leaf.parse_options);
+        let local = Rope::from(slice);
+        let current = SourceBridge::current(&local, &now).leaf_at(leaf.at.checked_sub(start)?)?;
+        if !current.table || start + current.leaf.start != leaf.leaf.start {
+            return None;
+        }
+        // 保留旧快照的块号和版本。只用核对过的表格范围规划事务。
+        leaf.leaf.end = start + current.leaf.end;
+        Some(leaf)
+    }
+
     /// 查找原文字节偏移 `caret` 所在的叶子块，输入领先于解析时按当前原文对齐范围。
     pub fn leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
         let len = self.rope.len_bytes();
@@ -1348,6 +1402,37 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_verified_table_can_own_an_edit_while_parsing_is_behind() {
+        for prefix in [String::new(), "开头\n\n".repeat(4_000)] {
+            let text = format!("{prefix}| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后");
+            let parsed = markdown::parse(&text);
+            let body = text.find('左').unwrap();
+            let separator = text.find("---").unwrap();
+            for (at, inserted, still_a_table) in [
+                (body, "测", true),
+                (prefix.len(), "测", false),
+                (separator, "测", false),
+                (body, "\n\n", false),
+                (0, "```\n", false),
+            ] {
+                let mut changed = text.clone();
+                changed.insert_str(at, inserted);
+                let target = changed.find('左').unwrap();
+                let rope = Rope::from_str(&changed);
+                let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1))
+                    .with_byte_changes(vec![(at, 0, inserted.len())]);
+                let current = markdown::parse(&changed);
+                let reference = SourceBridge::current(&rope, &current)
+                    .leaf_at(target)
+                    .filter(|l| l.table);
+                assert_eq!(reference.is_some(), still_a_table, "{at} {inserted:?}");
+                let checked = bridge.command_leaf_at(target).filter(|l| l.table);
+                assert_eq!(checked.map(|l| l.leaf), reference.map(|l| l.leaf));
+            }
+        }
+    }
 
     #[test]
     fn retained_rule_requires_more_than_unchanged_dashes() {
