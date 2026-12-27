@@ -67,7 +67,7 @@ pub fn plan_list_shift_in(
 
 pub(super) struct ListShift {
     pub(super) plan: EditPlan,
-    pub(super) restore: Option<EditPlan>,
+    pub(super) separator: Option<CharRange>,
 }
 
 // 空子项只是插入点。提升到父级时，紧随其后的同级项仍属于原父项，
@@ -249,7 +249,7 @@ pub(super) fn list_shift(
 
     let start = rope.line_to_char(first);
     let end = line_end(rope, last);
-    let mut restore = None;
+    let mut separator = None;
     let (mut replace, mut insert, after) = if let Some((range, indent)) = single_no_children_edit
         && changes.is_empty()
     {
@@ -260,15 +260,9 @@ pub(super) fn list_shift(
         let indent_chars = writing::chars_in(&indent, indent.len(), crlf);
         let (a, b) = (start + range_start_chars, start + range_end_chars);
         // 只有为避免 Setext 歧义而新加的缩进前缀才含换行。
-        // 保存被替换的精确前缀，不推测已有空行是否可以删除。
+        // 被替换的前缀和原光标已经在撤销单元里。只标出本次新增的范围。
         if indent.contains('\n') {
-            restore = Some(EditPlan {
-                replace: a..a + indent_chars,
-                insert: text[range].to_owned(),
-                selection,
-                paste: false,
-                slide: false,
-            });
+            separator = Some(CharOffset::range(a..a + indent_chars));
         }
         let moved = |c: usize| {
             if c >= b {
@@ -346,7 +340,7 @@ pub(super) fn list_shift(
             paste: false,
             slide: false,
         },
-        restore,
+        separator,
     }))
 }
 

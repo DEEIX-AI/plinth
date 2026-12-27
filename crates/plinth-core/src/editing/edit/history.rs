@@ -90,6 +90,12 @@ impl History {
         self.undo.last().map_or(self.base_version, |t| t.version)
     }
 
+    /// 产生当前版本的最后一个撤销单元，只读。位于历史起点时没有可查的事务。
+    /// 连续输入和分组可能对应多处改动，调用者不能假定它等于最后一键。
+    pub fn current_transaction(&self) -> Option<&Transaction> {
+        self.undo.last()
+    }
+
     /// 撤销能到达的最早版本。文档可据此丢弃已不可恢复的临时位置。
     pub fn base_version(&self) -> u64 {
         self.base_version

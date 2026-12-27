@@ -274,7 +274,7 @@ fn can_reverse_tab(app: &App) -> bool {
 }
 
 #[test]
-fn list_empty_tab_inverse_is_revision_local_even_after_redo() {
+fn list_empty_tab_inverse_follows_the_restored_history_position() {
     for eol in ["\n", "\r\n"] {
         for redo in [false, true] {
             let src = format!("- 丙{eol}- 丁");
@@ -295,13 +295,12 @@ fn list_empty_tab_inverse_is_revision_local_even_after_redo() {
                 point(&app, &nested);
                 assert_eq!(stamp(&app).2, after.2);
                 assert_ne!(stamp(&app).1, after.1);
-                assert!(!can_reverse_tab(&app));
+                assert!(can_reverse_tab(&app));
             }
             Outdent.apply(&mut app);
-            let extra = if redo { eol } else { "" };
-            point(&app, &format!("- 丙{eol}{extra}- |{eol}- 丁"));
+            point(&app, &format!("- 丙{eol}- |{eol}- 丁"));
             Commit("新").apply(&mut app);
-            point(&app, &format!("- 丙{eol}{extra}- 新|{eol}- 丁"));
+            point(&app, &format!("- 丙{eol}- 新|{eol}- 丁"));
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -407,6 +406,7 @@ fn list_empty_tab_inverse_is_gone_after_vertical_departure() {
     }
 }
 
+mod boundaries;
 mod draft_edges;
 
 #[test]

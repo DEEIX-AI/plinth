@@ -3,6 +3,9 @@
 //! 本模块不依赖窗口系统或宿主应用，负责维护光标交互状态（[`LiveState`]）以及基于
 //! 排版几何（[`Laid`]）的纯导航查询（跳过隐藏标记、折行归属、行首/行尾与上下行定位）。
 
+mod boundary;
+pub use boundary::GeneratedBoundary;
+
 use std::ops::Range;
 
 use plinth_core::Selection;
@@ -104,6 +107,8 @@ pub struct LiveState<D> {
     last_click: Option<LastClick<D>>,
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
     transient: EditTransient<D>,
+    /// 只记自动产生的边界种类和范围。撤销版本之间不复制原文或逆操作。
+    boundaries: crate::lifecycle::HistoryMarks<D, GeneratedBoundary>,
 }
 
 impl<D> Default for LiveState<D> {
@@ -118,6 +123,7 @@ impl<D> Default for LiveState<D> {
             nav: NavMemory::default(),
             last_click: None,
             transient: EditTransient::None,
+            boundaries: Default::default(),
         }
     }
 }
@@ -125,6 +131,7 @@ impl<D> Default for LiveState<D> {
 impl<D: Copy + Eq> LiveState<D> {
     /// 切换文档时清除仅对当前文档有效的全部瞬态（跨文档零残留）。
     pub fn reset_doc(&mut self) {
+        self.boundaries.clear();
         self.layout_caret = None;
         self.selection_reveal_lock = None;
         self.gesture_selection = None;
@@ -163,6 +170,18 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 清除已关闭文档的编辑态记忆。
     pub fn forget_doc(&mut self, doc: D) {
+        self.boundaries.forget(doc);
+        match &self.transient {
+            EditTransient::EmptyParagraph { document, .. }
+            | EditTransient::NestedEmpty { document, .. }
+            | EditTransient::TableEdit { document, .. }
+            | EditTransient::VirtualTail { document, .. }
+                if *document == doc =>
+            {
+                self.transient = EditTransient::None
+            }
+            _ => {}
+        }
         self.editing_docs.retain(|d| *d != doc);
         if self.editing == Some(doc) {
             self.editing = None;

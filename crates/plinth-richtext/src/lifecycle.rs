@@ -99,6 +99,13 @@ impl<D: Copy + Eq, T> HistoryMarks<D, T> {
         self.items.push_back((document, next, item));
     }
 
+    /// End a position-bound gesture at one history entry without changing
+    /// the document or the other entries reachable by Undo and Redo.
+    pub fn discard(&mut self, document: D, version: u64) {
+        self.items
+            .retain(|(id, v, _)| (*id, *v) != (document, version));
+    }
+
     /// Drop the marks of a closed or reloaded document.
     pub fn forget(&mut self, document: D) {
         self.items.retain(|(id, _, _)| *id != document);

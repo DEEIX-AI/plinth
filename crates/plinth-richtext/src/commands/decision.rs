@@ -34,8 +34,8 @@ pub enum KeyPlan {
     NestEmpty {
         /// 插入分隔行并缩进空项。
         plan: EditPlan,
-        /// 在同一位置反缩进时还原的列表前缀与光标。
-        restore: Box<EditPlan>,
+        /// 原文成功写入后，可用撤销单元的前缀与选区还原此范围。
+        separator: CharRange,
     },
     /// 原样替换，禁止再次触发输入规则。
     Replace {
@@ -292,12 +292,9 @@ impl<'a> KeyContext<'a> {
             reverse,
             self.ending,
         );
-        if let Some(Some(ListShift { plan, restore })) = list {
-            return Some(match restore {
-                Some(restore) => KeyPlan::NestEmpty {
-                    plan,
-                    restore: Box::new(restore),
-                },
+        if let Some(Some(ListShift { plan, separator })) = list {
+            return Some(match separator {
+                Some(separator) => KeyPlan::NestEmpty { plan, separator },
                 None => KeyPlan::Edit(plan),
             });
         }

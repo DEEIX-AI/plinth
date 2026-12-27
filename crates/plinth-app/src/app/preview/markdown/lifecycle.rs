@@ -129,6 +129,7 @@ impl App {
             }
             Change::Unchanged | Change::Content | Change::SwitchDocument => return,
         }
+        self.preview.markdown.session.live.leave_boundary(before);
         self.preview.markdown.session.live.note_input(now.document);
         if now.selection.is_empty()
             && !before.selection.is_empty()
@@ -164,7 +165,14 @@ pub(in crate::app) struct BeforeCommit {
     generated: Generated,
     typed_rule: bool,
     selected_rule: bool,
-    undo: bool,
+    history: HistoryStep,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HistoryStep {
+    Edit,
+    Undo,
+    Redo,
 }
 
 impl App {
@@ -208,7 +216,11 @@ impl App {
             typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd, point)),
             selected_rule: self.selected_rule().is_some()
                 && !matches!(command, Some(Command::Undo | Command::Redo)),
-            undo: matches!(command, Some(Command::Undo)),
+            history: match command {
+                Some(Command::Undo) => HistoryStep::Undo,
+                Some(Command::Redo) => HistoryStep::Redo,
+                _ => HistoryStep::Edit,
+            },
         })
     }
 
@@ -228,6 +240,15 @@ impl App {
             return;
         }
         self.preview.markdown.session.live.note_input(now.document);
+        if before.history != HistoryStep::Edit
+            && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
+        {
+            self.preview
+                .markdown
+                .session
+                .live
+                .restore_boundary(now, &doc.history);
+        }
         let typed = before.typed_rule
             && now.selection.is_empty()
             && self
@@ -245,9 +266,10 @@ impl App {
         if before.selected_rule {
             state.revisit.record_edit(before.point.history, now.history);
         }
-        state
-            .revisit
-            .finish_command(now, before.undo.then_some(before.point.history));
+        state.revisit.finish_command(
+            now,
+            (before.history == HistoryStep::Undo).then_some(before.point.history),
+        );
         self.heading_after_edit(before.heading);
         match before.generated {
             Generated::Quote(gap) => self.preview.markdown.editing.quote_gaps.record(

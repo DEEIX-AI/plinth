@@ -443,6 +443,7 @@ impl App {
             LiveKeyAction::TabOrListShift { reverse } => self.live_key_context().and_then(|ctx| {
                 let doc = self.editor.active()?;
                 if reverse
+                    && !doc.has_cursors()
                     && let Some(plan) = self.preview.markdown.session.live.nested_empty_outdent(
                         doc.id,
                         doc.revision,

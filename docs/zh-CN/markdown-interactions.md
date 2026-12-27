@@ -2,7 +2,7 @@
 
 在 Plinth 的可编辑 Markdown 预览中复现。每一节解释一个动作，也给出会迫使它走另一条路的条件。图里的箭头是可以复现的操作。只有当前原文推不出的经历，才需要写进会话。图中出现一个框，并不意味着 Rust 里要增加一个字段。
 
-**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
+**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
 
 - `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
 - 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。`cargo xtask markdown --quick` 会核对并执行这些用例。也可以从仓库根目录运行 `cargo test --locked -p plinth-app --lib divider_selection_is_editable_without_test_switches`。
@@ -179,8 +179,8 @@ flowchart TD
     B -->|首项文字起点| C[插入正文缩进]
     B -->|有可用父项或同级| D[计算要移动的整棵子树]
     D --> E[子项和项内表格或代码一起移动]
-    B -->|刚缩进的空项| F{还在同一次操作吗}
-    F -->|是| G[只撤回本次增加的分隔]
+    B -->|刚缩进的空项| F{仍有系统加行的记录吗}
+    F -->|原地或撤销重做恢复| G[只撤回本次增加的分隔]
     F -->|离开过| D
     B -->|无法确认外层| H[保留原有层级]
 ```
@@ -190,8 +190,37 @@ flowchart TD
 | 在第一项文字起点 Tab 再反向缩进 | 正文缩进可还原，孩子继续属于甲 | `first_list_item_tab_preserves_children` |
 | 跨列表和项内围栏或表格双向缩进 | 整个选中子树一起移动 | `tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways` |
 | 新空项 Tab，马上反向缩进，再与离开后返回比较 | 离开后不沿用快速逆操作 | `list_empty_tab_inverse_is_gone_after_vertical_departure` |
-| 对同一次空项缩进撤销重做 | 相同文字也要核对修订号 | `list_empty_tab_inverse_is_revision_local_even_after_redo` |
+| 空子项取消组字，再撤销重做 | 文档修订继续增加，历史位置和立即退层的结果恢复 | `list_empty_tab_inverse_follows_the_restored_history_position` |
 | 回看窗口找不到父项 | 不能一次跳出数层 | `outdent_does_not_guess_a_hidden_parent_or_skip_a_level` |
+
+## BOUNDARY 撤销以后，空行是谁加的
+
+在 `-·计划│¶-·后续` 按回车，再按 Tab。Plinth 会在空子项前加一行，以免单独的短横线被当作上一行的标题下划线。此时按 Shift+Tab，应回到 `-·计划¶-·│¶-·后续`。如果空行原先就有，退层要保留它。
+
+```mermaid
+stateDiagram-v2
+    state "原来的段落或同级项" as Before
+    state "系统刚加了空行" as Fresh
+    state "后续编辑" as Next
+    state "普通空行" as Saved
+    Before --> Fresh : 回车创建空段或 Tab 新建空子项
+    Fresh --> Before : 空段退格或子项退层
+    Fresh --> Next : 继续写字
+    Next --> Fresh : 撤销到原位置
+    Fresh --> Before : 撤销创建
+    Before --> Fresh : 重做创建
+    Fresh --> Saved : 离开位置或重新打开
+    Saved --> Saved : 回来时保留已有间隔
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在短横线空子项按 Shift+Tab，对照原有的空行 | 只拿走系统为这次缩进添加的分隔行 | `outdent_reverses_only_the_separator_added_by_tab` |
+| 退格或写字再撤销，回到引用中的空子项后退层 | 父项、相邻项、引用深度和光标恢复，再上屏新字 | `restored_child_can_drop_only_its_generated_separator` |
+| 标题后生成空段，撤销重做或退格后撤销，再退格 | 回到原始正文，不留一行，也不动后面的列表 | `restored_empty_paragraph_retracts_to_its_exact_origin` |
+| 扩选又收回，或撤销后粘贴出相同文字，再写字并撤销 | 旧记录不能复活。退层保留现有的空行 | `selection_or_a_new_branch_cannot_revive_an_old_separator` |
+
+记录只在当前文档会话内保留最近 32 次自动生成的边界。恢复时核对撤销位置、实际替换范围和原光标。缺少证据时按已有 Markdown 处理。
 
 ## PASTE 把另一张清单粘进引用
 

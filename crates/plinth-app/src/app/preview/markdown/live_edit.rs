@@ -6,7 +6,8 @@ use plinth_core::{EditKind, Lines, Selection, Transaction};
 use plinth_editor::Command;
 use plinth_richtext::{
     ByteOffset, CharOffset, CharRange, EditPlan, InputRulePlan,
-    commands::{EnterPlan, KeyPlan, ParagraphRetraction},
+    commands::{EnterPlan, KeyPlan},
+    session::GeneratedBoundary,
 };
 
 use super::lifecycle::Generated;
@@ -62,7 +63,7 @@ impl QuoteGap {
 struct EditEffects<'a> {
     generated: Generated,
     paragraph_starts: &'a [CharOffset],
-    retract: Option<CharRange>,
+    boundary: Option<GeneratedBoundary>,
     table: bool,
     slide: bool,
 }
@@ -78,7 +79,7 @@ impl App {
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
-        let restore = doc.selection;
+        let previous = doc.history.version();
         let lines = doc.text().line_count();
         let changed =
             match doc.apply_planned_edit(steps, effects.paragraph_starts.iter().map(|at| at.0)) {
@@ -94,15 +95,14 @@ impl App {
             if effects.table {
                 md.session.live.record_table_edit(doc.id, doc.revision);
             }
-            if let Some(range) = effects.retract {
-                md.session.live.remember_empty(
-                    doc.id,
-                    doc.revision,
-                    ParagraphRetraction {
-                        inserted: range,
-                        restore,
-                    },
-                    doc.selection.head,
+            if let Some(boundary) = effects.boundary
+                && !doc.has_cursors()
+            {
+                md.session.live.record_boundary(
+                    previous,
+                    crate::app::editor::edit_point(doc, false),
+                    &doc.history,
+                    boundary,
                 );
             }
         }
@@ -203,6 +203,16 @@ impl App {
 
     /// 替换范围可能包含不可见的标记。把范围交给命令规划器，始终保留真实的原选区。
     pub(super) fn apply_edit_plan(&mut self, plan: EditPlan, table: bool) -> bool {
+        self.commit_edit_plan(
+            plan,
+            EditEffects {
+                table,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn commit_edit_plan(&mut self, plan: EditPlan, effects: EditEffects<'_>) -> bool {
         let tab_width = self.editor.active_tab_width();
         let auto_pair = self.auto_pair_options();
         let Some(doc) = self.editor.active_mut() else {
@@ -226,9 +236,8 @@ impl App {
         self.commit_live(
             [tx],
             EditEffects {
-                table,
                 slide: plan.slide,
-                ..Default::default()
+                ..effects
             },
         )
     }
@@ -241,7 +250,7 @@ impl App {
         }
     }
 
-    /// 段首随历史保留。紧接着按退格可收回的范围只对本次提交的版本有效。
+    /// 真实段首和自动生成的边界都跟随撤销位置，退格前还要核对光标与当前修订。
     pub(super) fn apply_enter_plan(&mut self, plan: EnterPlan) -> bool {
         self.commit_enter(plan, false)
     }
@@ -284,7 +293,7 @@ impl App {
             EditEffects {
                 paragraph_starts: &starts,
                 generated,
-                retract,
+                boundary: retract.map(GeneratedBoundary::Paragraph),
                 table: table_changed,
                 slide: table_changed,
             },
@@ -345,17 +354,13 @@ impl App {
             KeyPlan::Enter(plan) => {
                 self.apply_enter_plan(plan);
             }
-            KeyPlan::NestEmpty { plan, restore } => {
-                if self.apply_edit_plan(plan, false) {
+            KeyPlan::NestEmpty { plan, separator } => {
+                let effects = EditEffects {
+                    boundary: Some(GeneratedBoundary::Child(separator)),
+                    ..Default::default()
+                };
+                if self.commit_edit_plan(plan, effects) {
                     self.finish_live_edit();
-                    if let Some(doc) = self.editor.active() {
-                        self.preview.markdown.session.live.remember_nested_empty(
-                            doc.id,
-                            doc.revision,
-                            doc.selection,
-                            restore,
-                        );
-                    }
                 }
             }
             KeyPlan::Edit(plan) => {
