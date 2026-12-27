@@ -1,0 +1,342 @@
+//! 跨回车、粘贴与撤销的完整输入。不同调度还必须各自符合预期原文和光标。
+use super::*;
+
+const ENTER: Action = Key(NamedKey::Enter);
+const LIST: &str = "- 甲\n- 乙";
+
+fn paste(name: &str, source: &str, anchor: &str, actions: &[Action], before: &str, after: &str) {
+    let mut trace = actions.to_vec();
+    trace.extend([Undo, Undo, Redo, Redo]);
+    let result = compare(name, source, anchor, &trace);
+    let states = &result.states;
+    let n = actions.len();
+    for i in [n - 2, n, n + 2] {
+        check_state(&states[i], before, name);
+    }
+    for i in [n - 1, n + 3, n + 4] {
+        check_state(&states[i], after, name);
+    }
+    if n == 2 {
+        check_state(
+            &states[n + 1],
+            &source.replacen(anchor, &format!("{anchor}|"), 1),
+            name,
+        );
+    } else {
+        assert_eq!(states[n + 1].text, states[n - 3].text, "{name}");
+        assert_eq!(states[n + 1].selection, states[n - 3].selection, "{name}");
+    }
+}
+
+#[test]
+fn quote_depth_and_siblings_survive_replacing_an_empty_item() {
+    for (name, source, before, after) in [
+        (
+            "C1",
+            "> 准备",
+            "> 准备\n>\n> |",
+            "> 准备\n>\n> - 甲\n> - 乙|",
+        ),
+        (
+            "C2",
+            "> > 准备",
+            "> > 准备\n> >\n> > |",
+            "> > 准备\n> >\n> > - 甲\n> > - 乙|",
+        ),
+        (
+            "C3",
+            "> 1. 准备\n> 2. 验收",
+            "> 1. 准备\n> 2. |\n> 3. 验收",
+            "> 1. 准备\n> 2. 甲\n> 3. 乙|\n> 4. 验收",
+        ),
+        (
+            "C4",
+            "1. 准备\n2. 验收",
+            "1. 准备\n2. |\n3. 验收",
+            "1. 准备\n2. 甲\n3. 乙|\n4. 验收",
+        ),
+        (
+            "C5",
+            "> - 准备\n> - 验收",
+            "> - 准备\n> - |\n> - 验收",
+            "> - 准备\n> - 甲\n> - 乙|\n> - 验收",
+        ),
+        (
+            "C6",
+            "> - [ ] 准备\n> - [x] 验收",
+            "> - [ ] 准备\n> - [ ] |\n> - [x] 验收",
+            "> - [ ] 准备\n> - 甲\n> - 乙|\n> - [x] 验收",
+        ),
+    ] {
+        paste(
+            name,
+            source,
+            "准备",
+            &[ENTER, Clipboard(LIST)],
+            before,
+            after,
+        );
+    }
+}
+
+#[test]
+fn hard_break_keeps_both_pasted_items_inside_the_quote() {
+    for (name, marker, margin, tail) in [
+        ("E3", "1.", ">    ", "> 2. 验收"),
+        ("E4", "-", ">   ", "> - 验收"),
+    ] {
+        let head = format!("> {marker} 准备");
+        paste(
+            name,
+            &format!("{head}\n{tail}"),
+            "准备",
+            &[HardBreak, Clipboard(LIST)],
+            &format!("{head}  \n{margin}|\n{tail}"),
+            &format!("{head}  \n{margin}- 甲\n{margin}- 乙|\n{tail}"),
+        );
+    }
+}
+
+#[test]
+fn existing_item_paragraphs_keep_the_parent_content_column() {
+    for (name, head, margin, tail) in [
+        ("B1", "> 1. 准备", ">    ", "> 2. 验收"),
+        ("B2", "> - 准备", ">   ", "> - 验收"),
+        ("B3", "- 准备", "  ", "- 验收"),
+        ("B4", "> 10. 准备", ">     ", "> 11. 验收"),
+        ("B5", "> > 1. 准备", "> >    ", "> > 2. 验收"),
+    ] {
+        let blank = margin.trim_end();
+        let first = format!("{head}\n{blank}\n{margin}   说明");
+        paste(
+            name,
+            &format!("{first}\n{tail}"),
+            "说明",
+            &[ENTER, Clipboard(LIST)],
+            &format!("{first}\n{blank}\n{margin}|\n{tail}"),
+            &format!("{first}\n{blank}\n{margin}- 甲\n{margin}- 乙|\n{tail}"),
+        );
+    }
+}
+
+#[test]
+fn typed_item_paragraphs_keep_siblings_and_pasted_structure() {
+    for (name, spaces, input, output) in [
+        ("A1", 0, LIST, "- 甲\n>    - 乙"),
+        ("A2", 1, LIST, "- 甲\n>    - 乙"),
+        ("A3", 2, LIST, "- 甲\n>    - 乙"),
+        ("A4", 3, LIST, "- 甲\n>    - 乙"),
+        ("A5", 4, LIST, "- 甲\n>    - 乙"),
+        ("D1", 3, "甲\n乙", "甲\n>    乙"),
+        ("D2", 3, "甲\n\n乙", "甲\n>\n>    乙"),
+        ("D3", 3, "1. 甲\n2. 乙", "1. 甲\n>    2. 乙"),
+        ("D4", 3, "- [ ] 甲\n- [x] 乙", "- [ ] 甲\n>    - [x] 乙"),
+        ("D5", 3, "- 甲", "- 甲"),
+    ] {
+        let mut actions = vec![ENTER, Key(NamedKey::Backspace)];
+        actions.extend(std::iter::repeat_n(Type(" "), spaces));
+        actions.extend([Clipboard("说明"), ENTER, Clipboard(input)]);
+        let head = format!("> 1. 准备\n>\n>    {}说明\n>\n>    ", " ".repeat(spaces));
+        paste(
+            name,
+            "> 1. 准备\n> 2. 验收",
+            "准备",
+            &actions,
+            &format!("{head}|\n> 2. 验收"),
+            &format!("{head}{output}|\n> 2. 验收"),
+        );
+    }
+}
+
+#[test]
+fn nested_item_and_fence_paste_preserve_existing_children() {
+    for (name, quote) in [("E1", ""), ("E2", "> ")] {
+        let head = format!("{quote}- 父\n{quote}  - 准备");
+        let tail = format!("\n{quote}- 验收");
+        let margin = format!("\n{}\n{quote}    ", quote.trim_end());
+        paste(
+            name,
+            &format!("{head}{tail}"),
+            "准备",
+            &[
+                ENTER,
+                Key(NamedKey::Backspace),
+                Commit("说明"),
+                ENTER,
+                Clipboard(LIST),
+            ],
+            &format!("{head}{margin}说明{margin}|{tail}"),
+            &format!("{head}{margin}说明{margin}- 甲\n{quote}    - 乙|{tail}"),
+        );
+    }
+    let tree = compare(
+        "L2",
+        "- 项目\n  - 已有\n    - 孙项\n- 后续",
+        "项目",
+        &[ENTER, Key(NamedKey::Tab), Commit("插入")],
+    );
+    check_state(
+        tree.states.last().unwrap(),
+        "- 项目\n\n  - 插入|\n  - 已有\n    - 孙项\n- 后续",
+        "L2",
+    );
+    let head = "- 示例\n\n  ```python\n  if ok:\n      work()";
+    let tail = "\n  ```\n\n  说明\n- 后续";
+    paste(
+        "T3",
+        &format!("{head}{tail}"),
+        "work()",
+        &[ENTER, Clipboard("done()\nnext()")],
+        &format!("{head}\n      |{tail}"),
+        &format!("{head}\n      done()\n  next()|{tail}"),
+    );
+}
+
+#[test]
+fn ordered_paste_moves_children_when_number_width_changes() {
+    paste(
+        "跨位数",
+        "> 8) 准备\r\n> 9) 验收\r\n>    - 原有",
+        "准备",
+        &[ENTER, Clipboard("- 甲\n  - 子项\n- [x] 乙\n  - 孙项")],
+        "> 8) 准备\r\n> 9) |\r\n> 10) 验收\r\n>     - 原有",
+        "> 8) 准备\r\n> 9) 甲\r\n>    - 子项\r\n> 10) [x] 乙\r\n>     - 孙项|\r\n> 11) 验收\r\n>     - 原有",
+    );
+}
+
+#[test]
+fn unquoted_continuation_keeps_its_children() {
+    paste(
+        "A6",
+        "1. 准备\n2. 验收",
+        "准备",
+        &[
+            ENTER,
+            Key(NamedKey::Backspace),
+            Type(" "),
+            Type(" "),
+            Type(" "),
+            Clipboard("说明"),
+            ENTER,
+            Clipboard(LIST),
+        ],
+        "1. 准备\n\n      说明\n\n   |\n2. 验收",
+        "1. 准备\n\n      说明\n\n   - 甲\n   - 乙|\n2. 验收",
+    );
+}
+
+#[test]
+fn saved_quote_retains_two_ordered_items_and_their_original_children() {
+    use plinth_preview::markdown::Block;
+    for (indent, text) in [(3, "甲\n乙"), (3, "甲\n\n乙"), (4, LIST)] {
+        let (mut app, dir) = live_editing_doc(
+            "quoted-reopen",
+            "> 1. 准备\r\n> 2. 验收\r\n",
+            "准备",
+            |_| {},
+        );
+        ENTER.apply(&mut app);
+        Key(NamedKey::Backspace).apply(&mut app);
+        for _ in 0..indent {
+            Type(" ").apply(&mut app);
+        }
+        for action in [Clipboard("说明"), ENTER, Clipboard(text)] {
+            action.apply(&mut app);
+        }
+        settle(&mut app);
+        let edited = doc_text(&app);
+        app.save_active();
+        let path = dir.join("LIVE.md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+        let mut reopened = app_with(&path, false);
+        reopened.set_preview_mode(PreviewMode::Preview);
+        settle(&mut reopened);
+        let parsed = assert_parsed_matches_full(&reopened);
+        let [Block::Quote(_, blocks)] = &parsed.blocks[..] else {
+            panic!("{edited:?}")
+        };
+        let [Block::List(Some(1), items)] = &blocks[..] else {
+            panic!("{edited:?}")
+        };
+        assert_eq!(items.len(), 2, "{edited:?}");
+        assert!(matches!(&items[1].blocks[..],[Block::Paragraph(p)] if p.text=="验收"));
+        let children = &items[0].blocks;
+        if indent == 4 {
+            assert!(
+                matches!(&children[..],[Block::Paragraph(_), Block::Code{text,..},Block::List(None, list)] if text=="说明" && list.len()==2),
+                "{children:?}"
+            );
+        } else {
+            assert_eq!(children.len(), if text.contains("\n\n") { 4 } else { 3 });
+            assert!(children.iter().all(|b| matches!(b, Block::Paragraph(_))));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn multiline_prose_inside_an_empty_item_keeps_its_marker_once() {
+    for quote in ["", "> ", "> > "] {
+        for (marker, next, last, cols) in [("1.", "2.", "3.", 3), ("- [ ]", "- [ ]", "- [x]", 2)] {
+            let head = format!("{quote}{marker} 准备");
+            let tail = format!("{quote}{last} 验收");
+            let item = format!("{head}\n{quote}{next} ");
+            let margin = format!("{quote}{}", " ".repeat(cols));
+            let blank = quote.trim_end();
+            paste(
+                "空项粘贴正文",
+                &format!(
+                    "{head}\n{quote}{} 验收",
+                    if marker == "1." { "2." } else { last }
+                ),
+                "准备",
+                &[ENTER, Clipboard("甲\n乙\n\n丙")],
+                &format!("{item}|\n{tail}"),
+                &format!("{item}甲\n{margin}乙\n{blank}\n{margin}丙|\n{tail}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_hard_break_is_not_incidental_whitespace() {
+    paste(
+        "非引用硬换行",
+        "1. 准备\n2. 验收",
+        "准备",
+        &[HardBreak, Clipboard(LIST)],
+        "1. 准备  \n   |\n2. 验收",
+        "1. 准备  \n   - 甲\n   - 乙|\n2. 验收",
+    );
+}
+
+// L04–L06。缺少分隔空格时先保留原文，补空格后的退格只退出任务层。
+#[test]
+fn deleting_task_separator_keeps_the_outer_bullet() {
+    let keys = [
+        Type("-"),
+        Type(" "),
+        Clipboard("[ ]"),
+        Type("7"),
+        Key(NamedKey::ArrowLeft),
+        Type(" "),
+        Key(NamedKey::Backspace),
+        Undo,
+        Redo,
+    ];
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文");
+        let replay = compare("L04–L06", &format!("{prefix}{suffix}"), &prefix, &keys);
+        let expected = [
+            "-|", "- |", "- [ ]|", "- [ ]7|", "- [ ]|7", "- [ ] |7", "- |7", "- [ ] |7", "- |7",
+        ];
+        for (i, body) in expected.iter().enumerate() {
+            check_state(
+                &replay.states[i],
+                &format!("{prefix}{body}{suffix}"),
+                &format!("L04–L06 {eol:?} step {}", i + 1),
+            );
+        }
+    }
+}

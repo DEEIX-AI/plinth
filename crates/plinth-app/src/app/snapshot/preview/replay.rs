@@ -8,10 +8,14 @@ pub(super) enum Action {
     Key(NamedKey),
     ExtendLeft,
     HardBreak,
+    Outdent,
     Undo,
     Redo,
+    // KeyPress 先走 Markdown 按键规则。Type 仅用于已经交给文本输入层的内容。
+    Character(&'static str, winit::keyboard::KeyCode),
     Type(&'static str),
     Paste(&'static str),
+    Clipboard(&'static str),
     Commit(&'static str),
 }
 
@@ -23,6 +27,11 @@ impl Action {
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
+            Outdent => {
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                named_key(app, NamedKey::Tab);
+                app.pointer.modifiers = ModifiersState::empty();
+            }
             HardBreak => {
                 app.pointer.modifiers = ModifiersState::SHIFT;
                 named_key(app, NamedKey::Enter);
@@ -33,7 +42,12 @@ impl Action {
                 named_key(app, NamedKey::ArrowLeft);
                 app.pointer.modifiers = ModifiersState::empty();
             }
+            Character(text, code) => super::interleaving::character_key(app, text, code, false),
             Type(s) => app.insert_typed_text(s.into()),
+            Clipboard(s) => {
+                app.clipboard.copied = Some(s.into());
+                app.paste();
+            }
             Paste(s) => app.paste_text(s.into()),
             Commit(s) => {
                 let before = app.editor.active().unwrap().revision;
@@ -78,6 +92,16 @@ struct State {
     text: ropey::Rope,
     selection: plinth_core::Selection,
     paragraph_starts: Vec<usize>,
+}
+
+fn check_state(state: &State, expected: &str, name: &str) {
+    let (left, right) = expected.split_once('|').unwrap();
+    assert_eq!(state.text.to_string(), format!("{left}{right}"), "{name}");
+    assert_eq!(
+        state.selection,
+        plinth_core::Selection::point(left.chars().count()),
+        "{name}"
+    );
 }
 
 struct Replay {
@@ -735,3 +759,294 @@ fn multibyte_edits_preserve_geometry_in_prose_and_structured_blocks() {
         assert_eq!(trace.states.last().unwrap().text, text);
     }
 }
+
+fn list_caret(app: &mut App) -> (f32, f32) {
+    settle(app);
+    let rect = app.ime.cursor.expect("当前输入位置");
+    (rect.x, rect.y)
+}
+
+#[test]
+fn replacing_a_selected_list_space_keeps_the_marker_across_schedules() {
+    for eol in ["\n", "\r\n"] {
+        for marker in ["- ", "1. ", "- [ ] ", "> - "] {
+            let source = format!("{marker}{eol}{eol}结尾");
+            let actions = [Type(" "), ExtendLeft, Commit("拼"), Undo, Redo];
+            let replay = compare("替换空格", &source, marker, &actions);
+            let states = &replay.states;
+            assert_eq!(states[1].selection.range(), marker.len()..marker.len() + 1);
+            assert_eq!(states[2].text, format!("{marker}拼{eol}{eol}结尾"));
+            assert_eq!(states[3].text, states[1].text);
+            assert_eq!(states[4], states[2]);
+        }
+    }
+}
+
+#[test]
+fn spaces_after_a_list_marker_advance_before_the_first_character() {
+    for prefix in [
+        "1. ",
+        "- ",
+        "- [ ] ",
+        "1. 外层\n\n   - ",
+        "# 1\n\n- sa \n- ",
+        "> - ",
+    ] {
+        let initial = if prefix == "1. " { "" } else { prefix };
+        let (mut app, dir) = live_editing_doc("md-list-typed-spaces", initial, initial, |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+        });
+        if initial.is_empty() {
+            for key in ["1", ".", " "] {
+                Type(key).apply(&mut app);
+                settle(&mut app);
+            }
+        }
+        let mut stops = vec![list_caret(&mut app)];
+        let height = app.ime.cursor.unwrap().h;
+        for n in 1..=9 {
+            Type(" ").apply(&mut app);
+            paint_once(&mut app);
+            let first = app.ime.cursor.unwrap();
+            let pos = list_caret(&mut app);
+            assert!(
+                (first.x - pos.0).abs() < 0.5 && (first.y - pos.1).abs() < 0.5,
+                "{prefix:?} 第 {n} 个空格首帧 {first:?} -> {pos:?}"
+            );
+            let previous = *stops.last().unwrap();
+            assert_eq!(doc_text(&app), format!("{prefix}{}", " ".repeat(n)));
+            assert!(
+                pos.0 > previous.0 && (pos.1 - previous.1).abs() < 0.5,
+                "{prefix:?} 第 {n} 个空格 {previous:?} -> {pos:?}"
+            );
+            stops.push(pos);
+            if matches!(n, 1 | 3 | 4 | 9) {
+                let original = doc_text(&app);
+                let at = original.len();
+                app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+                paint_once(&mut app);
+                assert_eq!(doc_text(&app), original);
+                app.on_ime(Ime::Preedit(String::new(), None));
+                assert_eq!(list_caret(&mut app), pos);
+                Commit("你").apply(&mut app);
+                paint_once(&mut app);
+                let first = app.ime.cursor.unwrap();
+                let end = list_caret(&mut app);
+                assert!(
+                    (first.x - end.0).abs() < 0.5 && (first.y - end.1).abs() < 0.5,
+                    "{original:?} 填字首帧 {first:?} -> {end:?}"
+                );
+                assert_eq!(doc_text(&app), format!("{original}你"));
+                assert_eq!(app.ime.cursor.unwrap().h, height);
+                assert!(end.0 > pos.0 && (end.1 - pos.1).abs() < 0.5);
+                let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+                let left = layout.caret_point(at).unwrap();
+                let base = layout.caret_point(prefix.len()).unwrap();
+                assert!((left.0 - base.0 - (pos.0 - stops[0].0)).abs() < 0.5);
+                if n == 9 {
+                    app.set_preview_mode(PreviewMode::Source);
+                    paint_once(&mut app);
+                    app.set_preview_mode(PreviewMode::Preview);
+                    app.start_live_editing();
+                    assert_eq!(list_caret(&mut app), end);
+                    assert_eq!(doc_text(&app), format!("{original}你"));
+                }
+                Key(NamedKey::Backspace).apply(&mut app);
+                assert_eq!(list_caret(&mut app), pos);
+            }
+        }
+        for n in (0..9).rev() {
+            Key(NamedKey::Backspace).apply(&mut app);
+            assert_eq!(list_caret(&mut app), stops[n]);
+            assert_eq!(doc_text(&app), format!("{prefix}{}", " ".repeat(n)));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
+    for (source, suffix, tab) in [
+        ("# 1\n\n- sa ", "\n\n  ", false),
+        ("1. 你好", "\n\n   ", false),
+        ("- 甲", "\n\n  ", true),
+        ("1. 甲\n   - 乙", "\n\n     ", false),
+        ("> 1. 甲", "\n>\n>    ", false),
+        ("> - 甲", "\n>\n>   ", true),
+        ("> 外层\r\n>\r\n> 1. 甲", "\r\n>\r\n>    ", false),
+        ("> 1. 甲\n>    - 乙", "\n>\n>      ", false),
+    ] {
+        let (mut app, dir) = live_editing_doc("md-list-paragraph-x", source, source, |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+        });
+        Key(NamedKey::Enter).apply(&mut app);
+        let item = list_caret(&mut app);
+        if tab {
+            Key(NamedKey::Tab).apply(&mut app);
+            settle(&mut app);
+        }
+        Key(NamedKey::Backspace).apply(&mut app);
+        paint_once(&mut app);
+        let first = app.ime.cursor.unwrap();
+        let body = list_caret(&mut app);
+        assert!(
+            (first.x - body.0).abs() < 0.5 && (first.y - body.1).abs() < 0.5,
+            "{source:?} 退格首帧 {first:?} -> {body:?}"
+        );
+        let text = format!("{source}{suffix}");
+        assert_eq!(doc_text(&app), text);
+        assert!(
+            (body.0 - item.0).abs() < 0.5,
+            "{source:?} {item:?} -> {body:?}"
+        );
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        let (x, y, h) = layout.caret_point(text.len()).unwrap();
+        assert_eq!(
+            layout.source_at(0., 0., x + layout.left(), y + h / 2.),
+            Some(text.len()),
+            "{text:?}"
+        );
+        Commit("你").apply(&mut app);
+        settle(&mut app);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        assert!((layout.caret_point(text.len()).unwrap().0 - x).abs() < 0.5);
+        Key(NamedKey::Backspace).apply(&mut app);
+        assert_eq!(list_caret(&mut app), body);
+        Type(" ").apply(&mut app);
+        let extra = list_caret(&mut app);
+        assert!(extra.0 > body.0);
+        Commit("字").apply(&mut app);
+        settle(&mut app);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        let left = layout.caret_point(text.len() + 1).unwrap().0;
+        assert!(
+            (left - x - (extra.0 - body.0)).abs() < 0.5,
+            "{source:?} 空行 {body:?} -> {extra:?}，填字后 {x} -> {left}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_list_marker_stays_literal_until_its_separator_is_typed() {
+    for marker in ["-", "+", "*", "1.", "2)"] {
+        let source = "# # biaoti";
+        let (mut app, dir) = live_editing_doc("md-list-separator", source, source, |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+        });
+        Key(NamedKey::Enter).apply(&mut app);
+        let origin = list_caret(&mut app);
+        for i in 0..marker.len() {
+            Type(&marker[i..=i]).apply(&mut app);
+            paint_once(&mut app);
+        }
+        let first = app.ime.cursor.unwrap();
+        let literal = list_caret(&mut app);
+        assert!(
+            (first.x - literal.0).abs() < 0.5,
+            "{marker} 首帧 {first:?} -> {literal:?}"
+        );
+        let text = format!("{source}\n\n{marker}");
+        assert_eq!(doc_text(&app), text);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        let shown = layout.full_text();
+        assert!(
+            shown.trim_end().ends_with(marker),
+            "{text:?} -> {shown:?} {origin:?} {literal:?}"
+        );
+        assert!(literal.0 > origin.0);
+        app.set_preview_mode(PreviewMode::Source);
+        paint_once(&mut app);
+        app.set_preview_mode(PreviewMode::Preview);
+        app.start_live_editing();
+        assert_eq!(list_caret(&mut app), literal);
+        Type("?").apply(&mut app);
+        paint_once(&mut app);
+        let shown = app.preview.markdown.full_text().unwrap();
+        assert!(
+            shown.trim_end().ends_with(&format!("{marker}?")),
+            "{marker} 首帧 {shown:?}"
+        );
+        Commit("为什么").apply(&mut app);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), format!("{text}?为什么"));
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        assert!(
+            layout
+                .full_text()
+                .trim_end()
+                .ends_with(&format!("{marker}?为什么"))
+        );
+        let x = layout.caret_point(text.len()).unwrap().0;
+        let left = layout.caret_point(text.len() - marker.len()).unwrap().0;
+        assert!(
+            (literal.0 - origin.0 - (x - left)).abs() < 0.5,
+            "{marker:?} {origin:?} {literal:?} {x} {left}"
+        );
+        for _ in 0..4 {
+            Key(NamedKey::ArrowLeft).apply(&mut app);
+        }
+        Type(" ").apply(&mut app);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), format!("{text} ?为什么"));
+        let shown = app.preview.markdown.full_text().unwrap();
+        assert!(
+            shown.trim_end().ends_with("?为什么") && !shown.contains(&format!("{marker}?")),
+            "{shown:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn the_first_space_turns_a_literal_marker_into_a_list() {
+    for (prefix, marker, suffix) in [
+        ("", "-", ""),
+        ("# 标题\r\n\r\n", "-", "\r\n"),
+        ("- 上一项\n", "-", ""),
+        ("1. 上一项\n", "2.", ""),
+        ("- 父项\n  ", "-", ""),
+        ("> ", "-", ""),
+    ] {
+        let before = format!("{prefix}{marker}");
+        let source = format!("{before}{suffix}");
+        let (mut app, dir) = live_editing_doc("md-marker-space", &source, &before, |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+        });
+        for hide in [false, true] {
+            if hide {
+                app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
+                settle(&mut app);
+            }
+            let pos = list_caret(&mut app);
+            let shown = app.preview.markdown.full_text().unwrap();
+            assert!(
+                shown.trim_end().ends_with(marker),
+                "{source:?} hide={hide} -> {shown:?}"
+            );
+            Type(" ").apply(&mut app);
+            let body = list_caret(&mut app);
+            let shown = app.preview.markdown.full_text().unwrap();
+            assert!(
+                !shown.trim_end().ends_with(marker),
+                "{source:?} hide={hide} -> {shown:?}"
+            );
+            assert_eq!(doc_text(&app), format!("{before} {suffix}"));
+            assert!(body.0 > pos.0, "{source:?} {pos:?} -> {body:?}");
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(list_caret(&mut app), pos);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+mod containers;
+mod headings;
+mod inline;
+mod markers;
+mod tabs;

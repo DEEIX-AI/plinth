@@ -22,7 +22,12 @@ fn first_task(app: &App) -> (f32, f32) {
     )
 }
 
-fn character_key(app: &mut App, text: &str, code: winit::keyboard::KeyCode, command: bool) {
+pub(super) fn character_key(
+    app: &mut App,
+    text: &str,
+    code: winit::keyboard::KeyCode,
+    command: bool,
+) {
     use crate::app::input::keyboard::KeyPress;
     use winit::keyboard::{Key, KeyLocation, PhysicalKey};
     if command {

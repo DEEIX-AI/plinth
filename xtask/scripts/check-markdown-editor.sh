@@ -11,7 +11,7 @@ require_tests() {
 
 # --list 也会列出被忽略的用例。两次列举和正式执行使用相同的包、目标与过滤条件。
 list_quick_tests() {
-    "${quick[@]}" -- --list "$@" "${filters[@]}" | sed -n 's/: test$//p' | LC_ALL=C sort
+    "${quick[@]}" -- --list "$@" "${filters[@]}" | sed -n 's/^\(.*\): test$/::\1/p' | LC_ALL=C sort
 }
 
 require_quick_groups() {
@@ -26,28 +26,92 @@ require_quick_groups() {
             missing=1
         fi
     done
+    # 用例名按路径后缀匹配到行尾，防止同前缀的变体代替原回归。
+    for filter in "${required_cases[@]}"; do
+        if [[ "$runnable"$'\n' != *"::$filter"$'\n'* ]]; then
+            printf 'Required Markdown test "%s" is missing or ignored.\n' "$filter" >&2
+            missing=1
+        fi
+    done
     return "$missing"
 }
 
-if [[ $# == 1 && $1 == --quick ]]; then
-    quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-richtext)
+if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
+    quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext)
+    # 按组运行全部新回放，同时保护容易漏掉的单项。libtest 对过滤词取并集。
+    required_cases=(
+        body_rules_after_a_header_are_exported_as_markdown_content
+        body_rules_after_front_matter_survive_incremental_edits
+        body_rules_inside_and_outside_quotes_are_never_metadata
+        body_rules_keep_search_hits_at_source_lines
+        body_rules_opened_with_a_blank_line_keep_fields_in_the_body
+        inline_tab_target_uses_only_the_current_link_span
+        navigation_window_clears_position_bound_state_but_keeps_table_edits
+        pending_marks_expire_on_document_revision_or_selection_changes
+        preview::replay::containers::deleting_task_separator_keeps_the_outer_bullet
+        preview::replay::containers::existing_item_paragraphs_keep_the_parent_content_column
+        preview::replay::containers::hard_break_keeps_both_pasted_items_inside_the_quote
+        preview::replay::containers::quote_depth_and_siblings_survive_replacing_an_empty_item
+        preview::replay::containers::saved_quote_retains_two_ordered_items_and_their_original_children
+        preview::replay::containers::typed_item_paragraphs_keep_siblings_and_pasted_structure
+        preview::replay::headings::hand_typed_heading_stays_at_body_size_through_composition
+        preview::replay::headings::quoted::arrows_keep_the_quoted_draft_while_composing_in_another_leaf
+        preview::replay::headings::quoted::empty_quote_exits_one_level_and_keeps_handwritten_gaps
+        preview::replay::headings::quoted::quote_backspace_only_retracts_the_typed_separator
+        preview::replay::headings::quoted::quoted_heading_burst_and_composition_preserve_siblings
+        preview::replay::headings::quoted::quoted_heading_waits_for_enter_and_leaves_no_trailing_quote
+        preview::replay::headings::saving_keeps_the_draft_but_reopening_shows_a_heading
+        preview::replay::headings::split_and_undo_restore_both_draft_and_caret
+        preview::replay::inline::pasted_code_and_typed_pairs_keep_following_text_outside
+        preview::replay::inline::tab_exits_the_entire_link_before_typing
+        preview::replay::inline::typed_delimiters_close_once_and_reenter_at_the_inner_edge
+        preview::replay::inline::visual::heading_list_and_tab_inside_a_pasted_fence_are_code
+        preview::replay::inline::visual::inline_style_stays_inside_delimiters_when_reentering
+        preview::replay::inline::visual::marker_retraction_and_decimal_to_list_leave_normal_prose
+        preview::replay::inline::visual::rule_preview_tracks_typing_without_jumping
+        preview::replay::inline::visual::saved_draft_confirms_and_supports_reentry_from_the_next_line
+        preview::replay::inline::visual::select_all_after_typing_expands_from_block_to_document
+        preview::replay::inline::visual::typed_prefixes_keep_tags_breaks_and_reversible_indents
+        preview::replay::markers::clicking_an_existing_rule_keeps_following_prose_in_place
+        preview::replay::markers::fences::leaving_a_partial_or_paired_fence_keeps_the_following_paragraph
+        preview::replay::markers::fences::paired_paste_in_the_middle_undoes_in_one_step
+        preview::replay::markers::fences::paste_leaves_existing_fences_tables_and_literal_text_alone
+        preview::replay::markers::fences::paste_then_click_away_keeps_following_text_outside_code
+        preview::replay::markers::fences::pasted_opener_then_enter_closes_before_existing_prose
+        preview::replay::markers::fences::source_mode_pastes_an_opener_literally
+        preview::replay::markers::first_character_in_an_empty_note_survives_a_slow_initial_parse
+        preview::replay::markers::line_end::click_at_right_edge_of_inactive_row_reaches_its_trailing_space
+        preview::replay::markers::line_end::newly_opened_trailing_space_precedes_typed_bold_and_pasted_code
+        preview::replay::markers::list_enter_preserves_previous_body_and_resets_separator
+        preview::replay::markers::rule_fourth_dash_and_backspace_keep_the_same_row
+        preview::replay::markers::task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings
+        preview::replay::markers::task_history_branch_at_the_same_position_cannot_reuse_confirmation
+        preview::replay::markers::task_pasted_brackets_need_a_separator_before_conversion
+        preview::replay::markers::task_typing_and_backspace_edit_literal_brackets
+        preview::replay::tabs::code_tabs_follow_document_stops_without_expanding_source
+        preview::replay::tabs::outdent_reverses_only_the_separator_added_by_tab
+        preview::replay::tabs::seeded_indent_edits_preserve_neighbors_and_caret
+    )
     filters=(
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
         navigation_window_ image_source_window_ ordinary_typing_without_parse
+        body_rules_ inline_tab_target_ inline_pair_ pending_marks_
     )
     require_quick_groups
-    "${quick[@]}" -- "${filters[@]}" | require_tests
+    if [[ $1 == --quick ]]; then
+        "${quick[@]}" -- "${filters[@]}" | require_tests
+    fi
 elif [[ $# == 1 && $1 == --latency ]]; then
     cargo test --locked --quiet --release --lib -p plinth-app -- \
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 elif [[ $# == 0 ]]; then
-    packages=(-p plinth-core -p plinth-editor -p plinth-markdown -p plinth-richtext -p plinth-typeset -p plinth-app)
+    packages=(-p plinth-core -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset -p plinth-app)
     cargo fmt --check "${packages[@]}"
     cargo test --locked --quiet --no-fail-fast "${packages[@]}"
     cargo clippy --locked --quiet --all-targets "${packages[@]}" -- -D warnings
 else
-    echo "Usage: $0 [--quick|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--latency]" >&2
     exit 2
 fi

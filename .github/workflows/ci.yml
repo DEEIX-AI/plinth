@@ -346,6 +346,11 @@ jobs:
           TEST_ARGS: ${{ needs.changes.outputs.test_args }}
         run: cargo nextest run ${TEST_ARGS} --locked --no-fail-fast
 
+      # nextest runs the actual tests. Also catch missing or ignored Markdown regressions.
+      - name: Check Markdown regression groups
+        if: runner.os == 'Linux' && (needs.changes.outputs.test_args == '--workspace' || contains(needs.changes.outputs.test_args, '-p plinth-app'))
+        run: bash xtask/scripts/check-markdown-editor.sh --check-groups
+
       - name: Check Unix save failures
         if: runner.os != 'Windows' && needs.changes.outputs.save_failures == 'true'
         run: python3 -B xtask/scripts/check-save-failures.py

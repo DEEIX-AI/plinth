@@ -1,0 +1,85 @@
+# Markdown 写作回归与实机验收
+
+从出问题的**第一步**开始定位。初始原文用 `¶` 表示换行，用 `|` 表示光标。记录选区时分别记锚点和活动端。光标使用字符偏移，解析和排版使用 UTF-8 字节偏移。复现材料只用虚构内容。
+
+## 快速复现
+
+```sh
+cargo xtask markdown --quick
+cargo test --locked -p plinth-app --lib preview::replay::containers::quote_depth_and_siblings_survive_replacing_an_empty_item -- --nocapture
+cargo test --locked -p plinth-app --lib seeded_indent_edits_preserve_neighbors_and_caret -- --nocapture
+cargo test --locked -p plinth-app --lib preview::replay::inline:: -- --nocapture
+python3 -B xtask/scripts/test-markdown-editor.py
+```
+
+[快检](../../xtask/scripts/check-markdown-editor.sh) 运行整个按键回放组和 Markdown 专项。Linux CI 在全工作区或包含 plinth-app 的测试任务中用 `--check-groups` 核对实际可运行的用例名，执行仍由 nextest 负责。改名时同步核对保护清单和脚本自测。存在性检查无法识别空断言或表内少了一行。
+
+[回放器](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) 的 `compare` 分别逐键绘制、连续输入和推进后台解析。每步比较原文、选区和段首记录，结束后比较排版与输入法位置。不同调度可能一起出错，必须再写独立期望。视觉问题还要比较该键之前、首次绘制和稳定后的标记、光标高度与位置。输入法组字和取消期间检查原文不变。
+
+输入入口也属于复现条件。自动配对、跳过已有右括号、空格简写用 `Character` 派发逻辑字符和键码。`Type` 从文本输入层开始，跳过前面的 Markdown 按键规则。`Clipboard` 经剪贴板路径粘贴，`Commit` 模拟输入法组字后上屏。逐字键入和整段粘贴的测试分开写。
+
+## 从实机问题找测试
+
+以下为验收编号。函数名可直接作为 `cargo test` 的过滤词。表内的历史编号用于复现同一条路径，不能据此推算日常故障率。
+
+| 容器问题 | [固定回放](../../crates/plinth-app/src/app/snapshot/preview/replay/containers.rs) | 关键判据 |
+| --- | --- | --- |
+| A2、A3、A4、D1–D4 | `typed_item_paragraphs_keep_siblings_and_pasted_structure` | 手打 1–3 格后回车，再粘贴普通行、两段、有序或任务项。验收仍为第 2 项 |
+| B1、B2、B4、B5 | `existing_item_paragraphs_keep_the_parent_content_column` | 已存续段、两位编号、两层引用按父项内容列继续 |
+| C1、C2、C3、C5、C6 | `quote_depth_and_siblings_survive_replacing_an_empty_item` | 引用深度不变，沿用目的编号，任务状态随粘贴内容 |
+| E3、E4 | `hard_break_keeps_both_pasted_items_inside_the_quote` | 行末两个空格保留，两项均在原引用和列表项中 |
+| 单列探针 A5 | 首行同组及 `saved_quote_retains_two_ordered_items_and_their_original_children` | 额外 4 格仍是缩进代码，后接的子列表属于父项。重开后解析验证 |
+| 已有改善 A1、E1、E2、L2、T3 | 首行同组及 `nested_item_and_fence_paste_preserve_existing_children` | 原子树和孙项不变，围栏内代码留在围栏 |
+| 后续补例 | `ordered_paste_moves_children_when_number_width_changes`、`multiline_prose_inside_an_empty_item_keeps_its_marker_once`、`explicit_hard_break_is_not_incidental_whitespace` | 9 到 10 的子项缩进、空项多段粘贴、无引用硬换行 |
+
+前四行合计 18 条。粘贴回放还检查两次撤销和两次重做。保存重开另有代表样本，未给每种组合单独做磁盘测试。
+
+| 写作路径 | 自动检查入口 | 范围 |
+| --- | --- | --- |
+| 空文档首字、列表符号、4 格和 9 格后回车 | [markers](../../crates/plinth-app/src/app/snapshot/preview/replay/markers.rs) | 慢解析下的首帧、标记、正文位置和下一项分隔符 |
+| 标题草稿 H01、H02、H03、H05、H07、H09–H12、H15、H17–H19、H20、IME01 | [headings](../../crates/plinth-app/src/app/snapshot/preview/replay/headings.rs) | 手打 H1–H6、组字及取消、改级、拆行与历史。另有保存重开与切焦用例 |
+| 任务框 L04–L06 | `deleting_task_separator_keeps_the_outer_bullet` 及 markers 中的 `task_` | 手打、粘贴、空格确认、撤销分叉、已有任务和相邻项。比较首帧和稳定帧的方框、可见字符与光标 |
+| 行末空格 | [line_end](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/line_end.rs) | 预存空格再跳到行末、跨空白选取、点击非活动行右侧、逐格命中与保存 |
+| 行内 I01–I03 | [inline](../../crates/plinth-app/src/app/snapshot/preview/replay/inline.rs) | 星号、删除线、反引号分别验证自动补对、半闭合、移回内部插字。检查原文和光标，半闭合时的显示另看实机 |
+| 样式 I01–I03、标题与标签 H06/H08/H09/H11/H13/H14/H16/H21、全选 S02、列表 L01–L03 | [visual](../../crates/plinth-app/src/app/snapshot/preview/replay/inline/visual.rs) | 粗体、斜体、删除线和代码范围，标题输入后保存与再进入，分级全选，标记撤回及小数转列表 |
+| 引用 Q01、Q02 | [quoted](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/quoted.rs) | 一至三层引用内标题、组字、退格与逐层退出。保留手写空行 |
+| 围栏 F01 与切焦 | [fences](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/fences.rs) 和 `heading_list_and_tab_inside_a_pasted_fence_are_code` | 分开测逐键输入、只粘贴开头、已有闭合行和源码模式，核对后文归属和撤销 |
+| 分隔线 R01、R02 与已有横线 | `rule_preview_tracks_typing_without_jumping`、`clicking_an_existing_rule_keeps_following_prose_in_place`、`rule_fourth_dash_and_backspace_keep_the_same_row` | 分别测手打时光标的纵向位置、点击前后下段位置、增删第四个符号时两者的位置 |
+| 链接文字末尾按 Tab | `tab_exits_the_entire_link_before_typing`、`inline_tab_target_uses_only_the_current_link_span` | 嵌套括号、转义、链接标题、图片和同一行多个目标。核对完整地址与后文 |
+| 切换文档或移动光标 | `pending_marks_expire_on_document_revision_or_selection_changes`、`navigation_window_clears_position_bound_state_but_keeps_table_edits` | 待输入格式不能跟随旧选区，按位置记录的逆操作失效，表格滚动标记仍按版本保留 |
+| 已有标题、空标题、引用、列表首项、选区、独立段落 | [tabs](../../crates/plinth-app/src/app/snapshot/preview/replay/tabs.rs) | 查看 `leading_space_and_tab_round_trips`、`click_then_tab_on_empty_heading`、`outdent_reverses_only_the_separator_added_by_tab` 及同组用例 |
+| 混用全角与半角空格、中文提交和左右移动 | `seeded_indent_edits_preserve_neighbors_and_caret` | 4 个固定种子分别配正文、引用、带子项的列表及引用列表，每条用 LF、CRLF 重放。失败报告种子、步号、操作前缀 |
+| 代码内已有 Tab 和手按 Tab | `code_tabs_follow_document_stops_without_expanding_source`、`code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save` | 真正的 U+0009、中文宽度、复制、保存和缩进配置 |
+| YAML 与正文分隔线 | 两个包中的 `body_rules_` | [解析和搜索](../../crates/plinth-markdown/src/math_source.rs)、[增量编辑](../../crates/plinth-markdown/src/incremental.rs)、[HTML 导出](../../crates/plinth-preview/src/export/tests.rs) |
+
+## 在哪里定位
+
+| 第一次不一致 | 优先检查 | 处理边界 |
+| --- | --- | --- |
+| 键入、粘贴或撤销后原文已错 | `plinth-richtext` 的 [KeyContext](../../crates/plinth-richtext/src/commands/decision.rs)、[缩进决策](../../crates/plinth-richtext/src/commands/decision/indentation.rs) 和 [宿主提交](../../crates/plinth-app/src/app/preview/markdown/live_edit.rs) | 先看选择了哪个计划，再看提交是否只发生一次。保留表格、围栏、列表、正文之间的优先级 |
+| 只有快速连打或跨行时错 | [SourceBridge](../../crates/plinth-richtext/src/mapping.rs) 和 [解析流水线](../../crates/plinth-app/src/app/preview/markdown/pipeline.rs) | 分开测当前、旧版、无解析。行内标记可读原文，祖先列表续段只信当前版本。用 `navigation_window_requires_current_parse_for_list_continuations_only` 复查 |
+| 立即反缩进正确，换文档或移动后误删空行 | [编辑会话](../../crates/plinth-richtext/src/session.rs) 的 `nested_empty_outdent` | 必须同时匹配文档、版本和选区。仅撤回本次生成的分隔行，保留原有松列表 |
+| 原文正确但看不见、提前放大或点错位 | 回放首帧、活动行的布局和命中测试 | 同时比较标记、行高、光标、实际插字。分别测手打、粘贴、读文件 |
+| 仅搜索或导出丢段 | 文首判定、增量解析、搜索源行号和导出 | 对同一份输入比对，含 BOM、引用、围栏和文首空行 |
+
+## 发版前实际写一遍
+
+验收者使用隔离配置、独立锁和全新临时文件。记录构建、系统、文档换行、显示模式、字体、Tab 宽度和输入法。每条先逐键停顿，再连打。原文不确定时在独立副本插入 7 查落点。中途多出输入就保留现场，换新副本重做。对照应用只提供体验参考。
+
+1. **标题与输入法**　在空行键入 `#`、空格。用拼音输入 wen 再取消，随后提交「标题」，保存，再回车。确认编辑中井号可见、保持正文行高、取消不写盘，回车后才显示标题，下一行是正文。另测 `# 1|2` 回车、撤销、重做、7，结果为 `# 1¶¶7|2`。
+2. **任务项**　输入短横线和空格。分别粘贴和逐键输入 `[ ]`，应看到一对括号。直接写 7 仍为普通列表。按左、空格后才显示任务框。退格后落盘应为 `- 7`，光标在 7 前。对照打开已有空任务和菜单创建任务。
+3. **引用粘贴 C3**　从 `> 1. 准备|¶> 2. 验收` 回车，粘贴 `- 甲¶- 乙`。结果为 `> 1. 准备¶> 2. 甲¶> 3. 乙|¶> 4. 验收`。撤销一次回空项，再次撤销回原文，重做两次再保存重开。
+4. **缩进代码 A5**　同一原稿，回车、退格，额外敲四个半角空格，写「说明」，回车并粘贴上例列表。确认「说明」为代码，甲乙为准备的子列表，验收仍是第 2 项。换成三格时「说明」是正文。
+5. **段落边界**　从 `- 列表¶¶|正文` 连按 Tab、Tab、Shift+Tab、左、右、退格。原文和光标复原。再从 `- 甲|¶- 乙` 回车、Tab、Shift+Tab、7，得到 `- 甲¶- 7|¶- 乙`。对原有空行另做对照。
+6. **代码制表位**　在围栏中预置一个 Tab 后接 X、两个 Tab 后接 X、ab 加 Tab 后接 X。宽度 4 时 X 的零基列为 4、8、4，宽度 2 时为 2、4、4。点击空白两端，复制单个 Tab，保存后检查字符数。
+7. **分隔线**　首次打开 `---¶¶title: 普通文字¶¶---¶¶后文`，搜索「普通文字」应在第 3 行，导出 HTML 后检查正文保留该段和两条分隔线。另用文首合法属性、BOM、CRLF 重做，核对实际行号。
+8. **行内格式**　逐键输入 `9 **1**2`，左移三次再写 7。保存应得到 `9 **17**2`，2 在粗体外。另测删除线和反引号，分别检查符号半闭合和全部闭合时的落点。
+9. **链接**　从 `[中|](文(一).md)尾` 按 Tab、7，得到 `[中](文(一).md)7|尾`。撤销与重做后检查地址不变。用转义右括号和带标题的链接各复验一次。
+10. **中文任务框**　在已有的 `- |` 后用中文输入法依次敲左方括号、空格、右方括号。自动配对时应显示 `- 【 】|`，保存核对没有多余右括号。开启中文快捷输入时，在右括号外补空格得到未勾选的任务，立即退格保留外层圆点。关闭快捷输入时保留全角原文。
+11. **行末导航**　打开只有数字 9 和一个半角空格的文件，按 ⌘→（其他平台按 End）再写 7，保存得到 `9 7`。以从行首两次右移再写 7 为对照。另一份在首行行尾留两个空格，光标先放在末行，点击首行文字右侧后写 7，核对两个空格都在 7 之前。
+12. **引用里的标题**　在空行粘贴半角 `>`，按空格，键入 `# 6`。编辑中仍看得到井号，回车才放大。输入 7，回车两次再写 8，得到 `> # 6¶>¶> 7¶¶8`。从 `> > 6|` 回车两次再写 8，得到 `> > 6¶>¶> 8`。从 `> 旧文¶>¶> |` 回车写 8，保留手写的空引用行。
+13. **只粘贴开围栏**　在可编辑预览的 `|¶¶后文` 首行粘贴三个反引号和 j，按 Esc，点击后文末尾写 7。闭合行应在后文之前，「后文7」为正文。再用 `~~~js` 验证一次，粘贴后立即撤销应还原初稿。用已经有闭合行的文档检查没有重复补齐。
+14. **分隔线的两种入口**　空文档输入 9，回车，输入两个短横线。记录其纵向位置，补到四个、退格至三个、再退至两个、重新补第三个，观察每一步。回车写 7，保存为 `9¶¶---¶¶7`。另打开 `前文¶¶---¶¶后文`，记下后文位置，点横线中央，跳到行末，补第四个、退格，再点回后文末尾。后文应留在原位，输入 7 确认落点。
+15. **样式与选区**　在第 8 条中加测单星号和行内代码。移回内部插入 7 再按 Tab，只有 17 带样式，9 和 2 保持正文。另起空稿键入 1、回车、2，按两次全选。第一次选中当前段 2，第二次覆盖整篇。
+
+每次记录「用例、构建、初始文件、按键、首次异常步骤、预期与实测、保存文件、重开结果、证据路径、验收人」。丢字、串段、错位写入、撤销不还原或导出丢正文应阻止放行。显示时机差异单列，明确约定再写自动断言。修复时先让旧版在最短序列失败，再在新版本复跑同组、快检和 `cargo xtask test`。
