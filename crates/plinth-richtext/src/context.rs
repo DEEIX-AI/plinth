@@ -546,27 +546,15 @@ pub(crate) fn find_inline_math_close(bytes: &[u8], open: usize) -> Option<(usize
     None
 }
 
-/// 已解析的正文可排除围栏代码。属性头与未配对的双美元符仍可能被解析为正文，
-/// 按 Rope 分块检查这些例外，避免普通长文逐行重扫。
-fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, byte: usize, line: usize) -> bool {
-    if !leaf.fresh
-        || leaf.at != byte
-        || !leaf.prose
-        || matches!(rope_line_trimmed(rope, 0).as_ref(), "---" | "+++")
-    {
-        return false;
-    }
-    let end = rope.line_to_byte(line + 1);
-    let mut trailing_dollar = false;
-    for chunk in rope.byte_slice(..end).chunks() {
-        if (trailing_dollar && chunk.starts_with('$'))
-            || (chunk.contains('$') && chunk.contains("$$"))
-        {
-            return false;
-        }
-        trailing_dollar = chunk.ends_with('$');
-    }
-    true
+/// 已解析的正文可排除围栏代码。属性头或潜在的未闭合公式仍须核对原文。
+fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, line: usize) -> bool {
+    leaf.fresh
+        && leaf.prose
+        && leaf.at <= rope.len_bytes()
+        && rope.byte_to_line(leaf.at) == line
+        && !leaf.may_have_math_fence
+        && !(rope.line(0).len_bytes() <= 5
+            && matches!(rope_line_trimmed(rope, 0).as_ref(), "---" | "+++"))
 }
 
 /// 结构命令先核对当前原文。只有同一行的有效正文快照能够排除保护块。
@@ -576,12 +564,7 @@ pub(crate) fn block_at(
     line: usize,
     leaf: Option<&LiveLeaf>,
 ) -> Option<(CursorContext, bool)> {
-    if leaf.is_some_and(|l| {
-        l.fresh
-            && l.at <= rope.len_bytes()
-            && rope.byte_to_line(l.at) == line
-            && parsed_prose(rope, l, l.at, line)
-    }) {
+    if leaf.is_some_and(|l| parsed_prose(rope, l, line)) {
         return None;
     }
     block_context_with_open(rope, line)
@@ -612,6 +595,22 @@ mod tests {
     use super::*;
     use crate::mapping::SourceBridge;
     use plinth_markdown as markdown;
+
+    #[test]
+    fn resolved_prose_does_not_rescan_the_entire_prefix_for_a_structural_key() {
+        use crate::commands::{DeleteOptions, KeyContext};
+        use plinth_core::{LineEnding, Selection};
+        let text = "普通段落与价格 $3\n\n".repeat(8000) + "- 末项";
+        let rope = Rope::from_str(&text);
+        let md = markdown::parse(&text);
+        let src = SourceBridge::current(&rope, &md);
+        let ctx = KeyContext::new(src, Selection::point(rope.len_chars()), LineEnding::Lf);
+        PREFIX_SCANS.set(0);
+        assert!(ctx.enter(false, None).is_some());
+        let _ = ctx.delete(false, DeleteOptions::default());
+        assert_eq!(ctx.item_path().unwrap().item.line, 16000);
+        assert_eq!(PREFIX_SCANS.get(), 0);
+    }
 
     #[test]
     fn ordinary_typing_without_parse_skips_prefix_scans() {
@@ -664,6 +663,27 @@ mod tests {
         assert_eq!(ctx_at("$x|$ 与 $y$", "|", false), CursorContext::InlineMath);
         assert_eq!(ctx_at("$x$ 与 |$y$", "|", false), CursorContext::Prose);
         assert_eq!(ctx_at("$x$ 与 $y|$", "|", false), CursorContext::InlineMath);
+    }
+
+    #[test]
+    fn prefix_candidates_still_protect_unclosed_math_and_headers() {
+        for (source, expected) in [
+            ("价格 $3\n\n|正文\n\n$$", CursorContext::Prose),
+            ("> $$\n> 还没写完 |", CursorContext::DisplayMath),
+            ("$$\n- |标记\n$$", CursorContext::DisplayMath),
+            ("---\r\n标题 |字\r\n---", CursorContext::Frontmatter),
+            ("+++\n|正文\n+++", CursorContext::Frontmatter),
+            ("段内 $$a$$\n\n- |文字", CursorContext::Prose),
+            ("```\n$$\n```\n\n- |文字", CursorContext::Prose),
+        ] {
+            for parsed in [false, true] {
+                assert_eq!(
+                    ctx_at(source, "|", parsed),
+                    expected,
+                    "{source:?}, parsed={parsed}"
+                );
+            }
+        }
     }
 
     #[test]

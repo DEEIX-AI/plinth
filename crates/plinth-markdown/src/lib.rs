@@ -1295,6 +1295,7 @@ impl Builder<'_> {
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
             has_toc,
+            double_dollars: types::double_dollars(source),
         }
     }
 

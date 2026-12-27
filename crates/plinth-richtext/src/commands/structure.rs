@@ -86,6 +86,9 @@ pub fn heading_input_start_with_leaf(
 
 /// 从原文字节位置获取最内层列表归属、上一个同级项和直接父项。
 /// 只对需要结构信息的操作执行，普通键入和光标闪烁不调用。
+///
+/// # Errors
+/// 当前位置在列表外、受块级保护或缺少足够上文时，返回对应的 `ItemBoundary`。
 pub fn item_path_at(
     rope: &Rope,
     at: usize,

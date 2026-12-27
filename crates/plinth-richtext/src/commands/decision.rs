@@ -112,6 +112,9 @@ impl<'a> KeyContext<'a> {
     }
 
     /// 查询本次意图的光标端，原文、选区和叶子均来自同一份操作前快照。
+    ///
+    /// # Errors
+    /// 当前位置在列表外、受块级保护或缺少足够上文时，返回对应的 `ItemBoundary`。
     pub fn item_path(&self) -> Result<enter::ItemPath, enter::ItemBoundary> {
         item_path_at(self.rope, self.caret_byte.0, self.leaf.as_ref())
     }

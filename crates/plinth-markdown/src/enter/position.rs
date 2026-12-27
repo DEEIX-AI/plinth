@@ -74,6 +74,9 @@ pub enum ItemBoundary {
 
 /// 仅查看行首到光标的原文和从近到远的完整上文。`line` 是真实行号，
 /// 即使调用方已因字节预算丢弃更远的行，也能识别未确定的归属。
+///
+/// # Errors
+/// 当前位置在列表外、受块级保护或缺少足够上文时，返回对应的 `ItemBoundary`。
 pub fn resolve_item<'a>(
     line: usize,
     before: &str,

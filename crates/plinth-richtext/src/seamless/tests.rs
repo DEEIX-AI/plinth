@@ -489,6 +489,7 @@ fn stale_mid_char_leaf_bounds_do_not_panic_during_slicing_or_navigation() {
         parsed_end: mid_emoji,
         revision: 0,
         fresh: false,
+        may_have_math_fence: false,
         prose: true,
         table: false,
         parse_options: opts,

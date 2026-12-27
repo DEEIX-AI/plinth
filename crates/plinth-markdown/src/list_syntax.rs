@@ -97,7 +97,7 @@ pub fn is_thematic_break(trimmed: &str) -> bool {
     count >= 3
 }
 
-/// CommonMark 列表序号最多九位。主动生成标记时才限制数值。
+/// `CommonMark` 列表序号最多九位。主动生成标记时才限制数值。
 pub const MAX_ORDERED_MARKER: u64 = 999_999_999;
 
 /// 新建空项时沿用最后一个合法编号，避免第十位把新项变成普通段落。

@@ -208,9 +208,33 @@ pub struct Markdown {
     pub link_def_ranges: Vec<Range<usize>>,
     /// 原文是否包含已展开的 `[TOC]` 目录块，标题变化时需整篇重解析以刷新目录。
     pub has_toc: bool,
+    /// 每行第一个双美元号的原文字节位置。未闭合的标记也会影响实时编辑。
+    pub(crate) double_dollars: Vec<usize>,
+}
+
+// 只用于排除肯定没有公式围栏的前缀。一个超长的美元符号串只占一个位置。
+pub(crate) fn double_dollars(source: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    let mut start = 0;
+    while let Some(next) = memchr::memmem::find(&source.as_bytes()[start..], b"$$") {
+        let at = start + next;
+        positions.push(at);
+        let Some(end) = memchr::memchr2(b'\r', b'\n', &source.as_bytes()[at..]) else {
+            break;
+        };
+        start = at + end + 1;
+    }
+    positions
 }
 
 impl Markdown {
+    /// 编辑前缀内是否出现过 `$$`。候选可能在行内或代码里，命中时仍由原文判断。
+    pub fn may_have_math_fence_before(&self, end: usize) -> bool {
+        self.double_dollars
+            .first()
+            .is_some_and(|start| *start < end)
+    }
+
     /// A single separator that only occupies block spacing in the editable view.
     pub fn collapsed_separator_before(&self, block: usize) -> Option<Range<usize>> {
         self.blocks.get(block.checked_sub(1)?)?;

@@ -712,6 +712,11 @@ pub fn reparse_list_items_local(
     // 两侧都通过 plain_list_content，不能增删图像、围栏和折叠块。
     items[index] = item;
     if delta != 0 {
+        // 简单列表行只含普通文字，本行不会新增或移除公式候选。
+        let start = doc.double_dollars.partition_point(|&i| i < old_edit.end);
+        for offset in &mut doc.double_dollars[start..] {
+            *offset = shift_byte(*offset, delta);
+        }
         doc.render_index.shift_list_links(
             block_index,
             old_edit.end - doc.ranges[block_index].start,
@@ -839,6 +844,21 @@ fn reparse_window(
     } = plan;
     let local_len = local.blocks.len();
     doc.has_transient_blocks = local.has_transient_blocks;
+
+    // 同一窗口一次性替换，保留首尾未受影响的候选。所有可能失败的检查均已完成。
+    if !doc.double_dollars.is_empty() || !local.double_dollars.is_empty() {
+        let from = doc.double_dollars.partition_point(|&i| i < old_start);
+        let to = doc.double_dollars.partition_point(|&i| i < old_end);
+        if byte_delta != 0 {
+            for offset in &mut doc.double_dollars[to..] {
+                *offset = shift_byte(*offset, byte_delta);
+            }
+        }
+        doc.double_dollars.splice(
+            from..to,
+            local.double_dollars.into_iter().map(|i| i + old_start),
+        );
+    }
 
     doc.render_index
         .replace(b0, &doc.blocks[b0..b1], local_len, local.render_index);
@@ -1114,6 +1134,7 @@ mod tests {
                 inc.blank_rows, full.blank_rows,
                 "blank_rows mismatch for {next:?}"
             );
+            assert_eq!(inc.double_dollars, full.double_dollars);
             assert_eq!(inc.properties, full.properties);
             assert_eq!(inc.len, full.len);
             let mut found = Vec::new();
@@ -1158,6 +1179,23 @@ mod tests {
                 assert_eq!(doc, parse(&source));
             }
         }
+    }
+
+    #[test]
+    fn math_candidates_move_with_edits_and_stay_bounded_by_line_count() {
+        let source = "价格 $3\n\n- 开始\n- 中间\n- 结束\n\n段落\n\n$$\n公式\n$$\n\n正文";
+        let at = source.find("中间").unwrap();
+        let math = source.find("$$").unwrap();
+        let parsed = parse(source);
+        assert!(!parsed.may_have_math_fence_before(math));
+        assert!(parsed.may_have_math_fence_before(math + 2));
+        apply_and_check(source, at..at, "甲", true);
+        apply_and_check(source, 0..0, "甲", true);
+        let money = format!("{}\r\n{}", "$".repeat(100_000), "两次 $$ 后面 $$");
+        assert_eq!(
+            super::super::types::double_dollars(&money),
+            vec![0, 100002 + "两次 ".len()]
+        );
     }
 
     #[test]

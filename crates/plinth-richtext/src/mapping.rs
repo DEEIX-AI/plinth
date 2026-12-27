@@ -117,6 +117,8 @@ pub struct LiveLeaf {
     pub revision: u64,
     /// 叶子来自当前版本且非根据间隙推断的正文。
     pub fresh: bool,
+    /// 截至当前行的原文可能带有公式开栏。过期叶子不得凭此跳过原文核对。
+    pub may_have_math_fence: bool,
     /// 是否为正文叶子块（段落、标题、块间空行）。
     pub prose: bool,
     /// 是否为表格叶子块。
@@ -813,6 +815,7 @@ impl<'a> SourceBridge<'a> {
             parse_options: self.parsed.parse_options,
             revision: self.revision,
             fresh: self.is_fresh() && !gap,
+            may_have_math_fence: self.parsed.may_have_math_fence_before(line_end),
             prose,
             table,
             blank,
