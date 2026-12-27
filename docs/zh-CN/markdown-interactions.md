@@ -544,7 +544,7 @@ flowchart TD
 
 ## IME 拼音、候选字与真正写入
 
-预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。
+预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。原选区能继续接收上屏。换笔记、切源码、移动到另一段、在查找框与正文间换焦点，都会让之前的候选失效。保存时编辑器自己整理行尾，组字可随这次整理映射到新落点。
 
 ```mermaid
 stateDiagram-v2
@@ -552,15 +552,17 @@ stateDiagram-v2
     state "候选字显示中" as Compose
     state "候选已清除" as Cleared
     state "提交一次" as Written
-    state "新文档" as Next
+    state "落点已改变" as Next
     Base --> Compose : 开始组字
     Compose --> Compose : 修改候选
     Compose --> Cleared : 收到空预编辑
     Cleared --> Base : 没有上屏
     Cleared --> Written : 收到上屏文字
     Compose --> Written : 直接上屏
-    Compose --> Next : 切换文档
-    Next --> Next : 丢弃属于上一文档的迟到提交
+    Compose --> Next : 改换目标
+    Cleared --> Next : 上屏前改换目标
+    Next --> Next : 丢弃上一目标的迟到提交
+    Next --> Compose : 发起新组字
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -569,6 +571,13 @@ stateDiagram-v2
 | 在选中分隔线时组字、取消、撤销 | 恢复对象后还能继续导航 | `rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule` |
 | 在滚动后的单元格中输入 | 候选与文字留在所点的格子 | `scrolled_table_click_and_composition_stay_in_the_clicked_cell` |
 | 切文档后送旧提交，再发起新输入 | 旧候选不串文档，新输入可用 | `stale_commit_cannot_cross_a_document_and_fresh_input_still_works` |
+| 先清空候选显示，换篇后才收到上屏 | 另一篇的原文、光标、历史不变，下一次直接输入可用 | `cleared_preedit_cannot_send_the_next_commit_to_another_note` |
+| 用快捷键切换到源码再切回 | 两个方向都终止旧组字，新组字可以写入和撤销 | `source_shortcut_discards_only_the_old_composition_in_both_directions` |
+| 组字期间点到另一个段落 | 新光标不接收旧候选 | `clicking_new_prose_never_transfers_an_old_candidate_to_the_hit` |
+| 正文与查找框互换焦点 | 候选不串入另一处 | `a_candidate_cannot_move_between_the_find_field_and_a_note` |
+| 清空候选后粘贴再撤销到相同文字 | 旧提交不能凭相同文字和光标复活 | `returning_to_the_same_text_after_a_replacement_does_not_reuse_a_candidate` |
+| 原地清空候选显示再上屏 | 写入一次，随后切文档也不吞掉下个字 | `clearing_a_candidate_alone_is_not_a_document_switch` |
+| 保存给末行补换行 | 候选随光标留在换行之前，上屏后再保存，文件字节正确 | `save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
 
 ## FRAME 画面还没刷新就点击

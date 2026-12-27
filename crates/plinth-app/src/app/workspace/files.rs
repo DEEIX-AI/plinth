@@ -1629,12 +1629,14 @@ impl App {
         };
         // 覆盖只允许写出刚刚确认的稿件，不能在确认后另起格式化编辑。
         if !doc.overwrite_approved() {
-            doc.tidy_for_save_with_formatting(
-                to.as_deref(),
-                quiet,
-                self.config.insert_final_newline,
-                self.config.trim_trailing_whitespace,
-            );
+            self.ime.tidy_with_composition(doc, |doc| {
+                doc.tidy_for_save_with_formatting(
+                    to.as_deref(),
+                    quiet,
+                    self.config.insert_final_newline,
+                    self.config.trim_trailing_whitespace,
+                )
+            });
         }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;

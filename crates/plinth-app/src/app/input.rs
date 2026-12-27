@@ -5,6 +5,7 @@
 use super::*;
 use workspace::doc_chrome::DocActionButton;
 
+mod composition;
 pub(super) mod context_menu;
 pub(crate) mod desktop_menu;
 pub(super) mod keyboard;
@@ -101,8 +102,8 @@ use winit::window::ResizeDirection;
 pub struct ImeState {
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
-    /// 上一篇文档组字期间切走了。忽略该会话晚到的提交，直到新的输入或输入法边界。
-    pub(in crate::app) cancelled_document: bool,
+    /// 屏幕上的候选可能已清空，上屏事件仍属于原来的输入目标。
+    composition: Option<composition::Target>,
     /// 输入框中输入法正在组字的文字。
     pub field_preedit: String,
     /// 组字串中光标的 UTF-8 字节位置。
@@ -958,8 +959,6 @@ impl App {
             ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
-                self.ime.preedit.clear();
-                self.ime.preedit_cursor = None;
                 let mode = if self
                     .editor
                     .active()

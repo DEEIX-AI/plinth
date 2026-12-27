@@ -308,7 +308,7 @@ impl PopupMenu {
 
     /// 是否可以键入文字筛选：带顶部搜索框的桌面主菜单始终支持筛选，其它菜单只在没有子菜单或
     /// 目录项时筛选。
-    fn filterable(&self) -> bool {
+    pub(in crate::app::input) fn filterable(&self) -> bool {
         if self.search_placeholder.is_some() {
             return true;
         }

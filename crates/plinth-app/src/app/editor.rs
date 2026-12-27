@@ -22,6 +22,20 @@ pub(crate) mod spell;
 pub(super) mod sticky;
 pub(super) mod symbols;
 
+/// 当前文档中的一次编辑落点。版本和主选区取自同一时刻，图形排版不参与识别。
+pub(in crate::app) fn edit_point(
+    doc: &plinth_editor::Document,
+    virtual_tail: bool,
+) -> plinth_richtext::lifecycle::EditPoint<DocumentId> {
+    plinth_richtext::lifecycle::EditPoint {
+        document: doc.id,
+        revision: doc.revision,
+        history: doc.history.version(),
+        selection: doc.selection,
+        virtual_tail,
+    }
+}
+
 /// 编辑区跨帧复用的缓存和待采用的计算结果。
 pub(crate) struct EditorCaches {
     /// 粘滞滚动的计算缓存：钉住的行未变化时不重新计算。

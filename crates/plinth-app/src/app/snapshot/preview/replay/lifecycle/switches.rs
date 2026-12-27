@@ -177,3 +177,115 @@ fn a_new_note_never_receives_an_old_composition() {
     assert_eq!(doc_text(&app), "前文\n\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn cleared_preedit_cannot_send_the_next_commit_to_another_note() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        for draw in [false, true] {
+            let (mut app, dir, a, b) = pair(eol, true);
+            app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+            // winit can clear the visible preedit just before Commit.
+            app.on_ime(Ime::Preedit(String::new(), None));
+            if draw {
+                paint_once(&mut app);
+            }
+            switch(&mut app, b);
+            let d = app.editor.active().unwrap();
+            let before = (d.revision, d.history.version(), d.selection);
+            app.on_ime(Ime::Commit("拼".into()));
+            let d = app.editor.active().unwrap();
+            assert_eq!(doc_text(&app), prefix);
+            assert_eq!((d.revision, d.history.version(), d.selection), before);
+            put_caret(&mut app, &prefix, true);
+            app.on_ime(Ime::Commit("新".into()));
+            assert_eq!(with_caret(&app), format!("{prefix}新|"));
+            switch(&mut app, a);
+            assert_eq!(doc_text(&app), prefix);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn source_shortcut_discards_only_the_old_composition_in_both_directions() {
+    let (mut app, dir, _, _) = pair("\n", true);
+    for mode in [PreviewMode::Source, PreviewMode::Preview] {
+        app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+        app.run_action(crate::keymap::Action::MarkdownSourceMode);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), mode);
+        let d = app.editor.active().unwrap();
+        let before = (d.revision, d.history.version(), d.selection);
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.on_ime(Ime::Commit("拼".into()));
+        let d = app.editor.active().unwrap();
+        assert_eq!(doc_text(&app), "前文\n\n");
+        assert_eq!((d.revision, d.history.version(), d.selection), before);
+        Commit("新").apply(&mut app);
+        assert!(doc_text(&app).contains('新'));
+        Undo.apply(&mut app);
+        assert_eq!(doc_text(&app), "前文\n\n");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn clearing_a_candidate_alone_is_not_a_document_switch() {
+    let (mut app, dir, a, b) = pair("\n", true);
+    app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    switch(&mut app, a);
+    settle(&mut app);
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(with_caret(&app), "前文\n\n拼|");
+    // A subsequent switch must not consume fresh direct input.
+    switch(&mut app, b);
+    put_caret(&mut app, "前文\n\n", true);
+    app.on_ime(Ime::Commit("乙".into()));
+    assert_eq!(with_caret(&app), "前文\n\n乙|");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_candidate_cannot_move_between_the_find_field_and_a_note() {
+    use crate::app::Focus;
+    let (mut app, dir, _, _) = pair("\n", true);
+    for (from, to) in [
+        (Focus::Search, Focus::Editor),
+        (Focus::Editor, Focus::Search),
+    ] {
+        app.focus = from;
+        app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+        app.on_ime(Ime::Preedit(String::new(), None));
+        app.focus = to;
+        app.on_ime(Ime::Commit("拼".into()));
+        assert_eq!(doc_text(&app), "前文\n\n");
+        assert_eq!(app.bars.find.input.text(), "");
+    }
+    app.on_ime(Ime::Preedit("xin".into(), Some((3, 3))));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("新".into()));
+    assert_eq!(app.bars.find.input.text(), "新");
+    assert_eq!(doc_text(&app), "前文\n\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn returning_to_the_same_text_after_a_replacement_does_not_reuse_a_candidate() {
+    let (mut app, dir, _, _) = pair("\n", true);
+    let original = with_caret(&app);
+    let first = app.editor.active().unwrap().revision;
+    app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    Paste("改").apply(&mut app);
+    Undo.apply(&mut app);
+    assert_eq!(with_caret(&app), original);
+    let later = app.editor.active().unwrap().revision;
+    assert_ne!(later, first);
+    app.on_ime(Ime::Commit("拼".into()));
+    assert_eq!(with_caret(&app), original);
+    assert_eq!(app.editor.active().unwrap().revision, later);
+    app.on_ime(Ime::Commit("新".into()));
+    assert_eq!(with_caret(&app), "前文\n\n新|");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -70,13 +70,10 @@ impl App {
         if !self.markdown_live() {
             return None;
         }
-        Some(Point {
-            document: doc.id,
-            revision: doc.revision,
-            history: doc.history.version(),
-            selection: doc.selection,
-            virtual_tail: self.virtual_tail_active(),
-        })
+        Some(crate::app::editor::edit_point(
+            doc,
+            self.virtual_tail_active(),
+        ))
     }
 
     /// Navigation has no text transaction. Seal typing only after a real

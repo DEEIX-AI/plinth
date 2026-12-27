@@ -1,0 +1,228 @@
+//! 预编辑的显示与提交分开。只保留一次组字的目标，不记录候选词或编辑副本。
+
+use super::ImeState;
+use crate::app::{App, Focus, editor::edit_point};
+use plinth_editor::{Document, DocumentId};
+use plinth_richtext::lifecycle::EditPoint;
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::Ime;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Target {
+    Document(EditPoint<DocumentId>),
+    Other(Focus),
+    Menu,
+    // 收到清空预编辑后仍有可能收到旧提交。新的组字、直接键入或输入法重启可以结束等待。
+    Cancelled,
+}
+
+impl ImeState {
+    fn clear_display(&mut self) {
+        self.preedit_cursor = None;
+        self.preedit.clear();
+        self.field_preedit.clear();
+    }
+
+    /// 保存时编辑器主动整理行尾，且已为每个选区计算了新落点。只让整理前仍有效的
+    /// 候选跟随这个结果。任意替换及撤销均不可借此恢复旧候选。
+    pub(in crate::app) fn tidy_with_composition(
+        &mut self,
+        doc: &mut Document,
+        tidy: impl FnOnce(&mut Document) -> bool,
+    ) {
+        let active = match &mut self.composition {
+            Some(Target::Document(at)) if *at == edit_point(doc, at.virtual_tail) => Some(at),
+            _ => None,
+        };
+        if tidy(doc)
+            && let Some(at) = active
+        {
+            *at = edit_point(doc, at.virtual_tail);
+        }
+    }
+}
+
+impl App {
+    fn ime_target(&self) -> Target {
+        if self.popup().is_some_and(|p| p.filterable()) {
+            return Target::Menu;
+        }
+        if self.focus == Focus::Editor
+            && !self.has_seamless_popover()
+            && let Some(doc) = self.editor.active()
+        {
+            return Target::Document(edit_point(doc, self.virtual_tail_active()));
+        }
+        Target::Other(self.focus)
+    }
+
+    /// 处理输入法事件 `ime`。
+    ///
+    /// `Preedit` 仅提供候选显示和提交目标。`Commit` 仍在原目标时才进入编辑和撤销历史。
+    /// 没有组字的直接提交仍发送给当前输入位置。
+    pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        let observation = self.trace_ime(&ime);
+        self.dispatch_ime(ime);
+        self.trace_result(observation);
+    }
+
+    fn dispatch_ime(&mut self, ime: Ime) {
+        self.motion.caret_glide = None;
+        match &ime {
+            Ime::Preedit(s, _) if s.is_empty() => {
+                // winit 在提交前会先清掉候选。此刻不清归属，也不靠绘制或定时器结算。
+                if self.ime.composition == Some(Target::Cancelled) {
+                    return;
+                }
+            }
+            Ime::Commit(_) => {
+                if let Some(start) = self.ime.composition.take()
+                    && start != self.ime_target()
+                {
+                    self.ime.clear_display();
+                    self.request_redraw();
+                    return;
+                }
+            }
+            Ime::Enabled | Ime::Disabled => self.ime.composition = None,
+            Ime::Preedit(..) => {}
+        }
+        if self.popup_ime(&ime) {
+            if matches!(&ime, Ime::Preedit(s, _) if !s.is_empty()) {
+                self.ime.composition = Some(Target::Menu);
+            }
+            return;
+        }
+        if self.focus == Focus::Editor
+            && self.start_page_shown()
+            && matches!(&ime, Ime::Preedit(s, _) | Ime::Commit(s) if !s.is_empty())
+        {
+            self.open_picker();
+        }
+        match ime {
+            // 组字文字只属于焦点所在的一处，另一处的清空。
+            Ime::Preedit(text, range) => {
+                // 一串非空预编辑只确定一次落点。空串之后可以开始新的组字。
+                if !text.is_empty()
+                    && self.ime.preedit.is_empty()
+                    && self.ime.field_preedit.is_empty()
+                {
+                    self.ime.composition = Some(self.ime_target());
+                }
+                self.ime.preedit_cursor = range.map(|(start, _)| start);
+                if self.focus.is_field() || self.has_seamless_popover() {
+                    self.ime.field_preedit = text;
+                    self.ime.preedit.clear();
+                } else {
+                    // 尚未在预览上点击就开始组字时，预览同样显示光标和组字文字。
+                    if !text.is_empty() && self.focus == Focus::Editor && self.markdown_live() {
+                        self.start_live_editing();
+                    }
+                    self.ime.preedit = text;
+                    self.ime.field_preedit.clear();
+                }
+            }
+            Ime::Commit(text) => {
+                self.ime.clear_display();
+                self.scroll.keyed = true;
+
+                let focus = self.focus;
+                match focus {
+                    focus if focus.is_field() || self.has_seamless_popover() => {
+                        self.edit_field(|field| field.insert(&text))
+                    }
+                    Focus::Editor if self.diff_edit_text(&text) => {}
+                    Focus::Editor => self.insert_typed_text(text),
+                    Focus::Terminal => self.terminal_commit(&text),
+                    _ => {}
+                }
+            }
+            Ime::Disabled => {
+                self.ime.clear_display();
+            }
+            Ime::Enabled => self.ime.last_area = None,
+        }
+
+        self.request_redraw();
+    }
+
+    /// 只取消正文组字。换文档时，查找框或命令面板可能还在接收同一次输入。
+    pub(in crate::app) fn cancel_document_composition(&mut self) {
+        if matches!(self.ime.composition, Some(Target::Document(_))) {
+            self.ime.preedit.clear();
+            self.ime.composition = Some(Target::Cancelled);
+            if let Some(window) = &self.window.handle {
+                window.set_ime_allowed(false);
+                self.ime.allowed = Some(false);
+            }
+        }
+        if self.ime.field_preedit.is_empty() {
+            self.ime.preedit_cursor = None;
+            self.ime.cursor = None;
+            self.ime.last_area = None;
+        }
+    }
+
+    /// 输入法正在组字的文字，只在焦点位于 `focus` 时返回。
+    ///
+    /// 组字文字显示在焦点所在的一处：编辑区、可编辑的预览和终端都读取同一份文字，各自只在
+    /// 持有焦点时显示。
+    pub(crate) fn preedit_at(&self, focus: Focus) -> &str {
+        if self.focus == focus {
+            &self.ime.preedit
+        } else {
+            ""
+        }
+    }
+
+    /// 焦点所在的位置是否可以输入文字：输入框、未结束的终端，或者可以编辑文字的文档（含光标
+    /// 位于差异中）。输入法只在这些位置生效。
+    pub(in crate::app) fn takes_text(&self) -> bool {
+        if self
+            .popup()
+            .is_some_and(|popup| popup.search_placeholder.is_some())
+        {
+            return true;
+        }
+        match self.focus {
+            Focus::Terminal => self.terminal.tab().is_some_and(|t| t.ended.is_none()),
+            Focus::Editor if self.start_page_shown() => true,
+            Focus::Editor => self.editor.active().is_some_and(|doc| {
+                let diff = doc.diff.as_deref();
+                doc.edits_text() || diff.is_some_and(|v| v.editing || v.read_caret().is_some())
+            }),
+            focus => focus.is_field(),
+        }
+    }
+
+    /// 让输入法的状态与焦点一致，并把候选窗的位置（`ImeState::cursor`，逻辑像素）同步给窗口。
+    ///
+    /// 焦点不在可以输入文字的位置时停用输入法：按键按原样送达，不进入组字，候选窗也不会出现在
+    /// 上一次输入的位置。位置没有变化时不重复设置；窗口按系统的逻辑坐标接收位置，界面的逻辑
+    /// 像素乘以界面缩放倍数后传入。
+    pub(in crate::app) fn update_ime_area(&mut self) {
+        let allowed = self.takes_text();
+        if self.ime.allowed != Some(allowed)
+            && let Some(window) = &self.window.handle
+        {
+            window.set_ime_allowed(allowed);
+            self.ime.allowed = Some(allowed);
+            // 重新启用后再告知一次候选窗的位置。
+            self.ime.last_area = None;
+        }
+        if !allowed && !(self.ime.preedit.is_empty() && self.ime.field_preedit.is_empty()) {
+            self.ime.clear_display();
+            self.request_redraw();
+        }
+        if let (Some(area), Some(window)) = (self.ime.cursor, &self.window.handle)
+            && self.ime.last_area != Some(area)
+        {
+            self.ime.last_area = Some(area);
+            let zoom = f64::from(self.zoom());
+            window.set_ime_cursor_area(
+                LogicalPosition::new(f64::from(area.x) * zoom, f64::from(area.y) * zoom),
+                LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
+            );
+        }
+    }
+}

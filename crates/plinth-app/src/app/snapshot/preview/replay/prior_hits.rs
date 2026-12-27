@@ -351,3 +351,28 @@ fn visible_snapshot_matches_drawn_positions_without_the_rest_of_the_document() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn clicking_new_prose_never_transfers_an_old_candidate_to_the_hit() {
+    for cleared in [false, true] {
+        let src = "前文\n\n后文";
+        let (mut app, dir) = live_editing_doc("ime-prior-click", src, "前文", setup);
+        let at = pixel(&app, src.rfind('文').unwrap());
+        let before = stamp(&app);
+        app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+        if cleared {
+            app.on_ime(Ime::Preedit(String::new(), None));
+        }
+        click(&mut app, at);
+        assert_eq!(with_caret(&app), "前文\n\n后|文");
+        if !cleared {
+            app.on_ime(Ime::Preedit(String::new(), None));
+        }
+        app.on_ime(Ime::Commit("拼".into()));
+        assert_eq!(with_caret(&app), "前文\n\n后|文");
+        assert_eq!(stamp(&app), before);
+        Commit("新").apply(&mut app);
+        assert_eq!(with_caret(&app), "前文\n\n后新|文");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
