@@ -22,7 +22,10 @@ pub enum DiskEvent {
     /// User confirmed recreating a file deleted on disk.
     RecreateDeleted(Arc<plinth_editor::SaveConfirmation>),
     /// User confirmed discarding unsaved edits to reopen with a different encoding.
-    ReopenEncoding(DocumentId, plinth_editor::Encoding),
+    ReopenEncoding(
+        Arc<plinth_editor::SaveConfirmation>,
+        plinth_editor::Encoding,
+    ),
     /// User confirmed reloading externally modified files.
     ReloadFiles(Vec<(DocumentId, u64)>),
 }
@@ -58,7 +61,16 @@ impl App {
                     self.recreate_deleted(confirmation.id);
                 }
             }
-            DiskEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
+            DiskEvent::ReopenEncoding(confirmation, encoding) => {
+                let Some(doc) = self.editor.document(confirmation.id) else {
+                    return;
+                };
+                if confirmation.matches(doc) {
+                    self.reopen_with_encoding(confirmation.id, encoding);
+                } else {
+                    self.notify(NoticeKind::Warning, t!("workspace-reopen-changed"));
+                }
+            }
             DiskEvent::ReloadFiles(files) => self.reload_files(files),
         }
     }

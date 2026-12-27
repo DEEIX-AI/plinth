@@ -260,10 +260,13 @@ impl App {
             let message = t!("workspace-reopen-confirm");
             let detail = t!("workspace-reopen-confirm-detail");
             let button = t!("workspace-reopen-discard");
+            // 确认只适用于弹窗时的草稿。原生弹窗的应答会排队，不能等读盘时才记录版本。
+            let confirmation = Arc::new(doc.save_confirmation());
             self.show_confirm(message, detail, button, move |ok| {
-                ok.then_some(UserEvent::Disk(crate::app::DiskEvent::ReopenEncoding(
-                    id, encoding,
-                )))
+                ok.then(|| {
+                    crate::app::DiskEvent::ReopenEncoding(Arc::clone(&confirmation), encoding)
+                        .into()
+                })
             });
             return;
         }

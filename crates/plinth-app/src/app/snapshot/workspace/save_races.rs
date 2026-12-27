@@ -151,3 +151,72 @@ fn a_queued_ordinary_save_cannot_recreate_a_deleted_parent_directory() {
     assert_eq!(fs::read_to_string(&note).unwrap(), "base\n");
     assert!(app.editor.active().unwrap().is_dirty());
 }
+
+fn reopen_answer(doc: &plinth_editor::Document) -> UserEvent {
+    let encoding = plinth_editor::encoding::CHOICES
+        .iter()
+        .find(|(_, label)| label.contains("GBK"))
+        .unwrap()
+        .0;
+    UserEvent::Disk(crate::app::DiskEvent::ReopenEncoding(
+        doc.save_confirmation().into(),
+        encoding,
+    ))
+}
+
+#[test]
+fn an_encoding_reopen_confirmation_expires_on_further_edits() {
+    let (mut app, note) = edited_note("stale-encoding-edit");
+    let confirmed = reopen_answer(app.editor.active().unwrap());
+    app.run(Command::Insert("later ".into()));
+    let expected = "local later base\n";
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text_range(0, usize::MAX)
+            .unwrap(),
+        expected
+    );
+    app.handle_event(confirmed);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), expected);
+    assert!(doc.is_dirty());
+    assert_eq!(app.notice.kind, NoticeKind::Warning);
+    assert_eq!(
+        app.notice.text.as_deref(),
+        Some(plinth_i18n::t!("workspace-reopen-changed"))
+    );
+}
+
+#[test]
+fn an_encoding_reopen_confirmation_cannot_follow_a_move() {
+    let (mut app, note) = edited_note("stale-encoding-move");
+    let confirmed = reopen_answer(app.editor.active().unwrap());
+    let next = note.with_file_name("moved.md");
+    fs::rename(&note, &next).unwrap();
+    app.editor.active_mut().unwrap().moved_to(next.clone());
+    app.handle_event(confirmed);
+    let doc = app.editor.active().unwrap();
+    assert!(!note.exists());
+    assert_eq!(fs::read(&next).unwrap(), b"base\n");
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "local base\n");
+    assert!(doc.is_dirty());
+    assert_eq!(app.notice.kind, NoticeKind::Warning);
+    assert_eq!(
+        app.notice.text.as_deref(),
+        Some(plinth_i18n::t!("workspace-reopen-changed"))
+    );
+}
+
+#[test]
+fn an_encoding_reopen_confirmation_accepts_the_reviewed_draft() {
+    let (mut app, note) = edited_note("approved-encoding");
+    let confirmed = reopen_answer(app.editor.active().unwrap());
+    app.handle_event(confirmed);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(fs::read(&note).unwrap(), b"base\n");
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "base\n");
+    assert!(!doc.is_dirty());
+}

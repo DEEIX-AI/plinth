@@ -15,6 +15,7 @@
 
 ### 🐛 Fixed
 
+- If you edit or move a file while confirming a change of encoding, Plinth cancels the reopen and keeps your draft.
 - Headings and continuation paragraphs stay inside their list items when you edit nearby text.
 - Copying the contents of a Markdown code block stops at the closing fence.
 - During IME composition, replacing text across wrapped lines keeps the caret with the edited text.
