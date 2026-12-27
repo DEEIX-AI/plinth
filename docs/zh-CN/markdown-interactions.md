@@ -724,6 +724,34 @@ flowchart TD
 | 方向键移动后只量一次新行高，再模拟点击前的画面 | 键盘测量不会提前更新指针看到的标记位置 | `keyboard_measurement_does_not_move_the_pointer_reveal_anchor` |
 | 从键盘改用鼠标扩选 | 鼠标使用已呈现的起点，其他文档、修订号不会继承这个位置 | `keyboard_selection_does_not_impersonate_a_painted_pointer_target` |
 
+## MENU 右键按下和选择菜单命令
+
+在菜单里点“粘贴”要核对两次。第一次定位鼠标下面的字。第二次确认打开菜单时选中的位置仍是同一个。比如你右键点中“乙”，在菜单弹出之前，输入法刚好把一行字提交到了文章开头。这时旧屏幕上的“乙”应该随文字后移。
+
+```mermaid
+flowchart TD
+    A[用户在已显示的画面右键] --> B{能确认目标吗}
+    B -->|普通文字仍在原处或可以追踪| C{点在选区内吗}
+    B -->|当前版本的链接或控件| D[保留对象身份]
+    B -->|文字被改过或对象已过期| X[结束本次操作]
+    C -->|是| E[保留选区和方向]
+    C -->|否| F[把光标移到点中的字]
+    E --> G[打开菜单]
+    F --> G
+    D --> G
+    G -->|用户选择命令| H{版本和操作目标还一致吗}
+    H -->|是| I[执行一次命令]
+    H -->|否| X
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在前面插入中文和表情，立即右键后文再输入 | 旧画面上的落点随前文移动，文字插在原先指向的字之前 | `a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character` |
+| 替换整段后立即右键原来的位置 | 不移动选区，不打开源码菜单，下一字仍在更新后的位置 | `a_context_click_on_replaced_text_never_falls_through_to_source_commands` |
+| 链接文字不变，只改地址，再右键旧画面 | 不拿旧地址生成菜单。更新画面后再点能取得新地址 | `a_stale_link_cannot_supply_a_context_menu_for_its_old_address` |
+| 反向选字并在选区内右键粘贴 | 保留完整范围，撤销恢复原来的选取方向 | `a_context_click_preserves_a_reversed_selection_in_reading_order` |
+| 弹出菜单后换选区、增加光标、改字、撤销或切模式 | 即使原文已撤回，旧菜单也不再代替用户粘贴。目标不变时照常执行 | `an_open_menu_cannot_paste_at_a_different_selection_or_revision` |
+
 ## UNDO 离开再回来，撤销该撤多少
 
 D12 的样文是 `前文¶¶abc│¶¶后文`。迅速按 ↓、↑、7、撤销，剩 `abc│`。按方向键后原文没有变化，却有必要记住一次真正的离开。按键之间多画一帧不能替代这个事件。

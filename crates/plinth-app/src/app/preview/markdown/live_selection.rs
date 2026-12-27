@@ -721,7 +721,7 @@ impl App {
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。
-    fn live_click_source(&self, source: Option<usize>) -> Option<usize> {
+    pub(super) fn live_click_source(&self, source: Option<usize>) -> Option<usize> {
         let body_start = self.property_body_start().and_then(|at| {
             let rope = self.editor.active()?.text().rope()?;
             Some(rope.char_to_byte(at))

@@ -17,7 +17,7 @@ pub(super) fn target_uses_anchor_icons(target: &MenuTarget) -> bool {
             | MenuTarget::SidebarNew
             | MenuTarget::DocumentMore
             | MenuTarget::Editor(_)
-            | MenuTarget::Markdown
+            | MenuTarget::Markdown(_)
             | MenuTarget::Tab(_)
             | MenuTarget::Terminal(_)
             | MenuTarget::TerminalTab(_)

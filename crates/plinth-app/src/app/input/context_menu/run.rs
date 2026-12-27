@@ -477,6 +477,12 @@ impl App {
         if !MenuEntry::offers(&menu.entries, command) {
             return;
         }
+        if let MenuTarget::Markdown(target) = &menu.target
+            && self.markdown_menu_target().as_ref() != Some(target.as_ref())
+        {
+            self.request_redraw();
+            return;
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         if let MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) = command {
@@ -623,7 +629,7 @@ impl App {
                 self.run_search_result_command(command, path, m);
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
-            MenuTarget::Markdown => self.run_markdown_menu_command(command),
+            MenuTarget::Markdown(_) => self.run_markdown_menu_command(command),
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::CalloutKind {
                 doc,

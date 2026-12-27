@@ -395,3 +395,143 @@ fn keyboard_measurement_does_not_move_the_pointer_reveal_anchor() {
     assert_eq!(anchor(&app), current);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character() {
+    for eol in ["\n", "\r\n"] {
+        let source = format!("首{eol}{eol}前文甲乙丙{eol}{eol}尾");
+        for delayed in [true, false] {
+            let (mut app, dir) = live_editing_doc("prior-context", &source, "首", setup);
+            let pt = pixel(&app, source.find('乙').unwrap());
+            app.preview.markdown.background_only = delayed;
+            Commit("中😀").apply(&mut app);
+            old_frame(&mut app, delayed);
+            let expected = source.replacen('首', "首中😀", 1);
+            let before = stamp(&app);
+            assert!(app.markdown_context_target(pt.0, pt.1));
+            assert_eq!(stamp(&app), before);
+            assert_eq!(app.live_caret_source(), expected.find('乙'));
+            Commit("界").apply(&mut app);
+            assert_eq!(doc_text(&app), expected.replace('乙', "界乙"));
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_context_click_on_replaced_text_never_falls_through_to_source_commands() {
+    let source = "首\n\n甲乙丙丁\n\n尾";
+    for delayed in [true, false] {
+        let (mut app, dir) = live_editing_doc("reject-context", source, "首", setup);
+        let pt = pixel(&app, source.find('丙').unwrap());
+        app.preview.markdown.background_only = delayed;
+        app.select(3, 7);
+        Commit("新").apply(&mut app);
+        old_frame(&mut app, delayed);
+        let before = app.markdown_point();
+        app.context_click(pt.0, pt.1);
+        assert_eq!(app.markdown_point(), before);
+        assert!(app.overlays.context_menu.is_none());
+        Commit("字").apply(&mut app);
+        assert_eq!(doc_text(&app), "首\n\n新字\n\n尾");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_stale_link_cannot_supply_a_context_menu_for_its_old_address() {
+    let source = "首\n\n正文 [甲乙丙](old.md)\n\n尾";
+    let (mut app, dir) = live_editing_doc("prior-context-link", source, "首", setup);
+    let pt = pixel(&app, source.find('乙').unwrap());
+    assert!(app.markdown_link_at(pt.0, pt.1).is_some());
+    let start = source[..source.find("old.md").unwrap()].chars().count();
+    app.select(start, start + 6);
+    app.run_source_edit(plinth_editor::Command::Insert("new.md".into()));
+    old_frame(&mut app, false);
+    let before = app.markdown_point();
+    assert!(!app.markdown_context_target(pt.0, pt.1));
+    assert_eq!(app.markdown_point(), before);
+    assert!(app.preview.markdown.menu_link.is_none());
+    app.select(1, 1);
+    settle(&mut app);
+    let pt = pixel(&app, source.find('乙').unwrap());
+    assert!(app.markdown_context_target(pt.0, pt.1));
+    let (target, label) = app.preview.markdown.menu_link.as_ref().unwrap();
+    assert_eq!(label, "甲乙丙");
+    assert_eq!(
+        target,
+        &plinth_preview::note_links::LinkTarget::LocalPath("new.md".into())
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
+    use crate::app::input::context_menu::MenuCommand;
+    for change in ["none", "selection", "extra", "revision", "undo", "mode"] {
+        let src = "首\n\n甲乙丙丁\n\n尾";
+        let (mut app, dir) = live_editing_doc("context-dispatch", src, "首", setup);
+        let pt = pixel(&app, src.find('丙').unwrap());
+        app.clipboard.copied = Some("测".into());
+        app.context_click(pt.0, pt.1);
+        assert!(app.overlays.context_menu.is_some());
+        assert_eq!(app.live_caret_source(), src.find('丙'));
+        match change {
+            "selection" => app.select(0, 0),
+            "revision" => {
+                app.run(plinth_editor::Command::Insert("新".into()));
+                app.select(5, 5);
+            }
+            "extra" => {
+                use plinth_core::Selection;
+                app.editor
+                    .active_mut()
+                    .unwrap()
+                    .set_selections(vec![Selection::point(3), Selection::point(5)], 1);
+            }
+            "undo" => {
+                let before = app.markdown_point().unwrap();
+                app.run(plinth_editor::Command::Insert("新".into()));
+                Undo.apply(&mut app);
+                let now = app.markdown_point().unwrap();
+                assert_eq!(now.history, before.history);
+                assert_eq!(now.selection, before.selection);
+                assert_ne!(now.revision, before.revision);
+            }
+            "mode" => app.set_preview_mode(plinth_editor::PreviewMode::Source),
+            _ => {}
+        }
+        let text = doc_text(&app);
+        let prior = stamp(&app);
+        app.run_menu_command(MenuCommand::Paste);
+        if change == "none" {
+            assert_eq!(doc_text(&app), src.replace('丙', "测丙"));
+        } else {
+            assert_eq!(doc_text(&app), text, "{change}");
+            assert_eq!(stamp(&app), prior, "{change}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_context_click_preserves_a_reversed_selection_in_reading_order() {
+    use crate::app::input::context_menu::MenuCommand;
+    let src = "首\n\n甲乙丙丁\n\n尾";
+    let (mut app, dir) = live_editing_doc("context-reversed", src, "首", setup);
+    app.select(7, 3);
+    settle(&mut app);
+    let selected = app.markdown_point().unwrap();
+    let pt = pixel(&app, src.find('丙').unwrap());
+    app.clipboard.copied = Some("替".into());
+    app.context_click(pt.0, pt.1);
+    assert_eq!(app.markdown_point(), Some(selected));
+    app.run_menu_command(MenuCommand::Paste);
+    assert_eq!(doc_text(&app), "首\n\n替\n\n尾");
+    Undo.apply(&mut app);
+    assert_eq!(doc_text(&app), src);
+    assert_eq!(app.editor.active().unwrap().selection, selected.selection);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -203,7 +203,17 @@ impl App {
         } else if self.property_context_menu_at(x, y) {
             return;
         } else if self.markdown_context_target(x, y) {
-            MenuTarget::Markdown
+            let Some(target) = self.markdown_menu_target() else {
+                return;
+            };
+            MenuTarget::Markdown(Box::new(target))
+        } else if self
+            .markdown_shown_area()
+            .is_some_and(|area| area.contains(x, y))
+        {
+            // 旧帧中已失效的位置不能交给源码编辑区重新命中。
+            self.request_redraw();
+            return;
         } else if !cfg!(target_arch = "wasm32")
             && self
                 .shown_picture()
@@ -298,7 +308,10 @@ impl App {
     /// 右键点在 YAML 属性行或嵌套节点上时直接打开属性类型/操作菜单。
     fn property_context_menu_at(&mut self, x: f32, y: f32) -> bool {
         use plinth_richtext::overlay::PropertyControl;
-        if !self.note_properties_available() || !self.preview.markdown.area.contains(x, y) {
+        if !self.note_properties_available()
+            || !self.markdown_hits_current()
+            || !self.preview.markdown.area.contains(x, y)
+        {
             return false;
         }
         let target =
@@ -705,7 +718,7 @@ impl App {
                     entries
                 }
             }
-            MenuTarget::Markdown => self.build_markdown_menu_entries(),
+            MenuTarget::Markdown(_) => self.build_markdown_menu_entries(),
             MenuTarget::TableHandle {
                 version,
                 block,
@@ -890,7 +903,7 @@ impl App {
             MenuTarget::Tree(_) => Context::Tree,
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
-            | MenuTarget::Markdown
+            | MenuTarget::Markdown(_)
             | MenuTarget::DocumentMore
             | MenuTarget::TableHandle { .. }
             | MenuTarget::CalloutKind { .. } => Context::Editor,
