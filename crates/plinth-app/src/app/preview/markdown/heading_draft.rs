@@ -43,6 +43,17 @@ impl HeadingDraft {
         self.doc == doc.id && (self.first..=self.last).contains(&doc.history.version())
     }
 
+    /// Extend the same writing gesture over a task toggle. Undo and redo
+    /// must only read its existing versions, never recreate a closed draft.
+    pub(super) fn keep_in_place(&mut self, doc: &Document, previous: u64) {
+        if self.doc == doc.id
+            && (self.first..=self.last).contains(&previous)
+            && doc.history.version() > previous
+        {
+            self.last = doc.history.version();
+        }
+    }
+
     fn on_row(self, rope: &Rope, at: usize) -> bool {
         at >= self.start
             && at <= rope.len_bytes()

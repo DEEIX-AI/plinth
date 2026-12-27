@@ -557,10 +557,17 @@ impl App {
         }
         let selection = doc.selection;
         let revision = doc.revision;
+        let previous = doc.history.version();
         let mut edit = Transaction::new(changes, selection, selection, EditKind::InPlace);
         edit.extra_before = doc.extra_selections().to_vec();
         edit.extra_after.clone_from(&edit.extra_before);
         doc.apply(edit);
+        if doc.revision != revision {
+            self.preview
+                .markdown
+                .editing
+                .in_place(doc, previous, revision);
+        }
         self.sync_unchanged_markdown_caret(revision);
         self.request_redraw();
     }

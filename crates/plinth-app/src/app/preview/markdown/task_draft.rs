@@ -9,13 +9,25 @@ use plinth_richtext::EditPlan;
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
-#[derive(Clone, Copy)]
-pub(super) struct TaskDraft {
-    doc: DocumentId,
-    start: usize,
-    // 全角简写本身是普通文字，只有转成 Markdown 后的确认版本。
-    pending: Option<u64>,
-    confirmed: Option<u64>,
+/// One marker per exact history position. Never infer a hand-confirmed
+/// action from an identical line loaded from disk or a discarded branch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TaskDraft {
+    Pending(usize),
+    Confirmed(usize),
+}
+
+impl TaskDraft {
+    /// An explicit click on this checkbox ends its shorthand. Checking
+    /// a different task does not change what Backspace here will do.
+    pub(super) fn unchanged(self, doc: &plinth_editor::Document, previous: u64) -> bool {
+        let (Self::Pending(start) | Self::Confirmed(start)) = self;
+        doc.byte_changes_since(previous).is_some_and(|changes| {
+            changes
+                .iter()
+                .all(|&(at, _, _)| !(start..start + 3).contains(&at))
+        })
+    }
 }
 
 impl App {
@@ -74,29 +86,32 @@ impl App {
         {
             return;
         }
-        let version = doc.history.version();
-        if task.len == 3 {
-            self.preview.markdown.editing.task_draft = Some(TaskDraft {
-                doc: doc.id,
-                start,
-                pending: Some(version),
-                confirmed: None,
-            });
-        } else if let Some(draft) = self.preview.markdown.editing.task_draft.as_mut()
-            && draft.doc == doc.id
-            && draft.start == start
-            && draft.pending == Some(previous)
-            && at == start + 4
-        {
-            draft.confirmed = Some(version);
-        }
+        let tasks = &mut self.preview.markdown.editing.tasks;
+        let draft = if task.len == 3 {
+            TaskDraft::Pending(start)
+        } else if at == start + 4 && tasks.at(id, previous) == Some(&TaskDraft::Pending(start)) {
+            TaskDraft::Confirmed(start)
+        } else {
+            return;
+        };
+        tasks.record(id, previous, doc.history.version(), draft);
+    }
+
+    fn current_task(&self) -> Option<TaskDraft> {
+        let doc = self.editor.active()?;
+        self.preview
+            .markdown
+            .editing
+            .tasks
+            .at(doc.id, doc.history.version())
+            .copied()
     }
 
     pub(super) fn pending_task(&self) -> Option<RangeInclusive<usize>> {
-        let draft = self.preview.markdown.editing.task_draft?;
-        let doc = self.editor.active()?;
-        (draft.doc == doc.id && draft.pending == Some(doc.history.version()))
-            .then_some(draft.start..=draft.start + 3)
+        let TaskDraft::Pending(start) = self.current_task()? else {
+            return None;
+        };
+        Some(start..=start + 3)
     }
 
     pub(super) fn in_visible_prefix(&self, forward: bool) -> bool {
@@ -134,7 +149,7 @@ impl App {
     }
 
     /// 全角简写在外侧空格处经输入规则转换，不经过普通 Insert 的确认分支。
-    pub(super) fn confirm_fullwidth_task(&mut self) {
+    pub(super) fn confirm_fullwidth_task(&mut self, previous: u64) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -148,22 +163,20 @@ impl App {
         {
             return;
         }
-        self.preview.markdown.editing.task_draft = Some(TaskDraft {
-            doc: doc.id,
-            start: rope.char_to_byte(head - 4),
-            pending: None,
-            confirmed: Some(doc.history.version()),
-        });
+        self.preview.markdown.editing.tasks.record(
+            doc.id,
+            previous,
+            doc.history.version(),
+            TaskDraft::Confirmed(rope.char_to_byte(head - 4)),
+        );
     }
 
     pub(super) fn retract_just_confirmed_task(&self) -> Option<EditPlan> {
-        let draft = self.preview.markdown.editing.task_draft?;
+        let TaskDraft::Confirmed(start) = self.current_task()? else {
+            return None;
+        };
         let doc = self.editor.active()?;
-        if draft.doc != doc.id
-            || draft.confirmed != Some(doc.history.version())
-            || doc.has_cursors()
-            || !doc.selection.is_empty()
-            || self.live_caret_source()? != draft.start + 4
+        if doc.has_cursors() || !doc.selection.is_empty() || self.live_caret_source()? != start + 4
         {
             return None;
         }

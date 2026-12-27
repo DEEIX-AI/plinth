@@ -2,7 +2,7 @@
 //! before the next layout. Session decisions must never depend on painting.
 use super::{App, heading_draft::HeadingDraft, live_edit::QuoteGap, task_draft::TaskDraft};
 use plinth_editor::{Command, DocumentId};
-use plinth_richtext::lifecycle::{Change, EditPoint};
+use plinth_richtext::lifecycle::{Change, EditPoint, HistoryMarks};
 
 type Point = EditPoint<DocumentId>;
 
@@ -11,17 +11,36 @@ type Point = EditPoint<DocumentId>;
 #[derive(Default)]
 pub(in crate::app) struct Editing {
     pub(super) heading_draft: Option<HeadingDraft>,
-    pub(super) task_draft: Option<TaskDraft>,
-    pub(super) quote_gap: Option<QuoteGap>,
+    pub(super) tasks: HistoryMarks<DocumentId, TaskDraft>,
+    pub(super) quote_gaps: HistoryMarks<DocumentId, QuoteGap>,
     pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
     pub(super) revisit: super::rule_revisit::Revisit,
 }
 
 impl Editing {
+    /// Toggling a checkbox changes no source width or line break. Carry only
+    /// the evidence that was valid before this new edit. A history traversal
+    /// looks up the original versions instead of creating any new marks.
+    pub(super) fn in_place(&mut self, doc: &plinth_editor::Document, previous: u64, revision: u64) {
+        if let Some(heading) = &mut self.heading_draft {
+            heading.keep_in_place(doc, previous);
+        }
+        if let Some(task) = self.tasks.at(doc.id, previous).copied()
+            && task.unchanged(doc, revision)
+        {
+            self.tasks
+                .record(doc.id, previous, doc.history.version(), task);
+        }
+        if let Some(gap) = self.quote_gaps.at(doc.id, previous).copied() {
+            self.quote_gaps
+                .record(doc.id, previous, doc.history.version(), gap);
+        }
+    }
+
     pub(super) fn leave(&mut self) {
         self.heading_draft = None;
-        self.task_draft = None;
-        self.quote_gap = None;
+        self.tasks.clear();
+        self.quote_gaps.clear();
         self.typed_rule = None;
         self.revisit.reset_view();
     }
@@ -96,12 +115,23 @@ impl App {
     }
 }
 
+/// A plan may generate a reversible shortcut that cannot be reconstructed
+/// from Markdown alone. Record it only after the transaction really ran.
+#[derive(Default)]
+pub(super) enum Generated {
+    #[default]
+    None,
+    FullwidthTask,
+    Quote(QuoteGap),
+}
+
 /// One speculative start for one actual commit. Neither failed writes nor
 /// nested adapters get an opportunity to promote a draft.
 pub(in crate::app) struct BeforeCommit {
     point: Point,
     heading: Option<HeadingDraft>,
     task: bool,
+    generated: Generated,
     typed_rule: bool,
     selected_rule: bool,
     undo: bool,
@@ -118,11 +148,19 @@ impl App {
         Some(BeforeCommit {
             point,
             heading: self.heading_before_edit(command),
+            generated: Generated::None,
             task: command.is_some_and(|cmd| self.may_edit_task(cmd)),
             typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd)),
             selected_rule: self.selected_rule().is_some()
                 && !matches!(command, Some(Command::Undo | Command::Redo)),
             undo: matches!(command, Some(Command::Undo)),
+        })
+    }
+
+    pub(super) fn before_markdown_plan(&self, generated: Generated) -> Option<BeforeCommit> {
+        Some(BeforeCommit {
+            generated,
+            ..self.before_markdown_commit(None)?
         })
     }
 
@@ -146,8 +184,18 @@ impl App {
             .revisit
             .finish_command(now, before.undo.then_some(before.point.history));
         self.heading_after_edit(before.heading);
-        if before.task {
-            self.record_task_input((before.point.document, before.point.history));
+        match before.generated {
+            Generated::Quote(gap) => self.preview.markdown.editing.quote_gaps.record(
+                now.document,
+                before.point.history,
+                now.history,
+                gap,
+            ),
+            Generated::FullwidthTask => self.confirm_fullwidth_task(before.point.history),
+            Generated::None if before.task => {
+                self.record_task_input((before.point.document, before.point.history));
+            }
+            Generated::None => {}
         }
     }
 }

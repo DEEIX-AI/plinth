@@ -4,8 +4,8 @@
 use super::{App, DocumentId, Focus, markdown};
 use plinth_core::Selection;
 use plinth_editor::{Command, markdown_budget};
+use plinth_richtext::lifecycle::HistoryMarks;
 use plinth_richtext::{CharOffset, LiveKey, lifecycle::EditPoint};
-use std::collections::VecDeque;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,12 +22,11 @@ struct Rule {
 #[derive(Default)]
 pub(super) struct Revisit {
     phase: Phase,
-    edits: VecDeque<RuleEdit>,
+    edits: HistoryMarks<DocumentId, RuleEdit>,
 }
 
 struct RuleEdit {
     before: u64,
-    after: u64,
     rule: Rule,
 }
 
@@ -365,19 +364,11 @@ impl Revisit {
             return;
         };
         self.edits
-            .retain(|e| e.rule.id != rule.id || e.after <= before);
-        if self.edits.len() >= 32 {
-            self.edits.pop_front();
-        }
-        self.edits.push_back(RuleEdit {
-            before,
-            after,
-            rule,
-        });
+            .record(rule.id, before, after, RuleEdit { before, rule });
     }
 
     pub(super) fn forget(&mut self, doc: DocumentId) {
-        self.edits.retain(|e| e.rule.id != doc);
+        self.edits.forget(doc);
         if matches!(&self.phase, Phase::Selected(r) | Phase::Away(r) if r.id == doc) {
             self.reset_view();
         }
@@ -409,12 +400,9 @@ impl Revisit {
     pub(super) fn finish_command(&mut self, now: EditPoint<DocumentId>, undo_from: Option<u64>) {
         self.reset_view();
         if let Some(after) = undo_from
-            && let Some(edit) = self.edits.iter().rev().find(|e| {
-                e.after == after
-                    && e.before == now.history
-                    && e.rule.id == now.document
-                    && e.rule.selection == now.selection
-            })
+            && let Some(edit) = self.edits.at(now.document, after)
+            && edit.before == now.history
+            && edit.rule.selection == now.selection
         {
             self.phase = Phase::Selected(Rule {
                 revision: now.revision,

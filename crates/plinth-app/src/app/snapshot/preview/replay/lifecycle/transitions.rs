@@ -406,3 +406,5 @@ fn list_empty_tab_inverse_is_gone_after_vertical_departure() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+mod draft_edges;

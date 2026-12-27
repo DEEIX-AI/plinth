@@ -9,12 +9,12 @@ use plinth_richtext::{
     commands::{EnterPlan, KeyPlan, ParagraphRetraction},
 };
 
+use super::lifecycle::Generated;
 use crate::app::App;
 
 /// 只收回上次回车自动补出的引用空行。文件中原有的同形空行没有此记录。
+#[derive(Clone, Copy)]
 pub(super) struct QuoteGap {
-    doc: plinth_editor::DocumentId,
-    version: u64,
     start: CharOffset,
     caret: CharOffset,
 }
@@ -40,9 +40,7 @@ impl QuoteGap {
     }
 
     fn reuse(&self, doc: &plinth_editor::Document, plan: &mut EnterPlan) {
-        if self.doc != doc.id
-            || self.version != doc.history.version()
-            || doc.selection != Selection::point(self.caret.0)
+        if doc.selection != Selection::point(self.caret.0)
             || plan.replace.end != self.caret
             || plan.replace.start >= self.caret
             || self.start >= plan.replace.start
@@ -61,6 +59,7 @@ impl QuoteGap {
 
 #[derive(Default)]
 struct EditEffects<'a> {
+    generated: Generated,
     paragraph_starts: &'a [CharOffset],
     retract: Option<CharRange>,
     table: bool,
@@ -74,7 +73,7 @@ impl App {
         steps: [Transaction; N],
         effects: EditEffects<'_>,
     ) -> bool {
-        let before = self.before_markdown_commit(None);
+        let before = self.before_markdown_plan(effects.generated);
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
@@ -253,11 +252,21 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if let Some(gap) = &self.preview.markdown.editing.quote_gap {
+        if let Some(gap) = self
+            .preview
+            .markdown
+            .editing
+            .quote_gaps
+            .at(doc.id, doc.history.version())
+        {
             gap.reuse(doc, &mut plan);
         }
-        let inserted = QuoteGap::inserted(&plan);
-        let caret = plan.caret;
+        let generated = QuoteGap::inserted(&plan).map_or(Generated::None, |start| {
+            Generated::Quote(QuoteGap {
+                start,
+                caret: plan.caret,
+            })
+        });
         if !doc.fits_edit(plan.replace.start.0, plan.replace.end.0)
             || plan
                 .remove_before
@@ -273,19 +282,12 @@ impl App {
             [tx],
             EditEffects {
                 paragraph_starts: &starts,
+                generated,
                 retract,
                 table: table_changed,
                 slide: table_changed,
             },
         ) {
-            if let (Some(start), Some(doc)) = (inserted, self.editor.active()) {
-                self.preview.markdown.editing.quote_gap = Some(QuoteGap {
-                    doc: doc.id,
-                    version: doc.history.version(),
-                    start,
-                    caret,
-                });
-            }
             self.finish_live_edit();
         }
         true
@@ -310,12 +312,14 @@ impl App {
             [rule.raw, rule.transform],
             EditEffects {
                 paragraph_starts,
+                generated: if fullwidth_task {
+                    Generated::FullwidthTask
+                } else {
+                    Generated::None
+                },
                 ..Default::default()
             },
         ) {
-            if fullwidth_task {
-                self.confirm_fullwidth_task();
-            }
             self.finish_live_edit();
         }
         true
