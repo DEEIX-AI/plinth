@@ -375,6 +375,27 @@ fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Optio
     })
 }
 
+// 解析器的定义表已处理引用、列表和跨行定义。范围包含前缀与换行，
+// 以便删除容器标记时也能判定旧窗口是否碰到定义。
+struct Definitions<'a> {
+    base: usize,
+    ranges: &'a mut Vec<Range<usize>>,
+}
+
+impl Definitions<'_> {
+    fn collect(self, source: &str, events: &pulldown_cmark::OffsetIter<'_>) {
+        let first = self.ranges.len();
+        for (_, def) in events.reference_definitions().iter() {
+            let start = source[..def.span.start].rfind('\n').map_or(0, |i| i + 1);
+            let end = source[def.span.end..]
+                .find('\n')
+                .map_or(source.len(), |i| def.span.end + i + 1);
+            self.ranges.push(self.base + start..self.base + end);
+        }
+        self.ranges[first..].sort_unstable_by_key(|r| r.start);
+    }
+}
+
 // 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
 struct OffsetEvents<'a, const REWRITE: bool> {
     events: pulldown_cmark::OffsetIter<'a>,
@@ -384,9 +405,13 @@ struct OffsetEvents<'a, const REWRITE: bool> {
 }
 
 impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
-    fn new(source: &'a str, options: Options) -> Self {
+    fn new(source: &'a str, options: Options, defs: Option<Definitions<'_>>) -> Self {
+        let events = Parser::new_ext(source, options).into_offset_iter();
+        if let Some(defs) = defs {
+            defs.collect(source, &events);
+        }
         Self {
-            events: Parser::new_ext(source, options).into_offset_iter(),
+            events,
             source,
             options,
             codes: None,
@@ -480,7 +505,7 @@ pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<false>(text, options, super::ParseOptions::default())
+    source_events_inner::<false>(text, options, super::ParseOptions::default(), None)
 }
 
 /// 仅用于路径改写，链接和图片的起始事件返回包含目标地址的源码范围。
@@ -488,7 +513,7 @@ pub(super) fn rewrite_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<true>(text, options, super::ParseOptions::default())
+    source_events_inner::<true>(text, options, super::ParseOptions::default(), None)
 }
 
 /// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
@@ -497,14 +522,15 @@ pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    configured_events(text, opts, None)
+    configured_events(text, opts, None, None)
 }
 
-pub(super) fn configured_events(
-    text: &str,
+pub(super) fn configured_events<'a>(
+    text: &'a str,
     opts: super::ParseOptions,
     chunks: Option<Vec<super::transient::Chunk>>,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    mut definitions: Option<&mut Vec<Range<usize>>>,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     let eff = opts.effective();
     let options = eff.cmark_options();
     let (buffered, direct) = if let Some(chunks) = chunks {
@@ -519,8 +545,15 @@ pub(super) fn configured_events(
                         local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
                     }
                     events.extend(
-                        source_events_inner::<false>(slice, local, eff)
-                            .map(|(event, r)| (event, base + r.start..base + r.end)),
+                        source_events_inner::<false>(
+                            slice,
+                            local,
+                            eff,
+                            definitions
+                                .as_deref_mut()
+                                .map(|ranges| Definitions { base, ranges }),
+                        )
+                        .map(|(event, r)| (event, base + r.start..base + r.end)),
                     );
                 }
                 super::transient::Chunk::Literal(range) => {
@@ -534,7 +567,12 @@ pub(super) fn configured_events(
     } else {
         (
             Vec::new(),
-            Some(source_events_inner::<false>(text, options, eff)),
+            Some(source_events_inner::<false>(
+                text,
+                options,
+                eff,
+                definitions.map(|ranges| Definitions { base: 0, ranges }),
+            )),
         )
     };
     let events = buffered.into_iter().chain(direct.into_iter().flatten());
@@ -550,7 +588,7 @@ pub fn body_events_with(
     let options = eff.cmark_options() - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     super::scripts::expand(
         text,
-        body_events::<false>(text, options, eff),
+        body_events::<false>(text, options, eff, None),
         eff.super_sub,
     )
 }
@@ -597,29 +635,34 @@ pub(super) fn block_events(
     })
 }
 
-fn source_events_inner<const REWRITE: bool>(
-    text: &str,
+fn source_events_inner<'a, const REWRITE: bool>(
+    text: &'a str,
     options: Options,
     syntax: super::ParseOptions,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    mut defs: Option<Definitions<'_>>,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     scoped_events(text, options, move |body, opts| {
-        body_events::<REWRITE>(body, opts, syntax)
+        if let Some(defs) = &mut defs {
+            defs.base += text.len() - body.len();
+        }
+        body_events::<REWRITE>(body, opts, syntax, defs)
     })
 }
 
-fn body_events<const REWRITE: bool>(
-    text: &str,
+fn body_events<'a, const REWRITE: bool>(
+    text: &'a str,
     options: Options,
     syntax: super::ParseOptions,
-) -> SourceEvents<'_, REWRITE> {
+    defs: Option<Definitions<'_>>,
+) -> SourceEvents<'a, REWRITE> {
     let single_dollar = syntax.math_single_dollar;
     if let Some(protected) = protect(text, options, syntax) {
         return SourceEvents::Buffered(
-            protected_events::<REWRITE>(text, options, single_dollar, &protected).into_iter(),
+            protected_events::<REWRITE>(text, options, single_dollar, &protected, defs).into_iter(),
         );
     }
     SourceEvents::Direct {
-        iter: Box::new(OffsetEvents::<REWRITE>::new(text, options)),
+        iter: Box::new(OffsetEvents::<REWRITE>::new(text, options, defs)),
         text,
         single_dollar,
     }
@@ -630,8 +673,9 @@ fn protected_events<'a, const REWRITE: bool>(
     options: Options,
     single_dollar: bool,
     protected: &Protected,
+    defs: Option<Definitions<'_>>,
 ) -> Vec<(Event<'a>, Range<usize>)> {
-    OffsetEvents::<REWRITE>::new(&protected.text, options)
+    OffsetEvents::<REWRITE>::new(&protected.text, options, defs)
         .map(|(event, range)| {
             let event = protected.restore(event, &range, &text[range.clone()]);
             (filter_math_event(event, &range, text, single_dollar), range)

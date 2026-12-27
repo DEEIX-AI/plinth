@@ -1161,6 +1161,113 @@ mod tests {
     }
 
     #[test]
+    fn quoted_reference_survives_edits_outside_the_definition() {
+        for eol in ["\n", "\r\n"] {
+            let old = "[foo]\n\n> [foo]: /url\n".replace('\n', eol);
+            for at in [0, 5] {
+                let mut new = old.clone();
+                new.insert(at, '中');
+                let end = at + '中'.len_utf8();
+                for editing in [false, true] {
+                    let full = |text: &str, caret| {
+                        if editing {
+                            crate::parse_for_editing(text, Default::default(), caret)
+                        } else {
+                            parse(text)
+                        }
+                    };
+                    let mut doc = full(&old, at);
+                    let expected = full(&new, end);
+                    let url = crate::LinkTarget::LocalPath("/url".into());
+                    let label = if at == 0 { 4..7 } else { 1..4 };
+                    assert_eq!(expected.links_with_text(), [(label, url, "foo")]);
+                    let updated = reparse_window(
+                        &mut doc,
+                        at..at,
+                        at..end,
+                        new.len(),
+                        |b| new[..b].matches('\n').count(),
+                        |r| new[r].to_owned(),
+                        Window {
+                            limit: 65536,
+                            editing,
+                        },
+                    );
+                    if updated {
+                        assert_eq!(doc.links_with_text(), expected.links_with_text());
+                        assert_eq!(doc, expected);
+                    } else {
+                        assert_eq!(doc, full(&old, at));
+                    }
+                }
+            }
+            // 同一篇文档里无引用的段落仍可局部更新，定义行的位置随之平移。
+            let plain = format!("text{eol}{eol}{old}");
+            apply_and_check(&plain, 0..0, "中", true);
+        }
+    }
+
+    #[test]
+    fn quoted_reference_definitions_inside_lists_guard_local_updates() {
+        for eol in ["\n", "\r\n"] {
+            for prefix in [
+                "> - ",
+                "- ",
+                "- > ",
+                "> 10. ",
+                "> > ",
+                ">>",
+                ">\t",
+                "> 1) > + ",
+            ] {
+                let body = format!("[foo]{eol}{eol}");
+                let source = format!("{body}{prefix}[foo]: /url{eol}");
+                let doc = parse(&source);
+                assert_eq!(
+                    doc.links_with_text(),
+                    [(1..4, crate::LinkTarget::LocalPath("/url".into()), "foo")],
+                    "{source:?}"
+                );
+                assert_eq!(doc.link_def_ranges.len(), 1, "{source:?}");
+                assert_eq!(
+                    doc.link_def_ranges[0],
+                    body.len()..source.len(),
+                    "{source:?}"
+                );
+                apply_and_check(&source, 0..0, "中", false);
+                apply_and_check(&source, 5..5, "中", false);
+                apply_and_check(&source, body.len()..source.len(), "text", false);
+            }
+            let inline = format!("[foo](/url){eol}{eol}> - [bar](/other){eol}");
+            apply_and_check(&inline, 0..0, "中", true);
+        }
+    }
+
+    #[test]
+    fn quoted_reference_ranges_follow_the_parser_across_metadata_math_and_code() {
+        for eol in ["\n", "\r\n"] {
+            let prefix = "---\ntitle: 笔记\n---\n\n[foo] [bar] \\(x\\)\n\n".replace('\n', eol);
+            let first = "> [foo]:\n>   /url\n".replace('\n', eol);
+            let second = "- > [bar]: /other\n".replace('\n', eol);
+            let before = format!("{prefix}{first}{eol}");
+            let source = format!("{before}{second}{eol}后文");
+            let doc = parse(&source);
+            assert_eq!(doc.links_with_text().len(), 2);
+            assert_eq!(
+                doc.link_def_ranges,
+                [
+                    prefix.len()..prefix.len() + first.len(),
+                    before.len()..before.len() + second.len(),
+                ]
+            );
+
+            let code = "[foo](/url)\n\n```\n[id]: /literal\n```\n".replace('\n', eol);
+            assert!(!parse(&code).has_link_defs);
+            apply_and_check(&code, 0..0, "中", true);
+        }
+    }
+
+    #[test]
     fn changed_blocks_preserve_link_order_and_source_ranges() {
         let before = "[head](h)\n\nplain\n\n> [尾](t)\n";
         let at = before.find("plain").unwrap();

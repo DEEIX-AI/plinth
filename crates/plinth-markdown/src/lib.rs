@@ -125,11 +125,12 @@ fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
         source: text,
         ..Builder::default()
     };
-    let events = math_source::configured_events(text, eff, chunks);
+    let mut link_def_ranges = Vec::new();
+    let events = math_source::configured_events(text, eff, chunks, Some(&mut link_def_ranges));
     for (event, range) in note_links::events_stream(events, text, eff.wiki_links) {
         builder.step(event, range);
     }
-    builder.finish(text)
+    builder.finish(text, link_def_ranges)
 }
 
 /// Return the source byte and state of each real Markdown task checkbox.
@@ -1191,7 +1192,7 @@ impl Builder<'_> {
         inline.push(IMAGE_MARK.encode_utf8(&mut [0; 4]), style);
     }
 
-    fn finish(mut self, source: &str) -> Markdown {
+    fn finish(mut self, source: &str, link_def_ranges: Vec<Range<usize>>) -> Markdown {
         self.finish_inline();
         // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
         while !self.stack.is_empty() {
@@ -1279,7 +1280,6 @@ impl Builder<'_> {
             }
             _ => None,
         };
-        let link_def_ranges = link_ref_def_ranges(source);
         Markdown {
             render_index: RenderIndex::build(&self.root),
             blocks: self.root,
@@ -1596,23 +1596,6 @@ pub mod line_prefix {
 }
 mod front;
 mod html;
-/// 粗判并定位原文中非脚注的链接引用定义（`[id]: url`）所在行的字节范围。
-fn link_ref_def_ranges(source: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut start = 0;
-    for line in source.split_inclusive('\n') {
-        let end = start + line.len();
-        let trimmed = line
-            .trim_end_matches(['\r', '\n'])
-            .trim_start_matches([' ', '\t']);
-        if trimmed.starts_with('[') && !trimmed.starts_with("[^") && trimmed.contains("]:") {
-            ranges.push(start..end);
-        }
-        start = end;
-    }
-    ranges
-}
-
 mod incremental;
 pub use incremental::{
     reparse_for_editing, reparse_local, reparse_local_bounded, reparse_local_in_place,
