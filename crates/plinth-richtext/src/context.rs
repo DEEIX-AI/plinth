@@ -569,6 +569,24 @@ fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, byte: usize, line: usize) -> bool 
     true
 }
 
+/// 结构命令先核对当前原文。只有同一行的有效正文快照能够排除保护块。
+/// 过期叶子即使仍有合法的字节范围，也不能替新输入的围栏作决定。
+pub(crate) fn block_at(
+    rope: &Rope,
+    line: usize,
+    leaf: Option<&LiveLeaf>,
+) -> Option<(CursorContext, bool)> {
+    if leaf.is_some_and(|l| {
+        l.fresh
+            && l.at <= rope.len_bytes()
+            && rope.byte_to_line(l.at) == line
+            && parsed_prose(rope, l, l.at, line)
+    }) {
+        return None;
+    }
+    block_context_with_open(rope, line)
+}
+
 /// 统一判定光标上下文。解析未追平时仍同步检查块级保护。
 pub(crate) fn cursor_context(
     rope: &Rope,
@@ -578,9 +596,7 @@ pub(crate) fn cursor_context(
     let caret_char = caret_char.min(rope.len_chars());
     let caret_byte = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret_byte);
-    if !leaf.is_some_and(|l| parsed_prose(rope, l, caret_byte, line))
-        && let Some(ctx) = block_context(rope, line)
-    {
+    if let Some((ctx, _)) = block_at(rope, line, leaf.filter(|l| l.at == caret_byte)) {
         return ctx;
     }
     if leaf.is_some_and(|l| !l.prose && !l.table) {

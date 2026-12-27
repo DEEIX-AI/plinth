@@ -115,7 +115,7 @@ impl KeyContext<'_> {
     ) -> Option<KeyPlan> {
         let line = self.rope.char_to_line(self.selection.from());
         if self.leaf.as_ref().is_some_and(|l| !l.prose)
-            || (self.leaf.is_none() && crate::context::block_context(self.rope, line).is_some())
+            || crate::context::block_at(self.rope, line, self.leaf.as_ref()).is_some()
         {
             return None;
         }
@@ -167,12 +167,14 @@ impl KeyContext<'_> {
                     // 单行 Tab 可以复用回车的局部查询，不能把旧树当作当前父项。
                     None => {
                         let end = enter::indent(&text);
-                        let above = lines_above(self.rope, line);
-                        let bytes = enter::item_continuation_bytes(
-                            &text[..end],
-                            above.iter().map(String::as_str),
-                        );
-                        (bytes, above.len() < line)
+                        match item_path_in_line(self.rope, line, &text[..end]) {
+                            Ok(path) if path.part == enter::ItemPart::IndentedCode => return None,
+                            Ok(path) => (path.prose_margin(), false),
+                            Err(enter::ItemBoundary::Outside) => (None, false),
+                            Err(enter::ItemBoundary::Unknown | enter::ItemBoundary::Protected) => {
+                                (None, true)
+                            }
+                        }
                     }
                 };
                 // 父项可能在窗口之外，不能把结构空格猜成可增删的正文。

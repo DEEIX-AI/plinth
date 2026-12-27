@@ -21,6 +21,10 @@ mod fenced;
 mod list_shift;
 use list_shift::{ListShift, list_shift};
 pub use list_shift::{plan_list_shift, plan_list_shift_in};
+mod structure;
+pub(crate) use structure::lines_above;
+use structure::{CONTEXT_BYTES, context_start_line, item_path_in_line, outer_level_known};
+pub use structure::{heading_input_start, heading_input_start_with_leaf, item_path_at};
 mod stage3;
 mod table_navigation;
 mod trigger;
@@ -643,70 +647,6 @@ fn table_edit_context(
     Some((text, a, b))
 }
 
-const CONTEXT_BYTES: usize = 64 * 1024;
-
-// 局部结构查询共同使用的回看范围。end 是必须保留的原文末尾，
-// 若边界落在长行里就跳过整行，不能从半截原文推断列表标记。
-fn context_start_line(rope: &Rope, first: usize, end: usize) -> usize {
-    let min = end.saturating_sub(CONTEXT_BYTES);
-    let line = rope.byte_to_line(min);
-    let complete = line + usize::from(rope.line_to_byte(line) < min);
-    first.saturating_sub(enter::LOOKBACK).max(complete)
-}
-
-pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
-    let start = context_start_line(rope, line, rope.line_to_byte(line));
-    (start..line)
-        .rev()
-        .map(|row| line_text(rope, row))
-        .collect()
-}
-
-// 只有看到文首、引用外侧或同一引用内的顶层边界，才允许自动移到第零列。
-// 窗口截止和找到顶层是不同的结果。原文和本次缩进已生成的行使用相同约束。
-fn outer_level_known<'a>(line: usize, depth: usize, above: impl Iterator<Item = &'a str>) -> bool {
-    let mut seen = 0;
-    for row in above {
-        seen += 1;
-        match plinth_markdown::list_syntax::after_quotes(row, depth) {
-            None => return true,
-            Some((0, text)) if !text.is_empty() => return true,
-            _ => {}
-        }
-    }
-    seen == line
-}
-
-/// 返回手写标题第一个井号的原文字节位置。只在可能的列表前缀上回看上文，
-/// 不依赖输入时可能尚未更新的排版或解析快照。
-pub fn heading_input_start(rope: &Rope, at: usize) -> Option<usize> {
-    let line = rope.try_byte_to_line(at).ok()?;
-    let row = rope.line_to_byte(line);
-    if at == row {
-        return Some(row);
-    }
-    let before = Cow::<str>::from(rope.get_byte_slice(row..at)?);
-    let prefix = before.trim_end_matches('#');
-    if before.len() - prefix.len() > 6 {
-        return None;
-    }
-    let quote = enter::quote_prefix_bytes(prefix, usize::MAX);
-    if prefix.len() != quote {
-        let indent = prefix[quote..].bytes().all(|b| matches!(b, b' ' | b'\t'));
-        if !indent
-            && !plinth_markdown::list_syntax::parse_list_line(prefix)
-                .is_some_and(|list| list.task.is_none() && list.rest.is_empty())
-        {
-            return None;
-        }
-        let above = lines_above(rope, line);
-        if !enter::item_heading_prefix(prefix, above.iter().map(String::as_str)) {
-            return None;
-        }
-    }
-    Some(row + prefix.len())
-}
-
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。
 pub fn plan_enter(
     rope: &Rope,
@@ -752,32 +692,28 @@ pub fn plan_enter(
     if leaf.is_some_and(|l| !l.prose) {
         return None;
     }
-    if leaf.is_none() {
-        if from_line == to_line {
-            if let Some((ctx, still_open)) =
-                crate::context::block_context_with_open(rope, from_line)
-            {
-                let closing_fence_end = ctx != crate::context::CursorContext::Frontmatter
-                    && !still_open
-                    && !shift
-                    && from == to
-                    && after.is_empty();
-                if !closing_fence_end {
-                    return None;
-                }
+    if from_line == to_line {
+        if let Some((ctx, still_open)) = crate::context::block_at(rope, from_line, leaf) {
+            let closing_fence_end = ctx != crate::context::CursorContext::Frontmatter
+                && !still_open
+                && !shift
+                && from == to
+                && after.is_empty();
+            if !closing_fence_end {
+                return None;
             }
-        } else {
-            let body_start = match crate::context::frontmatter_end_line(rope) {
-                Some(end) if from_line <= end => return None,
-                Some(end) => end + 1,
-                None => 0,
-            };
-            let mut scanner = crate::context::BlockScanner::default();
-            for row_idx in body_start..=to_line.min(rope.len_lines().saturating_sub(1)) {
-                let text = line_text(rope, row_idx);
-                if scanner.scan(&text).is_some() && row_idx >= from_line {
-                    return None;
-                }
+        }
+    } else if leaf.is_none_or(|l| !l.fresh || !l.leaf.contains(&from)) {
+        let body_start = match crate::context::frontmatter_end_line(rope) {
+            Some(end) if from_line <= end => return None,
+            Some(end) => end + 1,
+            None => 0,
+        };
+        let mut scanner = crate::context::BlockScanner::default();
+        for row_idx in body_start..=to_line.min(rope.len_lines().saturating_sub(1)) {
+            let text = line_text(rope, row_idx);
+            if scanner.scan(&text).is_some() && row_idx >= from_line {
+                return None;
             }
         }
     }
@@ -1099,7 +1035,7 @@ pub fn plan_backspace(
     }
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
-    if leaf.is_none() && crate::context::block_context(rope, line).is_some() {
+    if crate::context::block_at(rope, line, leaf).is_some() {
         return None;
     }
     let start = rope.line_to_byte(line);
@@ -1462,6 +1398,9 @@ pub fn plan_delete(
     let line = rope.char_to_line(head);
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if head != line_end(rope, line) || line + 1 >= rope.len_lines() || !blank(line + 1) {
+        return None;
+    }
+    if crate::context::block_at(rope, line, leaf).is_some() {
         return None;
     }
     let next_byte = rope.line_to_byte(line + 1);

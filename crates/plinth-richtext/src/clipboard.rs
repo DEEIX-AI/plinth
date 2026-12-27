@@ -96,7 +96,10 @@ pub fn prose_spot(
         && parsed
             .and_then(|p| leaf_at_or_before(p, from_byte))
             .is_some_and(|leaf| leaf.range.contains(&from_byte) && !leaf.prose);
-    if fresh_non_prose || !context::cursor_context(rope, from, None).is_prose() {
+    let live = parsed
+        .filter(|_| fresh)
+        .and_then(|md| crate::mapping::SourceBridge::current(rope, md).leaf_at(from_byte));
+    if fresh_non_prose || !context::cursor_context(rope, from, live.as_ref()).is_prose() {
         return None;
     }
     let to = selection.to().min(rope.len_chars());

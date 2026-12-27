@@ -28,10 +28,7 @@ impl ListSpan {
             let root = row.item.is_some() && row.owner.is_none();
             roots.push(root);
             if row.item.is_some() {
-                if !saw_item
-                    && leaf.is_none()
-                    && crate::context::block_context(rope, line).is_some()
-                {
+                if !saw_item && crate::context::block_at(rope, line, leaf).is_some() {
                     return None;
                 }
                 saw_item = true;

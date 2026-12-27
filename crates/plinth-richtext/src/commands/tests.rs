@@ -1827,3 +1827,101 @@ fn unknown_item_owner_limits_enter_and_backspace_to_plain_input() {
     }
     assert!(plan_backspace(&rope, None, None, caret.head, 2, None).is_none());
 }
+
+#[test]
+fn stale_prose_cannot_create_a_list_item_inside_a_new_protected_block() {
+    let old = markdown::parse("abc\n- 甲\nxyz");
+    for (head, tail) in [("```", "```"), ("~~~", "~~~"), ("---", "---"), ("$$", "$$")] {
+        let text = format!("{head}\n- 甲\n{tail}");
+        let rope = Rope::from_str(&text);
+        let at = rope.line_to_char(1) + 3;
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 2, Some(1)),
+            Selection::point(at),
+            LineEnding::Lf,
+        );
+        let action = ctx.enter(false, None);
+        assert!(action.is_none(), "{head} {action:?}");
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 2, Some(1)),
+            Selection::point(at - 1),
+            LineEnding::Lf,
+        );
+        let action = ctx.delete(false, DeleteOptions::default());
+        assert!(action.plan.is_none(), "{head} {:?}", action.plan);
+    }
+}
+
+#[test]
+fn a_heading_draft_never_starts_inside_a_protected_block() {
+    for text in [
+        "```\n#\n```",
+        "~~~\n#\n~~~",
+        "---\n#\n---",
+        "$$\n#\n$$",
+        "> ```\n> #\n> ```",
+    ] {
+        let rope = Rope::from_str(text);
+        let at = text.find('#').unwrap() + 1;
+        assert_eq!(heading_input_start(&rope, at), None, "{text:?}");
+    }
+}
+
+#[test]
+fn a_list_path_uses_the_pre_edit_source_for_all_parse_timings() {
+    for (eol, ending) in [("\n", LineEnding::Lf), ("\r\n", LineEnding::CrLf)] {
+        let text="> 9. 准备\n>    - 工具\n>    - 资料\n>\n>      # 标题\n>\n>      说明\n> 10. 验收\n>     - 原有".replace('\n',eol);
+        let rope = Rope::from_str(&text);
+        let md = markdown::parse(&text);
+        let stale = markdown::parse(&text.replace("资料", "旧").replace("说明", ""));
+        for (anchor, part) in [
+            ("标题", enter::ItemPart::Heading),
+            ("说明", enter::ItemPart::Body),
+        ] {
+            let at = text.find(anchor).unwrap() + anchor.len();
+            let s = Selection::point(rope.byte_to_char(at));
+            for ctx in [
+                KeyContext::unparsed(&rope, s, ending),
+                KeyContext::new(SourceBridge::new(&rope, &stale, 7, Some(6)), s, ending),
+                KeyContext::new(SourceBridge::current(&rope, &md), s, ending),
+            ] {
+                let path = ctx.item_path().unwrap();
+                assert_eq!(path.part, part);
+                assert_eq!(path.item.line, 2);
+                assert_eq!(path.item.content_col, 5);
+                assert_eq!(path.parent.unwrap().line, 0);
+                assert_eq!(path.previous_sibling.unwrap().line, 1);
+                assert_eq!(path.prose_margin(), Some(7));
+                let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                    panic!("{path:?}")
+                };
+                let tx = plan.into_transaction(&rope, s);
+                let mut edited = rope.clone();
+                tx.apply(&mut edited);
+                let expected = format!("{}{eol}>{eol}>      {}", &text[..at], &text[at..]);
+                assert_eq!(edited.to_string(), expected);
+                assert_eq!(tx.after, Selection::point(s.head + eol.len() * 2 + 8));
+            }
+        }
+        assert_eq!(
+            item_path_at(&rope, text.find("工具").unwrap() + 1, None),
+            Err(enter::ItemBoundary::Unknown)
+        );
+    }
+}
+
+#[test]
+fn task_like_text_keeps_its_block_protection_without_a_current_parse() {
+    let old = markdown::parse("abc\n- [ ]\nxyz");
+    for head in ["```", "~~~", "---", "$$"] {
+        let text = format!("{head}\n- [ ]\n{head}");
+        let rope = Rope::from_str(&text);
+        let caret = Selection::point(rope.line_to_char(1) + 5);
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 3, Some(2)),
+            caret,
+            LineEnding::Lf,
+        );
+        assert_eq!(ctx.item_path(), Err(enter::ItemBoundary::Protected));
+    }
+}

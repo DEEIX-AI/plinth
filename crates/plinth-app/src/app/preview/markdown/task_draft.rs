@@ -82,7 +82,10 @@ impl App {
         let start = rope.line_to_byte(row) + list.marker_end();
         if list.body_start() != line.len()
             || !(start + 2..=start + task.len).contains(&at)
-            || self.live_fenced().is_some()
+            || !plinth_richtext::commands::item_path_at(rope, at, self.live_leaf_at(at).as_ref())
+                .is_ok_and(|path| {
+                    path.item.line == row && path.item.marker_byte == list.marker_start
+                })
         {
             return;
         }
