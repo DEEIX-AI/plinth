@@ -92,6 +92,17 @@ plinth --help                          # 查看完整命令说明
 
 [更新日志](../changelog/zh-CN.md) · [隐私说明](privacy.md) · [旧版升级](upgrade.md) · [构建与性能](../../release/README.md)
 
+## 致谢
+
+Plinth 最初基于 [Winc](https://github.com/DEEIX-AI/Winc) 开发。Winc 是一款用 Rust 编写的桌面编辑器，采用基于 CPU 渲染的原生界面框架 [CPUI](https://github.com/DEEIX-AI/cpui)。Winc 为我们打造本地优先的 Markdown 编辑器奠定了基础。如今，Plinth 也维护着自己的桌面界面库 [plinth-cpui](../../crates/plinth-cpui)。
+
+我们始终以纯 Markdown 原文作为文档内容的唯一依据。在设计编辑内核时，另外两个开源项目也给了我们重要启发。
+
+- [CodeMirror 6](https://codemirror.net/) 启发我们用事务组织修改，让选区和高亮标记随文字变化而准确移动。
+- [ProseMirror](https://prosemirror.net/) 的输入规则和命令设计让我们看到，同一个按键在段落、列表项和引用中可以有不同的含义。
+
+**我们站在巨人的肩膀上。** 谨向这些项目的创造者、维护者和贡献者致以诚挚的谢意。
+
 ## 许可证
 
 采用 [GPL-3.0-or-later](../../LICENSE) 许可。历史发行版沿用各自随附的许可（包括 [v0.0.8 的 Apache-2.0](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE)）。Plinth 最初基于 [Winc](https://github.com/DEEIX-AI/Winc) 开发，完整致谢见 [NOTICE](../../NOTICE)。

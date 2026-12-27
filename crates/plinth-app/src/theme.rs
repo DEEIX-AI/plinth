@@ -522,7 +522,7 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行（对齐 Obsidian `--header-height: 40px`）。
+/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行。
 pub const TOP_BAR: f32 = 40.0;
 /// 窗口边缘到侧栏、编辑区的留白；采用贴边紧凑线框布局。
 pub const ISLAND_MARGIN: f32 = 0.0;
@@ -669,7 +669,7 @@ pub const SETTINGS_WINDOW_H: f32 = 750.0;
 pub const SETTINGS_MARGIN: f32 = 32.0;
 /// 左侧分类栏的宽度。
 pub const SETTINGS_NAV_W: f32 = 180.0;
-/// 分类栏中每一项的高度（仿 Zed `TreeViewItem`）。
+/// 分类栏中每一项的高度。
 pub const SETTINGS_NAV_ROW: f32 = 28.0;
 /// 右侧顶部标题行（「外观」「通用」等大标题和关闭按钮）的高度。
 pub const SETTINGS_HEADER: f32 = 50.0;

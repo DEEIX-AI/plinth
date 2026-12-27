@@ -47,7 +47,7 @@ impl SearchButton {
     }
 }
 
-/// 产品化居中搜索弹框（Notion 风格 `⌘P`）顶部搜索框、筛选胶囊行、结果行与底栏尺寸。
+/// 快速打开面板的搜索框、筛选行、结果行与底栏尺寸。
 pub const SEARCH_DIALOG_BAR_H: f32 = 50.0;
 pub const SEARCH_DIALOG_FILTERS_H: f32 = 38.0;
 pub const SEARCH_DIALOG_FOOTER_H: f32 = 34.0;

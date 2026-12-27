@@ -1233,7 +1233,7 @@ settings-spell-auto-correct = 自动更正拼写
 settings-spell-auto-correct-desc = 输入英文单词时按词典自动更正常见拼写错误，可单步撤销
 settings-spell-dict = 自定义词典
 settings-spell-dict-desc = 始终视为正确拼写的词汇，用逗号分隔
-settings-spell-dict-placeholder = 例如 Plinth, typst, zed
+settings-spell-dict-placeholder = 例如 Plinth, Typst, TOML
 
 settings-sidebar-density = 侧栏与大纲密度
 settings-sidebar-density-desc = 调节侧栏文件树与文档大纲行的纵向紧凑程度
@@ -1243,7 +1243,7 @@ settings-new-doc-default-h1 = 新建文档默认一级标题
 settings-new-doc-default-h1-desc = 新建空白 Markdown 笔记时自动填充一级标题前缀 `# `
 settings-collapse-tall-blocks = 折叠过高代码块与多媒体
 settings-collapse-tall-blocks-desc = 为过高的代码块、图片或图表限制最大高度并支持点击展开
-settings-heading-shortcuts-typora = Typora 风格标题快捷键
+settings-heading-shortcuts-typora = 标题级别快捷键
 settings-heading-shortcuts-typora-desc = 在源码模式下也可用 Ctrl+1–6 切换标题级别
 settings-heading-shortcuts-typora-desc-macos = 在源码模式下也可用 ⌘1–⌘6 切换标题级别
 settings-markdown-collapsible-headings = 可折叠 Markdown 标题

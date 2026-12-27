@@ -4,7 +4,6 @@
 import argparse
 import fcntl
 import filecmp
-import json
 import os
 from pathlib import Path
 import plistlib
@@ -17,9 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TARGET = ROOT / "target"
 BUILD = TARGET / "debug/plinth"
 DEV = TARGET / "plinth-dev"
-LIBRARY = DEV / "Quiet.md 基准笔记库"
 HOME = DEV / "home"
-STATE = HOME / "Library/Application Support/plinth/state.json"
 BUNDLE = DEV / "Plinth Dev.app"
 EXECUTABLE = BUNDLE / "Contents/MacOS/plinth-dev"
 INFO_PLIST = BUNDLE / "Contents/Info.plist"
@@ -125,13 +122,7 @@ def deploy(activate_existing):
             if LSREGISTER.is_file():
                 subprocess.run([str(LSREGISTER), "-f", str(BUNDLE)], check=False)
 
-    try:
-        restore = bool(json.loads(STATE.read_text()).get("last"))
-    except (OSError, ValueError):
-        restore = False
     command = ["/usr/bin/open", "-a", str(BUNDLE), "--env", f"HOME={HOME}", "--args", "-n"]
-    if not restore and LIBRARY.is_dir():
-        command.append(str(LIBRARY))
     subprocess.run(command, check=True)
     message(f"{'已刷新' if changed else '已打开'} {BUNDLE.name}")
     return True

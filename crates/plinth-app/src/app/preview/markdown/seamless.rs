@@ -30,7 +30,7 @@ pub(crate) enum LinkHoverAction {
     Unlink,
 }
 
-/// 纯净写作模式下鼠标悬停于行内链接时显示的轻量操作卡（Notion / `quiet-md` 第一层）。
+/// 纯净写作模式下鼠标悬停于行内链接时显示的轻量操作卡。
 pub(crate) struct LinkHoverCard {
     /// 所属文档标识。
     pub document: DocumentId,
@@ -204,7 +204,7 @@ impl App {
         }
     }
 
-    /// 鼠标移动时更新纯净模式的悬停链接操作条（Notion / `quiet-md` 第一层）。
+    /// 鼠标移动时更新纯净模式的悬停链接操作条。
     pub(in crate::app) fn update_seamless_link_hover(&mut self, x: f32, y: f32) {
         let disallowed = !self.markdown_live()
             || !self.markdown_hide_syntax()
@@ -669,7 +669,7 @@ impl App {
     }
 
     /// 单击正文后：
-    /// - 链接遵循 Notion / `quiet-md` 习惯，普通单击只放置光标改字（悬停条负责操作/进入编辑），不主动弹出表单；
+    /// - 单击链接文字只定位光标，通过悬停条打开链接或编辑目标。
     /// - 行内公式 `$…$` 单击后立即打开 `MathPopover`。
     pub(in crate::app) fn open_seamless_popover_after_click(&mut self) {
         if !self.markdown_live() || !self.markdown_hide_syntax() {

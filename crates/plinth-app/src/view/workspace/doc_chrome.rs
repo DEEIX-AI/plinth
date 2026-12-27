@@ -55,7 +55,7 @@ pub(in crate::view) struct ViewHeaderHits {
     pub(in crate::view) crumbs: plinth_cpui::HitMap<usize>,
 }
 
-/// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `⋯`）。
+/// 绘制编辑区上方的 二级导航条（`←` `→` · 相对路径面包屑 · `⋯`）。
 pub(in crate::view) fn draw_view_header(
     app: &App,
     frame: &mut Frame<'_>,

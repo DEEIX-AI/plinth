@@ -18,7 +18,7 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
         file: FontFile::first("a.ttf"),
     };
     let names: Vec<String> = sorted(vec![
-        family("Zed"),
+        family("Zebra"),
         family("apple"),
         family("Maple Mono"),
         family("MapleMono"),
@@ -26,7 +26,7 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
     .into_iter()
     .map(|family| family.name)
     .collect();
-    assert_eq!(names, ["apple", "Maple Mono", "Zed"]);
+    assert_eq!(names, ["apple", "Maple Mono", "Zebra"]);
 }
 
 #[test]

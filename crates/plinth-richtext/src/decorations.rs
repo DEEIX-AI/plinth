@@ -46,7 +46,7 @@ pub enum MarkStyle {
     WavyUnderline(Color),
     /// 中部删除线（如 AI 修订建议中的待删片段）。
     Strikethrough(Color),
-    /// 降低文字不透明度以弱化前景对比度（如 iA Writer 风格的 AI 归属文字淡化）。
+    /// 降低文字不透明度以弱化前景对比度（如淡化标有 AI 归属的文字）。
     Dimmed(f32),
 }
 

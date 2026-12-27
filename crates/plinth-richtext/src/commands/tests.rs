@@ -360,7 +360,7 @@ fn m8_7_table_paste_even_backslashes_do_not_add_extra_space() {
 #[test]
 fn mid_list_enter_splits_with_both_blanks_and_backspace_collapses_in_one_step() {
     for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
-        // 序列 A（Typora 图 1–6）：- 一|\n- 二 -> Enter -> - 一\n- |\n- 二 -> Enter -> - 一\n\n|\n\n- 二 -> Backspace -> - 一|\n- 二
+        // 序列 A：- 一|\n- 二 -> Enter -> - 一\n- |\n- 二 -> Enter -> - 一\n\n|\n\n- 二 -> Backspace -> - 一|\n- 二
         let start = format!("- 一{eol}- 二");
         let caret0 = Rope::from_str(&start).byte_to_char(start.find(eol).unwrap());
         let rope = Rope::from_str(&start);

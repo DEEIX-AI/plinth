@@ -189,7 +189,7 @@ menu-tree-copy-as-plain-text = Plain Text
 menu-tree-duplicate-note = Duplicate Note
 menu-tree-file-ops-group = File & Path
 
-## Desktop menu Plan A reorganization (Bear simplicity + Typora 2 completeness)
+## Desktop menus
 menu-recent-group = Open Recent
 menu-duplicate = Duplicate
 menu-encoding-group = Encoding

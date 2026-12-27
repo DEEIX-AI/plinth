@@ -1237,7 +1237,7 @@ settings-spell-auto-correct = Auto-Correct Spelling
 settings-spell-auto-correct-desc = Automatically correct common English typos while typing (single-step undoable)
 settings-spell-dict = Custom Dictionary
 settings-spell-dict-desc = Words always accepted as valid, separated by commas
-settings-spell-dict-placeholder = e.g. Plinth, typst, zed
+settings-spell-dict-placeholder = e.g. Plinth, Typst, TOML
 
 settings-sidebar-density = Sidebar & Outline Density
 settings-sidebar-density-desc = Adjust vertical spacing across sidebar tree and document outline rows
@@ -1247,7 +1247,7 @@ settings-new-doc-default-h1 = Start New Docs with H1
 settings-new-doc-default-h1-desc = Automatically insert a leading `# ` heading when creating a blank Markdown note
 settings-collapse-tall-blocks = Collapse Tall Blocks & Media
 settings-collapse-tall-blocks-desc = Cap extra-tall code blocks, images, and diagrams to viewport height with click-to-expand
-settings-heading-shortcuts-typora = Typora Heading Shortcuts
+settings-heading-shortcuts-typora = Heading Level Shortcuts
 settings-heading-shortcuts-typora-desc = Use Ctrl+1–6 for heading levels in source mode too
 settings-heading-shortcuts-typora-desc-macos = Use ⌘1–⌘6 for heading levels in source mode too
 settings-markdown-collapsible-headings = Collapsible Markdown Headings

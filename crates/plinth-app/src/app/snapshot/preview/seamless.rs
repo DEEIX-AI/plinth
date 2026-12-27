@@ -206,7 +206,7 @@ fn link_and_math_popovers_edit_and_unlink_cleanly() {
     app.run_action(Action::ToggleHideMarkdownSyntax);
     settle(&mut app);
 
-    // 1. 普通单击链接文字只定位光标，不主动弹出双输入框表单（Notion / quiet-md 体验）。
+    // 1. 普通单击链接文字只定位光标，不主动弹出双输入框表单。
     let raw = doc_text(&app);
     let doc_at = raw.find("文档").unwrap() + "文".len();
     click_raw(&mut app, doc_at);

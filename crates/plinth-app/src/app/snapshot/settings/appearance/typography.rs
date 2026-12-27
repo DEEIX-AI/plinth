@@ -294,20 +294,20 @@ fn typography_tick_sliders_drag_snap_and_render() {
     );
     app.on_mouse_up(winit::event::MouseButton::Left);
 
-    // 设置一组贴近 Bear 示例观感的值后输出亮暗双模式截图。
+    // 自定义排版后，分别截取浅色和深色模式。
     app.config.markdown_font_size = Some(18.0);
     app.config.markdown_line_height = Some(1.6);
     app.config.markdown_paragraph_spacing = Some(0.6);
     app.config.markdown_first_line_indent = Some(2);
     app.config.markdown_letter_spacing = Some(0.06);
     app.config.markdown_text_width = Some(plinth_config::TextWidth::Wide);
-    shoot(&mut app, "bear-typography-light");
+    shoot(&mut app, "custom-typography-light");
 
     app.set_theme_choice(ThemeChoice::Dark);
     app.config.markdown_first_line_indent = None;
     app.config.markdown_letter_spacing = Some(-0.03);
     app.config.markdown_text_width = Some(plinth_config::TextWidth::Standard);
-    shoot(&mut app, "bear-typography-dark");
+    shoot(&mut app, "custom-typography-dark");
 }
 
 #[test]

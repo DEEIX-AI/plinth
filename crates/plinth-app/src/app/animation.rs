@@ -899,7 +899,6 @@ impl MenuPillGlide {
 }
 
 pub(crate) mod drag_spring;
-pub(crate) mod spring;
 
 pub(crate) use drag_spring::DragSpring;
 

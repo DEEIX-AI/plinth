@@ -526,7 +526,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
         .resize_offscreen(720.0, 618.0, SCALE);
     app.relayout();
 
-    // 默认所有菜单全部折叠（与 Zed build_navbar 一致）。
+    // 默认所有菜单全部折叠。
     app.open_settings_page(Some(SettingsPage::General));
     assert_eq!(app.settings.nav_expanded, 0);
 
@@ -534,7 +534,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     click_part(&mut app, SettingsPart::Page(SettingsPage::Appearance));
     assert_eq!(app.settings.selected.page(), Some(SettingsPage::Appearance));
     assert_eq!(app.settings.nav_expanded, 0);
-    shoot(&mut app, "zed-style-collapsed");
+    shoot(&mut app, "settings-tree-collapsed");
 
     // 点击折叠箭头才展开并切换到该页。
     click_part(&mut app, SettingsPart::NavToggle(SettingsPage::General));
@@ -558,7 +558,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     if let Some(row) = after_gen.row(Setting::AdvancedSettings) {
         assert!(row.text.w >= 120.0);
     }
-    shoot(&mut app, "zed-style-scrolled-no-divider");
+    shoot(&mut app, "settings-tree-scrolled-no-divider");
 
     // 同时展开 General、Appearance、Interface 三个菜单。
     click_part(&mut app, SettingsPart::NavToggle(SettingsPage::Appearance));
@@ -577,7 +577,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     assert!(app.settings.is_nav_expanded(SettingsPage::Interface));
     let multi_layout = app.settings_layout();
     assert!(multi_layout.nav_max_scroll() > 0.0);
-    shoot(&mut app, "zed-style-multi-expanded");
+    shoot(&mut app, "settings-tree-multi-expanded");
 
     // 点击已展开 Interface 的最后一个子节：切到 Interface、保留其余展开并顶格锚定。
     let iface_last_idx = multi_layout
@@ -654,7 +654,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
         app.overlays.context_menu = None;
     }
 
-    // 仿 Zed 主题选择器：搜索栏显示文本光标、可选项显示手形、菜单外显示箭头且不漏出底层设置控件。
+    // 主题选择器：搜索栏显示文本光标、可选项显示手形、菜单外显示箭头且不漏出底层设置控件。
     app.open_settings_page(Some(SettingsPage::Appearance));
     let theme_row = app
         .settings_layout()

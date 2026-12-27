@@ -334,7 +334,7 @@ pub struct Config {
     pub markdown_new_doc_default_h1: Option<bool>,
     /// 过高的代码块、图片或图表是否启用视口最大高度限制并支持点击展开，默认为否。
     pub markdown_collapse_tall_blocks: Option<bool>,
-    /// 是否启用 Typora 风格的 `⌘1`–`⌘6` 标题级别快捷键（源码视图下同样生效），默认为否。
+    /// 是否启用 `⌘1`–`⌘6` 标题级别快捷键（源码视图下同样生效），默认为否。
     pub markdown_heading_shortcuts_typora: Option<bool>,
     /// 是否启用可折叠 Markdown 标题（H1–H6 嵌套折叠并记住每篇文档的折叠状态），默认为是。
     pub markdown_collapsible_headings: Option<bool>,

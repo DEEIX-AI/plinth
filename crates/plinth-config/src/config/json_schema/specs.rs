@@ -1046,7 +1046,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 b(
                     "typoraHeadingShortcuts",
                     false,
-                    "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",
+                    "Use Cmd/Ctrl+1..6 for heading levels. 使用 Cmd/Ctrl+1..6 设置标题级别。",
                 ),
                 b(
                     "askImageName",

@@ -6,7 +6,6 @@ pub(super) const BUILTIN_TECH_WORDS: &[&str] = &[
     "commonmark",
     "typora",
     "obsidian",
-    "quietmd",
     "rust",
     "cargo",
     "wasm",

@@ -996,7 +996,7 @@
         },
         "typoraHeadingShortcuts": {
           "default": false,
-          "description": "Use Typora-style Cmd/Ctrl+1..6 heading shortcuts. 启用 Typora 风格 Cmd/Ctrl+1..6 标题快捷键。",
+          "description": "Use Cmd/Ctrl+1..6 for heading levels. 使用 Cmd/Ctrl+1..6 设置标题级别。",
           "type": "boolean"
         },
         "wikiLinks": {

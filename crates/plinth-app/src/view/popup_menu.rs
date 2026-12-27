@@ -169,7 +169,7 @@ pub(super) fn draw(
     None
 }
 
-/// 仿 Zed `Picker::popover` 布局的无动画固定搜索框下拉面板：遵循当前主题配色、无框搜索栏、单一高亮。
+/// 带固定搜索框的无动画下拉面板：遵循当前主题配色、无框搜索栏、单一高亮。
 fn draw_picker(
     app: &App,
     frame: &mut Frame<'_>,

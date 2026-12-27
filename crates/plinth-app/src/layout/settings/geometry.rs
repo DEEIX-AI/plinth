@@ -463,7 +463,7 @@ impl SettingsLayout {
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
 
-        // 按树形箭头、内边距和标题位置预留宽度（仿 Zed 无图标侧栏）。
+        // 按树形箭头、内边距和标题位置预留宽度。
         let beta_space =
             measure(SettingsMeasure::SmallText(t!("settings-badge-beta"))).ceil() + 20.0;
         let nav_layout = compute_nav(card, chrome, view, beta_space, measure);
@@ -738,7 +738,7 @@ impl SettingsLayout {
         }
     }
 
-    /// 返回当前滚动位置对应的左侧展开子分组索引（与 Zed 一致，标题进入视口顶部 24px 内即高亮）。
+    /// 返回当前滚动位置对应的左侧展开子分组索引，标题进入视口顶部 24px 内即高亮。
     pub fn active_nav_section(&self, scroll: f32) -> Option<usize> {
         if self.searching || self.subpage_back.is_some() || self.heading_offsets.is_empty() {
             return None;

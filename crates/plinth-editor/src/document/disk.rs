@@ -299,7 +299,7 @@ enum OpenedContent {
     Workbook(Option<Stamp>),
     /// docx 文字文档：只有修改时间，读取和转换另外做。
     Docx(Option<Stamp>),
-    /// 飞书 / Quiet `DocxXML` 文档：只有修改时间，读取和转换另外做。
+    /// `DocxXML` 文档：只有修改时间，读取和转换另外做。
     DocxXml(Option<Stamp>),
     /// EPUB 电子书：只有修改时间，读取和转换另外做。
     Epub(Option<Stamp>),

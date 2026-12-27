@@ -63,7 +63,7 @@ const SAMPLE: &str = r#"<p align="center"><img src="logo.svg" width="64" alt="lo
    - 也可以自己编译
 
 - [x] 三段切换
-- [ ] Typora 式编辑
+- [ ] 实时排版
 
 ```rust
 fn main() {
