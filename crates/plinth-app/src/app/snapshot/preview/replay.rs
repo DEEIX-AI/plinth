@@ -1064,4 +1064,5 @@ mod lifecycle;
 mod markers;
 mod prior_hits;
 mod rule_revisit;
+mod tables;
 mod tabs;
