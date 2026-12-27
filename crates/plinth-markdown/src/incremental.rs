@@ -984,6 +984,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tab_after_closing_fence_cannot_take_the_following_heading() {
+        for eol in ["\n", "\r\n"] {
+            for fence in ["```", "~~~"] {
+                let before = format!("{fence}txt{eol}内容{eol}  {fence} {eol}{eol}# 后文");
+                let at = before.rfind(fence).unwrap() + fence.len() + 1;
+                let mut after = before.clone();
+                after.insert(at, '\t');
+                let expected = parse(&after);
+                assert!(
+                    matches!(expected.blocks.as_slice(),
+                        [Block::Code {text, ..}, Block::Heading(1, ..)] if text == "内容"
+                    ),
+                    "{after:?}"
+                );
+                let range = crate::code_fences(&after).next().unwrap();
+                assert_eq!(range.source.end, at + 1);
+                assert_eq!(range.info.as_ref(), "txt");
+                let mut html = String::new();
+                pulldown_cmark::html::push_html(
+                    &mut html,
+                    crate::source_events_with(&after, Default::default()).map(|(event, _)| event),
+                );
+                assert!(html.contains("</code></pre>\n<h1>后文</h1>"), "{html:?}");
+                assert_eq!(
+                    crate::parse_for_editing(&after, Default::default(), 2),
+                    expected
+                );
+                apply_and_check(&before, at..at, "\t", true);
+                apply_and_check(&after, at..at + 1, "", true);
+            }
+        }
+    }
+
+    #[test]
+    fn only_tabs_on_actual_closing_fences_are_ignored() {
+        let source = "````text\n```\t\n内文````\t\n    ````\t\n````\t \n\n> ~~~\n> 代码\n> ~~~\t\n> 后文\n\n- ```\n  代码\n  ```\t\n  后文";
+        let fences: Vec<_> = crate::code_fences(source).collect();
+        assert_eq!(fences.len(), 3);
+        assert_eq!(
+            &source[fences[0].content.clone().unwrap()],
+            "```\t\n内文````\t\n    ````\t\n"
+        );
+        for fence in &fences {
+            assert!(!source[fence.source.clone()].contains("后文"));
+        }
+        let doc = parse(source);
+        assert!(matches!(&doc.blocks[0], Block::Code {text,..}
+            if text == "```\t\n内文````\t\n    ````\t"));
+        // 文件末尾没有真正闭合时，守住代码里的制表符。
+        for raw in ["````\n```\t", "```\n内文```\t", "~~~\n    ~~~\t"] {
+            let doc = parse(raw);
+            assert!(
+                matches!(&doc.blocks[0], Block::Code {text,..} if text.ends_with('\t')),
+                "{raw:?}"
+            );
+        }
+    }
+
+    #[test]
     fn editing_another_block_clears_the_previous_transient_fence() {
         let old = "```\n\nnext\n\nbody\n\nlast";
         let new = format!("{old}!");

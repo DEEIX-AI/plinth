@@ -1,5 +1,7 @@
 //! Keep Markdown block and table syntax from splitting recognized mathematics or inline code.
 
+mod fence_tabs;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -358,10 +360,14 @@ fn protected_latex(
 }
 
 fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Option<Protected> {
-    let (latex, has_latex_delims, swapped) =
-        protected_latex(source, options, syntax.math_latex_delimiters);
+    let fences = fence_tabs::normalized(source, options);
+    let (latex, has_latex_delims, swapped) = protected_latex(
+        fences.as_deref().unwrap_or(source),
+        options,
+        syntax.math_latex_delimiters,
+    );
     let (table_masked, table_spans) = mask_table_pipes(&latex, options, syntax.math_single_dollar);
-    if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
+    if fences.is_none() && !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
         return None;
     }
     let latex_owned = latex.into_owned();
@@ -631,7 +637,19 @@ pub(super) fn block_events(
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     scoped_events(text, options, |body, opts| {
-        Parser::new_ext(body, opts).into_offset_iter()
+        let (buffered, direct) = if let Some(masked) = fence_tabs::normalized(body, opts) {
+            let events: Vec<_> = Parser::new_ext(&masked, opts)
+                .into_offset_iter()
+                .map(|(event, range)| (event.into_static(), range))
+                .collect();
+            (events, None)
+        } else {
+            (
+                Vec::new(),
+                Some(Parser::new_ext(body, opts).into_offset_iter()),
+            )
+        };
+        buffered.into_iter().chain(direct.into_iter().flatten())
     })
 }
 
