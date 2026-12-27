@@ -861,6 +861,11 @@ impl Inline {
     }
 }
 
+/// 编辑中的独立井号还没有分隔符。只在显示草稿时识别它，不扩大正式标题前缀的范围。
+pub fn bare_heading_marks(text: &str) -> bool {
+    (1..=6).contains(&text.len()) && text.bytes().all(|b| b == b'#')
+}
+
 /// 手写 ATX 标题确认前仍按正文排版。保留语法、行内样式和组字的原文映射。
 pub fn draft_heading(
     text: &str,
@@ -868,6 +873,10 @@ pub fn draft_heading(
     insert: Option<&str>,
     options: super::ParseOptions,
 ) -> Option<Block> {
+    // 只揭示行内井号仍会沿用标题的段前距。连同外层块一起按正文排版。
+    if bare_heading_marks(text) {
+        return Some(Block::Paragraph(verbatim(text, caret.zip(insert), Some)));
+    }
     let prefix = super::enter::atx_heading_prefix_len(text)?;
     let mut blocks = reveal_blocks_with_options(text, caret, insert, false, options);
     let Block::Heading(_, mut inline) = blocks.pop()? else {

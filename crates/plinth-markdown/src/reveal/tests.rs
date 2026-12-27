@@ -274,6 +274,37 @@ fn table_cells_and_quote_continuations_share_unified_reveal_rules() {
 }
 
 #[test]
+fn bare_heading_marks_keep_source_positions_while_composing() {
+    let opts = crate::ParseOptions::default();
+    for n in 1..=6 {
+        let text = "#".repeat(n);
+        let parsed = crate::parse(&text);
+        assert!(
+            matches!(parsed.blocks.as_slice(), [Block::Heading(level, _)] if *level as usize == n)
+        );
+        assert_eq!(crate::enter::atx_heading_prefix_len(&text), None);
+        let Some(Block::Paragraph(inline)) = draft_heading(&text, Some(1), Some("中"), opts)
+        else {
+            panic!("expected body text for {text:?}");
+        };
+        assert_eq!(inline.text, format!("#中{}", &text[1..]));
+        assert_eq!(inline.char_source_of(0), Some(0));
+        assert_eq!(inline.char_source_of(1), None);
+        assert!(
+            inline
+                .runs()
+                .any(|(r, s)| s.has(Style::PREEDIT) && &inline.text[r] == "中")
+        );
+        for at in 1..n {
+            assert_eq!(inline.char_source_of(at + "中".len()), Some(at));
+        }
+    }
+    for literal in ["", "#字", "######中", "#######", "# ", "#\t", "#\n"] {
+        assert!(!bare_heading_marks(literal), "{literal:?}");
+    }
+}
+
+#[test]
 fn hand_typed_heading_prefix_has_its_own_style_and_source_positions() {
     let opts = crate::ParseOptions::default();
     let text = "### 标题 *斜体*";

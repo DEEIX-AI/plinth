@@ -378,7 +378,13 @@ impl DraftHeading {
         live: Option<&LiveLeaf>,
     ) -> Self {
         use plinth_markdown::Block;
-        let Some(start) = key.draft_heading else {
+        // 重开文件、从「#字」删回「#」时没有手写草稿。此时活动行的原文
+        // 已按正文显示，也要让外层块使用正文间距。既有「# 」仍是标题。
+        let Some(start) = key.draft_heading.or_else(|| {
+            let leaf = live?;
+            (!key.hide_syntax && leaf.prose && !leaf.blank && leaf.leaf.len() <= "######\r\n".len())
+                .then_some(leaf.leaf.start)
+        }) else {
             return Self::default();
         };
         let Some(rope) = input.rope else {
@@ -410,6 +416,9 @@ impl DraftHeading {
         let row =
             std::borrow::Cow::<str>::from(rope.byte_slice(start..rope.line_to_byte(line + 1)));
         let text = row.trim_end_matches(['\r', '\n']);
+        if key.draft_heading.is_none() && !plinth_markdown::reveal::bare_heading_marks(text) {
+            return Self::default();
+        }
         let leaf = live.filter(|l| l.block == i && (start..=start + text.len()).contains(&l.at));
         let caret = leaf.map(|l| l.at - start);
         let preedit = (!input.preedit.is_empty()).then_some(input.preedit);
