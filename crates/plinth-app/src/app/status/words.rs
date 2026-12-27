@@ -14,6 +14,10 @@ type Counted = (Key, usize, usize);
 /// 后台字数统计通道消息：`(显示口径结果, 标准阅读词数)`。
 type WordResult = (Counted, usize);
 
+/// 大文档连续编辑时限制全篇统计的频率，停笔后也会在约定时间统计最终版本。
+const RECOUNT_BYTES: usize = 128 * 1024;
+const RECOUNT_INTERVAL: Duration = Duration::from_millis(120);
+
 /// 字数的缓存和正在进行的计数。
 pub(crate) struct Words {
     /// 最近一次数完的结果。
@@ -22,6 +26,10 @@ pub(crate) struct Words {
     pub(in crate::app) read_done: Option<(DocumentId, u64, usize)>,
     /// 正在数的依据。
     running: Option<Key>,
+    /// 此文档下一次允许全篇统计的时间。只改选区时无需等待。
+    next_full: Option<(DocumentId, Instant)>,
+    /// 有新版本在等待统计时才唤醒事件循环。
+    pending: Option<Instant>,
     /// 当前计数使用的统计口径；变更时清空旧缓存。
     unit: plinth_config::WordCountUnit,
     results: (mpsc::Sender<WordResult>, mpsc::Receiver<WordResult>),
@@ -38,6 +46,8 @@ impl Default for Words {
             done: None,
             read_done: None,
             running: None,
+            next_full: None,
+            pending: None,
             unit: plinth_config::WordCountUnit::default(),
             results: mpsc::channel(),
         }
@@ -66,9 +76,6 @@ impl App {
     /// 设置状态栏和文档统计的字数统计单位并写回配置。
     pub(in crate::app) fn set_word_count_unit(&mut self, unit: plinth_config::WordCountUnit) {
         self.config.ui_word_count_unit = Some(unit);
-        self.status.words.unit = unit;
-        self.status.words.done = None;
-        self.status.words.running = None;
         self.save_config();
         self.track_words();
         self.request_redraw();
@@ -92,16 +99,32 @@ impl App {
 
     /// 每帧绘制之前调用：当前文档的字数过期、又没有在数时交给后台数。
     pub(in crate::app) fn track_words(&mut self) {
+        self.track_words_at(Instant::now());
+    }
+
+    /// 到期时重新读取当前文档、版本和选区。即使停笔后没有重绘也会统计最后一次修改。
+    pub(in crate::app) fn word_count_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.status.words.pending.is_some_and(|at| at <= now) {
+            self.track_words_at(now);
+        }
+        self.status.words.pending
+    }
+
+    pub(in crate::app) fn track_words_at(&mut self, now: Instant) {
         let unit = self.word_count_unit();
         if self.status.words.unit != unit {
-            self.status.words.unit = unit;
-            self.status.words.done = None;
-            self.status.words.running = None;
+            // 同时更换结果通道，避免旧口径的在途结果覆盖当前口径。
+            self.status.words = Words {
+                unit,
+                read_done: self.status.words.read_done,
+                ..Words::default()
+            };
         }
+        self.status.words.pending = None;
         let Some(key) = self.words_key() else {
             return;
         };
-        let words = &self.status.words;
+        let words = &mut self.status.words;
         if words.done.is_some_and(|(k, ..)| k == key) || words.running.is_some() {
             return;
         }
@@ -112,11 +135,26 @@ impl App {
         let known = (words.done)
             .filter(|((id, revision, ..), ..)| (*id, *revision) == (key.0, key.1))
             .map(|(_, total, _)| total);
+        if known.is_none() {
+            // 从上次开始统计时起算。连续输入不会不断延后截止时间。
+            if rope.len_bytes() >= RECOUNT_BYTES {
+                if let Some((id, at)) = words.next_full
+                    && id == key.0
+                    && now < at
+                {
+                    words.pending = Some(at);
+                    return;
+                }
+                words.next_full = Some((key.0, now + RECOUNT_INTERVAL));
+            } else {
+                words.next_full = None;
+            }
+        }
         let known_read = (words.read_done)
             .filter(|(id, revision, _)| (*id, *revision) == (key.0, key.1))
             .map(|(_, _, read_words)| read_words);
-        self.status.words.running = Some(key);
-        let sender = self.status.words.results.0.clone();
+        words.running = Some(key);
+        let sender = words.results.0.clone();
         let md_unit = self.markdown_word_unit();
         self.spawn_then(BackgroundJob::Counted, move || {
             let (_, _, from, to) = key;

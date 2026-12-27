@@ -948,3 +948,64 @@ fn notice_card_and_button_hits_come_from_hitmap() {
     assert_eq!(app.hits.notice.at(card.x - 10.0, cy), None);
     assert!(!app.over_corner_card(card.x - 10.0, cy));
 }
+
+#[test]
+fn large_word_counts_coalesce_edits_and_flush_the_latest_selection() {
+    let dir = sample_folder("word-count-coalescing");
+    let path = dir.join("draft.md");
+    std::fs::write(&path, "Plinth words here.\n".repeat(8000)).unwrap();
+    let mut app = app_with(&path, false);
+    let start = Instant::now();
+    app.track_words_at(start);
+    let (initial, _) = app.word_count().unwrap();
+    assert!(initial > 0);
+    assert_eq!(app.word_count_tick(start), None);
+
+    app.run(Command::Insert("one ".into()));
+    app.track_words_at(start);
+    let until = app.word_count_tick(start).unwrap();
+    assert!(until > start && until <= start + Duration::from_millis(200));
+    app.run(Command::Insert("two ".into()));
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(0, 7);
+    let before = until - Duration::from_millis(1);
+    app.track_words_at(before);
+    assert_eq!(app.word_count_tick(before), Some(until));
+    assert_eq!(app.word_count(), Some((initial, 0)));
+    assert_eq!(app.word_count_tick(until), None);
+    assert_eq!(app.word_count(), Some((initial + 2, 2)));
+    assert_eq!(app.read_word_count(), Some(initial + 2));
+
+    // 同一版本只改选区时立即返回。改统计口径也不用等上一轮计时。
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(0, 3);
+    app.track_words_at(until);
+    assert_eq!(app.word_count(), Some((initial + 2, 1)));
+    app.config.ui_word_count_unit = Some(plinth_config::WordCountUnit::Characters);
+    app.track_words_at(until);
+    assert_eq!(app.word_count().unwrap().1, 3);
+    assert_eq!(app.read_word_count(), Some(initial + 2));
+    assert_eq!(app.word_count_tick(until), None);
+}
+
+#[test]
+fn large_word_counts_do_not_delay_other_tabs_or_small_edits() {
+    let dir = sample_folder("word-count-tabs");
+    let long = dir.join("long.md");
+    let short = dir.join("note.md");
+    std::fs::write(&long, "Plinth words here.\n".repeat(8000)).unwrap();
+    std::fs::write(&short, "short note").unwrap();
+    let mut app = app_with(&long, false);
+    let start = Instant::now();
+    app.track_words_at(start);
+    app.run(Command::Insert("one ".into()));
+    app.track_words_at(start);
+    assert!(app.word_count_tick(start).is_some());
+
+    app.open_path(&short);
+    app.track_words_at(start);
+    assert_eq!(app.word_count_tick(start), None);
+    assert_eq!(app.word_count(), Some((2, 0)));
+    app.run(Command::Insert("one ".into()));
+    app.track_words_at(start);
+    assert_eq!(app.word_count(), Some((3, 0)));
+    assert_eq!(app.word_count_tick(start), None);
+}
