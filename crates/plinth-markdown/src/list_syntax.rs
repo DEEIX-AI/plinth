@@ -153,6 +153,16 @@ impl ParsedListLine<'_> {
         self.marker_end() + self.task.map_or(0, |t| t.len)
     }
 
+    /// 实时输入的起点。列表和任务框只占用一个分隔符，其余空白逐字可编辑。
+    /// 续行的语法缩进仍由 [`Self::content_col`] 决定。
+    pub fn editing_start(&self) -> usize {
+        if self.task.is_some() {
+            self.body_start()
+        } else {
+            self.marker_start + self.bullet.len() + self.gap.len().min(1)
+        }
+    }
+
     /// 列表标记（含尾随空白与可选任务框）在整行中的字节范围。
     pub fn prefix_range(&self) -> Range<usize> {
         self.marker_start..self.body_start()
@@ -169,6 +179,26 @@ impl ParsedListLine<'_> {
             self.task.is_none() && self.rest.trim().is_empty(),
         )
         .saturating_sub(quote_cols)
+    }
+
+    /// 续行中属于此项缩进的字节数。任务框不计入续行，额外输入的空格仍属于正文。
+    pub fn continuation_bytes(&self, line: &str) -> Option<usize> {
+        let (quote, depth) = parse_quote_prefix(line);
+        if depth != self.quote_depth {
+            return None;
+        }
+        let mut col = indent_columns(quote);
+        let target = col + self.content_col();
+        for (i, b) in line[quote.len()..].bytes().enumerate() {
+            if !matches!(b, b' ' | b'\t') {
+                break;
+            }
+            col = advance_column(col, b);
+            if col >= target {
+                return (col == target).then_some(quote.len() + i + 1);
+            }
+        }
+        None
     }
 
     /// 是否为有序列表项。

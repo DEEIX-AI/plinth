@@ -9,7 +9,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
 use pulldown_cmark::{
-    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Tag, TagEnd,
 };
 
 /// 解析时启用的扩展：GFM 的表格、删除线、任务列表、提示块，以及脚注、文首的 YAML 和公式。
@@ -49,6 +49,21 @@ pub use types::{
 /// `>` 会导致栈溢出、进程中止。超过上限的引用、列表、`<details>` 结束时不再嵌套一层，其中的块
 /// 直接放进外层容器，文字仍然显示。依据 Markdown 解析器 markdown-it 的 `maxNesting` 默认值。
 const MAX_NESTING: usize = 100;
+
+impl ListItemMeta {
+    /// 从原文计算列表项的范围与内容哈希。临时空项也使用真实的标记位置。
+    pub fn from_source(source: &str, range: Range<usize>) -> Option<Self> {
+        let start = range.start;
+        let raw = source.get(range)?.trim_end_matches(['\r', '\n']);
+        let mut hash = DefaultHasher::new();
+        raw.hash(&mut hash);
+        Some(Self {
+            range: start..start + raw.len(),
+            hash: hash.finish(),
+            plain_line: incremental::plain_list_content(raw).is_some(),
+        })
+    }
+}
 
 /// 编辑器核心 · Markdown 解析入口：从原文构建块、行内样式和源码位置映射。
 /// 映射供点击、选区和结构编辑回到原文使用；解析结果不作为保存时的文本来源。
@@ -126,7 +141,7 @@ pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
 }
 
 pub(crate) use math_source::source_events;
-pub use math_source::source_events_with;
+pub use math_source::{body_events_with, source_events_with};
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -141,26 +156,24 @@ pub struct CodeFence<'a> {
 /// Find fenced code using the same block syntax as the preview.
 pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
     let mut fence: Option<CodeFence<'_>> = None;
-    Parser::new_ext(text, options())
-        .into_offset_iter()
-        .filter_map(move |(event, range)| match event {
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
-                fence = Some(CodeFence {
-                    source: range,
-                    info,
-                    content: None,
-                });
-                None
+    math_source::block_events(text, options()).filter_map(move |(event, range)| match event {
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+            fence = Some(CodeFence {
+                source: range,
+                info,
+                content: None,
+            });
+            None
+        }
+        Event::Text(_) => {
+            if let Some(fence) = &mut fence {
+                fence.content.get_or_insert(range).end = range.end;
             }
-            Event::Text(_) => {
-                if let Some(fence) = &mut fence {
-                    fence.content.get_or_insert(range).end = range.end;
-                }
-                None
-            }
-            Event::End(TagEnd::CodeBlock) => fence.take(),
-            _ => None,
-        })
+            None
+        }
+        Event::End(TagEnd::CodeBlock) => fence.take(),
+        _ => None,
+    })
 }
 
 /// 正在收集行内文字的块。
@@ -501,7 +514,111 @@ impl Builder<'_> {
             .then(|| end - marks.len()..end)
     }
 
-    fn push_block(&mut self, block: Block) {
+    fn prepend_spaces(inline: &mut Inline, at: usize, text: &str) {
+        Self::prepend_prefix(inline, at, text, Style::default());
+    }
+
+    fn prepend_prefix(inline: &mut Inline, at: usize, text: &str, style: Style) {
+        let len = text.len();
+        let mut shown = Inline::default();
+        shown.push(text, style);
+        shown.map.push(0, at, len);
+        for (range, style) in inline.runs() {
+            shown.push(&inline.text[range], style);
+        }
+        for (offset, source, size) in inline.map.iter_spans() {
+            shown.map.push(len + offset, source, size);
+        }
+        inline.text = shown.text;
+        inline.runs = shown.runs;
+        inline.map = shown.map;
+    }
+
+    /// 仅补回首行被标记或缩进语法吃掉的空格。后续段落、独立代码块和续行
+    /// 仍由原解析器决定缩进。这里的映射尚未转成相对顶层块的偏移。
+    fn show_marker_spaces(&self, block: &mut Block, range: &mut Range<usize>) -> bool {
+        if let Block::Heading(_, inline) = block {
+            let raw = &self.source[range.clone()];
+            if let Some(prefix) = enter::atx_heading_prefix_len(raw) {
+                let tail = &raw[prefix..];
+                let spaces = tail.len() - tail.trim_start_matches([' ', '\t']).len();
+                if spaces > 0 {
+                    Self::prepend_spaces(inline, range.start + prefix, &tail[..spaces]);
+                }
+            }
+            return true;
+        }
+        // 引用只消费 > 后的一个分隔符。保留正文前 1–3 格的原文位置，
+        // 使隐藏标记与显露标记两种模式下的首个可见光标一致。
+        if let Block::Paragraph(inline) = block
+            && self.stack.iter().all(|c| matches!(c, Container::Quote(..)))
+            && range.start < range.end
+        {
+            let row = self.source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let raw = &self.source[row..range.end];
+            let at = row + list_syntax::parse_quote_prefix(raw).0.len();
+            let body = &self.source[at..range.end];
+            let spaces = body.len() - body.trim_start_matches(' ').len();
+            if (1..=3).contains(&spaces)
+                && at <= range.start
+                && range.start <= at + spaces
+                && inline.map.first().is_some_and(|first| first >= at + spaces)
+            {
+                Self::prepend_spaces(inline, at, &body[..spaces]);
+                range.start = at;
+            }
+            return true;
+        }
+        let Some(Container::Item(start, _, blocks)) = self.stack.last() else {
+            return false;
+        };
+        if !blocks.is_empty() {
+            return false;
+        }
+        let line = self.source[*start..].lines().next().unwrap_or_default();
+        let Some(list) = list_syntax::parse_list_line(line) else {
+            return false;
+        };
+        let body = list.editing_start();
+        let text = &line[body..];
+        if !text.starts_with(' ') {
+            return false;
+        }
+        let at = start + body;
+        let end = start + line.len();
+        match block {
+            Block::Paragraph(inline) => {
+                let Some(first) = inline
+                    .map
+                    .first()
+                    .filter(|pos| (at + 1..=end).contains(pos))
+                else {
+                    return false;
+                };
+                let len = (first - at).min(text.len() - text.trim_start_matches(' ').len());
+                Self::prepend_spaces(inline, at, &text[..len]);
+                range.start = at;
+            }
+            Block::Code {
+                fence: None,
+                text: code,
+                map,
+                ..
+            } if !code.contains('\n')
+                && map.source(0).is_some_and(|pos| (at..end).contains(&pos)) =>
+            {
+                let mut inline = Inline::default();
+                inline.push(text, Style::default());
+                inline.map.push(0, at, text.len());
+                *range = at..end;
+                *block = Block::Paragraph(inline);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn push_block(&mut self, mut block: Block) {
         let table = matches!(block, Block::Table(..));
         let leaf = match block {
             Block::Paragraph(_) | Block::Heading(..) => self.leaf.clone().map(|r| (r, true)),
@@ -510,7 +627,10 @@ impl Builder<'_> {
             }
             _ => None,
         };
-        if let Some((range, prose)) = leaf.filter(|_| !self.in_html) {
+        if let Some((mut range, prose)) = leaf.filter(|_| !self.in_html) {
+            let prose = (self.options.show_marker_spaces
+                && self.show_marker_spaces(&mut block, &mut range))
+                || prose;
             self.leaves.push(LeafRange {
                 range,
                 prose,
@@ -587,7 +707,7 @@ impl Builder<'_> {
             }
             self.leaf = None;
             let item = Item {
-                meta: None,
+                meta: ListItemMeta::from_source(self.source, at - trimmed.len()..at),
                 task: None,
                 task_source: 0,
                 blocks: vec![Block::Paragraph(empty_inline)],
@@ -689,7 +809,11 @@ impl Builder<'_> {
                     if inline.map.is_empty()
                         && let Some(range) = &self.leaf
                     {
-                        inline.source = range.start;
+                        // 没有字形时，点击使用这个锚点。空标题的可写起点在
+                        // 井号与必需分隔符之后，不能让首个按键插在井号之前。
+                        let skip =
+                            enter::atx_heading_prefix_len(&self.source[range.clone()]).unwrap_or(0);
+                        inline.source = range.start + skip;
                     }
                     self.push_block(Block::Heading(level, inline));
                 }
@@ -983,16 +1107,7 @@ impl Builder<'_> {
                     && let Some(Container::List(_, items)) = self.stack.last_mut()
                 {
                     let range = item_start..self.end;
-                    let meta = self.source.get(range.clone()).map(|raw| {
-                        let raw = raw.trim_end_matches(['\r', '\n']);
-                        let mut hash = DefaultHasher::new();
-                        raw.hash(&mut hash);
-                        ListItemMeta {
-                            range: range.start..range.start + raw.len(),
-                            hash: hash.finish(),
-                            plain_line: incremental::plain_list_content(raw).is_some(),
-                        }
-                    });
+                    let meta = ListItemMeta::from_source(self.source, range);
                     let blank_lines_before = match (
                         items.last().and_then(|prev| prev.meta.as_ref()),
                         meta.as_ref(),

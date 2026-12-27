@@ -311,8 +311,16 @@ impl App {
 
     pub(crate) fn markdown_parse_options(&self) -> markdown::ParseOptions {
         markdown::ParseOptions {
+            show_marker_spaces: !self.markdown_strict_mode_on(),
+            ..self.markdown_export_options()
+        }
+    }
+
+    pub(crate) fn markdown_export_options(&self) -> markdown::ParseOptions {
+        markdown::ParseOptions {
             preserve_line_breaks: self.markdown_preserve_line_breaks(),
             strict_mode: self.markdown_strict_mode_on(),
+            show_marker_spaces: false,
             highlight: self.markdown_ext_highlight_on(),
             super_sub: self.markdown_ext_super_sub_on(),
             wiki_links: self.markdown_ext_wiki_links_on(),
@@ -648,8 +656,16 @@ impl App {
             md.commit_reparse(revision);
             return true;
         }
-        let first_small =
-            md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES;
+        // 空笔记没有可供增量替换的正文块。首个短输入沿用首屏同步解析，
+        // 避免空文档的一次慢解析让首帧仍显示空白。大段粘贴仍走原预算。
+        let first_small = match md.session.parsed.as_deref() {
+            None => md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES,
+            Some(previous) => {
+                previous.blocks.is_empty()
+                    && previous.len <= LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
+                    && bytes <= LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
+            }
+        };
         if bytes > INLINE_PARSE_BYTES || (!first_small && md.cost.is_none_or(|c| c > INLINE_PARSE))
         {
             return false;

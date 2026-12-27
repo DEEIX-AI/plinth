@@ -806,3 +806,49 @@ fn disabled_callouts_preserve_the_marker_in_the_source_and_in_html() {
         assert!(html.contains("[!NOTE]"), "{html}");
     }
 }
+
+#[test]
+fn body_rules_after_a_header_are_exported_as_markdown_content() {
+    let theme = sample_theme();
+    let style = RichStyle {
+        fg: theme.fg,
+        muted: theme.muted,
+        accent: theme.accent,
+        code_bg: theme.code_bg,
+        quote_bg: theme.quote_bg,
+        border: theme.border,
+        body_font: theme.body_font,
+        code_font: theme.code_font,
+    };
+    for prefix in ["", "\n引言\n\n"] {
+        let src =
+            format!("---\ntitle: 文件属性\n---\n{prefix}---\ntitle: 正文中的键值对\n\n---\n尾声");
+        let (title, events) = super::html::document_events(&src, Default::default());
+        assert_eq!(title.as_deref(), Some("文件属性"));
+        let mut html = String::new();
+        pulldown_cmark::html::push_html(&mut html, events);
+        let (plain, rich) = render_rich_html(&src, &style);
+        for output in [&html, &rich, &plain] {
+            assert!(output.contains("正文中的键值对"), "{output}");
+            assert!(!output.contains("文件属性"));
+        }
+        assert_eq!(html.matches("<hr").count(), 2, "{html}");
+    }
+}
+
+#[test]
+fn body_rules_opened_with_a_blank_line_keep_fields_in_the_body() {
+    for nl in ["\n", "\r\n"] {
+        for gap in ["", "  ", "\t"] {
+            let src = format!("---\n{gap}\ntitle: 普通文字\n\n---\n\n收尾").replace('\n', nl);
+            let (title, events) = super::html::document_events(&src, Default::default());
+            assert!(title.is_none());
+            let mut html = String::new();
+            pulldown_cmark::html::push_html(&mut html, events);
+            assert!(html.contains("title: 普通文字"));
+            assert_eq!(html.matches("<hr").count(), 2);
+            assert_eq!(super::split_front_matter(&src).1, src);
+            assert!(crate::markdown::parse(&src).properties.is_none());
+        }
+    }
+}

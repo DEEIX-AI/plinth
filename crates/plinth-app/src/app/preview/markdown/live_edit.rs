@@ -11,6 +11,54 @@ use plinth_richtext::{
 
 use crate::app::App;
 
+/// 只收回上次回车自动补出的引用空行。文件中原有的同形空行没有此记录。
+pub(super) struct QuoteGap {
+    doc: plinth_editor::DocumentId,
+    version: u64,
+    start: CharOffset,
+    caret: CharOffset,
+}
+
+impl QuoteGap {
+    fn inserted(plan: &EnterPlan) -> Option<CharOffset> {
+        use plinth_preview::markdown::line_prefix::quote_prefix_bytes;
+        let (before, prefix) = plan.text.rsplit_once('\n')?;
+        let before = before.trim_end_matches('\r');
+        let marker = prefix.trim_end();
+        if marker.is_empty()
+            || quote_prefix_bytes(prefix, usize::MAX) != prefix.len()
+            || before.rsplit('\n').next()? != marker
+            || plan.replace.start.0 + plan.text.chars().count() != plan.caret.0
+        {
+            return None;
+        }
+        // 续写时插入「换行 > 换行 > 」，退一层时插入「> 换行 > 」。
+        let offset = before.rfind('\n').map_or(0, |i| i + 1);
+        Some(CharOffset(
+            plan.replace.start.0 + before[..offset].chars().count(),
+        ))
+    }
+
+    fn reuse(&self, doc: &plinth_editor::Document, plan: &mut EnterPlan) {
+        if self.doc != doc.id
+            || self.version != doc.history.version()
+            || doc.selection != Selection::point(self.caret.0)
+            || plan.replace.end != self.caret
+            || plan.replace.start >= self.caret
+            || self.start >= plan.replace.start
+            || plan.remove_before.is_some()
+        {
+            return;
+        }
+        let gap = plan.replace.start.0 - self.start.0;
+        plan.replace.start = self.start;
+        plan.caret.0 -= gap;
+        for start in &mut plan.paragraph_starts {
+            start.0 -= gap;
+        }
+    }
+}
+
 #[derive(Default)]
 struct EditEffects<'a> {
     paragraph_starts: &'a [CharOffset],
@@ -26,6 +74,7 @@ impl App {
         steps: [Transaction; N],
         effects: EditEffects<'_>,
     ) -> bool {
+        let draft = self.heading_before_edit(None);
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
@@ -57,7 +106,11 @@ impl App {
                 );
             }
         }
-        if doc.text().line_count() != lines {
+        let relayout = doc.text().line_count() != lines;
+        if changed {
+            self.heading_after_edit(draft);
+        }
+        if relayout {
             self.relayout();
         }
         self.ensure_caret_visible();
@@ -130,10 +183,21 @@ impl App {
         let Some(tx) = doc.transaction_with_range(
             &Command::Paste(text),
             self.editor.active_tab_width(),
-            range,
+            range.clone(),
         ) else {
             return false;
         };
+        // 空有序项被多项替换时，复用选区替换的重编逻辑。输入已按文档行尾归一化，
+        // 插入与后续编号只占一个撤销步骤，光标停在粘贴内容末尾。
+        if doc.selection.is_empty()
+            && let [change] = tx.changes.as_slice()
+            && plinth_preview::markdown::list_syntax::parse_list_line(&change.removed)
+                .is_some_and(|m| m.is_ordered() && m.rest.is_empty())
+            && let Some(renumbered) =
+                self.plan_markdown_selection_replace(doc, range, &change.inserted)
+        {
+            return self.commit_live_transaction(renumbered, false);
+        }
         self.commit_live_transaction(tx, false)
     }
 
@@ -189,6 +253,11 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
+        if let Some(gap) = &self.preview.markdown.quote_gap {
+            gap.reuse(doc, &mut plan);
+        }
+        let inserted = QuoteGap::inserted(&plan);
+        let caret = plan.caret;
         if !doc.fits_edit(plan.replace.start.0, plan.replace.end.0)
             || plan
                 .remove_before
@@ -209,6 +278,14 @@ impl App {
                 slide: table_changed,
             },
         ) {
+            if let (Some(start), Some(doc)) = (inserted, self.editor.active()) {
+                self.preview.markdown.quote_gap = Some(QuoteGap {
+                    doc: doc.id,
+                    version: doc.history.version(),
+                    start,
+                    caret,
+                });
+            }
             self.finish_live_edit();
         }
         true
@@ -227,6 +304,8 @@ impl App {
         if rule.raw.changes.is_empty() {
             return false;
         }
+        let fullwidth_task = matches!(rule.transform.changes.as_slice(), [change]
+            if change.removed == "【 】 " && change.inserted == "[ ] ");
         if self.commit_live(
             [rule.raw, rule.transform],
             EditEffects {
@@ -234,6 +313,9 @@ impl App {
                 ..Default::default()
             },
         ) {
+            if fullwidth_task {
+                self.confirm_fullwidth_task();
+            }
             self.finish_live_edit();
         }
         true
@@ -257,6 +339,19 @@ impl App {
             }
             KeyPlan::Enter(plan) => {
                 self.apply_enter_plan(plan);
+            }
+            KeyPlan::NestEmpty { plan, restore } => {
+                if self.apply_edit_plan(plan, false) {
+                    self.finish_live_edit();
+                    if let Some(doc) = self.editor.active() {
+                        self.preview.markdown.session.live.remember_nested_empty(
+                            doc.id,
+                            doc.revision,
+                            doc.selection,
+                            restore,
+                        );
+                    }
+                }
             }
             KeyPlan::Edit(plan) => {
                 if self.apply_edit_plan(plan, false) {
@@ -293,7 +388,7 @@ impl App {
                 }
             }
             KeyPlan::Inline(plan) => self.apply_inline_plan(plan),
-            KeyPlan::Pair(tx) => {
+            KeyPlan::Pair(tx) | KeyPlan::Indent(tx) => {
                 if self.commit_live_transaction(tx, false) {
                     self.finish_live_edit();
                 }
@@ -312,5 +407,34 @@ impl App {
             }
         }
         true
+    }
+}
+
+impl App {
+    /// 只有从普通文字打成横线时才沿用正文高度。编辑已有横线不改变它的占位。
+    pub(in crate::app) fn typing_rule(&self, command: &Command) -> bool {
+        use plinth_preview::markdown::list_syntax::is_thematic_break;
+        let mark = matches!(command, Command::Insert(s) if matches!(s.as_str(), "-" | "*" | "_"));
+        if !mark && !matches!(command, Command::Backspace { .. }) {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !self.markdown_live() || !doc.selection.is_empty() || doc.has_cursors() {
+            return false;
+        }
+        let head = doc.selection.head;
+        if self.preview.markdown.typed_rule == Some((doc.id, doc.revision, head)) {
+            return true;
+        }
+        if !mark {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let line = std::borrow::Cow::<str>::from(rope.line(rope.char_to_line(head)));
+        !is_thematic_break(line.trim_start_matches([' ', '\t', '>']))
     }
 }

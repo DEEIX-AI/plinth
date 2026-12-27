@@ -83,7 +83,7 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Left => Align::None,
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
-            keep_spaces,
+            keep_spaces: keep_spaces || inline.text.starts_with([' ', '\t']),
             first_line_indent: 0.0,
             direction: self.text_direction,
             flush_leading_code: false,
@@ -505,25 +505,24 @@ impl Cx<'_, '_> {
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
         let previous_state = self.raw.as_mut().map(|raw| {
-            let previous = (raw.blank_quote_x, raw.in_callout);
+            let previous = (raw.blank_quote, raw.in_callout);
             raw.quote_depth += 1;
             if alert.is_some() {
                 raw.in_callout = true;
             }
-            if raw
-                .active_quote_blank()
-                .is_some_and(|(_, _, depth)| depth == raw.quote_depth)
+            if let Some((_, prefix, depth)) = raw.active_quote_blank()
+                && depth == raw.quote_depth
             {
-                raw.blank_quote_x = Some(inner);
+                raw.blank_quote = Some((prefix, inner));
             }
             previous
         });
         let flow = self.blocks(blocks, inner, top, room, env, out);
-        if let (Some((previous_x, previous_callout)), Some(raw)) =
+        if let (Some((previous_blank, previous_callout)), Some(raw)) =
             (previous_state, self.raw.as_mut())
         {
             raw.quote_depth -= 1;
-            raw.blank_quote_x = previous_x;
+            raw.blank_quote = previous_blank;
             raw.in_callout = previous_callout;
         }
         let height = top + flow.height + pad_y - y;
@@ -921,7 +920,9 @@ impl Cx<'_, '_> {
             0.0
         };
         Para {
-            keep_spaces,
+            // 列表首行可能只有用户输入的空格，或在加粗等样式前单独成段。
+            // 移走光标后仍要保留这段文字的源码命中位置。
+            keep_spaces: keep_spaces || (env.in_list && inline.text.starts_with(' ')),
             first_line_indent: indent,
             flush_leading_code: env.allow_first_line_indent && env.depth == 0,
             ..self.body_para(env)

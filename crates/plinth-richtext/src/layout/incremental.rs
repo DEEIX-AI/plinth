@@ -109,7 +109,14 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(input.rope, input.preedit, live, parsed, key.hide_syntax);
+            let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+            let raw = build_live_raw(
+                input.rope,
+                input.preedit,
+                live.filter(|l| !draft.at(l.block)),
+                parsed,
+                key.hide_syntax,
+            );
             let table_widths = input.table_widths;
             let rope = input.rope;
             prepare_memo(input.memo, key);
@@ -140,6 +147,7 @@ impl Laid {
                     } else {
                         &parsed.blocks[i]
                     };
+                    let block = draft.block(i, block);
                     cx.repeat = if block_has_toggle(block) {
                         let h = parsed.hashes[i];
                         parsed.hashes[..i].iter().filter(|&&x| x == h).count() as u32
@@ -363,11 +371,12 @@ impl Laid {
             }
         }
 
+        let draft = super::types::DraftHeading::new(self.key, &input, parsed, live);
         let live_key = live.map(|l| l.key(input.preedit));
         let raw = build_live_raw(
             input.rope,
             input.preedit,
-            live,
+            live.filter(|l| !draft.at(l.block)),
             parsed,
             self.key.hide_syntax,
         );
@@ -417,7 +426,7 @@ impl Laid {
             let base_hash = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
                 plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(parsed.hashes[0], panel), h))
             } else {
-                block_layout_hash(parsed.hashes[i], custom_widths, continued)
+                block_layout_hash(draft.hash(i, parsed.hashes[i]), custom_widths, continued)
             };
             let repeat = if block_has_toggle(eff_block) {
                 *repeats
@@ -493,7 +502,13 @@ impl Laid {
             } else {
                 &parsed.blocks[k]
             };
-            themed_margins(b, self.key.base, self.key.paragraph_gap, false, input.style)
+            themed_margins(
+                draft.block(k, b),
+                self.key.base,
+                self.key.paragraph_gap,
+                false,
+                input.style,
+            )
         };
         // 长文普通段落只在高度不变时原位更新。挂件、折叠和结构块沿用原有校验。
         let long_paragraph_edit = self.near.is_some()
@@ -629,8 +644,8 @@ impl Laid {
             }
             if patched_in_place.is_none() {
                 for &i in &dirty {
-                    let block = &parsed.blocks[i];
-                    let base_hash = parsed.hashes[i];
+                    let block = draft.block(i, &parsed.blocks[i]);
+                    let base_hash = draft.hash(i, parsed.hashes[i]);
                     let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     let continued = self.blanks.continuations.connects(i);
                     let env = Env {

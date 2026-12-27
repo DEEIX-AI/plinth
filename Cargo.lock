@@ -2647,6 +2647,7 @@ dependencies = [
  "plinth-theme",
  "unicode-bidi",
  "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

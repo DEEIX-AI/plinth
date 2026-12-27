@@ -3,13 +3,14 @@
 //! 片段坐标仅用于找行，绝不作为文档中的编辑偏移。
 
 use super::{Action, Edit, LOOKBACK, Plan, depth, list_continuation, parse};
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Tag};
 use std::ops::Range;
 
 #[derive(Debug, PartialEq)]
 enum Position {
     EmptyItem,
     FirstParagraph,
+    IndentedCode,
     Body,
 }
 
@@ -42,7 +43,8 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     let mut owner = None;
     let mut enclosing_item = None;
     let mut paragraph = None;
-    for (event, range) in Parser::new_ext(&source, crate::options()).into_offset_iter() {
+    let mut indented = false;
+    for (event, range) in crate::math_source::block_events(&source, crate::options()) {
         let Event::Start(tag) = event else { continue };
         match tag {
             // 同级项只在当前列表有效。首个子项还没有同级项，退格时回到直接父项的正文列。
@@ -55,6 +57,11 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
                 sibling = Some(range);
             }
             Tag::Paragraph if range.contains(&probe) => paragraph = Some(range.start),
+            Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Indented)
+                if range.contains(&probe) && range.start >= start && separated =>
+            {
+                indented = true;
+            }
             Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Table(_) | Tag::Heading { .. }
                 if range.contains(&probe) =>
             {
@@ -75,7 +82,9 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
         let body = paragraph.is_some_and(|p| source[item..p].contains('\n'));
         (
             item,
-            if body {
+            if indented {
+                Position::IndentedCode
+            } else if body {
                 Position::Body
             } else {
                 Position::FirstParagraph
@@ -83,7 +92,8 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
         )
     };
     let line = source[..anchor].rfind('\n').map_or(0, |i| i + 1);
-    let parent = parse(source[line..].lines().next()?);
+    let parent_line = source[line..].lines().next()?;
+    let parent = parse(parent_line);
     let marker = parent.marker.as_ref()?;
     if depth(parent.quote) != depth(current.quote)
         || anchor != line + parent.quote.len() + parent.indent.len()
@@ -92,10 +102,12 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
         return None;
     }
     let body = format!("{}{}", parent.quote, list_continuation(&parent));
-    // 不接管缩进不足的惰性续行、缩进代码和非列表的空白行。
+    // 正文允许在父项内容列后继续输入空格。不要把这些空格带到下一段，
+    // 也不要把缩进不足的惰性续行或用户尚未填字的额外缩进当作段首。
     if position != Position::EmptyItem {
-        let prefix = &before[..before.len() - current.rest.trim_start_matches([' ', '\t']).len()];
-        if super::indent_columns(prefix) != super::indent_columns(&body) {
+        let marker = crate::list_syntax::parse_list_line(parent_line)?;
+        let end = marker.continuation_bytes(before)?;
+        if before.len() > end && before[end..].trim().is_empty() {
             return None;
         }
     }
@@ -125,6 +137,9 @@ pub(super) fn enter<'a>(
             },
             Action::ListItem,
         ));
+    }
+    if ctx.position == Position::IndentedCode {
+        return None;
     }
     if ctx.position == Position::FirstParagraph {
         return Some(Plan::new(
@@ -158,4 +173,25 @@ pub fn item_paragraph<'a>(before: &str, above: impl Iterator<Item = &'a str>) ->
 /// 仅收回从上一段分隔出来且仍为空白的项内正文。
 pub fn empty_item_paragraph<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> bool {
     context(before, above).is_some_and(|ctx| ctx.position == Position::Body && ctx.separated)
+}
+
+/// 粘贴还要承接显式硬换行。仅有空格的普通行不能据此认作项内段落。
+pub fn item_paste_line<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> bool {
+    let mut above = above.peekable();
+    let hard_break = above
+        .peek()
+        .is_some_and(|line| line.ends_with("  ") && !line.trim().is_empty());
+    context(before, above).is_some_and(|ctx| {
+        (ctx.position == Position::Body && ctx.separated)
+            || (hard_break && matches!(ctx.position, Position::FirstParagraph | Position::Body))
+    })
+}
+
+/// 独立缩进代码的首行仍由实时输入处理。只返回父项前缀，不改变代码本身的缩进。
+pub fn indented_item_margin<'a>(
+    before: &str,
+    above: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let ctx = context(before, above)?;
+    (ctx.position == Position::IndentedCode).then_some(ctx.body)
 }

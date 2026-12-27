@@ -9,6 +9,8 @@ pub struct ParseOptions {
     pub preserve_line_breaks: bool,
     /// 严格 `CommonMark` / GFM 模式：关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(...\)`/`\[...\]`。
     pub strict_mode: bool,
+    /// 编辑器预览将列表首行及标题分隔符后的额外空白显示为正文。导出和严格模式遵循原语法。
+    pub show_marker_spaces: bool,
     /// 是否启用 `==高亮==` 扩展语法。
     pub highlight: bool,
     /// 是否启用 `^上标^` 与 `~下标~` 扩展语法。
@@ -40,6 +42,7 @@ impl Default for ParseOptions {
         Self {
             preserve_line_breaks: false,
             strict_mode: false,
+            show_marker_spaces: false,
             highlight: true,
             super_sub: true,
             wiki_links: true,
@@ -62,6 +65,7 @@ impl ParseOptions {
         Self {
             preserve_line_breaks,
             strict_mode: false,
+            show_marker_spaces: false,
             highlight: true,
             super_sub: true,
             wiki_links: true,
@@ -83,6 +87,7 @@ impl ParseOptions {
             Self {
                 preserve_line_breaks: self.preserve_line_breaks,
                 strict_mode: true,
+                show_marker_spaces: false,
                 highlight: false,
                 super_sub: false,
                 wiki_links: false,
@@ -132,6 +137,108 @@ impl ParseOptions {
 mod tests {
     use super::ParseOptions;
     use crate::{Block, Style, parse_with_options};
+
+    #[test]
+    fn heading_spaces_use_the_original_offsets_in_preview_only() {
+        let preview = ParseOptions {
+            show_marker_spaces: true,
+            ..Default::default()
+        };
+        for gap in ["   ", "\t\t", " \t "] {
+            let source = format!("## {gap}**标题** ##");
+            for (options, extra) in [
+                (preview, gap),
+                (
+                    ParseOptions {
+                        strict_mode: true,
+                        ..preview
+                    },
+                    "",
+                ),
+                (ParseOptions::default(), ""),
+            ] {
+                let doc = parse_with_options(&source, options);
+                let Block::Heading(2, inline) = &doc.blocks[0] else {
+                    panic!("{source:?}")
+                };
+                assert_eq!(inline.text, format!("{extra}标题"));
+                for at in 0..extra.len() {
+                    assert_eq!(inline.char_source_of(at), Some(3 + at));
+                }
+                assert_eq!(inline.char_source_of(extra.len()), source.find("标题"));
+                assert!(
+                    inline
+                        .runs()
+                        .any(|(r, style)| r.contains(&extra.len()) && style.has(Style::STRONG))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn list_spaces_keep_inline_styles_and_source_positions() {
+        let options = ParseOptions {
+            show_marker_spaces: true,
+            ..Default::default()
+        };
+        for (source, expected) in [
+            ("-    **正文**", "   正文"),
+            ("-         正文", "        正文"),
+            ("- [ ]    正文", "   正文"),
+            ("-    ", "   "),
+        ] {
+            let doc = parse_with_options(source, options);
+            let Block::List(_, items) = &doc.blocks[0] else {
+                panic!("{source:?}")
+            };
+            let Block::Paragraph(line) = &items[0].blocks[0] else {
+                panic!("{source:?}")
+            };
+            assert_eq!(line.text, expected, "{source:?}");
+            let first = if source.contains("[ ]") { 6 } else { 2 };
+            for i in 0..expected.bytes().take_while(|&b| b == b' ').count() {
+                assert_eq!(line.char_source_of(i), Some(first + i));
+            }
+            if let Some(at) = expected.find("正文") {
+                assert_eq!(line.char_source_of(at), source.find("正文"));
+                assert_eq!(
+                    line.runs()
+                        .any(|(r, style)| r.contains(&at) && style.has(Style::STRONG)),
+                    source.contains("**")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn list_spaces_leave_code_and_strict_parsing_intact() {
+        let preview = ParseOptions {
+            show_marker_spaces: true,
+            ..Default::default()
+        };
+        for (source, options) in [
+            ("- 正文\n\n      代码", preview),
+            ("-     第一行\n      下一行", preview),
+            ("-   ```rust\n    let n = 1;\n    ```", preview),
+            (
+                "-     代码",
+                ParseOptions {
+                    strict_mode: true,
+                    ..preview
+                },
+            ),
+            ("-     代码", ParseOptions::default()),
+        ] {
+            let doc = parse_with_options(source, options);
+            let Block::List(_, items) = &doc.blocks[0] else {
+                panic!("{source:?}")
+            };
+            assert!(
+                matches!(items[0].blocks.last(), Some(Block::Code { .. })),
+                "{source:?}"
+            );
+        }
+    }
 
     #[test]
     fn compact_scripts_keep_literal_code_and_respect_settings() {

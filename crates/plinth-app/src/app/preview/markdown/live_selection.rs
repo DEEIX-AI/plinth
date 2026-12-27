@@ -33,7 +33,16 @@ impl App {
                 .layout_caret_for(doc.id, doc.revision)?;
             return self.live_leaf_at(at);
         }
-        let leaf = self.live_leaf_at(caret);
+        let mut leaf = self.live_leaf_at(caret);
+        if let Some(typed) = preview.typed_rule {
+            if !selecting && typed == (doc.id, doc.revision, doc.selection.head) {
+                if let Some(l) = &mut leaf {
+                    l.typing_rule = true;
+                }
+            } else {
+                self.preview.markdown.typed_rule = None;
+            }
+        }
         if !selecting {
             if leaf.is_some() {
                 self.preview
@@ -247,6 +256,7 @@ impl App {
             target.selection = clamped;
             target.position = pos;
         }
+        self.confirm_heading_on_click(source);
         let upstream = image.is_none() && count == 1 && self.live_row_affinity(source, y);
 
         let Some(doc) = self.editor.active_mut() else {

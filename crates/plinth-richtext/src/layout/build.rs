@@ -264,10 +264,11 @@ impl Laid {
             && (live_on_blank_gap(parsed, live)
                 || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
+        let draft = super::types::DraftHeading::new(key, &input, parsed, live);
         let raw = build_live_raw(
             rope,
             preedit,
-            live.filter(|l| {
+            live.filter(|l| !draft.at(l.block)).filter(|l| {
                 !on_gap
                     || matches!(
                         parsed.blocks.get(l.block),
@@ -497,6 +498,8 @@ impl Laid {
                 blocks.push((0, Arc::clone(empty)));
                 continue;
             }
+            let block = draft.block(i, block);
+            let hash = draft.hash(i, hash);
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
             let continued = continuations.connects(i);
             let env = Env {
@@ -683,6 +686,12 @@ impl Laid {
             }
         }
         drop(block_rows);
+        if checked
+            && editable
+            && let Some(rope) = rope
+        {
+            blanks.align_list_rows(parsed, rope, &mut cx);
+        }
         blanks.continuations = continuations;
         // 全空文档没有解析块，首行仍是一个可编辑的正文位置。
         if let (Some(_), Some(rope)) = (&empty, rope) {

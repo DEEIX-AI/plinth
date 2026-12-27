@@ -492,7 +492,7 @@ pub fn document_events(
     let (title, body) = split_front_matter(source);
     let options = options.effective();
     let events =
-        crate::markdown::source_events_with(body, options).map(move |(event, _)| match event {
+        crate::markdown::body_events_with(body, options).map(move |(event, _)| match event {
             Event::SoftBreak if options.preserve_line_breaks => Event::HardBreak,
             other => other,
         });

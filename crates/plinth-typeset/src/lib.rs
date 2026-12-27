@@ -1037,6 +1037,8 @@ pub struct Cx<'a, 'f> {
     pub preedit: bool,
     /// 代码块是否在左侧显示从 1 起的行号。
     pub line_numbers: bool,
+    /// 代码行中真实制表符的显示列宽，沿用文档的制表位。
+    pub code_tab_width: usize,
     /// mermaid 图的高度上限（逻辑像素），不限时为无穷大。
     pub tall: f32,
     /// Whether wide elements can scroll independently in this view.
@@ -1372,6 +1374,7 @@ impl Cx<'_, '_> {
             } => {
                 let lead = self.leading_quote_blanks(&leading_blanks, x, y, env, out);
                 let raw = self.raw.take();
+                let previous = std::mem::replace(&mut out.revealing, true);
                 let mut body = self.block_sequence(
                     &blocks,
                     x,
@@ -1384,6 +1387,7 @@ impl Cx<'_, '_> {
                         caret,
                     },
                 );
+                out.revealing = previous;
                 self.raw = raw;
                 body.height += lead.height;
                 body.first_baseline = lead.first_baseline.or(body.first_baseline);
@@ -1430,7 +1434,7 @@ impl Cx<'_, '_> {
                 {
                     flow
                 } else {
-                    let para = self.paragraph_para(inline, env, false);
+                    let para = self.paragraph_para(inline, env, out.revealing);
                     self.flow(inline, x, y, width, para, &mut out.items)
                 }
             }
@@ -1643,7 +1647,7 @@ impl Cx<'_, '_> {
     }
 
     /// 计算列表内容缩进；有序列表会为最大序号预留足够宽度，避免零填充或等宽序号被左裁剪。
-    pub(crate) fn list_indent(&mut self, start: Option<u64>, len: usize) -> f32 {
+    pub fn list_indent(&mut self, start: Option<u64>, len: usize) -> f32 {
         let base_indent = base_list_indent(self.base, self.style);
         let Some(first) = start else {
             return base_indent;
@@ -1678,20 +1682,39 @@ impl Cx<'_, '_> {
         };
         let was_done = self.raw.as_ref().is_some_and(|r| r.done);
         // 记号之后没有空格的空项：记号按文字排在列表的左边缘，不画圆点和序号。
-        let (item_x, item_room) = if item.bare {
+        let bare = item.bare
+            || self
+                .raw
+                .as_mut()
+                .is_some_and(|raw| raw.reveal_bare_list_marker(item));
+        let (item_x, item_room) = if bare {
             (geom.x, geom.width)
         } else {
             (geom.content_x, geom.room)
         };
+        let previous_blank = self.raw.as_mut().and_then(|raw| {
+            let prefix = raw.quoted_list_prefix(item)?;
+            raw.blank_quote.replace((prefix, item_x))
+        });
+        // 编辑宿主把尚未确认的方括号纳入正文叶子。只在这个列表项收起勾选框，
+        // 使原文、输入法组字和圆点一起排版，已勾选样式也等确认后再应用。
+        let task = item.task.filter(|_| {
+            !self.raw.as_ref().is_some_and(|raw| {
+                !raw.done && raw.leaf.start == item.task_source && raw.leaf.len() == 3
+            })
+        });
         let flow = self.list_item_blocks(
             &item.blocks,
-            item.task == Some(true),
+            task == Some(true),
             item_x,
             geom.top,
             item_room,
             inner,
             out,
         );
+        if let (Some(previous), Some(raw)) = (previous_blank, self.raw.as_mut()) {
+            raw.blank_quote = Some(previous);
+        }
         let now_done = self.raw.as_ref().is_some_and(|r| r.done);
         let consumed_live = !was_done && now_done;
         let raw_shows_marker = consumed_live
@@ -1714,8 +1737,8 @@ impl Cx<'_, '_> {
             .or_else(|| block::first_block_source(&item.blocks))
             .map(shift_u32);
         let baseline = flow.marker_baseline();
-        match (item.task, start) {
-            _ if item.bare || raw_shows_marker => {}
+        match (task, start) {
+            _ if bare || raw_shows_marker => {}
             (Some(checked), _) => {
                 let rect = self.checkbox_rect(geom.marker_edge, geom.rtl, geom.top, baseline);
                 out.items.push(Item::Check {
@@ -1944,7 +1967,7 @@ impl Cx<'_, '_> {
             .unwrap_or("");
         let quote = self.raw.as_ref().and_then(|raw| {
             let (row, prefix, _) = raw.active_quote_blank()?;
-            (row == source).then_some((prefix, raw.blank_quote_x.unwrap_or(x)))
+            (row == source).then_some(raw.blank_quote.unwrap_or((prefix, x)))
         });
         let (prefix, x) = quote.unwrap_or((0, if line_text.is_empty() { 0.0 } else { x }));
         let chars: Vec<char> = line_text[prefix..]

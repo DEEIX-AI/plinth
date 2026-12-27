@@ -119,6 +119,7 @@ pub(super) fn draw_typeset(
         cell: None,
         preedit: false,
         line_numbers: false,
+        code_tab_width: 4,
         tall: f32::INFINITY,
         horizontal_scroll: true,
         repeat: 0,
@@ -1100,6 +1101,53 @@ fn body_rhythm_follows_the_same_metrics_in_lists_quotes_and_paragraphs() {
             assert!((laid.blank_slots()[0].origin().unwrap().1 - line).abs() < 0.01);
         });
     }
+}
+
+#[test]
+fn active_rule_centers_the_stroke_in_a_text_row_only_while_editing() {
+    let mut style = plinth_theme::TypesetStyle::BUILTIN;
+    style.hr_height = 2.5;
+    draw_typeset(&(), 0., &style, |cx, env| {
+        let line = cx.body_line().height();
+        for source in ["---", "***", "___"] {
+            let parsed = plinth_markdown::parse(source);
+            let rule = &parsed.blocks[0];
+            assert!(matches!(rule, Block::Rule(_)));
+            let raw = Raw::new(Arc::from(source), 0..3, 3, 3, false, None);
+            let typed = raw.clone().with_typing_rule(true);
+            for (state, height) in [
+                (None, style.hr_height),
+                (Some(&raw), style.hr_height),
+                (Some(&typed), line),
+                (None, style.hr_height),
+            ] {
+                let active = state.is_some();
+                let block = cx.layout_block(rule, 420., env, state);
+                assert!(
+                    (block.height - height).abs() < 0.01,
+                    "{source:?} {active} {}",
+                    block.height
+                );
+                let fill = block
+                    .items()
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Fill { rect, .. } if rect.w > 100. => Some(rect),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!((fill.h - style.hr_height).abs() < 0.01);
+                assert!((fill.y + fill.h / 2. - height / 2.).abs() < 0.01);
+                assert_eq!(
+                    block
+                        .items()
+                        .iter()
+                        .any(|item| matches!(item, Item::Text { .. })),
+                    active
+                );
+            }
+        }
+    });
 }
 
 #[test]

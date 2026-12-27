@@ -234,6 +234,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         background: p.editor_bg,
         images: version,
         numbers,
+        draft_heading: None,
+        code_tab_width: snapshot.code_tab_width,
         tall: f32::INFINITY,
         horizontal_scroll: false,
         code_toolbar: false,

@@ -1,6 +1,6 @@
 //! `CommonMark` 块拼接点的局部消歧。
 
-use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+use pulldown_cmark::{CodeBlockKind, Event, Tag};
 
 use super::{first_line, last_eol};
 use crate::list_syntax::{ListMarkerKind, parse_list_line_allow_bare_no_quote};
@@ -75,7 +75,7 @@ impl ClosingEdge {
         let mut edge = Self::default();
         let mut depth = 0;
         let mut container = false;
-        for (event, range) in Parser::new_ext(text, crate::options()).into_offset_iter() {
+        for (event, range) in crate::math_source::block_events(text, crate::options()) {
             match event {
                 Event::Start(tag) => {
                     if depth == 0 {

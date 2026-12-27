@@ -9,7 +9,7 @@ use plinth_core::Selection;
 use plinth_markdown::Markdown;
 use ropey::Rope;
 
-use crate::commands::ParagraphRetraction;
+use crate::commands::{EditPlan, ParagraphRetraction};
 use crate::mapping::{SourceBridge, line_end};
 use crate::{
     ByteOffset, CharOffset, CharRange,
@@ -54,7 +54,7 @@ impl NavMemory {
     }
 }
 
-/// 互斥的编辑瞬态：回车/点击文末产生的可收回空段，或表格工具修改后的版本标记。
+/// 空段、空子项和虚拟尾行绑定当前位置，表格修改标记绑定文档版本。
 #[derive(Debug, Default)]
 enum EditTransient<D> {
     #[default]
@@ -65,6 +65,13 @@ enum EditTransient<D> {
         revision: u64,
         retract: ParagraphRetraction,
         caret: CharOffset,
+    },
+    /// Tab 刚创建的空子项。原地反缩进时一并撤回临时分隔行。
+    NestedEmpty {
+        document: D,
+        revision: u64,
+        caret: Selection,
+        restore: Box<EditPlan>,
     },
     /// 表格工具刚修改的文档版本：后台排版接手时保持页面滚动位置。
     TableEdit { document: D, revision: u64 },
@@ -77,7 +84,7 @@ enum EditTransient<D> {
 /// 收口为三组显式状态单元：
 /// - `editing` + `followed` / `layout_caret`（`DocCursor`）：实时编辑态与当前帧光标/排版锚点；
 /// - `nav`（`NavMemory`）：行间/折行导航与单击当帧抑制瞬态；
-/// - `transient`（`EditTransient`）：互斥的空段收回与表格编辑版本瞬态。
+/// - `transient`（`EditTransient`）：互斥的位置状态或表格修改记录。
 ///
 /// 类型参数 `D` 为宿主文档标识（如 `plinth_editor::DocumentId`），使内核与宿主文档表解耦。
 pub struct LiveState<D> {
@@ -131,12 +138,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.editing = None;
         self.editing_docs.clear();
         self.followed = None;
-        self.layout_caret = None;
-        self.gesture_reveal_lock = None;
-        self.gesture_selection = None;
-        self.nav.clear();
-        self.last_click = None;
-        self.transient = EditTransient::None;
+        self.reset_doc();
     }
 
     /// 单个文档离开实时预览模式时仅清除该文档的编辑态记忆及当前视图瞬态。
@@ -144,12 +146,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.editing_docs.retain(|d| *d != doc);
         self.editing = None;
         self.followed = None;
-        self.layout_caret = None;
-        self.gesture_reveal_lock = None;
-        self.gesture_selection = None;
-        self.nav.clear();
-        self.last_click = None;
-        self.transient = EditTransient::None;
+        self.reset_doc();
     }
 
     fn remember_editing_doc(&mut self, doc: Option<D>) {
@@ -193,6 +190,19 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
     }
 
+    // 换行移动和跳到行端都会使当前位置的逆操作失效。表格的滚动锚点仍由版本控制。
+    fn finish_navigation(&mut self, doc: Option<D>) {
+        self.nav.pending_click_anchor = None;
+        match self.transient {
+            EditTransient::EmptyParagraph { .. }
+            | EditTransient::NestedEmpty { .. }
+            | EditTransient::VirtualTail { .. } => self.transient = EditTransient::None,
+            EditTransient::TableEdit { .. } | EditTransient::None => {}
+        }
+        self.editing = doc;
+        self.remember_editing_doc(doc);
+    }
+
     /// 完成行首/行尾跳转：写入折行归属、清空目标列与空段瞬态并进入编辑态。
     pub fn finish_line_end_move(
         &mut self,
@@ -203,15 +213,7 @@ impl<D: Copy + Eq> LiveState<D> {
     ) {
         self.nav.upstream_line_end = wrapped.then_some((CharOffset(pos), revision));
         self.nav.goal = None;
-        self.nav.pending_click_anchor = None;
-        if matches!(
-            self.transient,
-            EditTransient::EmptyParagraph { .. } | EditTransient::VirtualTail { .. }
-        ) {
-            self.transient = EditTransient::None;
-        }
-        self.editing = doc;
-        self.remember_editing_doc(doc);
+        self.finish_navigation(doc);
     }
 
     /// 完成竖直方向移动：更新折行归属、目标横坐标、清理空段瞬态并进入编辑态。
@@ -225,15 +227,7 @@ impl<D: Copy + Eq> LiveState<D> {
     ) {
         self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
         self.nav.goal = Some((goal, CharOffset(pos), revision));
-        self.nav.pending_click_anchor = None;
-        if matches!(
-            self.transient,
-            EditTransient::EmptyParagraph { .. } | EditTransient::VirtualTail { .. }
-        ) {
-            self.transient = EditTransient::None;
-        }
-        self.editing = doc;
-        self.remember_editing_doc(doc);
+        self.finish_navigation(doc);
     }
 
     /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
@@ -548,6 +542,42 @@ impl<D: Copy + Eq> LiveState<D> {
             retract,
             caret: CharOffset(caret),
         };
+    }
+
+    /// 仅在空子项的缩进已经成功写入后记录逆操作。
+    pub fn remember_nested_empty(
+        &mut self,
+        document: D,
+        revision: u64,
+        caret: Selection,
+        restore: Box<EditPlan>,
+    ) {
+        self.transient = EditTransient::NestedEmpty {
+            document,
+            revision,
+            caret,
+            restore,
+        };
+    }
+
+    /// 其他文档、光标或原文版本均不能复用这次生成的分隔行。
+    pub fn nested_empty_outdent(
+        &self,
+        id: D,
+        version: u64,
+        selection: Selection,
+    ) -> Option<EditPlan> {
+        match &self.transient {
+            EditTransient::NestedEmpty {
+                document,
+                revision,
+                caret,
+                restore,
+            } if *document == id && *revision == version && selection == *caret => {
+                Some((**restore).clone())
+            }
+            _ => None,
+        }
     }
 
     /// 清除可编辑空段记录（输入未产生新版本时调用）。
@@ -1050,6 +1080,33 @@ pub fn settle_caret_target(
     Some(Selection::new(anchor, head))
 }
 
+/// 排版可能省略行尾空格及紧邻它的闭合标记。只补到当前物理行末，
+/// 不跨过折行、表格单元格或仍然可单独命中的空格。
+fn trailing_target(
+    line: &str,
+    at: usize,
+    opts: plinth_markdown::ParseOptions,
+    visible: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    if at >= line.len() {
+        return None;
+    }
+    let body = line.trim_end_matches([' ', '\t']);
+    if body.is_empty() {
+        return None;
+    }
+    if at < body.len() {
+        crate::seamless::trailing_closing_syntax_end(body, at, opts)?;
+    }
+    if visible(at) {
+        return None;
+    }
+    if at < body.len() && body.len() < line.len() && visible(body.len()) {
+        return Some(body.len());
+    }
+    Some(line.len())
+}
+
 /// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
 #[allow(
     clippy::too_many_arguments,
@@ -1091,9 +1148,7 @@ pub fn line_edge_target(
         let line_start = rope.line_to_byte(line);
         let line_str = crate::line_text(rope, line);
         let rel = (clamped - line_start).min(line_str.len());
-        if let Some(tail_end) =
-            crate::seamless::trailing_closing_syntax_end(&line_str, rel, parse_options)
-        {
+        if let Some(tail_end) = trailing_target(&line_str, rel, parse_options, |_| false) {
             found = line_start + tail_end;
         }
     }
@@ -1104,7 +1159,7 @@ pub fn line_edge_target(
     Some((pos, wrapped))
 }
 
-/// 若原文字节位置 `source` 之后直到行尾只剩折叠不可见（未占用正向显示字形）的闭合行内语法定界符
+/// 若原文字节位置 `source` 之后直到行尾只剩省略的空格或折叠不可见（未占用正向显示字形）的闭合行内语法定界符
 /// （如 `` `status: Done` `` 的右反引号），返回行尾字节偏移；已展开可见时保持原位。
 pub fn snap_folded_trailing_syntax(
     rope: &Rope,
@@ -1117,17 +1172,13 @@ pub fn snap_folded_trailing_syntax(
     let line_start = rope.line_to_byte(line);
     let line_str = crate::line_text(rope, line);
     let rel = (source - line_start).min(line_str.len());
-    let Some(end) = crate::seamless::trailing_closing_syntax_end(&line_str, rel, parse_options)
-    else {
-        return source;
-    };
-    if laid.shows_source(source) {
-        return source;
-    }
-    line_start + end
+    trailing_target(&line_str, rel, parse_options, |at| {
+        laid.shows_source(line_start + at)
+    })
+    .map_or(source, |end| line_start + end)
 }
 
-/// 判断字节区间 `from_byte..to_byte` 是否恰好只覆盖了单行末尾折叠不可见（零宽）的闭合行内语法定界符。
+/// 判断区间是否恰好只覆盖行尾省略的空白和折叠的闭合标记。
 pub fn is_folded_trailing_syntax_range(
     rope: &Rope,
     laid: &Laid,
@@ -1146,8 +1197,9 @@ pub fn is_folded_trailing_syntax_range(
     let line_str = crate::line_text(rope, line);
     let from_rel = (from_byte - line_start).min(line_str.len());
     let to_rel = (to_byte - line_start).min(line_str.len());
-    crate::seamless::trailing_closing_syntax_end(&line_str, from_rel, parse_options) == Some(to_rel)
-        && !laid.shows_source(from_byte)
+    trailing_target(&line_str, from_rel, parse_options, |at| {
+        laid.shows_source(line_start + at)
+    }) == Some(to_rel)
 }
 
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。

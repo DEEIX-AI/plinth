@@ -542,15 +542,15 @@ fn mapping_from_value(value: Value, raw: &str) -> Option<Mapping> {
     }
 }
 
-/// 文档解析和导出接受显式空映射 `{}`，两条相邻分隔线仍是 Markdown。
-/// 属性编辑命令则仍可通过 `header` 读取、填充空模板。
+/// 文档和导出都接受显式空映射 `{}`。两条相邻分隔线、开头分隔线后紧跟空行
+/// 仍按 Markdown 排版。属性编辑命令可通过 `header` 读取、填充空模板。
 pub fn document_header(source: &str) -> Option<(usize, Vec<Field>)> {
+    let first = source[source_range(source)?].lines().next()?;
+    if first.trim_matches([' ', '\t']).is_empty() {
+        return None;
+    }
     match header(source) {
-        Header::Valid { end, fields }
-            if !fields.is_empty() || !source_range(source)?.is_empty() =>
-        {
-            Some((end, fields))
-        }
+        Header::Valid { end, fields } => Some((end, fields)),
         _ => None,
     }
 }

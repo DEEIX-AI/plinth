@@ -108,6 +108,8 @@ impl BlockGap {
 
 /// 收集一个块里要画的项和标题锚点。
 pub struct Out {
+    /// 实时原文拆出的嵌套块也要保留可编辑的空格。
+    pub(crate) revealing: bool,
     /// Height added for the live editing caret's blank rows.
     pub editing_blank_height: f32,
     /// 要画的项，按绘制先后排列。
@@ -131,6 +133,7 @@ pub struct Out {
 impl Default for Out {
     fn default() -> Self {
         Self {
+            revealing: false,
             editing_blank_height: 0.0,
             items: Vec::new(),
             anchors: Vec::new(),

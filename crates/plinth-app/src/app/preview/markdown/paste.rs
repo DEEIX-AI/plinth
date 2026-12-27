@@ -21,6 +21,34 @@ impl App {
         )
     }
 
+    /// 单行开围栏需要把光标留在语言名后，自动闭合与粘贴共用一次撤销。
+    pub(in crate::app) fn paste_fence_opener(&mut self, content: &str) -> bool {
+        if !(content.starts_with("```") || content.starts_with("~~~"))
+            || !self.markdown_live()
+            || self.clipboard.holds_line(content)
+            || self.active_table_selection().is_some()
+        {
+            return false;
+        }
+        let Some(spot) = self.prose_spot() else {
+            return false;
+        };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let Some(plan) = clipboard::plan_paste_fence_opener(rope, doc.selection, &spot, content)
+        else {
+            return false;
+        };
+        if self.apply_edit_plan(plan, false) {
+            self.finish_live_edit();
+        }
+        true
+    }
+
     /// 返回 Markdown 中粘贴 `content` 的替换计划；按普通方式粘贴时为 `None`。
     pub(in crate::app) fn markdown_paste_plan(
         &self,
@@ -122,7 +150,7 @@ impl App {
     }
 
     /// 跨结构或跨行替换选区时配平两端强调标记，并重编后继同层有序列表编号。
-    fn plan_markdown_selection_replace(
+    pub(super) fn plan_markdown_selection_replace(
         &self,
         doc: &plinth_editor::Document,
         range: std::ops::Range<usize>,

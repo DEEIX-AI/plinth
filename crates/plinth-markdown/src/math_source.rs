@@ -507,7 +507,7 @@ pub(super) fn configured_events(
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let eff = opts.effective();
     let options = eff.cmark_options();
-    let events = if let Some(chunks) = chunks {
+    let (buffered, direct) = if let Some(chunks) = chunks {
         let mut events = Vec::new();
         for chunk in chunks {
             match chunk {
@@ -530,23 +530,88 @@ pub(super) fn configured_events(
                 }
             }
         }
-        SourceEvents::Buffered(events.into_iter())
+        (events, None)
     } else {
-        source_events_inner::<false>(text, options, eff)
+        (
+            Vec::new(),
+            Some(source_events_inner::<false>(text, options, eff)),
+        )
     };
+    let events = buffered.into_iter().chain(direct.into_iter().flatten());
     super::scripts::expand(text, events, eff.super_sub)
+}
+
+/// 已从文档剥离属性的正文。开头即便又有一对分隔线也不能再识别一次属性。
+pub fn body_events_with(
+    text: &str,
+    opts: super::ParseOptions,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    let eff = opts.effective();
+    let options = eff.cmark_options() - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    super::scripts::expand(
+        text,
+        body_events::<false>(text, options, eff),
+        eff.super_sub,
+    )
+}
+
+// pulldown-cmark 的 YAML 开关会匹配每个块首（含引用内）。只在已校验的
+// 文首范围内启用。正文整段解析，保留跨段引用定义，所有事件仍使用原文字节坐标。
+fn scoped_events<'a, I>(
+    text: &'a str,
+    options: Options,
+    parse_body: impl FnOnce(&'a str, Options) -> I,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a
+where
+    I: Iterator<Item = (Event<'a>, Range<usize>)> + 'a,
+{
+    let yaml = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let base = if options.contains(yaml) {
+        super::properties::document_header(text).map_or(0, |(end, _)| end)
+    } else {
+        0
+    };
+    let header = (base != 0).then(|| {
+        let prefix = text[..base].trim_start_matches('\u{feff}');
+        let bom = base - prefix.len();
+        Box::new(
+            Parser::new_ext(prefix, options)
+                .into_offset_iter()
+                .map(move |(event, range)| (event, bom + range.start..bom + range.end)),
+        )
+    });
+    let body = parse_body(&text[base..], options - yaml);
+    header
+        .into_iter()
+        .flatten()
+        .chain(body.map(move |(event, range)| (event, base + range.start..base + range.end)))
+}
+
+/// 仅需块边界的调用方与预览共用属性范围，不做公式和表格预处理。
+pub(super) fn block_events(
+    text: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    scoped_events(text, options, |body, opts| {
+        Parser::new_ext(body, opts).into_offset_iter()
+    })
 }
 
 fn source_events_inner<const REWRITE: bool>(
     text: &str,
-    mut options: Options,
+    options: Options,
+    syntax: super::ParseOptions,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    scoped_events(text, options, move |body, opts| {
+        body_events::<REWRITE>(body, opts, syntax)
+    })
+}
+
+fn body_events<const REWRITE: bool>(
+    text: &str,
+    options: Options,
     syntax: super::ParseOptions,
 ) -> SourceEvents<'_, REWRITE> {
-    if options.contains(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS)
-        && super::properties::document_header(text).is_none()
-    {
-        options.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
-    }
     let single_dollar = syntax.math_single_dollar;
     if let Some(protected) = protect(text, options, syntax) {
         return SourceEvents::Buffered(
@@ -593,5 +658,77 @@ mod event_tests {
         };
         assert_eq!(spans(lf), spans(&crlf));
         assert_eq!(spans(&crlf).last().unwrap().0, "x y");
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    use crate::{Block, ParseOptions};
+
+    #[test]
+    fn body_rules_inside_and_outside_quotes_are_never_metadata() {
+        let body = "引言\n\n---\ntitle: 正文中的键值对\n\n---\n尾声\n\n下划线标题\n---\n\n> 引言\n>\n> ---\n> 引文段落\n>\n> ---\n> 结束\n\n```yaml\n---\nx: 1\n---\n```\n";
+        for nl in ["\n", "\r\n"] {
+            for header in [
+                "",
+                "---\ntitle: 真实标题\ntags: [一, 二]\n---\n\n",
+                "\u{feff}---\ntitle: 真标题\n...\n",
+            ] {
+                let src = format!("{header}{body}").replace('\n', nl);
+                for strict_mode in [false, true] {
+                    let opts = ParseOptions {
+                        strict_mode,
+                        ..Default::default()
+                    };
+                    let doc = crate::parse_with_options(&src, opts);
+                    assert_eq!(doc.properties.is_some(), !header.is_empty());
+                    let events = source_events_with(&src, opts).collect::<Vec<_>>();
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|(e, _)| matches!(e, Event::Start(Tag::MetadataBlock(_))))
+                            .count(),
+                        usize::from(!header.is_empty())
+                    );
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|(e, _)| matches!(e, Event::Rule))
+                            .count(),
+                        4
+                    );
+                    assert!(
+                        doc.blocks
+                            .iter()
+                            .any(|b| matches!(b, Block::Heading(2, ..)))
+                    );
+                    assert!(doc.blocks.iter().any(|b| matches!(b, Block::Code { lang, fence: Some(_), text, .. } if lang == "yaml" && text.contains("x: 1"))));
+                    for needle in ["正文中的键值对", "引文段落"] {
+                        let at = src.find(needle).unwrap();
+                        assert!(
+                            events
+                                .iter()
+                                .any(|(e, r)| matches!(e, Event::Text(_)) && r.contains(&at))
+                        );
+                        let editing = crate::parse_for_editing(&src, opts, at);
+                        assert_eq!(editing, doc);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn body_rules_keep_search_hits_at_source_lines() {
+        for header in ["", "---\ntitle: 属性值\n---\n\n"] {
+            let src =
+                format!("{header}开场\n\n---\n第一段\n\n第二段\n\n---\n末尾").replace('\n', "\r\n");
+            assert_eq!(crate::search_source_line(&src, "属性值"), None);
+            assert_eq!(
+                crate::search_source_line(&src, "第二段"),
+                Some(header.lines().count() + 5)
+            );
+        }
     }
 }

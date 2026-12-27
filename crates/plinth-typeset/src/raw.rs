@@ -31,11 +31,13 @@ pub struct Raw {
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
     pub(crate) in_callout: bool,
-    pub(crate) blank_quote_x: Option<f32>,
+    /// 当前空引用行的结构前缀字节数与正文起点。嵌套列表可以进一步缩进。
+    pub(crate) blank_quote: Option<(usize, f32)>,
     /// 实时揭示正文时使用的完整语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
     /// 纯净写作模式下隐藏所有语法符号（标题 `#`、引用 `>`、行内标记、代码块围栏、数学块原文）。
     pub hide_syntax: bool,
+    typing_rule: bool,
 }
 
 /// 显示原文的叶子块的种类。
@@ -76,10 +78,11 @@ impl Raw {
             preedit_end: None,
             quote_depth: 0,
             in_callout: false,
-            blank_quote_x: None,
+            blank_quote: None,
             empty_paragraphs: 0,
             parse_options: plinth_markdown::ParseOptions::default(),
             hide_syntax: false,
+            typing_rule: false,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -113,6 +116,12 @@ impl Raw {
         self
     }
 
+    /// 手打第三个符号时沿用正文高度，聚焦原有分隔线时保持周围段落位置。
+    pub fn with_typing_rule(mut self, typing: bool) -> Self {
+        self.typing_rule = typing;
+        self
+    }
+
     pub(super) fn active_quote_blank(&self) -> Option<(usize, usize, usize)> {
         let start = self
             .block
@@ -126,6 +135,54 @@ impl Raw {
         let prefix = quote_blank_prefix(line)?;
         let depth = line[..prefix].bytes().filter(|&b| b == b'>').count();
         (self.caret >= start + prefix).then_some((start, prefix, depth))
+    }
+
+    /// 文档解析把单独的 `-`、`1.` 等记作空项，叶子只包含行尾锚点。
+    /// 编辑该行时把记号纳入原文排版，等输入分隔空格再显示圆点或序号。
+    pub(super) fn reveal_bare_list_marker(&mut self, item: &ListItem) -> bool {
+        if self.done || item.task.is_some() {
+            return false;
+        }
+        let Some(meta) = &item.meta else { return false };
+        let start = meta.range.start;
+        if !(start..=meta.range.end).contains(&self.caret) {
+            return false;
+        }
+        let Some(line) = self.block.get(start..).and_then(|s| s.lines().next()) else {
+            return false;
+        };
+        if self.leaf.end != start + line.len()
+            || !plinth_markdown::list_syntax::parse_list_line_allow_bare_no_quote(line)
+                .is_some_and(|list| list.bullet == line)
+        {
+            return false;
+        }
+        self.leaf.start = start;
+        true
+    }
+
+    /// 只在承接当前叶子的列表项内折叠结构缩进。缩进不足时仍沿用外层引用或列表。
+    pub(super) fn quoted_list_prefix(&self, item: &ListItem) -> Option<usize> {
+        self.blank_quote?;
+        let marker = &item.meta.as_ref()?.range;
+        if self.done || !marker.contains(&self.leaf.start) {
+            return None;
+        }
+        let (row, _, depth) = self.active_quote_blank()?;
+        if depth != self.quote_depth {
+            return None;
+        }
+        let start = self
+            .block
+            .get(..marker.start)?
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+        let line = self.block.get(start..)?.lines().next()?;
+        let list = plinth_markdown::list_syntax::parse_list_line(line)?;
+        if start + list.marker_start != marker.start {
+            return None;
+        }
+        list.continuation_bytes(self.block.get(row..)?.lines().next()?)
     }
 
     /// 按叶子块原文的第一行识别其种类（仅用于非正文的块）。
@@ -287,6 +344,55 @@ fn may_contain_revealable_syntax(slice: &str) -> bool {
     })
 }
 
+/// 紧接父项的空子项可能仍解析在上一段中。只拆出填字后能打断段落的标记，
+/// 保留普通续行、代码缩进与非 1 起始的数字原文。两段沿用相同的正文与组字排版。
+fn pending_child(raw: &Raw) -> Option<RevealedProse> {
+    use plinth_markdown::list_syntax::parse_list_line;
+    let text = raw
+        .block
+        .get(raw.leaf.clone())?
+        .trim_end_matches(['\r', '\n']);
+    let (before, row) = text.rsplit_once('\n')?;
+    let child = parse_list_line(row)?;
+    if child.task.is_some() || !child.rest.is_empty() || child.number().is_some_and(|n| n != 1) {
+        return None;
+    }
+    let first = raw.block[..raw.leaf.start].rfind('\n').map_or(0, |n| n + 1);
+    let parent = parse_list_line(raw.block[first..].lines().next()?)?;
+    if parent.quote_depth != child.quote_depth
+        || !(parent.content_col()..parent.content_col() + 4).contains(&child.indent_cols)
+    {
+        return None;
+    }
+    let start = raw.leaf.start + before.len() + 1;
+    let mut tail = raw.clone();
+    tail.leaf.start = start + child.editing_start();
+    if raw.caret < tail.leaf.start {
+        return None;
+    }
+    let mut head = raw.clone();
+    head.leaf.end = start - 1;
+    let mut result = reveal(&head);
+    let body = reveal(&tail);
+    result.placed_preedit = body.placed_preedit;
+    result.caret = body.caret;
+    result.blocks.push(Block::List(
+        child.number(),
+        vec![ListItem {
+            meta: plinth_markdown::ListItemMeta::from_source(
+                &raw.block,
+                start + child.marker_start..raw.leaf.end,
+            ),
+            task: None,
+            task_source: 0,
+            blocks: body.blocks,
+            blank_lines_before: 0,
+            bare: false,
+        }],
+    ));
+    Some(result)
+}
+
 /// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_markdown::reveal`）、
 /// 未展开标记时的干净基准块列表、引用首行之前的空引用行起点、段落之后的空行起点，以及组字是否已排入该块。
 pub(super) fn reveal(raw: &Raw) -> RevealedProse {
@@ -296,7 +402,9 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
         .next()
         .unwrap_or_default()
         .trim_start_matches([' ', '\t']);
+    // 列表续段已把结构缩进留在叶子外。重新拼上引用前缀会连同正文前的空格一起剥掉。
     let before_quote = prefix.starts_with('>')
+        && !matches!(raw.block.as_bytes().get(raw.leaf.start), Some(b' ' | b'\t'))
         && prefix.bytes().all(|c| matches!(c, b'>' | b' ' | b'\t'))
         && !raw
             .block
@@ -439,7 +547,17 @@ impl Cx<'_, '_> {
         let Some(raw) = &mut self.raw else {
             return RawState::Laid;
         };
+        // 空引用也只有一个行尾锚点。单独输入 > 时先显示原文，不提前画引用栏。
+        let bare_quote = matches!(block, Block::Quote(None, _))
+            && !raw.done
+            && raw.leaf.end > 0
+            && raw.block.trim_end_matches(['\r', '\n']).len() == raw.leaf.end
+            && raw.block[..raw.leaf.end].bytes().all(|b| b == b'>');
         let start = match block {
+            _ if bare_quote => {
+                raw.leaf.start = 0;
+                Some(0)
+            }
             Block::Paragraph(inline) => (!inline.map.is_empty()).then_some(inline.source),
             Block::Heading(_, inline) => Some(inline.source),
             Block::Code { map, .. } => map.source(0),
@@ -479,10 +597,14 @@ impl Cx<'_, '_> {
                     self.cell = self.live_cell(rows);
                     return RawState::Laid;
                 }
-                if matches!(block, Block::Paragraph(_) | Block::Heading(..))
+                if (bare_quote
+                    || matches!(
+                        block,
+                        Block::Paragraph(_) | Block::Heading(..) | Block::Code { fence: None, .. }
+                    ))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let revealed = reveal(raw);
+                    let revealed = pending_child(raw).unwrap_or_else(|| reveal(raw));
                     self.preedit |= revealed.placed_preedit;
                     return RawState::Reveal {
                         leading_blanks: revealed.leading_blanks,
@@ -759,8 +881,7 @@ impl Cx<'_, '_> {
 
     /// 排版光标所在的分隔线：原文（`---`）以次要色写在左侧，分隔线从原文之后画到右边缘。
     ///
-    /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
-    /// 分隔线时其下方的内容不移动，修改原文时仍可看出这是一条分隔线。
+    /// 键入第三个符号时沿用正文行高，横线在编辑行中垂直居中。移出后恢复主题分隔线高度。
     pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, env: Env, out: &mut Out) -> Flow {
         let h = self.style.hr_height;
         let flow = Flow {
@@ -770,6 +891,7 @@ impl Cx<'_, '_> {
         let Some(raw) = &self.raw else {
             return flow;
         };
+        let typing = raw.typing_rule;
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let text = block.get(leaf.clone()).unwrap_or_default();
         let mut leading = Vec::new();
@@ -795,11 +917,16 @@ impl Cx<'_, '_> {
             .unwrap_or_default()
             .trim_end_matches('\r');
         let size = self.base * self.style.code_scale;
+        let line_h = if typing {
+            self.body_line().height().max(h)
+        } else {
+            (size * self.style.code_line_height).round()
+        };
         let m = self.fonts.metrics(FontKind::Mono, size);
         let row = Row {
             room: width.max(size),
             size,
-            line_h: (size * self.style.code_line_height).round(),
+            line_h,
             ascent: m.ascent,
             descent: m.descent,
         };
@@ -808,13 +935,10 @@ impl Cx<'_, '_> {
         let source = u32::try_from(leaf.start + body_rel).unwrap_or(0);
         let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
         let first = out.items.len();
-        self.paste(
-            &piece,
-            x,
-            rule_y + (h - piece.height) / 2.0,
-            source,
-            &mut out.items,
-        );
+        // 仅移入已有分隔线时，原文字形在上下边距之间居中，不撑开后文。
+        let height = if typing { piece.height } else { h };
+        let text_y = rule_y + (height - piece.height) / 2.;
+        self.paste(&piece, x, text_y, source, &mut out.items);
         let mut right = x;
         for item in &mut out.items[first..] {
             right = right.max(item.span_x().1);
@@ -825,13 +949,18 @@ impl Cx<'_, '_> {
         let gap = (self.base * 0.6).round();
         if right + gap < x + width {
             out.items.push(Item::Fill {
-                rect: Rect::new(right + gap, rule_y, x + width - right - gap, h),
+                rect: Rect::new(
+                    right + gap,
+                    rule_y + (height - h) / 2.,
+                    x + width - right - gap,
+                    h,
+                ),
                 color: self.colors.border,
                 radius: 0.0,
             });
         }
         Flow {
-            height: lead.height + h,
+            height: lead.height + height,
             first_baseline: lead.first_baseline,
             first_marker_baseline: None,
         }

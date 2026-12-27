@@ -272,3 +272,26 @@ fn table_cells_and_quote_continuations_share_unified_reveal_rules() {
     };
     assert_eq!(inline_hidden.text, "前 甲乙 后");
 }
+
+#[test]
+fn hand_typed_heading_prefix_has_its_own_style_and_source_positions() {
+    let opts = crate::ParseOptions::default();
+    let text = "### 标题 *斜体*";
+    let Some(Block::Paragraph(inline)) = draft_heading(text, Some(4), None, opts) else {
+        panic!("expected an editable heading prefix");
+    };
+    assert_eq!(inline.text, "### 标题 斜体");
+    for (offset, _) in "### 标题".char_indices() {
+        assert_eq!(inline.source_of(offset), Some(offset));
+    }
+    let mut runs = inline.runs();
+    let (marks, style) = runs.next().unwrap();
+    assert_eq!(&inline.text[marks], "### ");
+    assert!(style.has(Style::SYNTAX));
+    let runs: Vec<_> = runs.collect();
+    assert!(runs.iter().all(|(_, s)| s.has(Style::STRONG)));
+    assert!(runs.iter().any(|(_, s)| s.has(Style::EMPHASIS)));
+    for literal in ["#1", "####### 7", "正文", "标题\n==="] {
+        assert!(draft_heading(literal, None, None, opts).is_none());
+    }
+}

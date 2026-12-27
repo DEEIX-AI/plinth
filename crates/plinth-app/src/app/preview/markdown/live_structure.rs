@@ -46,7 +46,15 @@ impl App {
     }
 
     pub(super) fn live_leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
-        self.live_source()?.leaf_at(caret)
+        let mut leaf = self.live_source()?.leaf_at(caret)?;
+        if let Some(marker) = self.pending_task()
+            && marker.contains(&caret)
+            && leaf.prose
+            && leaf.leaf.start == *marker.end()
+        {
+            leaf.leaf.start = *marker.start();
+        }
+        Some(leaf)
     }
 
     /// 原文第 `at` 个字节所在的叶子块是否为正文（段落、标题）；不在任何叶子块中时为
