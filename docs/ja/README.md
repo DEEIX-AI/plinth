@@ -92,6 +92,17 @@ Issue や Pull Request を歓迎します。ガイドラインは [CONTRIBUTING]
 
 [変更履歴](../changelog/en.md) · [プライバシー](../privacy.md) · [リリースとベンチマーク](../../release/README.md)
 
+## 謝辞
+
+Plinth の開発は [Winc](https://github.com/DEEIX-AI/Winc) から始まりました。Winc は Rust 製のデスクトップエディタで、CPU で描画するネイティブ UI フレームワーク [CPUI](https://github.com/DEEIX-AI/cpui) を採用しています。Winc は、ローカルファーストの Markdown エディタを作るための土台となりました。現在は、Plinth 独自のデスクトップ UI ライブラリ [plinth-cpui](../../crates/plinth-cpui) を私たちが保守しています。
+
+Plinth では、文書の内容はすべてプレーンテキストの Markdown 原文に基づいています。編集エンジンの設計にあたっては、ほかにも 2 つのオープンソースプロジェクトからヒントを得ました。
+
+- [CodeMirror 6](https://codemirror.net/) からは、編集操作をトランザクションにまとめ、テキストの変更に合わせて選択範囲やハイライトの位置を調整する仕組みを学びました。
+- [ProseMirror](https://prosemirror.net/) の入力規則とコマンドの設計からは、段落、リスト項目、引用ブロックといった文脈に応じて、同じキーに異なる役割を持たせる方法を学びました。
+
+**私たちは巨人の肩の上に立っています。** これらのプロジェクトを立ち上げた方々、保守を担う方々、そしてすべての貢献者の皆さまに心から感謝します。
+
 ## ライセンス
 
 [GPL-3.0-or-later](../../LICENSE) の下で提供されています。過去のリリースは元のライセンス条件（[v0.0.8 の Apache-2.0](https://github.com/DEEIX-AI/plinth/blob/v0.0.8/LICENSE) を含む）を維持します。Plinth は [Winc](https://github.com/DEEIX-AI/Winc) の派生として始まりました。クレジットは [NOTICE](../../NOTICE) をご覧ください。
