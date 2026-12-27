@@ -1370,3 +1370,5 @@ settings-open-templates-folder-btn = 打开目录
 sync-project-config-limit = 工作区配置超过 4 MiB，已停止同步。请检查 { $path }。
 sync-git-history-blocked = 待推送的提交包含 .plinth 私有文件。请先检查提交历史，再同步。
 sync-git-target-unclear = Git 同步需要将当前分支的上游分支设为唯一推送目标。
+sync-git-operation-active = Git 有未完成的操作。请先检查仓库，再重新同步。
+sync-git-conflict-restored = Git 拉取发生冲突，已中止变基并保留本地提交。请解决冲突后重新同步。

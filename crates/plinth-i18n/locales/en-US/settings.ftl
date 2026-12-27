@@ -1374,3 +1374,5 @@ settings-open-templates-folder-btn = Open Folder
 sync-project-config-limit = Workspace settings exceed 4 MiB. Sync stopped for { $path }.
 sync-git-history-blocked = Unpublished commits include private .plinth files. Review the outgoing commits before syncing.
 sync-git-target-unclear = Git sync requires a single upstream branch as the push destination.
+sync-git-operation-active = Git has an unfinished operation. Check the repository before syncing again.
+sync-git-conflict-restored = Git pull conflicted. The rebase was aborted and local commits were kept. Resolve the conflict before syncing again.

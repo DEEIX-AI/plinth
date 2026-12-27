@@ -372,7 +372,14 @@ impl App {
                         return;
                     }
                 };
-                match policy.bring_files(files) {
+                let name = self
+                    .effective_image_name()
+                    .filter(|n| !n.trim().is_empty())
+                    .and_then(|n| {
+                        let doc = self.editor.active()?.path.as_deref()?;
+                        Some(paste::image_name(doc, Some(n), local_stamp))
+                    });
+                match policy.bring_named_files(files, name.as_deref()) {
                     Ok(targets) => targets,
                     Err(CopyError { path, error, done }) => {
                         self.notify(
@@ -574,7 +581,7 @@ impl App {
     pub(in crate::app) fn markdown_image_folder(&self) -> Option<PathBuf> {
         let doc = self.editor.active()?.path.as_deref()?;
         let (location, path) = self.image_destination();
-        Some(location.resolve(self.active_folder(), doc, path))
+        Some(location.resolve(self.active_folder(), doc, &expand_folder_date(path)))
     }
 
     fn image_copy_policy<'a>(
@@ -803,6 +810,16 @@ impl App {
     }
 }
 
+/// Folder names are stable for a calendar day, even across paste prompts.
+pub(in crate::app) fn expand_folder_date(path: &str) -> std::borrow::Cow<'_, str> {
+    if !path.contains("${date}") {
+        return path.into();
+    }
+    let (year, month, day, ..) = crate::system::local_time();
+    path.replace("${date}", &format!("{year:04}{month:02}{day:02}"))
+        .into()
+}
+
 /// 返回当前本地时间，格式为 `20261119-153012`，用于图片名中的 `${date}`。
 pub(in crate::app) fn local_stamp() -> String {
     let (y, mo, d, h, mi, sec) = crate::system::local_time();
@@ -815,6 +832,35 @@ mod tests {
     use crate::app::snapshot::{blank_app, sample_folder};
     use plinth_config::ImageInsertAction;
     use std::fs;
+
+    #[test]
+    fn picked_images_keep_extensions_and_never_replace_previous_copies() {
+        let root = sample_folder("picked-image-template");
+        let doc = root.join("Trip.md");
+        let src = root.join("source.jpg");
+        fs::write(&doc, "").unwrap();
+        fs::write(&src, b"original").unwrap();
+        let mut app = blank_app(false);
+        app.open_path(&doc);
+        app.config.markdown_image_folder = Some("images/${filename}/${date}".into());
+        app.config.markdown_image_name = Some("photo-${filename}".into());
+        app.config.markdown_image_insert_action = Some(ImageInsertAction::CopyAlways);
+        let folder = app.markdown_image_folder().unwrap();
+        let date = folder.file_name().unwrap().to_str().unwrap();
+        assert!(date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()));
+        app.insert_picked_file(&src);
+        fs::write(&src, b"second").unwrap();
+        app.insert_picked_file(&src);
+        assert_eq!(
+            fs::read(folder.join("photo-Trip.jpg")).unwrap(),
+            b"original"
+        );
+        assert_eq!(
+            fs::read(folder.join("photo-Trip-1.jpg")).unwrap(),
+            b"second"
+        );
+        assert_eq!(fs::read(src).unwrap(), b"second");
+    }
 
     #[test]
     fn cross_note_copy_follows_policy_for_both_global_and_workspace_subfolders() {

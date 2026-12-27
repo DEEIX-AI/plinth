@@ -199,6 +199,12 @@ impl ApplicationHandler<UserEvent> for App {
             // 没有固定主题时读取系统当前的外观，此后系统切换外观时会收到 `ThemeChanged`。
             let dark = match forced_theme(&self.theme.choice) {
                 Some(theme) => theme == Theme::Dark,
+                #[cfg(target_os = "linux")]
+                None => {
+                    crate::portal::appearance::current().or_else(|| window.theme())
+                        != Some(Theme::Light)
+                }
+                #[cfg(not(target_os = "linux"))]
                 None => window.theme() != Some(Theme::Light),
             };
             self.select_theme(dark);

@@ -558,7 +558,7 @@ pub fn sentence_range_at(block: &str, base: usize, caret_byte: usize) -> Range<u
     (base + sent_start).min(end_base)..(base + sent_end).min(end_base)
 }
 
-fn is_non_breaking_period(block: &str, dot_idx: usize) -> bool {
+pub(crate) fn is_non_breaking_period(block: &str, dot_idx: usize) -> bool {
     let before = &block[..dot_idx];
     let after = &block[dot_idx + 1..];
 

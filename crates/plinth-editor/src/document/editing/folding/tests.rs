@@ -220,3 +220,68 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
     assert!(!d.ensure_wrap(None, 4));
     assert_eq!(d.row_count(), 3);
 }
+
+#[test]
+fn uniform_wrapping_keeps_a_compact_index_across_edits_and_filters() {
+    let line = "aaaa bbbb cccc dddd eeee\n";
+    let mut d = doc(&line.repeat(4096));
+    d.ensure_wrap(Some(10), 4);
+    assert_eq!(d.row_count(), 4096 * 3 + 1);
+    assert_eq!(d.folds().wrapped.len(), 1);
+    assert_eq!(d.folds().wrap().unwrap().extra.len(), 1);
+    for i in [0, 1, 2048, 4095] {
+        assert_eq!(d.row_of(i), i * 3);
+        assert_eq!(d.line_and_part(i * 3 + 2), (i, 2));
+    }
+    put(&mut d, 2048);
+    d.execute(Command::Insert("x\n".into()), 10, 4);
+    assert_eq!(d.line_and_part(6144), (2048, 0));
+    assert_eq!(d.line_and_part(6145), (2049, 0));
+    assert_eq!(d.rows_of(2048), 1);
+    assert_eq!(d.row_count(), 4096 * 3 + 2);
+    d.execute(Command::Undo, 10, 4);
+    assert_eq!(d.line_and_part(6145), (2048, 1));
+    assert_eq!(d.row_count(), 4096 * 3 + 1);
+    assert!(d.filter_lines(Some(&[0, 1, 2048, 2049, 4095]), usize::MAX));
+    assert_eq!(d.row_count(), 15);
+    assert_eq!(d.line_and_part(8), (2048, 2));
+    assert_eq!(d.row_of(4095), 12);
+}
+
+#[test]
+fn wrap_run_edits_keep_the_same_offsets_as_fresh_layout() {
+    let line = "aaaa bbbb cccc dddd eeee\n";
+    let mut d = doc(&line.repeat(64));
+    d.ensure_wrap(Some(10), 4);
+    let mut rng = 42_u32;
+    for step in 0..100 {
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let count = d.text().line_count();
+        let from = (rng as usize) % count;
+        let to = (from + (step % 4)).min(count - 1);
+        d.selection = Selection::new(d.text().line_start(from), d.text().line_start(to));
+        let input = [
+            line,
+            "short\n",
+            "extra extra extra extra extra extra\n",
+            "abc",
+            "\n",
+            "x\ny\nz\n",
+        ][step % 6];
+        d.execute(Command::Insert(input.into()), 10, 4);
+        let mut fresh = doc(&d.text().substring(0, d.text().end_pos()));
+        fresh.ensure_wrap(Some(10), 4);
+        assert_eq!(d.row_count(), fresh.row_count(), "step {step}");
+        for i in 0..d.text().line_count() {
+            assert_eq!(d.row_of(i), fresh.row_of(i), "line {i}, step {step}");
+            assert_eq!(d.rows_of(i), fresh.rows_of(i));
+        }
+        for row in 0..d.row_count() {
+            assert_eq!(
+                d.line_and_part(row),
+                fresh.line_and_part(row),
+                "row {row}, step {step}"
+            );
+        }
+    }
+}

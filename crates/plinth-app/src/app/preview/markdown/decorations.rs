@@ -212,9 +212,9 @@ impl App {
             {
                 let color = self.palette.error.alpha(0.7);
                 let mut built = Vec::new();
-                for (idx, (range, target)) in parsed.links_with_ranges().into_iter().enumerate() {
-                    if self.check_markdown_link(&target).is_none() {
-                        continue;
+                parsed.visit_link_ranges(|idx, range, target| {
+                    if self.check_markdown_link(target).is_none() {
+                        return;
                     }
                     built.push(plinth_richtext::Decoration::mark(
                         plinth_richtext::DecorationId(DIAG_DECO_BASE + idx as u64),
@@ -222,7 +222,7 @@ impl App {
                         plinth_richtext::ByteOffset::range(range),
                         plinth_richtext::MarkStyle::DashedUnderline(color),
                     ));
-                }
+                });
                 self.preview
                     .markdown
                     .session

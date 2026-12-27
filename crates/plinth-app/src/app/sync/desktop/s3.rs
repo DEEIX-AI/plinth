@@ -9,6 +9,7 @@ pub(crate) struct S3Store {
     scheme: String,
     host: String,
     base_prefix: String,
+    request_prefix: String,
     region: String,
     access_key: String,
     secret_key: String,
@@ -44,7 +45,14 @@ impl S3Store {
             format!("/{}", parts.join("/"))
         };
 
+        // Keep the original dataset identity when upgrading an existing profile.
+        let request_prefix = format!(
+            "{}{}",
+            &base_prefix[..base_prefix.len() - key_prefix.len()],
+            super::curl::encode_path(key_prefix)
+        );
         Ok(Self {
+            request_prefix,
             scheme: parsed.scheme,
             host: parsed.host_header,
             base_prefix,
@@ -65,8 +73,8 @@ impl S3Store {
         payload: &[u8],
         extra_headers: &[(String, String)],
     ) -> (String, Vec<(String, String)>) {
-        let clean_key = key.trim_start_matches('/');
-        let canonical_uri = format!("{}/{clean_key}", self.base_prefix);
+        let clean_key = super::curl::encode_path(key.trim_start_matches('/'));
+        let canonical_uri = format!("{}/{clean_key}", self.request_prefix);
         let url = format!("{}://{}{canonical_uri}", self.scheme, self.host);
         let amz_date = now_amz_date();
         let mut headers = sigv4_headers(
@@ -142,7 +150,15 @@ impl RemoteStore for S3Store {
 }
 
 fn now_amz_date() -> String {
-    let (y, m, d, hh, mm, ss) = crate::system::local_time();
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    amz_date(seconds as i64)
+}
+
+fn amz_date(seconds: i64) -> String {
+    let (y, m, d, hh, mm, ss) = crate::system::civil_from_unix_secs(seconds);
     format!("{y:04}{m:02}{d:02}T{hh:02}{mm:02}{ss:02}Z")
 }
 
@@ -297,4 +313,23 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn object_requests_use_utc_and_encoded_keys() {
+    assert_eq!(amz_date(1704067200), "20240101T000000Z");
+    let store = S3Store {
+        scheme: "https".into(),
+        host: "example.invalid".into(),
+        region: "auto".into(),
+        base_prefix: "/bucket".into(),
+        request_prefix: "/bucket".into(),
+        access_key: "fixture".into(),
+        secret_key: "fixture".into(),
+    };
+    let (url, _) = store.signed("GET", "a/图 #?%.png", b"", &[]);
+    assert_eq!(
+        url,
+        "https://example.invalid/bucket/a/%E5%9B%BE%20%23%3F%25.png"
+    );
 }

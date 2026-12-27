@@ -19,6 +19,16 @@ pub struct ThemeState {
 }
 
 impl App {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn refresh_portal_theme(&mut self) {
+        if self.theme.choice == ThemeChoice::Auto
+            && forced_theme(&self.theme.choice).is_none()
+            && let Some(theme) = crate::portal::appearance::current()
+        {
+            self.set_theme(theme);
+        }
+    }
+
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
     ///
     /// 独立设置窗口固定保持 1.0，不随主界面缩放变化。
@@ -547,6 +557,13 @@ impl App {
         match choice {
             ThemeChoice::Auto => {
                 // 改为跟随系统：先查询一次当前外观，此后系统切换外观时会收到 `ThemeChanged`。
+                #[cfg(target_os = "linux")]
+                if let Some(theme) =
+                    forced_theme(&choice).or_else(crate::portal::appearance::current)
+                {
+                    self.set_theme(theme);
+                    return;
+                }
                 let dark = self
                     .window
                     .handle

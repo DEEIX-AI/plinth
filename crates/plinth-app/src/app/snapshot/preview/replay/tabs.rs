@@ -757,3 +757,31 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
         }
     }
 }
+
+#[test]
+fn ime_opener_then_keyboard_closer_and_unfinished_metadata_keep_literal_input() {
+    use winit::keyboard::KeyCode;
+    let (mut app, dir) = live_editing_doc("literal-backtick", "Hello", "Hello", |app| {
+        app.config.markdown_auto_pair = Some(true);
+        app.window.focused = true;
+    });
+    for action in [Commit("`"), Type("abc"), Character("`", KeyCode::Backquote)] {
+        action.apply(&mut app);
+        settle(&mut app);
+    }
+    assert_eq!(doc_text(&app), "Hello`abc`");
+    assert_eq!(app.editor.active().unwrap().selection.head, 10);
+    let _ = std::fs::remove_dir_all(dir);
+    for text in ["---\n[]", "---\ntitle: Demo\n[]", "+++\r\n[]"] {
+        let (mut app, dir) = live_editing_doc("literal-property", text, "[]", |app| {
+            app.window.focused = true
+        });
+        Character(" ", KeyCode::Space).apply(&mut app);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), format!("{text} "));
+        Undo.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(doc_text(&app), text);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

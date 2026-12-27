@@ -45,11 +45,13 @@ impl GithubApiStore {
     }
 
     fn url_for(&self, key: &str, with_ref: bool) -> String {
-        let clean = key.trim_start_matches('/');
+        let clean = super::curl::encode_path(key.trim_start_matches('/'));
         if with_ref {
             format!(
                 "{}/repos/{}/contents/{clean}?ref={}",
-                self.api_base, self.repo, self.branch
+                self.api_base,
+                self.repo,
+                super::curl::encode_component(&self.branch)
             )
         } else {
             format!("{}/repos/{}/contents/{clean}", self.api_base, self.repo)
@@ -94,12 +96,38 @@ impl RemoteStore for GithubApiStore {
             .as_object()
             .ok_or_else(|| "Unexpected GitHub API payload".to_owned())?;
         let sha = obj.get("sha").and_then(Json::as_str).map(str::to_owned);
-        let b64 = obj
-            .get("content")
-            .and_then(Json::as_str)
-            .ok_or_else(|| "Missing content field in GitHub response".to_owned())?;
-        let bytes =
-            decode_base64(b64).ok_or_else(|| "Invalid base64 payload from GitHub".to_owned())?;
+        let size = obj.get("size").and_then(Json::as_number);
+        let content = obj.get("content").and_then(Json::as_str);
+        let bytes = match content {
+            Some(data) if !data.is_empty() || size == Some(0.) => decode_base64(data),
+            _ => {
+                let id = sha
+                    .as_deref()
+                    .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .ok_or("Missing GitHub blob SHA")?;
+                let url = format!("{}/repos/{}/git/blobs/{id}", self.api_base, self.repo);
+                let blob = http_request("GET", &url, &self.headers(), None)?;
+                if blob.status != 200 {
+                    return Err(format!("GitHub blob GET returned HTTP {}", blob.status));
+                }
+                let json = std::str::from_utf8(&blob.body)
+                    .ok()
+                    .and_then(Json::parse)
+                    .ok_or("Invalid GitHub blob response")?;
+                if json.get("sha").and_then(Json::as_str) != Some(id)
+                    || json.get("encoding").and_then(Json::as_str) != Some("base64")
+                {
+                    return Err("Unexpected GitHub blob identity or encoding".into());
+                }
+                json.get("content")
+                    .and_then(Json::as_str)
+                    .and_then(decode_base64)
+            }
+        }
+        .ok_or("Invalid base64 payload from GitHub")?;
+        if size.is_some_and(|n| n != bytes.len() as f64) || (bytes.is_empty() && size != Some(0.)) {
+            return Err("Unexpected GitHub object length".into());
+        }
         Ok(Some((bytes, sha)))
     }
 
@@ -193,39 +221,9 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     out
 }
 
-pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
-    let mut vals = Vec::with_capacity(input.len());
-    for b in input.bytes() {
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-        if b == b'=' {
-            break;
-        }
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        vals.push(v);
-    }
-    let mut out = Vec::with_capacity((vals.len() * 3) / 4);
-    for chunk in vals.chunks(4) {
-        if chunk.len() < 2 {
-            return None;
-        }
-        out.push((chunk[0] << 2) | (chunk[1] >> 4));
-        if chunk.len() > 2 {
-            out.push((chunk[1] << 4) | (chunk[2] >> 2));
-        }
-        if chunk.len() > 3 {
-            out.push((chunk[2] << 6) | chunk[3]);
-        }
-    }
-    Some(out)
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    use base64ct::{Base64, Encoding};
+    Base64::decode_vec(&input.replace(['\r', '\n'], "")).ok()
 }
 
 #[test]
@@ -271,4 +269,61 @@ fn publication_github_receipt_uses_the_same_file_version_as_get() {
     );
     assert_eq!(count, 1);
     assert_eq!(receipt.unwrap().as_deref(), Some("new-file"));
+}
+
+#[test]
+fn sync_urls_escape_paths_and_refs_independently() {
+    let store = GithubApiStore {
+        repo: "o/r".into(),
+        branch: "feat/a&b".into(),
+        api_base: "https://example.invalid".into(),
+        token: String::new(),
+    };
+    assert_eq!(
+        store.url_for("a/图 #?%.png", true),
+        "https://example.invalid/repos/o/r/contents/a/%E5%9B%BE%20%23%3F%25.png?ref=feat%2Fa%26b"
+    );
+}
+
+#[test]
+fn github_reads_blob_for_nonempty_file_without_inline_bytes() {
+    use std::io::{BufRead, BufReader, Write};
+    let data = vec![42u8; 1_100_000];
+    let encoded = encode_base64(&data);
+    for inline in ["", r#","content":"""#] {
+        let (result, requests) = crate::web::serve(
+            |stream| {
+                let mut reader = BufReader::new(&*stream);
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") {
+                    assert_ne!(reader.read_line(&mut request).unwrap(), 0);
+                }
+                let body = if request.starts_with("GET /repos/o/r/git/blobs/abc ") {
+                    format!(r#"{{"sha":"abc","encoding":"base64","content":"{encoded}"}}"#)
+                } else {
+                    assert!(request.starts_with("GET /repos/o/r/contents/big.bin?ref=main "));
+                    format!(r#"{{"sha":"abc","size":1100000,"encoding":"none"{inline}}}"#)
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            },
+            |url| {
+                GithubApiStore {
+                    repo: "o/r".into(),
+                    branch: "main".into(),
+                    api_base: url.into(),
+                    token: "fixture".into(),
+                }
+                .get_object("big.bin")
+            },
+        );
+        assert_eq!(requests, 2);
+        let (bytes, sha) = result.unwrap().unwrap();
+        assert_eq!(sha.as_deref(), Some("abc"));
+        assert!(bytes == data);
+    }
 }

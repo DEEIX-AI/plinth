@@ -61,6 +61,9 @@ pub enum Recipient {
 /// Process-level events handled directly by [`Plinth`]; never routed to a single window.
 #[derive(Debug)]
 pub enum ProcessEvent {
+    /// The desktop appearance portal published a new color scheme.
+    #[cfg(target_os = "linux")]
+    AppearanceChanged,
     /// Newly launched `plinth` process handed over launch targets and an ack channel.
     Launched(crate::instance::Launch, std::sync::mpsc::Sender<bool>),
     /// OS requested opening external files or directories (Finder / dock / file association).
@@ -524,6 +527,18 @@ impl Plinth {
     /// 创建还没有窗口的应用；`proxy` 是事件循环的代理（测试中为 `None`），`template` 是新建
     /// 窗口用的（没有时不能新建窗口）。
     pub fn new(proxy: Option<EventLoopProxy<Envelope>>, template: Option<Template>) -> Plinth {
+        #[cfg(target_os = "linux")]
+        if let Some(sender) = proxy.clone() {
+            let _ = std::thread::Builder::new()
+                .name("desktop-appearance".into())
+                .spawn(move || {
+                    let _ = crate::portal::appearance::watch(|| {
+                        sender
+                            .send_event(Envelope::Process(ProcessEvent::AppearanceChanged))
+                            .is_ok()
+                    });
+                });
+        }
         let shared = Rc::<Shared>::default();
         #[cfg(not(target_arch = "wasm32"))]
         if proxy.is_some() {
