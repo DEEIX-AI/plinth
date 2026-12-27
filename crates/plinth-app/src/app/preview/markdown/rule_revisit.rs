@@ -1,8 +1,10 @@
-//! D02 pilot. Only replay tests opt in until post-selection editing is decided.
+//! A horizontal rule can be typed as characters or selected as one object.
+//! The selection owns one verified source line, never its line ending.
 //! Never install a handle selection: its delete target may be a whole container.
 use super::{App, DocumentId, Focus, markdown};
 use plinth_core::Selection;
 use plinth_editor::{Command, markdown_budget};
+use plinth_richtext::{CharOffset, LiveKey, lifecycle::EditPoint};
 use std::collections::VecDeque;
 use std::ops::Range;
 
@@ -18,16 +20,9 @@ struct Rule {
 }
 
 #[derive(Default)]
-pub(in crate::app) struct Revisit {
+pub(super) struct Revisit {
     phase: Phase,
-    pub(in crate::app) trial: Option<Trial>,
     edits: VecDeque<RuleEdit>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum Trial {
-    Replace,
-    KeepBelow,
 }
 
 struct RuleEdit {
@@ -52,7 +47,7 @@ impl App {
             return;
         };
         let md = &self.preview.markdown;
-        if md.editing.revisit.is_none() || doc.has_cursors() {
+        if doc.has_cursors() {
             return;
         }
         if !doc.selection.is_empty() {
@@ -209,31 +204,9 @@ impl App {
             return None;
         }
         let rope = doc.text().rope()?;
-        let line = rope.char_to_line(head);
-        let start = rope.line_to_char(line);
-        let byte = rope.char_to_byte(start);
         let parsed = md.session.parsed.as_ref()?;
-        // Footnotes are moved to the end and are not ordered by source offset.
-        let body = &parsed.ranges[..parsed.blank_rows.before_len()];
-        let i = body.partition_point(|r| r.start < byte);
-        // The parser excludes indentation from the top-level block. Include
-        // up to three leading spaces in the source selection, never a container.
-        let marker = body.get(i)?.start;
-        if marker - byte > 3
-            || !rope
-                .get_byte_slice(byte..marker)?
-                .bytes()
-                .all(|b| b == b' ')
-            || !matches!(parsed.blocks.get(i)?, markdown::Block::Rule(Some(_)))
-        {
-            return None;
-        }
-        // The checked top-level rule owns the marker line, excluding LF/CRLF.
-        let end = plinth_richtext::line_end(rope, line);
-        let bytes = byte..rope.char_to_byte(end);
-        if head > end || bytes.is_empty() || bytes.end > body[i].end {
-            return None;
-        }
+        let selection = self.live_source()?.top_level_rule_at(CharOffset(head))?;
+        let bytes = rope.char_to_byte(selection.anchor)..rope.char_to_byte(selection.head);
         Some(Rule {
             id: doc.id,
             revision: doc.revision,
@@ -241,7 +214,7 @@ impl App {
             gap_before: None,
             options: parsed.parse_options,
             bytes,
-            selection: Selection::new(start, end),
+            selection,
         })
     }
 
@@ -274,7 +247,7 @@ impl App {
     }
 
     fn selected_rule_identity(&self) -> Option<&Rule> {
-        let Phase::Selected(rule) = &self.preview.markdown.editing.revisit.as_ref()?.phase else {
+        let Phase::Selected(rule) = &self.preview.markdown.editing.revisit.phase else {
             return None;
         };
         (self.editor.active()?.selection == rule.selection && self.current_rule(rule))
@@ -311,7 +284,7 @@ impl App {
     // the selection and the goal column. A frame never advances this state.
     pub(super) fn rule_move(&mut self, proposed: usize, down: bool) -> Option<Selection> {
         let doc = self.editor.active()?;
-        let phase = &self.preview.markdown.editing.revisit.as_ref()?.phase;
+        let phase = &self.preview.markdown.editing.revisit.phase;
         let from = doc.selection.head;
         let departure = match phase {
             Phase::Selected(_) => Some(self.selected_rule_identity()?.clone()),
@@ -328,7 +301,7 @@ impl App {
         if rope.char_to_line(from) == rope.char_to_line(to) {
             return None;
         }
-        let previous = std::mem::take(&mut self.preview.markdown.editing.revisit.as_mut()?.phase);
+        let previous = std::mem::take(&mut self.preview.markdown.editing.revisit.phase);
         self.preview.markdown.editing.typed_rule = None;
         // The departure belongs to the rule, not the intermediate caret.
         // Check the return before recording departure from an adjacent rule.
@@ -355,11 +328,11 @@ impl App {
             && ((rule.selection.anchor..=rule.selection.head).contains(&to) || crossed(rule))
         {
             let selection = rule.selection;
-            self.preview.markdown.editing.revisit.as_mut()?.phase = Phase::Selected(rule.clone());
+            self.preview.markdown.editing.revisit.phase = Phase::Selected(rule.clone());
             return Some(selection);
         }
         if let Some(rule) = departure.or(away) {
-            self.preview.markdown.editing.revisit.as_mut()?.phase = Phase::Away(rule);
+            self.preview.markdown.editing.revisit.phase = Phase::Away(rule);
         }
         (to != proposed).then(|| Selection::point(to))
     }
@@ -368,7 +341,6 @@ impl App {
 impl Revisit {
     pub(super) fn reset_view(&mut self) {
         self.phase = Phase::Idle;
-        self.trial = None;
     }
 
     // This is only an identity hint for recent undo edges, never another
@@ -391,96 +363,111 @@ impl Revisit {
             rule,
         });
     }
-}
 
-impl App {
-    pub(in crate::app) fn clear_rule_target(&mut self) {
-        if let Some(state) = self.preview.markdown.editing.revisit.as_mut() {
-            state.phase = Phase::Idle;
+    pub(super) fn forget(&mut self, doc: DocumentId) {
+        self.edits.retain(|e| e.rule.id != doc);
+        if matches!(&self.phase, Phase::Selected(r) | Phase::Away(r) if r.id == doc) {
+            self.reset_view();
         }
     }
 
-    pub(super) fn rule_edit_origin(&self) -> Option<u64> {
-        self.selected_rule()?;
-        Some(self.editor.active()?.history.version())
-    }
-
-    pub(in crate::app) fn finish_rule_command(&mut self, undo_from: Option<u64>) {
-        let Some(state) = self.preview.markdown.editing.revisit.as_mut() else {
-            return;
-        };
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        if let Phase::Selected(rule) = &state.phase
-            && (doc.id, doc.revision, doc.selection) != (rule.id, rule.revision, rule.selection)
+    pub(super) fn invalidate_selection(&mut self, now: EditPoint<DocumentId>) {
+        if let Phase::Selected(rule) = &self.phase
+            && (now.document, now.revision, now.selection)
+                != (rule.id, rule.revision, rule.selection)
         {
-            state.phase = Phase::Idle;
+            self.reset_view();
         }
+    }
+
+    pub(super) fn finish_command(&mut self, now: EditPoint<DocumentId>, undo_from: Option<u64>) {
+        self.reset_view();
         if let Some(after) = undo_from
-            && let Some(edit) = state.edits.iter().rev().find(|e| {
+            && let Some(edit) = self.edits.iter().rev().find(|e| {
                 e.after == after
-                    && e.before == doc.history.version()
-                    && e.rule.id == doc.id
-                    && e.rule.selection == doc.selection
+                    && e.before == now.history
+                    && e.rule.id == now.document
+                    && e.rule.selection == now.selection
             })
         {
-            state.phase = Phase::Selected(Rule {
-                revision: doc.revision,
+            self.phase = Phase::Selected(Rule {
+                revision: now.revision,
                 ..edit.rule.clone()
             });
         }
     }
+}
 
-    pub(super) fn trial_rule_key(&mut self, key: Option<plinth_richtext::LiveKey>) -> bool {
-        use plinth_richtext::LiveKey;
-        match key {
-            Some(LiveKey::Backspace | LiveKey::Delete) => {
-                self.trial_rule_edit(&Command::Delete { word: false })
-            }
-            Some(LiveKey::Enter) => self.trial_rule_edit(&Command::Newline),
-            _ => false,
-        }
+impl App {
+    pub(in crate::app) fn clear_rule_target(&mut self) {
+        self.preview.markdown.editing.revisit.reset_view();
     }
 
-    // Both candidates use one literal transaction. Enter opens a paragraph
-    // below, and deletion removes only the marker text in this comparison.
-    pub(in crate::app) fn trial_rule_edit(&mut self, command: &Command) -> bool {
-        let Some(trial) = self
-            .preview
-            .markdown
-            .editing
-            .revisit
-            .as_ref()
-            .and_then(|state| state.trial)
-        else {
-            return false;
-        };
-        if self.focus != Focus::Editor || self.selected_rule().is_none() {
+    // None continues Markdown navigation. Some(false) lets the ordinary
+    // keyboard adapter deliver the actual text, including dead keys.
+    pub(super) fn selected_rule_key(&mut self, key: Option<LiveKey>, cmd: bool) -> Option<bool> {
+        let key = key?;
+        match key {
+            LiveKey::Backspace | LiveKey::Delete => {
+                self.edit_selected_rule(&Command::Delete { word: false });
+            }
+            LiveKey::Enter if !cmd => {
+                self.edit_selected_rule(&Command::Newline);
+            }
+            LiveKey::Escape
+            | LiveKey::ArrowLeft
+            | LiveKey::ArrowRight
+            | LiveKey::Home
+            | LiveKey::End
+                if !self.pointer.modifiers.shift_key() =>
+            {
+                let doc = self.editor.active_mut()?;
+                let at = if matches!(key, LiveKey::ArrowLeft | LiveKey::Home) {
+                    doc.selection.from()
+                } else {
+                    doc.selection.to()
+                };
+                doc.selection = Selection::point(at);
+                doc.goal_cell = None;
+                self.clear_rule_target();
+                self.finish_live_edit();
+                self.reset_blink();
+                self.request_redraw();
+            }
+            LiveKey::Char(_) | LiveKey::Space if !cmd => return Some(false),
+            _ => return None,
+        }
+        Some(true)
+    }
+
+    pub(in crate::app) fn edit_selected_rule(&mut self, command: &Command) -> bool {
+        if self.focus != Focus::Editor {
             return false;
         }
-        let range = self.editor.active().unwrap().selection.range();
+        let Some(rule) = self.selected_rule_identity() else {
+            return false;
+        };
+        let range = rule.selection.range();
         let (replace, insert) = match command {
             Command::Insert(text) | Command::Paste(text) if !text.is_empty() => {
-                if trial == Trial::KeepBelow {
-                    (range.end..range.end, format!("\n\n{text}"))
-                } else {
-                    (range, text.clone())
-                }
+                (range, text.as_str())
             }
-            Command::Newline => (range.end..range.end, "\n\n".to_owned()),
-            Command::Delete { word: false } | Command::Backspace { word: false } => {
-                (range, String::new())
+            Command::Newline => (range.end..range.end, "\n\n"),
+            Command::Delete { .. } | Command::Backspace { .. } | Command::DeleteToLineStart => {
+                (range, "")
             }
             _ => return false,
         };
-        if self.preedit_at(Focus::Editor).is_empty() {
-            self.replace_markdown_source(
-                plinth_richtext::CharOffset::range(replace),
-                &insert,
-                None,
-                false,
-            );
+        if !self.preedit_at(Focus::Editor).is_empty() {
+            // Composition owns key events until commit. An explicit paste,
+            // unlike a candidate key, replaces the pending composition.
+            if !matches!(command, Command::Paste(_)) {
+                return true;
+            }
+            self.cancel_document_composition();
+        }
+        if self.replace_markdown_source(CharOffset::range(replace), insert, None, false) {
+            self.finish_live_edit();
         }
         true
     }

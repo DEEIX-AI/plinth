@@ -72,6 +72,10 @@ impl App {
     }
 
     pub(in crate::app) fn paste_text(&mut self, content: String) {
+        if self.focus == Focus::Editor && self.selected_rule().is_some() {
+            self.run(Command::Paste(content));
+            return;
+        }
         if self.paste_fence_opener(&content) {
             return;
         }

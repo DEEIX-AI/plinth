@@ -74,9 +74,7 @@ impl App {
         steps: [Transaction; N],
         effects: EditEffects<'_>,
     ) -> bool {
-        #[cfg(test)]
-        let rule_before = self.rule_edit_origin();
-        let draft = self.heading_before_edit(None);
+        let before = self.before_markdown_commit(None);
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
@@ -92,10 +90,6 @@ impl App {
             };
         if changed {
             let md = &mut self.preview.markdown;
-            #[cfg(test)]
-            if let (Some(state), Some(before)) = (&mut md.editing.revisit, rule_before) {
-                state.record_edit(before, doc.history.version());
-            }
             md.slide |= effects.slide;
             if effects.table {
                 md.session.live.record_table_edit(doc.id, doc.revision);
@@ -114,7 +108,7 @@ impl App {
         }
         let relayout = doc.text().line_count() != lines;
         if changed {
-            self.heading_after_edit(draft);
+            self.after_markdown_commit(before);
         }
         if relayout {
             self.relayout();

@@ -146,9 +146,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(parsed) = app.preview.markdown.session.parsed.clone() else {
         return;
     };
-    let block_selected = app.active_block_selection().is_some();
-    #[cfg(test)]
-    let block_selected = block_selected || app.selected_rule().is_some();
+    // A composition needs an editable leaf and a candidate-window anchor.
+    // Retain the object identity until commit or cancellation.
+    let rule = app
+        .preedit_at(Focus::Editor)
+        .is_empty()
+        .then(|| app.selected_rule())
+        .flatten();
+    let block_selected = app.active_block_selection().is_some() || rule.is_some();
     let Some(layout_pass::LayoutOutcome {
         laid,
         still,
@@ -381,8 +386,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
-    #[cfg(test)]
-    if let Some(range) = app.selected_rule()
+    if let Some(range) = rule
         && let Some(top) = (if let Some(next) = app.selected_rule_gap() {
             // No divider block yet. Use the space between the two measured
             // paragraph lines, only when both are laid out and leave room.

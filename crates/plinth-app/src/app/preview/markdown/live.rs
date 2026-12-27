@@ -204,6 +204,7 @@ impl App {
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = next;
+        self.clear_rule_target();
         self.clear_table_selection_overlay();
         self.preview.markdown.selection = None;
         self.reset_blink();
@@ -227,9 +228,13 @@ impl App {
                 _ => {}
             }
         }
-        #[cfg(test)]
-        if !cmd && self.pointer.modifiers.is_empty() && self.trial_rule_key(live_key) {
-            return true;
+        if self.selected_rule().is_some() {
+            if !cmd && !self.preedit_at(Focus::Editor).is_empty() {
+                return true;
+            }
+            if let Some(handled) = self.selected_rule_key(live_key, cmd) {
+                return handled;
+            }
         }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();

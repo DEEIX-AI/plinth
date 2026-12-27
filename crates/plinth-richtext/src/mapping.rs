@@ -406,6 +406,34 @@ impl<'a> SourceBridge<'a> {
         self.checked == Some(self.revision)
     }
 
+    /// Select a complete top-level thematic break in the current source.
+    /// The parser omits indentation, but editing owns up to three spaces.
+    /// Footnotes are moved after the body and are not sorted by source.
+    pub fn top_level_rule_at(&self, head: CharOffset) -> Option<Selection> {
+        let rope = self.rope;
+        if !self.is_fresh() || head.0 > rope.len_chars() {
+            return None;
+        }
+        let line = rope.char_to_line(head.0);
+        let start = rope.line_to_char(line);
+        let byte = rope.char_to_byte(start);
+        let body = &self.parsed.ranges[..self.parsed.blank_rows.before_len()];
+        let i = body.partition_point(|r| r.start < byte);
+        let marker = body.get(i)?.start;
+        if marker - byte > 3
+            || !matches!(self.parsed.blocks.get(i)?, markdown::Block::Rule(Some(_)))
+            || !rope
+                .get_byte_slice(byte..marker)?
+                .bytes()
+                .all(|b| b == b' ')
+        {
+            return None;
+        }
+        let end = line_end(rope, line);
+        (head.0 <= end && start < end && rope.char_to_byte(end) <= body[i].end)
+            .then(|| Selection::new(start, end))
+    }
+
     /// 解析未追平时，只给导航临时解析光标所在的正文及相邻行。保留行首标记与
     /// 段间空行，不把临时结果提交给会话，也不在键盘事件里重解析长篇文档。
     pub(crate) fn navigation_window(&self, leaf: &LiveLeaf) -> Option<(usize, Rope, Markdown)> {

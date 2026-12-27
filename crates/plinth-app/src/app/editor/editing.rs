@@ -494,6 +494,24 @@ impl App {
             }
             return;
         }
+        if self.focus == Focus::Editor && self.selected_rule().is_some() {
+            // The selected marker line owns neither adjacent line ending.
+            let Some(content) = self
+                .editor
+                .active()
+                .and_then(|doc| doc.text_range(doc.selection.from(), doc.selection.to()))
+            else {
+                self.flash(t!(
+                    "editor-selection-too-large-to-copy",
+                    size = COPY_LIMIT >> 20
+                ));
+                return;
+            };
+            if self.copy_editor_text(content, false) && cut {
+                self.run(Command::Delete { word: false });
+            }
+            return;
+        }
         if self.markdown_live() && self.focus == Focus::Editor && self.copy_block_selection(cut) {
             return;
         }
@@ -614,7 +632,8 @@ impl App {
     pub(in crate::app) fn insert_typed_text(&mut self, text: String) {
         use plinth_richtext::input_rules;
 
-        if self.virtual_tail_active()
+        if self.selected_rule().is_some()
+            || self.virtual_tail_active()
             || self.caret_in_source_drawer()
             || self.selected_missing_cell().is_some()
             || text.is_empty()
@@ -795,29 +814,8 @@ impl App {
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
-        #[cfg(test)]
-        if self.trial_rule_edit(&command) {
-            return;
-        }
-        #[cfg(test)]
-        let undo_from = if matches!(command, Command::Undo) {
-            self.editor.active().map(|d| d.history.version())
-        } else {
-            None
-        };
-        let rule_input = self.typing_rule(&command);
-        let task = self.task_input_version(&command);
-        let draft = self.heading_before_edit(Some(&command));
-        self.execute_text_command(command, EditTarget::Selection);
-        #[cfg(test)]
-        self.finish_rule_command(undo_from);
-        if rule_input && let Some(doc) = self.editor.active() {
-            self.preview.markdown.editing.typed_rule =
-                Some((doc.id, doc.revision, doc.selection.head));
-        }
-        self.heading_after_edit(draft);
-        if let Some(version) = task {
-            self.record_task_input(version);
+        if !self.edit_selected_rule(&command) {
+            self.execute_text_command(command, EditTarget::Selection);
         }
     }
 
@@ -954,6 +952,13 @@ impl App {
             return;
         }
 
+        // Input rules and table edits above have their own planned commit.
+        // Capture the ordinary path here, only when it will really execute.
+        let before = if target == EditTarget::Selection && command.is_edit() {
+            self.before_markdown_commit(Some(&command))
+        } else {
+            None
+        };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -964,6 +969,7 @@ impl App {
         } else {
             doc.execute(command, page, tab_width);
         }
+        self.after_markdown_commit(before);
         if keep_selection {
             self.sync_unchanged_markdown_caret(revision);
         }
@@ -987,7 +993,6 @@ impl App {
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
         let before = self.markdown_point();
-        #[cfg(test)]
         self.clear_rule_target();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);

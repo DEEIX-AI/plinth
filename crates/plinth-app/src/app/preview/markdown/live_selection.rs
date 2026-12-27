@@ -28,7 +28,6 @@ impl App {
                     .is_some_and(|drag| drag.matches_doc(doc.id, doc.revision)));
         // A divider has no text caret in the painted frame. When navigation
         // measures its source, use the rule itself, not the last text anchor.
-        #[cfg(test)]
         let selecting = selecting && self.selected_rule().is_none();
         if selecting && !composing {
             let at = preview
@@ -38,20 +37,11 @@ impl App {
             return self.live_leaf_at(at);
         }
         let mut leaf = self.live_leaf_at(caret);
-        if let Some(typed) = preview.editing.typed_rule {
-            if !selecting && typed == (doc.id, doc.revision, doc.selection.head) {
-                if let Some(l) = &mut leaf {
-                    l.typing_rule = true;
-                }
-            } else {
-                #[cfg(test)]
-                let clear = preview.editing.revisit.is_none();
-                #[cfg(not(test))]
-                let clear = true;
-                if clear {
-                    self.preview.markdown.editing.typed_rule = None;
-                }
-            }
+        if !selecting
+            && preview.editing.typed_rule == Some((doc.id, doc.revision, doc.selection.head))
+            && let Some(l) = &mut leaf
+        {
+            l.typing_rule = true;
         }
         if !selecting {
             if leaf.is_some() {
@@ -91,7 +81,6 @@ impl App {
         native_click_count: Option<u8>,
         allow_margin: bool,
     ) {
-        #[cfg(test)]
         self.clear_rule_target();
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;

@@ -1,4 +1,4 @@
-//! Divider navigation. Only the trial module opts into candidate editing policies.
+//! Divider navigation and editing use the same defaults as a desktop session.
 use super::*;
 use winit::keyboard::KeyCode;
 
@@ -7,7 +7,6 @@ const DOWN: Action = Key(NamedKey::ArrowDown);
 const UP: Action = Key(NamedKey::ArrowUp);
 
 fn setup(app: &mut App) {
-    app.preview.markdown.editing.revisit = Some(Default::default());
     app.window.focused = true;
     app.config.ui_animations = Some(false);
 }
@@ -511,7 +510,8 @@ fn rule_revisit_rejects_indented_code_nested_rules_and_setext() {
     }
 }
 
-mod trials;
+mod contract;
+mod operations;
 
 #[test]
 fn rule_revisit_in_a_proven_gap_without_a_writable_parse_window() {

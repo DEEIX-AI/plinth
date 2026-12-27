@@ -52,8 +52,7 @@ mod live_structure;
 mod live_table;
 mod paste;
 mod pipeline;
-#[cfg(test)]
-pub(in crate::app) mod rule_revisit;
+mod rule_revisit;
 use pipeline::Done;
 pub(crate) mod properties;
 pub(crate) mod resize;
@@ -451,6 +450,7 @@ impl MarkdownPreview {
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
+        self.editing.revisit.forget(id);
         self.pending_source_jump
             .take_if(|(doc, _, _, _)| *doc == id);
         self.link_sources
@@ -517,6 +517,7 @@ impl MarkdownPreview {
     /// 整篇替换或重新载入磁盘版本后，重置文档 `id` 的块级排版缓存与瞬时交互状态。
     pub(crate) fn reset_doc_transients(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
+        self.editing.revisit.forget(id);
         if self.session.doc_id == Some(id) {
             self.editing.leave();
         }

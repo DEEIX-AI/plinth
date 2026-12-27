@@ -341,7 +341,6 @@ impl App {
     /// 将光标向下（`down`）或向上移动一个显示行，或 `by` 逻辑像素；移出第一行、最后一行时
     /// 移到文档的开头、末尾。
     pub(super) fn live_vertical(&mut self, down: bool, by: Option<f32>) {
-        #[cfg(test)]
         if by.is_none() && self.pointer.modifiers.is_empty() {
             self.prepare_rule_navigation();
         }
@@ -415,7 +414,6 @@ impl App {
                 body_start,
             )
         };
-        #[cfg(test)]
         let rule = if by.is_none() && self.pointer.modifiers.is_empty() {
             self.rule_move(pos, down)
         } else {
@@ -427,7 +425,6 @@ impl App {
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = doc.selection.moved_to(pos, extend);
-        #[cfg(test)]
         let (pos, upstream) = if let Some(selection) = rule {
             doc.selection = selection;
             (selection.head, false)

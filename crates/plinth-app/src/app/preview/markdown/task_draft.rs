@@ -19,25 +19,25 @@ pub(super) struct TaskDraft {
 }
 
 impl App {
-    pub(in crate::app) fn task_input_version(
-        &self,
-        command: &Command,
-    ) -> Option<(DocumentId, u64)> {
+    pub(super) fn may_edit_task(&self, command: &Command) -> bool {
         let (Command::Insert(text) | Command::Paste(text)) = command else {
-            return None;
+            return false;
         };
         if !text.ends_with([']', 'x', 'X', ' '])
             || text.contains(['\n', '\r'])
             || !self.markdown_live()
         {
-            return None;
+            return false;
         }
-        let doc = self.editor.active()?;
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
         if doc.has_cursors() {
-            return None;
+            return false;
         }
-        let version = doc.history.version();
-        let rope = doc.text().rope()?;
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
         // 手打右括号、在自动配对内填字，或给刚写完的括号补分隔空格。
         let before_close = rope.get_byte(rope.char_to_byte(doc.selection.head)) == Some(b']');
         let confirming = text == " "
@@ -45,7 +45,7 @@ impl App {
             && self
                 .pending_task()
                 .is_some_and(|marker| Some(*marker.end()) == self.live_caret_source());
-        (text.ends_with(']') || before_close || confirming).then_some((doc.id, version))
+        text.ends_with(']') || before_close || confirming
     }
 
     pub(in crate::app) fn record_task_input(&mut self, (id, previous): (DocumentId, u64)) {
