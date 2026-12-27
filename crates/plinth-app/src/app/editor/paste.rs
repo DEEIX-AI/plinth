@@ -73,6 +73,9 @@ impl App {
 
     pub(in crate::app) fn paste_text(&mut self, content: String) {
         self.prepare_markdown_command();
+        if !content.is_empty() {
+            self.prepare_body_input();
+        }
         if self.focus == Focus::Editor && self.selected_rule().is_some() {
             self.run(Command::Paste(content));
             return;
@@ -171,6 +174,10 @@ impl App {
             return None;
         }
         let text = self.clipboard_text();
+        if text.as_deref().is_some_and(|t| !t.is_empty()) {
+            // 选区决定 URL 是否包住选中文字，在制作粘贴计划前先排除属性头。
+            self.prepare_body_input();
+        }
         if self.caret_in_source_drawer()
             && let Some(content) = text.as_ref().filter(|s| !s.is_empty())
         {

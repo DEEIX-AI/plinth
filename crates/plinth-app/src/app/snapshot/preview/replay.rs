@@ -1151,6 +1151,7 @@ mod lifecycle;
 mod markers;
 mod navigation;
 mod prior_hits;
+mod properties;
 mod rule_revisit;
 mod tables;
 mod tabs;

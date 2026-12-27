@@ -219,8 +219,9 @@ impl App {
 
     /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
-        if let Some(text) = self.clipboard_text() {
+        if let Some(text) = self.clipboard_text().filter(|t| !t.is_empty()) {
             self.prepare_markdown_command();
+            self.prepare_body_input();
             let text = if let Some(code) = self.fenced_paste_text(&text) {
                 code
             } else if self.prose_spot().is_some() {

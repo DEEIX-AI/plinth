@@ -172,13 +172,77 @@ impl App {
         }
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        let parsed = md.session.parsed.as_ref().filter(|_| md.is_checked(doc))?;
-        let (end, _) = parsed.properties.as_ref()?;
+        let parsed = md.parsed_for(doc.id)?;
         let rope = doc.text().rope()?;
-        let start = parsed
-            .collapsed_separator_at(*end)
-            .map_or(*end, |gap| gap.end);
-        Some(rope.byte_to_char(start.min(rope.len_bytes())))
+        let boundary = |parsed: &Markdown| {
+            let (end, _) = parsed.properties.as_ref()?;
+            Some(
+                parsed
+                    .collapsed_separator_at(*end)
+                    .map_or(*end, |gap| gap.end),
+            )
+        };
+        let start = boundary(parsed)?;
+        // 保留正文之前没有被改动的属性头。不能仅因正文的解析仍在队列里，
+        // 就允许退格吃掉隐藏分隔行。改动触及文件头时仅核对受限的前缀。
+        let start = if md.is_checked(doc)
+            || md
+                .checked_revision_for(doc.id)
+                .and_then(|rev| doc.byte_edit_since(rev))
+                .is_some_and(|(old, _)| old.start >= start)
+        {
+            start
+        } else {
+            let prefix = self.property_prefix()?;
+            let current = markdown::parse_with_options(&prefix, md.session.parse_options());
+            boundary(&current)?
+        };
+        // 末尾只有一行分隔空白时还没有下一块，空行表中也就没有
+        // “下一块之前”的记录。把这一行留在文件头后，额外空行仍可选。
+        if rope.len_bytes().checked_sub(start)? <= 2
+            && matches!(
+                rope.get_byte_slice(start..)?.to_string().as_str(),
+                "\n" | "\r\n"
+            )
+        {
+            return Some(rope.len_chars());
+        }
+        rope.try_byte_to_char(start).ok()
+    }
+
+    /// 切换视图可能留下位于 YAML 中的源码光标。正文的按键和文本事务在
+    /// 规划前约束选区，避免配对、组字或粘贴先改写隐藏的字段。
+    pub(in crate::app) fn prepare_body_input(&mut self) -> Option<usize> {
+        if self.focus != Focus::Editor {
+            return None;
+        }
+        let start = self.property_body_start()?;
+        let doc = self.editor.active_mut()?;
+        let clamp = |s: plinth_core::Selection| {
+            plinth_core::Selection::new(s.anchor.max(start), s.head.max(start))
+        };
+        if doc.has_cursors() {
+            if doc.selection.from() < start
+                || doc.extra_selections().iter().any(|s| s.from() < start)
+            {
+                // 合并被挡在同一处的光标，一次输入不能写出多个副本。
+                let (selections, primary) = doc.selections();
+                doc.set_selections(selections.into_iter().map(clamp).collect(), primary);
+            }
+        } else if doc.selection.from() < start {
+            doc.selection = clamp(doc.selection);
+            doc.goal_cell = None;
+        }
+        // 属性头后还没有实际正文行。复用文末虚拟段落，让第一次输入
+        // 连同缺少的换行一起提交，单纯落下光标不会改写原文。
+        if !doc.has_cursors()
+            && doc.selection.is_empty()
+            && doc.text().rope().is_some_and(|r| r.len_chars() == start)
+            && !self.virtual_tail_active()
+        {
+            self.open_paragraph_below_body();
+        }
+        Some(start)
     }
 
     pub(crate) fn note_properties_available(&self) -> bool {

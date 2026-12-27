@@ -832,6 +832,11 @@ impl App {
     }
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
+        let property_start = (target == EditTarget::Selection
+            && command.is_edit()
+            && !matches!(command, Command::Undo | Command::Redo))
+        .then(|| self.prepare_body_input())
+        .flatten();
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(text) | Command::Paste(text) = &command
@@ -894,11 +899,6 @@ impl App {
             self.clear_markdown_trigger();
         }
         let lines_before = self.line_count();
-        let property_start = (self.focus == Focus::Editor
-            && command.is_edit()
-            && !matches!(command, Command::Undo | Command::Redo))
-        .then(|| self.property_body_start())
-        .flatten();
         let mut consume_image_delete = false;
         let repair = if target == EditTarget::Selection && self.focus == Focus::Editor {
             use crate::app::preview::markdown::source_drawer::ImageSourceDelete;
@@ -923,18 +923,16 @@ impl App {
         doc.auto_pair = auto_pair;
 
         if let Some(start) = property_start
-            && doc.selection.is_empty()
-            && doc.selection.head <= start
-        {
-            if matches!(
+            && matches!(
                 command,
                 Command::Backspace { .. } | Command::DeleteToLineStart
-            ) {
-                return;
-            }
-            if doc.selection.head < start {
-                doc.selection = plinth_core::Selection::point(start);
-            }
+            )
+            && std::iter::once(&doc.selection)
+                .chain(doc.extra_selections())
+                .any(|s| s.is_empty() && s.head <= start)
+        {
+            // 一个光标越过正文边界时，整笔多光标删除都不执行。
+            return;
         }
         // 没有可编辑文本的文档（无法打开的文件、图片、SVG 的预览）不处理编辑命令；Markdown 的
         // 预览可以直接编辑，`.base` 预览允许通过撤销/重做回退可视化写回。

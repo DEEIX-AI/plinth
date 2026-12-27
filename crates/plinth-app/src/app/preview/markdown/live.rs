@@ -385,15 +385,16 @@ impl App {
             self.prepare_markdown_command();
         }
         // 抽屉内只保留显示行导航，编辑交给普通文本路径。
-        if in_drawer
-            && !matches!(
-                action,
-                LiveKeyAction::LineEdge { .. }
-                    | LiveKeyAction::Horizontal { .. }
-                    | LiveKeyAction::Vertical { .. }
-            )
-        {
-            return false;
+        if !matches!(
+            action,
+            LiveKeyAction::LineEdge { .. }
+                | LiveKeyAction::Horizontal { .. }
+                | LiveKeyAction::Vertical { .. }
+        ) {
+            if in_drawer {
+                return false;
+            }
+            self.prepare_body_input();
         }
         if self.virtual_tail_active() {
             use plinth_richtext::VirtualTailKeyAction;

@@ -1512,11 +1512,8 @@ pub fn plan_select_all(
     body_start_char: usize,
 ) -> Selection {
     let doc_end = rope.len_chars();
-    let doc_start = if body_start_char < doc_end {
-        body_start_char
-    } else {
-        0
-    };
+    // 属性头可能占满整篇。此时全选正文只把光标放到末尾。
+    let doc_start = body_start_char.min(doc_end);
     let doc_range = doc_start..doc_end;
     let sel_range = selection.range();
     let local = select_all_local(rope, leaf, selection, doc_start, doc_end);
