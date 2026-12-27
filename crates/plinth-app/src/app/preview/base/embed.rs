@@ -323,7 +323,8 @@ pub(crate) fn markdown_has_base_embeds(parsed: &plinth_preview::markdown::Markdo
             _ => false,
         })
     }
-    walk(&parsed.blocks)
+    parsed.render_counts.base_fences > 0
+        || (parsed.render_counts.images > 0 && walk(&parsed.blocks))
 }
 
 fn collect_markdown_base_targets(parsed: &plinth_preview::markdown::Markdown) -> Vec<String> {

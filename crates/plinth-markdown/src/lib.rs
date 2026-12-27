@@ -40,7 +40,7 @@ mod types;
 use types::backlink;
 pub use types::{
     Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, ListItemMeta,
-    Markdown, Run, Style, is_markdown,
+    Markdown, RenderCounts, Run, Style, is_markdown,
 };
 
 /// 容器块的最大嵌套层数（层）：引用、列表和列表项、脚注、`<details>` 各算一层。
@@ -1281,6 +1281,7 @@ impl Builder<'_> {
         };
         let link_def_ranges = link_ref_def_ranges(source);
         Markdown {
+            render_counts: RenderCounts::count(&self.root),
             blocks: self.root,
             hashes,
             lines,

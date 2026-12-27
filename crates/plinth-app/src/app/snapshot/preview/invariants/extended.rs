@@ -487,3 +487,46 @@ fn invariant_16_undo_roundtrip_stress() {
         true,
     );
 }
+
+#[test]
+fn repeated_diagnostics_follow_unparsed_edits_and_refresh_when_ready() {
+    use plinth_richtext::DecorationLayer;
+
+    let text = "body [甲](missing.md) [乙](missing.md) [ok](short.rs)\n";
+    let (mut app, dir) = live_doc("repeated-diag-edits", text);
+    let ranges = |app: &App| {
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .in_layer(DecorationLayer::Diagnostic)
+            .map(|d| d.range.start.0..d.range.end.0)
+            .collect::<Vec<_>>()
+    };
+    let marks = |text: &str| {
+        ["甲", "乙"].map(|name| {
+            let start = text.find(name).unwrap();
+            start..start + name.len()
+        })
+    };
+    assert_eq!(ranges(&app), marks(text));
+    let doc = app.editor.active_mut().unwrap();
+    doc.selection = plinth_core::Selection::point(0);
+    doc.execute(plinth_editor::Command::Insert("开头 ".into()), 80, 4);
+    assert!(!app.preview.markdown.is_checked(doc));
+    app.sync_markdown_decorations();
+    let updated = doc_text(&app);
+    assert_eq!(ranges(&app), marks(&updated));
+    settle(&mut app);
+    assert!(
+        app.preview
+            .markdown
+            .is_checked(app.editor.active().unwrap())
+    );
+    assert_eq!(ranges(&app), marks(&updated));
+    std::fs::write(dir.join("missing.md"), "").unwrap();
+    app.preview.markdown.links.clear();
+    paint(&mut app);
+    assert!(ranges(&app).is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

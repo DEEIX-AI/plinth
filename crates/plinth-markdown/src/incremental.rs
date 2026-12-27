@@ -709,6 +709,7 @@ pub fn reparse_list_items_local(
     let Block::List(_, items) = block else {
         return false;
     };
+    // 两侧都通过 plain_list_content，不能增删图像、围栏和折叠块。
     items[index] = item;
     if delta != 0 {
         for item in &mut items[index + 1..] {
@@ -834,6 +835,8 @@ fn reparse_window(
     let local_len = local.blocks.len();
     doc.has_transient_blocks = local.has_transient_blocks;
 
+    doc.render_counts
+        .replace(&doc.blocks[b0..b1], local.render_counts);
     // 1. 就地替换 blocks 与 hashes（未改动的块零拷贝）。
     if local_len == b1 - b0 {
         for (dst, src) in doc.blocks[b0..b1].iter_mut().zip(local.blocks) {
@@ -1143,6 +1146,16 @@ mod tests {
                 ));
                 assert_eq!(doc, parse(&source));
             }
+        }
+    }
+
+    #[test]
+    fn local_reparse_adds_and_removes_render_features() {
+        for middle in ["![cover](image.png)", "![one](1) ![two](2)"] {
+            let before = "top\n\nplain\n\nend\n";
+            let after = before.replace("plain", middle);
+            apply_and_check(before, 5..10, middle, true);
+            apply_and_check(&after, 5..5 + middle.len(), "plain", true);
         }
     }
 
