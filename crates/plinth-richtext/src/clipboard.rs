@@ -140,7 +140,12 @@ pub fn operation_range(
         return selection.range();
     }
     let options = parsed.map(|doc| doc.parse_options).unwrap_or_default();
-    let parsed = parsed.filter(|_| fresh);
+    // 单行推断会把下一行闭合的强调符号算成当前选区的一部分。
+    // 短文按当前原文核对，不覆盖后台持有的解析，也不等待下一帧。
+    let current =
+        (!fresh && parsed.is_some() && rope.len_bytes() <= crate::mapping::COMMAND_PARSE_BYTES)
+            .then(|| markdown::parse_with_options(&rope.to_string(), options));
+    let parsed = parsed.filter(|_| fresh).or(current.as_ref());
     let chars = rope.len_chars();
     let (from, to) = (
         rope.char_to_byte(selection.from().min(chars)),

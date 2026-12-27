@@ -18,6 +18,7 @@ const TALL_MIN: f32 = 320.0;
 
 pub(super) struct LayoutOutcome {
     pub(super) laid: Laid,
+    pub(super) reveal: Option<usize>,
     pub(super) still: Option<(usize, f32)>,
     pub(super) before: Option<(Before, bool)>,
     pub(super) key: Key,
@@ -468,8 +469,13 @@ pub(super) fn resolve_layout(
     if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled, old_toggle, prev_scroll) {
         (still, before) = (None, None);
     }
+    let reveal = live
+        .as_ref()
+        .filter(|l| laid.live_revision() == Some(l.revision))
+        .map(|l| l.at);
     Some(LayoutOutcome {
         laid,
+        reveal,
         still,
         before,
         key,

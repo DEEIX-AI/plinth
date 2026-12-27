@@ -157,6 +157,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let block_selected = app.active_block_selection().is_some() || rule.is_some();
     let Some(layout_pass::LayoutOutcome {
         laid,
+        reveal,
         still,
         before,
         key,
@@ -321,7 +322,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (key.base, pad, blank, virtual_tail),
         preedit_cursor,
     );
-    app.preview.markdown.publish_source_frame(&laid);
+    app.publish_source_frame(&laid, reveal);
     let drawn = {
         let md = &app.preview.markdown;
         let selection = md.selected_offsets().filter(|(a, b)| a < b);

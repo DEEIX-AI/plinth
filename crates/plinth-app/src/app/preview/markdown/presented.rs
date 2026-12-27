@@ -24,16 +24,31 @@ impl MarkdownPreview {
             ));
         }
     }
+}
 
+impl App {
     /// Widgets continue to require the exact parsed version. Text can move
     /// with a tracked, disjoint change. Its live layout already shifted all
     /// subsequent block ranges, so never apply that edit a second time.
-    pub(crate) fn publish_source_frame(&mut self, laid: &Laid) {
-        self.presented = self.parsed_version().map(|version| FrameSource {
+    pub(crate) fn publish_source_frame(&mut self, laid: &Laid, reveal: Option<usize>) {
+        // 导航测量可能比屏幕早好几个按键。组字时为了放候选框临时展开
+        // 的标记也不能改变上屏时真正替换的范围。
+        let composing = !self.preedit_at(crate::app::Focus::Editor).is_empty();
+        let md = &mut self.preview.markdown;
+        if !composing {
+            if let (Some(doc), Some(rev), Some(at)) =
+                (md.session.doc_id, laid.live_revision(), reveal)
+            {
+                md.session.live.set_layout_caret(doc, rev, at);
+            } else {
+                md.session.live.clear_layout_caret();
+            }
+        }
+        md.presented = md.parsed_version().map(|version| FrameSource {
             version,
             revision: laid.live_revision().unwrap_or(version.revision),
-            options: self.session.parse_options(),
-            bottom: self.drawn.screen_y(laid.body_bottom()),
+            options: md.session.parse_options(),
+            bottom: md.drawn.screen_y(laid.body_bottom()),
             saved: None,
         });
     }

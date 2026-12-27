@@ -76,6 +76,30 @@ impl App {
         ))
     }
 
+    /// 键盘首次扩选或选中单元格时，在同一版原文中保留选取前的位置。
+    /// 不读旧帧，也不把按键后才生成的选区套回编辑前的修订号。
+    pub(in crate::app) fn finish_markdown_key(&mut self, before: Option<Point>) {
+        if let Some(point) = before
+            && point.selection.is_empty()
+            && self.markdown_live()
+            && let Some(doc) = self.editor.active()
+            && doc.id == point.document
+            && doc.revision == point.revision
+            && !doc.selection.is_empty()
+            && let Some(rope) = doc.text().rope()
+        {
+            let at = rope.char_to_byte(point.selection.head.min(rope.len_chars()));
+            let reveal = (!point.virtual_tail && self.live_leaf_at(at).is_some())
+                .then_some(plinth_richtext::ByteOffset(at));
+            self.preview
+                .markdown
+                .session
+                .live
+                .begin_key_selection(doc.id, doc.revision, reveal);
+        }
+        self.finish_markdown_navigation(before);
+    }
+
     /// Navigation has no text transaction. Seal typing only after a real
     /// crossing, without updating the saved version or adding an undo entry.
     pub(in crate::app) fn finish_markdown_navigation(&mut self, before: Option<Point>) {
@@ -104,6 +128,12 @@ impl App {
                 }
             }
             Change::Unchanged | Change::Content | Change::SwitchDocument => return,
+        }
+        if now.selection.is_empty()
+            && !before.selection.is_empty()
+            && self.preview.markdown.live_drag.is_none()
+        {
+            self.preview.markdown.session.live.end_reveal_gesture();
         }
         self.preview
             .markdown

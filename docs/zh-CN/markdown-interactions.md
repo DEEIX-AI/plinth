@@ -545,6 +545,7 @@ flowchart TD
 | 在旧解析下移动到正文开头退格 | 分隔空行不消失，原文修订号不增加 | `a_late_parse_never_exposes_the_header_to_body_backspace` |
 | 正向或反向跨过面板选字，再粘贴网址 | 链接文字不含属性，撤销恢复原文 | `pasting_a_url_uses_only_the_selected_body_even_when_the_anchor_is_hidden` |
 | 多光标输入后撤销，再从正文开头和别处一起退格 | 越界的光标移到开头，不能只做一半删除 | `extra_carets_never_write_to_collapsed_metadata` |
+| 属性下方连续换行，再退格到只剩一个分隔行 | 解析仍在队列里时提交汉字，也会写在分隔行下方 | `returning_to_a_single_separator_recomputes_the_first_editable_position` |
 
 ## SELECT 选字、选块和修改跨段内容
 
@@ -568,6 +569,7 @@ flowchart TD
 | 从后往前选择，按回车再撤销 | 选区方向恢复 | `entering_over_a_reversed_selection_restores_its_direction_on_undo` |
 | 跨段替换一部分粗体 | 剩余强调标记仍然配平 | `replacing_across_blocks_keeps_the_unselected_emphasis_balanced` |
 | 从边缘框选多个块、剪切再撤销 | 恢复原块和内容 | `margin_marquee_selects_multiple_blocks_for_copy_cut_and_undo` |
+| 在跨行强调中选一个星号、成对加波浪线再替换 | 只替换选中符号和它的外层波浪线，旁边的星号保留 | `replacing_a_wrapped_character_inside_a_multiline_span_preserves_the_next_asterisk` |
 
 ## COPY 复制与剪切失败时保护原文
 
@@ -633,6 +635,7 @@ stateDiagram-v2
 | 保存给末行补换行 | 候选随光标留在换行之前，上屏后再保存，文件字节正确 | `save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition` |
 | 在有大量引用定义的稿件和嵌套列表中组字 | 对照首次绘制和追平后的落点，引用文字与目标仍逐一对应 | `ime_keeps_the_same_target_among_references_and_nested_items` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
+| 展开和收起链接后分别选中文字，用中文输入法替换 | 展开时保留地址，收起时整条替换。候选框期间绘制零、一或三次不改变结果 | `replacing_a_link_label_follows_the_reveal_before_preedit` |
 
 ## POPOVER 在链接和公式编辑框里输入中文
 
@@ -692,6 +695,7 @@ stateDiagram-v2
 | 项内粘贴标题，立即下、上 | 按已经显露的正文计算横坐标，验证下一字 | `moving_to_a_different_leaf_before_paint_uses_the_new_reveal_position` |
 | 删空子项、拆段、回到上一段 | 保留原缩进，回到续段开头 | `queued_navigation_after_a_multi_range_command_uses_the_final_source` |
 | 在短横线后连建空行，上下移动 | 临时空行有独立位置，上一段的原文范围不变长 | `navigating_between_created_rows_keeps_the_current_source_range` |
+| 表格内连续输入后用回车或 Shift+Tab 选格再上移 | 选格前的标记显隐决定横坐标，首个落点、下一字和撤销不依赖绘制次数 | `a_new_table_selection_keeps_the_previous_typing_anchor_before_paint` |
 
 ## FRAME 画面还没刷新就点击
 
@@ -717,6 +721,8 @@ flowchart TD
 | 在横线上方输入中文再立即点击 | 第一帧高亮正确，打字只替换横线 | `editing_above_a_saved_divider_keeps_the_first_arrow_and_click_consistent` |
 | 在横线下方输入后立即进入 | 方向键和点击一致 | `editing_below_a_saved_divider_keeps_the_first_arrow_and_click_consistent` |
 | 保留短横线但改动前方结构 | 单靠字符相同不足以授予对象操作 | `retained_rule_requires_more_than_unchanged_dashes` |
+| 方向键移动后只量一次新行高，再模拟点击前的画面 | 键盘测量不会提前更新指针看到的标记位置 | `keyboard_measurement_does_not_move_the_pointer_reveal_anchor` |
+| 从键盘改用鼠标扩选 | 鼠标使用已呈现的起点，其他文档、修订号不会继承这个位置 | `keyboard_selection_does_not_impersonate_a_painted_pointer_target` |
 
 ## UNDO 离开再回来，撤销该撤多少
 

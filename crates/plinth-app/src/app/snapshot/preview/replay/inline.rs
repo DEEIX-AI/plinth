@@ -90,3 +90,35 @@ fn tab_exits_the_entire_link_before_typing() {
         }
     }
 }
+
+#[test]
+fn replacing_a_link_label_follows_the_reveal_before_preedit() {
+    let source = "前文 [名字](https://a.example) 后文\r\n";
+    let start = "前文 [".chars().count();
+    for (origin, expected) in [
+        ("前文", "前文 替换 后文\r\n"),
+        ("前文 [名", "前文 [替换](https://a.example) 后文\r\n"),
+    ] {
+        for frames in [0, 1, 3] {
+            let (mut app, dir) = live_editing_doc("link-composition", source, origin, |app| {
+                app.config.ui_animations = Some(false)
+            });
+            app.select(start + 2, start);
+            let selection = app.editor.active().unwrap().selection;
+            let before = app.markdown_operation_range().unwrap();
+            app.on_ime(Ime::Preedit("替".into(), Some((3, 3))));
+            for _ in 0..frames {
+                paint_once(&mut app);
+                assert_eq!(app.markdown_operation_range(), Some(before.clone()));
+            }
+            app.on_ime(Ime::Commit("替换".into()));
+            assert_eq!(doc_text(&app), expected, "{origin:?} {frames}");
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            Redo.apply(&mut app);
+            assert_eq!(doc_text(&app), expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

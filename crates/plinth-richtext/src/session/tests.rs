@@ -409,3 +409,23 @@ fn navigation_window_clears_position_bound_state_but_keeps_table_edits() {
         assert!(!live.is_table_edit(1, 2));
     }
 }
+
+#[test]
+fn keyboard_selection_does_not_impersonate_a_painted_pointer_target() {
+    let mut state: LiveState<u64> = LiveState::default();
+    state.set_layout_caret(1, 3, 7);
+    state.begin_key_selection(1, 3, Some(ByteOffset(12)));
+    assert_eq!(state.layout_caret_for(1, 3), Some(12));
+    assert_eq!(state.layout_caret_for(1, 4), None);
+    assert_eq!(state.layout_caret_for(2, 3), None);
+    state.begin_reveal_gesture(1, 3);
+    assert_eq!(state.layout_caret_for(1, 3), Some(7));
+    state.set_layout_caret(1, 3, 23);
+    assert_eq!(state.layout_caret_for(1, 3), Some(7));
+    state.end_reveal_gesture();
+    assert_eq!(state.layout_caret_for(1, 3), Some(23));
+    state.begin_key_selection(1, 3, None);
+    assert_eq!(state.layout_caret_for(1, 3), None);
+    state.reset_doc();
+    assert_eq!(state.layout_caret_for(1, 3), None);
+}

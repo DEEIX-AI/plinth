@@ -298,3 +298,79 @@ fn navigation_in_a_long_note_can_use_a_small_window_while_a_parse_is_pending() {
     assert_parsed_matches_full(&app);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn replacing_a_wrapped_character_inside_a_multiline_span_preserves_the_next_asterisk() {
+    expect_next_write(
+        "多行段落的包符",
+        "前文\n\n~~\n\n后文",
+        "~~",
+        &[
+            Key(ArrowRight),
+            Key(ArrowDown),
+            Clipboard("一\n二"),
+            Character("*", KeyCode::Digit8),
+            Key(ArrowUp),
+            Character("*", KeyCode::Digit8),
+            ExtendLeft,
+            Character("~", KeyCode::Backquote),
+            Character("-", KeyCode::Minus),
+        ],
+        "前文\n\n~~\n\n后-|*文一\n二**",
+    );
+}
+
+#[test]
+fn a_new_table_selection_keeps_the_previous_typing_anchor_before_paint() {
+    let table = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后";
+    for (actions, before, after) in [
+        (
+            &[
+                Key(ArrowDown),
+                Key(ArrowDown),
+                Clipboard("# 标题"),
+                Key(ArrowUp),
+                Character(" ", KeyCode::Space),
+                Key(Enter),
+                Key(ArrowUp),
+            ][..],
+            "前\n\n| 甲 ",
+            " | 乙 |\n| --- | --- |\n| # 标题左 | 右 |\n\n后",
+        ),
+        (
+            &[
+                Key(NamedKey::Tab),
+                Key(ArrowRight),
+                Key(ArrowLeft),
+                Clipboard("---"),
+                Key(ArrowDown),
+                Character("~", KeyCode::Backquote),
+                Commit("中"),
+                Outdent,
+                Key(ArrowUp),
+            ],
+            "前  ---",
+            "\n\n| 甲~中~ | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后",
+        ),
+    ] {
+        with_endings(|eol| {
+            let mut steps = actions.to_vec();
+            steps.extend([Commit("界"), Undo, Redo]);
+            let replay = compare("键盘选中单元格", &table.replace('\n', eol), "前", &steps);
+            for (state, inserted) in replay.states[actions.len() - 1..]
+                .iter()
+                .zip(["", "界", "", "界"])
+            {
+                let left = format!("{before}{inserted}").replace('\n', eol);
+                assert_eq!(
+                    state.text.to_string(),
+                    format!("{left}{}", after.replace('\n', eol))
+                );
+                assert_eq!(
+                    state.selection,
+                    plinth_core::Selection::point(left.chars().count())
+                );
+            }
+        });
+    }
+}

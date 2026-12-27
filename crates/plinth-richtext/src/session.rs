@@ -94,9 +94,9 @@ pub struct LiveState<D> {
     editing_docs: Vec<D>,
     /// 上一帧跟踪的文档、光标原文位置与版本号。
     followed: Option<DocCursor<D>>,
-    /// 最近一次用于单光标排版的位置，拖选和键盘扩选时继续使用。
+    /// 屏幕上最后一次实际显示的标记位置，仅供指针按下时读取。
     layout_caret: Option<DocCursor<D>>,
-    gesture_reveal_lock: Option<(D, u64, Option<ByteOffset>)>,
+    selection_reveal_lock: Option<(D, u64, Option<ByteOffset>)>,
     gesture_selection: Option<(D, u64, Selection, CharRange)>,
     /// 导航与点击瞬态记忆。
     nav: NavMemory,
@@ -113,7 +113,7 @@ impl<D> Default for LiveState<D> {
             editing_docs: Vec::new(),
             followed: None,
             layout_caret: None,
-            gesture_reveal_lock: None,
+            selection_reveal_lock: None,
             gesture_selection: None,
             nav: NavMemory::default(),
             last_click: None,
@@ -126,7 +126,7 @@ impl<D: Copy + Eq> LiveState<D> {
     /// 切换文档时清除仅对当前文档有效的全部瞬态（跨文档零残留）。
     pub fn reset_doc(&mut self) {
         self.layout_caret = None;
-        self.gesture_reveal_lock = None;
+        self.selection_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
         self.last_click = None;
@@ -335,7 +335,7 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 若单光标排版锚点仍属于当前文档与版本，返回其原文字节偏移。
     pub fn layout_caret_for(&self, id: D, revision: u64) -> Option<usize> {
-        if let Some((doc, rev, at)) = self.gesture_reveal_lock
+        if let Some((doc, rev, at)) = self.selection_reveal_lock
             && doc == id
             && rev == revision
         {
@@ -346,17 +346,24 @@ impl<D: Copy + Eq> LiveState<D> {
             .map(|c| c.source.0)
     }
 
-    /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
-    pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
-        self.gesture_reveal_lock = None;
+    /// 键盘选取从刚才的插入点开始，即使它还来不及显示。
+    /// 屏幕上最后一次绘制的位置单独留给指针命中。
+    pub fn begin_key_selection(&mut self, doc: D, revision: u64, at: Option<ByteOffset>) {
         self.gesture_selection = None;
-        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
-        self.gesture_reveal_lock = Some((doc, revision, at));
+        self.selection_reveal_lock = Some((doc, revision, at));
     }
 
-    /// 指针抬起或手势中断后释放显隐快照。
+    /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
+    pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
+        self.selection_reveal_lock = None;
+        self.gesture_selection = None;
+        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
+        self.selection_reveal_lock = Some((doc, revision, at));
+    }
+
+    /// 指针抬起或键盘选区收回后释放显隐快照。
     pub fn end_reveal_gesture(&mut self) {
-        self.gesture_reveal_lock = None;
+        self.selection_reveal_lock = None;
     }
 
     /// 保存按下时显隐快照计算出的操作范围，保留屏幕上的拖选端点。

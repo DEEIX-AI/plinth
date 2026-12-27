@@ -13,7 +13,6 @@ impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
         if !self.live_editing() || self.virtual_tail_active() {
-            self.preview.markdown.session.live.clear_layout_caret();
             return None;
         }
         let doc = self.editor.active()?;
@@ -42,17 +41,6 @@ impl App {
             && let Some(l) = &mut leaf
         {
             l.typing_rule = true;
-        }
-        if !selecting {
-            if leaf.is_some() {
-                self.preview
-                    .markdown
-                    .session
-                    .live
-                    .set_layout_caret(doc.id, doc.revision, caret);
-            } else {
-                self.preview.markdown.session.live.clear_layout_caret();
-            }
         }
         leaf
     }
@@ -671,6 +659,7 @@ impl App {
         // 新加的强调标记仍包着格内选区。单行回退若把竖线当成普通
         // 段落的一部分，下一次写入就会连同两端标记一起替换。
         if !fresh
+            && rope.len_bytes() > plinth_richtext::mapping::COMMAND_PARSE_BYTES
             && let Some(leaf) = self.editable_table_leaf()
             && plinth_richtext::commands::selection_in_table_cell(rope, &leaf, selection)
         {

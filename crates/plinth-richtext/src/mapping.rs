@@ -91,6 +91,9 @@ pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> 
     start..end
 }
 
+/// 后台解析尚未完成时，短文可以按当前原文只读核对结构。
+pub const COMMAND_PARSE_BYTES: usize = 16 * 1024;
+
 /// 排版只关心正文中的字节落点，或者非正文块已显露的边缘行。
 /// 行号和字节偏移不能互相比较。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -745,14 +748,13 @@ impl<'a> SourceBridge<'a> {
     /// 在两帧间删掉多余的一个字也可能让表头重新生效。其余结构仍由各自的
     /// 保护区规则裁决，局部解析不能给旧树增加新的围栏命令或列表操作。
     pub fn command_leaf_at(&self, caret: usize) -> Option<LiveLeaf> {
-        const LIMIT: usize = 16 * 1024;
         let mut leaf = self.leaf_at(caret)?;
         if self.is_fresh() {
             return Some(leaf);
         }
         let rope = self.rope;
         let len = rope.len_bytes();
-        if len <= LIMIT {
+        if len <= COMMAND_PARSE_BYTES {
             if !leaf.table
                 && !rope
                     .line(rope.byte_to_line(leaf.at))
@@ -780,7 +782,7 @@ impl<'a> SourceBridge<'a> {
         let start = rope.line_to_byte(first);
         let blank_before = first == 0 || {
             let line = rope.line(first - 1);
-            line.len_bytes() <= LIMIT
+            line.len_bytes() <= COMMAND_PARSE_BYTES
                 && line
                     .bytes()
                     .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
@@ -797,7 +799,7 @@ impl<'a> SourceBridge<'a> {
         }
         let last = rope.byte_to_line(leaf.range.end);
         let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
-        if end.checked_sub(start)? > LIMIT {
+        if end.checked_sub(start)? > COMMAND_PARSE_BYTES {
             return None;
         }
         let slice = rope.get_byte_slice(start..end)?;

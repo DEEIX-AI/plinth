@@ -376,3 +376,22 @@ fn clicking_new_prose_never_transfers_an_old_candidate_to_the_hit() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn keyboard_measurement_does_not_move_the_pointer_reveal_anchor() {
+    let source = "首\n\n正文 [文本](a.md)\n\n尾";
+    let (mut app, dir) = live_editing_doc("prior-reveal", source, "首", setup);
+    let (id, rev, _) = stamp(&app);
+    let painted = Some("首".len());
+    let anchor = |app: &App| app.preview.markdown.session.live.layout_caret_for(id, rev);
+    assert_eq!(anchor(&app), painted);
+    Key(NamedKey::ArrowDown).apply(&mut app);
+    let current = app.live_caret_source();
+    assert_ne!(current, painted);
+    let fonts = app.frame.renderer.as_ref().unwrap().font_system();
+    app.layout_markdown_for_navigation(&fonts);
+    assert_eq!(anchor(&app), painted);
+    paint_once(&mut app);
+    assert_eq!(anchor(&app), current);
+    std::fs::remove_dir_all(dir).unwrap();
+}

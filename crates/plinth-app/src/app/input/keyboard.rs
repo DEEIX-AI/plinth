@@ -267,7 +267,7 @@ impl App {
             Focus::Editor => {
                 let before = self.markdown_point();
                 self.on_key_editor(event, cmd);
-                self.finish_markdown_navigation(before);
+                self.finish_markdown_key(before);
             }
             Focus::Search | Focus::Replace => self.on_key_search(event, base, cmd),
             Focus::Prompt => self.on_key_prompt(event, base, cmd),
