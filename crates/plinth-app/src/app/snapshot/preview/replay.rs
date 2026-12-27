@@ -1061,5 +1061,6 @@ mod headings;
 mod inline;
 mod lifecycle;
 mod markers;
+mod prior_hits;
 mod rule_revisit;
 mod tabs;

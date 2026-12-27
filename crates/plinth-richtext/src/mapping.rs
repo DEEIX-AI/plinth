@@ -233,6 +233,18 @@ impl<U: CoordUnit> ChangeMap<U> {
         }
     }
 
+    // A visible hit is weaker evidence than an editor-owned anchor. Neither
+    // edge of a replacement identifies a unique old glyph after the edit.
+    fn map_untouched(&self, range: Range<U>) -> Option<Range<U>> {
+        if self.is_empty() || range.end < self.start {
+            return Some(range);
+        }
+        if range.start.offset() <= self.start.offset().checked_add(self.old_len)? {
+            return None;
+        }
+        Some(self.map_range(range))
+    }
+
     /// 将旧文本中的左闭右开区间 `range` 映射到新文本。
     ///
     /// 起点使用 [`Assoc::After`]、终点使用 [`Assoc::Before`]，避免在区间外部紧贴边界处输入时
@@ -302,6 +314,25 @@ impl<U: CoordUnit> ChangeSeq<U> {
     /// 清空已累积的变更（通常在新一版解析完成后调用）。
     pub fn clear(&mut self) {
         self.steps.clear();
+    }
+
+    /// Project a hit only when every intervening edit is disjoint from the
+    /// entire closed span, including both endpoints. Use `p..p` for a caret.
+    /// Unlike `map_range` this never snaps a deleted hit onto adjacent text.
+    pub fn map_untouched(&self, range: Range<U>) -> Option<Range<U>> {
+        self.steps.iter().try_fold(range, |r, s| s.map_untouched(r))
+    }
+
+    /// Whether the current selection existed, without edits or ambiguous
+    /// boundaries, in the original frame. Test the full drag, not only its ends.
+    pub fn was_untouched(&self, range: Range<U>) -> bool {
+        self.steps
+            .iter()
+            .rev()
+            .try_fold(range, |r, s| {
+                ChangeMap::single(s.start, s.new_len, s.old_len).map_untouched(r)
+            })
+            .is_some()
     }
 
     /// 依次经过全部步骤映射位置 `pos`。
@@ -1174,6 +1205,25 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn frame_hits_do_not_survive_touched_boundaries_or_a_reverted_replacement() {
+        let seq = ChangeSeq::from_byte_changes(vec![(2, 0, 7), (15, 2, 2), (15, 2, 2)]);
+        let b = ByteOffset::range;
+        assert_eq!(seq.map_untouched(b(0..1)), Some(b(0..1)));
+        assert_eq!(seq.map_untouched(b(2..2)), None);
+        assert_eq!(seq.map_untouched(b(3..7)), Some(b(10..14)));
+        assert_eq!(seq.map_untouched(b(8..8)), None);
+        assert_eq!(seq.map_untouched(b(9..9)), None);
+        assert_eq!(seq.map_untouched(b(10..10)), None);
+        assert_eq!(seq.map_untouched(b(11..11)), Some(b(18..18)));
+        assert!(seq.was_untouched(b(10..14)));
+        assert!(!seq.was_untouched(b(1..11)));
+        assert!(!seq.was_untouched(b(10..19)));
+        let deleted = ChangeSeq::from_byte_changes(vec![(2, 4, 0)]);
+        assert!(!deleted.was_untouched(b(2..2)));
+        assert_eq!(deleted.map_untouched(b(7..7)), Some(b(3..3)));
     }
 
     #[test]

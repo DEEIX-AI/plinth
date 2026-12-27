@@ -6,7 +6,7 @@ use std::sync::Arc;
 use plinth_render::Rect;
 use plinth_typeset::{Item, LaidBlock};
 
-use super::blanks::BlankGaps;
+use super::blanks::BlankHits;
 use super::types::{Point, is_markup, line_box};
 use super::{CachedCaret, Laid};
 
@@ -62,7 +62,7 @@ pub(super) fn hit_content(
     tops: &[f32],
     starts: &[usize],
     ranges: &[Range<usize>],
-    blanks: &BlankGaps,
+    blanks: &impl BlankHits,
     x: f32,
     y: f32,
     shift: &impl Fn(usize, usize) -> (f32, Option<Rect>),

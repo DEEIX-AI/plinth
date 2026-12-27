@@ -68,6 +68,9 @@ impl MarkdownPreview {
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。
     pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<VisualOffset> {
+        if let Some(hits) = self.presented.as_ref().and_then(|f| f.saved.as_deref()) {
+            return hits.offset_at(x, y);
+        }
         self.session.layout.as_ref()?.offset_at(
             self.drawn.clip().y,
             self.drawn.visual_offset(),
@@ -78,6 +81,9 @@ impl MarkdownPreview {
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。
     pub(crate) fn source_at(&self, x: f32, y: f32) -> Option<usize> {
+        if let Some(hits) = self.presented.as_ref().and_then(|f| f.saved.as_deref()) {
+            return hits.source_at(x, y);
+        }
         self.session.layout.as_ref()?.source_at(
             self.drawn.clip().y,
             self.drawn.visual_offset(),
@@ -88,6 +94,7 @@ impl MarkdownPreview {
 
     /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`，返回是否滚动了。
     pub(crate) fn scroll_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
+        self.preserve_source_frame();
         let (area_y, scroll) = (self.drawn.clip().y, self.drawn.visual_offset());
         let Some(key) = self
             .session
@@ -338,6 +345,7 @@ impl App {
         };
         let max = bar.content - bar.track.w;
         let to = crate::layout::scroll_for_thumb(bar.track.x, bar.track.w, thumb.w, x, grab, max);
+        self.preview.markdown.preserve_source_frame();
         if let Some(laid) = self.preview.markdown.session.layout.as_mut() {
             laid.set_hscroll(bar.key, to.clamp(0.0, max));
             self.preview.markdown.link_hover = None;

@@ -52,6 +52,7 @@ mod live_structure;
 mod live_table;
 mod paste;
 mod pipeline;
+mod presented;
 mod rule_revisit;
 use pipeline::Done;
 pub(crate) mod properties;
@@ -101,6 +102,8 @@ pub(crate) struct MarkdownPreview {
     pub area: plinth_render::Rect,
     /// 上次绘制正文时的视口。命中测试跟随已显示的内容，不能混入下一帧的位置。
     pub(crate) drawn: crate::ui::ScrollViewport,
+    /// 上次绘制实际使用的原文版本，实时行有时已领先于语法树。
+    presented: Option<presented::FrameSource>,
     /// 当前预览文档对应的路径（用于写作模式切回同一笔记时恢复滚动、属性折叠与排版缓存）。
     doc_path: Option<PathBuf>,
     /// 无窗口的解析、排版及交互状态。
@@ -388,6 +391,7 @@ impl Default for MarkdownPreview {
             blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
             drawn: Default::default(),
+            presented: None,
             height: 0.0,
             selection: None,
             focused: false,
@@ -708,6 +712,7 @@ impl MarkdownPreview {
             self.memo = Default::default();
         }
         self.drawn = Default::default();
+        self.presented = None;
         if self
             .pending_source_jump
             .is_some_and(|(id, _, _, _)| Some(id) != doc)

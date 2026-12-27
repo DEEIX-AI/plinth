@@ -22,6 +22,7 @@ mod incremental;
 mod motion;
 mod query;
 mod types;
+mod visible;
 mod widgets;
 
 use blanks::BlankGaps;
@@ -34,6 +35,7 @@ pub use types::{
     PAD, PAD_NARROW, PAD_X, PAD_X_MEDIUM, PAD_X_NARROW, Point, SHED_BLOCKS, WIDE_WIDTH,
     horizontal_pad, interpolate, line_box,
 };
+pub use visible::VisibleHits;
 use widgets::WidgetSlots;
 pub use widgets::{LaidWidget, WIDGET_GAP};
 

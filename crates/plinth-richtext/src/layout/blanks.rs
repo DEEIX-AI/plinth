@@ -366,6 +366,66 @@ impl BlankGap {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct HitRow {
+    start: usize,
+    cols: usize,
+    prefix: usize,
+    indent: f32,
+    space: f32,
+    shared: bool,
+}
+
+pub(super) trait BlankHits {
+    fn hit_at(&self, y: f32) -> Option<HitRow>;
+
+    fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        let row = self.hit_at(y)?;
+        if row.shared {
+            return Some(row.start + row.cols);
+        }
+        let col = if row.cols != 0 && x > row.indent {
+            (((x - row.indent) / row.space).round() as usize).min(row.cols)
+        } else {
+            0
+        };
+        Some(row.start + (row.prefix + col).min(row.cols))
+    }
+
+    /// 合并软换行时，后文的首字与空续行共享行框。首字左侧应落在可写前缀之后。
+    fn shared_start(&self, x: f32, y: f32) -> Option<usize> {
+        let row = self.hit_at(y)?;
+        (row.shared && (row.indent - x).abs() <= 0.5).then_some(row.start + row.cols)
+    }
+}
+
+impl BlankHits for BlankGaps {
+    fn hit_at(&self, y: f32) -> Option<HitRow> {
+        let i = self
+            .gaps
+            .partition_point(|gap| gap.top <= y)
+            .checked_sub(1)?;
+        let gap = &self.gaps[i];
+        if y >= gap.bottom() {
+            return None;
+        }
+        self.hit_row(gap, gap.row_at(y))
+    }
+}
+
+pub(super) struct VisibleBlanks(Vec<(Range<f32>, HitRow)>);
+
+impl BlankHits for VisibleBlanks {
+    fn hit_at(&self, y: f32) -> Option<HitRow> {
+        let i = self
+            .0
+            .partition_point(|(band, _)| band.start <= y)
+            .checked_sub(1)?;
+        let (band, row) = &self.0[i];
+        band.contains(&y).then_some(*row)
+    }
+}
+
 /// 整篇排版文档中全部可编辑空行槽位的集合与坐标查询器。
 pub(super) struct BlankGaps {
     gaps: Vec<BlankGap>,
@@ -578,45 +638,37 @@ impl BlankGaps {
         self.in_offsets = in_offsets;
     }
 
-    /// 合并软换行时，后文的首字与空续行共享行框。首字左侧应落在可写前缀之后。
-    pub(super) fn shared_start(&self, x: f32, y: f32) -> Option<usize> {
-        if self.continuations.runs.is_empty() {
-            return None;
-        }
-        let gap = self
-            .gaps
-            .get(self.gaps.partition_point(|g| g.top <= y).checked_sub(1)?)?;
-        if !matches!(gap.owner, GapOwner::AfterText(_)) || (gap.indent_x - x).abs() > 0.5 {
-            return None;
-        }
-        self.hit(x, y)
+    fn hit_row(&self, gap: &BlankGap, stop: usize) -> Option<HitRow> {
+        let row = *gap.stops.get(stop)?;
+        let (_, starts) = self.slice_for(gap).split_last()?;
+        let info = &gap.rows[row];
+        Some(HitRow {
+            start: *starts.get(row)?,
+            cols: info.cols,
+            prefix: info.list.map_or(0, |(bytes, _)| bytes),
+            indent: gap.row_indent_x(row),
+            space: self.space_width,
+            shared: matches!(gap.owner, GapOwner::AfterText(_)),
+        })
     }
 
-    /// 命中内容坐标 `(x, y)` 处的空行原文字节偏移。
-    pub(super) fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let i = self
-            .gaps
-            .partition_point(|gap| gap.top <= y)
-            .checked_sub(1)?;
-        let gap = &self.gaps[i];
-        if y >= gap.bottom() {
-            return None;
+    /// Retain only the visible stops, including a partial row at either edge.
+    /// A file with thousands of blank lines costs one entry per visible stop.
+    pub(super) fn visible_hits(&self, band: Range<f32>) -> VisibleBlanks {
+        let mut rows = Vec::new();
+        let first = self.gaps.partition_point(|g| g.bottom() <= band.start);
+        for gap in self.gaps[first..].iter().take_while(|g| g.top < band.end) {
+            for i in gap.row_at(band.start)..gap.stops.len() {
+                let top = gap.boundary(i);
+                if top >= band.end {
+                    break;
+                }
+                if let Some(row) = self.hit_row(gap, i) {
+                    rows.push((top..gap.boundary(i + 1), row));
+                }
+            }
         }
-        let row = *gap.stops.get(gap.row_at(y))?;
-        let slice = self.slice_for(gap);
-        let start = *slice[..slice.len().saturating_sub(1)].get(row)?;
-        let max_col = gap.rows[row].cols;
-        if matches!(gap.owner, GapOwner::AfterText(_)) {
-            return Some(start + max_col);
-        }
-        let rel_x = x - gap.row_indent_x(row);
-        let col = if max_col > 0 && rel_x > 0.0 {
-            ((rel_x / self.space_width).round() as usize).min(max_col)
-        } else {
-            0
-        };
-        let prefix = gap.rows[row].list.map_or(0, |(bytes, _)| bytes);
-        Some(start + (prefix + col).min(max_col))
+        VisibleBlanks(rows)
     }
 
     fn locate(&self, source: usize) -> Option<(&BlankGap, usize, &[usize])> {

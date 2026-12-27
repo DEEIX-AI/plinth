@@ -89,6 +89,7 @@ impl App {
         };
         let area = md.area;
         let scroll = md.scroll().min(md.max_scroll());
+        self.preview.markdown.preserve_source_frame();
         let mut measurer = fonts.measurer();
         self.sync_markdown_decorations();
         let Some(layout_pass::LayoutOutcome { laid, still, .. }) = layout_pass::resolve_layout(
@@ -320,6 +321,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (key.base, pad, blank, virtual_tail),
         preedit_cursor,
     );
+    app.preview.markdown.publish_source_frame(&laid);
     let drawn = {
         let md = &app.preview.markdown;
         let selection = md.selected_offsets().filter(|(a, b)| a < b);

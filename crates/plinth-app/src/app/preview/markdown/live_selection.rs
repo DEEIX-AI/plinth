@@ -81,6 +81,26 @@ impl App {
         native_click_count: Option<u8>,
         allow_margin: bool,
     ) {
+        let Some(hit) = self.frame_hit(x, y) else {
+            self.request_redraw();
+            return;
+        };
+        let shift = self.pointer.modifiers.shift_key();
+        if shift
+            && let Some(doc) = self.editor.active()
+            && let Some(text) = doc.text().rope()
+            && let Some(byte) = hit.source
+            && !hit.accepts(
+                self,
+                Selection::new(
+                    doc.selection.anchor,
+                    text.byte_to_char(byte.min(text.len_bytes())),
+                ),
+            )
+        {
+            self.request_redraw();
+            return;
+        }
         self.clear_rule_target();
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
@@ -95,7 +115,6 @@ impl App {
             self.click_count(x, y)
         };
         let clicked_cell = self.table_cell_at(x, y);
-        let shift = self.pointer.modifiers.shift_key();
         // 图片两侧和源码框首尾共享原文位置。点回正文时先收起源码，按原有画面命中。
         if !shift
             && self.hits.markdown_source_targets.iter().any(|t| {
@@ -154,16 +173,7 @@ impl App {
             && image.is_none()
             && clicked_cell.is_none()
             && self.pointer.modifiers.is_empty()
-            && self
-                .preview
-                .markdown
-                .session
-                .layout
-                .as_ref()
-                .is_some_and(|layout| {
-                    let preview = &self.preview.markdown;
-                    y >= preview.drawn.screen_y(layout.body_bottom())
-                });
+            && hit.below_body;
         let (open_mermaid, open_mermaid_rects) = self.open_mermaid_drawer_state();
         if count == 1
             && !shift
@@ -188,7 +198,7 @@ impl App {
                 .and_then(|doc| doc.text().rope())
                 .map(|rope| rope.len_bytes())
         } else {
-            self.live_click_source(x, y)
+            self.live_click_source(hit.source)
         };
         let mut missing = None;
         if let Some((hit, r, c)) = &clicked_cell
@@ -225,7 +235,7 @@ impl App {
             self.start_live_editing();
             return;
         };
-        let source = if count == 1 && !tail && clicked_cell.is_none() {
+        let source = if count == 1 && !tail && clicked_cell.is_none() && !hit.shifted() {
             self.snap_trailing_inline_click(source)
         } else {
             source
@@ -269,7 +279,11 @@ impl App {
             target.selection = clamped;
             target.position = pos;
         }
-        let upstream = image.is_none() && count == 1 && self.live_row_affinity(source, y);
+        if !hit.accepts(self, target.selection) {
+            return;
+        }
+        let upstream =
+            !hit.shifted() && image.is_none() && count == 1 && self.live_row_affinity(source, y);
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -439,16 +453,10 @@ impl App {
             return;
         };
         let (doc_id, doc_rev) = (doc.id, doc.revision);
-        let below_body = self
-            .preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .is_some_and(|layout| {
-                let preview = &self.preview.markdown;
-                y >= preview.drawn.screen_y(layout.body_bottom())
-            });
+        let Some(hit) = self.frame_hit(x, y) else {
+            return;
+        };
+        let below_body = hit.below_body;
         if self
             .preview
             .markdown
@@ -501,7 +509,7 @@ impl App {
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
             };
-            let hit_byte = self.preview.markdown.source_at(x, y);
+            let hit_byte = hit.source;
             let Some(source) = plinth_richtext::table::clamp_drag_byte_to_cell(
                 self.markdown_parse_options(),
                 rope,
@@ -530,10 +538,10 @@ impl App {
             self.reset_blink();
             return;
         }
-        let Some(source) = self.preview.markdown.source_at(x, y) else {
+        let Some(source) = hit.source else {
             return;
         };
-        let source = if drag.unit == SelectionUnit::Character {
+        let source = if !hit.shifted() && drag.unit == SelectionUnit::Character {
             self.snap_trailing_inline_click(source)
         } else {
             source
@@ -541,10 +549,15 @@ impl App {
         let Some(target) = self.selection_target(source, drag.unit) else {
             return;
         };
-        let upstream = drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
+        let upstream = !hit.shifted()
+            && drag.unit == SelectionUnit::Character
+            && self.live_row_affinity(source, y);
 
         let next = drag.extend_to(target);
-        let next = if drag.unit == SelectionUnit::Character && !next.is_empty() {
+        if !hit.accepts(self, next) {
+            return;
+        }
+        let next = if !hit.shifted() && drag.unit == SelectionUnit::Character && !next.is_empty() {
             self.collapse_hidden_trailing_syntax_drag(drag.origin, next)
         } else {
             next
@@ -701,14 +714,12 @@ impl App {
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。
-    fn live_click_source(&self, x: f32, y: f32) -> Option<usize> {
+    fn live_click_source(&self, source: Option<usize>) -> Option<usize> {
         let body_start = self.property_body_start().and_then(|at| {
             let rope = self.editor.active()?.text().rope()?;
             Some(rope.char_to_byte(at))
         });
-        self.preview
-            .markdown
-            .source_at(x, y)
+        source
             .map(|source| source.max(body_start.unwrap_or(0)))
             .or(body_start)
     }
