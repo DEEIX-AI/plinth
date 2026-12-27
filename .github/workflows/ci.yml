@@ -211,6 +211,7 @@ jobs:
         run: |
           python3 -B xtask/scripts/affected-crates.py --self-test
           python3 -B xtask/scripts/test-markdown-editor.py
+          python3 -B xtask/scripts/markdown_gate.py --self-test
           python3 -B xtask/scripts/test-data-compat.py
 
       - name: Release metadata

@@ -182,6 +182,24 @@ def compare(cases, rows, known, masks, autolinks=()):
     return dict(status=status, counts=counts, per_spec=suites, pending=pending, changes=changes)
 
 
+def report(edition, cases, rows, baselines, i=None):
+    # Aggregate counts and a single-case explanation must use the same baselines.
+    cm, cm_masks = baselines["commonmark"]
+    gfm, gfm_masks = baselines[edition]
+    known, masks = cm | gfm, cm_masks | gfm_masks
+    links = {f"gfm{n}" for n in AUTO[edition]}
+    result = compare(cases, rows, known, masks, links)
+    result.update(edition=edition, examples=len(cases), fingerprint=digest(cases))
+    if i is not None:
+        case, source, expected = cases[i]
+        example = result["example"] = dict(rows[i], expected=expected)
+        example["reviewed"] = {mode: reason for (key, mode), (reason, _) in known.items() if key == case}
+        example["expected_local"] = {mode: masks.get((case, mode), "===") for mode in MODES}
+        if case in links:
+            example["expected_links"] = expected_links(source, expected)
+    return result
+
+
 def run(tree, cases):
     inputs = json.dumps([(i, s) for i, s, _ in cases], ensure_ascii=False).encode()
     cmd = ["cargo", "run", "--quiet", "--offline", "--locked", "-j3",
@@ -235,6 +253,15 @@ def self_test():
         except ValueError:
             continue
         raise ValueError("accepted a malformed or mismatched baseline")
+    for edition in ("marktext", "gfm"):
+        masks = {("cm1", "editing"): "==R"}
+        ref = {"commonmark": (known, masks), edition: ({}, {})}
+        actual = [dict(rows[0], html="old", editing="==R"), rows[1]]
+        result = report(edition, cases, actual, ref, 0)
+        sample = result["example"]
+        if (result["changes"] or sample["reviewed"] != {"html": "test"} or
+                sample["expected_local"] != {"editing": "==R", "document": "==="}):
+            raise ValueError("CommonMark baseline missing from the case explanation")
     print("self-test OK")
 
 
@@ -263,19 +290,8 @@ def main():
         if args.explain not in names:
             raise ValueError(f"{args.explain} is not in {edition} (cm1..cm652, gfm1..gfm{LENGTHS[edition]})")
         i = names.index(args.explain)
-    cm, cm_masks = baselines["commonmark"]
-    known, masks = baselines[edition]
     rows = run(Path(__file__).resolve().parents[2], cases)
-    links = {f"gfm{n}" for n in AUTO[edition]}
-    result = compare(cases, rows, cm | known, cm_masks | masks, links)
-    result.update(edition=edition, examples=len(cases), fingerprint=digest(cases))
-    if i is not None:
-        case, source, expected = cases[i]
-        example = result["example"] = dict(rows[i], expected=expected)
-        example["reviewed"] = {mode: reason for (key, mode), (reason, _) in known.items() if key == case}
-        example["expected_local"] = {mode: masks.get((case, mode), "===") for mode in MODES}
-        if case in links:
-            example["expected_links"] = expected_links(source, expected)
+    result = report(edition, cases, rows, baselines, i)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     if args.check_drift:
         return int(bool(result["changes"]))
