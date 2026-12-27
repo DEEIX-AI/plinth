@@ -326,3 +326,28 @@ fn hand_typed_heading_prefix_has_its_own_style_and_source_positions() {
         assert!(draft_heading(literal, None, None, opts).is_none());
     }
 }
+
+#[test]
+fn indented_bare_heading_keeps_each_source_byte() {
+    let options = crate::ParseOptions {
+        show_marker_spaces: true,
+        ..Default::default()
+    };
+    for spaces in 1..=3 {
+        for marks in 1..=6 {
+            let text = format!("{}{}", " ".repeat(spaces), "#".repeat(marks));
+            for caret in spaces..=text.len() {
+                for reveal in [reveal_blocks_with_options, reveal_blocks_hidden] {
+                    let blocks = reveal(&text, Some(caret), None, false, options);
+                    let [Block::Paragraph(line)] = blocks.as_slice() else {
+                        panic!("expected literal draft {text:?} at {caret} got {blocks:?}");
+                    };
+                    assert_eq!(line.text, text);
+                    for byte in 0..text.len() {
+                        assert_eq!(line.char_source_of(byte), Some(byte), "{text:?} at {caret}");
+                    }
+                }
+            }
+        }
+    }
+}

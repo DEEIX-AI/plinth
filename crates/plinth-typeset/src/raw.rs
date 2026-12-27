@@ -443,7 +443,11 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
     let leading_quote = body_text.trim_start_matches([' ', '\t']).starts_with('>')
         && !quote_body.trim().is_empty()
         && !alert;
-    let (content, trailing) = if let Some((row, _, _)) = raw.active_quote_blank() {
+    // 已作为开头空行排过的引用行早于正文起点，不能再用它截断正文或补一个尾行。
+    let trailing_quote = raw
+        .active_quote_blank()
+        .filter(|(row, _, _)| *row >= body_start);
+    let (content, trailing) = if let Some((row, _, _)) = trailing_quote {
         let mut first = row;
         for previous in raw.block[body_start..row].rsplit_terminator('\n') {
             if quote_blank_prefix(previous).is_none() {

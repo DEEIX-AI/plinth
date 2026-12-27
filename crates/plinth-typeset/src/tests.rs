@@ -3333,3 +3333,36 @@ fn mixed_script_gap_is_smaller_than_a_space_and_disappears_at_wrap() {
         assert!((wrapped - han).abs() < 0.01);
     });
 }
+
+#[test]
+fn leading_quote_blanks_are_not_counted_again_as_trailing_rows() {
+    for eol in ["\n", "\r\n"] {
+        for prefix in [">", "> ", "> > "] {
+            let start = 2 + eol.len();
+            let text = format!("> {eol}{prefix}{eol}> 正文");
+            let caret = start + prefix.len();
+            for hide in [false, true] {
+                let raw = Raw::new(
+                    text.as_str().into(),
+                    0..text.len(),
+                    text.len(),
+                    caret,
+                    true,
+                    None,
+                )
+                .with_hide_syntax(hide);
+                let shown = raw::reveal(&raw);
+                assert_eq!(shown.leading_blanks, [0, start]);
+                assert_eq!(shown.trailing, None);
+                let [Block::Paragraph(line)] = shown.blocks.as_slice() else {
+                    panic!("missing quote body for {text:?}");
+                };
+                assert!(line.text.ends_with("正文"));
+                assert_eq!(
+                    line.char_source_of(line.text.find('正').unwrap()),
+                    text.find('正')
+                );
+            }
+        }
+    }
+}

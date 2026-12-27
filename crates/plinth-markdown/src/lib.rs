@@ -571,7 +571,7 @@ impl Builder<'_> {
 
     /// 仅补回首行被标记或缩进语法吃掉的空格。后续段落、独立代码块和续行
     /// 仍由原解析器决定缩进。这里的映射尚未转成相对顶层块的偏移。
-    fn show_marker_spaces(&self, block: &mut Block, range: &mut Range<usize>) -> bool {
+    fn show_marker_spaces(&mut self, block: &mut Block, range: &mut Range<usize>) -> bool {
         if let Block::Heading(_, inline) = block {
             let raw = &self.source[range.clone()];
             if let Some(prefix) = enter::atx_heading_prefix_len(raw) {
@@ -603,6 +603,11 @@ impl Builder<'_> {
             {
                 Self::prepend_spaces(inline, at, &body[..spaces]);
                 range.start = at;
+                // 显露缩进的裸井号时，解析器报告的标题起点在这些空格之后。
+                // 顶层块也要覆盖补回的字节，否则转成块内坐标时会把缩进再加一次。
+                if self.stack.is_empty() {
+                    self.start_at = self.start_at.min(at);
+                }
             }
             return true;
         }
