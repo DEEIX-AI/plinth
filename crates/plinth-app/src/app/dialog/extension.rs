@@ -49,8 +49,6 @@ impl DesktopForm {
 }
 
 impl App {
-    pub(super) fn close_desktop_form(&mut self, _form: DesktopForm) {}
-
     pub(super) fn submit_desktop_form(&mut self, form: DesktopForm, _dialog_text: String) {
         let DesktopForm::Extension(preview) = form;
         if let Some(index) = preview.download_index(self) {
