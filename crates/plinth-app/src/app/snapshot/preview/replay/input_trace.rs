@@ -185,3 +185,50 @@ fn input_trace_does_not_follow_a_switch_or_record_a_field() {
     assert_eq!(app.recent_markdown_input().len(), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn input_trace_uses_source_bytes_for_a_task_after_chinese_prose() {
+    let prefix = "> - [x] 中文旧项\n> - ";
+    let (mut app, dir) = live_editing_doc("trace-task", prefix, prefix, setup);
+    app.config.ui_developer_mode = Some(true);
+    app.config.ui_markdown_input_trace = Some(true);
+    app.config.markdown_auto_pair = Some(false);
+    for action in [
+        Character("[", KeyCode::BracketLeft),
+        Character(" ", KeyCode::Space),
+        Character("]", KeyCode::BracketRight),
+    ] {
+        action.apply(&mut app);
+    }
+    assert_eq!(with_caret(&app), format!("{prefix}[ ]|"));
+    assert_eq!(
+        app.recent_markdown_input().last().unwrap().state,
+        Phase::PendingTask
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn input_trace_only_calls_a_complete_marker_a_handwritten_rule() {
+    for (source, at, rule) in [
+        ("成本", "成本", false),
+        ("前文\n\n-", "前文\n\n-", false),
+        ("前文\n\n--", "前文\n\n--", true),
+        ("前文\n\n---", "前文\n\n---", false),
+        ("~~~\n--\n~~~", "~~~\n--", false),
+        ("---\ntitle: A\n--\n---", "---\ntitle: A\n--", false),
+        ("    --", "    --", false),
+    ] {
+        let (mut app, dir) = live_editing_doc("trace-rule", source, at, setup);
+        app.config.ui_developer_mode = Some(true);
+        app.config.ui_markdown_input_trace = Some(true);
+        Character("-", KeyCode::Minus).apply(&mut app);
+        assert_eq!(
+            app.recent_markdown_input().last().unwrap().state == Phase::TypedRule,
+            rule,
+            "{source:?} {:?}",
+            with_caret(&app)
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

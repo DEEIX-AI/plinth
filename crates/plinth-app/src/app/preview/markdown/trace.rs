@@ -188,11 +188,16 @@ impl App {
             State::HeadingDraft
         } else if self
             .pending_task()
-            .is_some_and(|r| r.contains(&now.selection.head))
+            .is_some_and(|r| r.contains(&rope.char_to_byte(now.selection.head)))
         {
             State::PendingTask
         } else if self.preview.markdown.editing.typed_rule
             == Some((now.document, now.revision, now.selection.head))
+            && plinth_richtext::commands::rule_input_candidate(
+                rope,
+                plinth_richtext::CharOffset(now.selection.head),
+                self.live_leaf().as_ref(),
+            )
         {
             State::TypedRule
         } else {
