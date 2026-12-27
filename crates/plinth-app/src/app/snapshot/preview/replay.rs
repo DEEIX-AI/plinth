@@ -144,8 +144,21 @@ impl Replay {
 
 // 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
 // 不重开文件，保留同一选区、会话段首、视口和输入法状态。
-fn assert_fresh_layout(app: &mut App, state: &State) {
-    let parsed = assert_parsed_matches_full(app);
+fn assert_fresh_layout(app: &mut App, state: &State, initial_revision: u64) {
+    // 从实际提交日志独立重建最后一次单处替换的终点。不能读待验树的
+    // 临时标记，也不能用导航后的光标替代当时的输入位置。
+    let doc = app.editor.active().unwrap();
+    let last = doc
+        .revision
+        .checked_sub(1)
+        .filter(|&revision| revision >= initial_revision)
+        .and_then(|v| doc.byte_changes_since(v));
+    let parsed = match last.as_deref() {
+        Some(&[(start, _, added)]) => {
+            assert_parsed_for_editing(app, plinth_richtext::ByteOffset(start + added))
+        }
+        _ => assert_parsed_matches_full(app),
+    };
     let ime = app.ime.cursor;
     let md = &mut app.preview.markdown;
     let warm = md.session.unmount_view().unwrap();
@@ -200,6 +213,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         app.config.ui_animations = Some(false);
     });
     app.preview.markdown.background_only = schedule == Schedule::Background;
+    let initial_revision = app.editor.active().unwrap().revision;
     let mut states = Vec::new();
     let mut record = |app: &App| {
         let doc = app.editor.active().unwrap();
@@ -234,7 +248,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         .tops()
         .to_vec();
     let ime_y = app.ime.cursor.map(|cursor| cursor.y);
-    assert_fresh_layout(&mut app, states.last().unwrap());
+    assert_fresh_layout(&mut app, states.last().unwrap(), initial_revision);
     std::fs::remove_dir_all(dir).unwrap();
     Replay {
         states,
@@ -1128,6 +1142,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
     }
 }
 
+mod active_edit;
 mod containers;
 mod headings;
 mod inline;

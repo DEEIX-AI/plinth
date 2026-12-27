@@ -701,14 +701,17 @@ impl Builder<'_> {
         if raw.trim_start_matches([' ', '\t']).starts_with('#') {
             return false;
         }
+        // 解析器的标题范围可能包括下划线末尾的行尾符。取末行正文，
+        // 既要允许光标在最后一个标记之后，也不能把下一行首算进来。
+        let raw = raw.trim_end_matches(['\r', '\n']);
         let Some(last_nl) = raw.rfind(['\r', '\n']) else {
             return false;
         };
-        if !self.mode.editing(range.start + last_nl + 1..range.end) {
+        let split = range.start + last_nl;
+        if !self.mode.editing(split + 1..range.start + raw.len()) {
             return false;
         }
-        let tail_line = &raw[last_nl + 1..];
-        let tail_clean = tail_line.trim_end_matches('\r');
+        let tail_clean = &raw[last_nl + 1..];
         let trimmed = tail_clean.trim_start_matches([' ', '\t', '>']);
         let underline = trimmed.trim_end_matches([' ', '\t']);
         if underline.is_empty() || !underline.chars().all(|c| c == expected_ch) {
@@ -719,7 +722,6 @@ impl Builder<'_> {
             return false;
         }
         self.has_transient_blocks = true;
-        let split = range.start + last_nl;
         let para_end = if raw[..last_nl].ends_with('\r') {
             split - 1
         } else {

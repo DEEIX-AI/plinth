@@ -266,6 +266,48 @@ mod tests {
     use super::super::{Block, parse_for_editing};
 
     #[test]
+    fn short_setext_underlines_depend_on_the_edit_not_on_a_following_newline() {
+        for eol in ["\n", "\r\n", "\r"] {
+            for marker in ["-", "--", "=", "==", "---", "==="] {
+                let title = format!("标题{eol}{marker}");
+                let at = title.len();
+                for tail in ["", "\n", "\n正文", "\n\n正文"] {
+                    let source = format!("{title}{}", tail.replace('\n', eol));
+                    let fresh = crate::parse(&source);
+                    let editing = parse_for_editing(&source, Default::default(), at);
+                    let level = if marker.starts_with('-') { 2 } else { 1 };
+                    assert!(matches!(&fresh.blocks[0], Block::Heading(l,_) if *l==level));
+                    if marker.len() < 3 {
+                        assert!(
+                            matches!(&editing.blocks[0], Block::Paragraph(p) if p.text=="标题"),
+                            "{source:?}"
+                        );
+                        assert!(
+                            matches!(&editing.blocks[1], Block::Paragraph(p) if p.text==marker)
+                        );
+                        assert_eq!(editing.leaves[0].range, 0.."标题".len());
+                        assert_eq!(editing.leaves[1].range, at - marker.len()..at);
+                        if tail.contains("正文") {
+                            assert!(
+                                matches!(&editing.blocks[2],Block::Paragraph(p) if p.text=="正文")
+                            );
+                        }
+                    } else {
+                        assert_eq!(editing, fresh);
+                    }
+                    // 编辑下一行首时，不再把前一行视为正在输入的下划线。
+                    if !tail.is_empty() {
+                        assert_eq!(
+                            parse_for_editing(&source, Default::default(), at + eol.len()),
+                            fresh
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unclosed_fence_with_body_lines_truncates_at_blank_line() {
         let doc = "```rust\nlet x = 1;\n\n后文内容。\n";
         let md = parse_for_editing(doc, crate::ParseOptions::default(), 3);

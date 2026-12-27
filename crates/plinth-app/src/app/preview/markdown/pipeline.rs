@@ -119,6 +119,16 @@ impl MarkdownPreview {
         }
     }
 
+    // 待解析的改动可以合并，正在输入的标记只能属于最后一次替换。
+    // 纯导航不会改变这个位置。初次打开和多处同时替换沿用普通文档语义。
+    fn editing_end(&self, doc: &plinth_editor::Document) -> Option<usize> {
+        let previous = doc.revision.checked_sub(1)?;
+        if self.session.checked_revision? > previous {
+            return None;
+        }
+        doc.byte_edit_since(previous).map(|(_, new)| new.end)
+    }
+
     /// 大段替换不能映射到旧树，否则预检结束前就可能把整段粘贴内容当成单个块排版。
     pub(super) fn allows_local_edit(
         &self,
@@ -485,12 +495,7 @@ impl App {
         let Some(rope) = doc.text().rope().cloned() else {
             return;
         };
-        let edit = md
-            .session
-            .checked_revision
-            .filter(|_| live)
-            .and_then(|previous| doc.byte_edit_since(previous))
-            .map(|(_, new)| new.end);
+        let edit = if live { md.editing_end(doc) } else { None };
         // 阅读标签的原文不在文档的文本中。
         let reading = match &doc.reading {
             Some(plinth_editor::Reading::Ready(text)) => Some(Arc::clone(text)),
@@ -648,12 +653,17 @@ impl App {
         } else {
             INLINE_PARSE_BYTES
         };
+        let active = md.editing_end(doc);
         let edit = md
             .session
             .checked_revision
             .and_then(|previous| doc.byte_edit_since(previous));
         let incremental_ok = crate::frame_log::time_parse(|| {
-            if let Some((old_edit, new_edit)) = edit.clone() {
+            // 局部解析在改动右端识别临时语法。先写末尾再改前段时，
+            // 这个边界不再代表最后一次输入，改走同一预算内的整篇解析。
+            if let Some((old_edit, new_edit)) = edit
+                && active == Some(new_edit.end)
+            {
                 let allow_clone = !pending_command
                     && md
                         .session
@@ -716,8 +726,8 @@ impl App {
         let started = web_time::Instant::now();
         let parsed = crate::frame_log::time_parse(|| {
             let text = rope.to_string();
-            match edit {
-                Some((_, new)) => markdown::parse_for_editing(&text, opts, new.end),
+            match active {
+                Some(at) => markdown::parse_for_editing(&text, opts, at),
                 None => markdown::parse_with_options(&text, opts),
             }
         });
