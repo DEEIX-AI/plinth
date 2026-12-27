@@ -340,3 +340,36 @@ fn deleting_task_separator_keeps_the_outer_bullet() {
         }
     }
 }
+
+#[test]
+fn undoing_a_marker_space_restores_the_child_before_the_next_enter() {
+    let space = Character(" ", winit::keyboard::KeyCode::Space);
+    let remove = [Key(NamedKey::ArrowLeft), space, Key(NamedKey::Backspace)];
+    for eol in ["\n", "\r\n"] {
+        let source = "- 一\n- 二\n  - 子\n- 三".replace('\n', eol);
+        let start = "- 一\n- |二\n  - 子\n- 三".replace('\n', eol);
+        let wide = "- 一\n-  |二\n  - 子\n- 三".replace('\n', eol);
+        let next = "- 一\n- 二\n  - 子\n  - |\n- 三".replace('\n', eol);
+        // 中间先核对增量树，避免之后的回车触发重解析、掩盖短暂的错误层级。
+        let restored = compare("缩回列表间距", &source, "二", &remove);
+        check_state(&restored.states[0], &start, "父项开头");
+        check_state(&restored.states[1], &wide, "多一个空格");
+        check_state(&restored.states[2], &start, "去掉空格");
+        let mut keys = remove.to_vec();
+        keys.extend([
+            Key(NamedKey::ArrowDown),
+            Key(NamedKey::ArrowRight),
+            ENTER,
+            Undo,
+            Redo,
+        ]);
+        let replay = compare("缩回间距后在子项回车", &source, "二", &keys);
+        let before = "- 一\n- 二\n  - 子|\n- 三".replace('\n', eol);
+        for i in [4, 6] {
+            check_state(&replay.states[i], &before, "子项行尾");
+        }
+        for i in [5, 7] {
+            check_state(&replay.states[i], &next, "增加同级子项");
+        }
+    }
+}

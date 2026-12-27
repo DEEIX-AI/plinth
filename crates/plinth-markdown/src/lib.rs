@@ -68,7 +68,8 @@ impl ListItemMeta {
         Some(Self {
             range: start..start + raw.len(),
             hash: hash.finish(),
-            plain_line: incremental::plain_list_content(raw).is_some(),
+            plain_content_start: incremental::plain_list_content(raw)
+                .and_then(|n| u8::try_from(n).ok()),
         })
     }
 }

@@ -466,13 +466,14 @@ pub struct ListItemMeta {
     pub range: Range<usize>,
     /// 项原文的哈希，包含列表标记和内部换行。
     pub hash: u64,
-    pub(super) plain_line: bool,
+    /// 单行普通项的正文相对于标记的字节偏移。显示额外空格时，排版叶子可以早于正文。
+    pub(super) plain_content_start: Option<u8>,
 }
 
 impl ListItemMeta {
     /// 此项只有一行普通文本，其原文哈希足以标识排版内容。
     pub fn is_plain_line(&self) -> bool {
-        self.plain_line
+        self.plain_content_start.is_some()
     }
 }
 

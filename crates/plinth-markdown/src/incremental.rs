@@ -688,9 +688,10 @@ pub fn reparse_list_items_local(
         let end = base + meta.range.end;
         let read_end = end.max(previous.range.end);
         let new_end = end.checked_add_signed(delta)?;
-        // 项间分隔也会定位到下一项。只有旧编辑完全在项内，项首才仍是新文本的字节边界。
-        if !meta.plain_line
-            || old.start < start
+        // 编辑必须同时落在新旧正文内。删去标记后的空格会让原有的同级项
+        // 成为子项。开启标记空格显示时，叶子的起点不一定随语法内容列移动。
+        let old_content = start + usize::from(meta.plain_content_start?);
+        if old.start < old_content
             || old.end > end
             || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
         {
@@ -1321,6 +1322,66 @@ mod tests {
         ] {
             let at = old.find("第三").unwrap();
             apply_and_check(old, at..at, "新", true);
+        }
+    }
+
+    #[test]
+    fn shrinking_a_list_prefix_can_adopt_the_following_sibling() {
+        use crate::{ParseOptions, parse_for_editing};
+        for eol in ["\n", "\r\n"] {
+            for (marked, remove) in [
+                ("- 一\n- | 二\n  - 子\n- 三", 1),
+                ("- 一\n- |  二\n  - 子\n- 三", 2),
+                ("1. 一\n2. | 二\n   1. 子\n3. 三", 1),
+                ("- 一\n- | [x] 二\n  - 子\n- 三", 1),
+                ("- 一\n-|\t 二\n  - 子\n- 三", 1),
+            ] {
+                let marked = marked.replace('\n', eol);
+                let start = marked.find('|').unwrap();
+                let old = marked.replace('|', "");
+                let range = start..start + remove;
+                let mut text = old.clone();
+                text.replace_range(range.clone(), "");
+                for show_marker_spaces in [true, false] {
+                    let opts = ParseOptions {
+                        show_marker_spaces,
+                        ..Default::default()
+                    };
+                    let mut doc = parse_for_editing(&old, opts, range.end);
+                    let slice = |r: Range<usize>| text[r].to_owned();
+                    assert!(
+                        !reparse_list_items_local(
+                            &mut doc,
+                            range.clone(),
+                            start..start,
+                            text.len(),
+                            slice,
+                            64
+                        ),
+                        "{marked:?} {show_marker_spaces}"
+                    );
+                    assert_eq!(doc, parse_for_editing(&old, opts, range.end));
+                    // 只重算一个列表项不够，但整个列表仍能在预算内重算。
+                    assert!(reparse_for_editing(
+                        &mut doc,
+                        range.clone(),
+                        start..start,
+                        text.len(),
+                        |pos| text[..pos].matches('\n').count(),
+                        slice,
+                        1024
+                    ));
+                    assert_eq!(doc, parse_for_editing(&text, opts, start));
+                    let Block::List(_, items) = &doc.blocks[0] else {
+                        panic!("{text:?}")
+                    };
+                    assert_eq!(items.len(), 3, "{text:?}");
+                    assert!(
+                        matches!(items[1].blocks.last(), Some(Block::List(_, children)) if children.len() == 1),
+                        "{text:?}"
+                    );
+                }
+            }
         }
     }
 

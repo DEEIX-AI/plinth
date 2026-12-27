@@ -176,13 +176,16 @@ flowchart TD
 | 打开已有编号、标题和续段 | 保持原内容列与归属 | `saved_heading_and_body_stay_with_their_numbered_parent` |
 | 在空段按退格 | 只撤相应边界，保留下一块 | `retract_spans_the_separator_after_the_caret_but_never_the_next_block` |
 
-## NEST 列表里的 Tab 到底移动什么
+## NEST 列表里按 Tab 与手改标记空格
 
 `-·甲¶··-·子项¶-·乙` 中，首项正文开头的 Tab 和选中整项后缩进是两个动作。先分清选区作用在哪些行，再决定有没有同级项可挂靠。引用深度、缩进列和编号宽度都要按原文计算。
 
 ```mermaid
 flowchart TD
     A[Tab 或反向缩进] --> B{所在位置}
+    I[手改标记后的空格] --> J{触及原来的标记或间隔吗}
+    J -->|是| K[重新判断后续行属于哪一项]
+    J -->|只改普通正文| L[符合条件时只重算这一项]
     B -->|首项文字起点| C[插入正文缩进]
     B -->|有可用父项或同级| D[计算要移动的整棵子树]
     D --> E[子项和项内表格或代码一起移动]
@@ -199,6 +202,8 @@ flowchart TD
 | 新空项 Tab，马上反向缩进，再与离开后返回比较 | 离开后不沿用快速逆操作 | `list_empty_tab_inverse_is_gone_after_vertical_departure` |
 | 空子项取消组字，再撤销重做 | 文档修订继续增加，历史位置和立即退层的结果恢复 | `list_empty_tab_inverse_follows_the_restored_history_position` |
 | 回看窗口找不到父项 | 不能一次跳出数层 | `outdent_does_not_guess_a_hidden_parent_or_skip_a_level` |
+| 在父项正文前加空格又退掉，再到子项末尾回车、撤销及重做 | 原文还原时，子项已经挂回父项。新行与子项同级 | `undoing_a_marker_space_restores_the_child_before_the_next_enter` |
+| 缩短列表符号后的空白，让下一行从同级变成子项 | 按新的正文起始列判断归属。显示和隐藏标记空格都与重新打开相符 | `shrinking_a_list_prefix_can_adopt_the_following_sibling` |
 
 ## BOUNDARY 撤销以后，空行是谁加的
 
