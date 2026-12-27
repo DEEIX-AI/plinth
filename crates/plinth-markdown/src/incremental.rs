@@ -113,14 +113,17 @@ fn block_has_footnote_ref(block: &Block) -> bool {
     found
 }
 
-fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
-    for line in window.split('\n') {
-        let content = line.trim_end_matches('\r');
-        if content.trim().is_empty() {
+fn changes_previous_list(window: &str, prev_ordered: bool, old_gap: usize) -> bool {
+    let mut gap = 0;
+    for line in window.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if content.trim_matches([' ', '\t']).is_empty() {
+            gap += line.len();
             continue;
         }
-        let bytes = content.as_bytes();
-        if matches!(bytes.first(), Some(b' ' | b'\t')) {
+        // 顶层列表的范围还包括分隔空行。即使下一段仍然是同一个标题，
+        // 空行的字节数变化也会使左侧缓存失效。
+        if gap != old_gap || content.starts_with([' ', '\t']) {
             return true;
         }
         return crate::list_syntax::strip_list_prefix_allow_bare(content, Some(prev_ordered))
@@ -326,7 +329,11 @@ fn plan_local(
     }
     if b0 > 0
         && let Block::List(prev_start, _) = &doc.blocks[b0 - 1]
-        && continues_or_merges_list(&window_text, prev_start.is_some())
+        && changes_previous_list(
+            &window_text,
+            prev_start.is_some(),
+            doc.ranges[b0 - 1].end.saturating_sub(old_start),
+        )
     {
         return None;
     }
@@ -1208,6 +1215,59 @@ mod tests {
                 inc.is_none(),
                 "expected fallback to full parse for {next:?}"
             );
+        }
+    }
+
+    #[test]
+    fn item_ranges_include_their_own_trailing_spaces_but_not_blank_rows() {
+        for eol in ["\n", "\r\n"] {
+            for line in ["-", "- ", "- 甲  ", "*  ", "1. ", "1. 甲\t", "- [ ] "] {
+                let fragment = format!("{line}{eol} \t{eol}{eol}");
+                let after = format!("{fragment}# 后文");
+                let meta = |source: &str| {
+                    let doc = parse(source);
+                    let Block::List(_, items) = &doc.blocks[0] else {
+                        panic!("{source:?}")
+                    };
+                    items[0].meta.clone().unwrap()
+                };
+                assert_eq!(meta(&fragment).range, 0..line.len(), "{fragment:?}");
+                assert_eq!(meta(&fragment), meta(&after), "{after:?}");
+            }
+            let old = format!("- 乙{eol}{eol}# 后文");
+            apply_and_check(&old, 2..5, &format!("{eol}  "), true);
+        }
+    }
+
+    #[test]
+    fn changes_to_the_gap_after_a_list_cannot_leave_a_stale_block_end() {
+        for eol in ["\n", "\r\n"] {
+            for first in ["-", "- 甲", "* ", "2. "] {
+                let old = format!("{first}{eol}{eol} # 后文");
+                let at = old.find('#').unwrap();
+                let mut new = old.clone();
+                new.insert_str(at, eol);
+                for editing in [false, true] {
+                    let mut doc = parse(&old);
+                    let done = reparse_window(
+                        &mut doc,
+                        at..at,
+                        at..at + eol.len(),
+                        new.len(),
+                        |pos| new[..pos].matches('\n').count(),
+                        |r| new[r].to_owned(),
+                        Window {
+                            limit: 4096,
+                            editing,
+                        },
+                    );
+                    assert_eq!(
+                        doc,
+                        parse(if done { &new } else { &old }),
+                        "{old:?} editing={editing}"
+                    );
+                }
+            }
         }
     }
 

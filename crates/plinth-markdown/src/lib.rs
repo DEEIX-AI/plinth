@@ -54,7 +54,14 @@ impl ListItemMeta {
     /// 从原文计算列表项的范围与内容哈希。临时空项也使用真实的标记位置。
     pub fn from_source(source: &str, range: Range<usize>) -> Option<Self> {
         let start = range.start;
-        let raw = source.get(range)?.trim_end_matches(['\r', '\n']);
+        // 解析器在切片末尾会把分隔空行也算进最后一项。只保留到
+        // 最后一行内容的行末，正文行的尾空格和项内换行仍属于写作者。
+        let raw = source.get(range)?;
+        let content_end = raw.trim_end_matches([' ', '\t', '\r', '\n']).len();
+        let raw = match raw[content_end..].find(['\r', '\n']) {
+            Some(offset) => &raw[..content_end + offset],
+            None => raw,
+        };
         let mut hash = DefaultHasher::new();
         raw.hash(&mut hash);
         Some(Self {
