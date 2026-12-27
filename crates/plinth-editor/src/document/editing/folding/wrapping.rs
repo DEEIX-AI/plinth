@@ -8,6 +8,35 @@ use crate::LargeText;
 use crate::document::content::Content;
 use crate::scopes::{breaks_of, line_breaks};
 
+/// 若普通文档每行都放得下，直接省去逐行构造切片、复制和断行的开销。
+///
+/// UTF-8 字节数是显示列数的上界（Tab 按完整制表宽度算）。只在 LF 处清零，
+/// 跨分片的行继续累加。CRLF 中的 CR 或其他换行符只会让上界更保守。
+pub(super) fn all_lines_fit(rope: &ropey::Rope, width: usize, tab_width: usize) -> bool {
+    let mut columns = 0usize;
+    for chunk in rope.chunks() {
+        let bytes = chunk.as_bytes();
+        let mut start = 0;
+        for at in memchr::memchr2_iter(b'\n', b'\t', bytes) {
+            columns = columns.saturating_add(at - start);
+            if columns > width {
+                return false;
+            }
+            columns = if bytes[at] == b'\n' {
+                0
+            } else {
+                columns.saturating_add(tab_width.max(1))
+            };
+            start = at + 1;
+        }
+        columns = columns.saturating_add(bytes.len() - start);
+        if columns > width {
+            return false;
+        }
+    }
+    true
+}
+
 /// 返回第 `line` 行按 `width` 个显示列断开的结果，以及参与断行的字符数（字符）。
 pub(super) fn measure_line(
     text: &impl Lines,

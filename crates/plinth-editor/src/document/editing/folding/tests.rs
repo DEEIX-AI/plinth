@@ -332,3 +332,25 @@ fn borrowed_line_breaks_match_the_document_for_selection_text_and_minimap() {
         }
     }
 }
+
+#[test]
+fn line_fit_bound_preserves_split_lines_tabs_and_unicode() {
+    use ropey::Rope;
+    let split = Rope::from_str(&"x".repeat(2048));
+    assert!(split.chunks().count() > 1);
+    assert!(!all_lines_fit(&split, 2047, 4));
+    assert!(all_lines_fit(&split, 2048, 4));
+    let lines = Rope::from_str(&"abcd\n\t\n字\n\r\n".repeat(1000));
+    assert!(all_lines_fit(&lines, 4, 4));
+    assert!(!all_lines_fit(&Rope::from_str("abc\n\t\n"), 3, 4));
+    assert!(!all_lines_fit(&Rope::from_str("a\nb\n字字"), 3, 4));
+
+    let mut d = doc("aaaa\nbbbb\ncccc");
+    assert!(d.ensure_wrap(Some(4), 4));
+    assert_eq!(d.row_count(), 3);
+    d.selection = Selection::point(0);
+    d.execute(Command::Insert("x".into()), 10, 4);
+    assert_eq!(d.row_count(), 4);
+    assert!(d.ensure_wrap(Some(5), 4));
+    assert_eq!(d.row_count(), 3);
+}
