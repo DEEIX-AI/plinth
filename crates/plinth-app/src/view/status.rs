@@ -94,17 +94,6 @@ pub(in crate::view) fn draw_status_pill_alpha(
     );
 }
 
-/// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。
-#[allow(dead_code, reason = "retained for cross-platform or future callers")]
-pub(in crate::view) fn draw_status_pill(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    pill: Rect,
-    clip: Rect,
-) {
-    draw_status_pill_alpha(frame, p, pill, 1.0, clip);
-}
-
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
     StatusKey::WorkspaceInfo,
