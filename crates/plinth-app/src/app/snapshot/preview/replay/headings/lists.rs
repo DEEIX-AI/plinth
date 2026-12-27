@@ -296,3 +296,87 @@ fn list_heading_burst_keeps_nearby_headings_and_the_caret() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn nested_heading_opens_a_child_peer_without_renumbering_the_next_parent() {
+    let head = "> 9. 准备\n>    - 工具";
+    let tail = "\n> 10. 验收\n>     - 原有";
+    let body = format!("{head}\n>\n>      # 清单\n>\n>      带伞\n>\n>      带水");
+    for eol in ["\n", "\r\n"] {
+        let source = format!("{head}{tail}").replace('\n', eol);
+        let pending = format!("{body}\n>\n>      |{tail}").replace('\n', eol);
+        let peer = format!("{body}\n>\n>    - |{tail}").replace('\n', eol);
+        for heading in [&[HASH, SPACE, Commit("清单")][..], &[Clipboard("# 清单")]] {
+            let mut actions = vec![ENTER, BACK];
+            actions.extend_from_slice(heading);
+            actions.extend([ENTER, Type("带伞"), ENTER, Type("带水"), ENTER]);
+            let blank = actions.len() - 1;
+            actions.extend([ENTER, Undo, Redo, Type("新")]);
+            let name = format!("{eol:?} {heading:?}");
+            let replay = compare(&name, &source, "工具", &actions);
+            for (state, expected) in replay.states[blank..]
+                .iter()
+                .zip([&pending, &peer, &pending, &peer])
+            {
+                check_state(state, expected, &name);
+            }
+            // 只改变两次回车之间的绘制，避免一次额外的重排改变新项的层级。
+            for between in [None, Some(paint_once as fn(&mut App)), Some(settle)] {
+                let (mut app, dir) = item(&source, "工具");
+                steps(&mut app, &actions[..blank]);
+                ENTER.apply(&mut app);
+                if let Some(draw) = between {
+                    draw(&mut app);
+                }
+                assert_eq!(with_caret(&app), pending, "{name}");
+                for (&key, expected) in actions[blank + 1..].iter().zip(&replay.states[blank + 1..])
+                {
+                    steps(&mut app, &[key]);
+                    let doc = app.editor.active().unwrap();
+                    assert_eq!(doc.text().rope().unwrap(), &expected.text, "{name} {key:?}");
+                    assert_eq!(doc.selection, expected.selection, "{name} {key:?}");
+                }
+                assert_eq!(with_caret(&app), peer.replace('|', "新|"));
+                app.save_active();
+                app.wait_for_saves();
+                let path = dir.join("LIVE.md");
+                assert_eq!(
+                    std::fs::read_to_string(&path).unwrap(),
+                    peer.replace('|', "新")
+                );
+                let mut reopened = app_with(&path, false);
+                reopened.set_preview_mode(PreviewMode::Preview);
+                settle(&mut reopened);
+                assert_nested_children(&reopened);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+fn assert_nested_children(app: &App) {
+    use plinth_preview::markdown::Block;
+    let parsed = assert_parsed_matches_full(app);
+    let [Block::Quote(_, blocks)] = &parsed.blocks[..] else {
+        panic!("{:?}", parsed.blocks);
+    };
+    let [Block::List(Some(9), parents)] = &blocks[..] else {
+        panic!("{blocks:?}");
+    };
+    assert_eq!(parents.len(), 2);
+    let [Block::Paragraph(first), Block::List(None, children)] = &parents[0].blocks[..] else {
+        panic!("{parents:?}");
+    };
+    assert_eq!(first.text, "准备");
+    assert_eq!(children.len(), 2);
+    assert!(matches!(&children[0].blocks[..],
+        [Block::Paragraph(p), Block::Heading(1, h), Block::Paragraph(a), Block::Paragraph(b)]
+        if p.text == "工具" && h.text == "清单" && a.text == "带伞" && b.text == "带水"));
+    assert!(matches!(&children[1].blocks[..], [Block::Paragraph(p)] if p.text == "新"));
+    let [Block::Paragraph(last), Block::List(None, rest)] = &parents[1].blocks[..] else {
+        panic!("{parents:?}");
+    };
+    assert_eq!(last.text, "验收");
+    assert_eq!(rest.len(), 1);
+    assert!(matches!(&rest[0].blocks[..], [Block::Paragraph(p)] if p.text == "原有"));
+}

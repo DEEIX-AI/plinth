@@ -1622,3 +1622,122 @@ fn check_item_enter_and_paste(prefix: &str, tail: &str, margin: &str, ending: Li
         }
     }
 }
+
+#[test]
+fn list_indent_keeps_its_owner_between_large_unselected_rows() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let intro = "文".repeat(24_000);
+        let parts = |pad: &str| {
+            format!("{intro}\n\n> 10. 工具\n>\n>     {pad}说明一\n>\n>     {pad}说明二\n> 11. 邻项{intro}")
+                .replace('\n', ending.as_str())
+        };
+        let source = parts("");
+        let want = parts("　");
+        let rope = Rope::from_str(&source);
+        let a = rope.byte_to_char(source.find("说明一").unwrap());
+        let b = rope.byte_to_char(source.find("说明二").unwrap()) + 3;
+        let current = markdown::parse(&source);
+        let stale = markdown::parse(&source.replace("10. 工具", "9. 工具"));
+        for sel in [Selection::new(a, b), Selection::new(b, a)] {
+            for ctx in [
+                KeyContext::new(SourceBridge::current(&rope, &current), sel, ending),
+                KeyContext::new(SourceBridge::new(&rope, &stale, 2, Some(1)), sel, ending),
+                KeyContext::unparsed(&rope, sel, ending),
+            ] {
+                let Some(KeyPlan::Indent(tx)) = ctx.tab(false, "  ", 2, false) else {
+                    panic!("missing indent {sel:?} {ending:?}")
+                };
+                let mut edited = rope.clone();
+                tx.apply(&mut edited);
+                assert!(
+                    edited == want,
+                    "unexpected paragraph indentation {sel:?} {ending:?}"
+                );
+                assert_eq!(tx.before, sel);
+                assert_eq!(tx.after.anchor > tx.after.head, sel.anchor > sel.head);
+            }
+        }
+    }
+}
+
+#[test]
+fn list_indent_stale_table_does_not_capture_prose_above_its_header() {
+    let source = "> 9. 工具\n>\n>    甲\n>\n>    | 乙 |\n>    | --- |\n>    | 格 |\n> 10. 邻项";
+    let rope = Rope::from_str(source);
+    let current = markdown::parse(source);
+    let stale = markdown::parse(&source.replace('甲', ""));
+    let a = rope.byte_to_char(source.find('甲').unwrap());
+    let b = rope.byte_to_char(source.find('乙').unwrap()) + 1;
+    for sel in [Selection::new(a, b), Selection::new(b, a)] {
+        for bridge in [
+            SourceBridge::current(&rope, &current),
+            SourceBridge::new(&rope, &stale, 2, Some(1)),
+        ] {
+            let ctx = KeyContext::new(bridge, sel, LineEnding::Lf);
+            let plan = ctx.tab(false, "  ", 2, false);
+            let Some(KeyPlan::Indent(tx)) = plan else {
+                panic!("expected a prose indent, got {plan:?} at {sel:?}");
+            };
+            let mut result = rope.clone();
+            tx.apply(&mut result);
+            assert_eq!(result.to_string(), source.replace('甲', "　甲"));
+            assert_eq!(tx.before, sel);
+            assert_eq!(tx.after.anchor > tx.after.head, sel.anchor > sel.head);
+        }
+    }
+}
+
+#[test]
+fn list_indent_stale_table_outside_the_window_does_not_become_prose() {
+    let source = format!(
+        "| 列 |\n| --- |\n{}| 甲 |\n| 乙 |",
+        "| 旧行 |\n".repeat(enter::LOOKBACK + 1)
+    );
+    let rope = Rope::from_str(&source);
+    let stale = markdown::parse(&source.replace('甲', ""));
+    let a = rope.byte_to_char(source.find('甲').unwrap());
+    let b = rope.byte_to_char(source.find('乙').unwrap()) + 1;
+    for sel in [Selection::new(a, b), Selection::new(b, a)] {
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &stale, 2, Some(1)),
+            sel,
+            LineEnding::Lf,
+        );
+        let plan = ctx.tab(false, "  ", 2, false);
+        assert!(matches!(plan, Some(KeyPlan::Consume)), "{plan:?}");
+    }
+}
+
+#[test]
+fn list_indent_truncated_window_protects_code_and_unseen_owners() {
+    for text in [
+        format!(
+            "```rs\n{}甲\n```\n\n乙",
+            "一行\n".repeat(enter::LOOKBACK + 1)
+        ),
+        format!(
+            "> - 工具\n{}>\n>   甲\n>\n>   乙",
+            ">   一行\n".repeat(enter::LOOKBACK + 1)
+        ),
+    ] {
+        let rope = Rope::from_str(&text);
+        let stale = markdown::parse(&text.replace('甲', ""));
+        let a = rope.byte_to_char(text.find('甲').unwrap());
+        let b = rope.len_chars();
+        for sel in [Selection::new(a, b), Selection::new(b, a)] {
+            for ctx in [
+                KeyContext::new(
+                    SourceBridge::new(&rope, &stale, 2, Some(1)),
+                    sel,
+                    LineEnding::Lf,
+                ),
+                KeyContext::unparsed(&rope, sel, LineEnding::Lf),
+            ] {
+                for reverse in [false, true] {
+                    let plan = ctx.tab(reverse, "  ", 2, false);
+                    assert!(matches!(plan, Some(KeyPlan::Consume)), "{sel:?} {plan:?}");
+                }
+            }
+        }
+    }
+}

@@ -3,6 +3,7 @@
 //! 片段坐标仅用于找行，绝不作为文档中的编辑偏移。
 
 use super::{Action, Edit, LOOKBACK, Plan, depth, list_continuation, parse};
+use crate::list_syntax::{ParsedListLine, parse_list_line};
 use pulldown_cmark::{Event, Tag};
 use std::ops::Range;
 
@@ -112,6 +113,26 @@ pub fn item_heading_prefix<'a>(prefix: &str, above: impl Iterator<Item = &'a str
     locate(&source, start, false).is_some_and(|loc| loc.position == Position::Heading)
 }
 
+fn item_at(source: &str, anchor: usize) -> Option<(&str, ParsedListLine<'_>)> {
+    let start = source[..anchor].rfind('\n').map_or(0, |i| i + 1);
+    let line = source[start..].lines().next()?;
+    let marker = parse_list_line(line)?;
+    (start + marker.marker_start == anchor).then_some((line, marker))
+}
+
+/// 从当前原文确认列表续段的结构前缀字节数。只传入本行的引用和缩进，
+/// 额外空格留给正文。上文由近到远，无法确认父项时返回 None。
+pub fn item_continuation_bytes<'a>(
+    prefix: &str,
+    above: impl Iterator<Item = &'a str>,
+) -> Option<usize> {
+    let rows: Vec<_> = above.take(LOOKBACK).collect();
+    let (source, start) = probe_source(&rows, prefix);
+    let owner = locate(&source, start, false)?.item;
+    let (_, marker) = item_at(&source, owner)?;
+    marker.continuation_bytes(prefix)
+}
+
 fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Context> {
     let current = parse(before);
     let rows: Vec<_> = above.take(LOOKBACK).collect();
@@ -134,12 +155,10 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
         }
         (item, position)
     };
-    let line = source[..anchor].rfind('\n').map_or(0, |i| i + 1);
-    let parent_line = source[line..].lines().next()?;
+    let (parent_line, owner) = item_at(&source, anchor)?;
     let parent = parse(parent_line);
     let marker = parent.marker.as_ref()?;
     if depth(parent.quote) != depth(current.quote)
-        || anchor != line + parent.quote.len() + parent.indent.len()
         || (position == Position::EmptyItem && parent.rest.trim().is_empty() && !marker.task)
     {
         return None;
@@ -148,8 +167,7 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     // 正文允许在父项内容列后继续输入空格。不要把这些空格带到下一段，
     // 也不要把缩进不足的惰性续行或用户尚未填字的额外缩进当作段首。
     if position != Position::EmptyItem {
-        let marker = crate::list_syntax::parse_list_line(parent_line)?;
-        let end = marker.continuation_bytes(before)?;
+        let end = owner.continuation_bytes(before)?;
         if before.len() > end && before[end..].trim().is_empty() {
             return None;
         }

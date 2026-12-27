@@ -640,13 +640,21 @@ fn table_edit_context(
     Some((text, a, b))
 }
 
+const CONTEXT_BYTES: usize = 64 * 1024;
+
+// 局部结构查询共同使用的回看范围。end 是必须保留的原文末尾，
+// 若边界落在长行里就跳过整行，不能从半截原文推断列表标记。
+fn context_start_line(rope: &Rope, first: usize, end: usize) -> usize {
+    let min = end.saturating_sub(CONTEXT_BYTES);
+    let line = rope.byte_to_line(min);
+    let complete = line + usize::from(rope.line_to_byte(line) < min);
+    first.saturating_sub(enter::LOOKBACK).max(complete)
+}
+
 pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
-    // 对超长行也限制同步工作量。只取完整的行，避免从截断的行中猜列表标记。
-    const WINDOW_BYTES: usize = 64 * 1024;
-    let first_byte = rope.line_to_byte(line).saturating_sub(WINDOW_BYTES);
-    (line.saturating_sub(enter::LOOKBACK)..line)
+    let start = context_start_line(rope, line, rope.line_to_byte(line));
+    (start..line)
         .rev()
-        .take_while(|&row| rope.line_to_byte(row) >= first_byte)
         .map(|row| line_text(rope, row))
         .collect()
 }
@@ -923,6 +931,32 @@ struct ListShift {
     restore: Option<EditPlan>,
 }
 
+// 空子项只是插入点。提升到父级时，紧随其后的同级项仍属于原父项，
+// 应先按原来的内容列保留它们，再生成父级编号（例如 9. 变成 10.）。
+fn siblings_before_promotion(rope: &Rope, line: usize, item: &str) -> Option<Vec<String>> {
+    let prefix = plinth_markdown::list_syntax::parse_list_line(item)?;
+    if !prefix.rest.trim().is_empty() || prefix.task.is_some_and(|t| t.checked) {
+        return None;
+    }
+    let below = (line + 1..rope.len_lines()).map(|i| line_text(rope, i));
+    let count = enter::remaining_item_lines(item, true, below.clone());
+    let mut siblings: Vec<_> = below.take(count).collect();
+    let next = siblings.iter().find(|row| {
+        let parsed = enter::parse(row);
+        parsed.marker.is_some() || !parsed.rest.trim().is_empty()
+    })?;
+    if enter::list_level(next) != enter::list_level(item) {
+        return None;
+    }
+    for (row, range, text) in enter::renumber_after_removal(item, siblings.iter())
+        .into_iter()
+        .rev()
+    {
+        siblings[row].replace_range(range, &text);
+    }
+    Some(siblings)
+}
+
 fn list_shift(
     rope: &Rope,
     selection: Selection,
@@ -935,10 +969,6 @@ fn list_shift(
         return None;
     }
     let (first, last_sel, _) = writing::selected_lines(rope, selection);
-    if leaf.is_none() && crate::context::block_context(rope, first).is_some() {
-        return None;
-    }
-
     // 校验选中范围：单行必须是列表项；多行首个非空行必须是列表项，其余非空行必须是列表项或缩进续行（含围栏与嵌套引用）。
     let mut active_stack: Vec<(usize, usize)> = Vec::new();
     let mut in_val_fence: Option<(u8, usize, usize, usize)> = None;
@@ -1003,6 +1033,11 @@ fn list_shift(
             }
         }
         if let Some(pl) = plinth_markdown::list_syntax::parse_list_line(&text) {
+            // 仅当首个非空行确实像列表且没有可用叶子时才查保护区。
+            if !saw_list_item && leaf.is_none() && crate::context::block_context(rope, l).is_some()
+            {
+                return None;
+            }
             saw_list_item = true;
             let c_col = pl.content_col();
             active_stack.push((pl.quote_depth, c_col));
@@ -1187,6 +1222,27 @@ fn list_shift(
         }
 
         if first == last_sel && cur == first {
+            if outdent
+                && selection.is_empty()
+                && old_cols > new_cols
+                && selection.head == line_end(rope, cur)
+                && let Some(siblings) = siblings_before_promotion(rope, cur, &text)
+            {
+                last = cur + siblings.len();
+                for (i, row) in siblings.into_iter().enumerate() {
+                    let len = row.len();
+                    push_line(cur + 1 + i, len, row, len, len, &mut above_buf);
+                }
+                push_line(
+                    cur,
+                    text.len(),
+                    new_line,
+                    range.end,
+                    range.start + indent.len(),
+                    &mut above_buf,
+                );
+                break;
+            }
             // Directly after paragraph text, an indented lone "-" is a
             // Setext underline. Separate a generated empty child at the source
             // so reopening it needs no cursor state or parser exception.

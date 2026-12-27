@@ -31,6 +31,7 @@ LIBS = {
                     mod lists {
                         #[test] fn list_heading_draft_keeps_the_item_row_through_ime_and_undo() {}
                         #[test] fn list_heading_keeps_following_paragraphs_until_empty_enter() {}
+                        #[test] fn nested_heading_opens_a_child_peer_without_renumbering_the_next_parent() {}
                     }
                     mod quoted {
                         #[test] fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {}
@@ -88,6 +89,12 @@ LIBS = {
                     #[test] fn first_character_in_an_empty_note_survives_a_slow_initial_parse() {}
                 }
                 mod tabs {
+                    mod lists {
+                        #[test] fn outdenting_an_empty_child_keeps_following_siblings_with_their_parent() {}
+                        #[test] fn selected_item_paragraphs_indent_only_prose_and_preserve_blank_quote_lines() {}
+                        #[test] fn tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways() {}
+                        #[test] fn tab_in_a_list_continuation_preserves_the_owner_during_late_parsing() {}
+                    }
                     #[test] fn outdent_reverses_only_the_separator_added_by_tab() {}
                     #[test] fn code_tabs_follow_document_stops_without_expanding_source() {}
                     #[test] fn seeded_indent_edits_preserve_neighbors_and_caret() {}
@@ -113,6 +120,7 @@ LIBS = {
         }}
     """,
     "plinth-markdown": """
+        #[test] fn list_indent_uses_the_nearest_owner_and_excludes_extra_spaces() {}
         #[test] fn bare_heading_marks_keep_source_positions_while_composing() {}
         #[test] fn image_source_window_wiki() {}
         #[test] fn body_rules_after_front_matter_survive_incremental_edits() {}
@@ -126,6 +134,10 @@ LIBS = {
         }
     """,
     "plinth-richtext": """
+        #[test] fn list_indent_keeps_its_owner_between_large_unselected_rows() {}
+        #[test] fn list_indent_stale_table_does_not_capture_prose_above_its_header() {}
+        #[test] fn list_indent_stale_table_outside_the_window_does_not_become_prose() {}
+        #[test] fn list_indent_truncated_window_protects_code_and_unseen_owners() {}
         #[test] fn navigation_window_tracks_edits() {}
         #[test] fn navigation_window_clears_position_bound_state_but_keeps_table_edits() {}
         #[test] fn pending_marks_expire_on_document_revision_or_selection_changes() {}
@@ -193,6 +205,11 @@ class MarkdownCheckTests(unittest.TestCase):
             "leaving_a_filled_heading_confirms_before_the_next_keystroke",
             "list_heading_draft_keeps_the_item_row_through_ime_and_undo",
             "list_heading_keeps_following_paragraphs_until_empty_enter",
+            "nested_heading_opens_a_child_peer_without_renumbering_the_next_parent",
+            "outdenting_an_empty_child_keeps_following_siblings_with_their_parent",
+            "selected_item_paragraphs_indent_only_prose_and_preserve_blank_quote_lines",
+            "tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways",
+            "tab_in_a_list_continuation_preserves_the_owner_during_late_parsing",
             "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
             "paste_then_click_away_keeps_following_text_outside_code",
         )
@@ -203,6 +220,20 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         for case in cases:
             self.assertIn(case, result.stdout)
+
+    def test_ignored_list_indent_cases_fail_even_when_the_group_still_runs(self):
+        cases = {
+            "plinth-markdown": "list_indent_uses_the_nearest_owner_and_excludes_extra_spaces",
+            "plinth-richtext": "list_indent_stale_table_does_not_capture_prose_above_its_header",
+        }
+        for package, name in cases.items():
+            lib = self.app.parent / package / "src/lib.rs"
+            self.addCleanup(lib.write_text, LIBS[package])
+            lib.write_text(LIBS[package].replace(f"fn {name}", f"#[ignore] fn {name}"))
+        result = self.check_script(LIBS["plinth-app"], "--check-groups")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        for name in cases.values():
+            self.assertIn(name, result.stdout)
 
     def test_missing_export_case_fails_even_with_other_body_rules(self):
         lib = self.app.parent / "plinth-preview/src/lib.rs"

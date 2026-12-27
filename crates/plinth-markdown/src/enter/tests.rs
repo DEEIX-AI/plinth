@@ -302,3 +302,26 @@ fn continuation_and_child_indent_follow_commonmark_content_column() {
         "Outside paragraph\n> |\n>\n> - b"
     );
 }
+
+#[test]
+fn list_indent_uses_the_nearest_owner_and_excludes_extra_spaces() {
+    for (above, prefix, expected) in [
+        ("- [x] 工具\n", "   ", Some(2)),
+        ("> 9. 准备\n>    - 工具\n>", ">       ", Some(7)),
+        ("> > 10. 准备\n> >", "> >     ", Some(8)),
+        ("10. 工具\n", "\t ", Some(1)),
+        ("- 工具\n", " ", None),
+        ("> - 工具\n>", "  ", None),
+        ("- 工具\n\n  ```rs\n  - 假项", "  ", None),
+        ("- 工具\n", "      ", None),
+        ("普通段落\n", "  ", None),
+    ] {
+        assert_eq!(
+            item_continuation_bytes(prefix, above.split('\n').rev()),
+            expected,
+            "{above:?} {prefix:?}"
+        );
+    }
+    let far = std::iter::repeat_n("  续行", LOOKBACK).chain(["- 远处"]);
+    assert_eq!(item_continuation_bytes("  ", far), None);
+}

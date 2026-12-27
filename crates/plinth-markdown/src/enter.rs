@@ -594,8 +594,8 @@ pub fn plan<'a>(
 
 mod continuation;
 pub use continuation::{
-    empty_item_paragraph, indented_item_margin, item_heading_prefix, item_paragraph,
-    item_paste_line,
+    empty_item_paragraph, indented_item_margin, item_continuation_bytes, item_heading_prefix,
+    item_paragraph, item_paste_line,
 };
 mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};

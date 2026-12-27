@@ -48,6 +48,11 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         body_rules_opened_with_a_blank_line_keep_fields_in_the_body
         code::tests::inline_code_only_takes_space_for_visible_delimiters
         inline_tab_target_uses_only_the_current_link_span
+        list_indent_keeps_its_owner_between_large_unselected_rows
+        list_indent_stale_table_does_not_capture_prose_above_its_header
+        list_indent_stale_table_outside_the_window_does_not_become_prose
+        list_indent_truncated_window_protects_code_and_unseen_owners
+        list_indent_uses_the_nearest_owner_and_excludes_extra_spaces
         navigation_window_clears_position_bound_state_but_keeps_table_edits
         pending_marks_expire_on_document_revision_or_selection_changes
         preview::replay::containers::deleting_task_separator_keeps_the_outer_bullet
@@ -59,6 +64,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::headings::hand_typed_heading_stays_at_body_size_through_composition
         preview::replay::headings::lists::list_heading_draft_keeps_the_item_row_through_ime_and_undo
         preview::replay::headings::lists::list_heading_keeps_following_paragraphs_until_empty_enter
+        preview::replay::headings::lists::nested_heading_opens_a_child_peer_without_renumbering_the_next_parent
         preview::replay::headings::quoted::arrows_confirm_the_quoted_heading_before_composing_in_another_leaf
         preview::replay::headings::quoted::empty_quote_exits_one_level_and_keeps_handwritten_gaps
         preview::replay::headings::quoted::quote_backspace_only_retracts_the_typed_separator
@@ -99,6 +105,10 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::markers::task_pasted_brackets_need_a_separator_before_conversion
         preview::replay::markers::task_typing_and_backspace_edit_literal_brackets
         preview::replay::tabs::code_tabs_follow_document_stops_without_expanding_source
+        preview::replay::tabs::lists::outdenting_an_empty_child_keeps_following_siblings_with_their_parent
+        preview::replay::tabs::lists::selected_item_paragraphs_indent_only_prose_and_preserve_blank_quote_lines
+        preview::replay::tabs::lists::tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways
+        preview::replay::tabs::lists::tab_in_a_list_continuation_preserves_the_owner_during_late_parsing
         preview::replay::tabs::outdent_reverses_only_the_separator_added_by_tab
         preview::replay::tabs::seeded_indent_edits_preserve_neighbors_and_caret
         preview::replay::tabs::typed_indent_survives_focus_changes_and_reopen
@@ -106,7 +116,7 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
     filters=(
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
         source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
-        navigation_window_ image_source_window_ ordinary_typing_without_parse
+        list_indent_ navigation_window_ image_source_window_ ordinary_typing_without_parse
         bare_heading_marks_ body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )
     require_quick_groups

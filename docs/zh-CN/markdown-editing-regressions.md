@@ -40,7 +40,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 空文档首字、列表符号、4 格和 9 格后回车 | [markers](../../crates/plinth-app/src/app/snapshot/preview/replay/markers.rs) | 慢解析下的首帧、标记、正文位置和下一项分隔符 |
 | 标题草稿 H01、H02、H03、H05、H07、H09–H12、H15、H17–H19、H20、IME01 | [headings](../../crates/plinth-app/src/app/snapshot/preview/replay/headings.rs) | 手打 H1–H6、组字及取消、改级、拆行与历史。另有保存重开与切焦用例 |
 | 前文后的井号、跨段确认 | [transitions](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/transitions.rs) | 对比输入井号前后的纵坐标和行高。跨段首帧的 H1–H6 和后文应与重新打开原稿的排版一致。下一段组字、上屏、撤销都不应再改变标题 |
-| 列表内的标题与续段 | [lists](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/lists.rs) | 逐键检查井号、组字、行高和光标。标题及后续说明段留在原项，在空段再次回车才新增同级项。覆盖有序、任务、嵌套和引用列表 |
+| 列表内的标题与续段 | [lists](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/lists.rs) | 逐键检查井号、组字、行高和光标。标题及后续说明段留在原项，在空段再次回车才新增同级项。在引用中给第 9 项的子项加标题和两段说明，再新增同级子项。保存重开后第 10 项和它原来的子项不动 |
 | 任务框 L04–L06 | `deleting_task_separator_keeps_the_outer_bullet` 及 markers 中的 `task_` | 手打、粘贴、空格确认、撤销分叉、已有任务和相邻项。比较首帧和稳定帧的方框、可见字符与光标 |
 | 行末空格 | [line_end](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/line_end.rs) | 预存空格再跳到行末、跨空白选取、点击非活动行右侧、逐格命中与保存 |
 | 行内 I01–I03 | [inline](../../crates/plinth-app/src/app/snapshot/preview/replay/inline.rs) | 星号、删除线、反引号分别验证自动补对、半闭合、移回内部插字。检查原文和光标，半闭合时的显示另看实机 |
@@ -52,6 +52,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 链接文字末尾按 Tab | `tab_exits_the_entire_link_before_typing`、`inline_tab_target_uses_only_the_current_link_span` | 嵌套括号、转义、链接标题、图片和同一行多个目标。核对完整地址与后文 |
 | 切换文档或移动光标 | `pending_marks_expire_on_document_revision_or_selection_changes`、`navigation_window_clears_position_bound_state_but_keeps_table_edits` | 待输入格式不能跟随旧选区，按位置记录的逆操作失效，表格滚动标记仍按版本保留 |
 | 已有标题、空标题、引用、列表首项、选区、独立段落 | [tabs](../../crates/plinth-app/src/app/snapshot/preview/replay/tabs.rs) | 查看 `leading_space_and_tab_round_trips`、`click_then_tab_on_empty_heading`、`outdent_reverses_only_the_separator_added_by_tab` 及同组用例 |
+| 引用内多行缩进、续段和空项退层 | [列表缩进回放](../../crates/plinth-app/src/app/snapshot/preview/replay/tabs/lists.rs) | 从列表项选到围栏或表格时，两种方向都只移动一次子树。从说明段开始只缩进正文，保留空引用行和保护块。慢解析的 Tab、Shift+Tab 不吞结构空格。[`list_indent_` 用例](../../crates/plinth-richtext/src/commands/tests.rs)检查旧表格范围不会误收新正文，缺少表头或父项证据时不猜测缩进。空项升到外层时，原同级项留在原父项，跨 9 到 10 还要核对后文编号 |
 | 引用正文开头的 Tab | `typed_indent_survives_focus_changes_and_reopen` | 在 `> \|中文` 和 `> > \|中文` 连按三次 Tab。每次检查原位置不偏移、光标向右、插入一个全角空格。切到下一段和保存重开后检查位置 |
 | 混用全角与半角空格、中文提交和左右移动 | `seeded_indent_edits_preserve_neighbors_and_caret` | 4 个固定种子分别配正文、引用、带子项的列表及引用列表，每条用 LF、CRLF 重放。失败报告种子、步号、操作前缀 |
 | 代码内已有 Tab 和手按 Tab | `code_tabs_follow_document_stops_without_expanding_source`、`code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save` | 真正的 U+0009、中文宽度、复制、保存和缩进配置 |

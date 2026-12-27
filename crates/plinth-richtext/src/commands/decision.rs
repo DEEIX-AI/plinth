@@ -228,7 +228,7 @@ impl<'a> KeyContext<'a> {
         .map(KeyPlan::Enter)
     }
 
-    /// 表格优先步进，其次缩进围栏或列表。已命中且无可减少的缩进时禁止跳出标记。
+    /// 跨行列表选区整体移动。块内优先步进表格或缩进围栏，再处理列表和正文。
     #[expect(
         clippy::fn_params_excessive_bools,
         reason = "legacy multi-bool signature; replace when refactoring this module"
@@ -240,6 +240,9 @@ impl<'a> KeyContext<'a> {
         tab_width: usize,
         escape: bool,
     ) -> Option<KeyPlan> {
+        if let Some(plan) = self.multiline_indent(reverse, indent, tab_width) {
+            return Some(plan);
+        }
         let step = if reverse {
             TableStep::Previous
         } else {
