@@ -11,6 +11,7 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
             (Schedule::Burst, false),
             (Schedule::Burst, true),
             (Schedule::Background, false),
+            (Schedule::PendingFrame, false),
         ] {
             for underline_last in [true, false] {
                 let source = "前\n\n标题\n\n\n尾".replace('\n', eol);
@@ -25,10 +26,10 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
                 });
                 app.preview.markdown.background_only = schedule != Schedule::Frame;
                 Type(first.1).apply(&mut app);
-                match schedule {
-                    Schedule::Background => app.advance_markdown(),
-                    Schedule::Frame => settle(&mut app),
-                    Schedule::Burst => (),
+                if schedule == Schedule::Frame {
+                    settle(&mut app)
+                } else {
+                    schedule.refresh(&mut app, 0)
                 }
                 set_caret(&mut app, second.0, true);
                 Type(second.1).apply(&mut app);

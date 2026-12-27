@@ -153,5 +153,7 @@ fn generated_edit_paths() {
             eprintln!("已核对 {} / {count} 组", i - first + 1);
         }
     }
-    println!("逐键绘制、连续输入、延迟解析一致，共 {count} 组，每组 {keys} 步。");
+    println!(
+        "逐键绘制、连续输入、延迟解析、等待时绘制、交替停顿一致，共 {count} 组，每组 {keys} 步。"
+    );
 }

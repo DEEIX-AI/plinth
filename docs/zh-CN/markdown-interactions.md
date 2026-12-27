@@ -727,6 +727,7 @@ stateDiagram-v2
 | 删空子项、拆段、回到上一段 | 保留原缩进，回到续段开头 | `queued_navigation_after_a_multi_range_command_uses_the_final_source` |
 | 在短横线后连建空行，上下移动 | 临时空行有独立位置，上一段的原文范围不变长 | `navigating_between_created_rows_keeps_the_current_source_range` |
 | 表格内连续输入后用回车或 Shift+Tab 选格再上移 | 选格前的标记显隐决定横坐标，首个落点、下一字和撤销不依赖绘制次数 | `a_new_table_selection_keeps_the_previous_typing_anchor_before_paint` |
+| 在引用中给首行加标题，移到行尾再输入 `>` 按 ↓ | 落在「第二段」末尾，接着输入、撤销和重做仍在该位置 | `a_quote_heading_never_shifts_the_source_of_the_next_line` |
 
 ## FRAME 画面还没刷新就点击
 
@@ -840,6 +841,32 @@ flowchart TD
 | 宿主恢复阅读位置，量行高、重绘后再按左键 | 前两步仍然阅读，移动时才进入编辑态 | `restoring_a_source_position_while_reading_does_not_start_typing_on_repaint` |
 | 通过查找选中一段，立即输入中文并撤销 | 查找本身不写历史，撤销恢复选中的原文 | `revealing_a_search_match_is_an_explicit_selection_before_paint` |
 
+## VIEW 长文里继续写，还是滚回去读
+
+在长文末尾连续按几次回车，写下一个字，立刻往上滚，看开头的一段。后台结果晚到时，开头的段落应该还在眼前。再输入一个字，才回到输入处。文件中本来就有的多条空白分隔行可能折叠，试写时要亲手按回车，才能造出有独立行高的空段。
+
+```mermaid
+stateDiagram-v2
+    state "当前阅读位置" as Reading
+    state "输入处临时可见" as Provisional
+    state "按真实行高核对落点" as Check
+    state "光标可见" as Visible
+    Reading --> Provisional : 输入已提交，解析仍在进行
+    Reading --> Check : 直接得到完整排版
+    Provisional --> Provisional : 再显示一帧，仍不保存估高
+    Provisional --> Reading : 主动滚动，取消自动跟随
+    Provisional --> Check : 最新解析到达，输入位置仍相同
+    Check --> Visible : 只补足让光标可见的距离
+    Visible --> Reading : 主动滚离
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 末尾输入后，连续显示两次未完成的排版 | 两次都看到输入，解析追平后按真实行高跟随 | `a_provisional_view_follows_typing_without_saving_estimated_height` |
+| 输入后立刻滚回上文 | 解析追平不再追赶光标，原文、历史和选区不变 | `scrolling_away_cancels_a_provisional_caret_follow` |
+| 先显示估算画面，按方向键扩选，再继续输入 | 多出来的临时画面不能把估高差累加进滚动位置 | `mixed_keys` |
+| 从段间空白输入、退格并撤销 | 重新排版后每个原文空行都能定位，即使多个位置共用同一高度 | `a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo` |
+
 ## LONG 长文、局部解析和失效边界
 
 一段正文后的空行，可能影响前一个列表的原文范围。能只处理附近几段时要验证得到的结果和重新打开一致。影响扩散到窗口外时，保留输入，等待能确定语义的解析结果。
@@ -864,6 +891,7 @@ flowchart TD
 | 在刚打出的保护区里回车 | 过期正文解析不能创建列表项 | `stale_prose_cannot_create_a_list_item_inside_a_new_protected_block` |
 | 在很长的普通正文尾部执行结构键 | 已确认归属时不反复扫描整篇前缀 | `resolved_prose_does_not_rescan_the_entire_prefix_for_a_structural_key` |
 | 处理超出当前编辑预算的文档 | 拒绝继续实时排版时保留输入和撤销 | `large_markdown_rejection_preserves_edits_undo_and_view_preference` |
+| 在引用子列表里粘贴跨行文字，再删字、回车、按 Tab | 新空段只占一行，解析追平后与丢弃缓存重排的后文同高 | `a_pending_nested_paragraph_is_measured_once_after_parsing` |
 
 ## TRACE 记录现场，检查的仍是编辑结果
 
@@ -893,7 +921,7 @@ flowchart TD
 ### 怎样改这份图谱
 
 1. 先写最短原文、起始选区、输入方式和下一键。能改变判断的条件各留一例。只涉及字号、颜色或文案的变化不必新增状态图。
-2. 先把旧行为跑出来。新预期要独立说明该写哪些字、光标在哪里、撤销回到哪一步。仅仅三种时序结果相同还不够。
+2. 先把旧行为跑出来。新预期要独立说明该写哪些字、光标在哪里、撤销回到哪一步。仅仅几种时序结果相同还不够。
 3. 每节保留一个稳定的英文编号、一张带箭头的 Mermaid 图和一张三列表。每行最后一格只放一个可运行且唯一的 Rust 单元测试名。名称过于通用时使用完整模块路径。稳定后在 `xtask/scripts/markdown-interactions.awk` 更新该节最低用例数。
 4. 执行 `cargo xtask markdown --quick`。测试改名、被忽略或图中节点无法排出都要调查。快检只验证文档与测试的连接和已写出的断言，无法替代实际键盘、输入法候选窗或跨应用剪贴板。
 5. 再读[回归与实机验收](markdown-editing-regressions.md)，按风险选择需要在桌面复测的组合。给外部参照记下版本、设置、初始原文和观察到的步骤。不要把某次屏幕观察当作所有平台的通用规则。

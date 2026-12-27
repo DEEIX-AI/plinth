@@ -95,13 +95,13 @@ fn trip(
     let (mut app, dir) =
         live_editing_doc("md-rule-nav", &format!("{anchor}{suffix}"), &anchor, setup);
     if let Some(schedule) = typing {
-        app.preview.markdown.background_only = schedule == Schedule::Background;
-        for _ in 0..3 {
+        app.preview.markdown.background_only = schedule.delayed();
+        for step in 0..3 {
             DASH.apply(&mut app);
-            match schedule {
-                Schedule::Frame => settle(&mut app),
-                Schedule::Burst => (),
-                Schedule::Background => app.advance_markdown(),
+            if schedule == Schedule::Frame {
+                settle(&mut app)
+            } else {
+                schedule.refresh(&mut app, step)
             }
         }
         if schedule == Schedule::Background {
@@ -159,7 +159,13 @@ fn rule_revisit_selects_the_same_divider() {
         for before in ["前文", "前文\n\n---"] {
             let prefix = format!("{}{eol}{eol}", before.replace('\n', eol));
             let suffix = format!("{eol}{eol}后文");
-            for typing in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
+            for typing in [
+                Schedule::Frame,
+                Schedule::Burst,
+                Schedule::Background,
+                Schedule::PendingFrame,
+                Schedule::Interrupted,
+            ] {
                 for frames in GAPS {
                     trip(
                         &prefix,

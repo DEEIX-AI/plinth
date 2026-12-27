@@ -412,3 +412,172 @@ fn a_list_break_then_enter_preserves_each_space_in_the_separator() {
         std::fs::remove_dir_all(dir).unwrap();
     });
 }
+
+#[test]
+fn a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo() {
+    let keys = [
+        Key(ArrowUp),
+        Commit("中"),
+        Key(ArrowRight),
+        Key(Backspace),
+        Character(">", KeyCode::Period),
+        Undo,
+    ];
+    with_endings(|eol| {
+        let source = "前文\n\n\n\n后文".replace('\n', eol);
+        let anchor = "前文\n\n".replace('\n', eol);
+        let expected = "中|文\n\n\n\n后文".replace('\n', eol);
+        let trace = compare("输入、空白行和撤销", &source, &anchor, &keys);
+        check_state(&trace.states[5], &expected, "撤销后保留分隔行");
+        let (mut app, dir) = live_editing_doc("md-incomplete-blanks", &source, &anchor, |app| {
+            app.config.ui_animations = Some(false)
+        });
+        app.preview.markdown.background_only = true;
+        for (step, action) in keys.into_iter().enumerate() {
+            action.apply(&mut app);
+            Schedule::Interrupted.refresh(&mut app, step);
+            if step == 4 {
+                assert!(
+                    !app.preview
+                        .markdown
+                        .is_checked(app.editor.active().unwrap())
+                );
+                assert!(
+                    !app.preview
+                        .markdown
+                        .session
+                        .layout
+                        .as_ref()
+                        .unwrap()
+                        .has_source_rows()
+                );
+            }
+        }
+        assert_live_settled(&mut app);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        for row in 1..4 {
+            let at = "中文".len() + eol.len() * row;
+            assert!(
+                layout.blank_point(at).is_some(),
+                "丢失第 {row} 行 {expected:?}"
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
+fn a_quote_heading_never_shifts_the_source_of_the_next_line() {
+    let note = "> 层\n> 第二段\n\n结束";
+    let mut steps = vec![
+        Key(ArrowUp),
+        Clipboard("# 标题"),
+        Key(ArrowRight),
+        Character(">", KeyCode::Period),
+    ];
+    with_endings(|eol| {
+        // 在移动前核对完整原文映射。此时输入法框在首行，看不出后文已经挪了一个字节。
+        compare("引用里的标题与后文", &note.replace('\n', eol), "层", &steps);
+    });
+    steps.push(Key(ArrowDown));
+    expect_next_write(
+        "标题变长后向下",
+        note,
+        "层",
+        &steps,
+        "> # 标题层>\n> 第二段|\n\n结束",
+    );
+}
+
+#[test]
+fn a_pending_nested_paragraph_is_measured_once_after_parsing() {
+    let note = "> 9. 准备\n>    - 工具\n> 10. 验收\n>     - 原有";
+    let expected = "> 9. 准备\n>    - 工~一\n二~\n\n\u{3000}|\n\n> 10. 验收\n>     - 原有";
+    with_endings(|eol| {
+        let replay = compare(
+            "子列表中另起的空段",
+            &note.replace('\n', eol),
+            "工具",
+            &[
+                Key(ArrowLeft),
+                Character("~", KeyCode::Backquote),
+                Clipboard("一\n二"),
+                Character("~", KeyCode::Backquote),
+                Key(NamedKey::Delete),
+                Key(Enter),
+                Key(NamedKey::Tab),
+            ],
+        );
+        check_state(
+            replay.states.last().unwrap(),
+            &expected.replace('\n', eol),
+            "只排一次空行",
+        );
+    });
+}
+
+fn long_pending_note() -> (App, std::path::PathBuf) {
+    let note = format!("{}起点\n\n落点\n\n收尾", "一段文字\n\n".repeat(38));
+    let (mut app, dir) = live_editing_doc("pending-viewport", &note, "起点", |app| {
+        app.config.ui_animations = Some(false);
+    });
+    // 文件中预先放入的分隔行会折叠。实际键入的空段才有独立行高。
+    for _ in 0..8 {
+        Key(Enter).apply(&mut app);
+    }
+    assert_live_settled(&mut app);
+    put_caret(&mut app, "落点", true);
+    app.scroll_markdown_to(0.0);
+    app.preview.markdown.background_only = true;
+    Type("a").apply(&mut app);
+    for i in 0..2 {
+        Schedule::PendingFrame.refresh(&mut app, i);
+        let md = &app.preview.markdown;
+        assert!(!md.is_checked(app.editor.active().unwrap()));
+        let layout = md.session.layout.as_ref().unwrap();
+        let pos = app.live_caret_source().unwrap();
+        let (_, y, h) = layout.caret_point(pos).unwrap();
+        let scroll = md.drawn.visual_offset();
+        assert!(
+            scroll > 100.0 && y >= scroll && y + h <= scroll + md.area.h + 0.5,
+            "临时画面第 {i} 帧也应看到输入 {y} {h} @{scroll} / {}",
+            md.area.h
+        );
+        assert!((md.scroll() - scroll).abs() < 0.5);
+    }
+    (app, dir)
+}
+
+#[test]
+fn a_provisional_view_follows_typing_without_saving_estimated_height() {
+    let (mut app, dir) = long_pending_note();
+    let guess = app.preview.markdown.scroll();
+    assert_live_settled(&mut app);
+    let md = &app.preview.markdown;
+    let layout = md.session.layout.as_ref().unwrap();
+    let (_, y, h) = layout
+        .caret_point(app.live_caret_source().unwrap())
+        .unwrap();
+    assert!(
+        md.scroll() > guess + 100.0,
+        "临时帧滚动 {guess}，核对后滚动 {}，光标 {y} 高 {h} 视口 {}",
+        md.scroll(),
+        md.area.h
+    );
+    assert!(y >= md.scroll() && y + h <= md.scroll() + md.area.h + 0.5);
+    assert!(with_caret(&app).ends_with("落点a|\n\n收尾"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn scrolling_away_cancels_a_provisional_caret_follow() {
+    let (mut app, dir) = long_pending_note();
+    let before = app.markdown_point();
+    app.scroll_markdown_to(80.0);
+    Schedule::PendingFrame.refresh(&mut app, 0);
+    assert!((app.preview.markdown.drawn.visual_offset() - 80.0).abs() < 0.5);
+    assert_live_settled(&mut app);
+    assert_eq!(app.markdown_point(), before);
+    assert!((app.preview.markdown.scroll() - 80.0).abs() < 0.5);
+    std::fs::remove_dir_all(dir).unwrap();
+}

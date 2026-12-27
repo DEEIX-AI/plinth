@@ -86,6 +86,44 @@ enum Schedule {
     Frame,
     Burst,
     Background,
+    PendingFrame,
+    Interrupted,
+}
+
+impl Schedule {
+    fn delayed(self) -> bool {
+        matches!(
+            self,
+            Self::Background | Self::PendingFrame | Self::Interrupted
+        )
+    }
+
+    // 只调整真实输入之间的工作，不设置光标或解析结果。停顿按键数
+    // 决定，避免在测试中 sleep 或依赖本机处理后台消息的快慢。
+    fn refresh(self, app: &mut App, step: usize) {
+        match self {
+            Self::Frame => {
+                app.wait_for_markdown();
+                paint_once(app);
+            }
+            Self::Burst => {}
+            Self::Background => app.advance_markdown(),
+            Self::PendingFrame => {
+                app.advance_markdown();
+                paint_once(app);
+            }
+            Self::Interrupted => match step % 4 {
+                0 => Self::PendingFrame.refresh(app, step),
+                1 => (),
+                2 => app.advance_markdown(),
+                _ => {
+                    app.wait_for_markdown();
+                    paint_once(app);
+                    paint_once(app);
+                }
+            },
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,7 +251,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
     let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
         app.config.ui_animations = Some(false);
     });
-    app.preview.markdown.background_only = schedule == Schedule::Background;
+    app.preview.markdown.background_only = schedule.delayed();
     let initial_revision = app.editor.active().unwrap().revision;
     let mut states = Vec::new();
     let mut evidence = Vec::new();
@@ -226,18 +264,11 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         });
         evidence.push(app.edit_evidence());
     };
-    for action in actions {
+    for (step, action) in actions.iter().enumerate() {
         action.apply(&mut app);
         let point = app.markdown_point();
         let evidence = app.edit_evidence();
-        match schedule {
-            Schedule::Frame => {
-                app.wait_for_markdown();
-                paint_once(&mut app);
-            }
-            Schedule::Burst => {}
-            Schedule::Background => app.advance_markdown(),
-        }
+        schedule.refresh(&mut app, step);
         assert_eq!(
             app.markdown_point(),
             point,
@@ -250,7 +281,7 @@ fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Re
         );
         record(&app);
     }
-    // 连按与后台组的按键之间不绘制，保留重排前最后一帧的实际测量。
+    // 保留按实际节奏执行后、清空缓存重排前的测量。
     let view = assert_live_settled(&mut app);
     record(&app);
     assert_fresh_layout(&mut app, states.last().unwrap(), initial_revision, &view);
@@ -297,7 +328,12 @@ fn shrinks_a_500_step_repro_to_the_two_required_events() {
 
 fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
     let reference = run(source, anchor, actions, Schedule::Frame);
-    for schedule in [Schedule::Burst, Schedule::Background] {
+    for schedule in [
+        Schedule::Burst,
+        Schedule::Background,
+        Schedule::PendingFrame,
+        Schedule::Interrupted,
+    ] {
         let observed = run(source, anchor, actions, schedule);
         let diff = |a: &Replay, b: &Replay| {
             assert_eq!(a.states.len(), b.states.len());
