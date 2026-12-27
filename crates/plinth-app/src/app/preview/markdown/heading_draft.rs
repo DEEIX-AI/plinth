@@ -2,7 +2,7 @@
 
 use crate::app::App;
 use plinth_editor::{Command, Document, DocumentId};
-use plinth_preview::markdown::line_prefix::{atx_heading_prefix_len, quote_prefix_bytes};
+use plinth_preview::markdown::line_prefix::atx_heading_prefix_len;
 use plinth_preview::markdown::reveal::bare_heading_marks;
 use ropey::Rope;
 use std::borrow::Cow;
@@ -10,7 +10,7 @@ use std::borrow::Cow;
 #[derive(Clone, Copy)]
 pub(in crate::app) struct HeadingDraft {
     doc: DocumentId,
-    // 第一个井号的位置，前面可以有多层引用。
+    // 第一个井号的位置，前面可以有引用、列表标记或续段缩进。
     start: usize,
     // 历史版本随撤销恢复，文档 revision 则只增不减。
     first: u64,
@@ -80,12 +80,13 @@ impl App {
         if command.is_some_and(|c| !c.is_edit() || matches!(c, Command::Undo | Command::Redo)) {
             return None;
         }
-        let starts_heading = match command {
-            Some(Command::Insert(s) | Command::Paste(s)) => {
-                s.starts_with(['#', ' ', '\t']) && !s.contains(['\n', '\r'])
-            }
-            _ => false,
+        let insertion = match command {
+            Some(Command::Insert(s) | Command::Paste(s)) => Some(s.as_str()),
+            _ => None,
         };
+        let hash = insertion.is_some_and(|s| s.starts_with('#'));
+        let starts_heading = insertion
+            .is_some_and(|s| (hash || s.starts_with([' ', '\t'])) && !s.contains(['\n', '\r']));
         if (!starts_heading && self.preview.markdown.heading_draft.is_none())
             || !self.markdown_live()
             || self.markdown_hide_syntax()
@@ -98,31 +99,21 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let at = rope.char_to_byte(doc.selection.from().min(rope.len_chars()));
-        let row = rope.line_to_byte(rope.byte_to_line(at));
         if let Some(draft) = self
             .preview
             .markdown
             .heading_draft
             .filter(|d| d.current(doc))
-            && (draft.on_row(rope, at)
-                || (at > draft.start
-                    && draft.empty(rope)
-                    && !matches!(command,Some(Command::Insert(s) | Command::Paste(s)) if s.starts_with('#'))))
+            && (draft.on_row(rope, at) || (at > draft.start && draft.empty(rope) && !hash))
         {
             return Some(draft);
         }
-        if !starts_heading {
+        // 普通空格不必查询上文，只有紧接井号的分隔符才能启动草稿。
+        if !starts_heading || (!hash && rope.get_byte(at.checked_sub(1)?) != Some(b'#')) {
             return None;
         }
-        let start = if matches!(rope.get_byte(row), Some(b'>' | b' ')) {
-            let before = Cow::<str>::from(rope.byte_slice(row..at));
-            row + quote_prefix_bytes(&before, usize::MAX)
-        } else {
-            row
-        };
-        if at - start > 6
-            || !rope.byte_slice(start..at).bytes().all(|b| b == b'#')
-            || prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some())
+        let start = plinth_richtext::commands::heading_input_start(rope, at)?;
+        if prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some())
             || self.live_fenced().is_some()
         {
             return None;

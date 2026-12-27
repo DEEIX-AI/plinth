@@ -651,6 +651,36 @@ pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
         .collect()
 }
 
+/// 返回手写标题第一个井号的原文字节位置。只在可能的列表前缀上回看上文，
+/// 不依赖输入时可能尚未更新的排版或解析快照。
+pub fn heading_input_start(rope: &Rope, at: usize) -> Option<usize> {
+    let line = rope.try_byte_to_line(at).ok()?;
+    let row = rope.line_to_byte(line);
+    if at == row {
+        return Some(row);
+    }
+    let before = Cow::<str>::from(rope.get_byte_slice(row..at)?);
+    let prefix = before.trim_end_matches('#');
+    if before.len() - prefix.len() > 6 {
+        return None;
+    }
+    let quote = enter::quote_prefix_bytes(prefix, usize::MAX);
+    if prefix.len() != quote {
+        let indent = prefix[quote..].bytes().all(|b| matches!(b, b' ' | b'\t'));
+        if !indent
+            && !plinth_markdown::list_syntax::parse_list_line(prefix)
+                .is_some_and(|list| list.task.is_none() && list.rest.is_empty())
+        {
+            return None;
+        }
+        let above = lines_above(rope, line);
+        if !enter::item_heading_prefix(prefix, above.iter().map(String::as_str)) {
+            return None;
+        }
+    }
+    Some(row + prefix.len())
+}
+
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。
 pub fn plan_enter(
     rope: &Rope,

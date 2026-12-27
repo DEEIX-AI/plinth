@@ -76,6 +76,49 @@ fn lists_continue_and_end() {
     assert_eq!(press("**粗**|"), "**粗**\n\n|");
 }
 
+#[test]
+fn list_heading_enters_body_before_an_empty_paragraph_starts_a_sibling() {
+    for (head, margin, sibling) in [
+        ("- 甲", "  ", "- "),
+        ("9. 甲", "   ", "10. "),
+        ("- [x] 甲", "  ", "- [ ] "),
+        ("1. 父\n   * 甲", "     ", "   * "),
+        ("> > 10) 甲", "> >     ", "> > 11) "),
+    ] {
+        let blank = format!("\n{}\n", margin.trim_end());
+        let gap = format!("{blank}{margin}");
+        for level in 1..=6 {
+            let title = format!("{head}{gap}{} 标题", "#".repeat(level));
+            let body = press(&format!("{title}|"));
+            assert_eq!(body, format!("{title}{gap}|"));
+            assert_eq!(press(&body), format!("{title}{blank}{sibling}|"));
+            let next = press(&body.replace('|', "说明|"));
+            assert_eq!(next, format!("{title}{gap}说明{gap}|"));
+            assert_eq!(press(&next), format!("{title}{gap}说明{blank}{sibling}|"));
+        }
+    }
+    assert_eq!(
+        press("- 甲\n  # 标|题\n- 乙"),
+        "- 甲\n  # 标\n\n  |题\n- 乙"
+    );
+    assert_eq!(
+        press("- 甲\n\n  |说明\n\n- 乙"),
+        "- 甲\n\n  \n\n  |说明\n\n- 乙"
+    );
+    assert_eq!(
+        press("- 甲\n  # 标题\n  正文|"),
+        "- 甲\n  # 标题\n  正文\n\n  |"
+    );
+    // 首段的普通换行和显式硬换行都不创建独立段落。
+    assert_eq!(press("- 甲\n  换行|"), "- 甲\n  换行\n- |");
+    assert_eq!(press("- 甲  \n  换行|"), "- 甲  \n  换行\n- |");
+    assert_eq!(press("  # 标题|"), "  # 标题\n\n|");
+    assert_eq!(
+        press("- 甲\n\n外文\n\n  # 标题|"),
+        "- 甲\n\n外文\n\n  # 标题\n\n|"
+    );
+}
+
 /// 在 `before` 末尾按删除键，返回修改后的行；按普通删除处理时返回 `None`。
 fn delete(before: &str) -> Option<String> {
     let edit = backspace(before)?;

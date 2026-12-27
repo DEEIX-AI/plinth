@@ -11,6 +11,7 @@ enum Position {
     EmptyItem,
     FirstParagraph,
     IndentedCode,
+    Heading,
     Body,
 }
 
@@ -22,13 +23,13 @@ struct Context {
     separated: bool,
 }
 
-fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Context> {
-    let current = parse(before);
-    let rows: Vec<_> = above.take(LOOKBACK).collect();
-    let previous = parse(rows.first()?);
-    let separated = previous.marker.is_none()
-        && previous.rest.trim().is_empty()
-        && depth(previous.quote) == depth(current.quote);
+struct Location {
+    item: usize,
+    previous: Option<usize>,
+    position: Position,
+}
+
+fn probe_source(rows: &[&str], before: &str) -> (String, usize) {
     let mut source = String::new();
     for line in rows.iter().rev() {
         source.push_str(line);
@@ -36,60 +37,102 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     }
     let start = source.len();
     source.push_str(before);
-    let probe = source.len();
     source.push('x');
+    (source, start)
+}
 
+fn locate(source: &str, start: usize, separated: bool) -> Option<Location> {
+    let probe = source.len() - 1;
     let mut sibling: Option<Range<usize>> = None;
     let mut owner = None;
     let mut enclosing_item = None;
-    let mut paragraph = None;
-    let mut indented = false;
-    for (event, range) in crate::math_source::block_events(&source, crate::options()) {
+    let mut position = Position::FirstParagraph;
+    for (event, range) in crate::math_source::block_events(source, crate::options()) {
+        if !range.contains(&probe) {
+            match event {
+                Event::Start(Tag::Item)
+                    if sibling.as_ref().is_none_or(|prev| range.start >= prev.end) =>
+                {
+                    sibling = Some(range);
+                }
+                // 紧列表省略段落事件。独立块后的正文已经不是首段内的换行。
+                Event::Rule
+                | Event::Start(
+                    Tag::Heading { .. }
+                    | Tag::CodeBlock(_)
+                    | Tag::HtmlBlock
+                    | Tag::Table(_)
+                    | Tag::List(_)
+                    | Tag::BlockQuote(_),
+                ) if owner.is_some() && range.end <= start => {
+                    position = Position::Body;
+                }
+                _ => {}
+            }
+            continue;
+        }
         let Event::Start(tag) = event else { continue };
         match tag {
             // 同级项只在当前列表有效。首个子项还没有同级项，退格时回到直接父项的正文列。
-            Tag::List(_) if range.contains(&probe) => {
+            Tag::List(_) => {
                 sibling = None;
                 enclosing_item = owner.take();
             }
-            Tag::Item if range.contains(&probe) => owner = Some(range.start),
-            Tag::Item if sibling.as_ref().is_none_or(|prev| range.start >= prev.end) => {
-                sibling = Some(range);
+            Tag::Item => {
+                owner = Some(range.start);
+                position = Position::FirstParagraph;
             }
-            Tag::Paragraph if range.contains(&probe) => paragraph = Some(range.start),
+            Tag::Paragraph
+                if owner.is_some_and(|item| source[item..range.start].contains('\n')) =>
+            {
+                position = Position::Body;
+            }
             Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Indented)
-                if range.contains(&probe) && range.start >= start && separated =>
+                if range.start >= start && separated =>
             {
-                indented = true;
+                position = Position::IndentedCode;
             }
-            Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Table(_) | Tag::Heading { .. }
-                if range.contains(&probe) =>
-            {
-                return None;
-            }
+            // 项内标题与续段共用回车规则，但标题自身不是可粘入列表的空段。
+            Tag::Heading { .. } => position = Position::Heading,
+            Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Table(_) => return None,
             _ => {}
         }
     }
-    let item = owner?;
+    Some(Location {
+        item: owner?,
+        previous: sibling.map(|range| range.start).or(enclosing_item),
+        position,
+    })
+}
+
+/// 只在原文的列表内容列允许手写标题。用同一份局部解析排除普通缩进、代码和任务正文。
+pub fn item_heading_prefix<'a>(prefix: &str, above: impl Iterator<Item = &'a str>) -> bool {
+    let rows: Vec<_> = above.take(LOOKBACK).collect();
+    let (source, start) = probe_source(&rows, &format!("{prefix}# "));
+    locate(&source, start, false).is_some_and(|loc| loc.position == Position::Heading)
+}
+
+fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Context> {
+    let current = parse(before);
+    let rows: Vec<_> = above.take(LOOKBACK).collect();
+    let previous = parse(rows.first()?);
+    let separated = previous.marker.is_none()
+        && previous.rest.trim().is_empty()
+        && depth(previous.quote) == depth(current.quote);
+    let (source, start) = probe_source(&rows, before);
+    let Location {
+        item,
+        previous,
+        position,
+    } = locate(&source, start, separated)?;
     let (anchor, position) = if item >= start {
         current.marker.as_ref()?;
-        let target = sibling.map(|range| range.start).or(enclosing_item)?;
-        (target, Position::EmptyItem)
+        (previous?, Position::EmptyItem)
     } else {
         if current.marker.is_some() {
             return None;
         }
-        let body = paragraph.is_some_and(|p| source[item..p].contains('\n'));
-        (
-            item,
-            if indented {
-                Position::IndentedCode
-            } else if body {
-                Position::Body
-            } else {
-                Position::FirstParagraph
-            },
-        )
+        (item, position)
     };
     let line = source[..anchor].rfind('\n').map_or(0, |i| i + 1);
     let parent_line = source[line..].lines().next()?;
@@ -120,15 +163,15 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     })
 }
 
-/// 在独立说明段内保持内容列；首段换行后仍可续项，空说明段回到同级列表。
+/// 标题和独立说明段的回车保持内容列，空说明段回到同级列表。首段内的换行仍属首段。
 pub(super) fn enter<'a>(
     before: &str,
     after: &str,
     above: impl Iterator<Item = &'a str>,
 ) -> Option<Plan> {
     let ctx = context(before, above)?;
-    let empty = parse(before).rest.trim().is_empty() && after.is_empty();
-    if empty {
+    let at_margin = parse(before).rest.trim().is_empty();
+    if at_margin && after.is_empty() {
         return Some(Plan::new(
             Edit {
                 before: before.len(),
@@ -137,6 +180,10 @@ pub(super) fn enter<'a>(
             },
             Action::ListItem,
         ));
+    }
+    // 续段段首还有正文时，在原项内拆段。不要把子项标记前的缩进当作说明段。
+    if at_margin && (ctx.position != Position::Body || parse(after).marker.is_some()) {
+        return None;
     }
     if ctx.position == Position::IndentedCode {
         return None;

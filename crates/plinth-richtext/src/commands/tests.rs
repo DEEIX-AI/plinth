@@ -1259,6 +1259,51 @@ fn review_regressions_tab_children_anchors_fences_and_writing_clamps() {
 }
 
 #[test]
+fn heading_input_only_accepts_real_item_prefixes() {
+    for prefix in [
+        "- ",
+        "9) ",
+        "> > - ",
+        "1. 父\n   - ",
+        "- [x] 甲\n\n  ",
+        "> 10. 甲\n>\n>     ",
+        "1. 父\n   - 甲\n\n     ",
+        "- 甲\n\t",
+    ] {
+        for marks in ["", "#", "######"] {
+            let rope = Rope::from_str(&format!("{prefix}{marks}"));
+            assert_eq!(
+                heading_input_start(&rope, rope.len_bytes()),
+                Some(prefix.len()),
+                "{rope:?}"
+            );
+        }
+    }
+    for text in [
+        "  ",
+        "    ",
+        "    - ",
+        "段落 ",
+        "- [x] ",
+        "- 甲\n\n ",
+        "- 甲\n\n      ",
+        "- 甲\n\n正文\n\n  ",
+        "- 甲\n\n  ```\n  ",
+        "- 甲\n\n  #######",
+        "> - 甲\n>\n>  ",
+        "> - 甲\n>\n  ",
+        "- 甲\n\n  标签#",
+    ] {
+        let rope = Rope::from_str(text);
+        assert_eq!(
+            heading_input_start(&rope, rope.len_bytes()),
+            None,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
 fn item_paragraph_transitions_follow_the_container_even_when_parse_is_stale() {
     for (input, backspace, expected) in [
         (
@@ -1309,6 +1354,13 @@ fn item_paragraph_transitions_follow_the_container_even_when_parse_is_stale() {
         ("- 计划\n  - 子项\n- |", true, "- 计划\n  - 子项\n\n  |"),
         ("- 计划\n  - 子项\n  - |", true, "- 计划\n  - 子项\n\n    |"),
         ("- 计划\n\n  说明|", false, "- 计划\n\n  说明\n\n  |"),
+        ("- 计划\n\n  ## 标题|", false, "- 计划\n\n  ## 标题\n\n  |"),
+        ("- 计划\n\n  ## 标题\n\n  |", true, "- 计划\n\n  ## 标题|"),
+        (
+            "- 计划\n  ***\n  说明|",
+            false,
+            "- 计划\n  ***\n  说明\n\n  |",
+        ),
         ("- 计划\n\n  说明\n\n  |", false, "- 计划\n\n  说明\n\n- |"),
         ("- 计划  \n  换行|", false, "- 计划  \n  换行\n- |"),
         ("- 计划\n\n  第一|段", false, "- 计划\n\n  第一\n\n  |段"),

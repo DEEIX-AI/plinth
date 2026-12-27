@@ -348,8 +348,8 @@ pub(super) fn build_live_raw(
     ))
 }
 
-/// 只替换当前行的标题，保留引用容器、同级段落与其他同名标题。
-fn quoted_heading(
+/// 用相对顶层块的原文位置定位标题，保留列表、引用和其他同名标题。
+fn nested_heading(
     block: &mut plinth_markdown::Block,
     row: std::ops::RangeInclusive<usize>,
 ) -> Option<&mut plinth_markdown::Block> {
@@ -358,7 +358,16 @@ fn quoted_heading(
         Block::Heading(_, inline) if row.contains(&inline.source) => Some(block),
         Block::Quote(_, children) => children
             .iter_mut()
-            .find_map(|child| quoted_heading(child, row.clone())),
+            .find_map(|child| nested_heading(child, row.clone())),
+        Block::List(_, items) => items
+            .iter_mut()
+            .filter(|item| {
+                item.meta
+                    .as_ref()
+                    .is_some_and(|m| m.range.contains(row.start()))
+            })
+            .flat_map(|item| &mut item.blocks)
+            .find_map(|child| nested_heading(child, row.clone())),
         _ => None,
     }
 }
@@ -403,9 +412,9 @@ impl DraftHeading {
             return Self::default();
         };
         let origin = parsed.ranges[i].start;
-        let quoted = row_start < start;
-        if quoted {
-            if !matches!(parsed.blocks[i], Block::Quote(..)) {
+        let nested = row_start < start;
+        if nested {
+            if !matches!(parsed.blocks[i], Block::Quote(..) | Block::List(..)) {
                 return Self::default();
             }
         } else if origin != start
@@ -434,17 +443,17 @@ impl DraftHeading {
         {
             inline.hide_preedit_selection(l.at - start, selection);
         }
-        if quoted {
+        if nested {
             let offset = start - origin;
-            let mut quote = parsed.blocks[i].clone();
-            let Some(target) = quoted_heading(&mut quote, offset..=offset + text.len()) else {
+            let mut container = parsed.blocks[i].clone();
+            let Some(target) = nested_heading(&mut container, offset..=offset + text.len()) else {
                 return Self::default();
             };
             if let Block::Paragraph(inline) = &mut block {
                 inline.source = offset;
             }
             *target = block;
-            block = quote;
+            block = container;
         }
         let hash = plinth_typeset::memo_key(|h| {
             std::hash::Hash::hash(&("draft_heading", start - origin, &block), h)
@@ -455,7 +464,7 @@ impl DraftHeading {
         }
     }
 
-    // 引用内移到其他段时，仍需为当前段排版组字与行内标记。
+    // 容器内移到其他段时，仍需为当前段排版组字与行内标记。
     pub(super) fn at(&self, i: usize) -> bool {
         self.active
             && self

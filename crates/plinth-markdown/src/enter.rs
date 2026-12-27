@@ -444,7 +444,6 @@ pub fn plan<'a>(
         && above.peek().is_some_and(|line| line.trim().is_empty());
     if p.marker.is_none()
         && p.rest.starts_with([' ', '\t'])
-        && (!p.rest.trim().is_empty() || empty)
         && let Some(plan) = continuation::enter(before, after, above.by_ref())
     {
         return plan;
@@ -595,7 +594,8 @@ pub fn plan<'a>(
 
 mod continuation;
 pub use continuation::{
-    empty_item_paragraph, indented_item_margin, item_paragraph, item_paste_line,
+    empty_item_paragraph, indented_item_margin, item_heading_prefix, item_paragraph,
+    item_paste_line,
 };
 mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
