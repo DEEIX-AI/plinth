@@ -172,6 +172,7 @@ impl App {
         if self.markdown_hide_syntax() {
             self.close_source_drawer();
         }
+        self.cancel_popover_composition();
         self.preview.markdown.seamless.clear();
         self.preview.markdown.link_hover = None;
         self.preview.markdown.link_popover = None;
@@ -197,6 +198,7 @@ impl App {
     pub(in crate::app) fn close_seamless_popovers(&mut self) {
         let had = self.has_seamless_popover() || self.preview.markdown.link_hover.is_some();
         if had {
+            self.cancel_popover_composition();
             self.preview.markdown.link_hover = None;
             self.preview.markdown.link_popover = None;
             self.preview.markdown.math_popover = None;
@@ -853,6 +855,8 @@ impl App {
 
     /// 浮层或链接悬停条打开时处理鼠标左键按下：卡片内处理输入框聚焦与按钮点击，卡片外自动关闭并放行下层点击。
     pub(in crate::app) fn seamless_popover_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        // 浮层内重新定位、确认、关闭，或点到正文。旧预编辑不能跟随本次点击。
+        self.cancel_popover_composition();
         if let Some(mut pop) = self.preview.markdown.link_popover.take() {
             if pop.card.contains(x, y) {
                 if let Some(&(_, action)) = pop.buttons.iter().find(|(r, _)| r.contains(x, y)) {

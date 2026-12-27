@@ -87,7 +87,12 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
-        if event.text.as_deref().is_some_and(|s| !s.is_empty())
+        // 部分平台也会给 Tab、回车等附带控制字符。它们没有开始新的文字输入，
+        // 不能取消对上一轮候选提交目标的检查。
+        if event
+            .text
+            .as_deref()
+            .is_some_and(|s| !s.is_empty() && !s.chars().any(char::is_control))
             && (self.pointer.modifiers - winit::keyboard::ModifiersState::SHIFT).is_empty()
             && self.ime.preedit.is_empty()
             && self.ime.field_preedit.is_empty()
@@ -171,6 +176,11 @@ impl App {
 
         // 全屏查看图时，关闭、缩放等按键先交给查看器处理。
         if self.diagram_view_key(&event.logical_key, base, cmd) {
+            return;
+        }
+        // 同一候选操作可能同时带来平台按键。先交给输入法，避免浮层、补全、
+        // 编辑器分别响应一次。保留明确的命令快捷键，例如切换到源码。
+        if !cmd && self.markdown_candidate_key(&event.logical_key) {
             return;
         }
         if self.seamless_popover_key(event, base, cmd) {

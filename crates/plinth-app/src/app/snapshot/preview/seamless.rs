@@ -387,3 +387,5 @@ fn math_popover_keeps_latex_when_single_dollars_are_disabled() {
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod ime;

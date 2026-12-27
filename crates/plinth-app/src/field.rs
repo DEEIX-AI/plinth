@@ -66,6 +66,8 @@ pub struct TextField {
     caret: usize,
     /// 选区的另一端（字节偏移）；与 `caret` 相等时没有选区。
     anchor: usize,
+    /// 只在这次组字开始的输入框与选区有效。它不属于文字历史。
+    pub(crate) ime_mark: u64,
     /// 允许输入的字符的过滤函数；键入、粘贴和输入法提交的文字都经过该函数过滤。
     accept: fn(char) -> bool,
     /// 是否允许多行（文字中可以包含 `\n`）。
@@ -321,6 +323,7 @@ impl TextField {
             text: String::new(),
             caret: 0,
             anchor: 0,
+            ime_mark: 0,
             accept,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -475,6 +478,7 @@ impl TextField {
 
     /// 选中全部文字。
     pub fn select_all(&mut self) {
+        self.ime_mark = 0;
         self.anchor = 0;
         self.caret = self.text.len();
         self.typing = false;
@@ -498,6 +502,7 @@ impl TextField {
         let first = at - graphemes[..at].iter().rev().take_while(same).count();
         let last = at + graphemes[at + 1..].iter().take_while(same).count();
 
+        self.ime_mark = 0;
         self.anchor = graphemes[first].0;
         self.caret = graphemes[last].0 + graphemes[last].1.len();
         self.typing = false;
@@ -515,6 +520,7 @@ impl TextField {
         while !self.text.is_char_boundary(pos) {
             pos -= 1;
         }
+        self.ime_mark = 0;
         self.caret = pos;
 
         if !extend {
@@ -654,6 +660,7 @@ impl TextField {
             caret: self.caret,
             anchor: self.anchor,
         });
+        self.ime_mark = 0;
         self.caret = snapshot.caret;
         self.anchor = snapshot.anchor;
         self.typing = false;
@@ -687,6 +694,7 @@ impl TextField {
         self.redo.clear();
         // 文字由该函数修改后，输入框不再处于翻阅历史的状态。
         self.history.cursor = None;
+        self.ime_mark = 0;
         self.text.replace_range(from..to, text);
         self.caret = from + text.len();
         self.anchor = self.caret;

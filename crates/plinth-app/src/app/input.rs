@@ -104,6 +104,8 @@ pub struct ImeState {
     pub preedit: String,
     /// 屏幕上的候选可能已清空，上屏事件仍属于原来的输入目标。
     composition: Option<composition::Target>,
+    /// 每一次输入框组字只分配一个标记，0 代表没有归属。
+    field_sequence: u64,
     /// 输入框中输入法正在组字的文字。
     pub field_preedit: String,
     /// 组字串中光标的 UTF-8 字节位置。

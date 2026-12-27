@@ -38,6 +38,16 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
+    /// 候选仍可见时，文字、导航和编辑键都属于输入法。清空后下一次
+    /// 真正的按键立刻恢复正常，迟到的提交另按原输入位置校验。
+    pub(in crate::app) fn markdown_candidate_key(&self, key: &Key) -> bool {
+        self.focus == Focus::Editor
+            && (!self.ime.preedit.is_empty()
+                || (!self.ime.field_preedit.is_empty() && self.has_seamless_popover()))
+            && self.active_is_markdown()
+            && (matches!(key, Key::Character(_)) || to_live_key(key).is_some())
+    }
+
     pub(in crate::app) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
         let doc_id = sel.doc;
         self.preview.markdown.table_selection = Some(sel);
@@ -217,24 +227,15 @@ impl App {
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: plinth_render::Rect) -> bool {
         let live_key = to_live_key(key);
         let is_character = matches!(key, Key::Character(_));
-        // 组字尚未提交时，候选操作可能同时送来普通按键事件。此时透传回车或删除
-        // 会让通用编辑器提前改写原文。文本仍由输入法的 Commit 事件提交。
-        if !cmd && !self.preedit_at(Focus::Editor).is_empty() {
-            match live_key {
-                Some(LiveKey::Enter | LiveKey::Tab | LiveKey::Backspace | LiveKey::Delete) => {
-                    return true;
-                }
-                Some(LiveKey::Space | LiveKey::Char(_)) => return false,
-                _ => {}
-            }
+        // 单独调用 Markdown 规则时，候选文字仍按原约定返回“没有触发规则”。
+        // 桌面按键入口会在补全、浮层和通用编辑器之前把这一键交回输入法。
+        if !cmd && self.markdown_candidate_key(key) {
+            return !is_character && live_key != Some(LiveKey::Space);
         }
-        if self.selected_rule().is_some() {
-            if !cmd && !self.preedit_at(Focus::Editor).is_empty() {
-                return true;
-            }
-            if let Some(handled) = self.selected_rule_key(live_key, cmd) {
-                return handled;
-            }
+        if self.selected_rule().is_some()
+            && let Some(handled) = self.selected_rule_key(live_key, cmd)
+        {
+            return handled;
         }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();

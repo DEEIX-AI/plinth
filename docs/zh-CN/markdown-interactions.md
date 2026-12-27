@@ -576,6 +576,9 @@ stateDiagram-v2
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
+| 反向选中两个字，组字时按箭头，提交再撤销 | 保留原来的活动端，再按 Shift 左键仍从左端扩选 | `arrows_while_composing_do_not_steal_the_candidate_or_collapse_a_selection` |
+| 已经显示拼音时，宿主同时送来空格或字母键 | 正文里没有多出来的空格或字母，提交一次、撤销一次 | `raw_space_and_character_while_composing_cannot_write_a_second_copy` |
+| 斜线命令建议已打开，组字中按回车或 Esc，候选消失后再按一次 | 第一键留给输入法。第二键只接受或关闭命令建议，正文没有多余换行 | `suggestions_defer_to_ime_then_take_enter_or_escape_once` |
 | 组字期间按结构键 | 上屏前原文保持不变 | `structural_keys_leave_the_source_intact_until_ime_commit` |
 | 在选中分隔线时组字、取消、撤销 | 恢复对象后还能继续导航 | `rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule` |
 | 在滚动后的单元格中输入 | 候选与文字留在所点的格子 | `scrolled_table_click_and_composition_stay_in_the_clicked_cell` |
@@ -589,6 +592,39 @@ stateDiagram-v2
 | 保存给末行补换行 | 候选随光标留在换行之前，上屏后再保存，文件字节正确 | `save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition` |
 | 在有大量引用定义的稿件和嵌套列表中组字 | 对照首次绘制和追平后的落点，引用文字与目标仍逐一对应 | `ime_keeps_the_same_target_among_references_and_nested_items` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
+
+## POPOVER 在链接和公式编辑框里输入中文
+
+隐藏 Markdown 标记后，把光标点到链接文字里，调用编辑链接。用 Tab 从地址切到文字，试着把“文档”改成“值”。第一次回车是选字，第二次回车才把整条链接写进文档。输入法候选消失后，若先改成编辑地址，之前那个“值”不能写进地址栏。切回文字时也不会捡回它。
+
+```mermaid
+stateDiagram-v2
+    state "正文" as Doc
+    state "编辑框内" as Field
+    state "输入法候选" as Candidate
+    state "等待上屏" as Pending
+    state "另一处输入位置" as Other
+    Doc --> Field : 打开链接或公式
+    Field --> Candidate : 开始拼音
+    Candidate --> Candidate : 选字键不改正文
+    Candidate --> Field : 只提交到当前框
+    Candidate --> Pending : 收到空预编辑
+    Pending --> Field : 在原位上屏
+    Pending --> Other : 点击或换输入框
+    Other --> Other : 忽略迟到的字
+    Other --> Candidate : 重新组字
+    Field --> Doc : 回车应用或 Esc 关闭
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 在链接文字或公式里组字，按 Tab、退格、删除、方向键和回车 | 候选仍在期间不移动输入框、不改选择。上屏只更新框内文字，应用可撤销 | `popover_keeps_candidate_keys_out_of_the_field_and_note` |
+| 候选可见时按 Esc，取消拼音后再按 Esc | 编辑框第二次才关闭。迟到的上屏不能进正文 | `popover_escape_during_composition_does_not_also_close_the_editor` |
+| 预编辑刚清空，按一到两次 Tab | 无论停在地址栏还是回到标签文字，都不接收上一轮的字 | `popover_late_candidate_does_not_move_from_label_to_url_or_back` |
+| Tab 事件同时携带制表符 | 换栏后地址仍完整选中，旧字不能写进去 | `a_tab_carrying_control_text_cannot_redirect_a_pending_link_label` |
+| 从链接文字点到网址栏 | 旧候选立即清除，新一轮输入在新位置生效 | `a_click_in_the_url_clears_the_previous_fields_candidate_before_paint` |
+| 刚清空候选时编辑输入框再撤销 | 字和选区复原，旧候选不会复活 | `link_field_undo_does_not_restore_an_old_candidate` |
+| 关掉链接编辑框，立即重开同一个 | 同一个链接的新编辑框不收旧提交 | `reopening_the_same_link_popover_does_not_reuse_a_cleared_candidate` |
 
 ## FRAME 画面还没刷新就点击
 

@@ -10,6 +10,8 @@ use winit::event::Ime;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Target {
     Document(EditPoint<DocumentId>),
+    // 同一焦点也可能先后指向不同输入框，例如链接的标题与地址。
+    Field(Focus, u64),
     Other(Focus),
     Menu,
     // 收到清空预编辑后仍有可能收到旧提交。新的组字、直接键入或输入法重启可以结束等待。
@@ -43,7 +45,7 @@ impl ImeState {
 }
 
 impl App {
-    fn ime_target(&self) -> Target {
+    fn ime_target(&mut self) -> Target {
         if self.popup().is_some_and(|p| p.filterable()) {
             return Target::Menu;
         }
@@ -53,7 +55,25 @@ impl App {
         {
             return Target::Document(edit_point(doc, self.virtual_tail_active()));
         }
-        Target::Other(self.focus)
+        let focus = self.focus;
+        if let Some(field) = self.focused_field()
+            && field.ime_mark != 0
+        {
+            return Target::Field(focus, field.ime_mark);
+        }
+        Target::Other(focus)
+    }
+
+    fn begin_composition(&mut self) -> Target {
+        let focus = self.focus;
+        let next = self.ime.field_sequence.wrapping_add(1).max(1);
+        if let Some(field) = self.focused_field() {
+            field.ime_mark = next;
+            self.ime.field_sequence = next;
+            Target::Field(focus, next)
+        } else {
+            self.ime_target()
+        }
     }
 
     /// 处理输入法事件 `ime`。
@@ -107,7 +127,7 @@ impl App {
                     && self.ime.preedit.is_empty()
                     && self.ime.field_preedit.is_empty()
                 {
-                    self.ime.composition = Some(self.ime_target());
+                    self.ime.composition = Some(self.begin_composition());
                 }
                 self.ime.preedit_cursor = range.map(|(start, _)| start);
                 if self.focus.is_field() || self.has_seamless_popover() {
@@ -146,10 +166,19 @@ impl App {
         self.request_redraw();
     }
 
-    /// 只取消正文组字。换文档时，查找框或命令面板可能还在接收同一次输入。
+    pub(in crate::app) fn cancel_popover_composition(&mut self) {
+        if matches!(self.ime.composition, Some(Target::Field(Focus::Editor, _))) {
+            self.cancel_document_composition();
+        }
+    }
+
+    /// 取消正文或它的行内编辑框的组字。换文档时，查找框或命令面板可能还在接收同一次输入。
     pub(in crate::app) fn cancel_document_composition(&mut self) {
-        if matches!(self.ime.composition, Some(Target::Document(_))) {
-            self.ime.preedit.clear();
+        if matches!(
+            self.ime.composition,
+            Some(Target::Document(_) | Target::Field(Focus::Editor, _))
+        ) {
+            self.ime.clear_display();
             self.ime.composition = Some(Target::Cancelled);
             if let Some(window) = &self.window.handle {
                 window.set_ime_allowed(false);
