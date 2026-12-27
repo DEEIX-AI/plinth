@@ -1765,3 +1765,65 @@ fn outdenting_a_root_must_not_promote_its_literal_or_real_children_alone() {
         }
     }
 }
+
+#[test]
+fn outdent_does_not_guess_a_hidden_parent_or_skip_a_level() {
+    for middle in [
+        "     说明\n".repeat(enter::LOOKBACK + 1),
+        format!("     {}\n", "甲".repeat(24000)),
+    ] {
+        let doc = format!("1. 祖项\n   - 父项\n{middle}     - 子项\n2. 下一项");
+        let rope = Rope::from_str(&doc);
+        let at = rope.byte_to_char(doc.find("子项").unwrap());
+        let current = markdown::parse(&doc);
+        let stale = markdown::parse(&doc.replace("子项", ""));
+        let caret = Selection::point(at);
+        for ctx in [
+            KeyContext::unparsed(&rope, caret, LineEnding::Lf),
+            KeyContext::new(
+                SourceBridge::new(&rope, &stale, 5, Some(4)),
+                caret,
+                LineEnding::Lf,
+            ),
+            KeyContext::new(
+                SourceBridge::current(&rope, &current),
+                caret,
+                LineEnding::Lf,
+            ),
+        ] {
+            let outcome = ctx.tab(true, "  ", 2, false);
+            assert!(matches!(outcome, Some(KeyPlan::Consume)), "{outcome:?}");
+        }
+        let doc = format!("{middle}1. 祖项\n   - 父项\n     - 子项\n2. 下一项");
+        let rope = Rope::from_str(&doc);
+        let at = rope.byte_to_char(doc.find("子项").unwrap());
+        let ctx = KeyContext::unparsed(&rope, Selection::point(at), LineEnding::Lf);
+        assert!(matches!(
+            ctx.tab(true, "  ", 2, false),
+            Some(KeyPlan::Edit(_))
+        ));
+    }
+}
+
+#[test]
+fn unknown_item_owner_limits_enter_and_backspace_to_plain_input() {
+    let text = format!(
+        "1. 祖项\n   - 父项\n{}     - ",
+        "     说明\n".repeat(enter::LOOKBACK + 2)
+    );
+    let rope = Rope::from_str(&text);
+    let caret = Selection::point(rope.len_chars());
+    let md = markdown::parse(&text);
+    for ctx in [
+        KeyContext::unparsed(&rope, caret, LineEnding::Lf),
+        KeyContext::new(SourceBridge::current(&rope, &md), caret, LineEnding::Lf),
+    ] {
+        let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+            panic!("expected a literal break")
+        };
+        let mut result = rope.clone();
+        plan.into_transaction(&rope, caret).apply(&mut result);
+        assert_eq!(result.to_string().strip_prefix(&text), Some("\n     "));
+    }
+    assert!(plan_backspace(&rope, None, None, caret.head, 2, None).is_none());
+}

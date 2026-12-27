@@ -662,6 +662,21 @@ pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
         .collect()
 }
 
+// 只有看到文首、引用外侧或同一引用内的顶层边界，才允许自动移到第零列。
+// 窗口截止和找到顶层是不同的结果。原文和本次缩进已生成的行使用相同约束。
+fn outer_level_known<'a>(line: usize, depth: usize, above: impl Iterator<Item = &'a str>) -> bool {
+    let mut seen = 0;
+    for row in above {
+        seen += 1;
+        match plinth_markdown::list_syntax::after_quotes(row, depth) {
+            None => return true,
+            Some((0, text)) if !text.is_empty() => return true,
+            _ => {}
+        }
+    }
+    seen == line
+}
+
 /// 返回手写标题第一个井号的原文字节位置。只在可能的列表前缀上回看上文，
 /// 不依赖输入时可能尚未更新的排版或解析快照。
 pub fn heading_input_start(rope: &Rope, at: usize) -> Option<usize> {
@@ -804,7 +819,25 @@ pub fn plan_enter(
             NextLine::Block
         };
         let above = lines_above(rope, from_line);
-        enter::plan(&before, &after, next, above.iter().map(String::as_str))
+        let rows = || above.iter().map(String::as_str);
+        let plan = enter::plan(&before, &after, next, rows());
+        if plan.action == Action::Outdent
+            && enter::parse(&plan.edit.text).indent.is_empty()
+            && let Some(item) = plinth_markdown::list_syntax::parse_list_line(&before)
+            && !outer_level_known(from_line, item.quote_depth, rows())
+        {
+            // 允许正常换行并保留当前容器的原始空白，不能猜出一个顶层项。
+            enter::Plan::new(
+                enter::Edit {
+                    before: 0,
+                    after: 0,
+                    text: format!("\n{}{}", item.quote, item.indent),
+                },
+                Action::LineBreak,
+            )
+        } else {
+            plan
+        }
     };
 
     // Only an empty insertion point can move. Keep all following children
@@ -1106,11 +1139,21 @@ pub fn plan_backspace(
         let mut stripped = before[..before.len() - edit.before].to_owned();
         stripped.push_str(&edit.text);
         if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
+            let above = lines_above(rope, line);
+            let rows = || above.iter().map(String::as_str);
             let paragraph = if after.is_empty() {
-                enter::item_paragraph(before, lines_above(rope, line).iter().map(String::as_str))
+                enter::item_paragraph(before, rows())
             } else {
                 None
             };
+            if paragraph.is_none()
+                && let Some(item) = plinth_markdown::list_syntax::parse_list_line(before)
+                && item.indent_cols > 0
+                && !outer_level_known(line, item.quote_depth, rows())
+            {
+                // 无法确认宿主时退一个字符，不整段剥除缩进。
+                return None;
+            }
             let delete_start = if paragraph.is_some() {
                 rope.line_to_char(line)
             } else if !after.trim().is_empty()

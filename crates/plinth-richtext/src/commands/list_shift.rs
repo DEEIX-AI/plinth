@@ -163,6 +163,15 @@ pub(super) fn list_shift(
         let old_cols = old.indent_cols;
         let new_cols = new.indent_cols;
         let new_content_col = new.content_col();
+        // If the previous level is outside our window, an empty indent
+        // from shift() could skip several ancestors. Keep the whole edit atomic.
+        if outdent
+            && old_cols > 0
+            && new_cols == 0
+            && !outer_level_known(cur, old.quote_depth, output.above())
+        {
+            return Some(None);
+        }
         if old.is_ordered() && new_cols != old_cols {
             numbering.remove(&old, &text);
         }
