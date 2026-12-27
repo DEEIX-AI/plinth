@@ -216,6 +216,7 @@ enum Container {
 struct Builder<'s> {
     mode: ParseMode,
     has_transient_blocks: bool,
+    has_cross_block_html: bool,
     options: ParseOptions,
     /// 原文。
     source: &'s str,
@@ -277,12 +278,25 @@ struct Builder<'s> {
 }
 
 impl Builder<'_> {
+    // 原生 Markdown 块边界上的样式栈应当已配平。HTML 可以让样式、
+    // 图片来源或待绑定的锚点跨到下一个块，单独解析该块无法重建。
+    fn carries_html(&self) -> bool {
+        !self.styles.is_empty()
+            || self.aligns.last().is_some_and(|&a| a != Align::None)
+            || !self.ids.is_empty()
+            || self.sources.0.is_some()
+            || self.sources.1.is_some()
+            || self.cell_style
+    }
+
     fn step(&mut self, event: Event<'_>, range: Range<usize>) {
         // 顶层段落开头的 1–3 个空格在 CommonMark 中会被略过；保留到行首，使段首输入空格时
         // 仍归属该段落且能实时展示与定位。
         let block_start = if matches!(event, Event::Start(Tag::Paragraph)) && self.stack.is_empty()
         {
-            let line_start = self.source[..range.start].rfind('\n').map_or(0, |n| n + 1);
+            let line_start = self.source[..range.start]
+                .rfind(['\r', '\n'])
+                .map_or(0, |n| n + 1);
             if line_start < range.start
                 && self.source[line_start..range.start]
                     .bytes()
@@ -303,6 +317,7 @@ impl Builder<'_> {
             && self.code.is_none()
             && self.html.is_none()
         {
+            self.has_cross_block_html |= self.carries_html();
             self.start_at = block_start;
         }
         (self.start, self.cursor, self.end) = (range.start, range.start, range.end);
@@ -442,7 +457,7 @@ impl Builder<'_> {
         let first_line = self
             .source
             .get(item_start..)
-            .and_then(|s| s.split('\n').next())
+            .and_then(|s| s.split(['\r', '\n']).next())
             .unwrap_or_default();
         let Some(at) = first_line.find('[') else {
             return;
@@ -465,7 +480,7 @@ impl Builder<'_> {
             return;
         }
         let lead = &self.source[item_start..self.start];
-        let Some(nl) = lead.find('\n') else {
+        let Some(nl) = lead.find(['\r', '\n']) else {
             return;
         };
         let first = lead[..nl].trim_end_matches('\r');
@@ -486,7 +501,7 @@ impl Builder<'_> {
         }
         let task = task.is_some();
         let item = &self.source[self.start..self.end.max(self.start)];
-        let line = item.find('\n').unwrap_or(item.len());
+        let line = item.find(['\r', '\n']).unwrap_or(item.len());
         let text = item[..line].trim_end_matches('\r');
         let at = self.start + text.len();
         let marker = text.trim_start();
@@ -514,7 +529,7 @@ impl Builder<'_> {
     /// 当前块的原文第一行是否只由标记字符 `mark` 组成（后面没有空格）；是则返回这些字符的范围。
     fn bare_marks(&self, mark: u8) -> Option<Range<usize>> {
         let block = &self.source[self.start..self.end.max(self.start)];
-        let line = block.lines().next().unwrap_or_default();
+        let line = block.split(['\r', '\n']).next().unwrap_or_default();
         let marks = line.trim_start();
         let end = self.start + line.len();
         (self.mode.revealing(self.start..end)
@@ -564,7 +579,9 @@ impl Builder<'_> {
             && self.stack.iter().all(|c| matches!(c, Container::Quote(..)))
             && range.start < range.end
         {
-            let row = self.source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let row = self.source[..range.start]
+                .rfind(['\r', '\n'])
+                .map_or(0, |i| i + 1);
             let raw = &self.source[row..range.end];
             let at = row + list_syntax::parse_quote_prefix(raw).0.len();
             let body = &self.source[at..range.end];
@@ -585,7 +602,10 @@ impl Builder<'_> {
         if !blocks.is_empty() {
             return false;
         }
-        let line = self.source[*start..].lines().next().unwrap_or_default();
+        let line = self.source[*start..]
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default();
         let Some(list) = list_syntax::parse_list_line(line) else {
             return false;
         };
@@ -666,7 +686,7 @@ impl Builder<'_> {
         if raw.trim_start_matches([' ', '\t']).starts_with('#') {
             return false;
         }
-        let Some(last_nl) = raw.rfind('\n') else {
+        let Some(last_nl) = raw.rfind(['\r', '\n']) else {
             return false;
         };
         if !self.mode.editing(range.start + last_nl + 1..range.end) {
@@ -1230,6 +1250,7 @@ impl Builder<'_> {
         while !self.stack.is_empty() {
             self.end_any();
         }
+        self.has_cross_block_html |= self.carries_html();
         let main = self.root.len();
         if !self.footnotes.is_empty() {
             self.root.push(Block::Rule(None));
@@ -1272,7 +1293,7 @@ impl Builder<'_> {
                 source.len()
             };
             let at = at.max(counted);
-            line += memchr::memchr_iter(b'\n', &source.as_bytes()[counted..at]).count();
+            line += source_map::line_breaks(&source.as_bytes()[counted..at]);
             counted = at;
             lines.push(line);
         }
@@ -1324,6 +1345,7 @@ impl Builder<'_> {
             len: source.len(),
             parse_options: self.options,
             has_transient_blocks: self.has_transient_blocks,
+            has_cross_block_html: self.has_cross_block_html,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
             has_toc,

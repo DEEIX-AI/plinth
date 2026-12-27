@@ -126,10 +126,11 @@ pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
     let mut out: Option<Vec<u8>> = None;
     let mut fence: Option<(usize, u8, usize)> = None;
     let mut math: Option<usize> = None;
+    // 尚未见到闭合符号时，下一行仍可独立地成为列表、标题或引用。
+    let mut pending = Vec::new();
     let mut at = start_at;
-    while at < text.len() {
-        let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
-        let line = &text[at..end];
+    for line in crate::source_map::lines_inclusive(&text[start_at..]) {
+        let end = at + line.len();
         let inspect = |q_bytes: usize| {
             let rest = &line[q_bytes..];
             let space_body = rest.trim_start_matches(' ');
@@ -160,17 +161,23 @@ pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
         if let Some(m_depth) = math {
             let (q_bytes, q_depth) = strip_blockquote_prefix(line, Some(m_depth));
             if q_depth < m_depth {
+                pending.clear();
                 math = None;
             } else {
                 let (_, _, body, indent, content) = inspect(q_bytes);
-                if content.is_empty() || content.contains("$$") {
+                if content.is_empty() {
+                    pending.clear();
+                    math = None;
+                } else if content.contains("$$") {
+                    for (pos, code) in pending.drain(..) {
+                        out.get_or_insert_with(|| text.as_bytes().to_vec())[pos] = code;
+                        swapped.push(pos);
+                    }
                     math = None;
                 } else if let Some(&(_, code)) =
                     (PROTECTED.iter()).find(|(from, _)| body.as_bytes().first() == Some(from))
                 {
-                    let swap_at = at + q_bytes + indent;
-                    out.get_or_insert_with(|| text.as_bytes().to_vec())[swap_at] = code;
-                    swapped.push(swap_at);
+                    pending.push((at + q_bytes + indent, code));
                 }
                 at = end;
                 continue;
@@ -255,13 +262,11 @@ fn span(text: &str, at: usize, skip: &[Range<usize>]) -> Option<(Range<usize>, R
 /// 返回从 `from` 起当前段落在遇到空行前结束的位置。
 fn paragraph_end(text: &str, from: usize) -> usize {
     let mut at = from;
-    while let Some(nl) = text[at..].find('\n') {
-        let line = at + nl + 1;
-        let line_end = text[line..].find('\n').map_or(text.len(), |i| line + i);
-        if text[line..line_end].trim().is_empty() {
-            return line;
+    for (i, line) in crate::source_map::lines_inclusive(&text[from..]).enumerate() {
+        if i != 0 && line.trim().is_empty() {
+            return at;
         }
-        at = line;
+        at += line.len();
     }
     text.len()
 }

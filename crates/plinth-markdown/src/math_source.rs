@@ -173,7 +173,7 @@ fn mask_table_pipes(
     let mut masked: Option<String> = None;
     let mut candidates = Vec::new();
     let mut start = 0;
-    for line in latex.split_inclusive('\n') {
+    for line in crate::source_map::lines_inclusive(latex) {
         for span in line_table_spans(line, options, single_dollar) {
             let range = start + span.start..start + span.end;
             let out = masked.get_or_insert_with(|| latex.to_owned());
@@ -228,8 +228,8 @@ pub(super) fn has_code_dollar_candidate(source: &str) -> bool {
     let mut seen_tick = false;
     let mut seen_dollar_after_tick = false;
 
-    for raw_line in source.split('\n') {
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    for raw_line in crate::source_map::lines_inclusive(source) {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
         let bytes = line.as_bytes();
         let lead = bytes.iter().take_while(|&&b| b == b' ').count();
 
@@ -392,10 +392,13 @@ impl Definitions<'_> {
     fn collect(self, source: &str, events: &pulldown_cmark::OffsetIter<'_>) {
         let first = self.ranges.len();
         for (_, def) in events.reference_definitions().iter() {
-            let start = source[..def.span.start].rfind('\n').map_or(0, |i| i + 1);
-            let end = source[def.span.end..]
-                .find('\n')
-                .map_or(source.len(), |i| def.span.end + i + 1);
+            let start = source[..def.span.start]
+                .rfind(['\r', '\n'])
+                .map_or(0, |i| i + 1);
+            let end = def.span.end
+                + crate::source_map::lines_inclusive(&source[def.span.end..])
+                    .next()
+                    .map_or(0, str::len);
             self.ranges.push(self.base + start..self.base + end);
         }
         self.ranges[first..].sort_unstable_by_key(|r| r.start);

@@ -11,7 +11,7 @@ pub(super) fn normalized(source: &str, options: Options) -> Option<String> {
     // Each candidate is a whitespace suffix, never an entire code line.
     let mut candidates = Vec::new();
     let mut at = 0;
-    for line in source.split_inclusive('\n') {
+    for line in crate::source_map::lines_inclusive(source) {
         let body = line.trim_end_matches(['\r', '\n']);
         let head = body.trim_end_matches([' ', '\t']);
         if (head.ends_with("```") || head.ends_with("~~~")) && body[head.len()..].contains('\t') {

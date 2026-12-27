@@ -3,6 +3,7 @@
 //! 当用户在正文或列表上方刚输入开围栏或 `$$` 尚未闭合时，防止解析器临时将后文全部吞成代码块
 //! 或数学块导致视口跳变与样式丢失；输入闭合定界符后立即无缝恢复完整解析。
 
+use crate::source_map::lines_inclusive;
 use pulldown_cmark::{CodeBlockKind, Event, Tag};
 use std::ops::Range;
 
@@ -66,8 +67,7 @@ fn line_content_end(text: &str, start: usize, end: usize) -> usize {
 /// 校验一段切片是否构成完整闭合的围栏代码块（首行为合法开围栏，末个非空行为匹配闭围栏，
 /// 且两者不是同一行）。用于增量重解析验证闭围栏未被打散。
 pub(super) fn is_closed_fence_block(slice: &str) -> bool {
-    let mut lines = slice
-        .split_inclusive('\n')
+    let mut lines = lines_inclusive(slice)
         .scan(0usize, |offset, line| {
             let start = *offset;
             *offset += line.len();
@@ -92,7 +92,7 @@ pub(super) fn is_closed_math_block(slice: &str) -> bool {
     if is_closed_fence_block(slice) {
         return true;
     }
-    let mut lines: Vec<&str> = slice.split_inclusive('\n').collect();
+    let mut lines: Vec<&str> = lines_inclusive(slice).collect();
     while lines.last().is_some_and(|line| is_blank(line)) {
         lines.pop();
     }
@@ -127,7 +127,7 @@ struct Cut {
 
 // 只在空行之后还有正文时隔离。尚无代码时显示字面开围栏，否则保留已经输入的代码。
 fn fence_cut(text: &str, range: Range<usize>) -> Option<Cut> {
-    let mut lines = text[range.clone()].split_inclusive('\n');
+    let mut lines = lines_inclusive(&text[range.clone()]);
     let opening = lines.next()?;
     let mut pos = range.start + opening.len();
     let mut body_end = None;
@@ -157,8 +157,16 @@ pub(super) fn split_transient_chunks(
     options: crate::ParseOptions,
     at: usize,
 ) -> Option<Vec<Chunk>> {
-    let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
-    let active = text[start..].lines().next()?;
+    let prefix = text.get(..at)?;
+    let prefix = if text[at..].starts_with('\n') {
+        prefix.strip_suffix('\r').unwrap_or(prefix)
+    } else {
+        prefix
+    };
+    let start = prefix.rfind(['\r', '\n']).map_or(0, |i| i + 1);
+    let active = lines_inclusive(&text[start..])
+        .next()?
+        .trim_end_matches(['\r', '\n']);
     let math = options.math_enabled && is_standalone_dollar(active);
     if !math && parse_fence_open(active).is_none() {
         return None;
@@ -215,7 +223,7 @@ fn dollar_cut(text: &str, active: usize, protected: &[Range<usize>]) -> Option<C
     let mut ranges = protected.iter().peekable();
     let mut pending = None;
     let mut pos = 0;
-    for line in text.split_inclusive('\n') {
+    for line in lines_inclusive(text) {
         let start = pos;
         pos += line.len();
         if !is_standalone_dollar(line) {
@@ -230,10 +238,11 @@ fn dollar_cut(text: &str, active: usize, protected: &[Range<usize>]) -> Option<C
         }
         if let Some((open, end)) = pending.take() {
             let between: &str = &text[end..start];
-            if between.lines().any(is_blank) && between.lines().any(|l| !is_blank(l)) {
+            if lines_inclusive(between).any(is_blank)
+                && lines_inclusive(between).any(|l| !is_blank(l))
+            {
                 if open == active {
-                    let skipped = between
-                        .split_inclusive('\n')
+                    let skipped = lines_inclusive(between)
                         .take_while(|l| is_blank(l))
                         .map(str::len)
                         .sum::<usize>();

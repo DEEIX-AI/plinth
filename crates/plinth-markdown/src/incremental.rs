@@ -32,7 +32,7 @@ fn has_global_or_fence_syntax(text: &str) -> bool {
             .any(|w| w.eq_ignore_ascii_case(b"[toc]"))
 }
 
-/// `bytes` 是否包含未配对 LF 的裸 `\r`（会让按 `\n` 计数与按 `\r|\n` 切行的空行边界不一致）。
+/// 局部窗口仍以 LF 划定前后边界，含单独的 CR 时交给全文解析。
 fn has_bare_cr(bytes: &[u8]) -> bool {
     bytes
         .iter()
@@ -364,6 +364,7 @@ fn plan_local(
     };
     if local.blocks.is_empty()
         || local.properties.is_some()
+        || local.has_cross_block_html
         || local.has_link_defs
         || local.has_toc
         || local.blank_rows.before_len() != local.blocks.len()
@@ -825,7 +826,7 @@ fn reparse_window(
     window: Window,
 ) -> bool {
     // 临时拆开的围栏可能一直延伸到文末，不能只替换新光标附近的块。
-    if doc.has_transient_blocks {
+    if doc.has_transient_blocks || doc.has_cross_block_html {
         return false;
     }
     if reparse_list_items_local(
@@ -1195,6 +1196,38 @@ mod tests {
             |r| new[r].to_owned(),
         ) {
             assert_eq!(updated, parse(&new));
+        }
+    }
+
+    #[test]
+    fn removing_or_editing_inside_cross_block_html_does_not_keep_stale_styles() {
+        for open in ["<i>", "<div align=\"center\">", "<a id=\"target\">"] {
+            let old = format!("前文\n\n{open}\n\n甲\n\n乙\n\n- a\n- b\n- c");
+            for (at, n, insert) in [
+                (old.find('<').unwrap(), 1, ""),
+                (old.find('乙').unwrap(), 0, "新"),
+                (old.rfind('b').unwrap(), 0, "新"),
+            ] {
+                let mut source = old.clone();
+                source.replace_range(at..at + n, insert);
+                if let Some(local) = reparse_local(
+                    &parse(&old),
+                    at..at + n,
+                    at..at + insert.len(),
+                    source.len(),
+                    |pos| source[..pos].matches('\n').count(),
+                    |r| source[r].to_owned(),
+                ) {
+                    assert_eq!(local, parse(&source), "{open} {at}");
+                }
+            }
+        }
+        for old in [
+            "<i>第一段</i>\n\n第二段\n\n第三段",
+            "<div>\n第一段\n\n第二段\n\n第三段",
+        ] {
+            let at = old.find("第三").unwrap();
+            apply_and_check(old, at..at, "新", true);
         }
     }
 

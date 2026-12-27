@@ -202,6 +202,8 @@ pub struct Markdown {
     pub parse_options: crate::ParseOptions,
     /// 当前编辑位置有临时拆分的块。下一次解析不能直接复用旧窗口之外的结构。
     pub has_transient_blocks: bool,
+    /// HTML 样式、锚点或图片在顶层块之间传递，需要保留完整上下文。
+    pub(crate) has_cross_block_html: bool,
     /// 原文是否包含非脚注的链接引用定义（`[id]: url`），用于决定是否可安全局部增量重解析。
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。
