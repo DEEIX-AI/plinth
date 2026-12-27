@@ -43,7 +43,7 @@ struct BuildKey {
     key: Key,
     source: usize,
     revision: u64,
-    live: Option<crate::mapping::LiveKey>,
+    live: Option<crate::mapping::LayoutLiveKey>,
     near: Option<Near>,
     drawer: Option<plinth_typeset::ActiveSourceDrawer>,
     widgets: u64,
@@ -153,7 +153,7 @@ pub(super) fn drawer_input_for_block(
 pub(super) fn mix_live_and_drawer_hash(
     hash: u64,
     has_raw: bool,
-    live_key: Option<&crate::mapping::LiveKey>,
+    live_key: Option<&crate::mapping::LayoutLiveKey>,
     drawer: Option<&plinth_typeset::SourceDrawerInput>,
 ) -> u64 {
     let hash = match (has_raw, live_key) {
@@ -346,7 +346,11 @@ impl Laid {
                 let mut ranges = empty
                     .as_ref()
                     .map_or_else(|| parsed.ranges.clone(), |range| vec![range.clone()]);
-                shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                // 已按原文索引排好的空行有独立的命中位置。光标在这些行之间移动时，
+                // 不能让上一段的范围跟着光标改变，否则复用和全量重建会得到两套坐标。
+                if !on_gap || raw.is_some() {
+                    shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                }
                 let ordered_ranges = Self::ordered_prefix(&ranges);
                 // 编辑后重新定位各块，仅沿用同一排版条件下内容哈希仍匹配的结果。
                 let mut reuse: HashMap<_, _> = reuse.into_iter().collect();

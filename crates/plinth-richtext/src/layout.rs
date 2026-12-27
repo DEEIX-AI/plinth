@@ -13,7 +13,7 @@ use plinth_render::{Color, Rect};
 use plinth_typeset::LaidBlock;
 
 use crate::decorations::DecorationId;
-use crate::mapping::LiveKey;
+use crate::mapping::LayoutLiveKey;
 
 mod access;
 mod blanks;
@@ -65,10 +65,10 @@ pub struct Laid {
     blanks: BlankGaps,
     /// 文末虚拟段落的缩进和相对正文底部的光标上边距。
     pub(crate) next_paragraph: (f32, f32),
-    /// 排版时光标所在的叶子块，见 [`LiveKey`]。
+    /// 排版时光标所在的叶子块，见 [`LayoutLiveKey`]。
     ///
     /// 不能编辑时为 `None`；光标换了叶子块（表格里换了一格）、或者打了字，这一块要重排。
-    live: Option<LiveKey>,
+    live: Option<LayoutLiveKey>,
     /// 上一次找的光标位置和结果（见 [`Laid::point_of`]）：滚动时光标不动，不必每帧在大块里再找。
     caret: std::cell::Cell<Option<CachedCaret>>,
     /// 这一帧画在上一显示行末尾的光标位置（原文字节偏移）。
@@ -176,6 +176,18 @@ impl Laid {
         None
     }
 
+    /// 空白行可能已有全部行框，但光标会把所属叶子的可编辑范围延伸到当前行。
+    /// 即使不必重新量字，也不能让点击、导航沿用上一次的字节范围。
+    pub fn matches_live(&self, live: Option<&LayoutLiveKey>) -> bool {
+        self.live.as_ref() == live
+            || self
+                .live
+                .as_ref()
+                .zip(live)
+                .and_then(|(old, next)| old.gap_move(next))
+                .is_some_and(|(from, to)| self.blanks.same_prose_gap(from.0, to.0))
+    }
+
     /// 当前帧条件、源码、光标状态、块级挂件指纹与保留范围是否全部命中缓存。
     #[allow(
         clippy::too_many_arguments,
@@ -185,7 +197,7 @@ impl Laid {
         &self,
         key: Key,
         source: usize,
-        live: Option<&LiveKey>,
+        live: Option<&LayoutLiveKey>,
         widgets_hash: u64,
         table_widths_rev: u64,
         hidden_blocks_rev: u64,
@@ -194,12 +206,7 @@ impl Laid {
     ) -> bool {
         self.key == key
             && self.source == source
-            && (self.live.as_ref() == live
-                || matches!((&self.live, live),
-                    (Some((block, _, rev, Some(from), preedit, ..)), Some((next, _, new_rev, Some(to), new_preedit, ..)))
-                        if block == next && rev == new_rev && preedit.is_empty() && new_preedit.is_empty()
-                            && self.blanks.same_prose_gap(*from, *to)
-                ))
+            && self.matches_live(live)
             && self.widgets.fingerprint() == widgets_hash
             && self.table_widths_rev == table_widths_rev
             && self.hidden_blocks_rev == hidden_blocks_rev
@@ -215,7 +222,7 @@ impl Laid {
         &self,
         key: Key,
         source: usize,
-        live: Option<&LiveKey>,
+        live: Option<&LayoutLiveKey>,
         widgets_hash: u64,
         table_widths_rev: u64,
         hidden_blocks_rev: u64,
@@ -302,21 +309,25 @@ impl Laid {
 
     /// 光标所在叶子块对应的文档版本号；不在实时编辑态时为 `None`。
     pub fn live_revision(&self) -> Option<u64> {
-        self.live.as_ref().map(|k| k.2)
+        self.live.as_ref().map(|k| k.revision)
     }
 
     /// 光标所在叶子块上一次排版使用的输入法组合文字；不在实时编辑态时为 `None`。
     pub fn live_preedit(&self) -> Option<&str> {
-        self.live.as_ref().map(|k| k.4.as_str())
+        self.live.as_ref().map(|k| k.preedit.as_str())
     }
 
     /// 判断本次重排是否仅来自实时输入（文档版本号变化或输入法组合文字变化）。
-    pub fn is_typing_update(&self, current_rev: Option<u64>, live_key: Option<&LiveKey>) -> bool {
+    pub fn is_typing_update(
+        &self,
+        current_rev: Option<u64>,
+        live_key: Option<&LayoutLiveKey>,
+    ) -> bool {
         self.live_revision()
             .is_some_and(|rev| Some(rev) != current_rev)
             || self
                 .live_preedit()
-                .is_some_and(|prev| live_key.is_some_and(|k| prev != k.4.as_str()))
+                .is_some_and(|prev| live_key.is_some_and(|k| prev != k.preedit.as_str()))
     }
 
     /// 按顺序枚举各顶层块的（序号，上边缘，排版结果）。
@@ -452,7 +463,7 @@ impl Laid {
             &self.tops,
             scroll,
             offset,
-            self.live.as_ref().map(|k| k.2).or(current_revision),
+            self.live.as_ref().map(|k| k.revision).or(current_revision),
         )
     }
 
@@ -461,7 +472,7 @@ impl Laid {
         before.motion_to(
             &self.blocks,
             &self.tops,
-            self.live.as_ref().map(|k| k.2),
+            self.live.as_ref().map(|k| k.revision),
             scroll,
             muted,
             slide,

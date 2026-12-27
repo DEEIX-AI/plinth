@@ -1134,6 +1134,7 @@ mod inline;
 mod input_trace;
 mod lifecycle;
 mod markers;
+mod navigation;
 mod prior_hits;
 mod rule_revisit;
 mod tables;

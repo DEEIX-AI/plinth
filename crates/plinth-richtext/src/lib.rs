@@ -66,9 +66,9 @@ pub use layout::{
     line_box,
 };
 pub use mapping::{
-    Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LiveKey as LayoutLiveKey,
-    LiveLeaf, SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before,
-    line_end, line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
+    Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LayoutLiveKey, LiveLeaf,
+    SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before, line_end,
+    line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
 };
 pub use selection::{
     LiveDrag, SelectionTarget, SelectionUnit, caret_on_blank_line, selection_from_click,

@@ -21,7 +21,7 @@ impl App {
         &mut self,
         old: Option<&super::laid::Laid>,
         source: usize,
-        live: Option<&super::laid::LiveKey>,
+        live: Option<&super::laid::LayoutLiveKey>,
         caret: usize,
     ) -> Option<(usize, f32)> {
         let source_changed = old.is_some_and(|laid| laid.source != source);
@@ -45,8 +45,8 @@ impl App {
             if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
                 return None;
             }
-        } else if old.live_revision() != live.map(|k| k.2)
-            || old.live_preedit() != live.map(|k| k.4.as_str())
+        } else if old.live_revision() != live.map(|k| k.revision)
+            || old.live_preedit() != live.map(|k| k.preedit.as_str())
         {
             return None;
         }

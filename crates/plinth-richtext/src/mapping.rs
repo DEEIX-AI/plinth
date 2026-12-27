@@ -91,16 +91,48 @@ pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> 
     start..end
 }
 
-/// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
-pub type LiveKey = (
-    usize,
-    Range<usize>,
-    u64,
-    Option<usize>,
-    String,
-    Option<usize>,
-    bool,
-);
+/// 排版只关心正文中的字节落点，或者非正文块已显露的边缘行。
+/// 行号和字节偏移不能互相比较。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum LayoutFocus {
+    Text(ByteOffset),
+    Edge(usize),
+    Block,
+}
+
+/// 由 [`LiveLeaf::key`] 生成。顶层块覆盖范围和叶子范围都参与命中判断，
+/// 以免空白行框不动时沿用旧光标延伸出的原文范围。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LayoutLiveKey {
+    pub(crate) block: usize,
+    range: crate::ByteRange,
+    leaf: crate::ByteRange,
+    /// 当前原文修订号。
+    pub revision: u64,
+    focus: LayoutFocus,
+    /// 本次排入正文或表格的组字。
+    pub preedit: String,
+    preedit_end: Option<ByteOffset>,
+    typing_rule: bool,
+}
+
+impl LayoutLiveKey {
+    /// 仅供已由空行索引独立排版的同一处空白使用。此时叶子延伸出的范围
+    /// 不参与块排版，仍须排除跨块、组字和分隔线阶段变化。
+    pub(crate) fn gap_move(&self, next: &Self) -> Option<(ByteOffset, ByteOffset)> {
+        let (LayoutFocus::Text(from), LayoutFocus::Text(to)) = (self.focus, next.focus) else {
+            return None;
+        };
+        (self.block == next.block
+            && self.revision == next.revision
+            && self.preedit.is_empty()
+            && next.preedit.is_empty()
+            && self.preedit_end.is_none()
+            && next.preedit_end.is_none()
+            && self.typing_rule == next.typing_rule)
+            .then_some((from, to))
+    }
+}
 
 /// 可编辑的预览中光标所在的叶子块（见 [`plinth_markdown::Markdown::leaves`]），该块显示原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,20 +180,26 @@ impl LiveLeaf {
 
     /// 构造本叶子块的缓存键；`preedit` 是输入法正在组合的文字，在正文中排入光标所在的行，
     /// 因此其变化同样需要重排。
-    pub fn key(&self, preedit: &str) -> LiveKey {
-        (
-            self.block,
-            self.leaf.clone(),
-            self.revision,
-            (self.table || self.prose).then_some(self.at).or(self.edge),
-            if self.prose || self.table {
+    pub fn key(&self, preedit: &str) -> LayoutLiveKey {
+        let text = self.prose || self.table;
+        LayoutLiveKey {
+            block: self.block,
+            range: ByteOffset::range(self.range.clone()),
+            leaf: ByteOffset::range(self.leaf.clone()),
+            revision: self.revision,
+            focus: if text {
+                LayoutFocus::Text(ByteOffset(self.at))
+            } else {
+                self.edge.map_or(LayoutFocus::Block, LayoutFocus::Edge)
+            },
+            preedit: if text {
                 preedit.to_owned()
             } else {
                 String::new()
             },
-            self.preedit_end,
-            self.typing_rule,
-        )
+            preedit_end: self.preedit_end.map(ByteOffset),
+            typing_rule: self.typing_rule,
+        }
     }
 }
 

@@ -307,7 +307,8 @@ impl Laid {
             return None;
         }
         if (front_matter_hidden || has_properties_panel)
-            && (self.live.as_ref().is_some_and(|k| k.0 == 0) || live.is_some_and(|l| l.block == 0))
+            && (self.live.as_ref().is_some_and(|k| k.block == 0)
+                || live.is_some_and(|l| l.block == 0))
         {
             return None;
         }
@@ -382,7 +383,7 @@ impl Laid {
         );
 
         // 找出所有需要重排的顶层块：旧光标块、新光标块、旧/新抽屉块，以及内容哈希发生变化的块。
-        let old_live_block = self.live.as_ref().map(|k| k.0).filter(|&i| i < n);
+        let old_live_block = self.live.as_ref().map(|k| k.block).filter(|&i| i < n);
         let new_live_block = live.map(|l| l.block).filter(|&i| i < n);
         let mut dirty: Vec<usize> = Vec::with_capacity(4);
         let mut push_dirty = |idx: usize| -> bool {

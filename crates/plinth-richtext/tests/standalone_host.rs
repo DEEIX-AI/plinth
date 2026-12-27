@@ -411,6 +411,66 @@ fn blank_navigation_does_not_depend_on_paint_or_parse_timing() {
 }
 
 #[test]
+fn reusing_an_empty_row_must_preserve_the_next_hit_and_source_boundaries() {
+    let near = Near {
+        rows: (0.0, 520.0),
+        blocks: Vec::new(),
+    };
+    for eol in ["\n", "\r\n"] {
+        for block in [
+            "# 标题",
+            "- 子项",
+            "> 引用",
+            "~~~rs\n代码\n~~~",
+            "---",
+            "![](a.png)",
+        ] {
+            let block = block.replace('\n', eol);
+            let doc = format!("{block}{}尾段", eol.repeat(6));
+            let offsets = [2, 4].map(|k| block.len() + k * eol.len());
+            let mut host = Harness::new(&doc);
+            host.paragraph_starts.extend(offsets);
+            host.selection = Selection::point(host.rope.byte_to_char(offsets[0]));
+            host.layout("");
+            let laid = host.session.layout.as_ref().unwrap();
+            let at = offsets[1];
+            host.selection = Selection::point(host.rope.byte_to_char(at));
+            let next = host.live_leaf().map(|leaf| leaf.key(""));
+            let fresh = layout_with_starts(&doc, at, &offsets);
+            let reuse = laid.matches_frame(
+                host.key(),
+                laid.source,
+                next.as_ref(),
+                0,
+                0,
+                0,
+                &near,
+                520.0,
+            );
+            if block.starts_with("![]") {
+                assert!(reuse, "{doc:?}");
+            }
+            if reuse {
+                for i in 0..fresh.block_count() {
+                    assert_eq!(
+                        laid.block_range(i),
+                        fresh.block_range(i),
+                        "{doc:?} block {i}"
+                    );
+                }
+            }
+            assert_eq!(laid.caret_point(at), fresh.caret_point(at), "{doc:?}");
+            let (x, y, h) = laid.caret_point(at).unwrap();
+            assert_eq!(
+                laid.source_at(0.0, 0.0, PAD + x, y + h / 2.),
+                Some(at),
+                "{doc:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
     let doc = "甲\n\n\n\n\n\n乙";
     let mut host = Harness::new(doc);
@@ -431,6 +491,9 @@ fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
         assert!(frame_matches(&host, ""));
         assert!(!frame_matches(&host, "ni"));
         let at = "甲".len() + k;
+        let fresh = layout_with_starts(doc, at, &host.paragraph_starts);
+        assert_eq!(laid.block_range(0), fresh.block_range(0));
+        assert_eq!(laid.block_range(1), fresh.block_range(1));
         let (x, y, h) = laid.caret_point(at).unwrap();
         assert_eq!(laid.source_at(0.0, 0.0, PAD + x, y + h / 2.0), Some(at));
     }
