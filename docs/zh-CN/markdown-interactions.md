@@ -282,6 +282,7 @@ flowchart TD
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
+| 在表格前按 Delete 或在代码块后按退格，再打 x 并撤销 | 第一键只进入首格或代码正文的末尾。撤销新字时，表格和围栏完整，光标回到刚才进入的位置 | `delete_stops_at_a_table_and_backspace_stops_at_code` |
 | 缩窄窗口再上下移动 | 逐个到达同一段的可见行 | `vertical_arrows_follow_wrapped_rows_in_one_source_line` |
 | 连续换段再逐次撤销、重做 | 每次还原相应文字和落点 | `paragraph_breaks_undo_and_redo_one_keystroke_at_a_time` |
 | 在列表内插入硬换行 | 仍是同一段，不新增独立列表段落 | `a_hard_break_does_not_create_an_independent_list_paragraph` |
@@ -454,6 +455,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | 列表中切换两张图的源码 | 第二张及相邻正文不受第一张编辑影响 | `switching_image_drawers_keeps_the_other_image_and_surrounding_text` |
 | 从图片源码里删到行首 | 列表前缀保留 | `image_source_delete_to_line_start_preserves_list_prefix` |
+| 从图左侧按 Delete，或从右侧按退格，打字后撤销两次 | 首次只删整张图，周围空格和段落不变。第二次撤销恢复原图和发起删除的那一侧 | `editing_next_to_an_image_deletes_one_object_and_undo_restores_the_original_edge` |
 | 在图的前后分别删除，再对照选中文字 | 区分整图命令和文本替换 | `key_decision_deletes_whole_images_in_both_directions_and_respects_selections` |
 | 先输入多字节文字再立刻操作图片边缘 | 使用位移后的真实地址范围 | `key_decision_maps_stale_image_boundaries_after_multibyte_input` |
 | 粘贴图片时取消、旧提示返回、文件重名 | 不误写文件或目标位置 | `image_paste_prompt_cancel_invalid_stale_and_colliding_names` |

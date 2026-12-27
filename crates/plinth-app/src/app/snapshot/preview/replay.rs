@@ -661,23 +661,95 @@ fn deleting_across_a_paragraph_separator() {
 
 #[test]
 fn delete_stops_at_a_table_and_backspace_stops_at_code() {
-    compare(
-        "table below",
-        "起点\n\n| 甲 | 乙 |\n| --- | --- |\n| 一 | 二 |\n",
-        "起点",
-        &[Commit("中"), Key(NamedKey::Delete), Type("x")],
-    );
-    compare(
-        "fence above",
-        "~~~md\n正文\n~~~\n\n起点",
-        "~~~\n\n",
-        &[
-            Commit("中"),
-            Key(NamedKey::ArrowLeft),
-            Key(NamedKey::Backspace),
-            Type("x"),
-        ],
-    );
+    use plinth_core::Selection;
+
+    for eol in ["\n", "\r\n"] {
+        let table = format!("| 甲 | 乙 |{eol}| --- | --- |{eol}| 一 | 二 |{eol}");
+        let source = format!("起点{eol}{eol}{table}");
+        let typed = format!("起点中{eol}{eol}{table}");
+        let first = typed.split_once('甲').unwrap().0.chars().count();
+        let result = compare(
+            "table below",
+            &source,
+            "起点",
+            &[Commit("中"), Key(NamedKey::Delete), Type("x"), Undo, Redo],
+        );
+        let states = &result.states;
+        assert_eq!(states[0].selection, Selection::point(3));
+        // The first Delete only enters the cell. It does not remove a pipe, a
+        // separator, or the first glyph. Undoing the next write leaves us there.
+        for i in [0, 1, 3] {
+            assert_eq!(states[i].text, typed.as_str());
+        }
+        for i in [1, 3] {
+            assert_eq!(states[i].selection, Selection::point(first));
+        }
+        for i in [2, 4] {
+            assert_eq!(states[i].text, typed.replace('甲', "x甲").as_str());
+            assert_eq!(states[i].selection, Selection::point(first + 1));
+        }
+        let prefix = format!("~~~md{eol}正文");
+        let suffix = format!("{eol}~~~{eol}{eol}");
+        let source = format!("{prefix}{suffix}起点");
+        let result = compare(
+            "fence above",
+            &source,
+            &format!("~~~{eol}{eol}"),
+            &[
+                Commit("中"),
+                Key(NamedKey::ArrowLeft),
+                Key(NamedKey::Backspace),
+                Type("x"),
+                Undo,
+                Redo,
+            ],
+        );
+        for (state, expected) in result.states.iter().zip([
+            format!("{prefix}{suffix}中|起点"),
+            format!("{prefix}{suffix}|中起点"),
+            format!("{prefix}|{suffix}中起点"),
+            format!("{prefix}x|{suffix}中起点"),
+            format!("{prefix}|{suffix}中起点"),
+            format!("{prefix}x|{suffix}中起点"),
+        ]) {
+            check_state(
+                state,
+                &expected,
+                "first Backspace moves to the code, never into the fence",
+            );
+        }
+    }
+}
+
+#[test]
+fn editing_next_to_an_image_deletes_one_object_and_undo_restores_the_original_edge() {
+    let image = "![图](missing.png)";
+    for eol in ["\n", "\r\n"] {
+        let left = format!("开头{eol}{eol}段落 ");
+        let right = format!(" 结尾{eol}{eol}后文");
+        let source = format!("{left}{image}{right}");
+        for (anchor, key, edge) in [
+            ("段落 ", NamedKey::Delete, format!("|{image}")),
+            ("(missing.png)", NamedKey::Backspace, format!("{image}|")),
+        ] {
+            let result = compare(
+                "image edge",
+                &source,
+                anchor,
+                &[Key(key), Type("x"), Undo, Undo, Redo, Redo],
+            );
+            let deleted = format!("{left}|{right}");
+            let typed = format!("{left}x|{right}");
+            let restored = format!("{left}{edge}{right}");
+            for (state, expected) in result
+                .states
+                .iter()
+                .zip([&deleted, &typed, &deleted, &restored, &deleted, &typed])
+            {
+                check_state(state, expected, "image edge");
+            }
+        }
+    }
 }
 
 #[test]
