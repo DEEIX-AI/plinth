@@ -132,3 +132,106 @@ fn handwritten_variants_can_return_even_with_a_busy_parser() {
         }
     }
 }
+
+#[test]
+fn editing_above_a_saved_divider_keeps_the_first_arrow_and_click_consistent() {
+    neighbor_entry(true);
+}
+
+#[test]
+fn editing_below_a_saved_divider_keeps_the_first_arrow_and_click_consistent() {
+    neighbor_entry(false);
+}
+
+fn neighbor_entry(above: bool) {
+    for eol in ["\n", "\r\n"] {
+        let text = format!("前文{eol}{eol}---{eol}{eol}后文");
+        for click in [false, true] {
+            for frames in GAPS {
+                let anchor = if above { "前文" } else { &text };
+                let (mut app, dir) = live_editing_doc("md-rule-other-edit", &text, anchor, setup);
+                app.preview.markdown.background_only = true;
+                let held = app.preview.markdown.session.parsed.clone().unwrap();
+                let pt = rule_pixel(&app, text.find("---").unwrap(), 0.25);
+                Type("新").apply(&mut app);
+                let expected = if above {
+                    text.replace("前文", "前文新")
+                } else {
+                    text.replace("后文", "后文新")
+                };
+                assert_eq!(doc_text(&app), expected);
+                let changed = app.editor.active().unwrap().history.version();
+                gap(&mut app, frames);
+                if click {
+                    point(&mut app, pt, 1);
+                } else if above {
+                    DOWN.apply(&mut app);
+                } else {
+                    UP.apply(&mut app);
+                }
+                let start = expected.find("---").unwrap();
+                assert_eq!(
+                    app.selected_rule(),
+                    Some(start..start + 3),
+                    "above={above} click={click} frame={frames:?} {eol:?} {:?}",
+                    with_caret(&app)
+                );
+                assert_eq!(app.editor.active().unwrap().history.version(), changed);
+                paint_once(&mut app);
+                let displayed = if app
+                    .preview
+                    .markdown
+                    .is_checked(app.editor.active().unwrap())
+                {
+                    &expected
+                } else {
+                    &text
+                };
+                assert_feedback(&app, &displayed[..displayed.find("---").unwrap()]);
+                if !click {
+                    settle(&mut app);
+                    assert_feedback(&app, &expected[..start]);
+                }
+                Type("改").apply(&mut app);
+                assert_eq!(doc_text(&app), expected.replace("---", "改"));
+                Undo.apply(&mut app);
+                assert_eq!(doc_text(&app), expected);
+                assert_selected(&app, &expected[..start]);
+                drop(held);
+                settle(&mut app);
+                assert_feedback(&app, &expected[..start]);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame() {
+    for eol in ["\n", "\r\n"] {
+        let text = format!("标题{eol}{eol}---{eol}{eol}后文");
+        let expected = format!("标题{eol}---{eol}{eol}后文");
+        for action in GAPS {
+            let (mut app, dir) = live_editing_doc("md-rule-setext", &text, "标题", setup);
+            app.preview.markdown.background_only = true;
+            let held = app.preview.markdown.session.parsed.clone().unwrap();
+            let pt = rule_pixel(&app, text.find("---").unwrap(), 0.5);
+            let doc = app.editor.active_mut().unwrap();
+            let mut edit = doc.literal_replacement(2..2 + eol.len(), "").unwrap();
+            edit.after = doc.selection;
+            doc.apply(edit);
+            app.advance_markdown();
+            let v = app.editor.active().unwrap().history.version();
+            gap(&mut app, action);
+            point(&mut app, pt, 1);
+            assert!(app.selected_rule().is_none(), "{eol:?} {action:?}");
+            assert_eq!(doc_text(&app), expected);
+            assert_eq!(app.editor.active().unwrap().history.version(), v);
+            drop(held);
+            settle(&mut app);
+            assert!(app.selected_rule().is_none());
+            assert_parsed_matches_full(&app);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

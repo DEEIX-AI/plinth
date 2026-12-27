@@ -5,7 +5,7 @@ use super::{App, DocumentId, Focus, markdown};
 use plinth_core::Selection;
 use plinth_editor::{Command, markdown_budget};
 use plinth_richtext::lifecycle::HistoryMarks;
-use plinth_richtext::{CharOffset, LiveKey, lifecycle::EditPoint};
+use plinth_richtext::{ByteOffset, CharOffset, LiveKey, lifecycle::EditPoint};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -13,6 +13,7 @@ struct Rule {
     id: DocumentId,
     revision: u64,
     parsed_revision: u64,
+    parsed_start: ByteOffset,
     gap_before: Option<usize>,
     options: markdown::ParseOptions,
     bytes: Range<usize>,
@@ -102,7 +103,6 @@ impl App {
     }
 
     fn reparse_rule_window(&mut self) {
-        use plinth_richtext::ByteOffset;
         const LIMIT: usize = 16 * 1024;
         let Some(doc) = self.editor.active() else {
             return;
@@ -145,7 +145,6 @@ impl App {
 
     // An in-use tree or oversized neighbor can prevent a local reparse.
     fn inserted_rule(&self, head: usize) -> Option<Rule> {
-        use plinth_richtext::ByteOffset;
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
         if md.is_checked(doc)
@@ -170,6 +169,7 @@ impl App {
             id: doc.id,
             revision: doc.revision,
             parsed_revision,
+            parsed_start: ByteOffset(rope.char_to_byte(selection.anchor)),
             gap_before: Some(next),
             options: parsed.parse_options,
             bytes: rope.char_to_byte(selection.anchor)..rope.char_to_byte(selection.head),
@@ -180,17 +180,33 @@ impl App {
     fn rule_at(&self, head: usize) -> Option<Rule> {
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        if !self.markdown_live() || !md.is_checked(doc) || doc.has_cursors() {
+        if !self.markdown_live() || doc.has_cursors() {
             return None;
         }
         let rope = doc.text().rope()?;
-        let parsed = md.session.parsed.as_ref()?;
-        let selection = self.live_source()?.top_level_rule_at(CharOffset(head))?;
+        let parsed = md.parsed_for(doc.id)?;
+        if parsed.parse_options != md.session.parse_options() {
+            return None;
+        }
+        let parsed_revision = md.checked_revision_for(doc.id)?;
+        let source = self.live_source()?;
+        let (selection, parsed_start) = if source.is_fresh() {
+            let selection = source.top_level_rule_at(CharOffset(head))?;
+            (selection, ByteOffset(rope.char_to_byte(selection.anchor)))
+        } else {
+            let (old, new) = doc.byte_edit_since(parsed_revision)?;
+            source.retained_rule_at(
+                CharOffset(head),
+                ByteOffset::range(old),
+                ByteOffset::range(new),
+            )?
+        };
         let bytes = rope.char_to_byte(selection.anchor)..rope.char_to_byte(selection.head);
         Some(Rule {
             id: doc.id,
             revision: doc.revision,
-            parsed_revision: doc.revision,
+            parsed_revision,
+            parsed_start,
             gap_before: None,
             options: parsed.parse_options,
             bytes,
@@ -217,6 +233,19 @@ impl App {
 
     pub(crate) fn selected_rule(&self) -> Option<Range<usize>> {
         self.selected_rule_identity().map(|rule| rule.bytes.clone())
+    }
+
+    /// With block selection the layout uses the parsed tree's coordinates.
+    /// The selection itself always stays in the current source.
+    pub(crate) fn selected_rule_layout(&self) -> Option<Range<usize>> {
+        let rule = self.selected_rule_identity()?;
+        let md = &self.preview.markdown;
+        let revision = md.checked_revision_for(rule.id)?;
+        if revision == rule.revision {
+            return Some(rule.bytes.clone());
+        }
+        (revision == rule.parsed_revision && rule.gap_before.is_none())
+            .then(|| rule.parsed_start.0..rule.parsed_start.0 + rule.bytes.len())
     }
 
     pub(crate) fn selected_rule_gap(&self) -> Option<usize> {
@@ -263,13 +292,23 @@ impl App {
     /// A single click on a formed rule targets the line. A double click
     /// reopens the source. While the source is already open a click places
     /// the caret normally, including inside a handwritten marker.
-    pub(super) fn rule_click(&mut self, byte: usize, clicks: u8) -> Option<Selection> {
-        if !matches!(clicks, 1 | 2) || !self.markdown_hits_current() {
+    pub(super) fn rule_click(
+        &mut self,
+        byte: usize,
+        clicks: u8,
+        hit: &super::presented::FrameHit,
+    ) -> Option<Selection> {
+        if !matches!(clicks, 1 | 2)
+            || self.hits.markdown_version? != self.preview.markdown.parsed_version()?
+        {
             return None;
         }
         let doc = self.editor.active()?;
         let pos = doc.text().rope()?.try_byte_to_char(byte).ok()?;
         let rule = self.rule_at(pos)?;
+        if !hit.accepts(self, rule.selection) {
+            return None;
+        }
         if clicks == 2 {
             return Some(Selection::point(rule.selection.head));
         }
@@ -335,7 +374,7 @@ impl App {
             self.preview.markdown.editing.revisit.phase = Phase::Selected(rule.clone());
             return Some(selection);
         }
-        // A fresh, top-level rule can also be entered for the first time
+        // A verified top-level rule can also be entered for the first time
         // from an adjacent paragraph, including one reopened from disk.
         if let Some(rule) = self.rule_at(to) {
             let selection = rule.selection;

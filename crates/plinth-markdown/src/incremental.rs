@@ -816,6 +816,80 @@ pub fn reparse_for_editing(
     )
 }
 
+impl Markdown {
+    /// Verify an untouched rule across one edit without cloning or publishing
+    /// the shared tree. A byte map alone cannot prove ownership. Removing a
+    /// blank line can turn a rule into a Setext heading.
+    pub fn retained_rule(
+        &self,
+        block: usize,
+        old_edit: Range<usize>,
+        new_edit: Range<usize>,
+        line_of_byte: impl Fn(usize) -> usize,
+        slice: impl Fn(Range<usize>) -> String,
+        limit: usize,
+    ) -> Option<Range<usize>> {
+        if self.has_transient_blocks
+            || self.has_cross_block_html
+            || block >= self.blank_rows.before_len()
+            || !matches!(self.blocks.get(block), Some(Block::Rule(Some(_))))
+            || old_edit.start > old_edit.end
+            || new_edit.start > new_edit.end
+            || old_edit.start != new_edit.start
+            || old_edit.end > self.len
+        {
+            return None;
+        }
+        let len = self
+            .len
+            .checked_sub(old_edit.len())?
+            .checked_add(new_edit.len())?;
+        let original = &self.ranges[block];
+        let mapped = if original.end <= old_edit.start {
+            original.clone()
+        } else if old_edit.end <= original.start {
+            shift_range(original, new_edit.end as isize - old_edit.end as isize)
+        } else {
+            return None;
+        };
+        let plan = |a, b| {
+            plan_local(
+                self,
+                a,
+                b,
+                len,
+                &line_of_byte,
+                &slice,
+                Window {
+                    limit,
+                    editing: true,
+                },
+            )
+        };
+        let proof = plan(old_edit.clone(), new_edit.clone()).or_else(|| {
+            // An indented rule just beyond the window would leave trailing
+            // indentation after the last newline. Include the marker in the
+            // proof instead, under the same bound and boundary checks.
+            if original.start <= old_edit.end
+                || original.start - old_edit.start > limit
+                || mapped.start - new_edit.start > limit
+                || slice(mapped.start - 1..mapped.start) != " "
+            {
+                return None;
+            }
+            plan(old_edit.start..original.start, new_edit.start..mapped.start)
+        })?;
+        if !(proof.b0..proof.b1).contains(&block) {
+            return Some(mapped);
+        }
+        let local = &proof.local;
+        let at = mapped.start.checked_sub(proof.old_start)?;
+        let i = local.ranges.partition_point(|r| r.start < at);
+        (local.ranges.get(i)?.start == at && matches!(local.blocks.get(i)?, Block::Rule(Some(_))))
+            .then(|| shift_range(&local.ranges[i], proof.old_start as isize))
+    }
+}
+
 fn reparse_window(
     doc: &mut Markdown,
     old_edit: Range<usize>,

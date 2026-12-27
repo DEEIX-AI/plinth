@@ -443,28 +443,93 @@ impl<'a> SourceBridge<'a> {
     /// The parser omits indentation, but editing owns up to three spaces.
     /// Footnotes are moved after the body and are not sorted by source.
     pub fn top_level_rule_at(&self, head: CharOffset) -> Option<Selection> {
+        self.is_fresh().then_some(())?;
+        self.rule_line(head, None).map(|(selection, _)| selection)
+    }
+
+    /// Confirm that a rule outside the changed neighborhood is still a root
+    /// rule. Return its current selection and the start of the line in the
+    /// old layout. Only called from input, never while measuring or drawing.
+    pub fn retained_rule_at(
+        &self,
+        head: CharOffset,
+        old: crate::ByteRange,
+        new: crate::ByteRange,
+    ) -> Option<(Selection, ByteOffset)> {
+        if self.is_fresh() || self.checked.is_none() {
+            return None;
+        }
+        self.rule_line(
+            head,
+            Some((ByteOffset::raw_range(&old), ByteOffset::raw_range(&new))),
+        )
+    }
+
+    fn rule_line(
+        &self,
+        head: CharOffset,
+        edit: Option<(Range<usize>, Range<usize>)>,
+    ) -> Option<(Selection, ByteOffset)> {
+        const LIMIT: usize = 16 * 1024;
         let rope = self.rope;
-        if !self.is_fresh() || head.0 > rope.len_chars() {
+        if head.0 > rope.len_chars() {
             return None;
         }
         let line = rope.char_to_line(head.0);
         let start = rope.line_to_char(line);
         let byte = rope.char_to_byte(start);
+        let old_byte = if edit.is_some() {
+            self.changes.as_ref()?.parsed_caret(byte)
+        } else {
+            byte
+        };
         let body = &self.parsed.ranges[..self.parsed.blank_rows.before_len()];
-        let i = body.partition_point(|r| r.start < byte);
-        let marker = body.get(i)?.start;
-        if marker - byte > 3
-            || !matches!(self.parsed.blocks.get(i)?, markdown::Block::Rule(Some(_)))
-            || !rope
-                .get_byte_slice(byte..marker)?
-                .bytes()
-                .all(|b| b == b' ')
-        {
+        let i = body.partition_point(|r| r.start < old_byte);
+        let indent = body.get(i)?.start - old_byte;
+        if indent > 3 || !matches!(self.parsed.blocks.get(i)?, markdown::Block::Rule(Some(_))) {
             return None;
         }
         let end = line_end(rope, line);
-        (head.0 <= end && start < end && rope.char_to_byte(end) <= body[i].end)
-            .then(|| Selection::new(start, end))
+        if head.0 > end || start >= end {
+            return None;
+        }
+        let last = rope.char_to_byte(end);
+        let range = if let Some((old, new)) = edit {
+            if self
+                .parsed
+                .len
+                .checked_sub(old.len())?
+                .checked_add(new.len())?
+                != rope.len_bytes()
+                || last - byte > LIMIT
+                || !self
+                    .changes
+                    .as_ref()?
+                    .was_untouched(ByteOffset(byte)..ByteOffset(last))
+                || !markdown::list_syntax::is_thematic_break(&Cow::<str>::from(
+                    rope.get_byte_slice(byte + indent..last)?,
+                ))
+            {
+                return None;
+            }
+            self.parsed.retained_rule(
+                i,
+                old,
+                new,
+                |at| rope.byte_to_line(at),
+                |r| rope.byte_slice(snap_byte_range(rope, r)).to_string(),
+                LIMIT,
+            )?
+        } else {
+            body[i].clone()
+        };
+        (range.start == byte + indent
+            && last <= range.end
+            && rope
+                .get_byte_slice(byte..range.start)?
+                .bytes()
+                .all(|b| b == b' '))
+        .then(|| (Selection::new(start, end), ByteOffset(old_byte)))
     }
 
     /// A new rule between two known root paragraphs or headings can be
@@ -1245,6 +1310,49 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_rule_requires_more_than_unchanged_dashes() {
+        let check = |before: &str, remove: Range<usize>, insert: &str, ok: bool| {
+            let mut after = before.to_owned();
+            after.replace_range(remove.clone(), insert);
+            let parsed = markdown::parse(before);
+            let rope = Rope::from_str(&after);
+            let marker = CharOffset(rope.byte_to_char(after.rfind("---").unwrap()));
+            let old = ByteOffset::range(remove.clone());
+            let new = ByteOffset::range(remove.start..remove.start + insert.len());
+            let src = SourceBridge::new(&rope, &parsed, 2, Some(1));
+            assert!(
+                src.retained_rule_at(marker, old.clone(), new.clone())
+                    .is_none()
+            );
+            let src = src.with_byte_changes(vec![(remove.start, remove.len(), insert.len())]);
+            let target = src.retained_rule_at(marker, old, new);
+            assert_eq!(
+                target.is_some(),
+                ok,
+                "remove={remove:?} len={}",
+                insert.len()
+            );
+            if ok {
+                let full = markdown::parse(&after);
+                let current = SourceBridge::new(&rope, &full, 2, Some(2));
+                let (selection, layout) = target.unwrap();
+                assert_eq!(Some(selection), current.top_level_rule_at(marker));
+                assert_eq!(layout.0, before.find("\n\n").unwrap() + 2);
+            }
+        };
+        check("A\n\n---\n\nB", 1..1, "中文🚀", true);
+        check("A\n\n  ---\n\nB", 1..1, "x", true);
+        check("A\n\n---\n\nB", 1..2, "", false); // Setext
+        check("A\n\n---\n\nB", 0..1, "~~~", false);
+        check("A\n\n---\n\nB", 0..1, "<script>", false);
+        check("A\n\n---\n\nB", 0..1, "---", false); // front matter
+        check("A\n\n---\n\nB", 3..3, "> ", false);
+        check("A\n\n---\n\nB", 4..5, "-", false);
+        check("A\n\n---\n\nB", 1..1, &"a".repeat(16_385), false);
+        check("A\n\n    ---\n\nB", 1..1, "x", false);
+    }
 
     #[test]
     fn scroll_pacing_source_lookup_only_visits_neighbors_and_reordered_tail() {

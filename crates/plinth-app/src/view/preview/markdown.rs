@@ -388,7 +388,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
-    if let Some(range) = rule
+    if rule.is_some()
         && let Some(top) = (if let Some(next) = app.selected_rule_gap() {
             // No divider block yet. Use the space between the two measured
             // paragraph lines, only when both are laid out and leave room.
@@ -398,12 +398,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5)
                 })
         } else {
-            laid.block_at_source(range.end - 1)
-                .filter(|&i| {
-                    laid.block_range(i)
-                        .is_some_and(|r| range.contains(&r.start) && r.end >= range.end)
-                })
-                .map(|i| laid.top(i))
+            app.selected_rule_layout().and_then(|range| {
+                laid.block_at_source(range.end - 1)
+                    .filter(|&i| {
+                        laid.block_range(i)
+                            .is_some_and(|r| range.contains(&r.start) && r.end >= range.end)
+                    })
+                    .map(|i| laid.top(i))
+            })
         })
     {
         let y = origin_y + top;

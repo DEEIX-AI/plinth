@@ -286,7 +286,7 @@ impl App {
             && !tail
             && clicked_cell.is_none()
             && image.is_none()
-            && let Some(selection) = self.rule_click(source, count)
+            && let Some(selection) = self.rule_click(source, count, &hit)
         {
             unit = SelectionUnit::Character;
             target.selection = selection;
