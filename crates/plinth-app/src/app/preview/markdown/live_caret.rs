@@ -33,14 +33,14 @@ impl App {
             doc,
         );
         let old = old?;
-        if !allow {
+        // 未核对原文的帧可能省略整批空行。用它的高度做锚会把省略的
+        // 高度全部补到滚动位置上，即便光标本来就在屏幕内。
+        if !allow || !old.has_source_rows() {
             return None;
         }
         let (_, y, h) = old.caret_point(caret)?;
         if source_changed {
-            // A background parse can replace an approximate layout for the same
-            // edit. Anchor only its unchanged, visible caret; never chase one the
-            // user left offscreen by scrolling or moved since the last frame.
+            // 只有原先可见且落点未变的光标可当锚，用户滚离的段落不要追回。
             let scroll = self.preview.markdown.scroll();
             if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
                 return None;
@@ -60,7 +60,7 @@ impl App {
         still: Option<(usize, f32)>,
         laid: &super::laid::Laid,
     ) {
-        if self.is_pane_gliding(ScrollTarget::Markdown) {
+        if !laid.has_source_rows() || self.is_pane_gliding(ScrollTarget::Markdown) {
             return;
         }
         let Some((source, before)) = still else {
@@ -260,6 +260,7 @@ impl App {
         }
         let fonts = renderer.font_system();
         if laid.source == md.session.parse_serial
+            && laid.has_source_rows() == md.is_checked(doc)
             && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision))
         {
             // 即使原文没变，上一键也可能跨到另一个叶子，改变语法显露和行高。
@@ -518,7 +519,10 @@ impl App {
         let current = source
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
-        let moved = self.preview.markdown.session.live.advance_followed(current);
+        let md = &mut self.preview.markdown;
+        let pending = md.preview_follow.take();
+        let moved = md.session.live.advance_followed(current)
+            || pending.is_some_and(|p| current == Some((p.document, p.source.0, p.revision)));
         let below = self.editing_below_preview();
         // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
         if (drawer_changed && !below) || (!drawer_changed && !moved) {
@@ -546,11 +550,34 @@ impl App {
         };
         let keyed = self.scroll.keyed && !below;
         let typewriter = self.markdown_typewriter();
-        let md = &mut self.preview.markdown;
-        let (scroll, view) = (md.scroll(), md.area.h);
-        let Some(action) =
-            plinth_richtext::follow_caret_scroll(y, h, scroll, view, typewriter, keyed)
-        else {
+        let action = plinth_richtext::follow_caret_scroll(
+            y,
+            h,
+            self.preview.markdown.scroll(),
+            self.preview.markdown.area.h,
+            typewriter,
+            keyed,
+        );
+        if !laid.has_source_rows() {
+            // 临时画面也要看得到正在输入的字。即使估算位置还在屏幕内，
+            // 也要等行高确定后再判断一次。不要启动跨帧动画或改写阅读进度。
+            let md = &mut self.preview.markdown;
+            let offset = match action {
+                Some(
+                    plinth_richtext::ScrollFollow::Glide(to)
+                    | plinth_richtext::ScrollFollow::Jump(to),
+                ) => to,
+                None => md.scroll(),
+            };
+            md.preview_follow = Some(super::PreviewFollow {
+                document: doc.id,
+                revision: doc.revision,
+                source: plinth_richtext::ByteOffset(source),
+                offset: offset.clamp(0.0, md.max_scroll()),
+            });
+            return;
+        }
+        let Some(action) = action else {
             return;
         };
         match action {

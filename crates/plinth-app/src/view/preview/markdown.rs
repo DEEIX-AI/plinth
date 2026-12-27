@@ -216,7 +216,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    app.prepare_markdown_viewport(laid.pending());
+    // 临时帧可以裁到可见范围，但不能用尚未计入空行的高度截短阅读位置。
+    app.prepare_markdown_viewport(
+        laid.pending() || (app.markdown_live() && !laid.has_source_rows()),
+    );
     let scroll = app.preview.markdown.drawn.visual_offset();
     let origin_y = laid.origin_y(area.y, scroll);
     if std::mem::take(&mut app.preview.markdown.first_paint_pending) {

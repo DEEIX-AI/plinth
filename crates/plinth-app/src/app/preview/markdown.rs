@@ -97,6 +97,14 @@ pub(crate) struct MarkdownVersion {
     parse_serial: usize,
 }
 
+/// 解析尚未核对时为当前输入计算的临时滚动。它只服务于画面和命中。
+struct PreviewFollow {
+    document: DocumentId,
+    revision: u64,
+    source: plinth_richtext::ByteOffset,
+    offset: f32,
+}
+
 /// 当前标签的 Markdown 预览。
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
@@ -134,6 +142,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) cost: Option<std::time::Duration>,
     /// 各文档预览的滚动位置（逻辑像素），切换到其他标签再切回时保持不变。
     scrolls: HashMap<DocumentId, f32>,
+    /// 等待解析时不要把估高写入阅读位置。主动滚动显式取消，切换文档时清空。
+    preview_follow: Option<PreviewFollow>,
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
     pub(crate) property_layout_dirty: bool,
@@ -356,6 +366,7 @@ impl Default for MarkdownPreview {
             auto_focus_seen: None,
             cost: None,
             scrolls: HashMap::new(),
+            preview_follow: None,
             path_scrolls: HashMap::new(),
             property_layout_dirty: false,
             property_expanded: HashSet::new(),
@@ -570,6 +581,9 @@ impl MarkdownPreview {
 
     /// 返回当前文档预览的滚动位置（逻辑像素）。
     pub fn scroll(&self) -> f32 {
+        if let Some(follow) = &self.preview_follow {
+            return follow.offset;
+        }
         self.session
             .doc_id
             .and_then(|id| self.scrolls.get(&id))
@@ -591,6 +605,7 @@ impl MarkdownPreview {
     ///
     /// 供绘制前后换入、恢复过渡中的位置使用；其他情况用 [`Self::scroll_to`]。
     pub(crate) fn set_scroll(&mut self, y: f32) {
+        self.preview_follow = None;
         if let Some(id) = self.session.doc_id {
             self.scrolls.insert(id, y);
         }
@@ -712,6 +727,7 @@ impl MarkdownPreview {
         } else {
             self.memo = Default::default();
         }
+        self.preview_follow = None;
         self.drawn = Default::default();
         self.presented = None;
         if self
