@@ -1,0 +1,640 @@
+//! Divider navigation. Only the trial module opts into candidate editing policies.
+use super::*;
+use winit::keyboard::KeyCode;
+
+const DASH: Action = Character("-", KeyCode::Minus);
+const DOWN: Action = Key(NamedKey::ArrowDown);
+const UP: Action = Key(NamedKey::ArrowUp);
+
+fn setup(app: &mut App) {
+    app.preview.markdown.revisit = Some(Default::default());
+    app.window.focused = true;
+    app.config.ui_animations = Some(false);
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Gap {
+    None,
+    One,
+    Settled,
+}
+const GAPS: [Gap; 3] = [Gap::None, Gap::One, Gap::Settled];
+
+fn gap(app: &mut App, frames: Gap) {
+    match frames {
+        Gap::None => (),
+        Gap::One => paint_once(app),
+        Gap::Settled => {
+            settle(app);
+            assert!(!app.preview.markdown.is_busy());
+            if app.markdown_live() {
+                assert_parsed_matches_full(app);
+            }
+        }
+    }
+}
+
+fn assert_selected(app: &App, prefix: &str) {
+    let doc = app.editor.active().unwrap();
+    let start = prefix.chars().count();
+    assert_eq!(doc.selection, plinth_core::Selection::new(start, start + 3));
+    assert_eq!(app.selected_rule(), Some(prefix.len()..prefix.len() + 3));
+    assert!(app.active_block_selection().is_none());
+    assert!(app.preview.markdown.typed_rule.is_none());
+}
+
+// Sample the actual framebuffer at both ends of the rule, without painting.
+fn assert_feedback(app: &App, prefix: &str) {
+    let md = &app.preview.markdown;
+    let laid = md.session.layout.as_ref().unwrap();
+    let top = if app.selected_rule_gap().is_some() {
+        let before = prefix.trim_end_matches(['\n', '\r']).len();
+        let after = prefix.len() + (prefix.len() - before);
+        let (_, y, h) = laid.caret_point(before).unwrap();
+        let (_, below, _) = laid.caret_point(after).unwrap();
+        assert!(below - y - h >= 4.);
+        (y + h + below) * 0.5
+    } else {
+        let i = laid.block_at_source(prefix.len()).unwrap();
+        assert_eq!(laid.block_range(i).unwrap().start, prefix.len());
+        laid.top(i)
+    };
+    let renderer = app.frame.renderer.as_ref().unwrap();
+    let image = renderer.image().unwrap();
+    let scale = renderer.scale_factor();
+    let y = laid.origin_y(md.area.y, md.scroll()) + top;
+    let color = app.palette.accent;
+    let channel = |v: f32| (v * 255.).round() as u32;
+    let rgb = channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b);
+    for part in [0.1, 0.9] {
+        let x = laid.left() + laid.width() * part;
+        let offset = (y * scale) as usize * image.width as usize + (x * scale) as usize;
+        assert_eq!(image.pixels[offset] & 0xffffff, rgb, "{x}, {y}");
+        if let Some(other) = prefix.find("---") {
+            let previous = laid.block_at_source(other).unwrap();
+            let y = laid.origin_y(md.area.y, md.scroll()) + laid.top(previous);
+            let offset = (y * scale) as usize * image.width as usize + (x * scale) as usize;
+            assert_ne!(image.pixels[offset] & 0xffffff, rgb, "neighbor {x}, {y}");
+        }
+    }
+}
+
+const LEFT: Action = Key(NamedKey::ArrowLeft);
+
+/// Each stop must land inside the expected text before we send the next key.
+fn trip(
+    prefix: &str,
+    suffix: &str,
+    typing: Option<Schedule>,
+    frames: Gap,
+    stops: &[(Action, &str)],
+    back: Action,
+) {
+    let expected = format!("{prefix}---{suffix}");
+    let initial = if typing.is_some() { "" } else { "---" };
+    let anchor = format!("{prefix}{initial}");
+    let (mut app, dir) =
+        live_editing_doc("md-rule-nav", &format!("{anchor}{suffix}"), &anchor, setup);
+    if let Some(schedule) = typing {
+        app.preview.markdown.background_only = schedule == Schedule::Background;
+        for _ in 0..3 {
+            DASH.apply(&mut app);
+            match schedule {
+                Schedule::Frame => settle(&mut app),
+                Schedule::Burst => (),
+                Schedule::Background => app.advance_markdown(),
+            }
+        }
+        if schedule == Schedule::Background {
+            assert!(
+                !app.preview
+                    .markdown
+                    .is_checked(app.editor.active().unwrap())
+            );
+        }
+    }
+    let doc = app.editor.active().unwrap();
+    let version = (doc.id, doc.revision, doc.history.version());
+    let unchanged = |app: &App| {
+        let doc = app.editor.active().unwrap();
+        assert_eq!((doc.id, doc.revision, doc.history.version()), version);
+        assert_eq!(doc_text(app), expected);
+    };
+    let rule = prefix.len();
+    assert_eq!(app.live_caret_source(), Some(rule + 3));
+    for &(action, word) in stops {
+        action.apply(&mut app);
+        let at = app.live_caret_source().unwrap();
+        let start = expected.find(word).unwrap();
+        assert!(
+            (start..=start + word.len()).contains(&at),
+            "{typing:?} {frames:?} {action:?} wanted {word} at {start}, got {at}"
+        );
+        unchanged(&app);
+        assert!(app.selected_rule().is_none());
+        assert!(app.editor.active().unwrap().selection.is_empty());
+        if word == "---" {
+            assert_eq!(at, rule + 2);
+            continue;
+        }
+        assert!(app.preview.markdown.typed_rule.is_none());
+        gap(&mut app, frames);
+    }
+    back.apply(&mut app);
+    unchanged(&app);
+    assert_selected(&app, prefix);
+    paint_once(&mut app);
+    assert_selected(&app, prefix);
+    assert_feedback(&app, prefix);
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+    unchanged(&app);
+    assert_selected(&app, prefix);
+    assert_feedback(&app, prefix);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rule_revisit_selects_the_same_divider() {
+    for eol in ["\n", "\r\n"] {
+        for before in ["前文", "前文\n\n---"] {
+            let prefix = format!("{}{eol}{eol}", before.replace('\n', eol));
+            let suffix = format!("{eol}{eol}后文");
+            for typing in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
+                for frames in GAPS {
+                    trip(
+                        &prefix,
+                        &suffix,
+                        Some(typing),
+                        frames,
+                        &[(DOWN, "后文")],
+                        UP,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_tracks_the_rule_across_paragraphs_in_both_directions() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = "前段一\n\n前文\n\n".replace('\n', eol);
+        let suffix = "\n\n后文\n\n尾段二\n\na\n\na\n\n".replace('\n', eol);
+        for frames in GAPS {
+            for typing in [None, Some(Schedule::Frame), Some(Schedule::Background)] {
+                let check = |stops: &[(Action, &str)], back| {
+                    trip(&prefix, &suffix, typing, frames, stops, back)
+                };
+                check(&[(DOWN, "后文")], UP);
+                check(&[(UP, "前文")], DOWN);
+                check(&[(DOWN, "后文"), (DOWN, "尾段二"), (UP, "后文")], UP);
+                check(&[(UP, "前文"), (UP, "前段一"), (DOWN, "前文")], DOWN);
+                check(&[(LEFT, "---"), (DOWN, "后文")], UP);
+                check(&[(DOWN, "后文"), (LEFT, "后文")], UP);
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_local_window_is_independent_of_trailing_prose() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = "前段一\n\n前文\n\n".replace('\n', eol);
+        let tail = "\n\n后文\n\n尾段二\n\n".replace('\n', eol);
+        let line = format!("a{eol}{eol}");
+        for size in [16384, 16385, 32768] {
+            let n = size - prefix.len() - 3 - tail.len();
+            let suffix = format!(
+                "{tail}{}{}",
+                line.repeat(n / line.len()),
+                "x".repeat(n % line.len())
+            );
+            assert_eq!(prefix.len() + 3 + suffix.len(), size);
+            for typing in [Schedule::Frame, Schedule::Background] {
+                for frames in GAPS {
+                    trip(
+                        &prefix,
+                        &suffix,
+                        Some(typing),
+                        frames,
+                        &[(DOWN, "后文")],
+                        UP,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_does_not_select_a_first_visit_or_a_neighbor() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let second = format!("{prefix}---{eol}{eol}");
+        let text = format!("{second}---{eol}{eol}后文");
+        for frames in GAPS {
+            let (mut app, dir) = live_editing_doc("md-rule-neighbor", &text, "前文", setup);
+            let history = app.editor.active().unwrap().history.version();
+            for start in [prefix.len(), second.len()] {
+                DOWN.apply(&mut app);
+                assert!(
+                    (start..=start + 3).contains(&app.live_caret_source().unwrap()),
+                    "{frames:?} {start} {:?}",
+                    with_caret(&app)
+                );
+                assert!(app.selected_rule().is_none());
+                assert!(app.editor.active().unwrap().selection.is_empty());
+                gap(&mut app, frames);
+            }
+            UP.apply(&mut app);
+            assert_selected(&app, &prefix);
+            gap(&mut app, frames);
+            DOWN.apply(&mut app);
+            assert!(app.editor.active().unwrap().selection.is_empty());
+            assert_eq!(app.live_caret_source(), Some(second.len()));
+            gap(&mut app, frames);
+            UP.apply(&mut app);
+            assert_selected(&app, &prefix);
+            assert_eq!(app.editor.active().unwrap().history.version(), history);
+            assert_eq!(doc_text(&app), text);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_excludes_text_and_other_structures() {
+    for eol in ["\n", "\r\n"] {
+        for frames in GAPS {
+            for (before, after, source, ordinary) in [
+                ("前文\n\n", "\n\n后文", false, true),
+                ("前文\n\n", "\n\n后文", true, false),
+                ("前文\n\n```\n\n", "\n\n后文\n```", false, false),
+                ("前文\n", "\n\n后文", false, false),
+                ("前文\n\n> ", "\n\n后文", false, false),
+            ] {
+                let prefix = before.replace('\n', eol);
+                let suffix = after.replace('\n', eol);
+                let (mut app, dir) = live_editing_doc(
+                    "md-rule-control",
+                    &format!("{prefix}{suffix}"),
+                    &prefix,
+                    setup,
+                );
+                if source {
+                    app.set_preview_mode(PreviewMode::Source);
+                    paint_once(&mut app);
+                }
+                let actions = if ordinary {
+                    [Type("a"), Type("b"), Type("c")]
+                } else {
+                    [DASH; 3]
+                };
+                for action in actions {
+                    action.apply(&mut app);
+                    settle(&mut app);
+                }
+                let typed = if ordinary { "abc" } else { "---" };
+                let expected = format!("{prefix}{typed}{suffix}");
+                assert_eq!(doc_text(&app), expected);
+                if before == "前文\n" {
+                    assert!(matches!(
+                        assert_parsed_matches_full(&app).blocks.first(),
+                        Some(plinth_preview::markdown::Block::Heading(2, _))
+                    ));
+                }
+                assert_eq!(app.markdown_live(), !source);
+                let version = app.editor.active().unwrap().history.version();
+                DOWN.apply(&mut app);
+                gap(&mut app, frames);
+                UP.apply(&mut app);
+                assert_eq!(doc_text(&app), expected);
+                assert_eq!(app.editor.active().unwrap().history.version(), version);
+                assert!(app.selected_rule().is_none());
+                assert!(app.editor.active().unwrap().selection.is_empty());
+                if ordinary {
+                    Type("7").apply(&mut app);
+                    assert_eq!(with_caret(&app), format!("{prefix}abc7|{suffix}"));
+                }
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_horizontal_motion_still_edits_characters() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文");
+        for frames in GAPS {
+            let (mut app, dir) = live_editing_doc(
+                "md-rule-local",
+                &format!("{prefix}{suffix}"),
+                &prefix,
+                setup,
+            );
+            for _ in 0..3 {
+                DASH.apply(&mut app);
+                settle(&mut app);
+            }
+            let version = app.editor.active().unwrap().history.version();
+            Key(NamedKey::ArrowLeft).apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}--|-{suffix}"));
+            let typed = app.preview.markdown.typed_rule;
+            gap(&mut app, frames);
+            assert_eq!(app.preview.markdown.typed_rule, typed);
+            Key(NamedKey::ArrowRight).apply(&mut app);
+            assert_eq!(app.editor.active().unwrap().history.version(), version);
+            assert!(app.selected_rule().is_none());
+            assert_eq!(with_caret(&app), format!("{prefix}---|{suffix}"));
+            DASH.apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}----|{suffix}"));
+            Key(NamedKey::Backspace).apply(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}---|{suffix}"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_rejects_an_old_revision() {
+    let prefix = "前文\n\n";
+    let (mut app, dir) = live_editing_doc("md-rule-revision", "前文\n\n\n\n后文", prefix, setup);
+    for _ in 0..3 {
+        DASH.apply(&mut app);
+        settle(&mut app);
+    }
+    DOWN.apply(&mut app);
+    let away = app.editor.active().unwrap().selection;
+    let rev = app.editor.active().unwrap().revision;
+    Type("新").apply(&mut app);
+    Key(NamedKey::ArrowLeft).apply(&mut app);
+    settle(&mut app);
+    assert_ne!(app.editor.active().unwrap().revision, rev);
+    assert_eq!(app.editor.active().unwrap().selection, away);
+    UP.apply(&mut app);
+    assert!(app.selected_rule().is_none());
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    assert_eq!(doc_text(&app), "前文\n\n---\n\n后文新");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rule_revisit_repeated_vertical_trips_leave_before_returning() {
+    for eol in ["\n", "\r\n"] {
+        for slow in [false, true] {
+            for frames in GAPS {
+                for (out, back, first, second) in
+                    [(DOWN, UP, "后文", "尾段二"), (UP, DOWN, "前文", "前段一")]
+                {
+                    let prefix = "前段一\n\n前文\n\n".replace('\n', eol);
+                    let suffix = "\n\n后文\n\n尾段二\n\n".replace('\n', eol);
+                    let expected = format!("{prefix}---{suffix}");
+                    let (mut app, dir) = live_editing_doc(
+                        "md-rule-repeat",
+                        &format!("{prefix}{suffix}"),
+                        &prefix,
+                        setup,
+                    );
+                    app.preview.markdown.background_only = slow;
+                    for _ in 0..3 {
+                        DASH.apply(&mut app);
+                        if slow {
+                            app.advance_markdown()
+                        } else {
+                            settle(&mut app)
+                        }
+                    }
+                    let version = app.editor.active().unwrap().history.version();
+                    for multi in [false, false, true] {
+                        let mut stop = |action: Action, word: &str| {
+                            action.apply(&mut app);
+                            let at = app.live_caret_source().unwrap();
+                            let start = expected.find(word).unwrap();
+                            assert!(
+                                (start..=start + word.len()).contains(&at),
+                                "{frames:?} {word} {:?}",
+                                with_caret(&app)
+                            );
+                            assert!(app.editor.active().unwrap().selection.is_empty());
+                            assert!(app.selected_rule().is_none());
+                            assert_eq!(doc_text(&app), expected);
+                            assert_eq!(app.editor.active().unwrap().history.version(), version);
+                            gap(&mut app, frames);
+                        };
+                        stop(out, first);
+                        if multi {
+                            stop(out, second);
+                            stop(back, first);
+                        }
+                        back.apply(&mut app);
+                        assert_selected(&app, &prefix);
+                        assert_eq!(doc_text(&app), expected);
+                        assert_eq!(app.editor.active().unwrap().history.version(), version);
+                        gap(&mut app, frames);
+                        assert_selected(&app, &prefix);
+                    }
+                    settle(&mut app);
+                    assert_feedback(&app, &prefix);
+                    std::fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        }
+    }
+}
+#[test]
+fn rule_revisit_top_level_indentation_selects_the_whole_source_line() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("序言😀{eol}{eol}前文{eol}{eol}");
+        for spaces in 0..=3 {
+            let marker = format!("{prefix}{}", " ".repeat(spaces));
+            let anchor = format!("{marker}---");
+            let text = format!("{anchor}{eol}{eol}后文");
+            for frames in GAPS {
+                for (out, back, word) in [(UP, DOWN, "前文"), (DOWN, UP, "后文")] {
+                    let (mut app, dir) = live_editing_doc("md-rule-indent", &text, &anchor, setup);
+                    let version = app.editor.active().unwrap().history.version();
+                    for _ in 0..3 {
+                        out.apply(&mut app);
+                        let start = text.find(word).unwrap();
+                        assert!(
+                            (start..=start + word.len())
+                                .contains(&app.live_caret_source().unwrap())
+                        );
+                        assert!(app.selected_rule().is_none());
+                        gap(&mut app, frames);
+                        back.apply(&mut app);
+                        assert_eq!(app.selected_rule(), Some(prefix.len()..anchor.len()));
+                        assert_eq!(
+                            app.editor.active().unwrap().selection.range(),
+                            prefix.chars().count()..anchor.chars().count()
+                        );
+                        gap(&mut app, frames);
+                    }
+                    settle(&mut app);
+                    assert_feedback(&app, &marker);
+                    assert_eq!(app.editor.active().unwrap().history.version(), version);
+                    assert_eq!(doc_text(&app), text);
+                    std::fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_rejects_indented_code_nested_rules_and_setext() {
+    use plinth_preview::markdown::Block;
+    for eol in ["\n", "\r\n"] {
+        for before in ["前文\n\n    ", "- 前文\n\n  ", "前文\n  "] {
+            let anchor = format!("{}---", before.replace('\n', eol));
+            let text = format!("{anchor}{eol}{eol}后文");
+            for frames in GAPS {
+                let (mut app, dir) =
+                    live_editing_doc("md-rule-indent-control", &text, &anchor, setup);
+                let parsed = assert_parsed_matches_full(&app);
+                assert!(
+                    !parsed.blocks.iter().any(|b| matches!(b, Block::Rule(_))),
+                    "{before:?}"
+                );
+                DOWN.apply(&mut app);
+                gap(&mut app, frames);
+                UP.apply(&mut app);
+                assert!(app.selected_rule().is_none());
+                assert!(app.editor.active().unwrap().selection.is_empty());
+                assert_eq!(doc_text(&app), text);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+mod trials;
+
+#[test]
+fn rule_revisit_in_a_proven_gap_without_a_writable_parse_window() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        for (shared, tail) in [(true, String::new()), (false, "a".repeat(17000))] {
+            let suffix = format!("{eol}{eol}后文{tail}");
+            for frames in GAPS {
+                for (out, back, word) in [(DOWN, UP, "后文"), (UP, DOWN, "前文")] {
+                    let (mut app, dir) = live_editing_doc(
+                        "md-rule-gap",
+                        &format!("{prefix}{suffix}"),
+                        &prefix,
+                        setup,
+                    );
+                    app.preview.markdown.background_only = true;
+                    let held = shared.then(|| app.preview.markdown.session.parsed.clone().unwrap());
+                    for _ in 0..3 {
+                        DASH.apply(&mut app);
+                        app.advance_markdown();
+                    }
+                    let expected = format!("{prefix}---{suffix}");
+                    let doc = app.editor.active().unwrap();
+                    let version = (doc.id, doc.revision, doc.history.version());
+                    out.apply(&mut app);
+                    let start = expected.find(word).unwrap();
+                    assert!(
+                        (start..=start + word.len()).contains(&app.live_caret_source().unwrap()),
+                        "{eol:?} {frames:?} {out:?} shared={shared}"
+                    );
+                    assert!(app.selected_rule().is_none());
+                    let md = &app.preview.markdown;
+                    assert!(!md.is_checked(app.editor.active().unwrap()));
+                    if let Some(tree) = &held {
+                        assert!(std::sync::Arc::ptr_eq(
+                            tree,
+                            md.session.parsed.as_ref().unwrap()
+                        ));
+                    }
+                    gap(&mut app, frames);
+                    back.apply(&mut app);
+                    assert_selected(&app, &prefix);
+                    paint_once(&mut app);
+                    assert_feedback(&app, &prefix);
+                    drop(held);
+                    settle(&mut app);
+                    assert_selected(&app, &prefix);
+                    assert_feedback(&app, &prefix);
+                    assert_parsed_matches_full(&app);
+                    let doc = app.editor.active().unwrap();
+                    assert_eq!(version, (doc.id, doc.revision, doc.history.version()));
+                    assert_eq!(doc_text(&app), expected);
+                    std::fs::remove_dir_all(dir).unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_shared_tree_requires_an_isolated_top_level_gap() {
+    for (prefix, suffix) in [
+        ("前文\n", "\n\n后文"),
+        ("前文\n\n```\n\n", "\n\n后文\n```"),
+        ("前文\n\n> ", "\n\n后文"),
+        ("- 前文\n\n  ", "\n\n后文"),
+        ("前文\n\n    ", "\n\n后文"),
+        ("# 标题\n\n", "\n\n后文"),
+    ] {
+        for frames in GAPS {
+            let (mut app, dir) = live_editing_doc(
+                "md-rule-unproven",
+                &format!("{prefix}{suffix}"),
+                prefix,
+                setup,
+            );
+            app.preview.markdown.background_only = true;
+            let held = app.preview.markdown.session.parsed.clone().unwrap();
+            for _ in 0..3 {
+                DASH.apply(&mut app);
+                app.advance_markdown();
+            }
+            let expected = format!("{prefix}---{suffix}");
+            assert_eq!(doc_text(&app), expected);
+            let version = app.editor.active().unwrap().history.version();
+            DOWN.apply(&mut app);
+            gap(&mut app, frames);
+            UP.apply(&mut app);
+            assert!(app.selected_rule().is_none(), "{prefix:?} {frames:?}");
+            drop(held);
+            settle(&mut app);
+            assert!(app.selected_rule().is_none());
+            assert_eq!(doc_text(&app), expected);
+            assert_eq!(app.editor.active().unwrap().history.version(), version);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn rule_revisit_shared_gap_cannot_follow_a_tab_switch() {
+    let prefix = "前文\n\n";
+    let (mut app, dir) = live_editing_doc("md-rule-gap-tabs", "前文\n\n\n\n后文", prefix, setup);
+    app.preview.markdown.background_only = true;
+    let held = app.preview.markdown.session.parsed.clone().unwrap();
+    for _ in 0..3 {
+        DASH.apply(&mut app);
+        app.advance_markdown();
+    }
+    DOWN.apply(&mut app);
+    let first = app.editor.active().unwrap().id;
+    let other = dir.join("SECOND.md");
+    std::fs::write(&other, doc_text(&app)).unwrap();
+    app.open_path(&other);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    app.start_live_editing();
+    settle(&mut app);
+    assert_ne!(app.editor.active().unwrap().id, first);
+    put_caret(&mut app, "后文", true);
+    UP.apply(&mut app);
+    assert!((prefix.len()..=prefix.len() + 3).contains(&app.live_caret_source().unwrap()));
+    assert!(app.selected_rule().is_none());
+    drop(held);
+    std::fs::remove_dir_all(dir).unwrap();
+}

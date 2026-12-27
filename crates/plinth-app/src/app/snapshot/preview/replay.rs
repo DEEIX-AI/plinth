@@ -1060,4 +1060,5 @@ mod containers;
 mod headings;
 mod inline;
 mod markers;
+mod rule_revisit;
 mod tabs;

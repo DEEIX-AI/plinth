@@ -28,6 +28,10 @@ impl App {
                     .live_drag
                     .as_ref()
                     .is_some_and(|drag| drag.matches_doc(doc.id, doc.revision)));
+        // A divider has no text caret in the painted frame. When navigation
+        // measures its source, use the rule itself, not the last text anchor.
+        #[cfg(test)]
+        let selecting = selecting && self.selected_rule().is_none();
         if selecting && !composing {
             let at = preview
                 .session
@@ -42,7 +46,13 @@ impl App {
                     l.typing_rule = true;
                 }
             } else {
-                self.preview.markdown.typed_rule = None;
+                #[cfg(test)]
+                let clear = preview.revisit.is_none();
+                #[cfg(not(test))]
+                let clear = true;
+                if clear {
+                    self.preview.markdown.typed_rule = None;
+                }
             }
         }
         if !selecting {
@@ -71,6 +81,8 @@ impl App {
         native_click_count: Option<u8>,
         allow_margin: bool,
     ) {
+        #[cfg(test)]
+        self.clear_rule_target();
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
         self.preview.markdown.blocks.clear_selection();

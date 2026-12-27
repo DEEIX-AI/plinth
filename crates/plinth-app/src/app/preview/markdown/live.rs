@@ -227,6 +227,10 @@ impl App {
                 _ => {}
             }
         }
+        #[cfg(test)]
+        if !cmd && self.pointer.modifiers.is_empty() && self.trial_rule_key(live_key) {
+            return true;
+        }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();
         if let Some(sel) = self.active_table_selection() {

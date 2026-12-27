@@ -147,6 +147,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         return;
     };
     let block_selected = app.active_block_selection().is_some();
+    #[cfg(test)]
+    let block_selected = block_selected || app.selected_rule().is_some();
     let Some(layout_pass::LayoutOutcome {
         laid,
         still,
@@ -379,6 +381,33 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
+    #[cfg(test)]
+    if let Some(range) = app.selected_rule()
+        && let Some(top) = (if let Some(next) = app.selected_rule_gap() {
+            // No divider block yet. Use the space between the two measured
+            // paragraph lines, only when both are laid out and leave room.
+            laid.caret_point(parsed.ranges[next - 1].end - 1)
+                .zip(laid.caret_point(parsed.ranges[next].start))
+                .and_then(|((_, y, h), (_, bottom, _))| {
+                    (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5)
+                })
+        } else {
+            laid.block_at_source(range.end - 1)
+                .filter(|&i| {
+                    laid.block_range(i)
+                        .is_some_and(|r| range.contains(&r.start) && r.end >= range.end)
+                })
+                .map(|i| laid.top(i))
+        })
+    {
+        let y = origin_y + top;
+        frame.rect_clipped(
+            Rect::new(left, y - 1.5, laid.width(), 4.),
+            p.accent,
+            2.,
+            area,
+        );
+    }
     let prefetch_targets = collect_image_targets_in_band(
         &laid,
         origin_y,

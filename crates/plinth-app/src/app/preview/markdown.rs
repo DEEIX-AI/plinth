@@ -51,6 +51,8 @@ mod live_structure;
 mod live_table;
 mod paste;
 mod pipeline;
+#[cfg(test)]
+pub(in crate::app) mod rule_revisit;
 use pipeline::Done;
 pub(crate) mod properties;
 pub(crate) mod resize;
@@ -108,6 +110,8 @@ pub(crate) struct MarkdownPreview {
     quote_gap: Option<live_edit::QuoteGap>,
     /// 刚输入分隔符后的版本与光标，用来区分连续键入与进入已有横线。
     pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
+    #[cfg(test)]
+    pub(in crate::app) revisit: Option<rule_revisit::Revisit>,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
     /// 大文档预检和解析的有效期。切换标签、视图或解析选项时丢弃。
@@ -345,6 +349,8 @@ impl Default for MarkdownPreview {
             task_draft: None,
             quote_gap: None,
             typed_rule: None,
+            #[cfg(test)]
+            revisit: None,
             doc_path: None,
             pending: None,
             large_parse: None,
@@ -736,6 +742,10 @@ impl MarkdownPreview {
         self.task_draft = None;
         self.quote_gap = None;
         self.typed_rule = None;
+        #[cfg(test)]
+        if let Some(state) = &mut self.revisit {
+            state.reset_view();
+        }
         self.session.reset(doc);
         self.large_budget = None;
         self.building = None;

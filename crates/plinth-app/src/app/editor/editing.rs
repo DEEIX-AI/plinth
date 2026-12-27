@@ -795,10 +795,22 @@ impl App {
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
+        #[cfg(test)]
+        if self.trial_rule_edit(&command) {
+            return;
+        }
+        #[cfg(test)]
+        let undo_from = if matches!(command, Command::Undo) {
+            self.editor.active().map(|d| d.history.version())
+        } else {
+            None
+        };
         let rule_input = self.typing_rule(&command);
         let task = self.task_input_version(&command);
         let draft = self.heading_before_edit(Some(&command));
         self.execute_text_command(command, EditTarget::Selection);
+        #[cfg(test)]
+        self.finish_rule_command(undo_from);
         if rule_input && let Some(doc) = self.editor.active() {
             self.preview.markdown.typed_rule = Some((doc.id, doc.revision, doc.selection.head));
         }
@@ -973,6 +985,8 @@ impl App {
 
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
+        #[cfg(test)]
+        self.clear_rule_target();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;

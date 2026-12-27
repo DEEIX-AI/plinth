@@ -48,6 +48,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 样式 I01–I03、标题与标签 H06/H08/H09/H11/H13/H14/H16/H21、全选 S02、列表 L01–L03 | [visual](../../crates/plinth-app/src/app/snapshot/preview/replay/inline/visual.rs) | 粗体、斜体、删除线和代码范围，标题输入后保存与再进入，分级全选，标记撤回及小数转列表 |
 | 引用 Q01、Q02 | [quoted](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/quoted.rs) | 一至三层引用内标题、组字、退格与逐层退出。保留手写空行 |
 | 围栏 F01 与切焦 | [fences](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/fences.rs) 和 `heading_list_and_tab_inside_a_pasted_fence_are_code` | 分开测逐键输入、只粘贴开头、已有闭合行和源码模式，核对后文归属和撤销 |
+| 分隔线方向键重访（仅离屏试点） | [rule_revisit](../../crates/plinth-app/src/app/snapshot/preview/replay/rule_revisit.rs) | 手写或打开已有的 `---`，向上或向下离开一至两段再返回。首次经过相邻横线不选中。返回时核对原文范围、首帧与稳定帧的高亮及文字历史。延迟解析另测全文 16384、16385、32768 字节。仅这些测试启用，选中后的操作仍待决定。 |
 | 分隔线 R01、R02 与已有横线 | `rule_preview_tracks_typing_without_jumping`、`clicking_an_existing_rule_keeps_following_prose_in_place`、`rule_fourth_dash_and_backspace_keep_the_same_row` | 同步和后台解析时都检查手打光标的高度与纵向中心。点击已有横线、增删第四个符号时检查下段位置 |
 | 链接文字末尾按 Tab | `tab_exits_the_entire_link_before_typing`、`inline_tab_target_uses_only_the_current_link_span` | 嵌套括号、转义、链接标题、图片和同一行多个目标。核对完整地址与后文 |
 | 切换文档或移动光标 | `pending_marks_expire_on_document_revision_or_selection_changes`、`navigation_window_clears_position_bound_state_but_keeps_table_edits` | 待输入格式不能跟随旧选区，按位置记录的逆操作失效，表格滚动标记仍按版本保留 |
