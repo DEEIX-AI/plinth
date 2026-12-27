@@ -281,5 +281,6 @@ fn same_text_in_an_existing_heading_keeps_its_size_and_line_endings() {
     }
 }
 
+mod lists;
 mod quoted;
 mod transitions;

@@ -28,6 +28,10 @@ LIBS = {
                 }
                 #[test] fn replay_one() {}
                 mod headings {
+                    mod lists {
+                        #[test] fn list_heading_draft_keeps_the_item_row_through_ime_and_undo() {}
+                        #[test] fn list_heading_keeps_following_paragraphs_until_empty_enter() {}
+                    }
                     mod quoted {
                         #[test] fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {}
                         #[test] fn empty_quote_exits_one_level_and_keeps_handwritten_gaps() {}
@@ -187,6 +191,8 @@ class MarkdownCheckTests(unittest.TestCase):
             "crossing_matches_reopened_heading_and_body_on_the_first_frame",
             "hashes_after_prose_keep_the_body_row_until_confirmation",
             "leaving_a_filled_heading_confirms_before_the_next_keystroke",
+            "list_heading_draft_keeps_the_item_row_through_ime_and_undo",
+            "list_heading_keeps_following_paragraphs_until_empty_enter",
             "quoted_heading_waits_for_enter_and_leaves_no_trailing_quote",
             "paste_then_click_away_keeps_following_text_outside_code",
         )

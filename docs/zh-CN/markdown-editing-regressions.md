@@ -40,6 +40,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 空文档首字、列表符号、4 格和 9 格后回车 | [markers](../../crates/plinth-app/src/app/snapshot/preview/replay/markers.rs) | 慢解析下的首帧、标记、正文位置和下一项分隔符 |
 | 标题草稿 H01、H02、H03、H05、H07、H09–H12、H15、H17–H19、H20、IME01 | [headings](../../crates/plinth-app/src/app/snapshot/preview/replay/headings.rs) | 手打 H1–H6、组字及取消、改级、拆行与历史。另有保存重开与切焦用例 |
 | 前文后的井号、跨段确认 | [transitions](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/transitions.rs) | 对比输入井号前后的纵坐标和行高。跨段首帧的 H1–H6 和后文应与重新打开原稿的排版一致。下一段组字、上屏、撤销都不应再改变标题 |
+| 列表内的标题与续段 | [lists](../../crates/plinth-app/src/app/snapshot/preview/replay/headings/lists.rs) | 逐键检查井号、组字、行高和光标。标题及后续说明段留在原项，在空段再次回车才新增同级项。覆盖有序、任务、嵌套和引用列表 |
 | 任务框 L04–L06 | `deleting_task_separator_keeps_the_outer_bullet` 及 markers 中的 `task_` | 手打、粘贴、空格确认、撤销分叉、已有任务和相邻项。比较首帧和稳定帧的方框、可见字符与光标 |
 | 行末空格 | [line_end](../../crates/plinth-app/src/app/snapshot/preview/replay/markers/line_end.rs) | 预存空格再跳到行末、跨空白选取、点击非活动行右侧、逐格命中与保存 |
 | 行内 I01–I03 | [inline](../../crates/plinth-app/src/app/snapshot/preview/replay/inline.rs) | 星号、删除线、反引号分别验证自动补对、半闭合、移回内部插字。检查原文和光标，半闭合时的显示另看实机 |
@@ -87,5 +88,6 @@ python3 -B xtask/scripts/test-markdown-editor.py
 13. **只粘贴开围栏**　在可编辑预览的 `|¶¶后文` 首行粘贴三个反引号和 j，按 Esc，点击后文末尾写 7。闭合行应在后文之前，「后文7」为正文。再用 `~~~js` 验证一次，粘贴后立即撤销应还原初稿。用已经有闭合行的文档检查没有重复补齐。
 14. **分隔线的两种入口**　空文档输入 9，回车，输入两个短横线。记录其纵向位置，补到四个、退格至三个、再退至两个、重新补第三个，观察每一步。回车写 7，保存为 `9¶¶---¶¶7`。另打开 `前文¶¶---¶¶后文`，记下后文位置，点横线中央，跳到行末，补第四个、退格，再点回后文末尾。后文应留在原位，输入 7 确认落点。
 15. **样式与选区**　在第 8 条中加测单星号和行内代码。移回内部插入 7 再按 Tab，只有 17 带样式，9 和 2 保持正文。另起空稿键入 1、回车、2，按两次全选。第一次选中当前段 2，第二次覆盖整篇。
+16. **列表里的标题和说明段**　从 `- 甲|` 回车、退格，键入 `# 标题`，井号可见，光标保持在正文行。按回车确认标题，输入 3、回车、4。两段都与甲的正文对齐。再回车两次，输入 5，保存重开应得到 `- 甲¶¶  # 标题¶¶  3¶¶  4¶¶- 5`。撤销、重做新增圆点后核对层级。对照首段 `- # 标题|`，一次回车应新增同级项。
 
 每次记录「用例、构建、初始文件、按键、首次异常步骤、预期与实测、保存文件、重开结果、证据路径、验收人」。丢字、串段、错位写入、撤销不还原或导出丢正文应阻止放行。显示时机差异单列，明确约定再写自动断言。修复时先让旧版在最短序列失败，再在新版本复跑同组、快检和 `cargo xtask test`。

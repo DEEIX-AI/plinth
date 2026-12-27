@@ -57,6 +57,8 @@ if [[ $# == 1 && ( $1 == --quick || $1 == --check-groups ) ]]; then
         preview::replay::containers::saved_quote_retains_two_ordered_items_and_their_original_children
         preview::replay::containers::typed_item_paragraphs_keep_siblings_and_pasted_structure
         preview::replay::headings::hand_typed_heading_stays_at_body_size_through_composition
+        preview::replay::headings::lists::list_heading_draft_keeps_the_item_row_through_ime_and_undo
+        preview::replay::headings::lists::list_heading_keeps_following_paragraphs_until_empty_enter
         preview::replay::headings::quoted::arrows_confirm_the_quoted_heading_before_composing_in_another_leaf
         preview::replay::headings::quoted::empty_quote_exits_one_level_and_keeps_handwritten_gaps
         preview::replay::headings::quoted::quote_backspace_only_retracts_the_typed_separator
