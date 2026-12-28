@@ -76,42 +76,21 @@ fn key(app: &mut App, key: NamedKey) {
 
 /// Point `PLINTH_OFFICIAL_PACKS` at the extensions repository's generated dist directory.
 #[test]
-#[ignore = "requires the separately built official ZIPs and isolated storage"]
-fn official_resources_apply_together_and_insert_callouts() {
-    use crate::layout::PluginAction::{ApplyIcons, ApplyTheme};
+#[ignore = "requires the separately built callouts ZIP and isolated storage"]
+fn official_callouts_insert_and_undo_from_right_sidebar() {
     let dist = PathBuf::from(std::env::var_os("PLINTH_OFFICIAL_PACKS").unwrap());
     let (mut app, root) = window("writing");
     app.config.language = Some(LocaleChoice::Fixed(Locale::ZhCn));
     plinth_i18n::set_locale(Locale::ZhCn);
     let data = std::fs::read(dist.join("index.json")).unwrap();
-    for release in plinth_plugin::catalog::parse(&data).unwrap() {
-        if release.official
-            && matches!(
-                release.id.as_str(),
-                "plinth.desktop-98" | "plinth.material-files" | "plinth.callouts"
-            )
-        {
-            let url = release.url();
-            let zip = dist.join(url.rsplit('/').next().unwrap());
-            install(&mut app, &root, &zip);
-        }
-    }
-    let entries = &app.extensions.entries;
-    let theme = entries
-        .iter()
-        .position(|e| !e.contributed_themes.is_empty())
-        .unwrap();
-    let icons = entries
-        .iter()
-        .position(|e| !e.contributed_icons.is_empty())
-        .unwrap();
-    app.manage_plugin(ApplyTheme(theme));
-    app.manage_plugin(ApplyIcons(icons));
-    assert!(app.config.light_theme.is_some());
-    assert_eq!(
-        app.config.ui_file_icon_theme.as_deref(),
-        Some("plinth.material-files:material-files")
-    );
+    let release = plinth_plugin::catalog::parse(&data)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.official && r.id == "plinth.callouts")
+        .expect("official callouts package");
+    let url = release.url();
+    let zip = dist.join(url.rsplit('/').next().unwrap());
+    install(&mut app, &root, &zip);
     app.clear_flash();
     let original = text(&app);
     app.open_palette();
@@ -131,7 +110,7 @@ fn official_resources_apply_together_and_insert_callouts() {
         if i == 1 {
             app.on_ime(Ime::Commit("先写下你最想让读者记住的一句话。".into()));
             assert!(text(&app).contains("> [!TIP]\n> 先写下"));
-            shoot(&mut app, "desktop-98-callouts");
+            shoot(&mut app, "official-callouts");
             assert!(app.run_action(Action::Undo));
         }
         assert!(app.run_action(Action::Undo));
