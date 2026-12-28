@@ -108,7 +108,7 @@ fn images_are_read_as_png_and_tiff_is_converted() {
     }
 }
 
-/// 在唯一命名的 AppKit 剪贴板上往返测试数据，不访问 generalPasteboard。
+/// 在唯一命名的 `AppKit` 剪贴板上往返测试数据，不访问 `generalPasteboard`。
 pub(crate) fn private_round_trip(kind: &str, bytes: &[u8]) -> Vec<u8> {
     let board = private_board();
     put(&board, kind, bytes);

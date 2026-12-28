@@ -232,7 +232,7 @@ fn pasted_screenshot_survives_undo_redo_and_reopen() {
     let capture = dir.join("capture.png");
     write_png(
         &capture,
-        &app.frame.renderer.as_ref().unwrap().image().unwrap(),
+        app.frame.renderer.as_ref().unwrap().image().unwrap(),
     )
     .unwrap();
     let png = fs::read(capture).unwrap();
