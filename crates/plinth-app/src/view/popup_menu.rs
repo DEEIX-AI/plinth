@@ -852,6 +852,19 @@ fn measure(
                     frame.measure(FontKind::Ui, size, query) + pre
                 }
             }
+            PopupRow::TextWidth => {
+                let title_w = frame.measure(FontKind::Ui, size, plinth_i18n::t!("menu-text-width"));
+                let labels = crate::layout::Setting::ContentWidth
+                    .segmented_labels()
+                    .unwrap_or(&[]);
+                let segs_w: f32 = labels
+                    .iter()
+                    .map(|l| frame.measure(FontKind::Ui, small, l()) + 14.0)
+                    .sum::<f32>()
+                    + labels.len().saturating_sub(1) as f32 * 2.0
+                    + 4.0;
+                title_w + 14.0 + segs_w
+            }
         };
         w = w.max(lead + text + right_pad);
     }
@@ -917,6 +930,7 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
         PopupRow::Separator => SEPARATOR,
         PopupRow::Heading(_) => 20.0,
         PopupRow::Query(_) => 30.0,
+        PopupRow::TextWidth => 32.0,
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => row_base,
     }
@@ -1023,6 +1037,23 @@ fn draw_level(
                             query,
                             search,
                             (check_col + icons, row_h, size),
+                        );
+                    }
+                    PopupRow::TextWidth => {
+                        let right_pad = if workspace {
+                            WORKSPACE_PAD_X
+                        } else {
+                            RIGHT_PAD
+                        };
+                        return build_text_width_row(
+                            app,
+                            level,
+                            i,
+                            row_h,
+                            check_col + icons,
+                            right_pad,
+                            size,
+                            small,
                         );
                     }
                     other => {
@@ -1233,6 +1264,103 @@ fn draw_level(
         }
     }
     hits
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_text_width_row(
+    app: &App,
+    level: &PopupLevel,
+    index: usize,
+    row_h: f32,
+    lead_w: f32,
+    right_pad: f32,
+    size: f32,
+    small: f32,
+) -> Node<'static, PopupHit> {
+    let p = &app.palette;
+    let hovered = level.hover == Some(index);
+    let active_idx = app.segmented_index(crate::layout::Setting::ContentWidth);
+    let labels = crate::layout::Setting::ContentWidth
+        .segmented_labels()
+        .unwrap_or(&[]);
+    let track_bg = p.text.alpha(if p.dark { 0.08 } else { 0.055 });
+    let active_bg = if p.dark {
+        p.text.alpha(0.18)
+    } else {
+        Color::hex(0xffffff)
+    };
+    let inactive_ink =
+        plinth_theme::ColorPair::on(p.popup_bg, Color::hex(0).alpha(0.0), p.text_muted).foreground;
+    let seg_radius = (p.popup_ui.row_radius - 1.5).max(3.0);
+
+    let mut capsule = ui::hstack()
+        .h(22.0)
+        .p(2.0)
+        .gap(2.0)
+        .items_center()
+        .rounded(p.popup_ui.row_radius)
+        .bg(track_bg)
+        .flex_shrink(0.0);
+    for (seg_idx, choice) in plinth_config::TextWidth::ALL.into_iter().enumerate() {
+        let label = labels.get(seg_idx).map_or("", |f| f());
+        let selected = seg_idx == active_idx;
+        let seg_hovered = level.hovered_hit == Some(PopupHit::TextWidth(choice));
+        let mut seg = ui::hstack()
+            .h_full()
+            .px(7.0)
+            .items_center()
+            .justify_center()
+            .rounded(seg_radius)
+            .hit(PopupHit::TextWidth(choice));
+        if selected {
+            seg = seg.bg(active_bg);
+        } else if seg_hovered {
+            seg = seg.bg(p.popup_ui.controls.ghost.hover.background);
+        }
+        let color = if selected || seg_hovered {
+            p.text
+        } else {
+            inactive_ink
+        };
+        let mut text = ui::text(label)
+            .text_size(small)
+            .color(color)
+            .flex_shrink(0.0);
+        if selected {
+            text = text.faux(Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            });
+        }
+        capsule = capsule.child(seg.child(text));
+    }
+
+    let mut band = ui::hstack()
+        .w_full()
+        .h_full()
+        .pr((right_pad - ROW_INSET).max(0.0))
+        .items_center()
+        .rounded(p.popup_ui.row_radius)
+        .child(ui::box_().w(lead_w).h_full().flex_shrink(0.0))
+        .child(
+            ui::text(plinth_i18n::t!("menu-text-width"))
+                .text_size(size)
+                .color(p.text)
+                .flex_shrink(0.0),
+        )
+        .child(ui::box_().flex_1())
+        .child(capsule);
+    if hovered {
+        band = band.bg(p.popup_ui.controls.ghost.hover.background);
+    }
+    ui::box_()
+        .w_full()
+        .h(row_h)
+        .flex_shrink(0.0)
+        .px(ROW_INSET)
+        .py(1.0)
+        .child(band)
 }
 
 struct LevelRowParts<'a> {

@@ -377,7 +377,8 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
                     flatten(items, out)
                 }
                 crate::app::input::context_menu::MenuEntry::Separator
-                | crate::app::input::context_menu::MenuEntry::Heading(_) => {}
+                | crate::app::input::context_menu::MenuEntry::Heading(_)
+                | crate::app::input::context_menu::MenuEntry::TextWidth => {}
             }
         }
     }

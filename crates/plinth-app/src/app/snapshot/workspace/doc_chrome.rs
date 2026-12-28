@@ -1486,6 +1486,115 @@ fn context_menus_and_command_search_aliases_follow_target_rules() {
 }
 
 #[test]
+fn doc_more_menu_embeds_live_inline_text_width_capsule() {
+    use crate::app::input::context_menu::{PopupHit, PopupRow};
+    use plinth_config::TextWidth;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = plinth_config::files::canonicalize(sample_folder("doc-more-inline-width")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n\nParagraph text for width check.\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    app.config.markdown_text_width = Some(TextWidth::Standard);
+    paint(&mut app);
+
+    app.open_doc_more_menu();
+    paint(&mut app);
+
+    let popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .expect("DocumentMore should render via CPUI PopupMenu");
+    assert!(matches!(popup.levels[0].rows[0], PopupRow::TextWidth));
+    let wide_rect = popup.levels[0]
+        .hits
+        .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
+        .expect("Wide segment hit rect");
+    for choice in TextWidth::ALL {
+        assert!(
+            popup.levels[0]
+                .hits
+                .rect_of(&PopupHit::TextWidth(choice))
+                .is_some(),
+            "missing hit rect for {choice:?}"
+        );
+    }
+
+    // Clicking Wide updates config in place without dismissing the menu.
+    app.pointer.mouse = (
+        wide_rect.x + wide_rect.w * 0.5,
+        wide_rect.y + wide_rect.h * 0.5,
+    );
+    assert!(app.popup_mouse_down(winit::event::MouseButton::Left));
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Wide));
+    assert!(app.overlays.context_menu.is_some());
+
+    // Keyboard ArrowDown selects row 0; ArrowRight steps Wide -> Full live; Enter dismisses.
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowDown)));
+    assert_eq!(
+        app.overlays
+            .context_menu
+            .as_ref()
+            .and_then(|m| m.popup.as_ref())
+            .and_then(|p| p.levels[0].hover),
+        Some(0)
+    );
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Full));
+    assert!(app.overlays.context_menu.is_some());
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::Enter)));
+    assert!(app.overlays.context_menu.is_none());
+
+    // Narrow 420px window still lays out DocumentMore and expands Export submenu inside bounds.
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(420.0, 560.0, SCALE);
+    app.relayout();
+    app.open_doc_more_menu();
+    paint(&mut app);
+    let export_rect = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .and_then(|p| {
+            let idx = p.levels[0].rows.iter().position(|r| {
+                matches!(r, PopupRow::Submenu { label, .. } if label.title == plinth_i18n::t!("menu-export-group"))
+            })?;
+            p.levels[0].row_rects.get(idx).copied()
+        })
+        .expect("export submenu row rect");
+    app.pointer.mouse = (
+        export_rect.x + export_rect.w * 0.5,
+        export_rect.y + export_rect.h * 0.5,
+    );
+    assert!(app.popup_mouse_down(winit::event::MouseButton::Left));
+    paint(&mut app);
+    let narrow_popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .unwrap();
+    assert!(narrow_popup.levels.len() >= 2);
+    let sub_rect = narrow_popup.levels[1].rect;
+    assert!(
+        sub_rect.x >= 0.0 && sub_rect.right() <= 420.0,
+        "export submenu {sub_rect:?} must fit inside 420px narrow window"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn tree_double_click_setting_controls_standalone_vs_current_window() {
     let dir = plinth_config::files::canonicalize(sample_folder("tree-double-click")).unwrap();
     let first = dir.join("first.md");

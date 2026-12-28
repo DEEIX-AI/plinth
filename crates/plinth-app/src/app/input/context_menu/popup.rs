@@ -159,6 +159,8 @@ pub(crate) enum PopupRow {
     },
     /// 筛选时第一行写出键入的文字，前面是搜索图标；不能选中。
     Query(String),
+    /// 内嵌四档正文宽度胶囊行（点击或 `←`/`→` 实时切换，不关闭菜单）。
+    TextWidth,
     /// 分组内就地展开/收起「查看更多」的开关行（点击或回车切换，不关闭菜单）。
     MoreToggle {
         id: usize,
@@ -182,7 +184,10 @@ impl PopupRow {
         match self {
             PopupRow::Heading(_) | PopupRow::Separator | PopupRow::Query(_) => false,
             PopupRow::Item { enabled, .. } => *enabled,
-            PopupRow::Submenu { .. } | PopupRow::Entry { .. } | PopupRow::MoreToggle { .. } => true,
+            PopupRow::Submenu { .. }
+            | PopupRow::Entry { .. }
+            | PopupRow::MoreToggle { .. }
+            | PopupRow::TextWidth => true,
         }
     }
 
@@ -206,6 +211,8 @@ pub(crate) enum PopupHit {
     ClearSearch,
     /// 点击字体选择器底部的固定按钮（打开字体库与降级链二级页）。
     FooterAction,
+    /// 内嵌正文宽度胶囊点击某档位（就地应用，不关闭菜单）。
+    TextWidth(plinth_config::TextWidth),
 }
 
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
@@ -855,6 +862,9 @@ impl App {
                 MenuEntry::Heading(title) => {
                     rows.push(PopupRow::Heading(title.clone()));
                 }
+                MenuEntry::TextWidth => {
+                    rows.push(PopupRow::TextWidth);
+                }
                 MenuEntry::Separator => {
                     // 开头、结尾和连着的分隔线不画。
                     if rows.last().is_some_and(|r| *r != PopupRow::Separator) {
@@ -1119,6 +1129,10 @@ impl App {
                     }
                 }
             }
+            Outcome::Action(PopupHit::TextWidth(width)) => {
+                self.set_markdown_text_width(width);
+                self.request_overlay_redraw();
+            }
             Outcome::Open(path) => {
                 self.dismiss_popup();
                 self.open_path(&path);
@@ -1233,6 +1247,7 @@ impl App {
     /// 同 [`App::popup_key`]，给的是按键的逻辑键。
     pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
         let mods = self.pointer.modifiers;
+        let current_width_idx = self.segmented_index(crate::layout::Setting::ContentWidth);
         let cmd = if cfg!(target_os = "macos") {
             mods.super_key()
         } else {
@@ -1274,6 +1289,28 @@ impl App {
         let level = popup.levels.len() - 1;
         let hovered = popup.levels[level].hover;
         let row = hovered.map(|r| &popup.levels[level].rows[r]);
+        if !picker && matches!(row, Some(PopupRow::TextWidth)) {
+            let outcome = match key {
+                Key::Named(NamedKey::ArrowLeft) => {
+                    let prev = current_width_idx.saturating_sub(1);
+                    Some(Outcome::Action(PopupHit::TextWidth(
+                        plinth_config::TextWidth::ALL[prev],
+                    )))
+                }
+                Key::Named(NamedKey::ArrowRight) => {
+                    let next = (current_width_idx + 1).min(plinth_config::TextWidth::ALL.len() - 1);
+                    Some(Outcome::Action(PopupHit::TextWidth(
+                        plinth_config::TextWidth::ALL[next],
+                    )))
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) => Some(Outcome::Dismiss),
+                _ => None,
+            };
+            if let Some(outcome) = outcome {
+                self.popup_outcome(outcome);
+                return true;
+            }
+        }
         let outcome = match key {
             Key::Named(NamedKey::ArrowDown) => {
                 popup.step(true);

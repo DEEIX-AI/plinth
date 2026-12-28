@@ -1070,6 +1070,10 @@ impl App {
             self.overlays.context_menu.as_ref().map(|m| &m.target),
             Some(MenuTarget::SidebarNew)
         );
+        let doc_more_menu = matches!(
+            self.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(MenuTarget::DocumentMore)
+        );
         if app_menu
             || workspace_menu
             || theme_menu
@@ -1077,6 +1081,7 @@ impl App {
             || font_menu_target
             || settings_dropdown
             || sidebar_new
+            || doc_more_menu
             || !cfg!(target_os = "macos")
             || self.window.handle.is_none()
         {
@@ -1277,6 +1282,21 @@ impl App {
                     tag: 0,
                     children: self.prepare_menu(items, context, false, numbered),
                 }),
+                MenuEntry::TextWidth => {
+                    let children = menus::text_width_menu();
+                    Some(Prepared {
+                        label: MenuLabel::plain(t!("menu-text-width")),
+                        key: Default::default(),
+                        icon: None,
+                        sf_symbol: None,
+                        icon_size: MENU_ICON,
+                        enabled: true,
+                        checked: false,
+                        alternate: false,
+                        tag: 0,
+                        children: self.prepare_menu(&children, context, false, numbered),
+                    })
+                }
                 MenuEntry::Separator => None,
             })
             .collect()
