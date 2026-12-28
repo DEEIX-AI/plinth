@@ -1456,6 +1456,9 @@ fn layout_section_row(
     };
     let room = description_room(row, control);
     let stacked = match setting.control() {
+        SettingControl::Choice if matches!(setting, Setting::QuickFont(_)) => {
+            measure(SettingsMeasure::Title(setting.label())).ceil() + 4.0 > room
+        }
         SettingControl::Segmented | SettingControl::Button | SettingControl::Slider => {
             let title = measure(SettingsMeasure::Title(setting.label())).ceil()
                 + if setting.opens_folder() { 20.0 } else { 0.0 }

@@ -114,9 +114,10 @@ pub(super) fn compute_segments(
 }
 
 /// 下拉触发器随当前值伸缩，右缘对齐 `row.right() - SETTINGS_INSET`，并为该行的名称留出空间。
-pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
+fn popup_rect(row: Rect, value_w: f32, label_w: Option<f32>) -> Rect {
     let right = row.right() - SETTINGS_INSET;
-    let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
+    let reserved = label_w.map_or(0.0, |w| 16.0 + w.max(64.0));
+    let max_w = (right - row.x - SETTINGS_INSET - reserved).max(0.0);
     let w = if value_w <= 0.0 {
         SETTINGS_CONTROL_H.min(max_w)
     } else {
@@ -145,7 +146,9 @@ pub(super) fn control_rect(
         SettingControl::Search | SettingControl::Segmented => return row,
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
-            let label_w = measure(SettingsMeasure::Title(setting.label()));
+            // 字体名称与当前字体都较长，允许控件独占下一行。
+            let label_w = (!matches!(setting, Setting::QuickFont(_)))
+                .then(|| measure(SettingsMeasure::Title(setting.label())));
             return popup_rect(row, value_w, label_w);
         }
         SettingControl::Command => {
@@ -154,7 +157,7 @@ pub(super) fn control_rect(
             } else {
                 let value_w = measure(SettingsMeasure::Popup(setting));
                 let label_w = measure(SettingsMeasure::Title(setting.label()));
-                return popup_rect(row, value_w, label_w);
+                return popup_rect(row, value_w, Some(label_w));
             }
         }
         SettingControl::CopyValue

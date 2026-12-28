@@ -865,6 +865,17 @@ fn recovery_and_typography_fit_both_window_modes() {
             let row = layout.row(setting).unwrap();
             assert!(row.control.right() <= row.row.right());
             assert!(row.control.x >= row.text.right() || row.control.y >= row.text.bottom());
+            if setting == Setting::MarkdownFontSize {
+                for slot in crate::layout::QuickFont::ALL {
+                    let font = layout.row(Setting::QuickFont(slot)).unwrap();
+                    if language == plinth_i18n::Locale::EnUs {
+                        assert!(font.control.w >= 80.0, "{slot:?}: {:?}", font.control);
+                    }
+                    assert!(
+                        font.control.x >= font.text.right() || font.control.y >= font.text.bottom()
+                    );
+                }
+            }
         }
     }
 }
