@@ -290,25 +290,25 @@ fn package_check_preserves_manifest_and_missing_file_diagnostics() {
 #[test]
 fn template_titles_follow_locales_but_ids_and_paths_do_not() {
     let text = r#"{
-        "id":"writer.interview","name":"Interview","version":"1.0.0",
+        "id":"example.actions","name":"Entry","version":"1.0.0",
         "contributes":{"templates":[
-            {"id":"record","title":"%record%","path":"templates/采访.md"},
-            {"id":"more","title":"%more%","path":"followup.MARKDOWN"}
+            {"id":"record","title":"%record%","path":"templates/条目.md"},
+            {"id":"more","title":"%more%","path":"more.MARKDOWN"}
         ]}
     }"#;
     let mut manifest = Plugin::parse(text).unwrap();
     let mut tables = LocaleTables::default();
     assert!(tables.insert(
         "zh",
-        parse_locale_table(r#"{"record":"插入采访记录","more":"bad\nlabel"}"#).unwrap()
+        parse_locale_table(r#"{"record":"插入条目","more":"bad\nlabel"}"#).unwrap()
     ));
     manifest.apply_locale_tag(&tables, "zh-CN");
     assert_eq!(manifest.templates[0].id, "record");
-    assert_eq!(manifest.templates[0].path, Path::new("templates/采访.md"));
-    assert_eq!(manifest.templates[0].title, "插入采访记录");
+    assert_eq!(manifest.templates[0].path, Path::new("templates/条目.md"));
+    assert_eq!(manifest.templates[0].title, "插入条目");
     assert_eq!(manifest.templates[1].title, "%more%");
     assert_eq!(manifest.problems.len(), 1);
-    let (_, problems) = authoring::analyze_with_files(text, &|name| name == "templates/采访.md");
+    let (_, problems) = authoring::analyze_with_files(text, &|name| name == "templates/条目.md");
     assert_eq!(problems.len(), 1);
     assert!(problems[0].error);
     assert!(problems[0].message.contains("record"));
@@ -322,14 +322,14 @@ fn template_commands_are_bounded_and_declarative() {
             r#"{{"id":"p.t","name":"T","version":"1.0.0","contributes":{{"templates":[{entries}]}}}}"#
         ))
     };
-    let one = r#"{"id":"record","title":"Interview","path":"a.md"}"#;
+    let one = r#"{"id":"record","title":"Entry","path":"a.md"}"#;
     assert!(check(one).is_empty());
     for bad in [
         String::new(),
         format!("{one},{one}"),
         one.replace("record", "other.record"),
-        one.replace("Interview", &"文".repeat(MAX_TITLE + 1)),
-        one.replace("Interview", "  "),
+        one.replace("Entry", &"文".repeat(MAX_TITLE + 1)),
+        one.replace("Entry", "  "),
         one.replace("a.md", "../secret.md"),
         one.replace("a.md", "/tmp/secret.md"),
         one.replace("a.md", "file.txt"),
@@ -359,12 +359,12 @@ fn panel_labels_follow_locales_without_changing_action_order_or_ids() {
     let mut tables = LocaleTables::default();
     assert!(tables.insert(
         "zh",
-        parse_locale_table(r#"{"title":"采访","hint":"插入模板"}"#).unwrap()
+        parse_locale_table(r#"{"title":"条目","hint":"插入模板"}"#).unwrap()
     ));
     manifest.apply_locale_tag(&tables, "zh-CN");
     assert!(manifest.problems.is_empty());
     let panel = &manifest.panels[0];
-    assert_eq!(panel.title, "采访");
+    assert_eq!(panel.title, "条目");
     assert_eq!(panel.description, "插入模板");
     assert_eq!(panel.id, "notes");
     assert_eq!(panel.actions, ["more", "record"]);

@@ -17,7 +17,7 @@ mod resource_tests;
 #[cfg(all(test, unix, feature = "resource-extensions"))]
 mod store_tests;
 #[cfg(all(test, unix, feature = "resource-extensions"))]
-mod template_tests;
+pub(super) mod template_tests;
 
 /// 资源扩展子系统送回事件循环的事件。
 #[derive(Debug)]
