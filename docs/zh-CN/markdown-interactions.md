@@ -930,13 +930,16 @@ stateDiagram-v2
 | 回车后还没画出第一帧就主动滚开，再输入一个字 | 等到解析完成仍停在手动位置，下一次输入才重新跟随 | `manual_scroll_after_input_wins_even_before_the_first_frame` |
 | 在末尾空子项的星号前按 Shift＋→、Shift＋↑、↓ | 光标在星号后。首屏不滚，文尾留在扩选后的位置。两种换行符都检查 | `ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page` |
 
-## FOLLOW 跨段选取后立刻覆盖
+## FOLLOW 扩选后立刻覆盖，标题短暂改变行高
 
 在长文底部按 Shift+↓ 选中下一段，再打一个字。慢按时，能看到选区先向下延伸。连按时，选区可能来不及显示就被替换。只要能核对当时的排版，两次操作最后应该停在同一个地方。主动滚轮滚开属于另一种意图，见 VIEW。
 
 ```mermaid
 flowchart TD
     Move[键盘移动或扩选] --> Target{这次看哪里？}
+    Type[连续输入] --> Merge{可能短暂形成标题吗？}
+    Merge -->|否| Last[普通正文可以合并跟随]
+    Merge -->|是| Text
     Target -->|正在组字| Text[当前文字落点]
     Target -->|整条分隔线| Rule[高亮线的中心]
     Target -->|普通选区| Text
@@ -961,6 +964,8 @@ flowchart TD
 | 回车后直接粘贴分隔线 | 新空行变矮，仍能看到它，页面不来回抬落 | `pasting_a_rule_does_not_forget_the_new_empty_line_height` |
 | 选中横线后紧接着按 Esc、左键或右键 | 回到原文左侧或右侧，沿用上一键为高亮保留的边距，不依赖中途显示 | `leaving_an_unpainted_rule_selection_keeps_the_last_visible_margin` |
 | 光标不在首屏，连续输入数字、中文和英文 | 按键间未强制把页面拉走，下一帧一次定位到最后一个字 | `consecutive_text_input_can_wait_for_a_single_frame` |
+| 在行首一到三个空格之后、现有空格前输入井号，再输入 a | 标题短暂变高再失效。页面已能看见正文就保持位置，原来的空格仍在 | `typing_through_a_temporary_heading_keeps_the_same_viewport` |
+| 在正文、引用、列表下一行输入等号或短横，再输入 a | 上一行短暂成为 Setext 标题。逐键与连打停在相同位置 | `typing_through_a_setext_underline_keeps_the_same_viewport` |
 
 ## LONG 长文、局部解析和失效边界
 

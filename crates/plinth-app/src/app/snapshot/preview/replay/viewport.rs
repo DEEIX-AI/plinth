@@ -235,3 +235,55 @@ fn ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page() {
         }
     }
 }
+
+#[test]
+fn typing_through_a_temporary_heading_keeps_the_same_viewport() {
+    // 标题的字号变大时刚好越过下沿。后一键插到分隔空格前，标题又变回正文。
+    for eol in ["\n", "\r\n"] {
+        for left in [" ", "  ", "   ", "#", "##"] {
+            let note = |row: &str| long_note(row).replace('\n', eol);
+            let anchor = format!("{}{left}", "上文\n\n".repeat(32)).replace('\n', eol);
+            let result = after_move(
+                "在现有空格前短暂形成标题",
+                &note(&format!("{left} ")),
+                &anchor,
+                &[Character("#", KeyCode::Digit3)],
+                Character("a", KeyCode::KeyA),
+            );
+            check_state(
+                &result.states[0],
+                &note(&format!("{left}#| ")),
+                "井号在分隔空格前",
+            );
+            check_state(
+                &result.states[1],
+                &note(&format!("{left}#a| ")),
+                "原有空格应保留",
+            );
+        }
+    }
+}
+
+#[test]
+fn typing_through_a_setext_underline_keeps_the_same_viewport() {
+    for eol in ["\n", "\r\n"] {
+        for prefix in ["甲\n", "> 甲\n> ", "- 父\n  "] {
+            let note = |tail: &str| long_note(&format!("{prefix}{tail}")).replace('\n', eol);
+            for (mark, key) in [("=", KeyCode::Equal), ("-", KeyCode::Minus)] {
+                let result = after_move(
+                    "上一行短暂成为 Setext 标题",
+                    &note(""),
+                    &prefix.replace('\n', eol),
+                    &[Character(mark, key)],
+                    Character("a", KeyCode::KeyA),
+                );
+                check_state(&result.states[0], &note(&format!("{mark}|")), "下划线成形");
+                check_state(
+                    &result.states[1],
+                    &note(&format!("{mark}a|")),
+                    "原文只增加输入的字",
+                );
+            }
+        }
+    }
+}

@@ -262,6 +262,30 @@ impl App {
             .is_some_and(|rope| !has_rule_marker(rope, CharOffset(point.selection.head)))
     }
 
+    /// 连打正文只需最后一次跟随。井号或 Setext 下划线可能在下一键前
+    /// 短暂增高当前行或上一行，不能跳过那一步的可见边距。
+    /// 这里只决定跟随时机。标记能否成为标题仍由解析和草稿规则决定。
+    fn mergeable_typing(&self, command: Option<&Command>, point: Point) -> bool {
+        let Some(Command::Insert(text)) = command else {
+            return false;
+        };
+        if !point.selection.is_empty() || text.is_empty() || text.contains(['\r', '\n']) {
+            return false;
+        }
+        if !text.contains(['#', '=', '-']) {
+            return true;
+        }
+        let previous = point
+            .selection
+            .head
+            .checked_sub(1)
+            .and_then(|i| self.editor.active()?.text().rope()?.get_char(i));
+        !matches!(
+            previous,
+            None | Some('\r' | '\n' | ' ' | '\t' | '>' | '#' | '=' | '-')
+        )
+    }
+
     /// A planned edit (None) can extend a heading, but never invents a
     /// handwritten marker. Undo observes the actual history edge afterwards.
     pub(in crate::app) fn before_markdown_commit(
@@ -269,10 +293,7 @@ impl App {
         command: Option<&Command>,
     ) -> Option<BeforeCommit> {
         let point = self.markdown_point()?;
-        let follow = if self.scroll.keyed
-            && point.selection.is_empty()
-            && matches!(command, Some(Command::Insert(text)) if !text.is_empty() && !text.contains(['\r','\n']))
-        {
+        let follow = if self.scroll.keyed && self.mergeable_typing(command, point) {
             super::FollowFrom::Typing
         } else {
             super::FollowFrom::input(self.scroll.keyed)
