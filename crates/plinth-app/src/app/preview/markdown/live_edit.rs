@@ -22,6 +22,13 @@ pub(super) struct QuoteGap {
 }
 
 impl QuoteGap {
+    pub(super) fn shifted(self, map: &plinth_richtext::CharChangeMap) -> Option<Self> {
+        Some(Self {
+            start: map.map_suffix(self.start)?,
+            caret: map.map_suffix(self.caret)?,
+        })
+    }
+
     fn inserted(plan: &EnterPlan) -> Option<CharOffset> {
         use plinth_preview::markdown::line_prefix::quote_prefix_bytes;
         let (before, prefix) = plan.text.rsplit_once('\n')?;

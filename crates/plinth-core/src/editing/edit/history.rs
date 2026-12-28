@@ -302,6 +302,20 @@ impl History {
         stack.last().is_some_and(|t| t.kind == EditKind::InPlace)
     }
 
+    /// 只有明确声明为前缀修改的独立事务才会平移正文锚点。
+    /// 普通编辑即使碰巧只动了文首也不能取得这一语义。
+    pub fn prefix_change(&self, redo: bool) -> Option<&Change> {
+        let tx = if redo {
+            self.redo.last()?
+        } else {
+            self.undo.last()?
+        };
+        let [change] = tx.changes.as_slice() else {
+            return None;
+        };
+        (tx.kind == EditKind::Prefix).then_some(change)
+    }
+
     /// 撤销栈顶的事务，返回撤销后的选区和修改涉及的最小位置；撤销栈为空时返回 `None`。
     pub fn undo(&mut self, text: &mut impl EditBuffer) -> Option<Restored> {
         let transaction = self.undo.pop()?;
@@ -520,6 +534,37 @@ mod identity_tests {
         assert!(history.applied_transaction(fork).is_some());
         history.clear();
         assert!(history.applied_transaction(fork).is_none());
+    }
+
+    #[test]
+    fn a_prefix_is_identified_only_by_its_immediate_history_step() {
+        let mut text = ropey::Rope::from_str("甲");
+        let mut history = History::default();
+        let prefix = Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "文首\n".into(),
+            }],
+            Selection::point(1),
+            Selection::point(4),
+            EditKind::Prefix,
+        );
+        prefix.apply(&mut text);
+        history.push(prefix.clone());
+        assert_eq!(history.prefix_change(false).unwrap().inserted, "文首\n");
+        assert!(!history.keeps_selection(false));
+        assert!(history.prefix_change(true).is_none());
+        history.undo(&mut text).unwrap();
+        assert!(history.prefix_change(false).is_none());
+        assert_eq!(history.prefix_change(true).unwrap().inserted, "文首\n");
+        // 分叉后将相同内容当成普通输入，不能继承另一条历史的属性身份。
+        let mut manual = prefix;
+        manual.kind = EditKind::Other;
+        manual.apply(&mut text);
+        history.push(manual);
+        assert!(history.prefix_change(false).is_none());
+        assert!(history.prefix_change(true).is_none());
     }
 
     #[test]

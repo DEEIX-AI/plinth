@@ -4,6 +4,8 @@ use super::*;
 use crate::app::workspace::templates::TemplateEntry;
 use plinth_core::Selection;
 
+mod fields;
+
 fn setup(app: &mut App) {
     app.window.focused = true;
     app.config.ui_animations = Some(false);

@@ -39,6 +39,14 @@ fn prefix_len(rope: &Rope, start: usize) -> Option<usize> {
 }
 
 impl HeadingDraft {
+    pub(super) fn shift(&mut self, map: &plinth_richtext::ByteChangeMap) -> bool {
+        let Some(at) = map.map_suffix(plinth_richtext::ByteOffset(self.start)) else {
+            return false;
+        };
+        self.start = at.0;
+        true
+    }
+
     // 相同的屏幕文字可能藏着不同的候选记录。下一次退格、拆行或撤销能让它再次生效。
     #[cfg(test)]
     pub(super) fn record(self, doc: &Document) -> Option<(usize, u64, u64)> {

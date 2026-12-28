@@ -4,6 +4,8 @@ use super::{App, heading_draft::HeadingDraft, live_edit::QuoteGap, task_draft::T
 use plinth_editor::{Command, DocumentId};
 use plinth_richtext::lifecycle::{Change, EditPoint, HistoryMarks};
 
+mod prefix;
+
 type Point = EditPoint<DocumentId>;
 
 /// The open writing gesture belongs to this view. Undo identities can live
@@ -227,6 +229,8 @@ pub(in crate::app) struct BeforeCommit {
 enum CommitEffect {
     // 原地勾选及其撤销、重做不把输入焦点移到框上，也不触发正文跟随。
     InPlace,
+    // 属性与正文分开编辑。只映射这次实际改变的前缀，不重放正文手势。
+    Prefix(prefix::Prefix),
     AtCaret {
         follow: super::FollowFrom,
         heading: Option<HeadingDraft>,
@@ -321,6 +325,16 @@ impl App {
         &mut self,
         command: &Command,
     ) -> Option<BeforeCommit> {
+        let history = HistoryStep::for_command(Some(command));
+        if history != HistoryStep::Edit
+            && let Some(change) = self
+                .editor
+                .active()?
+                .history
+                .prefix_change(history == HistoryStep::Redo)
+        {
+            return self.before_prefix(change, history);
+        }
         self.before_caret_commit(Some(command), Generated::None)
     }
 
@@ -381,6 +395,10 @@ impl App {
         #[cfg(test)]
         {
             self.preview.markdown.editing.settlements.commits += 1;
+        }
+        if let CommitEffect::Prefix(map) = before.effect {
+            self.after_prefix(before.point, now, before.history, map);
+            return;
         }
         let CommitEffect::AtCaret {
             follow,

@@ -19,6 +19,17 @@ pub(super) enum TaskDraft {
 }
 
 impl TaskDraft {
+    pub(super) fn shifted(self, map: &plinth_richtext::ByteChangeMap) -> Option<Self> {
+        let at = |offset| {
+            map.map_suffix(plinth_richtext::ByteOffset(offset))
+                .map(|x| x.0)
+        };
+        Some(match self {
+            Self::Pending(start) => Self::Pending(at(start)?),
+            Self::Confirmed(start) => Self::Confirmed(at(start)?),
+        })
+    }
+
     /// An explicit click on this checkbox ends its shorthand. Checking
     /// a different task does not change what Backspace here will do.
     pub(super) fn unchanged(self, doc: &plinth_editor::Document, previous: u64) -> bool {

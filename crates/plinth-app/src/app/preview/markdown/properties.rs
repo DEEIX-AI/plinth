@@ -1201,13 +1201,16 @@ impl App {
         span: std::ops::Range<usize>,
         replacement: String,
     ) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
         let Some(rope) = doc.text().rope() else {
             return false;
         };
         if !span.is_empty() || !replacement.is_empty() {
+            if rope.get_byte_slice(span.clone()).is_none() {
+                return false;
+            }
             let range = rope.byte_to_char(span.start)..rope.byte_to_char(span.end);
             let lines = rope.len_lines();
             let Ok(mut tx) = doc.literal_replacement(range.clone(), &replacement) else {
@@ -1222,11 +1225,25 @@ impl App {
                     end + pos.saturating_sub(range.end)
                 }
             };
-            tx.after = plinth_core::Selection::new(map(tx.before.anchor), map(tx.before.head));
+            let selection =
+                |s: plinth_core::Selection| plinth_core::Selection::new(map(s.anchor), map(s.head));
+            tx.kind = plinth_core::EditKind::Prefix;
+            tx.after = selection(tx.before);
+            tx.extra_before = doc.extra_selections().to_vec();
+            tx.extra_after = tx.extra_before.iter().copied().map(selection).collect();
+            let before = tx
+                .changes
+                .first()
+                .and_then(|change| self.before_property_patch(change));
+            let Some(doc) = self.editor.active_mut() else {
+                return false;
+            };
             if doc.apply_planned_edit([tx], []).is_err() {
                 return false;
             }
-            if doc.text().rope().is_some_and(|r| r.len_lines() != lines) {
+            let relayout = doc.text().rope().is_some_and(|r| r.len_lines() != lines);
+            self.after_markdown_commit(before);
+            if relayout {
                 self.relayout();
             }
             self.reset_blink();

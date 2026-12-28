@@ -20,7 +20,56 @@ pub enum GeneratedBoundary {
 #[derive(Debug, Clone)]
 pub(super) struct Recorded {
     origin: u64,
+    // 只有属性单独改动时才累积偏移。生成事务和它的原始范围保持不变。
+    shift: isize,
     boundary: GeneratedBoundary,
+}
+
+impl Recorded {
+    fn range(&self) -> Option<CharRange> {
+        let (GeneratedBoundary::Paragraph(range) | GeneratedBoundary::Child(range)) =
+            &self.boundary;
+        Some(
+            CharOffset(range.start.0.checked_add_signed(self.shift)?)
+                ..CharOffset(range.end.0.checked_add_signed(self.shift)?),
+        )
+    }
+
+    fn carry(&mut self, tx: &plinth_core::Transaction) -> bool {
+        use plinth_core::EditKind;
+        let Some(range) = self.range() else {
+            return false;
+        };
+        match tx.kind {
+            EditKind::InPlace => {
+                tx.before == tx.after
+                    && !tx.changes.is_empty()
+                    && tx.changes.iter().all(|change| {
+                        !range.contains(&CharOffset(change.start))
+                            && matches!(
+                                (change.removed.as_str(), change.inserted.as_str()),
+                                (" ", "x" | "X") | ("x" | "X", " ")
+                            )
+                    })
+            }
+            EditKind::Prefix => {
+                let [change] = tx.changes.as_slice() else {
+                    return false;
+                };
+                let old = change.removed.chars().count();
+                if change.start.saturating_add(old) > range.start.0 {
+                    return false;
+                }
+                let delta = change.inserted.chars().count() as isize - old as isize;
+                let Some(shift) = self.shift.checked_add(delta) else {
+                    return false;
+                };
+                self.shift = shift;
+                true
+            }
+            EditKind::Other | EditKind::Typing => false,
+        }
+    }
 }
 
 impl<D: Copy + Eq> LiveState<D> {
@@ -35,6 +84,7 @@ impl<D: Copy + Eq> LiveState<D> {
     ) {
         let record = Recorded {
             origin: point.history,
+            shift: 0,
             boundary,
         };
         if previous < point.history && self.activate_boundary(point, history, &record) {
@@ -51,7 +101,7 @@ impl<D: Copy + Eq> LiveState<D> {
         }
     }
 
-    /// 在别处勾选时，保留当前位置的空段或空子项。历史往返只读原记录。
+    /// 在别处勾选或编辑属性时，保留当前位置的空段或空子项。历史往返只读原记录。
     pub fn keep_boundary_in_place(
         &mut self,
         before: EditPoint<D>,
@@ -60,7 +110,6 @@ impl<D: Copy + Eq> LiveState<D> {
         new_edit: bool,
     ) {
         if before.document != now.document
-            || before.selection != now.selection
             || before.virtual_tail
             || now.virtual_tail
             || before.revision == now.revision
@@ -71,38 +120,31 @@ impl<D: Copy + Eq> LiveState<D> {
         {
             return;
         }
-        let Some(record) = self.boundaries.at(before.document, before.history).cloned() else {
+        let Some(mut record) = self.boundaries.at(before.document, before.history).cloned() else {
             return;
         };
         if !new_edit {
             if let Some(target) = self.boundaries.at(now.document, now.history)
                 && target.origin == record.origin
             {
-                self.activate_boundary(now, history, &record);
+                let target = target.clone();
+                self.activate_boundary(now, history, &target);
             }
             return;
         }
         let Some(tx) = history.direct_transaction_from(before.history) else {
             return;
         };
-        let (GeneratedBoundary::Paragraph(range) | GeneratedBoundary::Child(range)) =
-            &record.boundary;
-        if now.history > before.history
-            && tx.kind == plinth_core::EditKind::InPlace
-            && tx.before == before.selection
-            && tx.after == now.selection
-            && tx.extra_before.is_empty()
-            && tx.extra_after.is_empty()
-            && !tx.changes.is_empty()
-            && tx.changes.iter().all(|change| {
-                !range.contains(&CharOffset(change.start))
-                    && matches!(
-                        (change.removed.as_str(), change.inserted.as_str()),
-                        (" ", "x" | "X") | ("x" | "X", " ")
-                    )
-            })
-            && self.activate_boundary(now, history, &record)
+        if now.history <= before.history
+            || tx.before != before.selection
+            || tx.after != now.selection
+            || !tx.extra_before.is_empty()
+            || !tx.extra_after.is_empty()
+            || !record.carry(tx)
         {
+            return;
+        }
+        if self.activate_boundary(now, history, &record) {
             self.boundaries
                 .record(now.document, before.history, now.history, record);
         }
@@ -139,7 +181,8 @@ impl<D: Copy + Eq> LiveState<D> {
         if history.version() != point.history
             || point.virtual_tail
             || !point.selection.is_empty()
-            || tx.after != point.selection
+            || !tx.after.is_empty()
+            || tx.after.head.checked_add_signed(record.shift) != Some(point.selection.head)
             || !tx.before.is_empty()
             || !tx.extra_before.is_empty()
             || !tx.extra_after.is_empty()
@@ -151,16 +194,23 @@ impl<D: Copy + Eq> LiveState<D> {
         {
             return false;
         }
+        let (Some(range), Some(restore)) = (
+            record.range(),
+            tx.before.head.checked_add_signed(record.shift),
+        ) else {
+            return false;
+        };
+        let restore = plinth_core::Selection::point(restore);
         match boundary {
             GeneratedBoundary::Paragraph(_) if change.removed.is_empty() => {
                 self.remember_empty(
                     point.document,
                     point.revision,
                     ParagraphRetraction {
-                        inserted: range.clone(),
-                        restore: tx.before,
+                        inserted: range,
+                        restore,
                     },
-                    tx.after.head,
+                    point.selection.head,
                 );
             }
             GeneratedBoundary::Child(_)
@@ -169,11 +219,11 @@ impl<D: Copy + Eq> LiveState<D> {
                 self.remember_nested_empty(
                     point.document,
                     point.revision,
-                    tx.after,
+                    point.selection,
                     Box::new(EditPlan {
-                        replace: CharOffset::raw_range(range),
+                        replace: CharOffset::raw_range(&range),
                         insert: change.removed.clone(),
-                        selection: tx.before,
+                        selection: restore,
                         paste: false,
                         slide: false,
                     }),
@@ -324,6 +374,60 @@ mod tests {
             assert_eq!(active(&live, point), expect, "{start} / {mark} / {skipped}");
             live.restore_boundary(point, &h);
             assert_eq!(active(&live, point), expect);
+        }
+    }
+
+    #[test]
+    fn a_prefix_must_not_intersect_the_generated_gap_or_steal_the_caret() {
+        for (kind, at, caret, expected) in [
+            (EditKind::Prefix, 0, 7, true),
+            (EditKind::Other, 0, 7, false),
+            (EditKind::Prefix, 3, 7, false),
+            (EditKind::Prefix, 0, 6, false),
+        ] {
+            let mut history = History::default();
+            let mut text = Rope::from_str("甲乙");
+            let mut live = LiveState::default();
+            let before = insert(&mut history, &mut text, "\n\n");
+            live.record_boundary(
+                0,
+                before,
+                &history,
+                GeneratedBoundary::Paragraph(CharOffset::range(2..4)),
+            );
+            let selection = Selection::point(caret);
+            let tx = Transaction::new(
+                vec![Change {
+                    start: at,
+                    removed: String::new(),
+                    inserted: "新值\n".into(),
+                }],
+                before.selection,
+                selection,
+                kind,
+            );
+            tx.apply(&mut text);
+            history.push(tx);
+            let after = Point {
+                history: history.version(),
+                revision: before.revision + 1,
+                selection,
+                ..before
+            };
+            live.keep_boundary_in_place(before, after, &history, true);
+            assert_eq!(active(&live, after), expected);
+            if expected {
+                let gap = live
+                    .matching_empty_paragraph(
+                        after.document,
+                        after.revision,
+                        after.selection,
+                        false,
+                    )
+                    .unwrap();
+                assert_eq!(gap.inserted, CharOffset::range(5..7));
+                assert_eq!(gap.restore, Selection::point(5));
+            }
         }
     }
 

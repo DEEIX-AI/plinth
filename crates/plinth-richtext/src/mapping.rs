@@ -312,6 +312,13 @@ impl<U: CoordUnit> ChangeMap<U> {
         }
     }
 
+    /// 已知正文整体在这次替换之后。接壤处属于正文，落在被改写部分的锚点失效。
+    /// 这里只移动由编辑器持有的位置，不用于验证旧画面的点击。
+    pub fn map_suffix(&self, pos: U) -> Option<U> {
+        (pos.offset() >= self.start.offset().checked_add(self.old_len)?)
+            .then(|| self.map_pos(pos, Assoc::After))
+    }
+
     // A visible hit is weaker evidence than an editor-owned anchor. Neither
     // edge of a replacement identifies a unique old glyph after the edit.
     fn map_untouched(&self, range: Range<U>) -> Option<Range<U>> {
@@ -1684,6 +1691,20 @@ mod tests {
         let deleted = ChangeSeq::from_byte_changes(vec![(2, 4, 0)]);
         assert!(!deleted.was_untouched(b(2..2)));
         assert_eq!(deleted.map_untouched(b(7..7)), Some(b(3..3)));
+    }
+
+    #[test]
+    fn a_body_anchor_must_belong_to_the_unchanged_suffix() {
+        let chars = ChangeMap::single(CharOffset(2), 1, 4);
+        assert_eq!(chars.map_suffix(CharOffset(1)), None);
+        assert_eq!(chars.map_suffix(CharOffset(2)), None);
+        assert_eq!(chars.map_suffix(CharOffset(3)), Some(CharOffset(6)));
+        let bytes = ChangeMap::single(ByteOffset(2), 3, 0);
+        assert_eq!(bytes.map_suffix(ByteOffset(4)), None);
+        assert_eq!(bytes.map_suffix(ByteOffset(5)), Some(ByteOffset(2)));
+        let add = ChangeMap::single(ByteOffset(0), 0, 6);
+        assert_eq!(add.map_suffix(ByteOffset(0)), Some(ByteOffset(6)));
+        assert!(add.map_untouched(ByteOffset::range(0..3)).is_none());
     }
 
     #[test]

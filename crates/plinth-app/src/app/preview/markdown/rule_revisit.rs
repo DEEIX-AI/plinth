@@ -358,9 +358,29 @@ impl Revisit {
         }
     }
 
-    /// The only in-place edit is a same-width task check, including its
-    /// history traversal. A task marker cannot overlap a top-level divider.
-    /// Never promote a matching plain selection to an object here.
+    // 旧画面中的 parsed_start、gap_before 仍属于解析时的坐标，只有当前原文随前缀移动。
+    pub(super) fn shift(
+        &mut self,
+        bytes: &plinth_richtext::ByteChangeMap,
+        chars: &plinth_richtext::CharChangeMap,
+    ) {
+        let (Phase::Selected(rule) | Phase::Away(rule)) = &mut self.phase else {
+            return;
+        };
+        let (Some(start), Some(anchor), Some(head)) = (
+            bytes.map_suffix(ByteOffset(rule.bytes.start)),
+            chars.map_suffix(CharOffset(rule.selection.anchor)),
+            chars.map_suffix(CharOffset(rule.selection.head)),
+        ) else {
+            self.reset_view();
+            return;
+        };
+        rule.bytes = start.0..start.0 + rule.bytes.len();
+        rule.selection = Selection::new(anchor.0, head.0);
+    }
+
+    /// Only keep an existing object on the same source selection, after
+    /// projecting a prefix edit if needed. Never promote plain text here.
     pub(super) fn keep_selection(&mut self, doc: &plinth_editor::Document, previous: u64) {
         let rule = match &mut self.phase {
             Phase::Selected(rule) if rule.selection == doc.selection => rule,

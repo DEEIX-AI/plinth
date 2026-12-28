@@ -831,6 +831,38 @@ flowchart TD
 | 跨两个单元格插入带作者的模板 | 整笔拒绝，两格与作者字段均不改 | `template_cannot_overwrite_two_cells_and_change_the_header_on_failure` |
 | 有两个独立选区，插入只能放一个光标的模板 | 不丢第二个选区，属性也不改 | `a_template_with_one_cursor_must_not_drop_another_selection` |
 
+## FIELD 改完作者名再接着写
+
+文首改了一个字段，正文里的字没变。把作者从一个汉字改成两个汉字，正文光标的字符位置要加一，Markdown 记录的字节位置要加三。要移动的是已有记录，不能从相似的原文猜出一段新经历。
+
+```mermaid
+flowchart TD
+    A[写了一半的正文] --> B{这次实际改了什么}
+    B -->|未写入| A
+    B -->|正文也变了| C[按实际正文命令收尾]
+    B -->|只改文首属性| D[映射主选区和其他光标]
+    D --> E{之前在做什么}
+    E -->|标题或任务框| F[保留起草或确认阶段]
+    E -->|新空段或子项| G[只移动自动生成的那段范围]
+    E -->|分隔线或表格| H[仍然选中原来的对象或缺格]
+    F --> I[接着写或撤销属性]
+    G --> I
+    H --> I
+    I -->|已离开或已确认| J[不重新打开旧手势]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 正文保留反选和第二个光标，删除一个字段 | 全部位置按字符移动，撤销重做不丢主次和方向 | `editing_a_field_keeps_a_second_caret_and_both_directions` |
+| 标题写了一半，删字段再撤销和重做 | 显露井号的位置按 UTF-8 字节移动 | `editing_metadata_preserves_the_current_heading_draft` |
+| 刚确认任务框，改属性再退格 | 回到普通列表项，属性的修改保留 | `editing_metadata_preserves_task_stage_and_next_backspace` |
+| 待确认任务和已离开标题分别往返历史 | 任务仍等空格，已结束的标题不重新起草 | `a_prefix_edit_does_not_confirm_pending_tasks_or_reopen_old_headings` |
+| 在新空段、空子项或引用后改长中文属性值 | 还能准确退回、提升或退出，重做与直接操作一致 | `editing_a_longer_field_does_not_consume_a_paragraph_or_empty_child` |
+| 分别选中整线和相同的三个字符，再改属性 | 整线身份保留，普通选区不会变成整线 | `a_shifted_rule_is_still_a_rule_but_a_matching_text_selection_is_not` |
+| Tab 进入表格缺格，改属性，撤销重做再写字 | 选中的仍是原格，输入时才补分隔符 | `a_missing_cell_is_preserved_across_property_history_and_filled_only_on_input` |
+| 刚手写横线就改属性，撤销重做后退格 | 保留手写位置并退成两个短横线 | `a_typed_rule_keeps_its_own_height_after_changing_a_field` |
+| 井号在第一个字节，文首首次插入属性 | 井号和光标都随正文移动，撤销重做后接着写 | `adding_attributes_above_a_heading_moves_the_first_hash_even_at_byte_zero` |
+
 ## SELECT 选字、选块和修改跨段内容
 
 切换选择单位会改变下一键。按住 Shift 跨过段间分隔时，要保留最初的锚点。反向选区撤销后，光标端也要回到原来那边。拖选看起来覆盖整个符号，不自动取得对象命令。
