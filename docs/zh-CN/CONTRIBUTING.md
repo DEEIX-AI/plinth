@@ -94,6 +94,8 @@ cargo test --locked -p plinth-richtext --lib m1_11_repeated_enter_and_backspace_
 | Web 编辑器 | 改动共用模块或编译时嵌入的样文后，检查浏览器目标。 | 先运行 `rustup target add wasm32-unknown-unknown`，再运行 `cargo check --locked -p plinth-web --target wasm32-unknown-unknown` |
 | 性能 | 固定设备和样本，记录刷新率、构建方式与操作顺序，在同一台机器上复测。 | `cargo xtask bench` · [测量方法](../../release/README.md#writing-performance) |
 
+写作模板按[作者指南](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md)打包，用兼容的桌面构建试装 ZIP。分别从 F1 和可选的右侧栏验证插入与撤销。切换笔记后，旧命令不应误写新笔记。停用扩展后，命令应消失，已插入的内容应保留。发行包不得包含示例 ID、测试目录或其他 ZIP。
+
 在 macOS 和 Linux 上，`cargo xtask test` 根据相对 HEAD 的改动选择相关包和下游依赖。提交后可用 `cargo xtask test --base HEAD^` 检查最近一次提交。Unix 本地套接字有路径长度限制，测试时尽量使用较短的临时目录。
 
 <details>
