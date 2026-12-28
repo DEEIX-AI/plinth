@@ -55,6 +55,7 @@ pub enum SidebarHover {
     NotebookNav(workspace::notebook::SidebarTarget),
     Outline(OutlineTarget),
     Panel(PanelButton),
+    PluginPanel(crate::app::hits::PanelHit),
     Result(usize),
     RowAction(usize, RowAction),
 }

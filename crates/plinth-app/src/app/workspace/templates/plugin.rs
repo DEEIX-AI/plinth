@@ -19,7 +19,7 @@ pub(crate) struct PluginTemplateTarget {
 
 impl App {
     // The picker can be opened before any templates are registered.
-    pub(in crate::app) fn plugin_template_target(&self) -> Option<PluginTemplateTarget> {
+    pub(crate) fn plugin_template_target(&self) -> Option<PluginTemplateTarget> {
         let doc = self.editor.active()?;
         Some(PluginTemplateTarget {
             pane: self.editor.panes.focused,
@@ -30,7 +30,7 @@ impl App {
         })
     }
 
-    pub(in crate::app) fn can_insert_plugin_template(&self) -> bool {
+    pub(crate) fn can_insert_plugin_template(&self) -> bool {
         let Ok(doc) = self.template_insert_target() else {
             return false;
         };

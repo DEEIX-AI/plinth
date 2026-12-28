@@ -16,6 +16,8 @@ pub struct Preview {
     pub to: Option<String>,
     /// Localized insert commands provided by the incoming package.
     pub templates: Vec<String>,
+    /// Localized sidebar panel titles provided by the incoming package.
+    pub panels: Vec<String>,
 }
 
 /// Dropping a pending change discards its private staging folder.
@@ -124,6 +126,7 @@ impl Change {
                     .into_iter()
                     .map(|t| t.title)
                     .collect(),
+                panels: pkg.manifest.panels.into_iter().map(|p| p.title).collect(),
             },
         })
     }
@@ -146,6 +149,7 @@ impl Change {
                 from: Some(field(&header, "version")),
                 to: None,
                 templates: Vec::new(),
+                panels: Vec::new(),
             },
         })
     }

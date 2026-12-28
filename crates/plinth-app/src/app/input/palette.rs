@@ -1,7 +1,7 @@
 //! 命令面板（`⇧⌘P`）。
 //!
 //! 命令面板与快速打开共用同一张卡片：输入框以 `>` 开头时列出命令，否则进入快速搜索。
-//! 内置命令和快捷键来自键位表，模板命令来自当前窗口启用的扩展。本模块同时提供符号等专用列表使用的匹配函数
+//! 内置命令和快捷键来自键位表，模板与面板命令来自当前窗口启用的扩展。本模块同时提供符号等专用列表使用的匹配函数
 //! [`needle`] 和 [`rate`]。
 
 use super::*;
@@ -15,6 +15,16 @@ mod tests;
 pub(crate) enum PaletteCommand {
     BuiltIn(Action),
     Template(Box<PluginTemplate>),
+    Panel(Box<PanelCommand>),
+}
+
+/// 只缓存打开面板所需的信息，避免每次搜索都复制面板中的动作列表。
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PanelCommand {
+    pub(crate) plugin_id: String,
+    pub(crate) id: String,
+    plugin_name: String,
+    pub(crate) title: String,
 }
 
 impl PaletteCommand {
@@ -22,20 +32,29 @@ impl PaletteCommand {
         match (self, other) {
             (Self::BuiltIn(a), Self::BuiltIn(b)) => a == b,
             (Self::Template(a), Self::Template(b)) => a.plugin_id == b.plugin_id && a.id == b.id,
+            (Self::Panel(a), Self::Panel(b)) => a.plugin_id == b.plugin_id && a.id == b.id,
             _ => false,
         }
     }
 
-    fn rank(&self, query: &mut plinth_editor::QuickQuery) -> Option<plinth_editor::MatchRank> {
+    /// 搜索和绘制共用扩展命令的标题、来源名称和 ID。
+    pub(crate) fn plugin_label(&self) -> Option<(&str, &str, &str)> {
         match self {
-            Self::BuiltIn(action) => action_rank(query, *action),
-            Self::Template(template) => {
-                [&template.title, &template.plugin_name, &template.plugin_id]
-                    .into_iter()
-                    .filter_map(|name| query.score(name))
-                    .min()
-            }
+            Self::BuiltIn(_) => None,
+            Self::Template(t) => Some((&t.title, &t.plugin_name, &t.plugin_id)),
+            Self::Panel(p) => Some((&p.title, &p.plugin_name, &p.plugin_id)),
         }
+    }
+
+    fn rank(&self, query: &mut plinth_editor::QuickQuery) -> Option<plinth_editor::MatchRank> {
+        if let Self::BuiltIn(action) = self {
+            return action_rank(query, *action);
+        }
+        let (title, name, id) = self.plugin_label()?;
+        [title, name, id]
+            .into_iter()
+            .filter_map(|s| query.score(s))
+            .min()
     }
 }
 
@@ -204,6 +223,14 @@ impl App {
                         .map(|t| PaletteCommand::Template(Box::new(t))),
                 );
             }
+            commands.extend(self.plugin_panels().iter().map(|panel| {
+                PaletteCommand::Panel(Box::new(PanelCommand {
+                    plugin_id: panel.plugin_id.clone(),
+                    id: panel.id.clone(),
+                    plugin_name: panel.plugin_name.clone(),
+                    title: plinth_i18n::t!("plugin-panel-open", title = panel.title.as_str()),
+                }))
+            }));
             self.overlays.picker.commands = commands;
         }
         let picker = &self.overlays.picker;
@@ -214,6 +241,7 @@ impl App {
         hits.retain(|&i| match &picker.commands[i] {
             PaletteCommand::BuiltIn(action) => self.action_available(*action),
             PaletteCommand::Template(_) => show_templates,
+            PaletteCommand::Panel(_) => self.can_open_plugin_panel(),
         });
         let show_recent = query.trim().is_empty();
         self.overlays.picker.recent = 0;
@@ -237,7 +265,7 @@ impl App {
         picker.commands.get(*picker.hits.get(row)?)
     }
 
-    /// 重载不会把用户选中的模板或危险命令换成另一条同名、同位置的命令。
+    /// 重载不会把用户选中的命令换成另一条同名、同位置的命令。
     pub(in crate::app) fn refresh_plugin_commands(&mut self) {
         if !self.overlays.picker.open || !self.picker_lists_commands() {
             return;
@@ -301,6 +329,12 @@ impl App {
                 }
                 self.close_picker();
                 self.run_plugin_template(&template);
+            }
+            Some(PaletteCommand::Panel(command)) => {
+                if !self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty() {
+                    return;
+                }
+                self.open_plugin_panel(&command.plugin_id, &command.id);
             }
             None => {}
         }

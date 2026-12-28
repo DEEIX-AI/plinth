@@ -301,7 +301,7 @@ fn template_commands_are_bounded_and_declarative() {
         String::new(),
         format!("{one},{one}"),
         one.replace("record", "other.record"),
-        one.replace("Interview", &"文".repeat(MAX_TEMPLATE_TITLE + 1)),
+        one.replace("Interview", &"文".repeat(MAX_TITLE + 1)),
         one.replace("Interview", "  "),
         one.replace("a.md", "../secret.md"),
         one.replace("a.md", "/tmp/secret.md"),
@@ -316,4 +316,73 @@ fn template_commands_are_bounded_and_declarative() {
         .collect::<Vec<_>>();
     assert!(check(&many[..MAX_TEMPLATES].join(",")).is_empty());
     assert!(check(&many.join(",")).iter().any(|p| p.error));
+}
+
+const PANEL_MANIFEST: &str = r#"{
+    "id":"writer.notes","name":"Notes","version":"1.0.0",
+    "contributes":{
+        "panels":[{"id":"notes","title":"%title%","description":"%hint%","actions":["more","record"]}],
+        "templates":[{"id":"record","title":"Record","path":"a.md"},{"id":"more","title":"More","path":"b.md"}]
+    }
+}"#;
+
+#[test]
+fn panel_labels_follow_locales_without_changing_action_order_or_ids() {
+    let mut manifest = Plugin::parse(PANEL_MANIFEST).unwrap();
+    let mut tables = LocaleTables::default();
+    assert!(tables.insert(
+        "zh",
+        parse_locale_table(r#"{"title":"采访","hint":"插入模板"}"#).unwrap()
+    ));
+    manifest.apply_locale_tag(&tables, "zh-CN");
+    assert!(manifest.problems.is_empty());
+    let panel = &manifest.panels[0];
+    assert_eq!(panel.title, "采访");
+    assert_eq!(panel.description, "插入模板");
+    assert_eq!(panel.id, "notes");
+    assert_eq!(panel.actions, ["more", "record"]);
+
+    let mut manifest = Plugin::parse(PANEL_MANIFEST).unwrap();
+    assert!(tables.insert(
+        "en",
+        parse_locale_table(r#"{"title":"bad\nheader","hint":"bad\u202elabel"}"#).unwrap()
+    ));
+    manifest.apply_locale_tag(&tables, "en-US");
+    assert_eq!(manifest.problems.len(), 2);
+    assert_eq!(manifest.panels[0].title, "%title%");
+    assert_eq!(manifest.panels[0].description, "%hint%");
+}
+
+#[test]
+fn panels_only_reference_distinct_template_ids_in_the_same_package() {
+    let ids = r#"["more","record"]"#;
+    let bad_id = PANEL_MANIFEST.replace(ids, r#"["record","other.more"]"#);
+    let problems = authoring::check(&bad_id);
+    assert_eq!(problems.len(), 1);
+    let spot = &problems[0];
+    assert!(spot.error && spot.message.contains("other.more"));
+    assert_eq!(spot.start.line, 3);
+    let line = bad_id.lines().nth(spot.start.line).unwrap();
+    assert_eq!(&line[spot.start.column..spot.end.column], r#""other.more""#);
+    for bad in [
+        PANEL_MANIFEST.replace(ids, r#"["record","record"]"#),
+        PANEL_MANIFEST.replace(ids, r#"["missing"]"#),
+        PANEL_MANIFEST.replace(ids, r#"[{"command":"save"}]"#),
+        PANEL_MANIFEST.replace(ids, "[]"),
+        PANEL_MANIFEST.replace(ids, r#""record""#),
+        PANEL_MANIFEST.replace(r#""actions""#, r#""onClick":"save","actions""#),
+        PANEL_MANIFEST.replace(r#""actions""#, r#""command""#),
+        PANEL_MANIFEST.replace(r#""notes""#, r#""other.notes""#),
+        PANEL_MANIFEST.replace("%title%", " "),
+        PANEL_MANIFEST.replace("%title%", &"文".repeat(MAX_TITLE + 1)),
+        PANEL_MANIFEST.replace("%hint%", &"文".repeat(MAX_PANEL_DESCRIPTION + 1)),
+        PANEL_MANIFEST.replace("%hint%", r#"a\nb"#),
+        PANEL_MANIFEST.replace(
+            r#""panels":["#,
+            r#""panels":[{"id":"b","title":"B","actions":["record"]},"#,
+        ),
+    ] {
+        assert!(authoring::check(&bad).iter().any(|p| p.error), "{bad}");
+        assert!(Plugin::parse(&bad).unwrap().panels.is_empty());
+    }
 }

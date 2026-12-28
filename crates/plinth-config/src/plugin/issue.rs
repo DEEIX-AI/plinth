@@ -157,7 +157,7 @@ impl Report {
 fn entry_name(field: &str, item: &Json) -> Option<String> {
     let object = item.as_object()?;
     let key = match field {
-        "iconThemes" | "templates" => "id",
+        "iconThemes" | "templates" | "panels" => "id",
         "localizations" => "locale",
         _ => return None,
     };
@@ -253,6 +253,11 @@ pub(crate) enum Reason {
     TemplateCount,
     TemplateTitle,
     TemplatePath,
+    PanelCount,
+    PanelTitle,
+    PanelDescription,
+    PanelActions,
+    PanelTemplate(String),
 }
 
 fn format_path(steps: &[Step]) -> String {
@@ -389,11 +394,20 @@ impl Reason {
                 t!("plugin-unsupported-resource", field = "permissions")
             }
             Self::TemplateCount => t!("config-plugin-template-count", limit = super::MAX_TEMPLATES),
-            Self::TemplateTitle => t!(
-                "config-plugin-template-title",
-                limit = super::MAX_TEMPLATE_TITLE
-            ),
+            Self::TemplateTitle => t!("config-plugin-template-title", limit = super::MAX_TITLE),
             Self::TemplatePath => t!("config-plugin-template-path").to_owned(),
+            Self::PanelCount => t!("config-plugin-panel-count").to_owned(),
+            Self::PanelTitle => t!("config-plugin-panel-title", limit = super::MAX_TITLE),
+            Self::PanelDescription => t!(
+                "config-plugin-panel-description",
+                limit = super::MAX_PANEL_DESCRIPTION
+            ),
+            Self::PanelActions => t!("config-plugin-panel-actions", limit = super::MAX_TEMPLATES),
+            Self::PanelTemplate(id) => t!(
+                "config-plugin-panel-template",
+                key = key,
+                value = quoted(id)
+            ),
         }
     }
 }

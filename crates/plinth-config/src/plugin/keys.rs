@@ -21,6 +21,7 @@ pub const CONTRIBUTION_FIELDS: &[&str] = &[
     "styleOverlays",
     "iconThemes",
     "templates",
+    "panels",
     "localizations",
 ];
 

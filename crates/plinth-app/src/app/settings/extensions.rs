@@ -30,6 +30,7 @@ impl App {
             }
             self.extensions.deactivate();
             self.desktop_deactivate_extensions();
+            self.sync_plugin_panel();
             self.refresh_plugin_commands();
             self.theme.registry.set_extension_themes(Vec::new());
             self.theme.registry.set_style_overlays(Vec::new());
@@ -54,6 +55,7 @@ impl App {
         crate::macos::refresh_menu_titles();
         crate::refresh_cjk_language();
 
+        self.sync_plugin_panel();
         self.refresh_plugin_commands();
         self.theme
             .registry
@@ -84,6 +86,14 @@ impl App {
     }
 
     pub(in crate::app) fn run_plugin_template(&mut self, command: &PluginTemplate) {
+        self.apply_plugin_template(command, None);
+    }
+
+    pub(in crate::app) fn apply_plugin_template(
+        &mut self,
+        command: &PluginTemplate,
+        panel_action: Option<(&str, usize)>,
+    ) {
         if !self.extensions_enabled() || !self.can_insert_plugin_template() {
             self.notify(
                 NoticeKind::Error,
@@ -91,7 +101,7 @@ impl App {
             );
             return;
         }
-        match self.extensions.template_content(command) {
+        match self.extensions.template_content(command, panel_action) {
             Ok(content) => self.insert_plugin_template(&content),
             Err(error) => self.notify(NoticeKind::Error, error),
         }

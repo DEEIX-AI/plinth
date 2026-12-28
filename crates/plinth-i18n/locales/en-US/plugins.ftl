@@ -41,6 +41,11 @@ config-plugin-syntax = plugin.json isn’t valid JSONC at line { $line }, column
 config-plugin-template-count = Provide between 1 and { $limit } templates
 config-plugin-template-title = Use a one-line template title with 1 to { $limit } characters
 config-plugin-template-path = Use a relative path to a .md or .markdown file inside the package
+config-plugin-panel-count = Declare exactly one sidebar panel or omit panels
+config-plugin-panel-title = Use a one-line panel title with 1 to { $limit } characters
+config-plugin-panel-description = Use one line of plain text up to { $limit } characters for the panel description
+config-plugin-panel-actions = List between 1 and { $limit } template IDs from this extension
+config-plugin-panel-template = { $key } refers to template { $value }, which this extension does not declare
 config-plugin-the-entry = the entry
 config-plugin-type = { $key } must be { $expected }
 config-plugin-unknown-key = unknown key { $key } is ignored, expected one of { $values }
@@ -62,6 +67,9 @@ plugin-asset-themes = Color themes
 plugin-asset-style-overlays = Style overlays
 plugin-unsupported-resource = Unsupported in resource mode: { $field }.
 plugin-resource-mode = Install writing templates, themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
+plugin-panel-asset = Right sidebar panel
+plugin-panel-review = Adds { $title } to the right sidebar
+plugin-panel-open = Open { $title }
 plugin-template-count = { $count ->
     [one] One writing template
    *[other] { $count } writing templates

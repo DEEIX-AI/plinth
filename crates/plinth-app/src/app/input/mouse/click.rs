@@ -99,6 +99,27 @@ impl App {
             }
         }
 
+        // The sheet overlays panes and the terminal. Route its content before either can take focus.
+        if self.right_sidebar_present()
+            && self.layout.right_sidebar.contains(x, y)
+            && !self.settings.open
+            && !self.overlays.picker.open
+            && self.overlays.form_dialog.is_none()
+        {
+            match self.target_at(x, y) {
+                Target::PluginPanel(hit) => {
+                    if button == MouseButton::Left {
+                        self.click_plugin_panel(hit);
+                    }
+                    return;
+                }
+                Target::Blocked => return,
+                _ => {}
+            }
+        } else if self.focus == Focus::PluginPanel {
+            self.release_plugin_panel();
+        }
+
         // The card opens its own link, not whatever happens to sit behind it.
         if matches!(
             button,
@@ -421,6 +442,7 @@ impl App {
             Target::ProjectName => self.open_project_menu(),
             Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
+            Target::PluginPanel(hit) => self.click_plugin_panel(hit),
             Target::RightSidebarButton => self.toggle_right_sidebar(),
             Target::Json(target) => self.click_json(target, x, y),
             Target::Base(target) => self.click_base(target, x, y),

@@ -40,6 +40,7 @@ fn interview_zip_is_reviewed_and_inserted_via_palette_then_disabled() {
         review.contains("插入采访记录") && review.contains("插入追问"),
         "{review}"
     );
+    assert!(review.contains("采访写作包") && review.contains("右侧栏"));
     shoot(&mut app, "interview-install");
     approve(&mut app);
     assert_eq!(app.plugin_templates().len(), 2);
@@ -149,3 +150,5 @@ fn template_invocation_rechecks_the_package_and_other_windows_before_editing() {
     app.run_plugin_template(&command);
     assert_eq!(text(&app), saved);
 }
+
+mod panels;

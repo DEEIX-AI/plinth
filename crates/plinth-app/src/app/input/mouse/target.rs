@@ -56,6 +56,17 @@ impl App {
         });
     }
 
+    fn plugin_panel_target_at(&self, x: f32, y: f32) -> Target {
+        if self.right_sidebar_open() || self.panels.right_sidebar.peek {
+            self.hits
+                .panel
+                .at(x, y)
+                .map_or(Target::Blocked, Target::PluginPanel)
+        } else {
+            Target::Blocked
+        }
+    }
+
     // 移出又进入可能发生在下一帧之前，此时上一帧的操作按钮已失效。
     fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
         self.hits
@@ -163,7 +174,7 @@ impl App {
             && l.right_sidebar.x < l.window.right()
             && l.right_sidebar.contains(x, y)
         {
-            return Target::Blocked;
+            return self.plugin_panel_target_at(x, y);
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
@@ -210,7 +221,7 @@ impl App {
             if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
                 return Target::TitleBar;
             }
-            return Target::Blocked;
+            return self.plugin_panel_target_at(x, y);
         }
         if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
             self.hits.sidebar_header.at(x, y)
@@ -752,6 +763,7 @@ pub(super) enum Target {
     AppMenuButton,
     SidebarButton,
     RightSidebarButton,
+    PluginPanel(crate::app::hits::PanelHit),
     WorkspaceHistory(crate::app::HistoryStep),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),

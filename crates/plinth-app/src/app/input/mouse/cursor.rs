@@ -65,6 +65,7 @@ impl App {
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::PluginPanel(hit) => Hover::Sidebar(SidebarHover::PluginPanel(hit)),
             Target::RightSidebarButton => Hover::Chrome(ChromeHover::RightSidebarButton),
             Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
             Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
@@ -492,6 +493,7 @@ impl App {
                     Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
                 ))
                 | Hover::Sidebar(SidebarHover::TreeRowAction(..))
+                | Hover::Sidebar(SidebarHover::PluginPanel(_))
                 | Hover::Sidebar(SidebarHover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 ))

@@ -91,6 +91,7 @@ impl ExtensionRegistry {
 
     fn register_assets(&mut self, package: Package) {
         let manifest = package.manifest;
+        let start = self.templates.len();
         self.templates
             .extend(manifest.templates.into_iter().map(|item| PluginTemplate {
                 plugin_id: manifest.id.clone(),
@@ -100,6 +101,29 @@ impl ExtensionRegistry {
                 title: item.title,
                 path: item.path,
             }));
+        for panel in manifest.panels {
+            // Package validation guarantees unique references. Resolve only inside this package.
+            let actions = panel
+                .actions
+                .iter()
+                .map(|id| {
+                    self.templates[start..]
+                        .iter()
+                        .find(|t| &t.id == id)
+                        .cloned()
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(actions) = actions {
+                self.panels.push(PluginPanel {
+                    plugin_id: manifest.id.clone(),
+                    plugin_name: manifest.name.clone(),
+                    id: panel.id,
+                    title: panel.title,
+                    description: panel.description,
+                    actions,
+                });
+            }
+        }
         self.theme_sources.extend(package.theme_sources);
         self.themes.extend(package.themes.into_iter().map(Arc::new));
         self.style_overlays.extend(package.style_overlays);
@@ -132,6 +156,12 @@ fn describe(entry: &mut ExtensionEntry, package: &Package) {
             "plugin-template-count",
             count = manifest.templates.len()
         ));
+    }
+    if !manifest.panels.is_empty() {
+        entry.description.push_str(" · ");
+        entry
+            .description
+            .push_str(plinth_i18n::t!("plugin-panel-asset"));
     }
     for (loc, coverage) in &package.localizations {
         if !entry.description.is_empty() {

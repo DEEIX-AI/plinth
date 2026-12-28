@@ -160,6 +160,15 @@ impl App {
             return;
         }
 
+        if self.focus == Focus::PluginPanel
+            && !cmd
+            && !m.alt_key()
+            && !m.control_key()
+            && self.plugin_panel_key(&event.logical_key, event.repeat)
+        {
+            return;
+        }
+
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
             return;
@@ -268,6 +277,7 @@ impl App {
             | Focus::GlobalInclude
             | Focus::GlobalExclude => self.on_key_panel_field(event, base, cmd),
             Focus::Results => self.on_key_results(event),
+            Focus::PluginPanel => {}
             Focus::Outline => self.outline_key(&event.logical_key),
             Focus::Terminal => {
                 if let Some(raw) = raw_terminal {

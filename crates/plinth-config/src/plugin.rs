@@ -23,7 +23,8 @@ pub use locales::{
 pub use platforms::{Platform, Platforms};
 
 const MAX_TEMPLATES: usize = 256;
-const MAX_TEMPLATE_TITLE: usize = 80;
+const MAX_TITLE: usize = 80;
+const MAX_PANEL_DESCRIPTION: usize = 240;
 
 /// An insertion command backed by one Markdown file in the extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +35,19 @@ pub struct Template {
     pub title: String,
     /// Markdown file relative to the package root.
     pub path: PathBuf,
+}
+
+/// A native sidebar panel backed by this extension's insertion commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    /// Stable panel ID scoped to this extension.
+    pub id: String,
+    /// Localizable header.
+    pub title: String,
+    /// Optional, localizable plain text.
+    pub description: String,
+    /// Local template IDs in display order.
+    pub actions: Vec<String>,
 }
 
 /// 文件图标主题。资源清单相对于包根目录，标识仅在当前包内唯一。
@@ -79,6 +93,8 @@ pub struct Plugin {
     pub icon_themes: Vec<IconTheme>,
     /// Markdown 模板及对应的插入命令。
     pub templates: Vec<Template>,
+    /// 原生右侧栏面板及其引用的包内模板。
+    pub panels: Vec<Panel>,
     /// Plinth 界面语言包。
     pub localizations: Vec<Localization>,
     /// 被忽略的清单项及其原因。
@@ -187,6 +203,7 @@ impl Plugin {
             style_overlays: Vec::new(),
             icon_themes: Vec::new(),
             templates: Vec::new(),
+            panels: Vec::new(),
             localizations: Vec::new(),
             problems: Vec::new(),
         };
@@ -223,6 +240,7 @@ impl Plugin {
             Ok(IconTheme { id, label, path })
         });
         self.templates = templates(contributes, report);
+        self.panels = panels(contributes, &self.templates, report);
         let mut locales_seen = BTreeSet::new();
         self.localizations = items(contributes, "localizations", report, |item, notes| {
             notes.extend(unknown_keys(item, &["locale", "name", "dir"]));
@@ -273,7 +291,7 @@ fn templates(contributes: &Json, report: &mut Report) -> Vec<Template> {
         }
         let id = local_id(item)?;
         let title = text_field(item, "title")?;
-        if !valid_template_title(&title) {
+        if !valid_label(&title, MAX_TITLE) {
             return Err(Issue::from(Reason::TemplateTitle).at("title"));
         }
         let raw = text_field(item, "path")?;
@@ -287,9 +305,67 @@ fn templates(contributes: &Json, report: &mut Report) -> Vec<Template> {
     })
 }
 
-fn valid_template_title(title: &str) -> bool {
-    title.chars().count() <= MAX_TEMPLATE_TITLE
-        && !title.chars().any(|c| {
+fn panels(contributes: &Json, templates: &[Template], report: &mut Report) -> Vec<Panel> {
+    if let Some(entries) = contributes.get("panels").and_then(Json::as_array)
+        && entries.len() != 1
+    {
+        let issue = Issue::from(Reason::PanelCount).at("panels");
+        report.top(issue.at("contributes"), true);
+        return Vec::new();
+    }
+    items(contributes, "panels", report, |item, _| {
+        if let Some(issue) = unknown_keys(item, &["id", "title", "description", "actions"])
+            .into_iter()
+            .next()
+        {
+            return Err(issue);
+        }
+        let id = local_id(item)?;
+        let title = text_field(item, "title")?;
+        if !valid_label(&title, MAX_TITLE) {
+            return Err(Issue::from(Reason::PanelTitle).at("title"));
+        }
+        let description = optional_string(item, "description")?;
+        if !valid_label(&description, MAX_PANEL_DESCRIPTION) {
+            return Err(Issue::from(Reason::PanelDescription).at("description"));
+        }
+        let actions = panel_actions(item, templates).map_err(|issue| issue.at("actions"))?;
+        Ok(Panel {
+            id,
+            title,
+            description,
+            actions,
+        })
+    })
+}
+
+fn panel_actions(item: &Json, templates: &[Template]) -> Result<Vec<String>, Issue> {
+    let values = item
+        .get("actions")
+        .and_then(Json::as_array)
+        .filter(|items| (1..=MAX_TEMPLATES).contains(&items.len()))
+        .ok_or(Reason::PanelActions)?;
+    let mut seen = BTreeSet::new();
+    let mut actions = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        let Some(id) = value.as_str() else {
+            return Err(Issue::from(Reason::Type(Expected::Text)).index(index));
+        };
+        // Only template IDs already validated in this package can become actions.
+        if !templates.iter().any(|template| template.id == id) {
+            return Err(Issue::from(Reason::PanelTemplate(id.to_owned())).index(index));
+        }
+        if !seen.insert(id) {
+            return Err(Issue::from(Reason::Duplicate(id.to_owned())).index(index));
+        }
+        actions.push(id.to_owned());
+    }
+    Ok(actions)
+}
+
+fn valid_label(text: &str, limit: usize) -> bool {
+    text.chars().count() <= limit
+        && !text.chars().any(|c| {
             c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
 }

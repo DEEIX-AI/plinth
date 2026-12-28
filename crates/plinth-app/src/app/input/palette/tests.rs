@@ -35,7 +35,7 @@ fn find(app: &mut App, query: &str) {
 fn template_at(app: &App, i: usize) -> Option<(&str, &str)> {
     match app.palette_command(i)? {
         PaletteCommand::Template(t) => Some((&t.plugin_id, &t.id)),
-        PaletteCommand::BuiltIn(_) => None,
+        PaletteCommand::BuiltIn(_) | PaletteCommand::Panel(_) => None,
     }
 }
 
@@ -90,9 +90,13 @@ fn palette_templates_respect_composition_and_the_original_document_selection() {
     let mut app = editor();
     app.open_picker();
     find(&mut app, WRITER);
-    assert_eq!(app.overlays.picker.hits.len(), 2);
+    assert_eq!(app.overlays.picker.hits.len(), 3);
     assert_eq!(template_at(&app, 0), Some((WRITER, "record")));
     assert_eq!(template_at(&app, 1), Some((WRITER, "followup")));
+    assert!(
+        matches!(app.palette_command(2), Some(PaletteCommand::Panel(p))
+        if p.plugin_id == WRITER && p.id == "interview")
+    );
     let revision = app.editor.active().unwrap().revision;
     app.ime.field_preedit = "zhui".into();
     app.picker_accept();
@@ -112,6 +116,68 @@ fn palette_templates_respect_composition_and_the_original_document_selection() {
     enable(&mut app, WRITER, false);
     find(&mut app, WRITER);
     assert!(app.overlays.picker.hits.is_empty());
+}
+
+#[test]
+fn palette_opens_the_same_panel_twice_even_when_insertion_is_locked() {
+    let mut app = editor();
+    app.editor.active_mut().unwrap().set_locked(true);
+    let before = app.plugin_template_target().unwrap();
+    let title = plinth_i18n::t!(
+        "plugin-panel-open",
+        title = app.plugin_panels()[0].title.as_str()
+    );
+    for query in [WRITER, &title] {
+        app.open_palette();
+        find(&mut app, query);
+        assert!(
+            matches!(app.palette_command(0), Some(PaletteCommand::Panel(p))
+            if p.plugin_id == WRITER && p.title == title)
+        );
+        app.ime.field_preedit = "kai".into();
+        app.picker_accept();
+        assert!(app.overlays.picker.open);
+        app.ime.field_preedit.clear();
+        app.picker_accept();
+        assert!(!app.overlays.picker.open);
+        assert!(app.right_sidebar_open());
+        assert!(app.history.commands.is_empty());
+        assert_eq!(app.plugin_template_target().unwrap(), before);
+    }
+}
+
+#[test]
+fn palette_reloading_a_removed_panel_does_not_select_a_template_in_its_place() {
+    let mut app = editor();
+    app.open_palette();
+    find(&mut app, WRITER);
+    app.overlays.picker.selected = 2;
+    let path = plinth_config::files::extensions_dir()
+        .unwrap()
+        .join(WRITER)
+        .join("plugin.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["contributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("panels");
+    // Same package, row and local ID. A template must not inherit an "open panel" selection.
+    manifest["contributes"]["templates"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "id":"interview", "title":"Interview", "path":"templates/record.md"
+        }));
+    fs::write(path, manifest.to_string()).unwrap();
+    app.sync_extensions();
+    assert_eq!(template_at(&app, 2), Some((WRITER, "interview")));
+    assert!(app.palette_command(app.overlays.picker.selected).is_none());
+    let before = app.plugin_template_target().unwrap();
+    app.picker_accept();
+    assert!(app.overlays.picker.open);
+    assert!(!app.right_sidebar_open());
+    assert_eq!(app.plugin_template_target().unwrap(), before);
 }
 
 #[test]

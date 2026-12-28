@@ -2,7 +2,10 @@
 use super::*;
 use crate::app::animation::{Clock, SIDEBAR_ANIMATION};
 
+mod panel;
+
 pub struct RightSidebar {
+    pub(crate) panel: panel::PanelState,
     /// 完全展开时的宽度（逻辑像素）。
     pub(in crate::app) width: f32,
     /// 是否应显示停靠右侧边栏；动画进行中取终点状态。
@@ -20,6 +23,7 @@ pub struct RightSidebar {
 impl Default for RightSidebar {
     fn default() -> Self {
         Self {
+            panel: Default::default(),
             width: DEFAULT_RIGHT_PANEL_WIDTH,
             visible: false,
             peek: false,
@@ -80,10 +84,14 @@ impl App {
                 self.close_right_sidebar_sheet();
             } else {
                 self.open_right_sidebar_sheet();
+                self.focus_plugin_panel();
             }
             return;
         }
         self.set_right_sidebar(!self.panels.right_sidebar.visible);
+        if self.right_sidebar_open() {
+            self.focus_plugin_panel();
+        }
     }
 
     /// 带动画地显示或隐藏停靠右侧边栏。

@@ -6,7 +6,7 @@ use plinth_i18n::{Locale, t};
 
 use crate::Json;
 
-use super::{Plugin, relative_path};
+use super::{Issue, MAX_PANEL_DESCRIPTION, MAX_TITLE, Plugin, Reason, relative_path, valid_label};
 
 /// 单个语言文件的字节上限（64 KiB）。
 pub const MAX_LOCALE_BYTES: usize = 64 * 1024;
@@ -251,16 +251,26 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     for theme in &mut plugin.icon_themes {
         resolve(&mut theme.label, true, problems);
     }
-    for template in &mut plugin.templates {
-        let mut title = template.title.clone();
-        resolve(&mut title, true, problems);
-        if super::valid_template_title(&title) {
-            template.title = title;
+    // Keep the original key as a safe fallback for malformed translated labels.
+    let mut label = |target: &mut String, required, limit, reason: Reason| {
+        let mut translated = target.clone();
+        resolve(&mut translated, required, problems);
+        if valid_label(&translated, limit) {
+            *target = translated;
         } else {
-            problems.push(t!(
-                "config-plugin-template-title",
-                limit = super::MAX_TEMPLATE_TITLE
-            ));
+            problems.push(Issue::from(reason).text());
         }
+    };
+    for template in &mut plugin.templates {
+        label(&mut template.title, true, MAX_TITLE, Reason::TemplateTitle);
+    }
+    for panel in &mut plugin.panels {
+        label(&mut panel.title, true, MAX_TITLE, Reason::PanelTitle);
+        label(
+            &mut panel.description,
+            false,
+            MAX_PANEL_DESCRIPTION,
+            Reason::PanelDescription,
+        );
     }
 }

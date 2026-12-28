@@ -89,6 +89,7 @@ fn summary(p: &Package) -> Value {
         "canActivate": issue.is_none(),
         "resourceIssue": issue,
         "templates": m.templates.iter().map(|t| json!({"id": t.id, "title": t.title, "path": t.path})).collect::<Vec<_>>(),
+        "panels": m.panels.iter().map(|p| json!({"id": p.id, "title": p.title, "description": p.description, "actions": p.actions})).collect::<Vec<_>>(),
         "themes": p.themes.iter().map(|t| json!({"id": t.meta.id, "name": t.meta.name})).collect::<Vec<_>>(),
         "styleOverlays": p.style_overlays.len(),
         "localizations": p.localizations.iter().map(|(l, c)| json!({"locale": l.locale, "name": l.name, "translated": c.translated, "total": c.total, "unknown": c.unknown})).collect::<Vec<_>>(),

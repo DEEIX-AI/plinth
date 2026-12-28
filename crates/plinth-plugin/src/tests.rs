@@ -981,6 +981,7 @@ fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
     fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
     let pending = plugin::Change::stage(&root, &archive, None).unwrap();
     assert_eq!(pending.preview().templates, ["插入记录"]);
+    assert!(pending.preview().panels.is_empty());
     assert!(!installed.exists());
     pending.apply().unwrap();
     let package = plugin::scan(&installed).unwrap().resolve("zh-CN");
@@ -1003,6 +1004,40 @@ fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
     assert_eq!(
         plugin::read_template(&backup, path).unwrap(),
         "采访 🌳 {{cursor}}"
+    );
+}
+
+#[test]
+fn review_panel_with_templates_and_refuse_invalid_update_as_a_unit() {
+    let dir = scratch("panel-archive");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    fs::create_dir(&source).unwrap();
+    let manifest = INTERVIEW.replace(
+        r#""templates""#,
+        r#""panels":[{"id":"interview","title":"采访","actions":["record"]}],"templates""#,
+    );
+    fs::write(source.join("plugin.json"), &manifest).unwrap();
+    fs::write(source.join("record.md"), "问题").unwrap();
+    let archive = dir.join("interview.zip");
+    fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
+    let pending = plugin::Change::stage(&root, &archive, None).unwrap();
+    assert_eq!(pending.preview().templates, ["插入记录"]);
+    assert_eq!(pending.preview().panels, ["采访"]);
+    pending.apply().unwrap();
+
+    fs::write(source.join("record.md"), "replacement").unwrap();
+    let bad = manifest.replace(r#"["record"]"#, r#"["other.record"]"#);
+    fs::write(source.join("plugin.json"), bad).unwrap();
+    assert!(plugin::Change::stage(&root, &source, Some("writer.interview")).is_err());
+    let installed = root.join("writer.interview");
+    let package = plugin::inspect(&installed).unwrap();
+    assert!(package.can_activate());
+    assert_eq!(package.manifest.panels[0].actions, ["record"]);
+    assert!(package.manifest.panels[0].description.is_empty());
+    assert_eq!(
+        fs::read_to_string(installed.join("record.md")).unwrap(),
+        "问题"
     );
 }
 

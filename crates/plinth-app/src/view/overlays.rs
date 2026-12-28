@@ -724,7 +724,7 @@ pub(super) fn draw_heading_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
     }
 }
 
-/// 内置命令显示英文名和快捷键，模板命令标明扩展名称与 ID。最近执行过的命令
+/// 内置命令显示英文名和快捷键，扩展命令标明来源名称与 ID。最近执行过的命令
 /// 分组的第一行标注「最近使用」。
 pub(super) fn draw_palette_rows(app: &mut App, frame: &mut Frame<'_>, parts: &PickerParts) {
     use crate::app::PaletteCommand;
@@ -777,10 +777,17 @@ pub(super) fn draw_palette_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
                     Cow::Borrowed(action.english()),
                 )
             }
-            PaletteCommand::Template(template) => {
+            PaletteCommand::Template(_) | PaletteCommand::Panel(_) => {
+                let Some((title, name, id)) = command.plugin_label() else {
+                    continue;
+                };
                 icons::ui(
                     frame,
-                    icons::UiIcon::Puzzle,
+                    if matches!(command, PaletteCommand::Panel(_)) {
+                        icons::UiIcon::LayoutRight
+                    } else {
+                        icons::UiIcon::Puzzle
+                    },
                     (
                         row.x + PICKER_ICON_X + 8.,
                         icon_center_y(app, row, app.fonts.ui),
@@ -790,10 +797,9 @@ pub(super) fn draw_palette_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
                     clip,
                 );
                 let space = (right - row.x - PICKER_TEXT_X - 8.).max(0.);
-                let source = format!("{} · {}", template.plugin_name, template.plugin_id);
                 (
-                    ellipsize(frame, &template.title, app.fonts.ui, space * 0.6),
-                    Cow::Owned(source),
+                    ellipsize(frame, title, app.fonts.ui, space * 0.6),
+                    Cow::Owned(format!("{name} · {id}")),
                 )
             }
         };

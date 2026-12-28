@@ -26,6 +26,17 @@ pub(crate) struct PluginTemplate {
     path: PathBuf,
 }
 
+/// A native panel lists only templates owned by the same extension.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginPanel {
+    pub(crate) plugin_id: String,
+    pub(crate) plugin_name: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) actions: Vec<PluginTemplate>,
+}
+
 /// 扩展目录中扫描出的一条资源扩展条目（含有效与损坏诊断）。
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -74,6 +85,7 @@ pub(crate) struct LoadedLocalizationEntry {
 pub(crate) struct ExtensionRegistry {
     pub(crate) entries: Vec<ExtensionEntry>,
     pub(crate) templates: Vec<PluginTemplate>,
+    pub(crate) panels: Vec<PluginPanel>,
     pub(crate) state: ExtensionsState,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
@@ -93,6 +105,7 @@ impl ExtensionRegistry {
     fn clear_assets(&mut self) {
         self.entries.clear();
         self.templates.clear();
+        self.panels.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.backups.clear();
@@ -115,7 +128,11 @@ impl ExtensionRegistry {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn template_content(&self, _: &PluginTemplate) -> Result<String, String> {
+    pub(crate) fn template_content(
+        &self,
+        _: &PluginTemplate,
+        _: Option<(&str, usize)>,
+    ) -> Result<String, String> {
         Err(plinth_i18n::t!("plugin-template-unavailable").to_owned())
     }
 

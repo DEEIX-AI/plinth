@@ -348,6 +348,13 @@ impl App {
                     plinth_i18n::trusted!("plugin-template-review", count = count)
                 ));
             }
+            if let Some(title) = p.panels.first() {
+                let title = literal(title);
+                detail.push_str(&format!(
+                    "\n{}",
+                    plinth_i18n::trusted!("plugin-panel-review", title = title.as_str())
+                ));
+            }
             if p.from.is_some() {
                 detail.push_str(&format!(
                     "\n{}",

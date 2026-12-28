@@ -30,7 +30,11 @@ impl ExtensionEntry {
 
 impl ExtensionRegistry {
     /// Another window can disable or replace the package before the watcher fires.
-    pub(crate) fn template_content(&self, command: &PluginTemplate) -> Result<String, String> {
+    pub(crate) fn template_content(
+        &self,
+        command: &PluginTemplate,
+        panel_action: Option<(&str, usize)>,
+    ) -> Result<String, String> {
         let stale = || plinth_i18n::t!("plugin-template-stale").to_owned();
         let state = Self::read_state()
             .map_err(|_| plinth_i18n::t!("plugin-state-read-failed").to_owned())?;
@@ -46,6 +50,12 @@ impl ExtensionRegistry {
         let manifest = package.resolve_current().manifest;
         if manifest.id != command.plugin_id
             || manifest.version != command.version
+            || panel_action.is_some_and(|(id, row)| {
+                !manifest
+                    .panels
+                    .iter()
+                    .any(|p| p.id == id && p.actions.get(row) == Some(&command.id))
+            })
             || !manifest.templates.iter().any(|item| {
                 item.id == command.id && item.path == command.path && item.title == command.title
             })

@@ -428,6 +428,8 @@ pub enum Focus {
     ThemeStudioSource,
     /// 文件视图底部大纲的符号列表。
     Outline,
+    /// 右侧栏扩展动作或面板选择列表。
+    PluginPanel,
     /// 表单对话框里的输入框。
     Dialog,
     /// `.base` 数据库工具栏上的快速筛选输入框。
@@ -448,6 +450,7 @@ impl Focus {
                 | Focus::Results
                 | Focus::Settings
                 | Focus::Outline
+                | Focus::PluginPanel
                 | Focus::Terminal
         )
     }

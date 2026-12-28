@@ -1,5 +1,8 @@
-//! 右侧边栏的顶栏开关、背景与分隔线。
+//! 右侧边栏的顶栏开关、背景与原生插件面板。
 use super::*;
+use crate::app::{Focus, hits::PanelHit};
+use crate::extensions::PluginPanel;
+use crate::ui::{ScrollMetrics, ScrollViewport};
 
 /// 绘制顶栏右上角的右侧边栏开关按钮（与左侧栏按钮对称）。
 pub(in crate::view) fn draw_right_sidebar_button(app: &App, frame: &mut Frame<'_>) {
@@ -34,7 +37,7 @@ pub(in crate::view) fn draw_right_sidebar_button(app: &App, frame: &mut Frame<'_
     icons::right_sidebar(frame, center(button), open || sheet_open, color, button);
 }
 
-pub(in crate::view) fn draw_right_sidebar(app: &App, frame: &mut Frame<'_>) {
+pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let sidebar = app.layout.right_sidebar;
     if sidebar.w <= 0.0 || sidebar.h <= 0.0 {
         return;
@@ -50,6 +53,233 @@ pub(in crate::view) fn draw_right_sidebar(app: &App, frame: &mut Frame<'_>) {
         frame.rect(
             Rect::new(sidebar.x, sidebar.y, 1.0, sidebar.h),
             p.chrome_border(),
+        );
+    }
+    if app.plugin_panels().is_empty() {
+        return;
+    }
+    let top = if floating {
+        sidebar.y + 8.
+    } else {
+        TOP_BAR_END.max(app.layout.right_sidebar_button.bottom() + 4.)
+    };
+    // 展开动画沿用完整宽度，防止文字逐帧重新换行。停靠后让出正文所需的最小宽度。
+    let width = if app.layout.right_splitter.w > 0. {
+        sidebar.intersect(app.layout.window).w
+    } else {
+        sidebar.w
+    };
+    let body = Rect::new(sidebar.x, top, width, sidebar.bottom() - top - 8.);
+    if body.w >= 80. && body.h > 40. {
+        draw_panel(app, frame, body);
+    }
+    // 收起动画仍绘制内容，但隐藏的控件不再接收点击。
+    if !floating && !app.right_sidebar_open() {
+        app.hits.panel.clear();
+    }
+}
+
+fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
+    let mut rows = std::mem::take(&mut app.hits.panel.rows);
+    let Some(panel) = app.active_plugin_panel() else {
+        return;
+    };
+    let panels = app.plugin_panels();
+    let state = &app.panels.right_sidebar.panel;
+    let p = &app.palette;
+    let header = Rect::new(body.x + 10., body.y, body.w - 20., BUTTON + 2.);
+    if panels.len() > 1 {
+        rows.push(header.intersect(app.layout.window), PanelHit::Selector);
+    }
+    draw_title(app, frame, header, panel, panels.len() > 1);
+
+    let top = header.bottom() + 4.;
+    let clip = Rect::new(body.x, top, body.w, body.bottom() - top);
+    let menu = state.menu;
+    let target = if !menu && app.can_insert_plugin_template() {
+        app.plugin_template_target()
+    } else {
+        None
+    };
+    let enabled = menu || target.is_some();
+    let count = if menu {
+        panels.len()
+    } else {
+        panel.actions.len()
+    };
+    let row_h = if menu { 44. } else { BUTTON + 10. };
+    // 说明随动作一起滚动，避免长说明在矮窗口中挤掉整个列表。
+    let lines = if menu {
+        Vec::new()
+    } else {
+        wrap_balanced_text(&panel.description, clip.w - 40., |s| {
+            frame.measure(FontKind::Ui, app.fonts.ui_small, s)
+        })
+    };
+    let line_h = (app.fonts.ui_small + 6.).ceil();
+    let intro = if lines.is_empty() {
+        0.
+    } else {
+        lines.len() as f32 * line_h + 10.
+    };
+    let content = intro + count as f32 * row_h;
+    let metrics = ScrollMetrics::new(clip.h, content, state.scroll);
+    let scroll = if state.reveal && state.selected < count {
+        metrics.ensure_visible(intro + state.selected as f32 * row_h, row_h)
+    } else {
+        metrics.clamp(state.scroll)
+    };
+    let view = ScrollViewport::new(clip, content, scroll);
+    for i in view.visible_rows(line_h, lines.len()) {
+        ui_text_small(
+            frame,
+            app,
+            clip.x + 20.,
+            view.row(i, line_h),
+            lines[i],
+            p.text_muted,
+            clip,
+        );
+    }
+    let list = view.with_overscroll(intro);
+    for i in list.visible_rows(row_h, count) {
+        let row = list.row(i, row_h).inset(12., 3.);
+        let hit = if menu {
+            PanelHit::Panel(i)
+        } else {
+            PanelHit::Action(i)
+        };
+        if enabled {
+            rows.push(row.intersect(clip).intersect(app.layout.window), hit);
+        }
+        let focused = app.focus == Focus::PluginPanel && state.selected == i;
+        if !menu {
+            frame.rect_clipped(
+                row,
+                p.tint_neutral(TintTier::Subtle),
+                p.control_radius,
+                clip,
+            );
+        }
+        draw_toggle(
+            frame,
+            p,
+            row,
+            clip,
+            ButtonState {
+                hovered: enabled && app.shell_hovered(row, clip),
+                active: focused,
+            },
+        );
+        if menu {
+            let choice = &panels[i];
+            draw_choice(
+                app,
+                frame,
+                row,
+                clip,
+                choice,
+                choice.plugin_id == panel.plugin_id && choice.id == panel.id,
+            );
+        } else {
+            let color = if enabled { p.text } else { p.text_dim };
+            let icon = if enabled { p.text_muted } else { p.text_dim };
+            icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
+            let title = ellipsize(frame, &panel.actions[i].title, app.fonts.ui, row.w - 40.);
+            ui_text(frame, app, row.x + 30., row, &title, color, clip);
+        }
+    }
+    if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
+        draw_thumb(
+            frame,
+            p,
+            thumb,
+            ThumbLook {
+                opacity: 0.65,
+                heat: 0.,
+            },
+        );
+    }
+    app.hits.panel.rows = rows;
+    app.hits.panel.max_scroll = metrics.max_offset();
+    app.hits.panel.target = target;
+    let state = &mut app.panels.right_sidebar.panel;
+    state.scroll = scroll;
+    state.reveal = false;
+}
+
+fn draw_title(app: &App, frame: &mut Frame<'_>, row: Rect, panel: &PluginPanel, multiple: bool) {
+    let p = &app.palette;
+    let y = center(row).1;
+    if multiple {
+        let menu = app.panels.right_sidebar.panel.menu;
+        draw_button(
+            frame,
+            p,
+            row,
+            row,
+            ButtonState {
+                hovered: app.shell_hovered(row, row),
+                active: menu,
+            },
+        );
+        let direction = if menu {
+            icons::Direction::Up
+        } else {
+            icons::Direction::Down
+        };
+        icons::chevron(
+            frame,
+            (row.right() - 15., y),
+            9.,
+            direction,
+            p.text_muted,
+            row,
+        );
+    }
+    icons::ui(
+        frame,
+        icons::UiIcon::Puzzle,
+        (row.x + 17., y),
+        16.,
+        p.chrome_icon(),
+        row,
+    );
+    let width = row.w - if multiple { 60. } else { 40. };
+    let title = ellipsize(frame, &panel.title, app.fonts.ui + 1., width);
+    label(
+        frame,
+        app,
+        app.fonts.ui + 1.,
+        (row.x + 33., row),
+        &title,
+        p.text,
+        row,
+    );
+}
+
+fn draw_choice(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    clip: Rect,
+    panel: &PluginPanel,
+    active: bool,
+) {
+    let p = &app.palette;
+    let (top, bottom) = location_lines(row);
+    let title = ellipsize(frame, &panel.title, app.fonts.ui, row.w - 38.);
+    let source = format!("{} · {}", panel.plugin_name, panel.plugin_id);
+    let source = ellipsize(frame, &source, app.fonts.ui_small, row.w - 38.);
+    ui_text(frame, app, row.x + 10., top, &title, p.text, clip);
+    ui_text_small(frame, app, row.x + 10., bottom, &source, p.text_muted, clip);
+    if active {
+        icons::check(
+            frame,
+            (row.right() - 16., center(row).1),
+            12.,
+            p.accent,
+            clip,
         );
     }
 }
