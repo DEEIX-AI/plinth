@@ -196,6 +196,19 @@ impl App {
             return;
         }
 
+        if self.focus == Focus::Editor
+            && !modifier
+            && !self.overlays.picker.open
+            && let Some(id) = self.preview.markdown.property_focus.take()
+            && event.logical_key == Key::Named(NamedKey::Escape)
+            && self.editor.active().is_some_and(|doc| doc.id == id)
+            && self.preview.markdown.property_expanded.contains(&id)
+        {
+            self.set_property_panel_open(false);
+            self.preview.markdown.focused = true;
+            return;
+        }
+
         if review_input && self.review_key(&event.logical_key, event.repeat) {
             return;
         }
@@ -1074,6 +1087,22 @@ impl App {
     fn on_key_picker(&mut self, event: &KeyPress, base: &str, cmd: bool) {
         let ctrl = cfg!(target_os = "macos") && self.pointer.modifiers.control_key();
 
+        if event.logical_key == Key::Named(NamedKey::Escape)
+            && let Some(popup) = self.overlays.picker.property.as_mut()
+        {
+            if !self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty() {
+                self.ime.field_preedit.clear();
+                self.ime.preedit.clear();
+                self.ime.preedit_cursor = None;
+            } else if popup.show_choices() {
+                popup.choices_hidden = true;
+                self.overlays.picker.hits.clear();
+                self.place_property_picker();
+            } else {
+                self.close_picker();
+            }
+            return;
+        }
         if self.overlays.picker.input.is_multiline() && self.overlays.picker.property.is_some() {
             match event.logical_key {
                 Key::Named(NamedKey::Escape) => self.close_picker(),

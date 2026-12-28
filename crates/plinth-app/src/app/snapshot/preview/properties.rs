@@ -299,3 +299,96 @@ fn deleting_intro_before_spaced_thematic_breaks_does_not_duplicate_properties_or
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn polish_property_escape_cancels_composition_then_field_then_panel() {
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    use winit::keyboard::NamedKey;
+    let source = "---\ntitle: Walk\ntags: [notes]\n---\n\n# Walk\n";
+    let (mut app, dir) = live_doc("property-escape", source);
+    let id = app.editor.active().unwrap().id;
+    app.toggle_property_panel();
+    settle(&mut app);
+    let index = (0..app.hits.markdown_links.len())
+        .find(|&i| app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Value)))
+        .unwrap();
+    app.open_markdown_link(index);
+    assert!(app.overlays.picker.open);
+    app.on_ime(winit::event::Ime::Preedit("ni".into(), Some((2, 2))));
+    named_key(&mut app, NamedKey::Escape);
+    assert!(app.overlays.picker.open);
+    assert!(app.ime.field_preedit.is_empty());
+    app.on_ime(winit::event::Ime::Commit("临时".into()));
+    named_key(&mut app, NamedKey::Escape);
+    assert!(!app.overlays.picker.open);
+    assert!(app.preview.markdown.property_expanded.contains(&id));
+    named_key(&mut app, NamedKey::Escape);
+    assert!(!app.preview.markdown.property_expanded.contains(&id));
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn polish_choice_escape_keeps_confirmed_value_and_body_focus() {
+    use plinth_config::Json;
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    use winit::keyboard::NamedKey;
+    let source = "---\ntags: [notes]\n---\n\nBody\n";
+    let (mut app, dir) = live_doc("property-choices", source);
+    let scope = app.property_scope();
+    app.state.note_property_schema.insert(
+        scope,
+        Json::Object(
+            [(
+                "tags".into(),
+                Json::Object([("kind".into(), Json::String("multiselect".into()))].into()),
+            )]
+            .into(),
+        ),
+    );
+    let id = app.editor.active().unwrap().id;
+    app.toggle_property_panel();
+    settle(&mut app);
+    let index = (0..app.hits.markdown_links.len())
+        .find(|&i| app.hits.property_control(i) == Some(&PropertyControl::Row(0, RowAction::Value)))
+        .unwrap();
+    app.open_markdown_link(index);
+    app.overlays.picker.input.set_text("confirmed");
+    app.picker_refresh();
+    app.picker_accept();
+    let confirmed = doc_text(&app);
+    assert!(confirmed.contains("confirmed"));
+    named_key(&mut app, NamedKey::Escape);
+    assert!(app.overlays.picker.open);
+    assert!(
+        !app.overlays
+            .picker
+            .property
+            .as_ref()
+            .unwrap()
+            .show_choices()
+    );
+    named_key(&mut app, NamedKey::Escape);
+    assert!(!app.overlays.picker.open);
+    named_key(&mut app, NamedKey::Escape);
+    assert!(!app.preview.markdown.property_expanded.contains(&id));
+    assert_eq!(doc_text(&app), confirmed);
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    app.toggle_property_panel();
+    settle(&mut app);
+    let point = point_of(
+        &app,
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .find("Body")
+            .unwrap(),
+    );
+    super::click(&mut app, point);
+    named_key(&mut app, NamedKey::Escape);
+    assert!(app.preview.markdown.property_expanded.contains(&id));
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -134,6 +134,7 @@ pub(crate) struct MarkdownPreview {
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
     pub(crate) property_layout_dirty: bool,
+    pub(crate) property_focus: Option<DocumentId>,
     pub(crate) property_expanded: HashSet<DocumentId>,
     pub(crate) path_property_expanded: HashSet<PathBuf>,
     pub(crate) property_source: HashSet<DocumentId>,
@@ -358,6 +359,7 @@ impl Default for MarkdownPreview {
             scrolls: HashMap::new(),
             path_scrolls: HashMap::new(),
             property_layout_dirty: false,
+            property_focus: None,
             property_expanded: HashSet::new(),
             path_property_expanded: HashSet::new(),
             property_source: HashSet::new(),
@@ -683,6 +685,8 @@ impl MarkdownPreview {
     /// 释放上一个文档的解析结果与排版，但保留按路径记忆的滚动位置、属性折叠态、最近几篇的排版缓存
     /// （Mermaid/公式/代码高亮）以及有界数量的本地渲染图片，切回同一笔记时可首帧直接复用。
     pub(super) fn reset(&mut self, doc: Option<DocumentId>, path: Option<PathBuf>) {
+        self.property_focus = None;
+        self.anchor_flash = None;
         self.leave_book();
         if let Some(old_path) = self.doc_path.take() {
             if let Some(old_id) = self.session.doc_id

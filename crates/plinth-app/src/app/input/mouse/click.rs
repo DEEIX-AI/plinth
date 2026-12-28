@@ -38,10 +38,16 @@ impl App {
     }
 
     fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
+        let (x, y) = self.pointer.mouse;
+        if self.overlays.context_menu.is_none()
+            && (!self.overlays.picker.open
+                || (!self.layout.picker.contains(x, y) && !self.property_input_at(x, y)))
+        {
+            self.preview.markdown.property_focus = None;
+        }
         self.taps.clear();
         self.diff.review_focus = None;
         self.scroll.keyed = false;
-        let (x, y) = self.pointer.mouse;
         if self.preview.markdown.suggest.code_badge.is_some()
             && !self
                 .hits

@@ -301,7 +301,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             .picker
             .property
             .as_ref()
-            .is_some_and(|p| p.calendar() || p.choices())
+            .is_some_and(|p| p.calendar() || p.show_choices())
             && app.layout.picker.contains(mouse.0, mouse.1));
     let active_property = app.overlays.picker.property.as_ref().and_then(|p| p.row());
 
