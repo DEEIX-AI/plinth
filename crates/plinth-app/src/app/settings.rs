@@ -811,6 +811,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            files_visibility: self.config.files_visibility.unwrap_or_default(),
             body_supports_light: self.body_supports_light(),
             about_update_label,
         };

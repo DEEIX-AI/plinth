@@ -128,10 +128,14 @@ impl App {
             self.settings_scroll_into_view();
             return;
         }
-        self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
-            setting
-        } else {
+        self.settings.selected = if !setting.visible_in_status_mode(self.status_bar_mode()) {
             Setting::StatusBarMode
+        } else if !setting
+            .visible_in_files_visibility(self.config.files_visibility.unwrap_or_default())
+        {
+            Setting::FilesVisibility
+        } else {
+            setting
         };
         self.settings.keyboard = true;
         self.settings_scroll_into_view();

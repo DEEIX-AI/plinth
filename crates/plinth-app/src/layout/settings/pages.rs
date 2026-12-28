@@ -557,13 +557,6 @@ fn files_sections() -> Vec<Section> {
         Setting::FileSwitch(FileSwitch::HotExit),
     ];
     save_restore.extend(desktop::files_recovery_items());
-    let template_items = vec![
-        Setting::TemplatesFolder,
-        Setting::TemplateDateFormat,
-        Setting::TemplateTimeFormat,
-        #[cfg(not(target_arch = "wasm32"))]
-        Setting::OpenTemplatesFolder,
-    ];
     vec![
         group(t!("settings-section-save-restore"), save_restore),
         group(
@@ -574,9 +567,9 @@ fn files_sections() -> Vec<Section> {
                 Setting::DefaultLineEnding,
                 Setting::FileSwitch(FileSwitch::InsertFinalNewline),
                 Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
+                Setting::TemplateSettings,
             ],
         ),
-        group(t!("settings-section-templates"), template_items),
         group(
             t!("settings-section-workspace-startup"),
             vec![
@@ -607,6 +600,17 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     let mut sections = vec![
         group(t!("settings-section-sync-folders"), folder_items),
         group(
+            t!("settings-section-tree-outline"),
+            vec![
+                Setting::CompactFolders,
+                Setting::HideMarkdownExt,
+                Setting::SidebarDensity,
+                Setting::TreeMenuStyle,
+                Setting::TreeDoubleClick,
+                Setting::Outline,
+            ],
+        ),
+        group(
             t!("settings-section-tree-filters"),
             vec![
                 Setting::FilesVisibility,
@@ -620,17 +624,6 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
                 Setting::FilesCustomFormats,
                 Setting::FilesExclude,
                 Setting::FileTreeSortOrder,
-            ],
-        ),
-        group(
-            t!("settings-section-tree-outline"),
-            vec![
-                Setting::CompactFolders,
-                Setting::HideMarkdownExt,
-                Setting::SidebarDensity,
-                Setting::TreeMenuStyle,
-                Setting::TreeDoubleClick,
-                Setting::Outline,
             ],
         ),
         group(
@@ -695,6 +688,16 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 Setting::WordWrap,
                 Setting::DiffInline,
                 Setting::MarkdownShortcuts,
+            ],
+        )],
+        Setting::TemplateSettings => vec![group(
+            t!("settings-section-templates"),
+            vec![
+                Setting::TemplatesFolder,
+                Setting::TemplateDateFormat,
+                Setting::TemplateTimeFormat,
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::OpenTemplatesFolder,
             ],
         )],
         Setting::ImageLocation => {
@@ -888,9 +891,12 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
                 sections.push(section);
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if page == SettingsPage::Files {
+            #[cfg(not(target_arch = "wasm32"))]
             for section in subpage_sections(Setting::Desktop(DesktopSetting::RecoveryCopies)) {
+                sections.push(section);
+            }
+            for section in subpage_sections(Setting::TemplateSettings) {
                 sections.push(section);
             }
         }

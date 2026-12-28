@@ -98,6 +98,7 @@ impl Setting {
             Setting::MotionSettings => t!("settings-motion-entry"),
             Setting::AdvancedSettings => t!("settings-advanced-entry"),
             Setting::SourceDiffSettings => t!("settings-source-diff-entry"),
+            Setting::TemplateSettings => t!("settings-templates-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
             Setting::QuickFont(_) => t!("settings-font-western"),
@@ -519,6 +520,7 @@ impl Setting {
             Setting::MotionSettings => Some(t!("settings-motion-entry-desc")),
             Setting::AdvancedSettings => Some(t!("settings-advanced-entry-desc")),
             Setting::SourceDiffSettings => Some(t!("settings-source-diff-entry-desc")),
+            Setting::TemplateSettings => Some(t!("settings-templates-entry-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -752,6 +754,7 @@ impl Setting {
             | Setting::MotionSettings
             | Setting::AdvancedSettings
             | Setting::SourceDiffSettings
+            | Setting::TemplateSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -988,6 +991,7 @@ impl Setting {
                     | Self::MotionSettings
                     | Self::AdvancedSettings
                     | Self::SourceDiffSettings
+                    | Self::TemplateSettings
             )
     }
 
@@ -1012,6 +1016,10 @@ impl Setting {
             | Self::WordWrap
             | Self::DiffInline
             | Self::MarkdownShortcuts => Some(Self::SourceDiffSettings),
+            Self::TemplatesFolder
+            | Self::TemplateDateFormat
+            | Self::TemplateTimeFormat
+            | Self::OpenTemplatesFolder => Some(Self::TemplateSettings),
             _ => None,
         }
     }

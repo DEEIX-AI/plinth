@@ -250,6 +250,11 @@ impl App {
                     self.config.editor_size.unwrap_or(CODE_FONT)
                 ));
             }
+            Setting::TemplateSettings => self
+                .config
+                .templates_folder
+                .as_deref()
+                .unwrap_or("templates"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(
                 crate::layout::DesktopSetting::RecoveryCopies

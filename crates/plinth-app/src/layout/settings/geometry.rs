@@ -231,6 +231,8 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 当前文件树显示范围（非「自定义」时折叠细分格式筛选行）。
+    pub files_visibility: plinth_config::FileTreeVisibility,
     /// 当前正文字体是否原生支持偏细（350）字重。
     pub body_supports_light: bool,
     /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
@@ -556,14 +558,17 @@ impl SettingsLayout {
                     }
                 })
                 || (page == SettingsPage::Files && {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        *s == Setting::Desktop(super::DesktopSetting::RecoveryCopies)
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        false
-                    }
+                    let is_recovery = {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            *s == Setting::Desktop(super::DesktopSetting::RecoveryCopies)
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            false
+                        }
+                    };
+                    is_recovery || *s == Setting::TemplateSettings
                 })
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (cfg!(all(
@@ -1299,7 +1304,10 @@ fn compute_sections_body(
         let top = y;
         let group_start = rows.len();
         for setting in items {
-            if !searching && !setting.visible_in_status_mode(view.status_bar_mode) {
+            if !searching
+                && (!setting.visible_in_status_mode(view.status_bar_mode)
+                    || !setting.visible_in_files_visibility(view.files_visibility))
+            {
                 continue;
             }
             if rows.len() > group_start && setting != Setting::ImageFolder {

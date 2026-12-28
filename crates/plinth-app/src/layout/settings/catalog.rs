@@ -477,6 +477,8 @@ pub enum Setting {
     AdvancedSettings,
     /// 进入「源码与差异编辑」二级设置页。
     SourceDiffSettings,
+    /// 进入「笔记模板」二级设置页。
+    TemplateSettings,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 从内置推荐中选择本机字体或按需下载。
@@ -824,6 +826,23 @@ impl Setting {
         }
     }
 
+    /// 仅在文件树显示范围为「自定义」时展开细分格式筛选。搜索仍能命中这些项。
+    pub(crate) fn visible_in_files_visibility(
+        self,
+        visibility: plinth_config::FileTreeVisibility,
+    ) -> bool {
+        use plinth_config::FileTreeVisibility;
+        match self {
+            Self::FilesFilterMode
+            | Self::FilesShowNotes
+            | Self::FilesShowAttachments
+            | Self::FilesShowConfig
+            | Self::FilesShowCode
+            | Self::FilesCustomFormats => visibility == FileTreeVisibility::Custom,
+            _ => true,
+        }
+    }
+
     /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
     pub(crate) fn search_aliases(self) -> &'static [&'static str] {
         match self {
@@ -971,6 +990,57 @@ impl Setting {
                 "uploader",
             ],
             Self::KeySearch => &["快捷键", "keyboard shortcuts"],
+            Self::RestoreWindow => &[
+                "启动",
+                "会话恢复",
+                "上次窗口",
+                "startup",
+                "session",
+                "reopen",
+            ],
+            Self::ExternalFileOpen | Self::OpenFolder | Self::DropFolder => {
+                &["打开方式", "启动", "外部文件", "open behavior", "startup"]
+            }
+            Self::StartupBehavior => &["启动", "启动时", "startup", "on launch"],
+            Self::BodyFontWeight => &["字重", "粗细", "font weight"],
+            Self::ParagraphSpacing => &["段距", "段落间距", "paragraph spacing"],
+            Self::EditorSurface => &["背景", "表面", "卡片", "surface"],
+            Self::LayoutPreset => &["极简", "工作台", "布局预设", "minimal", "workbench"],
+            Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
+            Self::StatusBarSettings => &["状态栏", "字数", "阅读时间", "status bar", "word count"],
+            Self::MotionSettings => &["动效", "动画", "animation", "motion"],
+            Self::UiZoom => &["缩放", "zoom", "scale"],
+            Self::MarkdownHideSyntax => &[
+                "实时预览",
+                "所见即所得",
+                "隐藏语法",
+                "live preview",
+                "wysiwyg",
+            ],
+            Self::SelectionToolbar => &["浮动工具栏", "选中工具栏", "selection toolbar"],
+            Self::CornerQuotes => &["直角引号", "corner quotes"],
+            Self::AutoSpaceCjk => &["盘古之白", "中英文空格", "pangu", "cjk spacing"],
+            Self::MarkdownStrictMode => &["commonmark", "gfm", "严格模式", "strict mode"],
+            Self::MarkdownFrontMatterView => &["yaml", "属性", "front matter", "properties"],
+            Self::MarkdownExtWikiLinks => &["双链", "wikilink", "wiki links"],
+            Self::MarkdownExtCallouts => &["提示块", "标注", "callout", "admonition"],
+            Self::MarkdownMathEnabled => &["latex", "公式", "math", "katex"],
+            Self::MarkdownMermaidEnabled => &["流程图", "图表", "mermaid", "diagram"],
+            Self::FileSwitch(FileSwitch::HotExit) => {
+                &["热退出", "未保存草稿", "hot exit", "unsaved"]
+            }
+            Self::TrashDestination => &["废纸篓", "回收站", "trash", "recycle bin"],
+            Self::AutoUpdateLinksOnRename => &["双链更新", "重命名链接", "update links"],
+            Self::FilesVisibility => &["过滤", "显示范围", "file filter", "visibility"],
+            Self::HideMarkdownExt => &["扩展名", "后缀", "extension"],
+            Self::ExportPreset | Self::ExportPresetsManager => &["导出预设", "export preset"],
+            Self::ExportPdfPageSize => &["a4", "letter", "纸张", "pdf"],
+            Self::ExportPdfHeaderFooter => &["页码", "页眉", "页脚", "header", "footer"],
+            Self::ExportImageScale => &["长图", "png", "导出图片", "image scale"],
+            Self::TemplateSettings => &["模板", "日期格式", "时间格式", "templates"],
+            Self::ExperimentalExtensions => &["插件", "扩展包", "plugins", "extensions"],
+            Self::TerminalShell => &["zsh", "bash", "fish", "shell"],
+            Self::TerminalOptionAsMeta => &["option", "alt", "meta"],
             _ => &[],
         }
     }
@@ -1024,6 +1094,7 @@ impl Setting {
                 (Setting::MotionSettings, SettingsPage::Interface),
                 (Setting::AdvancedSettings, SettingsPage::General),
                 (Setting::SourceDiffSettings, SettingsPage::Editor),
+                (Setting::TemplateSettings, SettingsPage::Files),
                 #[cfg(not(target_arch = "wasm32"))]
                 (
                     Setting::Desktop(DesktopSetting::ThemeFiles),

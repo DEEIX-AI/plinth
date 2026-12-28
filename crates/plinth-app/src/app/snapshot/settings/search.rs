@@ -296,6 +296,62 @@ fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump
     );
 }
 
+#[test]
+fn workspace_filter_disclosure_template_subpage_and_cross_page_aliases() {
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    app.open_settings_page(Some(SettingsPage::Workspaces));
+
+    // Default visibility collapses custom format filters from the main page.
+    app.config.files_visibility = Some(plinth_config::FileTreeVisibility::SupportedOnly);
+    let collapsed = app.settings_layout();
+    assert!(collapsed.row(Setting::FilesVisibility).is_some());
+    assert!(collapsed.row(Setting::FilesFilterMode).is_none());
+    assert!(collapsed.row(Setting::FilesCustomFormats).is_none());
+
+    // Custom visibility expands them in place.
+    app.config.files_visibility = Some(plinth_config::FileTreeVisibility::Custom);
+    let expanded = app.settings_layout();
+    assert!(expanded.row(Setting::FilesFilterMode).is_some());
+    assert!(expanded.row(Setting::FilesCustomFormats).is_some());
+
+    // Template settings live in a detail subpage and remain directly searchable.
+    app.settings_show_page(SettingsPage::Files);
+    let files_layout = app.settings_layout();
+    assert!(files_layout.row(Setting::TemplateSettings).is_some());
+    assert!(files_layout.row(Setting::TemplatesFolder).is_none());
+    search(&mut app, Setting::TemplatesFolder.label());
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.settings.selected, Setting::TemplatesFolder);
+    assert_eq!(
+        app.settings_layout().detail_subpage,
+        Some(Setting::TemplateSettings)
+    );
+
+    // Sample cross-page aliases across the remaining pages.
+    let modules = app.settings_modules();
+    for (query, expected) in [
+        ("会话恢复", Setting::RestoreWindow),
+        ("字重", Setting::BodyFontWeight),
+        ("段距", Setting::ParagraphSpacing),
+        ("所见即所得", Setting::MarkdownHideSyntax),
+        ("盘古之白", Setting::AutoSpaceCjk),
+        ("CommonMark", Setting::MarkdownStrictMode),
+        (
+            "热退出",
+            Setting::FileSwitch(crate::layout::FileSwitch::HotExit),
+        ),
+        ("长图", Setting::ExportImageScale),
+        ("zsh", Setting::TerminalShell),
+    ] {
+        let found = Setting::found(query, modules);
+        assert!(
+            found.contains(&expected),
+            "expected {expected:?} for alias {query:?}, got {found:?}"
+        );
+    }
+}
+
 #[cfg(feature = "resource-extensions")]
 #[test]
 fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
