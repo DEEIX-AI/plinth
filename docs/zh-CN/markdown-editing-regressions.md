@@ -11,6 +11,7 @@
 ```sh
 cargo xtask markdown --topics
 cargo xtask markdown --check-topics HEAD
+cargo xtask markdown --check-cases HEAD
 cargo xtask markdown --topic HR HRKEY UNDO
 cargo xtask markdown --topic VIEW FOLLOW NAV FRAME
 cargo xtask markdown --quick
@@ -29,6 +30,10 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 - `Missing binding` 会让命令失败。删除、改名、移入另一节都会出现。先查原操作谁在保护。确实要换规则时，说明旧结果、替代用例、改判理由和撤销后下一键，再由评审者核对。
 - `Updated row` 提醒同一对名称的表格行变了。新增行、修改说明可以通过。这项对照不检查图中的每条箭头或 Rust 断言的含义。还要跑 `--topic`、`--quick`，并用原操作和反例复验。
+
+**同样多的操作，也可能已经改了结果。** 用 `cargo xtask markdown --check-cases HEAD` 比较本篇和[样稿目录](../../crates/plinth-app/testdata/markdown-cases/)里的 `plinth-case`。按唯一标题查找样稿，先核对初稿，再报告每例第一处变化的步号和代码块所在行，不输出正文。改标题、改按键、删除步骤、移动光标预期、去掉画面检查都会让本地命令失败。文件间搬移、JSON 换行、末尾加步骤和新增样稿可以通过。它只对照已写下来的字段。检查格式和实际手感仍要运行回放。
+
+已有图谱或样稿时，非草稿 PR 的代码检查会对照基准提交，发现缺失或旧预期变化时给出提醒。主动改规则时，评审要看改判理由和新旧例子。当前版本的用例与图谱完整性检查仍须通过。
 
 [回放器](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) 的 `compare` 用同一份初稿跑五遍。不同节奏改变两次按键之间允许发生的工作。
 

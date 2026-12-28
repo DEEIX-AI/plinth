@@ -181,8 +181,8 @@ class MarkdownCheckTests(unittest.TestCase):
         cls.script = root / "xtask/scripts" / SCRIPT.name
         cls.script.parent.mkdir(parents=True)
         cls.script.write_bytes(SCRIPT.read_bytes())
-        reader = SCRIPT.with_name("markdown-interactions.awk")
-        cls.script.with_name(reader.name).write_bytes(reader.read_bytes())
+        for name in ("markdown-interactions.awk", "markdown_cases.py"):
+            cls.script.with_name(name).write_bytes(SCRIPT.with_name(name).read_bytes())
         cls.chart = root / CHART
         cls.chart.parent.mkdir(parents=True)
         cls.editor = root / "plinth-editor"
@@ -379,7 +379,7 @@ class MarkdownCheckTests(unittest.TestCase):
     def test_help_includes_the_replay_profiles_and_examples_without_building(self):
         result = self.check_script(LIBS["plinth-app"], "--help")
         self.assertEqual(result.returncode, 0, result.stdout)
-        for arg in ("--case", "--topics", "--check-topics", "--quick", "--latency", "--standards", "--replay"):
+        for arg in ("--case", "--topics", "--check-topics", "--check-cases", "--quick", "--latency", "--standards", "--replay"):
             self.assertIn(arg, result.stdout)
         self.assertIn("view|unicode|ime|blocks|notes|edges", result.stdout)
         self.assertFalse(self.probe.exists())
@@ -414,12 +414,11 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("generated_definition_paths", result.stdout)
 
-    def test_check_topics_compares_committed_bindings_even_with_the_same_count(self):
+    def comparison_repo(self, flag):
         root = self.app.parent
-        self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")
         isolated = {k: v for k, v in self.env.items() if not k.startswith("GIT_")}
         isolated.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-                        GIT_DIR=str(root / "chart-repo"), GIT_WORK_TREE=str(root))
+                        GIT_DIR=str(root / ("repo" + flag)), GIT_WORK_TREE=str(root))
 
         def git(*args):
             return subprocess.check_output(
@@ -429,13 +428,18 @@ class MarkdownCheckTests(unittest.TestCase):
 
         def compare(base):
             return subprocess.run(
-                ["bash", str(self.script), "--check-topics", base], cwd=self.app, env=isolated,
+                ["bash", str(self.script), flag, base], cwd=self.app, env=isolated,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
 
+        git("init", "-q", "--template=")
+        return git, compare
+
+    def test_check_topics_compares_committed_bindings_even_with_the_same_count(self):
+        self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")
+        git, compare = self.comparison_repo("--check-topics")
         # Temporary Git data, no refs or configured hooks. The old guide has
         # fewer rows than today's minimum and may have different line endings.
-        git("init", "-q", "--template=")
         empty = git("commit-tree", git("write-tree"), "-m", "No guide")
         older = re.sub(r"^.*`chart_case_2`.*\n", "", self.guide, flags=re.M)
         self.chart.write_bytes(older.replace("\n", "\r\n").encode())
@@ -471,6 +475,65 @@ class MarkdownCheckTests(unittest.TestCase):
         for invalid in (empty, "", "--help", "not-a-revision"):
             self.assertNotEqual(compare(invalid).returncode, 0)
         self.assertFalse(self.probe.exists())
+
+    def test_check_cases_finds_the_first_changed_step_without_printing_notes(self):
+        git, compare = self.comparison_repo("--check-cases")
+        root = self.app.parent
+        guide = root / "docs/zh-CN/markdown-editing-regressions.md"
+        directory = root / "crates/plinth-app/testdata/markdown-cases"
+        directory.mkdir(parents=True)
+        other = directory / "extra.md"
+        one = """```plinth-case
+{"title":"茶","initial":"叶│","steps":[
+{"key":"7","expect":"叶7│"},
+{"key":"Undo","expect":"叶│","view":{"caret":"hit"}}]}
+```
+"""
+        two = one.replace("茶", "杯")
+        empty = git("commit-tree", git("write-tree"), "-m", "No cases")
+        guide.write_bytes(one.replace("\n", "\r\n").encode())
+        other.write_text(two, encoding="utf-8")
+        git("add", "--", str(guide.relative_to(root)), str(other.relative_to(root)))
+        base = git("commit-tree", git("write-tree"), "-m", "Writing samples")
+        # Moving between files, rewrapping and appending checks preserve the old steps.
+        guide.write_text(two.replace(',"initial"', ',\n"initial"'), encoding="utf-8")
+        for candidate in (one, one + one.replace("茶", "壶"),
+                          one.replace(']}', ',{"key":"7","expect":"叶7│"}]}')):
+            other.write_text(candidate, encoding="utf-8")
+            result = compare(base)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Verified 2 previous cases", result.stdout)
+        for reason, candidate in (
+            ("Missing case", one.replace("茶", "壶")),
+            ("Initial", one.replace("叶│", "新│", 1)),
+            ("step 1", one.replace('"key":"7"', '"key":"8"')),
+            ("step 2", one.replace('"expect":"叶│"', '"expect":"叶子│"')),
+            ("step 2", one.replace(',"view":{"caret":"hit"}', "")),
+            ("step 2", one.replace(',\n{"key":"Undo","expect":"叶│","view":{"caret":"hit"}}', "")),
+            ("Duplicate", two),
+        ):
+            with self.subTest(reason=reason):
+                other.write_text(candidate, encoding="utf-8")
+                result = compare(base)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(reason, result.stdout)
+                self.assertNotIn("叶", result.stdout)
+        for reason, broken in (
+            ("Invalid case", one.replace('"title"', '"other"')),
+            ("Unclosed case", one[:-4]),
+            ("64 KiB", one + " " * 65536),
+        ):
+            with self.subTest(reason=reason):
+                other.write_text(broken, encoding="utf-8")
+                result = compare(base)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(reason, result.stdout)
+                self.assertNotIn("叶", result.stdout)
+        other.write_text(one, encoding="utf-8")
+        self.assertNotEqual(compare(empty).returncode, 0)
+        self.assertNotEqual(compare("--help").returncode, 0)
+        other.unlink()
+        self.assertNotEqual(compare(base).returncode, 0)
 
     def test_topics_list_is_derived_from_the_guide_and_needs_no_build(self):
         result = self.check_script("compile_error!(\"unexpected build\");", "--topics")

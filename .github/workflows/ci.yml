@@ -179,6 +179,22 @@ jobs:
           echo "test_args=${test_args}" >> "$GITHUB_OUTPUT"
           echo "doc_args=${doc_args}" >> "$GITHUB_OUTPUT"
 
+      # Preserve examples even when a changed test and a new test leave totals unchanged.
+      # Intentional product changes are reviewable. The test job still checks the new behavior.
+      - name: Compare Markdown editing expectations with the base
+        if: github.event_name == 'pull_request' && steps.diff.outputs.code == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git cat-file -e "$BASE:docs/zh-CN/markdown-interactions.md" 2>/dev/null; then
+            bash xtask/scripts/check-markdown-editor.sh --check-topics "$BASE" ||
+              echo "::warning::Check changed or missing Markdown topic bindings against the old behavior."
+          fi
+          if git grep -q '^```plinth-case' "$BASE" -- docs/zh-CN/markdown-editing-regressions.md crates/plinth-app/testdata/markdown-cases; then
+            bash xtask/scripts/check-markdown-editor.sh --check-cases "$BASE" ||
+              echo "::warning::Review changes to previous Markdown writing examples and their expected results."
+          fi
+
   lint:
     name: lint (${{ matrix.name }})
     needs: changes

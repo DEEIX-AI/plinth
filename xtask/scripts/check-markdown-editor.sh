@@ -12,6 +12,7 @@ show_markdown_help() {
   --quick                快速检查图谱、回放和相邻模块
   --topics               列出交互图谱的主题和用例数
   --check-topics BASE    对照本地提交 BASE，核对图谱原有的主题和测试名，提示文字变化
+  --check-cases BASE     对照本地提交 BASE，检查旧样稿的初稿、操作及逐步预期
   --topic HR HRKEY       只运行指定主题中的测试，可换成其他编号
   --case FILE.md         重放文中的 plinth-case，核对原文、选区和指定的画面
   --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT]
@@ -153,6 +154,10 @@ elif [[ $# == 2 && $1 == --check-topics && -n $2 ]]; then
         exit 1
     fi
     git cat-file blob "$base:$guide" | LC_ALL=C awk -v compare=1 -f xtask/scripts/markdown-interactions.awk - "$guide"
+elif [[ $# == 2 && $1 == --check-cases && -n $2 ]]; then
+    export GIT_NO_LAZY_FETCH=1
+    base=$(git rev-parse --verify --end-of-options "$2^{commit}")
+    python3 -B xtask/scripts/markdown_cases.py "$base"
 elif [[ $# -ge 2 && $1 == --topic ]]; then
     shift
     run_topics "$@"
