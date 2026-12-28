@@ -43,6 +43,19 @@ impl Default for RightSidebar {
 }
 
 impl App {
+    /// 拖动起点和拖动期间都要为左栏与编辑区保留相同的宽度。
+    pub(in crate::app) fn max_right_sidebar_width(&self) -> f32 {
+        let left = if self.panels.sidebar.visible {
+            self.layout.sidebar.right().max(0.0)
+        } else {
+            0.0
+        };
+        (self.layout.window.w - left - 320.0).clamp(
+            crate::theme::MIN_RIGHT_PANEL_WIDTH,
+            crate::theme::MAX_RIGHT_PANEL_WIDTH,
+        )
+    }
+
     /// 返回右侧边栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub(in crate::app) fn right_sidebar_shown(&self) -> f32 {
         let target = if self.panels.right_sidebar.visible {

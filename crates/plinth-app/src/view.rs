@@ -517,12 +517,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar(app, frame);
         }
     }
-    if layout.right_sidebar.x < layout.window.right() && !app.panels.right_sidebar.peek {
-        if sidebar_backdrop_translucent(app) {
-            frame.with_translucent(|frame| draw_right_sidebar(app, frame));
-        } else {
-            draw_right_sidebar(app, frame);
-        }
+    let mut panel_hits = std::mem::take(&mut app.hits.panel);
+    let mut panel_scroll = None;
+    if !app.panels.right_sidebar.peek {
+        panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tool_count() == 0
@@ -576,26 +574,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_peek_frame(app, frame, s);
         }
     }
-    if app.panels.right_sidebar.peek
-        && !app.right_sidebar_open()
-        && app.layout.right_sidebar.x < app.layout.window.right()
-    {
-        let s = app.layout.right_sidebar;
-        if app.writing_workspace() {
-            draw_writing_peek_surface(app, frame, s);
-            frame.within(s, |frame| {
-                draw_right_sidebar(app, frame);
-            });
-            draw_writing_peek_border(app, frame, s);
-        } else {
-            let covered = frame.covered(s, 0.0);
-            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
-            frame.rect(s, app.palette.sidebar_bg);
-            draw_right_sidebar(app, frame);
-            frame.rect(Rect::new(s.x, s.y, 1.0, s.h), app.palette.chrome_border());
-            draw_right_sidebar_button(app, frame);
-        }
+    if app.panels.right_sidebar.peek {
+        panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
     }
+    app.hits.panel = panel_hits;
+    app.panels.right_sidebar.plugin.finish_frame(panel_scroll);
     app.hits.drop_options = drag_overlay::draw_drop_overlay(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);

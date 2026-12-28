@@ -76,7 +76,6 @@ pub(crate) struct ExtensionEntry {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) contributed_icons: Vec<String>,
     /// Installed filters also include disabled packages that register no live commands.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) has_templates: bool,
 }
 

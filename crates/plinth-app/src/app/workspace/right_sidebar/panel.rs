@@ -12,6 +12,16 @@ pub(crate) struct PluginPanelState {
     pub(crate) reveal: bool,
 }
 
+impl PluginPanelState {
+    /// Hidden panels keep their pending reveal until their next visible frame.
+    pub(crate) fn finish_frame(&mut self, rendered_scroll: Option<f32>) {
+        if let Some(scroll) = rendered_scroll {
+            self.scroll = scroll;
+            self.reveal = false;
+        }
+    }
+}
+
 impl From<&PluginPanel> for RightPanel {
     fn from(panel: &PluginPanel) -> Self {
         Self::Plugin {

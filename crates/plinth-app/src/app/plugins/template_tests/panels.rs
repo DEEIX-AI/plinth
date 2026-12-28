@@ -74,7 +74,7 @@ fn key(app: &mut App, key: NamedKey) {
     paint(app);
 }
 
-/// Point PLINTH_OFFICIAL_PACKS at the extensions repository's generated dist directory.
+/// Point `PLINTH_OFFICIAL_PACKS` at the extensions repository's generated dist directory.
 #[test]
 #[ignore = "requires the separately built official ZIPs and isolated storage"]
 fn official_resources_apply_together_and_insert_callouts() {

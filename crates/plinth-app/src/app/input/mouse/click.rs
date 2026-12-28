@@ -384,6 +384,24 @@ impl App {
         false
     }
 
+    fn click_right_splitter(&mut self, x: f32, y: f32) {
+        if self.click_count(x, y) == 2 {
+            self.panels.right_sidebar.width = crate::theme::DEFAULT_RIGHT_PANEL_WIDTH;
+            self.remember_right_panel_width();
+            self.relayout();
+            self.request_redraw();
+        } else {
+            self.pointer.drag = Drag::Divider(DividerDrag::RightSplitter {
+                start_x: x,
+                start_width: self
+                    .panels
+                    .right_sidebar
+                    .width
+                    .min(self.max_right_sidebar_width()),
+            });
+        }
+    }
+
     fn dispatch_mouse_target(
         &mut self,
         target: Target,
@@ -430,27 +448,7 @@ impl App {
                     start_width: self.panels.sidebar.width.min(most),
                 });
             }
-            Target::RightSplitter if self.click_count(x, y) == 2 => {
-                self.panels.right_sidebar.width = crate::theme::DEFAULT_RIGHT_PANEL_WIDTH;
-                self.remember_right_panel_width();
-                self.relayout();
-                self.request_redraw();
-            }
-            Target::RightSplitter => {
-                let left_w = if self.panels.sidebar.visible {
-                    self.layout.sidebar.right().max(0.0)
-                } else {
-                    0.0
-                };
-                let max = (self.layout.window.w - left_w - 320.0).clamp(
-                    crate::theme::MIN_RIGHT_PANEL_WIDTH,
-                    crate::theme::MAX_RIGHT_PANEL_WIDTH,
-                );
-                self.pointer.drag = Drag::Divider(DividerDrag::RightSplitter {
-                    start_x: x,
-                    start_width: self.panels.right_sidebar.width.min(max),
-                });
-            }
+            Target::RightSplitter => self.click_right_splitter(x, y),
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),

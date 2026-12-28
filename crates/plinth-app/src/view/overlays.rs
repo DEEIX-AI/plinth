@@ -564,6 +564,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if app.picker_lists_commands() {
+        app.overlays.picker.command_rows_pending = false;
         draw_palette_rows(app, frame, &parts);
         return;
     }
@@ -726,11 +727,10 @@ pub(super) fn draw_heading_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
 
 /// 内置命令显示英文名和快捷键，扩展命令标明来源名称与 ID。最近执行过的命令
 /// 分组的第一行标注「最近使用」。
-pub(super) fn draw_palette_rows(app: &mut App, frame: &mut Frame<'_>, parts: &PickerParts) {
+pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     use crate::app::PaletteCommand;
     use std::borrow::Cow;
 
-    app.overlays.picker.command_rows_pending = false;
     let p = &app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
