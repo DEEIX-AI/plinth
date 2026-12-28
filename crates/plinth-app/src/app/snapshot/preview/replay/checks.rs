@@ -155,6 +155,81 @@ pub(super) fn compare(
     reference
 }
 
+/// 先试短的结尾。最后一笔输入可能单独触发问题，后面也可能跟着一两次
+/// 移动。然后删相互重叠的区间，照顾跨分割点的一组按键。原始复现保留在
+/// 日志中，限制失败后的额外执行次数，不能让 512 步的长例无限拖延报告。
+fn shrink<T: Copy>(trace: &[T], mut fails: impl FnMut(&[T]) -> bool) -> Vec<T> {
+    if trace.len() <= 1 {
+        return trace.to_vec();
+    }
+    let mut kept = trace.to_vec();
+    let mut remaining = 512;
+    'tail: for size in 1..=8.min(trace.len() - 1) {
+        for skip in 0..=2.min(trace.len() - size) {
+            let end = trace.len() - skip;
+            let candidate = &trace[end - size..end];
+            remaining -= 1;
+            if fails(candidate) {
+                kept = candidate.to_vec();
+                break 'tail;
+            }
+        }
+    }
+    let mut width = kept.len().div_ceil(2);
+    while width > 0 {
+        let mut start = 0;
+        while start + width <= kept.len() && width < kept.len() {
+            if remaining == 0 {
+                return kept;
+            }
+            remaining -= 1;
+            let mut candidate = kept.clone();
+            candidate.drain(start..start + width);
+            if fails(&candidate) {
+                kept = candidate;
+                start = 0;
+            } else {
+                start += (width / 2).max(1);
+            }
+        }
+        width = width * 2 / 3;
+    }
+    kept
+}
+
+#[test]
+fn a_short_suffix_can_reproduce_the_bug_after_an_unrelated_prefix() {
+    let trace: Vec<_> = (0..48).collect();
+    let fails = |ops: &[u8]| ops.len() >= 46 || ops == [44, 45, 46];
+    assert_eq!(shrink(&trace, fails), [44, 45, 46]);
+}
+
+#[test]
+fn a_long_irreducible_trace_has_a_bounded_cost() {
+    let mut tries = 0;
+    let trace = [0; 512];
+    assert_eq!(
+        shrink(&trace, |_ops| {
+            tries += 1;
+            false
+        }),
+        trace
+    );
+    assert!(tries <= 512);
+}
+
+#[test]
+fn shrinks_a_500_step_repro_to_the_two_required_events() {
+    let mut actions = vec![Type("a"); 500];
+    actions[104] = Commit("中");
+    actions[499] = Key(NamedKey::Delete);
+    let reproduces =
+        |ops: &[Action]| ops.contains(&Commit("中")) && ops.last() == Some(&Key(NamedKey::Delete));
+    assert!(reproduces(&actions));
+    let result = shrink(&actions, reproduces);
+    assert_eq!(result, [Commit("中"), Key(NamedKey::Delete)]);
+}
+
 #[test]
 fn reduction_cannot_exchange_a_caret_regression_for_a_scroll_error() {
     let actions = [
@@ -210,12 +285,12 @@ fn check_rebuild(
         .checked_sub(1)
         .filter(|&revision| revision >= initial_revision)
         .and_then(|v| doc.byte_changes_since(v));
-    let parsed = match last.as_deref() {
-        Some(&[(start, _, added)]) => {
-            assert_parsed_for_editing(app, plinth_richtext::ByteOffset(start + added))
-        }
-        _ => assert_parsed_matches_full(app),
+    let at = match last.as_deref() {
+        Some(&[(start, _, added)]) => Some(plinth_richtext::ByteOffset(start + added)),
+        _ => None,
     };
+    let parsed = reparse::check_parsed(app, at)
+        .map_err(|error| Drift::rebuilt(error.label, error.detail))?;
     let evidence = app.edit_evidence();
     let md = &mut app.preview.markdown;
     let warm = md.session.unmount_view().unwrap();
@@ -243,7 +318,12 @@ fn check_rebuild(
         ));
     }
     // 数量和总体高度已在 view 核对。这里逐块检查原文归属与块内的可见起点。
-    assert_eq!(warm.block_count(), fresh.block_count());
+    if warm.block_count() != fresh.block_count() {
+        return Err(Drift::rebuilt(
+            "块数",
+            format!("{} → {}", warm.block_count(), fresh.block_count()),
+        ));
+    }
     if !warm.height().is_finite()
         || !fresh.height().is_finite()
         || (warm.height() - fresh.height()).abs() >= 0.5
@@ -268,7 +348,13 @@ fn check_rebuild(
                 ),
             ));
         }
-        assert!((top - fresh.tops()[i]).abs() < 0.5, "块 {i} 顶部");
+        let next_top = fresh.tops()[i];
+        if !top.is_finite() || !next_top.is_finite() || (top - next_top).abs() >= 0.5 {
+            return Err(Drift::rebuilt(
+                "块顶部",
+                format!("块 {i} 顶部 {top} → {next_top}"),
+            ));
+        }
         let h = fresh.block_at(i).unwrap().height;
         if (block.height - h).abs() >= 0.5 || !block.height.is_finite() || !h.is_finite() {
             return Err(Drift::rebuilt(

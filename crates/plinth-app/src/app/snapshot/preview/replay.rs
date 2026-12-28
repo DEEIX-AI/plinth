@@ -168,39 +168,6 @@ struct Replay {
 mod checks;
 use checks::{compare, run};
 
-/// 先尝试删大段，再逐渐缩小粒度。只有同一种偏差仍能复现时才保留删除。
-fn shrink<T: Copy>(trace: &[T], mut fails: impl FnMut(&[T]) -> bool) -> Vec<T> {
-    let mut kept = trace.to_vec();
-    let mut width = kept.len().div_ceil(2);
-    while width > 0 {
-        let mut start = 0;
-        while start < kept.len() {
-            let mut candidate = kept.clone();
-            candidate.drain(start..(start + width).min(kept.len()));
-            if !candidate.is_empty() && fails(&candidate) {
-                kept = candidate;
-                start = 0;
-            } else {
-                start += width;
-            }
-        }
-        width /= 2;
-    }
-    kept
-}
-
-#[test]
-fn shrinks_a_500_step_repro_to_the_two_required_events() {
-    let mut actions = vec![Type("a"); 500];
-    actions[104] = Commit("中");
-    actions[499] = Key(NamedKey::Delete);
-    let reproduces =
-        |ops: &[Action]| ops.contains(&Commit("中")) && ops.last() == Some(&Key(NamedKey::Delete));
-    assert!(reproduces(&actions));
-    let result = shrink(&actions, reproduces);
-    assert_eq!(result, [Commit("中"), Key(NamedKey::Delete)]);
-}
-
 #[test]
 fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
     for source in [

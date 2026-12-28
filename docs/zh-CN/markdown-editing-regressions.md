@@ -53,8 +53,9 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 - 数字依次是种子、从零开始的场景编号、每组操作数（1 到 512）。可再加组数。`cargo xtask markdown --replay 233729 0 16 2100` 从 0 连跑到 2099。单组按步骤打印初稿、动作、原文、选区锚点和活动端、修订、撤销位置及相关的编辑经历，均为合成样例。例如“任务已确认”描述历史，“任务可退回普通项”还要求此刻光标恰好在标记后。
 - [生成器](../../crates/plinth-app/src/app/snapshot/preview/replay/paths.rs) 的样例顺序和按键表会影响编号。保留原分支提交和失败命令。快检默认按 30 份初稿各走一组。这里的延迟通过控制应用层解析队列模拟，不测系统输入法或硬件延迟。
-- [失败诊断](../../crates/plinth-app/src/app/snapshot/preview/replay/checks.rs) 先报告第一处偏差，再尝试缩短操作。逐键失败保留相同按键和不同的字段，最终画面与清空缓存重排分别按位置、滚动、输入法框或块几何等分类。删掉几步后如果出现了另一种错误，就换一种删法。缩短结果能提供线索，不能保证全局最短或同一根因。遇到解析断言、超时或崩溃，仍用原编号单独复现。
+- [失败诊断](../../crates/plinth-app/src/app/snapshot/preview/replay/checks.rs) 先报告第一处偏差，再尝试缩短操作。逐键失败保留相同按键和不同的字段，最终画面与清空缓存重排分别按位置、滚动、输入法框或块几何等分类。删掉几步后如果出现了另一种错误，就换一种删法。缩短结果能提供线索，不能保证全局最短或同一根因。先试短的结尾，再删相互重叠的区间。缩减循环最多试 512 次，超时、崩溃或未分类的断言仍需按原编号排查。
 - 例如 `cargo xtask markdown --replay 96305 462 34` 的原始故障在第 11 步，旧实现能缩到 5 步。在 `> 层│¶> 第二段¶¶结束` 按 ↑，粘贴 `# 标题`，按 →，输入 `>`，按 ↓。首行标题变长后，下一行的第一个字也得跟着移动。`a_quote_heading_never_shifts_the_source_of_the_next_line` 独立要求光标到「第二段」末尾，继续输入、撤销、重做还要留在末尾。`--replay 96305 459 34` 则是另一类，旧画面把引用子项里的空段多排了一次，缩成了 7 步。每次修复都要重跑原组。
+- `cargo xtask markdown --replay 203196 458 48` 曾经在原文恢复后留下错误的列表层级。只在隔离副本中去掉旧正文起点的保护，可以把同类失败从 48 步缩到 3 步。在 `- 一¶- 二│¶  - 子¶- 三` 中按 ←、空格、退格，下一行又该归“二”。`undoing_a_marker_space_restores_the_child_before_the_next_enter` 独立检查这次归属和下一步。回放用[完整解析](../../crates/plinth-app/src/app/snapshot/preview/reparse.rs)比对整棵树，包括私有索引。失败后只打印首处不一致的块、区间或索引，保留整段操作供复现。
 
 另一类失败只在查询光标位置时暴露。`cargo xtask markdown --replay 96305 2188 34` 曾在相同原文、选区和空行数量下，给出差一列的横坐标。缩到七步后，`a_list_break_then_enter_preserves_each_space_in_the_separator` 既对照增量和全新排版，也要求三个空格都能让光标独立向右移动一列。`equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` 另外检查等长的 CRLF 与空格加 LF。
 
