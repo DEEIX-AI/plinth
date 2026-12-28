@@ -2095,8 +2095,9 @@ fn joining_list_paragraphs_requires_two_prose_edges_with_the_same_owner() {
             let start = left.chars().count();
             let end = rope.byte_to_char(note.len() - right.len());
             for (head, forward) in [(start, true), (end, false)] {
-                if let Some(DeleteAction::Delete(range)) =
+                if let Some(KeyPlan::Replace { range, .. }) =
                     list_boundary::deletion(&src, head, forward)
+                    && !(left.ends_with('\n') && rope.slice(range.start.0..range.end.0) == "\n")
                 {
                     mistakes.push(format!("{note:?} {checked:?} {forward}: {range:?}"));
                 }

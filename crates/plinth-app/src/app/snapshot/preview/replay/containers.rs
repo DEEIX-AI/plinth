@@ -577,3 +577,63 @@ fn a_parent_cannot_donate_its_description_to_its_last_child_by_deleting_the_gap(
         }
     }
 }
+
+/// 作者多留的空行是可撤销内容。即使两端都在同一列表项中，也只删除紧邻的一行。
+#[test]
+fn extra_list_separators_disappear_one_at_a_time_in_both_directions() {
+    for (upper, margin) in [
+        ("- 准备", "  "),
+        ("- 准备\n\n  # 标题", "  "),
+        ("> - 准备", ">   "),
+        ("> > 10. 甲", "> >     "),
+        ("- 父\n  - 子", "    "),
+        ("- 父\n  - 子", "  "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let top = upper.replace('\n', eol);
+            let blank = margin.trim_end();
+            for n in [2, 3] {
+                let prefix = |k| format!("{top}{eol}{}{margin}", format!("{blank}{eol}").repeat(k));
+                let old = prefix(n);
+                let new = prefix(n - 1);
+                let tail = format!("说明{eol}{eol}尾");
+                let note = format!("{old}{tail}");
+                for (key, anchor, after) in [
+                    (NamedKey::Delete, &top, &top),
+                    (NamedKey::Backspace, &old, &new),
+                ] {
+                    let actual = compare(&note, &note, anchor, &[Key(key), Undo, Redo, Type("7")]);
+                    let before = note.replacen(anchor, &format!("{anchor}|"), 1);
+                    let want = format!("{new}{tail}").replacen(after, &format!("{after}|"), 1);
+                    let typed = want.replace('|', "7|");
+                    for (state, expected) in
+                        actual.states.iter().zip([&want, &before, &want, &typed])
+                    {
+                        check_state(state, expected, &format!("{note:?} {key:?}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn list_separator_with_literal_space_remains_editable() {
+    for (head, blank, margin) in [("- 准备", "   ", "  "), ("> - 准备", "> ", ">   ")] {
+        for eol in ["\n", "\r\n"] {
+            let line = format!("{head}{eol}{blank}");
+            let prefix = format!("{line}{eol}{margin}");
+            let note = format!("{prefix}说明");
+            for (key, anchor) in [
+                (NamedKey::Delete, head),
+                (NamedKey::Backspace, prefix.as_str()),
+            ] {
+                let result = compare(&note, &note, anchor, &[Key(key), Type("7"), Undo]);
+                let at = note.replacen(&line, &format!("{line}|"), 1);
+                check_state(&result.states[0], &at, &note);
+                check_state(&result.states[1], &at.replace('|', "7|"), &note);
+                check_state(&result.states[2], &at, &note);
+            }
+        }
+    }
+}

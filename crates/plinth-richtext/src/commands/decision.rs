@@ -456,8 +456,8 @@ impl KeyContext<'_> {
             }
         }
         let source = self.source.as_ref()?;
-        if let Some(action) = list_boundary::deletion(source, head, forward) {
-            return Some(action.into());
+        if let Some(plan) = list_boundary::deletion(source, head, forward) {
+            return Some(plan);
         }
         if !source.paragraph_starts.is_empty()
             && let Some(action) = plan_delete_paragraph_break(source, head, forward)

@@ -63,62 +63,134 @@ pub(crate) fn list_paragraph_gap(src: &SourceBridge<'_>, at: usize) -> Option<Ra
     gap.contains(&at).then_some(gap)
 }
 
+/// 找到相邻的两块，允许夹着多行空白。手敲的空格和引用层级分别记录。
+struct Gap {
+    above: usize,
+    below: usize,
+    nearest: usize,
+    handwritten: bool,
+}
+
+fn gap_rows(src: &SourceBridge<'_>, line: usize, forward: bool) -> Option<Gap> {
+    let rope = src.rope;
+    let step = |n| {
+        if forward {
+            line.checked_add(n)
+        } else {
+            line.checked_sub(n)
+        }
+    };
+    let nearest = step(1)?;
+    let raw = read(rope, nearest)?;
+    let text = raw.trim_end_matches(['\r', '\n']);
+    let separator = parse_quote_prefix(text).0.trim_end();
+    if marked(src, nearest) || text.trim_end_matches([' ', '\t']) != separator {
+        return None;
+    }
+    let start = rope.line_to_byte(line);
+    for n in 2..=enter::LOOKBACK {
+        let other = step(n)?;
+        let raw = read(rope, other)?;
+        if rope.line_to_byte(other).abs_diff(start) > CONTEXT_BYTES {
+            return None;
+        }
+        if !marked(src, other) && raw.trim_end_matches(['\r', '\n', ' ', '\t']) == separator {
+            continue;
+        }
+        let below = line.max(other);
+        let body = if forward { raw } else { read(rope, line)? };
+        if parse_quote_prefix(&body).0.trim_end() != separator {
+            return None;
+        }
+        return Some(Gap {
+            above: line.min(other),
+            below,
+            nearest,
+            handwritten: text != separator,
+        });
+    }
+    None
+}
+
+impl Gap {
+    // 多出来的空行逐行删除，保留光标所在段和内容列。手敲空格的分隔行可以直接编辑。
+    fn spacing(&self, rope: &Rope, head: usize, forward: bool) -> Option<KeyPlan> {
+        if self.handwritten {
+            return Some(KeyPlan::Move(Selection::point(line_end(
+                rope,
+                self.nearest,
+            ))));
+        }
+        if self.below == self.above + 2 {
+            return None;
+        }
+        let range = if forward {
+            head..line_end(rope, self.nearest)
+        } else {
+            rope.line_to_char(self.nearest)..rope.line_to_char(self.below)
+        };
+        let caret = if forward {
+            head
+        } else {
+            head.checked_sub(range.len())?
+        };
+        Some(
+            BackspaceAction::Replace {
+                range,
+                insert: String::new(),
+                caret: Some(caret),
+            }
+            .into(),
+        )
+    }
+}
+
 /// 只在分隔的列表续段边界上判定。None 表示这里应交给其他按键规则。
 /// 已找到受保护的块时必须给出明确动作，不能再回落到删一个原文字符。
-pub(super) fn deletion(src: &SourceBridge<'_>, head: usize, forward: bool) -> Option<DeleteAction> {
+pub(super) fn deletion(src: &SourceBridge<'_>, head: usize, forward: bool) -> Option<KeyPlan> {
     let rope = src.rope;
     let at = rope.char_to_byte(head);
     let line = rope.byte_to_line(at);
-    let below = if forward {
+    if forward {
         if !matches!(rope.get_byte(at)?, b'\r' | b'\n') || head != line_end(rope, line) {
             return None;
         }
-        line + 2
-    } else {
-        if !matches!(rope.get_byte(at.checked_sub(1)?)?, b' ' | b'\t') {
-            return None;
-        }
-        line
-    };
-    let above = below.checked_sub(2)?;
-    let raw = read(rope, below)?;
-    if !matches!(raw.as_bytes().first()?, b' ' | b'\t' | b'>') {
+    } else if !matches!(rope.get_byte(at.checked_sub(1)?)?, b' ' | b'\t') {
         return None;
     }
+    let gap = gap_rows(src, line, forward)?;
+    let Gap { above, below, .. } = gap;
+    let raw = read(rope, below)?;
     let start = rope.line_to_byte(below);
     let text = raw.trim_end_matches(['\r', '\n']);
     let (quote, _) = parse_quote_prefix(text);
     let body = text[quote.len()..].trim_start_matches([' ', '\t']);
     let content = start + text.len() - body.len();
-    if content == start + quote.len()
-        || (!forward && at > content)
-        || marked(src, above + 1)
-        || read(rope, above + 1)?.trim_end_matches(['\r', '\n']) != quote.trim_end()
-    {
+    if content == start + quote.len() || !forward && at > content {
         return None;
     }
     let first = line_end(rope, above);
-    let pair = adjacent(rope, first, below, content, body.is_empty())?;
+    let pair = adjacent(rope, above, below, content, body.is_empty())?;
     let end = start + pair.prefix_bytes;
     // 公式等扩展可能在通用的块事件里仍表现为段落。用编辑器的保护区规则再核对一次。
     if pair.relation == enter::ItemBlockRelation::Prose
         && (protected(src, rope.char_to_byte(first.checked_sub(1)?)) || protected(src, content))
     {
-        return Some(DeleteAction::Consume);
+        return Some(KeyPlan::Consume);
     }
     if !forward && at > end {
-        // 手敲的空格逐个退掉，即使这一行还没有写字。
         return (pair.relation == enter::ItemBlockRelation::Prose)
-            .then_some(DeleteAction::Delete(head - 1..head));
+            .then(|| KeyPlan::from(DeleteAction::Delete(head - 1..head)));
     }
     if (!forward && at != end) || body.is_empty() && !marked(src, below) {
         return None;
     }
-    match pair.relation {
-        enter::ItemBlockRelation::Prose => {
-            Some(DeleteAction::Delete(first..rope.byte_to_char(end)))
-        }
-        enter::ItemBlockRelation::DifferentItems => Some(DeleteAction::Consume),
+    if let Some(plan) = gap.spacing(rope, head, forward) {
+        return Some(plan);
+    }
+    let action = match pair.relation {
+        enter::ItemBlockRelation::Prose => DeleteAction::Delete(first..rope.byte_to_char(end)),
+        enter::ItemBlockRelation::DifferentItems => DeleteAction::Consume,
         enter::ItemBlockRelation::Block => {
             let target = if forward { below } else { above };
             let edge = gap_edge(
@@ -129,12 +201,13 @@ pub(super) fn deletion(src: &SourceBridge<'_>, head: usize, forward: bool) -> Op
                 target,
                 !forward,
             );
-            Some(match edge {
+            match edge {
                 Some(edge) if !edge.prose => DeleteAction::MoveCaret(edge.pos),
                 _ => DeleteAction::Consume,
-            })
+            }
         }
-    }
+    };
+    Some(action.into())
 }
 
 fn protected(src: &SourceBridge<'_>, at: usize) -> bool {
@@ -146,20 +219,20 @@ fn protected(src: &SourceBridge<'_>, at: usize) -> bool {
 // 只在潜在段间分隔处读取上下文。带上下一行，才能看见表头下的分隔符和 Setext 下划线。
 fn adjacent(
     rope: &Rope,
-    first: usize,
+    above: usize,
     below: usize,
     content: usize,
     empty: bool,
 ) -> Option<enter::AdjacentItemBlocks> {
     let stop = rope.line_to_byte((below + 2).min(rope.len_lines()));
     let row = context_start_line(rope, below, stop);
-    if row + 2 > below {
+    if row > above {
         return None;
     }
     let start = rope.line_to_byte(row);
     let mut source = Cow::<str>::from(rope.byte_slice(start..stop));
-    let left_end = rope.char_to_byte(first) - start;
-    let left_line = rope.line_to_byte(below - 2) - start;
+    let left_end = rope.char_to_byte(line_end(rope, above)) - start;
+    let left_line = rope.line_to_byte(above) - start;
     let left_text = source[left_line..left_end].trim_end_matches([' ', '\t']);
     let (last, _) = left_text.char_indices().next_back()?;
     let right = content - start;
