@@ -241,7 +241,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
     let preedit = app.preedit_at(Focus::Editor);
-    let preedit_cursor = app.ime.prefix(preedit).chars().count();
+    let preedit_cursor = (!preedit.is_empty()).then(|| app.ime.prefix(preedit).chars().count());
     let focused = live_caret
         .filter(|&source| {
             focus && !virtual_tail && !focus_blank_line && laid.blank_point(source).is_none()

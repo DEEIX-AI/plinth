@@ -4,9 +4,9 @@ use super::{App, Focus, Frame, Point, Rect};
 use crate::app::preview::markdown::BlockMotion;
 use crate::app::preview::markdown::laid::{Laid, line_box};
 
-pub(super) type CaretOverlayFont =
-    Option<Option<(plinth_render::FontKind, plinth_render::Faux, f32)>>;
-pub(super) type LiveCaretPoint = (Point, CaretOverlayFont);
+type OverlayFont = (plinth_render::FontKind, plinth_render::Faux, f32);
+/// 附带字体仅表示本次需要在光标上另画组字。
+pub(super) type LiveCaretPoint = (Point, Option<OverlayFont>);
 
 pub(super) fn resolve_live_caret_point(
     laid: &Laid,
@@ -14,17 +14,16 @@ pub(super) fn resolve_live_caret_point(
     motion: Option<&BlockMotion>,
     live_caret: Option<usize>,
     (base, pad, blank, virtual_tail): (f32, f32, bool, bool),
-    preedit_cursor: usize,
+    preedit_cursor: Option<usize>,
 ) -> Option<LiveCaretPoint> {
     if virtual_tail {
         let (x, y, h) = App::virtual_tail_caret_point(laid);
         let body = (plinth_render::FontKind::Body, Default::default(), base);
-        return Some(((x, y, h), Some(Some(body))));
+        return Some(((x, y, h), preedit_cursor.map(|_| body)));
     }
     let source = live_caret?;
-    let point = laid
-        .preedit_point(source, preedit_cursor)
-        .or_else(|| laid.caret_point(source));
+    let in_line = preedit_cursor.and_then(|offset| laid.preedit_point(source, offset));
+    let point = in_line.or_else(|| laid.caret_point(source));
     if point.is_none()
         && parsed
             .properties
@@ -34,7 +33,6 @@ pub(super) fn resolve_live_caret_point(
         return None;
     }
     let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, base).1));
-    let gap_row = laid.blank_point(source).is_some();
     let block = laid.block_at_source(source);
     let shift = motion.zip(block).map_or(0.0, |(m, b)| {
         // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
@@ -48,16 +46,19 @@ pub(super) fn resolve_live_caret_point(
         m.offset(b) + inner.map_or(0.0, |(_, d)| d)
     });
     let point = (x, y + shift, h);
-    // 正文中的组字文字已排入所在的行，不再在其上重复绘制。
-    let inline = laid.has_preedit();
-    // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
-    let body = (plinth_render::FontKind::Body, Default::default(), base);
-    let font = if blank || gap_row {
-        Some(body)
+    // 普通光标或已定位的组字都不需要叠画。只有定位失败时才检查
+    // 其他块是否已经包含这段组字，避免每帧为光标遍历整篇文档。
+    if preedit_cursor.is_none() || in_line.is_some() || laid.has_preedit() {
+        return Some((point, None));
+    }
+    // 空行使用正文字体。没有文字可供取样的代码行按光标高度推算字号。
+    let font = if blank || laid.blank_point(source).is_some() {
+        (plinth_render::FontKind::Body, Default::default(), base)
     } else {
         laid.font_at(source)
+            .unwrap_or((plinth_render::FontKind::Mono, Default::default(), h / 1.4))
     };
-    Some((point, (!inline).then_some(font)))
+    Some((point, Some(font)))
 }
 
 pub(super) fn draw_live_caret_overlay(
@@ -84,18 +85,17 @@ pub(super) fn draw_live_caret_overlay(
 /// 画可编辑预览中的文字光标（左边缘 `x`、所在那一行的上边缘 `y` 和高度 `h`，窗口坐标），
 /// 或输入法正在组字的文字；返回输入法候选框应对齐的矩形。
 ///
-/// 正文中的组字文字已排入所在的行（`font` 为 `None`），只返回候选框位置；代码块和表格中组字覆盖在
-/// 光标处绘制，字体字号同光标处的文字（`Some(None)`：无文字时用等宽字体，字号见 [`super::line_box`]）。
-pub(super) fn draw_live_caret(
+/// 已排版的组字只需画光标并报告候选框位置，未排入的组字使用指定字体叠画。
+fn draw_live_caret(
     app: &App,
     frame: &mut Frame<'_>,
     (x, y, h): Point,
-    font: Option<Option<(plinth_render::FontKind, plinth_render::Faux, f32)>>,
+    font: Option<OverlayFont>,
     clip: Rect,
 ) -> Rect {
     let p = &app.palette;
     let preedit = app.preedit_at(Focus::Editor);
-    let Some(font) = font.filter(|_| !preedit.is_empty()) else {
+    let Some((font, faux, size)) = font.filter(|_| !preedit.is_empty()) else {
         if !preedit.is_empty() {
             if app.blink.visible {
                 frame.rect_clipped(Rect::new(x, y + 1.0, 2.0, h - 2.0), p.caret, 1.0, clip);
@@ -114,11 +114,6 @@ pub(super) fn draw_live_caret(
         }
         return Rect::new(x, y, 2.0, h);
     };
-    let (font, faux, size) = font.unwrap_or((
-        plinth_render::FontKind::Mono,
-        plinth_render::Faux::default(),
-        h / 1.4,
-    ));
     // 光标的高度和基线均按 [`super::line_box`] 由字号计算。
     let baseline = y + size * 1.05;
     let width = frame.measure_faux(font, faux, size, preedit);
