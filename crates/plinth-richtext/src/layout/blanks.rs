@@ -30,6 +30,31 @@ pub(super) enum FirstLine {
 }
 
 impl FirstLine {
+    /// 文首的一行空白可直接写入。块间同样的空白默认只作分隔，
+    /// 除非刚生成了新段首。初排和局部更新必须同时看位置和归属。
+    pub(super) fn before_block(
+        md: &Markdown,
+        block: usize,
+        rope: Option<&ropey::Rope>,
+        offsets: &[usize],
+        paragraphs: &[usize],
+    ) -> Option<Self> {
+        if offsets.len() <= 1 {
+            return None;
+        }
+        let starts_row = block == 0 || paragraphs.binary_search(&offsets[0]).is_ok();
+        if !starts_row && offsets.len() == 2 {
+            return None;
+        }
+        Some(Self::for_gap(
+            md,
+            GapOwner::BeforeBlock(block),
+            rope,
+            offsets,
+            starts_row,
+        ))
+    }
+
     pub(super) fn for_gap(
         md: &Markdown,
         owner: GapOwner,

@@ -744,3 +744,29 @@ fn manual_scroll_after_input_wins_even_before_the_first_frame() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn an_opening_fence_moved_down_by_enter_keeps_its_new_leading_row() {
+    with_endings(|eol| {
+        for marker in ["~~~", "```"] {
+            let source = format!("{marker}rust{eol}x{eol}{marker}{eol}{eol}后文");
+            for (insert, word) in [
+                (Character("7", KeyCode::Digit7), "7"),
+                (Commit("测"), "测"),
+                (Clipboard("---"), "---"),
+            ] {
+                let name = "围栏开头上方新增一行，马上改写围栏";
+                let replay = compare(
+                    name,
+                    &source,
+                    "x",
+                    &[Key(ArrowUp), Key(ArrowUp), Key(Enter), insert],
+                );
+                check_state(&replay.states[1], &format!("|{source}"), name);
+                check_state(&replay.states[2], &format!("{eol}|{source}"), name);
+                check_state(&replay.states[3], &format!("{eol}{word}|{source}"), name);
+                assert!(replay.view.tops()[0] > 0.0, "第一行可写，正文必须在下方");
+            }
+        }
+    });
+}

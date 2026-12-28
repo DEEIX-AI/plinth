@@ -545,14 +545,27 @@ impl Laid {
             let prev_end = prev.map_or(0.0, |p| {
                 self.tops[p] + self.blocks[p].1.height + self.widgets.height_after(p)
             });
-            if long_paragraph_edit && gap.is_none() {
-                // 原有分隔行被标为可编辑段首时，需要初排创建空行槽。
+            if self.source_rows && gap.is_none() {
+                // 旧槽位只能证明已有空行仍在。即使全文空行数没变，也可能有
+                // 一行从普通的块间分隔变成需要排版的文首空行。
                 let rows = &parsed.blank_rows;
-                if let [start, _, ..] = &rows.offsets()[rows.before(k)]
-                    && input.paragraph_starts.binary_search(start).is_ok()
+                let range = self
+                    .blanks
+                    .continuations
+                    .remaining(rows.offsets(), rows.before(k));
+                if FirstLine::before_block(
+                    parsed,
+                    k,
+                    input.rope,
+                    &rows.offsets()[range],
+                    input.paragraph_starts,
+                )
+                .is_some()
                 {
                     return false;
                 }
+            }
+            if long_paragraph_edit && gap.is_none() {
                 // 大坐标相减会丢失段距的小数位。按初排的加法顺序核对顶部，不放宽容差。
                 if self.tops[k] == prev_end + expected {
                     return true;

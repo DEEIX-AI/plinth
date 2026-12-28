@@ -411,6 +411,7 @@ flowchart TD
     E --> F
     F -->|越过有效闭栏| G[回到可写正文]
     F -->|解除包裹| H[保留代码原文与光标]
+    F -->|移到开栏之前，回车再写字| I[按新原文确定结构，保留文首空行]
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -421,6 +422,7 @@ flowchart TD
 | 闭围栏后加 Tab，下一段是标题 | 标题不会被并入代码 | `tab_after_closing_fence_cannot_take_the_following_heading` |
 | 解除代码围栏 | 代码内容与光标可恢复 | `unwrapping_a_fence_keeps_literal_content_and_restores_the_caret` |
 | 在引用横线、已闭合或未闭合的围栏最后一个换行后写 `#` | 横线和已闭合围栏允许下行起草。未闭合的代码及公式保留原文 | `a_newline_ends_the_quoted_rule_but_not_an_open_code_fence` |
+| 首个代码块中按两次 ↑ 到文首，回车后立即写字或粘贴 | 新空行仍可写，第一块下移，输入法框和后文位置与全新排版相同 | `an_opening_fence_moved_down_by_enter_keeps_its_new_leading_row` |
 
 ## MATH 美元符号、公式与保护范围
 

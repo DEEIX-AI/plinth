@@ -1334,6 +1334,59 @@ fn patch_edited_shifts_block_widgets_without_full_rebuild() {
 }
 
 #[test]
+fn patch_edited_tells_a_leading_row_from_an_inter_block_separator() {
+    for eol in ["\n", "\r\n"] {
+        let old = format!("alpha{eol}{eol}");
+        for leading in [false, true] {
+            let new = if leading {
+                format!("{eol}bravo{eol}")
+            } else {
+                format!("bravo{eol}{eol}")
+            };
+            let tail = "# next";
+            let mut host = Harness::new(&format!("{old}{tail}"));
+            host.selection = Selection::point(1);
+            let initial = render_custom(&mut host, false, None, None, None).unwrap();
+            assert_eq!(initial.top(0), 0.0);
+            let slots = |h: &Harness| {
+                h.session
+                    .parsed
+                    .as_ref()
+                    .unwrap()
+                    .blank_rows
+                    .offsets()
+                    .len()
+            };
+            let count = slots(&host);
+            let at = new.find('b').unwrap() + 1;
+            host.apply(Transaction::new(
+                vec![Change {
+                    start: 0,
+                    removed: old.clone(),
+                    inserted: new.clone(),
+                }],
+                host.selection,
+                Selection::point(at),
+                EditKind::Typing,
+            ));
+            assert_eq!(slots(&host), count);
+            let patched = render_custom(&mut host, false, None, None, Some(initial));
+            let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+            if leading {
+                assert!(
+                    patched.is_none(),
+                    "the new blank row at byte zero needs its own slot"
+                );
+                assert!(fresh.top(0) > 0.0 && fresh.blank_point(0).is_some());
+            } else {
+                let patched = patched.expect("an ordinary text edit should stay local");
+                assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+            }
+        }
+    }
+}
+
+#[test]
 fn patch_edited_falls_back_when_block_margin_changes() {
     let doc = "First paragraph.\n\n#foo\n\nSecond paragraph.\n";
     let mut host = Harness::new(doc);

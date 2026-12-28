@@ -581,26 +581,15 @@ impl Laid {
             } else {
                 below.map_or(0.0, |prev: f32| prev.max(margin))
             };
-            // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
-            let starts_row = offsets.len() > 1
-                && (i == 0
-                    || paragraphs
-                        .binary_search(&blank.offsets()[offsets.start])
-                        .is_ok());
-            let space = if !editable
-                || !checked
-                || offsets.len() <= 1
-                || (!starts_row && offsets.len() == 2)
-            {
-                collapsed
-            } else {
-                let first = FirstLine::for_gap(
+            let space = if editable
+                && checked
+                && let Some(first) = FirstLine::before_block(
                     parsed,
-                    GapOwner::BeforeBlock(i),
+                    i,
                     rope,
                     &blank.offsets()[offsets.clone()],
-                    starts_row,
-                );
+                    paragraphs,
+                ) {
                 let gap = paragraph_gap(below.unwrap_or_default(), margin);
                 blanks.place(
                     rows.measure(
@@ -612,6 +601,8 @@ impl Laid {
                     ),
                     y,
                 )
+            } else {
+                collapsed
             };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
