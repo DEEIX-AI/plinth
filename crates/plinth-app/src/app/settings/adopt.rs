@@ -166,8 +166,7 @@ impl App {
             self.track_words();
         }
         if spell_changed {
-            self.preview.markdown.spell_cache.clear();
-            self.preview.markdown.spell_deco_key = None;
+            self.invalidate_spelling();
         }
         if front_matter_changed {
             self.preview.markdown.property_layout_dirty = true;

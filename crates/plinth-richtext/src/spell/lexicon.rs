@@ -40,6 +40,7 @@ pub(super) const BUILTIN_TECH_WORDS: &[&str] = &[
     "utf",
 ];
 
+#[cfg(target_arch = "wasm32")]
 pub(super) const BUILTIN_WORDS: &[&str] = &[
     "about",
     "above",

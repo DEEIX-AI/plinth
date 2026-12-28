@@ -283,3 +283,6 @@ upload-image-test-confirm = 将内置示例图发送至 { $destination }。图�
 upload-image-testing = 正在测试上传…
 upload-image-tested = 已获得 { $host } 的图片链接
 upload-image-not-verified = 图床已返回链接。Plinth 没有访问该链接，尚未验证公开可读性。
+spell-check-failed = 无法加载词典，请用「立即检查文档」重试
+spell-check-truncated = 仅显示前 8,192 处拼写问题
+spell-check-pending = 正在检查拼写…

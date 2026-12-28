@@ -972,7 +972,7 @@ impl App {
             }
             Setting::SpellCheck => {
                 self.config.markdown_spell_check = Some(on);
-                self.preview.markdown.spell_deco_key = None;
+                self.invalidate_spelling();
             }
             Setting::SpellAutoCorrect => {
                 self.config.markdown_spell_auto_correct = Some(on);

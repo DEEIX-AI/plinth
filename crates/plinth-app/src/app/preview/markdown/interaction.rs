@@ -293,32 +293,15 @@ impl App {
         if self.markdown_live() {
             self.preview.markdown.menu_image = self.image_at(x, y);
             if let Some(source) = self.preview.markdown.source_at(x, y) {
-                let spell_hit = self
-                    .editor
-                    .active()
-                    .filter(|doc| doc.readonly_reason().is_none() && doc.edits_text())
-                    .and_then(|doc| {
-                        let dec = self
-                            .preview
-                            .markdown
-                            .session
-                            .decorations
-                            .in_layer(plinth_richtext::DecorationLayer::SpellCheck)
-                            .into_iter()
-                            .find(|d| d.range.start.0 <= source && source <= d.range.end.0)?;
-                        let rope = doc.text().rope()?;
-                        let len = rope.len_bytes();
-                        let s0 = dec.range.start.0.min(len);
-                        let s1 = dec.range.end.0.min(len).max(s0);
-                        (s0 < s1).then(|| (s0..s1, rope.byte_slice(s0..s1).to_string()))
-                    });
-                if let Some((range, word)) = spell_hit {
-                    let suggestions = self.spell_suggestions(&word);
-                    self.preview.markdown.menu_spell = Some(super::spell::SpellContextMenu {
-                        range,
-                        word,
-                        suggestions,
-                    });
+                if self.spell_ready()
+                    && let Some(issue) = self
+                        .source_spell
+                        .issues
+                        .iter()
+                        .find(|i| i.start_byte <= source && source <= i.end_byte)
+                {
+                    self.preview.markdown.menu_spell =
+                        self.spell_menu(issue.start_byte..issue.end_byte, issue.word.clone());
                 }
                 if let Some(doc) = self.editor.active_mut()
                     && let Some(rope) = doc.text().rope()

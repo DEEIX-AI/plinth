@@ -372,7 +372,15 @@ fn collect_markdown_left_items(
 
     let spell_enabled = app.config.markdown_spell_check == Some(true);
     if app.status_bar_show_spell_check() && (spell_enabled || ctx.spell_issues > 0) {
-        let text = if ctx.spell_issues > 0 {
+        let text = if app.source_spell.failed {
+            t!("spell-check-failed").to_owned()
+        } else if !app.spell_checkable_document() {
+            t!("menu-spell-check-group").to_owned()
+        } else if !app.spell_ready() {
+            t!("spell-check-pending").to_owned()
+        } else if app.source_spell.truncated {
+            t!("spell-check-truncated").to_owned()
+        } else if ctx.spell_issues > 0 {
             t!("workspace-status-spell-issues", count = ctx.spell_issues)
         } else {
             t!("workspace-status-spell-clean").to_owned()
