@@ -617,7 +617,22 @@ fn image_storage_default_page_keeps_infrequent_options_searchable() {
     app.open_settings();
     app.settings_show_page(SettingsPage::Images);
     let layout = app.settings_layout();
-    assert_eq!(layout.groups.len(), 2);
+    let mut entries = vec![
+        Setting::ImageLocation,
+        Setting::RemoteImages,
+        Setting::ImageLocalizeRemote,
+    ];
+    if Setting::upload_switch().is_some() {
+        entries.push(Setting::ImageUploads);
+    }
+    assert_eq!(layout.groups.len(), entries.len());
+    for (group, setting) in layout.groups.iter().zip(entries) {
+        let row = layout.row(setting).unwrap().row;
+        assert!(
+            group.contains(row.x + row.w / 2., row.y + row.h / 2.),
+            "{setting:?}"
+        );
+    }
     assert!(layout.row(Setting::ImageSyntax).is_none());
     assert!(layout.row(Setting::ImageWorkspaceOverride).is_none());
     assert!(layout.row(Setting::ImageLinkPreview).is_none());

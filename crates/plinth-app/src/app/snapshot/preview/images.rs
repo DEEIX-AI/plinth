@@ -109,8 +109,13 @@ fn remote_images_can_be_enabled_after_the_first_layout() {
         shared_default_glyphs(),
     ));
     settings.measure_fonts();
+    // The detached window starts with an empty layout. Size it before scrolling.
+    settings.relayout();
     settings.settings_scroll_setting_into_view(Setting::RemoteImages);
     paint(settings);
+    let layout = settings.settings_layout();
+    let control = layout.row(Setting::RemoteImages).unwrap().control;
+    assert!(control.y >= layout.body.y && control.bottom() <= layout.body.bottom());
     click_part(settings, SettingsPart::Switch(Setting::RemoteImages));
     assert!(settings.switch_on(Setting::RemoteImages));
     plinth.settle_for_test();
