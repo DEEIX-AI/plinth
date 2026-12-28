@@ -270,29 +270,53 @@ fn write_disk_cache(bytes: &[u8]) {
     }
 }
 
-// Both URL spellings refer to the same file on the registry's main branch. Keep one
-// deadline and cache key, and never try another response after a validation failure.
-fn fetch_index(
+// Retry once within the original deadline. Parsing, checksum and package validation
+// happen outside this function, so rejected content never triggers another download.
+fn fetch(
+    url: &str,
+    limit: usize,
     mut get: impl FnMut(&str, u64, Duration) -> Result<Vec<u8>, String>,
-) -> Result<(Vec<Release>, Option<Vec<u8>>), String> {
-    let deadline = Instant::now() + Duration::from_secs(45);
-    let limit = catalog::INDEX_LIMIT as u64;
-    let data = get(catalog::INDEX, limit, Duration::from_secs(25))
+) -> Result<Vec<u8>, String> {
+    let budget = Duration::from_secs(45);
+    let deadline = Instant::now() + budget;
+    let index = url == catalog::INDEX;
+    let first = if index {
+        Duration::from_secs(25)
+    } else {
+        budget
+    };
+    get(url, limit as u64, first)
         .or_else(|err| {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+            // Only retry transient HTTP responses or a dropped curl connection.
+            let transient = matches!(
+                err.as_str(),
+                "HTTP error 502"
+                    | "HTTP error 503"
+                    | "HTTP error 504"
+                    | "Remote download timed out"
+            ) || ["curl: (28)", "curl: (35)", "curl: (52)", "curl: (56)"]
+                .iter()
+                .any(|prefix| err.starts_with(prefix));
+            if !transient || remaining < Duration::from_secs(1) {
                 return Err(err);
             }
-            let explicit_ref = catalog::INDEX.replace("/main/", "/refs/heads/main/");
-            get(&explicit_ref, limit, remaining)
+            if index {
+                // Both names point to the same file on the registry's main branch.
+                let explicit_ref = url.replace("/main/", "/refs/heads/main/");
+                get(&explicit_ref, limit as u64, remaining)
+            } else {
+                get(url, limit as u64, remaining)
+            }
         })
-        .map_err(|_| t!("catalog-network").to_owned())?;
-    catalog::parse(&data).map(|items| (items, Some(data)))
+        .map_err(|_| t!("catalog-network").to_owned())
 }
 
-fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    crate::web::fetch_public_https_bytes(url, limit as u64, Duration::from_secs(45))
-        .map_err(|_| t!("catalog-network").to_owned())
+fn fetch_index(
+    get: impl FnMut(&str, u64, Duration) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<Release>, Option<Vec<u8>>), String> {
+    let data = fetch(catalog::INDEX, catalog::INDEX_LIMIT, get)?;
+    catalog::parse(&data).map(|items| (items, Some(data)))
 }
 
 impl App {
@@ -565,7 +589,11 @@ impl App {
         };
         self.prepare_plugin(move || {
             let url = release.url();
-            let data = fetch(&url, catalog::ZIP_LIMIT)?;
+            let data = fetch(
+                &url,
+                catalog::ZIP_LIMIT,
+                crate::web::fetch_public_https_bytes,
+            )?;
             let change = release.stage(&root, &data, previous.as_deref())?;
             Ok((Box::new(change), url))
         });
@@ -675,9 +703,37 @@ fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
     assert!(
         fetch_index(|_, _, _| {
             calls += 1;
-            Err("offline".into())
+            Err("HTTP error 503".into())
         })
         .is_err()
     );
     assert_eq!(calls, 2);
+}
+
+#[test]
+fn archive_retry_keeps_the_original_url_limit_and_deadline() {
+    let url = "https://github.com/author/main/releases/download/v1/pack.zip";
+    for failure in [
+        "curl: (35) Connection reset by peer",
+        "HTTP error 503",
+        "HTTP error 404",
+        "Remote resource exceeds size limit",
+        "curl: (60) certificate error",
+    ] {
+        let mut calls = 0;
+        let result = fetch(url, catalog::ZIP_LIMIT, |target, limit, timeout| {
+            assert_eq!(target, url);
+            assert_eq!(limit, catalog::ZIP_LIMIT as u64);
+            assert!(timeout <= Duration::from_secs(45));
+            calls += 1;
+            if calls == 1 {
+                Err(failure.to_owned())
+            } else {
+                Ok(vec![42])
+            }
+        });
+        let retry = failure.starts_with("curl: (35)") || failure == "HTTP error 503";
+        assert_eq!(result.is_ok(), retry, "{failure}");
+        assert_eq!(calls, if retry { 2 } else { 1 });
+    }
 }
