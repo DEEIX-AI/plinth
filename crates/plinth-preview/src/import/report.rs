@@ -3,71 +3,77 @@ use super::{ImportReport, ImportSource, ImportWarning};
 use plinth_i18n::{Locale, Slot, trusted};
 use std::fmt::Write as _;
 
+// Keep literal trusted! calls visible to the catalog checker. Machine diagnostics
+// always use English, even when the active desktop language changes.
 macro_rules! notices {
-    ($($variant:ident => $id:literal,)+) => {
-        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-        pub(super) enum Notice {$($variant,)+}
+    ($($variant:ident => trusted!($id:literal),)+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(super) enum Notice { $($variant,)+ }
+
         impl Notice {
-            pub(super) fn label(self,locale:Locale)->&'static str {
-                match self {$(
-                    Self::$variant => {
-                        static SLOT:Slot=Slot::new();
-                        SLOT.builtin(locale,$id)
-                    }
-                )+}
+            pub(super) fn label(self) -> &'static str {
+                match self { $(Self::$variant => trusted!($id),)+ }
+            }
+
+            pub(super) fn english(self) -> &'static str {
+                match self {
+                    $(Self::$variant => {
+                        static SLOT: Slot = Slot::new();
+                        SLOT.builtin(Locale::EnUs, $id)
+                    })+
+                }
             }
         }
     }
 }
 
 notices! {
-    ImagePath => "import-note-image-path",
-    ExternalFile => "import-note-external-file",
-    Index => "import-note-index",
-    Docx => "import-note-docx",
-    Docxml => "import-note-docxml",
-    RawTable => "import-note-raw-table",
-    Sheet => "import-note-sheet",
-    WikiMissing => "import-note-wiki-missing",
-    WikiAmbiguous => "import-note-wiki-ambiguous",
-    Unresolved => "import-note-unresolved",
-    Csv => "import-note-csv",
-    Unused => "import-note-unused",
-    NotionHtml => "import-note-notion-html",
-    Embedded => "import-note-embedded",
-    ImageMissing => "import-note-image-missing",
-    Epub => "import-note-epub",
-    RemoteSize => "import-note-remote-size",
-    RemoteError => "import-note-remote-error",
-    Duplicate => "import-note-duplicate",
-    Unreadable => "import-note-unreadable",
-    Cloud => "import-note-cloud",
-    ReadFile => "import-note-read-file",
-    Unsafe => "import-note-unsafe",
-    InvalidEntry => "import-note-invalid-entry",
-    Nested => "import-note-nested",
-    Encoding => "import-note-encoding",
-    Filename => "import-note-filename",
-    Ignored => "import-note-ignored",
-    Metadata => "import-note-metadata",
-    Link => "import-note-link",
-    ArchiveName => "import-note-archive-name",
-    ArchiveIgnored => "import-note-archive-ignored",
-    Depth => "import-note-depth",
-    Oversized => "import-note-oversized",
-    Mixed => "import-note-mixed",
-    HtmlIds => "import-note-html-ids",
-    HtmlPages => "import-note-html-pages",
-    Books => "import-note-books",
-    NotionIds => "import-note-notion-ids",
-    Feishu => "import-note-feishu",
-    Word => "import-note-word",
-    Markdown => "import-note-markdown",
+    ImagePath => trusted!("import-note-image-path"),
+    ExternalFile => trusted!("import-note-external-file"),
+    Index => trusted!("import-note-index"),
+    Docx => trusted!("import-note-docx"),
+    Docxml => trusted!("import-note-docxml"),
+    RawTable => trusted!("import-note-raw-table"),
+    Sheet => trusted!("import-note-sheet"),
+    WikiMissing => trusted!("import-note-wiki-missing"),
+    WikiAmbiguous => trusted!("import-note-wiki-ambiguous"),
+    Unresolved => trusted!("import-note-unresolved"),
+    Csv => trusted!("import-note-csv"),
+    Unused => trusted!("import-note-unused"),
+    NotionHtml => trusted!("import-note-notion-html"),
+    Embedded => trusted!("import-note-embedded"),
+    ImageMissing => trusted!("import-note-image-missing"),
+    Epub => trusted!("import-note-epub"),
+    RemoteSize => trusted!("import-note-remote-size"),
+    RemoteError => trusted!("import-note-remote-error"),
+    Duplicate => trusted!("import-note-duplicate"),
+    Unreadable => trusted!("import-note-unreadable"),
+    Cloud => trusted!("import-note-cloud"),
+    ReadFile => trusted!("import-note-read-file"),
+    Unsafe => trusted!("import-note-unsafe"),
+    InvalidEntry => trusted!("import-note-invalid-entry"),
+    Nested => trusted!("import-note-nested"),
+    Encoding => trusted!("import-note-encoding"),
+    Filename => trusted!("import-note-filename"),
+    Ignored => trusted!("import-note-ignored"),
+    Metadata => trusted!("import-note-metadata"),
+    Link => trusted!("import-note-link"),
+    ArchiveName => trusted!("import-note-archive-name"),
+    ArchiveIgnored => trusted!("import-note-archive-ignored"),
+    Depth => trusted!("import-note-depth"),
+    Oversized => trusted!("import-note-oversized"),
+    Mixed => trusted!("import-note-mixed"),
+    HtmlIds => trusted!("import-note-html-ids"),
+    HtmlPages => trusted!("import-note-html-pages"),
+    Books => trusted!("import-note-books"),
+    NotionIds => trusted!("import-note-notion-ids"),
+    Feishu => trusted!("import-note-feishu"),
+    Word => trusted!("import-note-word"),
+    Markdown => trusted!("import-note-markdown"),
 }
 
 impl Notice {
-    fn render(self, locale: Locale, detail: &str) -> String {
-        let text = self.label(locale);
+    fn render(text: &str, locale: Locale, detail: &str) -> String {
         if detail.is_empty() {
             text.to_owned()
         } else if locale == Locale::ZhCn {
@@ -83,7 +89,7 @@ impl Notice {
         let detail = value.to_string();
         ImportWarning {
             path: path.into(),
-            message: self.render(Locale::EnUs, &detail),
+            message: Self::render(self.english(), Locale::EnUs, &detail),
             notice: self,
             detail,
         }
@@ -93,8 +99,11 @@ impl Notice {
 impl ImportWarning {
     /// Render a diagnostic without using translated text as a source revision.
     pub fn localized_message(&self) -> String {
-        self.notice
-            .render(plinth_i18n::trusted_locale(), &self.detail)
+        Notice::render(
+            self.notice.label(),
+            plinth_i18n::trusted_locale(),
+            &self.detail,
+        )
     }
 }
 

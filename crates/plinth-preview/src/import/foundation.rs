@@ -30,7 +30,7 @@ impl PreparedImport {
     }
     /// Localized explanation of source detection.
     pub fn evidence(&self) -> &'static str {
-        self.evidence.label(plinth_i18n::trusted_locale())
+        self.evidence.label()
     }
     /// Stable per-input dispositions and output sizes, excluding document contents.
     pub fn manifest(&self) -> &Value {
@@ -337,7 +337,7 @@ pub(super) fn prepare_with_assets(
         .collect();
     prepared.manifest = json!({
         "detected_source": detection.kind.as_str(),
-        "evidence": detection.reason.label(plinth_i18n::Locale::EnUs),
+        "evidence": detection.reason.english(),
         "formats": detection.formats,
         "notion_ids": detection.notion,
         "requested_format": options.source.as_str(),
