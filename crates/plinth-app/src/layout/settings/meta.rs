@@ -6,8 +6,6 @@ use plinth_i18n::t;
 use super::{Setting, SettingControl};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::DesktopSetting;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl Setting {
@@ -965,51 +963,24 @@ impl Setting {
     }
 
     pub(super) fn requires_full_description(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if matches!(
-            self,
-            Self::Desktop(
-                DesktopSetting::RecoveryCopies
-                    | DesktopSetting::CleanRecoveryCopies
-                    | DesktopSetting::DiscardedDraftsFolder
-                    | DesktopSetting::TestImageUpload
-                    | DesktopSetting::SyncAddFolder
+        self.desktop_full_description()
+            || matches!(
+                self,
+                Self::MarkdownStrictMode
+                    | Self::TrashDestination
+                    | Self::ImageUploads
+                    | Self::ImageLocalizeRemote
+                    | Self::CopyDiagnostics
             )
-        ) {
-            return true;
-        }
-        matches!(
-            self,
-            Self::MarkdownStrictMode
-                | Self::TrashDestination
-                | Self::ImageUploads
-                | Self::ImageLocalizeRemote
-                | Self::CopyDiagnostics
-        )
     }
 
     pub(crate) fn opens_folder(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if matches!(
-            self,
-            Self::Desktop(
-                DesktopSetting::FileRecoveryFolder
-                    | DesktopSetting::SyncRecoveryFolder
-                    | DesktopSetting::DiscardedDraftsFolder
-                    | DesktopSetting::ThemesDirectory
-            ) | Self::OpenTemplatesFolder
-        ) {
-            return true;
-        }
-        matches!(self, Self::OpenLogsDirectory | Self::ExtensionsDirectory)
+        self.desktop_folder() || matches!(self, Self::OpenLogsDirectory | Self::ExtensionsDirectory)
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self == Self::Desktop(DesktopSetting::RecoveryCopies) {
-            return true;
-        }
-        self.opens_image_subpage()
+        self.is_recovery_entry()
+            || self.opens_image_subpage()
             || matches!(
                 self,
                 Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings

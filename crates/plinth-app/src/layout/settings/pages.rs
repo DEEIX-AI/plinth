@@ -1067,6 +1067,42 @@ mod desktop {
     ];
 
     impl Setting {
+        pub(crate) fn is_pandoc_path(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ExportPandocPath)
+        }
+        pub(crate) fn is_recovery_entry(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::RecoveryCopies)
+        }
+        pub(crate) fn desktop_folder(self) -> bool {
+            matches!(
+                self,
+                Self::Desktop(
+                    DesktopSetting::FileRecoveryFolder
+                        | DesktopSetting::SyncRecoveryFolder
+                        | DesktopSetting::DiscardedDraftsFolder
+                        | DesktopSetting::ThemesDirectory
+                ) | Self::OpenTemplatesFolder
+            )
+        }
+        pub(crate) fn desktop_full_description(self) -> bool {
+            matches!(
+                self,
+                Self::Desktop(
+                    DesktopSetting::RecoveryCopies
+                        | DesktopSetting::CleanRecoveryCopies
+                        | DesktopSetting::DiscardedDraftsFolder
+                        | DesktopSetting::TestImageUpload
+                        | DesktopSetting::SyncAddFolder
+                )
+            )
+        }
+        pub(crate) fn detail_selection(self) -> Self {
+            if self.is_recovery_entry() {
+                Self::Desktop(DesktopSetting::FileRecoveryFolder)
+            } else {
+                self
+            }
+        }
         pub(crate) fn is_image_upload_switch(self) -> bool {
             self == Setting::Desktop(DesktopSetting::ImageUpload)
         }
@@ -1176,6 +1212,21 @@ mod desktop {
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[];
 
     impl Setting {
+        pub(crate) fn is_pandoc_path(self) -> bool {
+            false
+        }
+        pub(crate) fn is_recovery_entry(self) -> bool {
+            false
+        }
+        pub(crate) fn desktop_folder(self) -> bool {
+            false
+        }
+        pub(crate) fn desktop_full_description(self) -> bool {
+            false
+        }
+        pub(crate) fn detail_selection(self) -> Self {
+            self
+        }
         pub(crate) fn is_image_upload_switch(self) -> bool {
             false
         }
