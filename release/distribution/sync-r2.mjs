@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
-import { checkBytes, download, forAssets, withPublished } from "./published.mjs";
+import { api, checkBytes, download, forAssets, withPublished } from "./published.mjs";
 import { workspaceVersion } from "../common/version.mjs";
 import { join } from "node:path";
 
@@ -90,12 +90,24 @@ export function requireMirrorCredentials(env = process.env) {
   }
 }
 
+// Keep the credential out of download, mirror and redirected requests.
+export function mirrorRequest(token, request = fetch) {
+  return (url, options) => {
+    const target = new URL(url);
+    if (!token || !target.href.startsWith(api + "/")) return request(url, options);
+    const headers = new Headers(options?.headers);
+    headers.set("authorization", "Bearer " + token);
+    return request(url, { ...options, headers, redirect: "error" });
+  };
+}
+
 async function main() {
   const { values: { tag, dir } } = parseArgs({ options: { tag: { type: "string" }, dir: { type: "string" } } });
   if (!tag || !dir) throw new Error("Usage: node release/distribution/sync-r2.mjs --tag <tag> --dir <dir>");
   if (githubOnly(tag.slice(1))) throw new Error("GitHub-only releases cannot be mirrored");
   requireMirrorCredentials();
   await withPublished({
+    request: mirrorRequest(process.env.GITHUB_API_TOKEN),
     version: workspaceVersion(), tag, expectedSha: process.env.SOURCE_SHA, expectedDirectory: dir,
   }, release => verifyMirror(release, { create: createMissing }));
 }

@@ -11,7 +11,7 @@ import { api } from "../distribution/published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { publicKey, signFeed, signedAppcast, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
 import { extractAssetSizes, prepareWebsite, websiteRelease } from "../web/sync.mjs";
-import { createMissing, requireMirrorCredentials, verifyMirror } from "../distribution/sync-r2.mjs";
+import { createMissing, mirrorRequest, requireMirrorCredentials, verifyMirror } from "../distribution/sync-r2.mjs";
 import { verifyPublished } from "../distribution/verify-published.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -572,4 +572,19 @@ test("a website editor built with site changes keeps their description on the ne
   writeFileSync(source, "Plinth v0.0.9 (GPL-3.0-or-later)\nhttps://example.org/old.tar.gz\n");
   await run();
   assert.equal(readFileSync(source, "utf8").split("\n").filter(Boolean).length, 2);
+});
+
+test("mirror authenticates only upstream metadata and rejects redirects", async () => {
+  const capture = (url, options) => options;
+  const request = mirrorRequest("fixture", capture);
+  const options = { signal: AbortSignal.timeout(5000) };
+  const metadata = await request(api + "/releases/tags/v0.1.3", options);
+  assert.equal(metadata.headers.get("authorization"), "Bearer fixture");
+  assert.equal(metadata.redirect, "error");
+  assert.equal(metadata.signal, options.signal);
+  for (const url of [MIRROR_BASE + "/file", "https://github.com/releases/download/file",
+    api + "-other/releases", api + "/../other/releases", "https://api.github.com.example.org/"]) {
+    assert.equal(await request(url, options), options);
+  }
+  assert.equal(await mirrorRequest("", capture)(api + "/releases", options), options);
 });
