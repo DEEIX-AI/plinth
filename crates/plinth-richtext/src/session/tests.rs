@@ -695,3 +695,87 @@ fn editing_after_a_nested_mark_in_a_long_link_stays_in_the_label() {
         }
     }
 }
+
+#[test]
+fn editing_next_to_a_long_inline_span_keeps_the_current_syntax() {
+    let pad = "字".repeat(5_500);
+    for (left, right) in [
+        (format!("{pad} 前"), "后".to_owned()),
+        ("前".to_owned(), format!("后{pad}")),
+    ] {
+        for (mark, opening, closing) in [
+            ("[茶][x]", "[茶", "][x]"),
+            ("[茶](drink)", "[茶", "](drink)"),
+            ("**茶**", "**茶", "**"),
+            ("~~茶~~", "~~茶", "~~"),
+        ] {
+            for eol in ["\n", "\r\n"] {
+                let doc = |label: &str| format!("{left}{label}{right}{eol}{eol}[x]: /tea");
+                let previous = format!("甲{mark}");
+                for (old, change) in [
+                    (
+                        mark,
+                        vec![(left.len() + mark.len(), 0, "新"), (left.len(), 0, "🧋")],
+                    ),
+                    ("", vec![(left.len(), 0, mark)]),
+                    (previous.as_str(), vec![(left.len(), "甲".len(), "")]),
+                ] {
+                    let mut source = doc(old);
+                    let parsed = markdown::parse(&source);
+                    let mut edits = Vec::new();
+                    for (byte, remove, extra) in change {
+                        source.replace_range(byte..byte + remove, extra);
+                        edits.push((byte, remove, extra.len()));
+                    }
+                    let rope = ropey::Rope::from_str(&source);
+                    let byte = source.find(opening).unwrap() + opening.len();
+                    let head = rope.byte_to_char(byte);
+                    let pending =
+                        SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(edits);
+                    let now = markdown::parse(&source);
+                    for bridge in [pending, SourceBridge::current(&rope, &now)] {
+                        assert_eq!(
+                            inline_exit(&bridge, head, true),
+                            Some(head + closing.len()),
+                            "{old:?} {mark} {eol:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn neighboring_edits_cannot_reuse_a_definition_or_escape_a_protected_block() {
+    let pad = "字".repeat(5_500);
+    for (before, insertion, suffix, expected) in [
+        (" ", "新", "", true),
+        (" ", "\\", "", false),
+        (" `", "新", " `", false),
+        (" ", "`", " `", false),
+        (" ", " | ", "\n---|---", false),
+        (" ", "\n\n```\n", "", false),
+        (" ", "\r\n\r\n    ", "", false),
+    ] {
+        let prefix = format!("{pad}{before}");
+        let mut source = format!("{prefix}[茶][x] 后{suffix}\n\n[x]: /tea");
+        let parsed = markdown::parse(&source);
+        source.insert_str(prefix.len(), insertion);
+        let rope = ropey::Rope::from_str(&source);
+        let head = rope.byte_to_char(source.find("][").unwrap());
+        let change = (prefix.len(), 0, insertion.len());
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![change]);
+        assert_eq!(
+            bridge.reference_exit(head),
+            expected.then_some(head + 4),
+            "{insertion:?}"
+        );
+
+        let edit_definition = source.rfind("[x]:").unwrap() + 1;
+        let renamed = ropey::Rope::from_str(&source.replace("[x]:", "[y]:"));
+        let edits = vec![change, (edit_definition, 1, 1)];
+        let bridge = SourceBridge::new(&renamed, &parsed, 3, Some(1)).with_byte_changes(edits);
+        assert_eq!(bridge.reference_exit(head), None);
+    }
+}

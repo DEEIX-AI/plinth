@@ -354,3 +354,62 @@ fn a_link_in_one_long_paragraph_keeps_its_label_after_the_next_write() {
         }
     }
 }
+
+#[test]
+fn returning_to_inline_markup_after_a_neighbor_edit_keeps_the_next_character_outside() {
+    let long = "字".repeat(5_500);
+    let note = |text: &str| format!("{long} 上 {text} 后\n\n[x]: /tea");
+    let right = Key(NamedKey::ArrowRight);
+    let enter = Commit("7");
+    let cases: &[(&str, &str, &[Action], &str)] = &[
+        (
+            "甲[茶][x]",
+            "甲[茶][x]",
+            &[enter, LEFT, LEFT, LEFT, LEFT, LEFT, right],
+            "甲[茶][x]|7",
+        ),
+        (
+            "甲[茶][x]",
+            "甲",
+            &[enter, right, right, right],
+            "甲7[茶][x]|",
+        ),
+        (
+            "甲**茶**",
+            "甲",
+            &[enter, right, right, right, right],
+            "甲7**茶**|",
+        ),
+        (
+            "甲",
+            "甲",
+            &[Clipboard("[茶][x]"), LEFT, LEFT, LEFT, LEFT, right],
+            "甲[茶][x]|",
+        ),
+        (
+            "甲[茶][x]",
+            "甲[茶",
+            &[Commit("🍵"), Commit("新"), LEFT, right, TAB],
+            "甲[茶🍵新][x]|",
+        ),
+    ];
+    for &(body, anchor, moves, expected) in cases {
+        let mut actions = moves.to_vec();
+        actions.extend([Commit("外"), Undo, Redo]);
+        let trace = compare(
+            "改完相邻正文，进入标记，再离开",
+            &note(body),
+            anchor,
+            &actions,
+        );
+        let outside = note(expected);
+        let typed = outside.replace('|', "外|");
+        for (i, text) in [&outside, &typed, &outside, &typed].iter().enumerate() {
+            check_state(
+                &trace.states[moves.len() - 1 + i],
+                text,
+                "离开、续写、撤销和重做",
+            );
+        }
+    }
+}

@@ -531,6 +531,7 @@ stateDiagram-v2
 | 原本是粗体，未重画就变成仅一颗星号闭合、未配对或围栏代码 | 一颗星号仍可闭合内层斜体，最多跨这一颗。未配对或处在代码内不能跨越 | `paired_exit_needs_the_current_prose_and_a_complete_delimiter` |
 | 在超长一段的开头或末尾越过粗体、删除线、高亮和链接 | 即使另一头还在几千个字以外，也从显示文字一步走到外侧 | `long_prose_keeps_nearby_link_and_mark_boundaries` |
 | 在加粗的最后一字后输入逗号，比较后面有无空格 | 英文按真实相邻字符判断。中文全角标点沿用项目兼容规则 | `the_neighbor_of_a_long_emphasis_still_decides_if_it_closes` |
+| 长行里刚贴入完整的粗体、删除线或链接，也试两侧分别加字 | 只用当前原文确认开闭位置，换行格式不改变下一步 | `editing_next_to_a_long_inline_span_keeps_the_current_syntax` |
 
 ## LINK 链接文字、地址和引用定义
 
@@ -599,6 +600,7 @@ flowchart TD
 | 单段超过查询窗口，修改文字、改定义或插入围栏 | 只有同一段显示文字仍可验证，才能继续使用旧位置。不能判定时保留逐字移动 | `a_long_pending_paragraph_only_lends_a_verified_inline_boundary` |
 | 输入的反引号和前文配对，或竖线让下一行形成表格 | 避开刚形成的行内代码和表格，不再按旧链接移动 | `a_pending_link_cannot_cross_a_code_span_or_a_new_table` |
 | 在链接内的粗体、行内代码或 HTML 样式之后添一个字 | 内层标记结束时仍在链接文字内。接着右移越过整条标签 | `editing_after_a_nested_mark_in_a_long_link_stays_in_the_label` |
+| 在长段落里先改链接两旁的正文，或贴入整个链接，再左移回去按 → | 越过末尾的标签，新字落在外面。撤销和重做保持这一侧 | `returning_to_inline_markup_after_a_neighbor_edit_keeps_the_next_character_outside` |
 
 ## NOTE 脚注的引用和定义
 
@@ -1357,6 +1359,7 @@ flowchart TD
 | 在引用子列表里粘贴跨行文字，再删字、回车、按 Tab | 新空段只占一行，解析追平后与丢弃缓存重排的后文同高 | `a_pending_nested_paragraph_is_measured_once_after_parsing` |
 | 链接旁有相邻样式、层叠加粗或引用列表 | 定位到完整的格式片段。范围不够时放弃，不能在两个相邻标记之间截断 | `a_formatted_fragment_includes_adjacent_marks_but_stops_at_plain_text` |
 | 同一段在 16 KiB 边界增写一字，分别保留 LF 和 CRLF | 刚写完与解析追平后，右移都能越过完整引用标签 | `a_single_keystroke_near_the_inline_budget_keeps_the_same_exit` |
+| 改动在标记外，刚变成代码、表格，或同一轮修改了定义 | 不从旧的正文位置猜测链接终点 | `neighboring_edits_cannot_reuse_a_definition_or_escape_a_protected_block` |
 
 ## TRACE 记录现场，检查的仍是编辑结果
 

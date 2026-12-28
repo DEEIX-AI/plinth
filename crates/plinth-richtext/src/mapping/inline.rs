@@ -1,7 +1,7 @@
 //! 长段落的局部格式核验。只取需要确认这一对边界的原文，不能把同一段落的
 //! 其他文字也算进行内格式。没有可用映射时保留逐字移动。
 use super::{
-    Assoc, ByteOffset, COMMAND_PARSE_BYTES, CONTEXT_BYTES, SourceBridge, SourcePosition,
+    Assoc, ByteOffset, COMMAND_PARSE_BYTES, CONTEXT_BYTES, ChangeSeq, SourceBridge, SourcePosition,
     leaf_at_or_before, source_block_at,
 };
 use plinth_markdown::LeafRange;
@@ -87,7 +87,9 @@ impl SourceBridge<'_> {
             old,
             SourcePosition::Byte,
         )?;
-        let part = parsed.inline_fragment(block, leaf, old, COMMAND_PARSE_BYTES)?;
+        let Some(part) = parsed.inline_fragment(block, leaf, old, COMMAND_PARSE_BYTES) else {
+            return self.edited_line(leaf, edits?, at);
+        };
         let original = part.source;
         let mut current = original.clone();
         if let Some(edits) = edits {
@@ -101,8 +103,10 @@ impl SourceBridge<'_> {
                 part.text
             };
             let end = edits.map_pos(ByteOffset(text.end), Assoc::After).0;
-            if !edits.confined_to(text.clone(), end)
-                || !edits.confined_to(0..parsed.len, self.rope.len_bytes())
+            if !edits.confined_to(text.clone(), end) {
+                return self.edited_line(leaf, edits, at);
+            }
+            if !edits.confined_to(0..parsed.len, self.rope.len_bytes())
                 || end <= text.start
                 || end - text.start > COMMAND_PARSE_BYTES
                 || !self.isolated_text(leaf, text.start..end, edits)?
@@ -118,13 +122,75 @@ impl SourceBridge<'_> {
         })
     }
 
+    // 改动在格式的另一侧，或整个链接刚贴进来。旧样式已经不能定位全部改动。
+    // 只借用同一行正文的两端，下一步仍然用当前原文识别标记和引用。
+    fn edited_line<'p>(
+        &self,
+        leaf: &'p LeafRange,
+        edits: &ChangeSeq,
+        at: usize,
+    ) -> Option<InlineScope<'p>> {
+        let rope = self.rope;
+        let start = leaf.range.start;
+        let end = edits.map_pos(ByteOffset(leaf.range.end), Assoc::After).0;
+        let bytes = end.checked_sub(start)?;
+        if !leaf.kind.is_prose()
+            || bytes > CONTEXT_BYTES
+            || bytes.max(leaf.range.len()) <= COMMAND_PARSE_BYTES
+            || !edits.confined_to(0..self.parsed.len, rope.len_bytes())
+        {
+            return None;
+        }
+        // 留住原来的正文开头，不能把改成代码、引用或定义的新块当普通段落。
+        let first = rope.get_byte_slice(start..end)?.chars().next()?;
+        if !first.is_alphabetic()
+            || !edits.confined_to(start + first.len_utf8()..leaf.range.end, end)
+        {
+            return None;
+        }
+        let mut last = end;
+        for byte in *b"\n\r" {
+            if rope.get_byte(last.checked_sub(1)?) == Some(byte) {
+                last -= 1;
+            }
+        }
+        if !(start..last).contains(&at) || !self.isolated_text(leaf, start..last, edits)? {
+            return None;
+        }
+
+        // 每次替换的坐标都相对上一步。把修改过的范围和光标放在同一个窗口。
+        let mut left = at;
+        let mut right = 0;
+        for step in edits.steps() {
+            left = left.min(step.start.0);
+            right = step
+                .map_pos(ByteOffset(right), Assoc::After)
+                .0
+                .max(step.start.0.checked_add(step.new_len)?);
+        }
+        let before = rope.get_byte_slice(start..left)?;
+        let after = rope.get_byte_slice(right.max(at)..last)?;
+        let from = start + skippable(before.chars());
+        let to = last - skippable(after.chars_at(after.len_chars()).reversed());
+        let current = from..to;
+        let original = from..leaf.range.end.checked_sub(end - to)?;
+        (current.len() <= COMMAND_PARSE_BYTES
+            && current.contains(&at)
+            && edits.confined_to(original.clone(), to))
+        .then_some(InlineScope {
+            leaf,
+            original,
+            current,
+        })
+    }
+
     // 局部输入可能和片段外的反引号、公式或下一行配对。只在有这些
     // 符号时查询上下文，不把超长段落复制成字符串或交给解析器。
     fn isolated_text(
         &self,
         leaf: &LeafRange,
         text: Range<usize>,
-        edits: &super::ChangeSeq,
+        edits: &ChangeSeq,
     ) -> Option<bool> {
         let rope = self.rope;
         let slice = rope.get_byte_slice(text.clone())?;
@@ -165,4 +231,21 @@ impl SourceBridge<'_> {
         }
         Some(true)
     }
+}
+
+// 仅剪掉两端的普通文字。保留所有 ASCII 标点、控制字符，以及紧靠标记的
+// 留白和邻字。这样既不会从反引号内部截断，也不会改变星号两侧的开闭条件。
+fn skippable(chars: impl Iterator<Item = char>) -> usize {
+    let mut bytes = 0;
+    let mut skip = 0;
+    for ch in chars {
+        if ch.is_ascii_punctuation() || ch.is_control() {
+            break;
+        }
+        if ch.is_alphabetic() {
+            skip = bytes;
+        }
+        bytes += ch.len_utf8();
+    }
+    skip
 }

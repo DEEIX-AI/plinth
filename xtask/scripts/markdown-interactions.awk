@@ -20,8 +20,8 @@ BEGIN {
     minimum["QUOTE"] = 6
     minimum["SPACE"] = 5
     minimum["PARA"] = 10
-    minimum["INLINE"] = 12
-    minimum["LINK"] = 34
+    minimum["INLINE"] = 13
+    minimum["LINK"] = 35
     minimum["NOTE"] = 22
     minimum["FENCE"] = 11
     minimum["MATH"] = 4
@@ -44,7 +44,7 @@ BEGIN {
     minimum["MODE"] = 9
     minimum["VIEW"] = 12
     minimum["FOLLOW"] = 11
-    minimum["LONG"] = 9
+    minimum["LONG"] = 10
     minimum["TRACE"] = 9
 }
 function fail(reason) {
