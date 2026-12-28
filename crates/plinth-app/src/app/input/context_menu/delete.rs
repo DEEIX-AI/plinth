@@ -32,7 +32,7 @@ impl From<DeleteEvent> for UserEvent {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DeletePlan {
-    location: Option<DeleteLocation>,
+    location: Option<Box<DeleteLocation>>,
     entries: Vec<DeleteEntry>,
     drafts: Vec<(DocumentId, u64, PathBuf)>,
     destination: TrashDestination,
@@ -240,7 +240,7 @@ impl App {
             None
         };
         Some(DeletePlan {
-            location,
+            location: location.map(Box::new),
             drafts: self.delete_drafts(),
             entries,
             destination,
@@ -451,7 +451,7 @@ impl App {
                 }
             }
             TrashOutcome {
-                location: plan.location,
+                location: plan.location.map(|location| *location),
                 targets,
                 results,
                 destination,
