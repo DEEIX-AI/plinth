@@ -126,6 +126,8 @@ flowchart TD
 
 ## HEAD 手写标题、粘贴和离开
 
+试写 `#·78│9`。直接回车和离开再回来拆段，右边的 `9` 都落在正文。接着按一次撤销。前者应看见小字号和井号，后者应回到大标题。原文和插入点相同，撤销还要找回当时的编辑阶段。
+
 `#·标题` 描述保存后的结构。手写时先给正文高度，允许继续改层级。D04 以光标真正跨过原文行、或明确选中整条分隔线作为确认信号。按住 Shift 扩选仍在编辑文字。光标所在的屏幕行会受窗宽影响。D05 区分继续起草与一次导入多段内容。
 
 `>│---` 和整条横线被选中是两种落点。前者在原文里插字，键入 `#` 再按空格会得到 `>#·---`，横线字符还在。后者执行替换，见 HRKEY。在围栏内输入相同字符时，不启动标题草稿。
@@ -138,6 +140,7 @@ stateDiagram-v2
     state "标题草稿" as Draft
     state "普通文字" as Plain
     state "按标题排版" as Ready
+    state "左边是标题，右边是正文" as Body
     Hash --> Draft : 空格后继续写
     Hash --> Plain : 接普通字符
     Draft --> Draft : 组字或折行或扩选
@@ -148,6 +151,10 @@ stateDiagram-v2
     Plain --> Draft : 分隔线前作为文字插入井号与空格
     Plain --> Ready : 导入含标题的多个块
     Draft --> Ready : 保存并重开非空标题
+    Draft --> Body : 在标题文字中间回车
+    Ready --> Body : 重访后在同一位置回车
+    Body --> Draft : 撤销刚才的草稿拆段
+    Body --> Ready : 撤销刚才的重访拆段
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -163,6 +170,7 @@ stateDiagram-v2
 | 把光标放在引用前缀，再移进真正的缩进代码 | 前缀处仍能查到父项，代码内不能起草标题。长文和短文分别检查 | `a_container_prefix_can_use_the_next_leaf_for_display_but_not_protection` |
 | 在引用内的分隔线前输入井号、空格和中文，再撤销重做 | 只输入井号时尚未显示标题。补空格后可起草。相邻的空格和中文按现有规则合并撤销 | `starting_a_heading_before_a_quoted_rule_keeps_the_same_draft` |
 | 把相同的横线放在正文、引用、列表、围栏、公式和属性中 | 文本插入点允许起草，受保护的内容保留字面量。已更新和仍落后的解析做同样判断 | `rule_beginning_is_an_insertion_point_unless_the_container_protects_it` |
+| 在手写和重访的 `#·78│9` 中间回车，再撤销、重做和输入「新」 | 两条路径右侧都接正文。撤销分别回到草稿或大标题，重做后输入得到 `新│9` | `splitting_a_draft_or_a_revisited_heading_restores_its_own_stage_on_undo` |
 
 ## ITEM 列表标题后回车
 

@@ -401,3 +401,37 @@ fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
         }
     }
 }
+
+/// 同样的 `# 78│9`，上一步可能还在手写，也可能已经离开并回到标题。
+/// 两条路径都不补第二个井号。撤销时要恢复各自的字号与编辑权。
+#[test]
+fn splitting_a_draft_or_a_revisited_heading_restores_its_own_stage_on_undo() {
+    for eol in ["\n", "\r\n"] {
+        let note = "前文\n\n后文".replace('\n', eol);
+        for revisited in [false, true] {
+            let mut actions = vec![ENTER, HASH, SPACE, Type("7"), Type("8"), Type("9")];
+            if revisited {
+                // 走到下一段再返回行尾，不依赖当前字体下竖直移动的横坐标。
+                actions.extend([RIGHT, LEFT]);
+            }
+            actions.extend([LEFT, ENTER, Undo, Redo, Commit("新")]);
+            let replay = compare("标题拆段", &note, "前文", &actions);
+            let split = actions.len() - 4;
+            for (at, source, draft) in [
+                (split - 1, "前文\n\n# 78|9\n\n后文", !revisited),
+                (split, "前文\n\n# 78\n\n|9\n\n后文", false),
+                (split + 1, "前文\n\n# 78|9\n\n后文", !revisited),
+                (split + 2, "前文\n\n# 78\n\n|9\n\n后文", false),
+                (split + 3, "前文\n\n# 78\n\n新|9\n\n后文", false),
+            ] {
+                check_state(&replay.states[at], &source.replace('\n', eol), "标题拆段");
+                assert_eq!(
+                    replay.evidence[at].drafting_heading(),
+                    draft,
+                    "重访={revisited} 第{}步",
+                    at + 1
+                );
+            }
+        }
+    }
+}
