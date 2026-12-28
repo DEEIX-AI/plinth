@@ -1,6 +1,8 @@
 //! 从当前显示行回到原文。键盘、点击和拖选共用同一份行尾判断。
 use super::row_affinity;
 use crate::{Laid, LineEdge, SourceBridge};
+use plinth_markdown::line_prefix;
+use std::ops::Range;
 
 impl SourceBridge<'_> {
     /// 返回当前显示行的首尾字符位置和折行归属。按行尾键时直接到
@@ -68,32 +70,74 @@ impl SourceBridge<'_> {
     /// 标题前缀，也不能回到上一显示行。
     fn leading_target(&self, laid: &Laid, source: usize, mid: f32) -> Option<usize> {
         let rope = self.rope;
+        let row = rope.try_byte_to_line(source).ok()?;
+        let start = rope.line_to_byte(row);
+        if source == start {
+            // 第一次 Home 可能展开本行的引用、标题等前缀。再按一次仍在
+            // 正文开头；需要编辑前缀时可以逐字左移或点选。
+            if !matches!(
+                rope.get_byte(start)?,
+                b'>' | b'#' | b' ' | b'\t' | b'-' | b'+' | b'*' | b'0'..=b'9'
+            ) {
+                return None;
+            }
+            let at = rope.line_to_char(row) + self.hidden_prefix_chars(row);
+            let target = rope.try_char_to_byte(at).ok()?;
+            let (_, top, height) = laid.caret_point_with_affinity(target, false)?;
+            return (target > start && top <= mid && mid < top + height).then_some(target);
+        }
         if !matches!(
-            rope.get_byte(source.checked_sub(1)?)?,
+            rope.get_byte(source - 1)?,
             b'*' | b'_' | b'`' | b'~' | b'=' | b'[' | b'<' | b'^'
         ) {
             return None;
         }
-        let row = rope.try_byte_to_line(source).ok()?;
-        let start = rope.line_to_byte(row);
         let line = crate::line_text(rope, row);
-        let target = self.inline_boundary(&line, start, source - start, LineEdge::Start)?;
-        let (_, top, height) = laid.caret_point_with_affinity(target, false)?;
-        (top <= mid && mid < top + height).then_some(target)
+        let prose = self.line_prose(&line, start, source)?;
+        let first = prose.start;
+        let target = self.inline_boundary(&line, start, source, prose, LineEdge::Start)?;
+        if let Some((_, top, height)) = laid.caret_point_with_affinity(target, false)
+            && top <= mid
+            && mid < top + height
+        {
+            return Some(target);
+        }
+        // 折叠的开符号没有字形。按最近可见字回查可能得到同一块里的
+        // 上一行末尾。只允许回到已确认的本行隐藏开头，不跨自动折行。
+        (target == first && !laid.shows_source(target)).then_some(target)
+    }
+
+    /// 只在已确认的正文内解释标记。项内续行的四格缩进在单独解析时
+    /// 会被误判为代码，项内标题还要越过井号及一个分隔符。
+    fn line_prose(&self, line: &str, start: usize, source: usize) -> Option<Range<usize>> {
+        let prose = self.prose_range(source)?;
+        let offset = if prose.start < start {
+            line_prefix::indent(line)
+        } else {
+            let at = prose.start - start;
+            at + line_prefix::atx_heading_prefix_len(line.get(at..)?).unwrap_or(0)
+        };
+        Some(start + offset..prose.end.min(start + line.len()))
     }
 
     fn inline_boundary(
         &self,
         line: &str,
         start: usize,
-        at: usize,
+        source: usize,
+        prose: Range<usize>,
         edge: LineEdge,
     ) -> Option<usize> {
-        let rel =
-            crate::seamless::inline_boundary(line, at, self.parsed.parse_options, edge, |rel| {
-                self.reference_edge(start + rel, edge)?.checked_sub(start)
-            })?;
-        Some(start + rel)
+        let base = prose.start;
+        let content = line.get(base - start..)?;
+        let rel = crate::seamless::inline_boundary(
+            content,
+            source.checked_sub(base)?,
+            self.parsed.parse_options,
+            edge,
+            |rel| self.reference_edge(base + rel, edge)?.checked_sub(base),
+        )?;
+        (base + rel <= prose.end).then_some(base + rel)
     }
 
     /// 闭合标记和折叠的空格必须一直延伸到当前物理行末。
@@ -111,7 +155,13 @@ impl SourceBridge<'_> {
             return None;
         }
         if at < body.len() {
-            self.inline_boundary(body, start, at, LineEdge::End)?;
+            self.inline_boundary(
+                body,
+                start,
+                source,
+                self.line_prose(body, start, source)?,
+                LineEdge::End,
+            )?;
             if body.len() < line.len() && visible(start + body.len()) {
                 return Some(start + body.len());
             }

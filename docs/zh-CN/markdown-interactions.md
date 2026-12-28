@@ -1101,6 +1101,8 @@ stateDiagram-v2
 | 标题、列表、引用或引用里的清单以链接开头，按 Home 再打 7 | 7 在链接外，仍是本条清单、标题或引用的正文 | `home_keeps_the_heading_quote_and_list_margins_before_inline_syntax` |
 | 同一粗体段已经折成多行。在第二显示行内按 Home 再写 | 原文只多一个字，位置在第二显示行的开头 | `home_stays_on_the_current_display_row_inside_a_long_span` |
 | 从列表项内链接末尾按 Shift+Home，替换，再撤销 | 只选整条链接，前缀不动。撤销后保留原来的反向选区 | `shift_home_preserves_the_anchor_and_selects_the_whole_link` |
+| 在子项和多层续段的末尾连按两次 Home，再打 7、撤销 | 光标留在本行的正文开头，7 在格式外，缩进不变 | `home_in_a_nested_item_stays_in_front_of_its_hidden_inline_markers` |
+| 在四格或更深的合法续段里按 End，再打 7、撤销 | 识别列表缩进，7 在闭合符号外，撤销回到符号后 | `end_after_deeply_indented_list_prose_respects_the_actual_paragraph` |
 
 ## FRAME 画面还没刷新就点击
 

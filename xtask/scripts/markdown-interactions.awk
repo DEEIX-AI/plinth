@@ -37,7 +37,7 @@ BEGIN {
     minimum["COPY"] = 9
     minimum["IME"] = 30
     minimum["POPOVER"] = 7
-    minimum["NAV"] = 12
+    minimum["NAV"] = 14
     minimum["FRAME"] = 14
     minimum["MENU"] = 5
     minimum["UNDO"] = 8

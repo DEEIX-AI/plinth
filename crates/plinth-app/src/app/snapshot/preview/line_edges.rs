@@ -163,6 +163,66 @@ fn home_keeps_the_heading_quote_and_list_margins_before_inline_syntax() {
 }
 
 #[test]
+fn home_in_a_nested_item_stays_in_front_of_its_hidden_inline_markers() {
+    for margin in [
+        "甲  \n",
+        "> 甲\n> ",
+        "- 甲\n  - ",
+        "- 甲\n  - # ",
+        "1. 甲\n\n   ",
+        "- 甲\n  - 乙  \n    ",
+        "> 9. 甲\n>    - 乙\n>      ",
+        "> 1. 甲\n>\n>    ",
+        "- 甲\n  - 乙\n\n    ",
+        "> 1. 甲\n>    - 乙\n>\n>      ",
+    ] {
+        for inline in ["**茶**", "[茶](./x)", "`茶`", "~~[茶][x]~~", "***茶***"] {
+            let text = format!("{margin}{inline} 后\n\n[x]: /tea");
+            let (mut app, dir) = live_editing_doc("md-home-child-format", &text, "后", |_| {});
+            let before = caret_screen_y(&app);
+            let home = Key::Named(NamedKey::Home);
+            assert!(app.markdown_key(&home, false));
+            let mut target = text.clone();
+            target.insert(margin.len(), '|');
+            assert_eq!(with_caret(&app), target);
+            settle(&mut app);
+            assert!((caret_screen_y(&app) - before).abs() < 1., "{text}");
+            assert!(app.markdown_key(&home, false));
+            assert_eq!(with_caret(&app), target);
+            app.run(plinth_editor::Command::Insert("7".into()));
+            assert_eq!(with_caret(&app), target.replace('|', "7|"));
+            app.run(plinth_editor::Command::Undo);
+            assert_eq!(with_caret(&app), target);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn end_after_deeply_indented_list_prose_respects_the_actual_paragraph() {
+    for margin in [
+        "- 甲\n  - 乙\n\n    ",
+        "- 甲\n  - 乙  \n    ",
+        "> 9. 甲\n>    - 乙\n>      ",
+        "> 1. 甲\n>    - 乙\n>\n>      ",
+    ] {
+        for inline in ["**茶**", "[茶](./x)", "`茶`", "~~[茶][x]~~"] {
+            let line = format!("{margin}前 {inline}");
+            let tail = "\n\n[x]: /tea\n\n结束";
+            let (mut app, dir) =
+                live_editing_doc("md-end-deep-prose", &format!("{line}{tail}"), "前", |_| {});
+            assert!(app.markdown_key(&Key::Named(NamedKey::End), false));
+            assert_eq!(with_caret(&app), format!("{line}|{tail}"));
+            app.run(plinth_editor::Command::Insert("7".into()));
+            assert_eq!(with_caret(&app), format!("{line}7|{tail}"));
+            app.run(plinth_editor::Command::Undo);
+            assert_eq!(with_caret(&app), format!("{line}|{tail}"));
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
 fn shift_home_preserves_the_anchor_and_selects_the_whole_link() {
     let text = "- [茶][x] 后\n\n[x]: /tea";
     let (mut app, dir) = live_doc("md-home-select", text);
