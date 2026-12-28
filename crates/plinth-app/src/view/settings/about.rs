@@ -493,7 +493,7 @@ fn draw_about_links_and_info(
     let lines = crate::layout::wrap_text(
         t!("settings-copy-diagnostics-desc"),
         (row.w - 2. * SETTINGS_INSET).max(0.),
-        &mut |text| frame.measure(FontKind::Ui, app.fonts.ui_small, text),
+        |text| frame.measure(FontKind::Ui, app.fonts.ui_small, text),
     );
     for (index, line) in lines.iter().enumerate() {
         let area = Rect::new(

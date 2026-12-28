@@ -237,7 +237,7 @@ impl AboutLayout {
         // 5. 诊断信息行
         push_sep(&mut separators, y);
         let details =
-            crate::layout::wrap_text(t!("settings-copy-diagnostics-desc"), inner_w, &mut |text| {
+            crate::layout::wrap_text(t!("settings-copy-diagnostics-desc"), inner_w, |text| {
                 measure(SettingsMeasure::SmallText(text))
             });
         let diagnostics_row = Rect::new(x, y, w, 44.0 + details.len() as f32 * SETTINGS_DESC_LINE);

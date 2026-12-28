@@ -207,21 +207,18 @@ fn typography_tick_sliders_drag_snap_and_render() {
     );
     assert_eq!(Setting::TextDirection.description(false), None);
     assert_eq!(Setting::MarkdownLineNumbers.description(false), None);
-    assert!(
-        after
-            .row(Setting::ParagraphSpacing)
-            .unwrap()
-            .preview
-            .is_none()
-    );
+    for setting in [
+        Setting::MarkdownFontSize,
+        Setting::LineHeight,
+        Setting::ParagraphSpacing,
+        Setting::FirstLineIndent,
+    ] {
+        let row = after.row(setting).unwrap();
+        let preview = row.preview.unwrap();
+        assert!(preview.w >= 24. && preview.h >= 24.);
+        assert!(preview.right() < row.control.x || preview.bottom() <= row.control.y);
+    }
     assert!(after.row(Setting::ContentWidth).unwrap().preview.is_none());
-    assert!(
-        after
-            .row(Setting::FirstLineIndent)
-            .unwrap()
-            .preview
-            .is_some()
-    );
 
     // `body_supports_light()` 在绘制期间（`renderer` 暂被移出）仍保持一致。
     let supports_before = app.body_supports_light();
