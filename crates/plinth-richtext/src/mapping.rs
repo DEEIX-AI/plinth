@@ -915,20 +915,21 @@ impl<'a> SourceBridge<'a> {
         if original.range.start != start || original.range.len() > COMMAND_PARSE_BYTES {
             return None;
         }
-        let text = Cow::<str>::from(rope.get_byte_slice(range.clone())?);
-        let link = self.parsed.reference_at(original, &text, at - start)?;
-        if !self.is_fresh() {
-            let previous_end = original.range.end.checked_sub(range.end - at)?;
-            let changes = self.changes.as_ref()?;
-            // 只允许显示文字内的变更。前缀、标签和后文未变，实际所在的
-            // 新旧两段均已核实。修改定义或合并两段都不能借用旧表。
-            if self.checked.is_none()
+        // 光标前刚补上的可能是整个左括号和文字。以重新确认的正文段为
+        // 界，逐步核对所有变更。新链接的开头在旧原文中可能还不存在。
+        // 增删定义、跨段粘贴、合段或改动其他段落均不能借用旧定义表。
+        if !self.is_fresh()
+            && (self.checked.is_none()
                 || self.parsed.has_transient_blocks
-                || !changes.confined_to(start + link.text.start..previous_end, at)
-            {
-                return None;
-            }
+                || !self
+                    .changes
+                    .as_ref()?
+                    .confined_to(original.range.clone(), range.end))
+        {
+            return None;
         }
+        let text = Cow::<str>::from(rope.get_byte_slice(range)?);
+        let link = self.parsed.reference_at(original, &text, at - start)?;
         rope.try_byte_to_char(start + link.full.end).ok()
     }
 
@@ -1632,6 +1633,54 @@ mod tests {
         let bridge = SourceBridge::current(&rope, &parsed);
         let at = rope.byte_to_char(many.find("][").unwrap());
         assert_eq!(bridge.reference_exit(at), None);
+    }
+
+    #[test]
+    fn reference_exits_can_follow_changes_across_a_whole_prose_line() {
+        let prefix = "上文\n\n".repeat(2400);
+        let original = format!("{prefix}][x] 后\n\n[x]: /tea");
+        let parsed = markdown::parse(&original);
+        for (rewritten, edits) in [
+            ("新 [茶][x]", vec![(prefix.len(), 0, "新 [茶".len())]),
+            ("[茶][x]", vec![(prefix.len(), 4, "[茶][x]".len())]),
+            (
+                "[茶][x]",
+                vec![
+                    (prefix.len(), 0, "[".len()),
+                    (prefix.len() + 1, 0, "茶".len()),
+                ],
+            ),
+        ] {
+            let current = format!("{prefix}{rewritten} 后\n\n[x]: /tea");
+            let rope = Rope::from_str(&current);
+            let head = rope.byte_to_char(current.find("][").unwrap());
+            let bridge = SourceBridge::new(&rope, &parsed, 3, Some(1)).with_byte_changes(edits);
+            assert_eq!(bridge.reference_exit(head), Some(head + 4), "{rewritten}");
+        }
+    }
+
+    #[test]
+    fn a_replaced_paragraph_cannot_supply_its_old_reference_label() {
+        let prefix = "上文\n\n".repeat(2400);
+        let old = "[茶][x]";
+        let original = format!("{prefix}{old} 后\n\n[x]: /tea");
+        let parsed = markdown::parse(&original);
+        for rewritten in [
+            "[茶][y]",
+            "`[茶][x]`",
+            "```md\n[茶][x]",
+            "[茶][x]\n\n[x]: /other",
+        ] {
+            let current = format!("{prefix}{rewritten} 后\n\n[x]: /tea");
+            let rope = Rope::from_str(&current);
+            let head = rope.byte_to_char(current.find("][").unwrap());
+            let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+                prefix.len(),
+                old.len(),
+                rewritten.len(),
+            )]);
+            assert_eq!(bridge.reference_exit(head), None, "{rewritten}");
+        }
     }
 
     #[test]

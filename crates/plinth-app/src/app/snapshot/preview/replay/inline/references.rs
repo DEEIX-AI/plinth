@@ -260,3 +260,55 @@ fn the_reference_exit_depends_on_the_changed_span_not_the_input_alphabet() {
         }
     }
 }
+
+#[test]
+fn completing_a_split_reference_with_a_paste_uses_the_current_paragraph() {
+    let prefix = format!("{}\n\n", "一天写很久。".repeat(15)).repeat(63);
+    assert!(prefix.len() > plinth_richtext::mapping::COMMAND_PARSE_BYTES);
+    let note = |line: &str| format!("{prefix}{line} 后\n\n[x]: /tea");
+    for exit in [Key(NamedKey::ArrowRight), TAB] {
+        let trace = compare(
+            "补齐链接开头后立即离开",
+            &note("][x]"),
+            &prefix,
+            &[Clipboard("新 [茶"), exit, Commit("外"), Undo, Redo],
+        );
+        for (i, line) in [
+            "新 [茶|][x]",
+            "新 [茶][x]|",
+            "新 [茶][x]外|",
+            "新 [茶][x]|",
+            "新 [茶][x]外|",
+        ]
+        .iter()
+        .enumerate()
+        {
+            check_state(&trace.states[i], &note(line), line);
+        }
+    }
+}
+
+#[test]
+fn pasting_a_literal_opening_bracket_does_not_create_a_reference_exit() {
+    for (exit, expected) in [
+        (Key(NamedKey::ArrowRight), "&#91;茶]|[x]"),
+        (TAB, "&#91;茶 |][x]"),
+    ] {
+        let trace = compare(
+            "要求粘贴纯文本时，左括号仍是正文",
+            "][x] 后\n\n[x]: /tea",
+            "",
+            &[PlainClipboard("[茶"), exit],
+        );
+        check_state(
+            &trace.states[0],
+            "&#91;茶|][x] 后\n\n[x]: /tea",
+            "左括号转义",
+        );
+        check_state(
+            &trace.states[1],
+            &format!("{expected} 后\n\n[x]: /tea"),
+            "按普通正文移动或缩进",
+        );
+    }
+}

@@ -534,7 +534,7 @@ stateDiagram-v2
 
 `[中](文(一).md)` 有显示给人看的字，也有可能带括号的地址。`[资料]` 还能使用另一段里的定义。只有定位到整条链接的边界，Tab 才知道要跳多远。
 
-从 `[茶│][饮品]` 右移再打 7。有有效定义时得到 `[茶][饮品]7│`。去掉定义，再做一次，得到 `[茶]7│[饮品]`。`[茶][]` 会用「茶」本身查定义。长文里的定义还没核对时，保留逐字移动。若每次修改都在显示文字内，原文段落和引用数量仍能核实，可以继续使用原定义。
+从 `[茶│][饮品]` 右移再打 7。有有效定义时得到 `[茶][饮品]7│`。去掉定义，再做一次，得到 `[茶]7│[饮品]`。`[茶][]` 会用「茶」本身查定义。长文里的定义还没核对时，保留逐字移动。若每次修改都在同一段正文里，段落边界和引用数量仍能核实，可以按新文字和原定义判断。纯文本粘贴带来的左括号会转义，此时按普通正文处理。
 
 ```mermaid
 flowchart TD
@@ -546,6 +546,8 @@ flowchart TD
     J -->|标签未定义或无法核验| K[只过右括号]
     A -->|按住 Shift 向右| L[只选右括号]
     A -->|修改标签| E[重算链接和文字范围]
+    M[在缺开头的链接前粘贴] -->|普通粘贴补齐链接| A
+    M -->|纯文本粘贴保留字面量| N[右移一字或在正文缩进]
     E -->|引用式链接| F[查找文档中的首个有效定义]
     F -->|更改定义| G[更新实际跳转目标]
     F -->|在两段之间写开围栏| H[临时分段仍共用定义]
@@ -573,6 +575,10 @@ flowchart TD
 | 在 `[茶][]` 内按右键，末尾再多放一对方括号 | 只跨过已被引用消费的一对空括号，后面的括号保持独立 | `a_collapsed_reference_exit_uses_the_display_label` |
 | 长文的显示文字里续写标点、表情、组合字，退格或粘贴，再按右键或 Tab | 只要修改都在可见文字里，输入的字符种类不改变跳出位置 | `the_reference_exit_depends_on_the_changed_span_not_the_input_alphabet` |
 | 替换链接文字，再试一篇方括号超过引用索引容量的长文 | 替换后依据当前落点。无法确认完整定义表时仍可逐字编辑 | `a_reference_edit_cannot_consume_a_definition_or_exceed_the_opening_budget` |
+| 长文中 `][x]` 前贴入 `新 [茶`，补齐链接，立刻右移或 Tab，写字再撤销 | 新字在标签外面，撤销后仍在标签右边。无需等后台追平 | `completing_a_split_reference_with_a_paste_uses_the_current_paragraph` |
+| 相同位置改用纯文本粘贴左括号和茶 | 括号保留为文字。右移一步只过右括号，Tab 在正文里补空格 | `pasting_a_literal_opening_bracket_does_not_create_a_reference_exit` |
+| 把同一段的链接一次补完，或分两次输入 | 核对这一段的完整范围。只要定义有效，都能越过两对括号 | `reference_exits_can_follow_changes_across_a_whole_prose_line` |
+| 把正文换成另一标签、行内代码、围栏或带新定义的多段 | 不从旧的链接推断当前光标可以跳出 | `a_replaced_paragraph_cannot_supply_its_old_reference_label` |
 
 ## NOTE 脚注的引用和定义
 
