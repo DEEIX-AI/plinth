@@ -97,12 +97,22 @@ pub(crate) struct MarkdownVersion {
     parse_serial: usize,
 }
 
-/// 解析尚未核对时为当前输入计算的临时滚动。它只服务于画面和命中。
+/// 最近一次尚未完成的光标跟随。提交时记下输入方式，不能用下一键推断
+/// 上一笔输入该留的边距。只有已显示估算帧才带有临时位置。
 struct PreviewFollow {
     document: DocumentId,
     revision: u64,
-    source: plinth_richtext::ByteOffset,
-    offset: f32,
+    head: plinth_richtext::CharOffset,
+    keyed: bool,
+    provisional: Option<f32>,
+}
+
+impl PreviewFollow {
+    fn matches(&self, doc: &plinth_editor::Document) -> bool {
+        self.document == doc.id
+            && self.revision == doc.revision
+            && self.head.0 == doc.selection.head
+    }
 }
 
 /// 当前标签的 Markdown 预览。
@@ -581,8 +591,8 @@ impl MarkdownPreview {
 
     /// 返回当前文档预览的滚动位置（逻辑像素）。
     pub fn scroll(&self) -> f32 {
-        if let Some(follow) = &self.preview_follow {
-            return follow.offset;
+        if let Some(offset) = self.preview_follow.as_ref().and_then(|p| p.provisional) {
+            return offset;
         }
         self.session
             .doc_id

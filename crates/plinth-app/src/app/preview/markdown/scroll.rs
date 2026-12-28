@@ -509,6 +509,18 @@ impl App {
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let before = self.preview.markdown.scroll();
+        // 用户在提交到首帧之间滚开时，也要消费这一笔移动。只清掉临时偏移的话，
+        // 下一帧仍会把刚才的输入当成新落点，抢回阅读位置。
+        if let Some(pending) = self.preview.markdown.preview_follow.as_ref()
+            && let Some(doc) = self.editor.active().filter(|doc| pending.matches(doc))
+            && let Some(source) = self.live_caret_source()
+        {
+            self.preview.markdown.session.live.advance_followed(Some((
+                doc.id,
+                source,
+                doc.revision,
+            )));
+        }
         self.preview.markdown.scroll_to(y);
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
             self.preview.markdown.code_hover = None;

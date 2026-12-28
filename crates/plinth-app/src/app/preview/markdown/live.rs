@@ -396,6 +396,15 @@ impl App {
             }
             self.prepare_body_input();
         }
+        if matches!(
+            action,
+            LiveKeyAction::Backspace
+                | LiveKeyAction::Delete
+                | LiveKeyAction::TabOrListShift { reverse: true }
+                | LiveKeyAction::Horizontal { .. }
+        ) {
+            self.prepare_return_origin();
+        }
         if self.virtual_tail_active() {
             use plinth_richtext::VirtualTailKeyAction;
             match plinth_richtext::route_virtual_tail_key(action) {

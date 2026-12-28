@@ -871,8 +871,12 @@ stateDiagram-v2
     state "输入处临时可见" as Provisional
     state "按真实行高核对落点" as Check
     state "光标可见" as Visible
-    Reading --> Provisional : 输入已提交，解析仍在进行
-    Reading --> Check : 直接得到完整排版
+    state "等待显示本次输入" as Queued
+    Reading --> Queued : 已提交，记住落点与输入方式
+    Queued --> Reading : 首帧前主动滚动
+    Queued --> Provisional : 显示时仍在解析
+    Queued --> Check : 已有完整排版，或退回前能核对
+    Visible --> Queued : 再次输入
     Provisional --> Provisional : 再显示一帧，仍不保存估高
     Provisional --> Reading : 主动滚动，取消自动跟随
     Provisional --> Check : 最新解析到达，输入位置仍相同
@@ -891,6 +895,10 @@ stateDiagram-v2
 | 在嵌套项里移入新的一行，再打字和粘贴 | 新落点可见时不挪页首。分别在短文和还有十段后文时观察 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
 | 在屏幕底端回车、粘贴，立刻按 ↑ 并输入波浪线 | 上一行仍在屏幕里，连打与停顿后的阅读位置相同 | `returning_from_a_pasted_paragraph_does_not_lift_the_page` |
 | 原文没有变化时先移动光标，再让上一段变高 | 只有同一篇、同一修订和同一位置才允许用旧坐标抵消重排 | `a_reflow_anchor_belongs_to_the_same_visible_caret` |
+| 回车后立即退格或撤销，多行粘贴后撤销 | 恢复原文和光标，页尾仍可见时保留刚才的阅读位置 | `a_line_break_follow_is_independent_of_paint_before_backspace_or_undo` |
+| 菜单粘贴四行，紧接着按 ↑ | 落点回到第三行，滚动边距按粘贴时的输入方式计算 | `a_keyboard_move_after_menu_paste_keeps_the_paste_margin` |
+| 表格末格按 Tab 新建行后立即按 Shift+Tab | 回到上一行，不删除新行，不重复挪动页面 | `moving_back_from_a_new_table_row_keeps_the_origin_visible` |
+| 回车后还没画出第一帧就主动滚开，再输入一个字 | 等到解析完成仍停在手动位置，下一次输入才重新跟随 | `manual_scroll_after_input_wins_even_before_the_first_frame` |
 
 ## LONG 长文、局部解析和失效边界
 

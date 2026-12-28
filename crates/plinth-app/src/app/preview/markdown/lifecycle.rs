@@ -240,6 +240,13 @@ impl App {
             return;
         }
         self.preview.markdown.session.live.note_input(now.document);
+        self.preview.markdown.preview_follow = Some(super::PreviewFollow {
+            document: now.document,
+            revision: now.revision,
+            head: plinth_richtext::CharOffset(now.selection.head),
+            keyed: self.scroll.keyed,
+            provisional: None,
+        });
         if before.history != HistoryStep::Edit
             && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
         {

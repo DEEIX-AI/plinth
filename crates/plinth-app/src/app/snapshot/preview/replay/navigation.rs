@@ -659,3 +659,88 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
         assert!((result.view.scroll_y() - offset).abs() < 0.5);
     }
 }
+
+fn follow_before_returning(note: &str, anchor: &str, input: Action, back: Action) -> Replay {
+    // 独立看一次第一步。原来在页尾，跟随新落点之后，回到前一行仍在可见范围内。
+    let original = run(note, anchor, &[input], Schedule::Frame);
+    let offset = original.view.scroll_y();
+    assert!(offset > 0.0, "输入处应已越过屏幕下沿");
+    let result = compare("页尾刚输入就返回", note, anchor, &[input, back]);
+    assert!(
+        (result.view.scroll_y() - offset).abs() < 0.5,
+        "{input:?} {back:?}"
+    );
+    result
+}
+
+#[test]
+fn a_line_break_follow_is_independent_of_paint_before_backspace_or_undo() {
+    for (input, back) in [
+        (Key(Enter), Key(Backspace)),
+        (Key(Enter), Undo),
+        (Clipboard("第一行\n第二行\n第三行\n第四行"), Undo),
+    ] {
+        let note = "上文\n\n".repeat(22) + "最后一行";
+        let replay = follow_before_returning(&note, "最后一行", input, back);
+        check_state(
+            replay.states.last().unwrap(),
+            &format!("{note}|"),
+            "返回行尾",
+        );
+    }
+}
+
+#[test]
+fn a_keyboard_move_after_menu_paste_keeps_the_paste_margin() {
+    let note = "上文\n\n".repeat(22) + "尾行";
+    let replay = follow_before_returning(
+        &note,
+        "尾行",
+        Clipboard("第一行\n第二行\n第三行\n第四行"),
+        Key(ArrowUp),
+    );
+    check_state(
+        replay.states.last().unwrap(),
+        &format!("{note}第一行\n第二行\n第三行|\n第四行"),
+        "回到第三行",
+    );
+}
+
+#[test]
+fn moving_back_from_a_new_table_row_keeps_the_origin_visible() {
+    let note = "上文\n\n".repeat(22) + "| a | b |\n| --- | --- |\n| c | d |";
+    let replay = follow_before_returning(&note, "d", Key(NamedKey::Tab), Outdent);
+    let first = &replay.states[0];
+    let last = replay.states.last().unwrap();
+    assert!(first.text.len_lines() > note.lines().count());
+    assert_eq!(first.text, last.text);
+    assert!(last.selection.head < first.selection.head);
+    assert!(last.selection.head >= note.find('d').map(|at| note[..at].chars().count()).unwrap());
+}
+
+#[test]
+fn manual_scroll_after_input_wins_even_before_the_first_frame() {
+    for delayed in [false, true] {
+        let note = format!("{}起点", "前文\n\n".repeat(36));
+        let (mut app, dir) =
+            live_editing_doc("manual-scroll-before-frame", &note, "起点", |app| {
+                app.config.ui_animations = Some(false);
+            });
+        app.preview.markdown.background_only = delayed;
+        Key(Enter).apply(&mut app);
+        let before = app.markdown_point();
+        app.scroll_markdown_to(80.0);
+        assert_live_settled(&mut app);
+        let offset = app.preview.markdown.scroll();
+        assert_eq!(app.markdown_point(), before);
+        assert!(
+            (offset - 80.0).abs() < 0.5,
+            "延迟 {delayed}，手动滚到 80 后又回到 {offset}"
+        );
+        Commit("新").apply(&mut app);
+        assert_live_settled(&mut app);
+        assert_eq!(with_caret(&app), format!("{note}\n\n新|"));
+        assert!(app.preview.markdown.scroll() > 100.0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -814,6 +814,9 @@ impl App {
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
+        if matches!(command, Command::Undo | Command::Redo) {
+            self.prepare_history_origin();
+        }
         if !self.edit_selected_rule(&command) {
             self.execute_text_command(command, EditTarget::Selection);
         }

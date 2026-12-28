@@ -276,6 +276,33 @@ impl App {
         self.follow_navigation_origin();
     }
 
+    /// 撤销或退回前只补上尚未显示的那一笔跟随。普通连续输入不在这里排版。
+    pub(super) fn prepare_return_origin(&mut self) {
+        let md = &self.preview.markdown;
+        let Some(pending) = &md.preview_follow else {
+            return;
+        };
+        if !self.markdown_live()
+            || self.focus != crate::app::Focus::Editor
+            || self.markdown_typewriter()
+            || self.caret_in_source_drawer()
+            || !self.editor.active().is_some_and(|d| pending.matches(d))
+        {
+            return;
+        }
+        if self.editor.active().is_some_and(|doc| md.is_checked(doc)) {
+            self.prepare_navigation_layout();
+        }
+    }
+
+    /// 撤销和重做也能从菜单触发，可能没有经过实时按键的结构准备。
+    pub(in crate::app) fn prepare_history_origin(&mut self) {
+        if self.preview.markdown.preview_follow.is_some() {
+            self.prepare_markdown_command();
+            self.prepare_return_origin();
+        }
+    }
+
     /// 上一笔输入可能刚越过屏幕下沿，下一键已要求从那里往回走。先用经核对的
     /// 导航排版完成上次跟随，随后只需判断新落点是否可见。不要把估高写进阅读进度。
     fn follow_navigation_origin(&mut self) {
@@ -534,9 +561,12 @@ impl App {
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
         let md = &mut self.preview.markdown;
-        let pending = md.preview_follow.take();
+        let pending = md
+            .preview_follow
+            .take()
+            .filter(|p| source.is_some() && self.editor.active().is_some_and(|doc| p.matches(doc)));
         let moved = md.session.live.advance_followed(current)
-            || pending.is_some_and(|p| current == Some((p.document, p.source.0, p.revision)));
+            || pending.as_ref().is_some_and(|p| p.provisional.is_some());
         let below = self.editing_below_preview();
         // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
         if (drawer_changed && !below) || (!drawer_changed && !moved) {
@@ -562,7 +592,7 @@ impl App {
         }) else {
             return;
         };
-        let keyed = self.scroll.keyed && !below;
+        let keyed = pending.map_or(self.scroll.keyed, |p| p.keyed) && !below;
         let typewriter = self.markdown_typewriter();
         let action = plinth_richtext::follow_caret_scroll(
             y,
@@ -586,8 +616,9 @@ impl App {
             md.preview_follow = Some(super::PreviewFollow {
                 document: doc.id,
                 revision: doc.revision,
-                source: plinth_richtext::ByteOffset(source),
-                offset: offset.clamp(0.0, md.max_scroll()),
+                head: plinth_richtext::CharOffset(doc.selection.head),
+                keyed,
+                provisional: Some(offset.clamp(0.0, md.max_scroll())),
             });
             return;
         }
