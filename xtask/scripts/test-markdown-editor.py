@@ -378,7 +378,7 @@ class MarkdownCheckTests(unittest.TestCase):
     def test_help_includes_the_replay_profiles_and_examples_without_building(self):
         result = self.check_script(LIBS["plinth-app"], "--help")
         self.assertEqual(result.returncode, 0, result.stdout)
-        for arg in ("--case", "--topics", "--quick", "--latency", "--standards", "--replay"):
+        for arg in ("--case", "--topics", "--check-topics", "--quick", "--latency", "--standards", "--replay"):
             self.assertIn(arg, result.stdout)
         self.assertIn("view|unicode|ime|blocks|notes", result.stdout)
         self.assertFalse(self.probe.exists())
@@ -406,6 +406,64 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(source, "--check-groups")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("generated_definition_paths", result.stdout)
+
+    def test_check_topics_compares_committed_bindings_even_with_the_same_count(self):
+        root = self.app.parent
+        self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")
+        isolated = {k: v for k, v in self.env.items() if not k.startswith("GIT_")}
+        isolated.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_DIR=str(root / "chart-repo"), GIT_WORK_TREE=str(root))
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 *args], cwd=root, env=isolated, text=True,
+            ).strip()
+
+        def compare(base):
+            return subprocess.run(
+                ["bash", str(self.script), "--check-topics", base], cwd=self.app, env=isolated,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            )
+
+        # Temporary Git data, no refs or configured hooks. The old guide has
+        # fewer rows than today's minimum and may have different line endings.
+        git("init", "-q", "--template=")
+        empty = git("commit-tree", git("write-tree"), "-m", "No guide")
+        older = re.sub(r"^.*`chart_case_2`.*\n", "", self.guide, flags=re.M)
+        self.chart.write_bytes(older.replace("\n", "\r\n").encode())
+        git("add", "--", str(CHART))
+        base = git("commit-tree", git("write-tree"), "-m", "Earlier guide")
+        self.chart.write_text(self.guide, encoding="utf-8")
+        git("add", "--", str(CHART))
+        latest = git("commit-tree", git("write-tree"), "-m", "Current guide")
+        result = compare(base)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("1 added", result.stdout)
+        self.assertIn("0 updated", result.stdout)
+
+        # Renaming, replacing or moving one case must identify its old topic.
+        other = re.search(r"^## HRKEY .*?`(chart_case_\d+)`", self.guide, re.M | re.S)[1]
+        swapped = self.guide.replace("`chart_case_0`", "`moved`").replace(
+            f"`{other}`", "`chart_case_0`").replace("`moved`", f"`{other}`")
+        for edited in [swapped, self.guide.replace("`chart_case_0`", "`new_test`")]:
+            self.chart.write_text(edited, encoding="utf-8")
+            result = compare(latest)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Missing binding: HR chart_case_0", result.stdout)
+
+        self.chart.write_text(self.guide.replace(" | `chart_case_0`", " 复核 | `chart_case_0`"),
+                              encoding="utf-8")
+        result = compare(latest)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Updated row: HR chart_case_0", result.stdout)
+        self.assertIn("1 updated", result.stdout)
+        self.chart.write_text(older, encoding="utf-8")
+        self.assertIn("Missing interaction cases", compare(base).stdout)
+        self.chart.write_text(self.guide, encoding="utf-8")
+        for invalid in (empty, "", "--help", "not-a-revision"):
+            self.assertNotEqual(compare(invalid).returncode, 0)
+        self.assertFalse(self.probe.exists())
 
     def test_topics_list_is_derived_from_the_guide_and_needs_no_build(self):
         result = self.check_script("compile_error!(\"unexpected build\");", "--topics")

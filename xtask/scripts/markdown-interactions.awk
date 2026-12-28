@@ -5,11 +5,47 @@ BEGIN {
     FS = "[|]"
     requested = split(toupper(topics), names_by_id, " ")
     for (i = 1; i <= requested; i++) want[names_by_id[i]] = 1
-    n = split("HR=9 HRKEY=9 TASK=9 CHECK=8 HEAD=12 ITEM=9 COLUMN=6 JOIN=8 NEST=7 BOUNDARY=4 PASTE=7 QUOTE=6 SPACE=5 PARA=10 INLINE=10 LINK=27 NOTE=22 FENCE=7 MATH=4 TABLE=12 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=9 TEMPLATE=11 FIELD=9 SELECT=6 COPY=9 IME=30 POPOVER=7 NAV=12 FRAME=14 MENU=5 UNDO=8 MODE=9 VIEW=12 FOLLOW=11 LONG=7 TRACE=9", items, " ")
-    for (i = 1; i <= n; i++) {
-        split(items[i], pair, "=")
-        minimum[pair[1]] = pair[2] + 0
-    }
+
+    minimum["HR"] = 9
+    minimum["HRKEY"] = 9
+    minimum["TASK"] = 9
+    minimum["CHECK"] = 8
+    minimum["HEAD"] = 12
+    minimum["ITEM"] = 9
+    minimum["COLUMN"] = 6
+    minimum["JOIN"] = 8
+    minimum["NEST"] = 7
+    minimum["BOUNDARY"] = 4
+    minimum["PASTE"] = 7
+    minimum["QUOTE"] = 6
+    minimum["SPACE"] = 5
+    minimum["PARA"] = 10
+    minimum["INLINE"] = 10
+    minimum["LINK"] = 27
+    minimum["NOTE"] = 22
+    minimum["FENCE"] = 7
+    minimum["MATH"] = 4
+    minimum["TABLE"] = 12
+    minimum["GRID"] = 4
+    minimum["IMAGE"] = 6
+    minimum["DRAWER"] = 4
+    minimum["META"] = 10
+    minimum["BODY"] = 9
+    minimum["TEMPLATE"] = 11
+    minimum["FIELD"] = 9
+    minimum["SELECT"] = 6
+    minimum["COPY"] = 9
+    minimum["IME"] = 30
+    minimum["POPOVER"] = 7
+    minimum["NAV"] = 12
+    minimum["FRAME"] = 14
+    minimum["MENU"] = 5
+    minimum["UNDO"] = 8
+    minimum["MODE"] = 9
+    minimum["VIEW"] = 12
+    minimum["FOLLOW"] = 11
+    minimum["LONG"] = 7
+    minimum["TRACE"] = 9
 }
 function fail(reason) {
     print FILENAME ":" FNR " [" id "] " reason > "/dev/stderr"
@@ -18,8 +54,15 @@ function fail(reason) {
 function finish() {
     if (!id) return
     if (diagram != 1 || inside || !arrow) fail("Expected one Mermaid diagram with a transition")
-    if (table != 2 || !rows || rows < minimum[id]) fail("Missing interaction cases")
+    if (table != 2 || !rows || (!prior && rows < minimum[id])) fail("Missing interaction cases")
     if (list) printf "%-10s %3d  %s\n", id, rows, title
+}
+# A comparison reads one historical blob from stdin, then the current guide.
+# The old guide must have real diagrams and rows, but its minimums can differ.
+FNR == 1 {
+    finish()
+    id = ""
+    prior = compare && FILENAME == "-"
 }
 { sub(/\r$/, "") }
 /^## / {
@@ -27,7 +70,7 @@ function finish() {
     split($0, fields, " ")
     id = fields[2]
     title = substr($0, length(id) + 5)
-    if (id !~ /^[A-Z][A-Z0-9_]*$/ || seen[id]++) fail("Invalid or duplicate section")
+    if (id !~ /^[A-Z][A-Z0-9_]*$/ || seen[prior, id]++) fail("Invalid or duplicate section")
     diagram = inside = arrow = table = rows = 0
     next
 }
@@ -44,13 +87,36 @@ inside { if (/-->/) arrow++; next }
         next
     }
     name = substr($4, 3, length($4) - 4)
-    if (!cases[id, name]++) rows++
+    if (cases[prior, id, name]++) next
+    rows++
+    if (compare) {
+        binding = id " " name
+        if (prior) {
+            original[binding] = $0
+            order[++total] = binding
+        } else if (binding in original) {
+            if (original[binding] != $0) {
+                print "Updated row: " binding
+                updated++
+            }
+            delete original[binding]
+        } else added++
+        next
+    }
     if (!list && (!requested || want[id]) && !names[name]++) print name
 }
 END {
     finish()
-    for (id in minimum) if (!seen[id]) fail("Missing interaction section")
-    for (topic in want) if (!seen[topic]) {
+    for (id in minimum) if (!seen[0, id]) fail("Missing interaction section")
+    if (compare) {
+        if (!total) fail("No previous interaction bindings")
+        for (i = 1; i <= total; i++) if (order[i] in original) {
+            print "Missing binding: " order[i] > "/dev/stderr"
+            failed = 1
+        }
+        if (!failed) printf "Verified %d previous bindings, %d added, %d updated.\n", total, added, updated
+    }
+    for (topic in want) if (!seen[0, topic]) {
         printf "Unknown interaction topic: %s. Use --topics.\n", topic > "/dev/stderr"
         failed = 1
     }

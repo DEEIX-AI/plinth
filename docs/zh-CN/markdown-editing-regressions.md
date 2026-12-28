@@ -10,6 +10,7 @@
 
 ```sh
 cargo xtask markdown --topics
+cargo xtask markdown --check-topics HEAD
 cargo xtask markdown --topic HR HRKEY UNDO
 cargo xtask markdown --topic VIEW FOLLOW NAV FRAME
 cargo xtask markdown --quick
@@ -22,7 +23,12 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 [快检](../../xtask/scripts/check-markdown-editor.sh) 执行按键回放组、Markdown 专项和图谱中的每个用例。`cargo xtask markdown` 再检查七个相关包的格式、测试与 Clippy。Linux CI 在全工作区或包含 plinth-app 的测试任务中先由 nextest 执行用例，再用 `--check-groups` 核对可运行的名字。单独修改图谱也会触发对应的测试。
 
-[图谱检查](../../xtask/scripts/markdown-interactions.awk) 会拒绝整节或整图丢失、低于该节约定的用例数、名字有歧义、被忽略或找不到的用例。改名时同步修改图谱和受保护的路径。增加长期约定时提高该节的最低用例数。排版测试还会在 420 和 720 逻辑像素下逐图检查节点文字与连线数。它们无法发现把用例指向错误的行为、删掉一项又换上一项，或断言本身写错。评审时仍要逐条核对按键、预期和实际断言。
+[图谱检查](../../xtask/scripts/markdown-interactions.awk) 会拒绝整节或整图丢失、低于该节约定的用例数、名字有歧义、被忽略或找不到的用例。改名时同步修改图谱和受保护的路径。增加长期约定时提高该节的最低用例数。排版测试还会在 420 和 720 逻辑像素下逐图检查节点文字与连线数。这些检查只看当前版本。
+
+**同样多的测试，可能已经换掉了一个。** 提交前用 `cargo xtask markdown --check-topics HEAD` 比较上次提交和工作区。审查多次提交时，把 `HEAD` 换成改动前已有图谱的本地提交。命令读取那次提交的图谱，按「主题编号、测试名」逐对核对。没有原图会报错，不会拿空表当作成功。这个命令独立运行，不修改文件，也不执行编辑器用例。
+
+- `Missing binding` 会让命令失败。删除、改名、移入另一节都会出现。先查原操作谁在保护。确实要换规则时，说明旧结果、替代用例、改判理由和撤销后下一键，再由评审者核对。
+- `Updated row` 提醒同一对名称的表格行变了。新增行、修改说明可以通过。这项对照不检查图中的每条箭头或 Rust 断言的含义。还要跑 `--topic`、`--quick`，并用原操作和反例复验。
 
 [回放器](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) 的 `compare` 用同一份初稿跑五遍。不同节奏改变两次按键之间允许发生的工作。
 

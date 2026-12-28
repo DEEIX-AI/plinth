@@ -11,6 +11,7 @@ show_markdown_help() {
 
   --quick                快速检查图谱、回放和相邻模块
   --topics               列出交互图谱的主题和用例数
+  --check-topics BASE    对照本地提交 BASE，核对图谱原有的主题和测试名，提示文字变化
   --topic HR HRKEY       只运行指定主题中的测试，可换成其他编号
   --case FILE.md         重放文中的 plinth-case，核对原文、选区和指定的画面
   --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT]
@@ -98,8 +99,9 @@ resolve_chart_cases() {
 
 quick=(cargo test --locked --quiet --lib -p plinth-core -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
 
+guide=docs/zh-CN/markdown-interactions.md
 chart() {
-    LC_ALL=C awk "$@" -f xtask/scripts/markdown-interactions.awk docs/zh-CN/markdown-interactions.md
+    LC_ALL=C awk "$@" -f xtask/scripts/markdown-interactions.awk "$guide"
 }
 
 # 主题可以只覆盖一个包。按完整测试名逐个核对结果，不要求无关包也有命中。
@@ -141,6 +143,14 @@ if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
     show_markdown_help
 elif [[ $# == 1 && $1 == --topics ]]; then
     chart -v list=1
+elif [[ $# == 2 && $1 == --check-topics && -n $2 ]]; then
+    export GIT_NO_LAZY_FETCH=1
+    base=$(git rev-parse --verify --end-of-options "$2^{commit}")
+    if ! git cat-file -e "$base:$guide" 2>/dev/null; then
+        printf 'No interaction guide at %s. Choose a local commit containing %s.\n' "$base" "$guide" >&2
+        exit 1
+    fi
+    git cat-file blob "$base:$guide" | LC_ALL=C awk -v compare=1 -f xtask/scripts/markdown-interactions.awk - "$guide"
 elif [[ $# -ge 2 && $1 == --topic ]]; then
     shift
     run_topics "$@"
