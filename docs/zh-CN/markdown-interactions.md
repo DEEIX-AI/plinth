@@ -81,7 +81,9 @@ stateDiagram-v2
     state "方括号可见" as Draft
     state "刚确认的新任务" as New
     state "打开文件时已有的任务" as Old
-    state "空正文" as Empty
+    state "独立的空行" as Empty
+    state "上一个列表项的说明段" as Body
+    state "上一项的正文末尾" as EndOfItem
     Bullet --> Draft : 写完方括号
     Draft --> New : 在右括号外按空格
     New --> Draft : 撤销确认
@@ -89,17 +91,23 @@ stateDiagram-v2
     New --> New : 仅移开又回来
     New --> Bullet : 快捷退格
     Draft --> Old : 保存并重开有效任务
-    Old --> Empty : 已有空任务退格
+    Old --> Empty : 顶层第一项退格
+    Old --> Body : 前有可接收说明的同级项时退格
+    Body --> EndOfItem : 紧邻上项正文时再退格
+    Body --> Body : 上项末尾是子列表时不跨层合并
 ```
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
 | 外侧空格、撤销、重做、退格 | 显示框、显示括号、恢复框、留下 `-·│` | `task_space_confirms_an_empty_box_and_undo_restores_the_brackets` |
 | `-·[·]` 原样打开，或用任务命令创建 | 已能看见空框，不依赖再次打空格 | `task_opened_or_created_by_command_is_already_confirmed` |
-| 新确认和已有的空任务，分别离开、回来、退格 | 新任务留下列表前缀，已有任务样本回空行 | `d03_new_and_existing_tasks_have_different_revisit_backspace_targets` |
+| 首行新确认和已有的空任务，分别离开、回来、退格 | 新任务留下列表前缀，已有任务样本回空行 | `d03_new_and_existing_tasks_have_different_revisit_backspace_targets` |
 | 在嵌套项里撤销，组字取消并保存，再重做 | 待确认和已确认能分别恢复 | `d07_nested_pending_after_undo_survives_cancel_save_and_redo` |
 | 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定。按一次空格只结算一次，转换仍能单独撤销 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
 | 在普通项粘贴方括号并按空格，撤销、重做、下移 | 回放区分待确认、已确认及当前能否一键退回普通项。同文重开没有这段经历 | `replay_distinguishes_a_pending_task_from_its_confirmation_and_redo` |
+| 已有空任务的上面还有一项。按退格、7、撤销两次、重做、再退格 | 保留引用、归属和后续编号。没有子项阻挡时，最后回到上一项的正文末尾 | `d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column` |
+
+**原文决定位置，经历决定退格的含义。** `-·准备¶-·[·]·│¶-·收尾` 从磁盘重开后，退格得到 `-·准备¶¶··│¶-·收尾`。敲一个字会写到「准备」的说明里。若是在同一处刚把普通项转成任务，马上退格则保留 `-·│`。可以先写同一串字，再分别撤销，检查新字归谁。
 
 ## CHECK 点击一个任务框时光标还在别处
 

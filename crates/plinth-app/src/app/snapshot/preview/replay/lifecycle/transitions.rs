@@ -98,6 +98,73 @@ fn d03_new_and_existing_tasks_have_different_revisit_backspace_targets() {
     }
 }
 
+/// 同样是从磁盘打开的空任务，前面有可接收说明的项时，退格先进入它的内容列。
+/// 前面还隔着子项时，第二次退格不能把父项的空段交给那个子项。
+#[test]
+fn d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column() {
+    for (above, empty, gap, after, renumbered, can_join) in [
+        ("- 准备", "- [ ] ", "\n  ", "- 收尾", "- 收尾", true),
+        (
+            "> - 准备",
+            "> - [ ] ",
+            ">\n>   ",
+            "> - 收尾",
+            "> - 收尾",
+            true,
+        ),
+        (
+            "- 父\n  - 准备",
+            "  - [ ] ",
+            "\n    ",
+            "  - 收尾",
+            "  - 收尾",
+            true,
+        ),
+        ("- 父", "  - [ ] ", "\n  ", "- 收尾", "- 收尾", true),
+        (
+            "> 9. 准备",
+            "> 10. [ ] ",
+            ">\n>    ",
+            "> 11. 收尾",
+            "> 10. 收尾",
+            true,
+        ),
+        (
+            "- 准备\n  - 子",
+            "- [ ] ",
+            "\n  ",
+            "- 收尾",
+            "- 收尾",
+            false,
+        ),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let lines = |text: String| text.replace('\n', eol);
+            let initial = lines(format!("{above}\n{empty}|\n{after}"));
+            let note = initial.replace('|', "");
+            let paragraph = lines(format!("{above}\n{gap}|\n{renumbered}"));
+            let typed = paragraph.replace('|', "7|");
+            let last = if can_join {
+                lines(format!("{above}|\n{renumbered}"))
+            } else {
+                paragraph.clone()
+            };
+            let trace = compare(
+                &note,
+                &note,
+                initial.split_once('|').unwrap().0,
+                &[BACK, Type("7"), Undo, Undo, Redo, BACK],
+            );
+            for (i, expected) in [&paragraph, &typed, &paragraph, &initial, &paragraph, &last]
+                .into_iter()
+                .enumerate()
+            {
+                check_state(&trace.states[i], expected, &note);
+            }
+        }
+    }
+}
+
 #[test]
 fn d03_identical_bytes_on_a_new_branch_do_not_inherit_confirmation() {
     for eol in ["\n", "\r\n"] {
