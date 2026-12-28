@@ -73,6 +73,13 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
 }
 
 impl Setting {
+    pub(super) fn detail_is_beta(self) -> bool {
+        cfg!(all(
+            feature = "experimental-modules",
+            not(target_arch = "wasm32")
+        )) && self == Self::SyncProfileForm
+    }
+
     pub(super) fn is_upload_child(self) -> bool {
         matches!(self, Setting::ImageHost(_)) || desktop::UPLOAD_SETTINGS.contains(&self)
     }
@@ -1132,14 +1139,16 @@ mod desktop {
     pub(super) fn sync_status_sections() -> Vec<Section> {
         #[cfg(feature = "experimental-modules")]
         {
-            vec![beta_group(
+            let mut section = group(
                 t!("settings-section-sync-status"),
                 vec![
                     Setting::Desktop(DesktopSetting::SyncNow),
                     Setting::Desktop(DesktopSetting::SyncProfilesFile),
                     Setting::SyncProfileForm,
                 ],
-            )]
+            );
+            section.beta = Setting::SyncProfileForm.detail_is_beta();
+            vec![section]
         }
         #[cfg(not(feature = "experimental-modules"))]
         {

@@ -648,3 +648,16 @@ fn renamed_settings_keep_their_previous_search_terms() {
         assert!(listed(&app).0.contains(&setting), "{query}");
     }
 }
+
+#[cfg(feature = "experimental-modules")]
+#[test]
+fn sync_detail_inherits_the_sync_group_badge() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Workspaces);
+    assert!(!app.settings_layout().header_is_beta());
+    app.open_sync_subpage();
+    let layout = app.settings_layout();
+    assert!(layout.header_is_beta());
+    assert!(layout.headings.iter().all(|heading| !heading.beta));
+}
