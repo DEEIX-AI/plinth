@@ -637,3 +637,45 @@ fn list_separator_with_literal_space_remains_editable() {
         }
     }
 }
+
+/// 访问一个可编辑的分隔行，再次退格不能删掉引用符或跨进上一项。
+#[test]
+fn editing_inside_a_list_separator_keeps_the_neighboring_prefixes_intact() {
+    for (head, blank, margin) in [
+        ("- 父", "", "  "),
+        ("> - 父", ">", ">   "),
+        ("> > 10. 父", "> >", "> >     "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let line = format!("{head}{eol}{blank}");
+            let rest = format!("{eol}{margin}说明{eol}{eol}尾");
+            let empty = format!("{line}{rest}");
+            let back = Key(NamedKey::Backspace);
+            let del = Key(NamedKey::Delete);
+            let at = format!("{line} |{rest}");
+            let literal = at.replace('|', "");
+            let text = compare(&literal, &literal, &format!("{line} "), &[back, Undo, Redo]);
+            check_state(&text.states[0], &format!("{line}|{rest}"), &literal);
+            check_state(&text.states[1], &at, &literal);
+            assert_eq!(text.states[2], text.states[0], "{literal:?}");
+            for (key, expected) in [
+                (del, empty.replace("说明", "|说明")),
+                (back, empty.replacen(head, &format!("{head}|"), 1)),
+            ] {
+                let kept = compare(&empty, &empty, &line, &[key, Type("7"), Undo]);
+                check_state(&kept.states[0], &expected, &empty);
+                check_state(&kept.states[1], &expected.replace('|', "7|"), &empty);
+                check_state(&kept.states[2], &expected, &empty);
+            }
+            let extra = format!("{line}{eol}{blank}{rest}");
+            let deleted = compare(&extra, &extra, &line, &[del, Undo, Redo]);
+            check_state(&deleted.states[0], &format!("{line}|{rest}"), &extra);
+            check_state(
+                &deleted.states[1],
+                &format!("{line}|{eol}{blank}{rest}"),
+                &extra,
+            );
+            assert_eq!(deleted.states[0], deleted.states[2], "{extra:?}");
+        }
+    }
+}

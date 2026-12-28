@@ -145,6 +145,118 @@ impl Gap {
     }
 }
 
+// 光标也可能已经位于分隔行。例如先删除到有空格的那一行，再按一次退格。
+// 只有能证明它处在两个列表块之间时，才能把其中的引用前缀视作不可拆的边界。
+fn inside_separator(
+    src: &SourceBridge<'_>,
+    line: usize,
+    head: usize,
+    forward: bool,
+) -> Option<KeyPlan> {
+    let rope = src.rope;
+    // 普通行中的空格也会触发退格。不为这样的按键拼接整行 Rope。
+    let at = rope.line_to_byte(line);
+    if !matches!(rope.get_byte(at)?, b' ' | b'\t' | b'>' | b'\r' | b'\n') {
+        return None;
+    }
+    let text = read(rope, line)?;
+    let row = text.trim_end_matches(['\r', '\n']);
+    let quote = parse_quote_prefix(row).0.trim_end();
+    if row.trim_end_matches([' ', '\t']) != quote || marked(src, line) {
+        return None;
+    }
+    let base = rope.line_to_char(line);
+    let offset = head.checked_sub(base)?;
+    if offset < quote.len() {
+        return None;
+    }
+    let mut above = line.checked_sub(1)?;
+    while !marked(src, above)
+        && read(rope, above)?.trim_end_matches(['\r', '\n', ' ', '\t']) == quote
+    {
+        if line - above >= enter::LOOKBACK || at - rope.line_to_byte(above) > CONTEXT_BYTES {
+            return None;
+        }
+        above = above.checked_sub(1)?;
+    }
+    let gap = gap_rows(src, above, true)?;
+    if gap.below <= line {
+        return None;
+    }
+    let boundary = gap.resolve(src, None)?;
+    if boundary.empty {
+        return None;
+    }
+    if !forward && offset > quote.len() {
+        return Some(DeleteAction::Delete(head - 1..head).into());
+    }
+    let target = if !forward {
+        line_end(rope, line - 1)
+    } else if gap.below == line + 1 {
+        rope.byte_to_char(boundary.end)
+    } else {
+        line_end(rope, line + 1)
+    };
+    if row != quote || gap.below == above + 2 {
+        return Some(KeyPlan::Move(Selection::point(target)));
+    }
+    let range = base..rope.line_to_char(line + 1);
+    let caret = if forward {
+        target.checked_sub(range.len())?
+    } else {
+        target
+    };
+    Some(
+        BackspaceAction::Replace {
+            range,
+            insert: String::new(),
+            caret: Some(caret),
+        }
+        .into(),
+    )
+}
+
+struct Boundary {
+    first: usize,
+    end: usize,
+    empty: bool,
+    relation: enter::ItemBlockRelation,
+}
+
+impl Gap {
+    // 段首、段尾、分隔行三条入口都必须获得相同的列表归属。
+    fn resolve(&self, src: &SourceBridge<'_>, backward_at: Option<usize>) -> Option<Boundary> {
+        let rope = src.rope;
+        let raw = read(rope, self.below)?;
+        let start = rope.line_to_byte(self.below);
+        let text = raw.trim_end_matches(['\r', '\n']);
+        let (quote, _) = parse_quote_prefix(text);
+        let body = text[quote.len()..].trim_start_matches([' ', '\t']);
+        let content = start + text.len() - body.len();
+        if content == start + quote.len() || backward_at.is_some_and(|at| at > content) {
+            return None;
+        }
+        let first = line_end(rope, self.above);
+        let empty = body.is_empty();
+        let pair = adjacent(rope, self.above, self.below, content, empty)?;
+        let end = start + pair.prefix_bytes;
+        // 公式等扩展可能在通用的块事件里仍表现为段落。用编辑器的保护区规则再核对一次。
+        let relation = if pair.relation == enter::ItemBlockRelation::Prose
+            && (protected(src, rope.char_to_byte(first.checked_sub(1)?)) || protected(src, content))
+        {
+            enter::ItemBlockRelation::Block
+        } else {
+            pair.relation
+        };
+        Some(Boundary {
+            first,
+            end,
+            empty,
+            relation,
+        })
+    }
+}
+
 /// 只在分隔的列表续段边界上判定。None 表示这里应交给其他按键规则。
 /// 已找到受保护的块时必须给出明确动作，不能再回落到删一个原文字符。
 pub(super) fn deletion(src: &SourceBridge<'_>, head: usize, forward: bool) -> Option<KeyPlan> {
@@ -155,40 +267,37 @@ pub(super) fn deletion(src: &SourceBridge<'_>, head: usize, forward: bool) -> Op
         if !matches!(rope.get_byte(at)?, b'\r' | b'\n') || head != line_end(rope, line) {
             return None;
         }
-    } else if !matches!(rope.get_byte(at.checked_sub(1)?)?, b' ' | b'\t') {
+    } else if !matches!(
+        rope.get_byte(at.checked_sub(1)?)?,
+        b' ' | b'\t' | b'>' | b'\n'
+    ) {
+        return None;
+    }
+    if let Some(plan) = inside_separator(src, line, head, forward) {
+        return Some(plan);
+    }
+    if !forward && !matches!(rope.get_byte(at.checked_sub(1)?)?, b' ' | b'\t') {
         return None;
     }
     let gap = gap_rows(src, line, forward)?;
     let Gap { above, below, .. } = gap;
-    let raw = read(rope, below)?;
-    let start = rope.line_to_byte(below);
-    let text = raw.trim_end_matches(['\r', '\n']);
-    let (quote, _) = parse_quote_prefix(text);
-    let body = text[quote.len()..].trim_start_matches([' ', '\t']);
-    let content = start + text.len() - body.len();
-    if content == start + quote.len() || !forward && at > content {
-        return None;
-    }
-    let first = line_end(rope, above);
-    let pair = adjacent(rope, above, below, content, body.is_empty())?;
-    let end = start + pair.prefix_bytes;
-    // 公式等扩展可能在通用的块事件里仍表现为段落。用编辑器的保护区规则再核对一次。
-    if pair.relation == enter::ItemBlockRelation::Prose
-        && (protected(src, rope.char_to_byte(first.checked_sub(1)?)) || protected(src, content))
-    {
-        return Some(KeyPlan::Consume);
-    }
+    let Boundary {
+        first,
+        end,
+        empty,
+        relation,
+    } = gap.resolve(src, (!forward).then_some(at))?;
     if !forward && at > end {
-        return (pair.relation == enter::ItemBlockRelation::Prose)
+        return (relation == enter::ItemBlockRelation::Prose)
             .then(|| KeyPlan::from(DeleteAction::Delete(head - 1..head)));
     }
-    if (!forward && at != end) || body.is_empty() && !marked(src, below) {
+    if (!forward && at != end) || empty && !marked(src, below) {
         return None;
     }
     if let Some(plan) = gap.spacing(rope, head, forward) {
         return Some(plan);
     }
-    let action = match pair.relation {
+    let action = match relation {
         enter::ItemBlockRelation::Prose => DeleteAction::Delete(first..rope.byte_to_char(end)),
         enter::ItemBlockRelation::DifferentItems => DeleteAction::Consume,
         enter::ItemBlockRelation::Block => {
