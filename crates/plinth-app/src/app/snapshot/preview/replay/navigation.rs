@@ -595,24 +595,58 @@ fn moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame() {
         Character("]", KeyCode::BracketRight),
         Key(Enter),
         Clipboard("[ ] "),
-        Key(ArrowRight),
-        Commit("测"),
-        Clipboard("一\n二"),
     ];
     with_endings(|eol| {
         for tail in ["", &"\n\n下文".repeat(10)] {
             let note = format!("- 父\n  - 子\n\n    续段\n- 末{tail}").replace('\n', eol);
-            let name = "在后面的空行写入中文，页首保持不动";
-            let result = compare(name, &note, "子", &actions);
-            let expected = format!(
-                "- 父\n  - 子  \n    #  \n    [\n\n    # 标题\n\n    ]\n\n    [ ] \n测一\n二|\n    续段\n- 末{tail}"
-            );
-            check_state(
-                result.states.last().unwrap(),
-                &expected.replace('\n', eol),
-                name,
-            );
-            assert_eq!(result.view.scroll_y(), 0.0);
+            let prefix =
+                "- 父\n  - 子  \n    #  \n    [\n\n    # 标题\n\n    ]\n\n    [ ] \n\n    ";
+            for (key, rest) in [(ArrowRight, ""), (Enter, "\n\n    ")] {
+                let name = "从项内行尾进入续段或新起一段，页首保持不动";
+                let steps = [
+                    actions.as_slice(),
+                    &[Key(key), Commit("测"), Clipboard("一\n二")],
+                ]
+                .concat();
+                let result = compare(name, &note, "子", &steps);
+                for (state, inserted) in
+                    result.states[actions.len()..]
+                        .iter()
+                        .zip(["", "测", "测一\n    二"])
+                {
+                    let expected = format!("{prefix}{inserted}|{rest}续段\n- 末{tail}");
+                    check_state(state, &expected.replace('\n', eol), name);
+                }
+                assert_eq!(result.view.scroll_y(), 0.0, "{key:?}");
+            }
+        }
+    });
+}
+
+#[test]
+fn pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item() {
+    with_endings(|eol| {
+        for (head, margin) in [
+            ("- 准备", "  "),
+            ("> 9. 准备", ">    "),
+            ("- 父\n  - [ ] 准备", "    "),
+        ] {
+            let blank = margin.trim_end();
+            let prefix = format!("{head}\n{blank}\n{margin} 写");
+            let note = format!("{prefix}作\n\n尾").replace('\n', eol);
+            for (input, inserted) in [
+                (
+                    "甲\n乙\n\n丙",
+                    format!("甲\n{margin}乙\n{blank}\n{margin}丙"),
+                ),
+                ("甲\n", format!("甲\n{margin}")),
+            ] {
+                let result = compare(&note, &note, "写", &[Clipboard(input), Undo, Redo]);
+                let expected = format!("{prefix}{inserted}|作\n\n尾").replace('\n', eol);
+                check_state(&result.states[0], &expected, &note);
+                check_state(&result.states[1], &note.replace('写', "写|"), &note);
+                assert_eq!(result.states[0], result.states[2], "{note:?}");
+            }
         }
     });
 }

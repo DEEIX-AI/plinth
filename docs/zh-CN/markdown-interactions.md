@@ -316,8 +316,12 @@ flowchart TD
     C -->|多段正文| D[只用一次原项目符号]
     C -->|多级清单| E[保留子项层级并接续外层编号]
     E --> F[按编号宽度平移原有孩子]
+    B -->|已写字的列表续段| M[只续上项内正文前缀]
+    M -->|粘贴以换行结尾| N[让右侧原有正文跟到最后一行]
     B -->|代码内容| G[保留字面字符]
     D --> H[核对后文和撤销]
+    M --> H
+    N --> H
     F --> H
     G --> H
 ```
@@ -329,6 +333,8 @@ flowchart TD
 | 粘贴含子项和围栏的片段 | 前后的子树不改归属 | `nested_item_and_fence_paste_preserve_existing_children` |
 | 连续两层引用中替换空项 | 引用深度和后续兄弟项相同 | `quote_depth_and_siblings_survive_replacing_an_empty_item` |
 | 在不同解析时序定位同一个列表位置 | 归属取自同一份操作前原文 | `a_list_path_uses_the_pre_edit_source_for_all_parse_timings` |
+| 在“写│作”之间粘贴带空行的三行，再试末尾换行 | 正文续上列表缩进和引用，空行只保留引用。写字前多敲的空格留在原处。撤销重做后落点相同 | `pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item` |
+| 对比普通缩进、标题、代码、选区、源码与即时预览 | 只对已确认的列表正文插入点补前缀，CRLF 交给统一的换行转换 | `a_multiline_paste_only_continues_an_editable_list_body` |
 
 ## QUOTE 连按两次回车离开引用
 
@@ -998,7 +1004,7 @@ stateDiagram-v2
 | 输入后立刻滚回上文 | 解析追平不再追赶光标，原文、历史和选区不变 | `scrolling_away_cancels_a_provisional_caret_follow` |
 | 先显示估算画面，按方向键扩选，再继续输入 | 多出来的临时画面不能把估高差累加进滚动位置 | `mixed_keys` |
 | 从段间空白输入、退格并撤销 | 重新排版后每个原文空行都能定位，即使多个位置共用同一高度 | `a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo` |
-| 在嵌套项里移入新的一行，再打字和粘贴 | 新落点可见时不挪页首。分别在短文和还有十段后文时观察 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
+| 在嵌套项里右移到续段或回车新起一段，再打字和粘贴 | 两种落点逐步检查，第二行都对齐原项。新落点可见时不挪页首，覆盖短文和十段后文 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
 | 在屏幕底端回车、粘贴，立刻按 ↑ 并输入波浪线 | 上一行仍在屏幕里，连打与停顿后的阅读位置相同 | `returning_from_a_pasted_paragraph_does_not_lift_the_page` |
 | 原文没有变化时先移动光标，再让上一段变高 | 只有同一篇、同一修订和同一位置才允许用旧坐标抵消重排 | `a_reflow_anchor_belongs_to_the_same_visible_caret` |
 | 回车后立即退格或撤销，多行粘贴后撤销 | 恢复原文和光标，页尾仍可见时保留刚才的阅读位置 | `a_line_break_follow_is_independent_of_paint_before_backspace_or_undo` |

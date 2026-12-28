@@ -245,6 +245,10 @@ pub fn plan_paste_text(
             if let Some(margin) = spot.margin() {
                 return Some(paste_in_container(content, margin));
             }
+            // 已写字的续段也有结构前缀。只续上当前项要求的字节，不重复手写空格。
+            if let Some(margin) = body_margin(rope, selection, spot) {
+                return Some(paste_before_suffix(content, margin, &spot.after));
+            }
             // 空项接收正文只使用一次原标记，续行按内容列缩进，任务框不计入列宽。
             let item = enter::parse(&spot.before);
             item.marker.as_ref()?;
@@ -362,18 +366,41 @@ pub(crate) fn continue_with_margin(text: &str, margin: &str) -> String {
         .replace('\n', &format!("\n{margin}"))
 }
 
+fn body_margin<'a>(rope: &Rope, selection: Selection, spot: &'a PasteSpot) -> Option<&'a str> {
+    let (_, indent) = enter::margins(&spot.before);
+    if indent == 0 {
+        return None;
+    }
+    let at = rope.try_char_to_byte(selection.head).ok()?;
+    let path = crate::commands::item_path_at(rope, at, None).ok()?;
+    if !matches!(
+        path.part,
+        enter::ItemPart::Body | enter::ItemPart::FirstParagraph
+    ) {
+        return None;
+    }
+    spot.before.get(..path.prose_margin()?)
+}
+
 // 空行保留引用深度，但不写入段落缩进或行尾空格。围栏内仍使用逐字保留的版本。
 fn paste_in_container(text: &str, margin: &str) -> String {
+    paste_before_suffix(text, margin, "")
+}
+
+fn paste_before_suffix(text: &str, margin: &str, suffix: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let mut lines = normalized.split('\n');
+    let mut lines = normalized.split('\n').peekable();
     let mut result = lines.next().unwrap_or_default().to_owned();
-    for line in lines {
+    while let Some(line) = lines.next() {
         result.push('\n');
-        result.push_str(if line.is_empty() {
-            margin.trim_end()
-        } else {
-            margin
-        });
+        // 末尾换行后，原光标右侧的正文会接在最后一行上。
+        result.push_str(
+            if line.is_empty() && (lines.peek().is_some() || suffix.trim().is_empty()) {
+                margin.trim_end()
+            } else {
+                margin
+            },
+        );
         result.push_str(line);
     }
     result
@@ -1149,6 +1176,37 @@ mod tests {
 
         let html = plan_paste_html(&spot, "<strong>重点</strong>", true, true);
         assert_eq!(html.as_deref(), Some("**重点**"));
+    }
+
+    #[test]
+    fn a_multiline_paste_only_continues_an_editable_list_body() {
+        let cases = [
+            ("前文\n\n  写", "作"),
+            ("- 父\n\n  # 标", "题"),
+            ("- 父\n\n      源", "码"),
+            ("- 父\n\n  ```text\n  源", "码\n  ```"),
+        ];
+        let plan = |before: &str, after: &str, selected: usize, live, fresh| {
+            let note = format!("{before}{after}");
+            let rope = Rope::from_str(&note);
+            let parsed = markdown::parse(&note);
+            let head = before.chars().count();
+            let selection = Selection::new(head, head + selected);
+            let spot = prose_spot(&rope, selection, Some(&parsed), fresh)?;
+            plan_paste_text(&rope, selection, &spot, "甲\r\n乙", live)
+        };
+        for fresh in [false, true] {
+            for (before, after) in cases {
+                assert_eq!(plan(before, after, 0, true, fresh), None, "{before:?}");
+            }
+            let body = "> 10. 父\n>\n>     写";
+            assert_eq!(plan(body, "作", 0, false, fresh), None);
+            assert_eq!(plan(body, "作", 1, true, fresh), None);
+            assert_eq!(
+                plan(body, "作", 0, true, fresh).as_deref(),
+                Some("甲\n>     乙")
+            );
+        }
     }
 
     #[test]
