@@ -216,7 +216,7 @@ impl App {
                 self.settings.selected = setting;
                 self.open_discarded_drafts_dir();
             }
-            Setting::Desktop(DesktopSetting::RecoveryCopies) => {
+            Setting::Desktop(DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles) => {
                 self.open_detail_subpage(setting);
             }
             Setting::Desktop(

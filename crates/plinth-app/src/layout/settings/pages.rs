@@ -365,29 +365,13 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
     ];
     let mut icons = vec![Setting::IconStyle];
     desktop::extend_appearance_theme_and_icons(macos, &mut theme, &mut icons);
-    let mut sections = vec![group(t!("settings-section-theme"), theme)];
-    sections.extend(desktop::theme_files_sections());
-    sections.extend([
-        group(t!("settings-section-icons"), icons),
-        group(
-            t!("settings-ui-font"),
-            vec![
-                Setting::QuickFont(QuickFont::UiLatin),
-                Setting::QuickFont(QuickFont::UiCjk),
-            ],
-        ),
+    vec![
+        group(t!("settings-section-theme"), theme),
         group(
             t!("settings-body-font"),
             vec![
                 Setting::QuickFont(QuickFont::BodyLatin),
                 Setting::QuickFont(QuickFont::BodyCjk),
-            ],
-        ),
-        group(
-            t!("settings-code-font"),
-            vec![
-                Setting::QuickFont(QuickFont::CodeLatin),
-                Setting::QuickFont(QuickFont::CodeCjk),
             ],
         ),
         group(
@@ -404,8 +388,22 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
                 Setting::MarkdownLineNumbers,
             ],
         ),
-    ]);
-    sections
+        group(
+            t!("settings-code-font"),
+            vec![
+                Setting::QuickFont(QuickFont::CodeLatin),
+                Setting::QuickFont(QuickFont::CodeCjk),
+            ],
+        ),
+        group(
+            t!("settings-ui-font"),
+            vec![
+                Setting::QuickFont(QuickFont::UiLatin),
+                Setting::QuickFont(QuickFont::UiCjk),
+            ],
+        ),
+        group(t!("settings-section-icons"), icons),
+    ]
 }
 
 fn interface_sections(macos: bool) -> Vec<Section> {
@@ -439,6 +437,26 @@ fn editor_sections() -> Vec<Section> {
                 Setting::MarkdownHideSyntax,
                 Setting::SelectionToolbar,
                 Setting::MarkdownLinkClick,
+                Setting::SourceDiffSettings,
+            ],
+        ),
+        group(
+            t!("settings-section-pairing-shortcuts"),
+            vec![
+                Setting::MarkdownAutoPair,
+                Setting::MarkdownTabEscape,
+                Setting::AutoPairCjk,
+                Setting::CornerQuotes,
+                Setting::CjkShortcuts,
+            ],
+        ),
+        group(
+            t!("settings-section-punctuation-spacing"),
+            vec![
+                Setting::AutoSpaceCjk,
+                Setting::MarkdownSmartQuotes,
+                Setting::MarkdownSmartDashes,
+                Setting::MarkdownTextReplacements,
             ],
         ),
         group(
@@ -450,51 +468,14 @@ fn editor_sections() -> Vec<Section> {
             ],
         ),
         group(
-            t!("settings-section-input-assistance"),
-            vec![Setting::MarkdownAutoPair, Setting::MarkdownTabEscape],
-        ),
-        group(
-            t!("settings-section-smart-punctuation"),
-            vec![
-                Setting::MarkdownSmartQuotes,
-                Setting::MarkdownSmartDashes,
-                Setting::MarkdownTextReplacements,
-            ],
-        ),
-        group(
-            t!("settings-section-cjk-typography"),
-            vec![
-                Setting::AutoSpaceCjk,
-                Setting::AutoPairCjk,
-                Setting::CornerQuotes,
-                Setting::CjkShortcuts,
-            ],
-        ),
-        group(
-            t!("settings-section-focus-flow"),
+            t!("settings-section-focus-and-proofing"),
             vec![
                 Setting::MarkdownFocus,
                 Setting::MarkdownTypewriter,
                 Setting::MarkdownTypewriterSyncFocus,
-            ],
-        ),
-        group(
-            t!("settings-section-spell-check"),
-            vec![
                 Setting::SpellCheck,
                 Setting::SpellAutoCorrect,
                 Setting::SpellCheckDictionary,
-            ],
-        ),
-        group(
-            t!("settings-section-source-diff"),
-            vec![
-                Setting::EditorSize,
-                Setting::TabWidth,
-                Setting::LineNumbers,
-                Setting::WordWrap,
-                Setting::DiffInline,
-                Setting::MarkdownShortcuts,
             ],
         ),
     ]
@@ -505,7 +486,6 @@ fn markdown_sections() -> Vec<Section> {
         group(
             t!("settings-section-markdown-syntax"),
             vec![
-                Setting::MarkdownStrictMode,
                 Setting::MarkdownPreserveLineBreaks,
                 Setting::MarkdownBulletMarker,
                 Setting::MarkdownTaskStrikethrough,
@@ -525,6 +505,7 @@ fn markdown_sections() -> Vec<Section> {
         group(
             t!("settings-section-markdown-extensions"),
             vec![
+                Setting::MarkdownStrictMode,
                 Setting::MarkdownExtHighlight,
                 Setting::MarkdownExtSuperSub,
                 Setting::MarkdownExtComments,
@@ -692,6 +673,28 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 Setting::Desktop(super::DesktopSetting::FileRecoveryFolder),
                 Setting::Desktop(super::DesktopSetting::SyncRecoveryFolder),
                 Setting::Desktop(super::DesktopSetting::CleanRecoveryCopies),
+            ],
+        )],
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::Desktop(super::DesktopSetting::ThemeFiles) => vec![beta_group(
+            t!("settings-section-theme-files"),
+            vec![
+                Setting::Desktop(super::DesktopSetting::ThemeBuilder),
+                Setting::Desktop(super::DesktopSetting::InstallTheme),
+                Setting::Desktop(super::DesktopSetting::ExportTheme),
+                Setting::Desktop(super::DesktopSetting::ThemesDirectory),
+                Setting::Desktop(super::DesktopSetting::ResetTheme),
+            ],
+        )],
+        Setting::SourceDiffSettings => vec![group(
+            t!("settings-section-source-diff"),
+            vec![
+                Setting::EditorSize,
+                Setting::TabWidth,
+                Setting::LineNumbers,
+                Setting::WordWrap,
+                Setting::DiffInline,
+                Setting::MarkdownShortcuts,
             ],
         )],
         Setting::ImageLocation => {
@@ -875,6 +878,17 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
+        if page == SettingsPage::Appearance {
+            for section in subpage_sections(Setting::Desktop(DesktopSetting::ThemeFiles)) {
+                sections.push(section);
+            }
+        }
+        if page == SettingsPage::Editor {
+            for section in subpage_sections(Setting::SourceDiffSettings) {
+                sections.push(section);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if page == SettingsPage::Files {
             for section in subpage_sections(Setting::Desktop(DesktopSetting::RecoveryCopies)) {
                 sections.push(section);
@@ -1035,7 +1049,7 @@ mod tests {
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::super::DesktopSetting;
-    use super::{Section, Setting, beta_group, group};
+    use super::{Section, Setting, group};
     use plinth_i18n::t;
 
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
@@ -1075,19 +1089,7 @@ mod desktop {
             theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
             icons.push(Setting::FileIcons);
         }
-    }
-
-    pub(super) fn theme_files_sections() -> Vec<Section> {
-        vec![beta_group(
-            t!("settings-section-theme-files"),
-            vec![
-                Setting::Desktop(DesktopSetting::ThemeBuilder),
-                Setting::Desktop(DesktopSetting::InstallTheme),
-                Setting::Desktop(DesktopSetting::ExportTheme),
-                Setting::Desktop(DesktopSetting::ThemesDirectory),
-                Setting::Desktop(DesktopSetting::ResetTheme),
-            ],
-        )]
+        theme.push(Setting::Desktop(DesktopSetting::ThemeFiles));
     }
 
     pub(super) fn extend_interface_window(macos: bool, window: &mut Vec<Setting>) {
@@ -1169,10 +1171,6 @@ mod desktop {
         _theme: &mut Vec<Setting>,
         _icons: &mut Vec<Setting>,
     ) {
-    }
-
-    pub(super) fn theme_files_sections() -> Vec<Section> {
-        Vec::new()
     }
 
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}

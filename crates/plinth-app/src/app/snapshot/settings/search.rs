@@ -26,7 +26,6 @@ fn listed(app: &App) -> (Vec<Setting>, Vec<String>) {
 #[test]
 fn beta_badges_follow_pages_and_sections_in_search() {
     use SettingsPage::*;
-    use plinth_i18n::t;
 
     let mut app = blank_app(false);
     app.config.terminal_enabled = Some(true);
@@ -38,7 +37,7 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     }
 
     for (page, expected) in [
-        (Appearance, vec![t!("settings-section-theme-files")]),
+        (Appearance, Vec::<&str>::new()),
         (Files, vec![]),
         (Images, vec![]),
         (Workspaces, vec![]),
@@ -53,6 +52,14 @@ fn beta_badges_follow_pages_and_sections_in_search() {
             .map(|h| h.title.as_str())
             .collect();
         assert_eq!(badges, expected, "{page:?}");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.settings_show_page(Appearance);
+        app.open_detail_subpage(Setting::Desktop(crate::layout::DesktopSetting::ThemeFiles));
+        assert!(app.settings_layout().header_is_beta());
+        app.close_settings_subpage();
     }
 
     for (setting, beta) in [
@@ -266,7 +273,7 @@ fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump
         (app.settings.selected, app.settings.scroll),
         (origin, scroll)
     );
-    search(&mut app, Setting::MarkdownShortcuts.label());
+    search(&mut app, Setting::SpellCheckDictionary.label());
     press(&mut app, NamedKey::Enter);
     let target = app.settings.scroll;
     assert!(target > 0.);
@@ -275,9 +282,18 @@ fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump
     press(&mut app, NamedKey::Escape);
     assert_eq!(
         (app.settings.selected, app.settings.scroll),
-        (Setting::MarkdownShortcuts, target)
+        (Setting::SpellCheckDictionary, target)
     );
     assert!(!app.settings_searching() && app.settings.open);
+
+    // Searching a folded Source & Diff item jumps directly into its detail subpage.
+    search(&mut app, Setting::MarkdownShortcuts.label());
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.settings.selected, Setting::MarkdownShortcuts);
+    assert_eq!(
+        app.settings_layout().detail_subpage,
+        Some(Setting::SourceDiffSettings)
+    );
 }
 
 #[cfg(feature = "resource-extensions")]

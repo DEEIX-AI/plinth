@@ -414,7 +414,18 @@ impl SettingsLayout {
         !self.searching
             && (self.page.is_beta()
                 || self.font_subpage.is_some()
-                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+                || self.detail_subpage == Some(Setting::ExportPresetsManager)
+                || {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.detail_subpage
+                            == Some(Setting::Desktop(super::DesktopSetting::ThemeFiles))
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        false
+                    }
+                })
     }
 
     /// 计算设置浮层的几何。
@@ -533,6 +544,17 @@ impl SettingsLayout {
                 || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
                 || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
                 || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
+                || (*s == Setting::SourceDiffSettings && page == SettingsPage::Editor)
+                || (page == SettingsPage::Appearance && {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        *s == Setting::Desktop(super::DesktopSetting::ThemeFiles)
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        false
+                    }
+                })
                 || (page == SettingsPage::Files && {
                     #[cfg(not(target_arch = "wasm32"))]
                     {

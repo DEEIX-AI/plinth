@@ -329,6 +329,8 @@ pub enum DesktopSetting {
     ExportPandocPath,
     /// Open the user themes directory.
     ThemesDirectory,
+    /// Open local theme management detail subpage.
+    ThemeFiles,
     /// Open the official theme builder in the browser.
     ThemeBuilder,
     /// Save the active palette and styles as a standalone manifest.
@@ -473,6 +475,8 @@ pub enum Setting {
     MotionSettings,
     /// 进入「高级与诊断」二级设置页。
     AdvancedSettings,
+    /// 进入「源码与差异编辑」二级设置页。
+    SourceDiffSettings,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 从内置推荐中选择本机字体或按需下载。
@@ -1019,6 +1023,12 @@ impl Setting {
                 (Setting::StatusBarSettings, SettingsPage::Interface),
                 (Setting::MotionSettings, SettingsPage::Interface),
                 (Setting::AdvancedSettings, SettingsPage::General),
+                (Setting::SourceDiffSettings, SettingsPage::Editor),
+                #[cfg(not(target_arch = "wasm32"))]
+                (
+                    Setting::Desktop(DesktopSetting::ThemeFiles),
+                    SettingsPage::Appearance,
+                ),
                 #[cfg(not(target_arch = "wasm32"))]
                 (
                     Setting::Desktop(DesktopSetting::RecoveryCopies),

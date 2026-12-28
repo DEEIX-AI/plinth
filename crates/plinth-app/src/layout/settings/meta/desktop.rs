@@ -21,6 +21,7 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::TestImageUpload => t!("settings-image-upload-test"),
         DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
         DesktopSetting::ThemesDirectory => t!("settings-themes-directory"),
+        DesktopSetting::ThemeFiles => t!("settings-theme-files-entry"),
         DesktopSetting::ThemeBuilder => t!("settings-theme-builder"),
         DesktopSetting::ExportTheme => t!("settings-theme-export"),
         DesktopSetting::ResetTheme => t!("settings-theme-defaults"),
@@ -51,6 +52,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::ExportTheme => Some(t!("settings-theme-export-desc")),
         DesktopSetting::InstallTheme => Some(t!("settings-theme-import-desc")),
         DesktopSetting::ResetTheme => Some(t!("settings-theme-defaults-desc")),
+        DesktopSetting::ThemeFiles => Some(t!("settings-theme-files-entry-desc")),
         DesktopSetting::ThemesDirectory => None,
     }
 }
@@ -58,7 +60,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
 pub(super) fn control(setting: DesktopSetting) -> SettingControl {
     match setting {
         DesktopSetting::ImageUpload => SettingControl::Switch,
-        DesktopSetting::RecoveryCopies => SettingControl::Choice,
+        DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles => SettingControl::Choice,
         DesktopSetting::ImageUploadPort => SettingControl::Text,
         DesktopSetting::TestImageUpload => SettingControl::Button,
         DesktopSetting::ExportPandocPath => SettingControl::Text,
@@ -92,6 +94,13 @@ pub(super) fn detail_parent(setting: Setting) -> Option<Setting> {
             | DesktopSetting::SyncRecoveryFolder
             | DesktopSetting::CleanRecoveryCopies,
         ) => Some(Setting::Desktop(DesktopSetting::RecoveryCopies)),
+        Setting::Desktop(
+            DesktopSetting::ThemeBuilder
+            | DesktopSetting::InstallTheme
+            | DesktopSetting::ExportTheme
+            | DesktopSetting::ThemesDirectory
+            | DesktopSetting::ResetTheme,
+        ) => Some(Setting::Desktop(DesktopSetting::ThemeFiles)),
         _ => None,
     }
 }

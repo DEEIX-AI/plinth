@@ -481,6 +481,10 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            Setting::MarkdownTypewriterSyncFocus => !self.switch_on(Setting::MarkdownTypewriter),
+            Setting::SpellAutoCorrect | Setting::SpellCheckDictionary => {
+                !self.switch_on(Setting::SpellCheck)
+            }
             Setting::WordCountUnit | Setting::StatusBarReadTime | Setting::StatusBarAutoFade => {
                 !setting.visible_in_status_mode(self.status_bar_mode())
             }

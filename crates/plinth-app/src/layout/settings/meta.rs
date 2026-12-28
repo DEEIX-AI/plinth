@@ -97,6 +97,7 @@ impl Setting {
             Setting::StatusBarSettings => t!("settings-status-bar-entry"),
             Setting::MotionSettings => t!("settings-motion-entry"),
             Setting::AdvancedSettings => t!("settings-advanced-entry"),
+            Setting::SourceDiffSettings => t!("settings-source-diff-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
             Setting::QuickFont(_) => t!("settings-font-western"),
@@ -517,6 +518,7 @@ impl Setting {
             Setting::StatusBarSettings => Some(t!("settings-status-bar-entry-desc")),
             Setting::MotionSettings => Some(t!("settings-motion-entry-desc")),
             Setting::AdvancedSettings => Some(t!("settings-advanced-entry-desc")),
+            Setting::SourceDiffSettings => Some(t!("settings-source-diff-entry-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -749,6 +751,7 @@ impl Setting {
             | Setting::StatusBarSettings
             | Setting::MotionSettings
             | Setting::AdvancedSettings
+            | Setting::SourceDiffSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -972,13 +975,19 @@ impl Setting {
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self == Self::Desktop(DesktopSetting::RecoveryCopies) {
+        if matches!(
+            self,
+            Self::Desktop(DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles)
+        ) {
             return true;
         }
         self.opens_image_subpage()
             || matches!(
                 self,
-                Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings
+                Self::StatusBarSettings
+                    | Self::MotionSettings
+                    | Self::AdvancedSettings
+                    | Self::SourceDiffSettings
             )
     }
 
@@ -997,6 +1006,12 @@ impl Setting {
             | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
             Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
             Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
+            Self::EditorSize
+            | Self::TabWidth
+            | Self::LineNumbers
+            | Self::WordWrap
+            | Self::DiffInline
+            | Self::MarkdownShortcuts => Some(Self::SourceDiffSettings),
             _ => None,
         }
     }
