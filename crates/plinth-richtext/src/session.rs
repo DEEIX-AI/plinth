@@ -446,13 +446,12 @@ impl<D: Copy + Eq> LiveState<D> {
         if clicked == Some(ByteOffset(caret)) && !keyed {
             return false;
         }
-        if !source_changed {
-            return true;
-        }
+        // 同一份原文也会因移动光标而重排。只有上次跟随的原文位置仍然相同，
+        // 才能用旧几何抵消高度变化。真正移动时由新画面的可见性决定是否滚动。
         let Some((id, revision)) = doc else {
             return false;
         };
-        !self.is_table_edit(id, revision)
+        !(source_changed && self.is_table_edit(id, revision))
             && self.followed
                 == Some(DocCursor {
                     document: id,

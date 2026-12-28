@@ -878,6 +878,8 @@ stateDiagram-v2
     Provisional --> Check : 最新解析到达，输入位置仍相同
     Check --> Visible : 只补足让光标可见的距离
     Visible --> Reading : 主动滚离
+    Visible --> Visible : 同一落点可见时抵消前文重排
+    Visible --> Check : 移到另一行只检查是否需要滚动
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -886,6 +888,9 @@ stateDiagram-v2
 | 输入后立刻滚回上文 | 解析追平不再追赶光标，原文、历史和选区不变 | `scrolling_away_cancels_a_provisional_caret_follow` |
 | 先显示估算画面，按方向键扩选，再继续输入 | 多出来的临时画面不能把估高差累加进滚动位置 | `mixed_keys` |
 | 从段间空白输入、退格并撤销 | 重新排版后每个原文空行都能定位，即使多个位置共用同一高度 | `a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo` |
+| 在嵌套项里移入新的一行，再打字和粘贴 | 新落点可见时不挪页首。分别在短文和还有十段后文时观察 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
+| 在屏幕底端回车、粘贴，立刻按 ↑ 并输入波浪线 | 上一行仍在屏幕里，连打与停顿后的阅读位置相同 | `returning_from_a_pasted_paragraph_does_not_lift_the_page` |
+| 原文没有变化时先移动光标，再让上一段变高 | 只有同一篇、同一修订和同一位置才允许用旧坐标抵消重排 | `a_reflow_anchor_belongs_to_the_same_visible_caret` |
 
 ## LONG 长文、局部解析和失效边界
 

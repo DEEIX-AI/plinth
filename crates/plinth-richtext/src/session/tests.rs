@@ -429,3 +429,18 @@ fn keyboard_selection_does_not_impersonate_a_painted_pointer_target() {
     state.reset_doc();
     assert_eq!(state.layout_caret_for(1, 3), None);
 }
+
+#[test]
+fn a_reflow_anchor_belongs_to_the_same_visible_caret() {
+    let mut state: LiveState<u64> = LiveState::default();
+    state.advance_followed(Some((7, 42, 9)));
+    for reparsed in [false, true] {
+        assert!(state.allow_caret_anchor(42, true, reparsed, Some((7, 9))));
+        // 同一版原文中，方向键可让原来未编辑的块展开并改变前面若干行的高度。
+        // 不能把新落点在旧画面上的位置当成之前的光标。
+        assert!(!state.allow_caret_anchor(43, true, reparsed, Some((7, 9))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, Some((7, 10))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, Some((8, 9))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, None));
+    }
+}

@@ -581,3 +581,81 @@ fn scrolling_away_cancels_a_provisional_caret_follow() {
     assert!((app.preview.markdown.scroll() - 80.0).abs() < 0.5);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame() {
+    let actions = [
+        HardBreak,
+        Character("#", KeyCode::Digit3),
+        HardBreak,
+        Character("[", KeyCode::BracketLeft),
+        Key(Enter),
+        Clipboard("# 标题"),
+        Key(Enter),
+        Character("]", KeyCode::BracketRight),
+        Key(Enter),
+        Clipboard("[ ] "),
+        Key(ArrowRight),
+        Commit("测"),
+        Clipboard("一\n二"),
+    ];
+    with_endings(|eol| {
+        for tail in ["", &"\n\n下文".repeat(10)] {
+            let note = format!("- 父\n  - 子\n\n    续段\n- 末{tail}").replace('\n', eol);
+            let name = "在后面的空行写入中文，页首保持不动";
+            let result = compare(name, &note, "子", &actions);
+            let expected = format!(
+                "- 父\n  - 子  \n    #  \n    [\n\n    # 标题\n\n    ]\n\n    [ ] \n测一\n二|\n    续段\n- 末{tail}"
+            );
+            check_state(
+                result.states.last().unwrap(),
+                &expected.replace('\n', eol),
+                name,
+            );
+            assert_eq!(result.view.scroll_y(), 0.0);
+        }
+    });
+}
+
+#[test]
+fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
+    let actions = [
+        HardBreak,
+        Clipboard("# 标题"),
+        Key(Enter),
+        Clipboard("一\n二"),
+        Key(Enter),
+        Key(Enter),
+        Key(NamedKey::Tab),
+        Character("#", KeyCode::Digit3),
+        Key(ArrowDown),
+        Key(Enter),
+        HardBreak,
+        Clipboard("---"),
+        Key(Enter),
+        Clipboard("[ ] "),
+        Key(ArrowUp),
+        Character("~", KeyCode::Backquote),
+    ];
+    let name = "从粘贴的段落回到空项，再键入成对标记";
+    for prefix in ["", &"上文\n\n".repeat(18)] {
+        let note = format!("{prefix}1. 项\n2. 次\n3. 末");
+        let before = run(&note, "1. ", &actions[..actions.len() - 2], Schedule::Frame);
+        let offset = before.view.scroll_y();
+        if prefix.is_empty() {
+            assert_eq!(offset, 0.0);
+        } else {
+            assert!(offset > 0.0, "粘贴处应已越过屏幕下沿");
+        }
+        let result = compare(name, &note, "1. ", &actions);
+        check_state(
+            result.states.last().unwrap(),
+            &format!(
+                "{prefix}1. \n   # 标题\n\n   一\n二\n\n\n\u{3000}#项\n2. \n3. ~|~\n   ---\n\n[ ] 次\n4. 末"
+            ),
+            name,
+        );
+        // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
+        assert!((result.view.scroll_y() - offset).abs() < 0.5);
+    }
+}

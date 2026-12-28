@@ -149,6 +149,10 @@ impl Observation {
         self.screen.tops.as_deref().expect("已排版")
     }
 
+    pub(super) fn scroll_y(&self) -> f32 {
+        self.screen.offset
+    }
+
     pub(super) fn ime_y(&self) -> Option<f32> {
         self.screen.cursor.map(|r| r[1])
     }

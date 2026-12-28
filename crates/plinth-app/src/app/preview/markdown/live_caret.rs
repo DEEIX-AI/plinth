@@ -39,22 +39,21 @@ impl App {
             return None;
         }
         let (_, y, h) = old.caret_point(caret)?;
-        if source_changed {
-            // 只有原先可见且落点未变的光标可当锚，用户滚离的段落不要追回。
-            let scroll = self.preview.markdown.scroll();
-            if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
-                return None;
-            }
-        } else if old.live_revision() != live.map(|k| k.revision)
-            || old.live_preedit() != live.map(|k| k.preedit.as_str())
+        // 只保持原先可见的光标。主动滚离后，同一版的布局变化也不能追回旧段落。
+        let scroll = self.preview.markdown.scroll();
+        if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
+            return None;
+        }
+        if !source_changed
+            && (old.live_revision() != live.map(|k| k.revision)
+                || old.live_preedit() != live.map(|k| k.preedit.as_str()))
         {
             return None;
         }
         Some((caret, old.content_y(y)))
     }
 
-    /// 重排后光标所在的那一行在屏幕上不动：光标换了叶子块时，上面的块从原文换回排版（或反过来），
-    /// 高度变了，内容整体上下错开；按光标的新旧高度之差滚动。
+    /// 光标未移动，前文重排时，按同一落点的新旧高度之差补偿滚动。
     pub(crate) fn keep_markdown_caret_still(
         &mut self,
         still: Option<(usize, f32)>,
@@ -268,18 +267,30 @@ impl App {
             let key = leaf
                 .as_ref()
                 .map(|l| l.key(self.preedit_at(crate::app::Focus::Editor)));
-            if self
-                .preview
-                .markdown
-                .session
-                .layout
-                .as_ref()
-                .is_some_and(|l| l.matches_live(key.as_ref()))
-            {
+            if laid.matches_live(key.as_ref()) {
+                self.follow_navigation_origin();
                 return;
             }
         }
         self.layout_markdown_for_navigation(&fonts);
+        self.follow_navigation_origin();
+    }
+
+    /// 上一笔输入可能刚越过屏幕下沿，下一键已要求从那里往回走。先用经核对的
+    /// 导航排版完成上次跟随，随后只需判断新落点是否可见。不要把估高写进阅读进度。
+    fn follow_navigation_origin(&mut self) {
+        let md = &self.preview.markdown;
+        if md.suppress_caret_scroll_once
+            || self.markdown_typewriter()
+            || self.is_pane_gliding(ScrollTarget::Markdown)
+            || !self.editor.active().is_some_and(|doc| md.is_checked(doc))
+            || !md.session.layout.as_ref().is_some_and(|laid| {
+                laid.source == md.session.parse_serial && laid.has_source_rows() && !laid.pending()
+            })
+        {
+            return;
+        }
+        self.follow_live_caret(false);
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
