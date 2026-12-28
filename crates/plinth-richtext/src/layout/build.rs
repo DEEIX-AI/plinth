@@ -264,7 +264,7 @@ impl Laid {
             && (live_on_blank_gap(parsed, live)
                 || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
-        let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(key, &input, parsed, live);
         let raw = build_live_raw(
             rope,
             preedit,

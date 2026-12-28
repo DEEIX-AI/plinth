@@ -51,7 +51,7 @@ flowchart TD
     A -->|回车| C[保留横线并在下方起段]
     A -->|退格或删除| D[清掉标记并保留原换行]
     A -->|复制或剪切失败| A
-    A -->|开始组字| E[显示候选位置]
+    A -->|开始组字| E[只显示组字文字，保留原文与选择]
     E -->|取消| A
     E -->|上屏| B
     B -->|撤销替换| A
@@ -68,6 +68,8 @@ flowchart TD
 | 手动拖选恰好三个短横线 | 普通文本选区仍按文本处理 | `rule_revisit_manual_selection_and_other_documents_are_not_objects` |
 | 整线选中，粘贴或输入同样三个短横线，再打 7 | 原样替换只结束一次移动。7 加在末尾，撤销 7 后仍是行尾的文字光标 | `replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit` |
 | 选中横线按回车，输入拼音、取消、再确认并撤销 | 空段、预编辑和上屏都在后文上方，取消不改原文。撤销两次恢复整线选择 | `entering_below_a_rule_keeps_the_composing_row_above_the_next_paragraph` |
+| 直接在整线上输入拼音，修改拼音再取消 | 只预览要替换的文字。原文、选择与撤销历史不变。取消仍选中原线 | `composing_over_a_selected_rule_previews_only_the_replacement` |
+| 刚写完横线就移走再回来组字，后台仍在读取旧树 | 首帧与稳定帧只显示同一串拼音，候选位置相差不到一个逻辑像素，上屏时后文不跳 | `composing_over_a_selected_rule_keeps_its_place_while_the_tree_is_shared` |
 
 ## TASK 一个空框，三种来历
 
@@ -150,7 +152,7 @@ stateDiagram-v2
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
-| 手写标题并中文组字 | 组字过程中不突然放大 | `hand_typed_heading_stays_at_body_size_through_composition` |
+| 手写标题并中文组字 | 拼音只画一次，候选位置跟着拼音走，离开前保持正文字号 | `hand_typed_heading_stays_at_body_size_through_composition` |
 | 同一原文行折行、扩选、再让光标跨到下一段 | 前两者保留草稿，最后确认 | `d04_confirm_only_when_collapsed_outside_the_logical_line` |
 | 只多绘一帧，与明确跳到别处比较 | 绘制次数不确认标题 | `a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can` |
 | 保存、关闭再打开 | 保存时能继续起草，重开按原文排标题 | `saving_keeps_the_draft_but_reopening_shows_a_heading` |

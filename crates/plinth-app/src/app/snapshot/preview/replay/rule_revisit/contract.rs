@@ -264,3 +264,140 @@ fn a_second_pasted_divider_does_not_inherit_the_first_lines_handwriting() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn composing_over_a_selected_rule_previews_only_the_replacement() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文");
+        for hide_syntax in [false, true] {
+            for marker in ["---", "***", "___", "  - - - ", "----"] {
+                let text = format!("{prefix}{marker}{suffix}");
+                let (mut app, dir) = live_editing_doc("ime-over-rule", &text, &text, |app| {
+                    setup(app);
+                    app.config.markdown_hide_syntax = Some(hide_syntax);
+                });
+                UP.apply(&mut app);
+                assert_live_settled(&mut app);
+                let range = prefix.len()..prefix.len() + marker.len();
+                assert_eq!(app.selected_rule(), Some(range.clone()));
+                let before = app.editor.active().unwrap();
+                let (selection, version) = (before.selection, before.history.version());
+                let mut positions = Vec::new();
+                for candidate in ["z", "zhong", "语😀", "**选字**"] {
+                    Preedit(candidate).apply(&mut app);
+                    paint_once(&mut app);
+                    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+                    let displayed = layout.full_text().replace(['\n', '\r'], "");
+                    assert_eq!(
+                        displayed,
+                        format!("前文{candidate}后文"),
+                        "临时替换 {marker:?}"
+                    );
+                    assert!(layout.has_preedit());
+                    assert_eq!(doc_text(&app), text);
+                    assert_eq!(app.selected_rule(), Some(range.clone()));
+                    let doc = app.editor.active().unwrap();
+                    assert_eq!(doc.selection, selection);
+                    assert_eq!(doc.history.version(), version);
+                    let point = app.ime.cursor.expect("candidate");
+                    let (_, below, _) = layout.caret_point(range.end + 2 * eol.len()).unwrap();
+                    assert!(
+                        point.y + point.h <= app.preview.markdown.area.y + below + 0.5,
+                        "{marker:?} {point:?} {below}"
+                    );
+                    positions.push(point);
+                }
+                assert!(positions[1].x > positions[0].x + 2.);
+                assert!((positions[1].y - positions[0].y).abs() < 1.);
+                Preedit("").apply(&mut app);
+                assert_live_settled(&mut app);
+                assert_eq!(app.selected_rule(), Some(range.clone()));
+                assert_eq!(doc_text(&app), text);
+                assert!(
+                    !app.preview
+                        .markdown
+                        .session
+                        .layout
+                        .as_ref()
+                        .unwrap()
+                        .has_preedit()
+                );
+                Commit("新").apply(&mut app);
+                assert_eq!(with_caret(&app), format!("{prefix}新|{suffix}"));
+                Undo.apply(&mut app);
+                assert_eq!(app.selected_rule(), Some(range));
+                assert_eq!(doc_text(&app), text);
+                assert_eq!(app.editor.active().unwrap().history.version(), version);
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn composing_over_a_selected_rule_keeps_its_place_while_the_tree_is_shared() {
+    for eol in ["\n", "\r\n"] {
+        let (mut app, dir, prefix, suffix) = plain(eol);
+        app.preview.markdown.background_only = true;
+        let tree = app.preview.markdown.session.parsed.clone().unwrap();
+        for _ in 0..3 {
+            DASH.apply(&mut app);
+            app.advance_markdown();
+        }
+        DOWN.apply(&mut app);
+        UP.apply(&mut app);
+        assert_selected(&app, &prefix);
+        let version = app.editor.active().unwrap().history.version();
+        assert!(app.selected_rule_gap().is_some());
+        Preedit("zhong").apply(&mut app);
+        let mut previous = None;
+        for early in [true, false] {
+            if early {
+                paint_once(&mut app);
+                assert!(std::sync::Arc::ptr_eq(
+                    &tree,
+                    app.preview.markdown.session.parsed.as_ref().unwrap()
+                ));
+            } else {
+                assert_live_settled(&mut app);
+                assert!(
+                    app.preview
+                        .markdown
+                        .is_checked(app.editor.active().unwrap())
+                );
+            }
+            let rect = app.ime.cursor.unwrap();
+            let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+            let displayed = layout.full_text().replace(['\n', '\r'], "");
+            assert_eq!(displayed, "前文zhong后文", "early={early}");
+            if let Some(before) = previous {
+                let (x, y): (f32, f32) = before;
+                assert!(
+                    (rect.x - x).abs() < 1. && (rect.y - y).abs() < 1.,
+                    "{before:?} -> {rect:?}"
+                );
+            }
+            previous = Some((rect.x, rect.y));
+            assert_eq!(doc_text(&app), format!("{prefix}---{suffix}"));
+            assert_eq!(app.editor.active().unwrap().history.version(), version);
+            assert_selected(&app, &prefix);
+        }
+        let (candidate, below) = positions(&app);
+        ImeCommit("中").apply(&mut app);
+        assert_live_settled(&mut app);
+        assert_eq!(with_caret(&app), format!("{prefix}中|{suffix}"));
+        let (committed, next) = positions(&app);
+        assert!(
+            (candidate - committed).abs() < 1.,
+            "上屏不跳行 {candidate} → {committed}"
+        );
+        assert!(
+            (below - next).abs() < 1.,
+            "后文保持在下一行 {below} → {next}"
+        );
+        Undo.apply(&mut app);
+        assert_selected(&app, &prefix);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

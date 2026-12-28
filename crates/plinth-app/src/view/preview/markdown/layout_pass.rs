@@ -182,9 +182,18 @@ fn layout_leaf(app: &App, block_selected: bool) -> Option<LiveLeaf> {
     Some(leaf)
 }
 
-/// 组字只覆盖同一正文叶子或单元格内的选区。确认前保留文档的选区方向和历史。
+/// 正文、单元格或整条分隔线上的组字只替换显示。确认前保留文档的选区方向和历史。
 fn preedit_selection(app: &App, leaf: &LiveLeaf) -> Option<(usize, usize)> {
     let (from, to) = super::active_live_selection(app)?;
+    // 只有经导航或点击选中的对象才会整行替换。顶层分隔线前的缩进
+    // 属于原文选择，但解析器将它留在叶子外，排版时从首个符号开始。
+    if leaf.kind == plinth_richtext::LeafKind::Rule
+        && app.selected_rule() == Some(from..to)
+        && (from..to).contains(&leaf.leaf.start)
+        && to <= leaf.leaf.end
+    {
+        return Some((leaf.leaf.start, to));
+    }
     if from < leaf.leaf.start || to > leaf.leaf.end {
         return None;
     }

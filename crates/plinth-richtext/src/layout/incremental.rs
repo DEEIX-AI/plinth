@@ -109,7 +109,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+            let draft = super::types::DraftBlock::new(key, &input, parsed, live);
             let raw = build_live_raw(
                 input.rope,
                 input.preedit,
@@ -373,7 +373,7 @@ impl Laid {
             }
         }
 
-        let draft = super::types::DraftHeading::new(self.key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(self.key, &input, parsed, live);
         let live_key = live.map(|l| l.key(input.preedit));
         let raw = build_live_raw(
             input.rope,

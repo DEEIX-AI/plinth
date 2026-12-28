@@ -113,7 +113,7 @@ pub struct LayoutLiveKey {
     /// 当前原文修订号。
     pub revision: u64,
     focus: LayoutFocus,
-    /// 本次排入正文或表格的组字。
+    /// 本次排入正文、表格或替换整线的组字。
     pub preedit: String,
     preedit_end: Option<ByteOffset>,
     typing_rule: bool,
@@ -162,7 +162,7 @@ pub struct LiveLeaf {
     pub blank: bool,
     /// 光标在原文中的字节偏移。
     pub at: usize,
-    /// 同段组字时待替换选区的末尾字节，起点为 at。仅用于排版。
+    /// 组字时待替换选区的末尾字节，起点为 at。仅用于排版。
     pub preedit_end: Option<usize>,
     /// 非正文块中光标位于首行或末行时的行号。
     pub edge: Option<usize>,
@@ -179,10 +179,15 @@ impl LiveLeaf {
         fenced_lines(rope, self.leaf.clone())
     }
 
+    /// 仅整线替换的组字期间按文字测量，原文的块类型不变。
+    pub(crate) fn replacing_rule(&self) -> bool {
+        self.kind == LeafKind::Rule && self.preedit_end.is_some()
+    }
+
     /// 构造本叶子块的缓存键；`preedit` 是输入法正在组合的文字，在正文中排入光标所在的行，
     /// 因此其变化同样需要重排。
     pub fn key(&self, preedit: &str) -> LayoutLiveKey {
-        let text = self.kind.uses_text_position();
+        let text = self.kind.uses_text_position() || self.replacing_rule();
         LayoutLiveKey {
             block: self.block,
             range: ByteOffset::range(self.range.clone()),

@@ -375,12 +375,12 @@ fn nested_heading(
 
 /// 只覆盖排版，保持共享解析结果、导出及目录不变。
 #[derive(Default)]
-pub(super) struct DraftHeading {
+pub(super) struct DraftBlock {
     replacement: Option<(usize, plinth_markdown::Block, u64)>,
     active: bool,
 }
 
-impl DraftHeading {
+impl DraftBlock {
     pub(super) fn new(
         key: Key,
         input: &LayoutInput<'_>,
@@ -388,6 +388,21 @@ impl DraftHeading {
         live: Option<&LiveLeaf>,
     ) -> Self {
         use plinth_markdown::Block;
+        // 整条横线选中后进行组字。这里替换排版块而不只换字形，段前段后
+        // 也要使用正文边距，否则上屏后下面的段落会再移动一次。
+        if let Some(leaf) = live.filter(|l| l.replacing_rule())
+            && !input.preedit.is_empty()
+            && matches!(parsed.blocks.get(leaf.block), Some(Block::Rule(_)))
+        {
+            let block = plinth_markdown::reveal::reveal("", Some(0), Some(input.preedit), false);
+            let hash = plinth_typeset::memo_key(|h| {
+                std::hash::Hash::hash(&("rule_preedit", parsed.hashes[leaf.block], &block), h)
+            });
+            return Self {
+                replacement: Some((leaf.block, block, hash)),
+                active: true,
+            };
+        }
         // 重开文件、从「#字」删回「#」时没有手写草稿。此时活动行的原文
         // 已按正文显示，也要让外层块使用正文间距。既有「# 」仍是标题。
         let Some(start) = key.draft_heading.or_else(|| {
