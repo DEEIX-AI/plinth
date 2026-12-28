@@ -368,6 +368,7 @@ fn word_wrap_defaults_on_source_diff_resets_and_table_column_paints() {
     assert!(!app.source_diff_is_default());
     app.open_settings();
     app.settings_show_page(SettingsPage::Editor);
+    app.open_detail_subpage(Setting::SourceDiffSettings);
     paint(&mut app);
     assert!(app.settings_layout().source_diff_reset.is_some());
     app.reset_source_diff_settings();

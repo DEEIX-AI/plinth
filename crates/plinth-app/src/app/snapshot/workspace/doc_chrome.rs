@@ -347,18 +347,12 @@ fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     paint(&mut app);
 
     let entries = app.doc_more_menu_entries();
-    let submenu = entries
-        .iter()
-        .find_map(|entry| match entry {
-            MenuEntry::Submenu(title, _, children)
-                if title == plinth_i18n::t!("menu-text-width") =>
-            {
-                Some(children.as_slice())
-            }
-            _ => None,
-        })
-        .expect("document more menu should contain text-width submenu");
-
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::TextWidth))
+    );
+    let submenu = crate::app::input::context_menu::text_width_menu();
     let commands: Vec<MenuCommand> = submenu
         .iter()
         .map(|entry| match entry {
