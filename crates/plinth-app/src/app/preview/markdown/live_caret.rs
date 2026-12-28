@@ -35,19 +35,18 @@ impl App {
         let old = old?;
         // 未核对原文的帧可能省略整批空行。用它的高度做锚会把省略的
         // 高度全部补到滚动位置上，即便光标本来就在屏幕内。
-        if !allow || !old.has_source_rows() {
+        // 收起选区可能显露另一片原文，即使活动端的字节位置没变。
+        // 这次高度变化来自用户操作，不能当作前文重排来补偿。
+        if !allow || !old.has_source_rows() || (!source_changed && !old.matches_live(live)) {
             return None;
         }
-        let (_, y, h) = old.caret_point(caret)?;
+        // 折行处一个字节位置对应上下两行。总是比较同一侧，避免依赖
+        // 上一次按键之后是否已经把新归属画到了屏幕上。
+        let (_, y, h) =
+            old.caret_point_with_affinity(caret, self.live_upstream() == Some(caret))?;
         // 只保持原先可见的光标。主动滚离后，同一版的布局变化也不能追回旧段落。
         let scroll = self.preview.markdown.scroll();
         if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
-            return None;
-        }
-        if !source_changed
-            && (old.live_revision() != live.map(|k| k.revision)
-                || old.live_preedit() != live.map(|k| k.preedit.as_str()))
-        {
             return None;
         }
         Some((caret, old.content_y(y)))

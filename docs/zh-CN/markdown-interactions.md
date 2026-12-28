@@ -913,6 +913,7 @@ stateDiagram-v2
 | 菜单粘贴四行，紧接着按 ↑ | 落点回到第三行，滚动边距按粘贴时的输入方式计算 | `a_keyboard_move_after_menu_paste_keeps_the_paste_margin` |
 | 表格末格按 Tab 新建行后立即按 Shift+Tab | 回到上一行，不删除新行，不重复挪动页面 | `moving_back_from_a_new_table_row_keeps_the_origin_visible` |
 | 回车后还没画出第一帧就主动滚开，再输入一个字 | 等到解析完成仍停在手动位置，下一次输入才重新跟随 | `manual_scroll_after_input_wins_even_before_the_first_frame` |
+| 在末尾空子项的星号前按 Shift＋→、Shift＋↑、↓ | 光标在星号后。首屏不滚，文尾留在扩选后的位置。两种换行符都检查 | `ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page` |
 
 ## FOLLOW 跨段选取后立刻覆盖
 

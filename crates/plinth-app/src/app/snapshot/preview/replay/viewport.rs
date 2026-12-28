@@ -208,3 +208,30 @@ fn consecutive_text_input_can_wait_for_a_single_frame() {
     assert_eq!(with_caret(&app), long_note("起点7中文a|"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page() {
+    // 尾部星号是空子项。它的右边和上一显示行末可能共用同一个原文位置。
+    // 连按时上一行未必画过，收起选择不能把两行的高度差算成前文重排。
+    for eol in ["\n", "\r\n"] {
+        for lines in [12, 32] {
+            let prefix = format!("{}- 甲\n  \n  ", "上文\n\n".repeat(lines)).replace('\n', eol);
+            let note = format!("{prefix}*");
+            let shown = run(&note, &prefix, &[ExtendRight], Schedule::Frame);
+            let scroll = shown.view.scroll_y();
+            assert_eq!(scroll > 0.0, lines == 32);
+
+            let result = compare(
+                "在列表标记上扩选后收起",
+                &note,
+                &prefix,
+                &[ExtendRight, ExtendUp, Key(ArrowDown)],
+            );
+            let end = note.chars().count();
+            assert_eq!(result.states[0].selection.anchor, end - 1);
+            assert_eq!(result.states[0].selection.head, end);
+            check_state(&result.states[2], &format!("{note}|"), "光标在星号之后");
+            assert!((result.view.scroll_y() - scroll).abs() < 0.5);
+        }
+    }
+}
