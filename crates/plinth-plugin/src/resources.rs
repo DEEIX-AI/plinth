@@ -28,25 +28,34 @@ pub(super) fn unsupported(document: &Json, manifest: &Plugin) -> Option<String> 
 }
 
 impl Package {
-    /// Check the resource policy for a staged package, an installed folder or CLI inspection.
+    /// Validate all contributions, including when packing for a different platform.
     ///
     /// # Errors
     /// Returns the offending declaration if this package is not a supported resource pack.
-    pub fn check_resources(&self) -> Result<(), String> {
+    pub fn check_declarations(&self) -> Result<(), String> {
         if let Some(field) = &self.resource_issue {
             return Err(plinth_i18n::t!(
                 "plugin-unsupported-resource",
                 field = field.as_str()
             ));
         }
+        if !self.has_assets() {
+            return Err(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
+        }
+        Ok(())
+    }
+
+    /// Check whether a package can be activated on this host.
+    ///
+    /// # Errors
+    /// Rejects invalid declarations or an unsupported host platform.
+    pub fn check_resources(&self) -> Result<(), String> {
+        self.check_declarations()?;
         if !self.supported() {
             return Err(plinth_i18n::t!(
                 "plugin-nothing-supported",
                 id = self.manifest.id.as_str()
             ));
-        }
-        if !self.has_assets() {
-            return Err(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
         }
         Ok(())
     }

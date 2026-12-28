@@ -162,8 +162,22 @@ pub(super) fn fingerprint(root: &Path, manifest: &str, id: &str) -> Result<Strin
 ///
 /// 目录、清单或资源无效，或者 ZIP 超出上限时返回错误。
 pub fn pack(root: &Path) -> Result<Vec<u8>, String> {
-    inspect(root)?;
+    inspect(root)?.check_declarations()?;
     let files = files(root)?;
+    for file in &files {
+        let name = file.name.to_ascii_lowercase();
+        if name.ends_with("/plugin.json")
+            || name.ends_with(".zip")
+            || name
+                .split('/')
+                .any(|part| matches!(part, "examples" | "testdata"))
+        {
+            return Err(format!(
+                "exclude examples and embedded packages: {}",
+                file.name
+            ));
+        }
+    }
     let entries = files
         .iter()
         .map(|e| (e.name.as_str(), e.bytes.as_slice(), e.executable))

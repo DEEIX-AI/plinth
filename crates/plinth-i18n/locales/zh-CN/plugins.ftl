@@ -114,6 +114,7 @@ catalog-search = 搜索扩展
 catalog-all = 全部
 catalog-themes = 主题
 catalog-icons = 图标
+catalog-templates = 写作模板
 catalog-languages = 语言包
 catalog-official = 官方
 catalog-community = 社区

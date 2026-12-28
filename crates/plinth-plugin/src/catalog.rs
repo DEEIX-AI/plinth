@@ -200,7 +200,7 @@ impl Release {
     /// Verify the exact bytes, then stage them for confirmation without running code.
     ///
     /// # Errors
-    /// Rejects checksum, ID, version, permission or compatibility mismatches and stale updates.
+    /// Rejects checksum, ID, version, template category, permission or compatibility mismatches and stale updates.
     pub fn stage(
         &self,
         root: &Path,
@@ -221,7 +221,11 @@ impl Release {
             self.language_history.is_some(),
         )?;
         let preview = change.preview();
+        // Panels only reference templates in the package and share their catalog category.
+        let lists_templates = self.categories.iter().any(|s| s == "templates");
+        let offers_templates = !preview.templates.is_empty();
         if preview.id != self.id
+            || lists_templates != offers_templates
             || preview.to.as_deref() != Some(&self.version)
             || preview.from.as_deref() != installed
             || installed.is_some_and(|v| !self.is_update_for(v, change.replacing_legacy_language))

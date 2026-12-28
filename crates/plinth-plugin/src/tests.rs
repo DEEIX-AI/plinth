@@ -168,9 +168,35 @@ fn valid_assets_do_not_mask_unsupported_declarations() {
         assert!(pkg.has_assets());
         assert!(!pkg.can_activate());
         assert!(pkg.check_resources().is_err());
+        assert!(plugin::pack(&source).is_err());
         assert!(plugin::Change::stage(&dest, &source, None).is_err());
         assert!(!dest.join("paper.icons").exists());
     }
+}
+
+#[test]
+fn authoring_rejects_nested_manifests_and_empty_packages() {
+    let source = scratch("pack-authoring");
+    example(&source);
+    for name in [
+        "icons/Plugin.JSON",
+        "icons/Examples/demo.md",
+        "TestData/a.svg",
+        "kit.ZIP",
+    ] {
+        let nested = source.join(name);
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, "{}").unwrap();
+        assert!(plugin::pack(&source).unwrap_err().contains(name));
+        fs::remove_file(nested).unwrap();
+    }
+    assert!(plugin::pack(&source).is_ok());
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"id":"paper.icons","name":"Paper","version":"1.0.0","contributes":{}}"#,
+    )
+    .unwrap();
+    assert!(plugin::pack(&source).is_err());
 }
 
 #[test]
@@ -585,6 +611,46 @@ fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Re
     crate::catalog::parse(
         &serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":entries})).unwrap(),
     )
+}
+
+#[test]
+fn catalog_template_category_must_match_the_staged_package() {
+    let root = scratch("catalog-templates");
+    let (mut entry, icons) = catalog_fixture("1.0.0");
+    entry["categories"] = serde_json::json!(["icons", "templates"]);
+    let release = parse_catalog(std::slice::from_ref(&entry))
+        .unwrap()
+        .remove(0);
+    assert!(release.stage(&root, &icons, None).is_err());
+
+    let source = scratch("catalog-writing-pack");
+    fs::write(
+        source.join("plugin.json"),
+        serde_json::json!({
+            "id":"writer.ink","name":"Ink","version":"1.0.0",
+            "contributes":{
+                "templates":[{"id":"note","title":"Insert note","path":"note.md"}],
+                "panels":[{"id":"tools","title":"Tools","actions":["note"]}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(source.join("note.md"), "## {{title}}").unwrap();
+    let zip = plugin::pack(&source).unwrap();
+    entry["sha256"] = plinth_ext::sha256_hex(&zip).into();
+    entry["categories"] = serde_json::json!(["icons"]);
+    let release = parse_catalog(std::slice::from_ref(&entry))
+        .unwrap()
+        .remove(0);
+    assert!(release.stage(&root, &zip, None).is_err());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    entry["categories"] = serde_json::json!(["templates"]);
+    let release = parse_catalog(&[entry]).unwrap().remove(0);
+    let change = release.stage(&root, &zip, None).unwrap();
+    assert_eq!(change.preview().templates, ["Insert note"]);
+    assert_eq!(change.preview().panels, ["Tools"]);
+    assert!(!root.join("writer.ink").exists());
 }
 
 #[test]

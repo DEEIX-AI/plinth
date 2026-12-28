@@ -120,6 +120,7 @@ catalog-search = Search Extensions
 catalog-all = All
 catalog-themes = Themes
 catalog-icons = Icons
+catalog-templates = Templates
 catalog-languages = Language Packs
 catalog-official = Official
 catalog-community = Community

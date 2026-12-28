@@ -19,11 +19,18 @@ pub(crate) enum CatalogView {
     All,
     Themes,
     Icons,
+    Templates,
     Languages,
 }
 
 impl CatalogView {
-    pub(crate) const GROUPS: [Self; 4] = [Self::All, Self::Themes, Self::Icons, Self::Languages];
+    pub(crate) const GROUPS: [Self; 5] = [
+        Self::All,
+        Self::Themes,
+        Self::Icons,
+        Self::Templates,
+        Self::Languages,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -32,6 +39,7 @@ impl CatalogView {
             Self::All => t!("catalog-all"),
             Self::Themes => t!("catalog-themes"),
             Self::Icons => t!("catalog-icons"),
+            Self::Templates => t!("catalog-templates"),
             Self::Languages => t!("catalog-languages"),
         }
     }
@@ -94,6 +102,7 @@ impl CatalogView {
         match self {
             Self::Themes => Some("themes"),
             Self::Icons => Some("icons"),
+            Self::Templates => Some("templates"),
             Self::Languages => Some("languages"),
             _ => None,
         }
@@ -179,9 +188,11 @@ impl Browser {
 fn filter_releases(items: &mut Vec<Release>) {
     // Discovery filter only. Admission is rechecked against the staged package.
     items.retain(|r| {
-        r.categories
-            .iter()
-            .all(|s| matches!(s.as_str(), "languages" | "themes" | "icons"))
+        r.categories.iter().all(|s| {
+            CatalogView::GROUPS
+                .iter()
+                .any(|v| v.category() == Some(s.as_str()))
+        })
     });
 }
 
@@ -365,6 +376,9 @@ impl App {
         }
         if !e.contributed_icons.is_empty() {
             push(CatalogView::Icons);
+        }
+        if e.has_templates {
+            push(CatalogView::Templates);
         }
         let loc_prefix = format!("{}:", e.id);
         if self

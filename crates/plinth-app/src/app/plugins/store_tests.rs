@@ -63,6 +63,44 @@ pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
 }
 
 #[test]
+fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
+    use crate::app::CatalogView::{self, All, Templates};
+    use crate::layout::PluginAction::{Browse, FilterInstalled};
+    let (mut app, root) = manager("catalog-templates");
+    let raw = serde_json::json!({
+        "schema":1,"extensions":[{
+            "id":"writer.notes","name":"Notes","version":"1.0.0","minPlinth":"0.1.4",
+            "repository":"writer/notes","tag":"v1","asset":"notes.zip","official":false,
+            "sha256":"a".repeat(64),"categories":["templates"],"permissions":[],
+            "summary":{"en":"Writing tools","zh":"写作工具"}
+        }]
+    });
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&raw).unwrap(),
+    ));
+    manage_click(&mut app, Browse(All));
+    manage_click(&mut app, Browse(Templates));
+    let release = app.catalog_releases()[0].clone();
+    assert!(CatalogView::metadata(&release).contains(Templates.label()));
+    app.settings.extension_query.set_text(Templates.label());
+    let cards = app.extensions_layout(app.settings_layout().body).items;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].badges, [(Templates.label(), false)]);
+    shoot(&mut app, "catalog-templates");
+
+    // A local package remains filterable without a catalog entry or active commands.
+    let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/writer.interview");
+    plinth_plugin::install(&sample, &root).unwrap();
+    app.sync_extensions();
+    assert!(!app.extensions.entries[0].enabled);
+    app.manage_plugin(Browse(CatalogView::Installed));
+    manage_click(&mut app, FilterInstalled(Templates));
+    let cards = app.extensions_layout(app.settings_layout().body).items;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].badges, [(Templates.label(), false)]);
+}
+
+#[test]
 fn catalog_filters_locally_and_restores_installed_view_on_error() {
     use crate::app::CatalogView::*;
     use crate::layout::PluginAction::*;

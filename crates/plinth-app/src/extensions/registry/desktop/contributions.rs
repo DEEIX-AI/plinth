@@ -33,6 +33,7 @@ impl ExtensionRegistry {
             primary_resource: None,
             contributed_themes: Vec::new(),
             contributed_icons: Vec::new(),
+            has_templates: false,
         };
         match scanned.map(plinth_plugin::ScannedPackage::resolve_current) {
             Err(reason) => {
@@ -149,6 +150,7 @@ fn describe(entry: &mut ExtensionEntry, package: &Package) {
         entry.description = resources.join(" · ");
     }
     if !manifest.templates.is_empty() {
+        entry.has_templates = true;
         if !entry.description.is_empty() {
             entry.description.push_str(" · ");
         }

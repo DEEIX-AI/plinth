@@ -67,6 +67,9 @@ pub(crate) struct ExtensionEntry {
     /// 该插件贡献的图标主题键列表（`IconPack::key`）。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) contributed_icons: Vec<String>,
+    /// Installed filters also include disabled packages that register no live commands.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) has_templates: bool,
 }
 
 /// 来自已启用扩展的界面语言包。

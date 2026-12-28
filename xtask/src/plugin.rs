@@ -11,7 +11,7 @@ use plinth_ext::ExtensionsState;
 use plinth_plugin::{self as plugin, Package};
 use serde_json::{Value, json};
 
-const HELP: &str = "cargo xtask plugin new DIR --id ID
+const HELP: &str = "cargo xtask plugin new DIR --id ID [--templates]
 cargo xtask plugin check DIR
 cargo xtask plugin schema
 cargo xtask plugin pack DIR FILE.zip
@@ -45,11 +45,28 @@ fn save(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn new(dir: &Path, id: &str) -> Result<()> {
+fn new(dir: &Path, id: &str, templates: bool) -> Result<()> {
     if !valid_id(id) || id.starts_with('.') || id.len() > 128 {
         return Err(CliError::usage("invalid plugin id"));
     }
     fs::create_dir(dir).map_err(CliError::io)?;
+    // Only the developer tool writes a starter, and only into a newly created directory.
+    if templates {
+        let manifest = json!({
+            "id": id,
+            "name": id,
+            "version": "1.0.0",
+            "contributes": {
+                "templates": [{"id":"note", "title":"Insert note", "path":"templates/note.md"}],
+                "panels": [{"id":"notes", "title":"Notes", "actions":["note"]}]
+            }
+        });
+        let folder = dir.join("templates");
+        fs::create_dir(&folder).map_err(CliError::io)?;
+        save(&folder.join("note.md"), b"## {{date}}\n\n{{cursor}}\n")?;
+        let text = serde_json::to_string_pretty(&manifest).map_err(|e| invalid(e.to_string()))?;
+        return save(&dir.join(authoring::MANIFEST_FILE), text.as_bytes());
+    }
     let manifest = json!({
         "id": id,
         "name": id,
@@ -195,11 +212,15 @@ pub(crate) fn run(args: &[&str], machine: bool) -> Result<(String, ExitCode)> {
     let data = match args {
         [] | ["--help" | "-h"] => return Ok((HELP.into(), ExitCode::Ok)),
         ["schema"] => return Ok((authoring::SCHEMA.to_owned(), ExitCode::Ok)),
-        ["new", dir, "--id", id] => {
-            new(Path::new(dir), id)?;
+        ["new", dir, "--id", id] | ["new", dir, "--id", id, "--templates"] => {
+            new(Path::new(dir), id, args.len() == 5)?;
             json!({"created": dir, "id": id})
         }
-        ["check", dir] => summary(&plugin::inspect(Path::new(dir)).map_err(invalid)?),
+        ["check", dir] => {
+            let package = plugin::inspect(Path::new(dir)).map_err(invalid)?;
+            package.check_declarations().map_err(invalid)?;
+            summary(&package)
+        }
         ["pack", dir, path] => {
             let bytes = plugin::pack(Path::new(dir)).map_err(invalid)?;
             save(Path::new(path), &bytes)?;
@@ -221,4 +242,35 @@ pub(crate) fn run(args: &[&str], machine: bool) -> Result<(String, ExitCode)> {
         format!("{data:#}")
     };
     Ok((out + "\n", ExitCode::Ok))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn template_starter_is_opt_in_and_never_overwrites_an_existing_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("notes");
+        let dir = source.to_str().unwrap();
+        let create = ["new", dir, "--id", "example.notes", "--templates"];
+        run(&create, true).unwrap();
+        let (result, _) = run(&["check", dir], true).unwrap();
+        let package: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(package["panels"][0]["actions"][0], "note");
+        assert_eq!(package["templates"][0]["path"], "templates/note.md");
+        let body = source.join("templates/note.md");
+        fs::write(&body, "my edits").unwrap();
+        assert!(run(&create, true).is_err());
+        assert_eq!(fs::read_to_string(body).unwrap(), "my edits");
+        let dest = root.path().join("plugins");
+        let path = root.path().join("notes.zip");
+        run(&["pack", dir, path.to_str().unwrap()], true).unwrap();
+        let installed = plugin::install(&path, &dest).unwrap();
+        assert_eq!(installed.manifest.panels.len(), 1);
+        let legacy = root.path().join("icons");
+        new(&legacy, "example.icons", false).unwrap();
+        assert!(plugin::inspect(&legacy).unwrap().manifest.panels.is_empty());
+        assert!(legacy.join("paper.svg").is_file());
+    }
 }
