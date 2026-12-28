@@ -307,7 +307,7 @@ impl App {
         self.request_redraw();
     }
 
-    pub(super) fn check_image_location(&self, raw: &str, project: bool) -> Result<(), String> {
+    fn check_image_location(&self, raw: &str, project: bool) -> Result<(), String> {
         let (root, doc) = self.image_example_context();
         let (location, path) = ImageLocation::parse(project.then_some(raw), Some(raw));
         // Without a base, only absolute locations can be checked before insertion.

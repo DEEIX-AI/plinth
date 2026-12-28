@@ -172,7 +172,7 @@ impl App {
                 entry,
                 return_scroll,
             },
-            entry.detail_selection(),
+            entry,
         );
     }
 

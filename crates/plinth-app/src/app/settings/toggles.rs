@@ -443,7 +443,11 @@ impl App {
     }
 
     pub(in crate::app) fn reset_motion_settings(&mut self) {
-        self.preview_reset(crate::layout::Setting::UiAnimations);
+        self.config.ui_animations = None;
+        self.config.ui_motion = Default::default();
+        self.settings.switch_slide = None;
+        self.save_config();
+        self.request_redraw();
     }
 
     /// 当主依赖开关处于冲突状态（如严格模式开启、数学公式或 Mermaid 总开关关闭）时弱化显示从属项。
@@ -999,6 +1003,28 @@ impl App {
 
     /// 将「编辑器 › 源码与差异」分组中的全部设置恢复为默认值。
     pub(in crate::app) fn reset_source_diff_settings(&mut self) {
-        self.preview_reset(crate::layout::Setting::EditorSize);
+        if self.source_diff_is_default() {
+            return;
+        }
+        if matches!(
+            &self.settings.editing,
+            Some((Setting::EditorSize | Setting::TabWidth, _))
+        ) {
+            self.finish_setting_edit();
+        }
+        self.config.editor_size = None;
+        self.config.tab_width = None;
+        self.config.line_numbers = None;
+        self.config.word_wrap = None;
+        self.config.diff_inline = None;
+        self.config.markdown_shortcuts = None;
+        self.motion.gutter_hover_fade = None;
+        self.motion.gutter_hover_line = None;
+        self.editor.tab_width = plinth_editor::Editor::default().tab_width;
+        self.apply_fonts().ok();
+        self.apply_diff_layout();
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
     }
 }

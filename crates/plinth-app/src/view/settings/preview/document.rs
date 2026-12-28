@@ -11,34 +11,22 @@ pub(super) fn prepare(
     frame: &mut Frame<'_>,
     page: &MarkdownSample,
     card: Rect,
+    moment: &Moment,
 ) -> Option<SampleLayout> {
-    let width = (card.w - 40.0).max(1.0);
-    let size = if page.typography() {
-        app.markdown_base_size()
+    let available = card.w - 40.0;
+    let t = moment.slide(1);
+    let width = available;
+    let indent = if page.setting == Setting::FirstLineIndent {
+        let chars = app.markdown_first_line_indent();
+        t * f32::from(if chars == 0 { 2 } else { chars })
     } else {
-        app.fonts.ui + 2.0
+        0.0
     };
-    let line_height = app.markdown_line_height();
-    let (indent, gap, weight, spacing) = if page.typography() {
-        (
-            f32::from(app.markdown_first_line_indent()),
-            app.markdown_paragraph_gap() * size,
-            app.markdown_body_weight(),
-            app.markdown_letter_spacing(),
-        )
-    } else {
-        (0.0, SampleLayout::GAP, None, 0.0)
-    };
-    if page.layout.as_ref().is_some_and(|l| {
-        l.width == width
-            && l.indent == indent
-            && l.theme_rev == app.theme.rev
-            && l.size == size
-            && l.gap == gap
-            && l.line_height == line_height
-            && l.weight == weight
-            && l.spacing == spacing
-    }) {
+    if page
+        .layout
+        .as_ref()
+        .is_some_and(|l| l.width == width && l.indent == indent && l.theme_rev == app.theme.rev)
+    {
         return None;
     }
     let blocks;
@@ -57,11 +45,15 @@ pub(super) fn prepare(
             && app.markdown_math_align() == plinth_config::MathAlign::Left,
         ..Default::default()
     };
+    let size = if page.typography() {
+        app.fonts.ui + 0.5
+    } else {
+        app.fonts.ui + 2.0
+    };
     let (blocks, expanded) =
         editor::with_isolated_typesetter(app, &mut frame.measurer(), size, |cx, mut env| {
             if page.typography() {
-                cx.body_weight = weight;
-                cx.letter_spacing = spacing;
+                cx.line_height = 1.45;
                 cx.first_line_indent = indent;
                 env.allow_first_line_indent = true;
             }
@@ -80,11 +72,6 @@ pub(super) fn prepare(
             (blocks, expanded)
         });
     Some(SampleLayout {
-        size,
-        gap,
-        line_height,
-        weight,
-        spacing,
         indent,
         width,
         theme_rev: app.theme.rev,
@@ -132,7 +119,7 @@ pub(super) fn markdown(
     let clip = card.inset(20.0, 10.0);
     if let Some(sheet) = &page.layout {
         if page.typography() {
-            return typography(app, frame, clip, sheet);
+            return typography(app, frame, clip, page.setting, sheet, m);
         }
         if let Some(full) = &sheet.expanded {
             return diagram(app, frame, clip, &sheet.blocks[0], full, m);
@@ -207,24 +194,34 @@ pub(super) fn markdown(
     }
 }
 
-fn typography(app: &App, frame: &mut Frame<'_>, clip: Rect, sheet: &SampleLayout) {
+fn typography(
+    app: &App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    _setting: Setting,
+    sheet: &SampleLayout,
+    m: &Moment,
+) {
+    let gap = SampleLayout::GAP;
     let x = center(clip).0 - sheet.width / 2.0;
     let title = Rect::new(x, clip.y + 4.0, sheet.width, 26.0);
     let p = &app.palette;
-    widgets::label_bold(
-        frame,
-        app,
-        app.fonts.ui + 2.0,
-        (x, title),
-        t!("settings-demo-heading-word"),
-        p.text,
-        title,
-    );
-    let mut y = clip.y + SampleLayout::TITLE_HEIGHT;
-    for block in &sheet.blocks {
-        editor::draw_sample_items(frame, block.items(), (x, y), clip, false);
-        y += block.height + sheet.gap;
-    }
+    frame.with_opacity(m.opacity, |frame| {
+        widgets::label_bold(
+            frame,
+            app,
+            app.fonts.ui + 2.0,
+            (x, title),
+            t!("settings-demo-heading-word"),
+            p.text,
+            title,
+        );
+        let mut y = title.bottom() + 6.0;
+        for block in &sheet.blocks {
+            editor::draw_sample_items(frame, block.items(), (x, y), clip, false);
+            y += block.height + gap;
+        }
+    });
 }
 
 fn table(

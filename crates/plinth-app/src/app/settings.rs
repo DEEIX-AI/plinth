@@ -22,7 +22,6 @@ mod language;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use language::LanguageInstall;
 mod menus;
-mod modified;
 mod navigation;
 pub(crate) mod preview;
 mod quick_fonts;
@@ -151,8 +150,6 @@ pub(crate) struct Registries {
 /// 暂存搜索前的页面，避免隐藏的详情页继续处理键盘事件。
 #[derive(Debug)]
 struct SearchOrigin {
-    nav_scroll: f32,
-    nav_expanded: u32,
     selected: Setting,
     scroll: f32,
     subpage: Option<ActiveSubpage>,
@@ -161,7 +158,6 @@ struct SearchOrigin {
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
-    pub(crate) modified: modified::Modified,
     /// 内部编辑器用例显式开启，普通用例始终遵守当前构建的可见性。
     #[cfg(test)]
     pub(crate) test_theme_tools: bool,
@@ -341,7 +337,6 @@ impl App {
         self.finish_name_input();
 
         self.settings.open = true;
-        self.settings.modified = Default::default();
         self.settings.motion = (!self.settings.standalone)
             .then(|| self.clock(super::animation::DIALOG_IN))
             .flatten()
@@ -545,32 +540,6 @@ impl App {
             && panel.contains(x, y)
         {
             return Some(SettingsPart::PreviewBody);
-        }
-        if self.settings.modified.previewing() {
-            return layout.part_at(x, y).filter(|part| {
-                matches!(
-                    part,
-                    SettingsPart::Modified | SettingsPart::ConfirmReset | SettingsPart::Close
-                )
-            });
-        }
-        if layout.body.contains(x, y)
-            && let Some(row) = layout
-                .rows
-                .iter()
-                .find(|row| y >= row.row.y && y < row.row.bottom())
-        {
-            for workspace in [false, true] {
-                if self
-                    .reset_rect(row, workspace)
-                    .is_some_and(|r| r.contains(x, y))
-                {
-                    return Some(SettingsPart::ResetOne(row.setting, workspace));
-                }
-            }
-        }
-        if layout.modified {
-            return layout.part_at(x, y);
         }
         if layout.page == SettingsPage::Keys
             && !layout.searching
@@ -792,16 +761,7 @@ impl App {
         &self,
         measure: &mut dyn FnMut(plinth_render::Faux, f32, &str) -> f32,
     ) -> SettingsLayout {
-        let page = self.settings.selected.page().unwrap_or_default();
-        // 搜索结果只显示匹配的设置项，不绘制工作区卡片。
-        let sync_folders = if cfg!(not(target_arch = "wasm32"))
-            && page == SettingsPage::Workspaces
-            && !self.settings_searching()
-        {
-            self.sync_folder_items()
-        } else {
-            Vec::new()
-        };
+        let sync_folders = self.sync_folder_items();
         let font_subpage = self.settings.font_subpage();
         let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
@@ -809,24 +769,12 @@ impl App {
         let font_subpage_title = font_subpage
             .and_then(|sub| sub.studio_slot)
             .map(|slot| theme_studio::font_slot_labels()[slot]);
+        let page = self.settings.selected.page().unwrap_or_default();
         let about_update_label = self.updates_supported().then(|| {
             self.settings_update_action()
                 .unwrap_or_else(|| t!("settings-check-now"))
         });
-        let filtered = self
-            .settings
-            .modified
-            .active
-            .then(|| self.modified_sections());
-        let dual = filtered
-            .as_ref()
-            .map(|_| self.project_preferences_for_layout());
         let view = SettingsView {
-            filtered: filtered.as_deref(),
-            modified_page: self.settings.modified.page,
-            reset_preview: self.settings.modified.previewing(),
-            can_undo: self.settings.modified.undo_label().is_some(),
-            dual: dual.as_deref().unwrap_or_default(),
             page,
             query: self.settings.search.text(),
             keys_query_non_empty: !self.settings.keys_query.text().is_empty(),
@@ -1023,7 +971,7 @@ impl App {
 
     /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
     pub(crate) fn settings_searching(&self) -> bool {
-        self.settings.modified.active || !self.settings.search.text().trim().is_empty()
+        !self.settings.search.text().trim().is_empty()
     }
 
     /// 返回「默认文件位置」设置菜单中列出的候选目录（常用文件夹 + 当前配置但未在列表中的目录）。

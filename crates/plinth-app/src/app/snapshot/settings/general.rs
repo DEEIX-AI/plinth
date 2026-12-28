@@ -63,7 +63,6 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
         app.open_settings_page(Some(SettingsPage::About));
         let layout = app.settings_layout();
         let about = layout.about_layout.as_ref().unwrap();
-        assert!(about.diagnostics_row.h >= 60.);
         assert_eq!(layout.max_scroll(), 0.0);
         assert_eq!(
             about
@@ -414,7 +413,7 @@ fn export_preset_navigation_stays_in_the_detail_page_and_returns_to_its_button()
             SettingsPart::Action(Setting::ExportPresetsManager),
         );
         assert_eq!(app.settings.selected, Setting::ExportSubpagePreset);
-        assert!(!app.settings_layout().header_is_beta());
+        assert!(app.settings_layout().header_is_beta());
         press(&mut app, key);
         assert_eq!(app.settings.selected, Setting::ExportSubpageName);
         for _ in 0..15 {
@@ -825,143 +824,4 @@ fn font_filter_popover_hit_parity_dismisses_outside_panel() {
         }
         y += 4.0;
     }
-}
-
-#[test]
-fn recovery_and_typography_fit_both_window_modes() {
-    for (dark, standalone, width, name) in [
-        (true, true, 520., "narrow-dark"),
-        (false, false, 1000., "overlay-light"),
-    ] {
-        let mut app = blank_app(dark);
-        app.settings.standalone = standalone;
-        if !standalone {
-            app.config.ui_zoom = Some(125);
-            app.apply_zoom();
-        }
-        app.frame
-            .renderer
-            .as_mut()
-            .unwrap()
-            .resize_offscreen(width, 825., SCALE);
-        app.relayout();
-        app.open_settings_page(Some(SettingsPage::Files));
-        for (setting, task) in [
-            (
-                Setting::Desktop(crate::layout::DesktopSetting::DiscardedDraftsFolder),
-                "drafts",
-            ),
-            (
-                Setting::Desktop(crate::layout::DesktopSetting::CleanRecoveryCopies),
-                "copies",
-            ),
-            (Setting::MarkdownFontSize, "type"),
-        ] {
-            app.settings_open_result(setting);
-            app.settings_scroll_setting_into_view(setting);
-            let language = plinth_i18n::locale();
-            shoot(&mut app, &format!("settings-{task}-{name}-{language:?}"));
-            let layout = app.settings_layout();
-            let row = layout.row(setting).unwrap();
-            assert!(row.control.right() <= row.row.right());
-            assert!(row.control.x >= row.text.right() || row.control.y >= row.text.bottom());
-            if setting == Setting::MarkdownFontSize {
-                for slot in crate::layout::QuickFont::ALL {
-                    let font = layout.row(Setting::QuickFont(slot)).unwrap();
-                    if language == plinth_i18n::Locale::EnUs {
-                        assert!(font.control.w >= 80.0, "{slot:?}: {:?}", font.control);
-                    }
-                    assert!(
-                        font.control.x >= font.text.right() || font.control.y >= font.text.bottom()
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn recovery_detail_routes_keyboard_without_triggering_cleanup() {
-    use crate::layout::DesktopSetting::*;
-    let mut app = blank_app(false);
-    app.open_settings_page(Some(SettingsPage::Files));
-    let drafts = Setting::Desktop(DiscardedDraftsFolder);
-    let clean = Setting::Desktop(CleanRecoveryCopies);
-    let layout = app.settings_layout();
-    assert!(layout.row(drafts).is_some());
-    assert!(layout.row(clean).is_none());
-    app.settings.selected = drafts;
-    app.settings.keyboard = true;
-    press(&mut app, NamedKey::ArrowDown);
-    let entry = app.settings.selected;
-    assert!(entry.opens_detail_subpage());
-    assert!(Setting::found("清理旧恢复副本", app.settings_modules()).contains(&entry));
-    press(&mut app, NamedKey::Enter);
-    assert_eq!(app.settings.selected, Setting::Desktop(FileRecoveryFolder));
-    press(&mut app, NamedKey::Tab);
-    assert_eq!(app.settings.selected, Setting::Desktop(SyncRecoveryFolder));
-    press(&mut app, NamedKey::Tab);
-    assert_eq!(app.settings.selected, clean);
-    press(&mut app, NamedKey::Escape);
-    assert_eq!(app.settings.selected, entry);
-    assert!(app.settings_layout().row(clean).is_none());
-}
-
-#[test]
-fn export_formats_do_not_share_a_section() {
-    let sections = SettingsPage::ImportExport.sections();
-    for format in [Setting::ExportImageScale, Setting::ExportHtmlInlineAssets] {
-        assert!(sections.iter().any(|s| s.items == [format]), "{format:?}");
-    }
-}
-
-#[test]
-fn long_action_labels_stack_without_shrinking_the_hit_target() {
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(520., 825., SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Files));
-    let setting = Setting::Desktop(crate::layout::DesktopSetting::DiscardedDraftsFolder);
-    let action = app.settings_button_spec(setting).unwrap().label;
-    let layout = app.settings_layout_with(&mut |style, size, text| {
-        if text == action {
-            205.
-        } else {
-            app.frame.renderer.as_ref().unwrap().measure_faux(
-                plinth_render::FontKind::Ui,
-                style,
-                size,
-                text,
-            )
-        }
-    });
-    let row = layout.row(setting).unwrap();
-    assert!(row.control.y >= row.text.bottom());
-    assert!(row.control.w >= 217. && row.control.h >= 24.);
-    assert_eq!(
-        layout.part_at(row.control.x + 5., row.control.y + 5.),
-        Some(SettingsPart::Action(setting))
-    );
-}
-
-#[test]
-fn english_recovery_layout_in_an_isolated_process() {
-    const FLAG: &str = "PLINTH_SETTINGS_ENGLISH_TEST";
-    if std::env::var_os(FLAG).is_none() {
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env(FLAG, "1")
-            .status()
-            .unwrap();
-        assert!(result.success());
-        return;
-    }
-    plinth_i18n::set_locale(plinth_i18n::Locale::EnUs);
-    assert_eq!(Setting::Theme.label(), "Color Mode");
-    recovery_and_typography_fit_both_window_modes();
 }

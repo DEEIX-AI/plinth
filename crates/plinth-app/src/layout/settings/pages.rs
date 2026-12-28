@@ -20,7 +20,7 @@ pub enum SettingsPage {
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
-    /// 扩展与插件：管理本地 L0/L1 扩展包与目录。
+    /// 扩展与插件（Beta）：管理本地 L0/L1 扩展包与目录。
     Extensions,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
     Terminal,
@@ -73,13 +73,6 @@ fn beta_group(title: &'static str, items: Vec<Setting>) -> Section {
 }
 
 impl Setting {
-    pub(super) fn detail_is_beta(self) -> bool {
-        cfg!(all(
-            feature = "experimental-modules",
-            not(target_arch = "wasm32")
-        )) && self == Self::SyncProfileForm
-    }
-
     pub(super) fn is_upload_child(self) -> bool {
         matches!(self, Setting::ImageHost(_)) || desktop::UPLOAD_SETTINGS.contains(&self)
     }
@@ -109,8 +102,8 @@ impl SettingsPage {
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
-        // No entire category is experimental. Keep navigation and search in sync.
-        false
+        matches!(self, Self::Workspaces | Self::Extensions | Self::Terminal)
+            || (self == Self::ImportExport && !cfg!(feature = "experimental-modules"))
     }
 
     /// 返回该设置页在当前构建配置下是否对外展示。
@@ -217,21 +210,13 @@ impl SettingsPage {
                         Setting::ImageDetails,
                     ],
                 ),
-                group(
-                    t!("settings-section-remote-images"),
-                    vec![Setting::RemoteImages],
-                ),
-                group(
-                    t!("settings-section-download-images"),
-                    vec![Setting::ImageLocalizeRemote],
-                ),
-                group(
-                    t!("settings-section-upload-images"),
-                    Setting::upload_switch()
-                        .map(|_| Setting::ImageUploads)
-                        .into_iter()
-                        .collect(),
-                ),
+                group(t!("settings-section-remote-images"), {
+                    let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
+                    if Setting::upload_switch().is_some() {
+                        items.push(Setting::ImageUploads);
+                    }
+                    items
+                }),
             ],
             SettingsPage::Workspaces => workspaces_sections(macos),
             SettingsPage::ImportExport => self.import_export_sections(),
@@ -252,7 +237,11 @@ impl SettingsPage {
                 vec![
                     group(
                         t!("settings-section-terminal-shell"),
-                        vec![Setting::TerminalShell, Setting::TerminalPrompt],
+                        vec![
+                            Setting::TerminalShell,
+                            Setting::TerminalPrompt,
+                            Setting::TerminalShellIntegration,
+                        ],
                     ),
                     group(
                         t!("settings-section-terminal-layout"),
@@ -264,10 +253,6 @@ impl SettingsPage {
                         ],
                     ),
                     group(t!("settings-section-terminal-input"), behavior),
-                    beta_group(
-                        t!("settings-section-terminal-integration"),
-                        vec![Setting::TerminalShellIntegration],
-                    ),
                 ]
             }
             SettingsPage::Keys => Vec::new(),
@@ -284,6 +269,8 @@ impl SettingsPage {
     }
 
     fn import_export_sections(self) -> Vec<Section> {
+        // 实验构建中导入、导出共用一页，只给导出部分标记。
+        let export_group = if self.is_beta() { group } else { beta_group };
         #[cfg_attr(
             not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
             allow(unused_mut, reason = "mutated when experimental-modules is enabled")
@@ -294,39 +281,33 @@ impl SettingsPage {
                 t!("settings-section-import-defaults"),
                 vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
             ),
-            group(t!("settings-section-export-defaults"), {
+            export_group(t!("settings-section-export-defaults"), {
                 let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 items.push(Setting::Desktop(super::DesktopSetting::ExportPresetsFile));
                 items.push(Setting::ExportPresetsManager);
                 items
             }),
-            group(
-                t!("settings-section-export-pdf"),
+            export_group(
+                t!("settings-section-export-pdf-image"),
                 vec![
                     Setting::ExportPdfPageSize,
                     Setting::ExportPdfOutline,
                     Setting::ExportPdfHeaderFooter,
+                    Setting::ExportImageScale,
                 ],
             ),
-            group(
-                t!("settings-section-export-png"),
-                vec![Setting::ExportImageScale],
-            ),
-            group(
-                t!("settings-section-export-html"),
-                vec![Setting::ExportHtmlInlineAssets],
-            ),
-            group(
-                t!("settings-section-export-md"),
+            export_group(
+                t!("settings-section-export-html-md"),
                 vec![
+                    Setting::ExportHtmlInlineAssets,
                     Setting::ExportMarkdownFrontMatter,
                     Setting::ExportMarkdownWikilinks,
                 ],
             ),
         ];
         #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-        sections.push(beta_group(
+        sections.push(export_group(
             t!("settings-section-external-tools"),
             vec![Setting::Desktop(super::DesktopSetting::ExportPandocPath)],
         ));
@@ -359,9 +340,9 @@ fn general_sections(macos: bool) -> Vec<Section> {
                 Setting::CheckUpdates,
                 Setting::UpdateChannel,
                 Setting::Updates,
+                Setting::NetworkProxy,
             ],
         ),
-        group(t!("settings-section-network"), vec![Setting::NetworkProxy]),
     ];
 
     if let Some(os) = desktop::os_section(macos) {
@@ -588,11 +569,12 @@ fn markdown_sections() -> Vec<Section> {
 }
 
 fn files_sections() -> Vec<Section> {
-    let save_restore = vec![
+    let mut save_restore = vec![
         Setting::AutoSave,
         Setting::SaveOnSwitch,
         Setting::FileSwitch(FileSwitch::HotExit),
     ];
+    save_restore.extend(desktop::files_recovery_items());
     let template_items = vec![
         Setting::TemplatesFolder,
         Setting::TemplateDateFormat,
@@ -601,13 +583,8 @@ fn files_sections() -> Vec<Section> {
         Setting::OpenTemplatesFolder,
     ];
     vec![
-        group(t!("settings-section-save-restore"), save_restore),
-        #[cfg(not(target_arch = "wasm32"))]
-        group(
-            t!("settings-section-recovery"),
-            desktop::files_recovery_items(),
-        ),
-        group(
+        beta_group(t!("settings-section-save-restore"), save_restore),
+        beta_group(
             t!("settings-section-new-files"),
             vec![
                 Setting::DefaultFileName,
@@ -618,7 +595,7 @@ fn files_sections() -> Vec<Section> {
             ],
         ),
         group(t!("settings-section-templates"), template_items),
-        group(
+        beta_group(
             t!("settings-section-workspace-startup"),
             vec![
                 Setting::StartupBehavior,
@@ -685,20 +662,6 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
     match entry {
-        #[cfg(not(target_arch = "wasm32"))]
-        Setting::Desktop(DesktopSetting::RecoveryCopies) => vec![
-            group(
-                None,
-                vec![
-                    Setting::Desktop(DesktopSetting::FileRecoveryFolder),
-                    Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
-                ],
-            ),
-            group(
-                None,
-                vec![Setting::Desktop(DesktopSetting::CleanRecoveryCopies)],
-            ),
-        ],
         Setting::StatusBarSettings => vec![group(
             t!("settings-section-status-bar"),
             vec![
@@ -783,24 +746,18 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ],
             ),
             group(
-                t!("settings-section-export-pdf"),
+                t!("settings-section-export-pdf-image"),
                 vec![
                     Setting::ExportSubpagePdfPageSize,
                     Setting::ExportSubpagePdfOutline,
                     Setting::ExportSubpagePdfHeaderFooter,
+                    Setting::ExportSubpageImageScale,
                 ],
             ),
             group(
-                t!("settings-section-export-png"),
-                vec![Setting::ExportSubpageImageScale],
-            ),
-            group(
-                t!("settings-section-export-html"),
-                vec![Setting::ExportSubpageHtmlInlineAssets],
-            ),
-            group(
-                t!("settings-section-export-md"),
+                t!("settings-section-export-html-md"),
                 vec![
+                    Setting::ExportSubpageHtmlInlineAssets,
                     Setting::ExportSubpageMarkdownFrontMatter,
                     Setting::ExportSubpageMarkdownWikilinks,
                 ],
@@ -1067,42 +1024,6 @@ mod desktop {
     ];
 
     impl Setting {
-        pub(crate) fn is_pandoc_path(self) -> bool {
-            self == Setting::Desktop(DesktopSetting::ExportPandocPath)
-        }
-        pub(crate) fn is_recovery_entry(self) -> bool {
-            self == Setting::Desktop(DesktopSetting::RecoveryCopies)
-        }
-        pub(crate) fn desktop_folder(self) -> bool {
-            matches!(
-                self,
-                Self::Desktop(
-                    DesktopSetting::FileRecoveryFolder
-                        | DesktopSetting::SyncRecoveryFolder
-                        | DesktopSetting::DiscardedDraftsFolder
-                        | DesktopSetting::ThemesDirectory
-                ) | Self::OpenTemplatesFolder
-            )
-        }
-        pub(crate) fn desktop_full_description(self) -> bool {
-            matches!(
-                self,
-                Self::Desktop(
-                    DesktopSetting::RecoveryCopies
-                        | DesktopSetting::CleanRecoveryCopies
-                        | DesktopSetting::DiscardedDraftsFolder
-                        | DesktopSetting::TestImageUpload
-                        | DesktopSetting::SyncAddFolder
-                )
-            )
-        }
-        pub(crate) fn detail_selection(self) -> Self {
-            if self.is_recovery_entry() {
-                Self::Desktop(DesktopSetting::FileRecoveryFolder)
-            } else {
-                self
-            }
-        }
         pub(crate) fn is_image_upload_switch(self) -> bool {
             self == Setting::Desktop(DesktopSetting::ImageUpload)
         }
@@ -1157,7 +1078,9 @@ mod desktop {
     pub(super) fn files_recovery_items() -> Vec<Setting> {
         vec![
             Setting::Desktop(DesktopSetting::DiscardedDraftsFolder),
-            Setting::Desktop(DesktopSetting::RecoveryCopies),
+            Setting::Desktop(DesktopSetting::FileRecoveryFolder),
+            Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
+            Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
         ]
     }
 
@@ -1175,16 +1098,14 @@ mod desktop {
     pub(super) fn sync_status_sections() -> Vec<Section> {
         #[cfg(feature = "experimental-modules")]
         {
-            let mut section = group(
+            vec![group(
                 t!("settings-section-sync-status"),
                 vec![
                     Setting::Desktop(DesktopSetting::SyncNow),
                     Setting::Desktop(DesktopSetting::SyncProfilesFile),
                     Setting::SyncProfileForm,
                 ],
-            );
-            section.beta = Setting::SyncProfileForm.detail_is_beta();
-            vec![section]
+            )]
         }
         #[cfg(not(feature = "experimental-modules"))]
         {
@@ -1212,21 +1133,6 @@ mod desktop {
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[];
 
     impl Setting {
-        pub(crate) fn is_pandoc_path(self) -> bool {
-            false
-        }
-        pub(crate) fn is_recovery_entry(self) -> bool {
-            false
-        }
-        pub(crate) fn desktop_folder(self) -> bool {
-            false
-        }
-        pub(crate) fn desktop_full_description(self) -> bool {
-            false
-        }
-        pub(crate) fn detail_selection(self) -> Self {
-            self
-        }
         pub(crate) fn is_image_upload_switch(self) -> bool {
             false
         }
@@ -1251,6 +1157,10 @@ mod desktop {
     }
 
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
+
+    pub(super) fn files_recovery_items() -> Vec<Setting> {
+        Vec::new()
+    }
 
     pub(super) fn workspace_folder_items(_macos: bool) -> Vec<Setting> {
         Vec::new()

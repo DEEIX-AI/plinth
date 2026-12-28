@@ -78,7 +78,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
         true
     });
     app.settings_commit_field();
-    assert_eq!(app.config.markdown_font_size, Some(28.0));
+    assert_eq!(app.config.markdown_font_size, Some(24.0));
     assert!(app.setting_value(Setting::MarkdownFontSize).2);
 
     app.settings_start_editing(Setting::MarkdownFontSize);
@@ -102,8 +102,6 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     // 点击「排版」右侧「恢复默认」后全部排版覆写清空并恢复默认。
     click_part(&mut app, SettingsPart::TypographyReset);
-    assert!(!app.typography_is_default());
-    click_part(&mut app, SettingsPart::ConfirmReset);
     assert!(app.typography_is_default());
     assert_eq!(app.config.markdown_font_weight, None);
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
@@ -207,18 +205,21 @@ fn typography_tick_sliders_drag_snap_and_render() {
     );
     assert_eq!(Setting::TextDirection.description(false), None);
     assert_eq!(Setting::MarkdownLineNumbers.description(false), None);
-    for setting in [
-        Setting::MarkdownFontSize,
-        Setting::LineHeight,
-        Setting::ParagraphSpacing,
-        Setting::FirstLineIndent,
-    ] {
-        let row = after.row(setting).unwrap();
-        let preview = row.preview.unwrap();
-        assert!(preview.w >= 24. && preview.h >= 24.);
-        assert!(preview.right() < row.control.x || preview.bottom() <= row.control.y);
-    }
+    assert!(
+        after
+            .row(Setting::ParagraphSpacing)
+            .unwrap()
+            .preview
+            .is_none()
+    );
     assert!(after.row(Setting::ContentWidth).unwrap().preview.is_none());
+    assert!(
+        after
+            .row(Setting::FirstLineIndent)
+            .unwrap()
+            .preview
+            .is_some()
+    );
 
     // `body_supports_light()` 在绘制期间（`renderer` 暂被移出）仍保持一致。
     let supports_before = app.body_supports_light();
@@ -242,7 +243,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
     app.on_mouse_move(mid_x, mid_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
     assert!(app.store.config_rev > rev_before);
-    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    assert_eq!(app.config.markdown_font_size, Some(18.0));
     assert!(matches!(
         app.pointer.drag,
         crate::app::Drag::Settings(SettingsDrag::Slider {
@@ -326,7 +327,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     // 左键开始拖拽后，右键抬起不应清除拖拽状态或提前丢失待提交标记。
     app.on_mouse_move(mid_x, mid_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
-    assert_eq!(app.config.markdown_font_size, Some(20.0));
+    assert_eq!(app.config.markdown_font_size, Some(18.0));
     app.on_mouse_up(winit::event::MouseButton::Right);
     assert!(matches!(
         app.pointer.drag,
@@ -339,7 +340,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
 
     // 独立设置窗口移出窗口边界（!under_cursor）仍应持续更新滑杆到最大值。
     app.window_cursor_moved(font_parts.track.right() + 120.0, mid_y, false);
-    assert_eq!(app.config.markdown_font_size, Some(28.0));
+    assert_eq!(app.config.markdown_font_size, Some(24.0));
 
     // 左键抬起正常提交并清空拖拽状态。
     app.on_mouse_up(winit::event::MouseButton::Left);
@@ -384,29 +385,4 @@ fn english_typography_slider_reserves_full_label_and_preview_width() {
         label_w,
         preview.w
     );
-}
-
-#[test]
-fn body_size_steps_across_old_limit_and_follows_theme() {
-    let mut app = blank_app(false);
-    let s = Setting::MarkdownFontSize;
-    let theme = app.markdown_base_size();
-    app.config.markdown_custom_font_size = Some(false);
-    app.config.markdown_font_size = Some(28.);
-    assert_eq!(app.markdown_base_size(), theme);
-    app.config.markdown_custom_font_size = None;
-    for size in [12, 18, 24, 25, 28] {
-        app.config.markdown_font_size = Some(size as f32);
-        assert_eq!(
-            app.setting_value(s),
-            (format!("{size} px"), size == 12, size == 28)
-        );
-        app.settings_adjust(s, size != 28);
-        assert_eq!(
-            app.config.markdown_font_size,
-            Some(if size == 28 { 27. } else { size as f32 + 1. })
-        );
-    }
-    app.step_font_size_in(crate::app::settings::FontSizeTarget::Markdown, None);
-    assert_eq!(app.markdown_base_size(), theme);
 }

@@ -14,8 +14,6 @@ pub(super) const RETIRED_MESSAGES: &[&str] = &[
     "plugin-install-language",
     "plugin-preview-language",
     "settings-section-fonts",
-    "settings-section-export-html-md",
-    "settings-section-export-pdf-image",
     "catalog-options",
     "catalog-tools",
     "catalog-writing",
