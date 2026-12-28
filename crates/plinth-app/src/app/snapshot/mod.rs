@@ -28,7 +28,6 @@ mod animation;
 mod editor;
 mod export;
 mod hover_controls;
-#[cfg(feature = "experimental-modules")]
 mod import;
 mod input;
 mod pictures;

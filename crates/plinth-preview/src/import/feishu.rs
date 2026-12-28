@@ -86,18 +86,20 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
                 } else if is_image {
                     plan.warnings.push(ImportWarning {
                         path: doc_new.clone(),
-                        message: format!(
-                            "Missing local attachment referenced by Markdown: {target}"
-                        ),
+                        message: "Missing local attachment referenced by Markdown".into(),
                     });
                 }
                 None
             });
 
+            plan.origins.insert(doc_new.clone(), old_rel.to_owned());
             plan.documents.insert(doc_new, rewritten);
         }
     }
 
+    for (src, path) in copied_sources {
+        plan.origins.insert(path, src);
+    }
     plan
 }
 
@@ -221,6 +223,7 @@ pub(crate) fn import_docxml_entry(
         None
     });
 
+    plan.origins.insert(doc_new.clone(), old_rel.to_owned());
     plan.documents.insert(doc_new, rewritten);
 }
 

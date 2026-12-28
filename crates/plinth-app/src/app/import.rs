@@ -9,6 +9,8 @@ use crate::app::App;
 mod desktop;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use desktop::ImportOutcome;
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop::ImportRequest;
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(in crate::app) use desktop::curl_fetch_image;
 
@@ -37,6 +39,9 @@ impl App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            if self.offer_cancel_import() {
+                return;
+            }
             self.pick(crate::app::Pick::Desktop(crate::app::DesktopPick::Import(
                 format,
             )));

@@ -293,6 +293,8 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) importing: bool,
     #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,
     pub(crate) preparing_delete: bool,

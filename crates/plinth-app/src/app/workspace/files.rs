@@ -149,6 +149,8 @@ pub enum DesktopPick {
     ExportPath(crate::app::export::ExportFormat, PathBuf),
     /// Import notes from a file, archive, or folder using the specified importer mode.
     Import(crate::app::import::ImportFormat),
+    /// Choose a parent folder and run a new preflight.
+    ImportTarget(Box<crate::app::import::ImportRequest>),
     /// Choose a destination directory for moving selected files or folders.
     MoveTo(Vec<PathBuf>),
     /// Choose a directory to add to the common folders and sync list.

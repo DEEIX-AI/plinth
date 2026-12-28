@@ -4,10 +4,14 @@
 //! 抽取图片至目标资源目录，按需本地化外链图片，并以非破坏方式写入新的目标目录及 `import-report.md`。
 
 mod feishu;
+mod foundation;
 mod generic;
 mod localize;
 mod notion;
+mod publish;
 mod source;
+mod wiki;
+pub use foundation::{PreparedImport, prepare_import};
 
 pub use localize::{validate_remote_image_url, validate_remote_image_url_with_dns};
 
@@ -93,6 +97,8 @@ pub struct ImportReport {
     pub source_kind: ImportSource,
     /// 最终写入的非破坏性新目录路径。
     pub output_dir: PathBuf,
+    /// 相对于输出目录的报告文件名，已避开正文和附件。
+    pub report_path: String,
     /// 建议导入完成后默认打开的主文档路径（如有）。
     pub entry_document: Option<PathBuf>,
     /// 成功写入的 Markdown 文档数量（不含导入报告本身）。
@@ -115,7 +121,7 @@ impl ImportReport {
         let mut out = String::new();
         let _ = writeln!(out, "# Import Report\n");
         let _ = writeln!(out, "- Source type: `{}`", self.source_kind.as_str());
-        let _ = writeln!(out, "- Output directory: `{}`", self.output_dir.display());
+
         let _ = writeln!(out, "- Documents imported: {}", self.documents_imported);
         let _ = writeln!(out, "- Local assets copied: {}", self.assets_copied);
         let _ = writeln!(
@@ -130,7 +136,14 @@ impl ImportReport {
             self.front_matter_injected
         );
         if let Some(entry) = &self.entry_document {
-            let _ = writeln!(out, "- Entry document: `{}`", entry.display());
+            let _ = writeln!(
+                out,
+                "- Entry document: `{}`",
+                entry
+                    .strip_prefix(&self.output_dir)
+                    .unwrap_or(entry)
+                    .display()
+            );
         }
         if !self.warnings.is_empty() {
             let _ = writeln!(
@@ -152,6 +165,9 @@ pub type ImageFetcher<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 /// 纯数据导入中间产物：待写出的 Markdown 文档、二进制资源与统计计数。
 #[derive(Debug, Default)]
 pub(crate) struct ImportPlan {
+    pub csv_rows: usize,
+    pub wiki_paths: HashSet<String>,
+    pub origins: BTreeMap<String, String>,
     pub documents: BTreeMap<String, String>,
     pub assets: BTreeMap<String, Vec<u8>>,
     pub entry_rel: Option<String>,
@@ -173,64 +189,22 @@ pub fn import_path(
     options: &ImportOptions,
     fetcher: Option<ImageFetcher<'_>>,
 ) -> Result<ImportReport, String> {
-    let tree = source::SourceTree::load(source_path)?;
-    let kind = match options.source {
-        ImportSource::Auto => source::detect_source(&tree),
-        explicit => explicit,
-    };
-
-    let assets_dir = clean_assets_dir(&options.assets_dir);
-    let mut plan = match kind {
-        ImportSource::Notion => notion::convert(&tree, &assets_dir),
-        ImportSource::Feishu => feishu::convert(&tree, &assets_dir),
-        ImportSource::Docx
-        | ImportSource::Html
-        | ImportSource::Epub
-        | ImportSource::Markdown
-        | ImportSource::Auto => generic::convert(&tree, kind, &assets_dir, options),
-    };
-
-    plan.warnings.extend(tree.warnings);
-
-    if plan.documents.is_empty() {
-        return Err("No Markdown, Word, HTML, or EPUB documents found to import.".to_owned());
-    }
-
-    let remote_images_localized = if options.localize_images
-        && let Some(fetcher) = fetcher
-    {
-        localize::localize_remote_images(&mut plan, &assets_dir, fetcher)
-    } else {
-        0
-    };
-
+    let prepared = prepare_import(source_path, dest_dir, options, fetcher)?;
+    // Keep the experimental desktop writer separate until its per-note image
+    // policy can be passed to foundation::prepare_with_assets.
     let target_dir = allocate_non_destructive_dir(dest_dir)?;
-    write_plan(&target_dir, &plan)?;
-
-    let entry_document = plan
+    write_plan(&target_dir, &prepared.plan)?;
+    let mut report = prepared.report;
+    report.entry_document = prepared
+        .plan
         .entry_rel
-        .as_deref()
-        .map(|rel| target_dir.join(rel))
-        .or_else(|| plan.documents.keys().next().map(|rel| target_dir.join(rel)));
-
-    let mut report = ImportReport {
-        source_kind: kind,
-        output_dir: target_dir.clone(),
-        entry_document,
-        documents_imported: plan.documents.len(),
-        assets_copied: plan.assets.len(),
-        remote_images_localized,
-        links_rewritten: plan.links_rewritten,
-        front_matter_injected: plan.front_matter_injected,
-        warnings: plan.warnings,
-    };
-
-    let report_path = target_dir.join("import-report.md");
-    plinth_backend::fs::write(&report_path, report.to_markdown().as_bytes())
-        .map_err(|e| format!("Failed to write import-report.md: {e}"))?;
-    if report.entry_document.is_none() {
-        report.entry_document = Some(report_path);
-    }
+        .as_ref()
+        .or_else(|| prepared.plan.documents.keys().next())
+        .map(|p| target_dir.join(p));
+    report.output_dir = target_dir;
+    let report_path = report.output_dir.join(&report.report_path);
+    plinth_backend::fs::create_new(&report_path, report.to_markdown().as_bytes())
+        .map_err(|e| format!("Failed to write {}: {e}", report.report_path))?;
 
     Ok(report)
 }
@@ -349,7 +323,7 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
 /// 为 `desired`（如 `"assets/image.png"`）在 `used` 中分配唯一不重名路径。
 pub(crate) fn unique_rel_path(desired: &str, used: &mut HashSet<String>) -> String {
     let norm = desired.replace('\\', "/");
-    let lower = norm.to_ascii_lowercase();
+    let lower = foundation::path_key(&norm);
     if used.insert(lower) {
         return norm;
     }
@@ -361,7 +335,7 @@ pub(crate) fn unique_rel_path(desired: &str, used: &mut HashSet<String>) -> Stri
         Some((s, e)) if !s.is_empty() => (s, Some(e)),
         _ => (file, None),
     };
-    for n in 2..10_000 {
+    for n in 2..=used.len() + 2 {
         let candidate_file = match ext {
             Some(ext) => format!("{stem}-{n}.{ext}"),
             None => format!("{stem}-{n}"),
@@ -370,9 +344,9 @@ pub(crate) fn unique_rel_path(desired: &str, used: &mut HashSet<String>) -> Stri
             Some(dir) => format!("{dir}/{candidate_file}"),
             None => candidate_file,
         };
-        if used.insert(candidate.to_ascii_lowercase()) {
+        if used.insert(foundation::path_key(&candidate)) {
             return candidate;
         }
     }
-    norm
+    unreachable!()
 }

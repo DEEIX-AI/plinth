@@ -17,7 +17,7 @@ pub(crate) fn localize_remote_images(
     let mut used_asset_paths: HashSet<String> =
         plan.assets.keys().map(|k| k.to_ascii_lowercase()).collect();
     let mut url_to_asset: HashMap<String, String> = HashMap::new();
-    let mut failed_urls: HashMap<String, String> = HashMap::new();
+    let mut failed_urls = HashSet::new();
     let mut counter = 0usize;
     let mut localized_refs = 0usize;
 
@@ -42,7 +42,7 @@ pub(crate) fn localize_remote_images(
                 let rel = destination(&relative_posix_path(&doc_dir, asset_rel));
                 return Some(format!("![{alt}]({rel})"));
             }
-            if failed_urls.contains_key(url) {
+            if failed_urls.contains(url) {
                 return None;
             }
             match fetcher(url) {
@@ -60,18 +60,18 @@ pub(crate) fn localize_remote_images(
                 }
                 Ok(_) => {
                     let msg = "Downloaded image was empty or exceeded 25 MiB limit.".to_owned();
-                    failed_urls.insert(url.to_owned(), msg.clone());
+                    failed_urls.insert(url.to_owned());
                     plan.warnings.push(ImportWarning {
                         path: doc_rel.clone(),
-                        message: format!("Remote image skipped ({url}): {msg}"),
+                        message: msg,
                     });
                     None
                 }
-                Err(err) => {
-                    failed_urls.insert(url.to_owned(), err.clone());
+                Err(_) => {
+                    failed_urls.insert(url.to_owned());
                     plan.warnings.push(ImportWarning {
                         path: doc_rel.clone(),
-                        message: format!("Failed to download remote image ({url}): {err}"),
+                        message: "Failed to download remote image; original URL retained".into(),
                     });
                     None
                 }
@@ -250,6 +250,7 @@ pub(crate) fn finalize_extracted_document(
         let name = super::sanitize_file_name(super::source::file_name_posix(&media_key));
         let desired_asset = super::source::join_posix(assets_dir, &format!("{stem}-{name}"));
         let asset_rel = unique_rel_path(&desired_asset, used_assets);
+        plan.origins.insert(asset_rel.clone(), old_rel.into());
         plan.assets.insert(asset_rel.clone(), media_bytes.to_vec());
         media_map.insert(media_key, asset_rel);
     }
@@ -275,6 +276,7 @@ pub(crate) fn finalize_extracted_document(
     );
 
     plan.links_rewritten += rewritten.get();
+    plan.origins.insert(doc_rel.clone(), old_rel.into());
     plan.documents.insert(doc_rel, md);
 }
 

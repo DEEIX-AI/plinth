@@ -245,7 +245,8 @@ pub(crate) fn build(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
         out.extend(0x0403_4b50u32.to_le_bytes());
         out.extend([20, 0, 0, 0]);
         out.extend(method.to_le_bytes());
-        out.extend([0; 8]);
+        out.extend([0; 4]);
+        out.extend(write::crc32(content).to_le_bytes());
         out.extend((data.len() as u32).to_le_bytes());
         out.extend((content.len() as u32).to_le_bytes());
         out.extend((name.len() as u16).to_le_bytes());
@@ -256,7 +257,8 @@ pub(crate) fn build(files: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
         central.extend(0x0201_4b50u32.to_le_bytes());
         central.extend([20, 0, 20, 0, 0, 0]);
         central.extend(method.to_le_bytes());
-        central.extend([0; 8]);
+        central.extend([0; 4]);
+        central.extend(write::crc32(content).to_le_bytes());
         central.extend((data.len() as u32).to_le_bytes());
         central.extend((content.len() as u32).to_le_bytes());
         central.extend((name.len() as u16).to_le_bytes());
