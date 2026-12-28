@@ -11,7 +11,7 @@ import { api } from "../distribution/published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { publicKey, signFeed, signedAppcast, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
 import { extractAssetSizes, prepareWebsite, websiteRelease } from "../web/sync.mjs";
-import { createMissing, mirrorRequest, requireMirrorCredentials, verifyMirror } from "../distribution/sync-r2.mjs";
+import { createMissing, mirrorRequest, readMirrorObject, requireMirrorCredentials, verifyMirror } from "../distribution/sync-r2.mjs";
 import { verifyPublished } from "../distribution/verify-published.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -587,4 +587,43 @@ test("mirror authenticates only upstream metadata and rejects redirects", async 
     assert.equal(await request(url, options), options);
   }
   assert.equal(await mirrorRequest("", capture)(api + "/releases", options), options);
+});
+
+test("publisher reads the target bucket and only treats NoSuchKey as absent", t => {
+  const directory = mkdtempSync(join(tmpdir(), "r2-read-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const env = { CLOUDFLARE_ACCOUNT_ID: "a".repeat(32), R2_BUCKET: "example" };
+  const read = run => readMirrorObject({ tag: "v0.1.3", directory }, { name: "SHA256SUMS" }, run, env);
+  const fail = code => () => {
+    throw Object.assign(new Error(code), { stderr: Buffer.from(`An error occurred (${code}) when calling the GetObject operation`) });
+  };
+  assert.equal(read(fail("NoSuchKey")), null);
+  for (const code of ["AccessDenied", "NoSuchBucket", "404", "Timeout"]) assert.throws(() => read(fail(code)));
+  const bytes = read((command, args) => {
+    assert.equal(command, "aws");
+    assert.equal(args[1], "get-object");
+    assert.equal(args[args.indexOf("--bucket") + 1], "example");
+    assert.equal(args[args.indexOf("--key") + 1], "v0.1.3/SHA256SUMS");
+    writeFileSync(args.at(-1), "content");
+  });
+  assert.equal(bytes.toString(), "content");
+});
+
+test("only a confirmed challenge allows a size-checked GitHub fallback during website sync", async t => {
+  const { tag, request, release } = fixture(t, "0.1.0");
+  const check = (marked, wrongSize) => websiteRelease(tag, {
+    checkDownloads: true,
+    request: (url, options) => {
+      if (url.startsWith(MIRROR_BASE)) return new Response(null, {
+        status: 403, headers: marked ? { "cf-mitigated": "challenge" } : {},
+      });
+      const file = release.assets.find(a => a.browser_download_url === url);
+      if (!file) return request(url, options);
+      assert.equal(options.method, "HEAD");
+      return new Response(null, { headers: { "content-length": String(wrongSize ? 0 : file.size) } });
+    },
+  });
+  await assert.rejects(check(false, false), /website download/);
+  await assert.rejects(check(true, true), /GitHub download/);
+  await check(true, false);
 });
