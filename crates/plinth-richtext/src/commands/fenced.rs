@@ -15,7 +15,7 @@ fn fence_quote_depth(rope: &Rope, fenced: &Fenced) -> usize {
 
 /// Opening line indentation belongs to the container, not the code.
 /// An opening fence can also start on the marker line of a list item.
-pub(super) fn fence_margin(rope: &Rope, fenced: &Fenced) -> String {
+pub(crate) fn fence_margin(rope: &Rope, fenced: &Fenced) -> String {
     let line = line_text(rope, fenced.first);
     let opening = enter::parse(&line);
     if opening.marker.is_some() {

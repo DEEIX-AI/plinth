@@ -268,13 +268,12 @@ pub fn plan_copy(
     let (mut start, mut end) = (expanded.start.min(chars), expanded.end.min(chars));
     let line = rope.char_to_line(start);
     let end_line = rope.char_to_line(end);
-    let literal = parsed.is_some_and(|parsed| {
-        let from = rope.char_to_byte(start);
-        let to = rope.char_to_byte(end);
-        leaf_at_or_before(parsed, from).is_some_and(|leaf| {
-            !leaf.prose && !leaf.table && from < leaf.range.end && to <= leaf.range.end
-        })
-    });
+    let from = rope.char_to_byte(start);
+    let to = rope.char_to_byte(end);
+    let literal_leaf = parsed
+        .and_then(|md| leaf_at_or_before(md, from))
+        .filter(|leaf| !leaf.prose && !leaf.table && from < leaf.range.end && to <= leaf.range.end);
+    let literal = literal_leaf.is_some();
 
     let mut copied_run = None;
     if !literal && end_line == line && rope.line(line).len_bytes() <= SCAN_LIMIT {
@@ -312,6 +311,32 @@ pub fn plan_copy(
         .saturating_sub(rope.char_to_byte(start)) as u64;
     if copy_bytes > max_copy_bytes {
         return None;
+    }
+    // 两阶段全选的第一步覆盖完整代码正文。只去掉容器前缀，保留行尾和代码自身的缩进。
+    if let Some(leaf) = literal_leaf
+        && let Some(md) = parsed
+        && let Some(block) = md
+            .ranges
+            .partition_point(|range| range.start <= from)
+            .checked_sub(1)
+        && matches!(
+            md.blocks.get(block),
+            Some(Block::List(..) | Block::Quote(..))
+        )
+        && let Some(fence) = crate::mapping::fenced_lines(rope, leaf.range.clone())
+        && matches!(rope.get_byte(leaf.range.start), Some(b'`' | b'~'))
+        && !fence.content.is_empty()
+        && start == rope.line_to_char(fence.content.start)
+        && end == crate::mapping::line_end(rope, fence.content.end - 1)
+        && let margin = crate::commands::fence_margin(rope, &fence)
+        && !margin.is_empty()
+    {
+        let mut code = String::with_capacity(copy_bytes as usize);
+        for row in rope.slice(start..end).lines() {
+            let row = Cow::<str>::from(row);
+            code.push_str(row.strip_prefix(&margin).unwrap_or(&row));
+        }
+        return Some(CopyPayload::Plain(code));
     }
     let source = rope.slice(start..end).to_string();
     if markdown || literal || source.len() > HTML_BUDGET {

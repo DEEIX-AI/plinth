@@ -262,3 +262,73 @@ fn pasted_screenshot_survives_undo_redo_and_reopen() {
     assert_eq!(fs::read(&shared).unwrap(), original);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn heading_list_and_quote_round_trips() {
+    for eol in ["\n", "\r\n"] {
+        let source =
+            "## 请在这里拆分标题\n\n- 列表\n  - 子项\n- [x] 已完成\n\n> 引用".replace('\n', eol);
+        let (mut app, dir) = live_doc("md-return-structure", &source);
+        for (needle, second) in [
+            ("这里", NamedKey::Backspace),
+            ("子项", NamedKey::Enter),
+            ("子项", NamedKey::Backspace),
+            ("引用", NamedKey::Enter),
+        ] {
+            put_caret(&mut app, needle, true);
+            named_key(&mut app, NamedKey::Enter);
+            settle(&mut app);
+            let first = doc_text(&app);
+            let (before, after) = match (needle, second) {
+                ("这里", _) => ("这里\n\n|拆分", "这里|拆分"),
+                ("子项", NamedKey::Enter) => ("子项\n  - |", "子项\n\n  |"),
+                ("子项", _) => ("子项\n  - |", "子项\n\n    |"),
+                _ => ("引用\n>\n> |", "引用\n\n|"),
+            };
+            assert!(with_caret(&app).contains(&before.replace('\n', eol)));
+            named_key(&mut app, second);
+            settle(&mut app);
+            assert!(with_caret(&app).contains(&after.replace('\n', eol)));
+            assert!(doc_text(&app).contains("- [x] 已完成"));
+            if needle == "这里" {
+                assert_eq!(doc_text(&app), source);
+            }
+            undo(&mut app, &first);
+            undo(&mut app, &source);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn list_fence_copy_preserves_only_relative_indent() {
+    for eol in ["\n", "\r\n"] {
+        let source = "- 示例\n\n  ```text\n  line_1\n      line_2_indented\n  ```\n\n末段。\n"
+            .replace('\n', eol);
+        let (mut app, dir) = live_doc("md-list-code-selection", &source);
+        put_caret(&mut app, "line_1", false);
+        named_key(&mut app, NamedKey::Tab);
+        replay::Action::Outdent.apply(&mut app);
+        assert_eq!(doc_text(&app), source);
+        put_caret(&mut app, "line_2_indented", true);
+        named_key(&mut app, NamedKey::Enter);
+        assert_eq!(
+            doc_text(&app),
+            source.replace("indented", &format!("indented{eol}      "))
+        );
+        undo(&mut app, &source);
+        put_caret(&mut app, "line_2", true);
+        assert!(app.run_action(Action::SelectAll));
+        named_key(&mut app, NamedKey::Tab);
+        replay::Action::Outdent.apply(&mut app);
+        assert_eq!(doc_text(&app), source);
+        put_caret(&mut app, "line_2", true);
+        for expected in [format!("line_1{eol}    line_2_indented"), source] {
+            assert!(app.run_action(Action::SelectAll));
+            assert!(app.run_action(Action::Copy));
+            let copied = app.clipboard.copied.as_ref().unwrap();
+            assert_eq!(pasteboard_text("public.utf8-plain-text", copied), expected);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
