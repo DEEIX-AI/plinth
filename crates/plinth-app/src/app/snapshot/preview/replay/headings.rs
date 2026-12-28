@@ -44,6 +44,12 @@ fn hand_typed_heading_stays_at_body_size_through_composition() {
         draft(&mut app, &marks, h);
         app.on_ime(Ime::Preedit("wen".into(), Some((3, 3))));
         draft(&mut app, &format!("{marks} wen"), h);
+        let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+        let head = app.live_caret_source().unwrap();
+        assert!(layout.has_preedit(), "标题草稿已排入组字，不能再叠画");
+        let (x0, y0, _) = layout.preedit_point(head, 0).unwrap();
+        let (x1, y1, _) = layout.preedit_point(head, 3).unwrap();
+        assert!(x1 > x0 + 2. && (y0 - y1).abs() < 1.);
         app.on_ime(Ime::Preedit(String::new(), None));
         draft(&mut app, &marks, h);
         Commit("标题").apply(&mut app);

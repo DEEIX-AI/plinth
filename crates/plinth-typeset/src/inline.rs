@@ -1437,6 +1437,9 @@ impl Cx<'_, '_> {
         while i < atoms.len() {
             let run = atoms[i].run;
             let st = runs[run];
+            // 标题草稿等临时段落直接带有组字片段，可能没有 Raw 输入。
+            // 标记本次实际排出的文字，避免窗口再在上面画一次拼音。
+            self.preedit |= st.flags & Style::PREEDIT != 0;
             let canonical_row_size = row_size.max(st.size);
             let group = out.len();
             let start = *pen;
