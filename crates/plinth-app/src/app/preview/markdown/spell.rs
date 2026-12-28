@@ -46,7 +46,7 @@ impl App {
                     plinth_richtext::DecorationId(super::decorations::SPELL_DECO_BASE + idx as u64),
                     DecorationLayer::SpellCheck,
                     plinth_richtext::ByteOffset::range(i.start_byte..i.end_byte),
-                    style.clone(),
+                    style,
                 )
             })
             .collect();
