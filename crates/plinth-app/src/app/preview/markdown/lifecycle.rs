@@ -67,6 +67,7 @@ impl App {
         }
         let md = &mut self.preview.markdown;
         md.editing.leave();
+        md.preview_follow = None;
         md.session.live.reset_doc();
         self.cancel_document_composition();
     }
@@ -87,6 +88,17 @@ impl App {
     pub(in crate::app) fn with_markdown_key(&mut self, handle: impl FnOnce(&mut Self)) {
         if self.preview.markdown.editing.key_origin.is_some() {
             return handle(self);
+        }
+        // 下一键也许只收起选择（例如在整线高亮时按 Esc），不会产生编辑计划。
+        // 在改变选区前兑现上一次不能合并的跟随，连打普通文字仍然共用最后一帧。
+        if self
+            .preview
+            .markdown
+            .preview_follow
+            .as_ref()
+            .is_some_and(|p| p.from != super::FollowFrom::Typing)
+        {
+            self.prepare_previous_follow();
         }
         self.preview.markdown.editing.key_origin = self.markdown_point();
         handle(self);
@@ -115,24 +127,43 @@ impl App {
                 .live
                 .begin_key_selection(doc.id, doc.revision, reveal);
         }
-        self.finish_markdown_navigation(Some(point));
+        if self.finish_movement(Some(point)) {
+            self.record_follow(super::FollowFrom::Command);
+        }
+    }
+
+    fn record_follow(&mut self, from: super::FollowFrom) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        self.preview.markdown.preview_follow = Some(super::PreviewFollow {
+            document: doc.id,
+            revision: doc.revision,
+            head: plinth_richtext::CharOffset(doc.selection.head),
+            from,
+            provisional: None,
+        });
     }
 
     /// Navigation has no text transaction. Seal typing only after a real
     /// crossing, without updating the saved version or adding an undo entry.
     pub(in crate::app) fn finish_markdown_navigation(&mut self, before: Option<Point>) {
+        self.finish_movement(before);
+    }
+
+    fn finish_movement(&mut self, before: Option<Point>) -> bool {
         if self.preview.markdown.editing.key_origin.is_some() {
-            return;
+            return false;
         }
-        let Some(before) = before else { return };
+        let Some(before) = before else { return false };
         let Some(now) = self.markdown_point() else {
-            return;
+            return false;
         };
         let Some(doc) = self.editor.active_mut() else {
-            return;
+            return false;
         };
         let Some(text) = doc.text().rope() else {
-            return;
+            return false;
         };
         match before.change_to(&now, text) {
             Change::LeaveLine => {
@@ -148,7 +179,7 @@ impl App {
                     *head = now.selection.head;
                 }
             }
-            Change::Unchanged | Change::Content | Change::SwitchDocument => return,
+            Change::Unchanged | Change::Content | Change::SwitchDocument => return false,
         }
         #[cfg(test)]
         {
@@ -168,6 +199,7 @@ impl App {
             .revisit
             .invalidate_selection(now);
         self.confirm_heading_if_left();
+        true
     }
 }
 
@@ -185,6 +217,7 @@ pub(super) enum Generated {
 /// nested adapters get an opportunity to promote a draft.
 pub(in crate::app) struct BeforeCommit {
     point: Point,
+    follow: super::FollowFrom,
     heading: Option<HeadingDraft>,
     task: bool,
     generated: Generated,
@@ -229,12 +262,28 @@ impl App {
     /// A planned edit (None) can extend a heading, but never invents a
     /// handwritten marker. Undo observes the actual history edge afterwards.
     pub(in crate::app) fn before_markdown_commit(
-        &self,
+        &mut self,
         command: Option<&Command>,
     ) -> Option<BeforeCommit> {
         let point = self.markdown_point()?;
+        let follow = if self.scroll.keyed
+            && point.selection.is_empty()
+            && matches!(command, Some(Command::Insert(text)) if !text.is_empty() && !text.contains(['\r','\n']))
+        {
+            super::FollowFrom::Typing
+        } else {
+            super::FollowFrom::input(self.scroll.keyed)
+        };
+        // 选区可能马上被覆盖，刚换出的空行可能变成更矮的分隔线。
+        // 只有连续的行内键入共用最后一次跟随，中途不强制排版。
+        if let Some(previous) = &self.preview.markdown.preview_follow
+            && (previous.from != super::FollowFrom::Typing || follow != super::FollowFrom::Typing)
+        {
+            self.prepare_previous_follow();
+        }
         Some(BeforeCommit {
             point,
+            follow,
             heading: self.heading_before_edit(command),
             generated: Generated::None,
             task: command.is_some_and(|cmd| self.may_edit_task(cmd)),
@@ -249,7 +298,7 @@ impl App {
         })
     }
 
-    pub(super) fn before_markdown_plan(&self, generated: Generated) -> Option<BeforeCommit> {
+    pub(super) fn before_markdown_plan(&mut self, generated: Generated) -> Option<BeforeCommit> {
         Some(BeforeCommit {
             generated,
             ..self.before_markdown_commit(None)?
@@ -276,13 +325,7 @@ impl App {
         {
             self.preview.markdown.editing.settlements.commits += 1;
         }
-        self.preview.markdown.preview_follow = Some(super::PreviewFollow {
-            document: now.document,
-            revision: now.revision,
-            head: plinth_richtext::CharOffset(now.selection.head),
-            keyed: self.scroll.keyed,
-            provisional: None,
-        });
+        self.record_follow(before.follow);
         if before.history != HistoryStep::Edit
             && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
         {

@@ -46,22 +46,23 @@ fn assert_selected(app: &App, prefix: &str) {
 fn assert_feedback(app: &App, prefix: &str) {
     let md = &app.preview.markdown;
     let laid = md.session.layout.as_ref().unwrap();
-    let top = if app.selected_rule_gap().is_some() {
+    let y = if app.selected_rule_gap().is_some() {
         let before = prefix.trim_end_matches(['\n', '\r']).len();
         let after = prefix.len() + (prefix.len() - before);
         let (_, y, h) = laid.caret_point(before).unwrap();
         let (_, below, _) = laid.caret_point(after).unwrap();
         assert!(below - y - h >= 4.);
-        (y + h + below) * 0.5
+        let top = md.area.y - md.scroll() + y + h;
+        let bottom = md.area.y - md.scroll() + below;
+        (top + bottom) * 0.5
     } else {
         let i = laid.block_at_source(prefix.len()).unwrap();
         assert_eq!(laid.block_range(i).unwrap().start, prefix.len());
-        laid.top(i)
+        laid.origin_y(md.area.y, md.scroll()) + laid.top(i)
     };
     let renderer = app.frame.renderer.as_ref().unwrap();
     let image = renderer.image().unwrap();
     let scale = renderer.scale_factor();
-    let y = laid.origin_y(md.area.y, md.scroll()) + top;
     let color = app.palette.accent;
     let channel = |v: f32| (v * 255.).round() as u32;
     let rgb = channel(color.r) << 16 | channel(color.g) << 8 | channel(color.b);
@@ -653,4 +654,36 @@ fn rule_revisit_shared_gap_cannot_follow_a_tab_switch() {
     assert!(app.selected_rule_gap().is_none());
     drop(held);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn rule_revisit_scrolls_the_highlight_into_view_before_the_next_key() {
+    let prefix = "上文\n\n".repeat(32) + "前文\n\n";
+    let note = format!("{prefix}---\n\n后文{}", "\n\n结尾".repeat(12));
+    let (mut app, dir) = live_editing_doc("md-long-rule", &note, "前文", setup);
+    // 滚回页首后，下一次明确的按键须带出真实的整线高亮。
+    app.scroll_markdown_to(0.);
+    DOWN.apply(&mut app);
+    assert_live_settled(&mut app);
+    assert_selected(&app, &prefix);
+    let md = &app.preview.markdown;
+    let laid = md.session.layout.as_ref().unwrap();
+    let line = laid.block_at_source(prefix.len()).unwrap();
+    let highlight = laid.origin_y(0., md.scroll()) + laid.top(line);
+    assert!(
+        (2.0..=md.area.h - 3.).contains(&highlight),
+        "选中的分隔线中心 {highlight}，可见高度 {}",
+        md.area.h
+    );
+    assert_feedback(&app, &prefix);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    for back in [UP, ExtendUp] {
+        let before = run(&note, "前文", &[DOWN], Schedule::Frame);
+        let result = compare("回访分隔线后返回上一段", &note, "前文", &[DOWN, back]);
+        assert!(result.evidence[0].rule_selected());
+        assert!(!result.evidence[1].rule_selected());
+        assert_eq!(result.states[1].text.to_string(), note);
+        assert!((result.view.scroll_y() - before.view.scroll_y()).abs() < 0.5);
+    }
 }

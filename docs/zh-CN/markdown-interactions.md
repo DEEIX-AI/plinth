@@ -2,7 +2,7 @@
 
 在 Plinth 的可编辑 Markdown 预览中复现。每一节解释一个动作，也给出会迫使它走另一条路的条件。图里的箭头是可以复现的操作。只有当前原文推不出的经历，才需要写进会话。图中出现一个框，并不意味着 Rust 里要增加一个字段。
 
-**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO 和 TRACE。其余按动作查阅。
+**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO、VIEW、FOLLOW 和 TRACE。其余按动作查阅。
 
 - `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
 - 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。在仓库根目录用 `cargo xtask markdown --topics` 查编号，用 `cargo xtask markdown --topic HR HRKEY` 只测选中的两张图。`cargo xtask markdown --quick` 核对并执行全部图谱用例和相关回放。详见[写作回归](markdown-editing-regressions.md)。
@@ -874,14 +874,14 @@ flowchart TD
 ```mermaid
 stateDiagram-v2
     state "当前阅读位置" as Reading
-    state "输入处临时可见" as Provisional
+    state "临时排版，保留跟随目标" as Provisional
     state "按真实行高核对落点" as Check
-    state "光标可见" as Visible
-    state "等待显示本次输入" as Queued
-    Reading --> Queued : 已提交，记住落点与输入方式
+    state "编辑位置可见" as Visible
+    state "等待显示本次操作" as Queued
+    Reading --> Queued : 输入或键盘移动，记住目标
     Queued --> Reading : 首帧前主动滚动
     Queued --> Provisional : 显示时仍在解析
-    Queued --> Check : 已有完整排版，或退回前能核对
+    Queued --> Check : 已有排版，或覆盖前能核对
     Visible --> Queued : 再次输入
     Provisional --> Provisional : 再显示一帧，仍不保存估高
     Provisional --> Reading : 主动滚动，取消自动跟随
@@ -905,6 +905,38 @@ stateDiagram-v2
 | 菜单粘贴四行，紧接着按 ↑ | 落点回到第三行，滚动边距按粘贴时的输入方式计算 | `a_keyboard_move_after_menu_paste_keeps_the_paste_margin` |
 | 表格末格按 Tab 新建行后立即按 Shift+Tab | 回到上一行，不删除新行，不重复挪动页面 | `moving_back_from_a_new_table_row_keeps_the_origin_visible` |
 | 回车后还没画出第一帧就主动滚开，再输入一个字 | 等到解析完成仍停在手动位置，下一次输入才重新跟随 | `manual_scroll_after_input_wins_even_before_the_first_frame` |
+
+## FOLLOW 跨段选取后立刻覆盖
+
+在长文底部按 Shift+↓ 选中下一段，再打一个字。慢按时，能看到选区先向下延伸。连按时，选区可能来不及显示就被替换。只要能核对当时的排版，两次操作最后应该停在同一个地方。主动滚轮滚开属于另一种意图，见 VIEW。
+
+```mermaid
+flowchart TD
+    Move[键盘移动或扩选] --> Target{这次看哪里？}
+    Target -->|正在组字| Text[当前文字落点]
+    Target -->|整条分隔线| Rule[高亮线的中心]
+    Target -->|普通选区| Text
+    Text --> Ready{排版已核对？}
+    Rule --> Ready
+    Ready -->|还没看清| Wait[暂留目标，不保存估高]
+    Wait -->|解析追平| Ready
+    Ready -->|是| Reveal[让目标可见，保留边距]
+    Reveal --> Next[覆盖、换段或撤销]
+    Next --> Shown{新落点仍可见？}
+    Shown -->|是| Stay[保持阅读位置]
+    Shown -->|否| Scroll[补足缺少的距离]
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 页尾按 Shift+↓，接着输入、确认中文或粘贴 | 活动端经过整段换行到下一段，覆盖后页面不跳回。LF 和 CRLF 的原文分别核对 | `replacing_a_selection_at_the_bottom_keeps_the_moving_end_in_view` |
+| 在分隔线前一段按 ↓，再按 ↑ 或 Shift+↑ | 整条线在视口内，两端都有高亮。返回上一段后，原文不变，视口保持在这里 | `rule_revisit_scrolls_the_highlight_into_view_before_the_next_key` |
+| 选中横线前的两个换行，用星号包住，接着按减号 | 临时帧还定位不到活动端时，不能丢掉跟随。下一键只替换换行，外侧星号留下 | `wrapping_a_paragraph_gap_reveals_the_new_selection_even_after_a_stale_paint` |
+| 粘贴两行后向前删除，再退到星号开头，输入井号 | 独占行首的星号改变列表归属，输入井号后暂时生成的列表消失。页面不跟着回弹 | `closing_an_empty_list_after_a_multi_line_paste_keeps_the_last_row_visible` |
+| 打一个字后下移一段，立刻撤销 | 原文和光标回到输入前，视口保留刚才移到下一段时的高度 | `undo_after_moving_down_retains_the_destination_margin` |
+| 回车后直接粘贴分隔线 | 新空行变矮，仍能看到它，页面不来回抬落 | `pasting_a_rule_does_not_forget_the_new_empty_line_height` |
+| 选中横线后紧接着按 Esc、左键或右键 | 回到原文左侧或右侧，沿用上一键为高亮保留的边距，不依赖中途显示 | `leaving_an_unpainted_rule_selection_keeps_the_last_visible_margin` |
+| 光标不在首屏，连续输入数字、中文和英文 | 按键间未强制把页面拉走，下一帧一次定位到最后一个字 | `consecutive_text_input_can_wait_for_a_single_frame` |
 
 ## LONG 长文、局部解析和失效边界
 
@@ -956,6 +988,7 @@ flowchart TD
 | 中文旧项之后写空任务 | 用字节位置识别待确认区间 | `input_trace_uses_source_bytes_for_a_task_after_chinese_prose` |
 | 负号、旧横线、缩进代码和属性中的短横线 | 不把单个减号当横线，候选也不授予删除权限 | `input_trace_only_calls_a_complete_marker_a_handwritten_rule` |
 | 让同一组合经历逐键绘制、连打和解析延迟 | 比较每步原文和选区，末尾重建布局。用 `cargo xtask markdown --replay 233729 20 16` 看其中一组 | `generated_edit_paths` |
+| 让长文、跨行选取和组合字符经历五种时序 | 用 view 和 unicode 两套样本复现。复现命令保留场景名，旧编号含义不变 | `generated_view_and_unicode_paths` |
 
 ### 怎样改这份图谱
 

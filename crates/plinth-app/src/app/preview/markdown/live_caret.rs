@@ -295,12 +295,20 @@ impl App {
         }
     }
 
-    /// 撤销和重做也能从菜单触发，可能没有经过实时按键的结构准备。
-    pub(in crate::app) fn prepare_history_origin(&mut self) {
-        if self.preview.markdown.preview_follow.is_some() {
+    /// 菜单、输入法与连续编辑也可能覆盖上一笔落点。只核对能在命令预算
+    /// 内取得的结构，不等待后台任务，不将未核对的估高写入滚动位置。
+    pub(in crate::app) fn prepare_previous_follow(&mut self) {
+        let md = &self.preview.markdown;
+        let Some(pending) = &md.preview_follow else {
+            return;
+        };
+        let Some(doc) = self.editor.active().filter(|d| pending.matches(d)) else {
+            return;
+        };
+        if !md.is_checked(doc) {
             self.prepare_markdown_command();
-            self.prepare_return_origin();
         }
+        self.prepare_return_origin();
     }
 
     /// 上一笔输入可能刚越过屏幕下沿，下一键已要求从那里往回走。先用经核对的
@@ -550,6 +558,24 @@ impl App {
         live.advance_followed(Some((doc.id, source, doc.revision)));
     }
 
+    /// 跟随正在编辑的对象。返回相对预览顶部（含上留白）的纵坐标和高度。
+    fn follow_bounds(&self, laid: &super::laid::Laid, source: usize) -> Option<(f32, f32)> {
+        if self.virtual_tail_active() {
+            let (_, y, h) = Self::virtual_tail_caret_point(laid);
+            return Some((y, h));
+        }
+        if self.preedit_at(crate::app::Focus::Editor).is_empty()
+            && let Some(center) = self.selected_rule_y(laid)
+        {
+            // 导航可能为找邻行临时量出原文。仍跟随高亮，与可见帧一致。
+            let h = laid.body_line_height();
+            return Some((center - h * 0.5, h));
+        }
+        let (_, y, h) =
+            laid.caret_point_with_affinity(source, self.live_upstream() == Some(source))?;
+        Some((y, h))
+    }
+
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
     pub(crate) fn follow_live_caret(&mut self, drawer_changed: bool) {
@@ -580,31 +606,24 @@ impl App {
         if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
-        let virtual_tail = self.virtual_tail_active();
-        let upstream = self.live_upstream() == Some(source);
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
-        let Some((_, y, h)) = (if virtual_tail {
-            Some(Self::virtual_tail_caret_point(laid))
-        } else {
-            laid.caret_point_with_affinity(source, upstream)
-        }) else {
-            return;
-        };
-        let keyed = pending.map_or(self.scroll.keyed, |p| p.keyed) && !below;
-        let typewriter = self.markdown_typewriter();
-        let action = plinth_richtext::follow_caret_scroll(
-            y,
-            h,
-            self.preview.markdown.scroll(),
-            self.preview.markdown.area.h,
-            typewriter,
-            keyed,
-        );
-        if !laid.has_source_rows() {
-            // 临时画面也要看得到正在输入的字。即使估算位置还在屏幕内，
-            // 也要等行高确定后再判断一次。不要启动跨帧动画或改写阅读进度。
+        let from = pending.map_or_else(|| super::FollowFrom::input(self.scroll.keyed), |p| p.from);
+        let keyed = from != super::FollowFrom::Other && !below;
+        let action = self.follow_bounds(laid, source).and_then(|(y, h)| {
+            plinth_richtext::follow_caret_scroll(
+                y,
+                h,
+                self.preview.markdown.scroll(),
+                self.preview.markdown.area.h,
+                self.markdown_typewriter(),
+                keyed,
+            )
+        });
+        if !laid.has_source_rows() || laid.pending() {
+            // 估高时可能找不到刚刚出现的选区末端。即使暂时没有文字光标或
+            // 无需滚动，也要等本次排版完成后再跟随一次，不写入阅读进度。
             let md = &mut self.preview.markdown;
             let offset = match action {
                 Some(
@@ -617,7 +636,7 @@ impl App {
                 document: doc.id,
                 revision: doc.revision,
                 head: plinth_richtext::CharOffset(doc.selection.head),
-                keyed,
+                from,
                 provisional: Some(offset.clamp(0.0, md.max_scroll())),
             });
             return;

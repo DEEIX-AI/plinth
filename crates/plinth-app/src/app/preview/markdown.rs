@@ -97,13 +97,28 @@ pub(crate) struct MarkdownVersion {
     parse_serial: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FollowFrom {
+    /// 原选区为空的行内输入。连续输入可以合并跟随。
+    Typing,
+    /// 跨行、选取、替换、历史等需保留键盘边距的操作。
+    Command,
+    Other,
+}
+
+impl FollowFrom {
+    fn input(keyed: bool) -> Self {
+        if keyed { Self::Command } else { Self::Other }
+    }
+}
+
 /// 最近一次尚未完成的光标跟随。提交时记下输入方式，不能用下一键推断
 /// 上一笔输入该留的边距。只有已显示估算帧才带有临时位置。
 struct PreviewFollow {
     document: DocumentId,
     revision: u64,
     head: plinth_richtext::CharOffset,
-    keyed: bool,
+    from: FollowFrom,
     provisional: Option<f32>,
 }
 

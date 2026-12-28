@@ -75,6 +75,117 @@ const KEYS: &[Action] = &[
     Clipboard("---"),
 ];
 
+// 给其他输入族单独的序列，保留原有种子、编号和缩短后的复现命令。
+const UNICODE: &[(&str, &str)] = &[
+    ("甲👩🏽‍💻乙\n\n尾", "甲"),
+    ("👩‍👩‍👦‍👦 和 😀\n\n后文", "👩‍👩‍👦‍👦"),
+    ("# 台北🇨🇳🇯🇵\n\n下一段", "台北🇨🇳"),
+    ("前文 e\u{301}cole **粗**", "e\u{301}"),
+    ("前\n\n- [ ] 👨🏻‍🎓学业\n- [x] 完成", "- [ ] "),
+    ("> 1. 印度 नमस्ते\n> 2. 后项", "नमस्ते"),
+    ("中文、مَرْحَبًا بالعالم 与 **عربي**", "مَرْحَبًا"),
+    ("甲 [旅程✈️](記事.md) 乙", "旅程✈️"),
+    ("甲 ![👍🏼](a.png) 乙", "甲 "),
+    ("| 名 | 值 |\n| --- | --- |\n| 旗 | 🇵🇹 |\n\n后", "🇵🇹"),
+    ("~~~txt\n⭐️ ご\n~~~\n\n后", "⭐️"),
+    ("> - 编号1️⃣\n>   - 다음", "1️⃣"),
+    ("前\n\n---\n\n🧑🏾‍🚀后", "🧑🏾‍🚀后"),
+    ("“前”　**粗体** 「 」", "前”"),
+    ("首段\n\n中间 👋🏿\n\n最后一段", "中间 "),
+    ("# 标题\n\n- 🏳️‍🌈\n  - 𠀋\n- 结尾", "𠀋"),
+];
+
+const SELECTIONS: &[Action] = &[
+    ExtendRight,
+    ExtendUp,
+    ExtendDown,
+    ExtendLeft,
+    ExtendRight,
+    ExtendDown,
+    Key(K::ArrowUp),
+    Key(K::ArrowDown),
+    Undo,
+    Redo,
+    CancelComposition,
+];
+
+const MULTILINGUAL: &[Action] = &[
+    Commit("你"),
+    Commit("好"),
+    Commit("，"),
+    Commit("💡"),
+    Clipboard("👨🏿‍💻"),
+    Clipboard("е\u{301}"),
+    Clipboard("🌈\nνέος"),
+    Clipboard("👨‍👩‍👦‍👦"),
+    Clipboard("【】"),
+    Clipboard("✈️"),
+];
+
+#[derive(Clone, Copy)]
+enum Profile {
+    Original,
+    View,
+    Unicode,
+}
+
+impl Profile {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Original => "",
+            Self::View => "view ",
+            Self::Unicode => "unicode ",
+        }
+    }
+
+    fn initial(self, index: usize) -> (String, &'static str) {
+        let samples = match self {
+            Self::Original | Self::View => INITIAL,
+            Self::Unicode => UNICODE,
+        };
+        let (text, anchor) = samples[index % samples.len()];
+        if !matches!(self, Self::View) {
+            return (text.to_owned(), anchor);
+        }
+        // 保持元数据位于文首。其他样本轮流靠近视口底边、远离首屏或接近文尾。
+        let section = "滚动参照。上下移动后继续输入。\n\n";
+        let round = index / samples.len();
+        let before = if text.starts_with("---\nname:") {
+            0
+        } else {
+            [12, 18, 25, 32][(index % samples.len() + round) % 4]
+        };
+        let after = if before > 0 && (index % 3 + round % 3).is_multiple_of(3) {
+            0
+        } else {
+            14
+        };
+        let mut note = section.repeat(before);
+        note.push_str(text);
+        if after > 0 {
+            note.push_str("\n\n");
+            note.push_str(&section.repeat(after));
+        }
+        (note, anchor)
+    }
+
+    fn action(self, choice: usize) -> Action {
+        let extra = match self {
+            Self::Original => return KEYS[choice % KEYS.len()],
+            Self::View => &[][..],
+            Self::Unicode => MULTILINGUAL,
+        };
+        let i = choice % (KEYS.len() + SELECTIONS.len() + extra.len());
+        if i < KEYS.len() {
+            KEYS[i]
+        } else if i < KEYS.len() + SELECTIONS.len() {
+            SELECTIONS[i - KEYS.len()]
+        } else {
+            extra[i - KEYS.len() - SELECTIONS.len()]
+        }
+    }
+}
+
 fn pick(state: &mut u64) -> usize {
     *state = state
         .wrapping_mul(6_364_136_223_846_793_005)
@@ -82,9 +193,9 @@ fn pick(state: &mut u64) -> usize {
     (*state >> 32) as usize
 }
 
-fn trace(seed: u64, index: usize, keys: usize, verbose: bool) {
+fn trace(profile: Profile, seed: u64, index: usize, keys: usize, verbose: bool) {
     let mut state = seed.wrapping_add((index as u64).wrapping_mul(1_073_932_097));
-    let (source, anchor) = INITIAL[index % INITIAL.len()];
+    let (source, anchor) = profile.initial(index);
     let eol = if pick(&mut state).is_multiple_of(2) {
         "\n"
     } else {
@@ -93,9 +204,12 @@ fn trace(seed: u64, index: usize, keys: usize, verbose: bool) {
     let source = source.replace('\n', eol);
     let anchor = anchor.replace('\n', eol);
     let actions: Vec<_> = (0..keys)
-        .map(|_| KEYS[pick(&mut state) % KEYS.len()])
+        .map(|_| profile.action(pick(&mut state)))
         .collect();
-    let name = format!("cargo xtask markdown --replay {seed} {index} {keys}");
+    let name = format!(
+        "cargo xtask markdown --replay {}{seed} {index} {keys}",
+        profile.prefix()
+    );
     let result = std::panic::catch_unwind(|| compare(&name, &source, &anchor, &actions));
     let replay = match result {
         Ok(replay) => replay,
@@ -145,10 +259,16 @@ fn generated_edit_paths() {
         .unwrap()
         .parse::<usize>()
         .expect("组数必须是正整数");
+    let profile = match parts.next() {
+        None => Profile::Original,
+        Some("view") => Profile::View,
+        Some("unicode") => Profile::Unicode,
+        Some(other) => panic!("未知场景 {other}"),
+    };
     assert!(parts.next().is_none() && (1..=512).contains(&keys) && count > 0);
     let end = first.checked_add(count).expect("末尾编号越界");
     for i in first..end {
-        trace(seed, i, keys, count == 1);
+        trace(profile, seed, i, keys, count == 1);
         if (i - first + 1).is_multiple_of(100) {
             eprintln!("已核对 {} / {count} 组", i - first + 1);
         }
@@ -156,4 +276,13 @@ fn generated_edit_paths() {
     println!(
         "逐键绘制、连续输入、延迟解析、等待时绘制、交替停顿一致，共 {count} 组，每组 {keys} 步。"
     );
+}
+
+#[test]
+fn generated_view_and_unicode_paths() {
+    for (profile, samples) in [(Profile::View, INITIAL), (Profile::Unicode, UNICODE)] {
+        for i in 0..samples.len() {
+            trace(profile, 233729, i, 16, false);
+        }
+    }
 }

@@ -6,12 +6,12 @@
 
 ## 快速复现
 
-想查一条规则可以先用 `--topics` 看编号和用例数。`--topic` 接受一个或多个编号，不区分大小写，合并后每个用例只跑一次。只查按键重访、覆盖和撤销时，选 `HR HRKEY UNDO`。排查滚动和行间跳动时，选 `VIEW NAV FRAME`。命令会列出完整测试名，拒绝未知编号、歧义、被忽略的用例和漏跑。修改共享逻辑后再跑 `--quick`。
+想查一条规则可以先用 `--topics` 看编号和用例数。`--topic` 接受一个或多个编号，不区分大小写，合并后每个用例只跑一次。只查按键重访、覆盖和撤销时，选 `HR HRKEY UNDO`。排查滚动和行间跳动时，选 `VIEW FOLLOW NAV FRAME`。命令会列出完整测试名，拒绝未知编号、歧义、被忽略的用例和漏跑。修改共享逻辑后再跑 `--quick`。
 
 ```sh
 cargo xtask markdown --topics
 cargo xtask markdown --topic HR HRKEY UNDO
-cargo xtask markdown --topic VIEW NAV FRAME
+cargo xtask markdown --topic VIEW FOLLOW NAV FRAME
 cargo xtask markdown --quick
 cargo test --locked -p plinth-app --lib preview::replay::headings:: -- --nocapture
 cargo test --locked -p plinth-app --lib preview::replay::containers::quote_depth_and_siblings_survive_replacing_an_empty_item -- --nocapture
@@ -54,7 +54,10 @@ python3 -B xtask/scripts/test-markdown-editor.py
 运行 `cargo xtask markdown --replay 233729 20 16`。初稿里有一个表格，最后三步是向左选一个字符、用星号包住它、按右方括号。旧实现会在解析较慢时连同两侧星号一起替换。这里先核对五种时序是否一致，单元格应该保留星号的独立预期写在 `replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers` 里。
 
 - 数字依次是种子、从零开始的场景编号、每组操作数（1 到 512）。可再加组数。`cargo xtask markdown --replay 233729 0 16 2100` 从 0 连跑到 2099。单组按步骤打印初稿、动作、原文、选区锚点和活动端、修订、撤销位置及相关的编辑经历，均为合成样例。例如“任务已确认”描述历史，“任务可退回普通项”还要求此刻光标恰好在标记后。
-- [生成器](../../crates/plinth-app/src/app/snapshot/preview/replay/paths.rs) 的样例顺序和按键表会影响编号。保留原分支提交和失败命令。快检默认按 30 份初稿各走一组。这里的延迟通过控制应用层解析队列模拟，不测系统输入法或硬件延迟。
+- [生成器](../../crates/plinth-app/src/app/snapshot/preview/replay/paths.rs) 的样例顺序和按键表会影响编号。保留原分支提交和失败命令。省略场景名时保留原来的 30 份初稿和编号。快检还会跑下面两类，共 76 组，每组 16 步。延迟通过控制应用层解析队列模拟，不测系统输入法或硬件延迟。
+- `cargo xtask markdown --replay view 233729 0 16 30` 给同样的场景加前后文，在不同滚动位置跨行选取、撤销、重做。开头的元数据仍在文首。对照光标、正文和滚动是否一起稳定。
+- `cargo xtask markdown --replay unicode 233729 0 16 16` 从 16 份混合文字开始，包含组合音标、肤色、家庭表情、国旗、中英混排和双向文字。两组都可能先预编辑再停用、启用输入法，检查不提交文字时下一键的行为。相同操作在五种时序下一致，仍需用有独立答案的短例判断一个表情该选多长，也需要在实机看字体和方向。
+- 用 `cargo xtask markdown --replay view 233729 3 16` 可以复查长文中的横线。旧版方向键选中后，能在原文中找到完整选区，画面却可能根本看不到横线。现在滚动和绘制共用高亮位置，测试独立从排版块顶和窗口边距换算位置，再核对两端颜色。另一个曾失败的短例是从上一段结尾按 Shift+↓、`*`。只有临时帧时可能还找不到刚出现的选区末端，解析追平后仍要让它可见。
 - [失败诊断](../../crates/plinth-app/src/app/snapshot/preview/replay/checks.rs) 先报告第一处偏差，再尝试缩短操作。逐键失败保留相同按键和不同的字段，最终画面与清空缓存重排分别按位置、滚动、输入法框或块几何等分类。删掉几步后如果出现了另一种错误，就换一种删法。缩短结果能提供线索，不能保证全局最短或同一根因。先试短的结尾，再删相互重叠的区间。缩减循环最多试 512 次，超时、崩溃或未分类的断言仍需按原编号排查。
 - 例如 `cargo xtask markdown --replay 96305 462 34` 的原始故障在第 11 步，旧实现能缩到 5 步。在 `> 层│¶> 第二段¶¶结束` 按 ↑，粘贴 `# 标题`，按 →，输入 `>`，按 ↓。首行标题变长后，下一行的第一个字也得跟着移动。`a_quote_heading_never_shifts_the_source_of_the_next_line` 独立要求光标到「第二段」末尾，继续输入、撤销、重做还要留在末尾。`--replay 96305 459 34` 则是另一类，旧画面把引用子项里的空段多排了一次，缩成了 7 步。每次修复都要重跑原组。
 - `cargo xtask markdown --replay 203196 458 48` 曾经在原文恢复后留下错误的列表层级。只在隔离副本中去掉旧正文起点的保护，可以把同类失败从 48 步缩到 3 步。在 `- 一¶- 二│¶  - 子¶- 三` 中按 ←、空格、退格，下一行又该归“二”。`undoing_a_marker_space_restores_the_child_before_the_next_enter` 独立检查这次归属和下一步。回放用[完整解析](../../crates/plinth-app/src/app/snapshot/preview/reparse.rs)比对整棵树，包括私有索引。失败后只打印首处不一致的块、区间或索引，保留整段操作供复现。
@@ -147,7 +150,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 | 操作 | 可填的值 |
 | --- | --- |
-| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+ArrowLeft`、`Undo`、`Redo` |
+| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo` |
 | `paste` | 非空文本，经测试剪贴板走粘贴路径 |
 | `commit` | 非空文本，先发一次模拟组字，再提交这串文字 |
 

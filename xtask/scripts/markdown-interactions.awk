@@ -5,7 +5,7 @@ BEGIN {
     FS = "[|]"
     requested = split(toupper(topics), names_by_id, " ")
     for (i = 1; i <= requested; i++) want[names_by_id[i]] = 1
-    n = split("HR=8 HRKEY=6 TASK=6 CHECK=5 HEAD=11 ITEM=5 NEST=7 BOUNDARY=4 PASTE=5 QUOTE=6 SPACE=5 PARA=9 INLINE=4 LINK=10 FENCE=7 MATH=4 TABLE=11 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=7 SELECT=6 COPY=5 IME=17 POPOVER=7 NAV=7 FRAME=11 MENU=5 UNDO=6 MODE=9 VIEW=11 LONG=7 TRACE=6", items, " ")
+    n = split("HR=8 HRKEY=6 TASK=6 CHECK=5 HEAD=11 ITEM=5 NEST=7 BOUNDARY=4 PASTE=5 QUOTE=6 SPACE=5 PARA=9 INLINE=4 LINK=10 FENCE=7 MATH=4 TABLE=11 GRID=4 IMAGE=6 DRAWER=4 META=10 BODY=7 SELECT=6 COPY=5 IME=17 POPOVER=7 NAV=7 FRAME=11 MENU=5 UNDO=6 MODE=9 VIEW=11 FOLLOW=8 LONG=7 TRACE=7", items, " ")
     for (i = 1; i <= n; i++) {
         split(items[i], pair, "=")
         minimum[pair[1]] = pair[2] + 0

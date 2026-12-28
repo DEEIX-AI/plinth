@@ -127,6 +127,7 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
         markdown_interaction_diagrams_render_at_two_widths
         preview::replay::examples::writing_examples_match_every_step
         preview::replay::paths::generated_edit_paths
+        preview::replay::paths::generated_view_and_unicode_paths
         bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
@@ -229,18 +230,23 @@ elif [[ $# == 2 && $1 == --case ]]; then
         exit 2
     fi
     PLINTH_MARKDOWN_CASE="$input" run_one_replay examples::writing_examples_match_every_step
-elif [[ ( $# == 4 || $# == 5 ) && $1 == --replay ]]; then
+elif [[ $# -gt 0 && $1 == --replay ]]; then
+    profile=
+    if [[ ${2-} == view || ${2-} == unicode ]]; then
+        profile=" $2"
+        shift
+    fi
     count=${5-1}
-    if ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
-        echo "Expected --replay SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
+    if [[ $# != 4 && $# != 5 ]] || ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
+        echo "Expected --replay [view|unicode] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
         exit 2
     fi
-    PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count" run_one_replay paths::generated_edit_paths
+    PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count$profile" run_one_replay paths::generated_edit_paths
 elif [[ $# == 1 && $1 == --latency ]]; then
     cargo test --locked --quiet --release --lib -p plinth-app -- \
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay SEED INDEX KEYS [COUNT]|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay [view|unicode] SEED INDEX KEYS [COUNT]|--latency]" >&2
     exit 2
 fi

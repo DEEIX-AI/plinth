@@ -157,9 +157,32 @@ impl App {
         self.selected_rule_identity().map(|rule| rule.bytes.clone())
     }
 
+    /// 高亮中心相对预览顶部的纵坐标（含上留白，未减滚动量），绘制和跟随共用。
+    /// 与普通文字光标一样，返回值已经包含排版上留白。解析落后时，只有
+    /// 相邻两段间有足够空间才使用它们的中点。
+    pub(crate) fn selected_rule_y(&self, laid: &super::laid::Laid) -> Option<f32> {
+        if let Some(next) = self.selected_rule_gap() {
+            let parsed = self.preview.markdown.session.parsed.as_ref()?;
+            let previous = parsed
+                .ranges
+                .get(next.checked_sub(1)?)?
+                .end
+                .checked_sub(1)?;
+            let following = parsed.ranges.get(next)?.start;
+            let (_, y, h) = laid.caret_point(previous)?;
+            let (_, bottom, _) = laid.caret_point(following)?;
+            return (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5);
+        }
+        let range = self.selected_rule_layout()?;
+        let i = laid.block_at_source(range.end.checked_sub(1)?)?;
+        let block = laid.block_range(i)?;
+        (range.contains(&block.start) && block.end >= range.end)
+            .then(|| laid.origin_y(0., 0.) + laid.top(i))
+    }
+
     /// With block selection the layout uses the parsed tree's coordinates.
     /// The selection itself always stays in the current source.
-    pub(crate) fn selected_rule_layout(&self) -> Option<Range<usize>> {
+    fn selected_rule_layout(&self) -> Option<Range<usize>> {
         let rule = self.selected_rule_identity()?;
         let md = &self.preview.markdown;
         let revision = md.checked_revision_for(rule.id)?;

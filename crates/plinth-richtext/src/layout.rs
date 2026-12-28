@@ -304,6 +304,11 @@ impl Laid {
         y - self.pad
     }
 
+    /// 正文字号对应的一行高度。虚拟尾段与无文字光标的键盘选中对象共用。
+    pub fn body_line_height(&self) -> f32 {
+        line_box(0.0, self.key.base).1
+    }
+
     /// 正文末尾（含上留白、不含下留白）相对预览顶部的纵坐标。
     pub fn body_bottom(&self) -> f32 {
         self.height + self.pad

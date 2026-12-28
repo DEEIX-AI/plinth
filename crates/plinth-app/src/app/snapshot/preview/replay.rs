@@ -11,6 +11,10 @@ pub(super) type Action = ReplayAction<'static>;
 pub(super) enum ReplayAction<'input> {
     Key(NamedKey),
     ExtendLeft,
+    ExtendRight,
+    ExtendUp,
+    ExtendDown,
+    CancelComposition,
     HardBreak,
     Outdent,
     Undo,
@@ -25,26 +29,35 @@ pub(super) enum ReplayAction<'input> {
 
 use ReplayAction::*;
 
+fn shifted(app: &mut App, key: NamedKey) {
+    let saved = app.pointer.modifiers;
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    named_key(app, key);
+    app.pointer.modifiers = saved;
+}
+
 impl ReplayAction<'_> {
     pub(super) fn apply(self, app: &mut App) {
         match self {
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
-            Outdent => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::Tab);
-                app.pointer.modifiers = ModifiersState::empty();
-            }
-            HardBreak => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::Enter);
-                app.pointer.modifiers = ModifiersState::empty();
-            }
-            ExtendLeft => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::ArrowLeft);
-                app.pointer.modifiers = ModifiersState::empty();
+            Outdent => shifted(app, NamedKey::Tab),
+            HardBreak => shifted(app, NamedKey::Enter),
+            ExtendLeft => shifted(app, NamedKey::ArrowLeft),
+            ExtendRight => shifted(app, NamedKey::ArrowRight),
+            ExtendUp => shifted(app, NamedKey::ArrowUp),
+            ExtendDown => shifted(app, NamedKey::ArrowDown),
+            CancelComposition => {
+                let before = app.editor.active().unwrap().revision;
+                app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+                app.on_ime(Ime::Disabled);
+                app.on_ime(Ime::Enabled);
+                assert_eq!(
+                    app.editor.active().unwrap().revision,
+                    before,
+                    "取消组字不能改写原文"
+                );
             }
             Character(text, code) => super::interleaving::character_key(app, text, code, false),
             Type(s) => app.insert_typed_text(s.into()),
@@ -998,5 +1011,6 @@ mod properties;
 mod rule_revisit;
 mod tables;
 mod tabs;
+mod viewport;
 
 mod ownership;

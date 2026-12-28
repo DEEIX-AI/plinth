@@ -355,9 +355,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     };
 
     if rule.is_some()
-        && let Some(top) = selected_rule_top(app, &parsed, &laid)
+        && let Some(center) = app.selected_rule_y(&laid)
     {
-        let y = origin_y + top;
+        let y = area.y - scroll + center;
         frame.rect_clipped(
             Rect::new(left, y - 1.5, laid.width(), 4.),
             p.accent,
@@ -425,29 +425,6 @@ fn draw_layout_progress(app: &App, frame: &mut Frame<'_>, area: Rect, blocks: us
             area,
         );
     }
-}
-
-/// 优先使用已确认的分隔线坐标。解析仍停在上一版时，只在相邻两段之间有足够空隙才画。
-fn selected_rule_top(
-    app: &App,
-    parsed: &plinth_preview::markdown::Markdown,
-    laid: &Laid,
-) -> Option<f32> {
-    if let Some(next) = app.selected_rule_gap() {
-        let previous = parsed
-            .ranges
-            .get(next.checked_sub(1)?)?
-            .end
-            .checked_sub(1)?;
-        let following = parsed.ranges.get(next)?.start;
-        let (_, y, h) = laid.caret_point(previous)?;
-        let (_, bottom, _) = laid.caret_point(following)?;
-        return (bottom - y - h >= 4.).then_some((y + h + bottom) * 0.5);
-    }
-    let range = app.selected_rule_layout()?;
-    let i = laid.block_at_source(range.end.checked_sub(1)?)?;
-    let block = laid.block_range(i)?;
-    (range.contains(&block.start) && block.end >= range.end).then(|| laid.top(i))
 }
 
 fn collect_image_targets_in_band(

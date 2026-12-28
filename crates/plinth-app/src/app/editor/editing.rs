@@ -817,7 +817,7 @@ impl App {
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
         if matches!(command, Command::Undo | Command::Redo) {
-            self.prepare_history_origin();
+            self.prepare_previous_follow();
         }
         if !self.edit_selected_rule(&command) {
             self.execute_text_command(command, EditTarget::Selection);
