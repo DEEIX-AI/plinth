@@ -100,6 +100,26 @@ impl SettingsPage {
         SettingsPage::About,
     ];
 
+    /// 返回该分页在设置左侧分类栏中显示的线性图标。
+    pub const fn icon(self) -> crate::icons::UiIcon {
+        use crate::icons::UiIcon;
+        match self {
+            SettingsPage::General => UiIcon::Sliders,
+            SettingsPage::Appearance => UiIcon::Palette,
+            SettingsPage::Interface => UiIcon::PanelLeft,
+            SettingsPage::Editor => UiIcon::ComposeNew,
+            SettingsPage::Markdown => UiIcon::Markdown,
+            SettingsPage::Files => UiIcon::Save,
+            SettingsPage::Workspaces => UiIcon::WorkspaceGrid,
+            SettingsPage::Images => UiIcon::Image,
+            SettingsPage::ImportExport => UiIcon::ShareExport,
+            SettingsPage::Keys => UiIcon::Keyboard,
+            SettingsPage::Extensions => UiIcon::Puzzle,
+            SettingsPage::Terminal => UiIcon::SquareTerminal,
+            SettingsPage::About => UiIcon::Info,
+        }
+    }
+
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
         matches!(self, Self::Workspaces | Self::Extensions | Self::Terminal)

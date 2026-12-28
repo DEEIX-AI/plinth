@@ -73,7 +73,7 @@ pub(super) fn draw(
 
             if row.icon.w > 0.0 {
                 let kind = if item.managed {
-                    icons::UiIcon::Bookmark
+                    icons::UiIcon::Notebook
                 } else if item.system_managed {
                     icons::UiIcon::Cloud
                 } else {

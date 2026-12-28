@@ -1691,3 +1691,29 @@ fn note_first_file_menu_omits_creation_entries_from_file_ops() {
     assert!(MenuEntry::offers(&root_menu, MenuCommand::NewFolder));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn semantic_menu_anchor_icons_use_distinct_standard_glyphs() {
+    use crate::app::desktop_menu::spec::{MenuAnchorIcon, action_icon};
+    use crate::icons::UiIcon;
+
+    assert_eq!(MenuAnchorIcon::Save.icon(), UiIcon::Save);
+    assert_eq!(MenuAnchorIcon::Export.icon(), UiIcon::ShareExport);
+    assert_eq!(MenuAnchorIcon::Download.icon(), UiIcon::Download);
+    assert_eq!(
+        action_icon(Action::MarkdownSourceMode),
+        Some(MenuAnchorIcon::Code)
+    );
+    assert_eq!(
+        action_icon(Action::ShowOutline),
+        Some(MenuAnchorIcon::Outline)
+    );
+    assert_eq!(
+        action_icon(Action::LocalHistory),
+        Some(MenuAnchorIcon::History)
+    );
+    assert_eq!(
+        action_icon(Action::RenameFile),
+        Some(MenuAnchorIcon::Rename)
+    );
+}

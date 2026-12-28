@@ -1320,7 +1320,7 @@ impl App {
             MenuIcon::Workspace { kind, .. } => icons::with_emphasized(true, || match kind {
                 WorkspaceMenuIcon::Builtin => icons::ui(
                     frame,
-                    crate::icons::UiIcon::Bookmark,
+                    crate::icons::UiIcon::Notebook,
                     (x + 7.5, y + 7.0),
                     14.0,
                     self.palette.accent,

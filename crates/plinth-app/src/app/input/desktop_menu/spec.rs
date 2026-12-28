@@ -80,6 +80,9 @@ pub(crate) enum MenuAnchorIcon {
     SortAsc,
     SortDesc,
     Pin,
+    Outline,
+    History,
+    Rename,
     #[cfg_attr(
         target_arch = "wasm32",
         allow(dead_code, reason = "desktop-only; not called on wasm32")
@@ -135,6 +138,9 @@ impl MenuAnchorIcon {
             Self::SortAsc => "arrow.up",
             Self::SortDesc => "arrow.down",
             Self::Pin => "pin",
+            Self::Outline => "list.bullet.indent",
+            Self::History => "clock.arrow.circlepath",
+            Self::Rename => "pencil",
             Self::Download => "arrow.down.circle",
         }
     }
@@ -147,9 +153,9 @@ impl MenuAnchorIcon {
             Self::NewFile => UiIcon::FilePlus,
             Self::NewWorkspace => UiIcon::WorkspacePlus,
             Self::OpenFolder => UiIcon::Folder,
-            Self::Save => UiIcon::Download,
+            Self::Save => UiIcon::Save,
             Self::Trash => UiIcon::Trash2,
-            Self::Export => UiIcon::Upload,
+            Self::Export => UiIcon::ShareExport,
             Self::Print => UiIcon::Printer,
             Self::Undo => UiIcon::Undo2,
             Self::Redo => UiIcon::Redo2,
@@ -186,6 +192,9 @@ impl MenuAnchorIcon {
             Self::SortAsc => UiIcon::ArrowUp,
             Self::SortDesc => UiIcon::ArrowDown,
             Self::Pin => UiIcon::Pin,
+            Self::Outline => UiIcon::ListTree,
+            Self::History => UiIcon::History,
+            Self::Rename => UiIcon::Pencil,
             Self::Download => UiIcon::Download,
         }
     }
@@ -219,6 +228,10 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
         ZoomOut => Some(MenuAnchorIcon::ZoomOut),
         ShowCommands => Some(MenuAnchorIcon::CommandPalette),
         Print => Some(MenuAnchorIcon::Print),
+        MarkdownSourceMode => Some(MenuAnchorIcon::Code),
+        ShowOutline => Some(MenuAnchorIcon::Outline),
+        LocalHistory => Some(MenuAnchorIcon::History),
+        RenameFile => Some(MenuAnchorIcon::Rename),
         _ => None,
     }
 }

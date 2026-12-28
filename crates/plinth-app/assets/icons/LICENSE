@@ -23,6 +23,7 @@ The following SVG pairs in `regular/` and `filled/` are original vector
 assets created for Plinth and licensed under the same terms as the Plinth
 repository.
 
-  collapse-rows, compose-new, contrast, expand-rows, file-plus, flat-list,
-  folder-plus, regex, replace, replace-all, settings, sort-lines,
+  collapse-rows, compose-new, contrast, expand-rows, file-plus, file-sliders,
+  flat-list, folder-plus, grip-vertical, history, notebook, palette, regex,
+  replace, replace-all, save, settings, share-export, sliders, sort-lines,
   workspace-grid, workspace-plus

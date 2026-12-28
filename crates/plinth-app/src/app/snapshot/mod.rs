@@ -542,7 +542,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
         SettingsPart::NavToggle(page) => {
             let r = layout.pages.iter().find(|(p, _)| *p == page).unwrap().1;
-            Rect::new(r.x, r.y, 22.0, r.h)
+            Rect::new(r.right() - 22.0, r.y, 22.0, r.h)
         }
         SettingsPart::Result(setting) => {
             let row = layout.row(setting).unwrap().row;

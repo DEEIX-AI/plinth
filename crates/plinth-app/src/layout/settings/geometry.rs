@@ -868,7 +868,7 @@ impl SettingsLayout {
                 return Some(SettingsPart::NavSection(page, idx));
             }
             if let Some(&(page, row)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
-                if self.collapsible_pages.contains(&page) && x < row.x + 22.0 {
+                if self.collapsible_pages.contains(&page) && x >= row.right() - 22.0 {
                     return Some(SettingsPart::NavToggle(page));
                 }
                 return Some(SettingsPart::Page(page));
@@ -1070,7 +1070,17 @@ fn compute_nav(
     let nav_w = SettingsPage::listed(view.modules)
         .map(|p| {
             let badge = if p.is_beta() { beta_space } else { 0.0 };
-            measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
+            let collapsible = !matches!(
+                p,
+                SettingsPage::Keys | SettingsPage::Extensions | SettingsPage::About
+            ) && p
+                .visible_sections(view.modules)
+                .into_iter()
+                .filter(|s| s.title.is_some())
+                .count()
+                >= 2;
+            let chevron = if collapsible { 18.0 } else { 0.0 };
+            measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 36.0 + badge + chevron
         })
         .fold(SETTINGS_NAV_W, f32::max);
     let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);

@@ -611,3 +611,68 @@ fn search_aliases_ranking_tree_split_label_and_source_mode_gates() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn plain_language_copy_keeps_old_terms_searchable() {
+    use crate::app::input::palette::action_rank;
+    use crate::keymap::Action;
+    use plinth_editor::QuickQuery;
+
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    let mut modules = app.settings_modules();
+    modules.theme_rhythms = true;
+
+    // New plain labels & former terms resolve to the same settings.
+    for (query, expected) in [
+        ("简洁", Setting::LayoutPreset),
+        ("极简沉浸", Setting::LayoutPreset),
+        ("清透文档", Setting::LayoutPreset),
+        ("全面工作台", Setting::LayoutPreset),
+        ("文档属性", Setting::MarkdownFrontMatterView),
+        ("YAML 属性头", Setting::MarkdownFrontMatterView),
+        ("排除模式", Setting::FilesFilterMode),
+        ("黑名单", Setting::FilesFilterMode),
+        ("仅显示所选", Setting::FilesFilterMode),
+        ("白名单", Setting::FilesFilterMode),
+        ("单次回车", Setting::MarkdownPreserveLineBreaks),
+        ("保留换行", Setting::MarkdownPreserveLineBreaks),
+        ("符号自动替换", Setting::MarkdownTextReplacements),
+        ("文本替换", Setting::MarkdownTextReplacements),
+        ("连体", Setting::TabStyle),
+        ("闲时淡化", Setting::StatusBarAutoFade),
+        (
+            "阅读节奏",
+            Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
+        ),
+    ] {
+        let found = Setting::found(query, modules);
+        assert!(
+            found.contains(&expected),
+            "expected {expected:?} for {query:?}, got {found:?}"
+        );
+    }
+
+    // Old command names remain discoverable in Command Palette.
+    for (query, action) in [
+        ("极简沉浸", Action::LayoutPresetMinimal),
+        ("清透文档", Action::LayoutPresetDocument),
+        ("全面工作台", Action::LayoutPresetWorkbench),
+        ("YAML 属性头", Action::MarkdownFrontMatter),
+        ("尾随空格", Action::TrimTrailingWhitespace),
+        ("粘滞滚动", Action::ToggleStickyScroll),
+        ("保留换行", Action::MarkdownPreserveLineBreaks),
+        ("标注", Action::MarkdownCalloutNote),
+    ] {
+        let mut q = QuickQuery::new(query);
+        assert!(
+            action_rank(&mut q, action).is_some(),
+            "expected command {action:?} to match alias {query:?}"
+        );
+    }
+
+    // Every SettingsPage has a distinct category icon.
+    let icons: std::collections::HashSet<_> =
+        SettingsPage::ALL.into_iter().map(|p| p.icon()).collect();
+    assert_eq!(icons.len(), SettingsPage::ALL.len());
+}

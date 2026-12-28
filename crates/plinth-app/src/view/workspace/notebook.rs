@@ -62,7 +62,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         };
         let cy = center(switcher).1;
         let kind_icon = match app.workspace_menu_icon_kind(root) {
-            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Bookmark, p.accent),
+            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Notebook, p.accent),
             crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.accent),
             crate::app::WorkspaceMenuIcon::Local => (icons::UiIcon::Folder, p.text_muted),
         };

@@ -226,7 +226,23 @@ fn draw_chain_section(
                 icons::close(frame, center, 7., color, clip);
             },
         );
-        draw_chain_icon_btn(app, frame, layout.grip, chain.len() > 1, clip, icons::menu);
+        draw_chain_icon_btn(
+            app,
+            frame,
+            layout.grip,
+            chain.len() > 1,
+            clip,
+            |frame, center, color, clip| {
+                icons::ui(
+                    frame,
+                    icons::UiIcon::GripVertical,
+                    center,
+                    14.0,
+                    color,
+                    clip,
+                );
+            },
+        );
     }
     if let Some((from, (x, y))) = drag
         && let Some(to) = sub.drop_index(x, y)

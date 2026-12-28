@@ -182,9 +182,9 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
                         0.0,
                         clip,
                     );
-                    guide = Some((page, row.x + 11.0, row.y, row.bottom()));
+                    guide = Some((page, row.x + 14.0, row.y, row.bottom()));
                 }
-                None => guide = Some((page, row.x + 11.0, row.y, row.bottom())),
+                None => guide = Some((page, row.x + 14.0, row.y, row.bottom())),
             }
             let selected = page == layout.page && active_section == Some(idx);
             let hovered = widgets::hovered_rect(app, row, clip, None);
@@ -193,7 +193,7 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
             } else if hovered {
                 frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
             }
-            let room = (row.w - 32.0).max(0.0);
+            let room = (row.w - 34.0).max(0.0);
             let text = truncate_end(frame, title, app.fonts.ui, room);
             let color = if selected {
                 widgets::title_color(nav.palette)
@@ -204,7 +204,7 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
                 frame,
                 app,
                 app.fonts.ui,
-                (row.x + 26.0, row),
+                (row.x + 28.0, row),
                 &text,
                 color,
                 clip,
@@ -289,6 +289,40 @@ fn draw_nav_row(
         frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
     }
 
+    let icon_color = if current {
+        widgets::title_color(p)
+    } else {
+        p.text_muted
+    };
+    icons::with_emphasized(current, || {
+        icons::ui(
+            frame,
+            page.icon(),
+            (full.x + 14.0, full.y + full.h * 0.5),
+            14.5,
+            icon_color,
+            clip,
+        );
+    });
+
+    let beta_reserve = if page.is_beta() {
+        layout.beta_space
+    } else {
+        0.0
+    };
+    let chevron_reserve = if collapsible { 18.0 } else { 0.0 };
+    let room = (full.w - 34.0 - beta_reserve - chevron_reserve).max(0.0);
+    let title = truncate_end(frame, page.title(), app.fonts.ui, room);
+    let color = if current {
+        widgets::title_color(p)
+    } else {
+        widgets::nav_label_color(p)
+    };
+    let end = ui_text(frame, app, full.x + 28.0, full, &title, color, clip);
+    if page.is_beta() {
+        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, clip);
+    }
+
     if collapsible {
         let toggle_hovered = matches!(
             app.settings.hover,
@@ -296,7 +330,7 @@ fn draw_nav_row(
         );
         icons::chevron(
             frame,
-            (full.x + 11.0, full.y + full.h / 2.0),
+            (full.right() - 11.0, full.y + full.h * 0.5),
             5.0,
             if expanded {
                 Direction::Down
@@ -310,23 +344,6 @@ fn draw_nav_row(
             },
             clip,
         );
-    }
-
-    let beta_reserve = if page.is_beta() {
-        layout.beta_space
-    } else {
-        0.0
-    };
-    let room = (full.w - 32.0 - beta_reserve).max(0.0);
-    let title = truncate_end(frame, page.title(), app.fonts.ui, room);
-    let color = if current {
-        widgets::title_color(p)
-    } else {
-        widgets::nav_label_color(p)
-    };
-    let end = ui_text(frame, app, full.x + 26.0, full, &title, color, clip);
-    if page.is_beta() {
-        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, clip);
     }
 }
 

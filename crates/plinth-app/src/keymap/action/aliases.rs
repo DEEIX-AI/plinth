@@ -68,14 +68,38 @@ impl Action {
             OpenExportSettings => &["导出设置", "导出选项", "export settings"],
             OpenImageSettings => &["图床", "图片设置", "附件设置", "image settings"],
             AlwaysOnTop => &["置顶", "窗口置顶", "pin window", "always on top"],
-            LayoutPresetMinimal => &["极简", "专注布局", "minimal layout"],
-            LayoutPresetDocument => &["清透文档", "文档布局", "document layout"],
-            LayoutPresetWorkbench => &["工作台", "workbench layout"],
+            LayoutPresetMinimal => &["极简", "极简沉浸", "简洁", "专注布局", "minimal layout"],
+            LayoutPresetDocument => &[
+                "清透文档",
+                "标准",
+                "文档布局",
+                "document layout",
+                "standard layout",
+            ],
+            LayoutPresetWorkbench => &[
+                "全面工作台",
+                "工作台",
+                "完整",
+                "workbench layout",
+                "full layout",
+            ],
             MarkdownFocusMode => &["专注模式", "聚焦模式", "focus mode"],
             MarkdownTypewriterMode => &["打字机", "居中滚动", "typewriter mode"],
             FormatCjkSpacing => &["盘古之白", "中英文空格", "pangu", "cjk spacing"],
-            ChangeEndOfLine => &["换行符", "lf", "crlf", "line ending", "eol"],
-            ReopenWithEncoding | SaveWithEncoding => &["编码", "utf-8", "gbk", "encoding"],
+            ChangeEndOfLine => &["行尾序列", "换行符", "lf", "crlf", "line ending", "eol"],
+            ReopenWithEncoding | SaveWithEncoding => {
+                &["通过编码", "按编码", "编码", "utf-8", "gbk", "encoding"]
+            }
+            MarkdownFrontMatter => &["YAML 属性头", "属性头", "front matter", "文档属性"],
+            MarkdownCalloutNote
+            | MarkdownCalloutTip
+            | MarkdownCalloutImportant
+            | MarkdownCalloutWarning
+            | MarkdownCalloutCaution => &["标注", "提示块", "callout"],
+            MarkdownPreserveLineBreaks => &["保留换行", "单次回车", "line breaks"],
+            TrimTrailingWhitespace => &["尾随空格", "行尾空格", "trailing whitespace"],
+            ToggleStickyScroll => &["粘滞滚动", "固定顶部标题", "sticky scroll"],
+            ToggleTextReplacements => &["文本替换", "符号自动替换", "text replacements"],
             _ => &[],
         }
     }
