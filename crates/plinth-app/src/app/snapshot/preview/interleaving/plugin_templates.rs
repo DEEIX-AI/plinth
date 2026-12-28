@@ -27,12 +27,12 @@ fn plugin_template_materializes_a_virtual_paragraph_in_one_edit() {
         super::click(&mut app, below);
         settle(&mut app);
         assert!(app.virtual_tail_active());
-        app.insert_plugin_template("追问🙂{{cursor}}答");
+        app.insert_plugin_template("内容🙂{{cursor}}尾");
         verify_edit(
             &mut app,
             &source,
-            &format!("{source}{eol}{eol}追问🙂答"),
-            "答",
+            &format!("{source}{eol}{eol}内容🙂尾"),
+            "尾",
         );
     }
 }

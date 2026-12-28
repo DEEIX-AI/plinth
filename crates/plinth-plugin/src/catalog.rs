@@ -96,10 +96,7 @@ fn display(s: &str, max: usize) -> bool {
 /// Reserved examples may be packed and installed locally, never listed in the store.
 pub fn development_id(id: &str) -> bool {
     let local = id.strip_prefix("plinth.").unwrap_or(id);
-    matches!(
-        local.split_once('.'),
-        Some(("example", _) | ("writer", "interview" | "questions"))
-    )
+    local.starts_with("example.")
 }
 
 /// Decode a complete catalog, rejecting conflicting or unsafe records.

@@ -126,8 +126,8 @@ test("app packaging rejects loose, archived and embedded example extensions", t 
   for (const [name, payload, reason] of [
     ["Plugin.json", "{}", /extension manifest/],
     ["example.zip", "PK\x01\x02Plugin.JSON", /extension ZIP/],
-    ["plinth.exe", "writer.interview", /embedded/],
-    ["plinth", "plinth.writer.questions", /embedded/],
+    ["plinth.exe", "example.actions", /embedded/],
+    ["plinth", "example.rows", /embedded/],
     ["plinth", 'assets: {"id":"example.new-fixture"}', /embedded/],
     ["plinth.exe", "plinth.example.other", /embedded/],
     ["plinth_web_bg.wasm", "example.notebook", /embedded/],

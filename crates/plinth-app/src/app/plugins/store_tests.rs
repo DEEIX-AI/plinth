@@ -89,8 +89,7 @@ fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
     shoot(&mut app, "catalog-templates");
 
     // A local package remains filterable without a catalog entry or active commands.
-    let sample = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/writer.interview");
-    plinth_plugin::install(&sample, &root).unwrap();
+    plinth_plugin::install(super::template_tests::template_source().path(), &root).unwrap();
     app.sync_extensions();
     assert!(!app.extensions.entries[0].enabled);
     app.manage_plugin(Browse(CatalogView::Installed));

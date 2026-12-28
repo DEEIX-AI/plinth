@@ -144,7 +144,7 @@ mod tests {
     fn plugin_template_is_one_edit_with_yaml_unicode_selection_and_cursor() {
         for (eol, mode) in [("\n", PreviewMode::Source), ("\r\n", PreviewMode::Preview)] {
             let folder = tempfile::tempdir().unwrap();
-            let path = folder.path().join("采访.md");
+            let path = folder.path().join("示例.md");
             let prefix = format!("---{eol}title: 原标题{eol}---{eol}前");
             let original = format!("{prefix}选中🙂后{eol}");
             fs::write(&path, &original).unwrap();
@@ -156,13 +156,13 @@ mod tests {
             app.editor.active_mut().unwrap().selection = selection;
             app.focus = Focus::Picker;
             let before = app.plugin_template_target().unwrap();
-            app.insert_plugin_template("---\nauthor: Alice\n---\n\n{{title}}🎤\n问{{cursor}}答");
+            app.insert_plugin_template("---\nauthor: Alice\n---\n\n{{title}}🌿\n甲{{cursor}}乙");
             let inserted = text(&app);
             assert!(inserted.contains("title: 原标题"));
             assert!(inserted.contains("author: Alice"));
-            assert!(inserted.ends_with(&format!("前采访🎤{eol}问答后{eol}")));
+            assert!(inserted.ends_with(&format!("前示例🌿{eol}甲乙后{eol}")));
             assert!(!inserted.replace(eol, "").contains(['\r', '\n']));
-            let cursor = Selection::point(inserted[..inserted.find('答').unwrap()].chars().count());
+            let cursor = Selection::point(inserted[..inserted.find('乙').unwrap()].chars().count());
             assert_eq!(app.editor.active().unwrap().selection, cursor);
             assert_eq!(app.focus, Focus::Editor);
 

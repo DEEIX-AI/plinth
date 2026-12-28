@@ -616,12 +616,7 @@ fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Re
 #[test]
 fn development_packages_stay_local_even_with_the_official_prefix() {
     let (entry, _) = catalog_fixture("1.0.0");
-    for id in [
-        "example.notebook",
-        "example.future",
-        "writer.interview",
-        "writer.questions",
-    ] {
+    for id in ["example.notebook", "example.future"] {
         for official in [false, true] {
             let mut row = entry.clone();
             if official {
@@ -1072,8 +1067,8 @@ accent = "#0969da"
     );
 }
 
-const INTERVIEW: &str = r#"{
-    "id":"writer.interview","name":"Interview","version":"1.0.0",
+const TEMPLATE_MANIFEST: &str = r#"{
+    "id":"example.actions","name":"Entries","version":"1.0.0",
     "contributes":{"templates":[{"id":"record","title":"插入记录","path":"record.md"}]}
 }"#;
 
@@ -1082,11 +1077,11 @@ fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
     let dir = scratch("template-archive");
     let source = dir.join("source");
     let root = dir.join("extensions");
-    let installed = root.join("writer.interview");
+    let installed = root.join("example.actions");
     fs::create_dir(&source).unwrap();
-    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
-    fs::write(source.join("record.md"), "采访 🌳 {{cursor}}").unwrap();
-    let archive = dir.join("interview.zip");
+    fs::write(source.join("plugin.json"), TEMPLATE_MANIFEST).unwrap();
+    fs::write(source.join("record.md"), "条目 🌳 {{cursor}}").unwrap();
+    let archive = dir.join("entries.zip");
     fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
     let pending = plugin::Change::stage(&root, &archive, None).unwrap();
     assert_eq!(pending.preview().templates, ["插入记录"]);
@@ -1098,21 +1093,21 @@ fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
     let path = &package.manifest.templates[0].path;
     assert_eq!(
         plugin::read_template(&installed, path).unwrap(),
-        "采访 🌳 {{cursor}}"
+        "条目 🌳 {{cursor}}"
     );
     fs::write(
         source.join("plugin.json"),
-        INTERVIEW.replace("1.0.0", "1.1.0"),
+        TEMPLATE_MANIFEST.replace("1.0.0", "1.1.0"),
     )
     .unwrap();
-    fs::write(source.join(path), "追问").unwrap();
-    let pending = plugin::Change::stage(&root, &source, Some("writer.interview")).unwrap();
+    fs::write(source.join(path), "更新").unwrap();
+    let pending = plugin::Change::stage(&root, &source, Some("example.actions")).unwrap();
     assert_eq!(pending.preview().to.as_deref(), Some("1.1.0"));
     let backup = pending.apply().unwrap().unwrap();
-    assert_eq!(plugin::read_template(&installed, path).unwrap(), "追问");
+    assert_eq!(plugin::read_template(&installed, path).unwrap(), "更新");
     assert_eq!(
         plugin::read_template(&backup, path).unwrap(),
-        "采访 🌳 {{cursor}}"
+        "条目 🌳 {{cursor}}"
     );
 }
 
@@ -1122,24 +1117,24 @@ fn review_panel_with_templates_and_refuse_invalid_update_as_a_unit() {
     let source = dir.join("source");
     let root = dir.join("extensions");
     fs::create_dir(&source).unwrap();
-    let manifest = INTERVIEW.replace(
+    let manifest = TEMPLATE_MANIFEST.replace(
         r#""templates""#,
-        r#""panels":[{"id":"interview","title":"采访","actions":["record"]}],"templates""#,
+        r#""panels":[{"id":"entries","title":"条目","actions":["record"]}],"templates""#,
     );
     fs::write(source.join("plugin.json"), &manifest).unwrap();
     fs::write(source.join("record.md"), "问题").unwrap();
-    let archive = dir.join("interview.zip");
+    let archive = dir.join("entries.zip");
     fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
     let pending = plugin::Change::stage(&root, &archive, None).unwrap();
     assert_eq!(pending.preview().templates, ["插入记录"]);
-    assert_eq!(pending.preview().panels, ["采访"]);
+    assert_eq!(pending.preview().panels, ["条目"]);
     pending.apply().unwrap();
 
     fs::write(source.join("record.md"), "replacement").unwrap();
     let bad = manifest.replace(r#"["record"]"#, r#"["other.record"]"#);
     fs::write(source.join("plugin.json"), bad).unwrap();
-    assert!(plugin::Change::stage(&root, &source, Some("writer.interview")).is_err());
-    let installed = root.join("writer.interview");
+    assert!(plugin::Change::stage(&root, &source, Some("example.actions")).is_err());
+    let installed = root.join("example.actions");
     let package = plugin::inspect(&installed).unwrap();
     assert!(package.can_activate());
     assert_eq!(package.manifest.panels[0].actions, ["record"]);
@@ -1156,7 +1151,7 @@ fn empty_templates_are_rejected_during_pack_install_and_invocation() {
     let root = dir.join("extensions");
     let source = dir.join("source");
     fs::create_dir(&source).unwrap();
-    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    fs::write(source.join("plugin.json"), TEMPLATE_MANIFEST).unwrap();
     let file = Path::new("record.md");
     for body in [
         "",
@@ -1173,7 +1168,7 @@ fn empty_templates_are_rejected_during_pack_install_and_invocation() {
         assert!(plugin::inspect(&source).is_err());
         assert!(plugin::pack(&source).is_err());
         assert!(plugin::install(&source, &root).is_err());
-        assert!(!root.join("writer.interview").exists());
+        assert!(!root.join("example.actions").exists());
     }
     for body in [
         "---\ntags: [test]\n---\n",
@@ -1195,11 +1190,11 @@ fn templates_recheck_file_bounds_and_identity_at_install_and_read() {
     fs::create_dir(&source).unwrap();
     let file = Path::new("record.md");
     let manifest = source.join("plugin.json");
-    fs::write(&manifest, INTERVIEW).unwrap();
+    fs::write(&manifest, TEMPLATE_MANIFEST).unwrap();
     let rejected = || {
         assert!(plugin::read_template(&source, file).is_err());
         assert!(plugin::install(&source, &root).is_err());
-        assert!(!root.join("writer.interview").exists());
+        assert!(!root.join("example.actions").exists());
     };
     rejected();
     let path = source.join(file);
@@ -1215,14 +1210,14 @@ fn templates_recheck_file_bounds_and_identity_at_install_and_read() {
         assert!(plugin::read_template(&source, Path::new(bad)).is_err());
     }
     for invalid in [
-        INTERVIEW.replace("\"templates\"", r#""commands":[],"templates""#),
-        INTERVIEW.replace("\"templates\"", r#""panels":[],"templates""#),
-        INTERVIEW.replace("\"templates\"", r#""localizations":[],"templates""#),
-        INTERVIEW.replace("\"title\"", r#""onClick":"edit","title""#),
+        TEMPLATE_MANIFEST.replace("\"templates\"", r#""commands":[],"templates""#),
+        TEMPLATE_MANIFEST.replace("\"templates\"", r#""panels":[],"templates""#),
+        TEMPLATE_MANIFEST.replace("\"templates\"", r#""localizations":[],"templates""#),
+        TEMPLATE_MANIFEST.replace("\"title\"", r#""onClick":"edit","title""#),
     ] {
         fs::write(&manifest, invalid).unwrap();
         assert!(plugin::Change::stage(&root, &source, None).is_err());
-        assert!(!root.join("writer.interview").exists());
+        assert!(!root.join("example.actions").exists());
     }
 }
 
@@ -1235,7 +1230,7 @@ fn templates_reject_replaced_package_and_file_links() {
     fs::create_dir(&source).unwrap();
     let path = Path::new("record.md");
     fs::write(source.join(path), "local").unwrap();
-    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    fs::write(source.join("plugin.json"), TEMPLATE_MANIFEST).unwrap();
     assert!(plugin::inspect(&source).unwrap().can_activate());
     symlink(&source, dir.join("linked-package")).unwrap();
     assert!(plugin::read_template(&dir.join("linked-package"), path).is_err());

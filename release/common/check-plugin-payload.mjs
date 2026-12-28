@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const fixtureIds = ["writer.interview", "writer.questions", "example.notebook", "example.warm-paper"];
+const fixtureIds = ["example.actions", "example.rows", "example.notebook", "example.warm-paper"];
 
 export function checkPluginPayload(directory) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
