@@ -467,3 +467,114 @@ fn starting_a_heading_before_a_quoted_rule_keeps_the_same_draft() {
         }
     }
 }
+
+/// 在标题与原有说明之间插空段时，两个字节的列表缩进不能再变成两个可见空格。
+/// 比较同一段填字前后的位置，并从屏幕反查空段的原文落点。
+#[test]
+fn an_empty_continuation_before_existing_text_starts_where_its_first_character_will_go() {
+    for (head, body, next) in [
+        ("- 准备", "  ", "- 验收"),
+        ("- [x] 准备", "  ", "- 验收"),
+        ("9. 准备", "   ", "10. 验收"),
+        ("- 父\n  - 准备", "    ", "- 验收"),
+        ("> 9. 准备", ">    ", "> 10. 验收"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let gap = format!("\n{}\n{body}", body.trim_end());
+            for title in ["# 标题", "正文"] {
+                let src = format!("{head}{gap}{title}{gap}说明\n{next}").replace('\n', eol);
+                let (mut app, dir) = item(&src, title);
+                let column = |app: &App, byte| {
+                    app.preview
+                        .markdown
+                        .session
+                        .layout
+                        .as_ref()
+                        .unwrap()
+                        .caret_point(byte)
+                        .unwrap()
+                        .0
+                };
+                let expected = column(&app, src.find('说').unwrap());
+                ENTER.apply(&mut app);
+                paint_once(&mut app);
+                let first = app.ime.cursor.unwrap();
+                let current = list_caret(&mut app);
+                let at = app.live_caret_source().unwrap();
+                let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+                let (x, y, h) = layout.caret_point(at).unwrap();
+                assert!(
+                    (x - expected).abs() < 0.5,
+                    "{src:?} 空段 {x}，原有说明 {expected}"
+                );
+                assert_eq!(
+                    layout.source_at(0., 0., x + layout.left(), y + h / 2.),
+                    Some(at),
+                    "{src:?}"
+                );
+                assert!(
+                    (current.0 - first.x).abs() < 0.5,
+                    "{src:?} 首帧 {first:?}，稳定后 {current:?}"
+                );
+                Commit("字").apply(&mut app);
+                settle(&mut app);
+                let written = column(&app, at);
+                assert!(
+                    (written - x).abs() < 0.5,
+                    "{src:?} 空段 {x}，填字后 {written}"
+                );
+                Undo.apply(&mut app);
+                let reopened = list_caret(&mut app);
+                assert!(
+                    (reopened.0 - current.0).abs() < 0.5,
+                    "{src:?} 撤销后 {reopened:?}"
+                );
+                std::fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+}
+
+/// 结构缩进只算一次。作者随后补的空格在解析追平前后都应有宽度，每格都能点回原文。
+#[test]
+fn continuation_spaces_stay_visible_and_clickable_while_parsing() {
+    for (head, body) in [
+        ("- 准备", "  "),
+        ("- 父\n  - 准备", "    "),
+        ("> 9. 准备", ">    "),
+    ] {
+        let gap = format!("\n{}\n{body}", body.trim_end());
+        let src = format!("{head}{gap}# 标题{gap}说明");
+        for delayed in [false, true] {
+            let (mut app, dir) = item(&src, "标题");
+            app.preview.markdown.background_only = delayed;
+            ENTER.apply(&mut app);
+            let at = app.live_caret_source().unwrap();
+            let mut previous = None;
+            for extra in 0..=3 {
+                if extra > 0 {
+                    SPACE.apply(&mut app);
+                }
+                paint_once(&mut app);
+                let first = app.ime.cursor.unwrap();
+                let (x, _) = list_caret(&mut app);
+                assert!((x - first.x).abs() < 0.5, "{src:?} {extra} {x} {first:?}");
+                if let Some(last) = previous {
+                    assert!(x > last + 1., "{src:?} {extra} {last} → {x}");
+                }
+                previous = Some(x);
+                assert_eq!(app.live_caret_source(), Some(at + extra));
+                let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+                for byte in at..=at + extra {
+                    let (left, y, h) = layout.caret_point(byte).unwrap();
+                    assert_eq!(
+                        layout.source_at(0., 0., layout.left() + left, y + h / 2.),
+                        Some(byte),
+                        "{src:?} {extra}"
+                    );
+                }
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

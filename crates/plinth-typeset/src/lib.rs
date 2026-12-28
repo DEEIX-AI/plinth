@@ -1697,8 +1697,11 @@ impl Cx<'_, '_> {
             (geom.content_x, geom.room)
         };
         let previous_blank = self.raw.as_mut().and_then(|raw| {
-            let prefix = raw.quoted_list_prefix(item)?;
-            raw.blank_quote.replace((prefix, item_x))
+            let previous = raw.blank_origin;
+            if let Some(prefix) = raw.list_blank_prefix(item) {
+                raw.blank_origin = Some((prefix, item_x));
+            }
+            previous
         });
         // 编辑宿主把尚未确认的方括号纳入正文叶子。只在这个列表项收起勾选框，
         // 使原文、输入法组字和圆点一起排版，已勾选样式也等确认后再应用。
@@ -1716,8 +1719,9 @@ impl Cx<'_, '_> {
             inner,
             out,
         );
-        if let (Some(previous), Some(raw)) = (previous_blank, self.raw.as_mut()) {
-            raw.blank_quote = Some(previous);
+        // 离开当前项时还原外层缩进。顶层列表的旧值也可能为 None。
+        if let Some(raw) = self.raw.as_mut() {
+            raw.blank_origin = previous_blank;
         }
         let now_done = self.raw.as_ref().is_some_and(|r| r.done);
         let consumed_live = !was_done && now_done;
@@ -1969,11 +1973,15 @@ impl Cx<'_, '_> {
                     .trim_end_matches('\r')
             })
             .unwrap_or("");
-        let quote = self.raw.as_ref().and_then(|raw| {
-            let (row, prefix, _) = raw.active_quote_blank()?;
-            (row == source).then_some(raw.blank_quote.unwrap_or((prefix, x)))
+        let origin = self.raw.as_ref().and_then(|raw| {
+            let (row, prefix, _) = raw.active_blank_row()?;
+            if row != source {
+                return None;
+            }
+            raw.blank_origin
+                .or_else(|| (prefix > 0).then_some((prefix, x)))
         });
-        let (prefix, x) = quote.unwrap_or((0, if line_text.is_empty() { 0.0 } else { x }));
+        let (prefix, x) = origin.unwrap_or((0, if line_text.is_empty() { 0.0 } else { x }));
         let chars: Vec<char> = line_text[prefix..]
             .chars()
             .map(|c| if c == '\t' { ' ' } else { c })

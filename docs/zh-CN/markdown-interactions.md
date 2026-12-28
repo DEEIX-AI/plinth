@@ -212,6 +212,8 @@ flowchart TD
 | 在空段按退格 | 只撤相应边界，保留下一块 | `retract_spans_the_separator_after_the_caret_but_never_the_next_block` |
 | 标题后还有说明，回车写 7，连按回车再写 8 | 7 在说明前，8 新开同级项。原稿在两处已有的分隔、子项与编号都保留 | `starting_a_sibling_after_existing_body_removes_only_the_generated_gap` |
 | 相同的空段，分别来自刚回车、撤销、离开后回来和重开 | 只在仍可收回时取走编辑器补出的分隔，手写的空白不追删 | `moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line` |
+| 在项内标题或正文和原有说明之间回车，再输入、撤销一个字 | 空段、首字和撤销后都对齐本项的说明，点空段能回到缩进之后 | `an_empty_continuation_before_existing_text_starts_where_its_first_character_will_go` |
+| 在新段里多敲一至三个空格，逐个点回 | 每个手打空格都有宽度。解析追平前后，光标不应横跳 | `continuation_spaces_stay_visible_and_clickable_while_parsing` |
 
 ## NEST 列表里按 Tab 与手改标记空格
 
