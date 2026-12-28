@@ -5,12 +5,11 @@ use crate::layout::SettingsPage;
 use crate::plinth::WindowKey;
 use plinth_plugin::catalog::{self, Release};
 use std::cell::Ref;
+use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 const CATALOG_TTL: Duration = Duration::from_secs(86400);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(300);
-#[cfg(not(test))]
-const DISK_CACHE_FILE: &str = "extension-catalog-v1.json";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogView {
@@ -186,20 +185,24 @@ fn filter_releases(items: &mut Vec<Release>) {
     });
 }
 
-#[cfg(not(test))]
-fn disk_cache_path() -> Option<PathBuf> {
-    plinth_config::files::cache_dir().map(|dir| dir.join(DISK_CACHE_FILE))
+fn disk_cache_path(source: &str, schema: u32) -> Option<PathBuf> {
+    let dir = plinth_config::files::cache_dir()?;
+    // Only the original v1 catalog may reuse the cache written before the split.
+    if source == catalog::EXTENSIONS_INDEX && schema == 1 {
+        return Some(dir.join("extension-catalog-v1.json"));
+    }
+    let key = plinth_ext::sha256_hex(source.as_bytes());
+    Some(dir.join(format!("extension-catalog-v{schema}-{key}.json")))
 }
 
-#[cfg(not(test))]
 #[allow(
     clippy::disallowed_methods,
     reason = "local-only: caches the public extension catalog under the local cache directory"
 )]
 fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
-    let path = disk_cache_path()?;
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > catalog::INDEX_LIMIT as u64 {
+    let path = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA)?;
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > catalog::INDEX_LIMIT as u64 {
         return None;
     }
     let age = meta
@@ -207,7 +210,12 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
         .ok()
         .and_then(|modified| modified.elapsed().ok())
         .unwrap_or(CATALOG_TTL);
-    let bytes = std::fs::read(&path).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(catalog::INDEX_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let mut items = catalog::parse(&bytes).ok()?;
     filter_releases(&mut items);
     // A catalog cached before a desktop upgrade may have no builds for this host.
@@ -222,7 +230,6 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
     Some((items, age))
 }
 
-#[cfg(not(test))]
 #[allow(
     clippy::disallowed_methods,
     reason = "local-only: caches the public extension catalog under the local cache directory"
@@ -231,7 +238,7 @@ fn write_disk_cache(bytes: &[u8]) {
     if bytes.len() > catalog::INDEX_LIMIT {
         return;
     }
-    let Some(path) = disk_cache_path() else {
+    let Some(path) = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA) else {
         return;
     };
     let Some(parent) = path.parent() else {
@@ -240,17 +247,14 @@ fn write_disk_cache(bytes: &[u8]) {
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let temp = path.with_extension(format!(
-        "json.tmp.{}.{}",
-        std::process::id(),
-        NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    if std::fs::write(&temp, bytes).is_err() {
-        let _ = std::fs::remove_file(&temp);
+    let Ok((temp, mut file)) =
+        plinth_config::files::create_temporary(parent, "extension-catalog", true)
+    else {
         return;
-    }
-    if std::fs::rename(&temp, &path).is_err() {
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    if written.is_err() || std::fs::rename(&temp, &path).is_err() {
         let _ = std::fs::remove_file(&temp);
     }
 }
@@ -299,7 +303,6 @@ impl App {
             return;
         }
         catalog.disk_checked = true;
-        #[cfg(not(test))]
         if catalog.releases.is_empty()
             && let Some((items, age)) = read_disk_cache()
         {
@@ -485,12 +488,9 @@ impl App {
                     catalog.loaded = Some(Instant::now());
                     catalog.last_failed = None;
                 }
-                #[cfg(not(test))]
                 if let Some(bytes) = raw_bytes {
                     write_disk_cache(&bytes);
                 }
-                #[cfg(test)]
-                let _ = raw_bytes;
                 // 语言列表即使顺序不变，在整个目录里的位置、版本和更新按钮也可能已变。
                 self.hits.extensions_parts.clear();
                 self.catalog_layout_changed();
@@ -553,4 +553,56 @@ fn catalog_lookup_waits_for_a_language_or_extension_request() {
     app.open_context_menu(crate::app::MenuTarget::SettingsLanguage, (10., 10.));
     assert!(app.link.shared.extension_catalog.borrow().disk_checked);
     assert!(!app.catalog_loading());
+}
+
+#[test]
+fn catalog_caches_are_scoped_to_source_and_schema() {
+    let original = catalog::EXTENSIONS_INDEX;
+    let split = "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/main/index.json";
+    let existing = disk_cache_path(original, 1).unwrap();
+    assert!(existing.ends_with("extension-catalog-v1.json"));
+    assert_ne!(existing, disk_cache_path(split, 1).unwrap());
+    assert_ne!(disk_cache_path(split, 1), disk_cache_path(split, 2));
+}
+
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+#[test]
+fn offline_catalog_after_restart_keeps_only_supported_entries_and_rejects_bad_cache() {
+    let (mut app, _) = super::store_tests::manager("catalog-offline");
+    let icon = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["icons"],"permissions":[],
+        "summary":{"en":"Icons","zh":"图标"}
+    });
+    let mut other = icon.clone();
+    other["id"] = "writer.other".into();
+    other["categories"] = serde_json::json!(["icons", "unsupported"]);
+    let raw =
+        serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":[icon,other]})).unwrap();
+    let cache = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA).unwrap();
+    let prior = disk_cache_path(catalog::INDEX, 0).unwrap();
+    plinth_backend::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    plinth_backend::fs::write(&prior, &raw).unwrap();
+    std::os::unix::fs::symlink(&prior, &cache).unwrap();
+    assert!(read_disk_cache().is_none());
+    let id = app.link.shared.extension_catalog.borrow().request_id;
+    app.finish_catalog_with(
+        id,
+        false,
+        Ok((catalog::parse(&raw).unwrap(), Some(raw.clone()))),
+    );
+    assert_eq!(plinth_backend::fs::read(&cache).unwrap(), raw);
+    let mut reopened = crate::app::snapshot::blank_app(false);
+    reopened.config.experimental_extensions = Some(true);
+    reopened.ensure_disk_catalog_loaded();
+    assert!(reopened.catalog_stale());
+    let id = reopened.link.shared.extension_catalog.borrow().request_id;
+    reopened.finish_catalog_with(id, false, Err("offline".into()));
+    assert_eq!(reopened.catalog_releases().len(), 1);
+    assert_eq!(reopened.catalog_releases()[0].id, "writer.ink");
+    assert_eq!(plinth_backend::fs::read(&cache).unwrap(), raw);
+    plinth_backend::fs::write(&cache, br#"{"schema":2,"extensions":[]}"#).unwrap();
+    assert!(read_disk_cache().is_none());
+    assert_eq!(plinth_backend::fs::read(prior).unwrap(), raw);
 }
