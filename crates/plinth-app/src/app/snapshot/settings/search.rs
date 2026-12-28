@@ -429,3 +429,196 @@ fn normal_settings_keep_experimental_theme_studio_out_of_search_and_navigation()
         assert!(app.settings.theme_studio().is_none());
     }
 }
+
+#[test]
+fn modified_preferences_filter_reset_and_undo_only_affected_values() {
+    let mut app = blank_app(false);
+    app.config.markdown_font_size = Some(app.markdown_base_size());
+    let size = app.config.markdown_font_size;
+    app.config.ui_animations = Some(false);
+    app.config.markdown_image_folder = Some("photos".into());
+    app.config.markdown_line_numbers = Some(false);
+    app.open_settings_page(Some(SettingsPage::Files));
+    let origin = app.settings.selected;
+    app.toggle_modified();
+    let rows = listed(&app).0;
+    for s in [
+        Setting::MarkdownFontSize,
+        Setting::UiAnimations,
+        Setting::ImageLocation,
+    ] {
+        assert_eq!(rows.iter().filter(|&&r| r == s).count(), 1, "{s:?}");
+    }
+    assert!(!rows.contains(&Setting::MarkdownLineNumbers));
+    search(&mut app, "font size");
+    assert_eq!(listed(&app).0, [Setting::MarkdownFontSize]);
+    app.reset_one(Setting::MarkdownFontSize, false);
+    assert!(listed(&app).0.is_empty());
+    assert_eq!(app.config.markdown_font_size, None);
+    app.config.markdown_line_height = Some(1.9);
+    app.undo_reset();
+    assert_eq!(app.config.markdown_font_size, size);
+    assert_eq!(app.config.markdown_line_height, Some(1.9));
+    search(&mut app, "");
+    app.toggle_modified();
+    assert_eq!(app.settings.selected, origin);
+}
+
+#[test]
+fn modified_workspace_folder_is_scoped_and_rechecks_identity_on_undo() {
+    let root = sample_folder("modified-workspace");
+    let other = sample_folder("modified-other");
+    Config::save_project_image_folder(&root, Some("photos")).unwrap();
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.config.markdown_image_folder = Some("global".into());
+    app.set_settings_project((Some(root.clone()), None));
+    app.open_settings_page(Some(SettingsPage::Images));
+    click_part(&mut app, SettingsPart::Modified);
+    let s = Setting::ImageLocation;
+    assert_eq!(app.modified_scopes(s), (true, true));
+    let layout = app.settings_layout();
+    let row = layout.row(s).unwrap();
+    let global = app.reset_rect(row, false).unwrap();
+    let local = app.reset_rect(row, true).unwrap();
+    assert!(global.bottom() <= local.y && local.bottom() <= row.row.bottom());
+    click_part(&mut app, SettingsPart::ResetOne(s, true));
+    assert_eq!(app.config.markdown_image_folder.as_deref(), Some("global"));
+    assert_eq!(app.modified_scopes(s), (true, false));
+    assert!(
+        Config::load_project(&root)
+            .unwrap()
+            .0
+            .markdown_image_folder
+            .is_none()
+    );
+    app.set_settings_project((Some(other.clone()), None));
+    app.undo_reset();
+    assert!(Config::load_project(&other).is_none());
+    app.set_settings_project((Some(root.clone()), None));
+    app.undo_reset();
+    assert_eq!(
+        Config::load_project(&root)
+            .unwrap()
+            .0
+            .markdown_image_folder
+            .as_deref(),
+        Some("photos")
+    );
+    assert!(!root.join("photos").exists());
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(other);
+}
+
+#[test]
+fn modified_keyboard_and_group_preview_preserve_other_settings() {
+    let mut app = blank_app(false);
+    app.config.markdown_font_size = Some(28.);
+    app.config.markdown_line_height = Some(1.9);
+    app.config.markdown_strict_mode = Some(true);
+    app.config.markdown_ext_highlight = Some(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.preview_reset(Setting::MarkdownFontSize);
+    assert_eq!(
+        listed(&app).0,
+        [Setting::MarkdownFontSize, Setting::LineHeight]
+    );
+    press(&mut app, NamedKey::Escape);
+    assert_eq!(app.config.markdown_font_size, Some(28.));
+    app.preview_reset(Setting::MarkdownFontSize);
+    let rev = app.store.config_rev;
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(app.store.config_rev, rev + 1);
+    assert_eq!(app.config.markdown_line_height, None);
+    assert!(app.markdown_strict_mode_on());
+    click_part(&mut app, SettingsPart::UndoReset);
+    assert_eq!(app.config.markdown_font_size, Some(28.));
+    assert_eq!(app.config.markdown_line_height, Some(1.9));
+    app.toggle_modified();
+    app.modified_page(Some(SettingsPage::Markdown));
+    assert!(listed(&app).0.contains(&Setting::MarkdownExtHighlight));
+    click_part(&mut app, SettingsPart::AllCategories);
+    search(&mut app, Setting::MarkdownFontSize.label());
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Delete);
+    assert_eq!(app.config.markdown_font_size, None);
+    assert_eq!(app.config.markdown_line_height, Some(1.9));
+    app.config.markdown_font_size = Some(25.);
+    app.undo_reset();
+    assert_eq!(app.config.markdown_font_size, Some(25.));
+}
+
+#[test]
+fn modified_reset_reopens_and_keeps_external_fields() {
+    let root = sample_folder("modified-file");
+    let path = root.join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"markdown":{"fontSize":28,"customFontSize":true}}"#,
+    )
+    .unwrap();
+    let mut app = blank_app(false);
+    app.store.config_path = Some(path.clone());
+    app.reload_external_config();
+    app.open_settings();
+    app.reset_one(Setting::MarkdownFontSize, false);
+    assert_eq!(Config::load_from(&path).0.markdown_font_size, None);
+    std::fs::write(&path, r#"{"other":true,"markdown":{"lineHeight":1.9}}"#).unwrap();
+    app.undo_reset();
+    let config = Config::load_from(&path).0;
+    assert_eq!(config.markdown_font_size, Some(28.));
+    assert_eq!(config.markdown_custom_font_size, Some(true));
+    assert_eq!(config.markdown_line_height, Some(1.9));
+    assert!(std::fs::read_to_string(&path).unwrap().contains("other"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn modified_compact_filter_keeps_reset_hits_and_excludes_actions() {
+    for dark in [false, true] {
+        let mut app = blank_app(dark);
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(720., 540., SCALE);
+        app.config.markdown_font_size = Some(25.);
+        app.config.markdown_custom_font_size = Some(false);
+        app.config.markdown_image_upload = Some(true);
+        app.config.ui_animations = Some(false);
+        app.config
+            .ui_motion
+            .set(plinth_config::Motion::TableDrag, Some(false));
+        app.open_settings();
+        app.toggle_modified();
+        assert_eq!(
+            listed(&app).0,
+            [
+                Setting::UiAnimations,
+                Setting::Motion(plinth_config::Motion::TableDrag)
+            ]
+        );
+        let layout = app.settings_layout();
+        for row in &layout.rows {
+            let rect = app.reset_rect(row, false).unwrap();
+            assert!(rect.x > row.row.x && rect.right() <= row.row.right());
+            let (x, y) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+            assert_eq!(
+                app.settings_part_at(x, y),
+                Some(SettingsPart::ResetOne(row.setting, false))
+            );
+        }
+        shoot(
+            &mut app,
+            if dark {
+                "modified-settings-dark"
+            } else {
+                "modified-settings-light"
+            },
+        );
+        app.reset_one(Setting::Motion(plinth_config::Motion::TableDrag), false);
+        assert_eq!(app.config.ui_animations, Some(false));
+        assert_eq!(app.config.markdown_image_upload, Some(true));
+        assert_eq!(app.config.markdown_font_size, Some(25.));
+    }
+}

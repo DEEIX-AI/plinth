@@ -608,6 +608,11 @@ impl App {
                 | SettingsPart::Result(_)
                 | SettingsPart::Switch(_)
                 | SettingsPart::StatusBarReset
+                | SettingsPart::Modified
+                | SettingsPart::AllCategories
+                | SettingsPart::ResetOne(..)
+                | SettingsPart::UndoReset
+                | SettingsPart::ConfirmReset
                 | SettingsPart::MotionReset
                 | SettingsPart::Action(_)
                 | SettingsPart::FontMenu(_)

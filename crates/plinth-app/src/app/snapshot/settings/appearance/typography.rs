@@ -102,6 +102,8 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     // 点击「排版」右侧「恢复默认」后全部排版覆写清空并恢复默认。
     click_part(&mut app, SettingsPart::TypographyReset);
+    assert!(!app.typography_is_default());
+    click_part(&mut app, SettingsPart::ConfirmReset);
     assert!(app.typography_is_default());
     assert_eq!(app.config.markdown_font_weight, None);
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");

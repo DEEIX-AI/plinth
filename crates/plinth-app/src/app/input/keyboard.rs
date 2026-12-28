@@ -737,6 +737,50 @@ impl App {
             self.on_key_search_keys(event, base, cmd);
             return;
         }
+        if matches!(self.focus, Focus::Settings | Focus::SettingsSearch) {
+            if self.settings.modified.previewing() {
+                match event.logical_key {
+                    Key::Named(NamedKey::Enter) => self.confirm_reset(),
+                    Key::Named(NamedKey::Escape) => self.toggle_modified(),
+                    Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
+                    Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
+                    _ => {}
+                }
+                return;
+            }
+            if cmd && shift && base == "m" {
+                self.toggle_modified();
+                return;
+            }
+            if cmd
+                && base == "z"
+                && (self.focus == Focus::Settings || self.settings.search.text().is_empty())
+                && self.settings.modified.undo_label().is_some()
+            {
+                self.undo_reset();
+                return;
+            }
+            if self.focus == Focus::Settings && self.settings.modified.active {
+                match event.logical_key {
+                    Key::Named(NamedKey::Delete | NamedKey::Backspace)
+                        if self.settings_layout().row(self.settings.selected).is_some() =>
+                    {
+                        let s = self.settings.selected;
+                        let (user, project) = self.modified_scopes(s);
+                        self.reset_one(s, project && (!user || shift));
+                        return;
+                    }
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Space) => {
+                        return;
+                    }
+                    Key::Named(NamedKey::Tab) => {
+                        self.settings_move(!shift);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         if self.focus == Focus::SettingsSearch {
             self.on_key_settings_search(event, base, cmd);
             return;
@@ -988,7 +1032,9 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Escape)
-                if self.settings.search.text().is_empty() && self.settings.subpage.is_none() =>
+                if !self.settings.modified.active
+                    && self.settings.search.text().is_empty()
+                    && self.settings.subpage.is_none() =>
             {
                 self.close_settings();
             }

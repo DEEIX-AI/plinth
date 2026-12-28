@@ -65,7 +65,8 @@ impl MotionPreferences {
         self.get(effect).unwrap_or_else(|| effect.default_enabled())
     }
 
-    pub(super) fn get(&self, effect: Motion) -> Option<bool> {
+    /// Return the stored override, preserving absence for reset and undo.
+    pub fn get(&self, effect: Motion) -> Option<bool> {
         self.0[effect as usize]
     }
 

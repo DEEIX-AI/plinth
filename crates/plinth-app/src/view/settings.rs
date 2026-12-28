@@ -7,6 +7,7 @@ mod about;
 mod extensions;
 mod fonts;
 mod keys;
+mod modified;
 mod motion;
 mod preview;
 mod status_bar;
@@ -146,6 +147,7 @@ fn draw_search(
 
 /// 绘制分类栏：支持可折叠的子分组、垂直缩进引导线与独立滚动条。
 fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
+    modified::actions(app, frame, layout, nav);
     let clip = layout.nav_list_clip;
     let active_section = layout.active_nav_section(app.settings.scroll);
     let guide_color = widgets::hairline(nav.palette);
@@ -279,9 +281,10 @@ fn draw_nav_row(
     let p = nav.palette;
     let collapsible = layout.collapsible_pages.contains(&page);
     let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;
-    let current = page == layout.page
-        && !layout.searching
-        && (!expanded || !collapsible || layout.subpage_back.is_some());
+    let current = app.settings.modified.page == Some(page)
+        || page == layout.page
+            && !layout.searching
+            && (!expanded || !collapsible || layout.subpage_back.is_some());
     let hovered = widgets::hovered_rect(app, row, clip, None);
     if current {
         frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
@@ -399,7 +402,13 @@ fn draw_header(
         return;
     }
 
-    let page = if layout.searching {
+    let page = if app.settings.modified.previewing() {
+        t!("settings-modified-preview")
+    } else if let Some(page) = app.settings.modified.page {
+        page.title()
+    } else if layout.modified {
+        t!("settings-modified-title")
+    } else if layout.searching {
         t!("settings-search-results")
     } else {
         layout.page.title()
@@ -513,7 +522,16 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     if layout.searching && layout.rows.is_empty() {
         let x = body.x + SETTINGS_PAD + SETTINGS_INSET;
         let line = Rect::new(x, body.y, body.w, SETTINGS_ROW);
-        let text = t!("settings-search-empty");
+        let text = if layout.modified {
+            if app.settings.search.text().trim().is_empty() && app.settings.modified.page.is_none()
+            {
+                t!("settings-modified-empty")
+            } else {
+                t!("settings-modified-no-match")
+            }
+        } else {
+            t!("settings-search-empty")
+        };
         ui_text(frame, app, x, line, text, p.text_muted, body);
         return None;
     }
@@ -656,6 +674,20 @@ fn draw_row(
         );
     }
 
+    if layout.modified {
+        modified::row(app, frame, row, clip);
+        return None;
+    }
+    for workspace in [true, false] {
+        if let Some(rect) = app.reset_rect(row, workspace) {
+            let hover = widgets::hovered_rect(app, rect, clip, None);
+            if hover || selected {
+                ui_text_small(frame, app, rect.x + 6., rect, "↶", p.accent, clip);
+            } else {
+                frame.rounded(Rect::new(rect.x + 9., rect.y + 8., 5., 5.), p.accent, 2.5);
+            }
+        }
+    }
     let x = row.row.x + SETTINGS_INSET;
     if let Setting::ThemePalette { dark } = row.setting {
         if let Some(parts) = layout.colorways[dark as usize] {

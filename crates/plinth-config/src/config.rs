@@ -2,6 +2,7 @@
 //!
 //! 每一项设置的键名和读写规则由 [`Config::SECTIONS`] 和 [`Config::TOP_LEVEL`] 表给出。
 
+mod checked;
 mod codec;
 mod json_schema;
 mod parse;
@@ -702,6 +703,18 @@ impl Config {
     ///
     /// 原文件无法读取、备份失败、目录创建失败、没有写权限或磁盘错误时返回 `std::io::Error`。
     pub fn save_to(&self, path: &Path, base: &Config) -> std::io::Result<Saved> {
+        self.save_inner(path, base, false)
+    }
+
+    /// Write only the changes relative to base, checking their previous values.
+    ///
+    /// # Errors
+    /// Returns `WouldBlock` on conflicts, or a read, backup or publication error.
+    pub fn save_checked(&self, path: &Path, base: &Config) -> std::io::Result<Saved> {
+        self.save_inner(path, base, true)
+    }
+
+    fn save_inner(&self, path: &Path, base: &Config, checked: bool) -> std::io::Result<Saved> {
         let old = match plinth_backend::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -715,6 +728,13 @@ impl Config {
         let original = root.as_ref().and_then(|(root, _)| root.as_object());
         let comments = root.as_ref().is_some_and(|&(_, comments)| comments);
 
+        if checked {
+            self.check_patch(
+                base,
+                original.ok_or(std::io::ErrorKind::InvalidData)?,
+                false,
+            )?;
+        }
         let mut backup = None;
         if original.is_none() || comments {
             let path = path.with_extension("json.bak");
@@ -728,7 +748,18 @@ impl Config {
             backup = Some(Backup { path, comments });
         }
         let text = self.render(original.map(|root| (root, base)));
-        write_atomic(path, &text)?;
+        if checked {
+            if !crate::files::write_atomic_bytes_if(path, text.as_bytes(), || {
+                match plinth_backend::fs::read(path) {
+                    Ok(bytes) => bytes == old,
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound && old.is_empty(),
+                }
+            })? {
+                return Err(std::io::ErrorKind::WouldBlock.into());
+            }
+        } else {
+            write_atomic(path, &text)?;
+        }
         Ok(Saved {
             config: Config::parse(&text).0,
             backup,
@@ -824,20 +855,28 @@ impl Config {
             text.push('\n');
             if comments {
                 let history = history.ok_or(std::io::ErrorKind::NotFound)?;
-                let dir = crate::local_history::snapshot_dir(history, &layout.config_path());
-                crate::files::ensure_private_dir(&dir)?;
-                let backup = dir.join("config.json.bak");
-                match plinth_backend::fs::symlink_metadata(&backup) {
-                    Ok(meta) if !meta.is_file() => {
-                        return Err(std::io::ErrorKind::InvalidInput.into());
-                    }
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-                    _ => {}
-                }
-                crate::files::write_atomic_bytes(&backup, old)?;
+                Self::backup_project_comments(&layout, history, old)?;
             }
             Ok(Some(text))
         })
+    }
+    fn backup_project_comments(
+        layout: &crate::WorkspaceLayout,
+        history: &Path,
+        old: &[u8],
+    ) -> std::io::Result<()> {
+        let dir = crate::local_history::snapshot_dir(history, &layout.config_path());
+        crate::files::ensure_private_dir(&dir)?;
+        let backup = dir.join("config.json.bak");
+        match plinth_backend::fs::symlink_metadata(&backup) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::ErrorKind::InvalidInput.into());
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        crate::files::write_atomic_bytes(&backup, old)?;
+        Ok(())
     }
 }
 

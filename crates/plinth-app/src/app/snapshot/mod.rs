@@ -447,6 +447,20 @@ fn finish_search(app: &mut App) {
 fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let layout = app.settings_layout();
     let rect = match part {
+        SettingsPart::Modified
+        | SettingsPart::AllCategories
+        | SettingsPart::UndoReset
+        | SettingsPart::ConfirmReset => {
+            layout
+                .reset_actions
+                .iter()
+                .find(|(p, _)| *p == part)
+                .unwrap()
+                .1
+        }
+        SettingsPart::ResetOne(s, workspace) => {
+            app.reset_rect(layout.row(s).unwrap(), workspace).unwrap()
+        }
         SettingsPart::Preview(s) => layout.row(s).unwrap().preview.unwrap(),
         SettingsPart::PreviewBody => layout
             .preview(app.settings.preview.as_ref().unwrap().setting)

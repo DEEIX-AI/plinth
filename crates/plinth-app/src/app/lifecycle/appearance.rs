@@ -244,6 +244,10 @@ impl App {
                 )
                 .round();
         }
+        self.theme_body_size()
+    }
+
+    pub(crate) fn theme_body_size(&self) -> f32 {
         self.theme_variant().style.font_size.unwrap_or_else(|| {
             (self.fonts.code * crate::app::preview::markdown::laid::BASE_RATIO).round()
         })
@@ -491,29 +495,7 @@ impl App {
 
     /// 恢复状态栏的全部外观、显示内容、字数统计与日期格式为默认值。
     pub(in crate::app) fn reset_status_bar_defaults(&mut self) {
-        self.config.status_bar_mode = None;
-        self.config.status_bar = None;
-        self.config.status_bar_show_position = None;
-        self.config.status_bar_show_save_state = None;
-        self.config.status_bar_show_spell_check = None;
-        self.config.status_bar_show_encoding = None;
-        self.config.status_bar_show_words = None;
-        self.config.status_bar_show_lines = None;
-        self.config.status_bar_show_read_time = None;
-        self.config.status_bar_show_backlinks = None;
-        self.config.status_bar_show_modified = None;
-        self.config.status_bar_show_created = None;
-        self.config.status_bar_show_focus = None;
-        self.config.status_bar_show_typewriter = None;
-        self.config.status_bar_show_text_direction = None;
-        self.config.status_bar_show_selection = None;
-        self.config.status_bar_date_format = None;
-        self.config.status_bar_auto_fade = None;
-        self.config.ui_word_count_unit = None;
-        self.status.last_visible_mode = None;
-        self.save_config();
-        self.relayout();
-        self.request_redraw();
+        self.preview_reset(crate::layout::Setting::StatusBarMode);
     }
 
     /// 返回状态栏设置（模式、显示内容、字数单位、日期格式、自动淡出）是否全部处于默认状态。
