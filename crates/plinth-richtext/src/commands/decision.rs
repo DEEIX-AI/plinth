@@ -456,6 +456,9 @@ impl KeyContext<'_> {
             }
         }
         let source = self.source.as_ref()?;
+        if let Some(range) = super::structure::list_paragraph_deletion(source, head, forward) {
+            return Some(KeyPlan::erase(range));
+        }
         if !source.paragraph_starts.is_empty()
             && let Some(action) = plan_delete_paragraph_break(source, head, forward)
         {

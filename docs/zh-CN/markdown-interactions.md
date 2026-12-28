@@ -237,15 +237,28 @@ stateDiagram-v2
     Before --> Return : 再向左
     Return --> Before : 右移到已有续段
     Padded --> Filled : 输入 7
+    Padded --> Empty : 退格只删一个手写空格
+    state "续段开头，右边是空格和 7" as StartOfText
+    state "标题末，下面有空格和 7" as EndOfTitle
+    state "标题和 7 合成一行，手写空格还在" as Joined
+    Filled --> StartOfText : 左移两次
+    StartOfText --> EndOfTitle : 再左移一次
+    EndOfTitle --> Joined : Delete
+    StartOfText --> Joined : 退格
 ```
 
 原文中「题」和第一个能打字的位置之间，可能包含换行、引用标记、两个或更多缩进空格。这里只跨过已有结构。方向键不会删字。保存重开后，有字的说明仍能从同一位置开始。只有空白时，额外的可写段首属于本次会话。离开后回来会改变快捷退格的资格，另见 BOUNDARY。
+
+**读图时先看光标在哪一侧。** 把 `7` 写在手敲的空格后，再把光标移到空格前。现在退格会把 `·7` 接到标题末尾，手敲的空格还在。撤销会恢复段落和原来的光标。改在上一段的「题」后按 Delete，结果应相同。在引用里，两个段落之间还有 `>`，合并后不能把它留在标题末。跨子项、代码块、表格、分隔线和另一行标题都不适用这个合段规则。
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
 | 回车、左右移动、左右扩选，敲一个空格后跨行再回来打 7 | 一键到标题末，一键回内容列。手敲的空格单独占一格。撤销 7 后空格还在 | `horizontal_keys_cross_automatic_list_indent_but_keep_typed_spaces` |
 | 刚填完正文与重新打开同一文件，分别从标题末向右 | 都到正文开头，不能多停在分隔行。嵌套引用和子列表同样检查 | `entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening` |
 | 对比原有空白、缩进代码、围栏、子项与相邻可写空段 | 它们有各自的编辑位置，不能把空白都当作可跳过的列表缩进 | `list_navigation_respects_literal_spaces_code_and_other_editable_rows` |
+| 从标题末按 Delete，或右移再退格，接着撤销、重做、打字 | 两条路径保留相同的正文。撤销回到各自的原始落点，引用前缀不进正文 | `joining_list_paragraphs_from_either_side_keeps_the_quotes_and_user_spaces` |
+| 在刚起的空段和已有正文前多写空格再退格 | 一次只退掉一个手写空格，原来的段落和缩进都在 | `backspace_after_a_typed_space_in_a_list_continuation_never_joins_the_paragraph` |
+| 尝试越过父子项边界、连空两行、下划线标题、横线、代码或表格 | 只要任一侧不能确认为同一项的可合并正文，就不采用项内合段方案 | `joining_list_paragraphs_requires_two_prose_edges_with_the_same_owner` |
 
 ## NEST 列表里按 Tab 与手改标记空格
 

@@ -430,3 +430,83 @@ fn starting_a_sibling_after_existing_body_removes_only_the_generated_gap() {
         }
     }
 }
+
+/// 引用只改变行前缀。在标题末删除与在续段首退格，都只移走同一个段间分隔。
+#[test]
+fn joining_list_paragraphs_from_either_side_keeps_the_quotes_and_user_spaces() {
+    for (head, prefix) in [
+        ("> - 准备", ">   "),
+        ("> > 9. 准备", "> >    "),
+        ("- 准备", "  "),
+        ("- 父\n  - 准备", "    "),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let gap = format!("{eol}{}{eol}{prefix}", prefix.trim_end());
+            let title = format!("{}{gap}# 标题", head.replace('\n', eol));
+            let tail = format!("{gap}说明{eol}{eol}- 验收");
+            for text in ["7", " 7"] {
+                let note = format!("{title}{gap}{text}{tail}");
+                let expected = format!("{title}|{text}{tail}");
+                for forward in [false, true] {
+                    let (actions, before) = if forward {
+                        (
+                            vec![Key(NamedKey::Delete)],
+                            format!("{title}|{gap}{text}{tail}"),
+                        )
+                    } else {
+                        (
+                            vec![Key(NamedKey::ArrowRight), Key(NamedKey::Backspace)],
+                            format!("{title}{gap}|{text}{tail}"),
+                        )
+                    };
+                    let result = compare(
+                        &note,
+                        &note,
+                        "标题",
+                        &[actions.as_slice(), &[Undo, Redo, Type("甲")]].concat(),
+                    );
+                    let pos = actions.len() - 1;
+                    let states = &result.states;
+                    check_state(&states[pos], &expected, &note);
+                    check_state(&states[pos + 1], &before, &note);
+                    assert_eq!(states[pos + 2], states[pos], "{note:?}");
+                    check_state(&states[pos + 3], &format!("{title}甲|{text}{tail}"), &note);
+                }
+            }
+        }
+    }
+}
+
+/// 光标右边有正文或仍在空段时，回退作者输入的空格都不能顺带合段。
+#[test]
+fn backspace_after_a_typed_space_in_a_list_continuation_never_joins_the_paragraph() {
+    let back = Key(NamedKey::Backspace);
+    for (head, prefix) in [("- 准备", "  "), ("> - 准备", ">   "), ("9. 准备", "   ")] {
+        for eol in ["\n", "\r\n"] {
+            let gap = format!("{eol}{}{eol}{prefix}", prefix.trim_end());
+            let title = format!("{head}{gap}# 标题");
+            let start = format!("{title}{gap}");
+            let tail = format!("{gap}说明");
+            let note = format!("{title}{tail}");
+            let replay = compare(&note, &note, "标题", &[ENTER, Type(" "), back, Undo, Redo]);
+            let s = &replay.states;
+            check_state(&s[2], &format!("{start}|{tail}"), &note);
+            assert_eq!(s[2], s[0]);
+            assert_eq!(s[3], s[1]);
+            assert_eq!(s[4], s[0]);
+            for extra in [" ", "   "] {
+                let note = format!("{start}{extra}7{tail}");
+                let replay = compare(
+                    &note,
+                    &note,
+                    &format!("{start}{extra}"),
+                    &[back, Undo, Redo],
+                );
+                let s = &replay.states;
+                check_state(&s[0], &format!("{start}{}|7{tail}", &extra[1..]), &note);
+                check_state(&s[1], &format!("{start}{extra}|7{tail}"), &note);
+                assert_eq!(s[2], s[0]);
+            }
+        }
+    }
+}

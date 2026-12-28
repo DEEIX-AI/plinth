@@ -2065,3 +2065,41 @@ fn list_navigation_respects_literal_spaces_code_and_other_editable_rows() {
         assert_eq!(list_paragraph_gap(&src, last - 1), None);
     }
 }
+
+#[test]
+fn joining_list_paragraphs_requires_two_prose_edges_with_the_same_owner() {
+    let mut mistakes = Vec::new();
+    for (left, separator, margin, right) in [
+        ("- 父", "", "  ", "- 子"),
+        ("- 父\n  - 子", "", "  ", "回到父项"),
+        ("- 父", " ", "  ", "说明"),
+        ("- 父\n", "", "  ", "说明"),
+        ("- 父", "", "  ", "# 标题"),
+        ("- 父", "", "  ", "---"),
+        ("- 父", "", "  ", "标题\n  ---"),
+        ("- 父", "", "  ", "| 名称 |\n  | --- |\n  | 甲 |"),
+        ("- 父\n\n  标题\n  ---", "", "  ", "说明"),
+        ("- 父\n\n  ```\n  - 甲", "", "    ", "说明\n  ```"),
+        ("- 父\n\n  ---", "", "  ", "说明"),
+        ("- 父\n\n  ```txt\n  字面", "", "  ", "代码\n  ```"),
+        ("- 父\n\n  ```txt\n  ```", "", "  ", "说明"),
+        ("- 父\n\n  | 表 |\n  |---|\n  | 值 |", "", "  ", "说明"),
+        ("- 父", "", "  ", "    代码"),
+        ("> - 父", ">", ">   ", "- 子"),
+    ] {
+        let note = format!("{left}\n{separator}\n{margin}{right}");
+        let rope = Rope::from_str(&note);
+        let parsed = markdown::parse(&note);
+        for checked in [Some(1), None] {
+            let src = SourceBridge::new(&rope, &parsed, 1, checked);
+            let start = left.chars().count();
+            let end = rope.byte_to_char(note.len() - right.len());
+            for (head, forward) in [(start, true), (end, false)] {
+                if let Some(range) = structure::list_paragraph_deletion(&src, head, forward) {
+                    mistakes.push(format!("{note:?} {checked:?} {forward}: {range:?}"));
+                }
+            }
+        }
+    }
+    assert!(mistakes.is_empty(), "{mistakes:#?}");
+}

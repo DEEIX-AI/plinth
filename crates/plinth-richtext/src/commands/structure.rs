@@ -211,3 +211,102 @@ pub(crate) fn list_paragraph_gap(src: &SourceBridge<'_>, at: usize) -> Option<Ra
     let gap = left..start + margin;
     gap.contains(&at).then_some(gap)
 }
+
+/// 段首前的列表缩进可整体跨过。删除还须确认两端属于同一项，且没有手写分隔行。
+/// 返回字符范围，与其他删除计划使用相同坐标。
+pub(super) fn list_paragraph_deletion(
+    src: &SourceBridge<'_>,
+    head: usize,
+    forward: bool,
+) -> Option<Range<usize>> {
+    let rope = src.rope;
+    let at = rope.char_to_byte(head);
+    let line = rope.byte_to_line(at);
+    let below = if forward {
+        if !matches!(rope.get_byte(at)?, b'\r' | b'\n') || head != line_end(rope, line) {
+            return None;
+        }
+        line + 2
+    } else {
+        if !matches!(rope.get_byte(at.checked_sub(1)?)?, b' ' | b'\t') {
+            return None;
+        }
+        let start = rope.line_to_byte(line);
+        if at - start > CONTEXT_BYTES
+            || !rope
+                .byte_slice(start..at)
+                .bytes()
+                .all(|b| matches!(b, b' ' | b'\t' | b'>'))
+        {
+            return None;
+        }
+        line
+    };
+    let above = below.checked_sub(2)?;
+    let raw = rope.get_line(below)?;
+    if raw.len_bytes() > CONTEXT_BYTES || !matches!(raw.get_byte(0)?, b' ' | b'\t' | b'>') {
+        return None;
+    }
+    let raw = Cow::<str>::from(raw);
+    let text = raw.trim_end_matches(['\r', '\n']);
+    let right = item_path_in_line(rope, below, text).ok()?;
+    if right.part != enter::ItemPart::Body || !right.separated {
+        return None;
+    }
+    let end = rope.line_to_byte(below) + right.prose_margin()?;
+    // 作者多敲的空格逐个退掉。即使这行尚未填字，也不能把它收回。
+    if !forward && at > end {
+        return rope
+            .byte_slice(end..at)
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t'))
+            .then_some(head - 1..head);
+    }
+    if !forward && at != end {
+        return None;
+    }
+    let separator = rope.line_to_byte(above + 1);
+    if list_paragraph_gap(src, separator)? != (separator..end) {
+        return None;
+    }
+    let first = line_end(rope, above);
+    if !same_item_prose(src, first, below, end, right.item.line) {
+        return None;
+    }
+    Some(first..rope.byte_to_char(end))
+}
+
+// 对结构性删除，既有路径用来定位内容列，再读两侧完整段落以验证归属。
+// 只多取下一行，不能把相邻表格的第一行或 Setext 标题当成普通文字。
+fn same_item_prose(
+    src: &SourceBridge<'_>,
+    first: usize,
+    below: usize,
+    end: usize,
+    owner: usize,
+) -> bool {
+    let rope = src.rope;
+    let stop = rope.line_to_byte((below + 2).min(rope.len_lines()));
+    let row = context_start_line(rope, below, stop);
+    if row > owner || row + 2 > below {
+        return false;
+    }
+    let start = rope.line_to_byte(row);
+    let mut source = Cow::<str>::from(rope.byte_slice(start..stop));
+    let left_end = rope.char_to_byte(first) - start;
+    let left_line = rope.line_to_byte(below - 2) - start;
+    let left_text = source[left_line..left_end].trim_end_matches([' ', '\t']);
+    let Some((last, _)) = left_text.char_indices().next_back() else {
+        return false;
+    };
+    let suffix = &source[end - start..];
+    let content = suffix.trim_start_matches([' ', '\t']);
+    let right = if content.is_empty() || content.starts_with(['\r', '\n']) {
+        // 只有会话登记的可写空段会到这里。占位符只存在于本次只读查询中。
+        source.to_mut().insert(end - start, 'x');
+        end - start
+    } else {
+        source.len() - content.len()
+    };
+    enter::item_prose_pair(&source, left_line + last, right)
+}

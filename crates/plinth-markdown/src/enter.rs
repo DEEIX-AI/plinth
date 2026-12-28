@@ -436,7 +436,7 @@ pub fn plan<'a>(
 }
 
 mod position;
-pub use position::{ItemAnchor, ItemBoundary, ItemPart, ItemPath, resolve_item};
+pub use position::{ItemAnchor, ItemBoundary, ItemPart, ItemPath, item_prose_pair, resolve_item};
 mod continuation;
 pub use continuation::{
     empty_item_paragraph, indented_item_margin, item_continuation_bytes, item_heading_prefix,
