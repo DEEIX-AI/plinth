@@ -133,8 +133,9 @@ impl App {
 
     /// 插入自动递增编号的脚注定义及文末跳转位置。
     pub(in crate::app) fn markdown_insert_footnote(&mut self) {
-        if self.in_raw_block() {
-            return;
+        let live = self.markdown_live();
+        if live {
+            self.prepare_markdown_command();
         }
         let Some(doc) = self.editor.active() else {
             return;
@@ -149,7 +150,17 @@ impl App {
             return;
         };
         let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
-        let tx = commands::plan_insert_footnote(rope, doc.selection, crlf);
+        let tx = if live {
+            let Some(src) = self.live_source() else {
+                return;
+            };
+            let Some(tx) = commands::plan_live_footnote(&src, doc.selection, crlf) else {
+                return;
+            };
+            tx
+        } else {
+            commands::plan_insert_footnote(rope, doc.selection, crlf)
+        };
         self.commit_writing_transaction(tx);
     }
 

@@ -233,6 +233,14 @@ struct OpenImage {
     alt: String,
 }
 
+/// 查询给定原文字节所在的有效脚注引用。保留容器前缀与块边界，
+/// 例如引用中的围栏不一定会吞掉文末的定义。
+pub fn footnote_reference_at(text: &str, at: usize, opts: ParseOptions) -> Option<Range<usize>> {
+    crate::note_links::events_with(text, opts).find_map(|(event, range)| {
+        (range.contains(&at) && matches!(event, Event::FootnoteReference(_))).then_some(range)
+    })
+}
+
 /// 扫描文本块 `text` 中的行内语法区间在原文中的精确字节位置。
 ///
 /// 若多行叶子块首行不含引用 `>` 而续行包含引用 `>`（如 `前 **甲\n> 乙** 后`），

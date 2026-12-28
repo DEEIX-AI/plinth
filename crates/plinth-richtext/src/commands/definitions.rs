@@ -17,6 +17,47 @@ fn notes(doc: &Markdown) -> impl Iterator<Item = &Range<usize>> {
         .map(|(_, span)| span)
 }
 
+/// 自动添加引用时，不改写链接定义，也不碰脚注定义的标签。
+pub(super) fn protects_marker(src: &SourceBridge<'_>, at: usize) -> bool {
+    let doc = src.parsed;
+    let rope = src.rope;
+    let links = &doc.link_def_ranges;
+    let first = links.partition_point(|span| span.end < at);
+    if links[first..]
+        .iter()
+        .take_while(|r| r.start <= at)
+        .any(|r| {
+            r.contains(&at)
+                || (r.end == at && at > 0 && !matches!(rope.byte(at - 1), b'\r' | b'\n'))
+        })
+    {
+        return true;
+    }
+    // 脚注的说明是可编辑正文。只保护第一行的标签、冒号和前缀空白。
+    notes(doc).any(|span| {
+        if !(span.start..=span.end).contains(&at) {
+            return false;
+        }
+        let line = rope.byte_to_line(span.start);
+        if line != rope.byte_to_line(at) {
+            return false;
+        }
+        let end = rope.line_to_byte(line + 1);
+        if end - span.start > crate::mapping::COMMAND_PARSE_BYTES {
+            return true;
+        }
+        let raw = Cow::<str>::from(rope.byte_slice(span.start..end));
+        raw.find("]:").is_none_or(|i| {
+            let first = i + 2;
+            let spaces = raw[first..]
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .count();
+            at < span.start + first + spaces
+        })
+    })
+}
+
 fn separate(doc: &Markdown, left: usize, right: usize) -> bool {
     let links = &doc.link_def_ranges;
     let first = links.partition_point(|span| span.end <= left);

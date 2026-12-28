@@ -780,6 +780,14 @@ impl<'a> SourceBridge<'a> {
             .min(len)
     }
 
+    /// 旧解析能否确定这段末尾的原文字节仍然相同。触及边界也算改动。
+    pub(crate) fn unchanged_suffix(&self, start: usize) -> bool {
+        self.is_fresh()
+            || self.changes.as_ref().is_some_and(|seq| {
+                seq.was_untouched(ByteOffset(start)..ByteOffset(self.rope.len_bytes()))
+            })
+    }
+
     /// 从未改动的顶层块边界开始核对当前选区，包含首尾段和末行后可能的表头分隔行。
     /// 旧树只用来截取窗口，不判断新内容是不是正文。无法证明上文完整就不截断。
     pub(crate) fn selection_window(&self, selection: Selection) -> Option<Range<usize>> {

@@ -176,6 +176,105 @@ fn extra_blank_lines_can_be_removed_without_joining_a_definition() {
     }
 }
 
+#[test]
+fn inserting_a_footnote_requires_an_editable_reference_and_a_reachable_definition() {
+    for (text, at) in [
+        ("甲\n\n```\n代码", "甲"),
+        ("甲\n\n~~~\n代码\n", "甲"),
+        ("甲\n\n<!-- 还没闭合\n", "甲"),
+        ("甲 `code` 后\n\n尾", "cod"),
+        ("[甲](a.md) 后\n\n尾", "a."),
+        ("甲\n\n[资]: a.md\n\n乙", "[资]: a."),
+        ("甲[^名字]后\n\n[^名字]: 说明", "甲[^名"),
+        ("甲[^茶]后\n\n[^茶]: 说明", "甲["),
+        ("甲[^茶]后\n\n[^茶]: 说明", "后\n\n[^茶]"),
+        ("甲[茶]后\n\n[茶]: /tea", "后\n\n[茶]"),
+        ("甲\n\n  \\乙", "  \\"),
+        ("甲\n\n---\n\n乙", "---"),
+        ("甲\n\n```\n代码\n```", "代码"),
+        ("甲\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |", "| 甲"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let text = text.replace('\n', eol);
+            let at = at.replace('\n', eol);
+            let at = at.as_str();
+            let result = compare(&text, &text, at, &[InsertFootnote]);
+            assert_eq!(result.states[0].text.to_string(), text, "{text}");
+            let end = text.find(at).unwrap() + at.len();
+            assert_eq!(
+                result.states[0].selection,
+                plinth_core::Selection::point(text[..end].chars().count()),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_fresh_rule_in_a_note_or_quote_cannot_take_a_second_reference() {
+    for eol in ["\n", "\r\n"] {
+        let text = "甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文".replace('\n', eol);
+        let result = compare(
+            "脚注里的横线",
+            &text,
+            "乙文",
+            &[
+                InsertFootnote,
+                Clipboard("---"),
+                InsertFootnote,
+                Type("c"),
+                InsertFootnote,
+            ],
+        );
+        let first = format!("{text}[^1]{eol}{eol}[^1]: ---");
+        check_state(&result.states[1], &format!("{first}|"), &text);
+        assert_eq!(result.states[1], result.states[2]);
+        check_state(
+            &result.states[4],
+            &format!("{first}c[^2]{eol}{eol}[^2]: |"),
+            &text,
+        );
+
+        let text = "[茶]\n\n> - [茶]: a.md\n\n尾".replace('\n', eol);
+        let result = compare(
+            "引用里的横线",
+            &text,
+            "[茶]",
+            &[
+                HardBreak,
+                Character(">", winit::keyboard::KeyCode::Period),
+                Clipboard("---"),
+                InsertFootnote,
+            ],
+        );
+        check_state(
+            &result.states[2],
+            &text.replacen("[茶]", &format!("[茶]  {eol}>---|"), 1),
+            &text,
+        );
+        assert_eq!(result.states[2], result.states[3]);
+    }
+}
+
+#[test]
+fn a_closed_example_leaves_room_for_a_definition_in_the_body() {
+    for ending in ["```\n代码\n```\n", "<!-- 已经闭合 -->\n", "> ```\n> 示例\n"] {
+        let text = format!("甲\n\n{ending}");
+        let result = compare(
+            &text,
+            &text,
+            "甲",
+            &[InsertFootnote, Commit("正文注"), Undo, Undo],
+        );
+        check_state(
+            &result.states[1],
+            &format!("甲[^1]\n\n{ending}\n[^1]: 正文注|"),
+            &text,
+        );
+        check_state(&result.states[3], &format!("甲|\n\n{ending}"), &text);
+    }
+}
+
 // 新脚注还没有内容时，排版也必须能找到定义。只比对原文与选区，
 // 会漏掉画面上同时出现 [^1]:、空脚注和首段开头光标的情况。
 fn empty_definition_point(app: &App, at: usize, why: &str) -> (f32, f32) {

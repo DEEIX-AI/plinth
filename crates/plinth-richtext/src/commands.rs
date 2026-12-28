@@ -39,7 +39,7 @@ mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use decision::{DeleteDecision, DeleteOptions, KeyContext, KeyPlan};
 pub use fenced::*;
-pub use footnotes::plan_insert_footnote;
+pub use footnotes::{plan_insert_footnote, plan_live_footnote};
 pub use stage3::*;
 pub use table_navigation::*;
 pub use trigger::*;

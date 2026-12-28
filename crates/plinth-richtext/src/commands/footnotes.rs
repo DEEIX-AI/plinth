@@ -69,40 +69,154 @@ fn next_number(rope: &Rope) -> u64 {
     gap
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn insert(text: &str, at: usize, crlf: bool) -> String {
-        let mut rope = Rope::from_str(text);
-        let tx = plan_insert_footnote(&rope, Selection::point(at), crlf);
-        tx.apply(&mut rope);
-        assert_eq!(tx.after, Selection::point(rope.len_chars()));
-        rope.to_string()
+/// 可编辑预览中的脚注命令。先查真正插入引用的那一端，确认引用、定义都成立后
+/// 才提交两处改动。直接敲字和源码模式不经过这层检查。
+pub fn plan_live_footnote(
+    src: &SourceBridge<'_>,
+    selection: Selection,
+    crlf: bool,
+) -> Option<Transaction> {
+    let opts = src.parsed.parse_options;
+    if !opts.footnotes {
+        return None;
     }
-
-    #[test]
-    fn a_missing_closing_bracket_and_the_largest_number_do_not_steal_an_earlier_reference() {
-        let text = format!("未完成 [^ [^1] [^3] [^{}]", u64::MAX);
-        assert_eq!(insert(&text, 0, false), format!("[^2]{text}\n\n[^2]: "));
-        let text = "甲[^没有结束[^5]";
-        assert_eq!(insert(text, 1, false), "甲[^6][^没有结束[^5]\n\n[^6]: ");
+    let rope = src.rope;
+    let at = selection.to().min(rope.len_chars());
+    let byte = rope.char_to_byte(at);
+    let (mut text, local) = command_text(src, at, byte)?;
+    if splits_label(&text, local) {
+        return None;
     }
+    let txn = plan_insert_footnote(rope, selection, crlf);
+    let [reference, definition] = txn.changes.as_slice() else {
+        return None;
+    };
+    let marker = &reference.inserted;
+    text.insert_str(local, marker);
+    text.push_str(&definition.inserted);
+    // 规划器使用全文没有用过的编号。如果标记进了行内代码、地址，或文末
+    // 的未闭合围栏吞下了定义，语法解析器就不会产生这条脚注引用。
+    let span = plinth_markdown::syntax::footnote_reference_at(&text, local, opts)?;
+    (span == (local..local + marker.len())).then_some(txn)
+}
 
-    #[test]
-    fn only_the_breaks_after_the_reference_separate_the_definition() {
-        for nl in ["\n", "\r\n"] {
-            for before in 0..=3 {
-                for after in 0..=3 {
-                    let left = format!("月亮🌙{}", nl.repeat(before));
-                    let text = format!("{left}{}", nl.repeat(after));
-                    assert_eq!(
-                        insert(&text, left.chars().count(), nl == "\r\n"),
-                        format!("{left}[^1]{}[^1]: ", nl.repeat(after.max(2))),
-                        "{text:?} + {before}"
-                    );
-                }
-            }
+// 原文很长时，只拼接当前块和可能吞下定义的末块。不能通过旧叶子
+// 来确认刚粘贴的 --- 是普通文字还是分隔线。
+fn command_text(src: &SourceBridge<'_>, at: usize, byte: usize) -> Option<(String, usize)> {
+    use crate::mapping::COMMAND_PARSE_BYTES;
+    let rope = src.rope;
+    let n = rope.len_bytes();
+    let fresh = src.is_fresh();
+    let leaf = fresh.then(|| src.leaf_at(byte)).flatten();
+    if leaf.as_ref().is_some_and(|l| !l.kind.is_prose())
+        || (fresh && definitions::protects_marker(src, byte))
+    {
+        return None;
+    }
+    let window = if n <= COMMAND_PARSE_BYTES {
+        0..n
+    } else if fresh {
+        let row = rope.char_to_line(at);
+        let line = rope.line_to_byte(row)..rope.line_to_byte(row + 1);
+        let range = leaf
+            .and_then(|l| {
+                [l.range, l.leaf]
+                    .into_iter()
+                    .find(|r| r.start <= byte && byte <= r.end && r.len() <= COMMAND_PARSE_BYTES)
+            })
+            .unwrap_or(line);
+        let start = rope.line_to_byte(rope.byte_to_line(range.start));
+        let end = rope.line_to_byte(rope.byte_to_line(range.end.saturating_sub(1).max(byte)) + 1);
+        if end - start > COMMAND_PARSE_BYTES {
+            return None;
+        }
+        start..end
+    } else {
+        src.selection_window(Selection::point(at))?
+    };
+    let offset = byte.checked_sub(window.start)?;
+    let mut text = rope.byte_slice(window.clone()).to_string();
+    if !text.is_char_boundary(offset) {
+        return None;
+    }
+    // 解析落后时，先从当前文字确认块类型。
+    if !fresh {
+        let current = plinth_markdown::parse_with_options(&text, src.parsed.parse_options);
+        let piece = Rope::from_str(&text);
+        let now = SourceBridge::current(&piece, &current);
+        if definitions::protects_marker(&now, offset)
+            || now
+                .leaf_at(offset)
+                .is_some_and(|leaf| !leaf.kind.is_prose())
+        {
+            return None;
         }
     }
+    append_tail(src, window.end, &mut text)?;
+    Some((text, offset))
 }
+
+// 长文只读当前文字附近时，引用的定义可能不在窗口里。
+// 已经成对的 [^标签] 和 [文字][标签] 都不能从标签中间拆开。
+fn splits_label(text: &str, at: usize) -> bool {
+    let Some(left) = text[..at].rfind('[') else {
+        return false;
+    };
+    let inner = &text[left + 1..];
+    if !inner.starts_with('^') && !text[..left].ends_with(']') {
+        return false;
+    }
+    if text[..left]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'\\')
+        .count()
+        % 2
+        == 1
+    {
+        return false;
+    }
+    inner
+        .find([']', '[', '\r', '\n'])
+        .is_some_and(|i| left + 1 + i >= at && inner.as_bytes()[i] == b']')
+}
+
+// 核对可能吞下文末定义的最后一块。大段正文无需跟着光标反复复制。
+// 末尾也在本轮编辑中改过时，只用能证明上文完整的当前原文。
+fn append_tail(src: &SourceBridge<'_>, end: usize, text: &mut String) -> Option<()> {
+    use crate::mapping::COMMAND_PARSE_BYTES;
+    let rope = src.rope;
+    let n = rope.len_bytes();
+    if end == n {
+        return Some(());
+    }
+    let start = if !src.unchanged_suffix(end) {
+        src.selection_window(Selection::point(rope.len_chars()))?
+            .start
+    } else if let Some(leaf) = src
+        .parsed
+        .leaves
+        .last()
+        .filter(|leaf| !leaf.kind.is_prose())
+    {
+        let start = src.shift_parsed(leaf.range.start);
+        let row = rope.line_to_byte(rope.byte_to_line(start));
+        if row < end {
+            return Some(());
+        }
+        if n - row > COMMAND_PARSE_BYTES {
+            return fenced_lines(rope, start..n)?.closed.then_some(());
+        }
+        row
+    } else {
+        return Some(());
+    };
+    if start > end {
+        text.push_str("\n\n");
+    }
+    text.extend(rope.byte_slice(start.max(end)..).chars());
+    Some(())
+}
+
+#[cfg(test)]
+mod tests;
