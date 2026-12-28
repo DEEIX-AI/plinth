@@ -121,6 +121,7 @@ catalog-official = 官方
 catalog-community = 社区
 catalog-no-match = 没有匹配的扩展
 catalog-current = 暂无可用更新
+catalog-platform-unavailable = 此扩展不支持当前操作系统
 catalog-requires = 需要 Plinth { $version } 或更高版本
 catalog-active = 已安装 { $version }
 catalog-more-themes = 获取更多主题…

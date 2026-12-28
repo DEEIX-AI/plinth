@@ -802,13 +802,7 @@ impl Page<'_> {
                     t!("catalog-active", version = local_entry.version.as_str())
                 ));
             }
-            let mut description = r.description().to_owned();
-            if !r.compatible() {
-                description.push_str(&format!(
-                    "\n{}",
-                    t!("catalog-requires", version = r.min_plinth.as_str())
-                ));
-            }
+            let description = CatalogView::summary(r, None);
 
             let top_actions = r
                 .compatible()

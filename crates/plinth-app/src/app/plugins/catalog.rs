@@ -74,7 +74,10 @@ impl CatalogView {
 
     pub(crate) fn summary(r: &Release, installed: Option<&str>) -> String {
         let mut text = r.description().to_owned();
-        if !r.compatible() {
+        if !r.supports_platform() {
+            text.push('\n');
+            text.push_str(t!("catalog-platform-unavailable"));
+        } else if !r.compatible() {
             text.push_str(&format!(
                 "\n{}",
                 t!("catalog-requires", version = r.min_plinth.as_str())

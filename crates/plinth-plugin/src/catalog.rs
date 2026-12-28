@@ -3,6 +3,7 @@
 mod languages;
 use crate::Change;
 use languages::LanguageBuild;
+use plinth_config::plugin::Platform;
 use plinth_i18n::t;
 use semver::Version;
 use serde::Deserialize;
@@ -52,6 +53,8 @@ pub struct Release {
     pub categories: Vec<String>,
     /// Minimum desktop version, separate from Winc manifest compatibility.
     pub min_plinth: String,
+    #[serde(default = "desktop_platforms")]
+    platforms: Vec<String>,
     language_history: Option<Vec<LanguageBuild>>,
     tag: String,
     asset: String,
@@ -61,6 +64,13 @@ pub struct Release {
     permissions: Vec<serde_json::Value>,
     // An incomplete optional preview must not hide the entire catalog.
     theme_preview: Option<serde_json::Value>,
+}
+
+fn desktop_platforms() -> Vec<String> {
+    plinth_config::plugin::Platforms::ALL
+        .iter()
+        .map(|p| p.key().to_owned())
+        .collect()
 }
 
 fn invalid() -> String {
@@ -142,6 +152,13 @@ impl Release {
 
     fn valid(&self) -> bool {
         self.permissions.is_empty()
+            && (1..=3).contains(&self.platforms.len())
+            && self.platforms.iter().enumerate().all(|(i, key)| {
+                plinth_config::plugin::Platforms::ALL
+                    .iter()
+                    .any(|p| p.key() == key)
+                    && !self.platforms[..i].contains(key)
+            })
             && !development_id(&self.id)
             && self
                 .repository
@@ -182,8 +199,18 @@ impl Release {
         )
     }
 
+    /// Whether the publisher includes this operating system.
+    pub fn supports_platform(&self) -> bool {
+        self.platforms
+            .iter()
+            .any(|key| key == Platform::LOCAL.key())
+    }
+
     /// Whether this release can be installed by this build.
     pub fn compatible(&self) -> bool {
+        if !self.supports_platform() {
+            return false;
+        }
         if self.language_history.is_some() {
             return self.min_plinth == plinth_version::VERSION;
         }

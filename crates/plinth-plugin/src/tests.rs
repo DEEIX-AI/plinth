@@ -704,6 +704,22 @@ fn catalog_accepts_only_complete_rgb_swatches_without_loading_preview_assets() {
 }
 
 #[test]
+fn catalog_checks_platform_before_install_or_update() {
+    use plinth_config::plugin::{Platform, Platforms};
+    let (mut row, _) = catalog_fixture("1.0.0");
+    assert!(parse_catalog(&[row.clone()]).unwrap()[0].compatible());
+    for os in Platforms::ALL.iter() {
+        row["platforms"] = serde_json::json!([os.key()]);
+        let release = parse_catalog(&[row.clone()]).unwrap().remove(0);
+        assert_eq!(release.compatible(), os == Platform::LOCAL);
+    }
+    for bad in ["[]", "null", r#"["bsd"]"#, r#"["macos","macos"]"#] {
+        row["platforms"] = serde_json::from_str(bad).unwrap();
+        assert!(parse_catalog(&[row.clone()]).is_err());
+    }
+}
+
+#[test]
 fn catalog_rejects_spoofed_sources_and_duplicate_ids() {
     let (item, _) = catalog_fixture("1.1.0");
     assert!(parse_catalog(&[item.clone(), item.clone()]).is_err());

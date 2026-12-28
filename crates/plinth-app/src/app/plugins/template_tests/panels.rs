@@ -74,6 +74,72 @@ fn key(app: &mut App, key: NamedKey) {
     paint(app);
 }
 
+/// Point PLINTH_OFFICIAL_PACKS at the extensions repository's generated dist directory.
+#[test]
+#[ignore = "requires the separately built official ZIPs and isolated storage"]
+fn official_resources_apply_together_and_insert_callouts() {
+    use crate::layout::PluginAction::{ApplyIcons, ApplyTheme};
+    let dist = PathBuf::from(std::env::var_os("PLINTH_OFFICIAL_PACKS").unwrap());
+    let (mut app, root) = window("writing");
+    app.config.language = Some(LocaleChoice::Fixed(Locale::ZhCn));
+    plinth_i18n::set_locale(Locale::ZhCn);
+    let data = std::fs::read(dist.join("index.json")).unwrap();
+    for release in plinth_plugin::catalog::parse(&data).unwrap() {
+        if release.official
+            && matches!(
+                release.id.as_str(),
+                "plinth.desktop-98" | "plinth.material-files" | "plinth.callouts"
+            )
+        {
+            let url = release.url();
+            let zip = dist.join(url.rsplit('/').next().unwrap());
+            install(&mut app, &root, &zip);
+        }
+    }
+    let entries = &app.extensions.entries;
+    let theme = entries
+        .iter()
+        .position(|e| !e.contributed_themes.is_empty())
+        .unwrap();
+    let icons = entries
+        .iter()
+        .position(|e| !e.contributed_icons.is_empty())
+        .unwrap();
+    app.manage_plugin(ApplyTheme(theme));
+    app.manage_plugin(ApplyIcons(icons));
+    assert!(app.config.light_theme.is_some());
+    assert_eq!(
+        app.config.ui_file_icon_theme.as_deref(),
+        Some("plinth.material-files:material-files")
+    );
+    app.clear_flash();
+    let original = text(&app);
+    app.open_palette();
+    app.on_ime(Ime::Commit("打开提示块".into()));
+    assert!(matches!(
+        app.palette_command(0),
+        Some(PaletteCommand::Panel(_))
+    ));
+    app.picker_accept();
+    settle(&mut app);
+    for (i, kind) in ["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]
+        .iter()
+        .enumerate()
+    {
+        press(&mut app, PanelHit::Action(i));
+        assert!(text(&app).contains(&format!("> [!{kind}]\n> ")));
+        if i == 1 {
+            app.on_ime(Ime::Commit("先写下你最想让读者记住的一句话。".into()));
+            assert!(text(&app).contains("> [!TIP]\n> 先写下"));
+            shoot(&mut app, "desktop-98-callouts");
+            assert!(app.run_action(Action::Undo));
+        }
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(text(&app), original);
+        settle(&mut app);
+    }
+}
+
 #[test]
 fn right_sidebar_action_matches_palette_and_rechecks_the_target_and_package() {
     if !super::super::language_tests::isolated() {

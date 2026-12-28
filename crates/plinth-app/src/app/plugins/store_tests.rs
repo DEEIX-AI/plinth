@@ -101,6 +101,44 @@ fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
 }
 
 #[test]
+fn incompatible_platform_explains_why_download_is_unavailable() {
+    use crate::app::CatalogView;
+    use crate::layout::PluginAction::{Browse, Download};
+    use plinth_config::plugin::Platform;
+
+    let (mut app, _) = manager("catalog-platform");
+    let other = if Platform::LOCAL == Platform::Linux {
+        "macos"
+    } else {
+        "linux"
+    };
+    let index = serde_json::json!({"schema":1, "extensions":[{
+        "id":"writer.ink","name":"Ink","version":"1.0.0","minPlinth":"0.1.0",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["icons"],"platforms":[other],
+        "summary":{"en":"Icons","zh":"图标"}
+    }]});
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&index).unwrap(),
+    ));
+    app.manage_plugin(Browse(CatalogView::All));
+    let summary = CatalogView::summary(&app.catalog_releases()[0], None);
+    assert!(summary.contains(t!("catalog-platform-unavailable")));
+    for width in [320., 800.] {
+        let layout = app.extensions_layout(plinth_render::Rect::new(0., 0., width, 920.));
+        assert_eq!(layout.items.len(), 1);
+        assert!(
+            !layout
+                .parts
+                .iter()
+                .any(|(_, part)| *part == crate::layout::SettingsPart::Plugin(Download(0)))
+        );
+    }
+    app.manage_plugin(Download(0));
+    assert!(!app.plugin_transfer_active());
+}
+
+#[test]
 fn catalog_filters_locally_and_restores_installed_view_on_error() {
     use crate::app::CatalogView::*;
     use crate::layout::PluginAction::*;

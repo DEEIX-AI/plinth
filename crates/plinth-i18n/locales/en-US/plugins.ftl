@@ -127,6 +127,7 @@ catalog-official = Official
 catalog-community = Community
 catalog-no-match = No matching extensions
 catalog-current = No updates available
+catalog-platform-unavailable = Unavailable on this operating system
 catalog-requires = Requires Plinth { $version } or later
 catalog-active = Installed { $version }
 catalog-more-themes = Get More Themes…
