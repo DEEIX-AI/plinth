@@ -319,6 +319,16 @@ impl<'a> KeyContext<'a> {
             return Some(KeyPlan::Consume);
         }
         if escape
+            && !reverse
+            && self.selection.is_empty()
+            && let Some(at) = self
+                .source
+                .as_ref()
+                .and_then(|s| s.reference_exit(self.selection.head))
+        {
+            return Some(KeyPlan::Move(Selection::point(at)));
+        }
+        if escape
             && self.selection.is_empty()
             && let Some(at) = input_rules::inline_tab_target_with_options(
                 self.rope,

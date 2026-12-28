@@ -246,6 +246,46 @@ pub fn footnote_reference_at(text: &str, at: usize, opts: ParseOptions) -> Optio
 /// 若多行叶子块首行不含引用 `>` 而续行包含引用 `>`（如 `前 **甲\n> 乙** 后`），
 /// 会先剥离续行引用前缀后统一扫描，再将所有区间精确映射回 `text`。
 pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
+    inspect_prose(text, |plain| inspect_plain_inline_syntax(plain, opts))
+}
+
+impl super::Markdown {
+    /// 在段落内识别 `[文字][标签]` 和 `[文字][]` 的右边界。`at` 是相对于
+    /// 段落的字节位置。由原文解析器使用本篇的定义表处理转义、大小写和嵌套。
+    /// `original` 是解析时的正文，`text` 是该段当前的完整原文。调用方
+    /// 还需确认修改限于可见文字，没有更改容器、定义或其他段落。
+    pub fn reference_at(
+        &self,
+        original: &super::LeafRange,
+        text: &str,
+        at: usize,
+    ) -> Option<RawLinkSpan> {
+        if !original.kind.is_prose() || !text.get(at..)?.starts_with("][") {
+            return None;
+        }
+        let index = self.reference_index.as_ref()?;
+        // 即便只改了一段，新增方括号也可能超过整篇的引用展开预算。
+        index.plan(original.range.clone(), text)?;
+        let scope = index.scope.clone();
+        let opts = self.parse_options.effective();
+        let syntax = inspect_prose(text, |plain| {
+            let mut definitions = super::references::Capture::new(Some(scope));
+            let events =
+                super::math_source::configured_events(plain, opts, None, Some(&mut definitions));
+            scan_events(
+                plain,
+                opts,
+                super::note_links::events_stream(events, plain, opts.wiki_links),
+            )
+        });
+        syntax
+            .links
+            .into_iter()
+            .find(|link| link.text.end == at && link.suffix.start == at && link.suffix.len() >= 3)
+    }
+}
+
+fn inspect_prose(text: &str, scan: impl FnOnce(&str) -> RawInlineSyntax) -> RawInlineSyntax {
     let has_continuation_quote = {
         let mut lines = text.split('\n');
         let first_quoted = lines
@@ -255,11 +295,11 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
     };
     if has_continuation_quote {
         let stripped = StrippedLines::strip(text, false);
-        let mut syntax = inspect_plain_inline_syntax(&stripped.plain, opts);
+        let mut syntax = scan(&stripped.plain);
         remap_syntax(&mut syntax, &stripped);
         syntax
     } else {
-        inspect_plain_inline_syntax(text, opts)
+        scan(text)
     }
 }
 
@@ -757,7 +797,19 @@ fn propagate_shared_delimiter_group_full(marks: &mut [RawMarkSpan], text: &str) 
     }
 }
 
-fn build_link_span(text: &str, link: OpenLink) -> RawLinkSpan {
+fn build_link_span(text: &str, mut link: OpenLink) -> RawLinkSpan {
+    // pulldown-cmark 0.13 已经消费 `[文字][]` 的空标签，却可能把事件
+    // 终点留在第一个右括号后。只补上解析器已确认的那一对。
+    if matches!(
+        link.link_type,
+        LinkType::Collapsed | LinkType::CollapsedUnknown
+    ) && link.full.end == link.child_max_end + 1
+        && text
+            .get(link.full.end..)
+            .is_some_and(|rest| rest.starts_with("[]"))
+    {
+        link.full.end += 2;
+    }
     let slice = text.get(link.full.clone()).unwrap_or_default();
     let suffix_candidate = text
         .get(link.child_max_end..link.full.end)

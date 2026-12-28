@@ -160,3 +160,103 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
         }
     }
 }
+
+#[test]
+fn leaving_a_resolved_reference_skips_the_label_even_after_editing_its_text() {
+    let right = Key(NamedKey::ArrowRight);
+    for eol in ["\n", "\r\n"] {
+        let gap = eol.repeat(2);
+        let long = format!("{}{gap}", "下午的记录放在第二行。 ".repeat(8)).repeat(63);
+        for (before, after) in [
+            (String::new(), format!("{gap}[Name]: /abc")),
+            (long.clone(), format!("{gap}> [name]: /abc")),
+            (format!("[NAME]: /abc{gap}{long}"), String::new()),
+        ] {
+            let line = |body: &str| format!("{before}{body} 来了{after}");
+            for exit in [right, TAB] {
+                let trace = compare(
+                    "引用定义与光标不在同一段",
+                    &line("[茶][Name]"),
+                    "[茶",
+                    &[
+                        Character("7", KeyCode::Digit7),
+                        exit,
+                        Commit("外"),
+                        Undo,
+                        Redo,
+                    ],
+                );
+                check_state(&trace.states[0], &line("[茶7|][Name]"), "仍在可见文字中");
+                for index in [1, 3] {
+                    check_state(&trace.states[index], &line("[茶7][Name]|"), "在标签之后");
+                }
+                for index in [2, 4] {
+                    check_state(
+                        &trace.states[index],
+                        &line("[茶7][Name]外|"),
+                        "正文不改标签",
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn only_resolved_labels_can_be_crossed_as_a_unit() {
+    for (source, expected) in [
+        ("[茶][] 后\n\n[茶]: /url", "[茶][]| 后\n\n[茶]: /url"),
+        ("[茶][名] 后", "[茶]|[名] 后"),
+        ("[茶][名] 后\n\n[名] /url", "[茶]|[名] 后\n\n[名] /url"),
+        (
+            "`[茶][名]` 后\n\n[名]: /url",
+            "`[茶]|[名]` 后\n\n[名]: /url",
+        ),
+        (
+            "\\[茶][名] 后\n\n[名]: /url",
+            "\\[茶]|[名] 后\n\n[名]: /url",
+        ),
+    ] {
+        for exit in [Key(NamedKey::ArrowRight), TAB] {
+            let trace = compare("由解析器确认引用", source, "[茶", &[exit]);
+            check_state(&trace.states[0], expected, &format!("{exit:?} {source}"));
+        }
+    }
+    let trace = compare(
+        "向右扩选不跳过标签",
+        "[茶][名] 后\n\n[名]: /url",
+        "[茶",
+        &[ExtendRight],
+    );
+    assert_eq!(trace.states[0].selection, Selection::new(2, 3));
+}
+
+#[test]
+fn the_reference_exit_depends_on_the_changed_span_not_the_input_alphabet() {
+    let prefix = format!("{}\n\n", "下午的记录放在第二行。 ".repeat(8)).repeat(63);
+    assert!(prefix.len() > plinth_richtext::mapping::COMMAND_PARSE_BYTES);
+    let note = |body: &str| format!("{prefix}{body} 后\n\n[名]: /url");
+    for (action, text) in [
+        (Commit("，"), "茶单，"),
+        (Commit("🧋"), "茶单🧋"),
+        (Commit("e\u{301}"), "茶单e\u{301}"),
+        (Key(NamedKey::Backspace), "茶"),
+        (PlainClipboard(" 新版"), "茶单 新版"),
+        (Commit("**新**"), "茶单**新**"),
+    ] {
+        for exit in [Key(NamedKey::ArrowRight), TAB] {
+            let trace = compare(
+                "改动可见文字，定义未变",
+                &note("[茶单][名]"),
+                "茶单",
+                &[action, exit],
+            );
+            check_state(&trace.states[0], &note(&format!("[{text}|][名]")), "改文字");
+            check_state(
+                &trace.states[1],
+                &note(&format!("[{text}][名]|")),
+                "越过标签",
+            );
+        }
+    }
+}

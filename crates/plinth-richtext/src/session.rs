@@ -1068,6 +1068,9 @@ fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<us
     ) {
         return None;
     }
+    if right && let Some(exit) = bridge.reference_exit(head) {
+        return Some(exit);
+    }
     let at = rope.char_to_byte(head);
     let range = bridge.prose_range(at)?;
     if range.len() > COMMAND_PARSE_BYTES {

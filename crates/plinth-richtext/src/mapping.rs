@@ -367,6 +367,25 @@ impl ChangeSeq<ByteOffset> {
         changes
     }
 
+    /// 检查每一步替换是否都在原区间内，并核对最后的右边界。
+    /// 即使两处修改的长度抵消，也不能把第二处当作未改动的原文。
+    fn confined_to(&self, original: Range<usize>, final_end: usize) -> bool {
+        let mut end = original.end;
+        for step in &self.steps {
+            if step.start.0 < original.start
+                || step.start.0 > end
+                || step.old_len > end - step.start.0
+            {
+                return false;
+            }
+            let Some(next) = (end - step.old_len).checked_add(step.new_len) else {
+                return false;
+            };
+            end = next;
+        }
+        !self.steps.is_empty() && end == final_end
+    }
+
     /// 将当前光标映回旧语法树。删除后相接的两个边界优先取后一个块。
     fn parsed_caret(&self, caret: usize) -> usize {
         self.steps
@@ -872,6 +891,45 @@ impl<'a> SourceBridge<'a> {
             &markdown::parse_with_options(&text, self.parsed.parse_options),
             base,
         )
+    }
+
+    /// 右移和 Tab 共用同一份引用依据。只在两个括号相邻时查询段落，
+    /// 定义可能位于段落外。返回值和 head 都是原文字符位置。
+    pub(crate) fn reference_exit(&self, head: usize) -> Option<usize> {
+        let rope = self.rope;
+        if rope.get_char(head)? != ']' || rope.get_char(head + 1)? != '[' {
+            return None;
+        }
+        if !self.is_fresh() && rope.len_bytes() <= COMMAND_PARSE_BYTES {
+            let current =
+                markdown::parse_with_options(&rope.to_string(), self.parsed.parse_options);
+            return SourceBridge::current(rope, &current).reference_exit(head);
+        }
+        let at = rope.char_to_byte(head);
+        let range = self.prose_range(at)?;
+        if range.len() > COMMAND_PARSE_BYTES {
+            return None;
+        }
+        let start = range.start;
+        let original = leaf_at_or_before(self.parsed, start)?;
+        if original.range.start != start || original.range.len() > COMMAND_PARSE_BYTES {
+            return None;
+        }
+        let text = Cow::<str>::from(rope.get_byte_slice(range.clone())?);
+        let link = self.parsed.reference_at(original, &text, at - start)?;
+        if !self.is_fresh() {
+            let previous_end = original.range.end.checked_sub(range.end - at)?;
+            let changes = self.changes.as_ref()?;
+            // 只允许显示文字内的变更。前缀、标签和后文未变，实际所在的
+            // 新旧两段均已核实。修改定义或合并两段都不能借用旧表。
+            if self.checked.is_none()
+                || self.parsed.has_transient_blocks
+                || !changes.confined_to(start + link.text.start..previous_end, at)
+            {
+                return None;
+            }
+        }
+        rope.try_byte_to_char(start + link.full.end).ok()
     }
 
     /// 输入决策专用。表格按键会改写整行，必须确认当前表头和光标归属。
@@ -1548,6 +1606,91 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reference_edit_cannot_consume_a_definition_or_exceed_the_opening_budget() {
+        let prefix = "上文\n\n".repeat(2400);
+        let before = format!("{prefix}[红茶][名] 后\n\n[名]: /url");
+        let label = prefix.len() + 1;
+        let parsed = markdown::parse(&before);
+        // 一次替换、删除或粘贴的内容可以包含多字节字符。
+        for word in ["奶茶", "茶", "🧋", "**现泡**", "茶，"] {
+            let next = before.replace("红茶", word);
+            let rope = Rope::from_str(&next);
+            let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+                label,
+                "红茶".len(),
+                word.len(),
+            )]);
+            let head = prefix.chars().count() + 1 + word.chars().count();
+            assert_eq!(bridge.reference_exit(head), Some(head + 4), "{word}");
+        }
+
+        let many = format!("`{}`\n\n[茶][名] 后\n\n[名]: /url", "[".repeat(8193));
+        let rope = Rope::from_str(&many);
+        let parsed = markdown::parse(&many);
+        let bridge = SourceBridge::current(&rope, &parsed);
+        let at = rope.byte_to_char(many.find("][").unwrap());
+        assert_eq!(bridge.reference_exit(at), None);
+    }
+
+    #[test]
+    fn a_collapsed_reference_exit_uses_the_display_label() {
+        for (body, before, after) in [
+            ("[茶][] 后", "[茶", "[茶][]"),
+            ("[tea][][] 后", "[tea", "[tea][]"),
+            ("[茶][Name][] 后", "[茶", "[茶][Name]"),
+        ] {
+            let text = format!("{body}\n\n[茶]: /url\n[tea]: /url\n[Name]: /url");
+            let parsed = markdown::parse(&text);
+            let rope = Rope::from_str(&text);
+            let bridge = SourceBridge::current(&rope, &parsed);
+            let head = before.chars().count();
+            assert_eq!(
+                bridge.reference_exit(head),
+                Some(after.chars().count()),
+                "{body}"
+            );
+            assert_eq!(bridge.reference_exit(head + 1), None);
+        }
+    }
+
+    #[test]
+    fn reference_exits_check_the_current_definition_before_using_the_old_index() {
+        for count in [1, 2400] {
+            let prefix = "上文\n\n".repeat(count);
+            let body = format!("{prefix}[茶][Name] 后\n\n");
+            let initial = format!("{body}[Name]: /路径");
+            let parsed = markdown::parse(&initial);
+            let caret = prefix.chars().count() + 2;
+            let insert = prefix.len() + "[茶".len();
+            let next = initial.replacen("茶", "茶7好", 1);
+            let rope = Rope::from_str(&next);
+            let bridge = SourceBridge::new(&rope, &parsed, 3, Some(1))
+                .with_byte_changes(vec![(insert, 0, 1), (insert + 1, 0, "好".len())]);
+            assert_eq!(bridge.reference_exit(caret + 2), Some(caret + 9));
+
+            // 原文长度、光标和语法窗口没变，只有后面的定义改了一个字母。
+            let mixed = next.replace("[Name]:", "[Namo]:");
+            let changed = Rope::from_str(&mixed);
+            let both = SourceBridge::new(&changed, &parsed, 3, Some(1))
+                .with_byte_changes(vec![(insert, 0, 4), (body.len() + 8, 1, 1)]);
+            assert_eq!(both.reference_exit(caret + 2), None);
+
+            let removed = initial.replace("[Name]:", "[Namo]:");
+            let rope = Rope::from_str(&removed);
+            let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+                body.len() + 4,
+                1,
+                1,
+            )]);
+            assert_eq!(bridge.reference_exit(caret), None);
+            assert_eq!(
+                SourceBridge::new(&rope, &parsed, 4, None).reference_exit(caret),
+                None
+            );
+        }
+    }
 
     #[test]
     fn a_caret_inside_the_last_marker_uses_its_empty_body() {

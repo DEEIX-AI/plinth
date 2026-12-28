@@ -534,11 +534,17 @@ stateDiagram-v2
 
 `[中](文(一).md)` 有显示给人看的字，也有可能带括号的地址。`[资料]` 还能使用另一段里的定义。只有定位到整条链接的边界，Tab 才知道要跳多远。
 
+从 `[茶│][饮品]` 右移再打 7。有有效定义时得到 `[茶][饮品]7│`。去掉定义，再做一次，得到 `[茶]7│[饮品]`。`[茶][]` 会用「茶」本身查定义。长文里的定义还没核对时，保留逐字移动。若每次修改都在显示文字内，原文段落和引用数量仍能核实，可以继续使用原定义。
+
 ```mermaid
 flowchart TD
-    A[光标在链接标签内] -->|按 Tab| B{所在容器}
-    B -->|普通正文| C[跨过完整链接]
+    A[光标在链接文字末尾] -->|按 Tab| B{所在容器}
+    B -->|普通正文且开启跳出| J{链接能确认吗}
     B -->|表格单元格| D[由表格处理换格]
+    A -->|正文中向右一步| J
+    J -->|有地址或有效定义| C[跨过完整链接]
+    J -->|标签未定义或无法核验| K[只过右括号]
+    A -->|按住 Shift 向右| L[只选右括号]
     A -->|修改标签| E[重算链接和文字范围]
     E -->|引用式链接| F[查找文档中的首个有效定义]
     F -->|更改定义| G[更新实际跳转目标]
@@ -560,6 +566,13 @@ flowchart TD
 | 在带中文标点的协议地址旁继续写 | 保留地址、资源段与原文边界 | `autolink_protocols_keep_the_address_resource_and_source_span` |
 | 在正文和链接定义之间从两边删除，再输入数字 | 保留定义原文，数字落在原光标处 | `deleting_across_a_reference_cannot_detach_its_target` |
 | 刚写出或刚刚转义定义就按删除键 | 只保护当前原文中的有效定义 | `edit_a_definition_before_background_parsing_completes` |
+| 在 `[茶][Name]` 里写 7，向右或按 Tab，写「外」再撤销重做 | 引用定义在文首、文尾或引用块内都能找到。新字紧接完整链接 | `leaving_a_resolved_reference_skips_the_label_even_after_editing_its_text` |
+| 引用成立、标签未定义、行内代码或转义括号，按住 Shift 再试 | 只有已解析的链接可以整体跨过。扩选始终按原文走 | `only_resolved_labels_can_be_crossed_as_a_unit` |
+| 引用块里的链接文字跨两行，标签大小写和空格不同 | 沿用原文偏移。图片、转义字符、代码和未完成标记不能当作文字链接 | `paragraph_reference_queries_use_resolved_labels_and_source_offsets` |
+| 文尾定义刚被改掉一个字母，或只在可见文字后连续输入中英文 | 旧目标不能替新标签作决定。可证明只追加文字才借用原定义 | `reference_exits_check_the_current_definition_before_using_the_old_index` |
+| 在 `[茶][]` 内按右键，末尾再多放一对方括号 | 只跨过已被引用消费的一对空括号，后面的括号保持独立 | `a_collapsed_reference_exit_uses_the_display_label` |
+| 长文的显示文字里续写标点、表情、组合字，退格或粘贴，再按右键或 Tab | 只要修改都在可见文字里，输入的字符种类不改变跳出位置 | `the_reference_exit_depends_on_the_changed_span_not_the_input_alphabet` |
+| 替换链接文字，再试一篇方括号超过引用索引容量的长文 | 替换后依据当前落点。无法确认完整定义表时仍可逐字编辑 | `a_reference_edit_cannot_consume_a_definition_or_exceed_the_opening_budget` |
 
 ## NOTE 脚注的引用和定义
 
