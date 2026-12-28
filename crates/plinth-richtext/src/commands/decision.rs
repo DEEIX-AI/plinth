@@ -456,6 +456,9 @@ impl KeyContext<'_> {
             }
         }
         let source = self.source.as_ref()?;
+        if let Some(plan) = definitions::deletion(source, head, forward) {
+            return Some(plan);
+        }
         if let Some(plan) = list_boundary::deletion(source, head, forward) {
             return Some(plan);
         }

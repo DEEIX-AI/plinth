@@ -17,6 +17,7 @@ use ropey::Rope;
 use crate::{ByteOffset, ByteRange, CharOffset, CharRange, mapping::LiveLeaf};
 
 mod decision;
+mod definitions;
 mod fenced;
 mod footnotes;
 mod list_shift;

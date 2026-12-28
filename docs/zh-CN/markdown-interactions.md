@@ -539,6 +539,40 @@ flowchart TD
 | 代码块里的方括号超出索引容量 | 仍能显示普通正文中的引用 | `quoted_reference_remains_visible_even_when_the_incremental_index_is_too_large` |
 | 输入后点击引用链接 | 实际打开定义指定的本地样文 | `quoted_reference_click_opens_the_local_note_after_typing` |
 | 在带中文标点的协议地址旁继续写 | 保留地址、资源段与原文边界 | `autolink_protocols_keep_the_address_resource_and_source_span` |
+| 在正文和链接定义之间从两边删除，再输入数字 | 保留定义原文，数字落在原光标处 | `deleting_across_a_reference_cannot_detach_its_target` |
+| 刚写出或刚刚转义定义就按删除键 | 只保护当前原文中的有效定义 | `edit_a_definition_before_background_parsing_completes` |
+
+## NOTE 脚注的引用和定义
+
+选中「甲乙丙」的「乙」，点插入脚注。期望正文是 `甲乙[^1]丙`。文末多出单独一段 `[^1]:·│`，直接写解释。撤销时，引用和定义一起撤回，原来反向选的「乙」仍然反向选中。
+
+```mermaid
+flowchart TD
+    A[正文光标或单个选区] -->|插入脚注| B[在右端添加引用]
+    B -->|同一次操作| C[光标在文末定义后]
+    C -->|立即撤销| A
+    C -->|写解释| D[脚注显示在正文后面]
+    D -->|在行尾按 Delete 或在行首退格| E{两边写的是什么}
+    E -->|同一脚注里的两段正文| F[允许合并普通段落]
+    E -->|正文和定义或两条不同定义| G[保留原文和光标]
+    E -->|多出几行空白| H[先少一行]
+    H -->|再按| E
+```
+
+显示顺序和文件顺序可以不同。比如 `甲[^茶]¶¶[^茶]:·一杯茶¶¶乙` 的画面里，乙可能在茶的解释上面。在甲段末尾按 Delete，不能吞掉 `[^茶]:`，也不能从乙段开头退格把「乙」接到那杯茶后面。要去掉定义仍可以直接选中原文。普通引用链接的定义也有类似边界，见 LINK。
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 两个方向选字，插入、写字、撤销、重做 | 原字保留，撤回插入恢复选区的方向 | `adding_a_footnote_preserves_selected_words_and_undo_restores_direction` |
+| 在空文件或原有换行的末尾插入 | 引用和定义分段，写字落在定义末端 | `inserting_a_footnote_at_the_end_leaves_a_writable_definition` |
+| 文件有未闭标记和极大编号 | 不抢走已有引用的编号，不溢出 | `a_missing_closing_bracket_and_the_largest_number_do_not_steal_an_earlier_reference` |
+| 在已有换行的左边、中间或右边插入 | 只数引用右侧的换行，保留原有空行和换行风格 | `only_the_breaks_after_the_reference_separate_the_definition` |
+| 原文中间有脚注和后文 | 从源位置找到画面中的脚注和后文 | `source_lookup_finds_footnotes_in_display_order` |
+| 在前文打字 | 后面的正文依然可见 | `typing_before_a_footnote_keeps_the_trailing_paragraph_in_preview` |
+| 从两侧尝试合并，再打 7 | 不越过定义，字落在原光标处 | `deleting_at_a_footnote_boundary_cannot_move_its_content_into_the_body` |
+| 在脚注之前刚刚写字，立即按 Delete | 解析落后时也按当前内容判断 | `editing_before_a_footnote_then_deleting_uses_the_current_document` |
+| 脚注内合段，或遇到转义和没写完的标记 | 可以正常编辑 | `an_internal_footnote_paragraph_and_a_literal_marker_remain_editable` |
+| 跨段有多余空行，连续按删除键 | 一次删一行，保留最后的分隔 | `extra_blank_lines_can_be_removed_without_joining_a_definition` |
 
 ## FENCE 代码围栏的开、关与中间态
 
