@@ -1007,6 +1007,42 @@ pub fn vertical_move_target(
     }
 }
 
+/// 只在从内容向外跨越已配对的标记时跳过定界符。显露的链接地址仍可逐字编辑。
+fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<usize> {
+    let rope = bridge.rope;
+    let adjacent = if right { head } else { head.checked_sub(1)? };
+    if !matches!(
+        rope.get_char(adjacent)?,
+        '*' | '_' | '`' | '[' | ']' | '~' | '='
+    ) {
+        return None;
+    }
+    let byte = rope.char_to_byte(head);
+    let leaf = bridge.leaf_at(byte)?;
+    if !leaf.prose || leaf.table || !leaf.leaf.contains(&byte) {
+        return None;
+    }
+    let start = leaf.leaf.start;
+    let text = std::borrow::Cow::<str>::from(rope.get_byte_slice(leaf.leaf)?);
+    let syntax = plinth_markdown::syntax::inspect_inline_syntax(&text, leaf.parse_options);
+    let at = byte - start;
+    let target = syntax
+        .marks
+        .iter()
+        .map(|m| (&m.visible, &m.full))
+        .chain(syntax.links.iter().map(|l| (&l.text, &l.full)))
+        .find_map(|(inner, outer)| {
+            if right && at == inner.end && at < outer.end {
+                Some(outer.end)
+            } else if !right && at == inner.start && at > outer.start {
+                Some(outer.start)
+            } else {
+                None
+            }
+        })?;
+    Some(rope.byte_to_char(start + target))
+}
+
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -1024,6 +1060,9 @@ pub fn horizontal_move_target(
         return None;
     }
     let rope = bridge.rope;
+    if !extend && let Some(target) = inline_exit(bridge, selection.head, right) {
+        return Some(target.max(body_start));
+    }
     let next = if right {
         plinth_core::movement::next_grapheme(rope, selection.head)
     } else {

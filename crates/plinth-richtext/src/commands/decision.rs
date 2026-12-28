@@ -217,6 +217,31 @@ impl<'a> KeyContext<'a> {
             && sel.is_empty()
             && leaf.is_some_and(|l| !l.prose)
             && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
+        // 反向选到行尾时，旧叶子可能恰好止于选区起点。用当前原文确认下一行
+        // 是否仍是同一段的续行，避免把已有换行当成块间距再次插入。
+        let mut current;
+        let leaf = if !shift
+            && !sel.is_empty()
+            && let Some(old) = leaf.filter(|l| l.prose)
+            && let Some(source) = &self.source
+            && !source.is_fresh()
+            && let end = operation
+                .as_ref()
+                .map_or(sel.to(), |r| r.end)
+                .min(rope.len_chars())
+            && end == line_end(rope, rope.char_to_line(end))
+            && let Some((base, _, parsed)) = source.navigation_window(old)
+            && let Some(at) = rope.char_to_byte(end).checked_sub(base)
+            && let Some(local) = leaf_at_or_before(&parsed, at)
+            && local.prose
+            && at <= local.range.end
+        {
+            current = old.clone();
+            current.leaf = base + local.range.start..base + local.range.end;
+            Some(&current)
+        } else {
+            leaf
+        };
         plan_enter(
             rope,
             leaf.filter(|_| !after_fence),

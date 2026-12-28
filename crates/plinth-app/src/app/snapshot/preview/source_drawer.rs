@@ -1719,3 +1719,108 @@ fn collapsing_tall_mermaid_keeps_toggle_button_and_next_section_in_place() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn svg_drawer_edits_keep_later_blocks_and_anchor() {
+    use crate::app::hits::MarkdownHit;
+    use plinth_preview::note_links::LinkTarget;
+    use std::fs;
+    let source = r#"![折线](line.svg)
+
+<img src="grid.png" width="260" alt="网格">
+
+[![查看表格](grid.png)](#表格)
+
+## 表格
+
+| 项目 | 数值 |
+| --- | ---: |
+| 甲 | 3.14 |
+
+$$
+x^2+y^2=z^2
+$$
+
+```mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  起草 :a, 2026-03-01, 2d
+  校对 :b, after a, 1d
+```
+"#;
+    let dir = sample_folder("md-svg-mixed");
+    let path = dir.join("mixed.md");
+    fs::write(&path, source).unwrap();
+    fs::write(dir.join("line.svg"), LOGO).unwrap();
+    let png = plinth_editor::paste::encode_png(400, 40, &vec![255; 400 * 40 * 4]).unwrap();
+    fs::write(dir.join("grid.png"), png).unwrap();
+    let open = || {
+        let mut app = app_with(&path, false);
+        app.config.ui_animations = Some(false);
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(1024., 1600., 1.);
+        app.relayout();
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        app
+    };
+    let check = |app: &App, expected: &str| {
+        assert_eq!(doc_text(app), expected);
+        assert_parsed_matches_full(app);
+        assert_eq!(app.hits.markdown_images.len(), 3);
+        assert!((app.hits.markdown_images[1].rect.w - 260.).abs() < 1.);
+        assert!(app.hits.markdown_links.iter().any(
+            |(_, link)| matches!(link,MarkdownHit::Link(LinkTarget::Anchor(id)) if id=="表格")
+        ));
+        for kind in [
+            SourceBlockKind::Table,
+            SourceBlockKind::Math,
+            SourceBlockKind::Mermaid,
+        ] {
+            find_target(app, kind);
+        }
+    };
+    let mut app = open();
+    check(&app, source);
+    let target = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &target);
+    put_caret(&mut app, "line.svg", false);
+    app.insert_typed_text("./".into());
+    settle(&mut app);
+    app.close_source_drawer();
+    settle(&mut app);
+    check(&app, &source.replace("line.svg", "./line.svg"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    check(&app, source);
+    app.save_active();
+    app.wait_for_saves();
+    drop(app);
+    let mut reopened = open();
+    check(&reopened, source);
+    reopened
+        .frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(1024., 480., 1.);
+    reopened.relayout();
+    settle(&mut reopened);
+    let index = reopened
+        .hits
+        .markdown_links
+        .iter()
+        .position(
+            |(_, link)| matches!(link, MarkdownHit::Link(LinkTarget::Anchor(id)) if id == "表格"),
+        )
+        .unwrap();
+    let top = reopened.preview.markdown.anchor_box("表格").unwrap().0;
+    reopened.open_markdown_link(index);
+    settle(&mut reopened);
+    let expected = top.min(reopened.preview.markdown.max_scroll());
+    assert!(expected > 0. && (reopened.preview.markdown.scroll() - expected).abs() < 1.);
+    fs::remove_dir_all(dir).unwrap();
+}

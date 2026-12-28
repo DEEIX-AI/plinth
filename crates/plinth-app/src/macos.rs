@@ -183,3 +183,6 @@ pub(crate) fn prepare_window_graphics() -> std::io::Result<std::thread::JoinHand
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use pasteboard::tests::private_round_trip;

@@ -1622,3 +1622,26 @@ fn check_item_enter_and_paste(prefix: &str, tail: &str, margin: &str, ending: Li
         }
     }
 }
+
+#[test]
+fn enter_replacing_line_end_rechecks_continuation_when_parse_lags() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let nl = ending.as_str();
+        let mut rope = Rope::from_str(&format!("$拼{nl}尾"));
+        // 旧文长度相同，但原先的分段已经合并。反选末字时光标仍落在旧首段。
+        let old = format!("${nl}{nl}尾{}", "a".repeat(3 - nl.len()));
+        assert_eq!(old.len(), rope.len_bytes());
+        let parsed = markdown::parse(&old);
+        let before = Selection::new(2, 1);
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &parsed, 1, Some(0)),
+            before,
+            ending,
+        );
+        let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+            panic!("expected paragraph break")
+        };
+        plan.into_transaction(&rope, before).apply(&mut rope);
+        assert_eq!(rope, format!("${nl}{nl}尾"));
+    }
+}
