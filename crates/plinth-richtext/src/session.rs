@@ -784,6 +784,15 @@ pub fn visible_position(
         rope,
         pos.max(body_start).min(rope.len_chars()),
     );
+    // 段间分隔和空续段前缀可能都在列表叶子内部，不一定进入解析器的空行表。
+    if let Some(gap) = crate::commands::list_paragraph_gap(bridge, rope.char_to_byte(pos)) {
+        return if forward {
+            rope.byte_to_char(gap.end)
+        } else {
+            let above = rope.byte_to_line(gap.start).saturating_sub(1);
+            line_end(rope, above).max(body_start)
+        };
+    }
     if !bridge.is_fresh() {
         if let Some(leaf) = bridge.leaf_at(rope.char_to_byte(pos))
             && !laid.and_then(|l| l.block_at(leaf.block)).is_some_and(|b| {

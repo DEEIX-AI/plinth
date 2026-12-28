@@ -2029,3 +2029,39 @@ fn rule_beginning_is_an_insertion_point_unless_the_container_protects_it() {
         }
     }
 }
+
+/// 空白本身不足以证明这里可以跨段。已打开的原文、作者留下的间隔、代码块与子项
+/// 各有自己的光标行为，局部解析和完整解析都不能把它们当成系统生成的空续段。
+#[test]
+fn list_navigation_respects_literal_spaces_code_and_other_editable_rows() {
+    for (before, row) in [
+        ("正文\n\n", "  说明"),
+        ("- 甲\n\n", "  "),
+        ("- 甲\n  \n", "  说明"),
+        ("- 甲\n\n", "      代码"),
+        ("- 甲\n\n", "  - 子项"),
+        ("- 甲\n\n  ```text\n\n", "  原文\n  ```"),
+    ] {
+        let note = format!("{before}{row}");
+        let rope = Rope::from_str(&note);
+        let parsed = markdown::parse(&note);
+        for checked in [Some(1), None] {
+            let src = SourceBridge::new(&rope, &parsed, 1, checked);
+            assert_eq!(
+                list_paragraph_gap(&src, before.len()),
+                None,
+                "{note:?} {checked:?}"
+            );
+        }
+    }
+    let note = "- 甲\n\n  \n  ";
+    let rope = Rope::from_str(note);
+    let parsed = markdown::parse(note);
+    let last = note.len() - 2;
+    let starts = [last - 3, last];
+    for checked in [Some(1), None] {
+        let src = SourceBridge::new(&rope, &parsed, 1, checked).with_paragraph_starts(&starts);
+        assert_eq!(list_paragraph_gap(&src, last), Some(last..note.len()));
+        assert_eq!(list_paragraph_gap(&src, last - 1), None);
+    }
+}

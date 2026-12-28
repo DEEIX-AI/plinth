@@ -153,3 +153,61 @@ pub(super) fn item_path_in_line(
     let above = lines_above(rope, line);
     enter::resolve_item(line, before, above.iter().map(String::as_str))
 }
+
+/// 项内两个独立段落之间，排版不显示分隔行和后段的列表缩进。段落填字后再打开，
+/// 两侧的移动仍应对称。没有正文时，只有会话登记过的段首才能作为落点。
+pub(crate) fn list_paragraph_gap(src: &SourceBridge<'_>, at: usize) -> Option<Range<usize>> {
+    use plinth_markdown::list_syntax::{parse_list_line, parse_quote_prefix};
+
+    let rope = src.rope;
+    if !matches!(rope.get_byte(at)?, b' ' | b'\t' | b'\n' | b'\r' | b'>') {
+        return None;
+    }
+    let row = rope.byte_to_line(at);
+    let starts = src.paragraph_starts;
+    let marked = |line| starts.binary_search(&rope.line_to_byte(line)).is_ok();
+    let read = |line| {
+        let raw = rope.get_line(line)?;
+        (raw.len_bytes() <= CONTEXT_BYTES).then(|| Cow::<str>::from(raw))
+    };
+    let here = read(row)?;
+    let current = here.trim_end_matches(['\r', '\n']);
+    let separator = current == parse_quote_prefix(current).0.trim_end() && !marked(row);
+    let line = row + usize::from(separator);
+    let previous = line.checked_sub(1)?;
+    let raw = if separator { read(line)? } else { here };
+    let text = raw.trim_end_matches(['\r', '\n']);
+    let (quote, _) = parse_quote_prefix(text);
+    let rest = text[quote.len()..].trim_start_matches([' ', '\t']);
+    let indent = text.len() - rest.len();
+    let start = rope.line_to_byte(line);
+    if indent == quote.len() || at >= start + indent || rest.is_empty() && !marked(line) {
+        return None;
+    }
+    // 与回车生成的引用层级完全吻合时才跳过分隔行。不能跨过作者的空格或另一可写段。
+    let separated = previous > 0
+        && !marked(previous)
+        && read(previous)?.trim_end_matches(['\r', '\n']) == quote.trim_end();
+    if !rest.is_empty() && (!separated || parse_list_line(text).is_some()) {
+        return None;
+    }
+    let margin = if src.is_fresh() {
+        if !rest.is_empty() {
+            let leaf = leaf_at_or_before(src.parsed, start + text.len())?;
+            if !leaf.kind.is_prose() || leaf.range.start < start {
+                return None;
+            }
+        }
+        src.list_continuation_bytes(start, text)?
+    } else {
+        // 相邻叶子的窗口可能不含父项，用回车及 Tab 所用的原文路径确认，缺少证据就放弃。
+        item_path_in_line(rope, line, text).ok()?.prose_margin()?
+    };
+    let left = if separated {
+        rope.line_to_byte(previous)
+    } else {
+        start
+    };
+    let gap = left..start + margin;
+    gap.contains(&at).then_some(gap)
+}

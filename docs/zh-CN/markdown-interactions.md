@@ -2,7 +2,7 @@
 
 在 Plinth 的可编辑 Markdown 预览中复现。每一节解释一个动作，也给出会迫使它走另一条路的条件。图里的箭头是可以复现的操作。只有当前原文推不出的经历，才需要写进会话。图中出现一个框，并不意味着 Rust 里要增加一个字段。
 
-**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO、VIEW、FOLLOW 和 TRACE。其余按动作查阅。
+**找一个入口**　看选中与改写先读 HR 和 HRKEY。看容器归属先读 ITEM、COLUMN 和 NEST，排查撤销后多出的空行看 BOUNDARY。排查“偶尔才发生”先读 NAV、FRAME、IME、UNDO、VIEW、FOLLOW 和 TRACE。其余按动作查阅。
 
 - `│` 是光标，`·` 是普通空格，`□` 在示例中表示画面上的任务框。`¶` 是文件中的一次换行，`¶¶` 表示中间空一行。测试中的 LF 和 CRLF 要分别保留。
 - 表中选取能暴露差异的例子。每行末尾是实际的 Rust 测试名。在仓库根目录用 `cargo xtask markdown --topics` 查编号，用 `cargo xtask markdown --topic HR HRKEY` 只测选中的两张图。`cargo xtask markdown --quick` 核对并执行全部图谱用例和相关回放。详见[写作回归](markdown-editing-regressions.md)。
@@ -199,7 +199,7 @@ flowchart TD
     I --> K[越过本项的说明和子项]
     J --> K
     K --> C
-    D -->|退格| E[撤回这一层分隔]
+    D -->|刚生成时退格| E[撤回这一层分隔]
     C --> F[同级编号继续]
 ```
 
@@ -214,6 +214,38 @@ flowchart TD
 | 相同的空段，分别来自刚回车、撤销、离开后回来和重开 | 只在仍可收回时取走编辑器补出的分隔，手写的空白不追删 | `moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line` |
 | 在项内标题或正文和原有说明之间回车，再输入、撤销一个字 | 空段、首字和撤销后都对齐本项的说明，点空段能回到缩进之后 | `an_empty_continuation_before_existing_text_starts_where_its_first_character_will_go` |
 | 在新段里多敲一至三个空格，逐个点回 | 每个手打空格都有宽度。解析追平前后，光标不应横跳 | `continuation_spaces_stay_visible_and_clickable_while_parsing` |
+
+## COLUMN 列表里空格有几个，光标能停几次
+
+在 `-·准备¶¶··#·标题│¶¶··说明¶¶-·验收` 处回车。下一段原文从两个空格开始，屏幕上光标应该直接对齐「说明」。再敲一个空格，这次光标才向右移动一格。用左右键往返，留心哪个位置能写字。
+
+```mermaid
+stateDiagram-v2
+    state "项内标题末尾" as Title
+    state "标题末，下一段还没写字" as Above
+    state "标题末，下一段有手敲的空格" as Return
+    state "新段起点，已越过列表缩进" as Empty
+    state "手敲的空格之后" as Padded
+    state "手敲的空格之前" as Before
+    state "空格后面写了 7" as Filled
+    Title --> Empty : 回车
+    Empty --> Above : 左移一次
+    Above --> Empty : 右移回到新段
+    Empty --> Padded : 敲空格
+    Padded --> Before : 左移一次
+    Before --> Padded : 右移一次
+    Before --> Return : 再向左
+    Return --> Before : 右移到已有续段
+    Padded --> Filled : 输入 7
+```
+
+原文中「题」和第一个能打字的位置之间，可能包含换行、引用标记、两个或更多缩进空格。这里只跨过已有结构。方向键不会删字。保存重开后，有字的说明仍能从同一位置开始。只有空白时，额外的可写段首属于本次会话。离开后回来会改变快捷退格的资格，另见 BOUNDARY。
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 回车、左右移动、左右扩选，敲一个空格后跨行再回来打 7 | 一键到标题末，一键回内容列。手敲的空格单独占一格。撤销 7 后空格还在 | `horizontal_keys_cross_automatic_list_indent_but_keep_typed_spaces` |
+| 刚填完正文与重新打开同一文件，分别从标题末向右 | 都到正文开头，不能多停在分隔行。嵌套引用和子列表同样检查 | `entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening` |
+| 对比原有空白、缩进代码、围栏、子项与相邻可写空段 | 它们有各自的编辑位置，不能把空白都当作可跳过的列表缩进 | `list_navigation_respects_literal_spaces_code_and_other_editable_rows` |
 
 ## NEST 列表里按 Tab 与手改标记空格
 

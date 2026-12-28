@@ -213,6 +213,41 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
+### 三个空格，只有一个亲手敲的
+
+从标题末开始。按回车后，第一次往左直接回到「题」后面。多敲一个空格再往左，应该还能停在同一段。最后一行的 `7` 前是三个半角空格。
+
+```plinth-case
+{
+  "title": "COLUMN 一键跨过缩进，保留手敲的空格",
+  "initial": "- 准备\n\n  # 标题│\n\n  说明\n\n- 验收\n",
+  "steps": [
+    {"key": "Enter", "expect": "- 准备\n\n  # 标题\n\n  │\n\n  说明\n\n- 验收\n"},
+    {"key": "ArrowLeft", "expect": "- 准备\n\n  # 标题│\n\n  \n\n  说明\n\n- 验收\n"},
+    {"key": "ArrowRight", "expect": "- 准备\n\n  # 标题\n\n  │\n\n  说明\n\n- 验收\n"},
+    {"key": "Space", "expect": "- 准备\n\n  # 标题\n\n   │\n\n  说明\n\n- 验收\n"},
+    {"key": "ArrowLeft", "expect": "- 准备\n\n  # 标题\n\n  │ \n\n  说明\n\n- 验收\n"},
+    {"key": "ArrowRight", "expect": "- 准备\n\n  # 标题\n\n   │\n\n  说明\n\n- 验收\n"},
+    {"key": "7", "expect": "- 准备\n\n  # 标题\n\n   7│\n\n  说明\n\n- 验收\n"}
+  ]
+}
+```
+
+保存上面的结果并重开。从「题」后面按一次 →，再按 Shift+→，只选中亲手输入的一个空格。退格与撤销都要检查选区，防止原文恢复了，光标却还在错误的段落。
+
+```plinth-case
+{
+  "title": "COLUMN 重新打开后只选并删除作者多敲的那一个空格",
+  "initial": "- 准备\n\n  # 标题│\n\n   7\n\n  说明\n\n- 验收\n",
+  "steps": [
+    {"key": "ArrowRight", "expect": "- 准备\n\n  # 标题\n\n  │ 7\n\n  说明\n\n- 验收\n"},
+    {"key": "Shift+ArrowRight", "expect": "- 准备\n\n  # 标题\n\n  ⟦ ⟧7\n\n  说明\n\n- 验收\n"},
+    {"key": "Backspace", "expect": "- 准备\n\n  # 标题\n\n  │7\n\n  说明\n\n- 验收\n"},
+    {"key": "Undo", "expect": "- 准备\n\n  # 标题\n\n  ⟦ ⟧7\n\n  说明\n\n- 验收\n"}
+  ]
+}
+```
+
 ### 拼音还没上屏时
 
 候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。前三例在清空后都收到同一个“中”。只有第一例可以写入。

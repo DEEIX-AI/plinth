@@ -578,3 +578,101 @@ fn continuation_spaces_stay_visible_and_clickable_while_parsing() {
         }
     }
 }
+
+/// 换段后光标只应停在能打字的位置。返回空段以后，由用户补的空格可以单独移动。
+#[test]
+fn horizontal_keys_cross_automatic_list_indent_but_keep_typed_spaces() {
+    let right = Key(NamedKey::ArrowRight);
+    for (head, body, next) in [
+        ("- 准备", "  ", "- 验收"),
+        ("- [x] 准备", "  ", "- 验收"),
+        ("- 父\n  - 准备", "    ", "- 验收"),
+        ("> 9. 准备", ">    ", "> 10. 验收"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let gap = format!("{eol}{}{eol}{body}", body.trim_end());
+            let title = format!("{}{gap}# 标题", head.replace('\n', eol));
+            let start = format!("{title}{gap}");
+            for tail in [format!("{gap}说明{eol}{next}"), format!("{eol}{next}")] {
+                let label = format!("{title}{tail}");
+                let replay = compare(
+                    &label,
+                    &label,
+                    "标题",
+                    &[
+                        ENTER,
+                        LEFT,
+                        right,
+                        ExtendLeft,
+                        ExtendRight,
+                        SPACE,
+                        LEFT,
+                        right,
+                        // 过一遍真正的行界，让 D12 的撤销分组不依赖打字用时。
+                        LEFT,
+                        LEFT,
+                        right,
+                        right,
+                        Type("7"),
+                        Undo,
+                        Redo,
+                    ],
+                );
+                let states = &replay.states;
+                let end = title.chars().count();
+                let empty = start.chars().count();
+                check_state(&states[0], &format!("{start}|{tail}"), &label);
+                check_state(&states[1], &format!("{title}|{gap}{tail}"), &label);
+                assert_eq!(states[2], states[0], "{label:?}");
+                assert_eq!(
+                    states[3].selection,
+                    plinth_core::Selection::new(empty, end),
+                    "{label:?}"
+                );
+                assert_eq!(states[4], states[0], "{label:?}");
+                check_state(&states[6], &format!("{start}| {tail}"), &label);
+                check_state(&states[7], &format!("{start} |{tail}"), &label);
+                check_state(&states[9], &format!("{title}|{gap} {tail}"), &label);
+                assert_eq!(states[10], states[6], "{label:?}");
+                assert_eq!(states[11], states[7], "{label:?}");
+                check_state(&states[12], &format!("{start} 7|{tail}"), &label);
+                assert_eq!(states[13], states[7], "{label:?}");
+                assert_eq!(states[14], states[12], "{label:?}");
+            }
+        }
+    }
+}
+
+/// 填入正文后和重新打开同一份文件时，分隔行仍不是额外的停靠点。
+#[test]
+fn entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening() {
+    let right = Key(NamedKey::ArrowRight);
+    for (head, body, next) in [
+        ("- 准备", "  ", "- 验收"),
+        ("- 父\n  - 准备", "    ", "- 验收"),
+        ("> 9. 准备", ">    ", "> 10. 验收"),
+        ("> > - 准备", "> >   ", "> > - 验收"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let gap = format!("{eol}{}{eol}{body}", body.trim_end());
+            let title = format!("{}{gap}# 标题", head.replace('\n', eol));
+            let tail = format!("{gap}说明{eol}{next}");
+            let start = format!("{title}{gap}");
+            for typed in ["7", " 7"] {
+                let written = format!("{start}{typed}{tail}");
+                let mut actions = vec![ENTER, Type(typed)];
+                actions.extend(std::iter::repeat_n(LEFT, typed.chars().count() + 1));
+                actions.push(right);
+                let fresh = compare(&written, &format!("{title}{tail}"), "标题", &actions);
+                let reopened = compare(&written, &written, "标题", &[right, LEFT, right]);
+                let at_title = format!("{title}|{gap}{typed}{tail}");
+                let at_start = format!("{start}|{typed}{tail}");
+                check_state(&fresh.states[actions.len() - 2], &at_title, &written);
+                check_state(fresh.states.last().unwrap(), &at_start, &written);
+                check_state(&reopened.states[0], &at_start, &written);
+                check_state(&reopened.states[1], &at_title, &written);
+                check_state(&reopened.states[2], &at_start, &written);
+            }
+        }
+    }
+}

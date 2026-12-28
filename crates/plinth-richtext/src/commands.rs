@@ -22,12 +22,12 @@ mod list_shift;
 use list_shift::{ListShift, list_shift};
 pub use list_shift::{plan_list_shift, plan_list_shift_in};
 mod structure;
-pub(crate) use structure::lines_above;
 use structure::{CONTEXT_BYTES, context_start_line, item_path_in_line, outer_level_known};
 pub use structure::{
     has_rule_marker, heading_input_start, heading_input_start_with_leaf, item_path_at,
     rule_input_candidate,
 };
+pub(crate) use structure::{lines_above, list_paragraph_gap};
 mod stage3;
 mod table_navigation;
 mod trigger;
