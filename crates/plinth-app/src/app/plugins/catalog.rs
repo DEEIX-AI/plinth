@@ -558,7 +558,7 @@ fn catalog_lookup_waits_for_a_language_or_extension_request() {
 #[test]
 fn catalog_caches_are_scoped_to_source_and_schema() {
     let original = catalog::EXTENSIONS_INDEX;
-    let split = "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/main/index.json";
+    let split = catalog::INDEX;
     let existing = disk_cache_path(original, 1).unwrap();
     assert!(existing.ends_with("extension-catalog-v1.json"));
     assert_ne!(existing, disk_cache_path(split, 1).unwrap());
