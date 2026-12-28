@@ -463,6 +463,18 @@ pub struct Fenced {
     pub content: Range<usize>,
 }
 
+impl Fenced {
+    /// 局部全选和复制用同一段原文。最后一行的换行留给闭围栏。
+    pub(crate) fn body_chars(&self, rope: &Rope) -> Option<Range<usize>> {
+        if self.content.is_empty() {
+            return None;
+        }
+        let start = rope.line_to_char(self.content.start);
+        let end = line_end(rope, self.content.end - 1);
+        (start < end).then_some(start..end)
+    }
+}
+
 /// 可编辑 Markdown 的原文坐标桥与结构查询视图。
 ///
 /// 统一处理字符偏移 ↔ UTF-8 字节偏移 ↔ 上一版解析范围的位移对齐，以及叶子块定位、

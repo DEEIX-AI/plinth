@@ -1642,12 +1642,9 @@ fn select_all_local(
         (s < e && s >= doc_start).then_some(s..e)
     } else if !leaf.kind.is_prose() {
         let fenced = fenced_lines(rope, leaf.leaf.clone())?;
-        if fenced.content.is_empty() {
-            return None;
-        }
-        let s = rope.line_to_char(fenced.content.start);
-        let e = line_end(rope, fenced.content.end - 1);
-        (s < e && s >= doc_start).then_some(s..e)
+        fenced
+            .body_chars(rope)
+            .filter(|body| body.start >= doc_start)
     } else {
         let len = rope.len_bytes();
         let mut start = leaf.leaf.start.min(len);

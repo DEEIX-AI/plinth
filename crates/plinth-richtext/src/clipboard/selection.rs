@@ -219,6 +219,47 @@ impl<'a> SelectionContext<'a> {
         rope.byte_to_char(start)..rope.byte_to_char(end)
     }
 
+    /// 列表与引用的前缀属于外层容器。只对恰好选中整段代码内容的
+    /// 可编辑预览去掉前缀。部分选择、源码复制和整篇复制保持原文。
+    fn code_in_container(&self, leaf: &LeafRange, range: Range<usize>) -> Option<String> {
+        use crate::mapping::{SourcePosition, fenced_lines, source_block_at};
+        use markdown::{Block, LeafKind};
+
+        let rope = self.rope;
+        if leaf.kind != LeafKind::Code || range != self.selection.range() {
+            return None;
+        }
+        let (base, parsed) = self.syntax()?;
+        let block = source_block_at(
+            &parsed.ranges,
+            parsed.blank_rows.before_len(),
+            leaf.range.start.checked_sub(base)?,
+            SourcePosition::Byte,
+        )?;
+        if !matches!(
+            parsed.blocks.get(block)?,
+            Block::List(..) | Block::Quote(..)
+        ) || !matches!(rope.get_byte(leaf.range.start)?, b'`' | b'~')
+        {
+            return None;
+        }
+        let fence = fenced_lines(rope, leaf.range.clone())?;
+        if range != fence.body_chars(rope)? {
+            return None;
+        }
+        let margin = crate::commands::fence_margin(rope, &fence);
+        if margin.is_empty() {
+            return None;
+        }
+        let body = rope.slice(range);
+        let mut text = String::with_capacity(body.len_bytes());
+        for row in body.lines() {
+            let line = Cow::<str>::from(row);
+            text.push_str(line.strip_prefix(&margin).unwrap_or(&line));
+        }
+        Some(text)
+    }
+
     /// 复制时使用同一语法判断正文与字面块。
     pub fn plan_copy(
         &self,
@@ -235,10 +276,10 @@ impl<'a> SelectionContext<'a> {
         let end_line = rope.char_to_line(end);
         let from = rope.char_to_byte(start);
         let to = rope.char_to_byte(end);
-        let literal = matches!(self.syntax, Syntax::Unconfirmed)
-            || self.leaf(from).is_some_and(|leaf| {
-                !leaf.kind.uses_text_position() && from < leaf.range.end && to <= leaf.range.end
-            });
+        let literal_leaf = self.leaf(from).filter(|leaf| {
+            !leaf.kind.uses_text_position() && from < leaf.range.end && to <= leaf.range.end
+        });
+        let literal = matches!(self.syntax, Syntax::Unconfirmed) || literal_leaf.is_some();
 
         let mut copied_run = None;
         if !literal && end_line == line && rope.line(line).len_bytes() <= SCAN_LIMIT {
@@ -277,6 +318,12 @@ impl<'a> SelectionContext<'a> {
         if copy_bytes > max_copy_bytes {
             return None;
         }
+        if operation.is_some()
+            && let Some(leaf) = literal_leaf
+            && let Some(code) = self.code_in_container(&leaf, start..end)
+        {
+            return Some(CopyPayload::Plain(code));
+        }
         let source = rope.slice(start..end).to_string();
         if markdown || literal || source.len() > HTML_BUDGET {
             return Some(CopyPayload::Plain(source));
@@ -288,5 +335,48 @@ impl<'a> SelectionContext<'a> {
         } else {
             Some(CopyPayload::Formatted { html, plain })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_copy_in_a_long_note_needs_a_verified_container() {
+        let prefix = "上文\n\n".repeat(2500);
+        let head = format!("{prefix}- 示例\n\n  ~~~text\n");
+        let body = "  甲\n    乙";
+        let text = format!("{head}{body}\n  ~~~\n\n后文");
+        let rope = Rope::from_str(&text);
+        let current = markdown::parse(&text);
+        let old = markdown::parse(&text.replace('甲', "X"));
+        let change = (head.len() + 2, 1, '甲'.len_utf8());
+        let start = head.chars().count();
+        let selection = Selection::new(start + body.chars().count(), start);
+        let check = |bridge: SourceBridge<'_>, verified| {
+            let context = SelectionContext::from_source(&bridge, selection);
+            let limit = body.len() as u64;
+            let op = Some(selection.range());
+            let expected = if verified { "甲\n  乙" } else { body };
+            for markdown in [false, true] {
+                assert_eq!(
+                    context.plan_copy(op.clone(), markdown, limit),
+                    Some(CopyPayload::Plain(expected.to_owned()))
+                );
+                assert!(context.plan_copy(op.clone(), markdown, limit - 1).is_none());
+            }
+            // 源码模式未提供预览所见的正文范围，必须保留前缀。
+            assert_eq!(
+                context.plan_copy(None, true, limit),
+                Some(CopyPayload::Plain(body.to_owned()))
+            );
+        };
+        check(SourceBridge::current(&rope, &current), true);
+        check(
+            SourceBridge::new(&rope, &old, 1, Some(0)).with_byte_changes(vec![change]),
+            true,
+        );
+        check(SourceBridge::new(&rope, &old, 1, Some(0)), false);
     }
 }

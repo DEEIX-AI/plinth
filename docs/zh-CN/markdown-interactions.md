@@ -894,13 +894,18 @@ flowchart TD
 
 D09 沿用当前测试配置下的普通复制。若选中了渲染中的粗体“重点”，普通复制保留 `**重点**`。显式排版复制同时给纯文字和 HTML。不同宿主最终选用哪个格式，要另做跨应用实测。
 
+在列表的代码块里按一次全选，复制的是代码。`··第一行¶······第二行` 搬到程序中应为 `第一行¶····第二行`，不带列表的两格，保留程序的四格。第二次全选整篇，围栏与缩进都保留。这里的 `·` 是空格，`¶` 是文件换行。
+
 ```mermaid
 flowchart TD
     A[取当前选区] --> B{用户发出哪种命令}
-    B -->|普通复制| C[准备 Markdown]
+    B -->|普通复制| J{恰好选中容器内的整段代码正文吗}
+    J -->|是| K[只去掉容器前缀]
+    J -->|否| C[准备 Markdown]
     B -->|排版复制| I{当前位置可确认是正文吗}
     I -->|是| D[准备文字和富文本]
-    I -->|代码、公式或无法确认的长文片段| C
+    I -->|代码| J
+    I -->|公式或无法确认的长文片段| C
     B -->|剪切| E[尝试写入剪贴板]
     E -->|失败| F[保留选区和原文]
     E -->|成功| G[仅删除原目标]
@@ -916,6 +921,8 @@ flowchart TD
 | 模拟表格行列剪切失败 | 被选的行列仍在 | `failed_table_handle_cut_preserves_rows_and_columns` |
 | 在刚改成代码、公式或 HTML 的块中复制带成对星号的字 | 即使后台尚未追平，复制文本中的星号也一个不少 | `copying_literal_stars_during_reparse_preserves_every_character` |
 | 在远处加开围栏，选中其内的星号文字 | 无法确认结构时沿用原始选区，不插入推断的闭合符号 | `distant_opening_fence_never_authorizes_emphasis_repair_in_a_partial_window` |
+| 列表、引用和引用中的列表内全选代码并复制，再试整篇或反选一部分 | 完整代码只去掉容器前缀。部分反选和全文保留前缀。原文、选区和历史不动 | `copying_all_code_uses_the_same_bounds_as_the_first_select_all` |
+| 长文里只选列表代码正文，再把复制预算减少一个字节 | 确认容器属于当前原文才去掉外层前缀。上文不明时按原样复制，预算不足则拒绝 | `a_code_copy_in_a_long_note_needs_a_verified_container` |
 
 ## IME 拼音、候选字与真正写入
 

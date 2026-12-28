@@ -679,3 +679,41 @@ fn editing_inside_a_list_separator_keeps_the_neighboring_prefixes_intact() {
         }
     }
 }
+
+// 只在可编辑预览里完整选中一段代码。第二次全选和部分选区保留 Markdown。
+#[test]
+fn copying_all_code_uses_the_same_bounds_as_the_first_select_all() {
+    for eol in ["\n", "\r\n"] {
+        for (open, margin, mark) in [
+            ("- 示例\n\n  ", "  ", "```"),
+            ("> ", "> ", "~~~"),
+            ("> 1. ", ">    ", "```"),
+        ] {
+            let head = format!("{open}{mark}txt\n").replace('\n', eol);
+            let body = format!("{margin}甲{eol}{margin}    乙");
+            let source = format!("{head}{body}{eol}{margin}{mark}{eol}{eol}后文{eol}");
+            let (mut app, dir) = live_editing_doc("md-copy-contained", &source, "乙", |app| {
+                app.config.ui_animations = Some(false);
+            });
+            let history = app.editor.active().unwrap().history.version();
+            assert!(app.live_select_all());
+            let selected = app.editor.active().unwrap().selection;
+            let from = head.chars().count();
+            assert_eq!(selected.range(), from..from + body.chars().count());
+            app.copy(false);
+            assert_eq!(app.clipboard.copied, Some(format!("甲{eol}    乙")));
+            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert!(app.live_select_all());
+            app.copy(false);
+            assert_eq!(app.clipboard.copied.as_deref(), Some(source.as_str()));
+            let partial = plinth_core::Selection::new(selected.to() - 1, selected.from());
+            app.editor.active_mut().unwrap().selection = partial;
+            app.copy(false);
+            assert_eq!(app.clipboard.copied.as_deref(), body.strip_suffix('乙'));
+            assert_eq!(app.editor.active().unwrap().selection, partial);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().history.version(), history);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
