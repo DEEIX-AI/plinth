@@ -23,6 +23,7 @@ show_markdown_help() {
   --standards --help     查看 CommonMark 与 GFM 的语料及差异检查参数
 
 先试 cargo xtask markdown --case docs/zh-CN/markdown-editing-regressions.md
+--case 只读指定文件。--quick 另收集 crates/plinth-app/testdata/markdown-cases/ 里的 .md 样稿。
 操作说明见 docs/zh-CN/markdown-interactions.md
 USAGE
 }

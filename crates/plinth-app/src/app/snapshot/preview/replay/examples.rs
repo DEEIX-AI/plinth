@@ -2,8 +2,8 @@
 use super::*;
 use crate::app::preview::markdown::test_evidence::TaskStage;
 use serde::Deserialize;
-use std::io::Read;
 
+mod collection;
 mod keys;
 mod validation;
 mod view;
@@ -193,23 +193,11 @@ impl Example {
 
 #[test]
 fn writing_examples_match_every_step() {
-    let path = std::env::var_os("PLINTH_MARKDOWN_CASE");
-    let mut file = String::new();
-    let source = if let Some(path) = &path {
-        let input = std::fs::File::open(path).expect("无法打开示例文件");
-        assert!(input.metadata().unwrap().is_file(), "需要一个普通文件");
-        input
-            .take((MAX_BYTES + 1) as u64)
-            .read_to_string(&mut file)
-            .expect("需要 UTF-8 文件");
-        file.as_str()
-    } else {
-        GUIDE
-    };
-    let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
-    if path.is_none() {
-        assert!(examples.len() >= 29, "请保留内建的写作示例");
+    let examples = match std::env::var_os("PLINTH_MARKDOWN_CASE") {
+        Some(path) => collection::single(std::path::Path::new(&path)),
+        None => collection::built_in(),
     }
+    .unwrap_or_else(|reason| panic!("{reason}"));
     for example in &examples {
         example.run("\n");
         example.run("\r\n");

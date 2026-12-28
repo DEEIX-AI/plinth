@@ -88,6 +88,11 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 把下面任意一个完整代码块复制到临时文件 `试写.md`，改成自己的虚构例子。在仓库根目录运行 `cargo xtask markdown --case 试写.md`。也可以运行 `cargo xtask markdown --case docs/zh-CN/markdown-editing-regressions.md` 检查本篇。快检和普通测试会自动运行仓库里的这些样例。
 
+**把新问题留给下一版。** 本文已有 29 例、128 步。把新例子写入 `crates/plinth-app/testdata/markdown-cases/` 目录下的普通 `.md` 文件。每个文件单独计算上限，标题在本篇和所有样稿中要唯一。直接放在这一层即可，无需注册。可参考[行首尾与格式](../../crates/plinth-app/testdata/markdown-cases/inline-navigation.md)和[离开再回来](../../crates/plinth-app/testdata/markdown-cases/leave-and-return.md)。
+
+- **调一个场景。** `cargo xtask markdown --case crates/plinth-app/testdata/markdown-cases/inline-navigation.md` 只重放指定文件。
+- **查全部样稿。** `cargo test --locked -p plinth-app --lib writing_examples_match_every_step -- --nocapture`。先验证全部样稿，按手册和文件名顺序重放。`cargo xtask markdown --quick` 也会执行这组检查。请只用虚构内容。
+
 先看下面两段。它们都有一刻显示 `- [ ] │`。为什么按退格后，一个留下短横线，一个回到空行？第一个刚确认过，作者还可以退一步改成普通列表。第二个从磁盘打开，编辑器没有那段经历。下面把这个差别写成可以重复检查的约定。
 
 ```plinth-case

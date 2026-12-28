@@ -10,6 +10,7 @@
   "crates/plinth-markdown/testdata/epidemic-modeling/index.md": ["plinth-markdown", "plinth-app", "xtask"],
   "crates/plinth-render/testdata/fonts/Inter-Regular.ttf": ["plinth-render", "plinth-theme", "plinth-app"],
   "crates/plinth-app/testdata/theme-reading.md": ["plinth-app"],
+  "crates/plinth-app/testdata/markdown-cases/inline-navigation.md": ["plinth-app"],
   "crates/plinth-app/assets/icon.svg": ["plinth-app", "xtask"],
   "crates/plinth-app/assets/plinth.ico": ["plinth-app", "xtask"],
   "release/windows/installer.nsi": ["xtask"],
