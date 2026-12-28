@@ -174,6 +174,23 @@ impl App {
         self.request_redraw();
     }
 
+    /// 光标、选区或焦点一旦离开过组字的目标，稍后即使回到同一处，
+    /// 也不能用相等的原文坐标恢复旧候选。只检查一次操作的最终落点。
+    pub(in crate::app) fn discard_displaced_composition(&mut self) {
+        let Some(owner @ Target::Document(_)) = self.ime.composition else {
+            return;
+        };
+        if owner == self.ime_target() {
+            return;
+        }
+        if self.ime.preedit.is_empty() {
+            // 系统已清空显示，仍可能随后提交一次。无需重启输入法。
+            self.ime.composition = Some(Target::Cancelled);
+        } else {
+            self.cancel_document_composition();
+        }
+    }
+
     pub(in crate::app) fn cancel_popover_composition(&mut self) {
         if matches!(self.ime.composition, Some(Target::Field(Focus::Editor, _))) {
             self.cancel_document_composition();

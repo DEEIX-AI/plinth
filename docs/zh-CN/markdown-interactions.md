@@ -651,24 +651,26 @@ flowchart TD
 
 ## IME 拼音、候选字与真正写入
 
-预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。原选区能继续接收上屏。换笔记、切源码、移动到另一段、在查找框与正文间换焦点，都会让之前的候选失效。保存时编辑器自己整理行尾，组字可随这次整理映射到新落点。
+预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。如果一直停在原选区，仍可以接收上屏。即使只离开一个字再回来，原候选也已失效。换笔记、切源码、在查找框与正文间换焦点也要检查归属。保存时编辑器自己整理行尾，组字可随这次整理映射到新落点。
 
 ```mermaid
 stateDiagram-v2
-    state "原文与原选区" as Base
+    state "可以开始新输入" as Base
     state "候选字显示中" as Compose
-    state "候选已清除" as Cleared
+    state "显示已清，等待提交" as Cleared
     state "提交一次" as Written
-    state "落点已改变" as Next
+    state "旧候选失效" as Next
     Base --> Compose : 开始组字
     Compose --> Compose : 修改候选
     Compose --> Cleared : 收到空预编辑
-    Cleared --> Base : 没有上屏
-    Cleared --> Written : 收到上屏文字
+    Cleared --> Cleared : 按键没有挪动落点
+    Cleared --> Base : 重启输入法
+    Cleared --> Written : 一直留在原处且收到上屏
     Compose --> Written : 直接上屏
     Compose --> Next : 改换目标
     Cleared --> Next : 上屏前改换目标
-    Next --> Next : 丢弃上一目标的迟到提交
+    Next --> Next : 回到原位仍失效
+    Next --> Base : 丢弃一次迟到提交或重启
     Next --> Compose : 发起新组字
 ```
 
@@ -691,6 +693,12 @@ stateDiagram-v2
 | 在有大量引用定义的稿件和嵌套列表中组字 | 对照首次绘制和追平后的落点，引用文字与目标仍逐一对应 | `ime_keeps_the_same_target_among_references_and_nested_items` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
 | 展开和收起链接后分别选中文字，用中文输入法替换 | 展开时保留地址，收起时整条替换。候选框期间绘制零、一或三次不改变结果 | `replacing_a_link_label_follows_the_reveal_before_preedit` |
+| 移动再折返，或扩选再收回 | 同一份原文、同一光标、同一历史位置，旧候选仍然失效。下一次明确上屏只写一次 | `a_cleared_candidate_cannot_return_with_the_caret_or_a_collapsed_selection` |
+| 切到源码再开始组字，清空后按左再按右 | 光标返回原位置，迟来的文字不产生新修订 | `a_cleared_candidate_cannot_return_to_the_same_offset_in_source_mode` |
+| 在文末按右键，实际光标没动 | 源码和预览都允许原提交。撤销只撤上屏的字 | `an_ineffective_arrow_does_not_take_the_pending_candidate_away` |
+| 鼠标点到下一段再点回原字 | 不论候选在第一次点击之前还是之后清空，都不能复用 | `a_cleared_candidate_cannot_return_with_a_second_click` |
+| 拖选两字再拖回，松手时没有选区 | 不能靠最终选区判断一直没动，后续组字正常 | `dragging_a_selection_out_and_back_never_restores_a_cleared_candidate` |
+| 查找跳到下一处匹配再回来 | 两种视图都保留原文和选区，只有新一轮组字可以替换 | `a_match_revisited_by_find_does_not_own_its_previous_candidate` |
 
 ## POPOVER 在链接和公式编辑框里输入中文
 

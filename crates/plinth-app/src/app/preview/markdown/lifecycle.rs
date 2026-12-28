@@ -127,7 +127,7 @@ impl App {
                 .live
                 .begin_key_selection(doc.id, doc.revision, reveal);
         }
-        if self.finish_movement(Some(point)) {
+        if self.finish_markdown_navigation(Some(point)) {
             self.record_follow(super::FollowFrom::Command);
         }
     }
@@ -145,16 +145,19 @@ impl App {
         });
     }
 
-    /// Navigation has no text transaction. Seal typing only after a real
-    /// crossing, without updating the saved version or adding an undo entry.
-    pub(in crate::app) fn finish_markdown_navigation(&mut self, before: Option<Point>) {
-        self.finish_movement(before);
+    /// 查找和目录定位也能直接改变选区。源码视图没有 Markdown 起点，
+    /// 但同样必须让离开的候选失效。键盘路径则等外层落点确定后统一处理。
+    pub(in crate::app) fn finish_document_navigation(&mut self, before: Option<Point>) {
+        if self.preview.markdown.editing.key_origin.is_some() {
+            return;
+        }
+        self.finish_markdown_navigation(before);
+        self.discard_displaced_composition();
     }
 
-    fn finish_movement(&mut self, before: Option<Point>) -> bool {
-        if self.preview.markdown.editing.key_origin.is_some() {
-            return false;
-        }
+    /// Navigation has no text transaction. Seal typing only after a real
+    /// crossing, without updating the saved version or adding an undo entry.
+    fn finish_markdown_navigation(&mut self, before: Option<Point>) -> bool {
         let Some(before) = before else { return false };
         let Some(now) = self.markdown_point() else {
             return false;
@@ -316,7 +319,7 @@ impl App {
         if now.revision == before.point.revision {
             // 替换成完全相同的内容也可能收起选区。这里没有新的撤销记录。
             if now != before.point {
-                self.finish_markdown_navigation(Some(before.point));
+                self.finish_document_navigation(Some(before.point));
             }
             return;
         }

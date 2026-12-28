@@ -763,7 +763,7 @@ impl App {
                 }
                 if live {
                     self.finish_live_edit();
-                    self.finish_markdown_navigation(before);
+                    self.finish_document_navigation(before);
                 }
                 self.ensure_caret_visible();
                 self.reset_blink();
@@ -1001,7 +1001,7 @@ impl App {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;
         }
-        self.finish_markdown_navigation(before);
+        self.finish_document_navigation(before);
 
         self.ensure_caret_visible();
         self.reset_blink();

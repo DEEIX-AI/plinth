@@ -148,7 +148,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 ### 拼音还没上屏时
 
-候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。最后一条输入法通知相同，结果应该不同。
+候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。前三例在清空后都收到同一个“中”。只有第一例可以写入。
 
 ```plinth-case
 {
@@ -176,6 +176,24 @@ python3 -B xtask/scripts/test-markdown-editor.py
     {"imeCommit": "中", "expect": "甲乙│", "composing": false},
     {"commit": "新", "expect": "甲乙新│"},
     {"key": "Undo", "expect": "甲乙│"}
+  ]
+}
+```
+
+把上一步稍微改一下，来回按两下方向键。即使原文、光标和撤销位置都与刚才相同，编辑器仍然需要记住光标离开过。旧的“中”不应写入，后来的“新”仍可直接上屏。
+
+```plinth-case
+{
+  "title": "IME 回到原位也不能让旧候选复活",
+  "initial": "甲│乙",
+  "steps": [
+    {"preedit": "zhong", "expect": "甲│乙", "composing": true},
+    {"preedit": "", "expect": "甲│乙", "composing": false},
+    {"key": "ArrowLeft", "expect": "│甲乙"},
+    {"key": "ArrowRight", "expect": "甲│乙"},
+    {"imeCommit": "中", "expect": "甲│乙"},
+    {"imeCommit": "新", "expect": "甲新│乙"},
+    {"key": "Undo", "expect": "甲│乙"}
   ]
 }
 ```

@@ -535,3 +535,62 @@ fn a_context_click_preserves_a_reversed_selection_in_reading_order() {
     assert_eq!(app.editor.active().unwrap().selection, selected.selection);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_cleared_candidate_cannot_return_with_a_second_click() {
+    for cleared in [false, true] {
+        let src = "甲乙\n\n丙丁";
+        let (mut app, dir) = live_editing_doc("ime-click-out-and-back", src, "甲", setup);
+        let away = pixel(&app, src.find('丁').unwrap());
+        let home = pixel(&app, src.find('乙').unwrap());
+        let before = stamp(&app);
+        Preedit("pin").apply(&mut app);
+        if cleared {
+            Preedit("").apply(&mut app);
+        }
+        click(&mut app, away);
+        assert_eq!(with_caret(&app), "甲乙\n\n丙|丁");
+        if !cleared {
+            Preedit("").apply(&mut app);
+        }
+        click(&mut app, home);
+        assert_eq!(with_caret(&app), "甲|乙\n\n丙丁");
+        ImeCommit("旧").apply(&mut app);
+        assert_eq!(stamp(&app), before);
+        assert_eq!(with_caret(&app), "甲|乙\n\n丙丁");
+        Commit("新").apply(&mut app);
+        assert_eq!(with_caret(&app), "甲新|乙\n\n丙丁");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn dragging_a_selection_out_and_back_never_restores_a_cleared_candidate() {
+    let src = "甲乙丙丁";
+    let (mut app, dir) = live_editing_doc("ime-drag-round-trip", src, "甲", setup);
+    let (x, y) = pixel(&app, src.find('乙').unwrap());
+    let (right, baseline) = pixel(&app, src.find('丁').unwrap());
+    let before = stamp(&app);
+    Preedit("pin").apply(&mut app);
+    Preedit("").apply(&mut app);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(with_caret(&app), "甲|乙丙丁");
+    app.on_mouse_move(right, baseline);
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::new(1, 3)
+    );
+    app.on_mouse_move(x, y);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(
+        app.editor.active().unwrap().selection,
+        plinth_core::Selection::point(1)
+    );
+    ImeCommit("旧").apply(&mut app);
+    assert_eq!(stamp(&app), before);
+    assert_eq!(with_caret(&app), "甲|乙丙丁");
+    Commit("新").apply(&mut app);
+    assert_eq!(with_caret(&app), "甲新|乙丙丁");
+    std::fs::remove_dir_all(dir).unwrap();
+}

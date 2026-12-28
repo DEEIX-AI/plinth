@@ -283,7 +283,7 @@ impl App {
             doc.selection = plinth_core::Selection::new(start, end);
             doc.goal_cell = None;
         }
-        self.finish_markdown_navigation(before);
+        self.finish_document_navigation(before);
         let was_live_editing = self.live_editing();
         self.preview.markdown.session.live.leave_mode();
         let _ = self

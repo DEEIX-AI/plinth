@@ -72,6 +72,7 @@ impl App {
     ) {
         let observation = self.trace_key(event, base);
         self.dispatch_key_press(event, base, raw_terminal);
+        self.discard_displaced_composition();
         self.trace_result(observation);
     }
 

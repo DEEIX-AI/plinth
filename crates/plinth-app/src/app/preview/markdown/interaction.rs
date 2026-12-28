@@ -357,7 +357,7 @@ impl App {
                     }
                 }
             }
-            self.finish_markdown_navigation(before);
+            self.finish_document_navigation(before);
             self.request_redraw();
             return true;
         }

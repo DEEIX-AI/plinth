@@ -168,7 +168,7 @@ fn writing_examples_match_every_step() {
     };
     let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
     if path.is_none() {
-        assert!(examples.len() >= 10, "请保留内建的写作示例");
+        assert!(examples.len() >= 11, "请保留内建的写作示例");
     }
     for example in &examples {
         example.run("\n");

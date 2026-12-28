@@ -59,7 +59,7 @@ impl App {
     ) {
         let before = self.markdown_point();
         self.resolve_live_click(x, y, native_click_count, allow_margin);
-        self.finish_markdown_navigation(before);
+        self.finish_document_navigation(before);
     }
 
     fn resolve_live_click(
@@ -443,7 +443,7 @@ impl App {
     pub(super) fn drag_live(&mut self, x: f32, y: f32) {
         let before = self.markdown_point();
         self.extend_live_selection(x, y);
-        self.finish_markdown_navigation(before);
+        self.finish_document_navigation(before);
     }
 
     fn extend_live_selection(&mut self, x: f32, y: f32) {
