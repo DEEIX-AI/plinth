@@ -262,6 +262,16 @@ impl App {
     ) {
         match part {
             Some(SettingsPart::Preview(_) | SettingsPart::PreviewBody) => {}
+            Some(SettingsPart::Modified) => self.toggle_modified(),
+            Some(SettingsPart::AllCategories) => self.modified_page(None),
+            Some(SettingsPart::ResetOne(s, workspace)) => self.reset_one(s, workspace),
+            Some(SettingsPart::UndoReset) => self.undo_reset(),
+            Some(SettingsPart::ConfirmReset) => self.confirm_reset(),
+            Some(SettingsPart::Page(page) | SettingsPart::NavToggle(page))
+                if self.settings.modified.active =>
+            {
+                self.modified_page(Some(page))
+            }
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::EditActiveTheme) => self.edit_active_theme_file(),
             Some(SettingsPart::SubpageBack) => {

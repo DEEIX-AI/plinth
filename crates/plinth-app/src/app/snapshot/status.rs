@@ -323,6 +323,7 @@ fn status_bar_styles_reading_time_auto_fade_and_reset_defaults() {
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     click_part(&mut app, SettingsPart::StatusBarReset);
+    click_part(&mut app, SettingsPart::ConfirmReset);
     assert!(app.status_bar_is_default());
     paint(&mut app);
     if let Some(reset_rect) = app.settings_layout().status_bar_reset {

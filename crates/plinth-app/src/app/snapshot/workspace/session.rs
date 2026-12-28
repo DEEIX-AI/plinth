@@ -663,6 +663,9 @@ fn lifecycle_recovery_folders_can_be_found_again_after_a_restart() {
     let mut app = blank_app(false);
     app.open_settings();
     app.settings_show_page(SettingsPage::Files);
+    let entry = Setting::Desktop(crate::layout::DesktopSetting::RecoveryCopies);
+    assert!(app.settings_layout().row(entry).is_some());
+    app.settings_open_menu(entry);
     paint(&mut app);
     let state = plinth_config::files::state_dir().unwrap();
     for (names, dir) in [

@@ -1,6 +1,7 @@
 //! Desktop-only settings metadata labels, descriptions, controls, and parent-page links.
 
-use super::{DesktopSetting, Setting, SettingControl};
+use super::{Setting, SettingControl};
+use crate::layout::DesktopSetting;
 use plinth_i18n::t;
 
 pub(super) fn label(setting: DesktopSetting) -> &'static str {
@@ -11,6 +12,7 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::SyncNow => t!("settings-sync-now"),
         DesktopSetting::SyncProfilesFile => t!("settings-sync-profiles-file"),
         DesktopSetting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+        DesktopSetting::RecoveryCopies => t!("settings-recovery-copies"),
         DesktopSetting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
         DesktopSetting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
         DesktopSetting::CleanRecoveryCopies => t!("settings-clean-recovery"),
@@ -41,6 +43,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::TestImageUpload => Some(t!("settings-image-upload-test-desc")),
         DesktopSetting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
         DesktopSetting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+        DesktopSetting::RecoveryCopies => Some(t!("settings-recovery-copies-desc")),
         DesktopSetting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
         DesktopSetting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
         DesktopSetting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
@@ -55,6 +58,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
 
 pub(super) fn control(setting: DesktopSetting) -> SettingControl {
     match setting {
+        DesktopSetting::RecoveryCopies => SettingControl::Choice,
         DesktopSetting::ImageUpload => SettingControl::Switch,
         DesktopSetting::ImageUploadPort => SettingControl::Text,
         DesktopSetting::TestImageUpload => SettingControl::Button,
@@ -80,6 +84,11 @@ pub(super) fn control(setting: DesktopSetting) -> SettingControl {
 
 pub(super) fn detail_parent(setting: Setting) -> Option<Setting> {
     match setting {
+        Setting::Desktop(
+            DesktopSetting::FileRecoveryFolder
+            | DesktopSetting::SyncRecoveryFolder
+            | DesktopSetting::CleanRecoveryCopies,
+        ) => Some(Setting::Desktop(DesktopSetting::RecoveryCopies)),
         Setting::TerminalModule
         | Setting::DeveloperMode
         | Setting::MarkdownLayoutGuides

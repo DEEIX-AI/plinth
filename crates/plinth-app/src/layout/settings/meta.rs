@@ -6,8 +6,6 @@ use plinth_i18n::t;
 use super::{Setting, SettingControl};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::DesktopSetting;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl Setting {
@@ -964,8 +962,25 @@ impl Setting {
         )
     }
 
+    pub(super) fn requires_full_description(self) -> bool {
+        self.desktop_full_description()
+            || matches!(
+                self,
+                Self::MarkdownStrictMode
+                    | Self::TrashDestination
+                    | Self::ImageUploads
+                    | Self::ImageLocalizeRemote
+                    | Self::CopyDiagnostics
+            )
+    }
+
+    pub(crate) fn opens_folder(self) -> bool {
+        self.desktop_folder() || matches!(self, Self::OpenLogsDirectory | Self::ExtensionsDirectory)
+    }
+
     pub(crate) fn opens_detail_subpage(self) -> bool {
-        self.opens_image_subpage()
+        self.is_recovery_entry()
+            || self.opens_image_subpage()
             || matches!(
                 self,
                 Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings
@@ -1017,10 +1032,13 @@ impl Setting {
     pub fn slider_spec_for(self, body_supports_light: bool) -> Option<SliderSpec> {
         match self {
             Self::MarkdownFontSize => Some(SliderSpec {
-                min: 12.0,
-                max: 24.0,
+                min: *plinth_config::Config::MARKDOWN_FONT_SIZE_RANGE.start(),
+                max: *plinth_config::Config::MARKDOWN_FONT_SIZE_RANGE.end(),
                 step: 1.0,
-                ticks: 13,
+                ticks: (*plinth_config::Config::MARKDOWN_FONT_SIZE_RANGE.end()
+                    - *plinth_config::Config::MARKDOWN_FONT_SIZE_RANGE.start())
+                    as usize
+                    + 1,
                 origin_fraction: 0.0,
             }),
             Self::BodyFontWeight => Some(if body_supports_light {

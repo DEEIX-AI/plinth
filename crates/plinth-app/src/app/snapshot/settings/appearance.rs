@@ -75,6 +75,7 @@ fn motion_preferences_survive_the_master_switch_and_sync_to_the_editor() {
         assert!(!saved.enabled(Motion::TableDrag));
     }
     click_part(plinth.app(key), SettingsPart::MotionReset);
+    click_part(plinth.app(key), SettingsPart::ConfirmReset);
     plinth.settle_for_test();
     assert!(plinth.app(main).motion_is_default());
     assert_eq!(Config::load_from(&path).0.ui_animations, None);

@@ -670,6 +670,63 @@ impl App {
         }
     }
 
+    fn capture_shortcut(&mut self, event: &KeyPress, base: &str) {
+        if let Some(stroke) =
+            self.stroke_of(&event.logical_key, base, event.physical_key, event.location)
+        {
+            self.key_edit_stroke(stroke);
+        }
+    }
+
+    fn handle_modified_key(&mut self, event: &KeyPress, base: &str, cmd: bool) -> bool {
+        let shift = self.pointer.modifiers.shift_key();
+        if matches!(self.focus, Focus::Settings | Focus::SettingsSearch) {
+            if self.settings.modified.previewing() {
+                match event.logical_key {
+                    Key::Named(NamedKey::Enter) => self.confirm_reset(),
+                    Key::Named(NamedKey::Escape) => self.toggle_modified(),
+                    Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
+                    Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
+                    _ => {}
+                }
+                return true;
+            }
+            if cmd && shift && base == "m" {
+                self.toggle_modified();
+                return true;
+            }
+            if cmd
+                && base == "z"
+                && (self.focus == Focus::Settings || self.settings.search.text().is_empty())
+                && self.settings.modified.undo_label().is_some()
+            {
+                self.undo_reset();
+                return true;
+            }
+            if self.focus == Focus::Settings && self.settings.modified.active {
+                match event.logical_key {
+                    Key::Named(NamedKey::Delete | NamedKey::Backspace)
+                        if self.settings_layout().row(self.settings.selected).is_some() =>
+                    {
+                        let s = self.settings.selected;
+                        let (user, project) = self.modified_scopes(s);
+                        self.reset_one(s, project && (!user || shift));
+                        return true;
+                    }
+                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Space) => {
+                        return true;
+                    }
+                    Key::Named(NamedKey::Tab) => {
+                        self.settings_move(!shift);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
+    }
+
     /// 处理设置浮层打开时的全部按键。
     ///
     /// - 在字体输入框里：`↩` 提交（名字不对时停留在输入框），`Esc` 放弃这次改动（不关闭浮层），
@@ -685,14 +742,8 @@ impl App {
             return;
         }
 
-        // 修改快捷键时，按键都记作新键。
         if self.settings.key_edit.is_some() {
-            let location = event.location;
-            if let Some(stroke) =
-                self.stroke_of(&event.logical_key, base, event.physical_key, location)
-            {
-                self.key_edit_stroke(stroke);
-            }
+            self.capture_shortcut(event, base);
             return;
         }
         if self.settings.standalone && cmd && base == "," {
@@ -735,6 +786,9 @@ impl App {
         }
         if self.focus == Focus::KeySearch {
             self.on_key_search_keys(event, base, cmd);
+            return;
+        }
+        if self.handle_modified_key(event, base, cmd) {
             return;
         }
         if self.focus == Focus::SettingsSearch {
@@ -988,7 +1042,9 @@ impl App {
                 }
             }
             Key::Named(NamedKey::Escape)
-                if self.settings.search.text().is_empty() && self.settings.subpage.is_none() =>
+                if !self.settings.modified.active
+                    && self.settings.search.text().is_empty()
+                    && self.settings.subpage.is_none() =>
             {
                 self.close_settings();
             }

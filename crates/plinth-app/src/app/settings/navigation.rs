@@ -6,7 +6,12 @@ impl App {
     /// 键盘顺序跟随当前搜索结果、详情页或一级设置列表。
     fn settings_items(&self) -> Vec<Setting> {
         let modules = self.settings_modules();
-        if self.settings_searching() {
+        if self.settings.modified.active {
+            self.modified_sections()
+                .into_iter()
+                .flat_map(|(_, section)| section.items)
+                .collect()
+        } else if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
         } else if self.detail_subpage_setting().is_some() {
             self.settings_layout()
@@ -52,6 +57,8 @@ impl App {
         if self.settings_searching() {
             if self.settings.search_origin.is_none() {
                 self.settings.search_origin = Some(Box::new(SearchOrigin {
+                    nav_scroll: self.settings.nav_scroll,
+                    nav_expanded: self.settings.nav_expanded,
                     selected: self.settings.selected,
                     scroll: self.settings.scroll,
                     subpage: self.settings.subpage.take(),
@@ -63,10 +70,14 @@ impl App {
             }
         } else if let Some(origin) = self.settings.search_origin.take() {
             let SearchOrigin {
+                nav_scroll,
+                nav_expanded,
                 selected,
                 scroll,
                 subpage,
             } = *origin;
+            self.settings.nav_scroll = nav_scroll;
+            self.settings.nav_expanded = nav_expanded;
             self.settings.subpage = subpage;
             // 详情页的选中项不在一级列表中，保留其草稿和位置。
             if self.settings.subpage.is_some() || self.settings_items().contains(&selected) {
@@ -86,6 +97,10 @@ impl App {
 
     /// Esc 和清除按钮都回到搜索起点。退格删完时仍允许接着输入。
     pub(in crate::app) fn cancel_settings_search(&mut self) {
+        if self.settings.modified.active && self.settings.search.text().is_empty() {
+            self.toggle_modified();
+            return;
+        }
         self.settings.search.set_text("");
         self.settings_search_changed();
         self.focus = if self.settings.subpage.is_some() {
@@ -116,6 +131,11 @@ impl App {
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
+        let setting = if setting == Setting::SidebarTransparency && !self.sidebar_vibrancy_on() {
+            Setting::SidebarVibrancy
+        } else {
+            setting
+        };
         if let Some(entry) = setting
             .detail_parent()
             .or_else(|| setting.opens_detail_subpage().then_some(setting))
@@ -155,6 +175,12 @@ impl App {
         }
         if page != SettingsPage::Images {
             self.settings.image_draft = None;
+        }
+        if self.settings.modified.active {
+            self.settings.modified.active = false;
+            self.settings.modified.page = None;
+            self.settings.search.set_text("");
+            self.settings.scroll = 0.;
         }
         self.clear_settings_subpages();
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。

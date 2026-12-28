@@ -56,6 +56,11 @@ pub enum PluginAction {
 /// 设置浮层中可以单独悬停和点击的部件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPart {
+    Modified,
+    AllCategories,
+    ResetOne(Setting, bool),
+    UndoReset,
+    ConfirmReset,
     /// 标题后的预览入口。
     Preview(Setting),
     /// 预览内容拦截点击，避免触发下层的控件。
@@ -184,6 +189,11 @@ pub struct SettingsView<'a> {
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    pub filtered: Option<&'a [(SettingsPage, super::Section)]>,
+    pub modified_page: Option<SettingsPage>,
+    pub reset_preview: bool,
+    pub can_undo: bool,
+    pub dual: &'a [Setting],
     /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
     pub keys_query_non_empty: bool,
     /// 是否存在用户自定义修改的快捷键（决定是否显示「恢复全部默认」按钮）。
@@ -252,6 +262,8 @@ pub struct SettingsHeading {
 /// 左侧是分类栏，右侧上方是标题和关闭按钮，下方是这一页的各组设置项，放不下时滚动。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SettingsLayout {
+    pub modified: bool,
+    pub reset_actions: Vec<(SettingsPart, Rect)>,
     /// 设置卡片。
     pub card: Rect,
     /// 左侧的分类栏。
@@ -282,9 +294,6 @@ pub struct SettingsLayout {
     pub header: Rect,
     /// 右上角「编辑 theme.toml」按钮。
     pub edit_theme: Option<Rect>,
-    /// 扩展页右上角「手动安装…」按钮。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub ext_install: Option<Rect>,
     /// 扩展页右上角「…」操作菜单按钮。
     #[cfg(not(target_arch = "wasm32"))]
     pub ext_menu: Option<Rect>,
@@ -412,9 +421,7 @@ fn image_folder_controls(
 impl SettingsLayout {
     pub(crate) fn header_is_beta(&self) -> bool {
         !self.searching
-            && (self.page.is_beta()
-                || self.font_subpage.is_some()
-                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+            && (self.page.is_beta() || self.detail_subpage.is_some_and(Setting::detail_is_beta))
     }
 
     /// 计算设置浮层的几何。
@@ -460,7 +467,7 @@ impl SettingsLayout {
             about_update_label,
             ..
         } = view;
-        let searching = !query.trim().is_empty();
+        let searching = view.filtered.is_some() || !query.trim().is_empty();
         let standalone = chrome.is_some();
 
         // 按树形箭头、内边距和标题位置预留宽度。
@@ -529,10 +536,7 @@ impl SettingsLayout {
         .then_some(detail_subpage)
         .flatten()
         .filter(|s| {
-            (s.opens_image_subpage() && page == SettingsPage::Images)
-                || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
-                || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
-                || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
+            (s.opens_detail_subpage() && s.page() == Some(page))
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (cfg!(all(
                     not(target_arch = "wasm32"),
@@ -599,6 +603,8 @@ impl SettingsLayout {
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()
+        } else if let Some(filtered) = view.filtered {
+            filtered.to_vec()
         } else if searching {
             search_sections(query, modules)
         } else {
@@ -644,12 +650,12 @@ impl SettingsLayout {
         };
 
         #[cfg(not(target_arch = "wasm32"))]
-        let (ext_install, ext_menu) = if !searching
+        let ext_menu = if !searching
             && subpage_back.is_none()
             && page == SettingsPage::Extensions
             && modules.extensions
         {
-            let mut right_edge = if standalone {
+            let right_edge = if standalone {
                 header.right() - SETTINGS_PAD
             } else {
                 close.x - 10.0
@@ -660,18 +666,10 @@ impl SettingsLayout {
             let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
             let btn_y = header.y + (header.h - btn_h) / 2.0;
             let menu_w = 26.0_f32;
-            let menu_rect = (right_edge - menu_w >= min_x).then(|| {
-                let r = Rect::new(right_edge - menu_w, btn_y, menu_w, btn_h);
-                right_edge = r.x - 6.0;
-                r
-            });
-            let install_w =
-                (measure(SettingsMeasure::SmallText(t!("plugin-choose-install"))) + 18.0).ceil();
-            let install_rect = (right_edge - install_w >= min_x)
-                .then(|| Rect::new(right_edge - install_w, btn_y, install_w, btn_h));
-            (install_rect, menu_rect)
+            (right_edge - menu_w >= min_x)
+                .then(|| Rect::new(right_edge - menu_w, btn_y, menu_w, btn_h))
         } else {
-            (None, None)
+            None
         };
 
         let natural_content_h =
@@ -691,6 +689,8 @@ impl SettingsLayout {
         let content_h = natural_content_h + bottom_spacer;
 
         SettingsLayout {
+            modified: view.filtered.is_some(),
+            reset_actions: reset_actions(nav_layout.search, view),
             card,
             nav: nav_layout.nav,
             search: nav_layout.search,
@@ -706,8 +706,6 @@ impl SettingsLayout {
             searching,
             header,
             edit_theme,
-            #[cfg(not(target_arch = "wasm32"))]
-            ext_install,
             #[cfg(not(target_arch = "wasm32"))]
             ext_menu,
             close,
@@ -795,9 +793,6 @@ impl SettingsLayout {
         if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::Plugin(PluginAction::PageMenu));
         }
-        if self.ext_install.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::Install));
-        }
         None
     }
 
@@ -814,6 +809,9 @@ impl SettingsLayout {
         }
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);
+        }
+        if let Some(&(part, _)) = self.reset_actions.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(part);
         }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SearchClear);
@@ -893,6 +891,9 @@ impl SettingsLayout {
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        if self.modified {
+            return Some(SettingsPart::Result(row.setting));
+        }
         if row.preview.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::Preview(row.setting));
         }
@@ -987,7 +988,7 @@ pub fn description_room(row: Rect, control: Rect) -> f32 {
     (control.x - row.x - SETTINGS_INSET - 16.0).max(0.0)
 }
 
-/// 把 `setting` 的说明 `text` 按宽度 `room` 折成多行，最多 [`SETTINGS_DESC_LINES`] 行；
+/// 说明按宽度折行，保留涉及恢复、上传和权限的完整说明。其他说明最多 [`SETTINGS_DESC_LINES`] 行；
 /// 放不下时最后一行是剩下的全部文字，由绘制时在末尾截短。
 ///
 /// 「软件更新」一行下方是单行的更新状态，不折行。
@@ -1001,7 +1002,7 @@ pub fn description_lines<'a>(
         return vec![text];
     }
     let mut lines = crate::layout::wrap_text(text, room, measure);
-    if lines.len() > SETTINGS_DESC_LINES {
+    if lines.len() > SETTINGS_DESC_LINES && !setting.requires_full_description() {
         // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。
         let start = lines[SETTINGS_DESC_LINES - 1].as_ptr() as usize - text.as_ptr() as usize;
         lines.truncate(SETTINGS_DESC_LINES - 1);
@@ -1022,6 +1023,27 @@ struct NavLayout {
     nav_row_height: f32,
 }
 
+fn reset_actions(search: Rect, view: &SettingsView<'_>) -> Vec<(SettingsPart, Rect)> {
+    let mut actions = Vec::with_capacity(3);
+    let mut y = search.bottom() + 4.;
+    let mut add = |part| {
+        actions.push((part, Rect::new(search.x, y, search.w, 28.)));
+        y += 30.;
+    };
+    add(SettingsPart::Modified);
+    if view.reset_preview {
+        add(SettingsPart::ConfirmReset);
+    } else {
+        if view.modified_page.is_some() {
+            add(SettingsPart::AllCategories);
+        }
+        if view.can_undo {
+            add(SettingsPart::UndoReset);
+        }
+    }
+    actions
+}
+
 fn compute_nav(
     card: Rect,
     chrome: Option<f32>,
@@ -1029,7 +1051,7 @@ fn compute_nav(
     beta_space: f32,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> NavLayout {
-    let searching = !view.query.trim().is_empty();
+    let searching = view.filtered.is_some() || !view.query.trim().is_empty();
     let nav_w = SettingsPage::listed(view.modules)
         .map(|p| {
             let badge = if p.is_beta() { beta_space } else { 0.0 };
@@ -1047,7 +1069,7 @@ fn compute_nav(
     );
     let search_clear =
         (!view.query.is_empty()).then(|| search_clear_button(search, search.right()));
-    let nav_top = search.bottom() + 8.0;
+    let nav_top = search.bottom() + 8.0 + reset_actions(search, view).len() as f32 * 30.;
     let nav_list_clip = Rect::new(
         nav.x,
         nav_top,
@@ -1147,7 +1169,7 @@ fn compute_sections_body(
     beta_space: f32,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> BodyLayout {
-    let searching = !view.query.trim().is_empty();
+    let searching = view.filtered.is_some() || !view.query.trim().is_empty();
     let (x, group_w) = (
         body.x + SETTINGS_PAD,
         (body.w - SETTINGS_PAD * 2.0).max(0.0),
@@ -1322,7 +1344,23 @@ fn layout_section_row(
     out: &mut RowOut<'_>,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> f32 {
-    let searching = !view.query.trim().is_empty();
+    let searching = view.filtered.is_some() || !view.query.trim().is_empty();
+    if view.filtered.is_some() {
+        row.h = if view.dual.contains(&setting) {
+            92.
+        } else {
+            66.
+        };
+        out.rows.push(SettingRow {
+            setting,
+            row,
+            text: row.inset(SETTINGS_INSET, 0.),
+            control: row,
+            preview: None,
+            prefer_preview_below: false,
+        });
+        return row.h;
+    }
     let editing = view.editing == Some(setting);
     if searching && setting.detail_parent().is_some() {
         let text = row.inset(SETTINGS_INSET, 0.);
@@ -1417,10 +1455,21 @@ fn layout_section_row(
         (control_rect(setting, row, editing, measure), None)
     };
     let room = description_room(row, control);
-    let stacked = seg_rects.is_some()
-        && measure(SettingsMeasure::Title(setting.label())).ceil()
-            + if setting.has_preview() { 32.0 } else { 0.0 }
-            > room;
+    let stacked = match setting.control() {
+        SettingControl::Choice if matches!(setting, Setting::QuickFont(_)) => {
+            measure(SettingsMeasure::Title(setting.label())).ceil() + 4.0 > room
+        }
+        SettingControl::Segmented | SettingControl::Button | SettingControl::Slider => {
+            let title = measure(SettingsMeasure::Title(setting.label())).ceil()
+                + if setting.opens_folder() { 20.0 } else { 0.0 }
+                + if setting.has_preview() { 32.0 } else { 0.0 };
+            title > room
+                || (setting.control() == SettingControl::Button
+                    && room < 132.0
+                    && setting.description(view.modules.extensions).is_some())
+        }
+        _ => false,
+    };
     let text_w = if stacked {
         (row.w - 2.0 * SETTINGS_INSET).max(0.0)
     } else {

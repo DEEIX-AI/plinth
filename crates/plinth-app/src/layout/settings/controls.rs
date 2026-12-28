@@ -30,7 +30,7 @@ pub(crate) fn font_menu_button(control: Rect) -> Rect {
 
 /// 返回搜索框右侧的清除（`×`）按钮位置，距右边界 `right_edge` 左侧 4 逻辑像素居中。
 pub(crate) fn search_clear_button(search: Rect, right_edge: f32) -> Rect {
-    const SIZE: f32 = 20.0;
+    const SIZE: f32 = 22.0;
     Rect::new(
         (right_edge - 4.0 - SIZE).max(search.x),
         search.y + (search.h - SIZE) / 2.0,
@@ -114,9 +114,10 @@ pub(super) fn compute_segments(
 }
 
 /// 下拉触发器随当前值伸缩，右缘对齐 `row.right() - SETTINGS_INSET`，并为该行的名称留出空间。
-pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
+fn popup_rect(row: Rect, value_w: f32, label_w: Option<f32>) -> Rect {
     let right = row.right() - SETTINGS_INSET;
-    let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
+    let reserved = label_w.map_or(0.0, |w| 16.0 + w.max(64.0));
+    let max_w = (right - row.x - SETTINGS_INSET - reserved).max(0.0);
     let w = if value_w <= 0.0 {
         SETTINGS_CONTROL_H.min(max_w)
     } else {
@@ -145,7 +146,9 @@ pub(super) fn control_rect(
         SettingControl::Search | SettingControl::Segmented => return row,
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
-            let label_w = measure(SettingsMeasure::Title(setting.label()));
+            // 字体名称与当前字体都较长，允许控件独占下一行。
+            let label_w = (!matches!(setting, Setting::QuickFont(_)))
+                .then(|| measure(SettingsMeasure::Title(setting.label())));
             return popup_rect(row, value_w, label_w);
         }
         SettingControl::Command => {
@@ -154,7 +157,7 @@ pub(super) fn control_rect(
             } else {
                 let value_w = measure(SettingsMeasure::Popup(setting));
                 let label_w = measure(SettingsMeasure::Title(setting.label()));
-                return popup_rect(row, value_w, label_w);
+                return popup_rect(row, value_w, Some(label_w));
             }
         }
         SettingControl::CopyValue
@@ -216,8 +219,13 @@ pub(super) fn control_rect(
         }
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
     };
-    // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
-    let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
+    // 长操作按钮可换到说明下方，避免截断上传或清理动作。
+    let reserve = if control == SettingControl::Button {
+        0.0
+    } else {
+        80.0
+    };
+    let w = w.min((row.w - SETTINGS_INSET * 2.0 - reserve).max(0.0));
     // 无边框的纯文本链接和版本号的悬停底色向右多出 `SETTINGS_GLYPH_PAD`，使可见文字右缘与分隔线对齐；
     // 其余带边框控件右缘直接对齐 `row.right() - SETTINGS_INSET`。
     let pad = match control {

@@ -20,7 +20,9 @@ fn parse_setting_number(text: &str, suffix: &str) -> Option<f32> {
     let trimmed = text.trim();
     let without_suffix = if !suffix.is_empty()
         && trimmed.len() >= suffix.len()
-        && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        && trimmed
+            .get(trimmed.len() - suffix.len()..)
+            .is_some_and(|end| end.eq_ignore_ascii_case(suffix))
     {
         trimmed[..trimmed.len() - suffix.len()].trim()
     } else {
@@ -53,35 +55,7 @@ impl App {
 
     /// 将「外观 › 排版」分组中的所有字号、行高、间距、首行缩进、宽度与行号设置恢复默认。
     pub(in crate::app) fn reset_typography_settings(&mut self) {
-        if self.typography_is_default() {
-            return;
-        }
-        if matches!(
-            &self.settings.editing,
-            Some((
-                Setting::MarkdownFontSize
-                    | Setting::LineHeight
-                    | Setting::ParagraphSpacing
-                    | Setting::LetterSpacing
-                    | Setting::ContentWidth,
-                _,
-            ))
-        ) {
-            self.finish_setting_edit();
-        }
-        self.config.markdown_font_size = None;
-        self.config.markdown_custom_font_size = None;
-        self.config.markdown_font_weight = None;
-        self.config.markdown_line_height = None;
-        self.config.markdown_paragraph_spacing = None;
-        self.config.markdown_first_line_indent = None;
-        self.config.markdown_letter_spacing = None;
-        self.config.markdown_content_width = None;
-        self.config.markdown_text_width = None;
-        self.config.markdown_text_direction = None;
-        self.config.markdown_line_numbers = None;
-        self.save_config();
-        self.request_redraw();
+        self.preview_reset(crate::layout::Setting::MarkdownFontSize);
     }
 
     /// 返回排版自定义数值输入框开始编辑时显示的初始文本；非排版项返回 `None`。
@@ -113,7 +87,8 @@ impl App {
             Setting::MarkdownFontSize => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "px") {
-                        let clamped = parsed.clamp(12.0, 24.0).round();
+                        let range = Config::MARKDOWN_FONT_SIZE_RANGE;
+                        let clamped = parsed.clamp(*range.start(), *range.end()).round();
                         self.config.markdown_custom_font_size = None;
                         self.config.markdown_font_size = Some(clamped);
                         self.save_config();

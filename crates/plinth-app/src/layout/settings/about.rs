@@ -7,7 +7,8 @@ use super::geometry::SettingsMeasure;
 #[cfg(test)]
 use super::geometry::SettingsPart;
 use crate::layout::{
-    SETTINGS_BOTTOM, SETTINGS_GLYPH_PAD, SETTINGS_INSET, SETTINGS_PAD, SETTINGS_TITLE,
+    SETTINGS_BOTTOM, SETTINGS_DESC_LINE, SETTINGS_GLYPH_PAD, SETTINGS_INSET, SETTINGS_PAD,
+    SETTINGS_TITLE,
 };
 use plinth_render::Rect;
 
@@ -235,7 +236,11 @@ impl AboutLayout {
 
         // 5. 诊断信息行
         push_sep(&mut separators, y);
-        let diagnostics_row = Rect::new(x, y, w, 44.0);
+        let details =
+            crate::layout::wrap_text(t!("settings-copy-diagnostics-desc"), inner_w, |text| {
+                measure(SettingsMeasure::SmallText(text))
+            });
+        let diagnostics_row = Rect::new(x, y, w, 44.0 + details.len() as f32 * SETTINGS_DESC_LINE);
         y += diagnostics_row.h;
 
         // 6. 卡片末行版权与轻量链接

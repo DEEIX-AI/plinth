@@ -226,7 +226,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Markdown, 25),
             (SettingsPage::Files, 1),
             (SettingsPage::Workspaces, 4),
-            (SettingsPage::Appearance, 1),
+            (SettingsPage::Appearance, 4),
             (
                 SettingsPage::Interface,
                 3 + plinth_config::Motion::ALL.len(),
@@ -1052,4 +1052,166 @@ fn centered_markdown_samples_fit_the_short_window_in_full() {
         assert_eq!(page.fit_scale(240., app.fonts.ui), 1.);
         press(&mut app, NamedKey::Escape);
     }
+}
+
+#[test]
+fn live_typography_tracks_effective_values_and_sleeps_between_changes() {
+    use crate::app::settings::preview::Scene;
+    use Setting::*;
+    let mut app = blank_app(true);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(520., 825., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.config.ui_animations = Some(true);
+    app.config.markdown_custom_font_size = Some(true);
+    app.config.markdown_line_height = Some(1.5);
+    app.config.markdown_first_line_indent = Some(1);
+    app.config.markdown_paragraph_spacing = Some(0.75);
+    for setting in [
+        MarkdownFontSize,
+        LineHeight,
+        ParagraphSpacing,
+        FirstLineIndent,
+    ] {
+        app.settings_scroll_setting_into_view(setting);
+        app.open_writing_preview(setting);
+        let panel = app.settings_layout().preview(setting).unwrap();
+        for size in [18., 25., 28.] {
+            app.config.markdown_font_size = Some(size);
+            let before = app.config.clone();
+            if setting == MarkdownFontSize {
+                shoot(&mut app, &format!("settings-live-{size}"));
+            } else {
+                paint_once(&mut app);
+            }
+            let Scene::Markdown(page) = &app.settings.preview.as_ref().unwrap().scene else {
+                panic!("expected body sample")
+            };
+            let sheet = page.layout.as_ref().unwrap();
+            assert_eq!(sheet.blocks.len(), 2);
+            assert_eq!(sheet.size, size);
+            assert_eq!(sheet.gap, 0.75 * size);
+            assert_eq!(sheet.indent, 1.);
+            assert!(
+                page.fit_scale(panel.h, app.fonts.ui) * (sheet.height() + 20.) <= panel.h + 0.01
+            );
+            assert_eq!(app.writing_preview_tick(web_time::Instant::now()), None);
+            assert_eq!(before, app.config);
+            assert!(app.editor.active().is_none());
+        }
+        press(&mut app, NamedKey::Escape);
+        assert!(app.settings.preview.is_none());
+    }
+}
+
+#[test]
+fn reduced_motion_keeps_input_and_result_visible_without_timers() {
+    let mut app = blank_app(false);
+    app.config.ui_animations = Some(false);
+    app.open_settings_page(Some(SettingsPage::Editor));
+    for setting in [
+        Setting::AutoSpaceCjk,
+        Setting::MarkdownTabEscape,
+        Setting::MarkdownAutoPair,
+        Setting::MarkdownSmartQuotes,
+    ] {
+        app.open_writing_preview(setting);
+        shoot(&mut app, &format!("settings-static-{setting:?}"));
+        assert!(app.settings.preview.is_some());
+        assert_eq!(app.writing_preview_tick(web_time::Instant::now()), None);
+        press(&mut app, NamedKey::Escape);
+    }
+}
+
+#[test]
+fn dragging_a_body_slider_reuses_the_sample_and_releases_it_on_mouse_up() {
+    let mut app = blank_app(false);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let setting = Setting::LineHeight;
+    app.settings_scroll_setting_into_view(setting);
+    let layout = app.settings_layout();
+    let parts = crate::layout::TickSliderParts::new(layout.row(setting).unwrap().control);
+    let y = parts.track.y + parts.track.h / 2.;
+    app.on_mouse_move(parts.track.x, y);
+    app.on_mouse_down(MouseButton::Left);
+    let mut anchor = None;
+    for fraction in [0.2, 0.55, 0.9] {
+        app.on_mouse_move(parts.track.x + fraction * parts.track.w, y);
+        paint_once(&mut app);
+        let panel = app.settings_layout().preview(setting).unwrap();
+        assert_eq!(*anchor.get_or_insert(panel), panel);
+        let crate::app::settings::preview::Scene::Markdown(sample) =
+            &app.settings.preview.as_ref().unwrap().scene
+        else {
+            panic!()
+        };
+        assert_eq!(
+            sample.layout.as_ref().unwrap().line_height,
+            app.markdown_line_height()
+        );
+    }
+    app.on_mouse_up(MouseButton::Left);
+    paint_once(&mut app);
+    assert!(app.settings.preview.is_none());
+    assert!(app.editor.active().is_none());
+}
+
+/// Serial offscreen replay. Keep rendering and pointer costs together, without PNG encoding.
+#[test]
+#[ignore = "manual timing sample, run alone with --ignored --nocapture"]
+fn measure_settings_preview_frames() {
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.config.ui_animations = Some(true);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720., 618., SCALE);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    let settings = [
+        Setting::MarkdownFontSize,
+        Setting::LineHeight,
+        Setting::ParagraphSpacing,
+        Setting::FirstLineIndent,
+    ];
+    app.settings_scroll_setting_into_view(Setting::FirstLineIndent);
+    let before = app.config.clone();
+    for mode in ["closed", "indent", "sweep"] {
+        app.clear_writing_preview();
+        if mode == "indent" {
+            app.show_hover_preview(Setting::FirstLineIndent);
+        }
+        paint_once(&mut app);
+        let mut times = Vec::new();
+        let mut wakes = 0;
+        for frame in 0..30 {
+            let now = web_time::Instant::now();
+            if mode == "sweep" {
+                let entry = settings[frame % settings.len()];
+                if entry.has_preview() {
+                    app.show_hover_preview(entry);
+                } else {
+                    app.clear_writing_preview();
+                }
+            }
+            if let Some(p) = &mut app.settings.preview {
+                p.transition = None;
+                p.fixed_ms = Some(800 + frame as u64 * 16);
+            }
+            paint_once(&mut app);
+            times.push(now.elapsed().as_micros());
+            wakes += usize::from(app.writing_preview_tick(web_time::Instant::now()).is_some());
+        }
+        eprintln!("preview {mode} scheduled={wakes} us={times:?}");
+        app.clear_writing_preview();
+        assert_eq!(app.writing_preview_tick(web_time::Instant::now()), None);
+    }
+    assert_eq!(app.config, before);
 }

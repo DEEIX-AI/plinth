@@ -67,7 +67,10 @@ impl Setting {
             | Self::TreeMenuStyle
             | Self::LayoutPreset
             | Self::TabBarMode => Workspace,
-            Self::FirstLineIndent => Typography(t!("settings-demo-page")),
+            Self::MarkdownFontSize
+            | Self::LineHeight
+            | Self::ParagraphSpacing
+            | Self::FirstLineIndent => Typography(t!("settings-demo-page")),
             Self::DiffInline => Diff,
             Self::LineNumbers => LineNumbers,
             Self::MarkdownDropFileAction
@@ -191,7 +194,10 @@ impl SettingsLayout {
             Setting::Outline | Setting::LayoutPreset => 168.0,
             Setting::TabBarMode => 144.0,
             Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
-            Setting::FirstLineIndent => 154.0,
+            Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::ParagraphSpacing
+            | Setting::FirstLineIndent => 212.0,
             Setting::ImageLocation
             | Setting::ImageAskName
             | Setting::ImageName
@@ -205,7 +211,11 @@ impl SettingsLayout {
         // 以免夹回视口时盖住播放按钮或拦截输入框和分段控件的点击。
         let mut anchor = row.row;
         let preferred: f32 = match setting {
-            Setting::ImageLocation
+            Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::ParagraphSpacing
+            | Setting::FirstLineIndent
+            | Setting::ImageLocation
             | Setting::ImageAskName
             | Setting::ImageRelativePath
             | Setting::ImageEscapeUrl

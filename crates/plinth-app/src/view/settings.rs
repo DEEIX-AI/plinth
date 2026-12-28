@@ -7,6 +7,7 @@ mod about;
 mod extensions;
 mod fonts;
 mod keys;
+mod modified;
 mod motion;
 mod preview;
 mod status_bar;
@@ -146,6 +147,7 @@ fn draw_search(
 
 /// 绘制分类栏：支持可折叠的子分组、垂直缩进引导线与独立滚动条。
 fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
+    modified::actions(app, frame, layout, nav);
     let clip = layout.nav_list_clip;
     let active_section = layout.active_nav_section(app.settings.scroll);
     let guide_color = widgets::hairline(nav.palette);
@@ -279,9 +281,10 @@ fn draw_nav_row(
     let p = nav.palette;
     let collapsible = layout.collapsible_pages.contains(&page);
     let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;
-    let current = page == layout.page
-        && !layout.searching
-        && (!expanded || !collapsible || layout.subpage_back.is_some());
+    let current = app.settings.modified.page == Some(page)
+        || page == layout.page
+            && !layout.searching
+            && (!expanded || !collapsible || layout.subpage_back.is_some());
     let hovered = widgets::hovered_rect(app, row, clip, None);
     if current {
         frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
@@ -399,7 +402,13 @@ fn draw_header(
         return;
     }
 
-    let page = if layout.searching {
+    let page = if app.settings.modified.previewing() {
+        t!("settings-modified-preview")
+    } else if let Some(page) = app.settings.modified.page {
+        page.title()
+    } else if layout.modified {
+        t!("settings-modified-title")
+    } else if layout.searching {
         t!("settings-search-results")
     } else {
         layout.page.title()
@@ -435,21 +444,6 @@ fn draw_header(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let enabled = !app.plugin_transfer_active();
-        if let Some(rect) = layout.ext_install {
-            hits.merge(widgets::button_sized(
-                app,
-                frame,
-                rect,
-                widgets::ButtonStyle {
-                    label: t!("plugin-choose-install"),
-                    font_size: app.fonts.ui_small,
-                    role: ButtonRole::Normal,
-                    enabled,
-                    action: Some(SettingsPart::Plugin(crate::layout::PluginAction::Install)),
-                },
-                header,
-            ));
-        }
         if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
             if hovered {
@@ -513,7 +507,16 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     if layout.searching && layout.rows.is_empty() {
         let x = body.x + SETTINGS_PAD + SETTINGS_INSET;
         let line = Rect::new(x, body.y, body.w, SETTINGS_ROW);
-        let text = t!("settings-search-empty");
+        let text = if layout.modified {
+            if app.settings.search.text().trim().is_empty() && app.settings.modified.page.is_none()
+            {
+                t!("settings-modified-empty")
+            } else {
+                t!("settings-modified-no-match")
+            }
+        } else {
+            t!("settings-search-empty")
+        };
         ui_text(frame, app, x, line, text, p.text_muted, body);
         return None;
     }
@@ -656,6 +659,20 @@ fn draw_row(
         );
     }
 
+    if layout.modified {
+        modified::row(app, frame, row, clip);
+        return None;
+    }
+    for workspace in [true, false] {
+        if let Some(rect) = app.reset_rect(row, workspace) {
+            let hover = widgets::hovered_rect(app, rect, clip, None);
+            if hover || selected {
+                ui_text_small(frame, app, rect.x + 6., rect, "↶", p.accent, clip);
+            } else {
+                frame.rounded(Rect::new(rect.x + 9., rect.y + 8., 5., 5.), p.accent, 2.5);
+            }
+        }
+    }
     let x = row.row.x + SETTINGS_INSET;
     if let Setting::ThemePalette { dark } = row.setting {
         if let Some(parts) = layout.colorways[dark as usize] {
@@ -723,7 +740,25 @@ fn draw_row(
         Setting::ThemeGroup { index, .. } => app.theme_group_title(index),
         other => other.label(),
     };
-    let label = widgets::truncate_medium_end(frame, title_text, app.fonts.ui, max_label_width);
+    let (title_x, title_width) = if row.setting.opens_folder() {
+        let line = if row.text.h >= SETTINGS_ROW_TALL {
+            two_lines(row.text).0
+        } else {
+            row.text
+        };
+        icons::ui(
+            frame,
+            icons::UiIcon::FolderOpen,
+            (x + 7.0, center(line).1),
+            14.0,
+            label_color,
+            clip,
+        );
+        (x + 20.0, (max_label_width - 20.0).max(0.0))
+    } else {
+        (x, max_label_width)
+    };
+    let label = widgets::truncate_medium_end(frame, title_text, app.fonts.ui, title_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -733,7 +768,7 @@ fn draw_row(
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.text);
-            let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, title_x, top, &label, label_color, clip);
             if let Some(error) = error {
                 let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
@@ -745,7 +780,8 @@ fn draw_row(
             draw_row_description(app, frame, row.setting, bottom, clip);
         }
         _ => {
-            let end = widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
+            let end =
+                widgets::ui_text_medium(frame, app, title_x, row.text, &label, label_color, clip);
             if let Some(error) = error {
                 let right_edge = row.control.x - 12.0;
                 let room = (right_edge - end - 16.0).max(0.0);

@@ -488,18 +488,42 @@ fn draw_about_links_and_info(
 
     // 5. 诊断信息行
     let diag_hovered = widgets::hovered_rect(app, about.diagnostics_row, body, None);
+    let row = about.diagnostics_row;
+    let title = Rect::new(row.x, row.y, row.w, 36.);
+    let lines = crate::layout::wrap_text(
+        t!("settings-copy-diagnostics-desc"),
+        (row.w - 2. * SETTINGS_INSET).max(0.),
+        |text| frame.measure(FontKind::Ui, app.fonts.ui_small, text),
+    );
+    for (index, line) in lines.iter().enumerate() {
+        let area = Rect::new(
+            row.x,
+            title.bottom() + index as f32 * SETTINGS_DESC_LINE,
+            row.w,
+            SETTINGS_DESC_LINE,
+        );
+        ui_text_small(
+            frame,
+            app,
+            row.x + SETTINGS_INSET,
+            area,
+            line,
+            widgets::desc_color(p),
+            body,
+        );
+    }
     ui_text(
         frame,
         app,
         about.diagnostics_row.x + SETTINGS_INSET,
-        about.diagnostics_row,
+        title,
         t!("settings-about-diagnostics"),
         widgets::title_color(p),
         body,
     );
     let copy_label = t!("settings-copy");
     let cw = (frame.measure(FontKind::Ui, app.fonts.ui_small, copy_label) + 20.0).ceil();
-    let d_cy = about.diagnostics_row.y + about.diagnostics_row.h / 2.0;
+    let d_cy = center(title).1;
     let copy_btn = Rect::new(
         about.diagnostics_row.right() - SETTINGS_INSET - cw,
         d_cy - 12.0,
