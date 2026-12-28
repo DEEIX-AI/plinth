@@ -332,3 +332,83 @@ fn list_fence_copy_preserves_only_relative_indent() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn emoji_navigation_deletion_and_undo() {
+    let emoji = ["👨‍👩‍👧‍👦", "🧑‍💻", "🇨🇳", "1️⃣", "👍🏽"];
+    let source = emoji.map(|s| format!("甲{s}乙")).join("\n\n");
+    let (mut app, dir) = live_doc("md-emoji-history", &source);
+    for mode in [PreviewMode::Preview, PreviewMode::Source] {
+        app.set_preview_mode(mode);
+        settle(&mut app);
+        for s in emoji {
+            put_caret(&mut app, s, false);
+            let start = app.editor.active().unwrap().selection.head;
+            for (key, at) in [
+                (NamedKey::ArrowRight, start + s.chars().count()),
+                (NamedKey::ArrowLeft, start),
+                (NamedKey::ArrowRight, start + s.chars().count()),
+            ] {
+                named_key(&mut app, key);
+                assert_eq!(
+                    app.editor.active().unwrap().selection.head,
+                    at,
+                    "{mode:?} {s}"
+                );
+            }
+            named_key(&mut app, NamedKey::Backspace);
+            assert_eq!(doc_text(&app), source.replace(s, ""));
+            undo(&mut app, &source);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wrapped_identifier_has_one_continuous_source_range() {
+    use winit::event::MouseButton;
+    let token =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz0123456789".repeat(3);
+    let source = format!("起点 {token} 终点\n");
+    let (mut app, dir) = live_doc("md-soft-wrap-drag", &source);
+    let resize = |app: &mut App, width| {
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(width, 900., 1.);
+        app.relayout();
+        settle(app);
+    };
+    resize(&mut app, 620.);
+    let base = source.find(&token).unwrap();
+    let boundaries: Vec<_> = (base + 1..base + token.len())
+        .filter(|&i| point(&app, i).1 > point(&app, i - 1).1)
+        .collect();
+    assert!(boundaries.len() >= 2);
+    let a = boundaries[0] - 1;
+    let b = boundaries[1] + 3;
+    for (from, to) in [(a, b), (b, a)] {
+        drag(&mut app, from, to);
+        assert!(app.run_action(Action::Copy));
+        assert_eq!(app.clipboard.copied.as_deref(), Some(&source[a..b]));
+    }
+    let at = source.find("no").unwrap();
+    let (x, y) = point(&app, at);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    app.on_mouse_up(MouseButton::Left);
+    for width in [1000., 620.] {
+        resize(&mut app, width);
+        assert_eq!(app.live_caret_source(), Some(at));
+    }
+    app.insert_typed_text("X".into());
+    assert_eq!(doc_text(&app), source.replacen("lmno", "lmXno", 1));
+    undo(&mut app, &source);
+    app.select(source[..a].chars().count(), source[..a].chars().count());
+    for byte in a + 1..=a + 2 {
+        named_key(&mut app, NamedKey::ArrowRight);
+        assert_eq!(app.live_caret_source(), Some(byte));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
