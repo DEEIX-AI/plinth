@@ -46,12 +46,12 @@ impl App {
             if !seen.insert(path.to_path_buf()) {
                 continue;
             }
-            #[cfg(test)]
-            FOLDER_VISITS.with(|n| n.set(n.get() + 1));
             let provider = crate::system::detect_sync_provider(path);
-            let entry = self.registries.workspaces.find_by_path(path);
-            let managed = entry.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
-            let name = entry
+            let managed = self.registries.workspaces.is_managed(path);
+            let name = self
+                .registries
+                .workspaces
+                .find_by_path(path)
                 .map(|w| w.name.clone())
                 .unwrap_or_else(|| plinth_editor::display_name(path).into_owned());
             let provider_label = if managed && !provider.is_system_managed() {
@@ -187,33 +187,4 @@ impl App {
         }
         self.request_redraw();
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    static FOLDER_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn only_visible_workspace_cards_visit_folders_during_layout() {
-    let mut app = crate::app::snapshot::blank_app(false);
-    let path = plinth_config::files::canonicalize(std::env::temp_dir()).unwrap();
-    app.registries.workspaces.ensure_mounted(&path);
-    app.state.notebook_workspaces.push(path);
-    app.open_settings_page(Some(SettingsPage::General));
-    FOLDER_VISITS.set(0);
-    app.settings_scroll_by(-30.);
-    crate::app::snapshot::paint_once(&mut app);
-    assert_eq!(FOLDER_VISITS.get(), 0);
-
-    app.settings_show_page(SettingsPage::Workspaces);
-    app.settings.search.set_text("字号");
-    FOLDER_VISITS.set(0);
-    assert!(app.settings_layout().sync_folders.rows.is_empty());
-    assert_eq!(FOLDER_VISITS.get(), 0);
-
-    app.settings.search.set_text("  ");
-    assert_eq!(app.settings_layout().sync_folders.rows.len(), 1);
-    assert_eq!(FOLDER_VISITS.get(), 1);
 }

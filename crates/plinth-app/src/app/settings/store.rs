@@ -41,11 +41,8 @@ impl App {
             );
         }
         if setting == Setting::MarkdownFontSize {
-            let range = Config::MARKDOWN_FONT_SIZE_RANGE;
-            let v = self
-                .markdown_base_size()
-                .clamp(*range.start(), *range.end());
-            return (format!("{v:.0} px"), v <= *range.start(), v >= *range.end());
+            let v = self.markdown_base_size().clamp(12.0, 24.0);
+            return (format!("{v:.0} px"), v <= 12.0, v >= 24.0);
         }
         if setting == Setting::BodyFontWeight {
             let min = if self.body_supports_light() { 350 } else { 400 };
@@ -105,7 +102,7 @@ impl App {
             Setting::UiZoom => return self.step_zoom(Some(up)),
             Setting::MarkdownFontSize => {
                 let current = self.markdown_base_size();
-                let next = step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE).round();
+                let next = step(current, up, 12.0..=24.0).round();
                 self.config.markdown_custom_font_size = None;
                 self.config.markdown_font_size = Some(next);
             }

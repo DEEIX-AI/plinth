@@ -352,7 +352,6 @@ fn word_wrap_defaults_on_source_diff_resets_and_table_column_paints() {
     paint(&mut app);
     assert!(app.settings_layout().source_diff_reset.is_some());
     app.reset_source_diff_settings();
-    app.confirm_reset();
     assert!(app.source_diff_is_default());
     assert!(app.switch_on(Setting::WordWrap));
     assert_eq!(app.line_numbers_mode(), LineNumbers::Sparse);

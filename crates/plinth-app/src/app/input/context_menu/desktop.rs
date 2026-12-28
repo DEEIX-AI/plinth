@@ -18,8 +18,6 @@ pub enum DesktopMenuCommand {
     CopyFolderPrompt,
     /// Open a native picker to choose the default file location.
     DefaultFileLocationChoose,
-    /// Choose a local extension package for review.
-    ExtensionPageInstall,
     /// Refresh the remote extension catalog.
     ExtensionPageRefresh,
     /// Reload local extensions from disk.
@@ -64,7 +62,6 @@ impl DesktopMenuCommand {
             }
             DesktopMenuCommand::InstallCatalogLanguage(_)
             | DesktopMenuCommand::MoreExtensions(_) => "",
-            DesktopMenuCommand::ExtensionPageInstall => t!("plugin-choose-install"),
             DesktopMenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
             DesktopMenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
             DesktopMenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
@@ -168,10 +165,6 @@ impl App {
             ],
             DesktopMenuTarget::ExtensionsPage => vec![
                 MenuEntry::Item(
-                    DesktopMenuCommand::ExtensionPageInstall.into(),
-                    !self.plugin_transfer_active(),
-                ),
-                MenuEntry::Item(
                     MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageRefresh),
                     !self.plugin_transfer_active(),
                 ),
@@ -248,11 +241,6 @@ impl App {
                 _ => {}
             },
             DesktopMenuTarget::ExtensionsPage => match command {
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageInstall)
-                    if !self.plugin_transfer_active() && self.extensions_enabled() =>
-                {
-                    self.manage_plugin(crate::layout::PluginAction::Install);
-                }
                 MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageRefresh) => {
                     self.manage_plugin(crate::layout::PluginAction::Refresh);
                 }
@@ -281,19 +269,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn extension_management_offers_manual_install_without_opening_a_picker() {
-        let app = crate::app::snapshot::blank_app(false);
-        let menu = app.desktop_menu_entries(&DesktopMenuTarget::ExtensionsPage);
-        for action in [
-            DesktopMenuCommand::ExtensionPageInstall,
-            DesktopMenuCommand::ExtensionPageOpenDir,
-        ] {
-            assert!(menu.contains(&MenuEntry::Item(action.into(), true)));
-        }
-        assert!(app.overlays.alert.is_none());
-    }
 
     #[test]
     fn save_status_recovery_menu_keeps_local_folders_available_without_sync() {

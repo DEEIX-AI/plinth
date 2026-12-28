@@ -69,7 +69,6 @@ pub(super) fn draw_trigger(
 }
 
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    app.sync_slider_preview();
     let Some(d) = &app.settings.preview else {
         return;
     };
@@ -78,7 +77,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     };
     let moment = d.moment(app.animations_on());
     if let Scene::Markdown(page) = &d.scene
-        && let Some(layout) = document::prepare(app, frame, page, card)
+        && let Some(layout) = document::prepare(app, frame, page, card, &moment)
         && let Some(preview) = &mut app.settings.preview
         && let Scene::Markdown(page) = &mut preview.scene
     {
@@ -153,15 +152,7 @@ fn draw_panel(
         Scene::LineNumbers => line_numbers::draw(app, frame, card, &moment),
         Scene::Bullets(second) => document::bullets(app, frame, card, second, &moment),
         Scene::Link => actions::link(app, frame, card, &moment),
-        Scene::Typing { keys, comparison } => {
-            if let Some(pair) = comparison
-                && !app.animations_on()
-            {
-                comparison_rows(app, frame, card, pair, keys, &moment);
-            } else {
-                draw_input(app, frame, card, d.setting, keys, &moment);
-            }
-        }
+        Scene::Typing(keys) => draw_input(app, frame, card, d.setting, keys, &moment),
         Scene::Toolbar => document::selection(app, frame, card, &moment),
         Scene::Task => document::tasks(app, frame, card, &moment),
         Scene::HeadingFold => document::heading_fold(app, frame, card, &moment),
@@ -182,75 +173,6 @@ fn draw_panel(
                 .switch_on(Setting::MarkdownTypewriterSyncFocus)
                 .then(|| app.config.markdown_focus_mode() != plinth_config::FocusMode::Sentence);
             draw_prose(app, frame, card, &moment, true, focus);
-        }
-    }
-}
-
-fn comparison_rows(
-    app: &App,
-    frame: &mut Frame<'_>,
-    card: Rect,
-    pair: &crate::app::settings::preview::InputComparison,
-    keys: &[Stroke],
-    moment: &Moment,
-) {
-    let tab = keys[1].key == "Tab";
-    let before = if tab {
-        t!("settings-demo-before-tab")
-    } else {
-        t!("settings-demo-input")
-    };
-    let after = if tab {
-        t!("settings-demo-after-tab")
-    } else {
-        t!("settings-demo-result")
-    };
-    let area = card.inset(14., 7.);
-    let h = area.h * 0.5;
-    let label_size = app.fonts.ui_small;
-    let width = frame
-        .measure(FontKind::Ui, label_size, before)
-        .max(frame.measure(FontKind::Ui, label_size, after))
-        + 12.;
-    let result = &keys[pair.result_index];
-    for (y, caption, raw) in [(area.y, before, true), (area.y + h, after, false)] {
-        let row = Rect::new(area.x, y, area.w, h);
-        label(
-            frame,
-            app,
-            label_size,
-            (row.x, row),
-            caption,
-            app.palette.text_muted,
-            row,
-        );
-        let text = if raw {
-            pair.input.as_str()
-        } else {
-            &result.text
-        };
-        let clip = Rect::new(row.x + width, y, (row.w - width).max(1.), h);
-        let size = app.fonts.ui + 1.;
-        let size = size
-            * ((clip.w - 8.).max(1.) / frame.measure(FontKind::Body, size, text).max(1.)).min(1.);
-        if raw && !tab {
-            let metrics = frame.metrics(FontKind::Body, size);
-            let baseline = baseline_in(clip, metrics.ascent, metrics.descent);
-            frame.text(
-                FontKind::Body,
-                size,
-                clip.x + 4.,
-                baseline,
-                text,
-                app.palette.text_muted,
-                clip,
-            );
-        } else {
-            let stroke = if raw { &keys[0] } else { result };
-            let x = typing_line(app, frame, stroke, clip, size, moment);
-            if tab || stroke.caret < text.chars().count() {
-                caret(app, frame, x, center(clip).1, size + 3., clip);
-            }
         }
     }
 }
