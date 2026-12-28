@@ -3,6 +3,7 @@
 //! candidate, clipboard, path, pointer coordinate or document snapshot is kept.
 use super::{App, DocumentId, Focus};
 use crate::app::input::keyboard::KeyPress;
+use crate::keymap::Action;
 use plinth_richtext::lifecycle::{Change, EditPoint};
 use std::collections::VecDeque;
 use winit::event::{ElementState, Ime, MouseButton};
@@ -15,6 +16,7 @@ pub(crate) enum Gesture {
     Text,
     Key(&'static str),
     Shortcut,
+    Menu(Action),
     Click,
     DoubleClick,
     MultiClick,
@@ -131,6 +133,19 @@ impl App {
             _ => return None,
         };
         Some(Before(key, at))
+    }
+
+    // 系统菜单可能直接派发编辑命令，并没有对应的按键事件。
+    // 只记录可识别的固定命令，不能把菜单中的文件名或动态标题投到屏幕上。
+    pub(in crate::app) fn trace_menu_edit(&self, action: Action) -> Option<Before> {
+        use Action::*;
+        match action {
+            Undo | Redo | Cut | Copy | Paste | SelectAll | Save | MarkdownCopy
+            | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich | MarkdownPastePlain => {
+                Some(Before(Gesture::Menu(action), self.input_trace_point()?))
+            }
+            _ => None,
+        }
     }
 
     pub(in crate::app) fn trace_ime(&self, event: &Ime) -> Option<Before> {

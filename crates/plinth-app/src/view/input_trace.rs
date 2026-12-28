@@ -6,6 +6,7 @@ use plinth_richtext::lifecycle::Change;
 fn action(gesture: Gesture) -> &'static str {
     match gesture {
         Gesture::Key(key) => key,
+        Gesture::Menu(action) => action.title(),
         Gesture::Text => t!("markdown-trace-type"),
         Gesture::Shortcut => t!("markdown-trace-command"),
         Gesture::Click => t!("markdown-trace-click"),

@@ -232,3 +232,40 @@ fn input_trace_only_calls_a_complete_marker_a_handwritten_rule() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn desktop_menu_history_updates_the_trace_once_without_inventing_a_keystroke() {
+    use crate::keymap::Action as Command;
+    let (mut app, dir) = live_editing_doc("trace-menu", "复核", "复核", setup);
+    app.config.ui_developer_mode = Some(true);
+    app.config.ui_markdown_input_trace = Some(true);
+    Character("7", KeyCode::Digit7).apply(&mut app);
+    assert_eq!(app.recent_markdown_input().len(), 1);
+    for (cmd, expected, count) in [(Command::Undo, "复核", 2), (Command::Redo, "复核7", 3)] {
+        app.run_desktop_menu_action(cmd);
+        assert_eq!(doc_text(&app), expected);
+        assert_eq!(app.recent_markdown_input().len(), count);
+        let row = app.recent_markdown_input().last().unwrap();
+        assert_eq!(row.gesture, Gesture::Menu(cmd));
+        assert_eq!(row.change, Change::Content);
+        assert_eq!(row.state, Phase::Caret);
+    }
+    // 仍可派发的重做命令已经没有历史可走，不能把它记为改字。
+    app.run_desktop_menu_action(Command::Redo);
+    assert_eq!(app.recent_markdown_input().len(), 4);
+    assert_eq!(
+        app.recent_markdown_input().last().unwrap().change,
+        Change::Unchanged
+    );
+    app.run_desktop_menu_action(Command::SelectAll);
+    assert_eq!(app.recent_markdown_input().len(), 4);
+    assert_eq!(
+        app.recent_markdown_input().last().unwrap().state,
+        Phase::Selection
+    );
+    assert_eq!(
+        app.recent_markdown_input().last().unwrap().gesture,
+        Gesture::Menu(Command::SelectAll)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
