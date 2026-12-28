@@ -93,6 +93,10 @@ impl App {
             ))
         });
 
+        let standalone = doc_path.map_or_else(
+            || self.editor.root().is_none(),
+            |path| self.workspace_folder_of(path).is_none(),
+        );
         let targets = collect_markdown_base_targets(parsed);
         let mut file_specs = HashMap::new();
         for target in targets {
@@ -101,14 +105,8 @@ impl App {
                 continue;
             }
             let Some(resolved) = self.resolve_base_file_path(doc_path, &target) else {
-                file_specs.insert(
-                    key,
-                    Err((
-                        target.clone(),
-                        plinth_i18n::t!("base-embed-not-found").to_owned(),
-                        None,
-                    )),
-                );
+                // Leave unresolved targets out so the resolver can distinguish
+                // missing workspace context from a missing file.
                 continue;
             };
             let title = resolved
@@ -171,6 +169,7 @@ impl App {
         }
 
         Some(MarkdownBaseEmbedResolver {
+            standalone,
             records: self.preview.base.records.clone(),
             record_paths: self.preview.base.record_paths.clone(),
             query_root: root,
@@ -182,6 +181,7 @@ impl App {
     }
 }
 pub(crate) struct MarkdownBaseEmbedResolver {
+    standalone: bool,
     records: Arc<Vec<NoteRecord>>,
     record_paths: Arc<Vec<PathBuf>>,
     query_root: Option<PathBuf>,
@@ -283,6 +283,15 @@ impl plinth_typeset::BaseEmbedResolver for MarkdownBaseEmbedResolver {
         let lookup = target.to_ascii_lowercase();
         match self.file_specs.get(&lookup) {
             Some(Ok((title, src, spec))) => {
+                if let Some(view) = view_name.map(str::trim).filter(|v| !v.is_empty())
+                    && !spec.views.iter().any(|v| v.name.eq_ignore_ascii_case(view))
+                {
+                    return plinth_typeset::BaseEmbedResult::Error {
+                        title: target.to_owned(),
+                        message: plinth_i18n::t!("base-embed-view-missing", view = view),
+                        source_url: Some(src.clone()),
+                    };
+                }
                 let idx = self
                     .embed_views
                     .get(&embed_key)
@@ -295,6 +304,9 @@ impl plinth_typeset::BaseEmbedResolver for MarkdownBaseEmbedResolver {
                 message: message.clone(),
                 source_url: source_url.clone(),
             },
+            None if self.standalone => {
+                plinth_typeset::BaseEmbedResult::NeedsWorkspace(target.to_owned())
+            }
             None => plinth_typeset::BaseEmbedResult::Error {
                 title: target.to_owned(),
                 message: plinth_i18n::t!("base-embed-not-found").to_owned(),

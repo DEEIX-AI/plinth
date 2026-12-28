@@ -521,3 +521,46 @@ fn base_column_resize_refuses_to_change_a_shared_mapping() {
     assert_eq!(doc.text().rope().unwrap().to_string(), input);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
 }
+
+#[test]
+fn polish_base_missing_view_is_not_the_first_view() {
+    use plinth_typeset::{BaseEmbedResolver, BaseEmbedResult};
+    let (mut app, dir) = live_doc("base-status", "![[Report.base#Missing]]\n");
+    let path = app.editor.active().unwrap().path.clone().unwrap();
+    std::fs::write(path.with_file_name("Report.base"),"views:\n  - type: table\n    name: All\n  - type: table\n    name: Empty\n    filters:\n      and:\n        - 'file.name == \"never\"'\n").unwrap();
+    let parsed = assert_parsed_matches_full(&app);
+    let resolver = app
+        .prepare_markdown_base_resolver(Some(&path), &parsed)
+        .unwrap();
+    let BaseEmbedResult::Ready(data) = resolver.resolve_file("Report.base", Some("Empty")) else {
+        panic!()
+    };
+    assert_eq!(data.views.len(), 2);
+    assert_eq!(data.active_view, 1);
+    assert!(data.evaluated.groups.iter().all(|g| g.rows.is_empty()));
+    assert!(
+        matches!(resolver.resolve_file("Report.base",Some("Missing")),BaseEmbedResult::Error{message,..} if message.contains("Missing"))
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn polish_base_workspace_and_file_errors_have_distinct_actions() {
+    use plinth_typeset::{BaseEmbedResolver, BaseEmbedResult};
+    let (mut app, dir) = live_doc("base-scope", "![[Missing.base]]\n");
+    let path = app.editor.active().unwrap().path.clone().unwrap();
+    let parsed = assert_parsed_matches_full(&app);
+    let resolve = |app: &mut App| {
+        app.prepare_markdown_base_resolver(Some(&path), &parsed)
+            .unwrap()
+            .resolve_file("Missing.base", None)
+    };
+    assert!(
+        matches!(resolve(&mut app),BaseEmbedResult::Error{title,source_url:None,..} if title=="Missing.base")
+    );
+    app.editor.workspace = None;
+    assert!(
+        matches!(resolve(&mut app),BaseEmbedResult::NeedsWorkspace(target) if target=="Missing.base")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
