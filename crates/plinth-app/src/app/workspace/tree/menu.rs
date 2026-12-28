@@ -86,8 +86,12 @@ impl App {
         Self::extend_desktop_tree_menu(&mut menu, kind);
         if !cfg!(target_arch = "wasm32") {
             if kind == Some(EntryKind::File) {
+                let standalone_at = menu
+                    .iter()
+                    .position(|e| matches!(e, MenuEntry::Item(MenuCommand::OpenInNewTab, _)))
+                    .map_or(0, |i| i + 1);
                 menu.insert(
-                    2.min(menu.len()),
+                    standalone_at,
                     MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, true),
                 );
             }
@@ -98,17 +102,23 @@ impl App {
             {
                 menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
             }
-            let pin_offset = if self.notebook_sidebar() && pinned.is_some() {
-                2
+            let default_pos = if kind == Some(EntryKind::File) {
+                menu.iter()
+                    .position(|e| matches!(e, MenuEntry::Item(MenuCommand::OpenInNewWindow, _)))
+                    .map_or(menu.len(), |i| i + 1)
             } else {
-                0
-            };
-            let default_pos = pin_offset
-                + if kind == Some(EntryKind::File) || (self.notebook_sidebar() && kind.is_none()) {
-                    4
+                let pin_offset = if self.notebook_sidebar() && pinned.is_some() {
+                    2
                 } else {
-                    3
+                    0
                 };
+                pin_offset
+                    + if self.notebook_sidebar() && kind.is_none() {
+                        4
+                    } else {
+                        3
+                    }
+            };
             menu.insert(
                 default_pos.min(menu.len()),
                 MenuEntry::Item(MenuCommand::OpenDefaultApp, true),
@@ -546,13 +556,15 @@ fn notebook_tree_menu(
     } else if kind == Some(EntryKind::Dir) {
         menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
-    menu.extend([
-        Item(NewFile, true),
-        Item(NewFromTemplate, true),
-        Item(NewBase, true),
-        Item(NewFolder, true),
-        Separator,
-    ]);
+    if kind != Some(EntryKind::File) {
+        menu.extend([
+            Item(NewFile, true),
+            Item(NewFromTemplate, true),
+            Item(NewBase, true),
+            Item(NewFolder, true),
+            Separator,
+        ]);
+    }
     if can_paste {
         menu.extend([Item(Paste, true), Separator]);
     }

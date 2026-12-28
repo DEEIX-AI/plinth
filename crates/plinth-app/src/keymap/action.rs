@@ -4,6 +4,7 @@ use plinth_i18n::t;
 
 use super::*;
 
+mod aliases;
 mod english;
 mod groups;
 

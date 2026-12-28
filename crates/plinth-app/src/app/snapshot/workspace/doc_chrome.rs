@@ -1402,6 +1402,90 @@ fn desktop_menus_follow_ellipsis_grouping_and_platform_rules() {
 }
 
 #[test]
+fn context_menus_and_command_search_aliases_follow_target_rules() {
+    use crate::app::input::context_menu::{EditorMenuState, MenuEntry, editor_menu, tree_menu};
+    use crate::app::input::palette::action_rank;
+    use crate::keymap::{Os, Row, row_matches};
+    use plinth_editor::{EntryKind, QuickQuery};
+
+    // Source mode right-click: Markdown omits CopyReference and leads with clipboard.
+    let md_menu = editor_menu(EditorMenuState {
+        editable: true,
+        bookmarked: false,
+        is_markdown: true,
+    });
+    assert!(matches!(
+        md_menu.first(),
+        Some(MenuEntry::Item(MenuCommand::Cut, true))
+    ));
+    assert!(MenuEntry::offers(&md_menu, MenuCommand::PastePlain));
+    assert!(MenuEntry::offers(&md_menu, MenuCommand::SelectAll));
+    assert!(!MenuEntry::offers(&md_menu, MenuCommand::CopyReference));
+
+    let code_menu = editor_menu(EditorMenuState {
+        editable: true,
+        bookmarked: false,
+        is_markdown: false,
+    });
+    assert!(MenuEntry::offers(&code_menu, MenuCommand::CopyReference));
+
+    // Classic file tree file menu: includes split actions, omits creation items.
+    let file_tree = tree_menu(Some(EntryKind::File), true);
+    assert!(MenuEntry::offers(
+        &file_tree,
+        MenuCommand::TreeOpenSplitRight
+    ));
+    assert!(MenuEntry::offers(
+        &file_tree,
+        MenuCommand::TreeOpenSplitDown
+    ));
+    assert!(!MenuEntry::offers(&file_tree, MenuCommand::NewFile));
+    assert!(!MenuEntry::offers(&file_tree, MenuCommand::NewFolder));
+
+    // Folder menu still offers creation items.
+    let dir_tree = tree_menu(Some(EntryKind::Dir), true);
+    assert!(MenuEntry::offers(&dir_tree, MenuCommand::NewFile));
+
+    // Command Palette matches cross-entry aliases and desktop menu titles.
+    let mut q_prefs = QuickQuery::new("偏好设置");
+    assert!(action_rank(&mut q_prefs, Action::Settings).is_some());
+    let mut q_width = QuickQuery::new("正文宽度");
+    assert!(action_rank(&mut q_width, Action::Settings).is_some());
+    let mut q_trash = QuickQuery::new("移到废纸篓");
+    assert!(action_rank(&mut q_trash, Action::DeleteFile).is_some());
+    let mut q_backup = QuickQuery::new("backup");
+    assert!(action_rank(&mut q_backup, Action::LocalHistory).is_some());
+    let mut q_outline = QuickQuery::new("大纲");
+    assert!(action_rank(&mut q_outline, Action::ShowOutline).is_some());
+
+    // Keyboard shortcuts page matches cross-entry aliases too.
+    let dummy_row = |action: Action| Row {
+        action,
+        when: crate::keymap::When::Global,
+        keys: Vec::new(),
+        display_keys: Vec::new(),
+    };
+    assert!(row_matches(
+        &dummy_row(Action::SplitRight),
+        "左右分屏",
+        Os::Mac,
+        false
+    ));
+    assert!(row_matches(
+        &dummy_row(Action::MarkdownSourceMode),
+        "wysiwyg",
+        Os::Mac,
+        false
+    ));
+    assert!(row_matches(
+        &dummy_row(Action::DeleteFile),
+        "trash",
+        Os::Mac,
+        false
+    ));
+}
+
+#[test]
 fn tree_double_click_setting_controls_standalone_vs_current_window() {
     let dir = plinth_config::files::canonicalize(sample_folder("tree-double-click")).unwrap();
     let first = dir.join("first.md");

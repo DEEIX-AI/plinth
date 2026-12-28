@@ -675,19 +675,27 @@ impl App {
                 let mut menu = editor_menu(EditorMenuState {
                     editable,
                     bookmarked,
+                    is_markdown,
                 });
-                self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-copy-as-group").into(),
-                        None,
-                        vec![
-                            MenuEntry::Item(MenuCommand::CopyRichText, true),
-                            MenuEntry::Item(MenuCommand::CopyPlainText, true),
-                            MenuEntry::Item(MenuCommand::CopyHtml, true),
-                        ],
-                    ));
+                    let insert_at = menu
+                        .iter()
+                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::PastePlain, _)))
+                        .map_or(menu.len(), |i| i + 1);
+                    menu.insert(
+                        insert_at,
+                        MenuEntry::Submenu(
+                            t!("menu-copy-as-group").into(),
+                            None,
+                            vec![
+                                MenuEntry::Item(MenuCommand::CopyRichText, true),
+                                MenuEntry::Item(MenuCommand::CopyPlainText, true),
+                                MenuEntry::Item(MenuCommand::CopyHtml, true),
+                            ],
+                        ),
+                    );
                 }
+                self.prepend_spell_entries(editable, &mut menu);
                 menu
             }
             MenuTarget::NoteProperty(menu) => {
