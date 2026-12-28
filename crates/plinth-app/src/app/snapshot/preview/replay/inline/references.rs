@@ -312,3 +312,45 @@ fn pasting_a_literal_opening_bracket_does_not_create_a_reference_exit() {
         );
     }
 }
+
+#[test]
+fn a_link_in_one_long_paragraph_keeps_its_label_after_the_next_write() {
+    let long = "字".repeat(plinth_richtext::mapping::COMMAND_PARSE_BYTES / 3 + 1);
+    for (start, tail, input, added, movement) in [
+        (
+            format!("{long} "),
+            " 后".to_owned(),
+            Character("7", KeyCode::Digit7),
+            "7",
+            Key(NamedKey::ArrowRight),
+        ),
+        (
+            "> 前 ".to_owned(),
+            format!(" 后\r\n> {long}"),
+            Commit("，🧋"),
+            "，🧋",
+            TAB,
+        ),
+        (
+            format!("> {long} "),
+            " 后".to_owned(),
+            PlainClipboard(" 新版"),
+            " 新版",
+            Key(NamedKey::ArrowRight),
+        ),
+    ] {
+        let note = |line: &str| format!("{start}{line}{tail}\r\n\r\n[x]: /tea");
+        let initial = note("[茶][x]");
+        let moved = note(&format!("[茶{added}][x]|"));
+        let typed = note(&format!("[茶{added}][x]外|"));
+        let trace = compare(
+            "同一段落超过局部解析预算",
+            &initial,
+            "[茶",
+            &[input, movement, Commit("外"), Undo, Redo],
+        );
+        for (i, expected) in [(1, &moved), (2, &typed), (3, &moved), (4, &typed)] {
+            check_state(&trace.states[i], expected, "落点与下一键");
+        }
+    }
+}

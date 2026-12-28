@@ -2,8 +2,6 @@
 //! 局部解析的临时坐标只用于判断归属，所有写入仍由调用者生成事务。
 use super::*;
 
-pub(super) const CONTEXT_BYTES: usize = 64 * 1024;
-
 // 局部结构查询共同使用的回看范围。end 是必须保留的原文末尾，
 // 若边界落在长行里就跳过整行，不能从半截原文推断列表标记。
 pub(super) fn context_start_line(rope: &Rope, first: usize, end: usize) -> usize {

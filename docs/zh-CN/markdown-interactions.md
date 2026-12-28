@@ -529,12 +529,16 @@ stateDiagram-v2
 | 修改链接地址内部或按住 Shift 扩选一颗星号 | 逐字访问地址与星号。收回扩选再按普通方向键才可越过闭合标记 | `moving_within_a_link_or_extending_over_a_delimiter_still_visits_one_character` |
 | 在代码块、反引号内或没配对的星号旁改字 | 方向键只走一步。不能因为看见两个星号就当成粗体 | `a_fence_or_an_unpaired_token_does_not_allow_an_inline_exit` |
 | 原本是粗体，未重画就变成仅一颗星号闭合、未配对或围栏代码 | 一颗星号仍可闭合内层斜体，最多跨这一颗。未配对或处在代码内不能跨越 | `paired_exit_needs_the_current_prose_and_a_complete_delimiter` |
+| 在超长一段的开头或末尾越过粗体、删除线、高亮和链接 | 即使另一头还在几千个字以外，也从显示文字一步走到外侧 | `long_prose_keeps_nearby_link_and_mark_boundaries` |
+| 在加粗的最后一字后输入逗号，比较后面有无空格 | 英文按真实相邻字符判断。中文全角标点沿用项目兼容规则 | `the_neighbor_of_a_long_emphasis_still_decides_if_it_closes` |
 
 ## LINK 链接文字、地址和引用定义
 
 `[中](文(一).md)` 有显示给人看的字，也有可能带括号的地址。`[资料]` 还能使用另一段里的定义。只有定位到整条链接的边界，Tab 才知道要跳多远。
 
 从 `[茶│][饮品]` 右移再打 7。有有效定义时得到 `[茶][饮品]7│`。去掉定义，再做一次，得到 `[茶]7│[饮品]`。`[茶][]` 会用「茶」本身查定义。长文里的定义还没核对时，保留逐字移动。若每次修改都在同一段正文里，段落边界和引用数量仍能核实，可以按新文字和原定义判断。纯文本粘贴带来的左括号会转义，此时按普通正文处理。
+
+一段特别长时，光标两边的文字仍可能很短。用已解析的文字位置找出完整的一组相邻格式，再按现在的原文核对。仅当修改都落在同一段显示文字里，引用定义和周围结构仍可信，才能这样做。例子见 LONG。
 
 ```mermaid
 flowchart TD
@@ -543,6 +547,9 @@ flowchart TD
     B -->|表格单元格| D[由表格处理换格]
     A -->|正文中向右一步| J
     J -->|有地址或有效定义| C[跨过完整链接]
+    J -->|整段过长| P{能定位完整的局部格式吗}
+    P -->|能核实新文字、定义和边界| C
+    P -->|可能已变成代码或表格| S[按当前容器处理或逐字移动]
     O[收起的链接在行尾] -->|到行尾或点击右侧留白| C
     C -->|点击已展开的括号内侧| A
     J -->|标签未定义或无法核验| K[只过右括号]
@@ -588,6 +595,10 @@ flowchart TD
 | 紧凑列表、任务或引用中的 `前·[茶][]` 按行尾键 | 下一个字写在空标签外，撤销回到两对括号之后 | `end_protects_the_empty_reference_label_in_a_tight_item` |
 | `[茶][]` 后还有方括号或普通链接 | 链接和图片的起止事件都只覆盖本次解析确认的括号 | `collapsed_references_and_images_own_exactly_one_empty_label` |
 | 列表正文以 `[茶][]` 和空格结束 | 可编辑的段落范围包含空标签和同行空格 | `tight_items_keep_collapsed_reference_suffixes_in_their_prose` |
+| 长段落中用中文、表情或纯文本粘贴修改显示文字，右移或按 Tab 后再写 | 新字在标签外，撤销和重做都回到同一侧 | `a_link_in_one_long_paragraph_keeps_its_label_after_the_next_write` |
+| 单段超过查询窗口，修改文字、改定义或插入围栏 | 只有同一段显示文字仍可验证，才能继续使用旧位置。不能判定时保留逐字移动 | `a_long_pending_paragraph_only_lends_a_verified_inline_boundary` |
+| 输入的反引号和前文配对，或竖线让下一行形成表格 | 避开刚形成的行内代码和表格，不再按旧链接移动 | `a_pending_link_cannot_cross_a_code_span_or_a_new_table` |
+| 在链接内的粗体、行内代码或 HTML 样式之后添一个字 | 内层标记结束时仍在链接文字内。接着右移越过整条标签 | `editing_after_a_nested_mark_in_a_long_link_stays_in_the_label` |
 
 ## NOTE 脚注的引用和定义
 
@@ -1344,6 +1355,8 @@ flowchart TD
 | 在很长的普通正文尾部执行结构键 | 已确认归属时不反复扫描整篇前缀 | `resolved_prose_does_not_rescan_the_entire_prefix_for_a_structural_key` |
 | 处理超出当前编辑预算的文档 | 拒绝继续实时排版时保留输入和撤销 | `large_markdown_rejection_preserves_edits_undo_and_view_preference` |
 | 在引用子列表里粘贴跨行文字，再删字、回车、按 Tab | 新空段只占一行，解析追平后与丢弃缓存重排的后文同高 | `a_pending_nested_paragraph_is_measured_once_after_parsing` |
+| 链接旁有相邻样式、层叠加粗或引用列表 | 定位到完整的格式片段。范围不够时放弃，不能在两个相邻标记之间截断 | `a_formatted_fragment_includes_adjacent_marks_but_stops_at_plain_text` |
+| 同一段在 16 KiB 边界增写一字，分别保留 LF 和 CRLF | 刚写完与解析追平后，右移都能越过完整引用标签 | `a_single_keystroke_near_the_inline_budget_keeps_the_same_exit` |
 
 ## TRACE 记录现场，检查的仍是编辑结果
 

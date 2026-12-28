@@ -9,6 +9,9 @@ use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
 use super::ParseOptions;
 
+mod fragment;
+pub use fragment::InlineFragment;
+
 /// 可由工具栏/输入无痕管理的行内格式定界符种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkDelimiterKind {
@@ -260,14 +263,30 @@ impl super::Markdown {
         text: &str,
         at: usize,
     ) -> Option<RawLinkSpan> {
+        self.reference_within(original, original.range.clone(), text, at)
+    }
+
+    /// 从解析确认的完整格式片段查询引用。仅用替换前的片段计算整篇的引用预算，
+    /// 段落其余部分的左括号仍占用原有额度。`at` 相对当前片段开头。
+    pub fn reference_within(
+        &self,
+        original: &super::LeafRange,
+        fragment: Range<usize>,
+        text: &str,
+        at: usize,
+    ) -> Option<RawLinkSpan> {
         if !original.kind.is_prose()
+            || fragment.start < original.range.start
+            || fragment.end > original.range.end
+            || fragment.is_empty()
             || !(text.get(at..)?.starts_with(']') || text.get(..at)?.ends_with('['))
         {
             return None;
         }
         let index = self.reference_index.as_ref()?;
         // 即便只改了一段，新增方括号也可能超过整篇的引用展开预算。
-        index.plan(original.range.clone(), text)?;
+        let partial = fragment != original.range;
+        index.plan(fragment, text)?;
         let scope = index.scope.clone();
         let opts = self.parse_options.effective();
         let syntax = inspect_prose(text, |plain| {
@@ -281,8 +300,10 @@ impl super::Markdown {
             )
         });
         syntax.links.into_iter().find(|link| {
-            ((link.text.end == at && link.suffix.start == at)
-                || (link.text.start == at && link.prefix.end == at))
+            // 空文字没有显示范围，局部映射不能把新写的一颗左括号认成另一条链接。
+            (!partial || !link.text.is_empty())
+                && ((link.text.end == at && link.suffix.start == at)
+                    || (link.text.start == at && link.prefix.end == at))
                 && text
                     .get(link.suffix.clone())
                     .is_some_and(|s| s == "]" || s.starts_with("]["))

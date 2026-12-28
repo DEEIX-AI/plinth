@@ -5,6 +5,8 @@
 //! - 通过 [`SourceBridge`] 统一字符偏移、UTF-8 字节偏移与解析块范围的换算；
 //! - 提供叶子块、围栏块、行边界与段落边界的无状态查询。
 
+mod inline;
+
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -126,6 +128,9 @@ pub(crate) fn snap_byte_range(rope: &Rope, range: Range<usize>) -> Range<usize> 
 
 /// 后台解析尚未完成时，短文可以按当前原文只读核对结构。
 pub const COMMAND_PARSE_BYTES: usize = 16 * 1024;
+
+/// 只看原文上下文的上限。命令实际送进解析器的片段另受 `COMMAND_PARSE_BYTES` 限制。
+pub(crate) const CONTEXT_BYTES: usize = 64 * 1024;
 
 /// 排版只关心正文中的字节落点，或者非正文块已显露的边缘行。
 /// 行号和字节偏移不能互相比较。
@@ -950,30 +955,12 @@ impl<'a> SourceBridge<'a> {
                 markdown::parse_with_options(&rope.to_string(), self.parsed.parse_options);
             return SourceBridge::current(rope, &current).reference_edge(at, edge);
         }
-        let range = self.prose_range(at)?;
-        if range.len() > COMMAND_PARSE_BYTES {
-            return None;
-        }
-        let start = range.start;
-        let original = leaf_at_or_before(self.parsed, start)?;
-        if original.range.start != start || original.range.len() > COMMAND_PARSE_BYTES {
-            return None;
-        }
-        // 光标前刚补上的可能是整个左括号和文字。以重新确认的正文段为
-        // 界，逐步核对所有变更。新链接的开头在旧原文中可能还不存在。
-        // 增删定义、跨段粘贴、合段或改动其他段落均不能借用旧定义表。
-        if !self.is_fresh()
-            && (self.checked.is_none()
-                || self.parsed.has_transient_blocks
-                || !self
-                    .changes
-                    .as_ref()?
-                    .confined_to(original.range.clone(), range.end))
-        {
-            return None;
-        }
-        let text = Cow::<str>::from(rope.get_byte_slice(range)?);
-        let link = self.parsed.reference_at(original, &text, at - start)?;
+        let scope = self.reference_scope(at)?;
+        let start = scope.current.start;
+        let text = Cow::<str>::from(rope.get_byte_slice(scope.current)?);
+        let link = self
+            .parsed
+            .reference_within(scope.leaf, scope.original, &text, at - start)?;
         match edge {
             LineEdge::Start if start + link.text.start == at => Some(start + link.full.start),
             LineEdge::End if start + link.text.end == at => Some(start + link.full.end),

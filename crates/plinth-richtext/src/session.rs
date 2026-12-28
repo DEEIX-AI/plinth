@@ -1060,7 +1060,6 @@ pub fn vertical_move_target(
 /// 从显示文字向外走一步，越过完整的定界符。反向进入、扩选、
 /// 在链接地址里移动仍然逐字进行。只在可能紧邻标记时核对当前语法。
 fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<usize> {
-    use crate::mapping::COMMAND_PARSE_BYTES;
     let rope = bridge.rope;
     let marker = if right { head } else { head.checked_sub(1)? };
     if !matches!(
@@ -1073,10 +1072,7 @@ fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<us
         return Some(exit);
     }
     let at = rope.char_to_byte(head);
-    let range = bridge.prose_range(at)?;
-    if range.len() > COMMAND_PARSE_BYTES {
-        return None;
-    }
+    let range = bridge.inline_range(at)?;
     let start = range.start;
     let text = std::borrow::Cow::<str>::from(rope.get_byte_slice(range)?);
     let syntax = plinth_markdown::syntax::inspect_inline_syntax(&text, bridge.parsed.parse_options);
