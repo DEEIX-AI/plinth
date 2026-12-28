@@ -521,6 +521,21 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
+### 到行尾继续写
+
+`End` 和 `Home` 表示到当前显示行的末尾和开头。macOS 的 ⌘→ 和 ⌘← 也会走这条路径。这个样例从编辑中开始。刚打开文件时标记还没展开，另用 `LINK` 的离屏排版测试核对。
+
+```plinth-case
+{
+  "title": "LINK 从行尾回到行首，保留原文",
+  "initial": "前│ [茶][x]\n\n[x]: /tea",
+  "steps": [
+    {"key": "End", "expect": "前 [茶][x]│\n\n[x]: /tea"},
+    {"key": "Home", "expect": "│前 [茶][x]\n\n[x]: /tea"}
+  ]
+}
+```
+
 ### 一个表情到底选几个字符
 
 这里的程序员表情含有肤色和连接符。按一次向右扩选，用户看到的整个表情都应被选中。再往左扩选，锚点和活动端方向相反。
@@ -545,7 +560,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 | 操作 | 可填的值 |
 | --- | --- |
-| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo`、`InsertFootnote` |
+| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Home`、`End`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo`、`InsertFootnote` |
 | `paste` | 非空文本，经测试剪贴板走普通粘贴路径 |
 | `pastePlain` | 非空文本，粘贴为纯文本。正文里的 Markdown 记号可能被转义，列表续段不自动补缩进 |
 | `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |

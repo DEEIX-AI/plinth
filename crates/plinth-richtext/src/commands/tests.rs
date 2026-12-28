@@ -2140,3 +2140,38 @@ fn replacing_a_line_end_uses_the_current_paragraph_on_both_selection_directions(
         }
     }
 }
+
+#[test]
+fn display_line_shortcuts_preserve_platform_and_modifier_boundaries() {
+    for (key, shortcut, edge) in [
+        (LiveKey::Home, LiveKey::ArrowLeft, LineEdge::Start),
+        (LiveKey::End, LiveKey::ArrowRight, LineEdge::End),
+    ] {
+        for shift in [false, true] {
+            let normal = LiveKeyModifiers {
+                shift,
+                ..Default::default()
+            };
+            let mac = LiveKeyModifiers {
+                macos: true,
+                cmd: true,
+                ..normal
+            };
+            for in_table in [false, true] {
+                let target = Some(LiveKeyAction::LineEdge(edge));
+                assert_eq!(route_live_key(key, normal, in_table), target);
+                assert_eq!(route_live_key(shortcut, mac, in_table), target);
+                for modifiers in [
+                    LiveKeyModifiers { alt: true, ..mac },
+                    LiveKeyModifiers {
+                        macos: false,
+                        ..mac
+                    },
+                ] {
+                    assert_eq!(route_live_key(shortcut, modifiers, in_table), None);
+                }
+                assert_ne!(route_live_key(shortcut, normal, in_table), target);
+            }
+        }
+    }
+}

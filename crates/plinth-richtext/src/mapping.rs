@@ -900,12 +900,22 @@ impl<'a> SourceBridge<'a> {
         if rope.get_char(head)? != ']' || rope.get_char(head + 1)? != '[' {
             return None;
         }
+        let end = self.reference_suffix_end(rope.char_to_byte(head))?;
+        rope.try_byte_to_char(end).ok()
+    }
+
+    /// 右括号在当前原文中的字节位置，以及整条引用结束的字节位置。
+    /// 行尾导航还需要识别省略了第二对括号的简写引用。
+    pub(crate) fn reference_suffix_end(&self, at: usize) -> Option<usize> {
+        let rope = self.rope;
+        if rope.get_byte(at)? != b']' || (self.is_fresh() && !self.parsed.has_link_defs) {
+            return None;
+        }
         if !self.is_fresh() && rope.len_bytes() <= COMMAND_PARSE_BYTES {
             let current =
                 markdown::parse_with_options(&rope.to_string(), self.parsed.parse_options);
-            return SourceBridge::current(rope, &current).reference_exit(head);
+            return SourceBridge::current(rope, &current).reference_suffix_end(at);
         }
-        let at = rope.char_to_byte(head);
         let range = self.prose_range(at)?;
         if range.len() > COMMAND_PARSE_BYTES {
             return None;
@@ -930,7 +940,7 @@ impl<'a> SourceBridge<'a> {
         }
         let text = Cow::<str>::from(rope.get_byte_slice(range)?);
         let link = self.parsed.reference_at(original, &text, at - start)?;
-        rope.try_byte_to_char(start + link.full.end).ok()
+        Some(start + link.full.end)
     }
 
     /// 输入决策专用。表格按键会改写整行，必须确认当前表头和光标归属。

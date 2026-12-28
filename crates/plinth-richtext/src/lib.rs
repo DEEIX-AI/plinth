@@ -40,7 +40,7 @@ pub use cjk::{
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
     Alert, BackspaceAction, CalloutBadgeTarget, CodeLanguageBadgeTarget, DeleteAction, EditPlan,
-    EnterPlan, ExpandedSnippet, InlineTrigger, LinkTarget, LiveKey, LiveKeyAction,
+    EnterPlan, ExpandedSnippet, InlineTrigger, LineEdge, LinkTarget, LiveKey, LiveKeyAction,
     LiveKeyModifiers, ParagraphKind, TableStepPlan, TriggerKind, VirtualTailKeyAction, WikiTarget,
     WritingCommand, detect_inline_trigger, expand_snippet, extract_atx_headings,
     inline_link_active, inline_mark_active, locate_callout_badge, locate_code_language_badge,
@@ -77,8 +77,7 @@ pub use selection::{
 };
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    horizontal_move_target, is_folded_trailing_syntax_range, line_edge_target,
-    resolve_vertical_position, row_affinity, settle_caret_target, snap_folded_trailing_syntax,
+    horizontal_move_target, resolve_vertical_position, row_affinity, settle_caret_target,
     vertical_move_target, visible_position,
 };
 pub use table::{

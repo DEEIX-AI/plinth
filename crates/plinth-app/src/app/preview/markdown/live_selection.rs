@@ -694,15 +694,9 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return source;
         };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
-            return source;
-        };
-        plinth_richtext::snap_folded_trailing_syntax(
-            rope,
-            laid,
-            source,
-            self.markdown_parse_options(),
-        )
+        self.live_source().map_or(source, |bridge| {
+            bridge.snap_folded_trailing_syntax(laid, source)
+        })
     }
 
     /// 拖选范围若恰好只覆盖了折叠不可见（零宽）的行尾闭合语法定界符（如右反引号），
@@ -715,19 +709,16 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return next;
         };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+        let Some(bridge) = self.live_source() else {
             return next;
         };
-        let chars = rope.len_chars();
-        let from_byte = rope.char_to_byte(next.from().min(chars));
-        let to_byte = rope.char_to_byte(next.to().min(chars));
-        if plinth_richtext::is_folded_trailing_syntax_range(
-            rope,
-            laid,
-            from_byte,
-            to_byte,
-            self.markdown_parse_options(),
-        ) {
+        let from_byte = bridge
+            .char_to_byte(plinth_richtext::CharOffset(next.from()))
+            .0;
+        let to_byte = bridge
+            .char_to_byte(plinth_richtext::CharOffset(next.to()))
+            .0;
+        if bridge.is_folded_trailing_syntax_range(laid, from_byte, to_byte) {
             return origin;
         }
         next

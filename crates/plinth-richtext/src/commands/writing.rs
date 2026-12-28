@@ -818,7 +818,7 @@ pub fn route_virtual_tail_key(action: super::LiveKeyAction) -> VirtualTailKeyAct
             down: false,
             page: false,
         }
-        | LiveKeyAction::LineEdge { .. } => VirtualTailKeyAction::ClearAndConsume,
+        | LiveKeyAction::LineEdge(_) => VirtualTailKeyAction::ClearAndConsume,
         LiveKeyAction::Vertical {
             down: false,
             page: true,

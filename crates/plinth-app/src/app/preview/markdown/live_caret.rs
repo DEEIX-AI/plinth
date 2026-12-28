@@ -3,8 +3,8 @@
 //! 纯状态与导航算法位于 `plinth_richtext::session`，本模块负责对接活动文档与滚动视图。
 
 use plinth_richtext::{
-    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
-    settle_caret_target, snap_folded_trailing_syntax, vertical_move_target,
+    horizontal_move_target, resolve_vertical_position, row_affinity, settle_caret_target,
+    vertical_move_target,
 };
 
 use crate::app::{App, ScrollTarget};
@@ -328,7 +328,7 @@ impl App {
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
-    pub(super) fn live_line_edge(&mut self, end: bool) -> bool {
+    pub(super) fn live_line_edge(&mut self, edge: plinth_richtext::LineEdge) -> bool {
         if self
             .live_leaf()
             .is_none_or(|l| !l.kind.uses_text_position())
@@ -341,27 +341,15 @@ impl App {
             return false;
         };
         let upstream = self.live_upstream() == Some(source);
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return false;
         };
         let md = &self.preview.markdown;
         let Some(laid) = md.session.layout.as_ref() else {
             return false;
         };
-        let Some((pos, wrapped)) = line_edge_target(
-            rope,
-            laid,
-            md.area.y,
-            md.area.w,
-            md.scroll(),
-            source,
-            upstream,
-            end,
-            self.markdown_parse_options(),
-        ) else {
+        let Some((pos, wrapped)) = bridge.line_edge_target(laid, md.area.w, source, upstream, edge)
+        else {
             return false;
         };
         let Some(doc) = self.editor.active_mut() else {
@@ -454,7 +442,6 @@ impl App {
             .editor
             .active()
             .is_some_and(|doc| self.preview.markdown.is_checked(doc));
-        let parse_options = self.markdown_parse_options();
         let (pos, upstream) = {
             let Some(doc) = self.editor.active() else {
                 return;
@@ -465,7 +452,9 @@ impl App {
             let laid = self.preview.markdown.session.layout.as_ref();
             let moved = match (moved, laid) {
                 (Some((target_source, false)), Some(laid)) => Some((
-                    snap_folded_trailing_syntax(rope, laid, target_source, parse_options),
+                    self.live_source().map_or(target_source, |bridge| {
+                        bridge.snap_folded_trailing_syntax(laid, target_source)
+                    }),
                     false,
                 )),
                 (other, _) => other,

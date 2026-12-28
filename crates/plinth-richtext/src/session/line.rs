@@ -1,0 +1,87 @@
+//! 从当前显示行回到原文。键盘、点击和拖选共用同一份行尾判断。
+use super::row_affinity;
+use crate::{Laid, LineEdge, SourceBridge};
+
+impl SourceBridge<'_> {
+    /// 返回当前显示行的首尾字符位置和折行归属。按行尾键时直接到
+    /// 闭合符号外侧，表格只到当前格，软折行不能跳到下一个显示行。
+    pub fn line_edge_target(
+        &self,
+        laid: &Laid,
+        area_w: f32,
+        source: usize,
+        upstream: bool,
+        edge: LineEdge,
+    ) -> Option<(usize, bool)> {
+        let end = edge == LineEdge::End;
+        let rope = self.rope;
+        // 中点已经是布局内的纵坐标，无需先减滚动量再加回来。
+        let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
+        let mid = y + h / 2.0;
+        let cell = laid.cell_line_range(source, mid);
+        let mut found = if let Some(range) = &cell {
+            if end { range.end } else { range.start }
+        } else {
+            let (col_left, col_right) = laid.column_bounds();
+            let x = if end {
+                col_right + area_w
+            } else {
+                col_left - area_w
+            };
+            laid.source_at(0.0, 0.0, x, mid)?
+        };
+        let wrapped = end && row_affinity(laid, found, mid);
+        if end && !wrapped && cell.is_none() {
+            found = self.trailing_target(found, |_| false).unwrap_or(found);
+        }
+        let pos = plinth_core::movement::snap_rope_to_grapheme(
+            rope,
+            rope.byte_to_char(found.min(rope.len_bytes())),
+        );
+        Some((pos, wrapped))
+    }
+
+    /// 点击或竖直移动只补上画面没有展开的语法和空格，返回原文字节位置。
+    pub fn snap_folded_trailing_syntax(&self, laid: &Laid, source: usize) -> usize {
+        let source = source.min(self.rope.len_bytes());
+        self.trailing_target(source, |at| laid.shows_source(at))
+            .unwrap_or(source)
+    }
+
+    /// 拖动距离只覆盖不可见的闭合标记时，不产生看不见的选区。
+    pub fn is_folded_trailing_syntax_range(
+        &self,
+        laid: &Laid,
+        from_byte: usize,
+        to_byte: usize,
+    ) -> bool {
+        from_byte < to_byte
+            && to_byte <= self.rope.len_bytes()
+            && self.snap_folded_trailing_syntax(laid, from_byte) == to_byte
+    }
+
+    /// 闭合标记和折叠的空格必须一直延伸到当前物理行末。
+    fn trailing_target(&self, source: usize, visible: impl Fn(usize) -> bool) -> Option<usize> {
+        let rope = self.rope;
+        let row = rope.try_byte_to_line(source).ok()?;
+        let start = rope.line_to_byte(row);
+        let line = crate::line_text(rope, row);
+        let at = source - start;
+        if at >= line.len() || visible(source) {
+            return None;
+        }
+        let body = line.trim_end_matches([' ', '\t']);
+        if body.is_empty() {
+            return None;
+        }
+        if at < body.len() {
+            crate::seamless::trailing_with_reference(body, at, self.parsed.parse_options, |rel| {
+                self.reference_suffix_end(start + rel)?.checked_sub(start)
+            })?;
+            if body.len() < line.len() && visible(start + body.len()) {
+                return Some(start + body.len());
+            }
+        }
+        Some(start + line.len())
+    }
+}

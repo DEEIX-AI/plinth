@@ -93,14 +93,20 @@ pub struct LiveKeyModifiers {
     pub macos: bool,
 }
 
+/// 当前显示行中的目的地，与折行处光标属于上一行还是下一行无关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEdge {
+    /// 行首。
+    Start,
+    /// 行尾。
+    End,
+}
+
 /// 内核对实时编辑按键的语义路由结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveKeyAction {
     /// 移到当前显示行的开头或末尾。
-    LineEdge {
-        /// 为真时移到行尾，为假时移到行首。
-        end: bool,
-    },
+    LineEdge(LineEdge),
     /// 在已闭合的围栏代码块或公式块之后另起一段。
     LeaveFenced,
     /// 在表格之后另起一段（⌘⇧↩ 退出表格）。
@@ -149,8 +155,8 @@ pub fn route_live_key(
 ) -> Option<LiveKeyAction> {
     if mods.macos && mods.cmd && !mods.alt {
         match key {
-            LiveKey::ArrowLeft => return Some(LiveKeyAction::LineEdge { end: false }),
-            LiveKey::ArrowRight => return Some(LiveKeyAction::LineEdge { end: true }),
+            LiveKey::ArrowLeft => return Some(LiveKeyAction::LineEdge(LineEdge::Start)),
+            LiveKey::ArrowRight => return Some(LiveKeyAction::LineEdge(LineEdge::End)),
             _ => {}
         }
     }
@@ -182,8 +188,8 @@ pub fn route_live_key(
         LiveKey::Enter => Some(LiveKeyAction::Enter { shift: mods.shift }),
         LiveKey::Backspace => Some(LiveKeyAction::Backspace),
         LiveKey::Delete => Some(LiveKeyAction::Delete),
-        LiveKey::Home => Some(LiveKeyAction::LineEdge { end: false }),
-        LiveKey::End => Some(LiveKeyAction::LineEdge { end: true }),
+        LiveKey::Home => Some(LiveKeyAction::LineEdge(LineEdge::Start)),
+        LiveKey::End => Some(LiveKeyAction::LineEdge(LineEdge::End)),
         LiveKey::ArrowLeft => Some(LiveKeyAction::Horizontal { right: false }),
         LiveKey::ArrowRight => Some(LiveKeyAction::Horizontal { right: true }),
         LiveKey::Space | LiveKey::Char(' ') if !mods.shift => Some(LiveKeyAction::SpaceRule),

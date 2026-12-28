@@ -4,6 +4,7 @@
 //! 排版几何（[`Laid`]）的纯导航查询（跳过隐藏标记、折行归属、行首/行尾与上下行定位）。
 
 mod boundary;
+mod line;
 pub use boundary::GeneratedBoundary;
 
 use std::ops::Range;
@@ -1174,128 +1175,6 @@ pub fn settle_caret_target(
         selection.anchor
     };
     Some(Selection::new(anchor, head))
-}
-
-/// 排版可能省略行尾空格及紧邻它的闭合标记。只补到当前物理行末，
-/// 不跨过折行、表格单元格或仍然可单独命中的空格。
-fn trailing_target(
-    line: &str,
-    at: usize,
-    opts: plinth_markdown::ParseOptions,
-    visible: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    if at >= line.len() {
-        return None;
-    }
-    let body = line.trim_end_matches([' ', '\t']);
-    if body.is_empty() {
-        return None;
-    }
-    if at < body.len() {
-        crate::seamless::trailing_closing_syntax_end(body, at, opts)?;
-    }
-    if visible(at) {
-        return None;
-    }
-    if at < body.len() && body.len() < line.len() && visible(body.len()) {
-        return Some(body.len());
-    }
-    Some(line.len())
-}
-
-/// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-pub fn line_edge_target(
-    rope: &Rope,
-    laid: &Laid,
-    area_y: f32,
-    area_w: f32,
-    scroll: f32,
-    source: usize,
-    upstream: bool,
-    end: bool,
-    parse_options: plinth_markdown::ParseOptions,
-) -> Option<(usize, bool)> {
-    let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
-    let mid = y + h / 2.0;
-    let cell = laid.cell_line_range(source, mid);
-    let mut found = if let Some(range) = &cell {
-        if end { range.end } else { range.start }
-    } else {
-        let (col_left, col_right) = laid.column_bounds();
-        let x = if end {
-            col_right + area_w
-        } else {
-            col_left - area_w
-        };
-        laid.source_at(area_y, scroll, x, area_y - scroll + mid)?
-    };
-    let wrapped = end && row_affinity(laid, found, mid);
-    if end && !wrapped && cell.is_none() {
-        let clamped = found.min(rope.len_bytes());
-        let line = rope.byte_to_line(clamped);
-        let line_start = rope.line_to_byte(line);
-        let line_str = crate::line_text(rope, line);
-        let rel = (clamped - line_start).min(line_str.len());
-        if let Some(tail_end) = trailing_target(&line_str, rel, parse_options, |_| false) {
-            found = line_start + tail_end;
-        }
-    }
-    let pos = plinth_core::movement::snap_rope_to_grapheme(
-        rope,
-        rope.byte_to_char(found.min(rope.len_bytes())),
-    );
-    Some((pos, wrapped))
-}
-
-/// 若原文字节位置 `source` 之后直到行尾只剩省略的空格或折叠不可见（未占用正向显示字形）的闭合行内语法定界符
-/// （如 `` `status: Done` `` 的右反引号），返回行尾字节偏移；已展开可见时保持原位。
-pub fn snap_folded_trailing_syntax(
-    rope: &Rope,
-    laid: &Laid,
-    source: usize,
-    parse_options: plinth_markdown::ParseOptions,
-) -> usize {
-    let source = source.min(rope.len_bytes());
-    let line = rope.byte_to_line(source);
-    let line_start = rope.line_to_byte(line);
-    let line_str = crate::line_text(rope, line);
-    let rel = (source - line_start).min(line_str.len());
-    trailing_target(&line_str, rel, parse_options, |at| {
-        laid.shows_source(line_start + at)
-    })
-    .map_or(source, |end| line_start + end)
-}
-
-/// 判断区间是否恰好只覆盖行尾省略的空白和折叠的闭合标记。
-pub fn is_folded_trailing_syntax_range(
-    rope: &Rope,
-    laid: &Laid,
-    from_byte: usize,
-    to_byte: usize,
-    parse_options: plinth_markdown::ParseOptions,
-) -> bool {
-    if from_byte >= to_byte || to_byte > rope.len_bytes() {
-        return false;
-    }
-    let line = rope.byte_to_line(from_byte);
-    if line != rope.byte_to_line(to_byte) {
-        return false;
-    }
-    let line_start = rope.line_to_byte(line);
-    let line_str = crate::line_text(rope, line);
-    let from_rel = (from_byte - line_start).min(line_str.len());
-    let to_rel = (to_byte - line_start).min(line_str.len());
-    trailing_target(&line_str, from_rel, parse_options, |at| {
-        laid.shows_source(line_start + at)
-    }) == Some(to_rel)
 }
 
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。

@@ -387,7 +387,7 @@ impl App {
         // 抽屉内只保留显示行导航，编辑交给普通文本路径。
         if !matches!(
             action,
-            LiveKeyAction::LineEdge { .. }
+            LiveKeyAction::LineEdge(_)
                 | LiveKeyAction::Horizontal { .. }
                 | LiveKeyAction::Vertical { .. }
         ) {
@@ -434,7 +434,7 @@ impl App {
             }
         }
         let plan = match action {
-            LiveKeyAction::LineEdge { end } => return self.live_line_edge(end),
+            LiveKeyAction::LineEdge(edge) => return self.live_line_edge(edge),
             LiveKeyAction::TableTool(op) => return self.live_table_tool(op),
             LiveKeyAction::Horizontal { right } => return self.live_horizontal(right),
             LiveKeyAction::Vertical { down, page } => {

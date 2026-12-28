@@ -543,6 +543,8 @@ flowchart TD
     B -->|表格单元格| D[由表格处理换格]
     A -->|正文中向右一步| J
     J -->|有地址或有效定义| C[跨过完整链接]
+    O[收起的链接在行尾] -->|到行尾或点击右侧留白| C
+    C -->|点击已展开的括号内侧| A
     J -->|标签未定义或无法核验| K[只过右括号]
     A -->|按住 Shift 向右| L[只选右括号]
     A -->|修改标签| E[重算链接和文字范围]
@@ -579,6 +581,10 @@ flowchart TD
 | 相同位置改用纯文本粘贴左括号和茶 | 括号保留为文字。右移一步只过右括号，Tab 在正文里补空格 | `pasting_a_literal_opening_bracket_does_not_create_a_reference_exit` |
 | 把同一段的链接一次补完，或分两次输入 | 核对这一段的完整范围。只要定义有效，都能越过两对括号 | `reference_exits_can_follow_changes_across_a_whole_prose_line` |
 | 把正文换成另一标签、行内代码、围栏或带新定义的多段 | 不从旧的链接推断当前光标可以跳出 | `a_replaced_paragraph_cannot_supply_its_old_reference_label` |
+| 刚打开文件，在收起的引用链接上按 End 或 ⌘→，下一键写 7 | 一次到链接外，再按一次落点不变。简写、加粗、引用、列表、行尾空格分别查 | `end_on_a_folded_reference_link_moves_past_the_entire_label` |
+| 从较长的上一段末尾按 ↓，落在末尾有链接的下一行 | 光标落在整条收起的链接之后 | `moving_down_to_the_end_of_a_folded_reference_ends_outside_it` |
+| 点行尾链接右边的留白，再点已经展开的第一个右括号左侧 | 第一次停在链接外，第二次可以改里面的文字 | `clicking_after_a_folded_reference_does_not_append_to_its_text` |
+| 按下鼠标后轻微移动，方向朝左或朝右，再打 7 | 不选中肉眼看不见的标签，7 写在完整链接外 | `a_small_drag_at_a_folded_reference_end_cannot_select_the_hidden_label` |
 
 ## NOTE 脚注的引用和定义
 
@@ -1080,6 +1086,7 @@ stateDiagram-v2
 | 在短横线后连建空行，上下移动 | 临时空行有独立位置，上一段的原文范围不变长 | `navigating_between_created_rows_keeps_the_current_source_range` |
 | 表格内连续输入后用回车或 Shift+Tab 选格再上移 | 选格前的标记显隐决定横坐标，首个落点、下一字和撤销不依赖绘制次数 | `a_new_table_selection_keeps_the_previous_typing_anchor_before_paint` |
 | 在引用中给首行加标题，移到行尾再输入 `>` 按 ↓ | 落在「第二段」末尾，接着输入、撤销和重做仍在该位置 | `a_quote_heading_never_shifts_the_source_of_the_next_line` |
+| 普通方向键、Home 和 End，再切换平台和修饰键 | macOS 的 ⌘←、⌘→ 对应行首行尾。其他平台的 Ctrl 组合键、Option 和普通方向键不冒充行首行尾 | `display_line_shortcuts_preserve_platform_and_modifier_boundaries` |
 
 ## FRAME 画面还没刷新就点击
 

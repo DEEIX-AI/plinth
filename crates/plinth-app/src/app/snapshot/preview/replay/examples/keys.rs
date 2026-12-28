@@ -6,6 +6,8 @@ use winit::keyboard::KeyCode;
 pub(super) fn key(name: &str) -> Option<ReplayAction<'_>> {
     use NamedKey as K;
     Some(match name {
+        "Home" => Key(K::Home),
+        "End" => Key(K::End),
         "ArrowLeft" => Key(K::ArrowLeft),
         "ArrowRight" => Key(K::ArrowRight),
         "ArrowUp" => Key(K::ArrowUp),

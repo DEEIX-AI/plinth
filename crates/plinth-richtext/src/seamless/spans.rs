@@ -418,6 +418,16 @@ fn snap_char_boundary(s: &str, mut at: usize) -> usize {
 /// 若单行 `line` 中字节偏移 `at` 之后直到行尾只剩连续的闭合行内语法定界符
 /// （如 `` ` ``、`**`、`*`、`~~`、`==`、`](url)`），返回行尾字节偏移 `line.len()`。
 pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) -> Option<usize> {
+    trailing_with_reference(line, at, opts, |_| None)
+}
+
+/// 单行扫描看不到文档其他位置的引用定义。只在需要时请原文层核验一次。
+pub(crate) fn trailing_with_reference(
+    line: &str,
+    at: usize,
+    opts: ParseOptions,
+    reference_end: impl FnOnce(usize) -> Option<usize>,
+) -> Option<usize> {
     if at >= line.len() || !line.is_char_boundary(at) {
         return None;
     }
@@ -433,6 +443,7 @@ pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) ->
     }
     let analysis = analyze_leaf(scan_line, opts);
     let mut cur = at - shift;
+    let mut reference_end = Some(reference_end);
     let mut advanced = false;
     loop {
         let next = analysis
@@ -446,7 +457,14 @@ pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) ->
             })
             .filter(|h| h.range.start <= cur && cur < h.range.end)
             .map(|h| h.range.end)
-            .max();
+            .max()
+            .or_else(|| {
+                if scan_line.as_bytes().get(cur) != Some(&b']') {
+                    return None;
+                }
+                let end = reference_end.take()?(cur + shift)?.checked_sub(shift)?;
+                (cur < end && end <= scan_line.len()).then_some(end)
+            });
         let Some(end) = next else {
             break;
         };
