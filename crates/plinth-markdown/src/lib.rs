@@ -1199,6 +1199,16 @@ impl Builder<'_> {
             }
             TagEnd::FootnoteDefinition => {
                 self.finish_inline();
+                // 和空列表项一样，空脚注也有可写的起点。返回正文的箭头只有
+                // 显示文字，没有对应的原文。让空段先占住定义行末尾的位置。
+                if !self.in_html
+                    && matches!(self.stack.last(), Some(Container::Footnote(_, blocks)) if blocks.is_empty())
+                    && let Some(raw) = self.source.get(self.start..self.end)
+                    && let Some(line) = raw.split(['\n', '\r']).next()
+                    && line.trim_end_matches([' ', '\t']).ends_with("]:")
+                {
+                    self.anchor(self.start + line.len());
+                }
                 if let Some(Container::Footnote(label, blocks)) = self.pop_container() {
                     self.footnotes.push((label, blocks, self.start..self.end));
                 }

@@ -175,3 +175,91 @@ fn extra_blank_lines_can_be_removed_without_joining_a_definition() {
         }
     }
 }
+
+// 新脚注还没有内容时，排版也必须能找到定义。只比对原文与选区，
+// 会漏掉画面上同时出现 [^1]:、空脚注和首段开头光标的情况。
+fn empty_definition_point(app: &App, at: usize, why: &str) -> (f32, f32) {
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    let visible = layout.full_text();
+    let caret = app.ime.cursor.expect("输入法光标");
+    let before = doc_text(app);
+    assert_eq!(app.live_caret_source(), Some(at), "{why}: {before:?}");
+    assert!(
+        !visible.contains("[^1]:"),
+        "{why} {before:?} 显示了重复定义 {visible:?} 光标 {caret:?}"
+    );
+    let (x, y, h) = layout
+        .caret_point(at)
+        .unwrap_or_else(|| panic!("{why} 空脚注应能接着写字 {before:?} {visible:?}"));
+    assert_eq!(
+        layout.block_at_source(at),
+        Some(layout.block_count() - 1),
+        "{why}"
+    );
+    assert_eq!(
+        layout.source_at(0., 0., x + layout.left(), y + h / 2.),
+        Some(at),
+        "{why} {visible:?}"
+    );
+    let following = layout
+        .caret_point(before.find("后文").unwrap())
+        .expect("后文位置");
+    assert!(y > following.1, "{why} 空脚注不在后文下方 {visible:?}");
+    assert!(
+        (caret.x - (x + layout.left())).abs() < 1.,
+        "{why} {x} {caret:?}"
+    );
+    assert!(
+        (caret.y + caret.h / 2.
+            - (app.preview.markdown.area.y - app.preview.markdown.scroll() + y + h / 2.))
+            .abs()
+            < 1.,
+        "{why} {y} {caret:?}"
+    );
+    (x, y + h / 2.)
+}
+
+#[test]
+fn an_empty_definition_and_its_first_character_share_one_visible_line() {
+    for eol in ["\n", "\r\n"] {
+        let text = format!("甲乙丙{eol}{eol}后文{eol}");
+        let (mut app, dir) = live_editing_doc("md-empty-footnote-frame", &text, "甲乙", |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+        });
+        ExtendLeft.apply(&mut app);
+        InsertFootnote.apply(&mut app);
+        let inserted = format!("甲乙[^1]丙{eol}{eol}后文{eol}{eol}[^1]: ");
+        assert_eq!(doc_text(&app), inserted);
+        let at = inserted.len();
+        paint_once(&mut app);
+        let first = empty_definition_point(&app, at, "插入后首帧");
+        settle(&mut app);
+        let empty = empty_definition_point(&app, at, "解析追平");
+        assert_eq!(first, empty);
+        for action in [Type("7"), Redo] {
+            action.apply(&mut app);
+            settle(&mut app);
+            let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+            let (x, y, h) = layout.caret_point(at).unwrap();
+            assert!(
+                (x - empty.0).abs() < 0.5 && (y + h / 2. - empty.1).abs() < 0.5,
+                "首字位置 {x} {y} {h}，之前 {empty:?}"
+            );
+            assert_eq!(doc_text(&app), format!("{inserted}7"));
+            Undo.apply(&mut app);
+            settle(&mut app);
+            assert_eq!(empty_definition_point(&app, at, "撤销解释"), empty);
+        }
+        Undo.apply(&mut app);
+        assert_eq!(doc_text(&app), text);
+        assert_eq!(
+            app.editor.active().unwrap().selection,
+            plinth_core::Selection::new(2, 1)
+        );
+        Redo.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(empty_definition_point(&app, at, "重做插入"), empty);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

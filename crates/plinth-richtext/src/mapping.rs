@@ -25,6 +25,39 @@ pub(crate) fn source_candidates(
     (start..end).chain(ordered..ranges.len())
 }
 
+/// 选中一个原文字节时不借用前一个块的末尾。插入点可以落在块的右端。
+#[derive(Clone, Copy)]
+pub(crate) enum SourcePosition {
+    Byte,
+    Caret,
+}
+
+/// 排版和编辑按同一顺序找块。正文优先于空范围。例如文末的空脚注、
+/// 列表项和引用可以与脚注区的装饰横线共用一个位置。
+pub(crate) fn source_block_at(
+    ranges: &[Range<usize>],
+    ordered: usize,
+    source: usize,
+    position: SourcePosition,
+) -> Option<usize> {
+    let mut end = None;
+    let mut empty = None;
+    for i in source_candidates(ranges, ordered, source..=source).rev() {
+        let r = &ranges[i];
+        if r.contains(&source) {
+            return Some(i);
+        }
+        if r.end == source {
+            if r.is_empty() {
+                empty.get_or_insert(i);
+            } else if matches!(position, SourcePosition::Caret) {
+                end.get_or_insert(i);
+            }
+        }
+    }
+    end.or(empty)
+}
+
 /// 找到本行能延续的最深列表。源文件缩进由标记决定，屏幕上每级宽度交给当前主题测量。
 pub(crate) fn list_continuation_at(
     md: &Markdown,
@@ -888,21 +921,9 @@ impl<'a> SourceBridge<'a> {
             let (quote, _) = markdown::line_prefix::margins(&text);
             quote > 0 && text[quote..].trim().is_empty()
         };
-        let block_of = |at: usize| {
-            let ranges = &self.parsed.ranges;
-            let ordered = self.parsed.blank_rows.before_len().min(ranges.len());
-            let mut empty = None;
-            for i in source_candidates(ranges, ordered, at..=at).rev() {
-                let r = &ranges[i];
-                if r.contains(&at) {
-                    return Some(i);
-                }
-                if r.is_empty() && r.start == at {
-                    empty.get_or_insert(i);
-                }
-            }
-            empty
-        };
+        let ranges = &self.parsed.ranges;
+        let ordered = self.parsed.blank_rows.before_len().min(ranges.len());
+        let block_of = |at| source_block_at(ranges, ordered, at, SourcePosition::Byte);
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
         let (found, mut leaf, gap) = match (prev, next) {
@@ -981,18 +1002,11 @@ impl<'a> SourceBridge<'a> {
         let blank = line_start > self.mapped_start(found.range.start)
             && found.kind.is_prose()
             && before.chars().all(char::is_whitespace);
-        // 文末空项的锚点恰在顶层块半开范围的右端，由左边的列表承接。
-        let block = block_of(found.range.start).or_else(|| {
-            if !found.range.is_empty() {
-                return None;
-            }
-            let previous = block_of(found.range.start.checked_sub(1)?)?;
-            matches!(
-                self.parsed.blocks.get(previous),
-                Some(markdown::Block::List(..) | markdown::Block::Quote(..))
-            )
-            .then_some(previous)
-        })?;
+        let block = if found.range.is_empty() {
+            source_block_at(ranges, ordered, found.range.start, SourcePosition::Caret)
+        } else {
+            block_of(found.range.start)
+        }?;
         // 解析器把空项的空白归入列表前缀，填字后还可能转为缩进代码。
         // 在活动首行保留相同的可编辑范围，阅读和导出仍沿用原来的块结构。
         if !gap
@@ -1481,6 +1495,34 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trailing_empty_leaf_belongs_to_its_container_before_the_decorative_rule() {
+        for tail in ["[^茶]: ", "- ", "> "] {
+            let prefix = if tail.starts_with('[') {
+                "甲[^茶]\n\n后文\n\n"
+            } else {
+                "甲[^茶]\n\n[^茶]: 说明\n\n"
+            };
+            let text = format!("{prefix}{tail}");
+            let parsed = markdown::parse(&text);
+            let rope = Rope::from_str(&text);
+            let src = SourceBridge::current(&rope, &parsed);
+            let leaf = src.leaf_at(text.len()).expect("文末空内容");
+            assert!(leaf.kind.is_prose(), "{tail} {leaf:?}");
+            assert_eq!(leaf.leaf, text.len()..text.len(), "{tail}");
+            assert_eq!(leaf.range, prefix.len()..text.len(), "{tail}");
+            assert!(
+                matches!(
+                    parsed.blocks[leaf.block],
+                    markdown::Block::Footnote(..)
+                        | markdown::Block::Quote(..)
+                        | markdown::Block::List(..)
+                ),
+                "{tail}"
+            );
+        }
+    }
 
     #[test]
     fn a_leading_blank_never_belongs_to_a_later_table_fence_or_rule() {

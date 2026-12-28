@@ -132,6 +132,45 @@ fn html_blocks_may_start_with_chinese_text() {
 }
 
 #[test]
+fn empty_footnote_definitions_have_one_writable_position_after_the_marker() {
+    for eol in ["\n", "\r\n", "\r"] {
+        for (prefix, suffix) in [
+            ("", ""),
+            ("甲[^茶]", ""),
+            ("甲[^茶]", "后文"),
+            ("正文", "其他段落"),
+        ] {
+            let marker = "[^茶]:  ";
+            let head = format!("{prefix}{eol}{eol}{marker}");
+            let text = if suffix.is_empty() {
+                head.clone()
+            } else {
+                format!("{head}{eol}{eol}{suffix}")
+            };
+            let doc = parse(&text);
+            let at = head.len();
+            let empty = doc
+                .leaves
+                .iter()
+                .filter(|leaf| leaf.range == (at..at) && leaf.kind.is_prose())
+                .count();
+            assert_eq!(empty, 1, "{text:?} leaves={:?}", doc.leaves);
+            let Block::Footnote(_, blocks) = doc.blocks.last().unwrap() else {
+                panic!("missing footnote {text:?}");
+            };
+            assert_eq!(blocks.len(), 1);
+            let Block::Paragraph(note) = &blocks[0] else {
+                panic!("missing paragraph")
+            };
+            let first = doc.ranges.last().unwrap().start + note.source;
+            assert_eq!(first, at);
+            assert_eq!(note.map.source(0), Some(0));
+            assert_eq!(note.text, if prefix.contains("[^") { "↩" } else { "" });
+        }
+    }
+}
+
+#[test]
 fn footnotes_link_both_ways() {
     let doc = parse("正文[^a]。\n\n[^a]: 说明\n");
     let body = paragraph(&doc.blocks[0]);
