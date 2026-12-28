@@ -19,6 +19,7 @@ mod interleaving;
 mod invariants;
 mod json;
 mod line_boundaries;
+mod line_edges;
 mod list_geometry;
 mod live;
 mod markdown;

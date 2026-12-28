@@ -2,6 +2,8 @@
 
 use std::ops::Range;
 
+use crate::LineEdge;
+
 use plinth_markdown::{
     ParseOptions, enter,
     syntax::{MarkDelimiterKind, RawInlineSyntax, inspect_inline_syntax, list_prefix_end},
@@ -418,15 +420,16 @@ fn snap_char_boundary(s: &str, mut at: usize) -> usize {
 /// 若单行 `line` 中字节偏移 `at` 之后直到行尾只剩连续的闭合行内语法定界符
 /// （如 `` ` ``、`**`、`*`、`~~`、`==`、`](url)`），返回行尾字节偏移 `line.len()`。
 pub fn trailing_closing_syntax_end(line: &str, at: usize, opts: ParseOptions) -> Option<usize> {
-    trailing_with_reference(line, at, opts, |_| None)
+    inline_boundary(line, at, opts, LineEdge::End, |_| None)
 }
 
 /// 单行扫描看不到文档其他位置的引用定义。只在需要时请原文层核验一次。
-pub(crate) fn trailing_with_reference(
+pub(crate) fn inline_boundary(
     line: &str,
     at: usize,
     opts: ParseOptions,
-    reference_end: impl FnOnce(usize) -> Option<usize>,
+    edge: LineEdge,
+    reference: impl FnOnce(usize) -> Option<usize>,
 ) -> Option<usize> {
     if at >= line.len() || !line.is_char_boundary(at) {
         return None;
@@ -443,33 +446,40 @@ pub(crate) fn trailing_with_reference(
     }
     let analysis = analyze_leaf(scan_line, opts);
     let mut cur = at - shift;
-    let mut reference_end = Some(reference_end);
-    let mut advanced = false;
+    let mut reference = Some(reference);
     loop {
-        let next = analysis
-            .hidden
-            .iter()
-            .filter(|h| {
-                matches!(
-                    h.kind,
-                    HiddenKind::MarkClose | HiddenKind::LinkSuffix | HiddenKind::Comment
-                )
-            })
-            .filter(|h| h.range.start <= cur && cur < h.range.end)
-            .map(|h| h.range.end)
-            .max()
-            .or_else(|| {
-                if scan_line.as_bytes().get(cur) != Some(&b']') {
-                    return None;
-                }
-                let end = reference_end.take()?(cur + shift)?.checked_sub(shift)?;
-                (cur < end && end <= scan_line.len()).then_some(end)
-            });
-        let Some(end) = next else {
+        let next = match edge {
+            LineEdge::Start => analysis
+                .hidden
+                .iter()
+                .filter(|h| matches!(h.kind, HiddenKind::MarkOpen | HiddenKind::LinkPrefix))
+                .filter(|h| h.range.start < cur && cur <= h.range.end)
+                .map(|h| h.range.start)
+                .min(),
+            LineEdge::End => analysis
+                .hidden
+                .iter()
+                .filter(|h| {
+                    matches!(
+                        h.kind,
+                        HiddenKind::MarkClose | HiddenKind::LinkSuffix | HiddenKind::Comment
+                    )
+                })
+                .filter(|h| h.range.start <= cur && cur < h.range.end)
+                .map(|h| h.range.end)
+                .max(),
+        };
+        let Some(next) = next.or_else(|| reference.take()?(cur + shift)?.checked_sub(shift)) else {
             break;
         };
-        cur = end;
-        advanced = true;
+        if next == cur || next > scan_line.len() {
+            return None;
+        }
+        cur = next;
     }
-    (advanced && cur == scan_line.len()).then_some(line.len())
+    let target = shift + cur;
+    match edge {
+        LineEdge::Start => (target < at).then_some(target),
+        LineEdge::End => (target == line.len()).then_some(target),
+    }
 }

@@ -1063,6 +1063,8 @@ stateDiagram-v2
 
 在引用的子列表里，停在 `工具│` 之后，按回车，马上按 ↑，再打一个「界」。如果看到 `界工具`，说明光标回到了上一项的正文开头。落在父项、缩进或 `>` 前面都会改变下一字的含义。把按键慢慢重复一遍，再连打一次，中途无须等画面更新。
 
+再把「工具」换成 `**工具**` 或有定义的 `[工具][x]`。到行首时，光标应该越过行内标记，仍在清单的短横和空格之后。到行尾时也要能越过闭合标记。若一段折成多行，先确定是哪一个显示行。
+
 ```mermaid
 stateDiagram-v2
     state "子项末尾" as Tail
@@ -1075,6 +1077,11 @@ stateDiagram-v2
     Body --> Typed : 输入界
     Typed --> Body : 撤销这一字
     Body --> Typed : 重做
+    state "格式外，列表内" as Outside
+    state "本显示行开头" as Wrapped
+    Tail --> Outside : 首行按 Home
+    Outside --> Tail : 在同一短行按 End
+    Tail --> Wrapped : 后续折行按 Home
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -1086,7 +1093,11 @@ stateDiagram-v2
 | 在短横线后连建空行，上下移动 | 临时空行有独立位置，上一段的原文范围不变长 | `navigating_between_created_rows_keeps_the_current_source_range` |
 | 表格内连续输入后用回车或 Shift+Tab 选格再上移 | 选格前的标记显隐决定横坐标，首个落点、下一字和撤销不依赖绘制次数 | `a_new_table_selection_keeps_the_previous_typing_anchor_before_paint` |
 | 在引用中给首行加标题，移到行尾再输入 `>` 按 ↓ | 落在「第二段」末尾，接着输入、撤销和重做仍在该位置 | `a_quote_heading_never_shifts_the_source_of_the_next_line` |
-| 普通方向键、Home 和 End，再切换平台和修饰键 | macOS 的 ⌘←、⌘→ 对应行首行尾。其他平台的 Ctrl 组合键、Option 和普通方向键不冒充行首行尾 | `display_line_shortcuts_preserve_platform_and_modifier_boundaries` |
+| 普通方向键、Home 和 End，再切换平台和修饰键 | macOS 的 ⌘←、⌘→ 对应行首行尾。其他平台的 Ctrl 组合键、Option 和普通方向键各走原有路径 | `display_line_shortcuts_preserve_platform_and_modifier_boundaries` |
+| 刚打开含粗体、代码或引用链接的第一行，按 Home，再按一次 | 两次都停在行内标记外，普通文字也能正常回行首 | `home_at_the_first_visible_word_stops_outside_inline_markers` |
+| 标题、列表、引用或引用里的清单以链接开头，按 Home 再打 7 | 7 在链接外，仍是本条清单、标题或引用的正文 | `home_keeps_the_heading_quote_and_list_margins_before_inline_syntax` |
+| 同一粗体段已经折成多行。在第二显示行内按 Home 再写 | 原文只多一个字，位置在第二显示行的开头 | `home_stays_on_the_current_display_row_inside_a_long_span` |
+| 从列表项内链接末尾按 Shift+Home，替换，再撤销 | 只选整条链接，前缀不动。撤销后保留原来的反向选区 | `shift_home_preserves_the_anchor_and_selects_the_whole_link` |
 
 ## FRAME 画面还没刷新就点击
 

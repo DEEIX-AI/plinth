@@ -31,8 +31,12 @@ impl SourceBridge<'_> {
             laid.source_at(0.0, 0.0, x, mid)?
         };
         let wrapped = end && row_affinity(laid, found, mid);
-        if end && !wrapped && cell.is_none() {
-            found = self.trailing_target(found, |_| false).unwrap_or(found);
+        if !wrapped && cell.is_none() {
+            let outside = match edge {
+                LineEdge::Start => self.leading_target(laid, found, mid),
+                LineEdge::End => self.trailing_target(found, |_| false),
+            };
+            found = outside.unwrap_or(found);
         }
         let pos = plinth_core::movement::snap_rope_to_grapheme(
             rope,
@@ -60,6 +64,38 @@ impl SourceBridge<'_> {
             && self.snap_folded_trailing_syntax(laid, from_byte) == to_byte
     }
 
+    /// 行首可以跨过格式和链接的起始标记。不能越过列表符号、引用前缀、
+    /// 标题前缀，也不能回到上一显示行。
+    fn leading_target(&self, laid: &Laid, source: usize, mid: f32) -> Option<usize> {
+        let rope = self.rope;
+        if !matches!(
+            rope.get_byte(source.checked_sub(1)?)?,
+            b'*' | b'_' | b'`' | b'~' | b'=' | b'[' | b'<' | b'^'
+        ) {
+            return None;
+        }
+        let row = rope.try_byte_to_line(source).ok()?;
+        let start = rope.line_to_byte(row);
+        let line = crate::line_text(rope, row);
+        let target = self.inline_boundary(&line, start, source - start, LineEdge::Start)?;
+        let (_, top, height) = laid.caret_point_with_affinity(target, false)?;
+        (top <= mid && mid < top + height).then_some(target)
+    }
+
+    fn inline_boundary(
+        &self,
+        line: &str,
+        start: usize,
+        at: usize,
+        edge: LineEdge,
+    ) -> Option<usize> {
+        let rel =
+            crate::seamless::inline_boundary(line, at, self.parsed.parse_options, edge, |rel| {
+                self.reference_edge(start + rel, edge)?.checked_sub(start)
+            })?;
+        Some(start + rel)
+    }
+
     /// 闭合标记和折叠的空格必须一直延伸到当前物理行末。
     fn trailing_target(&self, source: usize, visible: impl Fn(usize) -> bool) -> Option<usize> {
         let rope = self.rope;
@@ -75,9 +111,7 @@ impl SourceBridge<'_> {
             return None;
         }
         if at < body.len() {
-            crate::seamless::trailing_with_reference(body, at, self.parsed.parse_options, |rel| {
-                self.reference_suffix_end(start + rel)?.checked_sub(start)
-            })?;
+            self.inline_boundary(body, start, at, LineEdge::End)?;
             if body.len() < line.len() && visible(start + body.len()) {
                 return Some(start + body.len());
             }

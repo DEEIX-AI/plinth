@@ -250,7 +250,7 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
 }
 
 impl super::Markdown {
-    /// 在段落内识别 `[文字][标签]`、`[文字][]` 和 `[文字]` 的右边界。`at` 是相对于
+    /// 在段落内识别 `[文字][标签]`、`[文字][]` 和 `[文字]` 的文字边界。`at` 是相对于
     /// 段落的字节位置。由原文解析器使用本篇的定义表处理转义、大小写和嵌套。
     /// `original` 是解析时的正文，`text` 是该段当前的完整原文。调用方
     /// 还需按当前原文确认段落范围，确保所有修改都在同一正文段之内。
@@ -260,7 +260,9 @@ impl super::Markdown {
         text: &str,
         at: usize,
     ) -> Option<RawLinkSpan> {
-        if !original.kind.is_prose() || !text.get(at..)?.starts_with(']') {
+        if !original.kind.is_prose()
+            || !(text.get(at..)?.starts_with(']') || text.get(..at)?.ends_with('['))
+        {
             return None;
         }
         let index = self.reference_index.as_ref()?;
@@ -279,8 +281,8 @@ impl super::Markdown {
             )
         });
         syntax.links.into_iter().find(|link| {
-            link.text.end == at
-                && link.suffix.start == at
+            ((link.text.end == at && link.suffix.start == at)
+                || (link.text.start == at && link.prefix.end == at))
                 && text
                     .get(link.suffix.clone())
                     .is_some_and(|s| s == "]" || s.starts_with("]["))

@@ -250,6 +250,11 @@ fn paragraph_reference_queries_use_resolved_labels_and_source_offsets() {
         let at = text.find("][").unwrap();
         let leaf = &doc.leaves[0];
         let link = doc.reference_at(leaf, &text, at).expect("引用中的跨行链接");
+        let opening = doc
+            .reference_at(leaf, &text, link.text.start)
+            .expect("左括号内侧");
+        assert_eq!(opening.full, link.full);
+        assert_eq!(opening.prefix, 0..1);
         assert_eq!(&text[link.text], format!("第一行{eol}> **中文**"));
         assert_eq!(&text[link.suffix], "][A b]");
         assert!(!link.editable);
@@ -263,6 +268,11 @@ fn paragraph_reference_queries_use_resolved_labels_and_source_offsets() {
         ] {
             let at = literal.find("][").unwrap();
             assert!(doc.reference_at(leaf, literal, at).is_none(), "{literal}");
+            let opening = literal.find('[').unwrap() + 1;
+            assert!(
+                doc.reference_at(leaf, literal, opening).is_none(),
+                "{literal}"
+            );
         }
     }
 }
