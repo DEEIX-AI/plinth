@@ -435,8 +435,10 @@ pub fn plan<'a>(
     Plan::new(edit, action)
 }
 
+mod adjacent;
+pub use adjacent::{AdjacentItemBlocks, ItemBlockRelation, adjacent_item_blocks};
 mod position;
-pub use position::{ItemAnchor, ItemBoundary, ItemPart, ItemPath, item_prose_pair, resolve_item};
+pub use position::{ItemAnchor, ItemBoundary, ItemPart, ItemPath, resolve_item};
 mod continuation;
 pub use continuation::{
     empty_item_paragraph, indented_item_margin, item_continuation_bytes, item_heading_prefix,

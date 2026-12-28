@@ -510,3 +510,70 @@ fn backspace_after_a_typed_space_in_a_list_continuation_never_joins_the_paragrap
         }
     }
 }
+
+/// 结构检查拒绝合段后，不能回落到原文编辑器删掉一个 > 或列表缩进。
+#[test]
+fn deleting_across_list_structures_does_not_fall_back_to_plain_erasure() {
+    for eol in ["\n", "\r\n"] {
+        for (left, gap, right) in [
+            ("- 父", "\n\n  ", "# 标题"),
+            ("- 父", "\n\n  ", "标题\n  ---"),
+            ("- 父", "\n\n  ", "- 子"),
+            ("- 父\n  - 子", "\n\n  ", "回到父项"),
+            ("- 父", "\n\n  ", "---\n\n  说明"),
+            ("- 父\n\n  ---", "\n\n  ", "说明"),
+            ("- 父\n\n  标题\n  ---", "\n\n  ", "说明"),
+            ("> - 父", "\n>\n>   ", "# 标题"),
+            ("> - 父", "\n>\n>   ", "- 子"),
+            ("> - 父", "\n>\n>   ", "---\n>\n>   说明"),
+            ("> - 父\n>\n>   ---", "\n>\n>   ", "说明"),
+            ("> - 父", "\n>\n>   ", "| 标题 |\n>   |---|\n>   | 值 |"),
+            ("- 父", "\n\n  ", "```txt\n  字面\n  ```"),
+            ("- 父\n\n  ```txt\n  ```", "\n\n  ", "说明"),
+            ("- 父", "\n\n  ", "    代码"),
+            ("- 父", "\n\n  ", "<pre>\n  字面\n  </pre>"),
+            ("- 父", "\n\n  ", "$$\n  x + y\n  $$"),
+            ("- 父\n\n  $$\n  x + y\n  $$", "\n\n  ", "说明"),
+            ("> - 父", "\n>\n>   ", "$$\n>   x + y\n>   $$"),
+        ] {
+            let prefix = format!("{left}{gap}").replace('\n', eol);
+            let note = format!("{left}{gap}{right}\n\n尾").replace('\n', eol);
+            for (anchor, key) in [
+                (left.replace('\n', eol), NamedKey::Delete),
+                (prefix.clone(), NamedKey::Backspace),
+            ] {
+                let result = compare(&note, &note, &anchor, &[Key(key)]);
+                assert_eq!(result.states[0].text, note.as_str(), "{key:?} in {note:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parent_cannot_donate_its_description_to_its_last_child_by_deleting_the_gap() {
+    for (head, indent, blank) in [
+        ("- 父\n  - 子", "  ", ""),
+        ("> - 父\n>   - 子", ">   ", ">"),
+    ] {
+        for eol in ["\n", "\r\n"] {
+            let prefix = format!("{head}\n{blank}\n{indent}");
+            let note = format!("{prefix}说明\n\n后文").replace('\n', eol);
+            for (key, anchor) in [
+                (NamedKey::Delete, head),
+                (NamedKey::Backspace, prefix.as_str()),
+            ] {
+                let anchor = anchor.replace('\n', eol);
+                let result = compare(&note, &note, &anchor, &[Key(key), Type("7"), Undo, Redo]);
+                let initial = note.replacen(&anchor, &format!("{anchor}|"), 1);
+                let typed = initial.replace('|', "7|");
+                for (state, expected) in result
+                    .states
+                    .iter()
+                    .zip([&initial, &typed, &initial, &typed])
+                {
+                    check_state(state, expected, &note);
+                }
+            }
+        }
+    }
+}

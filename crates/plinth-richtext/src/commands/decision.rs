@@ -456,8 +456,8 @@ impl KeyContext<'_> {
             }
         }
         let source = self.source.as_ref()?;
-        if let Some(range) = super::structure::list_paragraph_deletion(source, head, forward) {
-            return Some(KeyPlan::erase(range));
+        if let Some(action) = list_boundary::deletion(source, head, forward) {
+            return Some(action.into());
         }
         if !source.paragraph_starts.is_empty()
             && let Some(action) = plan_delete_paragraph_break(source, head, forward)
@@ -491,12 +491,7 @@ impl KeyContext<'_> {
         let parsed = source.map(|s| s.parsed);
         let (revision, checked) = source.map_or((0, None), SourceBridge::revisions);
         if forward {
-            let action = plan_delete(rope, parsed, leaf, sel.head, revision, checked)?;
-            Some(match action {
-                DeleteAction::Consume => KeyPlan::Consume,
-                DeleteAction::MoveCaret(at) => KeyPlan::Move(Selection::point(at)),
-                DeleteAction::Delete(range) => KeyPlan::erase(range),
-            })
+            plan_delete(rope, parsed, leaf, sel.head, revision, checked).map(KeyPlan::from)
         } else {
             let action = plan_backspace(rope, parsed, leaf, sel.head, revision, checked)?;
             let mut plan = KeyPlan::from(action);
@@ -556,6 +551,16 @@ impl KeyContext<'_> {
             return None;
         }
         Some(self.rope.byte_to_char(image.start)..self.rope.byte_to_char(image.end))
+    }
+}
+
+impl From<DeleteAction> for KeyPlan {
+    fn from(action: DeleteAction) -> Self {
+        match action {
+            DeleteAction::Consume => Self::Consume,
+            DeleteAction::MoveCaret(at) => Self::Move(Selection::point(at)),
+            DeleteAction::Delete(range) => Self::erase(range),
+        }
     }
 }
 

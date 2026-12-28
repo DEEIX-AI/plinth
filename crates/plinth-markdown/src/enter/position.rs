@@ -86,40 +86,6 @@ pub fn resolve_item<'a>(
     resolve_rows(line, before, &rows)
 }
 
-/// 在同一个原文窗口中核对两个落点。只接受同一项内的正文或标题末尾与下一段正文。
-/// `left`、`right` 是两个可见字符在窗口中的字节位置。传入右侧的下一行，
-/// 以区分普通正文、下划线标题和表格。此处不能给已有文字追加占位符。
-pub fn item_prose_pair(source: &str, left: usize, right: usize) -> bool {
-    if left >= right || right >= source.len() {
-        return false;
-    }
-    let mut owners = [None; 2];
-    let mut prose = [false; 2];
-    for (event, range) in crate::source_events(source, crate::options()) {
-        if range.start > right {
-            break;
-        }
-        let Event::Start(tag) = event else { continue };
-        for (i, at) in [left, right].into_iter().enumerate() {
-            if !range.contains(&at) {
-                continue;
-            }
-            match tag {
-                Tag::Item => owners[i] = Some(range.start),
-                Tag::Paragraph => prose[i] = true,
-                // Setext 下划线本身不能当作可插入正文的标题末尾。
-                Tag::Heading { .. }
-                    if i == 0 && !source.as_bytes()[range.start..left].contains(&b'\n') =>
-                {
-                    prose[i] = true;
-                }
-                _ => {}
-            }
-        }
-    }
-    prose == [true, true] && owners[0].is_some() && owners[0] == owners[1]
-}
-
 pub(super) fn resolve_rows(
     line: usize,
     before: &str,
