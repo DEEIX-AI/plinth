@@ -77,7 +77,7 @@ impl Package {
 
     /// 宿主具备该资源包所需的运行环境且整包符合资源准入规则。
     pub fn can_activate(&self) -> bool {
-        self.supported() && self.has_assets() && self.check_resources().is_ok()
+        self.check_resources().is_ok()
     }
 
     /// 本版本可激活的声明式资源贡献。
@@ -205,15 +205,9 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     let source = text(root, authoring::MANIFEST_FILE, MANIFEST_MAX_BYTES)?;
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
-    let missing = authoring::missing_files(&source, &|p| resolve_safe_file(root, p).is_err());
-    let (parsed, problems) = authoring::analyze(&source);
-    for problem in problems
-        .into_iter()
-        .chain(missing.into_iter().map(|(_, mut p)| {
-            p.error = true;
-            p
-        }))
-    {
+    let (parsed, problems) =
+        authoring::analyze_with_files(&source, &|p| resolve_safe_file(root, p).is_err());
+    for problem in problems {
         let out = if problem.error {
             &mut errors
         } else {

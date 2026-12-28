@@ -186,7 +186,7 @@ fn localizes_manifest_fields_with_fallback() {
 }
 
 #[test]
-fn checks_missing_files_and_validates_embedded_schema() {
+fn checks_missing_files() {
     let text = r#"{
         "id": "acme.files",
         "name": "Files",
@@ -200,10 +200,62 @@ fn checks_missing_files_and_validates_embedded_schema() {
     let missing = authoring::missing_files(text, &|path| path != "a.toml");
     let paths: Vec<&str> = missing.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(paths, vec!["b.toml", "icons/theme.json"]);
+}
 
+#[test]
+fn manifest_fields_match_the_embedded_schema() {
     let (schema, _) = Json::parse_jsonc_detailed(authoring::SCHEMA).unwrap();
     assert_eq!(
         schema.get("$id").and_then(Json::as_str),
         Some(authoring::SCHEMA_URL)
     );
+    let definitions = schema.get("$defs").unwrap();
+    for (object, fields) in [
+        (&schema, keys::ROOT_FIELDS),
+        (
+            definitions.get("contributes").unwrap(),
+            keys::CONTRIBUTION_FIELDS,
+        ),
+    ] {
+        let properties = object.get("properties").unwrap().as_object().unwrap();
+        let actual: BTreeSet<_> = properties.keys().map(String::as_str).collect();
+        assert_eq!(actual, fields.iter().copied().collect());
+        assert_eq!(
+            object.get("additionalProperties").unwrap().as_bool(),
+            Some(false)
+        );
+    }
+}
+
+#[test]
+fn package_check_preserves_manifest_and_missing_file_diagnostics() {
+    let text = r#"{
+        "id": "acme.paper",
+        "name": "简体", "name": "Paper",
+        "version": "1.0.0",
+        "contributes": {
+            "themes": ["纸.toml"],
+            "iconThemes": [{"id":"ink","label":"墨","path":"./ink.json"}]
+        }
+    }"#;
+    for input in [
+        text.to_owned(),
+        text.replace("1.0.0", "bad"),
+        text.replace("1.0.0", "x\""),
+    ] {
+        let mut expected = authoring::check(&input);
+        let missing = authoring::missing_files(&input, &|_| true);
+        expected.extend(missing.into_iter().map(|(_, p)| p));
+        let (parsed, problems) = authoring::analyze_with_files(&input, &|_| true);
+        assert_eq!(problems, expected);
+        assert_eq!(parsed.is_some(), input == text);
+        if input == text {
+            assert_eq!(problems.len(), 3);
+            assert!(!problems[0].error);
+            assert_eq!(problems[0].start.line, 2);
+            assert!(problems[1].error && problems[2].error);
+            assert_eq!(problems[1].start.line, 5);
+            assert_eq!(problems[2].start.line, 6);
+        }
+    }
 }

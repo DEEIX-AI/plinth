@@ -237,9 +237,8 @@ fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package
         }
     }
     let package = inspect(&staging.path)?;
-    if !package.supported() {
-        return Err(format!("incompatible plugin {}", package.manifest.id));
-    }
+    // 目录、ZIP、商店与语言包都在提交前校验暂存副本，不能只通过平台检查。
+    package.check_resources()?;
     Ok((staging, package))
 }
 
@@ -263,7 +262,6 @@ pub fn install_language(
         })
         .collect();
     let (staging, pkg) = prepare_entries(root, entries)?;
-    pkg.check_resources()?;
     if pkg.manifest.id != id || pkg.localizations.len() != 1 || pkg.localizations[0].0.locale != tag
     {
         return Err(format!("unexpected language package: {id}"));

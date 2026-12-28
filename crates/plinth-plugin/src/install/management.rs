@@ -82,7 +82,6 @@ impl Change {
         replace: Option<&str>,
     ) -> Result<Self, String> {
         let id = &pkg.manifest.id;
-        pkg.check_resources()?;
         // Keep the displayed version and its fingerprint from the same installation.
         let _lock = lock_packages(root)?;
         let (before, replacing_legacy_language, from) = if let Some(expected) = replace {

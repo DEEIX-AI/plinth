@@ -76,28 +76,30 @@ impl Plugin {
     ///
     /// 清单不是有效的 JSONC 对象，或标识、名称、版本、`platforms`、`permissions` 等字段不合法时返回原因。
     pub fn parse(text: &str) -> Result<Self, String> {
-        Self::parse_located(text)
-            .map(|(plugin, _, _)| plugin)
+        Self::parse_document(text)
+            .and_then(|root| Self::parse_located(&root, authoring::tree::parse(text).as_ref()))
+            .map(|(plugin, _)| plugin)
             .map_err(|found| found.message)
     }
 
-    /// 解析清单，同时返回带有每个问题在清单中位置的记录。
-    ///
-    /// # Errors
-    ///
-    /// 清单整体无效时返回该问题。
-    pub(crate) fn parse_located(text: &str) -> Result<(Self, Report, Json), Found> {
-        let root = match Json::parse_jsonc_detailed(text) {
-            Ok((root, _)) => root,
-            Err(error) => {
+    fn parse_document(text: &str) -> Result<Json, Found> {
+        Json::parse_jsonc_detailed(text)
+            .map(|(root, _)| root)
+            .map_err(|error| {
                 let reason = Reason::Syntax(error.kind.text().to_owned(), error.line, error.column);
-                return Err(Found::at_offset(reason, error.offset));
-            }
-        };
+                Found::at_offset(reason, error.offset)
+            })
+    }
+
+    /// 按 JSONC 语义读取清单，使用保留位置的语法树识别被覆盖的键。
+    fn parse_located(
+        root: &Json,
+        tree: Option<&authoring::tree::Node>,
+    ) -> Result<(Self, Report), Found> {
         let mut report = Report::default();
-        let mut plugin = Self::from_json(&root, &mut report)?;
-        for (steps, offset) in authoring::duplicate_keys(text) {
-            report.duplicate_key(&root, steps, offset);
+        let mut plugin = Self::from_json(root, &mut report)?;
+        for (steps, offset) in authoring::duplicate_keys(tree) {
+            report.duplicate_key(root, steps, offset);
         }
         plugin.problems = report
             .found
@@ -116,7 +118,7 @@ impl Plugin {
                 ),
             })
             .collect();
-        Ok((plugin, report, root))
+        Ok((plugin, report))
     }
 
     fn from_json(root: &Json, report: &mut Report) -> Result<Self, Found> {

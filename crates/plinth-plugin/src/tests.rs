@@ -150,6 +150,30 @@ fn executable_and_snippet_packs_fail_resource_policy() {
 }
 
 #[test]
+fn valid_assets_do_not_mask_unsupported_declarations() {
+    let root = scratch("mixed-resources");
+    let source = root.join("source");
+    let dest = root.join("installed");
+    example(&source);
+    let manifest = source.join("plugin.json");
+    let clean = fs::read_to_string(&manifest).unwrap();
+    for mixed in [
+        clean.replace("\"contributes\":", r#""main":"bad","contributes":"#),
+        clean.replace("\"iconThemes\":", r#""commands":[],"iconThemes":"#),
+        clean.replace("\"path\":", r#""unknown":true,"path":"#),
+        clean.replace("\"id\":\"ink\"", r#""id":"first","id":"ink""#),
+    ] {
+        fs::write(&manifest, mixed).unwrap();
+        let pkg = plugin::inspect(&source).unwrap();
+        assert!(pkg.has_assets());
+        assert!(!pkg.can_activate());
+        assert!(pkg.check_resources().is_err());
+        assert!(plugin::Change::stage(&dest, &source, None).is_err());
+        assert!(!dest.join("paper.icons").exists());
+    }
+}
+
+#[test]
 fn invalid_assets_and_symlinks_are_rejected() {
     let dir = scratch("unsafe-pack");
     example(&dir);
@@ -382,10 +406,32 @@ fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
     )
     .unwrap();
     assert!(Change::stage(&root, &source, Some(id)).is_err());
+    assert!(plugin::update(id, &source, &root).is_err());
     assert_eq!(
         plugin::inspect(&root.join(id)).unwrap().manifest.version,
         "1.0.0"
     );
+    assert!(plugin::backups(&root).is_empty());
+}
+
+#[test]
+fn direct_install_rejects_a_mixed_package_before_committing() {
+    let temp = scratch("mixed-install");
+    let source = temp.join("source");
+    let root = temp.join("extensions");
+    example(&source);
+    let manifest = source.join("plugin.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        text.replace("\"iconThemes\":", "\"commands\": [], \"iconThemes\":"),
+    )
+    .unwrap();
+    let pkg = plugin::inspect(&source).unwrap();
+    assert!(pkg.has_assets());
+    assert!(!pkg.can_activate());
+    assert!(plugin::install(&source, &root).is_err());
+    assert!(!root.join("paper.icons").exists());
     assert!(plugin::backups(&root).is_empty());
 }
 
