@@ -23,6 +23,7 @@ pub(super) enum ReplayAction<'input> {
     Outdent,
     Undo,
     Redo,
+    InsertFootnote,
     // KeyPress 先走 Markdown 按键规则。Type 仅用于已经交给文本输入层的内容。
     Character(&'input str, winit::keyboard::KeyCode),
     Type(&'input str),
@@ -52,6 +53,7 @@ impl ReplayAction<'_> {
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
+            InsertFootnote => app.markdown_insert_footnote(),
             Outdent => shifted(app, NamedKey::Tab),
             HardBreak => shifted(app, NamedKey::Enter),
             ExtendLeft => shifted(app, NamedKey::ArrowLeft),
@@ -1026,6 +1028,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
 mod active_edit;
 mod containers;
 mod examples;
+mod footnotes;
 mod headings;
 mod inline;
 mod input_trace;

@@ -18,6 +18,7 @@ use crate::{ByteOffset, ByteRange, CharOffset, CharRange, mapping::LiveLeaf};
 
 mod decision;
 mod fenced;
+mod footnotes;
 mod list_shift;
 use list_shift::{ListShift, list_shift};
 pub use list_shift::{plan_list_shift, plan_list_shift_in};
@@ -37,6 +38,7 @@ mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use decision::{DeleteDecision, DeleteOptions, KeyContext, KeyPlan};
 pub use fenced::*;
+pub use footnotes::plan_insert_footnote;
 pub use stage3::*;
 pub use table_navigation::*;
 pub use trigger::*;
