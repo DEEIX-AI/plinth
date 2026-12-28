@@ -17,10 +17,7 @@ pub(crate) struct SourceSpellIssue {
     pub(crate) word: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-mod english;
-#[cfg(target_arch = "wasm32")]
-#[path = "spell/browser.rs"]
+#[cfg_attr(target_arch = "wasm32", path = "spell/browser.rs")]
 mod english;
 pub(in crate::app) use english::suggestions;
 mod jobs;
