@@ -10,6 +10,7 @@ pub(super) type Action = ReplayAction<'static>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReplayAction<'input> {
     Key(NamedKey),
+    Click(pointer::Target),
     ExtendLeft,
     ExtendRight,
     ExtendUp,
@@ -41,7 +42,12 @@ fn shifted(app: &mut App, key: NamedKey) {
 
 impl ReplayAction<'_> {
     pub(super) fn apply(self, app: &mut App) {
+        self.try_apply(app).unwrap();
+    }
+
+    fn try_apply(self, app: &mut App) -> Result<(), &'static str> {
         match self {
+            Click(target) => return target.press(app),
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
@@ -92,6 +98,7 @@ impl ReplayAction<'_> {
                 ImeCommit(s).apply(app);
             }
         }
+        Ok(())
     }
 }
 
@@ -1021,6 +1028,7 @@ mod lifecycle;
 mod markers;
 mod navigation;
 mod paths;
+mod pointer;
 mod prior_hits;
 mod properties;
 mod rule_revisit;

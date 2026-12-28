@@ -147,6 +147,72 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
+### 勾选上面一项，接着写下面一项
+
+把光标留在「复核」后面，点击「交稿」的方框，敲 7。第一次撤销应该只去掉 7，第二次才取消勾选。把下面的 `1` 换成 `2`，预期也要改成只取消「复核」的勾选。先猜下一字的落点，再运行样例。
+
+```plinth-case
+{
+  "title": "CHECK 点上面，继续写下面",
+  "initial": "- [ ] 交稿\n- [x] 复核│\n",
+  "steps": [
+    {"click": {"task": 1}, "expect": "- [x] 交稿\n- [x] 复核│\n"},
+    {"key": "7", "expect": "- [x] 交稿\n- [x] 复核7│\n"},
+    {"key": "Undo", "expect": "- [x] 交稿\n- [x] 复核│\n"},
+    {"key": "Undo", "expect": "- [ ] 交稿\n- [x] 复核│\n"},
+    {"key": "Redo", "expect": "- [x] 交稿\n- [x] 复核│\n"},
+    {"key": "Redo", "expect": "- [x] 交稿\n- [x] 复核7│\n"}
+  ]
+}
+```
+
+`click` 先等离屏窗口稳定，再按原文顺序数当前能看到中心点的同类目标，序号从 1 开始。它在真实排版位置派发鼠标移动、按下和抬起。每一次点击都是明确的停顿，按键之间仍比较五种时序。框取自绘制登记的命中区。横线只计顶层分隔线，Setext 标题的下划线不在其中。找不到目标就报错，不会改点附近文字，也不滚屏找目标。
+
+```plinth-case
+{
+  "title": "HRKEY 点击分隔线，预览中文，确认后撤销",
+  "initial": "前文\n\n---\n\n后文│",
+  "steps": [
+    {"click": {"rule": 1}, "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true},
+    {"preedit": "zhong", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true, "composing": true},
+    {"imeCommit": "中", "expect": "前文\n\n中│\n\n后文", "ruleSelected": false, "composing": false},
+    {"key": "Undo", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "HRKEY 只双击第二条横线编辑标记",
+  "initial": "甲\n\n***\n\n乙\n\n---\n\n丙│",
+  "steps": [
+    {"click": {"rule": 2}, "expect": "甲\n\n***\n\n乙\n\n⟦---⟧\n\n丙", "ruleSelected": true},
+    {"click": {"doubleRule": 2}, "expect": "甲\n\n***\n\n乙\n\n---│\n\n丙", "ruleSelected": false},
+    {"key": "7", "expect": "甲\n\n***\n\n乙\n\n---7│\n\n丙", "ruleSelected": false}
+  ]
+}
+```
+
+### 在旧说明前面写两行
+
+第三次回车是分界。光标要到说明之后，原稿在标题与说明之间的两次换行要留给新段与说明。撤销新项后，回到说明前的空段。
+
+```plinth-case
+{
+  "title": "ITEM 在已有说明前连按回车",
+  "initial": "- 准备\n\n  # 标题│\n\n  说明\n\n- 验收\n",
+  "steps": [
+    {"key": "Enter", "expect": "- 准备\n\n  # 标题\n\n  │\n\n  说明\n\n- 验收\n"},
+    {"key": "7", "expect": "- 准备\n\n  # 标题\n\n  7│\n\n  说明\n\n- 验收\n"},
+    {"key": "Enter", "expect": "- 准备\n\n  # 标题\n\n  7\n\n  │\n\n  说明\n\n- 验收\n"},
+    {"key": "Enter", "expect": "- 准备\n\n  # 标题\n\n  7\n\n  说明\n- │\n\n- 验收\n"},
+    {"key": "8", "expect": "- 准备\n\n  # 标题\n\n  7\n\n  说明\n- 8│\n\n- 验收\n"},
+    {"key": "Undo", "expect": "- 准备\n\n  # 标题\n\n  7\n\n  说明\n- │\n\n- 验收\n"},
+    {"key": "Undo", "expect": "- 准备\n\n  # 标题\n\n  7\n\n  │\n\n  说明\n\n- 验收\n"}
+  ]
+}
+```
+
 ### 拼音还没上屏时
 
 候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。前三例在清空后都收到同一个“中”。只有第一例可以写入。
@@ -241,9 +307,10 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |
 | `preedit` | 候选文字，不含控制字符。空串清除显示，保留待提交的归属 |
 | `imeCommit` | 非空文本，只发送一次提交。需要检查迟到的提交时使用 |
+| `click` | `{"task": 1}` 单击任务框，`{"rule": 1}` 单击顶层分隔线，`{"doubleRule": 1}` 双击分隔线。只填其中一项 |
 | `ime` | 只接受 `restart`，模拟停用和重新启用输入法，清掉本轮组字 |
 
-每份文件限 UTF-8、64 KiB、合计 128 步。代码围栏用三个反引号，独占一行，顶格写。只用虚构内容，错误报告会显示原文。第一次练习可以把副本中的 `7│` 改成 `8│`，看看报告是否准确指到第二步。点击、候选窗位置、耗时和像素仍用专项测试或实机观察。
+每份文件限 UTF-8、64 KiB、合计 128 步。代码围栏用三个反引号，独占一行，顶格写。只用虚构内容，错误报告会显示原文。第一次练习可以把副本中的 `7│` 改成 `8│`，看看报告是否准确指到第二步。拖选、点击已过期画面、系统候选窗位置、耗时和像素仍用专项测试或实机观察。
 
 ## 从实机问题找测试
 

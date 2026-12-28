@@ -534,7 +534,7 @@ impl App {
     }
 
     /// 光标未动的事务只更新跟随记录，避免新版本触发滚动或唤醒阅读中的光标。
-    pub(in crate::app) fn sync_unchanged_markdown_caret(&mut self, previous: u64) {
+    pub(super) fn sync_unchanged_markdown_caret(&mut self, previous: u64) {
         let (Some(doc), Some(source)) = (self.editor.active(), self.live_caret_source()) else {
             return;
         };

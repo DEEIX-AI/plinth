@@ -1,22 +1,6 @@
 //! Object entry is visible on the first visit. Text gestures remain textual.
+use super::super::pointer::{point, rule_pixel};
 use super::*;
-use winit::event::MouseButton;
-
-fn rule_pixel(app: &App, start: usize, frac: f32) -> (f32, f32) {
-    let md = &app.preview.markdown;
-    let l = md.session.layout.as_ref().unwrap();
-    let i = l.block_at_source(start).unwrap();
-    (
-        l.left() + l.width() * frac,
-        md.drawn.screen_y(l.top(i) + l.pad() + 0.5),
-    )
-}
-
-fn point(app: &mut App, pt: (f32, f32), clicks: u8) {
-    app.on_mouse_move(pt.0, pt.1);
-    app.on_mouse_down_with_click_count(MouseButton::Left, Some(clicks));
-    app.on_mouse_up(MouseButton::Left);
-}
 
 #[test]
 fn saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing() {

@@ -15,6 +15,14 @@ pub enum GeneratedBoundary {
     Child(CharRange),
 }
 
+/// 只记产生这段空白的原始事务版本。勾选不会复制撤销栈中的文字，
+/// 也不能凭一个后来碰巧相同的选区重新取得撤回资格。
+#[derive(Debug, Clone)]
+pub(super) struct Recorded {
+    origin: u64,
+    boundary: GeneratedBoundary,
+}
+
 impl<D: Copy + Eq> LiveState<D> {
     /// Call once after a successful write. Other hosts can keep using
     /// `remember_empty` and `remember_nested_empty` without undo support.
@@ -25,9 +33,13 @@ impl<D: Copy + Eq> LiveState<D> {
         history: &History,
         boundary: GeneratedBoundary,
     ) {
-        if previous < point.history && self.activate_boundary(point, history, &boundary) {
+        let record = Recorded {
+            origin: point.history,
+            boundary,
+        };
+        if previous < point.history && self.activate_boundary(point, history, &record) {
             self.boundaries
-                .record(point.document, previous, point.history, boundary);
+                .record(point.document, previous, point.history, record);
         }
     }
 
@@ -36,6 +48,63 @@ impl<D: Copy + Eq> LiveState<D> {
     pub fn restore_boundary(&mut self, point: EditPoint<D>, history: &History) {
         if let Some(boundary) = self.boundaries.at(point.document, point.history).cloned() {
             self.activate_boundary(point, history, &boundary);
+        }
+    }
+
+    /// 在别处勾选时，保留当前位置的空段或空子项。历史往返只读原记录。
+    pub fn keep_boundary_in_place(
+        &mut self,
+        before: EditPoint<D>,
+        now: EditPoint<D>,
+        history: &History,
+        new_edit: bool,
+    ) {
+        if before.document != now.document
+            || before.selection != now.selection
+            || before.virtual_tail
+            || now.virtual_tail
+            || before.revision == now.revision
+            || !matches!(self.transient,
+                EditTransient::EmptyParagraph { document, revision, .. }
+                | EditTransient::NestedEmpty { document, revision, .. }
+                if (document, revision) == (before.document, before.revision))
+        {
+            return;
+        }
+        let Some(record) = self.boundaries.at(before.document, before.history).cloned() else {
+            return;
+        };
+        if !new_edit {
+            if let Some(target) = self.boundaries.at(now.document, now.history)
+                && target.origin == record.origin
+            {
+                self.activate_boundary(now, history, &record);
+            }
+            return;
+        }
+        let Some(tx) = history.direct_transaction_from(before.history) else {
+            return;
+        };
+        let (GeneratedBoundary::Paragraph(range) | GeneratedBoundary::Child(range)) =
+            &record.boundary;
+        if now.history > before.history
+            && tx.kind == plinth_core::EditKind::InPlace
+            && tx.before == before.selection
+            && tx.after == now.selection
+            && tx.extra_before.is_empty()
+            && tx.extra_after.is_empty()
+            && !tx.changes.is_empty()
+            && tx.changes.iter().all(|change| {
+                !range.contains(&CharOffset(change.start))
+                    && matches!(
+                        (change.removed.as_str(), change.inserted.as_str()),
+                        (" ", "x" | "X") | ("x" | "X", " ")
+                    )
+            })
+            && self.activate_boundary(now, history, &record)
+        {
+            self.boundaries
+                .record(now.document, before.history, now.history, record);
         }
     }
 
@@ -56,9 +125,10 @@ impl<D: Copy + Eq> LiveState<D> {
         &mut self,
         point: EditPoint<D>,
         history: &History,
-        boundary: &GeneratedBoundary,
+        record: &Recorded,
     ) -> bool {
-        let Some(tx) = history.current_transaction() else {
+        let boundary = &record.boundary;
+        let Some(tx) = history.applied_transaction(record.origin) else {
             return false;
         };
         let [change] = tx.changes.as_slice() else {
@@ -202,6 +272,58 @@ mod tests {
             assert!(!active(&live, p));
             live.restore_boundary(p, &h);
             assert!(!active(&live, p));
+        }
+    }
+
+    #[test]
+    fn only_an_adjacent_checkbox_edit_outside_the_gap_can_preserve_it() {
+        for (start, mark, kind, skipped, expect) in [
+            (3, "x", EditKind::InPlace, false, true),
+            (3, "X", EditKind::InPlace, false, true),
+            (3, "x", EditKind::Other, false, false),
+            (3, "?", EditKind::InPlace, false, false),
+            (9, "x", EditKind::InPlace, false, false),
+            (3, "x", EditKind::InPlace, true, false),
+        ] {
+            let mut h = History::default();
+            let mut text = Rope::from_str("- [ ] 任务");
+            let mut live = LiveState::default();
+            let p = insert(&mut h, &mut text, "\n \n");
+            live.record_boundary(
+                0,
+                p,
+                &h,
+                GeneratedBoundary::Paragraph(CharOffset::range(8..11)),
+            );
+            assert!(active(&live, p));
+            let mut apply = |start, value: &str, kind| {
+                let tx = Transaction::new(
+                    vec![Change {
+                        start,
+                        removed: " ".into(),
+                        inserted: value.into(),
+                    }],
+                    p.selection,
+                    p.selection,
+                    kind,
+                );
+                tx.apply(&mut text);
+                h.push(tx);
+            };
+            if skipped {
+                // 宿主错过了空段内的一笔普通改写。即使末笔是勾选也不能再认领。
+                apply(9, "甲", EditKind::Other);
+            }
+            apply(start, mark, kind);
+            let point = Point {
+                history: h.version(),
+                revision: p.revision + 1,
+                ..p
+            };
+            live.keep_boundary_in_place(p, point, &h, true);
+            assert_eq!(active(&live, point), expect, "{start} / {mark} / {skipped}");
+            live.restore_boundary(point, &h);
+            assert_eq!(active(&live, point), expect);
         }
     }
 

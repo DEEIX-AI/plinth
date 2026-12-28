@@ -220,13 +220,21 @@ pub(super) enum Generated {
 /// nested adapters get an opportunity to promote a draft.
 pub(in crate::app) struct BeforeCommit {
     point: Point,
-    follow: super::FollowFrom,
-    heading: Option<HeadingDraft>,
-    task: bool,
-    generated: Generated,
-    typed_rule: bool,
-    selected_rule: bool,
     history: HistoryStep,
+    effect: CommitEffect,
+}
+
+enum CommitEffect {
+    // 原地勾选及其撤销、重做不把输入焦点移到框上，也不触发正文跟随。
+    InPlace,
+    AtCaret {
+        follow: super::FollowFrom,
+        heading: Option<HeadingDraft>,
+        task: bool,
+        generated: Generated,
+        typed_rule: bool,
+        selected_rule: bool,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -234,6 +242,16 @@ enum HistoryStep {
     Edit,
     Undo,
     Redo,
+}
+
+impl HistoryStep {
+    fn for_command(command: Option<&Command>) -> Self {
+        match command {
+            Some(Command::Undo) => Self::Undo,
+            Some(Command::Redo) => Self::Redo,
+            _ => Self::Edit,
+        }
+    }
 }
 
 impl App {
@@ -286,11 +304,36 @@ impl App {
         )
     }
 
+    /// 只有保留选区的操作使用这个入口。新勾选可以延续现有草稿，
+    /// 历史回退或前进只能查找已有证据。
+    pub(in crate::app) fn before_markdown_in_place(
+        &self,
+        command: Option<&Command>,
+    ) -> Option<BeforeCommit> {
+        Some(BeforeCommit {
+            point: self.markdown_point()?,
+            history: HistoryStep::for_command(command),
+            effect: CommitEffect::InPlace,
+        })
+    }
+
+    pub(in crate::app) fn before_markdown_command(
+        &mut self,
+        command: &Command,
+    ) -> Option<BeforeCommit> {
+        self.before_caret_commit(Some(command), Generated::None)
+    }
+
+    pub(super) fn before_markdown_plan(&mut self, generated: Generated) -> Option<BeforeCommit> {
+        self.before_caret_commit(None, generated)
+    }
+
     /// A planned edit (None) can extend a heading, but never invents a
     /// handwritten marker. Undo observes the actual history edge afterwards.
-    pub(in crate::app) fn before_markdown_commit(
+    fn before_caret_commit(
         &mut self,
         command: Option<&Command>,
+        generated: Generated,
     ) -> Option<BeforeCommit> {
         let point = self.markdown_point()?;
         let follow = if self.scroll.keyed && self.mergeable_typing(command, point) {
@@ -305,27 +348,18 @@ impl App {
         {
             self.prepare_previous_follow();
         }
+        let history = HistoryStep::for_command(command);
         Some(BeforeCommit {
             point,
-            follow,
-            heading: self.heading_before_edit(command),
-            generated: Generated::None,
-            task: command.is_some_and(|cmd| self.may_edit_task(cmd)),
-            typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd, point)),
-            selected_rule: self.selected_rule().is_some()
-                && !matches!(command, Some(Command::Undo | Command::Redo)),
-            history: match command {
-                Some(Command::Undo) => HistoryStep::Undo,
-                Some(Command::Redo) => HistoryStep::Redo,
-                _ => HistoryStep::Edit,
+            history,
+            effect: CommitEffect::AtCaret {
+                follow,
+                heading: self.heading_before_edit(command),
+                generated,
+                task: command.is_some_and(|cmd| self.may_edit_task(cmd)),
+                typed_rule: command.is_some_and(|cmd| self.typing_rule(cmd, point)),
+                selected_rule: history == HistoryStep::Edit && self.selected_rule().is_some(),
             },
-        })
-    }
-
-    pub(super) fn before_markdown_plan(&mut self, generated: Generated) -> Option<BeforeCommit> {
-        Some(BeforeCommit {
-            generated,
-            ..self.before_markdown_commit(None)?
         })
     }
 
@@ -344,12 +378,40 @@ impl App {
             }
             return;
         }
-        self.preview.markdown.session.live.note_input(now.document);
         #[cfg(test)]
         {
             self.preview.markdown.editing.settlements.commits += 1;
         }
-        self.record_follow(before.follow);
+        let CommitEffect::AtCaret {
+            follow,
+            heading,
+            task,
+            generated,
+            typed_rule,
+            selected_rule,
+        } = before.effect
+        else {
+            if let Some(doc) = self.editor.active() {
+                let md = &mut self.preview.markdown;
+                let new_edit = before.history == HistoryStep::Edit;
+                if new_edit {
+                    md.editing
+                        .in_place(doc, before.point.history, before.point.revision);
+                }
+                if !doc.has_cursors() {
+                    md.session.live.keep_boundary_in_place(
+                        before.point,
+                        now,
+                        &doc.history,
+                        new_edit,
+                    );
+                }
+            }
+            self.sync_unchanged_markdown_caret(before.point.revision);
+            return;
+        };
+        self.preview.markdown.session.live.note_input(now.document);
+        self.record_follow(follow);
         if before.history != HistoryStep::Edit
             && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
         {
@@ -359,7 +421,7 @@ impl App {
                 .live
                 .restore_boundary(now, &doc.history);
         }
-        let typed = before.typed_rule
+        let typed = typed_rule
             && now.selection.is_empty()
             && self
                 .editor
@@ -373,15 +435,15 @@ impl App {
                 });
         let state = &mut self.preview.markdown.editing;
         state.typed_rule = typed.then_some((now.document, now.revision, now.selection.head));
-        if before.selected_rule {
+        if selected_rule {
             state.revisit.record_edit(before.point.history, now.history);
         }
         state.revisit.finish_command(
             now,
             (before.history == HistoryStep::Undo).then_some(before.point.history),
         );
-        self.heading_after_edit(before.heading);
-        match before.generated {
+        self.heading_after_edit(heading);
+        match generated {
             Generated::Quote(gap) => self.preview.markdown.editing.quote_gaps.record(
                 now.document,
                 before.point.history,
@@ -389,7 +451,7 @@ impl App {
                 gap,
             ),
             Generated::FullwidthTask => self.confirm_fullwidth_task(before.point.history),
-            Generated::None if before.task => {
+            Generated::None if task => {
                 self.record_task_input((before.point.document, before.point.history));
             }
             Generated::None => {}

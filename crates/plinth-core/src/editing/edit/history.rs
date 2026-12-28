@@ -90,10 +90,25 @@ impl History {
         self.undo.last().map_or(self.base_version, |t| t.version)
     }
 
-    /// 产生当前版本的最后一个撤销单元，只读。位于历史起点时没有可查的事务。
-    /// 连续输入和分组可能对应多处改动，调用者不能假定它等于最后一键。
-    pub fn current_transaction(&self) -> Option<&Transaction> {
-        self.undo.last()
+    /// 只在撤销一次恰好能回到 `previous` 时，返回当前撤销单元。
+    /// 版本号允许跳跃，不能用版本号相减判断相邻。分组可能包含多处改动。
+    pub fn direct_transaction_from(&self, previous: u64) -> Option<&Transaction> {
+        let (tx, earlier) = self.undo.split_last()?;
+        let from = earlier.last().map_or(self.base_version, |t| t.version);
+        (from == previous).then_some(tx)
+    }
+
+    /// 只查询当前撤销分支里仍然生效的单元。已撤销、被合并、已淘汰或
+    /// 另开分支前的版本没有独立的原始事务，不能再据此恢复临时操作。
+    pub fn applied_transaction(&self, version: u64) -> Option<&Transaction> {
+        let (current, earlier) = self.undo.split_last()?;
+        if current.version == version {
+            return Some(current);
+        }
+        let index = earlier
+            .binary_search_by_key(&version, |tx| tx.version)
+            .ok()?;
+        earlier.get(index)
     }
 
     /// 撤销能到达的最早版本。文档可据此丢弃已不可恢复的临时位置。
@@ -414,6 +429,7 @@ mod identity_tests {
                 }
                 history.push(second);
                 let grouped = !seal && ordinary_steps == 1;
+                assert_eq!(history.applied_transaction(version).is_none(), grouped);
                 assert_eq!(
                     history.undo.len(),
                     if seal { 2 } else { ordinary_steps },
@@ -430,6 +446,65 @@ mod identity_tests {
                 assert_eq!(text, "abc7");
             }
         }
+    }
+
+    #[test]
+    fn applied_transaction_only_resolves_a_retained_version_on_the_current_branch() {
+        let mut history = History::default();
+        let mut text = ropey::Rope::new();
+        let append = |history: &mut History, text: &mut ropey::Rope, value: &str| {
+            let at = text.len_chars();
+            let tx = Transaction::new(
+                vec![Change {
+                    start: at,
+                    removed: String::new(),
+                    inserted: value.into(),
+                }],
+                Selection::point(at),
+                Selection::point(at + value.chars().count()),
+                EditKind::Other,
+            );
+            tx.apply(text);
+            history.push(tx);
+            history.version()
+        };
+        let first = append(&mut history, &mut text, "甲");
+        assert_eq!(history.direct_transaction_from(0).unwrap().version, first);
+        let old = append(&mut history, &mut text, "乙");
+        assert!(history.direct_transaction_from(0).is_none());
+        assert_eq!(
+            history.applied_transaction(first).unwrap().changes[0].inserted,
+            "甲"
+        );
+        history.undo(&mut text).unwrap();
+        assert!(history.applied_transaction(old).is_none());
+        history.redo(&mut text).unwrap();
+        assert_eq!(
+            history.applied_transaction(old).unwrap().changes[0].inserted,
+            "乙"
+        );
+        history.undo(&mut text).unwrap();
+        let fork = append(&mut history, &mut text, "丙");
+        assert!(history.direct_transaction_from(old).is_none());
+        assert_eq!(
+            history.direct_transaction_from(first).unwrap().version,
+            fork
+        );
+        assert!(history.applied_transaction(old).is_none());
+        assert_eq!(
+            history.applied_transaction(fork).unwrap().changes[0].inserted,
+            "丙"
+        );
+        history.trim(0);
+        assert_eq!(first, history.base_version());
+        assert_eq!(
+            history.direct_transaction_from(first).unwrap().version,
+            fork
+        );
+        assert!(history.applied_transaction(first).is_none());
+        assert!(history.applied_transaction(fork).is_some());
+        history.clear();
+        assert!(history.applied_transaction(fork).is_none());
     }
 
     #[test]

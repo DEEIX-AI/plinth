@@ -32,6 +32,8 @@ struct Step {
     #[serde(default, deserialize_with = "present")]
     key: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    click: Option<pointer::Target>,
+    #[serde(default, deserialize_with = "present")]
     paste: Option<String>,
     #[serde(default, deserialize_with = "present")]
     commit: Option<String>,
@@ -65,8 +67,15 @@ impl Step {
         let mut actions = inputs
             .into_iter()
             .filter_map(|(name, value)| value.map(|s| (name, s)));
-        let (Some((name, value)), None) = (actions.next(), actions.next()) else {
-            return Err("每步只写一种操作（key、paste、commit、preedit、imeCommit 或 ime）".into());
+        let (name, value) = match (actions.next(), actions.next(), self.click) {
+            (Some(action), None, None) => action,
+            (None, None, Some(target)) => return Ok(Click(target)),
+            _ => {
+                return Err(
+                    "每步只写一种操作（key、click、paste、commit、preedit、imeCommit 或 ime）"
+                        .into(),
+                );
+            }
         };
         match name {
             "key" => keys::key(value).ok_or_else(|| format!("未知按键 {value:?}")),
@@ -168,7 +177,7 @@ fn writing_examples_match_every_step() {
     };
     let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
     if path.is_none() {
-        assert!(examples.len() >= 11, "请保留内建的写作示例");
+        assert!(examples.len() >= 15, "请保留内建的写作示例");
     }
     for example in &examples {
         example.run("\n");

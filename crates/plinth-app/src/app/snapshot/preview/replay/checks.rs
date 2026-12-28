@@ -432,7 +432,10 @@ fn play(
         // 也不能调用产品里的 change_to 给同一个实现判分。
         let start = app.markdown_point().expect("编辑开始时应有实时文档");
         let counts = app.settlements();
-        action.apply(&mut app);
+        if let Err(reason) = action.try_apply(&mut app) {
+            std::fs::remove_dir_all(dir).unwrap();
+            panic!("{schedule:?} 第 {} 步 {action:?}，{reason}", step + 1);
+        }
         let point = app.markdown_point();
         let end = point.expect("单篇回放不应离开实时编辑");
         assert_eq!(start.document, end.document, "单篇回放不能切走文档");

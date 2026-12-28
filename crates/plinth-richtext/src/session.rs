@@ -108,7 +108,7 @@ pub struct LiveState<D> {
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
     transient: EditTransient<D>,
     /// 只记自动产生的边界种类和范围。撤销版本之间不复制原文或逆操作。
-    boundaries: crate::lifecycle::HistoryMarks<D, GeneratedBoundary>,
+    boundaries: crate::lifecycle::HistoryMarks<D, boundary::Recorded>,
 }
 
 impl<D> Default for LiveState<D> {

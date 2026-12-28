@@ -113,8 +113,14 @@ flowchart TD
     D -->|点的就是刚建的框| E[结束该框的快捷退格]
     D -->|点的是别的框| F[保留原光标和有效草稿]
     E --> G[撤销时查对应历史位置]
-    F --> G
+    F --> H{光标处还有刚生成的空段吗}
+    H -->|有且未改动| I[沿用原来的生成记录]
+    H -->|没有或已经离开| J[不新建撤回资格]
+    I --> G
+    J --> G
 ```
+
+可以在[可执行样例](markdown-editing-regressions.md)里直接复现「光标在复核末尾，勾选交稿，写 7，再撤销两次」。先看勾选结果，再看 7 写到了哪里。
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
@@ -123,6 +129,9 @@ flowchart TD
 | 刚建第二个任务时勾选第一个，再退格 | 第二个的快捷退格仍有效 | `toggling_another_task_keeps_a_fresh_checkbox_retractable` |
 | 正在表格尚无原文的格子里，撤销勾选再输入 | 继续写在原格子 | `task_undo_keeps_typing_in_a_table_cell_without_source_yet` |
 | 整线选中时勾选和回撤 | 选择身份仍指向原横线 | `task_toggle_preserves_the_visible_divider_target_across_in_place_history` |
+| 在已有说明前按回车，勾另一项，再回车 | 光标不变，原来的说明归属不变，旧分隔不多也不少 | `a_task_toggle_keeps_the_empty_paragraph_before_the_same_items_body` |
+| 刚按 Tab 生成子项就点别处，或先离开临时段落再回来 | 保留刚建的空子项的反向缩进，已放弃的空段不可再收回 | `a_task_toggle_preserves_the_generated_child_but_cannot_revive_a_closed_gap` |
+| 样稿只带一个框，尝试点第二个框或把标题下划线当成横线 | 目标不存在就报错，不能点到相邻对象、改文或移动选区 | `a_missing_click_target_cannot_toggle_its_neighbor_or_select_an_underline` |
 
 ## HEAD 手写标题、粘贴和离开
 

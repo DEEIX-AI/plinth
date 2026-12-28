@@ -957,15 +957,16 @@ impl App {
 
         // Input rules and table edits above have their own planned commit.
         // Capture the ordinary path here, only when it will really execute.
-        let before = if !keep_selection && target == EditTarget::Selection && command.is_edit() {
-            self.before_markdown_commit(Some(&command))
+        let before = if keep_selection {
+            self.before_markdown_in_place(Some(&command))
+        } else if target == EditTarget::Selection && command.is_edit() {
+            self.before_markdown_command(&command)
         } else {
             None
         };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let revision = doc.revision;
         if let Some(repair) = repair {
             doc.goal_cell = None;
             doc.apply(repair);
@@ -973,9 +974,6 @@ impl App {
             doc.execute(command, page, tab_width);
         }
         self.after_markdown_commit(before);
-        if keep_selection {
-            self.sync_unchanged_markdown_caret(revision);
-        }
         if base_history {
             self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
             self.advance_base();
