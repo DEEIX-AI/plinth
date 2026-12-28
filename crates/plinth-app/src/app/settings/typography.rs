@@ -113,7 +113,8 @@ impl App {
             Setting::MarkdownFontSize => {
                 if let Some(text) = value {
                     if let Some(parsed) = parse_setting_number(text, "px") {
-                        let clamped = parsed.clamp(12.0, 24.0).round();
+                        let range = Config::MARKDOWN_FONT_SIZE_RANGE;
+                        let clamped = parsed.clamp(*range.start(), *range.end()).round();
                         self.config.markdown_custom_font_size = None;
                         self.config.markdown_font_size = Some(clamped);
                         self.save_config();
