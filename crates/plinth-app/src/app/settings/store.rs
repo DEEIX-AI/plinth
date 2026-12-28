@@ -320,6 +320,12 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn set_tree_double_click(&mut self, choice: plinth_config::TreeDoubleClick) {
+        self.config.ui_tree_double_click = Some(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn set_export_pdf_page_size(&mut self, choice: plinth_config::PdfPageSize) {
         self.config.export_pdf_page_size = Some(choice);
         self.save_config();

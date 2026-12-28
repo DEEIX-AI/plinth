@@ -533,6 +533,16 @@ impl SettingsLayout {
                 || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
                 || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
                 || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
+                || (page == SettingsPage::Files && {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        *s == Setting::Desktop(super::DesktopSetting::RecoveryCopies)
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        false
+                    }
+                })
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (cfg!(all(
                     not(target_arch = "wasm32"),

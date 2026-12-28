@@ -627,13 +627,7 @@ fn notebook_note_first_file_menu(menu: NoteFirstFileMenu) -> Vec<MenuEntry> {
     if can_paste {
         file_ops.push(Item(Paste, true));
     }
-    file_ops.extend([
-        Item(NewFile, true),
-        Item(NewFromTemplate, true),
-        Item(NewBase, true),
-        Item(NewFolder, true),
-        Item(OpenInNewWindow, true),
-    ]);
+    file_ops.push(Item(OpenInNewWindow, true));
     if is_image_or_svg && !cfg!(target_arch = "wasm32") {
         file_ops.push(Item(CopyImagePixels, true));
     }

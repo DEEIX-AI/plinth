@@ -584,8 +584,8 @@ fn files_sections() -> Vec<Section> {
         Setting::OpenTemplatesFolder,
     ];
     vec![
-        beta_group(t!("settings-section-save-restore"), save_restore),
-        beta_group(
+        group(t!("settings-section-save-restore"), save_restore),
+        group(
             t!("settings-section-new-files"),
             vec![
                 Setting::DefaultFileName,
@@ -596,7 +596,7 @@ fn files_sections() -> Vec<Section> {
             ],
         ),
         group(t!("settings-section-templates"), template_items),
-        beta_group(
+        group(
             t!("settings-section-workspace-startup"),
             vec![
                 Setting::StartupBehavior,
@@ -648,6 +648,7 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
                 Setting::HideMarkdownExt,
                 Setting::SidebarDensity,
                 Setting::TreeMenuStyle,
+                Setting::TreeDoubleClick,
                 Setting::Outline,
             ],
         ),
@@ -684,6 +685,15 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
             items.extend(desktop::advanced_suffix_items());
             vec![group(t!("settings-section-advanced"), items)]
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::Desktop(super::DesktopSetting::RecoveryCopies) => vec![group(
+            t!("settings-section-save-restore"),
+            vec![
+                Setting::Desktop(super::DesktopSetting::FileRecoveryFolder),
+                Setting::Desktop(super::DesktopSetting::SyncRecoveryFolder),
+                Setting::Desktop(super::DesktopSetting::CleanRecoveryCopies),
+            ],
+        )],
         Setting::ImageLocation => {
             let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
                 .into_iter()
@@ -861,6 +871,12 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         };
         if page == SettingsPage::General {
             for section in subpage_sections(Setting::AdvancedSettings) {
+                sections.push(section);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if page == SettingsPage::Files {
+            for section in subpage_sections(Setting::Desktop(DesktopSetting::RecoveryCopies)) {
                 sections.push(section);
             }
         }
@@ -1083,9 +1099,7 @@ mod desktop {
     pub(super) fn files_recovery_items() -> Vec<Setting> {
         vec![
             Setting::Desktop(DesktopSetting::DiscardedDraftsFolder),
-            Setting::Desktop(DesktopSetting::FileRecoveryFolder),
-            Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
-            Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
+            Setting::Desktop(DesktopSetting::RecoveryCopies),
         ]
     }
 

@@ -121,6 +121,7 @@ fn round_trips_through_json() {
         ui_file_icon_theme: Some("acme.icons:ink".into()),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
+        ui_tree_double_click: Some(TreeDoubleClick::CurrentWindow),
         ui_sidebar_auto_peek: Some(false),
         ui_sidebar_density: Some(UiDensity::Comfortable),
         ui_outline_side: Some(OutlineSide::Right),

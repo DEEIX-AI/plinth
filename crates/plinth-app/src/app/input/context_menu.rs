@@ -433,8 +433,6 @@ pub enum MenuCommand {
     ToggleFullscreen,
     /// 在默认收起侧栏的单文件窗口中打开文件。
     OpenInStandaloneWindow,
-    /// 一键应用界面布局预设。
-    LayoutPreset(plinth_config::LayoutPreset),
     /// 在右侧分栏中打开笔记。
     TreeOpenSplitRight,
     TreeOpenSplitDown,
@@ -786,11 +784,6 @@ impl MenuCommand {
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
-            MenuCommand::LayoutPreset(preset) => match preset {
-                plinth_config::LayoutPreset::Minimal => t!("menu-layout-preset-minimal"),
-                plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
-                plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
-            },
             MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeOpenSplitDown => t!("menu-tree-open-split-down"),

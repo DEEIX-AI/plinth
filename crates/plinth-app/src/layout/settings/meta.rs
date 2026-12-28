@@ -41,6 +41,7 @@ impl Setting {
             Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
+            Setting::TreeDoubleClick => t!("settings-tree-double-click"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::MarkdownHideSyntax => t!("settings-markdown-hide-syntax"),
             Setting::MarkdownDefaultView => t!("settings-markdown-default-view"),
@@ -351,6 +352,7 @@ impl Setting {
             Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
+            Setting::TreeDoubleClick => Some(t!("settings-tree-double-click-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
@@ -599,6 +601,7 @@ impl Setting {
             | Setting::FilesVisibility
             | Setting::FilesFilterMode
             | Setting::TreeMenuStyle
+            | Setting::TreeDoubleClick
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
             | Setting::MarkdownLinkClick
@@ -968,6 +971,10 @@ impl Setting {
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self == Self::Desktop(DesktopSetting::RecoveryCopies) {
+            return true;
+        }
         self.opens_image_subpage()
             || matches!(
                 self,

@@ -29,8 +29,8 @@ pub use config::{
     LayoutPreset, LineNumbers, LinkClickBehavior, LinkUpdatePolicy, MarkdownDefaultView, MathAlign,
     Motion, MotionPreferences, OptionAsMeta, OutlineSide, PdfPageSize, RenderWhitespace, Saved,
     StartupBehavior, StatusBarDateFormat, StatusBarMode, SurfaceStyle, SyncConflictPolicy,
-    TabBarMode, TabStyle, TextDirection, TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle,
-    UiDensity, UpdateChannel, WordCountUnit, config_json_schema, config_path,
+    TabBarMode, TabStyle, TextDirection, TextWidth, ThemeChoice, TrashDestination, TreeDoubleClick,
+    TreeMenuStyle, UiDensity, UpdateChannel, WordCountUnit, config_json_schema, config_path,
     config_schema_entries,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};

@@ -1187,3 +1187,210 @@ fn unexposed_keymap_action_ids_remain_resolvable_and_bound() {
         );
     }
 }
+
+#[test]
+fn doc_more_menu_focuses_on_active_document_and_offers_full_export() {
+    use crate::app::desktop_menu::spec::{DesktopEntry, view_entries};
+    use crate::app::input::context_menu::MenuEntry;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("doc-more-focused")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    paint(&mut app);
+
+    assert!(app.sidebar_footer_present());
+    let entries = app.doc_more_menu_entries();
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::AlwaysOnTop)
+    ));
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::ToggleStatusBar)
+    ));
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::Settings)
+    ));
+    let has_preset_submenu = entries.iter().any(|e| match e {
+        MenuEntry::Submenu(title, _, _) => title == plinth_i18n::t!("menu-layout-preset-group"),
+        _ => false,
+    });
+    assert!(!has_preset_submenu);
+
+    let export = entries
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-export-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("export submenu");
+    assert!(MenuEntry::offers(
+        export,
+        MenuCommand::DesktopAction(Action::ExportImage)
+    ));
+    assert!(export.iter().any(|e| matches!(
+        e,
+        MenuEntry::Item(
+            MenuCommand::DesktopAction(Action::ExportLastSettings),
+            false
+        )
+    )));
+    assert!(MenuEntry::offers(
+        export,
+        MenuCommand::DesktopAction(Action::OpenExportSettings)
+    ));
+    app.tasks.last_export_format = Some(crate::app::export::ExportFormat::Pdf);
+    let after_export = app.doc_more_menu_entries();
+    let export_after = after_export
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-export-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("export submenu");
+    assert!(MenuEntry::offers(
+        export_after,
+        MenuCommand::DesktopAction(Action::ExportLastSettings)
+    ));
+
+    // 收起侧栏后，右上角更多菜单动态补上「设置…」兜底入口。
+    app.set_sidebar(false);
+    paint(&mut app);
+    assert!(!app.sidebar_footer_present());
+    let collapsed = app.doc_more_menu_entries();
+    assert!(MenuEntry::offers(
+        &collapsed,
+        MenuCommand::DesktopAction(Action::Settings)
+    ));
+
+    // 主菜单「视图」承接布局预设子菜单。
+    let view = view_entries(false);
+    let view_presets = view.iter().find_map(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-layout-preset-group") =>
+        {
+            Some(items)
+        }
+        _ => None,
+    });
+    assert!(view_presets.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tree_double_click_setting_controls_standalone_vs_current_window() {
+    let dir = plinth_config::files::canonicalize(sample_folder("tree-double-click")).unwrap();
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    std::fs::write(&first, "# First\n").unwrap();
+    std::fs::write(&second, "# Second\n").unwrap();
+
+    let mut plinth = crate::Plinth::new(None, None);
+    let key = plinth.add_detached(blank_app(false));
+    {
+        let app = plinth.app(key);
+        app.panels.sidebar.legacy_chrome = false;
+        app.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
+        app.open_path(&dir);
+        app.open_path(&first);
+        app.show_files();
+        app.set_segmented_choice(crate::layout::Setting::TreeDoubleClick, 1);
+        assert_eq!(
+            app.effective_tree_double_click(),
+            plinth_config::TreeDoubleClick::CurrentWindow
+        );
+        paint(app);
+    }
+
+    let app = plinth.app(key);
+    let row = app
+        .editor
+        .workspace
+        .as_ref()
+        .unwrap()
+        .rows()
+        .iter()
+        .position(|e| e.path == second)
+        .expect("second.md row");
+    let (rx, ry) = (
+        app.layout.tree.x + 60.0,
+        app.tree_row_top(row) + TREE_ROW / 2.0,
+    );
+    app.pointer.last_click = None;
+    for _ in 0..2 {
+        app.on_mouse_move(rx, ry);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
+    }
+    let (requests, _) = plinth.settle_for_test();
+    assert!(
+        !requests
+            .iter()
+            .any(|r| matches!(r, Request::OpenStandaloneFile(_))),
+        "CurrentWindow preference must not open a standalone window: {requests:?}"
+    );
+    let app = plinth.app(key);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(second.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn note_first_file_menu_omits_creation_entries_from_file_ops() {
+    use crate::app::input::context_menu::MenuEntry;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("note-first-trim")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    paint(&mut app);
+
+    let file_menu = app.tree_menu_entries(Some(&note));
+    let file_ops = file_menu
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-tree-file-ops-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("file_ops submenu");
+    for cmd in [
+        MenuCommand::NewFile,
+        MenuCommand::NewFromTemplate,
+        MenuCommand::NewBase,
+        MenuCommand::NewFolder,
+    ] {
+        assert!(
+            !MenuEntry::offers(file_ops, cmd),
+            "single-file file_ops should not repeat {cmd:?}"
+        );
+    }
+
+    let root_menu = app.tree_menu_entries(None);
+    assert!(MenuEntry::offers(&root_menu, MenuCommand::NewFile));
+    assert!(MenuEntry::offers(&root_menu, MenuCommand::NewFolder));
+    let _ = std::fs::remove_dir_all(&dir);
+}

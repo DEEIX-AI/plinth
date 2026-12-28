@@ -77,6 +77,10 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::TreeDoubleClick => match self.effective_tree_double_click() {
+                plinth_config::TreeDoubleClick::StandaloneWindow => 0,
+                plinth_config::TreeDoubleClick::CurrentWindow => 1,
+            },
             Setting::StatusBarMode => plinth_config::StatusBarMode::ALL
                 .iter()
                 .position(|&m| m == self.status_bar_mode())
@@ -302,6 +306,11 @@ impl App {
             Setting::TreeMenuStyle => {
                 if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
                     self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::TreeDoubleClick => {
+                if let Some(&choice) = plinth_config::TreeDoubleClick::ALL.get(index) {
+                    self.set_tree_double_click(choice);
                 }
             }
             Setting::StatusBarMode => {

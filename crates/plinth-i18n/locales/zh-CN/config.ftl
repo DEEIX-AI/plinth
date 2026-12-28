@@ -59,6 +59,7 @@ config-label-letter-spacing = 字间距
 config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"
 config-layout-preset-invalid = { $name } 的值只能是 "minimal"、"document" 或 "workbench"，已忽略
 config-tab-bar-mode-invalid = { $name } 的值只能是 "multi-only" 或 "always"，已忽略
+config-tree-double-click-invalid = { $name } 的值只能是 "standalone-window" 或 "current-window"，已忽略
 config-surface-invalid = { $name } 仅支持 "theme"、"flat" 或 "card"，已忽略
 config-tab-style-invalid = { $name } 的值只能是 "joined" 或 "pill"，已忽略
 config-file-icons-invalid = { $name } 只能是 "plinth" 或 "system"，已忽略

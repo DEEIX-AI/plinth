@@ -675,6 +675,15 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ),
         MarkdownTypewriterMode.into(),
         Divider,
+        Submenu(
+            || t!("menu-layout-preset-group"),
+            None,
+            vec![
+                LayoutPresetMinimal.into(),
+                LayoutPresetDocument.into(),
+                LayoutPresetWorkbench.into(),
+            ],
+        ),
         ToggleSidebar.into(),
         ToggleRightSidebar.into(),
         ShowFiles.into(),

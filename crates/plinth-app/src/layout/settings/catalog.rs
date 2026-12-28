@@ -339,6 +339,8 @@ pub enum DesktopSetting {
     InstallTheme,
     /// Open the discarded-drafts recovery folder.
     DiscardedDraftsFolder,
+    /// Open recovery copies management subpage.
+    RecoveryCopies,
     /// Open the local file recovery folder.
     FileRecoveryFolder,
     /// Open the local sync recovery folder.
@@ -401,6 +403,8 @@ pub enum Setting {
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
     TreeMenuStyle,
+    /// 写作工作区侧栏双击文件时的打开位置（独立窗口 / 当前窗口）。
+    TreeDoubleClick,
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     MarkdownHideSyntax,
@@ -849,6 +853,14 @@ impl Setting {
             | Self::SidebarVibrancy
             | Self::SidebarDensity
             | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::TreeDoubleClick => &[
+                "双击",
+                "独立窗口",
+                "新窗口打开",
+                "侧栏",
+                "double click",
+                "standalone window",
+            ],
             Self::FileSwitch(FileSwitch::RememberRecentFiles) | Self::ClearRecentFiles => &[
                 "最近打开",
                 "打开最近",
@@ -886,6 +898,19 @@ impl Setting {
                     "不保存",
                     "backup",
                     "recover drafts",
+                ],
+                DesktopSetting::RecoveryCopies => &[
+                    "备份",
+                    "恢复副本",
+                    "文件恢复副本",
+                    "同步恢复副本",
+                    "清理旧恢复副本",
+                    "查看旧副本",
+                    "backup",
+                    "recovery copies",
+                    "file recovery copies",
+                    "sync recovery copies",
+                    "clean up recovery copies",
                 ],
                 DesktopSetting::FileRecoveryFolder => &[
                     "备份",
@@ -994,6 +1019,11 @@ impl Setting {
                 (Setting::StatusBarSettings, SettingsPage::Interface),
                 (Setting::MotionSettings, SettingsPage::Interface),
                 (Setting::AdvancedSettings, SettingsPage::General),
+                #[cfg(not(target_arch = "wasm32"))]
+                (
+                    Setting::Desktop(DesktopSetting::RecoveryCopies),
+                    SettingsPage::Files,
+                ),
                 (Setting::ImageLocation, SettingsPage::Images),
                 (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ImageUploads, SettingsPage::Images),
@@ -1101,6 +1131,10 @@ const FILE_FILTER_MODE_LABELS: [Label; 2] = [
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tree-menu-style-note-first"),
     || t!("settings-tree-menu-style-file-explorer"),
+];
+const TREE_DOUBLE_CLICK_LABELS: [Label; 2] = [
+    || t!("settings-tree-double-click-new-window"),
+    || t!("settings-tree-double-click-current-window"),
 ];
 
 const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
@@ -1297,6 +1331,7 @@ impl Setting {
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::TreeDoubleClick => Some(&TREE_DOUBLE_CLICK_LABELS),
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::FilesFilterMode => Some(&FILE_FILTER_MODE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),

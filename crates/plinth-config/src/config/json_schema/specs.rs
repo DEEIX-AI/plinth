@@ -384,6 +384,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&TreeMenuStyle::ALL, TreeMenuStyle::name),
                     "Sidebar context menu layout: note-first or file-explorer. 侧栏文件树右键菜单风格。",
                 ),
+                e(
+                    "treeDoubleClick",
+                    Some(TreeDoubleClick::StandaloneWindow.name()),
+                    enum_names(&TreeDoubleClick::ALL, TreeDoubleClick::name),
+                    "Where a note opens when double-clicked in the sidebar: standalone-window or current-window. 侧栏双击文件打开位置。",
+                ),
                 b(
                     "menuButton",
                     true,

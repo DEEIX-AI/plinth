@@ -484,6 +484,12 @@ impl Config {
             TreeMenuStyle,
             |name| t!("config-tree-menu-style-invalid", name = name)
         ),
+        enum_field!(
+            "treeDoubleClick",
+            ui_tree_double_click,
+            TreeDoubleClick,
+            |name| t!("config-tree-double-click-invalid", name = name)
+        ),
         bool_field!("menuButton", ui_menu_button),
         bool_field!("sidebarAutoPeek", ui_sidebar_auto_peek),
         enum_field!("sidebarDensity", ui_sidebar_density, UiDensity, |name| t!(

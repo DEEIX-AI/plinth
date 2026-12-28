@@ -39,14 +39,7 @@ fn beta_badges_follow_pages_and_sections_in_search() {
 
     for (page, expected) in [
         (Appearance, vec![t!("settings-section-theme-files")]),
-        (
-            Files,
-            vec![
-                t!("settings-section-save-restore"),
-                t!("settings-section-new-files"),
-                t!("settings-section-workspace-startup"),
-            ],
-        ),
+        (Files, vec![]),
         (Images, vec![]),
         (Workspaces, vec![]),
     ] {
@@ -72,7 +65,7 @@ fn beta_badges_follow_pages_and_sections_in_search() {
             true,
         ),
         (Setting::MarkdownFontSize, false),
-        (Setting::DefaultLineEnding, true),
+        (Setting::DefaultLineEnding, false),
         (Setting::ConfirmDelete, false),
         (Setting::ExportPreset, true),
         (Setting::TerminalSize, true),

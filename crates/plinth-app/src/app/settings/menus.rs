@@ -244,6 +244,8 @@ impl App {
                 }
             }
             Setting::AdvancedSettings => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(crate::layout::DesktopSetting::RecoveryCopies) => "",
             Setting::ImageLocation => {
                 let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();
