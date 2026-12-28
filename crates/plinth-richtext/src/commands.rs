@@ -255,14 +255,15 @@ fn generated_text(text: String, crlf: bool) -> String {
 }
 
 impl EnterPlan {
-    /// 退出表格、围栏或从文末非正文块下移时使用同一种段落事务。
-    fn after_block(end: usize, crlf: bool) -> Self {
-        Self::insert_paragraph(end, enter::Plan::paragraph().edit.text, crlf)
+    /// 在块的原文末尾新建独立段落。同步记录可写行首和可收回的换行，
+    /// 供退出表格、围栏、选中的分隔线或文末非正文块时复用。
+    pub fn after_block(end: CharOffset, crlf: bool) -> Self {
+        Self::insert_paragraph(end.0, enter::Plan::paragraph().edit.text, crlf)
     }
 
     fn after_container(end: usize, margin: &str, crlf: bool) -> Self {
         if margin.is_empty() {
-            return Self::after_block(end, crlf);
+            return Self::after_block(CharOffset(end), crlf);
         }
         let text = format!("\n{}\n{margin}", margin.trim_end());
         let mut plan = Self::insert_paragraph(end, text, crlf);
@@ -345,7 +346,7 @@ pub fn plan_leave_fenced(rope: &Rope, fenced: &Fenced, crlf: bool) -> Option<Ent
     // Explicit exit leaves a standalone quote. Preserve list continuation
     // indentation, including the quote enclosing a list.
     if enter::margins(&margin).0 == margin.len() {
-        return Some(EnterPlan::after_block(end, crlf));
+        return Some(EnterPlan::after_block(CharOffset(end), crlf));
     }
     Some(EnterPlan::after_container(end, &margin, crlf))
 }
@@ -382,7 +383,7 @@ pub fn plan_append_paragraph(
     if chars == 0 || rope.char(chars - 1) == '\n' || end_prose != Some(false) || open_fence {
         return None;
     }
-    Some(EnterPlan::after_block(chars, crlf))
+    Some(EnterPlan::after_block(CharOffset(chars), crlf))
 }
 
 /// 在文末虚拟行上按回车。原有的虚拟段和新行一次写入、一起撤销。

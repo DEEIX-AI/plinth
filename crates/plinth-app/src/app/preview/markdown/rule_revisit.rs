@@ -5,7 +5,7 @@ use super::{App, DocumentId, Focus, markdown};
 use plinth_core::Selection;
 use plinth_editor::Command;
 use plinth_richtext::lifecycle::HistoryMarks;
-use plinth_richtext::{ByteOffset, CharOffset, LiveKey, lifecycle::EditPoint};
+use plinth_richtext::{ByteOffset, CharOffset, EnterPlan, LiveKey, lifecycle::EditPoint};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -450,7 +450,17 @@ impl App {
             Command::Insert(text) | Command::Paste(text) if !text.is_empty() => {
                 (range, text.as_str())
             }
-            Command::Newline => (range.end..range.end, "\n\n"),
+            Command::Newline => {
+                // 原文里连续的换行也可以只是分隔。登记正在写的新段落，
+                // 避免第一笔组字和后文共用同一行。
+                if self.preedit_at(Focus::Editor).is_empty()
+                    && let Some(doc) = self.editor.active()
+                {
+                    let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+                    self.apply_enter_plan(EnterPlan::after_block(CharOffset(range.end), crlf));
+                }
+                return true;
+            }
             Command::Delete { .. } | Command::Backspace { .. } | Command::DeleteToLineStart => {
                 (range, "")
             }

@@ -376,3 +376,43 @@ fn replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit() {
         }
     }
 }
+
+#[test]
+fn entering_below_a_rule_keeps_the_composing_row_above_the_next_paragraph() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("前文{eol}{eol}");
+        let suffix = format!("{eol}{eol}后文{eol}");
+        let source = format!("{prefix}---{suffix}");
+        let (mut app, dir) = live_editing_doc("rule-composition-row", &source, "后", setup);
+        UP.apply(&mut app);
+        assert_selected(&app, &prefix);
+        Key(NamedKey::Enter).apply(&mut app);
+        let blank = format!("{prefix}---{eol}{eol}");
+        assert_eq!(with_caret(&app), format!("{blank}|{suffix}"));
+        let check = |app: &App| {
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let (_, y, h) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
+            let next = doc_text(app).find('后').unwrap();
+            let (_, other, _) = laid.caret_point(next).unwrap();
+            assert!(other >= y + h - 0.5, "输入行 {y} + {h} 压到了后文 {other}");
+        };
+        settle(&mut app);
+        check(&app);
+        for text in ["z", "zhong", ""] {
+            Preedit(text).apply(&mut app);
+            paint_once(&mut app);
+            assert_eq!(doc_text(&app), format!("{blank}{suffix}"));
+            check(&app);
+        }
+        ImeCommit("中").apply(&mut app);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), format!("{blank}中|{suffix}"));
+        check(&app);
+        Undo.apply(&mut app);
+        settle(&mut app);
+        check(&app);
+        Undo.apply(&mut app);
+        assert_selected(&app, &prefix);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

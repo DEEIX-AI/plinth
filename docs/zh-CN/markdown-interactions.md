@@ -67,6 +67,7 @@ flowchart TD
 | 复制，模拟写剪贴板失败后再剪切 | 未写成功前不删字，不含行尾换行 | `divider_copy_cut_and_failure_use_the_same_verified_marker_range` |
 | 手动拖选恰好三个短横线 | 普通文本选区仍按文本处理 | `rule_revisit_manual_selection_and_other_documents_are_not_objects` |
 | 整线选中，粘贴或输入同样三个短横线，再打 7 | 原样替换只结束一次移动。7 加在末尾，撤销 7 后仍是行尾的文字光标 | `replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit` |
+| 选中横线按回车，输入拼音、取消、再确认并撤销 | 空段、预编辑和上屏都在后文上方，取消不改原文。撤销两次恢复整线选择 | `entering_below_a_rule_keeps_the_composing_row_above_the_next_paragraph` |
 
 ## TASK 一个空框，三种来历
 
