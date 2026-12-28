@@ -34,8 +34,11 @@ pub enum PluginEvent {
     Prepared(Result<(Box<plinth_plugin::Change>, String), String>),
     /// 单次确认后提交暂存的副本。
     Approved(Box<plinth_plugin::Change>),
-    /// 文件系统操作完成。
-    Finished(Result<String, String>),
+    /// 文件系统操作完成。只有新装时才携带待启用的扩展 ID 和版本。
+    Finished {
+        result: Result<String, String>,
+        installed: Option<(String, String)>,
+    },
 }
 
 impl From<PluginEvent> for UserEvent {
@@ -56,7 +59,9 @@ impl App {
             } => self.finish_catalog_with(request_id, interactive, result),
             PluginEvent::Prepared(result) => self.review_plugin_change(result),
             PluginEvent::Approved(change) => self.apply_plugin_change(*change),
-            PluginEvent::Finished(result) => self.finish_plugin_change(result),
+            PluginEvent::Finished { result, installed } => {
+                self.finish_plugin_change(result, installed)
+            }
         }
     }
 }
@@ -64,7 +69,6 @@ impl App {
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
-    auto_enable_id: Option<String>,
     #[cfg(test)]
     defer_completion: Option<mpsc::Sender<UserEvent>>,
     browser: catalog::Browser,

@@ -25,6 +25,7 @@ impl ExtensionRegistry {
                 dirs.push(path);
             }
         }
+        // 语言匹配和最终登记都使用这一顺序。
         dirs.sort();
         self.backups = plinth_plugin::backups(root);
 
@@ -45,7 +46,7 @@ impl ExtensionRegistry {
                 Ok(p)
             });
             if let Ok(p) = &scanned
-                && self.enabled_resource(&folder_id)
+                && self.state.is_enabled(&folder_id)
             {
                 for (loc, _coverage) in p.localizations_for(&folder_id) {
                     self.collect_language(&folder_id, loc.clone());

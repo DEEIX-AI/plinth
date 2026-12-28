@@ -48,6 +48,7 @@ plugin-directory-mismatch = The plugin folder must be named { $id }.
 plugin-no-supported-assets = This plugin has no assets supported by this version of Plinth.
 
 plugin-state-save-failed = Extension settings changed or could not be saved. Settings have been reloaded. Review them and try again.
+plugin-state-read-failed = Couldn’t read extension settings. Extension loading is paused. The original file is unchanged.
 
 plugin-install = Install
 plugin-update = Update
@@ -82,6 +83,8 @@ plugin-resource-hint = This package provides resources only. It cannot launch pr
 plugin-change-error = Couldn’t complete the extension operation
 plugin-removed = Removed { $id } and kept a local backup
 plugin-installed = Installed { $id }
+plugin-installed-disabled = Installed { $id } and kept it disabled
+plugin-install-enable-failed = Installed { $id } but couldn’t save its enabled state. Check extension settings and enable it manually.
 plugin-removed-note = Removed · Available to reinstall from a local backup
 plugin-off-detail = Enable extensions to open the extensions folder, install or reload extensions.
 

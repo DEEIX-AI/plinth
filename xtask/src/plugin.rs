@@ -80,13 +80,14 @@ fn new(dir: &Path, id: &str) -> Result<()> {
 
 fn summary(p: &Package) -> Value {
     let m = &p.manifest;
+    let issue = p.check_resources().err();
     json!({
         "id": m.id,
         "name": m.name,
         "version": m.version,
         "compatible": p.supported(),
-        "canActivate": p.can_activate(),
-        "resourceIssue": p.check_resources().err(),
+        "canActivate": issue.is_none(),
+        "resourceIssue": issue,
         "themes": p.themes.iter().map(|t| json!({"id": t.meta.id, "name": t.meta.name})).collect::<Vec<_>>(),
         "styleOverlays": p.style_overlays.len(),
         "localizations": p.localizations.iter().map(|(l, c)| json!({"locale": l.locale, "name": l.name, "translated": c.translated, "total": c.total, "unknown": c.unknown})).collect::<Vec<_>>(),
@@ -150,6 +151,19 @@ fn list() -> Result<Value> {
     Ok(json!({"directory": dir, "plugins": rows}))
 }
 
+fn enable_after_install(id: &str) -> Result<bool> {
+    let (path, prior) = state()?;
+    let mut next = prior.clone();
+    if next.enable_on_install(id)
+        && !plugin::state::save_state(&path, &prior, &next).map_err(CliError::io)?
+    {
+        return Err(CliError::conflict(
+            "extensions-state.json changed or is locked",
+        ));
+    }
+    Ok(next.is_enabled(id))
+}
+
 fn deploy(source: &str, id: Option<&str>) -> Result<Value> {
     let root = root()?;
     let path = Path::new(source);
@@ -160,13 +174,18 @@ fn deploy(source: &str, id: Option<&str>) -> Result<Value> {
         Ok(info)
     } else {
         let package = plugin::install(path, &root).map_err(invalid)?;
-        let (state_path, prior) = state()?;
-        let mut next = prior.clone();
-        if package.can_activate() && !next.enabled.contains_key(&package.manifest.id) {
-            next.set_enabled(&package.manifest.id, true);
-            let _ = plugin::state::save_state(&state_path, &prior, &next);
-        }
-        Ok(summary(&package))
+        let enabled = enable_after_install(&package.manifest.id).map_err(|mut error| {
+            error.message = format!(
+                "{} installed, but could not enable it: {}",
+                package.manifest.id, error.message
+            );
+            error.hint =
+                Some("请检查扩展设置后使用 cargo xtask plugin enable ID 启用，无需重新安装");
+            error
+        })?;
+        let mut info = summary(&package);
+        info["enabled"] = json!(enabled);
+        Ok(info)
     }
 }
 

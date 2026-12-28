@@ -135,7 +135,7 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
     run(&["pack", "paper", "paper.zip"], true);
     run(&["pack", "paper", "paper.zip"], false);
-    run(&["install", "paper.zip"], true);
+    assert_eq!(run(&["install", "paper.zip"], true)["enabled"], true);
     run(&["install", "paper"], false);
     let list = run(&["list"], true);
     assert_eq!(list["plugins"][0]["iconThemes"][0], "example.paper:paper");
@@ -143,6 +143,9 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     run(&["disable", "example.paper"], true);
     assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
     run(&["update", "example.paper", "paper.zip"], true);
+    assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
+    run(&["remove", "example.paper"], true);
+    assert_eq!(run(&["install", "paper.zip"], true)["enabled"], false);
     assert_eq!(run(&["list"], true)["plugins"][0]["enabled"], false);
     run(&["enable", "example.paper"], true);
     let state_file = Path::new(list["directory"].as_str().unwrap())
@@ -162,6 +165,49 @@ fn plugin_scaffold_check_install_list_and_remove_in_isolated_home() {
     );
     assert_eq!(run(&["list"], true)["plugins"], serde_json::json!([]));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn plugin_install_reports_partial_success_without_overwriting_locked_or_broken_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        isolated_xtask(dir.path())
+            .current_dir(dir.path())
+            .args(["plugin", "--json"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let config = dir.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let state = config.join("extensions-state.json");
+    for (id, original, exit) in [
+        ("test.locked", r#"{"enabled":{"other.pack":false}}"#, 4),
+        ("test.broken", "invalid", 1),
+    ] {
+        std::fs::write(&state, original).unwrap();
+        assert!(run(&["new", id, "--id", id]).status.success());
+        let _lock = (exit == 4).then(|| {
+            plinth_config::WorkspaceLayout::acquire_lock_at(&state.with_extension("json.lock"))
+                .unwrap()
+        });
+        let out = run(&["install", id]);
+        assert_eq!(out.status.code(), Some(exit), "{out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains(id) && message.contains("installed") && message.contains("enable"),
+            "{message}"
+        );
+        assert!(
+            config
+                .join("extensions")
+                .join(id)
+                .join("plugin.json")
+                .is_file()
+        );
+        assert_eq!(std::fs::read_to_string(&state).unwrap(), original);
+    }
 }
 
 #[test]

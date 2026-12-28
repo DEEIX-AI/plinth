@@ -49,9 +49,18 @@ impl ExtensionsState {
         serde_json::to_string_pretty(self)
     }
 
-    /// 判断资源扩展当前是否启用；未记录时默认启用。
+    /// 只有已明确启用的资源扩展才可加载。仅扫描到文件不算用户已确认安装。
     pub fn is_enabled(&self, id: &str) -> bool {
-        self.enabled.get(id).copied().unwrap_or(true)
+        self.enabled.get(id) == Some(&true)
+    }
+
+    /// 确认安装资源包后，首次记录为启用。重装保留原选择，返回是否需要保存。
+    pub fn enable_on_install(&mut self, id: &str) -> bool {
+        if self.enabled.contains_key(id) {
+            return false;
+        }
+        self.set_enabled(id, true);
+        true
     }
 
     /// 设置扩展启停状态。

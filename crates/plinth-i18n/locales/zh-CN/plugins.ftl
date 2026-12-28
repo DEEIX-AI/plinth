@@ -48,6 +48,7 @@ plugin-directory-mismatch = 插件文件夹必须命名为 { $id }。
 plugin-no-supported-assets = 此插件不含当前 Plinth 支持的资源。
 
 plugin-state-save-failed = 扩展设置已变更或无法写入。已重新加载，请检查后重试。
+plugin-state-read-failed = 无法读取扩展设置。已暂停加载扩展，原文件保持不变。
 
 plugin-install = 安装
 plugin-update = 更新
@@ -82,6 +83,8 @@ plugin-resource-hint = 仅提供资源，无需启动本机程序。已停用的
 plugin-change-error = 未能完成扩展操作
 plugin-removed = 已移除 { $id }，本机备份已保留
 plugin-installed = 已安装 { $id }
+plugin-installed-disabled = 已安装 { $id }，并保留停用设置
+plugin-install-enable-failed = 已安装 { $id }，但无法保存启用状态。请检查扩展设置后手动启用。
 plugin-removed-note = 已移除 · 可从本机备份重新安装
 plugin-off-detail = 启用后可打开扩展目录、安装或重新加载扩展。
 

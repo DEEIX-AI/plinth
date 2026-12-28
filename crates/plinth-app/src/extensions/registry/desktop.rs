@@ -2,6 +2,8 @@
 
 mod contributions;
 mod scan;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 
@@ -47,11 +49,16 @@ impl ExtensionRegistry {
         self._watcher = watch(root, proxy.clone());
     }
 
-    /// 从磁盘读取 `extensions-state.json`。
+    fn read_state() -> std::io::Result<plinth_ext::ExtensionsState> {
+        let Some(path) = plinth_config::files::extensions_state_path() else {
+            return Ok(Default::default());
+        };
+        plinth_plugin::state::read_state(&path)
+    }
+
+    /// 语言包安装只需当前选择的快照，保存时仍会复核原文件。
     pub(crate) fn saved_state() -> plinth_ext::ExtensionsState {
-        plinth_config::files::extensions_state_path()
-            .and_then(|path| plinth_plugin::state::read_state(&path).ok())
-            .unwrap_or_default()
+        Self::read_state().unwrap_or_default()
     }
 
     /// 仅用当前窗口实际读过的快照提交更改，不能用旧窗口覆盖新配置。
@@ -74,7 +81,10 @@ impl ExtensionRegistry {
 
     /// 先读取资源，再选定宿主语言，最后解析清单标题并注册资源。每次刷新只扫描一次目录。
     pub(crate) fn reload(&mut self, choice: plinth_i18n::LocaleChoice) -> Result<(), String> {
-        self.state = Self::saved_state();
+        // 读取失败时仍列出已安装的扩展，但不能沿用上一次加载的启用状态。
+        let state = Self::read_state();
+        let unreadable = state.is_err();
+        self.state = state.unwrap_or_default();
         let pending = if let Some(root) = self.effective_dir() {
             self.scan_assets(&root)
         } else {
@@ -84,6 +94,9 @@ impl ExtensionRegistry {
         self.match_system_language(choice);
         let result = self.apply_language();
         self.register_plugins(pending);
+        if unreadable {
+            return Err(plinth_i18n::t!("plugin-state-read-failed").to_owned());
+        }
         result
     }
 
@@ -104,11 +117,7 @@ impl ExtensionRegistry {
         Ok(())
     }
 
-    pub(super) fn enabled_resource(&self, id: &str) -> bool {
-        self.state.enabled.get(id) == Some(&true)
-    }
-
-    #[cfg(all(test, unix, feature = "experimental-modules"))]
+    #[cfg(test)]
     pub(crate) fn scan_dir(&mut self, root: &Path) {
         let pending = self.scan_assets(root);
         self.register_plugins(pending);

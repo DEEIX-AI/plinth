@@ -364,34 +364,67 @@ impl App {
             return;
         }
         let preview = change.preview();
-        let id = preview.id.clone();
-        let auto_enable = preview.from.is_none() && preview.to.is_some();
-        self.plugin_runs.auto_enable_id = auto_enable.then(|| id.clone());
+        let installed = match (&preview.from, &preview.to) {
+            (None, Some(version)) => Some((preview.id.clone(), version.clone())),
+            _ => None,
+        };
         let message = if preview.to.is_none() {
-            t!("plugin-removed", id = id.as_str())
+            t!("plugin-removed", id = preview.id.as_str())
         } else {
-            t!("plugin-installed", id = id.as_str())
+            t!("plugin-installed", id = preview.id.as_str())
         };
         self.plugin_worker(move || {
-            super::PluginEvent::Finished(change.apply().map(|_| message)).into()
+            super::PluginEvent::Finished {
+                result: change.apply().map(|_| message),
+                installed,
+            }
+            .into()
         });
     }
 
-    pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {
+    pub(super) fn finish_plugin_change(
+        &mut self,
+        result: Result<String, String>,
+        installed: Option<(String, String)>,
+    ) {
         self.plugin_runs.transferring = false;
-        let auto_enable_id = self.plugin_runs.auto_enable_id.take();
         self.sync_extensions();
-        match result {
-            Ok(message) => {
-                if let Some(id) = auto_enable_id
-                    && self.edit_extension_state(|state| state.set_enabled(&id, true))
-                {
-                    self.sync_extensions();
-                    self.catalog_layout_changed();
-                }
-                self.flash_done(message);
+        let message = match result {
+            Ok(message) => message,
+            Err(e) => return self.package_error(&e),
+        };
+        let Some((id, version)) = installed else {
+            return self.flash_done(message);
+        };
+        if !self.extensions_enabled() {
+            return;
+        }
+        // 安装完成事件可能晚于其他窗口的移除、更新或停用操作。
+        if !self
+            .extensions
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && entry.version == version && entry.is_valid())
+        {
+            return self.package_error(&t!("plugin-review-stale", id = id.as_str()));
+        }
+        if !self.extensions.state.enabled.contains_key(&id) {
+            if !self.edit_extension_state(|state| {
+                state.enable_on_install(&id);
+            }) {
+                self.notify(
+                    crate::app::NoticeKind::Error,
+                    t!("plugin-install-enable-failed", id = id.as_str()),
+                );
+                return;
             }
-            Err(e) => self.package_error(&e),
+            self.sync_extensions();
+            self.catalog_layout_changed();
+        }
+        if self.extensions.state.is_enabled(&id) {
+            self.flash_done(message);
+        } else {
+            self.flash_done(t!("plugin-installed-disabled", id = id.as_str()));
         }
     }
 }

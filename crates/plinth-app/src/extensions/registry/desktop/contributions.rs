@@ -8,7 +8,6 @@ impl ExtensionRegistry {
         for item in pending {
             self.collect_plugin(item);
         }
-        self.entries.sort_by(|a, b| a.dir.cmp(&b.dir));
     }
 
     fn collect_plugin(
@@ -69,8 +68,7 @@ impl ExtensionRegistry {
                     )
                     .find(|rel| plinth_ext::validate::resolve_safe_file(&entry.dir, rel).is_ok())
                     .map(str::to_owned);
-                let has_assets = package.has_assets();
-                let enabled = package.enabled(&self.state) && self.enabled_resource(&entry.id);
+                // 扫描时已校验整包准入，登记前还需确认目录与清单身份一致。
                 let manifest = &package.manifest;
                 describe(&mut entry, &package);
                 if manifest.id != entry.id {
@@ -78,11 +76,7 @@ impl ExtensionRegistry {
                         "plugin-directory-mismatch",
                         id = manifest.id.as_str()
                     ));
-                } else if !has_assets {
-                    entry
-                        .errors
-                        .push(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
-                } else if enabled {
+                } else if self.state.is_enabled(&entry.id) {
                     entry.contributed_themes =
                         package.themes.iter().map(|t| t.meta.id.clone()).collect();
                     entry.contributed_icons =
@@ -107,7 +101,7 @@ fn describe(entry: &mut ExtensionEntry, package: &Package) {
     let manifest = &package.manifest;
     entry.name = manifest.name.clone();
     entry.description = manifest.description.clone();
-    if entry.description.is_empty() && package.has_assets() {
+    if entry.description.is_empty() {
         let mut resources = Vec::new();
         if !package.icons.is_empty() {
             resources.push(plinth_i18n::t!("plugin-asset-icons"));
