@@ -30,7 +30,7 @@ pub(crate) fn font_menu_button(control: Rect) -> Rect {
 
 /// 返回搜索框右侧的清除（`×`）按钮位置，距右边界 `right_edge` 左侧 4 逻辑像素居中。
 pub(crate) fn search_clear_button(search: Rect, right_edge: f32) -> Rect {
-    const SIZE: f32 = 20.0;
+    const SIZE: f32 = 22.0;
     Rect::new(
         (right_edge - 4.0 - SIZE).max(search.x),
         search.y + (search.h - SIZE) / 2.0,
@@ -216,8 +216,13 @@ pub(super) fn control_rect(
         }
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
     };
-    // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
-    let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
+    // 长操作按钮可换到说明下方，避免截断上传或清理动作。
+    let reserve = if control == SettingControl::Button {
+        0.0
+    } else {
+        80.0
+    };
+    let w = w.min((row.w - SETTINGS_INSET * 2.0 - reserve).max(0.0));
     // 无边框的纯文本链接和版本号的悬停底色向右多出 `SETTINGS_GLYPH_PAD`，使可见文字右缘与分隔线对齐；
     // 其余带边框控件右缘直接对齐 `row.right() - SETTINGS_INSET`。
     let pad = match control {

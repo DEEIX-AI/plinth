@@ -167,12 +167,19 @@ impl App {
         }
         self.prepare_settings_subpage(entry);
         let return_scroll = self.settings.scroll;
+        let selected = match entry {
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Desktop(crate::layout::DesktopSetting::RecoveryCopies) => {
+                Setting::Desktop(crate::layout::DesktopSetting::FileRecoveryFolder)
+            }
+            _ => entry,
+        };
         self.enter_settings_subpage(
             ActiveSubpage::Detail {
                 entry,
                 return_scroll,
             },
-            entry,
+            selected,
         );
     }
 

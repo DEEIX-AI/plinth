@@ -964,7 +964,51 @@ impl Setting {
         )
     }
 
+    pub(super) fn requires_full_description(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(
+            self,
+            Self::Desktop(
+                DesktopSetting::RecoveryCopies
+                    | DesktopSetting::CleanRecoveryCopies
+                    | DesktopSetting::DiscardedDraftsFolder
+                    | DesktopSetting::TestImageUpload
+                    | DesktopSetting::SyncAddFolder
+            )
+        ) {
+            return true;
+        }
+        matches!(
+            self,
+            Self::MarkdownStrictMode
+                | Self::TrashDestination
+                | Self::ImageUploads
+                | Self::ImageLocalizeRemote
+                | Self::CopyDiagnostics
+        )
+    }
+
+    pub(crate) fn opens_folder(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(
+            self,
+            Self::Desktop(
+                DesktopSetting::FileRecoveryFolder
+                    | DesktopSetting::SyncRecoveryFolder
+                    | DesktopSetting::DiscardedDraftsFolder
+                    | DesktopSetting::ThemesDirectory
+            ) | Self::OpenTemplatesFolder
+        ) {
+            return true;
+        }
+        matches!(self, Self::OpenLogsDirectory | Self::ExtensionsDirectory)
+    }
+
     pub(crate) fn opens_detail_subpage(self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self == Self::Desktop(DesktopSetting::RecoveryCopies) {
+            return true;
+        }
         self.opens_image_subpage()
             || matches!(
                 self,

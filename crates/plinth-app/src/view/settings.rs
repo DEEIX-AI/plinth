@@ -444,21 +444,6 @@ fn draw_header(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let enabled = !app.plugin_transfer_active();
-        if let Some(rect) = layout.ext_install {
-            hits.merge(widgets::button_sized(
-                app,
-                frame,
-                rect,
-                widgets::ButtonStyle {
-                    label: t!("plugin-choose-install"),
-                    font_size: app.fonts.ui_small,
-                    role: ButtonRole::Normal,
-                    enabled,
-                    action: Some(SettingsPart::Plugin(crate::layout::PluginAction::Install)),
-                },
-                header,
-            ));
-        }
         if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
             if hovered {
@@ -755,7 +740,25 @@ fn draw_row(
         Setting::ThemeGroup { index, .. } => app.theme_group_title(index),
         other => other.label(),
     };
-    let label = widgets::truncate_medium_end(frame, title_text, app.fonts.ui, max_label_width);
+    let (title_x, title_width) = if row.setting.opens_folder() {
+        let line = if row.text.h >= SETTINGS_ROW_TALL {
+            two_lines(row.text).0
+        } else {
+            row.text
+        };
+        icons::ui(
+            frame,
+            icons::UiIcon::FolderOpen,
+            (x + 7.0, center(line).1),
+            14.0,
+            label_color,
+            clip,
+        );
+        (x + 20.0, (max_label_width - 20.0).max(0.0))
+    } else {
+        (x, max_label_width)
+    };
+    let label = widgets::truncate_medium_end(frame, title_text, app.fonts.ui, title_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -765,7 +768,7 @@ fn draw_row(
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.text);
-            let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, title_x, top, &label, label_color, clip);
             if let Some(error) = error {
                 let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
@@ -777,7 +780,8 @@ fn draw_row(
             draw_row_description(app, frame, row.setting, bottom, clip);
         }
         _ => {
-            let end = widgets::ui_text_medium(frame, app, x, row.text, &label, label_color, clip);
+            let end =
+                widgets::ui_text_medium(frame, app, title_x, row.text, &label, label_color, clip);
             if let Some(error) = error {
                 let right_edge = row.control.x - 12.0;
                 let room = (right_edge - end - 16.0).max(0.0);

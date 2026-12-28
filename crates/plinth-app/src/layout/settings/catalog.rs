@@ -339,6 +339,8 @@ pub enum DesktopSetting {
     InstallTheme,
     /// Open the discarded-drafts recovery folder.
     DiscardedDraftsFolder,
+    /// Inspect recoverable copies before choosing a folder or reviewing cleanup.
+    RecoveryCopies,
     /// Open the local file recovery folder.
     FileRecoveryFolder,
     /// Open the local sync recovery folder.
@@ -845,6 +847,18 @@ impl Setting {
                     "theme builder",
                     "customize online",
                 ],
+                DesktopSetting::RecoveryCopies => &[
+                    "文件恢复副本",
+                    "同步恢复副本",
+                    "清理旧恢复副本",
+                    "查看旧副本",
+                    "本地版本历史",
+                    "file recovery copies",
+                    "sync recovery copies",
+                    "clean up recovery copies",
+                    "local history",
+                    "review copies",
+                ],
                 DesktopSetting::DiscardedDraftsFolder => &["恢复草稿", "不保存", "recover drafts"],
                 DesktopSetting::InstallTheme => {
                     &["导入主题", "import theme", "主题定制", "customize themes"]
@@ -933,6 +947,11 @@ impl Setting {
                 (Setting::StatusBarSettings, SettingsPage::Interface),
                 (Setting::MotionSettings, SettingsPage::Interface),
                 (Setting::AdvancedSettings, SettingsPage::General),
+                #[cfg(not(target_arch = "wasm32"))]
+                (
+                    Setting::Desktop(DesktopSetting::RecoveryCopies),
+                    SettingsPage::Files,
+                ),
                 (Setting::ImageLocation, SettingsPage::Images),
                 (Setting::ImageDetails, SettingsPage::Images),
                 (Setting::ImageUploads, SettingsPage::Images),

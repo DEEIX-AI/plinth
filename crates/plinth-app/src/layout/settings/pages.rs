@@ -210,13 +210,21 @@ impl SettingsPage {
                         Setting::ImageDetails,
                     ],
                 ),
-                group(t!("settings-section-remote-images"), {
-                    let mut items = vec![Setting::RemoteImages, Setting::ImageLocalizeRemote];
-                    if Setting::upload_switch().is_some() {
-                        items.push(Setting::ImageUploads);
-                    }
-                    items
-                }),
+                group(
+                    t!("settings-section-remote-images"),
+                    vec![Setting::RemoteImages],
+                ),
+                group(
+                    t!("settings-section-download-images"),
+                    vec![Setting::ImageLocalizeRemote],
+                ),
+                group(
+                    t!("settings-section-upload-images"),
+                    Setting::upload_switch()
+                        .map(|_| Setting::ImageUploads)
+                        .into_iter()
+                        .collect(),
+                ),
             ],
             SettingsPage::Workspaces => workspaces_sections(macos),
             SettingsPage::ImportExport => self.import_export_sections(),
@@ -287,18 +295,24 @@ impl SettingsPage {
                 items
             }),
             group(
-                t!("settings-section-export-pdf-image"),
+                t!("settings-section-export-pdf"),
                 vec![
                     Setting::ExportPdfPageSize,
                     Setting::ExportPdfOutline,
                     Setting::ExportPdfHeaderFooter,
-                    Setting::ExportImageScale,
                 ],
             ),
             group(
-                t!("settings-section-export-html-md"),
+                t!("settings-section-export-png"),
+                vec![Setting::ExportImageScale],
+            ),
+            group(
+                t!("settings-section-export-html"),
+                vec![Setting::ExportHtmlInlineAssets],
+            ),
+            group(
+                t!("settings-section-export-md"),
                 vec![
-                    Setting::ExportHtmlInlineAssets,
                     Setting::ExportMarkdownFrontMatter,
                     Setting::ExportMarkdownWikilinks,
                 ],
@@ -338,9 +352,9 @@ fn general_sections(macos: bool) -> Vec<Section> {
                 Setting::CheckUpdates,
                 Setting::UpdateChannel,
                 Setting::Updates,
-                Setting::NetworkProxy,
             ],
         ),
+        group(t!("settings-section-network"), vec![Setting::NetworkProxy]),
     ];
 
     if let Some(os) = desktop::os_section(macos) {
@@ -567,12 +581,11 @@ fn markdown_sections() -> Vec<Section> {
 }
 
 fn files_sections() -> Vec<Section> {
-    let mut save_restore = vec![
+    let save_restore = vec![
         Setting::AutoSave,
         Setting::SaveOnSwitch,
         Setting::FileSwitch(FileSwitch::HotExit),
     ];
-    save_restore.extend(desktop::files_recovery_items());
     let template_items = vec![
         Setting::TemplatesFolder,
         Setting::TemplateDateFormat,
@@ -582,6 +595,11 @@ fn files_sections() -> Vec<Section> {
     ];
     vec![
         group(t!("settings-section-save-restore"), save_restore),
+        #[cfg(not(target_arch = "wasm32"))]
+        group(
+            t!("settings-section-recovery"),
+            desktop::files_recovery_items(),
+        ),
         group(
             t!("settings-section-new-files"),
             vec![
@@ -660,6 +678,20 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
     match entry {
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::Desktop(DesktopSetting::RecoveryCopies) => vec![
+            group(
+                None,
+                vec![
+                    Setting::Desktop(DesktopSetting::FileRecoveryFolder),
+                    Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
+                ],
+            ),
+            group(
+                None,
+                vec![Setting::Desktop(DesktopSetting::CleanRecoveryCopies)],
+            ),
+        ],
         Setting::StatusBarSettings => vec![group(
             t!("settings-section-status-bar"),
             vec![
@@ -744,18 +776,24 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ],
             ),
             group(
-                t!("settings-section-export-pdf-image"),
+                t!("settings-section-export-pdf"),
                 vec![
                     Setting::ExportSubpagePdfPageSize,
                     Setting::ExportSubpagePdfOutline,
                     Setting::ExportSubpagePdfHeaderFooter,
-                    Setting::ExportSubpageImageScale,
                 ],
             ),
             group(
-                t!("settings-section-export-html-md"),
+                t!("settings-section-export-png"),
+                vec![Setting::ExportSubpageImageScale],
+            ),
+            group(
+                t!("settings-section-export-html"),
+                vec![Setting::ExportSubpageHtmlInlineAssets],
+            ),
+            group(
+                t!("settings-section-export-md"),
                 vec![
-                    Setting::ExportSubpageHtmlInlineAssets,
                     Setting::ExportSubpageMarkdownFrontMatter,
                     Setting::ExportSubpageMarkdownWikilinks,
                 ],
@@ -1076,9 +1114,7 @@ mod desktop {
     pub(super) fn files_recovery_items() -> Vec<Setting> {
         vec![
             Setting::Desktop(DesktopSetting::DiscardedDraftsFolder),
-            Setting::Desktop(DesktopSetting::FileRecoveryFolder),
-            Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
-            Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
+            Setting::Desktop(DesktopSetting::RecoveryCopies),
         ]
     }
 
@@ -1155,10 +1191,6 @@ mod desktop {
     }
 
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
-
-    pub(super) fn files_recovery_items() -> Vec<Setting> {
-        Vec::new()
-    }
 
     pub(super) fn workspace_folder_items(_macos: bool) -> Vec<Setting> {
         Vec::new()
