@@ -1228,11 +1228,11 @@ settings-copy-as-markdown-desc = 复制正文时保留原始 Markdown 标记
 settings-paste-html-as-markdown = 粘贴自动转 Markdown
 settings-paste-html-as-markdown-desc = 粘贴网页或富文本时自动转为 Markdown 语法
 settings-spell-check = 英文拼写检查
-settings-spell-check-desc = 标注疑似英文拼写错误，自动跳过中文、代码和链接
+settings-spell-check-desc = 离线检查美式英语。标线不会修改原文。
 settings-spell-auto-correct = 自动更正拼写
-settings-spell-auto-correct-desc = 输入英文单词时按词典自动更正常见拼写错误，可单步撤销
+settings-spell-auto-correct-desc = 输入时更正常见拼写错误，独立于拼写检查，可单步撤销。
 settings-spell-dict = 自定义词典
-settings-spell-dict-desc = 始终视为正确拼写的词汇，用逗号分隔
+settings-spell-dict-desc = 右键点击标线词可加入词典。多个词用逗号分隔。
 settings-spell-dict-placeholder = 例如 Plinth, Typst, TOML
 
 settings-sidebar-density = 侧栏与大纲密度

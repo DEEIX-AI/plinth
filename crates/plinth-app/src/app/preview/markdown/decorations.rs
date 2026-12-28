@@ -245,33 +245,7 @@ impl App {
             self.preview.markdown.diag_deco_key = Some(key);
         }
 
-        // 4. 同步英文拼写检查波浪线层（`DecorationLayer::SpellCheck`）。
-        let spell_active = self.markdown_live() && self.config.markdown_spell_check == Some(true);
-        if spell_active {
-            use std::collections::hash_map::DefaultHasher;
-            use std::hash::{Hash, Hasher};
-            let mut h = DefaultHasher::new();
-            if let Some(dict) = &self.config.markdown_spell_check_dictionary {
-                dict.hash(&mut h);
-            }
-            let spell_color = color_bits(self.palette.error);
-            let spell_key = (doc_id, doc_rev, h.finish(), spell_color);
-            if self.preview.markdown.spell_deco_key != Some(spell_key)
-                && self.preview.markdown.spell_pending_key != Some(spell_key)
-                && let Some(rope) = self.editor.active().and_then(|d| d.text().rope()).cloned()
-            {
-                self.schedule_spell_scan(spell_key, rope);
-            }
-        } else {
-            self.preview.markdown.spell_pending_key = None;
-            self.preview.markdown.spell_rx = None;
-            if self.preview.markdown.spell_deco_key.take().is_some() {
-                self.preview
-                    .markdown
-                    .session
-                    .decorations
-                    .clear_layer(plinth_richtext::DecorationLayer::SpellCheck);
-            }
-        }
+        self.refresh_source_spell_issues(false);
+        self.sync_spell_layer(color_bits(self.palette.error));
     }
 }

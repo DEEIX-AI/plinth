@@ -87,7 +87,11 @@ pub fn protected_ranges(source: &str) -> Vec<Range<usize>> {
     merge_ranges(ranges)
 }
 
-fn scan_reference_def(source: &str, line_start: usize, line: &str) -> Option<Range<usize>> {
+pub(crate) fn scan_reference_def(
+    source: &str,
+    line_start: usize,
+    line: &str,
+) -> Option<Range<usize>> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 || !trimmed.starts_with('[') {
         return None;
@@ -97,7 +101,7 @@ fn scan_reference_def(source: &str, line_start: usize, line: &str) -> Option<Ran
     Some(offset..(line_start + line.len()).min(source.len()))
 }
 
-fn scan_inline_protected(
+pub(crate) fn scan_inline_protected(
     source: &str,
     line_start: usize,
     line_end: usize,
@@ -241,7 +245,7 @@ fn scan_inline_protected(
     }
 }
 
-fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(crate) fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.sort_by_key(|r| (r.start, r.end));
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
     for r in ranges {

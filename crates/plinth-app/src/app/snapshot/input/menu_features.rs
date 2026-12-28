@@ -258,3 +258,70 @@ fn source_spell_check_context_menu_and_auto_correct_work_end_to_end() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn spell_check_and_correction_are_independent() {
+    let dir = sample_folder("spell-switches");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "").unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Source);
+    app.focus = Focus::Editor;
+    for check in [false, true] {
+        for correct in [false, true] {
+            app.config.markdown_spell_check = Some(check);
+            app.config.markdown_spell_auto_correct = Some(correct);
+            app.run(Command::SelectAll);
+            app.run(Command::Insert(String::new()));
+            press_text(&mut app, "teh ");
+            app.refresh_source_spell_issues(false);
+            assert_eq!(doc_text(&app), if correct { "the " } else { "teh " });
+            assert_eq!(app.spell_ready(), check);
+            assert_eq!(
+                app.active_spell_issue_count(),
+                usize::from(check && !correct)
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn spell_delayed_reply_cannot_follow_a_closed_document() {
+    let dir = sample_folder("spell-delayed");
+    let path = dir.join("original.md");
+    std::fs::write(&path, "speling.").unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Source);
+    app.check_spelling_now();
+    let original = app.editor.active().unwrap().id;
+    let menu = app.spell_menu(0..7, "speling".into()).unwrap();
+    app.source_spell.delay_result();
+    for n in 0..20 {
+        let next = dir.join(format!("note-{n}.md"));
+        std::fs::write(&next, if n == 19 { "speling." } else { "Hello." }).unwrap();
+        assert!(app.open_file(&next, false));
+        app.refresh_source_spell_issues(false);
+        assert!(!app.spell_ready());
+    }
+    app.close_tabs(vec![original]);
+    app.poll_spell_scan();
+    assert!(app.spell_ready());
+    assert_eq!(
+        app.source_spell.previous_doc(),
+        Some(app.editor.active().unwrap().id)
+    );
+    app.replace_misspelled_word(&menu, "spelling");
+    assert_eq!(doc_text(&app), "speling.");
+    app.source_spell.delay_result();
+    app.run(Command::SelectAll);
+    app.run(Command::Insert("spelling.".into()));
+    app.poll_spell_scan();
+    assert_eq!(app.active_spell_issue_count(), 0);
+    app.source_spell.delay_result();
+    app.config.markdown_spell_check = Some(false);
+    app.poll_spell_scan();
+    assert_eq!(app.source_spell.previous_doc(), None);
+    assert!(!app.spell_ready());
+    let _ = std::fs::remove_dir_all(dir);
+}

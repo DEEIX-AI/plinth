@@ -1232,11 +1232,11 @@ settings-copy-as-markdown-desc = Keep raw Markdown syntax when copying text
 settings-paste-html-as-markdown = Paste HTML as Markdown
 settings-paste-html-as-markdown-desc = Convert pasted web pages and rich text into Markdown
 settings-spell-check = English Spell Check
-settings-spell-check-desc = Underline misspelled English words; skips code, links, and CJK
+settings-spell-check-desc = Check American English offline. Underlining never changes your text.
 settings-spell-auto-correct = Auto-Correct Spelling
-settings-spell-auto-correct-desc = Automatically correct common English typos while typing (single-step undoable)
+settings-spell-auto-correct-desc = Correct common typos while typing, independently of spell check. Undo once to restore.
 settings-spell-dict = Custom Dictionary
-settings-spell-dict-desc = Words always accepted as valid, separated by commas
+settings-spell-dict-desc = Right-click an underlined word to add it. Separate words with commas.
 settings-spell-dict-placeholder = e.g. Plinth, Typst, TOML
 
 settings-sidebar-density = Sidebar & Outline Density

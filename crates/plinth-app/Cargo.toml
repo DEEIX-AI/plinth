@@ -42,6 +42,7 @@ roxmltree.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+spellbook = "=0.4.2"
 sha2.workspace = true
 getrandom.workspace = true
 base64ct = { version = "1.8", features = ["alloc"] }

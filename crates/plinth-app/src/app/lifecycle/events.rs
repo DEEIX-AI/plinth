@@ -844,6 +844,8 @@ impl App {
 
         earliest(&mut wake, self.changes_tick(now));
 
+        self.refresh_source_spell_issues(false);
+        earliest(&mut wake, self.spell_tick(now));
         earliest(&mut wake, self.sync_outline(now));
         earliest(&mut wake, self.outline_hover_tick(now));
 
