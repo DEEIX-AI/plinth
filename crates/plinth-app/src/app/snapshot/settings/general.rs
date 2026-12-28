@@ -63,6 +63,7 @@ fn about_shows_build_and_product_links_and_keeps_diagnostics_searchable() {
         app.open_settings_page(Some(SettingsPage::About));
         let layout = app.settings_layout();
         let about = layout.about_layout.as_ref().unwrap();
+        assert!(about.diagnostics_row.h >= 60.);
         assert_eq!(layout.max_scroll(), 0.0);
         assert_eq!(
             about
