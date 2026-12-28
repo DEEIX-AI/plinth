@@ -288,6 +288,7 @@ flowchart TD
 | 在字面代码、普通正文或两个无共同父项的列表项间检查 | 不能凭相同的空格数认定可合成一段。无效的原文位置也不能猜 | `a_literal_block_or_two_unrelated_items_make_no_internal_boundary` |
 | 标题、子项、表格、围栏、公式、HTML 和分隔线两侧分别删除 | 在引用和列表里都核对整篇原文。不能留下多余的引用符，也不能只删一格缩进 | `deleting_across_list_structures_does_not_fall_back_to_plain_erasure` |
 | 父项说明前退格，或从末个子项向前删，再输入 7、撤销和重做 | 第一次没有改字也没有换项，下一字仍在原来的位置。撤销只撤这次输入 | `a_parent_cannot_donate_its_description_to_its_last_child_by_deleting_the_gap` |
+| 混合空行、两种粘贴、方向键和退格 | 用 `--replay blocks` 从 20 个块交界开始，逐步比较不同渲染与解析时序的结果 | `generated_list_block_paths` |
 
 ## NEST 列表里按 Tab 与手改标记空格
 

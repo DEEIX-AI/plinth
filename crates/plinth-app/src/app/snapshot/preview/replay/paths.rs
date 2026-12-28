@@ -95,6 +95,47 @@ const UNICODE: &[(&str, &str)] = &[
     ("# 标题\n\n- 🏳️‍🌈\n  - 𠀋\n- 结尾", "𠀋"),
 ];
 
+// 从真实的块交界处开始。下标不依赖其他序列的长度，既有复现命令可以继续用。
+const BLOCKS: &[(&str, &str)] = &[
+    ("- 准备\n\n  # 标题\n\n  说明\n\n- 末", "标题"),
+    ("- 准备\n\n  # 标题\n\n   说明\n\n- 末", "标题\n\n   "),
+    ("> - 准备\n>\n>   # 标题\n>\n>   7\n>\n>   说明", "标题"),
+    (
+        "> - 准备\n>\n>   # 标题\n>\n>   7\n>\n>   说明",
+        "标题\n>\n>   ",
+    ),
+    ("- 父\n  - 子\n\n  说明\n- 后", "子"),
+    ("> - 父\n>   - 子\n>\n>   说明", "子\n>\n>   "),
+    ("- 父\n\n  - 子\n\n  说明\n- 后", "父"),
+    ("- 甲\n\n  标题\n  ---\n\n  说明", "甲"),
+    ("- 甲\n\n  ---\n\n  乙", "甲"),
+    ("> - 甲\n>\n>   ---\n>\n>   乙", "乙"),
+    ("- 甲\n\n  | 名称 |\n  | --- |\n  | 茶 |", "甲"),
+    ("> - 甲\n>\n>   | 名称 |\n>   | --- |\n>   | 茶 |", "茶"),
+    ("- 甲\n\n  ~~~rs\n  写作\n  ~~~\n\n  说明", "甲"),
+    ("- 甲\n\n  ~~~rs\n  写作\n  ~~~\n\n  说明", "~~~\n\n  "),
+    ("> 9. 甲\n>\n>    $$\n>    y\n>    $$\n>\n>    乙", "甲"),
+    ("- [ ] 甲\n\n  乙\n\n- [x] 末", "甲\n\n  "),
+    ("1. 甲\n\n\n   乙\n\n2. 末", "甲"),
+    ("> 10. 甲\n>\n>\n>     说明", "甲"),
+    ("> > 10) 甲\n> >\n> >      写作", "写"),
+    ("- 父\n  - 子\n\n    续段\n- 末", "续"),
+];
+
+const BLOCK_KEYS: &[Action] = &[
+    Key(K::Delete),
+    Key(K::Backspace),
+    Key(K::ArrowLeft),
+    Key(K::ArrowRight),
+    Key(K::Enter),
+    Clipboard("- 甲\n- 乙"),
+    Clipboard("一\n二\n\n三"),
+    PlainClipboard("一\n二"),
+    Clipboard("甲\n"),
+    Clipboard("# 标题"),
+    Clipboard("> 甲"),
+];
+
 const SELECTIONS: &[Action] = &[
     ExtendRight,
     ExtendUp,
@@ -128,6 +169,7 @@ enum Profile {
     View,
     Unicode,
     Ime,
+    Blocks,
 }
 
 impl Profile {
@@ -137,6 +179,7 @@ impl Profile {
             Self::View => "view ",
             Self::Unicode => "unicode ",
             Self::Ime => "ime ",
+            Self::Blocks => "blocks ",
         }
     }
 
@@ -144,6 +187,7 @@ impl Profile {
         let samples = match self {
             Self::Original | Self::View | Self::Ime => INITIAL,
             Self::Unicode => UNICODE,
+            Self::Blocks => BLOCKS,
         };
         let (text, anchor) = samples[index % samples.len()];
         if !matches!(self, Self::View) {
@@ -200,6 +244,7 @@ impl Profile {
             Self::Original => return KEYS[choice % KEYS.len()],
             Self::View | Self::Ime => &[][..],
             Self::Unicode => MULTILINGUAL,
+            Self::Blocks => BLOCK_KEYS,
         };
         let i = choice % (KEYS.len() + SELECTIONS.len() + extra.len());
         if i < KEYS.len() {
@@ -288,6 +333,7 @@ fn generated_edit_paths() {
         Some("view") => Profile::View,
         Some("unicode") => Profile::Unicode,
         Some("ime") => Profile::Ime,
+        Some("blocks") => Profile::Blocks,
         Some(other) => panic!("未知场景 {other}"),
     };
     assert!(parts.next().is_none() && (1..=512).contains(&keys) && count > 0);
@@ -316,5 +362,12 @@ fn generated_view_and_unicode_paths() {
 fn generated_composition_paths() {
     for i in 0..INITIAL.len() {
         trace(Profile::Ime, 233729, i, 21, false);
+    }
+}
+
+#[test]
+fn generated_list_block_paths() {
+    for i in 0..BLOCKS.len() {
+        trace(Profile::Blocks, 233729, i, 16, false);
     }
 }

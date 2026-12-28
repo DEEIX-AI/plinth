@@ -30,6 +30,7 @@ LIBS = {
                 mod paths {
                     #[test] fn generated_view_and_unicode_paths() {}
                     #[test] fn generated_composition_paths() {}
+                    #[test] fn generated_list_block_paths() {}
                     #[test] fn generated_edit_paths() {
                         if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
                             std::fs::write("ran-path", spec).unwrap();
@@ -469,7 +470,7 @@ class MarkdownCheckTests(unittest.TestCase):
             self.assertEqual((self.app / "ran-path").read_text(), f"233729 20 16 {count}")
             self.assertFalse((self.app / "ran-edit").exists())
 
-        for profile in ["view", "unicode", "ime"]:
+        for profile in ["view", "unicode", "ime", "blocks"]:
             for args, count in [((), 1), (("7",), 7)]:
                 result = self.check_script(source, "--replay", profile, "233729", "20", "16", *args)
                 self.assertEqual(result.returncode, 0, result.stdout)
