@@ -392,7 +392,7 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   const serialized = JSON.stringify(site);
   assert.doesNotMatch(serialized, /PLINTH_WEBSITE_PUSH_TOKEN|PLINTH_SITE_SYNC_TOKEN|cargo|build\.sh|git push/);
   const dispatch = notify.steps.at(-1);
-  assert.equal(dispatch.env.GH_TOKEN, "${{ secrets.PLINTH_SITE_DISPATCH_TOKEN }}");
+  assert.equal(dispatch.env.GH_TOKEN, "${{ steps.dispatch_token.outputs.token }}");
   assert.equal(dispatch.env.SOURCE_SHA, "${{ steps.resolve.outputs.sha }}");
 });
 
@@ -406,10 +406,10 @@ test("only verified stable releases dispatch official language packs", t => {
     "needs.verify.result == 'success'", "needs.promote.result == 'success'"]) {
     assert.ok(job.if.includes(condition), condition);
   }
-  assert.deepEqual(job.permissions, {});
+  assert.deepEqual(job.permissions, { "id-token": "write" });
   assert.equal(job.environment, "language-packs");
-  const [step] = job.steps;
-  assert.equal(step.env.GH_TOKEN, "${{ secrets.PLINTH_EXTENSIONS_DISPATCH_TOKEN }}");
+  const step = job.steps.at(-1);
+  assert.equal(step.env.GH_TOKEN, "${{ steps.dispatch_token.outputs.token }}");
   assert.equal(step.env.RELEASE_TAG, "${{ needs.prepare.outputs.release-tag }}");
   const run = (tag, token) => spawnSync("bash", ["-eu", "-c", 'gh() { echo "$@"; }\n' + step.run],
     { encoding: "utf8", env: { GH_TOKEN: token, RELEASE_TAG: tag, GITHUB_STEP_SUMMARY: "/dev/null" } });
@@ -423,6 +423,23 @@ test("only verified stable releases dispatch official language packs", t => {
   assert.equal(sent.stdout.trim(), "workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f release_tag=v0.1.3");
 });
 
+test("release App tokens use OIDC and limit each request to its target", t => {
+  const flows = workflows(t);
+  if (!flows) return;
+  for (const [job, repo] of [[flows["sync-website"].notify, "plinth-website"],
+    [flows.release["language-packs"], "plinth-extensions"]]) {
+    assert.equal(job.permissions["id-token"], "write");
+    const token = job.steps.at(-2);
+    assert.equal(token.id, "dispatch_token");
+    assert.match(token.uses, /^actions\/create-github-app-token@[a-f0-9]{40}$/);
+    assert.equal(token.if, "github.ref == 'refs/heads/main' && vars.PLINTH_RELEASE_APP_CLIENT_ID != ''");
+    assert.deepEqual(token.with, {
+      "client-id": "${{ vars.PLINTH_RELEASE_APP_CLIENT_ID }}", owner: "DEEIX-AI",
+      repositories: repo, "permission-actions": "write",
+    });
+  }
+});
+
 test("website dispatch needs a separate repository and skips without a token", t => {
   const flows = workflows(t);
   if (!flows) return;
@@ -430,24 +447,24 @@ test("website dispatch needs a separate repository and skips without a token", t
   const run = overrides => spawnSync("/bin/bash", ["-eo", "pipefail", "-c", `gh() { echo "gh $*"; }\n${step.run}`], {
     encoding: "utf8", env: {
       PATH: process.env.PATH, GITHUB_REPOSITORY: "org/source", GITHUB_STEP_SUMMARY: "/dev/null",
-      GH_TOKEN: "token", SITE_REPO: "org/site", RELEASE_TAG: "v0.1.0", SOURCE_SHA: "a".repeat(40), ...overrides,
+      GH_TOKEN: "token", SITE_REPO: "DEEIX-AI/plinth-website", RELEASE_TAG: "v0.1.0", SOURCE_SHA: "a".repeat(40), ...overrides,
     },
   });
   for (const unset of [{ GH_TOKEN: "" }, { SITE_REPO: "" }]) {
     const skipped = run(unset);
     assert.equal(skipped.status, 0, skipped.stderr);
-    assert.doesNotMatch(skipped.stdout, /gh api/);
-    assert.match(skipped.stdout, /daily sync/);
+    assert.doesNotMatch(skipped.stdout, /gh /);
+    assert.match(skipped.stdout, /hourly sync/);
   }
   for (const invalid of [{ SITE_REPO: "ORG/Source" }, { SITE_REPO: "org/site/extra" }, { SITE_REPO: "org/site\nx=y" }]) {
     const rejected = run(invalid);
     assert.notEqual(rejected.status, 0);
-    assert.doesNotMatch(rejected.stdout, /gh api/);
+    assert.doesNotMatch(rejected.stdout, /gh /);
   }
   const sent = run({});
   assert.equal(sent.status, 0, sent.stderr);
-  assert.match(sent.stdout, /gh api --method POST repos\/org\/site\/dispatches -f event_type=plinth-release/);
-  assert.match(sent.stdout, /client_payload\[tag\]=v0.1.0 -f client_payload\[sha\]=a{40}/);
+  assert.equal(sent.stdout.trim(),
+    "gh workflow run sync-plinth-release.yml --repo DEEIX-AI/plinth-website --ref main -f tag=v0.1.0 -f expected_sha=" + "a".repeat(40));
 });
 
 test("publication follows the source distribution policy and required PR checks have producers", t => {

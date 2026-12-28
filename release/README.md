@@ -111,7 +111,7 @@ Keep `main` protected against deletion and force pushes, and require the CI chec
 
 [Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Eligible prereleases can refresh the editor without moving `main`. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
 
-The separate run verifies the tag, source archive and active releases with tooling from protected `main`, then sends a `plinth-release` event with the tag and commit to the website repository. This repository holds no write access to the website. Without a dispatch token the run only verifies the release and the website picks it up on its daily sync.
+The separate run verifies the tag, source archive and active releases with tooling from protected `main`, then calls the website workflow with the tag and commit. The App can trigger Actions but cannot write repository contents. If the App is unconfigured, the hourly website check picks up the latest stable release.
 
 The website repository does the rest in its own **Sync Plinth release** workflow. It loads the same verification code from Plinth's protected `main`, rechecks the release and the public download routes, builds the browser editor from the release's source archive together with its site changes in `public/wasm/site-demo/`, and commits the result to its `main`. Each route must serve the expected size or redirect to the exact GitHub release asset.
 
@@ -176,7 +176,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 
 ## Release environments
 
-Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The promotion job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Configure the website dispatch token only in the website environment.
+Use protected GitHub Actions environments with branch and tag restrictions. Keep production credentials out of repository-level CI. The caller must pass the named signing secret to each reusable workflow. Its value comes from the job’s signing environment. Keep the early signer check even for artifact-only builds because a required input can still resolve to an empty string. The publisher writes release assets. The promotion job uses the repository token to report statuses and advance the branch without checking out code or reading signing credentials. Keep the dispatch App client ID in the two target environments.
 
 | Environment | Setting | Purpose |
 | --- | --- | --- |
@@ -184,15 +184,14 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. Give R2 Object Read & Write access only to the release bucket. Use the same destination for recovery. |
-| `language-packs` | Secret `PLINTH_EXTENSIONS_DISPATCH_TOKEN` | Optional for immediate sync. A fine-grained token limited to **Actions write** on `DEEIX-AI/plinth-extensions` for the Catalog workflow. |
-| `website` | Variable `PLINTH_SITE_REPO` | Set `owner/name` for the separate website repository. |
-| `website` | Secret `PLINTH_SITE_DISPATCH_TOKEN` | Optional. A fine-grained token for the website repository alone with **Contents: read and write**, which GitHub requires to send a repository dispatch. Without it the website syncs daily. |
+| `language-packs`, `website` | Variable `PLINTH_RELEASE_APP_CLIENT_ID` | Client ID of the organization’s private dispatch App. Without it, both repositories check hourly. |
+| `website` | Variable `PLINTH_SITE_REPO` | `DEEIX-AI/plinth-website` |
 
 ### Official language packs
 
 Starting with 0.1.3, prepare all translations in `DEEIX-AI/plinth-extensions` before releasing a stable desktop. Merge the catalog workflow there first. The release job dispatches Catalog after public verification and promotion to main. Drafts, prereleases and tag replays skip this step. No desktop version change is needed for a translation-only revision.
 
-For immediate sync, restrict the `language-packs` environment to protected `main` and any explicitly approved hotfix branch before adding its dispatch token. Without a token, the hourly Catalog check picks up the latest public stable release. Check the separate Catalog run and its generated index. It compares the public Fluent export from the published tag with the prepared translations. Changed messages require a translation update before retrying. A failed dispatch or Catalog run leaves the desktop release intact. After correcting the problem, retry for the same published tag, for example
+For immediate sync, restrict the `language-packs` environment to protected `main` for immediate dispatch. For release branches or without an App, the hourly Catalog check picks up the latest public stable release. Check the separate Catalog run and its generated index. It compares the public Fluent export from the published tag with the prepared translations. Changed messages require a translation update before retrying. A failed dispatch or Catalog run leaves the desktop release intact. After correcting the problem, retry for the same published tag, for example
 
 ```sh
 gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f release_tag=v0.1.3
@@ -202,7 +201,8 @@ gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f rele
 
 1. In the website repository, keep `.github/workflows/sync-plinth-release.yml` on `main` and allow Actions to push to `main`. It needs no secrets: it reads public Plinth data with its own token and pushes with `GITHUB_TOKEN`.
 2. In this repository, open the `website` environment (a release run creates it if missing). Under **Selected branches and tags**, allow exactly the branch `main` and no tags.
-3. Set `PLINTH_SITE_REPO` and, for immediate syncs, `PLINTH_SITE_DISPATCH_TOKEN` in that environment only. Remove the retired `PLINTH_WEBSITE_PUSH_TOKEN` and `PLINTH_SITE_SYNC_TOKEN` and revoke the tokens behind them.
+3. Install a private DEEIX-AI GitHub App only on `plinth-website` and `plinth-extensions` with Actions read/write and no webhook. Configure two [OIDC policies](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/creating-a-workload-federation-policy-for-a-github-app) for `DEEIX-AI/plinth`, branch `main`, event `workflow_dispatch`, one each for `release.yml` and `release-sync-website.yml`. GitHub currently offers this in public preview.
+4. Set the variables above after the website accepts `expected_sha`. Each job requests a token for one repository. A policy trusts the entire workflow and can authorize the full installation, so protect both workflow files. No App private key or personal token is needed. Verify the next stable release in both target repositories.
 
 Do **not** change shipped platform identifiers (`io.github.loosand.plinth`, `iCloud.io.github.loosand.plinth`, Windows MSI `UpgradeCode` `613AD7CC-CBDD-5750-8C4F-4BEA3E98D506`) or the pinned update keys without a coordinated migration plan.
 
