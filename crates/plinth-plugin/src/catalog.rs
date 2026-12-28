@@ -8,9 +8,13 @@ use semver::Version;
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
-/// The only online index used by the desktop client.
-pub const INDEX: &str =
+/// Original catalog URL, also identifies the unqualified v1 desktop cache.
+pub const EXTENSIONS_INDEX: &str =
     "https://raw.githubusercontent.com/DEEIX-AI/plinth-extensions/main/index.json";
+/// The only online index used by the desktop client.
+pub const INDEX: &str = EXTENSIONS_INDEX;
+/// Version checked on both fresh and cached catalogs.
+pub const INDEX_SCHEMA: u32 = 1;
 const OFFICIAL: &str = "DEEIX-AI/plinth-extensions";
 /// Bound network reads even if the server omits Content-Length.
 pub const INDEX_LIMIT: usize = 2 * 1024 * 1024;
@@ -92,7 +96,7 @@ fn parse_for(data: &[u8], host: &str) -> Result<Vec<Release>, String> {
     }
     let mut index: Index = serde_json::from_slice(data).map_err(|_| invalid())?;
     let mut ids = HashSet::new();
-    if index.schema != 1
+    if index.schema != INDEX_SCHEMA
         || index.extensions.len() > 1000
         || index
             .extensions
