@@ -761,7 +761,16 @@ impl App {
         &self,
         measure: &mut dyn FnMut(plinth_render::Faux, f32, &str) -> f32,
     ) -> SettingsLayout {
-        let sync_folders = self.sync_folder_items();
+        let page = self.settings.selected.page().unwrap_or_default();
+        // 搜索结果只显示匹配的设置项，不绘制工作区卡片。
+        let sync_folders = if cfg!(not(target_arch = "wasm32"))
+            && page == SettingsPage::Workspaces
+            && !self.settings_searching()
+        {
+            self.sync_folder_items()
+        } else {
+            Vec::new()
+        };
         let font_subpage = self.settings.font_subpage();
         let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
@@ -769,7 +778,6 @@ impl App {
         let font_subpage_title = font_subpage
             .and_then(|sub| sub.studio_slot)
             .map(|slot| theme_studio::font_slot_labels()[slot]);
-        let page = self.settings.selected.page().unwrap_or_default();
         let about_update_label = self.updates_supported().then(|| {
             self.settings_update_action()
                 .unwrap_or_else(|| t!("settings-check-now"))
