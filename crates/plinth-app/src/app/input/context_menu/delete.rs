@@ -32,6 +32,7 @@ impl From<DeleteEvent> for UserEvent {
 
 #[derive(Debug, Clone)]
 pub(crate) struct DeletePlan {
+    location: Option<DeleteLocation>,
     entries: Vec<DeleteEntry>,
     drafts: Vec<(DocumentId, u64, PathBuf)>,
     destination: TrashDestination,
@@ -108,6 +109,16 @@ impl DeleteVersion {
     }
 }
 
+// Capture paths before a watcher can remove the row. A flat row index can
+// point into the next directory by the time deletion completes.
+#[derive(Debug, Clone)]
+struct DeleteLocation {
+    root: PathBuf,
+    selection: Vec<PathBuf>,
+    candidates: Vec<PathBuf>,
+    scroll: f32,
+}
+
 impl DeletePlan {
     fn capture(mut self) -> Result<Self, (PathBuf, io::Error)> {
         for entry in &mut self.entries {
@@ -130,6 +141,7 @@ impl DeletePlan {
 
 #[derive(Debug)]
 pub(crate) struct TrashOutcome {
+    location: Option<DeleteLocation>,
     targets: Vec<(PathBuf, PathBuf)>,
     results: Vec<io::Result<()>>,
     destination: TrashDestination,
@@ -200,7 +212,35 @@ impl App {
             }
             destination = Permanent;
         }
+        let location = if self.focus == Focus::Tree {
+            let rows = workspace.rows();
+            let deleting: std::collections::HashSet<_> = entries.iter().map(|e| &e.path).collect();
+            let affected = |row: &plinth_editor::Entry| {
+                deleting.contains(&row.path) || row.chain().iter().any(|p| deleting.contains(p))
+            };
+            rows.iter().position(affected).map(|index| {
+                let parent = rows[index].parent;
+                let sibling = |row: &&plinth_editor::Entry| row.parent == parent && !affected(row);
+                let next = rows[index + 1..].iter().find(sibling);
+                let previous = rows[..index].iter().rev().find(sibling);
+                let candidates = [next, previous]
+                    .into_iter()
+                    .flatten()
+                    .map(|row| row.chain().first().unwrap_or(&row.path).clone())
+                    .chain(parent.map(|i| rows[i].path.clone()))
+                    .collect();
+                DeleteLocation {
+                    root: workspace.root.clone(),
+                    selection: workspace.selection(),
+                    candidates,
+                    scroll: self.panels.tree.scroll,
+                }
+            })
+        } else {
+            None
+        };
         Some(DeletePlan {
+            location,
             drafts: self.delete_drafts(),
             entries,
             destination,
@@ -411,6 +451,7 @@ impl App {
                 }
             }
             TrashOutcome {
+                location: plan.location,
                 targets,
                 results,
                 destination,
@@ -429,7 +470,12 @@ impl App {
 
     fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
         self.tasks.deleting = false;
-        self.entries_deleted(outcome.targets, outcome.results, outcome.destination);
+        self.entries_deleted(
+            outcome.targets,
+            outcome.results,
+            outcome.destination,
+            outcome.location,
+        );
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果。
@@ -438,6 +484,7 @@ impl App {
         paths: Vec<(PathBuf, PathBuf)>,
         results: Vec<std::io::Result<()>>,
         destination: TrashDestination,
+        location: Option<DeleteLocation>,
     ) {
         let total = paths.len();
         let mut deleted = Vec::new();
@@ -462,6 +509,18 @@ impl App {
             return;
         }
 
+        let location = location.filter(|loc| {
+            self.focus == Focus::Tree
+                && self.editor.workspace.as_ref().is_some_and(|ws| {
+                    let current = ws.selection();
+                    ws.root == loc.root
+                        && (current == loc.selection
+                            || (current.is_empty()
+                                && loc.selection.iter().all(|path| ws.row_of(path).is_none())))
+                        && self.panels.tree.scroll == loc.scroll
+                        && loc.selection.iter().any(|p| deleted_orig.contains(p))
+                })
+        });
         let reopen_home = self.writing_workspace()
             && self.editor.root().is_some()
             && self.editor.documents.iter().any(|d| {
@@ -499,13 +558,14 @@ impl App {
                     .iter()
                     .any(|(orig, canon)| pin.starts_with(orig) || pin.starts_with(canon))
             });
-            let was = ws.rows().iter().position(|e| {
-                deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
-            });
-            ws.refresh();
-            let count = ws.rows().len();
-            ws.select(was.filter(|_| count > 0).map(|i| i.min(count - 1)));
-            self.panels.tree.motion = None;
+            ws.refresh_paths(&deleted_orig);
+            if let Some(location) = location {
+                let next = location.candidates.iter().find_map(|path| ws.row_of(path));
+                ws.select(next);
+                self.focus = Focus::Tree;
+                self.panels.tree.scroll = location.scroll;
+                self.panels.tree.motion = None;
+            }
             self.clamp_tree_scroll();
         }
         if pruned_pins {
