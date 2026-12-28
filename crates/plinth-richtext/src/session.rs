@@ -372,12 +372,18 @@ impl<D: Copy + Eq> LiveState<D> {
         self.selection_reveal_lock = Some((doc, revision, at));
     }
 
+    /// 组字即将覆盖已有选区。沿用起选时的显隐判断和拖选范围，
+    /// 含当前没有展开标记的情况。新的指针手势仍从最新画面开始。
+    pub fn preserve_selection_reveal(&mut self, doc: D, revision: u64) {
+        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
+        self.selection_reveal_lock = Some((doc, revision, at));
+    }
+
     /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
     pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
         self.selection_reveal_lock = None;
         self.gesture_selection = None;
-        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
-        self.selection_reveal_lock = Some((doc, revision, at));
+        self.preserve_selection_reveal(doc, revision);
     }
 
     /// 指针抬起或键盘选区收回后释放显隐快照。

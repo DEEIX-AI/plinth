@@ -594,3 +594,43 @@ fn dragging_a_selection_out_and_back_never_restores_a_cleared_candidate() {
     assert_eq!(with_caret(&app), "甲新|乙丙丁");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 前一个字和下一个拼音之间可能来不及画一帧。鼠标始终从已经
+/// 显示出星号的同一帧开始，只选中文字，替换应保留两侧的星号。
+#[test]
+fn dragging_visible_emphasis_during_composition_keeps_the_visible_markers() {
+    for draw_between in [true, false] {
+        let (mut app, dir) = live_editing_doc("ime-shown", "前 **甲乙** 后", "甲", setup);
+        Commit("中").apply(&mut app);
+        if draw_between {
+            assert_live_settled(&mut app);
+        }
+        Preedit("z").apply(&mut app);
+        assert_live_settled(&mut app);
+        let md = &app.preview.markdown;
+        let laid = md.session.layout.as_ref().unwrap();
+        assert_eq!(laid.full_text().trim(), "前 **甲中z乙** 后");
+        let a = "前 **";
+        let b = "前 **甲中乙";
+        let left = pixel(&app, a.len());
+        let right = pixel(&app, b.len());
+        let original = stamp(&app);
+        app.on_mouse_move(right.0, right.1);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(left.0, left.1);
+        app.on_mouse_up(MouseButton::Left);
+        assert_eq!(stamp(&app), original);
+        let expected = a.chars().count()..b.chars().count();
+        assert_eq!(app.editor.active().unwrap().selection.range(), expected);
+        assert_eq!(
+            app.markdown_operation_range(),
+            Some(expected),
+            "前一字曾单独绘制={draw_between}"
+        );
+        Commit("新").apply(&mut app);
+        assert_eq!(with_caret(&app), "前 **新|** 后");
+        Undo.apply(&mut app);
+        assert_eq!(doc_text(&app), "前 **甲中乙** 后");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

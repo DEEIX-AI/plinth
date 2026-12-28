@@ -80,7 +80,18 @@ impl App {
             self.ime.field_sequence = next;
             Target::Field(focus, next)
         } else {
-            self.ime_target()
+            let target = self.ime_target();
+            if let Target::Document(point) = target
+                && !point.selection.is_empty()
+                && self.markdown_live()
+            {
+                self.preview
+                    .markdown
+                    .session
+                    .live
+                    .preserve_selection_reveal(point.document, point.revision);
+            }
+            target
         }
     }
 
