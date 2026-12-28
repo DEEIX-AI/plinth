@@ -223,3 +223,112 @@ fn a_template_with_one_cursor_must_not_drop_another_selection() {
     assert_eq!(app.edit_evidence(), before);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_just_added_header_is_protected_before_the_parser_returns() {
+    for eol in ["\n", "\r\n"] {
+        let original = format!("写作{eol}");
+        let (mut app, dir, entry) = template(&original, "---\n作者: 茶\n---\n");
+        app.editor.active_mut().unwrap().selection = Selection::point(0);
+        let old = app.preview.markdown.session.parsed.clone().unwrap();
+        app.preview.markdown.background_only = true;
+        assert!(app.insert_template_into_active(&entry));
+        let prefix = "---\n作者: 茶\n---\n\n".replace('\n', eol);
+        assert_eq!(with_caret(&app), format!("{prefix}|{original}"));
+        app.advance_markdown();
+        assert!(
+            !app.preview
+                .markdown
+                .is_checked(app.editor.active().unwrap())
+        );
+        let revision = app.editor.active().unwrap().revision;
+        Key(NamedKey::Backspace).apply(&mut app);
+        let after_backspace = with_caret(&app);
+        let unchanged = app.editor.active().unwrap().revision;
+        Type("字").apply(&mut app);
+        assert_eq!(with_caret(&app), format!("{prefix}字|{original}"));
+        Undo.apply(&mut app);
+        assert_eq!(after_backspace, format!("{prefix}|{original}"));
+        assert_eq!(unchanged, revision);
+        assert_eq!(with_caret(&app), format!("{prefix}|{original}"));
+        assert_eq!(app.property_body_start(), Some(prefix.chars().count()));
+        Undo.apply(&mut app);
+        assert_eq!(doc_text(&app), original);
+        assert_eq!(app.property_body_start(), None);
+        Redo.apply(&mut app);
+        assert_eq!(app.property_body_start(), Some(prefix.chars().count()));
+        drop(old);
+        settle(&mut app);
+        assert_parsed_matches_full(&app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_template_checks_the_current_table_even_without_a_painted_table() {
+    let original = "| 名 | 称 |\n| --- | ---x |\n| 甲 | 乙 |\n";
+    let (mut app, dir, entry) = template(original, "茶|{{cursor}}叶");
+    let old = app.preview.markdown.session.parsed.clone().unwrap();
+    app.preview.markdown.background_only = true;
+    set_caret(&mut app, "---x", true);
+    Key(NamedKey::Backspace).apply(&mut app);
+    assert_eq!(doc_text(&app), original.replace("---x", "---"));
+    app.advance_markdown();
+    set_caret(&mut app, "甲", true);
+    assert!(app.insert_template_into_active(&entry));
+    assert_eq!(
+        with_caret(&app),
+        original.replace("---x", "---").replace("甲", "甲茶\\||叶")
+    );
+    drop(old);
+    settle(&mut app);
+    assert_parsed_matches_full(&app);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn delayed_headers_follow_the_same_delimiters_and_limit_as_a_full_read() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("---{eol}author: ");
+        let end = format!("{eol}---{eol}");
+        let fill =
+            "z".repeat(plinth_preview::markdown::properties::LIMIT - prefix.len() - end.len());
+        let near = format!("{prefix}{fill}{end}{eol}");
+        for (i, (added, protects)) in [
+            ("---\n\n".replace('\n', eol), false),
+            ("---\n---\n\n".replace('\n', eol), false),
+            ("---\n\nname: 旧\n---\n\n".replace('\n', eol), false),
+            ("---\nname: 手写\n".replace('\n', eol), false),
+            ("---\n{}\n---\n\n".replace('\n', eol), true),
+            (near, true),
+            (format!("{prefix}{fill}x{end}{eol}"), false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut app, dir) =
+                live_editing_doc("current-header", &format!("正文{eol}"), "", setup);
+            let old = app.preview.markdown.session.parsed.clone().unwrap();
+            app.preview.markdown.background_only = true;
+            assert!(app.apply_property_patch(0..0, added.clone()));
+            assert_eq!(doc_text(&app), format!("{added}正文{eol}"));
+            app.advance_markdown();
+            assert!(
+                !app.preview
+                    .markdown
+                    .is_checked(app.editor.active().unwrap())
+            );
+            let during = app.property_body_start();
+            drop(old);
+            settle(&mut app);
+            let after = app.property_body_start();
+            assert_eq!(
+                after,
+                protects.then_some(added.chars().count()),
+                "full {i} {eol:?}"
+            );
+            assert_eq!(during, after, "delayed {i} {eol:?}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

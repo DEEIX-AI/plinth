@@ -797,6 +797,8 @@ flowchart TD
 | 正向或反向跨过面板选字，再粘贴网址 | 链接文字不含属性，撤销恢复原文 | `pasting_a_url_uses_only_the_selected_body_even_when_the_anchor_is_hidden` |
 | 多光标输入后撤销，再从正文开头和别处一起退格 | 越界的光标移到开头，不能只做一半删除 | `extra_carets_never_write_to_collapsed_metadata` |
 | 属性下方连续换行，再退格到只剩一个分隔行 | 解析仍在队列里时提交汉字，也会写在分隔行下方 | `returning_to_a_single_separator_recomputes_the_first_editable_position` |
+| 第一次插入带属性的模板，后台未返回就退格、写字、撤销和重做 | 正文首字前的退格不写历史。新字留在分隔行下方，撤销模板后旧属性不能继续拦截 | `a_just_added_header_is_protected_before_the_parser_returns` |
+| 分隔线开头、没写完的属性、显式空映射，以及刚好到达和超过 64 KiB 的文首 | 逐一对照完整解析和慢解析的正文起点，覆盖 LF 与 CRLF。合法属性的长度预算不挤占正文分隔行 | `delayed_headers_follow_the_same_delimiters_and_limit_as_a_full_read` |
 
 ## TEMPLATE 插入模板时选中的字去了哪里
 
@@ -830,6 +832,7 @@ flowchart TD
 | 补齐一格并插入属性与文字 | 只补一次，撤销同时还原原行和属性 | `a_template_in_a_missing_cell_fills_once_and_undo_restores_the_row` |
 | 跨两个单元格插入带作者的模板 | 整笔拒绝，两格与作者字段均不改 | `template_cannot_overwrite_two_cells_and_change_the_header_on_failure` |
 | 有两个独立选区，插入只能放一个光标的模板 | 不丢第二个选区，属性也不改 | `a_template_with_one_cursor_must_not_drop_another_selection` |
+| 删掉表头分隔行上的错字，未重画就插入带竖线的模板 | 在刚生效的表格内转义竖线。光标仍在模板指定的字后 | `a_template_checks_the_current_table_even_without_a_painted_table` |
 
 ## FIELD 改完作者名再接着写
 

@@ -145,11 +145,49 @@ fn option_text(options: &[String]) -> String {
     }
 }
 
+fn property_window(rope: &ropey::Rope, bytes: usize) -> String {
+    let end = rope.byte_to_char(rope.len_bytes().min(bytes));
+    rope.slice(..end).to_string()
+}
+
+fn body_boundary(parsed: &Markdown) -> Option<usize> {
+    let (end, _) = parsed.properties.as_ref()?;
+    Some(
+        parsed
+            .collapsed_separator_at(*end)
+            .map_or(*end, |gap| gap.end),
+    )
+}
+
+/// 属性可以刚刚插入或移除。先排除普通段落、列表和独立横线，
+/// 避免在解析尚未返回时随每个按键复制长文。
+fn read_body_boundary(rope: &ropey::Rope, options: markdown::ParseOptions) -> Option<usize> {
+    if !matches!(rope.get_char(0), Some('-' | '\u{feff}')) {
+        return None;
+    }
+    let mut lines = rope.lines();
+    let first = lines.next()?;
+    if !["---\n", "---\r\n", "\u{feff}---\n", "\u{feff}---\r\n"]
+        .into_iter()
+        .any(|line| first == line)
+        || matches!(lines.next()?.get_char(0), None | Some('\n' | '\r'))
+    {
+        return None;
+    }
+    // 属性本身仍受 LIMIT 约束。即使结束标记恰好占满预算，也要让解析器
+    // 看到下一段，才能判断这行空白属于隐藏的分隔行还是可编辑的正文。
+    const BODY_BYTES: usize = 4096;
+    let mut prefix = property_window(rope, properties::LIMIT + BODY_BYTES);
+    let close = properties::source_range(&prefix)?.end;
+    let end = (close + BODY_BYTES).min(prefix.len());
+    prefix.truncate(rope.char_to_byte(rope.byte_to_char(end)));
+    body_boundary(&markdown::parse_with_options(&prefix, options))
+}
+
 impl App {
     fn property_prefix(&self) -> Option<String> {
         let rope = self.editor.active()?.text().rope()?;
-        let end = rope.char_to_byte(rope.byte_to_char(rope.len_bytes().min(properties::LIMIT + 1)));
-        Some(rope.byte_slice(..end).to_string())
+        Some(property_window(rope, properties::LIMIT + 1))
     }
 
     fn property_field(&self, index: usize) -> Option<Field> {
@@ -172,36 +210,26 @@ impl App {
         }
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        let parsed = md.parsed_for(doc.id)?;
         let rope = doc.text().rope()?;
-        let boundary = |parsed: &Markdown| {
-            let (end, _) = parsed.properties.as_ref()?;
-            Some(
-                parsed
-                    .collapsed_separator_at(*end)
-                    .map_or(*end, |gap| gap.end),
-            )
-        };
-        let start = boundary(parsed)?;
-        // 保留正文之前没有被改动的属性头。不能仅因正文的解析仍在队列里，
-        // 就允许退格吃掉隐藏分隔行。改动触及文件头时仅核对受限的前缀。
-        let start = if md.is_checked(doc)
-            || md
+        let previous = md.parsed_for(doc.id).and_then(body_boundary);
+        let start = if md.is_checked(doc) {
+            previous?
+        } else if let Some(start) = previous
+            && md
                 .checked_revision_for(doc.id)
                 .and_then(|rev| doc.byte_edit_since(rev))
                 .is_some_and(|(old, _)| {
-                    // 首行从正文变成空行，或多行空白删回一行时，隐藏边界
-                    // 也会变。只有分隔行之后还留着未改过的正文才可复用。
+                    // 只有分隔行之后还留着未改过的正文才可复用。首段变成
+                    // 空行或多行空白删回一行时，折叠边界也会变。
                     old.start > start
                         && rope.get_byte_slice(start..old.start).is_some_and(|span| {
                             span.bytes().take(128).any(|b| !b.is_ascii_whitespace())
                         })
-                }) {
+                })
+        {
             start
         } else {
-            let prefix = self.property_prefix()?;
-            let current = markdown::parse_with_options(&prefix, md.session.parse_options());
-            boundary(&current)?
+            read_body_boundary(rope, self.markdown_parse_options())?
         };
         // 末尾只有一行分隔空白时还没有下一块，空行表中也就没有
         // “下一块之前”的记录。把这一行留在文件头后，额外空行仍可选。
