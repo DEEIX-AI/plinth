@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod roundtrip;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     Input(Vec<&'static str>),
@@ -12,6 +14,7 @@ enum Kind {
     },
     AcrossSchedules(&'static str),
     Rebuild(&'static str),
+    History(&'static str),
 }
 
 struct Drift {
@@ -415,7 +418,9 @@ fn play(
         app.config.ui_animations = Some(false);
     });
     app.preview.markdown.background_only = schedule.delayed();
-    let initial_revision = app.editor.active().unwrap().revision;
+    let doc = app.editor.active().unwrap();
+    let initial_revision = doc.revision;
+    let mut journal = roundtrip::Journal::opened(doc.text().rope().unwrap());
     let mut states = Vec::new();
     let mut evidence = Vec::new();
     let mut record = |app: &App| {
@@ -458,6 +463,11 @@ fn play(
                 ),
             });
         }
+        let text = app.editor.active().unwrap().text().rope().unwrap();
+        if let Err(error) = journal.observe(end.history, text, Some(step + 1), "按键") {
+            std::fs::remove_dir_all(dir).unwrap();
+            return Err(error);
+        }
         let evidence = app.edit_evidence();
         schedule.refresh(&mut app, step);
         assert_eq!(
@@ -475,7 +485,11 @@ fn play(
     // 保留按实际节奏执行后、清空缓存重排前的测量。
     let view = assert_live_settled(&mut app);
     record(&app);
-    let result = check_rebuild(&mut app, states.last().unwrap(), initial_revision, &view);
+    let last = states.last().unwrap();
+    let result = check_rebuild(&mut app, last, initial_revision, &view).and_then(|()| {
+        let doc = app.editor.active_mut().unwrap();
+        journal.verify(&mut doc.history, last.text.clone())
+    });
     std::fs::remove_dir_all(dir).unwrap();
     result.map(|()| Replay {
         states,

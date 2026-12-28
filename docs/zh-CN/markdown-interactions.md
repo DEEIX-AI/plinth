@@ -1010,6 +1010,8 @@ stateDiagram-v2
 | 连续创建超过 32 个整线编辑记录 | 最旧的临时身份有界淘汰，正文仍能撤销 | `rule_revisit_evicts_only_the_oldest_of_33_object_edits` |
 | 连续输入 abc 和 7，相隔 0、999、1000 或 1001 毫秒 | 普通连写在 1000 毫秒内可合并。实际离行后立刻返回，即使同一时刻输入，也只撤 7 | `navigation_seal_separates_even_simultaneous_typing_without_marking_it_saved` |
 | 保存后紧接着打字，再撤销 | 撤回到已保存的文字和干净状态 | `typing_merges_and_seals_after_save` |
+| 故意把撤销、重做中的一个字写错，或把选择放进换行符中间 | 五种时序即使全部一致，也应在反向或正向读回记录时发现错误 | `history_audit_rejects_corrupted_bytes_in_both_directions_and_invalid_carets` |
+| 停在一次撤销后，检查剩下的重做记录 | 还没有按下的重做也要核对，检查完仍能从原来的位置重做 | `history_audit_checks_redo_tail_and_preserves_the_stopping_point` |
 
 ## MODE 保存、暂时失焦和换笔记
 
