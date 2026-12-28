@@ -65,6 +65,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 - [生成器](../../crates/plinth-app/src/app/snapshot/preview/replay/paths.rs) 的样例顺序和按键表会影响编号。保留原分支提交和失败命令。省略场景名时保留原来的 30 份初稿和编号。快检跑普通、长文、多语言三类共 76 组，每组 16 步。另有 30 组中文组字，每组 21 步。延迟通过控制应用层解析队列模拟，不测系统输入法或硬件延迟。
 - `cargo xtask markdown --replay view 233729 0 16 30` 给同样的场景加前后文，在不同滚动位置跨行选取、撤销、重做。开头的元数据仍在文首。对照光标、正文和滚动是否一起稳定。
 - `cargo xtask markdown --replay unicode 233729 0 16 16` 从 16 份混合文字开始，包含组合音标、肤色、家庭表情、国旗、中英混排和双向文字。两组都可能先预编辑再停用、启用输入法，检查不提交文字时下一键的行为。相同操作在五种时序下一致，仍需用有独立答案的短例判断一个表情该选多长，也需要在实机看字体和方向。
+- `cargo xtask markdown --replay notes 233729 0 16 20` 从 20 个正文、脚注与链接定义的交界处开始，混合插入脚注、粘贴、不同输入间隔、选择和原文编辑。
 - `cargo xtask markdown --replay blocks 233729 0 16 20` 从项内标题、引用、父子项、分隔线、表格、围栏、公式和多余空行两侧开始，混合普通粘贴、纯文本粘贴、移动与删除。固定每步的目标行为另查图谱 JOIN、COLUMN 和 PASTE。
 - `cargo xtask markdown --replay ime 233729 0 21 30` 在相同的 30 份初稿里穿插拼音更新、清空、上屏和打断。有时在清空候选后才收到提交，中间还可能移过光标或重启输入法。缩短操作数可以单独停在仍有拼音的画面。单组 `cargo xtask markdown --replay ime 233729 0 21` 用来看每步的原文、选区与输入状态。
 - 用 `cargo xtask markdown --replay view 233729 3 16` 可以复查长文中的横线。旧版方向键选中后，能在原文中找到完整选区，画面却可能根本看不到横线。现在滚动和绘制共用高亮位置，测试独立从排版块顶和窗口边距换算位置，再核对两端颜色。另一个曾失败的短例是从上一段结尾按 Shift+↓、`*`。只有临时帧时可能还找不到刚出现的选区末端，解析追平后仍要让它可见。
@@ -105,7 +106,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
-**读法。** `initial` 是按键前的完整原文，`expect` 是这一步之后的完整原文。`│` 标光标。`⟦` 是选区起点，`⟧` 是活动端，向左选字时顺序会反过来。三个标记均不会写入文件。表格里的半角竖线 `|` 仍然是正文。`\n` 表示一次换行。只要初稿已有换行，就用 LF 和 CRLF 分别回放。
+**读法。** `initial` 是按键前的完整原文，`expect` 是这一步之后的完整原文。`│` 标光标。`⟦` 是选区起点，`⟧` 是活动端，向左选字时顺序会反过来。三个标记均不会写入文件。表格里的半角竖线 `|` 仍然是正文。`\n` 表示一次换行。每份示例都用 LF 和 CRLF 分别回放。已有换行时检查读入的行尾风格。空文件和单行文字则直接设定首次回车的风格。
 
 ```plinth-case
 {
@@ -319,6 +320,71 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
+### 撤销时，写得快和停了一下有何区别
+
+`afterMs` 是距上一步的间隔，单位是毫秒，填非负的 32 位整数，省略为 0。它只推进这份文档的连续键入计时。它不会让电脑真的等一秒，也不推进动画、输入法或后台任务。五种解析和绘制节奏使用同样的键入间隔。未改动原文也未移动光标的删除键不主动打断连续输入。
+
+```plinth-case
+{
+  "title": "UNDO 一秒以内合成一个词，再多一毫秒就另起一次",
+  "initial": "│",
+  "steps": [
+    {"key": "a", "expect": "a│"},
+    {"afterMs": 999, "key": "b", "expect": "ab│"},
+    {"afterMs": 1000, "key": "c", "expect": "abc│"},
+    {"afterMs": 1001, "key": "d", "expect": "abcd│"},
+    {"key": "Undo", "expect": "abc│"},
+    {"key": "Undo", "expect": "│"},
+    {"key": "Redo", "expect": "abc│"},
+    {"key": "Redo", "expect": "abcd│"}
+  ]
+}
+```
+
+### 插入脚注和保护定义
+
+`InsertFootnote` 和 `Undo` 一样表示指定的编辑动作。它只调用应用里的脚注插入命令。测试文件不能调用任意菜单或外部程序。下面的空文件会各试一次 LF 和 CRLF，写入第一条换行时就能看出差异。
+
+```plinth-case
+{
+  "title": "NOTE 在空文件加入脚注",
+  "initial": "│",
+  "steps": [
+    {"key": "InsertFootnote", "expect": "[^1]\n\n[^1]: │"},
+    {"commit": "解释", "expect": "[^1]\n\n[^1]: 解释│"},
+    {"key": "Undo", "expect": "[^1]\n\n[^1]: │"},
+    {"key": "Undo", "expect": "│"}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "NOTE 反选乙，撤销时仍反选乙",
+  "initial": "甲乙│丙\n\n尾",
+  "steps": [
+    {"key": "Shift+ArrowLeft", "expect": "甲⟧乙⟦丙\n\n尾"},
+    {"key": "InsertFootnote", "expect": "甲乙[^1]丙\n\n尾\n\n[^1]: │"},
+    {"key": "Undo", "expect": "甲⟧乙⟦丙\n\n尾"},
+    {"key": "Redo", "expect": "甲乙[^1]丙\n\n尾\n\n[^1]: │"}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "NOTE 光标留在正文一侧",
+  "initial": "甲[^茶]正文│\n\n[^茶]: 注\n\n乙",
+  "steps": [
+    {"commit": "新", "expect": "甲[^茶]正文新│\n\n[^茶]: 注\n\n乙"},
+    {"key": "Delete", "expect": "甲[^茶]正文新│\n\n[^茶]: 注\n\n乙"},
+    {"key": "7", "expect": "甲[^茶]正文新7│\n\n[^茶]: 注\n\n乙"},
+    {"key": "Undo", "expect": "甲[^茶]正文│\n\n[^茶]: 注\n\n乙"},
+    {"key": "Redo", "expect": "甲[^茶]正文新7│\n\n[^茶]: 注\n\n乙"}
+  ]
+}
+```
+
 ### 拼音还没上屏时
 
 候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。前三例在清空后都收到同一个“中”。只有第一例可以写入。
@@ -408,7 +474,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 | 操作 | 可填的值 |
 | --- | --- |
-| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo` |
+| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo`、`InsertFootnote` |
 | `paste` | 非空文本，经测试剪贴板走普通粘贴路径 |
 | `pastePlain` | 非空文本，粘贴为纯文本。正文里的 Markdown 记号可能被转义，列表续段不自动补缩进 |
 | `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |

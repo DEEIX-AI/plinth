@@ -21,6 +21,7 @@ pub(super) fn key(name: &str) -> Option<ReplayAction<'_>> {
         "Shift+ArrowRight" => ExtendRight,
         "Shift+ArrowUp" => ExtendUp,
         "Shift+ArrowDown" => ExtendDown,
+        "InsertFootnote" => InsertFootnote,
         "Undo" => Undo,
         "Redo" => Redo,
         "Space" => Character(" ", KeyCode::Space),

@@ -9,6 +9,8 @@ pub(super) type Action = ReplayAction<'static>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ReplayAction<'input> {
+    // 间隔和操作一起缩短，避免删去前一步后把停顿错配给另一个按键。
+    After(u32, &'input ReplayAction<'input>),
     Key(NamedKey),
     Click(pointer::Target),
     ExtendLeft,
@@ -49,6 +51,14 @@ impl ReplayAction<'_> {
 
     fn try_apply(self, app: &mut App) -> Result<(), &'static str> {
         match self {
+            After(millis, action) => {
+                app.editor
+                    .active_mut()
+                    .unwrap()
+                    .history
+                    .advance_replay_time(millis);
+                return action.try_apply(app);
+            }
             Click(target) => return target.press(app),
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),

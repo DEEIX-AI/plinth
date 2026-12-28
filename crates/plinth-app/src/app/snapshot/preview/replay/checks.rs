@@ -131,7 +131,17 @@ pub(super) fn run(
     actions: &[ReplayAction<'_>],
     schedule: Schedule,
 ) -> Replay {
-    let attempt = |ops: &[ReplayAction<'_>]| play(source, anchor, ops, schedule);
+    run_with_ending(source, anchor, actions, schedule, None)
+}
+
+fn run_with_ending(
+    source: &str,
+    anchor: &str,
+    actions: &[ReplayAction<'_>],
+    schedule: Schedule,
+    first_break: Option<plinth_core::LineEnding>,
+) -> Replay {
+    let attempt = |ops: &[ReplayAction<'_>]| play(source, anchor, ops, schedule, first_break);
     attempt(actions).unwrap_or_else(|drift| {
         drift.report("重新排版", schedule, actions, |ops| attempt(ops).err())
     })
@@ -143,18 +153,30 @@ pub(super) fn compare(
     anchor: &str,
     actions: &[ReplayAction<'_>],
 ) -> Replay {
-    let reference = run(source, anchor, actions, Schedule::Frame);
+    compare_with_ending(name, source, anchor, actions, None)
+}
+
+/// 单行或空文件没有可检测的换行符。指定首个换行的风格，
+// 失败时的缩短回放也使用完全相同的初始条件。
+pub(super) fn compare_with_ending(
+    name: &str,
+    source: &str,
+    anchor: &str,
+    actions: &[ReplayAction<'_>],
+    first_break: Option<plinth_core::LineEnding>,
+) -> Replay {
+    let reference = run_with_ending(source, anchor, actions, Schedule::Frame, first_break);
     for schedule in [
         Schedule::Burst,
         Schedule::Background,
         Schedule::PendingFrame,
         Schedule::Interrupted,
     ] {
-        let observed = run(source, anchor, actions, schedule);
+        let observed = run_with_ending(source, anchor, actions, schedule, first_break);
         if let Some(drift) = Drift::between(&reference, &observed, actions) {
             drift.report(name, schedule, actions, |ops| {
-                let a = play(source, anchor, ops, Schedule::Frame).ok()?;
-                let b = play(source, anchor, ops, schedule).ok()?;
+                let a = play(source, anchor, ops, Schedule::Frame, first_break).ok()?;
+                let b = play(source, anchor, ops, schedule, first_break).ok()?;
                 Drift::between(&a, &b, ops)
             });
         }
@@ -413,11 +435,26 @@ fn play(
     anchor: &str,
     actions: &[ReplayAction<'_>],
     schedule: Schedule,
+    first_break: Option<plinth_core::LineEnding>,
 ) -> Result<Replay, Drift> {
     let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
         app.config.ui_animations = Some(false);
+        if let Some(ending) = first_break {
+            let doc = app.editor.active_mut().unwrap();
+            if source.contains(['\r', '\n']) {
+                assert_eq!(doc.line_ending, ending);
+            } else {
+                doc.line_ending = ending;
+            }
+        }
     });
     app.preview.markdown.background_only = schedule.delayed();
+    // 五种时序只改变解析和绘制。无显式间隔的操作属于同一段连打。
+    app.editor
+        .active_mut()
+        .unwrap()
+        .history
+        .advance_replay_time(0);
     let doc = app.editor.active().unwrap();
     let initial_revision = doc.revision;
     let mut journal = roundtrip::Journal::opened(doc.text().rope().unwrap());

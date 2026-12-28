@@ -34,6 +34,9 @@ pub struct History {
     ///
     /// 最外层分组开始时为假，分组内的第一个事务另起一个撤销单元。
     grouped: bool,
+    /// 每份回放单独提供用户的输入时间，排版与断言耗时不计入键入间隔。
+    #[cfg(feature = "test-support")]
+    replay_time: Option<Instant>,
 }
 
 /// 连续键入合并为一个撤销单元的最长间隔（毫秒）。
@@ -192,6 +195,14 @@ impl History {
         self.sealed = true;
     }
 
+    /// 仅在测试中使用。第一次调用指定本篇文档的回放起点。
+    /// 不改变撤销合并规则，不等待墙钟，也不影响其它文档。
+    #[cfg(feature = "test-support")]
+    pub fn advance_replay_time(&mut self, millis: u32) {
+        let at = self.replay_time.get_or_insert_with(Instant::now);
+        *at += Duration::from_millis(u64::from(millis));
+    }
+
     /// 记录一个已经应用到文本上的事务。
     ///
     /// 同时清空重做栈并分配新的版本号；符合合并条件的键入并入栈顶事务，分组期间的事务并入
@@ -206,6 +217,10 @@ impl History {
         self.redo.clear();
         self.next_version += 1;
         transaction.version = self.next_version;
+        #[cfg(feature = "test-support")]
+        if let Some(at) = self.replay_time {
+            transaction.time = at;
+        }
 
         let grouping = self.groups > 0;
         if !self.sealed

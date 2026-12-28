@@ -234,13 +234,13 @@ elif [[ $# == 2 && $1 == --case ]]; then
     PLINTH_MARKDOWN_CASE="$input" run_one_replay examples::writing_examples_match_every_step
 elif [[ $# -gt 0 && $1 == --replay ]]; then
     profile=
-    if [[ ${2-} == view || ${2-} == unicode || ${2-} == ime || ${2-} == blocks ]]; then
+    if [[ ${2-} == view || ${2-} == unicode || ${2-} == ime || ${2-} == blocks || ${2-} == notes ]]; then
         profile=" $2"
         shift
     fi
     count=${5-1}
     if [[ $# != 4 && $# != 5 ]] || ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
-        echo "Expected --replay [view|unicode|ime|blocks] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
+        echo "Expected --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
         exit 2
     fi
     PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count$profile" run_one_replay paths::generated_edit_paths
@@ -249,6 +249,6 @@ elif [[ $# == 1 && $1 == --latency ]]; then
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay [view|unicode|ime|blocks] SEED INDEX KEYS [COUNT]|--latency]" >&2
+    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT]|--latency]" >&2
     exit 2
 fi

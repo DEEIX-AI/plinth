@@ -139,6 +139,10 @@ fn examples_validate_the_whole_file_and_keep_directional_selections() {
         source.replace("\"key\":\"Shift+ArrowLeft\"", "\"click\":null"),
         source.replace("\"key\":", "\"commit\":\"x\",\"key\":"),
         source.replace("\"key\":", "\"ruleSelcted\":true,\"key\":"),
+        source.replace("\"key\":", "\"afterMs\":null,\"key\":"),
+        source.replace("\"key\":", "\"afterMs\":-1,\"key\":"),
+        source.replace("\"key\":", "\"afterMs\":1.5,\"key\":"),
+        source.replace("\"key\":", "\"afterMs\":4294967296,\"key\":"),
         source.replace("\"expect\"", "\"expected\""),
     ] {
         assert!(

@@ -470,7 +470,7 @@ class MarkdownCheckTests(unittest.TestCase):
             self.assertEqual((self.app / "ran-path").read_text(), f"233729 20 16 {count}")
             self.assertFalse((self.app / "ran-edit").exists())
 
-        for profile in ["view", "unicode", "ime", "blocks"]:
+        for profile in ["view", "unicode", "ime", "blocks", "notes"]:
             for args, count in [((), 1), (("7",), 7)]:
                 result = self.check_script(source, "--replay", profile, "233729", "20", "16", *args)
                 self.assertEqual(result.returncode, 0, result.stdout)

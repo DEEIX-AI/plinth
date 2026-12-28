@@ -573,6 +573,7 @@ flowchart TD
 | 在脚注之前刚刚写字，立即按 Delete | 解析落后时也按当前内容判断 | `editing_before_a_footnote_then_deleting_uses_the_current_document` |
 | 脚注内合段，或遇到转义和没写完的标记 | 可以正常编辑 | `an_internal_footnote_paragraph_and_a_literal_marker_remain_editable` |
 | 跨段有多余空行，连续按删除键 | 一次删一行，保留最后的分隔 | `extra_blank_lines_can_be_removed_without_joining_a_definition` |
+| 连续插入、选择、停顿、撤销和粘贴 | 用 `--replay notes` 从 20 处开始，换解析或绘制节奏也不能改掉结果 | `generated_definition_paths` |
 
 ## FENCE 代码围栏的开、关与中间态
 

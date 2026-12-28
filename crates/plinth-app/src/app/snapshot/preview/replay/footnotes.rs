@@ -44,20 +44,21 @@ fn adding_a_footnote_preserves_selected_words_and_undo_restores_direction() {
 fn inserting_a_footnote_at_the_end_leaves_a_writable_definition() {
     for eol in ["\n", "\r\n"] {
         for initial in ["", "甲", "甲\n", "甲\n\n", "甲[^2]\n\n[^2]: 旧\n\n"] {
-            // 回放用原文里的首次换行设定文档风格。单行和空文件没有 CRLF 证据，
-            // 手选 CRLF 的无换行文件由内核的显式设置用例覆盖。
-            if eol == "\r\n" && !initial.contains('\n') {
-                continue;
-            }
+            let ending = if eol == "\r\n" {
+                plinth_core::LineEnding::CrLf
+            } else {
+                plinth_core::LineEnding::Lf
+            };
             let text = initial.replace('\n', eol);
             let n = if initial.contains("[^2]") { 3 } else { 1 };
             let marker = format!("[^{n}]");
             let joined = format!("{text}{marker}{eol}{eol}{marker}: ");
-            let result = compare(
+            let result = checks::compare_with_ending(
                 "文末脚注",
                 &text,
                 &text,
                 &[InsertFootnote, Commit("茶"), Undo, Undo],
+                Some(ending),
             );
             check_state(&result.states[0], &format!("{joined}|"), &text);
             check_state(&result.states[1], &format!("{joined}茶|"), &text);

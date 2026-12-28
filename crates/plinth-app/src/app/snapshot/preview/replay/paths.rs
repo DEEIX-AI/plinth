@@ -136,6 +136,47 @@ const BLOCK_KEYS: &[Action] = &[
     Clipboard("> 甲"),
 ];
 
+// 同一份原文里既有不占版面的链接定义，也有排到最后的脚注。
+// 让相同的按键分别从正文、定义、续段和看起来像定义的字面文本开始。
+const NOTES: &[(&str, &str)] = &[
+    ("甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文", "之后"),
+    ("甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文", "一杯茶\n\n"),
+    ("甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文", "之后\n\n"),
+    ("甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文", "[^茶]: "),
+    ("甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文", "乙文"),
+    ("文[^2][^1]\n\n[^1]: 茶\n\n[^2]: 水", "茶"),
+    ("文[^2][^1]\n\n[^1]: 茶\n\n[^2]: 水", "[^2]: "),
+    ("甲\n\n[^1]: 一\n\n    续段\n\n后文", "续段"),
+    ("甲\n\n[^1]: 一\n\n    续段\n\n后文", "一\n\n    "),
+    ("甲\n\n   [^有 空]: 注\n\n乙", "甲"),
+    ("- 甲\n\n  [^茶]: 注\n\n  乙", "甲"),
+    ("> 甲\n>\n> [^茶]: 注\n>\n> 乙", "甲"),
+    ("甲[茶]乙\n\n[茶]: a.md\n\n尾", "乙"),
+    ("甲[茶]乙\n\n[茶]:\n   <a.md>\n\n尾", "乙\n\n"),
+    ("[茶]\n\n> - [茶]: a.md\n\n尾", "[茶]"),
+    ("甲\n\n\\[^茶]: 普通\n\n尾", "甲"),
+    ("甲\n\n~~~\n[^茶]: 代码\n~~~\n\n尾", "代码"),
+    ("甲\n\n[^没写完\n\n乙", "完"),
+    ("**甲乙丙**\n\n尾", "乙"),
+    ("# 标题\n\n下一段\n\n", "下一段\n\n"),
+];
+
+const NOTE_KEYS: &[Action] = &[
+    InsertFootnote,
+    InsertFootnote,
+    Undo,
+    Redo,
+    Key(K::Delete),
+    Key(K::Backspace),
+    Character("^", C::Digit6),
+    Character(":", C::Semicolon),
+    Clipboard("[^茶]"),
+    Clipboard("[^茶]: 说明"),
+    Clipboard("[茶]: a.md"),
+    After(1000, &Type("b")),
+    After(1001, &Type("c")),
+];
+
 const SELECTIONS: &[Action] = &[
     ExtendRight,
     ExtendUp,
@@ -170,6 +211,7 @@ enum Profile {
     Unicode,
     Ime,
     Blocks,
+    Notes,
 }
 
 impl Profile {
@@ -180,6 +222,7 @@ impl Profile {
             Self::Unicode => "unicode ",
             Self::Ime => "ime ",
             Self::Blocks => "blocks ",
+            Self::Notes => "notes ",
         }
     }
 
@@ -188,6 +231,7 @@ impl Profile {
             Self::Original | Self::View | Self::Ime => INITIAL,
             Self::Unicode => UNICODE,
             Self::Blocks => BLOCKS,
+            Self::Notes => NOTES,
         };
         let (text, anchor) = samples[index % samples.len()];
         if !matches!(self, Self::View) {
@@ -245,6 +289,7 @@ impl Profile {
             Self::View | Self::Ime => &[][..],
             Self::Unicode => MULTILINGUAL,
             Self::Blocks => BLOCK_KEYS,
+            Self::Notes => NOTE_KEYS,
         };
         let i = choice % (KEYS.len() + SELECTIONS.len() + extra.len());
         if i < KEYS.len() {
@@ -334,6 +379,7 @@ fn generated_edit_paths() {
         Some("unicode") => Profile::Unicode,
         Some("ime") => Profile::Ime,
         Some("blocks") => Profile::Blocks,
+        Some("notes") => Profile::Notes,
         Some(other) => panic!("未知场景 {other}"),
     };
     assert!(parts.next().is_none() && (1..=512).contains(&keys) && count > 0);
@@ -369,5 +415,12 @@ fn generated_composition_paths() {
 fn generated_list_block_paths() {
     for i in 0..BLOCKS.len() {
         trace(Profile::Blocks, 233729, i, 16, false);
+    }
+}
+
+#[test]
+fn generated_definition_paths() {
+    for i in 0..NOTES.len() {
+        trace(Profile::Notes, 233729, i, 16, false);
     }
 }

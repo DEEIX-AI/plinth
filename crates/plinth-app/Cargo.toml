@@ -131,6 +131,7 @@ windows-sys = { workspace = true, features = [
 arboard = { workspace = true, features = ["image-data"] }
 
 [dev-dependencies]
+plinth-core = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 plinth-config = { workspace = true, features = ["test-support"] }
 ctor = { version = "0.10", default-features = false }

@@ -29,6 +29,8 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Step {
+    #[serde(default)]
+    after_ms: u32,
     #[serde(default, deserialize_with = "present")]
     key: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -143,13 +145,33 @@ impl Example {
             self.title,
             if eol == "\n" { "LF" } else { "CRLF" }
         );
-        let actions: Vec<_> = self
+        let inputs: Vec<_> = self
             .steps
             .iter()
             .map(|step| step.action().unwrap())
             .collect();
+        let actions: Vec<_> = self
+            .steps
+            .iter()
+            .zip(&inputs)
+            .map(|(step, action)| match step.after_ms {
+                0 => *action,
+                millis => After(millis, action),
+            })
+            .collect();
         eprintln!("回放 {title}，共 {} 步", actions.len());
-        let result = compare(&title, &format!("{left}{right}"), left, &actions);
+        let ending = if eol == "\r\n" {
+            plinth_core::LineEnding::CrLf
+        } else {
+            plinth_core::LineEnding::Lf
+        };
+        let result = checks::compare_with_ending(
+            &title,
+            &format!("{left}{right}"),
+            left,
+            &actions,
+            Some(ending),
+        );
         for (i, (step, action)) in self.steps.iter().zip(&actions).enumerate() {
             let label = format!("{title} 第 {} 步 {action:?}", i + 1);
             step.verify(&label, &result.states[i], &result.evidence[i], eol);
@@ -181,14 +203,11 @@ fn writing_examples_match_every_step() {
     };
     let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
     if path.is_none() {
-        assert!(examples.len() >= 15, "请保留内建的写作示例");
+        assert!(examples.len() >= 25, "请保留内建的写作示例");
     }
     for example in &examples {
         example.run("\n");
-        // 无换行的原文还没有可识别的行尾约定。
-        if example.initial.contains('\n') {
-            example.run("\r\n");
-        }
+        example.run("\r\n");
     }
     eprintln!(
         "核对完成，共 {} 个写作示例，每个示例均检查五种时序。",
