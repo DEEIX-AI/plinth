@@ -360,6 +360,13 @@ stateDiagram-v2
     Body --> Inner : 左移越过闭合符号
     Inner --> Inner : 修改格式内文字
     Inner --> Outer : Tab 跳出
+    state "跨段选中" as Span
+    state "确认两端仍是正文" as Bounds
+    Inner --> Span : 扩选到下一段
+    Span --> Span : 缩进并保留方向
+    Span --> Bounds : 用当前原文核对
+    Bounds --> Body : 上屏时分别配平两端
+    Body --> Span : 撤销这次替换
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -368,6 +375,8 @@ stateDiagram-v2
 | 粘贴行内代码、输入、向左、Tab 再上屏 | 上屏文字在反引号外 | `pasted_code_and_typed_pairs_keep_following_text_outside` |
 | 点击收起的行内代码 | 展开标记时保留刚点中的落点 | `inline_code_expands_on_click_without_changing_the_hit` |
 | 隐藏语法再恢复 | 不损失原有 Markdown | `toggle_hide_syntax_hides_markers_and_preserves_lossless_markdown` |
+| 从粗体、斜体或删除线中间选到下一段，Tab 后中文上屏 | 左段标记先闭合，中文在外，撤销恢复扩选方向 | `replacing_across_indented_paragraphs_closes_emphasis_before_the_new_word` |
+| 长文中从后一段粗体反选到前一段删除线，缩进后立即上屏 | 保留两侧未选文字和各自的格式，输入落在二者之间 | `replacing_across_indented_paragraphs_respects_both_edges_in_long_notes` |
 
 ## LINK 链接文字、地址和引用定义
 
@@ -476,6 +485,7 @@ flowchart TD
 | 修改分隔行或在远处加开围栏，旧表格范围仍覆盖光标 | 原文已不能证明这里是格子，停止自动改表 | `only_a_verified_table_can_own_an_edit_while_parsing_is_behind` |
 | 选中格中的「左」，加 `*` 或 `~` 再写 `7` | 两端符号仍在，撤销回到标记内原选区，重做只替换格内文字 | `replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers` |
 | 在表头前打字后退格，再把首根竖线换成 `#` 并按 ↑ | 表头恢复期间不产生标题草稿，上键回到「前」字之前，下一字写在这里 | `heading_replacing_a_table_header_moves_up_from_its_first_column` |
+| 刚补齐表头分隔行，立即选择表头里的粗体字 | 向后核对分隔行，保留选区外的星号 | `stale_table_header_keeps_literal_selection_in_a_long_note` |
 
 ## GRID 从编辑文字到选择一片单元格
 
@@ -635,7 +645,9 @@ D09 沿用当前测试配置下的普通复制。若选中了渲染中的粗体�
 flowchart TD
     A[取当前选区] --> B{用户发出哪种命令}
     B -->|普通复制| C[准备 Markdown]
-    B -->|排版复制| D[准备文字和富文本]
+    B -->|排版复制| I{当前位置可确认是正文吗}
+    I -->|是| D[准备文字和富文本]
+    I -->|代码、公式或无法确认的长文片段| C
     B -->|剪切| E[尝试写入剪贴板]
     E -->|失败| F[保留选区和原文]
     E -->|成功| G[仅删除原目标]
@@ -649,6 +661,8 @@ flowchart TD
 | 模拟文字剪切失败 | 内容、选区和已有剪贴信息保留 | `failed_cut_preserves_text_lines_cursors_and_copy_source` |
 | 模拟整块剪切失败 | 不删除章节或光标所在行 | `failed_block_cut_consumes_the_action_without_deleting_the_section_or_current_line` |
 | 模拟表格行列剪切失败 | 被选的行列仍在 | `failed_table_handle_cut_preserves_rows_and_columns` |
+| 在刚改成代码、公式或 HTML 的块中复制带成对星号的字 | 即使后台尚未追平，复制文本中的星号也一个不少 | `copying_literal_stars_during_reparse_preserves_every_character` |
+| 在远处加开围栏，选中其内的星号文字 | 无法确认结构时沿用原始选区，不插入推断的闭合符号 | `distant_opening_fence_never_authorizes_emphasis_repair_in_a_partial_window` |
 
 ## IME 拼音、候选字与真正写入
 

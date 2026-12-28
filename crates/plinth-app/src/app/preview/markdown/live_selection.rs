@@ -2,6 +2,7 @@
 
 use plinth_core::Selection;
 use plinth_editor::DocumentId;
+use plinth_richtext::clipboard::SelectionContext;
 use plinth_richtext::selection::{SelectionTarget, SelectionUnit};
 
 use crate::app::MarkdownDrag;
@@ -634,6 +635,22 @@ impl App {
 
     /// 编辑和复制时补齐隐藏的语法。已展开的标记可以按实际选区单独编辑。
     pub(in crate::app) fn markdown_operation_range(&self) -> Option<std::ops::Range<usize>> {
+        self.markdown_operation().map(|(_, range)| range)
+    }
+
+    pub(super) fn markdown_selection_context(&self) -> Option<SelectionContext<'_>> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        Some(match self.live_source() {
+            Some(source) => SelectionContext::from_source(&source, doc.selection),
+            None => SelectionContext::unparsed(rope, doc.selection),
+        })
+    }
+
+    /// 固定操作前的语法证据，供选区扩展和随后执行的替换或复制共用。
+    pub(super) fn markdown_operation(
+        &self,
+    ) -> Option<(SelectionContext<'_>, std::ops::Range<usize>)> {
         if self.caret_in_source_drawer() {
             return None;
         }
@@ -644,8 +661,9 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
+        let context = self.markdown_selection_context()?;
         if self.single_image_selected() {
-            return Some(selection.range());
+            return Some((context, selection.range()));
         }
         if let Some(range) =
             preview
@@ -653,7 +671,7 @@ impl App {
                 .live
                 .gesture_selection_for(doc.id, doc.revision, selection)
         {
-            return Some(range);
+            return Some((context, range));
         }
         let fresh = preview.is_checked(doc);
         // 新加的强调标记仍包着格内选区。单行回退若把竖线当成普通
@@ -663,16 +681,11 @@ impl App {
             && let Some(leaf) = self.editable_table_leaf()
             && plinth_richtext::commands::selection_in_table_cell(rope, &leaf, selection)
         {
-            return Some(selection.range());
+            return Some((context, selection.range()));
         }
         let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
-        Some(plinth_richtext::clipboard::operation_range(
-            rope,
-            selection,
-            preview.session.parsed.as_deref(),
-            fresh,
-            revealed_at,
-        ))
+        let range = context.operation_range(revealed_at);
+        Some((context, range))
     }
 
     /// 单击或拖选落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）末字右半侧或右侧空白时，

@@ -191,8 +191,9 @@ impl App {
             && let [change] = tx.changes.as_slice()
             && plinth_preview::markdown::list_syntax::parse_list_line(&change.removed)
                 .is_some_and(|m| m.is_ordered() && m.rest.is_empty())
+            && let Some(context) = self.markdown_selection_context()
             && let Some(renumbered) =
-                self.plan_markdown_selection_replace(doc, range, &change.inserted)
+                Self::plan_markdown_selection_replace(doc, &context, range, &change.inserted)
         {
             return self.commit_live_transaction(renumbered, false);
         }

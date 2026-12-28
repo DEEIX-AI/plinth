@@ -742,6 +742,51 @@ impl<'a> SourceBridge<'a> {
             .min(len)
     }
 
+    /// 从未改动的顶层块边界开始核对当前选区，包含首尾段和末行后可能的表头分隔行。
+    /// 旧树只用来截取窗口，不判断新内容是不是正文。无法证明上文完整就不截断。
+    pub(crate) fn selection_window(&self, selection: Selection) -> Option<Range<usize>> {
+        let rope = self.rope;
+        let from = rope.char_to_byte(selection.from().min(rope.len_chars()));
+        let last = rope.char_to_line(selection.to().min(rope.len_chars()));
+        let mut end = rope.line_to_byte(last + 1);
+        let start = if end <= COMMAND_PARSE_BYTES {
+            0
+        } else {
+            let first_edit = self
+                .changes
+                .as_ref()?
+                .steps()
+                .iter()
+                .map(|s| s.start.0)
+                .min()?;
+            let at = from.min(first_edit);
+            let body = self
+                .parsed
+                .ranges
+                .get(..self.parsed.blank_rows.before_len())?;
+            let index = body.partition_point(|r| r.start <= at).checked_sub(1)?;
+            let first = rope.try_byte_to_line(body[index].start).ok()?;
+            // 连同前一空行一起解析，避免文中的 --- 被识别成文档开头的属性栏。
+            if first > 0 && !blank_separator(rope, first - 1) {
+                return None;
+            }
+            rope.line_to_byte(first.saturating_sub(1))
+        };
+        if end.checked_sub(start)? > COMMAND_PARSE_BYTES {
+            return None;
+        }
+        for line in last + 1..rope.len_lines() {
+            end = rope.line_to_byte(line + 1);
+            if end - start > COMMAND_PARSE_BYTES {
+                return None;
+            }
+            if blank_separator(rope, line) {
+                break;
+            }
+        }
+        Some(start..end)
+    }
+
     /// 输入决策专用。表格按键会改写整行，必须确认当前表头和光标归属。
     /// 在两帧间删掉多余的一个字也可能让表头重新生效。其余结构仍由各自的
     /// 保护区规则裁决，局部解析不能给旧树增加新的围栏命令或列表操作。
@@ -778,13 +823,7 @@ impl<'a> SourceBridge<'a> {
         let block = self.parsed.ranges.get(leaf.block)?;
         let first = rope.try_byte_to_line(block.start).ok()?;
         let start = rope.line_to_byte(first);
-        let blank_before = first == 0 || {
-            let line = rope.line(first - 1);
-            line.len_bytes() <= COMMAND_PARSE_BYTES
-                && line
-                    .bytes()
-                    .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        };
+        let blank_before = first == 0 || blank_separator(rope, first - 1);
         if !blank_before
             || self
                 .changes
@@ -1128,6 +1167,14 @@ impl<'a> SourceBridge<'a> {
             self.byte_to_char(ByteOffset(end)).0,
         ))
     }
+}
+
+fn blank_separator(rope: &Rope, index: usize) -> bool {
+    let line = rope.line(index);
+    line.len_bytes() <= COMMAND_PARSE_BYTES
+        && line
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
 /// 返回起点不晚于 `source` 的最后一个叶子块。

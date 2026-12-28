@@ -122,3 +122,66 @@ fn replacing_a_link_label_follows_the_reveal_before_preedit() {
         }
     }
 }
+
+#[test]
+fn replacing_across_indented_paragraphs_closes_emphasis_before_the_new_word() {
+    for eol in ["\n", "\r\n"] {
+        for mark in ["**", "*", "~~"] {
+            let first = format!("{mark}甲乙{mark}");
+            let start = format!("{mark}甲");
+            let source = format!("{first}{eol}{eol}丁");
+            let result = compare(
+                "跨段扩选后缩进，立刻输入中文",
+                &source,
+                &start,
+                &[ExtendDown, TAB, Commit("中"), Undo, Redo],
+            );
+            let indented = format!("\u{3000}{first}{eol}{eol}\u{3000}丁");
+            let expected = format!("\u{3000}{mark}甲{mark}中|");
+            assert_eq!(result.states[1].text, indented);
+            check_state(&result.states[2], &expected, "中文不继承左边的格式");
+            assert_eq!(result.states[3].text, indented);
+            assert_eq!(result.states[3].selection, result.states[1].selection);
+            check_state(&result.states[4], &expected, "重做只覆盖同一选区");
+        }
+    }
+}
+
+#[test]
+fn replacing_across_indented_paragraphs_respects_both_edges_in_long_notes() {
+    let body = "~~甲乙~~\n\n**后文**";
+    for (before, after) in [
+        (String::new(), "远处的文字\n\n".repeat(1200)),
+        ("远处的文字\n\n".repeat(1200), String::new()),
+    ] {
+        let note = format!("{before}{body}\n\n{after}");
+        assert!(note.len() > plinth_richtext::mapping::COMMAND_PARSE_BYTES);
+        for slow in [false, true] {
+            let (mut app, dir) = live_editing_doc("replace-after-tab", &note, "~~甲", |app| {
+                app.config.ui_animations = Some(false)
+            });
+            app.preview.markdown.background_only = slow;
+            let start = before.chars().count() + "~~甲".chars().count();
+            let end = start + "乙~~\n\n**后".chars().count();
+            app.select(end, start);
+            TAB.apply(&mut app);
+            let selection = app.editor.active().unwrap().selection;
+            if !slow {
+                settle(&mut app);
+            }
+            Commit("中").apply(&mut app);
+            let expected = format!("{before}\u{3000}~~甲~~中|**文**\n\n{after}");
+            assert!(
+                with_caret(&app) == expected,
+                "两端都应保留各自的格式，慢解析 {slow}"
+            );
+            Undo.apply(&mut app);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            assert!(
+                doc_text(&app)
+                    == format!("{before}\u{3000}~~甲乙~~\n\n\u{3000}**后文**\n\n{after}")
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

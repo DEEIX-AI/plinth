@@ -11,10 +11,13 @@ use std::ops::Range;
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_markdown::{
-    self as markdown, Block, Markdown, cells, clipboard, enter, format, from_html::from_html,
-    list_syntax, reveal,
+    self as markdown, Block, Markdown, cells, enter, format, from_html::from_html, list_syntax,
 };
 use ropey::Rope;
+
+mod selection;
+
+pub use selection::SelectionContext;
 
 use crate::context;
 use crate::mapping::{is_image_url, is_url, leaf_at_or_before, line_text};
@@ -136,90 +139,7 @@ pub fn operation_range(
     fresh: bool,
     revealed_at: Option<usize>,
 ) -> Range<usize> {
-    if selection.is_empty() {
-        return selection.range();
-    }
-    let options = parsed.map(|doc| doc.parse_options).unwrap_or_default();
-    // 单行推断会把下一行闭合的强调符号算成当前选区的一部分。
-    // 短文按当前原文核对，不覆盖后台持有的解析，也不等待下一帧。
-    let current =
-        (!fresh && parsed.is_some() && rope.len_bytes() <= crate::mapping::COMMAND_PARSE_BYTES)
-            .then(|| markdown::parse_with_options(&rope.to_string(), options));
-    let parsed = parsed.filter(|_| fresh).or(current.as_ref());
-    let chars = rope.len_chars();
-    let (from, to) = (
-        rope.char_to_byte(selection.from().min(chars)),
-        rope.char_to_byte(selection.to().min(chars)),
-    );
-    let (first, last) = (rope.byte_to_line(from), rope.byte_to_line(to));
-    let (mut start, mut end) = (from, to);
-    let mut paragraph = None;
-    for line in std::iter::once(first).chain((last != first).then_some(last)) {
-        let text = rope.line(line);
-        if text.len_bytes() > SCAN_LIMIT {
-            continue;
-        }
-        let base = rope.line_to_byte(line);
-        let text = text.to_string();
-        let text = text.trim_end_matches(['\r', '\n']);
-        let part = from.saturating_sub(base)..(to - base).min(text.len());
-        if part.is_empty() {
-            continue;
-        }
-        let range = if let Some(parsed) = parsed {
-            let Some(leaf) = [base + part.start, base + part.end - 1]
-                .into_iter()
-                .find_map(|at| {
-                    leaf_at_or_before(parsed, at)
-                        .filter(|leaf| leaf.kind.is_prose() && leaf.range.contains(&at))
-                })
-            else {
-                continue;
-            };
-            leaf.range.clone()
-        } else if last == first && context::block_context(rope, line).is_none() {
-            base..base + text.len()
-        } else {
-            continue;
-        };
-        let multi_line =
-            rope.byte_to_line(range.start) != rope.byte_to_line(range.end.saturating_sub(1));
-        let relative_caret = |base: usize, len: usize| {
-            revealed_at
-                .and_then(|at| at.checked_sub(base))
-                .filter(|&at| at <= len)
-        };
-        let mut expanded = if multi_line && range.len() <= SCAN_LIMIT {
-            if paragraph != Some(range.start) {
-                let source = Cow::<str>::from(rope.byte_slice(range.clone()));
-                let selected =
-                    from.saturating_sub(range.start)..(to - range.start).min(source.len());
-                let expanded = reveal::include_hidden_paragraph_markers(
-                    &source,
-                    selected,
-                    relative_caret(range.start, source.len()),
-                    options,
-                );
-                start = start.min(range.start + expanded.start);
-                end = end.max(range.start + expanded.end);
-                paragraph = Some(range.start);
-            }
-            start.saturating_sub(base)..(end - base).min(text.len())
-        } else {
-            clipboard::include_hidden_markers(text, part, relative_caret(base, text.len()), options)
-        };
-        // 前缀后的空格可单独选中。解析落后时也不能把纯空白选区扩到列表标记。
-        if let Some(list) = markdown::list_syntax::parse_list_line(text)
-            && expanded.start <= list.editing_start()
-            && !list.rest.trim().is_empty()
-            && expanded.end >= text.trim_end().len()
-        {
-            expanded.start = expanded.start.min(list.marker_start);
-        }
-        start = start.min(base + expanded.start);
-        end = end.max(base + expanded.end);
-    }
-    rope.byte_to_char(start)..rope.byte_to_char(end)
+    SelectionContext::new(rope, selection, parsed, fresh).operation_range(revealed_at)
 }
 
 /// 单行选区经 [`operation_range`] 向左扩选后，键入或粘贴普通文本时保留原有的列表与任务前缀。
@@ -269,69 +189,11 @@ pub fn plan_copy(
     markdown: bool,
     max_copy_bytes: u64,
 ) -> Option<CopyPayload> {
-    let options = parsed.map(|doc| doc.parse_options).unwrap_or_default();
-    let parsed = parsed.filter(|_| fresh);
-    let expanded = operation.clone().unwrap_or_else(|| selection.range());
-    let chars = rope.len_chars();
-    let (mut start, mut end) = (expanded.start.min(chars), expanded.end.min(chars));
-    let line = rope.char_to_line(start);
-    let end_line = rope.char_to_line(end);
-    let literal = parsed.is_some_and(|parsed| {
-        let from = rope.char_to_byte(start);
-        let to = rope.char_to_byte(end);
-        leaf_at_or_before(parsed, from).is_some_and(|leaf| {
-            !leaf.kind.uses_text_position() && from < leaf.range.end && to <= leaf.range.end
-        })
-    });
-
-    let mut copied_run = None;
-    if !literal && end_line == line && rope.line(line).len_bytes() <= SCAN_LIMIT {
-        let offset = rope.line_to_byte(line);
-        let source = rope.line(line).to_string();
-        let range = rope.char_to_byte(start) - offset..rope.char_to_byte(end) - offset;
-        let expanded = if operation.is_some() {
-            range.clone()
-        } else {
-            clipboard::include_hidden_markers(&source, range.clone(), None, options)
-        };
-        if !markdown && expanded == range && (start..end) == selection.range() {
-            copied_run = clipboard::formatted_run(&source, range, options);
-        }
-        start = rope.byte_to_char(offset + expanded.start);
-        end = rope.byte_to_char(offset + expanded.end);
-    } else if !literal && !markdown && end_line != line {
-        let (a, b) = (rope.char_to_byte(start), rope.char_to_byte(end));
-        let leaf_at = |at| {
-            let leaf = leaf_at_or_before(parsed?, at)?;
-            (leaf.kind.is_prose() && at <= leaf.range.end).then_some(&leaf.range)
-        };
-        let first = leaf_at(a).map_or(line, |r| rope.byte_to_line(r.start));
-        let last = leaf_at(b).map_or(end_line, |r| rope.byte_to_line(r.end));
-        let from = rope.line_to_byte(first);
-        let to = rope.line_to_byte((last + 1).min(rope.len_lines()));
-        if to - from <= HTML_BUDGET {
-            let context = Cow::<str>::from(rope.byte_slice(from..to));
-            copied_run = clipboard::formatted_range(&context, a - from..b - from, options);
-        }
-    }
-
-    let copy_bytes = rope
-        .char_to_byte(end)
-        .saturating_sub(rope.char_to_byte(start)) as u64;
-    if copy_bytes > max_copy_bytes {
-        return None;
-    }
-    let source = rope.slice(start..end).to_string();
-    if markdown || literal || source.len() > HTML_BUDGET {
-        return Some(CopyPayload::Plain(source));
-    }
-    let (plain, html) =
-        copied_run.unwrap_or_else(|| clipboard::formatted_with_options(&source, options));
-    if plain.is_empty() {
-        Some(CopyPayload::Plain(source))
-    } else {
-        Some(CopyPayload::Formatted { html, plain })
-    }
+    SelectionContext::new(rope, selection, parsed, fresh).plan_copy(
+        operation,
+        markdown,
+        max_copy_bytes,
+    )
 }
 
 /// 规划在正文中粘贴网址时的 Markdown 改写（选中文字变 `[文字](url)`，无选区图片网址变 `![](url)`）。
@@ -1009,6 +871,100 @@ fn escape_markdown_line(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copying_literal_stars_during_reparse_preserves_every_character() {
+        use crate::SourceBridge;
+        let marked = "**甲乙**";
+        for (open, close) in [("```", "```"), ("$$", "$$"), ("<pre>", "</pre>")] {
+            for prefix in [String::new(), "前段\n\n".repeat(2400)] {
+                let old = markdown::parse(&format!("{prefix}{marked}\n"));
+                let text = format!("{prefix}{open}\n{marked}\n{close}\n");
+                let rope = Rope::from_str(&text);
+                let start = rope.byte_to_char(text.find(marked).unwrap());
+                let selection = Selection::new(start + marked.chars().count(), start);
+                let parsed = markdown::parse(&text);
+                let edits = vec![
+                    (prefix.len(), 0, open.len() + 1),
+                    (
+                        prefix.len() + open.len() + marked.len() + 2,
+                        0,
+                        close.len() + 1,
+                    ),
+                ];
+                for source in [
+                    SourceBridge::current(&rope, &parsed),
+                    SourceBridge::new(&rope, &old, 2, Some(0)).with_byte_changes(edits),
+                ] {
+                    let op = SelectionContext::from_source(&source, selection);
+                    let range = op.operation_range(None);
+                    assert_eq!(range, selection.range());
+                    assert_eq!(
+                        op.plan_copy(Some(range), false, 1024),
+                        Some(CopyPayload::Plain(marked.into()))
+                    );
+                    let inner = Selection::new(start + 2, start + 4);
+                    assert_eq!(
+                        SelectionContext::from_source(&source, inner).operation_range(None),
+                        inner.range()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn distant_opening_fence_never_authorizes_emphasis_repair_in_a_partial_window() {
+        use crate::SourceBridge;
+        let old = format!("{}**甲乙**\n\n后文", "正文\n\n".repeat(2400));
+        let now = format!("```\n{old}");
+        let parsed = markdown::parse(&old);
+        let rope = Rope::from_str(&now);
+        let begin = rope.byte_to_char(now.find("**").unwrap());
+        let selection = Selection::new(begin + 3, rope.len_chars());
+        for source in [
+            SourceBridge::new(&rope, &parsed, 1, Some(0)).with_byte_changes(vec![(0, 0, 4)]),
+            SourceBridge::new(&rope, &parsed, 1, Some(0)),
+        ] {
+            assert!(source.selection_window(selection).is_none());
+            let context = SelectionContext::from_source(&source, selection);
+            assert!(context.plan_replace(selection.range(), "中").is_none());
+            let inner = Selection::new(begin + 2, begin + 4);
+            let context = SelectionContext::from_source(&source, inner);
+            assert_eq!(context.operation_range(None), inner.range());
+            let full = begin..begin + 6;
+            assert_eq!(
+                context.plan_copy(Some(full), false, 1024),
+                Some(CopyPayload::Plain("**甲乙**".into()))
+            );
+        }
+    }
+
+    #[test]
+    fn stale_table_header_keeps_literal_selection_in_a_long_note() {
+        use crate::SourceBridge;
+        let prefix = "前段\r\n\r\n".repeat(2100);
+        let row = "| **甲乙** | B |";
+        let old = format!("{prefix}{row}\r\n");
+        let parsed = markdown::parse(&old);
+        let separator = "| --- | --- |\r\n";
+        let now = format!("{old}{separator}");
+        let rope = Rope::from_str(&now);
+        let source = SourceBridge::new(&rope, &parsed, 1, Some(0)).with_byte_changes(vec![(
+            old.len(),
+            0,
+            separator.len(),
+        )]);
+        let first = rope.byte_to_char(now.find('甲').unwrap());
+        let selection = Selection::new(first, first + 2);
+        let window = source.selection_window(selection).unwrap();
+        assert!(window.start > 0 && window.len() <= crate::mapping::COMMAND_PARSE_BYTES);
+        assert!(rope.byte_slice(window).to_string().ends_with(separator));
+        assert_eq!(
+            SelectionContext::from_source(&source, selection).operation_range(None),
+            selection.range()
+        );
+    }
 
     #[test]
     fn partial_list_selection_preserves_unselected_spaces_and_marker() {
