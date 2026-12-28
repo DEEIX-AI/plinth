@@ -109,3 +109,40 @@ fn selection_or_a_new_branch_cannot_revive_an_old_separator() {
         }
     }
 }
+
+/// 同一份空白可能来自上一步，也可能早已写在文件里。外观相同不代表
+/// 有权多删一个换行。历史返回到刚回车的位置时，才一起恢复这次收回权限。
+#[test]
+fn moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line() {
+    const SOURCE: &str = "- 甲\n\n  前\n\n  后\n- 乙";
+    const OPEN: &str = "- 甲\n\n  前\n\n  |\n\n  后\n- 乙";
+    const CREATED: &str = "- 甲\n\n  前\n\n  后\n- |\n- 乙";
+    const EXISTING: &str = "- 甲\n\n  前\n\n\n  后\n- |\n- 乙";
+    for eol in ["\n", "\r\n"] {
+        let open = OPEN.replace('\n', eol);
+        for (name, actions, expected) in [
+            ("刚生成", [ENTER, Undo, Redo, ENTER], CREATED),
+            ("写过又撤销", [ENTER, Type("7"), Undo, ENTER], CREATED),
+            (
+                "离开又回来",
+                [ENTER, ExtendLeft, Key(NamedKey::ArrowRight), ENTER],
+                EXISTING,
+            ),
+        ] {
+            let replay = compare(name, &SOURCE.replace('\n', eol), "前", &actions);
+            check_state(&replay.states[2], &open, name);
+            check_state(&replay.states[3], &expected.replace('\n', eol), name);
+        }
+        let reopened = compare(
+            "重新打开",
+            &open.replace('|', ""),
+            open.split_once('|').unwrap().0,
+            &[ENTER],
+        );
+        check_state(
+            &reopened.states[0],
+            &EXISTING.replace('\n', eol),
+            "原稿中的空白",
+        );
+    }
+}

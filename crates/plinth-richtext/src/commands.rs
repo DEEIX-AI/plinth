@@ -228,6 +228,27 @@ pub struct ParagraphRetraction {
     pub restore: Selection,
 }
 
+impl ParagraphRetraction {
+    /// 只认同一插入点刚写出的「换行、可选引用前缀、换行、内容列」。
+    /// 末尾另补了换行、曾替换原文或光标另有落点时，沿用普通空行的规则。
+    fn item_gap(&self, rope: &Rope, selection: Selection, line: usize) -> Option<Range<usize>> {
+        let range = CharOffset::raw_range(&self.inserted);
+        if selection != Selection::point(range.end)
+            || self.restore != Selection::point(range.start)
+            || range.end != line_end(rope, line)
+            || range.start >= range.end
+            || rope.char_to_line(range.start) + 2 != line
+            || !rope
+                .slice(range.clone())
+                .chars()
+                .all(|c| matches!(c, '\r' | '\n' | ' ' | '\t' | '>'))
+        {
+            return None;
+        }
+        Some(range)
+    }
+}
+
 /// 正文回车的编辑规划结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterPlan {
@@ -660,6 +681,26 @@ pub fn plan_enter(
     shift: bool,
     line_ending: LineEnding,
 ) -> Option<EnterPlan> {
+    plan_enter_after(
+        rope,
+        leaf,
+        selection,
+        operation_range,
+        shift,
+        line_ending,
+        None,
+    )
+}
+
+fn plan_enter_after(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    operation_range: Option<Range<usize>>,
+    shift: bool,
+    line_ending: LineEnding,
+    previous: Option<&ParagraphRetraction>,
+) -> Option<EnterPlan> {
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
@@ -801,8 +842,17 @@ pub fn plan_enter(
             0
         };
     let insert_line = to_line + outdent;
-    let remove_before =
-        (outdent > 0).then(|| rope.byte_to_char(start)..rope.line_to_char(to_line + 1));
+    let remove_before = (outdent > 0).then(|| {
+        // 在「甲│¶¶  乙」连按两次回车。第二次把新项移到乙后，收回第一次
+        // 插入的整个分隔。只删当前行会把甲和乙之间原有的两个换行变成三个。
+        if action == Action::ListItem
+            && let Some(previous) = previous
+            && let Some(range) = previous.item_gap(rope, selection, to_line)
+        {
+            return range;
+        }
+        rope.byte_to_char(start)..rope.line_to_char(to_line + 1)
+    });
     let (from, to) = if insert_line > to_line {
         let end = rope.char_to_byte(line_end(rope, insert_line));
         (end, end)

@@ -182,7 +182,14 @@ flowchart TD
     B -->|跟着列表标记| C[新建同级项]
     B -->|项内独立段| D[停在同一项的内容列]
     D -->|写了一段再回车| D
-    D -->|空续段再回车| C
+    D -->|空续段再回车| G{后面还有本项内容吗}
+    G -->|没有| C
+    G -->|有| H{这是刚生成的空段吗}
+    H -->|是| I[收回刚补的分隔]
+    H -->|否| J[只移走当前空行]
+    I --> K[越过本项的说明和子项]
+    J --> K
+    K --> C
     D -->|退格| E[撤回这一层分隔]
     C --> F[同级编号继续]
 ```
@@ -194,6 +201,8 @@ flowchart TD
 | 在子项里重复上一步 | 能开子项同级，后面的父项不改号 | `nested_heading_opens_a_child_peer_without_renumbering_the_next_parent` |
 | 打开已有编号、标题和续段 | 保持原内容列与归属 | `saved_heading_and_body_stay_with_their_numbered_parent` |
 | 在空段按退格 | 只撤相应边界，保留下一块 | `retract_spans_the_separator_after_the_caret_but_never_the_next_block` |
+| 标题后还有说明，回车写 7，连按回车再写 8 | 7 在说明前，8 新开同级项。原稿在两处已有的分隔、子项与编号都保留 | `starting_a_sibling_after_existing_body_removes_only_the_generated_gap` |
+| 相同的空段，分别来自刚回车、撤销、离开后回来和重开 | 只在仍可收回时取走编辑器补出的分隔，手写的空白不追删 | `moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line` |
 
 ## NEST 列表里按 Tab 与手改标记空格
 

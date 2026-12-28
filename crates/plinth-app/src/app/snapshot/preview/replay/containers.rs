@@ -373,3 +373,60 @@ fn undoing_a_marker_space_restores_the_child_before_the_next_enter() {
         }
     }
 }
+
+/// 和桌面样稿相同：标题后面已有说明，在标题后写 7，再空回车写 8。
+/// 新项要越过同一项的说明，但不能在 7 和说明之间多留一个空行。
+#[test]
+fn starting_a_sibling_after_existing_body_removes_only_the_generated_gap() {
+    for eol in ["\n", "\r\n"] {
+        for (head, body, continuation, sibling, tail, renumbered) in [
+            ("- 准备", "  ", "\n\n  说明", "- ", "- 验收", "- 验收"),
+            ("- 准备", "  ", "\n\n\n  说明", "- ", "- 验收", "- 验收"),
+            ("- 准备", "  ", "\n  - 子项", "- ", "- 验收", "- 验收"),
+            (
+                "> 9. 准备",
+                ">    ",
+                "\n>\n>    说明",
+                "> 10. ",
+                "> 10. 验收",
+                "> 11. 验收",
+            ),
+        ] {
+            let line = |s: String| s.replace('\n', eol);
+            let blank = body.trim_end();
+            let title = format!("{head}\n{blank}\n{body}# 标题");
+            let written = format!("{title}\n{blank}\n{body}7");
+            let source = line(format!("{title}{continuation}\n{blank}\n{tail}\n"));
+            let opened = line(format!(
+                "{written}\n{blank}\n{body}|{continuation}\n{blank}\n{tail}\n"
+            ));
+            let moved = |value: &str| {
+                line(format!(
+                    "{written}{continuation}\n{sibling}{value}|\n{blank}\n{renumbered}\n"
+                ))
+            };
+            let again = [
+                ENTER,
+                Type("7"),
+                ENTER,
+                ENTER,
+                Type("8"),
+                Undo,
+                Undo,
+                Redo,
+                Redo,
+            ];
+            let replay = compare("项内说明前连按回车", &source, "标题", &again);
+            let states = &replay.states;
+            for i in [2, 6] {
+                check_state(&states[i], &opened, &source);
+            }
+            for i in [3, 5, 7] {
+                check_state(&states[i], &moved(""), &source);
+            }
+            for i in [4, 8] {
+                check_state(&states[i], &moved("8"), &source);
+            }
+        }
+    }
+}

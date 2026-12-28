@@ -183,6 +183,16 @@ impl<'a> KeyContext<'a> {
 
     /// 回车依次处理表格、围栏、行级输入规则和正文。Shift 只允许显式换行。
     pub fn enter(&self, shift: bool, operation: Option<Range<usize>>) -> Option<KeyPlan> {
+        self.enter_after(shift, operation, None)
+    }
+
+    /// 宿主可提供本次按键前仍有效的自动空段，与退格使用同一个撤回依据。
+    pub fn enter_after(
+        &self,
+        shift: bool,
+        operation: Option<Range<usize>>,
+        previous: Option<&ParagraphRetraction>,
+    ) -> Option<KeyPlan> {
         let (rope, leaf, sel, ending) =
             (self.rope, self.leaf.as_ref(), self.selection, self.ending);
         if !shift
@@ -228,13 +238,14 @@ impl<'a> KeyContext<'a> {
             && sel.is_empty()
             && leaf.is_some_and(|l| !l.kind.is_prose())
             && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
-        plan_enter(
+        plan_enter_after(
             rope,
             leaf.filter(|_| !after_fence),
             sel,
             operation,
             shift,
             ending,
+            previous,
         )
         .map(KeyPlan::Enter)
     }

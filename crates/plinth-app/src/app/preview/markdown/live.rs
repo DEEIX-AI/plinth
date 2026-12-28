@@ -3,7 +3,7 @@
 use plinth_richtext::{
     BlockSelectionKeyAction, LiveKey, LiveKeyAction, LiveKeyModifiers, TableSelectionKeyAction,
     TableStep,
-    commands::{DeleteOptions, KeyContext, KeyPlan},
+    commands::{DeleteOptions, KeyContext, KeyPlan, ParagraphRetraction},
     route_block_selection_key, route_table_selection_key, table_cell_caret_byte,
 };
 
@@ -468,9 +468,13 @@ impl App {
                     self.config.markdown_tab_escape != Some(false),
                 )
             }),
-            LiveKeyAction::Enter { shift } => self
-                .live_key_context()
-                .and_then(|ctx| ctx.enter(shift, self.markdown_operation_range())),
+            LiveKeyAction::Enter { shift } => self.live_key_context().and_then(|ctx| {
+                ctx.enter_after(
+                    shift,
+                    self.markdown_operation_range(),
+                    self.live_empty_paragraph().as_ref(),
+                )
+            }),
             LiveKeyAction::SpaceRule if self.inside_list_brackets() => return false,
             LiveKeyAction::SpaceRule => self
                 .live_key_context()
@@ -499,6 +503,16 @@ impl App {
         })
     }
 
+    fn live_empty_paragraph(&self) -> Option<ParagraphRetraction> {
+        let doc = self.editor.active()?;
+        self.preview.markdown.session.live.matching_empty_paragraph(
+            doc.id,
+            doc.revision,
+            doc.selection,
+            doc.has_cursors(),
+        )
+    }
+
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
         if !forward && let Some(edit) = self.retract_just_confirmed_task() {
             return Some(KeyPlan::Edit(edit));
@@ -509,18 +523,11 @@ impl App {
             return None;
         }
         let ctx = self.live_key_context()?;
-        let doc = self.editor.active()?;
-        let empty_paragraph = self.preview.markdown.session.live.matching_empty_paragraph(
-            doc.id,
-            doc.revision,
-            doc.selection,
-            doc.has_cursors(),
-        );
         let decision = ctx.delete(
             forward,
             DeleteOptions {
                 body_start: self.property_body_start(),
-                empty_paragraph,
+                empty_paragraph: self.live_empty_paragraph(),
                 seamless: self
                     .markdown_hide_syntax()
                     .then(|| self.markdown_parse_options()),
