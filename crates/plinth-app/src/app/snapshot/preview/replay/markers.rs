@@ -740,3 +740,28 @@ fn rule_fourth_dash_and_backspace_keep_the_same_row() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn pending_task_after_prose_stays_on_the_marker_row() {
+    for prefix in ["上文\n\n- ", "上文\r\n\r\n> - ", "上文\n\n1. "] {
+        for (mid, code) in [(" ", KeyCode::Space), ("x", KeyCode::KeyX)] {
+            let (mut app, dir) = live_editing_doc("task-last", prefix, prefix, |app| {
+                app.window.focused = true;
+                app.config.ui_animations = Some(false);
+            });
+            Character("[", KeyCode::BracketLeft).apply(&mut app);
+            settle(&mut app);
+            let y = app.ime.cursor.unwrap().y;
+            Character(mid, code).apply(&mut app);
+            for _ in 0..2 {
+                settle(&mut app);
+                assert_eq!(with_caret(&app), format!("{prefix}[{mid}|]"));
+                let now = frame(&app, 0);
+                assert_eq!(now.text.trim_end(), format!("上文\n[{mid}]"), "{prefix}");
+                assert!(task_checks(&app).is_empty());
+                assert_eq!(now.y, y, "{prefix}");
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

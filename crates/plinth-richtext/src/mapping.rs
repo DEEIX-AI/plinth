@@ -954,12 +954,10 @@ impl<'a> SourceBridge<'a> {
             .partition_point(|l| l.range.start <= parsed_caret);
         let line = self.rope.byte_to_line(caret);
         let line_start = self.rope.line_to_byte(line);
-        let line_end = self
-            .rope
-            .try_line_to_byte(line + 1)
-            .map_or(len, |b| b.saturating_sub(1).max(caret))
-            .min(len);
         let row = self.rope.line(line);
+        // 末行可能没有换行，CRLF 则占两个字节。不能一概减一，否则文末
+        // 的空正文落到行外，最后一个汉字也可能在字节中间被截断。
+        let line_end = (line_start + row.len_bytes() - ending_len(row)).max(caret);
         let row_has_content = || {
             let text = Cow::<str>::from(row);
             let (quote, _) = markdown::line_prefix::margins(&text);
@@ -972,7 +970,16 @@ impl<'a> SourceBridge<'a> {
         };
         let ranges = &self.parsed.ranges;
         let ordered = self.parsed.blank_rows.before_len().min(ranges.len());
-        let block_of = |at| source_block_at(ranges, ordered, at, SourcePosition::Byte);
+        // 文末空项的正文是零宽插入点。查标记所属的下一叶子和最终取块
+        // 要遵守同一条边界规则，否则在 `- [ |]` 中会误借上一段显示括号。
+        let owner = |leaf: &LeafRange| {
+            let position = if leaf.range.is_empty() {
+                SourcePosition::Caret
+            } else {
+                SourcePosition::Byte
+            };
+            source_block_at(ranges, ordered, leaf.range.start, position)
+        };
         let prev = i.checked_sub(1).map(|k| &self.parsed.leaves[k]);
         let next = self.parsed.leaves.get(i);
         let (found, mut leaf, gap) = match (prev, next) {
@@ -991,17 +998,15 @@ impl<'a> SourceBridge<'a> {
             // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号）或引用开头的空行上，
             // 尚未到达其第一个叶子块：取该叶子块，从当前空引用行/块起点显示原文。
             (_, Some(leaf))
-                if block_of(leaf.range.start)
-                    .is_some_and(|block| block_of(parsed_caret) == Some(block))
-                    && (row_has_content()
-                        || (row_is_quote_blank()
-                            && prev.is_none_or(|p| {
-                                block_of(p.range.start) != block_of(leaf.range.start)
-                            }))) =>
+                if owner(leaf).is_some_and(|block| {
+                    source_block_at(ranges, ordered, parsed_caret, SourcePosition::Byte)
+                        == Some(block)
+                }) && (row_has_content()
+                    || (row_is_quote_blank() && prev.is_none_or(|p| owner(p) != owner(leaf)))) =>
             {
                 let start = self.mapped_start(leaf.range.start);
                 let raw_start = if row_is_quote_blank() {
-                    block_of(leaf.range.start).map_or(start, |block| {
+                    owner(leaf).map_or(start, |block| {
                         self.mapped_start(self.parsed.ranges[block].start)
                             .min(line_start)
                             .min(start)
@@ -1051,11 +1056,7 @@ impl<'a> SourceBridge<'a> {
         let blank = line_start > self.mapped_start(found.range.start)
             && found.kind.is_prose()
             && before.chars().all(char::is_whitespace);
-        let block = if found.range.is_empty() {
-            source_block_at(ranges, ordered, found.range.start, SourcePosition::Caret)
-        } else {
-            block_of(found.range.start)
-        }?;
+        let block = owner(found)?;
         // 解析器把空项的空白归入列表前缀，填字后还可能转为缩进代码。
         // 在活动首行保留相同的可编辑范围，阅读和导出仍沿用原来的块结构。
         if !gap
@@ -1312,12 +1313,15 @@ pub fn fenced_lines(rope: &Rope, range: Range<usize>) -> Option<Fenced> {
 /// 返回第 `line` 行末尾（换行符之前）的位置（字符偏移）。
 pub fn line_end(rope: &Rope, line: usize) -> usize {
     let text = rope.line(line);
-    let ending = text
-        .chars_at(text.len_chars())
+    rope.line_to_char(line) + text.len_chars() - ending_len(text)
+}
+
+// CR 和 LF 的字节数各自等于字符数。
+fn ending_len(text: RopeSlice<'_>) -> usize {
+    text.chars_at(text.len_chars())
         .reversed()
         .take_while(|c| matches!(c, '\n' | '\r'))
-        .count();
-    rope.line_to_char(line) + text.len_chars() - ending
+        .count()
 }
 
 /// 第 `line` 行的文字，不含换行符。
@@ -1544,6 +1548,31 @@ pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caret_inside_the_last_marker_uses_its_empty_body() {
+        for eol in ["\n", "\r\n"] {
+            let prefix = format!("上文{eol}{eol}");
+            for marker in ["- [ ]", "> - [x]", "1. [X]", "- ", "> "] {
+                let text = format!("{prefix}{marker}");
+                let parsed = markdown::parse(&text);
+                let rope = Rope::from_str(&text);
+                let src = SourceBridge::current(&rope, &parsed);
+                let body = src.leaf_at(text.len()).unwrap();
+                assert_eq!(body.range.start, prefix.len(), "{marker}");
+                for at in prefix.len()..text.len() {
+                    let inside = src.leaf_at(at).unwrap();
+                    assert_eq!(inside.block, body.block, "{marker} at {at}: {inside:?}");
+                    assert_eq!(inside.range, body.range, "{marker} at {at}");
+                    if marker.ends_with(']') {
+                        assert_eq!(inside.leaf, body.leaf, "{marker} at {at}");
+                    }
+                }
+                let gap = src.leaf_at(prefix.len() - eol.len()).unwrap();
+                assert_ne!(gap.block, body.block, "不能把上面的空行并入 {marker}");
+            }
+        }
+    }
 
     #[test]
     fn a_trailing_empty_leaf_belongs_to_its_container_before_the_decorative_rule() {

@@ -287,3 +287,34 @@ fn typing_through_a_setext_underline_keeps_the_same_viewport() {
         }
     }
 }
+
+#[test]
+fn typing_inside_the_last_task_marker_never_adds_a_row() {
+    for eol in ["\n", "\r\n"] {
+        let prefix = "滚动参照。上下移动后继续输入。\n\n"
+            .repeat(25)
+            .replace('\n', eol);
+        let note = format!("{prefix}# 标题{eol}{eol}后文");
+        let space = Character(" ", KeyCode::Space);
+        let mut keys = vec![
+            Key(ArrowDown),
+            Key(Enter),
+            Character("-", KeyCode::Minus),
+            space,
+            Character("[", KeyCode::BracketLeft),
+        ];
+        let before = run(&note, "标题", &keys, Schedule::Frame).view.scroll_y();
+        assert!(before > 0.0);
+        for tail in ["[ |]", "[  |]"] {
+            keys.push(space);
+            let replay = compare("在文末列表里填一格再多打一格", &note, "标题", &keys);
+            check_state(
+                replay.states.last().unwrap(),
+                &format!("{note}{eol}{eol}- {tail}"),
+                "括号里的空格不创建新行",
+            );
+            let after = replay.view.scroll_y();
+            assert!((after - before).abs() < 0.5, "{tail}: {before} → {after}");
+        }
+    }
+}

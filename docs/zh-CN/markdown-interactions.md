@@ -107,6 +107,8 @@ stateDiagram-v2
 | 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定。按一次空格只结算一次，转换仍能单独撤销 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
 | 在普通项粘贴方括号并按空格，撤销、重做、下移 | 回放区分待确认、已确认及当前能否一键退回普通项。同文重开没有这段经历 | `replay_distinguishes_a_pending_task_from_its_confirmation_and_redo` |
 | 已有空任务的上面还有一项。按退格、7、撤销两次、重做、再退格 | 保留引用、归属和后续编号。没有子项阻挡时，最后回到上一项的正文末尾 | `d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column` |
+| 在上文、空行之后的最后一项里写方括号，括号内填空格或 x | 手写符号整对留在原来的圆点或序号旁。不挪用上一段，不吞右括号 | `pending_task_after_prose_stays_on_the_marker_row` |
+| 光标在文末列表项、引用或待办标记内 | 零宽正文与标记属于同一块。前段的空行不能跟进来 | `a_caret_inside_the_last_marker_uses_its_empty_body` |
 
 **原文决定位置，经历决定退格的含义。** `-·准备¶-·[·]·│¶-·收尾` 从磁盘重开后，退格得到 `-·准备¶¶··│¶-·收尾`。敲一个字会写到「准备」的说明里。若是在同一处刚把普通项转成任务，马上退格则保留 `-·│`。可以先写同一串字，再分别撤销，检查新字归谁。
 
@@ -1260,6 +1262,7 @@ flowchart TD
 | 光标不在首屏，连续输入数字、中文和英文 | 按键间未强制把页面拉走，下一帧一次定位到最后一个字 | `consecutive_text_input_can_wait_for_a_single_frame` |
 | 在行首一到三个空格之后、现有空格前输入井号，再输入 a | 标题短暂变高再失效。页面已能看见正文就保持位置，原来的空格仍在 | `typing_through_a_temporary_heading_keeps_the_same_viewport` |
 | 在正文、引用、列表下一行输入等号或短横，再输入 a | 上一行短暂成为 Setext 标题。逐键与连打停在相同位置 | `typing_through_a_setext_underline_keeps_the_same_viewport` |
+| 在长文底部起一项，方括号内连续输入两个空格 | 无论第一格有没有先显示，任务草稿和它变回普通文字时都停在同一行 | `typing_inside_the_last_task_marker_never_adds_a_row` |
 
 ## LONG 长文、局部解析和失效边界
 
