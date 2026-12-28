@@ -230,8 +230,11 @@ fn retired_message_ids_are_never_reused() {
 
 #[test]
 fn retired_pack_messages_do_not_count_as_translations_or_mask_typos() {
-    let retired =
-        "cmd-clean-unused-images = Nettoyer\nworkspace-drop-file-ask = Ouvrir { $name } ?";
+    let retired = concat!(
+        "cmd-clean-unused-images = Nettoyer\nworkspace-drop-file-ask = Ouvrir { $name } ?",
+        "\nsettings-section-export-pdf-image = PDF et image",
+        "\nsettings-section-export-html-md = HTML et Markdown",
+    );
     assert!(check_language_pack("fr", &[("ui.ftl", retired)]).is_err());
     let source = format!("{retired}\ncommon-save = Enregistrer\ncmd-typo = Test");
     let coverage = check_language_pack("fr", &[("ui.ftl", &source)]).unwrap();
