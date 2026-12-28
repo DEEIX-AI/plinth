@@ -962,3 +962,106 @@ accent = "#0969da"
             .is_some_and(|p| p.ends_with("themes/modern.toml"))
     );
 }
+
+const INTERVIEW: &str = r#"{
+    "id":"writer.interview","name":"Interview","version":"1.0.0",
+    "contributes":{"templates":[{"id":"record","title":"插入记录","path":"record.md"}]}
+}"#;
+
+#[test]
+fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
+    let dir = scratch("template-archive");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    let installed = root.join("writer.interview");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    fs::write(source.join("record.md"), "采访 🌳 {{cursor}}").unwrap();
+    let archive = dir.join("interview.zip");
+    fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
+    let pending = plugin::Change::stage(&root, &archive, None).unwrap();
+    assert_eq!(pending.preview().templates, ["插入记录"]);
+    assert!(!installed.exists());
+    pending.apply().unwrap();
+    let package = plugin::scan(&installed).unwrap().resolve("zh-CN");
+    assert!(package.can_activate());
+    let path = &package.manifest.templates[0].path;
+    assert_eq!(
+        plugin::read_template(&installed, path).unwrap(),
+        "采访 🌳 {{cursor}}"
+    );
+    fs::write(
+        source.join("plugin.json"),
+        INTERVIEW.replace("1.0.0", "1.1.0"),
+    )
+    .unwrap();
+    fs::write(source.join(path), "追问").unwrap();
+    let pending = plugin::Change::stage(&root, &source, Some("writer.interview")).unwrap();
+    assert_eq!(pending.preview().to.as_deref(), Some("1.1.0"));
+    let backup = pending.apply().unwrap().unwrap();
+    assert_eq!(plugin::read_template(&installed, path).unwrap(), "追问");
+    assert_eq!(
+        plugin::read_template(&backup, path).unwrap(),
+        "采访 🌳 {{cursor}}"
+    );
+}
+
+#[test]
+fn templates_recheck_file_bounds_and_identity_at_install_and_read() {
+    let dir = scratch("template-bounds");
+    let root = dir.join("extensions");
+    let source = dir.join("source");
+    fs::create_dir(&source).unwrap();
+    let file = Path::new("record.md");
+    let manifest = source.join("plugin.json");
+    fs::write(&manifest, INTERVIEW).unwrap();
+    let rejected = || {
+        assert!(plugin::read_template(&source, file).is_err());
+        assert!(plugin::install(&source, &root).is_err());
+        assert!(!root.join("writer.interview").exists());
+    };
+    rejected();
+    let path = source.join(file);
+    fs::write(&path, vec![b'a'; plugin::MAX_TEMPLATE_BYTES as usize + 1]).unwrap();
+    assert!(plugin::scan(&source).is_err());
+    rejected();
+    fs::write(&path, [0xff]).unwrap();
+    // Registry discovery only needs the declaration. Explicit validation checks UTF-8 too.
+    assert!(plugin::scan(&source).is_ok());
+    rejected();
+    fs::write(&path, "valid").unwrap();
+    for bad in ["../source/record.md", "plugin.json", "./record.md"] {
+        assert!(plugin::read_template(&source, Path::new(bad)).is_err());
+    }
+    for invalid in [
+        INTERVIEW.replace("\"templates\"", r#""commands":[],"templates""#),
+        INTERVIEW.replace("\"templates\"", r#""panels":[],"templates""#),
+        INTERVIEW.replace("\"templates\"", r#""localizations":[],"templates""#),
+        INTERVIEW.replace("\"title\"", r#""onClick":"edit","title""#),
+    ] {
+        fs::write(&manifest, invalid).unwrap();
+        assert!(plugin::Change::stage(&root, &source, None).is_err());
+        assert!(!root.join("writer.interview").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn templates_reject_replaced_package_and_file_links() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("template-links");
+    let source = dir.join("package");
+    fs::create_dir(&source).unwrap();
+    let path = Path::new("record.md");
+    fs::write(source.join(path), "local").unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    assert!(plugin::inspect(&source).unwrap().can_activate());
+    symlink(&source, dir.join("linked-package")).unwrap();
+    assert!(plugin::read_template(&dir.join("linked-package"), path).is_err());
+    symlink(&source, source.join("linked-dir")).unwrap();
+    assert!(plugin::read_template(&source, Path::new("linked-dir/record.md")).is_err());
+    fs::rename(source.join(path), dir.join("outside.md")).unwrap();
+    symlink(dir.join("outside.md"), source.join(path)).unwrap();
+    assert!(plugin::read_template(&source, path).is_err());
+    assert!(plugin::inspect(&source).is_err());
+}

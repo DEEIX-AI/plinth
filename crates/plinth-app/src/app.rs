@@ -63,6 +63,8 @@ pub use input::context_menu::{
     ContextMenu, DeleteEvent, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
 };
 pub(crate) use input::desktop_menu;
+pub(crate) use input::palette::PaletteCommand;
+#[cfg(test)]
 pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
 pub use lifecycle::ShellEvent;

@@ -15,6 +15,17 @@ use plinth_ext::ExtensionsState;
 mod desktop;
 use plinth_theme::Theme;
 
+/// An installed command descriptor. Template text is read only when invoked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginTemplate {
+    pub(crate) plugin_id: String,
+    pub(crate) plugin_name: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    version: String,
+    path: PathBuf,
+}
+
 /// 扩展目录中扫描出的一条资源扩展条目（含有效与损坏诊断）。
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -62,6 +73,7 @@ pub(crate) struct LoadedLocalizationEntry {
 #[derive(Default)]
 pub(crate) struct ExtensionRegistry {
     pub(crate) entries: Vec<ExtensionEntry>,
+    pub(crate) templates: Vec<PluginTemplate>,
     pub(crate) state: ExtensionsState,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
@@ -80,6 +92,7 @@ pub(crate) struct ExtensionRegistry {
 impl ExtensionRegistry {
     fn clear_assets(&mut self) {
         self.entries.clear();
+        self.templates.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.backups.clear();
@@ -99,6 +112,11 @@ impl ExtensionRegistry {
         {
             self._watcher = None;
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn template_content(&self, _: &PluginTemplate) -> Result<String, String> {
+        Err(plinth_i18n::t!("plugin-template-unavailable").to_owned())
     }
 
     #[cfg(target_arch = "wasm32")]

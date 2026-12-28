@@ -90,6 +90,16 @@ impl ExtensionRegistry {
     }
 
     fn register_assets(&mut self, package: Package) {
+        let manifest = package.manifest;
+        self.templates
+            .extend(manifest.templates.into_iter().map(|item| PluginTemplate {
+                plugin_id: manifest.id.clone(),
+                plugin_name: manifest.name.clone(),
+                version: manifest.version.clone(),
+                id: item.id,
+                title: item.title,
+                path: item.path,
+            }));
         self.theme_sources.extend(package.theme_sources);
         self.themes.extend(package.themes.into_iter().map(Arc::new));
         self.style_overlays.extend(package.style_overlays);
@@ -113,6 +123,15 @@ fn describe(entry: &mut ExtensionEntry, package: &Package) {
             resources.push(plinth_i18n::t!("plugin-asset-style-overlays"));
         }
         entry.description = resources.join(" · ");
+    }
+    if !manifest.templates.is_empty() {
+        if !entry.description.is_empty() {
+            entry.description.push_str(" · ");
+        }
+        entry.description.push_str(&plinth_i18n::t!(
+            "plugin-template-count",
+            count = manifest.templates.len()
+        ));
     }
     for (loc, coverage) in &package.localizations {
         if !entry.description.is_empty() {

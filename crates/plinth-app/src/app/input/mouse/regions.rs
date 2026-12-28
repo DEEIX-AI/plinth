@@ -633,6 +633,9 @@ impl App {
         if parts.list.contains(x, y)
             && let Some(index) = parts.row_at(y, scroll)
         {
+            if self.picker_lists_commands() && self.overlays.picker.command_rows_pending {
+                return true;
+            }
             if index < self.overlays.picker.hits.len() {
                 self.overlays.picker.selected = index;
                 self.picker_accept();

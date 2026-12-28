@@ -1,4 +1,4 @@
-//! 资源扩展开发与本地分发命令（主题、样式覆盖层、文件图标主题与界面语言包）。
+//! 资源与写作模板扩展开发和本地分发命令。
 use std::{
     fs,
     io::Write,
@@ -88,6 +88,7 @@ fn summary(p: &Package) -> Value {
         "compatible": p.supported(),
         "canActivate": issue.is_none(),
         "resourceIssue": issue,
+        "templates": m.templates.iter().map(|t| json!({"id": t.id, "title": t.title, "path": t.path})).collect::<Vec<_>>(),
         "themes": p.themes.iter().map(|t| json!({"id": t.meta.id, "name": t.meta.name})).collect::<Vec<_>>(),
         "styleOverlays": p.style_overlays.len(),
         "localizations": p.localizations.iter().map(|(l, c)| json!({"locale": l.locale, "name": l.name, "translated": c.translated, "total": c.total, "unknown": c.unknown})).collect::<Vec<_>>(),

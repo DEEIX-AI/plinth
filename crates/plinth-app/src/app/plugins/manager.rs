@@ -331,6 +331,23 @@ impl App {
                 "\n\n{}",
                 plinth_i18n::trusted!("plugin-resource-hint")
             ));
+            if !p.templates.is_empty() {
+                let count = p.templates.len();
+                let mut labels = p
+                    .templates
+                    .iter()
+                    .take(2)
+                    .map(|title| literal(title))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                if count > 2 {
+                    labels.push_str(" …");
+                }
+                detail.push_str(&format!(
+                    "\n{}\n{labels}",
+                    plinth_i18n::trusted!("plugin-template-review", count = count)
+                ));
+            }
             if p.from.is_some() {
                 detail.push_str(&format!(
                     "\n{}",

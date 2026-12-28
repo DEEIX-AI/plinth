@@ -251,4 +251,16 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     for theme in &mut plugin.icon_themes {
         resolve(&mut theme.label, true, problems);
     }
+    for template in &mut plugin.templates {
+        let mut title = template.title.clone();
+        resolve(&mut title, true, problems);
+        if super::valid_template_title(&title) {
+            template.title = title;
+        } else {
+            problems.push(t!(
+                "config-plugin-template-title",
+                limit = super::MAX_TEMPLATE_TITLE
+            ));
+        }
+    }
 }

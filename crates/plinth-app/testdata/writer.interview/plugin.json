@@ -1,0 +1,12 @@
+{
+  "id": "writer.interview",
+  "name": "%name%",
+  "version": "1.0.0",
+  "description": "%description%",
+  "contributes": {
+    "templates": [
+      { "id": "record", "title": "%record%", "path": "templates/record.md" },
+      { "id": "followup", "title": "%followup%", "path": "templates/followup.md" }
+    ]
+  }
+}

@@ -7,7 +7,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-use super::{ExtensionEntry, ExtensionRegistry, LoadedLocalizationEntry};
+use super::{ExtensionEntry, ExtensionRegistry, LoadedLocalizationEntry, PluginTemplate};
 
 pub(super) struct PendingPlugin {
     pub(super) dir: PathBuf,
@@ -29,6 +29,32 @@ impl ExtensionEntry {
 }
 
 impl ExtensionRegistry {
+    /// Another window can disable or replace the package before the watcher fires.
+    pub(crate) fn template_content(&self, command: &PluginTemplate) -> Result<String, String> {
+        let stale = || plinth_i18n::t!("plugin-template-stale").to_owned();
+        let state = Self::read_state()
+            .map_err(|_| plinth_i18n::t!("plugin-state-read-failed").to_owned())?;
+        if !state.is_enabled(&command.plugin_id) || !self.templates.contains(command) {
+            return Err(stale());
+        }
+        let root = self
+            .effective_dir()
+            .ok_or_else(stale)?
+            .join(&command.plugin_id);
+        let package = plinth_plugin::scan(&root).map_err(|_| stale())?;
+        package.check_resources()?;
+        let manifest = package.resolve_current().manifest;
+        if manifest.id != command.plugin_id
+            || manifest.version != command.version
+            || !manifest.templates.iter().any(|item| {
+                item.id == command.id && item.path == command.path && item.title == command.title
+            })
+        {
+            return Err(stale());
+        }
+        plinth_plugin::read_template(&root, &command.path)
+    }
+
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
         plinth_config::files::extensions_dir()
     }

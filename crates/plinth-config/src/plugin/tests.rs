@@ -259,3 +259,61 @@ fn package_check_preserves_manifest_and_missing_file_diagnostics() {
         }
     }
 }
+
+#[test]
+fn template_titles_follow_locales_but_ids_and_paths_do_not() {
+    let text = r#"{
+        "id":"writer.interview","name":"Interview","version":"1.0.0",
+        "contributes":{"templates":[
+            {"id":"record","title":"%record%","path":"templates/采访.md"},
+            {"id":"more","title":"%more%","path":"followup.MARKDOWN"}
+        ]}
+    }"#;
+    let mut manifest = Plugin::parse(text).unwrap();
+    let mut tables = LocaleTables::default();
+    assert!(tables.insert(
+        "zh",
+        parse_locale_table(r#"{"record":"插入采访记录","more":"bad\nlabel"}"#).unwrap()
+    ));
+    manifest.apply_locale_tag(&tables, "zh-CN");
+    assert_eq!(manifest.templates[0].id, "record");
+    assert_eq!(manifest.templates[0].path, Path::new("templates/采访.md"));
+    assert_eq!(manifest.templates[0].title, "插入采访记录");
+    assert_eq!(manifest.templates[1].title, "%more%");
+    assert_eq!(manifest.problems.len(), 1);
+    let (_, problems) = authoring::analyze_with_files(text, &|name| name == "templates/采访.md");
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].error);
+    assert!(problems[0].message.contains("record"));
+    assert_eq!(problems[0].start.line, 3);
+}
+
+#[test]
+fn template_commands_are_bounded_and_declarative() {
+    let check = |entries: &str| {
+        authoring::check(&format!(
+            r#"{{"id":"p.t","name":"T","version":"1.0.0","contributes":{{"templates":[{entries}]}}}}"#
+        ))
+    };
+    let one = r#"{"id":"record","title":"Interview","path":"a.md"}"#;
+    assert!(check(one).is_empty());
+    for bad in [
+        String::new(),
+        format!("{one},{one}"),
+        one.replace("record", "other.record"),
+        one.replace("Interview", &"文".repeat(MAX_TEMPLATE_TITLE + 1)),
+        one.replace("Interview", "  "),
+        one.replace("a.md", "../secret.md"),
+        one.replace("a.md", "/tmp/secret.md"),
+        one.replace("a.md", "file.txt"),
+        one.replace("a.md", ".hidden/note.md"),
+        one.replace("\"path\"", r#""command":"save","path""#),
+    ] {
+        assert!(check(&bad).iter().any(|p| p.error), "{bad}");
+    }
+    let many = (0..=MAX_TEMPLATES)
+        .map(|n| one.replace("record", &format!("note{n}")))
+        .collect::<Vec<_>>();
+    assert!(check(&many[..MAX_TEMPLATES].join(",")).is_empty());
+    assert!(check(&many.join(",")).iter().any(|p| p.error));
+}

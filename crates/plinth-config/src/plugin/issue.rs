@@ -157,7 +157,7 @@ impl Report {
 fn entry_name(field: &str, item: &Json) -> Option<String> {
     let object = item.as_object()?;
     let key = match field {
-        "iconThemes" => "id",
+        "iconThemes" | "templates" => "id",
         "localizations" => "locale",
         _ => return None,
     };
@@ -250,6 +250,9 @@ pub(crate) enum Reason {
     KeyTaken(String),
     MissingFile(String),
     PermissionsUnsupported,
+    TemplateCount,
+    TemplateTitle,
+    TemplatePath,
 }
 
 fn format_path(steps: &[Step]) -> String {
@@ -385,6 +388,12 @@ impl Reason {
             Self::PermissionsUnsupported => {
                 t!("plugin-unsupported-resource", field = "permissions")
             }
+            Self::TemplateCount => t!("config-plugin-template-count", limit = super::MAX_TEMPLATES),
+            Self::TemplateTitle => t!(
+                "config-plugin-template-title",
+                limit = super::MAX_TEMPLATE_TITLE
+            ),
+            Self::TemplatePath => t!("config-plugin-template-path").to_owned(),
         }
     }
 }

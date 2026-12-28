@@ -38,6 +38,9 @@ config-plugin-missing-file = { $key } names { $value }, which doesn’t exist in
 config-plugin-not-one-of = { $key } is { $value }, expected { $values }
 config-plugin-root-not-object = The top level of plugin.json must be an object
 config-plugin-syntax = plugin.json isn’t valid JSONC at line { $line }, column { $column }: { $reason }
+config-plugin-template-count = Provide between 1 and { $limit } templates
+config-plugin-template-title = Use a one-line template title with 1 to { $limit } characters
+config-plugin-template-path = Use a relative path to a .md or .markdown file inside the package
 config-plugin-the-entry = the entry
 config-plugin-type = { $key } must be { $expected }
 config-plugin-unknown-key = unknown key { $key } is ignored, expected one of { $values }
@@ -58,7 +61,18 @@ plugin-asset-icons = File icons
 plugin-asset-themes = Color themes
 plugin-asset-style-overlays = Style overlays
 plugin-unsupported-resource = Unsupported in resource mode: { $field }.
-plugin-resource-mode = Install themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
+plugin-resource-mode = Install writing templates, themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
+plugin-template-count = { $count ->
+    [one] One writing template
+   *[other] { $count } writing templates
+    }
+plugin-template-review = { $count ->
+    [one] Adds one template command to the command palette
+   *[other] Adds { $count } template commands to the command palette
+    }
+plugin-template-unavailable = Use a single selection in an editable local Markdown note and finish any text composition first.
+plugin-template-stale = The template changed or is unavailable. Reload extensions and select it again.
+plugin-template-target-changed = The note or selection changed. Open the command palette and choose the template again.
 plugin-nothing-supported = { $id } has no resources supported by this version of Plinth.
 plugin-update-id-mismatch = Choose a package for { $expected }. The selected package has the ID { $found }.
 plugin-already-installed = { $id } is already installed. Choose Update on its card to replace it.

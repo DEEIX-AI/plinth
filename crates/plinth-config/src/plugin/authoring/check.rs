@@ -59,7 +59,7 @@ fn analyze_inner(
 
 /// 返回清单中指向扩展目录内文件、而 `missing` 认为不存在的字段。
 ///
-/// 查看的字段为 `themes`、`styleOverlays` 和 `iconThemes` 的 `path`。
+/// 检查主题、样式覆盖层、图标主题和 Markdown 模板引用的资源文件。
 pub fn missing_files(text: &str, missing: &dyn Fn(&str) -> bool) -> Vec<(String, Problem)> {
     let (Ok(root), Some(tree)) = (Plugin::parse_document(text), tree::parse(text)) else {
         return Vec::new();
@@ -81,6 +81,7 @@ fn missing_in(
         ("themes", None),
         ("styleOverlays", None),
         ("iconThemes", Some("path")),
+        ("templates", Some("path")),
     ] {
         let items = contributes.get(field).and_then(Node::items);
         for (index, item) in items.into_iter().flatten().enumerate() {

@@ -1,4 +1,4 @@
-//! 桌面端资源扩展事件与后台任务管理（仅提供主题、样式覆盖层、文件图标主题和界面语言包）。
+//! 桌面端资源与模板扩展事件和后台任务管理。
 use super::lifecycle::alert::AlertButton;
 use super::{App, UserEvent};
 use plinth_i18n::t;
@@ -16,6 +16,8 @@ mod language_tests;
 mod resource_tests;
 #[cfg(all(test, unix, feature = "resource-extensions"))]
 mod store_tests;
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+mod template_tests;
 
 /// 资源扩展子系统送回事件循环的事件。
 #[derive(Debug)]

@@ -14,6 +14,8 @@ pub struct Preview {
     pub from: Option<String>,
     /// Incoming version, absent on removal.
     pub to: Option<String>,
+    /// Localized insert commands provided by the incoming package.
+    pub templates: Vec<String>,
 }
 
 /// Dropping a pending change discards its private staging folder.
@@ -116,6 +118,12 @@ impl Change {
                 name: pkg.manifest.name,
                 from,
                 to: Some(pkg.manifest.version),
+                templates: pkg
+                    .manifest
+                    .templates
+                    .into_iter()
+                    .map(|t| t.title)
+                    .collect(),
             },
         })
     }
@@ -137,6 +145,7 @@ impl Change {
                 name: field(&header, "name"),
                 from: Some(field(&header, "version")),
                 to: None,
+                templates: Vec::new(),
             },
         })
     }

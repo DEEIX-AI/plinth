@@ -1,4 +1,4 @@
-//! 纯资源扩展的整包准入规则：仅允许主题、样式覆盖层、文件图标主题与独立界面语言包。
+//! 声明式扩展的整包准入规则。界面语言包须独立发布。
 use super::{Package, Plugin};
 use plinth_config::Json;
 use plinth_config::plugin::keys::{CONTRIBUTION_FIELDS, ROOT_FIELDS};

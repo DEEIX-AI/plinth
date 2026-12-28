@@ -1,13 +1,45 @@
 //! 命令面板（`⇧⌘P`）。
 //!
 //! 命令面板与快速打开共用同一张卡片：输入框以 `>` 开头时列出命令，否则进入快速搜索。
-//! 命令列表和快捷键都来自键位表。本模块同时提供符号等专用列表使用的匹配函数
+//! 内置命令和快捷键来自键位表，模板命令来自当前窗口启用的扩展。本模块同时提供符号等专用列表使用的匹配函数
 //! [`needle`] 和 [`rate`]。
 
 use super::*;
+use crate::extensions::PluginTemplate;
 use crate::keymap::{self, Action};
 
-/// 命令面板列出的命令列表。
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+mod tests;
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum PaletteCommand {
+    BuiltIn(Action),
+    Template(Box<PluginTemplate>),
+}
+
+impl PaletteCommand {
+    fn same_id(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::BuiltIn(a), Self::BuiltIn(b)) => a == b,
+            (Self::Template(a), Self::Template(b)) => a.plugin_id == b.plugin_id && a.id == b.id,
+            _ => false,
+        }
+    }
+
+    fn rank(&self, query: &mut plinth_editor::QuickQuery) -> Option<plinth_editor::MatchRank> {
+        match self {
+            Self::BuiltIn(action) => action_rank(query, *action),
+            Self::Template(template) => {
+                [&template.title, &template.plugin_name, &template.plugin_id]
+                    .into_iter()
+                    .filter_map(|name| query.score(name))
+                    .min()
+            }
+        }
+    }
+}
+
+/// 命令面板列出的内置命令。
 ///
 /// 内容是键位表中 `in_palette` 为真的动作，顺序与键位表一致；快捷键取自键位表。
 pub fn palette() -> &'static [Action] {
@@ -31,19 +63,16 @@ pub(in crate::app) fn action_rank(
         .min()
 }
 
-/// 按 `query` 搜索命令，返回 [`palette()`] 中的下标，匹配度高的在前。
-///
-/// 匹配本地化标题和英文名，沿用快速搜索的拼音、分词和容错规则。`query` 为空时按原顺序返回全部命令。
-pub fn search_palette(query: &str) -> Vec<usize> {
+/// 命中项指向本次命令快照。相同匹配度下内置命令在前。
+fn search_palette(commands: &[PaletteCommand], query: &str) -> Vec<usize> {
     if query.trim().is_empty() {
-        return (0..palette().len()).collect();
+        return (0..commands.len()).collect();
     }
-
     let mut matcher = plinth_editor::QuickQuery::new(query);
-    let mut scored: Vec<_> = palette()
+    let mut scored: Vec<_> = commands
         .iter()
         .enumerate()
-        .filter_map(|(i, &action)| action_rank(&mut matcher, action).map(|rank| (rank, i)))
+        .filter_map(|(i, command)| command.rank(&mut matcher).map(|rank| (rank, i)))
         .collect();
     scored.sort();
     scored.into_iter().map(|(_, i)| i).collect()
@@ -161,18 +190,34 @@ impl App {
 
     /// 按当前查询刷新命令列表；查询为空时，最近执行过的命令排在最前。
     pub(in crate::app) fn palette_refresh(&mut self) {
-        let query = self
-            .overlays
-            .picker
-            .input
-            .text()
-            .trim_start_matches('>')
-            .to_owned();
-        let mut hits = search_palette(&query);
-        // 关着的模块的命令不列出来。
-        hits.retain(|&i| self.action_available(palette()[i]));
+        if self.overlays.picker.commands.is_empty() {
+            let mut commands: Vec<_> = palette()
+                .iter()
+                .copied()
+                .map(PaletteCommand::BuiltIn)
+                .collect();
+            if self.overlays.picker.template_target.is_some() {
+                commands.extend(
+                    self.plugin_templates()
+                        .iter()
+                        .cloned()
+                        .map(|t| PaletteCommand::Template(Box::new(t))),
+                );
+            }
+            self.overlays.picker.commands = commands;
+        }
+        let picker = &self.overlays.picker;
+        let query = picker.input.text().trim_start_matches('>');
+        let mut hits = search_palette(&picker.commands, query);
+        let show_templates =
+            !self.plugin_templates().is_empty() && self.can_insert_plugin_template();
+        hits.retain(|&i| match &picker.commands[i] {
+            PaletteCommand::BuiltIn(action) => self.action_available(*action),
+            PaletteCommand::Template(_) => show_templates,
+        });
+        let show_recent = query.trim().is_empty();
         self.overlays.picker.recent = 0;
-        if query.trim().is_empty() {
+        if show_recent {
             let recent: Vec<usize> = self
                 .history
                 .commands
@@ -187,6 +232,39 @@ impl App {
         self.overlays.picker.hits = hits;
     }
 
+    pub(crate) fn palette_command(&self, row: usize) -> Option<&PaletteCommand> {
+        let picker = &self.overlays.picker;
+        picker.commands.get(*picker.hits.get(row)?)
+    }
+
+    /// 重载不会把用户选中的模板或危险命令换成另一条同名、同位置的命令。
+    pub(in crate::app) fn refresh_plugin_commands(&mut self) {
+        if !self.overlays.picker.open || !self.picker_lists_commands() {
+            return;
+        }
+        let selected = self.palette_command(self.overlays.picker.selected).cloned();
+        self.overlays.picker.commands.clear();
+        self.overlays.picker.armed_confirm = None;
+        self.palette_refresh();
+        let picker = &mut self.overlays.picker;
+        picker.command_rows_pending = true;
+        let restored = selected.and_then(|old| {
+            picker
+                .hits
+                .iter()
+                .position(|&i| picker.commands[i].same_id(&old))
+        });
+        picker.selected = restored.unwrap_or(picker.hits.len());
+        if restored.is_none() {
+            picker.scroll = 0.;
+        }
+        self.relayout();
+        if restored.is_some() && self.overlays.picker.open {
+            self.picker_reveal();
+        }
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn execute_palette_action(&mut self, action: Action) {
         self.close_picker();
         self.history.commands.retain(|&a| a != action);
@@ -196,21 +274,35 @@ impl App {
         self.request_redraw();
     }
 
-    /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）；危险操作需二次回车确认。
+    /// 只有内置动作进入最近使用记录，模板命令按注册身份与打开时的文档快照执行。
     pub(in crate::app) fn palette_accept(&mut self) {
         let selected = self.overlays.picker.selected;
-        let Some(&hit) = self.overlays.picker.hits.get(selected) else {
-            return;
-        };
-        if let Some(&action) = palette().get(hit) {
-            if action_requires_confirm(action)
-                && self.overlays.picker.armed_confirm != Some(selected)
-            {
-                self.overlays.picker.armed_confirm = Some(selected);
-                self.request_redraw();
-                return;
+        match self.palette_command(selected).cloned() {
+            Some(PaletteCommand::BuiltIn(action)) => {
+                if action_requires_confirm(action)
+                    && self.overlays.picker.armed_confirm != Some(selected)
+                {
+                    self.overlays.picker.armed_confirm = Some(selected);
+                    self.request_redraw();
+                    return;
+                }
+                self.execute_palette_action(action);
             }
-            self.execute_palette_action(action);
+            Some(PaletteCommand::Template(template)) => {
+                if !self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty() {
+                    return;
+                }
+                if self.overlays.picker.template_target.is_none()
+                    || self.overlays.picker.template_target != self.plugin_template_target()
+                {
+                    self.close_picker();
+                    self.flash(plinth_i18n::t!("plugin-template-target-changed"));
+                    return;
+                }
+                self.close_picker();
+                self.run_plugin_template(&template);
+            }
+            None => {}
         }
     }
 }
