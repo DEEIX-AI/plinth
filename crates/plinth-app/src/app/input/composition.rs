@@ -19,6 +19,14 @@ pub(super) enum Target {
 }
 
 impl ImeState {
+    /// 测试只对照提交归属，不保存候选文字或活动文档编号。
+    /// None 表示没有待核对的提交，Some(false) 表示当前文档落点不可接收。
+    #[cfg(test)]
+    pub(in crate::app) fn pending_for(&self, doc: &Document, virtual_tail: bool) -> Option<bool> {
+        self.composition
+            .map(|owner| owner == Target::Document(edit_point(doc, virtual_tail)))
+    }
+
     fn clear_display(&mut self) {
         self.preedit_cursor = None;
         self.preedit.clear();

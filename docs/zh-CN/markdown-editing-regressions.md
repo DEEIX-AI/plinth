@@ -146,13 +146,83 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
-**怎么扩展。** 每个顶层 `plinth-case` 围栏包一份 JSON，标题唯一，初稿只放一个光标。每步写 `expect` 和一项操作，可额外检查 `ruleSelected`、`headingDraft` 或 `task`。省略的阶段不做产品断言。`task` 记录本次会话对任务的操作经历，已有的任务可以显示为复选框，同时阶段为 `none`。
+### 拼音还没上屏时
+
+候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。最后一条输入法通知相同，结果应该不同。
+
+```plinth-case
+{
+  "title": "IME 选中横线后，先清空候选再提交",
+  "initial": "前文\n\n---\n\n后文│",
+  "steps": [
+    {"key": "ArrowUp", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true},
+    {"preedit": "z", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true, "composing": true},
+    {"preedit": "zhong", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true, "composing": true},
+    {"preedit": "", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true, "composing": false},
+    {"imeCommit": "中", "expect": "前文\n\n中│\n\n后文", "ruleSelected": false, "composing": false},
+    {"key": "Undo", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "IME 候选消失后已挪动光标，拒绝上一处的提交",
+  "initial": "甲│乙",
+  "steps": [
+    {"preedit": "zhong", "expect": "甲│乙", "composing": true},
+    {"preedit": "", "expect": "甲│乙", "composing": false},
+    {"key": "ArrowRight", "expect": "甲乙│"},
+    {"imeCommit": "中", "expect": "甲乙│", "composing": false},
+    {"commit": "新", "expect": "甲乙新│"},
+    {"key": "Undo", "expect": "甲乙│"}
+  ]
+}
+```
+
+```plinth-case
+{
+  "title": "IME 输入法停用后再启用，已选的横线仍可退出",
+  "initial": "前文\n\n---\n\n后文│",
+  "steps": [
+    {"key": "ArrowUp", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true},
+    {"preedit": "pin", "expect": "前文\n\n⟦---⟧\n\n后文", "composing": true},
+    {"ime": "restart", "expect": "前文\n\n⟦---⟧\n\n后文", "ruleSelected": true, "composing": false},
+    {"key": "Escape", "expect": "前文\n\n---│\n\n后文", "ruleSelected": false}
+  ]
+}
+```
+
+### 一个表情到底选几个字符
+
+这里的程序员表情含有肤色和连接符。按一次向右扩选，用户看到的整个表情都应被选中。再往左扩选，锚点和活动端方向相反。
+
+```plinth-case
+{
+  "title": "SELECT 一次选中整个组合表情，覆盖与撤销保留方向",
+  "initial": "甲│👩🏽‍💻乙",
+  "steps": [
+    {"key": "Shift+ArrowRight", "expect": "甲⟦👩🏽‍💻⟧乙"},
+    {"commit": "中", "expect": "甲中│乙"},
+    {"key": "Undo", "expect": "甲⟦👩🏽‍💻⟧乙"},
+    {"key": "ArrowRight", "expect": "甲👩🏽‍💻│乙"},
+    {"key": "Shift+ArrowLeft", "expect": "甲⟧👩🏽‍💻⟦乙"},
+    {"key": "Backspace", "expect": "甲│乙"},
+    {"key": "Undo", "expect": "甲⟧👩🏽‍💻⟦乙"}
+  ]
+}
+```
+
+**怎么扩展。** 每个顶层 `plinth-case` 围栏包一份 JSON，标题唯一，初稿只放一个光标。每步写 `expect` 和一项操作，可额外检查 `ruleSelected`、`headingDraft`、`composing` 或 `task`。`composing` 只表示编辑区有候选文字，不说明系统最终会提交还是取消。省略的阶段不做产品断言。`task` 记录本次会话对任务的操作经历，已有的任务可以显示为复选框，同时阶段为 `none`。
 
 | 操作 | 可填的值 |
 | --- | --- |
 | `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo` |
 | `paste` | 非空文本，经测试剪贴板走粘贴路径 |
-| `commit` | 非空文本，先发一次模拟组字，再提交这串文字 |
+| `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |
+| `preedit` | 候选文字，不含控制字符。空串清除显示，保留待提交的归属 |
+| `imeCommit` | 非空文本，只发送一次提交。需要检查迟到的提交时使用 |
+| `ime` | 只接受 `restart`，模拟停用和重新启用输入法，清掉本轮组字 |
 
 每份文件限 UTF-8、64 KiB、合计 128 步。代码围栏用三个反引号，独占一行，顶格写。只用虚构内容，错误报告会显示原文。第一次练习可以把副本中的 `7│` 改成 `8│`，看看报告是否准确指到第二步。点击、候选窗位置、耗时和像素仍用专项测试或实机观察。
 

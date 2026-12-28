@@ -15,6 +15,9 @@ pub(in crate::app) struct Settlements {
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::app) struct EditEvidence {
     settlements: Settlements,
+    preedit_bytes: usize,
+    preedit_cursor: Option<usize>,
+    ime_target: Option<bool>,
     revision: u64,
     history: u64,
     redo_origin: Option<plinth_core::Selection>,
@@ -52,6 +55,10 @@ impl EditEvidence {
         self.rule.is_some()
     }
 
+    pub(in crate::app) fn composing(&self) -> bool {
+        self.preedit_bytes > 0
+    }
+
     pub(in crate::app) fn drafting_heading(&self) -> bool {
         self.heading.is_some()
     }
@@ -69,6 +76,9 @@ impl App {
         let history = doc.history.version();
         EditEvidence {
             settlements: self.settlements(),
+            preedit_bytes: self.preedit_at(crate::app::Focus::Editor).len(),
+            preedit_cursor: self.ime.preedit_cursor,
+            ime_target: self.ime.pending_for(doc, self.virtual_tail_active()),
             revision: doc.revision,
             history,
             redo_origin: doc.history.redo_origin(),
@@ -101,6 +111,20 @@ impl App {
 impl std::fmt::Display for EditEvidence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "修订 {}　历史 {}", self.revision, self.history)?;
+        if self.composing() {
+            write!(f, "　组字中")?;
+        }
+        if let Some(here) = self.ime_target {
+            write!(
+                f,
+                "　{}",
+                if here {
+                    "候选属于此处"
+                } else {
+                    "旧候选不可写入此处"
+                }
+            )?;
+        }
         if self.redo_origin.is_some() {
             write!(f, "　可重做")?;
         }

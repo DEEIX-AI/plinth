@@ -15,6 +15,9 @@ pub(super) enum ReplayAction<'input> {
     ExtendUp,
     ExtendDown,
     CancelComposition,
+    Preedit(&'input str),
+    ImeCommit(&'input str),
+    RestartIme,
     HardBreak,
     Outdent,
     Undo,
@@ -49,14 +52,32 @@ impl ReplayAction<'_> {
             ExtendUp => shifted(app, NamedKey::ArrowUp),
             ExtendDown => shifted(app, NamedKey::ArrowDown),
             CancelComposition => {
-                let before = app.editor.active().unwrap().revision;
-                app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
+                Preedit("pin").apply(app);
+                RestartIme.apply(app);
+            }
+            Preedit(text) => {
+                let doc = app.editor.active().unwrap();
+                let before = (doc.revision, doc.history.version(), doc.selection);
+                let end = (!text.is_empty()).then_some((text.len(), text.len()));
+                app.on_ime(Ime::Preedit(text.into(), end));
+                let doc = app.editor.active().unwrap();
+                assert_eq!(
+                    (doc.revision, doc.history.version(), doc.selection),
+                    before,
+                    "更新候选不应改写原文、历史或选区"
+                );
+            }
+            ImeCommit(text) => app.on_ime(Ime::Commit(text.into())),
+            RestartIme => {
+                let doc = app.editor.active().unwrap();
+                let before = (doc.revision, doc.history.version(), doc.selection);
                 app.on_ime(Ime::Disabled);
                 app.on_ime(Ime::Enabled);
+                let doc = app.editor.active().unwrap();
                 assert_eq!(
-                    app.editor.active().unwrap().revision,
+                    (doc.revision, doc.history.version(), doc.selection),
                     before,
-                    "取消组字不能改写原文"
+                    "重启输入法不应改写原文、历史或选区"
                 );
             }
             Character(text, code) => super::interleaving::character_key(app, text, code, false),
@@ -67,14 +88,8 @@ impl ReplayAction<'_> {
             }
             Paste(s) => app.paste_text(s.into()),
             Commit(s) => {
-                let before = app.editor.active().unwrap().revision;
-                app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
-                assert_eq!(
-                    app.editor.active().unwrap().revision,
-                    before,
-                    "组字期间不能改写原文"
-                );
-                app.on_ime(Ime::Commit(s.into()));
+                Preedit("pin").apply(app);
+                ImeCommit(s).apply(app);
             }
         }
     }

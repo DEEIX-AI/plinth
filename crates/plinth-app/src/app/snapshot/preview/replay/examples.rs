@@ -35,7 +35,15 @@ struct Step {
     paste: Option<String>,
     #[serde(default, deserialize_with = "present")]
     commit: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    preedit: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    ime_commit: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    ime: Option<String>,
     expect: String,
+    #[serde(default, deserialize_with = "present")]
+    composing: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     rule_selected: Option<bool>,
     #[serde(default, deserialize_with = "present")]
@@ -46,15 +54,30 @@ struct Step {
 
 impl Step {
     fn action(&self) -> Result<ReplayAction<'_>, String> {
-        match (
-            self.key.as_deref(),
-            self.paste.as_deref(),
-            self.commit.as_deref(),
-        ) {
-            (Some(name), None, None) => keys::key(name).ok_or_else(|| format!("未知按键 {name:?}")),
-            (None, Some(text), None) if !text.is_empty() => Ok(Clipboard(text)),
-            (None, None, Some(text)) if !text.is_empty() => Ok(Commit(text)),
-            _ => Err("每步只填 key、paste 或 commit 之一，值不能为空".into()),
+        let inputs = [
+            ("key", self.key.as_deref()),
+            ("paste", self.paste.as_deref()),
+            ("commit", self.commit.as_deref()),
+            ("preedit", self.preedit.as_deref()),
+            ("imeCommit", self.ime_commit.as_deref()),
+            ("ime", self.ime.as_deref()),
+        ];
+        let mut actions = inputs
+            .into_iter()
+            .filter_map(|(name, value)| value.map(|s| (name, s)));
+        let (Some((name, value)), None) = (actions.next(), actions.next()) else {
+            return Err("每步只写一种操作（key、paste、commit、preedit、imeCommit 或 ime）".into());
+        };
+        match name {
+            "key" => keys::key(value).ok_or_else(|| format!("未知按键 {value:?}")),
+            "paste" if !value.is_empty() => Ok(Clipboard(value)),
+            "commit" if !value.is_empty() => Ok(Commit(value)),
+            "preedit" if !value.chars().any(char::is_control) => Ok(Preedit(value)),
+            "imeCommit" if !value.is_empty() => Ok(ImeCommit(value)),
+            "ime" if value == "restart" => Ok(RestartIme),
+            "ime" => Err("ime 只接受 restart".into()),
+            "preedit" => Err("preedit 不能含控制字符".into()),
+            _ => Err(format!("{name} 不能为空")),
         }
     }
 
@@ -65,6 +88,9 @@ impl Step {
             actual == expected,
             "{context}\n预期 {expected:?}\n实际 {actual:?}\n{edit}"
         );
+        if let Some(want) = self.composing {
+            assert_eq!(edit.composing(), want, "{context} 候选显示\n{edit}");
+        }
         if let Some(want) = self.rule_selected {
             assert_eq!(edit.rule_selected(), want, "{context} 整线选中\n{edit}");
         }
@@ -142,7 +168,7 @@ fn writing_examples_match_every_step() {
     };
     let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
     if path.is_none() {
-        assert!(examples.len() >= 6, "请保留内建的写作示例");
+        assert!(examples.len() >= 10, "请保留内建的写作示例");
     }
     for example in &examples {
         example.run("\n");
