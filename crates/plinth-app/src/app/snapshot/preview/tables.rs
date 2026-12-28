@@ -1052,3 +1052,46 @@ fn replacing_a_selection_in_wrapped_nested_cells_preserves_neighbors_and_undo() 
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn polish_wide_table_tab_reveals_both_edges_in_both_directions() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    let source = format!(
+        "|{}\n|{}\n|{}\n\nAfter\n",
+        " heading |".repeat(20),
+        " --- |".repeat(20),
+        (0..20)
+            .map(|i| format!(" cell{i:02} |"))
+            .collect::<String>()
+    );
+    let (mut app, dir) = live_doc("wide-table-roundtrip", &source);
+    app.config.markdown_content_width = Some(420);
+    app.config.ui_animations = Some(false);
+    settle(&mut app);
+    put_caret(&mut app, "cell00", false);
+    let mut moved = false;
+    for col in (1..20).chain((0..19).rev()) {
+        let before = app.hits.markdown_tables[0].rect.x;
+        assert!(app.markdown_key(&Key::Named(NamedKey::Tab), false));
+        settle(&mut app);
+        let hit = &app.hits.markdown_tables[0];
+        let x = hit.rect.x + hit.cols[..col].iter().sum::<f32>();
+        let right = x + hit.cols[col];
+        assert!(
+            x >= hit.visible.x - 0.5 && right <= hit.visible.right() + 0.5,
+            "col={col} {x}..{right} in {}..{}",
+            hit.visible.x,
+            hit.visible.right()
+        );
+        if (before - hit.rect.x).abs() > 0.5 {
+            moved = true;
+            assert!((x - hit.visible.x).abs() < 0.5 || (right - hit.visible.right()).abs() < 0.5);
+        }
+        if col == 19 {
+            app.pointer.modifiers = ModifiersState::SHIFT;
+        }
+    }
+    assert!(moved);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
