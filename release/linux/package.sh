@@ -48,6 +48,7 @@ Depends: libc6 (>= $GLIBC_FLOOR), libgcc-s1, fontconfig, fonts-dejavu-core, libx
 Description: A local-first Markdown writing app
  A native Rust workspace for writing, searching, and previewing local files.
 EOF
+  node release/common/check-plugin-payload.mjs "$deb"
   dpkg-deb --root-owner-group --build "$deb" "$bundle/deb/$stem.deb"
 fi
 
@@ -59,5 +60,6 @@ APPIMAGE_EXTRACT_AND_RUN=1 "$tools/linuxdeploy.AppImage" --appimage-extract-and-
 install -Dm644 LICENSE NOTICE -t "$appdir/usr/share/doc/plinth"
 rm -f "$appdir/AppRun"
 install -m755 release/linux/AppRun "$appdir/AppRun"
+node release/common/check-plugin-payload.mjs "$appdir"
 ARCH="$machine" APPIMAGE_EXTRACT_AND_RUN=1 "$tools/appimagetool.AppImage" --appimage-extract-and-run \
   --runtime-file "$tools/runtime" "$appdir" "$bundle/appimage/$stem.AppImage"

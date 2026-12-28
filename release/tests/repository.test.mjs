@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { checkPluginPayload } from "../common/check-plugin-payload.mjs";
 import { root } from "../common/version.mjs";
 
 test("CI, composite actions and release workflows reference existing local scripts", () => {
@@ -113,4 +114,25 @@ test("a CRLF checkout preserves scripts, signed appcasts and Windows package inp
   git("checkout-index", "--all", "--prefix=out/");
   for (const file of scripts) assert.ok(!readFileSync(join(cwd, "out", file)).includes(13), file);
   for (const file of exact) assert.deepEqual(readFileSync(join(cwd, "out", file)), readFileSync(join(root, file)), file);
+});
+
+test("app packaging rejects loose, archived and embedded example extensions", t => {
+  const dir = mkdtempSync(join(tmpdir(), "plinth-payload-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const data = join(dir, "data", "extensions");
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(dir, "plinth"), "read plugin.json from user storage");
+  checkPluginPayload(dir);
+  for (const [name, payload, reason] of [
+    ["Plugin.json", "{}", /extension manifest/],
+    ["example.zip", "PK\x01\x02Plugin.JSON", /extension ZIP/],
+    ["plinth.exe", "writer.interview", /embedded/],
+    ["plinth_web_bg.wasm", "example.notebook", /embedded/],
+  ]) {
+    const file = join(data, name);
+    writeFileSync(file, payload);
+    assert.throws(() => checkPluginPayload(dir), reason);
+    assert.ok(existsSync(file));
+    rmSync(file);
+  }
 });
