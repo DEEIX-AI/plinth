@@ -22,8 +22,16 @@ pub(crate) struct PluginTemplate {
     pub(crate) plugin_name: String,
     pub(crate) id: String,
     pub(crate) title: String,
+    qualified_title: Option<String>,
     version: String,
     path: PathBuf,
+}
+
+impl PluginTemplate {
+    /// Both surfaces share the display label. Revalidation compares the original title.
+    pub(crate) fn label(&self) -> &str {
+        self.qualified_title.as_deref().unwrap_or(&self.title)
+    }
 }
 
 /// A native panel lists only templates owned by the same extension.

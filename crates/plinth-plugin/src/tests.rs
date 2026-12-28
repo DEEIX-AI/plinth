@@ -1108,6 +1108,43 @@ fn review_panel_with_templates_and_refuse_invalid_update_as_a_unit() {
 }
 
 #[test]
+fn empty_templates_are_rejected_during_pack_install_and_invocation() {
+    let dir = scratch("template-empty");
+    let root = dir.join("extensions");
+    let source = dir.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    let file = Path::new("record.md");
+    for body in [
+        "",
+        " \t\r\n　",
+        "{{cursor}}",
+        "\u{feff} {{ cursor }}\n{{cursor}}",
+    ] {
+        fs::write(source.join(file), body).unwrap();
+        assert!(
+            plugin::read_template(&source, file)
+                .unwrap_err()
+                .contains("record.md")
+        );
+        assert!(plugin::inspect(&source).is_err());
+        assert!(plugin::pack(&source).is_err());
+        assert!(plugin::install(&source, &root).is_err());
+        assert!(!root.join("writer.interview").exists());
+    }
+    for body in [
+        "---\ntags: [test]\n---\n",
+        "{{title}}",
+        "{{cursor}}正文",
+        "{{unknown}}",
+    ] {
+        fs::write(source.join(file), body).unwrap();
+        assert_eq!(plugin::read_template(&source, file).unwrap(), body);
+        assert!(plugin::pack(&source).is_ok());
+    }
+}
+
+#[test]
 fn templates_recheck_file_bounds_and_identity_at_install_and_read() {
     let dir = scratch("template-bounds");
     let root = dir.join("extensions");

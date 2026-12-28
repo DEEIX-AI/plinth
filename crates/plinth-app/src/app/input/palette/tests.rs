@@ -40,6 +40,48 @@ fn template_at(app: &App, i: usize) -> Option<(&str, &str)> {
 }
 
 #[test]
+fn palette_and_panel_distinguish_matching_template_titles_with_local_ids() {
+    let mut app = editor();
+    let dir = plinth_config::files::extensions_dir().unwrap().join(WRITER);
+    let path = dir.join("plugin.json");
+    let original = fs::read_to_string(&path).unwrap();
+    let title = app.plugin_templates()[0].title.clone();
+    fs::write(&path, original.replace("%followup%", "%record%")).unwrap();
+    fs::write(dir.join("templates/followup.md"), "第二条").unwrap();
+    app.sync_extensions();
+    app.open_palette();
+    find(&mut app, WRITER);
+    for (row, id) in ["record", "followup"].into_iter().enumerate() {
+        let action = &app.plugin_panels()[0].actions[row];
+        assert_eq!(action.title, title);
+        let (label, _, _) = app.palette_command(row).unwrap().plugin_label().unwrap();
+        assert_eq!(label, format!("{title} · {id}"));
+        assert_eq!(action.label(), label);
+    }
+    find(&mut app, "followup");
+    assert_eq!(template_at(&app, 0), Some((WRITER, "followup")));
+    app.palette_accept();
+    let text = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("第二条"));
+
+    // The title is unique again. The action remains searchable by its stable ID.
+    fs::write(path, original).unwrap();
+    app.sync_extensions();
+    let action = &app.plugin_panels()[0].actions[0];
+    assert_eq!(action.label(), title);
+    app.open_palette();
+    find(&mut app, "record");
+    assert_eq!(template_at(&app, 0), Some((WRITER, "record")));
+}
+
+#[test]
 fn palette_reloads_duplicate_titles_by_identity_and_clears_removed_selection() {
     let mut app = editor();
     let title = app
@@ -63,6 +105,10 @@ fn palette_reloads_duplicate_titles_by_identity_and_clears_removed_selection() {
     // A different package with the same local ID and title appears first.
     enable(&mut app, OTHER, true);
     assert_eq!(template_at(&app, 0), Some((OTHER, "record")));
+    assert_eq!(
+        app.palette_command(0).unwrap().plugin_label().unwrap().0,
+        title
+    );
     assert_eq!(app.overlays.picker.selected, 1);
     assert_eq!(template_at(&app, 1), Some((WRITER, "record")));
     assert!(app.overlays.picker.command_rows_pending);

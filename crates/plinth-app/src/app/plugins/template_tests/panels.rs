@@ -59,6 +59,7 @@ fn key(app: &mut App, key: NamedKey) {
             logical_key: Key::Named(key),
             physical_key: PhysicalKey::Code(match key {
                 NamedKey::Enter => KeyCode::Enter,
+                NamedKey::Space => KeyCode::Space,
                 NamedKey::ArrowDown => KeyCode::ArrowDown,
                 NamedKey::Tab => KeyCode::Tab,
                 _ => KeyCode::Escape,
@@ -199,6 +200,200 @@ fn second_package() -> tempfile::TempDir {
     fs::write(dir.path().join("question.md"), "问题").unwrap();
     fs::write(dir.path().join("plugin.json"), manifest.to_string()).unwrap();
     dir
+}
+
+#[test]
+fn right_sidebar_and_palette_keep_visual_insert_positions() {
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("visual-insert");
+    install(&mut app, &root, second_package().path());
+    for sidebar in [true, false] {
+        for table in [false, true] {
+            let source = if table {
+                "| A | B | C |\n|---|---|---|\n| 雨棚 |"
+            } else {
+                "上段"
+            };
+            let path = root
+                .parent()
+                .unwrap()
+                .join(format!("visual-{sidebar}-{table}.md"));
+            fs::write(&path, source).unwrap();
+            app.open_path(&path);
+            app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+            crate::app::snapshot::settle_markdown(&mut app, 4);
+            if table {
+                let at = source[..source.find('雨').unwrap()].chars().count();
+                app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(at);
+                key(&mut app, NamedKey::Tab);
+                key(&mut app, NamedKey::Tab);
+                assert_eq!(app.selected_missing_cell().unwrap().position, (1, 2));
+            } else {
+                let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+                let below = (
+                    laid.column_bounds().0 + 10.,
+                    app.preview.markdown.area.y + laid.height() + 20.,
+                );
+                click(&mut app, below);
+                assert!(app.virtual_tail_active());
+            }
+            let target = app.plugin_template_target();
+            if sidebar {
+                let r = app.layout.right_sidebar_button;
+                click(&mut app, (r.x + r.w / 2., r.y + r.h / 2.));
+                settle(&mut app);
+                assert_eq!(app.focus, Focus::PluginPanel);
+                assert_eq!(target, app.plugin_template_target());
+                let pos = at(&app, PanelHit::Action(0));
+                app.scroll_target_by(ScrollTarget::PluginPanel, pos, false, (0., -5000.));
+                paint(&mut app);
+                key(&mut app, NamedKey::Enter);
+                assert_eq!(text(&app), source);
+                assert_eq!(target, app.plugin_template_target());
+                key(&mut app, NamedKey::Enter);
+                app.set_right_sidebar(false);
+                settle(&mut app);
+            } else {
+                app.open_palette();
+                app.on_ime(Ime::Commit("item-0".into()));
+                assert!(matches!(
+                    app.palette_command(0),
+                    Some(PaletteCommand::Template(_))
+                ));
+                assert_eq!(target, app.plugin_template_target());
+                app.picker_accept();
+            }
+            let expected = if table {
+                format!("{source}  | 问题 |")
+            } else {
+                format!("{source}\n\n问题")
+            };
+            assert_eq!(text(&app), expected);
+            assert!(app.run_action(Action::Undo));
+            assert_eq!(text(&app), source);
+            assert!(app.run_action(Action::Redo));
+            assert_eq!(text(&app), expected);
+        }
+    }
+}
+
+#[test]
+fn right_sidebar_click_settles_inline_rename_without_editing_the_note() {
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("panel-rename");
+    let folder = crate::app::snapshot::empty_folder("panel-rename-tree");
+    let path = folder.join("draft.md");
+    fs::write(&path, "原文").unwrap();
+    app.open_path(&folder);
+    app.open_path(&path);
+    app.panels.sidebar.visible = true;
+    app.panels.sidebar.view = crate::layout::SidebarView::Files;
+    install(&mut app, &root, &sample());
+    app.toggle_right_sidebar();
+    settle(&mut app);
+    let path = app.editor.active().unwrap().path.clone().unwrap();
+    app.start_rename(&path);
+    assert!(app.panels.name_input.is_some());
+    paint(&mut app);
+    press(&mut app, PanelHit::Action(0));
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(text(&app), "原文");
+
+    app.config.terminal_enabled = Some(true);
+    app.terminal.open = true;
+    app.terminal.height = crate::app::terminal::DEFAULT_HEIGHT;
+    app.relayout();
+    app.terminal.tabs = vec![crate::app::terminal::TermTab::new(1, app.terminal_size())];
+    app.open_terminal_rename(0);
+    app.terminal.rename.as_mut().unwrap().1.set_text("tools");
+    paint(&mut app);
+    press(&mut app, PanelHit::Action(0));
+    assert!(app.terminal.rename.is_none());
+    assert_eq!(app.terminal.tabs[0].label(), "tools");
+    assert_eq!(text(&app), "原文");
+}
+
+#[test]
+fn right_sidebar_scroll_requires_a_visible_selection_before_activation() {
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("panel-scroll");
+    install(&mut app, &root, second_package().path());
+    let original = text(&app);
+    app.open_plugin_panel("writer.questions", "interview");
+    settle(&mut app);
+    assert!(app.right_sidebar_open());
+    let pos = at(&app, PanelHit::Action(0));
+    app.scroll_target_by(ScrollTarget::PluginPanel, pos, false, (0., -9000.));
+    paint(&mut app);
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_none());
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(text(&app), original);
+    assert_eq!(app.focus, Focus::PluginPanel);
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_some());
+    key(&mut app, NamedKey::Enter);
+    assert_ne!(text(&app), original);
+    assert!(app.run_action(Action::Undo));
+
+    app.toggle_right_sidebar();
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760., 540., 2.);
+    settle(&mut app);
+    app.open_plugin_panel("writer.questions", "interview");
+    settle(&mut app);
+    assert!(app.panels.right_sidebar.peek);
+    let pos = at(&app, PanelHit::Action(0));
+    app.scroll_target_by(ScrollTarget::PluginPanel, pos, false, (0., -9000.));
+    // A key can arrive before the wheel event has been painted.
+    key(&mut app, NamedKey::Space);
+    assert_eq!(text(&app), original);
+    assert!(app.panels.right_sidebar.peek);
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_some());
+    key(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.panels.right_sidebar.panel.selected, 1);
+    key(&mut app, NamedKey::Space);
+    assert_ne!(text(&app), original);
+    assert!(!app.panels.right_sidebar.peek);
+}
+
+#[test]
+fn right_sidebar_scroll_does_not_choose_hidden_panel() {
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("panel-menu-scroll");
+    install(&mut app, &root, &sample());
+    let panel = app.plugin_panels()[0].clone();
+    for i in 1..40 {
+        let mut other = panel.clone();
+        other.plugin_id = format!("example.panel-{i}");
+        app.extensions.panels.push(other);
+    }
+    app.toggle_right_sidebar();
+    settle(&mut app);
+    key(&mut app, NamedKey::Tab);
+    key(&mut app, NamedKey::ArrowDown);
+    let pos = at(&app, PanelHit::Panel(1));
+    app.scroll_target_by(ScrollTarget::PluginPanel, pos, false, (0., -9000.));
+    paint(&mut app);
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Panel(1)).is_none());
+    key(&mut app, NamedKey::Space);
+    assert!(app.panels.right_sidebar.panel.menu);
+    assert_eq!(app.active_plugin_panel(), Some(&panel));
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Panel(1)).is_some());
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(
+        app.active_plugin_panel().unwrap().plugin_id,
+        "example.panel-1"
+    );
 }
 
 #[test]

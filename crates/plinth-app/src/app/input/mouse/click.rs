@@ -109,7 +109,18 @@ impl App {
             match self.target_at(x, y) {
                 Target::PluginPanel(hit) => {
                     if button == MouseButton::Left {
-                        self.click_plugin_panel(hit);
+                        // The first click outside an inline rename belongs to that field.
+                        // Submitting it can change the active document or open a dialog.
+                        if !self.ime.field_preedit.is_empty() {
+                            return;
+                        }
+                        if self.panels.name_input.is_some() {
+                            self.dismiss_or_submit_name_input();
+                        } else if self.terminal.rename.is_some() {
+                            self.finish_terminal_rename(true);
+                        } else {
+                            self.click_plugin_panel(hit);
+                        }
                     }
                     return;
                 }
@@ -220,8 +231,11 @@ impl App {
                 self.hits.markdown_links.get(i),
                 Some((_, crate::app::hits::MarkdownHit::Task(_)))
             ) && self.selected_missing_cell().is_some());
-        if !matches!(target, Target::MarkdownText(_) | Target::HeadingFold(_))
-            && !table_control_link
+        // The sidebar can insert into the highlighted cell even when it has no source yet.
+        if !matches!(
+            target,
+            Target::MarkdownText(_) | Target::HeadingFold(_) | Target::RightSidebarButton
+        ) && !table_control_link
             && !keep_missing_cell
             && !keep_image_prompt
             && self.preview.markdown.table_selection.is_some()

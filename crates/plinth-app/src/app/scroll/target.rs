@@ -283,8 +283,12 @@ impl App {
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::PluginPanel => {
                 let panel = &mut self.panels.right_sidebar.panel;
-                panel.scroll = (panel.scroll - dy).clamp(0., self.hits.panel.max_scroll);
-                panel.reveal = false;
+                let next = (panel.scroll - dy).clamp(0., self.hits.panel.max_scroll);
+                if (panel.scroll - next).abs() > f32::EPSILON {
+                    panel.scroll = next;
+                    panel.reveal = false;
+                    self.hits.panel.keyboard = None;
+                }
             }
             ScrollTarget::Picker | ScrollTarget::Outline | ScrollTarget::Results => {
                 self.scroll_pane_by(target, dy)

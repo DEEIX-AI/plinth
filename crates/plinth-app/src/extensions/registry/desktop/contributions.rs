@@ -93,11 +93,18 @@ impl ExtensionRegistry {
     fn register_assets(&mut self, package: Package) {
         let manifest = package.manifest;
         let start = self.templates.len();
+        // Distinct localization keys may resolve to the same title in this language.
+        let mut counts = BTreeMap::new();
+        for item in &manifest.templates {
+            *counts.entry(item.title.clone()).or_insert(0) += 1;
+        }
         self.templates
             .extend(manifest.templates.into_iter().map(|item| PluginTemplate {
                 plugin_id: manifest.id.clone(),
                 plugin_name: manifest.name.clone(),
                 version: manifest.version.clone(),
+                qualified_title:
+                    (counts[&item.title] > 1).then(|| format!("{} · {}", item.title, item.id)),
                 id: item.id,
                 title: item.title,
                 path: item.path,

@@ -78,6 +78,7 @@ plugin-template-review = { $count ->
     [one] Adds one template command to the command palette
    *[other] Adds { $count } template commands to the command palette
     }
+plugin-template-empty = Add text or document properties to the empty template { $file }.
 plugin-template-unavailable = Use a single selection in an editable local Markdown note and finish any text composition first.
 plugin-template-stale = The template changed or is unavailable. Reload extensions and select it again.
 plugin-template-target-changed = The note or selection changed. Open the command palette and choose the template again.

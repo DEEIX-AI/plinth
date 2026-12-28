@@ -142,6 +142,8 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         );
     }
     let list = view.with_overscroll(intro);
+    let mut keyboard = None;
+    let viewport = clip.intersect(app.layout.window);
     for i in list.visible_rows(row_h, count) {
         let row = list.row(i, row_h).inset(12., 3.);
         let hit = if menu {
@@ -149,10 +151,13 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         } else {
             PanelHit::Action(i)
         };
-        if enabled {
-            rows.push(row.intersect(clip).intersect(app.layout.window), hit);
-        }
         let focused = app.focus == Focus::PluginPanel && state.selected == i;
+        if enabled {
+            rows.push(row.intersect(viewport), hit);
+            if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
+                keyboard = Some(hit);
+            }
+        }
         if !menu {
             frame.rect_clipped(
                 row,
@@ -185,7 +190,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
             let color = if enabled { p.text } else { p.text_dim };
             let icon = if enabled { p.text_muted } else { p.text_dim };
             icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
-            let title = ellipsize(frame, &panel.actions[i].title, app.fonts.ui, row.w - 40.);
+            let title = ellipsize(frame, panel.actions[i].label(), app.fonts.ui, row.w - 40.);
             ui_text(frame, app, row.x + 30., row, &title, color, clip);
         }
     }
@@ -201,6 +206,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         );
     }
     app.hits.panel.rows = rows;
+    app.hits.panel.keyboard = keyboard;
     app.hits.panel.max_scroll = metrics.max_offset();
     app.hits.panel.target = target;
     let state = &mut app.panels.right_sidebar.panel;

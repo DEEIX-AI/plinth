@@ -15,6 +15,10 @@ pub(crate) struct PluginTemplateTarget {
     path: Option<PathBuf>,
     revision: u64,
     selection: Selection,
+    live: bool,
+    // The final paragraph and missing cells can share the very same source offset.
+    virtual_tail: bool,
+    table: Option<crate::app::preview::markdown::TableSelection>,
 }
 
 impl App {
@@ -27,6 +31,9 @@ impl App {
             path: doc.path.clone(),
             revision: doc.revision,
             selection: doc.selection,
+            live: self.markdown_live(),
+            virtual_tail: self.virtual_tail_active(),
+            table: self.active_table_selection(),
         })
     }
 
@@ -37,6 +44,9 @@ impl App {
         if doc.preview_kind() != Some(PreviewKind::Markdown)
             || doc.path.as_deref().is_some_and(plinth_backend::is_remote)
             || doc.has_cursors()
+            || self
+                .active_table_selection()
+                .is_some_and(|table| table.anchor != table.focus)
             || !self.ime.preedit.is_empty()
             || !self.ime.field_preedit.is_empty()
         {
@@ -77,6 +87,57 @@ mod tests {
             .rope()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn plugin_template_empty_expansion_keeps_selection_revision_and_history() {
+        let mut app = blank_app(false);
+        app.new_file();
+        app.insert_plugin_template("不应删除🙂");
+        app.editor.active_mut().unwrap().title = None;
+        let selection = Selection::new(5, 0);
+        app.editor.active_mut().unwrap().selection = selection;
+        let before = app.plugin_template_target();
+        for raw in [
+            "",
+            " \t\r\n",
+            "{{cursor}}",
+            "\u{feff} {{ cursor }}\n",
+            "{{title}}",
+        ] {
+            app.insert_plugin_template(raw);
+            assert_eq!(text(&app), "不应删除🙂");
+            assert_eq!(app.plugin_template_target(), before);
+        }
+        assert!(app.run_action(Action::Undo));
+        assert!(text(&app).is_empty());
+    }
+
+    #[test]
+    fn plugin_template_properties_only_preserve_selected_text_and_direction() {
+        let mut app = blank_app(false);
+        app.new_file();
+        let original = "前选中🙂后";
+        app.insert_plugin_template(original);
+        let selection = Selection::new(4, 1);
+        app.editor.active_mut().unwrap().selection = selection;
+        let patch = "---\nauthor: Alice\n---\n\n{{cursor}}";
+        app.insert_plugin_template(patch);
+        let merged = text(&app);
+        assert_eq!(merged, format!("---\nauthor: Alice\n---\n\n{original}"));
+        let shift = merged.chars().count() - original.chars().count();
+        assert_eq!(
+            app.editor.active().unwrap().selection,
+            Selection::new(4 + shift, 1 + shift)
+        );
+        let before = app.plugin_template_target();
+        app.insert_plugin_template(patch);
+        assert_eq!(app.plugin_template_target(), before);
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(text(&app), original);
+        assert_eq!(app.editor.active().unwrap().selection, selection);
+        assert!(app.run_action(Action::Redo));
+        assert_eq!(text(&app), merged);
     }
 
     #[test]

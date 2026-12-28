@@ -95,7 +95,7 @@ impl Package {
 /// Read a Markdown template at invocation time, rechecking the package and every path component.
 ///
 /// # Errors
-/// Rejects invalid paths, links, oversized files and invalid UTF-8.
+/// Rejects invalid paths, links, oversized files, invalid UTF-8 and empty templates.
 pub fn read_template(root: &Path, relative: &Path) -> Result<String, String> {
     let name = relative
         .to_str()
@@ -108,7 +108,23 @@ pub fn read_template(root: &Path, relative: &Path) -> Result<String, String> {
     if body.contains('\0') {
         return Err(plinth_i18n::t!("workspace-template-read-invalid").to_owned());
     }
+    if empty_template(&body) {
+        return Err(plinth_i18n::t!("plugin-template-empty", file = name));
+    }
     Ok(body)
+}
+
+// Cursor markers expand to no text. Only the editor can resolve contextual variables
+// and decide whether front matter changes the document.
+fn empty_template(body: &str) -> bool {
+    let mut rest = body.trim_start_matches('\u{feff}').trim_start();
+    while let Some(marker) = rest.strip_prefix("{{")
+        && let Some((expression, tail)) = marker.split_once("}}")
+        && expression.trim() == "cursor"
+    {
+        rest = tail.trim_start();
+    }
+    rest.is_empty()
 }
 
 fn text(root: &Path, name: &str, limit: u64) -> Result<String, String> {

@@ -72,6 +72,7 @@ plugin-panel-review = 在右侧栏添加 { $title } 面板
 plugin-panel-open = 打开{ $title }
 plugin-template-count = { $count } 个写作模板
 plugin-template-review = 在命令面板中添加 { $count } 条插入模板命令
+plugin-template-empty = 模板 { $file } 为空，请添加正文或文档属性。
 plugin-template-unavailable = 请在可编辑的本地 Markdown 笔记中使用单个选区，并先完成输入法组字。
 plugin-template-stale = 模板已变更或不可用，请重新加载扩展后再选择。
 plugin-template-target-changed = 笔记或选区已改变，请重新打开命令面板并选择模板。

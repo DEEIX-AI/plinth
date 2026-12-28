@@ -37,24 +37,23 @@ impl PaletteCommand {
         }
     }
 
-    /// 搜索和绘制共用扩展命令的标题、来源名称和 ID。
+    /// 绘制扩展命令时使用的标题、来源名称和 ID。
     pub(crate) fn plugin_label(&self) -> Option<(&str, &str, &str)> {
         match self {
             Self::BuiltIn(_) => None,
-            Self::Template(t) => Some((&t.title, &t.plugin_name, &t.plugin_id)),
+            Self::Template(t) => Some((t.label(), &t.plugin_name, &t.plugin_id)),
             Self::Panel(p) => Some((&p.title, &p.plugin_name, &p.plugin_id)),
         }
     }
 
     fn rank(&self, query: &mut plinth_editor::QuickQuery) -> Option<plinth_editor::MatchRank> {
-        if let Self::BuiltIn(action) = self {
-            return action_rank(query, *action);
-        }
-        let (title, name, id) = self.plugin_label()?;
-        [title, name, id]
-            .into_iter()
-            .filter_map(|s| query.score(s))
-            .min()
+        // Keep title matches ranked identically when a reload adds a namesake.
+        let fields = match self {
+            Self::BuiltIn(action) => return action_rank(query, *action),
+            Self::Template(t) => [&t.title, &t.plugin_name, &t.plugin_id, &t.id],
+            Self::Panel(p) => [&p.title, &p.plugin_name, &p.plugin_id, &p.id],
+        };
+        fields.into_iter().filter_map(|s| query.score(s)).min()
     }
 }
 

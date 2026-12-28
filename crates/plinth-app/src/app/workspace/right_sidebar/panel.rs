@@ -217,11 +217,18 @@ impl App {
             }
             NamedKey::Enter | NamedKey::Space => {
                 if !repeat {
-                    self.click_plugin_panel(if menu {
+                    let hit = if menu {
                         PanelHit::Panel(selected)
                     } else {
                         PanelHit::Action(selected)
-                    });
+                    };
+                    if self.hits.panel.keyboard == Some(hit) {
+                        self.click_plugin_panel(hit);
+                    } else {
+                        // A wheel or resize can hide the selection. Reveal it before accepting.
+                        self.panels.right_sidebar.panel.reveal = true;
+                        self.request_redraw();
+                    }
                 }
             }
             _ => return false,

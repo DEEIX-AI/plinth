@@ -119,6 +119,8 @@ pub(crate) enum PanelHit {
 #[derive(Default)]
 pub(crate) struct PanelHits {
     pub(crate) rows: plinth_cpui::HitMap<PanelHit>,
+    /// Only the fully visible, highlighted row of the last frame can be invoked by keyboard.
+    pub(crate) keyboard: Option<PanelHit>,
     pub(crate) max_scroll: f32,
     pub(crate) target: Option<workspace::templates::PluginTemplateTarget>,
 }
@@ -130,6 +132,7 @@ impl PanelHits {
 
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
+        self.keyboard = None;
         self.max_scroll = 0.;
         self.target = None;
     }
