@@ -290,6 +290,20 @@ impl App {
         }
 
         if button == MouseButton::Middle {
+            if !self.settings.open
+                && self.overlays.form_dialog.is_none()
+                && !self.overlays.picker.open
+                && let Target::Tree(Some(index)) = self.target_at(x, y)
+                && let Some(path) = self
+                    .sidebar_tree()
+                    .and_then(|ws| ws.rows().get(index))
+                    .filter(|row| row.kind == plinth_editor::EntryKind::File)
+                    .map(|row| row.path.clone())
+                && (!self.window.standalone_doc || self.may_be_file(&path))
+            {
+                self.open_file_with(&path, crate::app::workspace::OpenTabOptions::NEW_TAB);
+                return true;
+            }
             // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
             // 因此用 `get` 取文档。
             self.pointer.close_pressed = self
