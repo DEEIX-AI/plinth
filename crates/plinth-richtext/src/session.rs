@@ -1325,10 +1325,49 @@ pub struct DocumentSession<D> {
 /// 宿主可重放的会话输入。
 pub enum SessionInput<'a> {
     /// 对最新原文进行一次结算，变更范围表示整个用户操作。
+    ///
+    /// 下例在句首插入一个汉字。旧的字节范围仍可读取，已指向别的内容。
+    /// 要保留搜索高亮，请提供这次替换前后的范围，若命中词本身被修改还须重新搜索。
+    /// 该输入没有宿主修订号，不能把结果当作已校验的异步快照。
+    ///
+    /// ```rust
+    /// use plinth_render::Color;
+    /// use plinth_richtext::{
+    ///     ByteOffset, Decoration, DecorationId, DecorationLayer, DocumentSession,
+    ///     MarkStyle, SessionInput,
+    /// };
+    /// use ropey::Rope;
+    ///
+    /// let mut doc = Rope::from_str("春天 **读书**");
+    /// let mut session = DocumentSession::<u64>::default();
+    /// session.reset(Some(1));
+    /// session.dispatch(SessionInput::Settle { rope: &doc, edit: None });
+    ///
+    /// let start = doc.to_string().find("读书").unwrap();
+    /// let old = start..start + "读书".len();
+    /// assert_eq!(old, 9..15);
+    /// let id = DecorationId(1);
+    /// session.decorations.upsert(Decoration::mark(
+    ///     id, DecorationLayer::Search, ByteOffset::range(old.clone()),
+    ///     MarkStyle::Background(Color::hex(0xffe58f)),
+    /// ));
+    ///
+    /// doc.insert(0, "新");
+    /// session.dispatch(SessionInput::Settle {
+    ///     rope: &doc,
+    ///     edit: Some((ByteOffset::range(0..0), ByteOffset::range(0.."新".len()))),
+    /// });
+    /// let mark = session.decorations.get(id).unwrap();
+    /// let mapped = ByteOffset::raw_range(&mark.range);
+    /// assert_eq!(mapped, 12..18);
+    /// assert_eq!(doc.byte_slice(old), " **读");
+    /// assert_eq!(doc.byte_slice(mapped), "读书");
+    /// assert_eq!(session.checked_revision, None);
+    /// ```
     Settle {
         /// 原文的最新状态。
         rope: &'a Rope,
-        /// 前后 UTF-8 替换范围，缺少可靠映射时可省略。
+        /// 同一起点的前后 UTF-8 替换范围。省略时只校正装饰边界，不推断词的位置。
         edit: Option<(crate::ByteRange, crate::ByteRange)>,
     },
     /// 编辑器正文触发的会话取消。
