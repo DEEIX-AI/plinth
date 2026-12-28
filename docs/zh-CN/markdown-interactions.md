@@ -39,6 +39,7 @@ stateDiagram-v2
 | 一边连打、一边让解析落后，再 ↓ ↑ | 可证明是独立行时，横线两端都显示选中 | `handwritten_variants_can_return_even_with_a_busy_parser` |
 | 把符号放到缩进代码、引用或标题下方 | 避免把别人的内容当独立横线选中 | `rule_revisit_rejects_indented_code_nested_rules_and_setext` |
 | 在列表、表格、代码、公式和 HTML 里找相同的横线 | 每段原文都有明确的内容类型。表格分隔行和代码里的横线不变成整线对象 | `a_rule_and_literal_dashes_keep_distinct_leaf_kinds` |
+| 手写第三个短横线，故意要求第一帧已看不到符号 | 原文和光标都正确，回放仍应指出第一帧看得见三个短横线 | `an_incorrect_first_frame_fails_even_when_the_source_is_right` |
 
 ## HRKEY 选中分隔线后的下一键
 
@@ -548,8 +549,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[正文光标或单个选区] -->|插入脚注| B[在右端添加引用]
-    B -->|同一次操作| C[光标在文末定义后]
+    A[正文光标或单个选区] -->|插入脚注| Q{两处都能写吗}
+    Q -->|标记会被拆开或定义会进入代码| A
+    Q -->|可以| B[在右端添加引用]
+    B -->|同一次操作| C[页尾编号右边只有一个光标]
+    D -->|撤销刚写的解释| C
     C -->|立即撤销| A
     C -->|写解释| D[脚注显示在正文后面]
     D -->|在行尾按 Delete 或在行首退格| E{两边写的是什么}
@@ -558,6 +562,8 @@ flowchart TD
     E -->|多出几行空白| H[先少一行]
     H -->|再按| E
 ```
+
+先别往空脚注里写字。正文里只有一个新上标，页尾有一行可以写，不能在横线上面再冒出一行 `[^1]:`。打第一个字、撤销它、重做，这行的高度和左端应该稳定。按下 `7` 后才发现字落在页尾，刚才的光标却还在「甲」前面，仍然算失败。
 
 显示顺序和文件顺序可以不同。比如 `甲[^茶]¶¶[^茶]:·一杯茶¶¶乙` 的画面里，乙可能在茶的解释上面。在甲段末尾按 Delete，不能吞掉 `[^茶]:`，也不能从乙段开头退格把「乙」接到那杯茶后面。要去掉定义仍可以直接选中原文。普通引用链接的定义也有类似边界，见 LINK。
 
@@ -574,6 +580,17 @@ flowchart TD
 | 脚注内合段，或遇到转义和没写完的标记 | 可以正常编辑 | `an_internal_footnote_paragraph_and_a_literal_marker_remain_editable` |
 | 跨段有多余空行，连续按删除键 | 一次删一行，保留最后的分隔 | `extra_blank_lines_can_be_removed_without_joining_a_definition` |
 | 连续插入、选择、停顿、撤销和粘贴 | 用 `--replay notes` 从 20 处开始，换解析或绘制节奏也不能改掉结果 | `generated_definition_paths` |
+| 选区右端在代码、地址或另一个脚注的名字里 | 原文和选区都留下，也不在文末生成孤立定义 | `inserting_a_footnote_requires_an_editable_reference_and_a_reachable_definition` |
+| 在新脚注或引用里粘贴 `---`，马上再加脚注 | 刚形成的横线不接收自动引用。后面再写 `c` 变为正文后可以继续 | `a_fresh_rule_in_a_note_or_quote_cannot_take_a_second_reference` |
+| 普通段落后跟闭合代码示例或引用里的围栏 | 定义在示例之外，仍可写入、解释、撤销 | `a_closed_example_leaves_room_for_a_definition_in_the_body` |
+| 刚插入，敲 `7`，撤销，重做并点回解释起点 | 只显示一行解释。光标和第一字在同一行，点回去找到同一原文位置 | `an_empty_definition_and_its_first_character_share_one_visible_line` |
+| 有或没有人引用这条空定义 | 标记后有一个可写位置，返回箭头不占原文 | `empty_footnote_definitions_have_one_writable_position_after_the_marker` |
+| 空脚注、空列表项或空引用恰好在文末 | 真实可写内容和页尾的装饰线在同一位置，光标仍归可写内容 | `a_trailing_empty_leaf_belongs_to_its_container_before_the_decorative_rule` |
+| 长文中给一段话加注，文末紧跟示例 | 局部核对正文和末块，未闭围栏不能吞掉定义 | `in_a_long_document_check_the_actual_insertion_and_definition_blocks` |
+| 长文中刚粘贴横线或代码 | 由当前原文决定能不能加注 | `after_a_local_edit_in_a_long_document_use_the_current_block` |
+| 给文首加注之前刚在文末打开或关闭围栏 | 末块也要核对，旧解析不能代为放行 | `a_concurrent_edit_at_the_end_can_swallow_or_release_a_definition` |
+| 光标在已有标签、地址和正文的不同边界 | 保留名字、定义及地址。允许在解释里继续写 | `a_note_command_cannot_rename_definitions_or_split_reference_labels` |
+| 关闭脚注扩展 | 可编辑预览不自动生成失效的脚注，源码模式可以手写 | `disabled_footnotes_do_not_add_unusable_markers` |
 
 ## FENCE 代码围栏的开、关与中间态
 
@@ -988,6 +1005,7 @@ flowchart TD
 | 给相同画面的锚点逐个方向加 0.25、0.5 个逻辑像素，再移除文末位置 | 重排次数可不同。测试应放过四分之一像素的误差，拒绝半像素漂移和落点消失 | `view_comparison_separates_pixel_drift_from_background_counters` |
 | 打完「中」马上开始下个拼音，再反向拖选粗体中的汉字 | 若星号已经画出，只替换三个汉字，撤销后星号和原字仍在 | `dragging_visible_emphasis_during_composition_keeps_the_visible_markers` |
 | 已有选区先组字再开始新拖选 | 原操作沿用起选时的判断，新拖选读取屏幕上最新的标记 | `composition_protects_the_old_selection_while_a_new_drag_reads_the_latest_frame` |
+| 按 ↓，原文和选区预期都对，但故意要求光标不换行 | 回放在第二步的稳定画面报错。去掉画面检查会漏过这个反例 | `a_matching_file_alone_cannot_satisfy_a_view_check` |
 
 ## MENU 右键按下和选择菜单命令
 

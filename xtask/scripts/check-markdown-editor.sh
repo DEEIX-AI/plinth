@@ -5,6 +5,26 @@ invocation_dir=$PWD
 unset PLINTH_MARKDOWN_CASE PLINTH_MARKDOWN_REPLAY
 cd "$(dirname "$0")/../.."
 
+show_markdown_help() {
+    cat <<'USAGE'
+用 cargo xtask markdown 运行完整的编辑器回归。日常改动可以按需缩小范围。
+
+  --quick                快速检查图谱、回放和相邻模块
+  --topics               列出交互图谱的主题和用例数
+  --topic HR HRKEY       只运行指定主题中的测试，可换成其他编号
+  --case FILE.md         重放文中的 plinth-case，核对原文、选区和指定的画面
+  --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT]
+                         从第 INDEX 组开始，按种子 SEED 生成操作，编号从 0 开始
+                         每组 KEYS 步（1 到 512），默认只跑一组
+  --check-groups         检查用例是否仍存在并可运行，不执行测试
+  --latency              在优化构建中测量长文编辑
+  --standards --help     查看 CommonMark 与 GFM 的语料及差异检查参数
+
+先试 cargo xtask markdown --case docs/zh-CN/markdown-editing-regressions.md
+操作说明见 docs/zh-CN/markdown-interactions.md
+USAGE
+}
+
 # 保留执行时的检查。即使一项都没跑，cargo test 也会成功退出。
 require_tests() {
     awk '{print} /^running [0-9]+ tests?$/ {seen=1; if ($2 == 0) empty=1}
@@ -103,7 +123,8 @@ run_topics() {
     "${quick[@]}" -- --exact --format pretty --color never "${filters[@]}" |
         LC_ALL=C awk -v selected="${filters[*]}" '
             BEGIN { n = split(selected, cases, " ") }
-            /^test [a-zA-Z0-9_:]+ \.\.\. ok$/ { passed[$2]++ }
+            # 预期失败的反例也要等 libtest 确认失败原因正确，才会得到 ok。
+            /^test [a-zA-Z0-9_:]+( - should panic)? \.\.\. ok$/ { passed[$2]++ }
             /^running 0 tests$/ || /^test result: ok\. 0 passed/ || /^$/ { next }
             { print }
             END {
@@ -116,7 +137,9 @@ run_topics() {
     printf 'Verified %d interaction tests.\n' "${#filters[@]}"
 }
 
-if [[ $# == 1 && $1 == --topics ]]; then
+if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
+    show_markdown_help
+elif [[ $# == 1 && $1 == --topics ]]; then
     chart -v list=1
 elif [[ $# -ge 2 && $1 == --topic ]]; then
     shift
@@ -130,6 +153,7 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
         preview::replay::paths::generated_view_and_unicode_paths
         preview::replay::paths::generated_composition_paths
         preview::replay::paths::generated_list_block_paths
+        preview::replay::paths::generated_definition_paths
         bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
@@ -239,8 +263,9 @@ elif [[ $# -gt 0 && $1 == --replay ]]; then
         shift
     fi
     count=${5-1}
-    if [[ $# != 4 && $# != 5 ]] || ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ && $4 =~ ^[1-9][0-9]*$ && $count =~ ^[1-9][0-9]*$ ]]; then
-        echo "Expected --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS and COUNT > 0)" >&2
+    if [[ $# != 4 && $# != 5 ]] || ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ &&
+        $4 =~ ^[1-9][0-9]{0,2}$ && $4 -le 512 && $count =~ ^[1-9][0-9]*$ ]]; then
+        echo "Expected --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS 1..512, COUNT > 0)" >&2
         exit 2
     fi
     PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count$profile" run_one_replay paths::generated_edit_paths
@@ -249,6 +274,6 @@ elif [[ $# == 1 && $1 == --latency ]]; then
         app::snapshot::preview::writing_latency::long_document_ime_latency \
         --exact --ignored --nocapture --test-threads=1 | require_tests
 else
-    echo "Usage: $0 [--quick|--check-groups|--topics|--topic ID [ID ...]|--case FILE.md|--replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT]|--latency]" >&2
+    show_markdown_help >&2
     exit 2
 fi

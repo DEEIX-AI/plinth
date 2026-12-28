@@ -1,12 +1,12 @@
 # Markdown 写作回归与实机验收
 
-从出问题的**第一步**开始定位。初始原文用 `¶` 表示换行，用 `|` 表示光标。记录选区时分别记锚点和活动端。光标使用字符偏移，解析和排版使用 UTF-8 字节偏移。复现材料只用虚构内容。
+从出问题的**第一步**开始定位。口头描述可以用 `¶` 表示换行，`│` 表示光标。写可执行样例时用 `\n` 换行，普通竖线 `|` 仍是正文。记录选区时分别记锚点和活动端。光标使用字符偏移，解析和排版使用 UTF-8 字节偏移。复现材料只用虚构内容。
 
 先按操作查[交互图谱](markdown-interactions.md)。例如，方向键回到横线先看 HR，选中后下一键看 HRKEY，组字跨文档看 IME 和 MODE。图中每个动作都配了观察点和可执行用例。
 
 ## 快速复现
 
-想查一条规则可以先用 `--topics` 看编号和用例数。`--topic` 接受一个或多个编号，不区分大小写，合并后每个用例只跑一次。只查按键重访、覆盖和撤销时，选 `HR HRKEY UNDO`。排查滚动和行间跳动时，选 `VIEW FOLLOW NAV FRAME`。命令会列出完整测试名，拒绝未知编号、歧义、被忽略的用例和漏跑。修改共享逻辑后再跑 `--quick`。
+忘了参数时，`cargo xtask markdown --help` 列出入口。想查一条规则可以先用 `--topics` 看编号和用例数。`--topic` 接受一个或多个编号，不区分大小写，合并后每个用例只跑一次。只查按键重访、覆盖和撤销时，选 `HR HRKEY UNDO`。排查滚动和行间跳动时，选 `VIEW FOLLOW NAV FRAME`。命令会列出完整测试名，拒绝未知编号、歧义、被忽略的用例和漏跑。修改共享逻辑后再跑 `--quick`。
 
 ```sh
 cargo xtask markdown --topics
@@ -74,6 +74,8 @@ python3 -B xtask/scripts/test-markdown-editor.py
 - `cargo xtask markdown --replay 203196 458 48` 曾经在原文恢复后留下错误的列表层级。只在隔离副本中去掉旧正文起点的保护，可以把同类失败从 48 步缩到 3 步。在 `- 一¶- 二│¶  - 子¶- 三` 中按 ←、空格、退格，下一行又该归“二”。`undoing_a_marker_space_restores_the_child_before_the_next_enter` 独立检查这次归属和下一步。回放用[完整解析](../../crates/plinth-app/src/app/snapshot/preview/reparse.rs)比对整棵树，包括私有索引。失败后只打印首处不一致的块、区间或索引，保留整段操作供复现。
 
 另一类失败只在查询光标位置时暴露。`cargo xtask markdown --replay 96305 2188 34` 曾在相同原文、选区和空行数量下，给出差一列的横坐标。缩到七步后，`a_list_break_then_enter_preserves_each_space_in_the_separator` 既对照增量和全新排版，也要求三个空格都能让光标独立向右移动一列。`equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` 另外检查等长的 CRLF 与空格加 LF。
+
+如果看到 `- should panic ... ok`，这是故意写错预期的反例。测试会检查回放是否在指定的地方报错。误把错例判成通过、或只因别的原因失败，都不能通过这项检查。
 
 ## 直接在 Markdown 里写验收样例
 
@@ -384,6 +386,75 @@ python3 -B xtask/scripts/test-markdown-editor.py
   ]
 }
 ```
+
+```plinth-case
+{
+  "title": "NOTE 手写横线和正常正文的分界",
+  "initial": "乙│",
+  "steps": [
+    {"key": "InsertFootnote", "expect": "乙[^1]\n\n[^1]: │"},
+    {"paste": "---", "expect": "乙[^1]\n\n[^1]: ---│"},
+    {"key": "InsertFootnote", "expect": "乙[^1]\n\n[^1]: ---│"},
+    {"commit": "c", "expect": "乙[^1]\n\n[^1]: ---c│"},
+    {"key": "InsertFootnote", "expect": "乙[^1]\n\n[^1]: ---c[^2]\n\n[^2]: │"}
+  ]
+}
+```
+
+### 把画面也写进样例
+
+给「乙」加注时，正确的文件也可能显示错光标。下面要求**第一帧**就没有重复的标签，**排版稳定后**能在光标处点回原来的插入点。写下第一个字和撤销它时，光标都留在那一行。
+
+```plinth-case
+{
+  "title": "NOTE 空脚注从第一帧就能接着写",
+  "initial": "甲乙│丙\n\n后文\n",
+  "steps": [
+    {"key": "Shift+ArrowLeft", "expect": "甲⟧乙⟦丙\n\n后文\n"},
+    {
+      "key": "InsertFootnote",
+      "expect": "甲乙[^1]丙\n\n后文\n\n[^1]: │",
+      "firstView": {"hides": "[^1]:", "caret": "hit"},
+      "view": {"shows": "后文", "hides": "[^1]:", "caret": "hit"}
+    },
+    {
+      "key": "7",
+      "expect": "甲乙[^1]丙\n\n后文\n\n[^1]: 7│",
+      "view": {"shows": "7", "caret": "sameLine"}
+    },
+    {
+      "key": "Undo",
+      "expect": "甲乙[^1]丙\n\n后文\n\n[^1]: │",
+      "view": {"hides": "[^1]:", "caret": "sameLine"}
+    }
+  ]
+}
+```
+
+用方向键就能检查光标。在文件开头再向左应该不动，随后向下再向上，光标应该准确回来。
+
+```plinth-case
+{
+  "title": "FRAME 换行往返的落点",
+  "initial": "│甲\n乙",
+  "steps": [
+    {"key": "ArrowLeft", "expect": "│甲\n乙", "firstView": {"caret": "samePoint"}},
+    {"key": "ArrowDown", "expect": "甲\n│乙", "view": {"caret": "below"}},
+    {"key": "ArrowUp", "expect": "│甲\n乙", "view": {"caret": "above"}}
+  ]
+}
+```
+
+| 想检查的事情 | 写法和边界 |
+| --- | --- |
+| 第一帧与稳定画面 | `firstView` 在动作后立即画一次。`view` 等同一修订连续两次得到稳定布局。可以只用一个，也可以都用 |
+| 文字出现或消失 | `shows` 和 `hides` 接受一个非空片段，在整篇排版的可查找文字里匹配。也能查到视口外的内容。颜色、控件、装饰线和有没有被遮住仍需专门检查 |
+| 点回光标 | `caret` 设为 `hit`。取实际输入光标的中心高度，在排版里反查原文字节。需要单一插入点、没有正在组的字，且标记没有歧义 |
+| 检查位置变化 | `sameLine` 看纵向中心，`samePoint` 加上横坐标。`above` 和 `below` 分别看中心上移和下移。和上一步稳定画面比较，第一步和初始画面比较，扣除滚动。差值小于 0.5 逻辑像素视作相同。四项都要求两步有可测量的插入点，同时检查当前命中 |
+
+想验证这组检查真的有用，可以把上例第二步的 `below` 改成 `sameLine`。文件和选区都对，回放仍应指出第二步的稳定画面有误。省略不检查的字段，不填 `null`。
+
+五种时序照常执行。只有写了画面预期的样例，才额外做一次有焦点、关闭动画的离屏回放。它只运行到最后一个画面检查点。这样不会为连打路径增加额外绘制。这里测的是手工指定的显示约定，真实输入法候选窗、屏幕合成和硬件延迟另做桌面对照。
 
 ### 拼音还没上屏时
 

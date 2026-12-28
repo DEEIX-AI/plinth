@@ -31,6 +31,7 @@ LIBS = {
                     #[test] fn generated_view_and_unicode_paths() {}
                     #[test] fn generated_composition_paths() {}
                     #[test] fn generated_list_block_paths() {}
+                    #[test] fn generated_definition_paths() {}
                     #[test] fn generated_edit_paths() {
                         if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
                             std::fs::write("ran-path", spec).unwrap();
@@ -374,6 +375,38 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("replay_one", result.stdout)
 
+    def test_help_includes_the_replay_profiles_and_examples_without_building(self):
+        result = self.check_script(LIBS["plinth-app"], "--help")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for arg in ("--case", "--topics", "--quick", "--latency", "--standards", "--replay"):
+            self.assertIn(arg, result.stdout)
+        self.assertIn("view|unicode|ime|blocks|notes", result.stdout)
+        self.assertFalse(self.probe.exists())
+        self.assertFalse((self.app / "ran-edit").exists())
+
+    def test_expected_failure_on_a_diagram_must_fail_for_the_right_reason(self):
+        lib = self.editor / "src/lib.rs"
+        self.addCleanup(lib.write_text, self.editor_source)
+        code = self.editor_source.replace(
+            "fn chart_case_1() {",
+            '#[should_panic(expected="first frame")] fn chart_case_1() { panic!("first frame");',
+        )
+        self.assertNotEqual(code, self.editor_source)
+        lib.write_text(code)
+        result = self.check_script(LIBS["plinth-app"], "--topic", "HR")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("chart_case_1", result.stdout)
+        lib.write_text(code.replace('panic!("first frame")', 'panic!("wrong reason")'))
+        result = self.check_script(LIBS["plinth-app"], "--topic", "HR")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("wrong reason", result.stdout)
+
+    def test_note_paths_remain_required_when_the_diagram_cases_change(self):
+        source = LIBS["plinth-app"].replace("fn generated_definition_paths", "#[ignore] fn generated_definition_paths")
+        result = self.check_script(source, "--check-groups")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("generated_definition_paths", result.stdout)
+
     def test_topics_list_is_derived_from_the_guide_and_needs_no_build(self):
         result = self.check_script("compile_error!(\"unexpected build\");", "--topics")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -470,6 +503,10 @@ class MarkdownCheckTests(unittest.TestCase):
             self.assertEqual((self.app / "ran-path").read_text(), f"233729 20 16 {count}")
             self.assertFalse((self.app / "ran-edit").exists())
 
+        result = self.check_script(source, "--replay", "notes", "0", "0", "512")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.app / "ran-path").read_text(), "0 0 512 1 notes")
+
         for profile in ["view", "unicode", "ime", "blocks", "notes"]:
             for args, count in [((), 1), (("7",), 7)]:
                 result = self.check_script(source, "--replay", profile, "233729", "20", "16", *args)
@@ -479,7 +516,7 @@ class MarkdownCheckTests(unittest.TestCase):
 
     def test_replay_rejects_invalid_arguments_or_a_missing_test(self):
         source = LIBS["plinth-app"]
-        for args in [(), ("view",), ("ime", "0", "0", "0"), ("nowhere", "1", "0", "4"), ("unicode", "0", "0", "2", "0"),
+        for args in [(), ("view",), ("ime", "0", "0", "0"), ("notes", "1", "0", "513"), ("nowhere", "1", "0", "4"), ("unicode", "0", "0", "2", "0"),
                      ("view", "1", "0", "2", "3", "4"), ("0",), ("x", "0", "5"), ("1", "-1", "5"), ("1", "0", "0"),
                      ("1", "0", "4", "0"), ("1", "0", "4", "2", "3")]:
             result = self.check_script(source, "--replay", *args)

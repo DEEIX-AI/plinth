@@ -6,6 +6,7 @@ use std::io::Read;
 
 mod keys;
 mod validation;
+mod view;
 
 const GUIDE: &str = include_str!("../../../../../../../docs/zh-CN/markdown-editing-regressions.md");
 const MAX_BYTES: usize = 64 * 1024;
@@ -23,7 +24,10 @@ struct Example {
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     de: D,
 ) -> Result<Option<T>, D::Error> {
-    T::deserialize(de).map(Some)
+    match Option::<T>::deserialize(de)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(serde::de::Error::custom("不接受 null，不检查的字段请省略")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -56,6 +60,10 @@ struct Step {
     heading_draft: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     task: Option<TaskStage>,
+    #[serde(default, deserialize_with = "present")]
+    first_view: Option<view::View>,
+    #[serde(default, deserialize_with = "present")]
+    view: Option<view::View>,
 }
 
 impl Step {
@@ -165,13 +173,8 @@ impl Example {
         } else {
             plinth_core::LineEnding::Lf
         };
-        let result = checks::compare_with_ending(
-            &title,
-            &format!("{left}{right}"),
-            left,
-            &actions,
-            Some(ending),
-        );
+        let source = format!("{left}{right}");
+        let result = checks::compare_with_ending(&title, &source, left, &actions, Some(ending));
         for (i, (step, action)) in self.steps.iter().zip(&actions).enumerate() {
             let label = format!("{title} 第 {} 步 {action:?}", i + 1);
             step.verify(&label, &result.states[i], &result.evidence[i], eol);
@@ -183,6 +186,8 @@ impl Example {
             &result.evidence[n],
             eol,
         );
+        self.verify_views(&source, left, ending, &actions, &result)
+            .unwrap_or_else(|why| panic!("{title} {why}"));
     }
 }
 
@@ -203,7 +208,7 @@ fn writing_examples_match_every_step() {
     };
     let examples = validation::parse(source).unwrap_or_else(|reason| panic!("{reason}"));
     if path.is_none() {
-        assert!(examples.len() >= 25, "请保留内建的写作示例");
+        assert!(examples.len() >= 28, "请保留内建的写作示例");
     }
     for example in &examples {
         example.run("\n");

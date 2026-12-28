@@ -430,13 +430,22 @@ fn check_rebuild(
     Ok(())
 }
 
-fn play(
+impl State {
+    pub(super) fn read(app: &App) -> Self {
+        let doc = app.editor.active().unwrap();
+        Self {
+            text: doc.text().rope().unwrap().clone(),
+            selection: doc.selection,
+            paragraph_starts: doc.paragraph_starts().to_vec(),
+        }
+    }
+}
+
+pub(super) fn open_replay(
     source: &str,
     anchor: &str,
-    actions: &[ReplayAction<'_>],
-    schedule: Schedule,
     first_break: Option<plinth_core::LineEnding>,
-) -> Result<Replay, Drift> {
+) -> (App, std::path::PathBuf) {
     let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
         app.config.ui_animations = Some(false);
         if let Some(ending) = first_break {
@@ -448,25 +457,31 @@ fn play(
             }
         }
     });
-    app.preview.markdown.background_only = schedule.delayed();
     // 五种时序只改变解析和绘制。无显式间隔的操作属于同一段连打。
     app.editor
         .active_mut()
         .unwrap()
         .history
         .advance_replay_time(0);
+    (app, dir)
+}
+
+fn play(
+    source: &str,
+    anchor: &str,
+    actions: &[ReplayAction<'_>],
+    schedule: Schedule,
+    first_break: Option<plinth_core::LineEnding>,
+) -> Result<Replay, Drift> {
+    let (mut app, dir) = open_replay(source, anchor, first_break);
+    app.preview.markdown.background_only = schedule.delayed();
     let doc = app.editor.active().unwrap();
     let initial_revision = doc.revision;
     let mut journal = roundtrip::Journal::opened(doc.text().rope().unwrap());
     let mut states = Vec::new();
     let mut evidence = Vec::new();
     let mut record = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        states.push(State {
-            text: doc.text().rope().unwrap().clone(),
-            selection: doc.selection,
-            paragraph_starts: doc.paragraph_starts().to_vec(),
-        });
+        states.push(State::read(app));
         evidence.push(app.edit_evidence());
     };
     for (step, action) in actions.iter().enumerate() {

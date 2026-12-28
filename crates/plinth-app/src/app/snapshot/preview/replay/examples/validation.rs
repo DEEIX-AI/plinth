@@ -29,6 +29,12 @@ fn validate(case: &Example) -> Result<(), String> {
     for (i, step) in case.steps.iter().enumerate() {
         step.action()
             .and_then(|_| markers(&step.expect, false))
+            .and_then(|_| {
+                step.first_view
+                    .iter()
+                    .chain(&step.view)
+                    .try_for_each(|v| v.validate(&step.expect))
+            })
             .map_err(|reason| format!("第 {} 步，{reason}", i + 1))?;
     }
     Ok(())
@@ -108,6 +114,17 @@ fn examples_validate_the_whole_file_and_keep_directional_selections() {
         source.replace("\"key\":", "\"pastePlain\":\"误入\",\"key\":"),
         source.replace("\"key\":\"Shift+ArrowLeft\"", "\"pastePlain\":\"\""),
         source.replace("\"key\":", "\"composing\":null,\"key\":"),
+        source.replace("\"key\":", r#""firstView":null,"key":"#),
+        source.replace("\"key\":", r#""view":{},"key":"#),
+        source.replace("\"key\":", r#""view":{"shows":null},"key":"#),
+        source.replace("\"key\":", r#""firstView":{"shows":" "},"key":"#),
+        source.replace("\"key\":", r#""view":{"caret":"skip"},"key":"#),
+        source.replace("\"key\":", r#""view":{"caret":"hit"},"key":"#),
+        source.replace("\"key\":", r#""view":{"show":"甲"},"key":"#),
+        source.replace(
+            "\"key\":",
+            r#""firstView":{"shows":"正文","hides":"文"},"key":"#,
+        ),
         source.replace("\"key\":", "\"preedit\":\"\",\"key\":"),
         source.replace("\"key\":", "\"imeCommit\":\"错\",\"key\":"),
         source.replace("\"key\":", "\"ime\":\"restart\",\"key\":"),
