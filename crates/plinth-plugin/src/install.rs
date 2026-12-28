@@ -10,7 +10,7 @@ use std::{
 };
 
 mod management;
-pub use management::{Backup, Change, Preview, backups};
+pub use management::{Backup, Change, Installation, Preview, backups};
 
 #[derive(Debug)]
 struct Staging {
@@ -236,6 +236,23 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
 }
 
 fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
+    let (staging, package) = inspect_entries(root, entries)?;
+    package.check_resources()?;
+    Ok((staging, package))
+}
+
+/// Validate the actual archive in a private staging folder without installing it.
+/// Platform compatibility is reported separately, so this works on registry CI.
+///
+/// # Errors
+/// Refuses malformed ZIPs, invalid resources or unsupported declarations.
+pub fn inspect_archive(source: &Path, scratch: &Path) -> Result<Package, String> {
+    let (_staging, package) = inspect_entries(scratch, unpack(source)?)?;
+    package.check_declarations()?;
+    Ok(package)
+}
+
+fn inspect_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
     let staging = Staging::new(root)?;
     for item in entries {
         let path = staging.path.join(safe(&item.name)?);
@@ -251,8 +268,6 @@ fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package
         }
     }
     let package = inspect(&staging.path)?;
-    // 目录、ZIP、商店与语言包都在提交前校验暂存副本，不能只通过平台检查。
-    package.check_resources()?;
     Ok((staging, package))
 }
 
@@ -266,7 +281,7 @@ pub fn install_language(
     tag: &str,
     manifest: &str,
     messages: &str,
-) -> Result<(), String> {
+) -> Result<Installation, String> {
     let entries = [(MANIFEST_FILE, manifest), ("ui/main.ftl", messages)]
         .into_iter()
         .map(|(name, source)| Entry {
@@ -280,8 +295,10 @@ pub fn install_language(
     {
         return Err(format!("unexpected language package: {id}"));
     }
-    let _lock = lock_packages(root)?;
-    commit_install(staging, root, id)
+    let change = Change::from_package(root, staging, pkg, None)?;
+    let installed = change.installation().ok_or("missing language package")?;
+    change.apply()?;
+    Ok(installed)
 }
 
 /// 将目录或 ZIP 安装为独立副本。目标已存在时拒绝覆盖。

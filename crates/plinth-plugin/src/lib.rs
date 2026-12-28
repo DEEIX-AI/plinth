@@ -20,8 +20,8 @@ pub mod state;
 mod themes;
 pub use icons::{IconPack, read_icon};
 pub use install::{
-    Backup, Change, Preview, backups, install, install_language, installed_language_version, pack,
-    remove, update,
+    Backup, Change, Installation, Preview, backups, inspect_archive, install, install_language,
+    installed_language_version, pack, remove, update,
 };
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;

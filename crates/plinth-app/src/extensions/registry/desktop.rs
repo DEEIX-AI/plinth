@@ -23,6 +23,12 @@ impl ExtensionEntry {
             && release.is_update_for(&self.version, self.legacy_language)
     }
 
+    /// A broken package may lose activation, but cannot gain it.
+    pub(crate) fn toggle_value(&self, state: &plinth_ext::ExtensionsState) -> Option<bool> {
+        let enabled = state.is_enabled(&self.id);
+        (enabled || (self.is_valid() && self.platform_supported)).then_some(enabled)
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         self.errors.is_empty()
     }
@@ -195,11 +201,13 @@ fn affects_extensions(root: &Path, path: &Path) -> bool {
         })
 }
 
-fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
+fn subscribe(root: &Path) -> Option<(notify::RecommendedWatcher, std::sync::mpsc::Receiver<()>)> {
     use notify::{Event, RecursiveMode, Watcher};
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
     let (send, receive) = mpsc::sync_channel(1);
+    // Resolve the root once. Renames and removals may arrive after the event path has gone.
+    let root = plinth_config::files::canonicalize(root).ok()?;
     let watched = root.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         if event.is_err()
@@ -217,8 +225,14 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
     .ok()?;
     watcher.watch(&root, RecursiveMode::Recursive).ok()?;
     if let Some(parent) = root.parent() {
-        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+        watcher.watch(parent, RecursiveMode::NonRecursive).ok()?;
     }
+    Some((watcher, receive))
+}
+
+fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
+    use std::time::Duration;
+    let (watcher, receive) = subscribe(&root)?;
     std::thread::Builder::new()
         .name("plinth-extensions".to_owned())
         .spawn(move || {
@@ -234,6 +248,38 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
         })
         .ok()?;
     Some(watcher)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn watcher_matches_real_paths_for_an_aliased_config_directory() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = folder.path().canonicalize().unwrap().join("real");
+    std::fs::create_dir_all(real.join("extensions")).unwrap();
+    let alias = folder.path().join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    for dir in [&real, &alias] {
+        let (_watcher, changes) = subscribe(&dir.join("extensions")).unwrap();
+        let wait = || {
+            changes
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        let path = real.join("extensions-state.json");
+        let before = plinth_plugin::state::read_state(&path).unwrap();
+        let mut next = before.clone();
+        next.set_enabled("author.notes", !before.is_enabled("author.notes"));
+        assert!(plinth_plugin::state::save_state(&path, &before, &next).unwrap());
+        wait();
+        let (_watcher, changes) = subscribe(&dir.join("extensions")).unwrap();
+        let staging = real.join("extensions/.stage");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::rename(staging, real.join("extensions/author.notes")).unwrap();
+        changes
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        std::fs::remove_dir(real.join("extensions/author.notes")).unwrap();
+    }
 }
 
 #[cfg(test)]

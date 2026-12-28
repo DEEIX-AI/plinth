@@ -44,10 +44,10 @@ pub(super) fn install_fixture(app: &mut App, index: usize) {
     };
     let (tag, id, name, messages) = FIXTURES[index];
     let manifest = fixture_manifest(id, tag, name);
-    let install = app.begin_catalog_language_install(id.to_owned());
+    let install = app.begin_catalog_language_install();
     app.plugin_worker(move || {
-        let result =
-            plinth_plugin::install_language(&root, id, tag, &manifest, messages).map(|()| install);
+        let result = plinth_plugin::install_language(&root, id, tag, &manifest, messages)
+            .map(|copy| (install, copy));
         crate::app::SettingsEvent::LanguageInstalled(result).into()
     });
 }
@@ -128,6 +128,68 @@ fn check_japanese_install(app: &App, choice: LocaleChoice, active: Option<&str>,
     let mut reopened = blank_app(false);
     reopened.adopt_config(config);
     assert_eq!(t!("settings-title"), title);
+}
+
+#[test]
+fn language_update_cannot_undo_a_disable_in_another_window() {
+    run(|app| {
+        install_fixture(app, 0);
+        let (tag, id, name, messages) = FIXTURES[0];
+        let root = app.extensions.effective_dir().unwrap();
+        let incoming = tempfile::tempdir().unwrap();
+        let source = incoming.path();
+        std::fs::create_dir(source.join("ui")).unwrap();
+        std::fs::write(
+            source.join("plugin.json"),
+            fixture_manifest(id, tag, name).replace("1.0.0", "1.0.1"),
+        )
+        .unwrap();
+        std::fs::write(source.join("ui/main.ftl"), messages).unwrap();
+        let choice = app.begin_catalog_language_install();
+        let change = plinth_plugin::Change::stage(&root, source, Some(id)).unwrap();
+        let receipt = change.installation().unwrap();
+        assert!(receipt.is_update());
+        let mut other = another_window(app);
+        other.sync_extensions();
+        assert!(other.extensions.entries[0].enabled);
+        other.toggle_extension(0);
+        let disabled = saved_state();
+        assert!(!disabled.is_enabled(id));
+        change.apply().unwrap();
+        app.finish_language_install(Ok((choice, receipt)));
+        assert_eq!(saved_state(), disabled);
+        assert_eq!(app.extensions.entries[0].version, "1.0.1");
+        assert!(app.extensions.localizations.is_empty());
+    });
+}
+
+#[test]
+fn later_disable_in_another_window_wins_over_language_completion() {
+    run(|app| {
+        let done = pending(app, 0);
+        let mut other = another_window(app);
+        other.sync_extensions();
+        other.toggle_extension(0);
+        other.toggle_extension(0);
+        let before = saved_state();
+        assert_eq!(before.enabled.get(FIXTURES[0].1), Some(&false));
+        app.handle_event(done);
+        assert_eq!(saved_state(), before);
+        assert_eq!(t!("settings-title"), "Settings");
+    });
+}
+
+#[test]
+fn removed_language_does_not_get_a_saved_preference() {
+    run(|app| {
+        let done = pending(app, 0);
+        let root = app.extensions.effective_dir().unwrap();
+        plinth_plugin::remove(FIXTURES[0].1, &root).unwrap();
+        let before = saved_state();
+        app.handle_event(done);
+        assert_eq!(saved_state(), before);
+        assert!(app.extensions.entries.is_empty());
+    });
 }
 
 #[test]

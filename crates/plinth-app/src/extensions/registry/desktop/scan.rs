@@ -38,7 +38,9 @@ impl ExtensionRegistry {
             if folder_id.starts_with('.') {
                 continue;
             }
-            if fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_err() {
+            if fs::symlink_metadata(dir.join(MANIFEST_FILE)).is_err()
+                && !self.state.is_enabled(&folder_id)
+            {
                 continue;
             }
             let scanned = plinth_plugin::scan(&dir).and_then(|p| {

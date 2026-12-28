@@ -50,11 +50,18 @@ impl LocaleTables {
     }
 
     fn chain(&self, locale: &str) -> Vec<&LocaleTable> {
-        let tags = self.tables.keys().map(String::as_str);
-        fallback_for_tag(tags, locale)
-            .into_iter()
-            .filter_map(|tag| self.tables.get(tag))
-            .collect()
+        let mut order = fallback_for_tag(self.tables.keys().map(String::as_str), locale);
+        // Manifest labels can ship in just one language. Keep the normal UI and English
+        // preferences, then try the remaining tables per key in the catalog's stable order.
+        let mut rest: Vec<_> = self
+            .tables
+            .keys()
+            .map(String::as_str)
+            .filter(|tag| !order.contains(tag))
+            .collect();
+        rest.sort_by_key(|tag| tag.to_ascii_lowercase());
+        order.extend(rest);
+        order.into_iter().map(|tag| &self.tables[tag]).collect()
     }
 }
 

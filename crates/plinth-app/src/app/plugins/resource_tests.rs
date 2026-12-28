@@ -50,6 +50,16 @@ accent = "#0969da"
     app.sync_extensions();
     assert!(!app.extensions.entries[0].is_valid());
     assert!(app.extensions.themes.is_empty());
+    app.toggle_extension(0);
+    assert!(
+        !app.extensions
+            .state
+            .is_enabled(&app.extensions.entries[0].id)
+    );
+    fs::write(folder.join("plugin.json"), source).unwrap();
+    app.sync_extensions();
+    assert!(app.extensions.entries[0].is_valid());
+    assert!(!app.extensions.entries[0].enabled);
     app.set_experimental_extensions(false);
     assert!(app.extensions.entries.is_empty());
 }
@@ -199,6 +209,27 @@ fn plugin_install_reports_when_enabling_fails_without_changing_the_state() {
         assert!(app.notice.text.as_deref().unwrap().contains(id));
         plinth_plugin::remove(id, &root).unwrap();
     }
+}
+
+#[test]
+fn plugin_install_completion_rejects_same_version_replacement() {
+    let (mut app, root) = super::store_tests::manager("replaced-before-callback");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_runs.defer_completion = Some(tx);
+    let archive = icon_archive();
+    app.apply_plugin_change(plinth_plugin::Change::stage(&root, &archive, None).unwrap());
+    plinth_plugin::remove("example.icons", &root).unwrap();
+    plinth_plugin::install(&archive, &root).unwrap();
+    app.handle_event(rx.try_recv().unwrap());
+    assert!(app.extensions.entries[0].is_valid());
+    assert!(!app.extensions.entries[0].enabled);
+    let path = plinth_config::files::extensions_state_path().unwrap();
+    assert!(
+        !plinth_plugin::state::read_state(&path)
+            .unwrap()
+            .enabled
+            .contains_key("example.icons")
+    );
 }
 
 #[test]

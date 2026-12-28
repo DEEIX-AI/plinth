@@ -388,10 +388,7 @@ impl App {
             return;
         }
         let preview = change.preview();
-        let installed = match (&preview.from, &preview.to) {
-            (None, Some(version)) => Some((preview.id.clone(), version.clone())),
-            _ => None,
-        };
+        let installed = change.installation().filter(|copy| !copy.is_update());
         let message = if preview.to.is_none() {
             t!("plugin-removed", id = preview.id.as_str())
         } else {
@@ -409,7 +406,7 @@ impl App {
     pub(super) fn finish_plugin_change(
         &mut self,
         result: Result<String, String>,
-        installed: Option<(String, String)>,
+        installed: Option<plinth_plugin::Installation>,
     ) {
         self.plugin_runs.transferring = false;
         self.sync_extensions();
@@ -417,38 +414,37 @@ impl App {
             Ok(message) => message,
             Err(e) => return self.package_error(&e),
         };
-        let Some((id, version)) = installed else {
+        let Some(installed) = installed else {
             return self.flash_done(message);
         };
         if !self.extensions_enabled() {
             return;
         }
-        // 安装完成事件可能晚于其他窗口的移除、更新或停用操作。
-        if !self
-            .extensions
-            .entries
-            .iter()
-            .any(|entry| entry.id == id && entry.version == version && entry.is_valid())
-        {
-            return self.package_error(&t!("plugin-review-stale", id = id.as_str()));
-        }
-        if !self.extensions.state.enabled.contains_key(&id) {
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        let _guard = match installed.lock_current(&root) {
+            Ok(lock) => lock,
+            Err(error) => return self.package_error(&error),
+        };
+        let id = installed.id();
+        if !self.extensions.state.enabled.contains_key(id) {
             if !self.edit_extension_state(|state| {
-                state.enable_on_install(&id);
+                state.enable_on_install(id);
             }) {
                 self.notify(
                     crate::app::NoticeKind::Error,
-                    t!("plugin-install-enable-failed", id = id.as_str()),
+                    t!("plugin-install-enable-failed", id = id),
                 );
                 return;
             }
             self.sync_extensions();
             self.catalog_layout_changed();
         }
-        if self.extensions.state.is_enabled(&id) {
+        if self.extensions.state.is_enabled(id) {
             self.flash_done(message);
         } else {
-            self.flash_done(t!("plugin-installed-disabled", id = id.as_str()));
+            self.flash_done(t!("plugin-installed-disabled", id = id));
         }
     }
 }

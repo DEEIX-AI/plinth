@@ -579,8 +579,9 @@ impl Page<'_> {
             }
             shown += 1;
 
-            let toggle = (e.is_valid() && e.platform_supported)
-                .then_some((SettingsPart::ExtensionToggle(i), e.enabled));
+            let toggle = e
+                .toggle_value(&app.extensions.state)
+                .map(|enabled| (SettingsPart::ExtensionToggle(i), enabled));
 
             let mut description = summary.to_owned();
             if !e.is_valid() {

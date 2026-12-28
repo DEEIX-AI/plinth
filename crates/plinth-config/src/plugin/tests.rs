@@ -159,6 +159,33 @@ fn rejects_invalid_ids_versions_and_platforms() {
 }
 
 #[test]
+fn manifest_falls_back_per_key_even_for_third_language_only_packages() {
+    let mut tables = LocaleTables::default();
+    assert!(tables.insert(
+        "fr-FR",
+        parse_locale_table(r#"{"name":"Carnet","insert":"Ajouter"}"#).unwrap()
+    ));
+    assert!(tables.insert("en", parse_locale_table(r#"{"name":"Notes"}"#).unwrap()));
+    assert!(tables.insert("zh-CN", parse_locale_table(r#"{"name":"笔记"}"#).unwrap()));
+    for (tag, name) in [
+        ("zh-CN", "笔记"),
+        ("en-US", "Notes"),
+        ("fr-FR", "Carnet"),
+        ("de-DE", "Notes"),
+    ] {
+        let mut manifest = Plugin::parse(
+            r#"{"id":"author.notes","name":"%name%","version":"1.0.0",
+          "contributes":{"templates":[{"id":"add","title":"%insert%","path":"note.md"}]}}"#,
+        )
+        .unwrap();
+        manifest.apply_locale_tag(&tables, tag);
+        assert_eq!(manifest.name, name);
+        assert_eq!(manifest.templates[0].title, "Ajouter");
+        assert!(manifest.problems.is_empty(), "{:?}", manifest.problems);
+    }
+}
+
+#[test]
 fn localizes_manifest_fields_with_fallback() {
     let mut manifest = Plugin::parse(
         r#"{

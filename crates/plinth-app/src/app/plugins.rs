@@ -36,10 +36,10 @@ pub enum PluginEvent {
     Prepared(Result<(Box<plinth_plugin::Change>, String), String>),
     /// 单次确认后提交暂存的副本。
     Approved(Box<plinth_plugin::Change>),
-    /// 文件系统操作完成。只有新装时才携带待启用的扩展 ID 和版本。
+    /// 文件系统操作完成。只有新装时才携带已审阅副本的身份。
     Finished {
         result: Result<String, String>,
-        installed: Option<(String, String)>,
+        installed: Option<plinth_plugin::Installation>,
     },
 }
 

@@ -8,7 +8,7 @@ pub enum SettingsEvent {
     /// Global user configuration file (`config.json`) changed on disk.
     ConfigFileChanged,
     /// A language pack installation requested from the language menu succeeded or failed.
-    LanguageInstalled(Result<super::LanguageInstall, String>),
+    LanguageInstalled(Result<(super::LanguageInstall, plinth_plugin::Installation), String>),
     /// Background-opened preview faces ready to install into the preview cache.
     PreviewFacesLoaded {
         /// Cache generation captured when these faces were requested.
