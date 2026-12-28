@@ -28,6 +28,7 @@ pub(super) enum ReplayAction<'input> {
     Type(&'input str),
     Paste(&'input str),
     Clipboard(&'input str),
+    PlainClipboard(&'input str),
     Commit(&'input str),
 }
 
@@ -91,6 +92,10 @@ impl ReplayAction<'_> {
             Clipboard(s) => {
                 app.clipboard.copied = Some(s.into());
                 app.paste();
+            }
+            PlainClipboard(s) => {
+                app.clipboard.copied = Some(s.into());
+                app.paste_plain();
             }
             Paste(s) => app.paste_text(s.into()),
             Commit(s) => {

@@ -653,44 +653,61 @@ fn pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item() 
 
 #[test]
 fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
-    let actions = [
-        HardBreak,
-        Clipboard("# 标题"),
-        Key(Enter),
-        Clipboard("一\n二"),
-        Key(Enter),
-        Key(Enter),
-        Key(NamedKey::Tab),
-        Character("#", KeyCode::Digit3),
-        Key(ArrowDown),
-        Key(Enter),
-        HardBreak,
-        Clipboard("---"),
-        Key(Enter),
-        Clipboard("[ ] "),
-        Key(ArrowUp),
-        Character("~", KeyCode::Backquote),
-    ];
-    let name = "从粘贴的段落回到空项，再键入成对标记";
-    for prefix in ["", &"上文\n\n".repeat(18)] {
-        let note = format!("{prefix}1. 项\n2. 次\n3. 末");
-        let before = run(&note, "1. ", &actions[..actions.len() - 2], Schedule::Frame);
-        let offset = before.view.scroll_y();
-        if prefix.is_empty() {
-            assert_eq!(offset, 0.0);
-        } else {
-            assert!(offset > 0.0, "粘贴处应已越过屏幕下沿");
+    for (paste, continued, final_text) in [
+        (
+            // 原来没有自动缩进的路径仍可通过“粘贴为纯文本”重现。
+            PlainClipboard("一\n二"),
+            "一\n二",
+            "一\n二\n\n\n\u{3000}#项\n2. \n3. ~|~\n   ---\n\n[ ] 次\n4. 末",
+        ),
+        (
+            Clipboard("一\n二"),
+            "一\n   二",
+            "一\n   二\n\n   \n\n   \u{3000}#项\n2. 次\n3. \n   ~|---\n   [ ] \n4. 末",
+        ),
+    ] {
+        let actions = [
+            HardBreak,
+            Clipboard("# 标题"),
+            Key(Enter),
+            paste,
+            Key(Enter),
+            Key(Enter),
+            Key(NamedKey::Tab),
+            Character("#", KeyCode::Digit3),
+            Key(ArrowDown),
+            Key(Enter),
+            HardBreak,
+            Clipboard("---"),
+            Key(Enter),
+            Clipboard("[ ] "),
+            Key(ArrowUp),
+            Character("~", KeyCode::Backquote),
+        ];
+        let name = "粘贴后回到上一可见行，再键入波浪号";
+        for prefix in ["", &"上文\n\n".repeat(18)] {
+            let note = format!("{prefix}1. 项\n2. 次\n3. 末");
+            let before = run(&note, "1. ", &actions[..actions.len() - 2], Schedule::Frame);
+            let offset = before.view.scroll_y();
+            if prefix.is_empty() {
+                assert_eq!(offset, 0.0);
+            } else {
+                assert!(offset > 0.0, "粘贴处应已越过屏幕下沿");
+            }
+            let result = compare(name, &note, "1. ", &actions);
+            check_state(
+                &result.states[3],
+                &format!("{prefix}1. \n   # 标题\n\n   {continued}|项\n2. 次\n3. 末"),
+                name,
+            );
+            check_state(
+                result.states.last().unwrap(),
+                &format!("{prefix}1. \n   # 标题\n\n   {final_text}"),
+                name,
+            );
+            // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
+            assert!((result.view.scroll_y() - offset).abs() < 0.5);
         }
-        let result = compare(name, &note, "1. ", &actions);
-        check_state(
-            result.states.last().unwrap(),
-            &format!(
-                "{prefix}1. \n   # 标题\n\n   一\n二\n\n\n\u{3000}#项\n2. \n3. ~|~\n   ---\n\n[ ] 次\n4. 末"
-            ),
-            name,
-        );
-        // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
-        assert!((result.view.scroll_y() - offset).abs() < 0.5);
     }
 }
 

@@ -1018,7 +1018,7 @@ stateDiagram-v2
 | 先显示估算画面，按方向键扩选，再继续输入 | 多出来的临时画面不能把估高差累加进滚动位置 | `mixed_keys` |
 | 从段间空白输入、退格并撤销 | 重新排版后每个原文空行都能定位，即使多个位置共用同一高度 | `a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo` |
 | 在嵌套项里右移到续段或回车新起一段，再打字和粘贴 | 两种落点逐步检查，第二行都对齐原项。新落点可见时不挪页首，覆盖短文和十段后文 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
-| 在屏幕底端回车、粘贴，立刻按 ↑ 并输入波浪线 | 上一行仍在屏幕里，连打与停顿后的阅读位置相同 | `returning_from_a_pasted_paragraph_does_not_lift_the_page` |
+| 在页尾分别用普通和纯文本粘贴，继续编辑，回到上一行打波浪号 | 普通粘贴续上列表前缀，纯文本粘贴保留换行后的原始空格。各自连打和停顿时视口一致 | `returning_from_a_pasted_paragraph_does_not_lift_the_page` |
 | 原文没有变化时先移动光标，再让上一段变高 | 只有同一篇、同一修订和同一位置才允许用旧坐标抵消重排 | `a_reflow_anchor_belongs_to_the_same_visible_caret` |
 | 回车后立即退格或撤销，多行粘贴后撤销 | 恢复原文和光标，页尾仍可见时保留刚才的阅读位置 | `a_line_break_follow_is_independent_of_paint_before_backspace_or_undo` |
 | 菜单粘贴四行，紧接着按 ↑ | 落点回到第三行，滚动边距按粘贴时的输入方式计算 | `a_keyboard_move_after_menu_paste_keeps_the_paste_margin` |

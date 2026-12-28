@@ -36,6 +36,8 @@ struct Step {
     #[serde(default, deserialize_with = "present")]
     paste: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    paste_plain: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     commit: Option<String>,
     #[serde(default, deserialize_with = "present")]
     preedit: Option<String>,
@@ -59,6 +61,7 @@ impl Step {
         let inputs = [
             ("key", self.key.as_deref()),
             ("paste", self.paste.as_deref()),
+            ("pastePlain", self.paste_plain.as_deref()),
             ("commit", self.commit.as_deref()),
             ("preedit", self.preedit.as_deref()),
             ("imeCommit", self.ime_commit.as_deref()),
@@ -72,7 +75,7 @@ impl Step {
             (None, None, Some(target)) => return Ok(Click(target)),
             _ => {
                 return Err(
-                    "每步只写一种操作（key、click、paste、commit、preedit、imeCommit 或 ime）"
+                    "每步只写一种操作（key、click、paste、pastePlain、commit、preedit、imeCommit 或 ime）"
                         .into(),
                 );
             }
@@ -80,6 +83,7 @@ impl Step {
         match name {
             "key" => keys::key(value).ok_or_else(|| format!("未知按键 {value:?}")),
             "paste" if !value.is_empty() => Ok(Clipboard(value)),
+            "pastePlain" if !value.is_empty() => Ok(PlainClipboard(value)),
             "commit" if !value.is_empty() => Ok(Commit(value)),
             "preedit" if !value.chars().any(char::is_control) => Ok(Preedit(value)),
             "imeCommit" if !value.is_empty() => Ok(ImeCommit(value)),

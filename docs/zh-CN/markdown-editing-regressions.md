@@ -248,6 +248,23 @@ python3 -B xtask/scripts/test-markdown-editor.py
 }
 ```
 
+### 列表续段里粘贴两行
+
+把光标放在「写」和「作」之间。普通粘贴给第二行续上两格列表缩进。撤销后在同一处改用纯文本粘贴，第二行不补空格。手敲的额外空格只留在「写」之前。两种粘贴都应能独立撤销。
+
+```plinth-case
+{
+  "title": "相同的两段中文走两种粘贴命令",
+  "initial": "- 准备\n\n   写│作\n\n尾",
+  "steps": [
+    {"paste": "一\n二", "expect": "- 准备\n\n   写一\n  二│作\n\n尾"},
+    {"key": "Undo", "expect": "- 准备\n\n   写│作\n\n尾"},
+    {"pastePlain": "一\n二", "expect": "- 准备\n\n   写一\n二│作\n\n尾"},
+    {"key": "Undo", "expect": "- 准备\n\n   写│作\n\n尾"}
+  ]
+}
+```
+
 ### 拼音还没上屏时
 
 候选框消失，可能只是系统准备提交文字。下面先模拟同一落点正常提交，再模拟清空后换了落点。前三例在清空后都收到同一个“中”。只有第一例可以写入。
@@ -338,7 +355,8 @@ python3 -B xtask/scripts/test-markdown-editor.py
 | 操作 | 可填的值 |
 | --- | --- |
 | `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo` |
-| `paste` | 非空文本，经测试剪贴板走粘贴路径 |
+| `paste` | 非空文本，经测试剪贴板走普通粘贴路径 |
+| `pastePlain` | 非空文本，粘贴为纯文本。正文里的 Markdown 记号可能被转义，列表续段不自动补缩进 |
 | `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |
 | `preedit` | 候选文字，不含控制字符。空串清除显示，保留待提交的归属 |
 | `imeCommit` | 非空文本，只发送一次提交。需要检查迟到的提交时使用 |
