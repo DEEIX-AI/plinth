@@ -408,9 +408,10 @@ fn image_source_window_excludes_following_prose() {
 
 #[test]
 fn autolink_email_boundaries_are_mapped_to_the_original_bytes() {
-    let raw = "联系甲：a.b-c_d+e@sub.example.cn。例 no@x+y.com m@host m@a.b- n@a.b_ via x@y.io.";
+    let raw =
+        "联系甲：a.b-c_d+e@sub.example.test。例 no@x+y.test m@host m@a.b- n@a.b_ via x@y.test.";
     let doc = parse(raw);
-    let expected = ["a.b-c_d+e@sub.example.cn", "x@y.io"].map(|address| {
+    let expected = ["a.b-c_d+e@sub.example.test", "x@y.test"].map(|address| {
         let start = raw.find(address).unwrap();
         (
             start..start + address.len(),
@@ -431,11 +432,11 @@ fn autolink_email_boundaries_are_mapped_to_the_original_bytes() {
 
 #[test]
 fn autolink_protocols_keep_the_address_resource_and_source_span() {
-    let raw = "邮件mailto:a+b@domain.dev/ 或 xmpp:dev@chat.dev/lab@b.c/more；(XMPP:you@chat.dev) xmpp:bad@chat.dev-";
+    let raw = "邮件mailto:a+b@domain.test/ 或 xmpp:dev@chat.test/lab@b.test/more；(XMPP:you@chat.test) xmpp:bad@chat.test-";
     let expected = [
-        "mailto:a+b@domain.dev",
-        "xmpp:dev@chat.dev/lab@b.c",
-        "XMPP:you@chat.dev",
+        "mailto:a+b@domain.test",
+        "xmpp:dev@chat.test/lab@b.test",
+        "XMPP:you@chat.test",
     ]
     .map(|address| {
         let start = raw.find(address).unwrap();
@@ -472,7 +473,7 @@ fn autolink_url_suffix_is_distinct_from_a_query_parameter() {
 
 #[test]
 fn autolink_never_overrides_explicit_targets_code_or_math() {
-    let doc = parse("`first@ex.com` [second@ex.com](/actual) <third@ex.com> $fourth@ex.com$");
+    let doc = parse("`first@ex.test` [second@ex.test](/actual) <third@ex.test> $fourth@ex.test$");
     let links: Vec<_> = doc
         .links_with_text()
         .into_iter()
@@ -482,7 +483,7 @@ fn autolink_never_overrides_explicit_targets_code_or_math() {
         links,
         [
             LinkTarget::LocalPath("/actual".into()),
-            LinkTarget::External("mailto:third@ex.com".into())
+            LinkTarget::External("mailto:third@ex.test".into())
         ]
     );
 }
@@ -490,11 +491,11 @@ fn autolink_never_overrides_explicit_targets_code_or_math() {
 #[test]
 fn autolink_domains_keep_local_http_but_reject_invalid_public_hosts() {
     let doc = parse(
-        "www.x_y.dev www.local www.a..t www.a_b.x.net https://localhost:8080/a ftp://example.test",
+        "www.x_y.test www.local www.a..t www.a_b.x.test https://localhost:8080/a ftp://example.test",
     );
     assert_eq!(
         paragraph(&doc.blocks[0]).links,
-        ["http://www.a_b.x.net", "https://localhost:8080/a"]
+        ["http://www.a_b.x.test", "https://localhost:8080/a"]
     );
 }
 
