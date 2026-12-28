@@ -1056,6 +1056,47 @@ pub fn vertical_move_target(
     }
 }
 
+/// 从显示文字向外走一步，越过完整的定界符。反向进入、扩选、
+/// 在链接地址里移动仍然逐字进行。只在可能紧邻标记时核对当前语法。
+fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<usize> {
+    use crate::mapping::COMMAND_PARSE_BYTES;
+    let rope = bridge.rope;
+    let marker = if right { head } else { head.checked_sub(1)? };
+    if !matches!(
+        rope.get_char(marker)?,
+        '*' | '_' | '`' | '~' | '=' | '[' | ']'
+    ) {
+        return None;
+    }
+    let at = rope.char_to_byte(head);
+    let range = bridge.prose_range(at)?;
+    if range.len() > COMMAND_PARSE_BYTES {
+        return None;
+    }
+    let start = range.start;
+    let text = std::borrow::Cow::<str>::from(rope.get_byte_slice(range)?);
+    let syntax = plinth_markdown::syntax::inspect_inline_syntax(&text, bridge.parsed.parse_options);
+    let edge = |inner: &Range<usize>, outer: &Range<usize>| {
+        let (from, to) = if right {
+            (inner.end, outer.end)
+        } else {
+            (inner.start, outer.start)
+        };
+        (from == at - start && from != to).then_some(to)
+    };
+    let target = syntax
+        .marks
+        .iter()
+        .find_map(|m| edge(&m.visible, &m.full))
+        .or_else(|| {
+            syntax
+                .links
+                .iter()
+                .find_map(|link| edge(&link.text, &link.full))
+        })?;
+    rope.try_byte_to_char(start + target).ok()
+}
+
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -1071,6 +1112,9 @@ pub fn horizontal_move_target(
 ) -> Option<usize> {
     if !selection.is_empty() && !extend {
         return None;
+    }
+    if !extend && let Some(exit) = inline_exit(bridge, selection.head, right) {
+        return Some(exit.max(body_start));
     }
     let rope = bridge.rope;
     let next = if right {

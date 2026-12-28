@@ -481,6 +481,8 @@ flowchart TD
 
 ## INLINE 加粗闭合后，下一字写在哪里
 
+在 `**粗体│**` 按一次 → 再写「外」，得到 `**粗体**外│`。若直接写「内」，得到 `**粗体内│**`。入口和出口有意区分。光标已经在外面，往回走仍可逐字经过两个星号。句子中看见星号也可能是在写一段代码，先确认它属于一对有效的标记。
+
 D06 保护的是输入落点。用 `**1**│` 接着打 2，2 应在粗体外。往左回到 `**1│**2` 再打 7，粗体应变成 17。标记露出和收起会改变屏幕宽度，不能趁机改原文位置。
 
 ```mermaid
@@ -491,7 +493,11 @@ stateDiagram-v2
     state "后续普通文字" as Body
     Pair --> Outer : 完成闭合
     Outer --> Body : 输入下一字
-    Body --> Inner : 左移越过闭合符号
+    Body --> Inner : 左移逐字回到文字边缘
+    Inner --> Outer : 在边缘向外按方向键
+    state "按原文移动一格" as Literal
+    Inner --> Literal : 扩选或标记未配对
+    Literal --> Literal : 源码或地址内部
     Inner --> Inner : 修改格式内文字
     Inner --> Outer : Tab 跳出
     state "跨段选中" as Span
@@ -511,6 +517,10 @@ stateDiagram-v2
 | 隐藏语法再恢复 | 不损失原有 Markdown | `toggle_hide_syntax_hides_markers_and_preserves_lossless_markdown` |
 | 从粗体、斜体或删除线中间选到下一段，Tab 后中文上屏 | 左段标记先闭合，中文在外，撤销恢复扩选方向 | `replacing_across_indented_paragraphs_closes_emphasis_before_the_new_word` |
 | 长文中从后一段粗体反选到前一段删除线，缩进后立即上屏 | 保留两侧未选文字和各自的格式，输入落在二者之间 | `replacing_across_indented_paragraphs_respects_both_edges_in_long_notes` |
+| 在粗体、删除线、代码或链接文字末尾刚写一字，向外一步再上屏 | 新字在格式外。撤销再重做仍在这一侧。反方向从开头离开，到标记之前 | `leaving_a_paired_style_uses_the_inner_edge_after_typing` |
+| 修改链接地址内部或按住 Shift 扩选一颗星号 | 逐字访问地址与星号。收回扩选再按普通方向键才可越过闭合标记 | `moving_within_a_link_or_extending_over_a_delimiter_still_visits_one_character` |
+| 在代码块、反引号内或没配对的星号旁改字 | 方向键只走一步。不能因为看见两个星号就当成粗体 | `a_fence_or_an_unpaired_token_does_not_allow_an_inline_exit` |
+| 原本是粗体，未重画就变成仅一颗星号闭合、未配对或围栏代码 | 一颗星号仍可闭合内层斜体，最多跨这一颗。未配对或处在代码内不能跨越 | `paired_exit_needs_the_current_prose_and_a_complete_delimiter` |
 
 ## LINK 链接文字、地址和引用定义
 

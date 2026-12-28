@@ -1,4 +1,5 @@
 //! 实际字符按键、粘贴和组字是三条不同路径。每一步都要验证定界符两侧的落点。
+mod edges;
 mod references;
 mod visual;
 use super::*;

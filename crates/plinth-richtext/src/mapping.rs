@@ -852,6 +852,28 @@ impl<'a> SourceBridge<'a> {
         Some(start..end)
     }
 
+    /// 查询当前原文包含该字节的正文范围。只供需要核对行内标记或续行的
+    /// 操作用。解析落后时沿用选区窗口，未确认的上文不授权跨越标记。
+    pub(crate) fn prose_range(&self, at: usize) -> Option<Range<usize>> {
+        let range = |md: &Markdown, base: usize| {
+            let pos = at.checked_sub(base)?;
+            let leaf = leaf_at_or_before(md, pos)?;
+            (leaf.kind.is_prose() && leaf.range.contains(&pos))
+                .then(|| base + leaf.range.start..base + leaf.range.end)
+        };
+        if self.is_fresh() {
+            return range(self.parsed, 0);
+        }
+        let caret = self.rope.try_byte_to_char(at).ok()?;
+        let window = self.selection_window(Selection::point(caret))?;
+        let base = window.start;
+        let text = Cow::<str>::from(self.rope.byte_slice(window));
+        range(
+            &markdown::parse_with_options(&text, self.parsed.parse_options),
+            base,
+        )
+    }
+
     /// 输入决策专用。表格按键会改写整行，必须确认当前表头和光标归属。
     /// 在两帧间删掉多余的一个字也可能让表头重新生效。其余结构仍由各自的
     /// 保护区规则裁决，局部解析不能给旧树增加新的围栏命令或列表操作。

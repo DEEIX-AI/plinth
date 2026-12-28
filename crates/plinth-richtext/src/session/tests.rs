@@ -468,3 +468,28 @@ fn a_reflow_anchor_belongs_to_the_same_visible_caret() {
         assert!(!state.allow_caret_anchor(42, true, reparsed, None));
     }
 }
+
+// 上一帧是粗体，当前一颗星仍能闭合内侧的斜体。新围栏或不配对的字符则不能跳。
+#[test]
+fn paired_exit_needs_the_current_prose_and_a_complete_delimiter() {
+    let tree = markdown::parse("前文\n\n**茶**\n\n后文");
+    for (doc, right, by) in [
+        ("前文\n\n**茶**\n\n后记", true, Some(2)),
+        ("前文\n\n**茶**\n\n后记", false, Some(-2)),
+        ("前文\n\n**茶* \n\n后记", true, Some(1)),
+        ("前文\n\n**茶~~\n\n后记", true, None),
+        ("```md\n**茶**\n```", true, None),
+        ("```md\n**茶**\n```", false, None),
+    ] {
+        let rope = ropey::Rope::from_str(doc);
+        let source = SourceBridge::new(&rope, &tree, 2, Some(1));
+        let start = rope.byte_to_char(doc.find('茶').unwrap());
+        let head = start + usize::from(right);
+        let target = inline_exit(&source, head, right);
+        assert_eq!(
+            target,
+            by.map(|delta| head.checked_add_signed(delta).unwrap()),
+            "{doc} {right}"
+        );
+    }
+}
