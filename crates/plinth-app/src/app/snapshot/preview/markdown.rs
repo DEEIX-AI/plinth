@@ -762,3 +762,53 @@ fn standalone_mermaid_is_laid_out_from_the_file() {
     ));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn polish_heading_navigation_marks_the_destination() {
+    let source = format!(
+        "[Go](#target)\n\n{}## Target\n\n{}",
+        "before\n\n".repeat(42),
+        "after\n\n".repeat(32)
+    );
+    let (mut app, dir) = live_doc("anchor-feedback", &source);
+    app.config.ui_animations = Some(true);
+    let (rect, _) = app.hits.markdown_links[0].clone();
+    assert!(app.preview.markdown.anchor_flash.is_none());
+    command_click(&mut app, (rect.x + 2., rect.y + 2.));
+    let expected = app.preview.markdown.anchor_box("target").unwrap();
+    assert_eq!(
+        app.preview.markdown.anchor_flash.map(|(bounds, _)| bounds),
+        Some(expected)
+    );
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn polish_anchor_edit_does_not_flash_and_direct_open_expires() {
+    use crate::app::animation::{Clock, TOC_FLASH};
+    let source = format!(
+        "Start\n\n[Go](#target)\n\n{}## Target\n\n{}",
+        "before\n\n".repeat(35),
+        "after\n\n".repeat(25)
+    );
+    for direct in [false, true] {
+        let (mut app, dir) = live_editing_doc("heading-link-mode", &source, "Start", |app| {
+            app.config.ui_animations = Some(false);
+            app.config.markdown_link_click =
+                direct.then_some(plinth_config::LinkClickBehavior::Open);
+        });
+        let (rect, _) = app.hits.markdown_links[0].clone();
+        super::click(&mut app, (rect.x + 2., rect.y + 2.));
+        assert_eq!(app.preview.markdown.anchor_flash.is_some(), direct);
+        if let Some((bounds, clock)) = &mut app.preview.markdown.anchor_flash {
+            let top = bounds.0;
+            *clock = Clock::stopped(TOC_FLASH, TOC_FLASH);
+            app.preview.markdown.settle_animations();
+            assert!(app.preview.markdown.anchor_flash.is_none());
+            assert!((app.preview.markdown.scroll() - top).abs() < 1.);
+        }
+        assert_eq!(doc_text(&app), source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
