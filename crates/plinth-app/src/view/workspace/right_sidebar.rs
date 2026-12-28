@@ -1,6 +1,6 @@
 //! 右侧边栏的顶栏开关、背景与原生插件面板。
 use super::*;
-use crate::app::{Focus, hits::PanelHit};
+use crate::app::{Focus, hits::PanelHit, workspace::right_sidebar::RightPanel};
 use crate::extensions::PluginPanel;
 use crate::ui::{ScrollMetrics, ScrollViewport};
 
@@ -55,9 +55,6 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
             p.chrome_border(),
         );
     }
-    if app.plugin_panels().is_empty() {
-        return;
-    }
     let top = if floating {
         sidebar.y + 8.
     } else {
@@ -71,7 +68,11 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
     };
     let body = Rect::new(sidebar.x, top, width, sidebar.bottom() - top - 8.);
     if body.w >= 80. && body.h > 40. {
-        draw_panel(app, frame, body);
+        match app.active_right_panel() {
+            Some(RightPanel::Plugin { .. }) => draw_plugin_panel(app, frame, body),
+            // 大纲由布局工作室接入。未接入前不展示空白入口。
+            Some(RightPanel::Outline) | None => {}
+        }
     }
     // 收起动画仍绘制内容，但隐藏的控件不再接收点击。
     if !floating && !app.right_sidebar_open() {
@@ -79,13 +80,13 @@ pub(in crate::view) fn draw_right_sidebar(app: &mut App, frame: &mut Frame<'_>) 
     }
 }
 
-fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
+fn draw_plugin_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
     let mut rows = std::mem::take(&mut app.hits.panel.rows);
     let Some(panel) = app.active_plugin_panel() else {
         return;
     };
     let panels = app.plugin_panels();
-    let state = &app.panels.right_sidebar.panel;
+    let state = &app.panels.right_sidebar.plugin;
     let p = &app.palette;
     let header = Rect::new(body.x + 10., body.y, body.w - 20., BUTTON + 2.);
     if panels.len() > 1 {
@@ -151,7 +152,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         } else {
             PanelHit::Action(i)
         };
-        let focused = app.focus == Focus::PluginPanel && state.selected == i;
+        let focused = app.focus == Focus::RightSidebar && state.selected == i;
         if enabled {
             rows.push(row.intersect(viewport), hit);
             if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
@@ -209,7 +210,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
     app.hits.panel.keyboard = keyboard;
     app.hits.panel.max_scroll = metrics.max_offset();
     app.hits.panel.target = target;
-    let state = &mut app.panels.right_sidebar.panel;
+    let state = &mut app.panels.right_sidebar.plugin;
     state.scroll = scroll;
     state.reveal = false;
 }
@@ -218,7 +219,7 @@ fn draw_title(app: &App, frame: &mut Frame<'_>, row: Rect, panel: &PluginPanel, 
     let p = &app.palette;
     let y = center(row).1;
     if multiple {
-        let menu = app.panels.right_sidebar.panel.menu;
+        let menu = app.panels.right_sidebar.plugin.menu;
         draw_button(
             frame,
             p,

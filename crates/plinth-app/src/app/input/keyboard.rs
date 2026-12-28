@@ -160,11 +160,11 @@ impl App {
             return;
         }
 
-        if self.focus == Focus::PluginPanel
+        if self.focus == Focus::RightSidebar
             && !cmd
             && !m.alt_key()
             && !m.control_key()
-            && self.plugin_panel_key(&event.logical_key, event.repeat)
+            && self.right_panel_key(&event.logical_key, event.repeat)
         {
             return;
         }
@@ -277,7 +277,7 @@ impl App {
             | Focus::GlobalInclude
             | Focus::GlobalExclude => self.on_key_panel_field(event, base, cmd),
             Focus::Results => self.on_key_results(event),
-            Focus::PluginPanel => {}
+            Focus::RightSidebar => {}
             Focus::Outline => self.outline_key(&event.logical_key),
             Focus::Terminal => {
                 if let Some(raw) = raw_terminal {

@@ -77,7 +77,7 @@ impl App {
             | Focus::Results
             | Focus::Settings
             | Focus::Outline
-            | Focus::PluginPanel
+            | Focus::RightSidebar
             | Focus::Terminal => None,
         }
     }

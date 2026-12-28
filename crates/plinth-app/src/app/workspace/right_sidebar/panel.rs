@@ -1,16 +1,24 @@
 //! Window-local navigation for the native template panel. Only its width is persisted by the shell.
-use crate::app::{App, Focus, hits::PanelHit};
+use super::RightPanel;
+use crate::app::{App, hits::PanelHit};
 use crate::extensions::PluginPanel;
 use winit::keyboard::{Key, NamedKey};
 
 #[derive(Default)]
-pub(crate) struct PanelState {
-    active: Option<(String, String)>,
-    previous_focus: Option<Focus>,
+pub(crate) struct PluginPanelState {
     pub(crate) menu: bool,
     pub(crate) selected: usize,
     pub(crate) scroll: f32,
     pub(crate) reveal: bool,
+}
+
+impl From<&PluginPanel> for RightPanel {
+    fn from(panel: &PluginPanel) -> Self {
+        Self::Plugin {
+            plugin_id: panel.plugin_id.clone(),
+            panel_id: panel.id.clone(),
+        }
+    }
 }
 
 impl App {
@@ -23,99 +31,36 @@ impl App {
     }
 
     pub(crate) fn active_plugin_panel(&self) -> Option<&PluginPanel> {
-        let panels = self.plugin_panels();
-        let Some((plugin, id)) = &self.panels.right_sidebar.panel.active else {
-            return panels.first();
+        let RightPanel::Plugin {
+            plugin_id,
+            panel_id,
+        } = self.active_right_panel()?
+        else {
+            return None;
         };
-        panels
+        self.plugin_panels()
             .iter()
-            .find(|p| p.plugin_id == *plugin && p.id == *id)
+            .find(|p| p.plugin_id == *plugin_id && p.id == *panel_id)
+    }
+
+    pub(in crate::app) fn plugin_panel_interactive(&self) -> bool {
+        (self.right_sidebar_open() || self.panels.right_sidebar.peek)
+            && self.extensions_enabled()
+            && matches!(self.active_right_panel(), Some(RightPanel::Plugin { .. }))
     }
 
     pub(in crate::app) fn can_open_plugin_panel(&self) -> bool {
         self.extensions_enabled() && self.right_sidebar_button_shown() && !self.settings.open
     }
 
-    /// Invalidate both pointer indices and the pending keyboard action before exposing new rows.
-    pub(in crate::app) fn sync_plugin_panel(&mut self) {
-        self.release_plugin_panel();
-        self.hits.panel.clear();
-        let active = self
-            .active_plugin_panel()
-            .or_else(|| self.plugin_panels().first())
-            .map(|p| (p.plugin_id.clone(), p.id.clone()));
-        self.panels.right_sidebar.panel = PanelState {
-            active,
-            ..Default::default()
-        };
-    }
-
     pub(in crate::app) fn open_plugin_panel(&mut self, plugin: &str, id: &str) {
-        if !self.can_open_plugin_panel()
-            || !self
-                .plugin_panels()
-                .iter()
-                .any(|p| p.plugin_id == plugin && p.id == id)
-        {
-            self.refresh_plugin_commands();
-            return;
-        }
-        if self.overlays.picker.open {
-            self.close_picker();
-        }
-        self.select_plugin_panel((plugin.to_owned(), id.to_owned()));
-        if self.right_sidebar_uses_sheet() {
-            self.open_right_sidebar_sheet();
-        } else {
-            self.set_right_sidebar(true);
-        }
-        self.focus_plugin_panel();
+        self.open_right_panel(RightPanel::Plugin {
+            plugin_id: plugin.to_owned(),
+            panel_id: id.to_owned(),
+        });
     }
 
-    fn select_plugin_panel(&mut self, active: (String, String)) {
-        let state = &mut self.panels.right_sidebar.panel;
-        state.active = Some(active);
-        state.selected = 0;
-        state.scroll = 0.;
-        state.menu = false;
-        state.reveal = true;
-        self.hits.panel.clear();
-        self.request_redraw();
-    }
-
-    pub(super) fn focus_plugin_panel(&mut self) {
-        if self.active_plugin_panel().is_none()
-            || self.focus.is_field()
-            || !self.ime.preedit.is_empty()
-            || !self.ime.field_preedit.is_empty()
-        {
-            return;
-        }
-        if self.focus != Focus::PluginPanel {
-            self.panels.right_sidebar.panel.previous_focus = Some(self.focus);
-            self.focus = Focus::PluginPanel;
-        }
-        self.panels.right_sidebar.panel.reveal = true;
-        self.request_redraw();
-    }
-
-    pub(in crate::app) fn release_plugin_panel(&mut self) {
-        let state = &mut self.panels.right_sidebar.panel;
-        let previous = state.previous_focus.take();
-        if self.focus == Focus::PluginPanel {
-            self.focus = match previous {
-                Some(Focus::Terminal) if self.terminal.open => Focus::Terminal,
-                Some(Focus::Tree) if self.panels.sidebar.visible => Focus::Tree,
-                _ => Focus::Editor,
-            };
-            self.request_redraw();
-        }
-        if self.panels.right_sidebar.panel.menu {
-            self.set_panel_menu(false);
-        }
-    }
-
-    fn set_panel_menu(&mut self, menu: bool) {
+    pub(super) fn set_panel_menu(&mut self, menu: bool) {
         let selected = if menu {
             let active = self.active_plugin_panel();
             self.plugin_panels()
@@ -125,7 +70,7 @@ impl App {
         } else {
             0
         };
-        let state = &mut self.panels.right_sidebar.panel;
+        let state = &mut self.panels.right_sidebar.plugin;
         state.menu = menu;
         state.selected = selected;
         state.scroll = 0.;
@@ -136,22 +81,22 @@ impl App {
 
     pub(in crate::app) fn click_plugin_panel(&mut self, hit: PanelHit) {
         if !self.can_open_plugin_panel()
-            || !(self.right_sidebar_open() || self.panels.right_sidebar.peek)
+            || !self.plugin_panel_interactive()
             || !self.ime.preedit.is_empty()
             || !self.ime.field_preedit.is_empty()
         {
             return;
         }
-        let menu = self.panels.right_sidebar.panel.menu;
+        let menu = self.panels.right_sidebar.plugin.menu;
         match hit {
             PanelHit::Selector if self.plugin_panels().len() > 1 => {
-                self.focus_plugin_panel();
+                self.focus_right_panel();
                 self.set_panel_menu(!menu);
             }
             PanelHit::Panel(index) if menu => {
                 if let Some(panel) = self.plugin_panels().get(index) {
-                    self.select_plugin_panel((panel.plugin_id.clone(), panel.id.clone()));
-                    self.focus_plugin_panel();
+                    self.select_right_panel(RightPanel::from(panel));
+                    self.focus_right_panel();
                 }
             }
             PanelHit::Action(index) if !menu => {
@@ -180,19 +125,15 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn plugin_panel_key(&mut self, key: &Key, repeat: bool) -> bool {
+    pub(super) fn plugin_panel_key(&mut self, key: &Key, repeat: bool) -> bool {
         let Key::Named(key) = key else {
             return false;
         };
-        let state = &self.panels.right_sidebar.panel;
+        let state = &self.panels.right_sidebar.plugin;
         let menu = state.menu;
         let selected = state.selected;
         match key {
             NamedKey::Escape if menu => self.set_panel_menu(false),
-            NamedKey::Escape => {
-                self.release_plugin_panel();
-                self.close_right_sidebar_sheet();
-            }
             NamedKey::Tab | NamedKey::ArrowLeft | NamedKey::ArrowRight
                 if self.plugin_panels().len() > 1 =>
             {
@@ -205,7 +146,7 @@ impl App {
                     self.active_plugin_panel().map_or(0, |p| p.actions.len())
                 };
                 let last = len.saturating_sub(1);
-                let state = &mut self.panels.right_sidebar.panel;
+                let state = &mut self.panels.right_sidebar.plugin;
                 state.selected = match key {
                     NamedKey::Home => 0,
                     NamedKey::End => last,
@@ -226,7 +167,7 @@ impl App {
                         self.click_plugin_panel(hit);
                     } else {
                         // A wheel or resize can hide the selection. Reveal it before accepting.
-                        self.panels.right_sidebar.panel.reveal = true;
+                        self.panels.right_sidebar.plugin.reveal = true;
                         self.request_redraw();
                     }
                 }

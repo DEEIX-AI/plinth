@@ -160,7 +160,7 @@ fn right_sidebar_action_matches_palette_and_rechecks_the_target_and_package() {
     ));
     app.picker_accept();
     settle(&mut app);
-    assert_eq!(app.focus, Focus::PluginPanel);
+    assert_eq!(app.focus, Focus::RightSidebar);
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Selector).is_none());
     shoot(&mut app, "panel-interview");
     press(&mut app, PanelHit::Action(0));
@@ -223,7 +223,7 @@ fn right_sidebar_narrow_sheet_keyboard_focus_and_split_pane() {
     settle(&mut app);
     assert!(app.panels.right_sidebar.peek);
     key(&mut app, NamedKey::ArrowDown);
-    assert_eq!(app.panels.right_sidebar.panel.selected, 1);
+    assert_eq!(app.panels.right_sidebar.plugin.selected, 1);
     shoot(&mut app, "panel-narrow-dark");
     key(&mut app, NamedKey::Enter);
     assert!(!app.panels.right_sidebar.peek);
@@ -310,7 +310,7 @@ fn right_sidebar_and_palette_keep_visual_insert_positions() {
                 let r = app.layout.right_sidebar_button;
                 click(&mut app, (r.x + r.w / 2., r.y + r.h / 2.));
                 settle(&mut app);
-                assert_eq!(app.focus, Focus::PluginPanel);
+                assert_eq!(app.focus, Focus::RightSidebar);
                 assert_eq!(target, app.plugin_template_target());
                 let pos = at(&app, PanelHit::Action(0));
                 app.scroll_target_by(ScrollTarget::PluginPanel, pos, false, (0., -5000.));
@@ -400,7 +400,7 @@ fn right_sidebar_scroll_requires_a_visible_selection_before_activation() {
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_none());
     key(&mut app, NamedKey::Enter);
     assert_eq!(text(&app), original);
-    assert_eq!(app.focus, Focus::PluginPanel);
+    assert_eq!(app.focus, Focus::RightSidebar);
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_some());
     key(&mut app, NamedKey::Enter);
     assert_ne!(text(&app), original);
@@ -424,7 +424,7 @@ fn right_sidebar_scroll_requires_a_visible_selection_before_activation() {
     assert!(app.panels.right_sidebar.peek);
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Action(0)).is_some());
     key(&mut app, NamedKey::ArrowDown);
-    assert_eq!(app.panels.right_sidebar.panel.selected, 1);
+    assert_eq!(app.panels.right_sidebar.plugin.selected, 1);
     key(&mut app, NamedKey::Space);
     assert_ne!(text(&app), original);
     assert!(!app.panels.right_sidebar.peek);
@@ -452,7 +452,7 @@ fn right_sidebar_scroll_does_not_choose_hidden_panel() {
     paint(&mut app);
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Panel(1)).is_none());
     key(&mut app, NamedKey::Space);
-    assert!(app.panels.right_sidebar.panel.menu);
+    assert!(app.panels.right_sidebar.plugin.menu);
     assert_eq!(app.active_plugin_panel(), Some(&panel));
     assert!(app.hits.panel.rows.rect_of(&PanelHit::Panel(1)).is_some());
     key(&mut app, NamedKey::Enter);
@@ -510,9 +510,9 @@ fn right_sidebar_two_windows_keep_distinct_panels_and_drop_obsolete_hits() {
         "writer.questions"
     );
     key(&mut app, NamedKey::Tab);
-    assert!(app.panels.right_sidebar.panel.menu);
+    assert!(app.panels.right_sidebar.plugin.menu);
     key(&mut app, NamedKey::Escape);
-    assert!(!app.panels.right_sidebar.panel.menu);
+    assert!(!app.panels.right_sidebar.plugin.menu);
     let old = at(&app, PanelHit::Action(0));
     assert!(app.edit_extension_state(|s| s.set_enabled("writer.questions", false)));
     app.sync_extensions();
@@ -573,8 +573,61 @@ fn right_sidebar_returns_focus_and_never_activates_an_invisible_row() {
     let (x, y) = (sidebar.x + 40., sidebar.bottom() - 40.);
     assert_eq!(app.scroll_target_at(x, y), ScrollTarget::PluginPanel);
     click(&mut app, (x, y));
-    assert_eq!(app.focus, Focus::PluginPanel);
+    assert_eq!(app.focus, Focus::RightSidebar);
     key(&mut app, NamedKey::Escape);
     assert_eq!(app.focus, Focus::Terminal);
     assert_eq!(text(&app), original);
+}
+
+#[test]
+fn right_sidebar_outline_survives_plugin_reload_and_blocks_stale_actions() {
+    use crate::app::workspace::right_sidebar::RightPanel;
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("host");
+    install(&mut app, &root, &sample());
+    install(&mut app, &root, second_package().path());
+    let (mut other, _) = window("other-host");
+    other.open_plugin_panel("writer.questions", "interview");
+    settle(&mut other);
+    let original = text(&app);
+    app.toggle_right_sidebar();
+    settle(&mut app);
+    let old = at(&app, PanelHit::Action(0));
+    key(&mut app, NamedKey::Tab);
+    assert!(app.panels.right_sidebar.plugin.menu);
+    app.open_right_panel(RightPanel::Outline);
+    assert!(app.hits.panel.at(old.0, old.1).is_none());
+    assert!(app.hits.panel.keyboard.is_none());
+    assert!(!app.panels.right_sidebar.plugin.menu);
+    for enabled in [true, false, true] {
+        app.set_experimental_extensions(enabled);
+        settle(&mut app);
+        if !enabled {
+            // 忽略已过期的插件命令，保留内置面板与焦点。
+            app.open_plugin_panel("writer.interview", "interview");
+        }
+        assert_eq!(app.active_right_panel(), Some(&RightPanel::Outline));
+        assert_eq!(app.focus, Focus::RightSidebar);
+        assert!(app.active_plugin_panel().is_none());
+        assert!(app.hits.panel.rows.entries().next().is_none());
+        assert_eq!(app.scroll_target_at(old.0, old.1), ScrollTarget::Blocked);
+        click(&mut app, old);
+        key(&mut app, NamedKey::Enter);
+        assert_eq!(text(&app), original);
+        assert_eq!(app.focus, Focus::RightSidebar);
+    }
+    assert_eq!(
+        other.active_plugin_panel().unwrap().plugin_id,
+        "writer.questions"
+    );
+    assert_eq!(other.focus, Focus::RightSidebar);
+    app.open_plugin_panel("writer.interview", "interview");
+    settle(&mut app);
+    assert_eq!(app.active_plugin_panel().unwrap().id, "interview");
+    assert_eq!(app.focus, Focus::RightSidebar);
+    assert!(app.hits.panel.keyboard.is_some());
+    key(&mut app, NamedKey::Escape);
+    assert_eq!(app.focus, Focus::Editor);
 }

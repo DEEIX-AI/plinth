@@ -122,7 +122,7 @@ impl App {
             self.panels.right_sidebar.peek = false;
         }
         if !self.right_sidebar_open() && !self.panels.right_sidebar.peek {
-            self.release_plugin_panel();
+            self.release_right_panel();
             self.hits.panel.clear();
         }
         if self.panels.sidebar.peek

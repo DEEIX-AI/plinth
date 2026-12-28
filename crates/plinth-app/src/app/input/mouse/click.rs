@@ -127,8 +127,8 @@ impl App {
                 Target::Blocked => return,
                 _ => {}
             }
-        } else if self.focus == Focus::PluginPanel {
-            self.release_plugin_panel();
+        } else if self.focus == Focus::RightSidebar {
+            self.release_right_panel();
         }
 
         // The card opens its own link, not whatever happens to sit behind it.

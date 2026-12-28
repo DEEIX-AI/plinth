@@ -97,9 +97,7 @@ impl App {
         if self.overlays.picker.open && l.picker.contains(x, y) {
             ScrollTarget::Picker
         } else if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if (self.right_sidebar_open() || self.panels.right_sidebar.peek)
-                && self.active_plugin_panel().is_some()
-            {
+            if self.plugin_panel_interactive() {
                 ScrollTarget::PluginPanel
             } else {
                 ScrollTarget::Blocked
@@ -282,7 +280,11 @@ impl App {
             }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::PluginPanel => {
-                let panel = &mut self.panels.right_sidebar.panel;
+                // 惯性滚动可能晚于面板切换或浮层关闭。
+                if !self.plugin_panel_interactive() {
+                    return;
+                }
+                let panel = &mut self.panels.right_sidebar.plugin;
                 let next = (panel.scroll - dy).clamp(0., self.hits.panel.max_scroll);
                 if (panel.scroll - next).abs() > f32::EPSILON {
                     panel.scroll = next;

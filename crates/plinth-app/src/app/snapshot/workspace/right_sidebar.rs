@@ -388,3 +388,35 @@ fn right_sidebar_button_aligns_across_tab_modes() {
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn right_sidebar_host_can_open_outline_without_extensions() {
+    use crate::app::workspace::right_sidebar::RightPanel;
+    let (mut app, root) = wide_notebook_app("outline-host");
+    app.set_experimental_extensions(false);
+    app.focus = Focus::Editor;
+    app.open_right_panel(RightPanel::Outline);
+    settle_sidebars(&mut app);
+    assert!(app.right_sidebar_open());
+    assert_eq!(app.focus, Focus::RightSidebar);
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760., 540., 1.);
+    settle_sidebars(&mut app);
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.peek);
+    assert_eq!(app.active_right_panel(), Some(&RightPanel::Outline));
+    assert_eq!(app.focus, Focus::RightSidebar);
+    app.sync_extensions();
+    assert_eq!(app.focus, Focus::RightSidebar);
+    app.close_right_sidebar_sheet();
+    settle_sidebars(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

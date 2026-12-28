@@ -56,8 +56,8 @@ impl App {
         });
     }
 
-    fn plugin_panel_target_at(&self, x: f32, y: f32) -> Target {
-        if self.right_sidebar_open() || self.panels.right_sidebar.peek {
+    fn right_panel_target_at(&self, x: f32, y: f32) -> Target {
+        if self.plugin_panel_interactive() {
             self.hits
                 .panel
                 .at(x, y)
@@ -174,7 +174,7 @@ impl App {
             && l.right_sidebar.x < l.window.right()
             && l.right_sidebar.contains(x, y)
         {
-            return self.plugin_panel_target_at(x, y);
+            return self.right_panel_target_at(x, y);
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
@@ -221,7 +221,7 @@ impl App {
             if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
                 return Target::TitleBar;
             }
-            return self.plugin_panel_target_at(x, y);
+            return self.right_panel_target_at(x, y);
         }
         if let Some(&crate::app::hits::SidebarHeaderHit::Tool(tool)) =
             self.hits.sidebar_header.at(x, y)
