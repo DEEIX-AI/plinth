@@ -260,8 +260,6 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 右键点击拼写波浪线单词时的纠错上下文。
     pub(crate) menu_spell: Option<spell::SpellContextMenu>,
-    /// 拼写检查单词缓存（小写词形 → 是否正确）。
-    pub(crate) spell_cache: spell::SpellCache,
     /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
     pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
     /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
@@ -277,13 +275,8 @@ pub(crate) struct MarkdownPreview {
     diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
     /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
     pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
-    /// 后台正在扫描的拼写检查键与结果通道。
-    pub(crate) spell_pending_key: Option<(DocumentId, u64, u64, [u32; 4])>,
-    pub(crate) spell_rx: Option<mpsc::Receiver<spell::SpellScanResult>>,
     /// 当前文档是否包含 Base 嵌入块的按 `(doc, parse_serial)` 缓存，避免每帧递归遍历整棵 AST。
     base_embeds_cache: Option<(Option<DocumentId>, usize, bool)>,
-    /// 用户主动触发「立即检查文档」后，扫描结束时在状态栏播报检查结果。
-    pub(crate) spell_announce_result: bool,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -420,7 +413,6 @@ impl Default for MarkdownPreview {
             menu_link: None,
             menu_image: None,
             menu_spell: None,
-            spell_cache: Default::default(),
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
             table_col_resize: None,
@@ -431,10 +423,7 @@ impl Default for MarkdownPreview {
             search_deco_key: None,
             diag_deco_key: None,
             spell_deco_key: None,
-            spell_pending_key: None,
-            spell_rx: None,
             base_embeds_cache: None,
-            spell_announce_result: false,
         }
     }
 }

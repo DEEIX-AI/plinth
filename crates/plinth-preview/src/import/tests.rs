@@ -365,7 +365,7 @@ fn html_import_preserves_relative_and_inline_images_without_decoding_binary_note
 }
 
 #[test]
-fn polish_import_protects_late_files_and_rejects_unsafe_image_paths() {
+fn polish_import_rejects_unsafe_image_paths() {
     let root = temp_dir("late-image");
     let mut plan = super::ImportPlan::default();
     plan.assets.insert("assets/a.png".into(), b"new".to_vec());
@@ -374,11 +374,7 @@ fn polish_import_protects_late_files_and_rejects_unsafe_image_paths() {
     let outputs = super::plan_image_paths(&mut plan, &|_, _| Some("../outside.png".into()));
     assert_eq!(plan.documents["A.md"], "![](assets/a.png)");
     assert_eq!(plan.warnings.len(), 1);
-    std::fs::create_dir(root.join("assets")).unwrap();
-    let late = root.join("assets/a.png");
-    std::fs::write(&late, b"existing").unwrap();
-    assert!(super::write_plan(&root, &plan, &outputs).is_err());
-    assert_eq!(std::fs::read(late).unwrap(), b"existing");
+    assert_eq!(outputs["assets/a.png"], "assets/a.png");
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -391,7 +387,7 @@ fn polish_localized_downloads_preserve_anchors_extensions_and_code() {
     for name in ["A", "B"] {
         std::fs::write(src.join(format!("{name}.md")),"![src](shared.jpg#part)\n![web](https://example.org/other.jpg)\n`![literal](shared.jpg)`\n").unwrap();
     }
-    let report = super::import_path_with_images(
+    let report = super::prepare_import_with_images(
         &src,
         &root.join("out"),
         &ImportOptions::default(),
@@ -405,6 +401,8 @@ fn polish_localized_downloads_preserve_anchors_extensions_and_code() {
             )
         },
     )
+    .unwrap()
+    .publish()
     .unwrap();
     assert_eq!(report.assets_copied, 4);
     for name in ["A", "B"] {

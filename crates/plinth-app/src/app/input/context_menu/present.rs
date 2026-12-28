@@ -949,19 +949,9 @@ impl App {
                 .document(id)
                 .is_some_and(|doc| doc.readonly_reason().is_none() && doc.edits_text());
             if editable && self.spell_checkable_document() {
-                if self.config.markdown_spell_check == Some(true)
-                    || self.source_spell.visible_doc == Some(id)
-                {
-                    self.refresh_source_spell_issues(self.source_spell.visible_doc == Some(id));
-                }
+                self.refresh_source_spell_issues(false);
                 if let Some((range, word)) = self.source_spell_issue_at_caret(id) {
-                    let suggestions = self.spell_suggestions(&word);
-                    self.preview.markdown.menu_spell =
-                        Some(crate::app::preview::markdown::spell::SpellContextMenu {
-                            range,
-                            word,
-                            suggestions,
-                        });
+                    self.preview.markdown.menu_spell = self.spell_menu(range, word);
                 }
             }
         }

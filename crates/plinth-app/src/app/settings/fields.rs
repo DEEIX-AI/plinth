@@ -380,11 +380,16 @@ impl App {
                     .filter(|s| seen.insert(s.to_ascii_lowercase()))
                     .map(str::to_owned)
                     .collect();
-                self.config.markdown_spell_check_dictionary = (!words.is_empty()).then_some(words);
-                self.preview.markdown.spell_cache.clear();
-                self.preview.markdown.spell_deco_key = None;
+                let previous = std::mem::replace(
+                    &mut self.config.markdown_spell_check_dictionary,
+                    (!words.is_empty()).then_some(words),
+                );
                 self.finish_setting_edit();
-                self.save_config();
+                if self.try_save_config() {
+                    self.invalidate_spelling();
+                } else {
+                    self.config.markdown_spell_check_dictionary = previous;
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(crate::layout::DesktopSetting::ExportPandocPath) => {

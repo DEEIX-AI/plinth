@@ -177,6 +177,7 @@ jobs:
       - name: Sync release assets to Cloudflare R2
         if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
         env:
+          GITHUB_API_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_EC2_METADATA_DISABLED: "true"

@@ -25,8 +25,6 @@ mod mouse;
 mod pasteboard;
 mod recent_documents;
 pub(crate) mod scroll;
-#[cfg(not(test))]
-mod spell;
 mod text_input;
 mod updates;
 mod vibrancy;
@@ -75,10 +73,6 @@ pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
 )]
 pub use pasteboard::{pasteboard_has_image, pasteboard_png};
 pub use recent_documents::sync_recent_documents;
-#[cfg(not(test))]
-pub(crate) use spell::{
-    guesses_for_word as spell_guesses, is_word_correct as spell_is_word_correct,
-};
 pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{
     can_check as can_check_for_updates, check as check_for_updates, configure as configure_updates,

@@ -12,11 +12,13 @@ impl App {
                 if let Some(spell) = self.preview.markdown.menu_spell.take()
                     && let Some(word) = spell.suggestions.get(i)
                 {
-                    self.replace_misspelled_word(spell.range, word);
+                    self.replace_misspelled_word(&spell, word);
                 }
             }
             MenuCommand::SpellAddToDictionary => {
-                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && self.valid_spell_menu(&spell)
+                {
                     self.add_spell_dictionary_word(&spell.word);
                 }
             }
@@ -774,11 +776,13 @@ impl App {
                 if let Some(spell) = self.preview.markdown.menu_spell.take()
                     && let Some(word) = spell.suggestions.get(i)
                 {
-                    self.replace_misspelled_word(spell.range, word);
+                    self.replace_misspelled_word(&spell, word);
                 }
             }
             MenuCommand::SpellAddToDictionary => {
-                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && self.valid_spell_menu(&spell)
+                {
                     self.add_spell_dictionary_word(&spell.word);
                 }
             }

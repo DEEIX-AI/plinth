@@ -120,3 +120,83 @@ fn spell_check_decorations_context_menu_and_custom_dictionary() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn spell_views_share_utf8_ranges_and_reject_stale_replacement() {
+    let original =
+        "中文🙂 There is a chance of rain tomorrow morning. Please check the speling.\r\n";
+    let (mut app, dir) = live_doc("spell-shared-utf8", original);
+    app.settings_toggle(Setting::SpellCheck);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), original);
+    assert_eq!(app.active_spell_issue_count(), 1);
+    let start = original.find("speling").unwrap();
+    let range = start..start + 7;
+    let menu = app.spell_menu(range.clone(), "speling".into()).unwrap();
+    let fix = menu.suggestions.iter().find(|s| *s == "spelling").unwrap();
+    let key = app.source_spell.cache_key;
+    app.set_preview_mode(PreviewMode::Source);
+    settle(&mut app);
+    assert_eq!(key, app.source_spell.cache_key);
+    assert_eq!(app.source_spell.issues[0].start_byte, start);
+    app.replace_misspelled_word(&menu, fix);
+    assert_eq!(doc_text(&app), original.replace("speling", "spelling"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), original);
+    app.replace_misspelled_word(&menu, fix);
+    assert_eq!(doc_text(&app), original);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    let menu = app.spell_menu(range, "speling".into()).unwrap();
+    app.replace_misspelled_word(&menu, fix);
+    assert_eq!(doc_text(&app), original.replace("speling", "spelling"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), original);
+    app.settings_toggle(Setting::SpellCheck);
+    assert!(app.source_spell.visible_doc.is_none());
+    app.ime.preedit = "zhong".into();
+    app.settings_toggle(Setting::SpellCheck);
+    app.refresh_source_spell_issues(false);
+    assert!(!app.spell_ready());
+    app.ime.preedit.clear();
+    app.refresh_source_spell_issues(false);
+    assert_eq!(app.active_spell_issue_count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn spell_dictionary_survives_reload_and_write_failure() {
+    let (mut app, dir) = live_doc("spell-custom-reload", "speling writed");
+    let path = dir.join("settings.json");
+    app.store.config_path = Some(path.clone());
+    app.settings_toggle(Setting::SpellCheck);
+    app.add_spell_dictionary_word("Speling");
+    app.add_spell_dictionary_word("speling");
+    let (saved, warnings) = plinth_config::Config::load_from(&path);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        saved.markdown_spell_check_dictionary,
+        Some(vec!["Speling".to_owned()])
+    );
+    let bytes = std::fs::read(&path).unwrap();
+    app.store.config_path = Some(path.join("invalid.json"));
+    app.add_spell_dictionary_word("writed");
+    assert_eq!(app.notice.kind, crate::app::NoticeKind::Error);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(
+        app.config.markdown_spell_check_dictionary,
+        saved.markdown_spell_check_dictionary
+    );
+    app.store.config_path = Some(path);
+    app.adopt_config(saved);
+    settle(&mut app);
+    assert_eq!(app.active_spell_issue_count(), 1);
+    let mut config = app.config.clone();
+    config.markdown_spell_check_dictionary = None;
+    app.adopt_config(config);
+    settle(&mut app);
+    assert_eq!(app.active_spell_issue_count(), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}

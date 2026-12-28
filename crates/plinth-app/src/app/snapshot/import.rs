@@ -51,6 +51,16 @@ fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
     app.finish_import(ImportFormat::Auto, source.clone());
 
     let first_out = workspace.join("Imported/NotionExport");
+    assert!(!workspace.join("Imported").exists());
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("NotionExport")
+    );
+    press(&mut app, winit::keyboard::NamedKey::Enter);
     assert!(first_out.join("Index.md").is_file());
     assert!(first_out.join("import-report.md").is_file());
     let task_md = std::fs::read_to_string(first_out.join("Projects/Task.md")).unwrap();
@@ -58,11 +68,21 @@ fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
     assert!(app.editor.active().is_some());
 
     // Running import again must allocate a sibling folder instead of overwriting the first import.
+    press(&mut app, winit::keyboard::NamedKey::Escape);
     let active_before = app.editor.active().and_then(|d| d.path.clone());
     app.config.import_open_after = Some(false);
     app.finish_import(ImportFormat::Notion, source);
 
     let second_out = workspace.join("Imported/NotionExport-2");
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("NotionExport-2")
+    );
+    press(&mut app, winit::keyboard::NamedKey::Enter);
     assert!(second_out.join("Index.md").is_file());
     assert!(second_out.join("import-report.md").is_file());
     assert_eq!(
@@ -71,6 +91,234 @@ fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn press(app: &mut crate::app::App, key: winit::keyboard::NamedKey) {
+    assert!(app.alert_key(&winit::keyboard::Key::Named(key), false));
+}
+
+fn choose(app: &mut crate::app::App, index: usize) {
+    super::paint(app);
+    let rect = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&crate::app::AlertPart::Button(index))
+        .unwrap();
+    super::click(app, (rect.x + rect.w / 2., rect.y + rect.h / 2.));
+}
+
+#[test]
+fn folder_import_reviews_warnings_switches_format_and_opens_actual_report() {
+    use winit::keyboard::NamedKey;
+    let dir = temp_dir("folder");
+    let workspace = dir.join("workspace");
+    let source = dir.join("Vault");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(source.join(".obsidian")).unwrap();
+    let original = "![[cat.png]]\n![web](https://example.invalid/test.png)";
+    std::fs::write(source.join("import-report.md"), original).unwrap();
+    std::fs::write(source.join("cat.png"), b"image").unwrap();
+    std::fs::write(source.join(".obsidian/config.json"), b"secret").unwrap();
+    let mut app = app_with(&workspace, false);
+    app.config.import_localize_images = Some(true);
+    app.config.import_open_after = Some(false);
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains("import-report-2.md")
+    );
+    choose(&mut app, 1);
+    choose(&mut app, 0);
+    choose(&mut app, 0);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains(".obsidian")
+    );
+    press(&mut app, NamedKey::Escape);
+    choose(&mut app, 1);
+    choose(&mut app, 2);
+    choose(&mut app, 1);
+    assert!(!workspace.join("Imported").exists());
+    press(&mut app, NamedKey::Enter);
+    let out = workspace.join("Imported/Vault");
+    assert!(!out.join(".obsidian").exists());
+    assert!(
+        std::fs::read_to_string(out.join("import-report.md"))
+            .unwrap()
+            .contains("https://example.invalid/test.png")
+    );
+    assert_eq!(
+        std::fs::read_to_string(source.join("import-report.md")).unwrap(),
+        original
+    );
+    choose(&mut app, 1);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_ref().unwrap(),
+        &plinth_config::files::canonicalize(out.join("import-report-2.md")).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn cancel_stale_source_and_workspace_lock_do_not_create_an_import() {
+    use winit::keyboard::NamedKey;
+    let dir = temp_dir("guard");
+    let workspace = dir.join("workspace");
+    let source = dir.join("note.md");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(&source, "original").unwrap();
+    let mut app = app_with(&workspace, false);
+    app.finish_import(ImportFormat::Auto, source.clone());
+    press(&mut app, NamedKey::Escape);
+    assert!(app.overlays.alert.is_none());
+    app.finish_import(ImportFormat::Auto, source.clone());
+    std::fs::write(&source, "changed").unwrap();
+    press(&mut app, NamedKey::Enter);
+    assert!(!workspace.join("Imported").exists());
+    press(&mut app, NamedKey::Escape);
+    let lock = plinth_config::WorkspaceLayout::new(&workspace)
+        .try_write_lock()
+        .unwrap();
+    app.finish_import(ImportFormat::Auto, source.clone());
+    press(&mut app, NamedKey::Enter);
+    assert!(!workspace.join("Imported").exists());
+    drop(lock);
+    press(&mut app, NamedKey::Escape);
+    app.finish_import(ImportFormat::Auto, source);
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    app.open_folder_now(&other);
+    press(&mut app, NamedKey::Enter);
+    assert!(!workspace.join("Imported").exists());
+    assert!(!other.join("Imported").exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn narrow_import_review_supports_opening_original_without_copy() {
+    // Locale is process-wide. Run this test alone in a child for each language.
+    let Ok(tag) = std::env::var("PLINTH_TEST_IMPORT_LOCALE") else {
+        for locale in ["en-US", "zh-CN"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    concat!(
+                        module_path!(),
+                        "::narrow_import_review_supports_opening_original_without_copy"
+                    )
+                    .split_once("::")
+                    .unwrap()
+                    .1,
+                ])
+                .env("PLINTH_TEST_IMPORT_LOCALE", locale)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{locale} {stdout} {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        return;
+    };
+    let dir = temp_dir("narrow");
+    let source = dir.join("笔记 Vault");
+    std::fs::create_dir(&source).unwrap();
+    std::fs::write(source.join("a.md"), "hello").unwrap();
+    let mut app = super::blank_app(false);
+    plinth_i18n::set_locale(if tag == "zh-CN" {
+        plinth_i18n::Locale::ZhCn
+    } else {
+        plinth_i18n::Locale::EnUs
+    });
+    app.frame.renderer = Some(plinth_render::Renderer::offscreen_with_glyphs(
+        390.,
+        680.,
+        super::SCALE,
+        app.palette.frame_bg,
+        super::shared_default_glyphs(),
+    ));
+    app.relayout();
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    super::paint(&mut app);
+    let alert = app.overlays.alert.as_ref().unwrap();
+    assert_eq!(alert.buttons.len(), 4);
+    assert!(alert.detail.contains("Markdown"));
+    for index in 0..4 {
+        let rect = alert
+            .hits
+            .rect_of(&crate::app::AlertPart::Button(index))
+            .unwrap();
+        assert!(
+            rect.x >= 0. && rect.y >= 0. && rect.x + rect.w <= 390. && rect.y + rect.h <= 680.,
+            "{rect:?}"
+        );
+    }
+    choose(&mut app, 2);
+    assert_eq!(
+        app.editor.root(),
+        Some(
+            plinth_config::files::canonicalize(&source)
+                .unwrap()
+                .as_path()
+        )
+    );
+    assert!(!dir.join("笔记 Vault-imported").exists());
+
+    let bundle = dir.join("bundle");
+    std::fs::create_dir_all(bundle.join(".obsidian")).unwrap();
+    std::fs::write(bundle.join("import-report.md"), "![missing](gone.png)").unwrap();
+    app.finish_import(ImportFormat::Auto, bundle);
+    let (title, diagnosis, evidence) = if tag == "zh-CN" {
+        ("# 导入报告", "无法解析本地链接", "检测到通用 Markdown 笔记")
+    } else {
+        (
+            "# Import Report",
+            "Unresolved local link",
+            "Generic Markdown source",
+        )
+    };
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains(diagnosis)
+    );
+    choose(&mut app, 1);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains(evidence)
+    );
+    press(&mut app, winit::keyboard::NamedKey::Escape);
+    press(&mut app, winit::keyboard::NamedKey::Enter);
+    let report =
+        std::fs::read_to_string(source.join("Imported/bundle/import-report-2.md")).unwrap();
+    assert!(
+        report.starts_with(title) && report.contains(diagnosis) && report.contains("gone.png"),
+        "{report}"
+    );
+    if tag == "zh-CN" {
+        assert!(!report.contains("Skipped") && !report.contains("Warnings"));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -92,6 +340,8 @@ fn polish_batch_import_uses_each_note_and_preserves_shared_sources() {
     app.config.markdown_image_name = Some("photo-${filename}".into());
     app.config.import_open_after = Some(false);
     app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert!(!workspace.join("Imported").exists());
+    press(&mut app, winit::keyboard::NamedKey::Enter);
     let out = workspace.join("Imported/bundle/sub");
     for name in ["A", "B"] {
         let note = std::fs::read_to_string(out.join(format!("{name}.md"))).unwrap();
@@ -137,6 +387,10 @@ fn polish_import_does_not_follow_a_workspace_destination_symlink() {
     std::os::unix::fs::symlink(&outside, workspace.join("Imported")).unwrap();
     let mut app = app_with(&workspace, false);
     app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().message,
+        plinth_i18n::t!("import-unavailable")
+    );
     assert!(std::fs::read_dir(outside).unwrap().next().is_none());
     assert_eq!(std::fs::read(source.join("note.md")).unwrap(), b"original");
     std::fs::remove_dir_all(dir).unwrap();

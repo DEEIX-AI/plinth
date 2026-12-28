@@ -307,3 +307,6 @@ upload-image-test-confirm = Send a sample image to { $destination }. The host ma
 upload-image-testing = Testing upload…
 upload-image-tested = Received an image link from { $host }
 upload-image-not-verified = The host returned a link. Plinth did not request it or verify public access.
+spell-check-failed = Dictionary unavailable. Run Check Document Now to retry.
+spell-check-truncated = Showing the first 8,192 spelling issues
+spell-check-pending = Checking spelling…

@@ -554,9 +554,11 @@ impl Screen<'_> {
             let color = p.error.alpha(0.85);
             let baseline = row.baseline;
             let row_y = row.y;
-            for issue in &app.source_spell.issues {
-                if issue.end_char <= line_start || issue.start_char >= line_end {
-                    continue;
+            let issues = &app.source_spell.issues;
+            let first = issues.partition_point(|i| i.end_char <= line_start);
+            for issue in &issues[first..] {
+                if issue.start_char >= line_end {
+                    break;
                 }
                 self.spans(
                     row,

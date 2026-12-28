@@ -90,6 +90,8 @@ Check that the release source link resolves to the approved commit and contains 
 
 The read-only **Verify public downloads** job checks GitHub and the active feeds without signing credentials. It checks the tag against `VERSION`, resolves the source link and compares it with the approved `--sha`. It verifies the asset list, lengths, GitHub digests, signed feeds, payloads and `SHA256SUMS`. Pass `--dir release-assets` to compare the original build directory as well.
 
+The publisher verifies objects through the authenticated R2 bucket API before and after conditional writes. Only NoSuchKey permits creation. The website workflow reports a pending public check if a Cloudflare challenge forces it to verify GitHub asset sizes instead. Ordinary HTTP errors still fail.
+
 The local command also checks R2. A redirect to GitHub keeps the website download usable but counts as a missing mirror object. Pass `--skip-r2` when the mirror is disabled. For a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
 
 To audit the two frozen entries from a newer checkout, run these read-only checks. Both archives predate the source link. Earlier versions have different asset sets and use offline fixtures.

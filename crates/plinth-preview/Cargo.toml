@@ -20,6 +20,8 @@ roxmltree.workspace = true
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 pulldown-cmark = { workspace = true, features = ["html"] }
 serde = "1"
+sha2.workspace = true
+unicode-normalization.workspace = true
 serde_json = { version = "1", features = ["raw_value"] }
 zeno.workspace = true
 plinth-backend.workspace = true
