@@ -303,6 +303,13 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
         if let Some(window_menu) = window_menu.as_ref() {
             let fullscreen = System(|| t!("menu-fullscreen"), sel!(toggleFullScreen:));
             append(window_menu, &fullscreen, target, false, None);
+            append(
+                window_menu,
+                &Entry::Command(AlwaysOnTop),
+                target,
+                false,
+                None,
+            );
             append(window_menu, &Divider, target, false, None);
             let tabs = Group(
                 || t!("menu-tabs-and-splits"),

@@ -1292,6 +1292,116 @@ fn doc_more_menu_focuses_on_active_document_and_offers_full_export() {
 }
 
 #[test]
+fn desktop_menus_follow_ellipsis_grouping_and_platform_rules() {
+    use crate::app::desktop_menu::spec::{
+        DesktopEntry, action_title, edit_entries, file_entries, format_entries, view_entries,
+    };
+
+    // Ellipsis honesty (M1).
+    assert!(action_title(Action::ExportLastSettings).ends_with('…'));
+    assert!(action_title(Action::ChangeEndOfLine).ends_with('…'));
+    assert!(!action_title(Action::MarkdownImage).ends_with('…'));
+
+    // View panel noun titles (M3).
+    assert_eq!(
+        action_title(Action::ShowOutline),
+        plinth_i18n::t!("menu-outline")
+    );
+    assert_eq!(
+        action_title(Action::ShowFiles),
+        plinth_i18n::t!("menu-files-panel")
+    );
+
+    // Edit: no single-item "Paste From" submenu; MarkdownPastePlain is top-level; ChangeEndOfLine is in Transform Text.
+    let edit = edit_entries();
+    assert!(
+        edit.iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::MarkdownPastePlain)))
+    );
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-transform-text-group") =>
+        {
+            items
+                .iter()
+                .any(|c| matches!(c, DesktopEntry::Command(Action::ChangeEndOfLine)))
+        }
+        _ => false,
+    }));
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, _) => {
+            title() == plinth_i18n::t!("menu-insert-template-date-group")
+        }
+        _ => false,
+    }));
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, _) => {
+            title() == plinth_i18n::t!("menu-typing-preferences-group")
+        }
+        _ => false,
+    }));
+
+    // Format > Insert has no duplicate date command.
+    let format = format_entries();
+    let format_insert = format
+        .iter()
+        .find_map(|e| match e {
+            DesktopEntry::Submenu(title, _, items)
+                if title() == plinth_i18n::t!("menu-insert-group") =>
+            {
+                Some(items)
+            }
+            _ => None,
+        })
+        .expect("format insert submenu");
+    assert!(
+        !format_insert
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::MarkdownInsertDate)))
+    );
+
+    // File still keeps ExportLastSettings.
+    let file = file_entries(false);
+    assert!(file.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-export-group") =>
+        {
+            items
+                .iter()
+                .any(|c| matches!(c, DesktopEntry::Command(Action::ExportLastSettings)))
+        }
+        _ => false,
+    }));
+
+    // View: Terminal moved to top-level panels; AlwaysOnTop only in non-macOS view menu.
+    let mac_view = view_entries(false);
+    let win_view = view_entries(true);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(
+            mac_view
+                .iter()
+                .any(|e| matches!(e, DesktopEntry::Command(Action::ToggleTerminalPanel)))
+        );
+        assert!(
+            mac_view
+                .iter()
+                .any(|e| matches!(e, DesktopEntry::Command(Action::EnableTerminal)))
+        );
+    }
+    assert!(
+        !mac_view
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::AlwaysOnTop)))
+    );
+    assert!(
+        win_view
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::AlwaysOnTop)))
+    );
+}
+
+#[test]
 fn tree_double_click_setting_controls_standalone_vs_current_window() {
     let dir = plinth_config::files::canonicalize(sample_folder("tree-double-click")).unwrap();
     let first = dir.join("first.md");
