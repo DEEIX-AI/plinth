@@ -3366,3 +3366,44 @@ fn leading_quote_blanks_are_not_counted_again_as_trailing_rows() {
         }
     }
 }
+
+#[test]
+fn reusing_a_paragraph_distinguishes_composition_from_identical_literal_text() {
+    let draft = plinth_markdown::reveal::draft_heading(
+        "# 标题测~~rust",
+        Some("# 标题测".len()),
+        Some("z"),
+        Default::default(),
+    )
+    .unwrap();
+    let committed = plinth_markdown::reveal::draft_heading(
+        "# 标题测z~~rust",
+        Some("# 标题测z".len()),
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let rule = plinth_markdown::reveal::reveal("", Some(0), Some("zhong"), false);
+    let plain = plinth_markdown::reveal::reveal("zhong", Some(5), None, false);
+    draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for (marked, literal, shown) in [
+            (&draft, &committed, "# 标题测z~~rust"),
+            (&rule, &plain, "zhong"),
+        ] {
+            for preedit in [true, false, true, true, false] {
+                let block = if preedit { marked } else { literal };
+                let laid = cx.layout_block(block, 600., env, None);
+                assert_eq!(laid.text().trim_end(), shown);
+                let visible = laid.items().iter().any(
+                    |item| matches!(item, Item::Text { span: Some(span), .. } if span.preedit),
+                );
+                assert_eq!(visible, preedit, "{shown}");
+                assert_eq!(
+                    laid.has_preedit(),
+                    visible,
+                    "{shown} 的组字标记必须跟随字形"
+                );
+            }
+        }
+    });
+}

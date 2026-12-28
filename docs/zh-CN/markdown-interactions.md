@@ -724,6 +724,8 @@ stateDiagram-v2
 | 鼠标点到下一段再点回原字 | 不论候选在第一次点击之前还是之后清空，都不能复用 | `a_cleared_candidate_cannot_return_with_a_second_click` |
 | 拖选两字再拖回，松手时没有选区 | 不能靠最终选区判断一直没动，后续组字正常 | `dragging_a_selection_out_and_back_never_restores_a_cleared_candidate` |
 | 查找跳到下一处匹配再回来 | 两种视图都保留原文和选区，只有新一轮组字可以替换 | `a_match_revisited_by_find_does_not_own_its_previous_candidate` |
+| 组字和上屏后的字面文本相同 | 复用排版时保留组字标记，普通文字不能继承候选状态 | `reusing_a_paragraph_distinguishes_composition_from_identical_literal_text` |
+| 拆开代码围栏，粘贴标题后连续组字 | 相邻的拼音只排一次，缓存重排后候选位置不动 | `a_draft_after_splitting_a_fence_places_the_same_preedit_on_a_cache_hit` |
 
 ## POPOVER 在链接和公式编辑框里输入中文
 

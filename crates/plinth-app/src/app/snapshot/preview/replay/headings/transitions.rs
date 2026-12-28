@@ -435,3 +435,27 @@ fn splitting_a_draft_or_a_revisited_heading_restores_its_own_stage_on_undo() {
         }
     }
 }
+
+/// 先拆开原围栏，再在新行粘贴标题并连打中文。等待解析期间排过
+/// 的同一个拼音，解析追平时可能直接复用。不能为它多画一次光标宽度。
+#[test]
+fn a_draft_after_splitting_a_fence_places_the_same_preedit_on_a_cache_hit() {
+    let actions = [
+        UP,
+        HardBreak,
+        Clipboard("# 标题"),
+        Commit("测"),
+        Preedit("z"),
+    ];
+    for eol in ["\n", "\r\n"] {
+        let note = "~~~rust\nx\n~~~\n\n后文".replace('\n', eol);
+        let replay = compare("拆围栏后在标题组字", &note, "x", &actions);
+        check_state(
+            replay.states.last().unwrap(),
+            &"~\n# 标题测|~~rust\nx\n~~~\n\n后文".replace('\n', eol),
+            "组字不能写入原文",
+        );
+        let last = replay.evidence.last().unwrap();
+        assert!(last.drafting_heading() && last.composing());
+    }
+}
