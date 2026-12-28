@@ -392,6 +392,7 @@ struct OffsetEvents<'a, const REWRITE: bool> {
     events: pulldown_cmark::OffsetIter<'a, Scope>,
     source: &'a str,
     options: Options,
+    collapsed: Vec<Range<usize>>,
     codes: Option<std::collections::BTreeMap<usize, pulldown_cmark::CowStr<'static>>>,
 }
 
@@ -410,6 +411,7 @@ impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
             events,
             source,
             options,
+            collapsed: Vec::new(),
             codes: None,
         }
     }
@@ -452,6 +454,24 @@ impl<'a, const REWRITE: bool> Iterator for OffsetEvents<'a, REWRITE> {
                 .remove(&range.start)
         {
             *value = code;
+        }
+        // pulldown-cmark 0.13 消费了 `[茶][]` 的空标签，事件范围却只覆盖
+        // `[茶]`。在统一的偏移层补齐起止事件，紧凑列表没有段落事件可兜底。
+        // 只认解析器确认的空标签，不吞掉行内链接或普通文字后的 `[]`。
+        match &event {
+            Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. })
+                if matches!(link_type, LinkType::Collapsed | LinkType::CollapsedUnknown)
+                    && self.source[range.end..].starts_with("[]")
+                    && !self.source[range.clone()].ends_with("][]") =>
+            {
+                self.collapsed.push(range.clone());
+                range.end += 2;
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) if self.collapsed.last() == Some(&range) => {
+                self.collapsed.pop();
+                range.end += 2;
+            }
+            _ => {}
         }
         if REWRITE
             && let Event::Start(Tag::Link { link_type, id, .. } | Tag::Image { link_type, id, .. }) =
@@ -698,6 +718,46 @@ fn protected_events<'a, const REWRITE: bool>(
 mod event_tests {
     use super::*;
     use crate::ParseOptions;
+
+    #[test]
+    fn collapsed_references_and_images_own_exactly_one_empty_label() {
+        for eol in ["\n", "\r\n"] {
+            for (spelling, rest) in [
+                ("[茶][]", ""),
+                ("[茶][]", "[]"),
+                ("![茶][]", "[]"),
+                ("[茶](x)", "[]"),
+                ("![茶](x)", "[]"),
+                ("[茶][茶]", "[]"),
+                ("[茶]", " []"),
+            ] {
+                let text = format!("- 先 {spelling}{rest}{eol}{eol}[茶]: /hot{eol}");
+                let ranges: Vec<_> = source_events_with(&text, ParseOptions::default())
+                    .filter(|(event, _)| {
+                        matches!(
+                            event,
+                            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+                                | Event::End(TagEnd::Link | TagEnd::Image)
+                        )
+                    })
+                    .map(|(_, span)| &text[span])
+                    .collect();
+                assert_eq!(ranges, [spelling, spelling], "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tight_items_keep_collapsed_reference_suffixes_in_their_prose() {
+        for eol in ["\n", "\r\n"] {
+            for margin in ["- ", "1. ", "> - ", "- [ ] "] {
+                let text = format!("{margin}看 [茶][]  {eol}{eol}[茶]: /hot{eol}");
+                let doc = crate::parse(&text);
+                let span = doc.leaves.iter().find(|leaf| leaf.kind.is_prose()).unwrap();
+                assert_eq!(&text[span.range.clone()], "看 [茶][]  ", "{text:?}");
+            }
+        }
+    }
 
     #[test]
     fn multiline_code_uses_one_space_per_crlf_and_preserves_offsets() {

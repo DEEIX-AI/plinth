@@ -585,6 +585,9 @@ flowchart TD
 | 从较长的上一段末尾按 ↓，落在末尾有链接的下一行 | 光标落在整条收起的链接之后 | `moving_down_to_the_end_of_a_folded_reference_ends_outside_it` |
 | 点行尾链接右边的留白，再点已经展开的第一个右括号左侧 | 第一次停在链接外，第二次可以改里面的文字 | `clicking_after_a_folded_reference_does_not_append_to_its_text` |
 | 按下鼠标后轻微移动，方向朝左或朝右，再打 7 | 不选中肉眼看不见的标签，7 写在完整链接外 | `a_small_drag_at_a_folded_reference_end_cannot_select_the_hidden_label` |
+| 紧凑列表、任务或引用中的 `前·[茶][]` 按行尾键 | 下一个字写在空标签外，撤销回到两对括号之后 | `end_protects_the_empty_reference_label_in_a_tight_item` |
+| `[茶][]` 后还有方括号或普通链接 | 链接和图片的起止事件都只覆盖本次解析确认的括号 | `collapsed_references_and_images_own_exactly_one_empty_label` |
+| 列表正文以 `[茶][]` 和空格结束 | 可编辑的段落范围包含空标签和同行空格 | `tight_items_keep_collapsed_reference_suffixes_in_their_prose` |
 
 ## NOTE 脚注的引用和定义
 

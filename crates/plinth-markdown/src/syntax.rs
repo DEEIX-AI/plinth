@@ -802,19 +802,7 @@ fn propagate_shared_delimiter_group_full(marks: &mut [RawMarkSpan], text: &str) 
     }
 }
 
-fn build_link_span(text: &str, mut link: OpenLink) -> RawLinkSpan {
-    // pulldown-cmark 0.13 已经消费 `[文字][]` 的空标签，却可能把事件
-    // 终点留在第一个右括号后。只补上解析器已确认的那一对。
-    if matches!(
-        link.link_type,
-        LinkType::Collapsed | LinkType::CollapsedUnknown
-    ) && link.full.end == link.child_max_end + 1
-        && text
-            .get(link.full.end..)
-            .is_some_and(|rest| rest.starts_with("[]"))
-    {
-        link.full.end += 2;
-    }
+fn build_link_span(text: &str, link: OpenLink) -> RawLinkSpan {
     let slice = text.get(link.full.clone()).unwrap_or_default();
     let suffix_candidate = text
         .get(link.child_max_end..link.full.end)

@@ -21,7 +21,7 @@ BEGIN {
     minimum["SPACE"] = 5
     minimum["PARA"] = 10
     minimum["INLINE"] = 10
-    minimum["LINK"] = 27
+    minimum["LINK"] = 30
     minimum["NOTE"] = 22
     minimum["FENCE"] = 7
     minimum["MATH"] = 4

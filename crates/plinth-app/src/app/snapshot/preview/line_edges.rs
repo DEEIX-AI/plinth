@@ -37,6 +37,24 @@ fn end_on_a_folded_reference_link_moves_past_the_entire_label() {
 }
 
 #[test]
+fn end_protects_the_empty_reference_label_in_a_tight_item() {
+    for eol in ["\n", "\r\n"] {
+        for prefix in ["- ", "1. ", "> - ", "- [ ] ", "- [x] "] {
+            let text = format!("{prefix}前 [茶][]{eol}{eol}[茶]: /hot{eol}{eol}结束");
+            let (mut app, dir) = live_editing_doc("md-item-collapsed-link", &text, "前", |_| {});
+            assert!(app.markdown_key(&Key::Named(NamedKey::End), false));
+            let expected = text.replacen("[]", "[]|", 1);
+            assert_eq!(with_caret(&app), expected);
+            app.run(plinth_editor::Command::Insert("7".into()));
+            assert_eq!(with_caret(&app), expected.replace('|', "7|"));
+            app.run(plinth_editor::Command::Undo);
+            assert_eq!(with_caret(&app), expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
 fn clicking_after_a_folded_reference_does_not_append_to_its_text() {
     let text = "前 [茶][x]\n\n[x]: /tea\n\n结束";
     let (mut app, dir) = live_doc("md-cold-reference-click", text);
