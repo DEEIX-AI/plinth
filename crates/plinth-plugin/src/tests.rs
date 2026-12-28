@@ -614,6 +614,33 @@ fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Re
 }
 
 #[test]
+fn development_packages_stay_local_even_with_the_official_prefix() {
+    let (entry, _) = catalog_fixture("1.0.0");
+    for id in [
+        "example.notebook",
+        "example.future",
+        "writer.interview",
+        "writer.questions",
+    ] {
+        for official in [false, true] {
+            let mut row = entry.clone();
+            if official {
+                row["official"] = true.into();
+                row["repository"] = "DEEIX-AI/plinth-extensions".into();
+                row["id"] = format!("plinth.{id}").into();
+            } else {
+                row["id"] = id.into();
+            }
+            assert!(
+                parse_catalog(&[row]).is_err(),
+                "{id}, official = {official}"
+            );
+        }
+    }
+    assert!(parse_catalog(&[entry]).is_ok());
+}
+
+#[test]
 fn catalog_template_category_must_match_the_staged_package() {
     let root = scratch("catalog-templates");
     let (mut entry, icons) = catalog_fixture("1.0.0");

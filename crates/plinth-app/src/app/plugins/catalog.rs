@@ -270,6 +270,26 @@ fn write_disk_cache(bytes: &[u8]) {
     }
 }
 
+// Both URL spellings refer to the same file on the registry's main branch. Keep one
+// deadline and cache key, and never try another response after a validation failure.
+fn fetch_index(
+    mut get: impl FnMut(&str, u64, Duration) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<Release>, Option<Vec<u8>>), String> {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let limit = catalog::INDEX_LIMIT as u64;
+    let data = get(catalog::INDEX, limit, Duration::from_secs(25))
+        .or_else(|err| {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(err);
+            }
+            let explicit_ref = catalog::INDEX.replace("/main/", "/refs/heads/main/");
+            get(&explicit_ref, limit, remaining)
+        })
+        .map_err(|_| t!("catalog-network").to_owned())?;
+    catalog::parse(&data).map(|items| (items, Some(data)))
+}
+
 fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     crate::web::fetch_public_https_bytes(url, limit as u64, Duration::from_secs(45))
         .map_err(|_| t!("catalog-network").to_owned())
@@ -436,10 +456,7 @@ impl App {
         else {
             return;
         };
-        let fetch_catalog = || {
-            fetch(catalog::INDEX, catalog::INDEX_LIMIT)
-                .and_then(|data| catalog::parse(&data).map(|items| (items, Some(data))))
-        };
+        let fetch_catalog = || fetch_index(crate::web::fetch_public_https_bytes);
         let Some(proxy) = self.link.proxy.clone() else {
             self.finish_catalog_with(request_id, interactive, fetch_catalog());
             return;
@@ -619,4 +636,48 @@ fn offline_catalog_after_restart_keeps_only_supported_entries_and_rejects_bad_ca
     plinth_backend::fs::write(&cache, br#"{"schema":2,"extensions":[]}"#).unwrap();
     assert!(read_disk_cache().is_none());
     assert_eq!(plinth_backend::fs::read(prior).unwrap(), raw);
+}
+
+#[test]
+fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
+    let mut requests = Vec::new();
+    let bytes = br#"{"schema":1,"extensions":[]}"#;
+    let (_, cached) = fetch_index(|url, limit, timeout| {
+        assert_eq!(limit, catalog::INDEX_LIMIT as u64);
+        assert!(timeout <= Duration::from_secs(45));
+        requests.push(url.to_owned());
+        if requests.len() == 1 {
+            Err("HTTP error 503".into())
+        } else {
+            Ok(bytes.to_vec())
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        requests,
+        [
+            catalog::INDEX,
+            "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/refs/heads/main/index.json"
+        ]
+    );
+    assert_eq!(cached.as_deref(), Some(bytes.as_slice()));
+
+    let mut calls = 0;
+    assert!(
+        fetch_index(|_, _, _| {
+            calls += 1;
+            Ok(b"invalid index".to_vec())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+    calls = 0;
+    assert!(
+        fetch_index(|_, _, _| {
+            calls += 1;
+            Err("offline".into())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 2);
 }

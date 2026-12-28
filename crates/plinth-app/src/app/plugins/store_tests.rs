@@ -234,6 +234,67 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
 }
 
 #[test]
+#[ignore = "requires access to the published GitHub catalog and release assets"]
+fn published_catalog_updates_and_removes_only_after_confirmation() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("extension-catalog-update-live");
+    app.manage_plugin(Browse(All));
+    let (index, id) = app
+        .catalog_releases()
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r.official && r.compatible() && r.id.starts_with("plinth.locale-"))
+        .map(|(i, r)| (i, r.id.clone()))
+        .expect("compatible published language pack");
+    let path = root.join(&id).join("plugin.json");
+    assert!(!path.exists());
+    app.manage_plugin(Download(index));
+    approve(&mut app);
+    let current = fs::read(&path).unwrap();
+
+    // Simulate an older installed version only in the isolated profile. The update ZIP,
+    // catalog version and digest must come from the published release unchanged.
+    let mut old: serde_json::Value = serde_json::from_slice(&current).unwrap();
+    old["version"] = "0.0.1".into();
+    let old = serde_json::to_vec(&old).unwrap();
+    fs::write(&path, &old).unwrap();
+    app.sync_extensions();
+    assert_eq!(app.extensions.entries[0].id, id);
+    app.toggle_extension(0);
+    app.manage_plugin(Browse(Updates));
+    assert_eq!(
+        app.extensions_layout(app.settings_layout().body)
+            .items
+            .len(),
+        1
+    );
+    app.manage_plugin(Download(index));
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains(&id));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read(&path).unwrap(), old);
+    app.manage_plugin(Download(index));
+    approve(&mut app);
+    assert_eq!(fs::read(&path).unwrap(), current);
+    assert!(!app.extensions.state.is_enabled(&id));
+    app.manage_plugin(Browse(Updates));
+    assert!(
+        app.extensions_layout(app.settings_layout().body)
+            .items
+            .is_empty()
+    );
+
+    app.manage_plugin(Browse(Installed));
+    app.manage_plugin(Remove(0));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read(&path).unwrap(), current);
+    app.manage_plugin(Remove(0));
+    approve(&mut app);
+    assert!(!root.join(id).exists());
+    assert!(app.extensions.entries.is_empty());
+}
+
+#[test]
 fn find_shortcut_selects_the_local_extension_query() {
     use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
     let (mut app, _) = manager("catalog-find");

@@ -17,7 +17,9 @@ export function checkPluginPayload(directory) {
       if (/plugin\.json/i.test(readFileSync(path, "latin1"))) throw new Error(`Unexpected extension ZIP: ${path}`);
     } else if (entry.isFile() && ["plinth", "plinth.exe", "plinth_web_bg.wasm"].includes(name)) {
       const bytes = readFileSync(path);
-      const id = fixtureIds.find(value => bytes.includes(value));
+      // Check known standalone IDs as well as manifests from future example packages.
+      const id = fixtureIds.find(value => bytes.includes(value))
+        ?? /plinth\.example\.[a-z0-9_.-]+|"id"\s*:\s*"example\.[a-z0-9_.-]+"/.exec(bytes.toString("latin1"))?.[0];
       if (id) throw new Error(`Development extension ${id} embedded in ${path}`);
     }
   }

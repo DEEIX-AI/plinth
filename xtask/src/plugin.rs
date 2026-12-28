@@ -22,6 +22,7 @@ cargo xtask plugin enable ID
 cargo xtask plugin disable ID
 cargo xtask plugin remove ID
 
+developmentOnly marks IDs reserved for local examples. They cannot enter the catalog.
 Removal keeps the saved preference for this ID. Disable first to prevent automatic reactivation.
 enabled retains its previous meaning. preferenceEnabled is the saved choice, active also accounts
 for the global extensions switch and package validity. inactiveReason explains an inactive package.
@@ -104,6 +105,7 @@ fn summary(p: &Package) -> Value {
     let issue = p.check_resources().err();
     json!({
         "id": m.id,
+        "developmentOnly": plugin::catalog::development_id(&m.id),
         "name": m.name,
         "version": m.version,
         "compatible": p.supported(),
@@ -337,6 +339,7 @@ mod tests {
         let path = root.path().join("notes.zip");
         run(&["pack", dir, path.to_str().unwrap()], true).unwrap();
         let (checked, _) = run(&["check", path.to_str().unwrap()], true).unwrap();
+        assert_eq!(package["developmentOnly"], true);
         assert_eq!(serde_json::from_str::<Value>(&checked).unwrap(), package);
         let installed = plugin::install(&path, &dest).unwrap();
         assert_eq!(installed.manifest.panels.len(), 1);
