@@ -138,8 +138,10 @@ impl App {
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ToggleHideMarkdownSyntax),
-                self.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
-                    .enabled,
+                doc.is_some_and(|d| {
+                    d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && d.preview_mode() != plinth_editor::PreviewMode::Source
+                }),
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownFocusMode),

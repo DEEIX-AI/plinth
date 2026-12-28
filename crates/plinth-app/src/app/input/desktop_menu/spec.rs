@@ -260,6 +260,8 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         ToggleSmartDashes => t!("menu-smart-dashes"),
         ToggleTextReplacements => t!("menu-text-replacements"),
         ToggleAutoCorrectSpelling => t!("menu-auto-correct-spelling"),
+        ReopenWithEncoding => t!("menu-reopen-with-encoding-ellipsis"),
+        SaveWithEncoding => t!("menu-save-with-encoding-ellipsis"),
         _ => {
             let title = action.title();
             title

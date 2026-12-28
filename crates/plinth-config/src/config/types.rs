@@ -715,6 +715,29 @@ impl TreeMenuStyle {
     }
 }
 
+/// Markdown 文档新建或打开时的默认写作视图。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarkdownDefaultView {
+    /// 富文本实时排版视图。
+    #[default]
+    Rich,
+    /// 原始 Markdown 源码视图。
+    Source,
+}
+
+impl MarkdownDefaultView {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Rich, Self::Source];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rich => "rich",
+            Self::Source => "source",
+        }
+    }
+}
+
 /// 写作专注模式范围：关闭、高亮当前句或当前段（淡化周围内容）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FocusMode {

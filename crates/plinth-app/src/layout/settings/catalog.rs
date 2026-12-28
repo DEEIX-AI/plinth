@@ -404,6 +404,8 @@ pub enum Setting {
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     MarkdownHideSyntax,
+    /// Markdown 文档新建或打开时的默认写作视图（富文本 / 源码）。
+    MarkdownDefaultView,
     SelectionToolbar,
     MarkdownAutoPair,
     MarkdownShortcuts,
@@ -817,6 +819,17 @@ impl Setting {
     /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
     pub(crate) fn search_aliases(self) -> &'static [&'static str] {
         match self {
+            Self::ContentWidth => &[
+                "内容宽度",
+                "正文宽度",
+                "行宽",
+                "栏宽",
+                "content width",
+                "text width",
+                "line width",
+                "column width",
+            ],
+            Self::LetterSpacing => &["字距", "字间距", "字符间距", "tracking", "letter spacing"],
             Self::LineHeight => &["行距", "line spacing", "line height"],
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
@@ -824,6 +837,33 @@ impl Setting {
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
+            Self::MarkdownDefaultView => &[
+                "源码模式",
+                "富文本",
+                "默认视图",
+                "source mode",
+                "rich text",
+                "default view",
+            ],
+            Self::SidebarSurface
+            | Self::SidebarVibrancy
+            | Self::SidebarDensity
+            | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::FileSwitch(FileSwitch::RememberRecentFiles) | Self::ClearRecentFiles => &[
+                "最近打开",
+                "打开最近",
+                "最近文件",
+                "open recent",
+                "recent files",
+            ],
+            Self::TerminalModule => &[
+                "终端",
+                "内置终端",
+                "命令行",
+                "terminal",
+                "built-in terminal",
+                "shell",
+            ],
             Self::WordWrap => &["自动换行", "word wrap"],
             Self::Theme => &["主题", "背景颜色", "theme"],
             #[cfg(not(target_arch = "wasm32"))]
@@ -836,7 +876,41 @@ impl Setting {
                     "customize online",
                 ],
                 DesktopSetting::InstallTheme => &["导入主题", "import theme"],
-                DesktopSetting::ExportTheme => &["导出主题", "export theme"],
+                DesktopSetting::ExportTheme => {
+                    &["导出主题", "备份主题", "export theme", "backup theme"]
+                }
+                DesktopSetting::DiscardedDraftsFolder => &[
+                    "备份",
+                    "草稿备份",
+                    "恢复草稿",
+                    "不保存",
+                    "backup",
+                    "recover drafts",
+                ],
+                DesktopSetting::FileRecoveryFolder => &[
+                    "备份",
+                    "文件备份",
+                    "恢复副本",
+                    "backup",
+                    "file backup",
+                    "recovery copies",
+                ],
+                DesktopSetting::SyncRecoveryFolder => &[
+                    "备份",
+                    "同步备份",
+                    "恢复副本",
+                    "backup",
+                    "sync backup",
+                    "recovery copies",
+                ],
+                DesktopSetting::CleanRecoveryCopies => &[
+                    "备份",
+                    "清理备份",
+                    "恢复副本",
+                    "查看旧副本",
+                    "backup",
+                    "clean up recovery copies",
+                ],
                 _ => &[],
             },
             Self::ImageUploads => &[
@@ -1032,6 +1106,11 @@ const TREE_MENU_STYLE_LABELS: [Label; 2] = [
 const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-lf"),
     || t!("settings-default-eol-crlf"),
+];
+
+const MARKDOWN_DEFAULT_VIEW_LABELS: [Label; 2] = [
+    || t!("settings-markdown-default-view-rich"),
+    || t!("settings-markdown-default-view-source"),
 ];
 
 const TRASH_DESTINATION_LABELS: [Label; 3] = [
@@ -1233,6 +1312,7 @@ impl Setting {
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
             Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
             Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),
+            Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),

@@ -883,6 +883,12 @@ impl Config {
             "config-text-width-invalid",
             name = name
         )),
+        enum_field!(
+            "defaultView",
+            markdown_default_view,
+            MarkdownDefaultView,
+            |name| t!("config-markdown-default-view-invalid", name = name)
+        ),
     ];
 
     /// `update` 一节。

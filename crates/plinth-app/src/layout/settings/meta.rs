@@ -43,6 +43,7 @@ impl Setting {
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::MarkdownHideSyntax => t!("settings-markdown-hide-syntax"),
+            Setting::MarkdownDefaultView => t!("settings-markdown-default-view"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
@@ -297,6 +298,7 @@ impl Setting {
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::MarkdownHideSyntax => Some(t!("settings-markdown-hide-syntax-desc")),
+            Setting::MarkdownDefaultView => Some(t!("settings-markdown-default-view-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownAutoPair => Some(t!("settings-markdown-auto-pair-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
@@ -600,6 +602,7 @@ impl Setting {
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
             | Setting::MarkdownLinkClick
+            | Setting::MarkdownDefaultView
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign

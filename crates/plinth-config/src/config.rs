@@ -223,6 +223,8 @@ pub struct Config {
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
+    /// Markdown 文档新建或打开时的默认写作视图，默认为 [`MarkdownDefaultView::Rich`]。
+    pub markdown_default_view: Option<MarkdownDefaultView>,
     /// Markdown 正文字体；未设置时跟随主题默认字体。
     pub markdown_body_font: Option<String>,
     /// Markdown 标题字体；未设置时跟随主题或正文字体。

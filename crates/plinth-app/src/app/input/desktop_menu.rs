@@ -54,6 +54,7 @@ impl App {
                         && self.markdown_writing()
                         && self.markdown_link_at_caret().is_some()
                 }
+                ToggleHideMarkdownSyntax => self.focus == Focus::Editor && self.markdown_live(),
                 action if action.markdown_only() => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }

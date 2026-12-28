@@ -435,6 +435,7 @@ fn editor_sections() -> Vec<Section> {
         group(
             t!("settings-section-writing-interaction"),
             vec![
+                Setting::MarkdownDefaultView,
                 Setting::MarkdownHideSyntax,
                 Setting::SelectionToolbar,
                 Setting::MarkdownLinkClick,
@@ -794,6 +795,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchRank {
     Exact,
+    AliasExact,
     Label,
     Category,
     Description,
@@ -812,6 +814,9 @@ fn match_rank(
         return Some(MatchRank::Exact);
     }
     let aliases = setting.search_aliases();
+    if aliases.iter().any(|alias| alias.to_lowercase() == query) {
+        return Some(MatchRank::AliasExact);
+    }
     let mut rank = MatchRank::Label;
     for &word in words {
         if label.contains(word) || aliases.iter().any(|alias| alias.contains(word)) {

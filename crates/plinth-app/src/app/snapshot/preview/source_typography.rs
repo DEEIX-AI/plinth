@@ -126,11 +126,12 @@ Line 10
 }
 
 #[test]
-fn markdown_source_mode_is_inherited_across_documents_and_restarts() {
+fn markdown_source_mode_is_per_document_and_default_view_is_a_setting() {
     use crate::keymap::Action;
+    use crate::layout::Setting;
     use plinth_editor::PreviewKind;
 
-    let dir = sample_folder("md-source-mode-inherit");
+    let dir = sample_folder("md-source-mode-per-doc");
     let a = dir.join("a.md");
     let b = dir.join("b.md");
     let c = dir.join("c.md");
@@ -151,6 +152,7 @@ fn markdown_source_mode_is_inherited_across_documents_and_restarts() {
     let mut app = blank_app(false);
     app.panels.sidebar.legacy_chrome = false;
     App::apply_preview_state(&mut app.editor, &app.state);
+    App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
 
     let mode = |app: &App| app.editor.active().unwrap().preview_mode();
     app.open_path(&a);
@@ -161,81 +163,98 @@ fn markdown_source_mode_is_inherited_across_documents_and_restarts() {
     paint(&mut app);
     assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 切换到 a.md 并开启源码模式：持久化偏好且同步已打开的 b.md。
+    // 切换到 a.md 并开启源码模式：只影响当前文档，不改写全局默认或已打开的 b.md。
     app.open_path(&a);
     paint(&mut app);
     app.run_action(Action::MarkdownSourceMode);
     assert_eq!(mode(&app), PreviewMode::Source);
-    assert_eq!(
-        app.state.preview_modes.get("markdown").map(String::as_str),
-        Some("source")
-    );
+    assert!(!app.state.preview_modes.contains_key("markdown"));
     assert_eq!(
         app.editor.preview_default(PreviewKind::Markdown),
-        PreviewMode::Source
+        PreviewMode::Preview
     );
 
-    // 切回已打开的 b.md，仍保持源码模式。
-    app.open_path(&b);
+    // 新标签打开 b.md / c.md / 新建笔记 / 双链打开 d.md / 外部打开 e.md 均保持富文本预览。
+    app.open_file_with(&b, crate::app::workspace::OpenTabOptions::NEW_TAB);
     paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 打开新文件 c.md，继承源码模式。
-    app.open_path(&c);
+    app.open_file_with(&c, crate::app::workspace::OpenTabOptions::NEW_TAB);
     paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 新建笔记，继承源码模式。
     app.new_file();
     paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 点击 Markdown 链接打开 d.md，继承源码模式。
-    app.open_path(&a);
+    app.open_path(&b);
     paint(&mut app);
     app.open_markdown_file(&d, "d.md");
     paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Source);
+    assert_eq!(mode(&app), PreviewMode::Preview);
 
-    // 外部打开 e.md，继承源码模式。
     app.open_external_file(&e, false);
     paint(&mut app);
+    assert_eq!(mode(&app), PreviewMode::Preview);
+
+    // 通过双链切回仍处于打开状态且为源码模式的 a.md，保留其单文档状态。
+    let a_canon = plinth_editor::canonical_path(&a);
+    assert!(
+        app.open_document(&a_canon).is_some(),
+        "a.md should remain open in a background tab"
+    );
+    app.open_markdown_file(&a, "a.md");
+    paint(&mut app);
     assert_eq!(mode(&app), PreviewMode::Source);
 
-    // 打开非 Markdown 文件不影响 Markdown 偏好。
-    app.open_path(&json);
-    paint(&mut app);
+    // 在设置中将默认写作视图设为源码：持久化到 config，后续新建/打开及重启后均默认进入源码。
+    app.set_segmented_choice(Setting::MarkdownDefaultView, 1);
+    assert_eq!(
+        app.config.markdown_default_view,
+        Some(plinth_config::MarkdownDefaultView::Source)
+    );
+    assert_eq!(app.preferred_markdown_mode(), PreviewMode::Source);
     assert_eq!(
         app.editor.preview_default(PreviewKind::Markdown),
         PreviewMode::Source
     );
 
-    // 重启后通过 State JSON 往返恢复，重新打开 a.md 与新建笔记均直接进入源码模式。
-    let reloaded = plinth_config::State::parse(&app.state.to_json());
+    let json_cfg = app.config.to_json();
+    let (reloaded_cfg, problems) = plinth_config::Config::parse(&json_cfg);
+    assert!(problems.is_empty(), "{problems:?}");
     let mut fresh = blank_app(false);
     fresh.panels.sidebar.legacy_chrome = false;
-    fresh.state = reloaded;
+    fresh.config = reloaded_cfg;
     App::apply_preview_state(&mut fresh.editor, &fresh.state);
+    App::apply_markdown_default_view(&mut fresh.editor, &fresh.config, &fresh.state);
     assert_eq!(
         fresh.editor.preview_default(PreviewKind::Markdown),
         PreviewMode::Source
     );
-    fresh.open_path(&a);
+    fresh.open_path(&c);
     paint(&mut fresh);
     assert_eq!(mode(&fresh), PreviewMode::Source);
     fresh.new_file();
     paint(&mut fresh);
     assert_eq!(mode(&fresh), PreviewMode::Source);
 
-    // 在 a.md 切回排版视图：清除持久化偏好，已打开的 Markdown 标签同步切回排版视图。
+    // 打开非 Markdown 文件不影响默认写作视图。
+    fresh.open_path(&json);
+    paint(&mut fresh);
+    assert_eq!(
+        fresh.editor.preview_default(PreviewKind::Markdown),
+        PreviewMode::Source
+    );
+
+    // 在 a.md 切回排版视图，不影响其他文档的默认值。
     app.open_path(&a);
     paint(&mut app);
     app.run_action(Action::MarkdownSourceMode);
     assert_eq!(mode(&app), PreviewMode::Preview);
-    assert!(!app.state.preview_modes.contains_key("markdown"));
-    app.open_path(&b);
-    paint(&mut app);
-    assert_eq!(mode(&app), PreviewMode::Preview);
+    assert_eq!(
+        app.editor.preview_default(PreviewKind::Markdown),
+        PreviewMode::Source
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

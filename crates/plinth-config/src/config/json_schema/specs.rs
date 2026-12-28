@@ -1119,6 +1119,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&TextWidth::ALL, TextWidth::name),
                     "Markdown reading/editing column width preset: narrow, standard, wide, or full. 正文栏宽预设（窄/标准/宽/全宽）。",
                 ),
+                e(
+                    "defaultView",
+                    Some(MarkdownDefaultView::Rich.name()),
+                    enum_names(&MarkdownDefaultView::ALL, MarkdownDefaultView::name),
+                    "Default initial view for Markdown notes: rich or source. Markdown 默认写作视图（富文本/源码）。",
+                ),
             ],
         ),
         (

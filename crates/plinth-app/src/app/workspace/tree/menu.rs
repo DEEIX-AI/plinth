@@ -171,7 +171,7 @@ impl App {
                 );
                 self.panes.dropped_into = None;
             }
-            MenuCommand::SplitDown => {
+            MenuCommand::TreeOpenSplitDown | MenuCommand::SplitDown => {
                 self.panes.dropped_into = None;
                 self.open_dropped_in_split(
                     &target,
@@ -539,7 +539,7 @@ fn notebook_tree_menu(
         menu.extend([
             Item(OpenInNewTab, true),
             Item(TreeOpenSplitRight, true),
-            Item(SplitDown, true),
+            Item(TreeOpenSplitDown, true),
             Item(OpenInNewWindow, true),
             Separator,
         ]);
@@ -648,7 +648,7 @@ fn notebook_note_first_file_menu(menu: NoteFirstFileMenu) -> Vec<MenuEntry> {
     menu.extend([
         Item(OpenInNewTab, true),
         Item(TreeOpenSplitRight, true),
-        Item(SplitDown, true),
+        Item(TreeOpenSplitDown, true),
         Separator,
         Item(TreeCopyNoteLink, true),
         Submenu(t!("menu-tree-copy-as-group").to_owned(), None, copy_as),

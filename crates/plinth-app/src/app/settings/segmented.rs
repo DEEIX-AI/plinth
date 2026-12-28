@@ -117,6 +117,10 @@ impl App {
                     plinth_config::LinkClickBehavior::Open => 1,
                 }
             }
+            Setting::MarkdownDefaultView => match self.preferred_markdown_mode() {
+                plinth_editor::PreviewMode::Source => 1,
+                _ => 0,
+            },
             Setting::MarkdownFrontMatterView => match self.markdown_front_matter_view() {
                 plinth_config::FrontMatterView::Properties => 0,
                 plinth_config::FrontMatterView::Source => 1,
@@ -343,6 +347,11 @@ impl App {
             Setting::MarkdownLinkClick => {
                 if let Some(&choice) = plinth_config::LinkClickBehavior::ALL.get(index) {
                     self.set_markdown_link_click(choice);
+                }
+            }
+            Setting::MarkdownDefaultView => {
+                if let Some(&choice) = plinth_config::MarkdownDefaultView::ALL.get(index) {
+                    self.set_markdown_default_view(choice);
                 }
             }
             Setting::MarkdownFrontMatterView => {

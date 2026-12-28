@@ -437,6 +437,7 @@ pub enum MenuCommand {
     LayoutPreset(plinth_config::LayoutPreset),
     /// 在右侧分栏中打开笔记。
     TreeOpenSplitRight,
+    TreeOpenSplitDown,
     /// 拷贝笔记 `[[标题]]` 双链。
     TreeCopyNoteLink,
     /// Pin (`true`) or unpin (`false`) a note in the file tree and flat list.
@@ -792,6 +793,7 @@ impl MenuCommand {
             },
             MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
+            MenuCommand::TreeOpenSplitDown => t!("menu-tree-open-split-down"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
             MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),
             MenuCommand::TreePinNote(false) => t!("menu-tree-unpin-note"),

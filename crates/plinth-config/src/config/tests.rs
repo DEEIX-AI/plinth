@@ -177,6 +177,7 @@ fn round_trips_through_json() {
         language: Some(LocaleChoice::Fixed(plinth_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
+        markdown_default_view: Some(MarkdownDefaultView::Source),
         ui_advanced_fonts: Some(true),
         ui_latin_font: Some("Avenir Next".to_string()),
         ui_cjk_font: Some("PingFang SC".to_string()),

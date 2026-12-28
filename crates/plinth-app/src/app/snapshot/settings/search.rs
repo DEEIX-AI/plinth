@@ -429,3 +429,120 @@ fn normal_settings_keep_experimental_theme_studio_out_of_search_and_navigation()
         assert!(app.settings.theme_studio().is_none());
     }
 }
+
+#[test]
+fn search_aliases_ranking_tree_split_label_and_source_mode_gates() {
+    use crate::app::desktop_menu::spec::action_title;
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::keymap::Action;
+    use crate::layout::DesktopSetting;
+    use plinth_editor::PreviewMode;
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.terminal_enabled = Some(false);
+    let modules = app.settings_modules();
+
+    // 1. 宽度别名互搜首位均是 Setting::ContentWidth。
+    for query in [
+        "正文宽度",
+        "内容宽度",
+        "行宽",
+        "Text Width",
+        "Content Width",
+    ] {
+        let found = Setting::found(query, modules);
+        assert_eq!(
+            found.first().copied(),
+            Some(Setting::ContentWidth),
+            "query {query:?} returned {found:?}"
+        );
+    }
+
+    // 2. 搜「备份」与「backup」时，文件恢复项排在主题导出之前且保留主题导出。
+    for query in ["备份", "backup"] {
+        let found = Setting::found(query, modules);
+        let export_theme_pos = found
+            .iter()
+            .position(|&s| s == Setting::Desktop(DesktopSetting::ExportTheme))
+            .expect("theme export should remain discoverable");
+        let recovery_pos = found
+            .iter()
+            .position(|&s| {
+                matches!(
+                    s,
+                    Setting::Desktop(
+                        DesktopSetting::DiscardedDraftsFolder
+                            | DesktopSetting::FileRecoveryFolder
+                            | DesktopSetting::SyncRecoveryFolder
+                            | DesktopSetting::CleanRecoveryCopies
+                    )
+                )
+            })
+            .expect("file recovery should appear for backup query");
+        assert!(
+            recovery_pos < export_theme_pos,
+            "query {query:?}: recovery {recovery_pos} must rank ahead of theme export {export_theme_pos} in {found:?}"
+        );
+    }
+
+    // 3. 侧边栏 / 字距 / 最近打开 / 未启用终端均可搜索，且搜索终端不会自动开启模块。
+    assert!(!app.terminal_enabled());
+    for (query, expected) in [
+        ("侧边栏", Setting::SidebarSurface),
+        ("字距", Setting::LetterSpacing),
+        (
+            "最近打开",
+            Setting::FileSwitch(crate::layout::FileSwitch::RememberRecentFiles),
+        ),
+        ("终端", Setting::TerminalModule),
+        ("terminal", Setting::TerminalModule),
+    ] {
+        let found = Setting::found(query, modules);
+        assert!(
+            found.contains(&expected),
+            "query {query:?} should find {expected:?}, got {found:?}"
+        );
+    }
+    assert!(!app.terminal_enabled());
+
+    // 4. 侧栏文件右键使用 TreeOpenSplitDown 而非 SplitDown；编码命令主菜单带省略号。
+    let dir = plinth_config::files::canonicalize(search_folder("tree-split-label")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    app.open_path(&dir);
+    app.open_path(&note);
+    paint(&mut app);
+
+    let tree_entries = app.tree_menu_entries(Some(&note));
+    assert!(MenuEntry::offers(
+        &tree_entries,
+        MenuCommand::TreeOpenSplitDown
+    ));
+    assert!(!MenuEntry::offers(&tree_entries, MenuCommand::SplitDown));
+    assert!(action_title(Action::ReopenWithEncoding).ends_with('…'));
+    assert!(action_title(Action::SaveWithEncoding).ends_with('…'));
+
+    // 5. 源码模式下「隐藏 Markdown 语法标记」在主菜单和右上角更多菜单均为禁用态。
+    app.set_preview_mode(PreviewMode::Preview);
+    app.focus = Focus::Editor;
+    assert!(
+        app.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
+            .enabled
+    );
+    app.set_preview_mode(PreviewMode::Source);
+    assert!(
+        !app.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
+            .enabled
+    );
+    let more_entries = app.doc_more_menu_entries();
+    let hide_enabled = more_entries.iter().find_map(|e| match e {
+        MenuEntry::Item(MenuCommand::DesktopAction(Action::ToggleHideMarkdownSyntax), enabled) => {
+            Some(*enabled)
+        }
+        _ => None,
+    });
+    assert_eq!(hide_enabled, Some(false));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
