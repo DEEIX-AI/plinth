@@ -129,6 +129,7 @@ LIBS = {
             #[test] fn unrelated() { panic!("outside the quick check"); }
         }}}
     """,
+    "plinth-core": "#[test] fn typing_merges_and_seals_after_save() {}",
     "plinth-editor": "#[test] fn markdown_byte_steps() {}",
     "plinth-typeset": """
         #[test] fn markdown_interaction_diagrams_render_at_two_widths() {}

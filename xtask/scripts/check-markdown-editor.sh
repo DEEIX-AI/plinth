@@ -76,7 +76,7 @@ resolve_chart_cases() {
         }'
 }
 
-quick=(cargo test --locked --quiet --lib -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
+quick=(cargo test --locked --quiet --lib -p plinth-core -p plinth-app -p plinth-editor -p plinth-markdown -p plinth-preview -p plinth-richtext -p plinth-typeset)
 
 chart() {
     LC_ALL=C awk "$@" -f xtask/scripts/markdown-interactions.awk docs/zh-CN/markdown-interactions.md
@@ -203,7 +203,7 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
     groups=(
         markdown_interaction_diagrams_render_at_two_widths
         preview::interleaving:: preview::line_boundaries:: preview::replay:: ime_caret_matches_the_settled_frame
-        source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_
+        source_drawer:: cross_container_replace_ invariant_16_ markdown_byte_ typing_merges_
         list_indent_ navigation_window_ image_source_window_ ordinary_typing_without_parse
         bare_heading_marks_ body_rules_ inline_code_ inline_tab_target_ inline_pair_ pending_marks_
     )

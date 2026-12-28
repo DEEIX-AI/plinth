@@ -381,38 +381,54 @@ mod identity_tests {
 
     #[test]
     fn navigation_seal_separates_even_simultaneous_typing_without_marking_it_saved() {
-        for seal in [false, true] {
-            let mut history = History::default();
-            let mut second = Transaction::new(
-                vec![Change {
-                    start: 3,
-                    removed: String::new(),
-                    inserted: "7".into(),
-                }],
-                Selection::point(3),
-                Selection::point(4),
-                EditKind::Typing,
-            );
-            let first = Transaction::new(
-                vec![Change {
-                    start: 0,
-                    removed: String::new(),
-                    inserted: "abc".into(),
-                }],
-                Selection::point(0),
-                Selection::point(3),
-                EditKind::Typing,
-            );
-            second.time = first.time;
-            history.push(first);
-            let version = history.version();
-            if seal {
-                assert_eq!(history.seal(), version);
-                assert!(history.is_dirty());
-                assert_eq!(history.undo.len(), 1);
+        for (millis, ordinary_steps) in [(0, 1), (999, 1), (1000, 1), (1001, 2)] {
+            for seal in [false, true] {
+                let mut history = History::default();
+                let mut second = Transaction::new(
+                    vec![Change {
+                        start: 3,
+                        removed: String::new(),
+                        inserted: "7".into(),
+                    }],
+                    Selection::point(3),
+                    Selection::point(4),
+                    EditKind::Typing,
+                );
+                let first = Transaction::new(
+                    vec![Change {
+                        start: 0,
+                        removed: String::new(),
+                        inserted: "abc".into(),
+                    }],
+                    Selection::point(0),
+                    Selection::point(3),
+                    EditKind::Typing,
+                );
+                second.time = first.time + Duration::from_millis(millis);
+                history.push(first);
+                let version = history.version();
+                if seal {
+                    assert_eq!(history.seal(), version);
+                    assert!(history.is_dirty());
+                    assert_eq!(history.undo.len(), 1);
+                }
+                history.push(second);
+                let grouped = !seal && ordinary_steps == 1;
+                assert_eq!(
+                    history.undo.len(),
+                    if seal { 2 } else { ordinary_steps },
+                    "seal={seal}, {millis}ms"
+                );
+                let mut text = ropey::Rope::from_str("abc7");
+                history.undo(&mut text).unwrap();
+                assert_eq!(
+                    text,
+                    if grouped { "" } else { "abc" },
+                    "seal={seal}, {millis}ms"
+                );
+                history.redo(&mut text).unwrap();
+                assert_eq!(text, "abc7");
             }
-            history.push(second);
-            assert_eq!(history.undo.len(), if seal { 2 } else { 1 });
         }
     }
 

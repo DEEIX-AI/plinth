@@ -833,6 +833,8 @@ stateDiagram-v2
 | 撤销确认后，在新分支造出相同字节 | 不继承旧分支的退格资格 | `d03_identical_bytes_on_a_new_branch_do_not_inherit_confirmation` |
 | 两份文档碰巧有同一个历史版本号 | 不能借用另一份的对象身份 | `rule_revisit_same_history_numbers_in_two_tabs_do_not_share_an_object` |
 | 连续创建超过 32 个整线编辑记录 | 最旧的临时身份有界淘汰，正文仍能撤销 | `rule_revisit_evicts_only_the_oldest_of_33_object_edits` |
+| 连续输入 abc 和 7，相隔 0、999、1000 或 1001 毫秒 | 普通连写在 1000 毫秒内可合并。实际离行后立刻返回，即使同一时刻输入，也只撤 7 | `navigation_seal_separates_even_simultaneous_typing_without_marking_it_saved` |
+| 保存后紧接着打字，再撤销 | 撤回到已保存的文字和干净状态 | `typing_merges_and_seals_after_save` |
 
 ## MODE 保存、暂时失焦和换笔记
 
