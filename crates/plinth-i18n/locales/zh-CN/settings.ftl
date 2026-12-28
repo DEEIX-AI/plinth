@@ -1002,9 +1002,13 @@ settings-demo-tree-root = 旅行
 settings-demo-tree-child = 京都
 settings-demo-tree-note = 行程
 settings-demo-tree-map = 地图
-settings-demo-page = 雨停了，屋檐的水落在石阶上。远处传来车铃声，有人骑车穿过小巷。
+settings-demo-input = 输入
+settings-demo-result = 结果
+settings-demo-before-tab = 按 Tab 前
+settings-demo-after-tab = 按 Tab 后
+settings-demo-page = 雨停了，车铃响了。
 
-    推开窗，栀子花开了。
+    我推开窗。
 settings-demo-shore = 海边手记
 settings-demo-tides = 潮汐
 settings-demo-tower = 灯塔

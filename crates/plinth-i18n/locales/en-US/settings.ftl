@@ -1006,9 +1006,13 @@ settings-demo-tree-root = Travel
 settings-demo-tree-child = Kyoto
 settings-demo-tree-note = Itinerary
 settings-demo-tree-map = Map
-settings-demo-page = The rain stopped. A bicycle bell rang down the lane.
+settings-demo-input = Input
+settings-demo-result = Result
+settings-demo-before-tab = Before Tab
+settings-demo-after-tab = After Tab
+settings-demo-page = The rain stopped.
 
-    I opened the window.
+    A bell rang.
 settings-demo-shore = Coastal notes
 settings-demo-tides = Tides
 settings-demo-tower = Lighthouse

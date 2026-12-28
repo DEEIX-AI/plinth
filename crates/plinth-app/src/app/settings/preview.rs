@@ -117,6 +117,9 @@ impl MarkdownSample {
             return 1.0;
         };
         let mut content = sheet.height();
+        if self.typography() {
+            content += SampleLayout::TITLE_HEIGHT;
+        }
         if !self.typography()
             && !self.code
             && sheet.expanded.is_none()
@@ -169,6 +172,11 @@ impl MarkdownSample {
 }
 
 pub(crate) struct SampleLayout {
+    pub size: f32,
+    pub line_height: f32,
+    pub gap: f32,
+    pub weight: Option<u16>,
+    pub spacing: f32,
     pub indent: f32,
     pub width: f32,
     pub theme_rev: u64,
@@ -178,10 +186,11 @@ pub(crate) struct SampleLayout {
 
 impl SampleLayout {
     pub const GAP: f32 = 10.0;
+    pub const TITLE_HEIGHT: f32 = 36.0;
 
     pub fn height(&self) -> f32 {
         self.blocks.iter().map(|block| block.height).sum::<f32>()
-            + Self::GAP * self.blocks.len().saturating_sub(1) as f32
+            + self.gap * self.blocks.len().saturating_sub(1) as f32
     }
 }
 
@@ -216,6 +225,35 @@ impl DiffSample {
     }
 }
 
+/// 输入行展示原始按键，结果行取自实际编辑规则产生的同一份脚本。
+#[derive(Debug)]
+pub(crate) struct InputComparison {
+    pub input: String,
+    pub result_index: usize,
+}
+
+impl InputComparison {
+    fn new(setting: Setting, initial: &str, sequence: &str, keys: &[Stroke]) -> Option<Self> {
+        let (input, result_index) = match setting {
+            Setting::MarkdownTabEscape => (initial.to_owned(), 1),
+            Setting::MarkdownAutoPair | Setting::AutoPairCjk => {
+                (format!("{initial}{}", sequence.chars().next()?), 1)
+            }
+            Setting::AutoSpaceCjk
+            | Setting::CornerQuotes
+            | Setting::MarkdownSmartQuotes
+            | Setting::MarkdownSmartDashes
+            | Setting::MarkdownTextReplacements
+            | Setting::SpellAutoCorrect => (format!("{initial}{sequence}"), keys.len() - 1),
+            _ => return None,
+        };
+        Some(Self {
+            input,
+            result_index,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Scene {
     Markdown(MarkdownSample),
@@ -231,8 +269,13 @@ pub(crate) enum Scene {
     Task,
     HeadingFold,
     HeadingDrag,
-    Typing(Vec<Stroke>),
-    Focus { paragraph: bool },
+    Typing {
+        keys: Vec<Stroke>,
+        comparison: Option<InputComparison>,
+    },
+    Focus {
+        paragraph: bool,
+    },
     Typewriter,
 }
 
@@ -242,6 +285,7 @@ pub(crate) struct WritingPreview {
     pub scene: Scene,
     /// 仅悬停时不改变设置页的焦点、选中项和滚动位置。
     pub(in crate::app) hover_only: bool,
+    drag_only: bool,
     pub transition: Option<(bool, Clock)>,
     started: Instant,
     wake: Instant,
@@ -294,7 +338,7 @@ impl WritingPreview {
     fn new(
         setting: Setting,
         config: &plinth_config::Config,
-        images: files::ImageDemo,
+        images: impl FnOnce() -> files::ImageDemo,
         started: Instant,
     ) -> Self {
         let scene = match setting
@@ -305,7 +349,7 @@ impl WritingPreview {
                 paragraph: config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph,
             },
             PreviewExample::Bullets(second) => Scene::Bullets(second),
-            PreviewExample::Files => Scene::Files(FileSample::new(setting, config, images)),
+            PreviewExample::Files => Scene::Files(FileSample::new(setting, config, images())),
             PreviewExample::Diff => Scene::Diff(DiffSample::new()),
             PreviewExample::LineNumbers => Scene::LineNumbers,
             PreviewExample::Motion(effect) => Scene::Motion(effect),
@@ -320,7 +364,11 @@ impl WritingPreview {
                 initial,
                 input,
                 start_ms,
-            } => Scene::Typing(script(setting, initial, input, start_ms)),
+            } => {
+                let keys = script(setting, initial, input, start_ms);
+                let comparison = InputComparison::new(setting, initial, input, &keys);
+                Scene::Typing { keys, comparison }
+            }
             example @ (PreviewExample::Markdown(source)
             | PreviewExample::Typography(source)
             | PreviewExample::Code(source)) => Scene::Markdown(MarkdownSample {
@@ -340,6 +388,7 @@ impl WritingPreview {
             setting,
             scene,
             hover_only: false,
+            drag_only: false,
             transition: None,
             started,
             wake: started,
@@ -350,7 +399,7 @@ impl WritingPreview {
 
     fn duration(&self) -> u64 {
         match &self.scene {
-            Scene::Typing(keys) => keys.last().unwrap().at + 1460,
+            Scene::Typing { keys, .. } => keys.last().unwrap().at + 1460,
             Scene::Markdown(_) => 3680,
             Scene::Bullets(_) => 3640,
             Scene::Files(_) | Scene::Diff(_) => 3920,
@@ -366,7 +415,19 @@ impl WritingPreview {
         }
     }
 
+    fn static_sample(&self) -> bool {
+        matches!(&self.scene, Scene::Markdown(page) if page.typography())
+    }
+
     pub fn moment(&self, animate: bool) -> Moment {
+        if self.static_sample() {
+            return Moment {
+                index: 1,
+                age: SLIDE_MS,
+                opacity: 1.0,
+                delay: 0,
+            };
+        }
         let ms = if animate {
             self.started.elapsed().as_millis() as u64
         } else {
@@ -404,7 +465,7 @@ impl WritingPreview {
             )
         };
         let (index, age, next, motion_end) = match &self.scene {
-            Scene::Typing(keys) => {
+            Scene::Typing { keys, .. } => {
                 let i = keys.partition_point(|key| key.at <= t) - 1;
                 let after = keys.get(i + 1).map_or(fade, |key| key.at);
                 let motion = if i == 0 {
@@ -431,10 +492,6 @@ impl WritingPreview {
                     _ => SLIDE_MS,
                 };
                 (i, age, next, motion)
-            }
-            Scene::Markdown(page) if page.typography() => {
-                let (i, age, next, _) = steps(&[0, 830]);
-                (i, age, next, if i == 0 { 0 } else { SLIDE_MS })
             }
             Scene::Markdown(_) if self.setting == Setting::MarkdownTableHorizontalScroll => {
                 if t < 750 {
@@ -623,8 +680,39 @@ impl App {
         self.request_overlay_redraw();
     }
 
+    /// 与拖动手势共用生命周期。只在第一次绘制时解析示例，不改变焦点或写入配置。
+    pub(crate) fn sync_slider_preview(&mut self) {
+        let active = match self.pointer.drag {
+            Drag::Settings(SettingsDrag::Slider { setting, .. })
+                if matches!(
+                    setting.preview_example(),
+                    Some(PreviewExample::Typography(_))
+                ) =>
+            {
+                Some(setting)
+            }
+            _ => None,
+        };
+        if let Some(setting) = active {
+            if self
+                .settings
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.drag_only && p.setting == setting)
+            {
+                return;
+            }
+            let mut preview = self.new_writing_preview(setting);
+            preview.drag_only = true;
+            preview.transition = None;
+            self.settings.preview = Some(preview);
+        } else if self.settings.preview.as_ref().is_some_and(|p| p.drag_only) {
+            self.settings.preview = None;
+        }
+    }
+
     fn new_writing_preview(&mut self, setting: Setting) -> WritingPreview {
-        let images = files::ImageDemo {
+        let images = || files::ImageDemo {
             location: self.image_location(),
             links: self.image_link_options(),
             action: self.effective_image_insert_action(),
@@ -710,6 +798,10 @@ impl App {
             return deadline;
         }
         let preview = self.settings.preview.as_mut()?;
+        // 静态排版只随设置或主题变化重绘。过渡由窗口动画时钟负责。
+        if preview.static_sample() {
+            return deadline;
+        }
         let wake = if now < preview.wake {
             preview.wake
         } else {
@@ -900,13 +992,50 @@ mod tests {
         let preview = WritingPreview::new(
             setting,
             &Default::default(),
-            Default::default(),
+            Default::default,
             Instant::now(),
         );
-        let Scene::Typing(keys) = preview.scene else {
+        let Scene::Typing { keys, .. } = preview.scene else {
             panic!("expected typing preview")
         };
         keys
+    }
+
+    #[test]
+    fn static_comparisons_use_the_rule_output_and_preserve_the_tab_caret() {
+        for (setting, raw, expected, caret) in [
+            (
+                Setting::AutoSpaceCjk,
+                "我用Plinth写作",
+                "我用 Plinth 写作",
+                12,
+            ),
+            (Setting::MarkdownTabEscape, "**Hello**", "**Hello**", 9),
+            (Setting::MarkdownAutoPair, "A *", "A **", 3),
+            (
+                Setting::MarkdownSmartQuotes,
+                "Say \"hello\"",
+                "Say “hello”",
+                11,
+            ),
+        ] {
+            let preview = WritingPreview::new(
+                setting,
+                &Default::default(),
+                || panic!("unrelated image settings"),
+                Instant::now(),
+            );
+            let Scene::Typing {
+                keys,
+                comparison: Some(pair),
+            } = preview.scene
+            else {
+                panic!("missing comparison")
+            };
+            assert_eq!(pair.input, raw);
+            let result = &keys[pair.result_index];
+            assert_eq!((result.text.as_str(), result.caret), (expected, caret));
+        }
     }
 
     #[test]
@@ -1007,7 +1136,7 @@ mod tests {
             let p = WritingPreview::new(
                 setting,
                 &Default::default(),
-                Default::default(),
+                Default::default,
                 Instant::now(),
             );
             let Scene::Markdown(page) = &p.scene else {
@@ -1071,7 +1200,7 @@ mod tests {
         let p = WritingPreview::new(
             Setting::MarkdownTabEscape,
             &Default::default(),
-            Default::default(),
+            Default::default,
             Instant::now(),
         );
         assert_eq!(p.sample(0).delay, 760);
