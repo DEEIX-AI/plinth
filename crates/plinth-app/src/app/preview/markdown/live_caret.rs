@@ -329,12 +329,6 @@ impl App {
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
     pub(super) fn live_line_edge(&mut self, edge: plinth_richtext::LineEdge) -> bool {
-        if self
-            .live_leaf()
-            .is_none_or(|l| !l.kind.uses_text_position())
-        {
-            return false;
-        }
         self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {

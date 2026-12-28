@@ -23,7 +23,7 @@ BEGIN {
     minimum["INLINE"] = 10
     minimum["LINK"] = 30
     minimum["NOTE"] = 22
-    minimum["FENCE"] = 7
+    minimum["FENCE"] = 11
     minimum["MATH"] = 4
     minimum["TABLE"] = 12
     minimum["GRID"] = 4

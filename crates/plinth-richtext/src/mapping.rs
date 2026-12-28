@@ -871,13 +871,17 @@ impl<'a> SourceBridge<'a> {
         Some(start..end)
     }
 
-    /// 查询当前原文包含该字节的正文范围。只供需要核对行内标记或续行的
-    /// 操作用。解析落后时沿用选区窗口，未确认的上文不授权跨越标记。
-    pub(crate) fn prose_range(&self, at: usize) -> Option<Range<usize>> {
+    /// 核实原文在该字节的语法归属。活动叶子可以为编辑空格而扩大范围，
+    /// 因此涉及结构的操作使用这里的原始类型。解析落后时只信可验证的窗口。
+    fn verified_leaf_range(
+        &self,
+        at: usize,
+        accepts: impl Fn(&Markdown, &LeafRange) -> bool,
+    ) -> Option<Range<usize>> {
         let range = |md: &Markdown, base: usize| {
             let pos = at.checked_sub(base)?;
             let leaf = leaf_at_or_before(md, pos)?;
-            (leaf.kind.is_prose() && leaf.range.contains(&pos))
+            (leaf.range.contains(&pos) && accepts(md, leaf))
                 .then(|| base + leaf.range.start..base + leaf.range.end)
         };
         if self.is_fresh() {
@@ -891,6 +895,32 @@ impl<'a> SourceBridge<'a> {
             &markdown::parse_with_options(&text, self.parsed.parse_options),
             base,
         )
+    }
+
+    /// 未确认正文时，不授权移动命令跨越行内标记。
+    pub(crate) fn prose_range(&self, at: usize) -> Option<Range<usize>> {
+        self.verified_leaf_range(at, |_, leaf| leaf.kind.is_prose())
+    }
+
+    /// 区分容器内的代码与顶层代码。首行可能只剩空白缩进，
+    /// 例如列表第二段里的围栏，不能只查这一行的字符。
+    pub(crate) fn nested_code_range(&self, at: usize) -> Option<Range<usize>> {
+        self.verified_leaf_range(at, |md, leaf| {
+            leaf.kind == LeafKind::Code
+                && source_block_at(
+                    &md.ranges,
+                    md.blank_rows.before_len(),
+                    leaf.range.start,
+                    SourcePosition::Byte,
+                )
+                .and_then(|i| md.blocks.get(i))
+                .is_some_and(|block| {
+                    matches!(
+                        block,
+                        markdown::Block::List(..) | markdown::Block::Quote(..)
+                    )
+                })
+        })
     }
 
     /// 右移和 Tab 共用同一份引用依据。只在两个括号相邻时查询段落，

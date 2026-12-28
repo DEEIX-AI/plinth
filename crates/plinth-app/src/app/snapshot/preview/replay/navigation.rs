@@ -114,6 +114,51 @@ fn expect_next_write(name: &str, source: &str, anchor: &str, actions: &[Action],
 }
 
 #[test]
+fn home_in_quoted_fences_keeps_the_container_and_literal_code() {
+    for (prefix, suffix) in [
+        ("> ```text\n>    ", "\n> ```"),
+        ("> > ~~~\n> > 甲\n> > ", "\n> > ~~~"),
+        ("> 2. 父\n>    - ```\n>        ", "\n>      ```"),
+        ("> ```\n>  ", ""),
+        ("- 父\n  - > ```text\n    > ", "\n    > ```"),
+        ("- 父\n  - 子\n\n    ```\n    ", "\n    ```"),
+    ] {
+        for literal in ["**茶**", "> 乙"] {
+            let row = format!("{literal} 后");
+            expect_next_write(
+                "围栏内行首",
+                &format!("{prefix}{row}{suffix}"),
+                "后",
+                &[Commit("新"), Key(NamedKey::Home), Key(NamedKey::Home)],
+                &format!("{prefix}|{row}新{suffix}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn home_in_indented_code_keeps_all_four_structural_spaces() {
+    for prefix in [
+        "> 甲\n>\n>     ",
+        "> 甲\n>\n>     第一行\n>       ",
+        "> > 甲\n> >\n> >     ",
+        "- 父\n\n      ",
+        "- 父\n  - 子\n\n        ",
+        "- 父\n  - 子\n\n        一\n        ",
+        "> 2. 甲\n>\n>        ",
+    ] {
+        let row = "**茶** 后\n\n下一段";
+        expect_next_write(
+            "缩进代码行首",
+            &format!("{prefix}{row}"),
+            "后",
+            &[Key(NamedKey::Home), Key(NamedKey::Home)],
+            &format!("{prefix}|{row}"),
+        );
+    }
+}
+
+#[test]
 fn moving_to_a_different_leaf_before_paint_uses_the_new_reveal_position() {
     expect_next_write(
         "父项与子项之间",

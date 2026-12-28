@@ -1,7 +1,7 @@
 //! 从当前显示行回到原文。键盘、点击和拖选共用同一份行尾判断。
 use super::row_affinity;
 use crate::{Laid, LineEdge, SourceBridge};
-use plinth_markdown::line_prefix;
+use plinth_markdown::{LeafKind, line_prefix};
 use std::ops::Range;
 
 impl SourceBridge<'_> {
@@ -17,6 +17,10 @@ impl SourceBridge<'_> {
     ) -> Option<(usize, bool)> {
         let end = edge == LineEdge::End;
         let rope = self.rope;
+        let kind = self.leaf_at(source)?.kind;
+        if !kind.uses_text_position() && (end || kind != LeafKind::Code) {
+            return None;
+        }
         // 中点已经是布局内的纵坐标，无需先减滚动量再加回来。
         let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
         let mid = y + h / 2.0;
@@ -33,7 +37,21 @@ impl SourceBridge<'_> {
             laid.source_at(0.0, 0.0, x, mid)?
         };
         let wrapped = end && row_affinity(laid, found, mid);
-        if !wrapped && cell.is_none() {
+        if !end
+            && cell.is_none()
+            && let Some(head) = self.code_home(source)
+        {
+            // 折行后仍沿用命中的显示行。首行前的引用和缩进没有字形，
+            // 不能把它们当作代码内容，也不能退到上一行。
+            let on_later_row = found > head
+                && rope.try_byte_to_line(found).ok()? == rope.byte_to_line(head)
+                && laid.caret_point(head).is_some_and(|(_, y, h)| y + h <= mid);
+            if !on_later_row {
+                found = head;
+            }
+        } else if !kind.uses_text_position() {
+            return None;
+        } else if !wrapped && cell.is_none() {
             let outside = match edge {
                 LineEdge::Start => self.leading_target(laid, found, mid),
                 LineEdge::End => self.trailing_target(found, |_| false),
@@ -45,6 +63,37 @@ impl SourceBridge<'_> {
             rope.byte_to_char(found.min(rope.len_bytes())),
         );
         Some((pos, wrapped))
+    }
+
+    /// 在容器内的代码行跳到首个非空白字符。只数开栏或首行之前的引用，
+    /// 后续行起始的 `>` 可能正是用户写的代码。顶层代码沿用普通文本命令。
+    fn code_home(&self, source: usize) -> Option<usize> {
+        let rope = self.rope;
+        let row = rope.try_byte_to_line(source).ok()?;
+        let start = rope.line_to_byte(row);
+        if !matches!(
+            rope.get_byte(start)?,
+            b'>' | b' ' | b'\t' | b'-' | b'+' | b'*' | b'0'..=b'9'
+        ) {
+            return None;
+        }
+        let last = crate::mapping::line_end(rope, row).checked_sub(1)?;
+        let at = rope.char_to_byte(last);
+        if at < start {
+            return None;
+        }
+        let code = self.nested_code_range(at)?;
+        let first = rope.byte_to_line(code.start);
+        let line = crate::line_text(rope, row);
+        let body = if row == first {
+            line.get(code.start - start..)?
+                .trim_start_matches([' ', '\t'])
+        } else {
+            let prefix = rope.byte_slice(rope.line_to_byte(first)..code.start);
+            let depth = prefix.bytes().filter(|&b| b == b'>').count();
+            plinth_markdown::list_syntax::after_quotes(&line, depth)?.1
+        };
+        Some(start + line.len() - body.len())
     }
 
     /// 点击或竖直移动只补上画面没有展开的语法和空格，返回原文字节位置。
@@ -167,5 +216,63 @@ impl SourceBridge<'_> {
             }
         }
         Some(start + line.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SourceBridge;
+    use plinth_markdown::parse;
+    use ropey::Rope;
+
+    #[test]
+    fn code_home_checks_ownership_again_when_the_parse_lags() {
+        for ending in ["\n", "\r\n"] {
+            for (old, new, guarded) in [
+                ("> 段首", "> ```", true),
+                ("> ```", "> 段首", false),
+                ("- 父\n\n", "引言\n\n", false),
+                ("引言\n\n", "- 父\n\n", true),
+            ] {
+                let old = old.replace('\n', ending);
+                let new = new.replace('\n', ending);
+                let rest = if old.starts_with('>') {
+                    "\n>   > 代码\n> ```\n"
+                } else {
+                    "      > 代码\n"
+                }
+                .replace('\n', ending);
+                let parsed = parse(&format!("{old}{rest}"));
+                let text = format!("{new}{rest}");
+                let start = text.find("> 代码").unwrap();
+                let rope = Rope::from_str(&text);
+                let delayed = SourceBridge::new(&rope, &parsed, 2, Some(1))
+                    .with_byte_changes(vec![(0, old.len(), new.len())]);
+                let now = parse(&text);
+                for bridge in [delayed, SourceBridge::current(&rope, &now)] {
+                    let want = guarded.then_some(start);
+                    assert_eq!(bridge.code_home(start + "> 代码".len()), want, "{text:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn code_home_leaves_plain_quotes_and_top_level_code_to_their_own_commands() {
+        for text in [
+            "> 普通段落",
+            "    缩进代码",
+            "```text\n> 字面引用\n```",
+            "  ~~~\n    不是列表\n  ~~~",
+            "- 甲\n\n  延续说明",
+            "- 父\n  - 子\n\n    **正文**",
+        ] {
+            let rope = Rope::from_str(text);
+            let md = parse(text);
+            let src = SourceBridge::current(&rope, &md);
+            for row in 0..rope.len_lines() {
+                assert_eq!(src.code_home(rope.line_to_byte(row)), None, "{text}");
+            }
+        }
     }
 }

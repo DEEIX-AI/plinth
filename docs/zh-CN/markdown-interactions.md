@@ -642,6 +642,8 @@ flowchart TD
 
 写代码示例时，里面的 `#`、`-` 和 Tab 应由代码规则接管。粘贴一个开围栏和直接切到源码里粘贴是两种入口。编辑器主动补全时，闭围栏放在原有后文之前。
 
+例如在引用里的围栏写 `>   > 茶`。第一个 `>` 是外层引用，第二个是代码。光标在「茶」后面时连按两次 Home 再输入 7，原文应为 `>   7> 茶`。同样的保护也适用于列表里的缩进代码。顶层代码沿用普通文本编辑的行首操作。
+
 ```mermaid
 flowchart TD
     A[粘贴围栏] --> B{当前入口}
@@ -650,6 +652,10 @@ flowchart TD
     B -->|已有成对围栏| E[保持原有配对]
     D --> F[在代码内继续输入]
     E --> F
+    F -->|在引用或列表里按 Home| J[外层前缀之后，代码首字之前]
+    J -->|再次按 Home| J
+    J -->|输入一个字| K[代码内续写，保留缩进]
+    K -->|撤销| J
     F -->|越过有效闭栏| G[回到可写正文]
     F -->|解除包裹| H[保留代码原文与光标]
     F -->|移到开栏之前，回车再写字| I[按新原文确定结构，保留文首空行]
@@ -664,6 +670,10 @@ flowchart TD
 | 解除代码围栏 | 代码内容与光标可恢复 | `unwrapping_a_fence_keeps_literal_content_and_restores_the_caret` |
 | 在引用横线、已闭合或未闭合的围栏最后一个换行后写 `#` | 横线和已闭合围栏允许下行起草。未闭合的代码及公式保留原文 | `a_newline_ends_the_quoted_rule_but_not_an_open_code_fence` |
 | 首个代码块中按两次 ↑ 到文首，回车后立即写字或粘贴 | 新空行仍可写，第一块下移，输入法框和后文位置与全新排版相同 | `an_opening_fence_moved_down_by_enter_keeps_its_new_leading_row` |
+| 引用或子项里开围栏，提交一个字后连按 Home，再输入、撤销和重做 | 停在代码内容前。代码里的大于号照常保留，外层的引用和缩进也都还在 | `home_in_quoted_fences_keeps_the_container_and_literal_code` |
+| 在引用或子项的多行缩进代码里按两次 Home | 停在首个非空白字符前，下一字仍在代码里，不会跳到分隔行或吃掉结构缩进 | `home_in_indented_code_keeps_all_four_structural_spaces` |
+| 解析还未追上，代码的上一行从引用正文变为开围栏或反过来 | 先核对当前原文，过去能用的前缀可能已经失效 | `code_home_checks_ownership_again_when_the_parse_lags` |
+| 普通引用、列表正文和顶层代码也试一次 | 容器内代码的行首操作不能接管其他位置 | `code_home_leaves_plain_quotes_and_top_level_code_to_their_own_commands` |
 
 ## MATH 美元符号、公式与保护范围
 
