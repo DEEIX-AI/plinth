@@ -165,3 +165,100 @@ fn cross_list_format_and_delete_restore_direction() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+fn pasteboard_bytes(kind: &str, bytes: &[u8]) -> Vec<u8> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::private_round_trip(kind, bytes)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = kind;
+        bytes.to_vec()
+    }
+}
+
+fn pasteboard_text(kind: &str, text: &str) -> String {
+    String::from_utf8(pasteboard_bytes(kind, text.as_bytes())).unwrap()
+}
+
+#[test]
+fn one_undo_per_url_and_web_fragment() {
+    for eol in ["\n", "\r\n"] {
+        let title = "粘贴链接到我身上";
+        let source = format!("{title}{eol}{eol}![已有图片](images/grid.png){eol}");
+        let (mut app, dir) = live_doc("md-url-web-undo", &source);
+        app.select(0, title.chars().count());
+        let url = "https://example.org";
+        app.clipboard.copied = Some(pasteboard_text("public.utf8-plain-text", url));
+        app.paste();
+        assert_eq!(
+            doc_text(&app),
+            source.replace(title, &format!("[{title}]({url})"))
+        );
+        undo(&mut app, &source);
+        put_caret(&mut app, &format!("{title}{eol}"), true);
+        let html = "<h2>标题</h2><ul><li>甲</li><li>乙</li></ul><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>";
+        app.clipboard.copied = Some("标题\n甲\n乙\nA\tB\n1\t2".into());
+        app.clipboard.copied_html = Some(pasteboard_text("public.html", html));
+        app.paste();
+        let after = doc_text(&app);
+        assert!(
+            after.contains(
+                &"## 标题\n\n- 甲\n- 乙\n\n| A | B |\n| --- | --- |\n| 1 | 2 |".replace('\n', eol)
+            ),
+            "{after:?}"
+        );
+        undo(&mut app, &source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn pasted_screenshot_survives_undo_redo_and_reopen() {
+    use crate::app::preview::markdown::ImageSlot;
+    use std::fs;
+    let source = "粘贴链接到我身上\n\n![已有图片](images/grid.png)\n";
+    let (mut app, dir) = live_doc("md-shared-attachment", source);
+    let images = dir.join("images");
+    fs::create_dir_all(&images).unwrap();
+    let shared = images.join("grid.png");
+    let original = plinth_editor::paste::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
+    fs::write(&shared, &original).unwrap();
+    fs::write(dir.join("other.md"), "![共享](images/grid.png)").unwrap();
+    app.config.markdown_image_folder = Some("images".into());
+    app.config.markdown_image_name = Some("grid".into());
+    put_caret(&mut app, "身上\n", true);
+    let capture = dir.join("capture.png");
+    write_png(
+        &capture,
+        &app.frame.renderer.as_ref().unwrap().image().unwrap(),
+    )
+    .unwrap();
+    let png = fs::read(capture).unwrap();
+    app.clipboard.copied_image = Some(pasteboard_bytes("public.png", &png));
+    app.paste();
+    settle(&mut app);
+    let after = doc_text(&app);
+    assert!(after.contains("(images/grid-1.png)"), "{after}");
+    let new = images.join("grid-1.png");
+    assert_eq!(fs::read(&new).unwrap(), png);
+    undo(&mut app, source);
+    assert_eq!(fs::read(&new).unwrap(), png);
+    assert_eq!(fs::read(&shared).unwrap(), original);
+    app.run(Command::Redo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), after);
+    app.save_active();
+    app.wait_for_saves();
+    drop(app);
+    let mut reopened = app_with(&dir.join("LIVE.md"), false);
+    reopened.set_preview_mode(PreviewMode::Preview);
+    settle(&mut reopened);
+    assert_eq!(doc_text(&reopened), after);
+    assert!(
+        matches!(reopened.preview.markdown.images.get(&plinth_editor::canonical_path(&new)),Some(ImageSlot::Ready{pixels,..}) if !pixels.is_empty())
+    );
+    assert_eq!(fs::read(&shared).unwrap(), original);
+    fs::remove_dir_all(dir).unwrap();
+}

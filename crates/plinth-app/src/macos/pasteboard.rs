@@ -172,4 +172,4 @@ unsafe fn data_bytes(data: &AnyObject) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

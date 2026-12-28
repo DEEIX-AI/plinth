@@ -107,3 +107,21 @@ fn images_are_read_as_png_and_tiff_is_converted() {
         let _: () = msg_send![&*board, releaseGlobally];
     }
 }
+
+/// 在唯一命名的 AppKit 剪贴板上往返测试数据，不访问 generalPasteboard。
+pub(crate) fn private_round_trip(kind: &str, bytes: &[u8]) -> Vec<u8> {
+    let board = private_board();
+    put(&board, kind, bytes);
+    let ty = ns_string(kind).unwrap();
+    // SAFETY: 私有板由本函数持有，释放之前复制 NSData 的内容。
+    unsafe {
+        let result = if kind == PNG {
+            png_on(&board)
+        } else {
+            let data: *mut AnyObject = msg_send![&*board,dataForType:&*ty];
+            data.as_ref().map(|data| data_bytes(data))
+        };
+        let _: () = msg_send![&*board, releaseGlobally];
+        result.unwrap()
+    }
+}
