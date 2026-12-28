@@ -3,7 +3,7 @@ name: Release · Sync website
 # Release dispatches this on main after verification. Manual retries use the same checks. The
 # website repository builds the browser editor and updates its own files when it receives the
 # event, so this repository holds no write access to the website. Without a dispatch token the
-# run only verifies the release; the website repository also syncs the latest release daily.
+# run only verifies the release; the website repository also syncs the latest release hourly.
 on:
   workflow_dispatch:
     inputs:
@@ -22,7 +22,9 @@ jobs:
   notify:
     name: Notify the website
     if: github.repository == 'DEEIX-AI/plinth' && github.ref_protected && github.ref == 'refs/heads/main'
-    # The dispatch token lives only in this environment, which allows the main branch alone.
+    permissions:
+      contents: read
+      id-token: write
     environment: website
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -52,20 +54,28 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sourceSha}\n`);
           JS
 
+      - name: Request a short-lived dispatch token
+        id: dispatch_token
+        if: github.ref == 'refs/heads/main' && vars.PLINTH_RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ vars.PLINTH_RELEASE_APP_CLIENT_ID }}
+          owner: DEEIX-AI
+          repositories: plinth-website
+          permission-actions: write
+
       - name: Dispatch the website sync
         env:
-          GH_TOKEN: ${{ secrets.PLINTH_SITE_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.dispatch_token.outputs.token }}
           SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           SOURCE_SHA: ${{ steps.resolve.outputs.sha }}
         run: |
           if [[ -z "${GH_TOKEN:-}" || -z "${SITE_REPO:-}" ]]; then
-            echo "::notice::PLINTH_SITE_DISPATCH_TOKEN or PLINTH_SITE_REPO is not set; the website picks up $RELEASE_TAG on its daily sync."
+            echo "::notice::Release App or PLINTH_SITE_REPO is not set; the website picks up $RELEASE_TAG on its hourly sync."
             exit 0
           fi
-          [[ "$SITE_REPO" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || { echo "::error::Set PLINTH_SITE_REPO to owner/repo"; exit 1; }
-          shopt -s nocasematch
-          [[ "$SITE_REPO" != "$GITHUB_REPOSITORY" ]] || { echo "::error::Expected a separate website repository"; exit 1; }
-          gh api --method POST "repos/$SITE_REPO/dispatches" -f event_type=plinth-release \
-            -f "client_payload[tag]=$RELEASE_TAG" -f "client_payload[sha]=$SOURCE_SHA" --silent
+          [[ "$SITE_REPO" == "DEEIX-AI/plinth-website" ]] || { echo "::error::Unexpected website repository"; exit 1; }
+          gh workflow run sync-plinth-release.yml --repo "$SITE_REPO" --ref main \
+            -f "tag=$RELEASE_TAG" -f "expected_sha=$SOURCE_SHA"
           echo "Dispatched plinth-release for \`$RELEASE_TAG\` at \`$SOURCE_SHA\` to \`$SITE_REPO\`." >> "$GITHUB_STEP_SUMMARY"
