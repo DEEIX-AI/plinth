@@ -678,13 +678,8 @@ impl App {
         }
     }
 
-    fn handle_modified_key(
-        &mut self,
-        event: &KeyPress,
-        base: &str,
-        cmd: bool,
-        shift: bool,
-    ) -> bool {
+    fn handle_modified_key(&mut self, event: &KeyPress, base: &str, cmd: bool) -> bool {
+        let shift = self.pointer.modifiers.shift_key();
         if matches!(self.focus, Focus::Settings | Focus::SettingsSearch) {
             if self.settings.modified.previewing() {
                 match event.logical_key {
@@ -793,7 +788,7 @@ impl App {
             self.on_key_search_keys(event, base, cmd);
             return;
         }
-        if self.handle_modified_key(event, base, cmd, shift) {
+        if self.handle_modified_key(event, base, cmd) {
             return;
         }
         if self.focus == Focus::SettingsSearch {
