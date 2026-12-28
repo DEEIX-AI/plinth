@@ -358,3 +358,21 @@ fn task_toggle_preserves_the_visible_divider_target_across_in_place_history() {
         }
     }
 }
+
+#[test]
+fn replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit() {
+    for eol in ["\n", "\r\n"] {
+        let source = "前文\n\n---\n\n后文".replace('\n', eol);
+        for same in [Clipboard("---"), Paste("---"), Commit("---"), Type("---")] {
+            let ops = [UP, same, SEVEN, Undo];
+            let replay = compare("同字替换只收起整线选择", &source, "后文", &ops);
+            assert!(replay.evidence[0].rule_selected());
+            let caret = "前文\n\n---|\n\n后文".replace('\n', eol);
+            for i in [1, 3] {
+                check_state(&replay.states[i], &caret, "收起选择，保留原文");
+                assert!(!replay.evidence[i].rule_selected());
+            }
+            check_state(&replay.states[2], &caret.replace('|', "7|"), "下一字在末尾");
+        }
+    }
+}

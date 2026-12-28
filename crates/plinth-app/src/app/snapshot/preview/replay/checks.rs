@@ -6,6 +6,10 @@ use super::*;
 #[derive(Debug, PartialEq, Eq)]
 enum Kind {
     Input(Vec<&'static str>),
+    Settlement {
+        expected: (u32, u32),
+        actual: (u32, u32),
+    },
     AcrossSchedules(&'static str),
     Rebuild(&'static str),
 }
@@ -424,8 +428,33 @@ fn play(
         evidence.push(app.edit_evidence());
     };
     for (step, action) in actions.iter().enumerate() {
+        // 测试用修订号和两端选择推导应有次数，不能从命令类型猜，
+        // 也不能调用产品里的 change_to 给同一个实现判分。
+        let start = app.markdown_point().expect("编辑开始时应有实时文档");
+        let counts = app.settlements();
         action.apply(&mut app);
         let point = app.markdown_point();
+        let end = point.expect("单篇回放不应离开实时编辑");
+        assert_eq!(start.document, end.document, "单篇回放不能切走文档");
+        let edited = start.revision != end.revision;
+        let moved =
+            !edited && (start.selection != end.selection || start.virtual_tail != end.virtual_tail);
+        let after = app.settlements();
+        let actual = (
+            after.commits - counts.commits,
+            after.movement - counts.movement,
+        );
+        let expected = (u32::from(edited), u32::from(moved));
+        if actual != expected {
+            std::fs::remove_dir_all(dir).unwrap();
+            return Err(Drift {
+                kind: Kind::Settlement { expected, actual },
+                step: Some(step + 1),
+                detail: format!(
+                    "按键 {action:?} 收尾（提交，移动）应有 {expected:?}，实际 {actual:?}，{start:?} → {end:?}"
+                ),
+            });
+        }
         let evidence = app.edit_evidence();
         schedule.refresh(&mut app, step);
         assert_eq!(

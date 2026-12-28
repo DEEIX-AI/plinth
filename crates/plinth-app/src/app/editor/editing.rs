@@ -755,6 +755,7 @@ impl App {
 
         match outcome {
             TypedOutcome::Skip(next_sel) => {
+                let before = self.markdown_point();
                 if let Some(doc) = self.editor.active_mut() {
                     doc.goal_cell = None;
                     doc.collapse_selections();
@@ -762,6 +763,7 @@ impl App {
                 }
                 if live {
                     self.finish_live_edit();
+                    self.finish_markdown_navigation(before);
                 }
                 self.ensure_caret_visible();
                 self.reset_blink();

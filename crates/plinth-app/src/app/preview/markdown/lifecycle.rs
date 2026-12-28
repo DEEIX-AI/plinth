@@ -10,12 +10,17 @@ type Point = EditPoint<DocumentId>;
 /// longer than the gesture, but may only be used in the originating document.
 #[derive(Default)]
 pub(in crate::app) struct Editing {
+    // 只在派发编辑区按键的同步调用内存在。内层命令交出最终落点，
+    // 外层按键完成标记吸附后，才用真正的选择结果结束移动。
+    key_origin: Option<Point>,
     pub(super) heading_draft: Option<HeadingDraft>,
     pub(super) tasks: HistoryMarks<DocumentId, TaskDraft>,
     pub(super) quote_gaps: HistoryMarks<DocumentId, QuoteGap>,
     pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
     pub(super) revisit: super::rule_revisit::Revisit,
     pub(super) trace: super::trace::Trace,
+    #[cfg(test)]
+    pub(super) settlements: super::test_evidence::Settlements,
 }
 
 impl Editing {
@@ -39,6 +44,7 @@ impl Editing {
     }
 
     pub(super) fn leave(&mut self) {
+        self.key_origin = None;
         self.heading_draft = None;
         self.tasks.clear();
         self.quote_gaps.clear();
@@ -76,11 +82,23 @@ impl App {
         ))
     }
 
+    /// 一次按键可能触发只移动选区的编辑计划，也可能回退到普通命令。
+    /// 统一在最外层确认键盘落点。独立的粘贴、输入法和鼠标操作不等下一键。
+    pub(in crate::app) fn with_markdown_key(&mut self, handle: impl FnOnce(&mut Self)) {
+        if self.preview.markdown.editing.key_origin.is_some() {
+            return handle(self);
+        }
+        self.preview.markdown.editing.key_origin = self.markdown_point();
+        handle(self);
+        if let Some(point) = self.preview.markdown.editing.key_origin.take() {
+            self.finish_markdown_key(point);
+        }
+    }
+
     /// 键盘首次扩选或选中单元格时，在同一版原文中保留选取前的位置。
     /// 不读旧帧，也不把按键后才生成的选区套回编辑前的修订号。
-    pub(in crate::app) fn finish_markdown_key(&mut self, before: Option<Point>) {
-        if let Some(point) = before
-            && point.selection.is_empty()
+    fn finish_markdown_key(&mut self, point: Point) {
+        if point.selection.is_empty()
             && self.markdown_live()
             && let Some(doc) = self.editor.active()
             && doc.id == point.document
@@ -97,12 +115,15 @@ impl App {
                 .live
                 .begin_key_selection(doc.id, doc.revision, reveal);
         }
-        self.finish_markdown_navigation(before);
+        self.finish_markdown_navigation(Some(point));
     }
 
     /// Navigation has no text transaction. Seal typing only after a real
     /// crossing, without updating the saved version or adding an undo entry.
     pub(in crate::app) fn finish_markdown_navigation(&mut self, before: Option<Point>) {
+        if self.preview.markdown.editing.key_origin.is_some() {
+            return;
+        }
         let Some(before) = before else { return };
         let Some(now) = self.markdown_point() else {
             return;
@@ -128,6 +149,10 @@ impl App {
                 }
             }
             Change::Unchanged | Change::Content | Change::SwitchDocument => return,
+        }
+        #[cfg(test)]
+        {
+            self.preview.markdown.editing.settlements.movement += 1;
         }
         self.preview.markdown.session.live.leave_boundary(before);
         self.preview.markdown.session.live.note_input(now.document);
@@ -236,10 +261,21 @@ impl App {
         let Some(now) = self.markdown_point() else {
             return;
         };
-        if now.document != before.point.document || now.revision == before.point.revision {
+        if now.document != before.point.document {
+            return;
+        }
+        if now.revision == before.point.revision {
+            // 替换成完全相同的内容也可能收起选区。这里没有新的撤销记录。
+            if now != before.point {
+                self.finish_markdown_navigation(Some(before.point));
+            }
             return;
         }
         self.preview.markdown.session.live.note_input(now.document);
+        #[cfg(test)]
+        {
+            self.preview.markdown.editing.settlements.commits += 1;
+        }
         self.preview.markdown.preview_follow = Some(super::PreviewFollow {
             document: now.document,
             revision: now.revision,

@@ -4,8 +4,17 @@ use super::{App, live_edit::QuoteGap, task_draft::TaskDraft};
 use plinth_richtext::commands::ParagraphRetraction;
 use std::ops::Range;
 
+/// 分别统计确实进入收尾的提交和移动。被拒绝的操作、守卫提前返回、
+/// 一个计划里面的多笔底层事务都不会额外计数。仅测试构建持有。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::app) struct Settlements {
+    pub(in crate::app) commits: u32,
+    pub(in crate::app) movement: u32,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::app) struct EditEvidence {
+    settlements: Settlements,
     revision: u64,
     history: u64,
     redo_origin: Option<plinth_core::Selection>,
@@ -49,12 +58,17 @@ impl EditEvidence {
 }
 
 impl App {
+    pub(in crate::app) fn settlements(&self) -> Settlements {
+        self.preview.markdown.editing.settlements
+    }
+
     pub(in crate::app) fn edit_evidence(&self) -> EditEvidence {
         let doc = self.editor.active().expect("回放需要活动文档");
         let md = &self.preview.markdown;
         let live = &md.session.live;
         let history = doc.history.version();
         EditEvidence {
+            settlements: self.settlements(),
             revision: doc.revision,
             history,
             redo_origin: doc.history.redo_origin(),

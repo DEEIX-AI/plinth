@@ -594,7 +594,11 @@ fn task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings() {
                 std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
                 "- 【 】"
             );
+            let before = app.settlements();
             Character(" ", KeyCode::Space).apply(&mut app);
+            let after = app.settlements();
+            assert_eq!(after.commits, before.commits + 1);
+            assert_eq!(after.movement, before.movement);
             if shortcuts {
                 task_frame(&mut app, "- [ ] |", "", &[false]);
                 Key(NamedKey::Backspace).apply(&mut app);

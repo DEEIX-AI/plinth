@@ -46,7 +46,8 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-    A[蓝色整线选中] -->|文字或粘贴| B[替换为正文]
+    A[蓝色整线选中] -->|不同文字或粘贴| B[替换为正文]
+    A -->|粘贴完全相同的标记| F[只收起选区，光标在末尾]
     A -->|回车| C[保留横线并在下方起段]
     A -->|退格或删除| D[清掉标记并保留原换行]
     A -->|复制或剪切失败| A
@@ -65,6 +66,7 @@ flowchart TD
 | 中文预编辑、取消、重新输入并提交 | 候选框有落点，上屏只写一次 | `divider_ime_paints_the_candidate_anchor_and_commits_once` |
 | 复制，模拟写剪贴板失败后再剪切 | 未写成功前不删字，不含行尾换行 | `divider_copy_cut_and_failure_use_the_same_verified_marker_range` |
 | 手动拖选恰好三个短横线 | 普通文本选区仍按文本处理 | `rule_revisit_manual_selection_and_other_documents_are_not_objects` |
+| 整线选中，粘贴或输入同样三个短横线，再打 7 | 原样替换只结束一次移动。7 加在末尾，撤销 7 后仍是行尾的文字光标 | `replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit` |
 
 ## TASK 一个空框，三种来历
 
@@ -93,7 +95,7 @@ stateDiagram-v2
 | `-·[·]` 原样打开，或用任务命令创建 | 已能看见空框，不依赖再次打空格 | `task_opened_or_created_by_command_is_already_confirmed` |
 | 新确认和已有的空任务，分别离开、回来、退格 | 新任务留下列表前缀，已有任务样本回空行 | `d03_new_and_existing_tasks_have_different_revisit_backspace_targets` |
 | 在嵌套项里撤销，组字取消并保存，再重做 | 待确认和已确认能分别恢复 | `d07_nested_pending_after_undo_survives_cancel_save_and_redo` |
-| 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
+| 关闭或打开中文配对和简写，试全角符号 | 配对与转换分别由设置决定。按一次空格只结算一次，转换仍能单独撤销 | `task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings` |
 | 在普通项粘贴方括号并按空格，撤销、重做、下移 | 回放区分待确认、已确认及当前能否一键退回普通项。同文重开没有这段经历 | `replay_distinguishes_a_pending_task_from_its_confirmation_and_redo` |
 
 ## CHECK 点击一个任务框时光标还在别处

@@ -107,9 +107,7 @@ impl App {
             }
         }
         let relayout = doc.text().line_count() != lines;
-        if changed {
-            self.after_markdown_commit(before);
-        }
+        self.after_markdown_commit(before);
         if relayout {
             self.relayout();
         }
