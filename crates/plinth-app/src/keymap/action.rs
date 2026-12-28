@@ -1003,7 +1003,12 @@ impl Action {
             && (self.module() == Some(Module::Terminal)
                 || matches!(
                     self,
-                    Action::EnableTerminal
+                    Action::ImportAuto
+                        | Action::ImportNotion
+                        | Action::ImportFeishu
+                        | Action::ImportDocx
+                        | Action::ImportMarkdownFolder
+                        | Action::EnableTerminal
                         | Action::UploadLocalImages
                         | Action::ShowImageUploadResult
                 ))
@@ -1015,15 +1020,7 @@ impl Action {
         }
         !matches!(
             self,
-            Action::ImportAuto
-                | Action::ImportNotion
-                | Action::ImportFeishu
-                | Action::ImportDocx
-                | Action::ImportMarkdownFolder
-                | Action::ExportDocx
-                | Action::ExportEpub
-                | Action::ExportLatex
-                | Action::ExportRtf
+            Action::ExportDocx | Action::ExportEpub | Action::ExportLatex | Action::ExportRtf
         )
     }
 

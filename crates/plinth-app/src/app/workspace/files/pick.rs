@@ -120,6 +120,7 @@ impl App {
             DesktopPick::ExportPath(format, source_path) => {
                 self.finish_export_path(format, source_path, path);
             }
+            DesktopPick::ImportTarget(request) => self.change_import_target(*request, path),
             DesktopPick::Import(format) => {
                 self.finish_import(format, path);
             }

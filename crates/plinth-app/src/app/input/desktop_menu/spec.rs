@@ -329,7 +329,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         MoveFile.into(),
         DeleteFile.into(),
         Divider,
-        #[cfg(feature = "experimental-modules")]
+        #[cfg(not(target_arch = "wasm32"))]
         DesktopEntry::Group(
             || t!("menu-import-group"),
             None,
