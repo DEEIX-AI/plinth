@@ -375,3 +375,49 @@ fn consistency_delete_skips_the_folder_containing_a_new_draft() {
         "draft prior"
     );
 }
+
+#[test]
+fn polish_delete_stays_with_siblings_then_parent() {
+    let dir = sample_folder("delete-siblings");
+    std::fs::create_dir(dir.join("drafts")).unwrap();
+    for name in ["A.md", "B.md", "C.md"] {
+        std::fs::write(dir.join("drafts").join(name), "note").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    app.trash = delete_for_test;
+    app.config.confirm_delete = Some(false);
+    paint(&mut app);
+    let row = row_of(&app, "drafts");
+    click_row_with(&mut app, row, ModifiersState::empty());
+    let row = row_of(&app, "B.md");
+    app.editor.workspace.as_mut().unwrap().select(Some(row));
+    app.focus = Focus::Tree;
+    for name in ["C.md", "A.md", "drafts"] {
+        app.run_action(crate::keymap::Action::DeleteFile);
+        assert_eq!(selected_names(&app), [name]);
+        assert_eq!(app.focus, Focus::Tree);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn polish_confirmed_workspace_trash_preserves_a_new_selection() {
+    use winit::keyboard::{Key, NamedKey};
+    let dir = sample_folder("delete-focus-change");
+    let mut app = app_with(&dir, false);
+    app.config.confirm_delete = Some(true);
+    app.config.trash_destination = Some(plinth_config::TrashDestination::WorkspaceTrash);
+    let root = app.editor.root().unwrap().to_owned();
+    let first = row_of(&app, "a.txt");
+    let other = row_of(&app, "src");
+    app.focus = Focus::Tree;
+    app.editor.workspace.as_mut().unwrap().select(Some(first));
+    app.ask_delete(&root.join("a.txt"));
+    app.editor.workspace.as_mut().unwrap().select(Some(other));
+    app.focus = Focus::Editor;
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(root.join(".trash/a.txt").is_file());
+    assert_eq!(selected_names(&app), ["src"]);
+    assert_eq!(app.focus, Focus::Editor);
+    std::fs::remove_dir_all(dir).unwrap();
+}

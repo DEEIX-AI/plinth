@@ -13,6 +13,8 @@ pub enum PreviewAction {
     OpenNoteEmbed(Arc<str>),
     /// Open the backing `.base` file for an embedded Base view.
     BaseOpen(Arc<str>),
+    /// Let the user choose the workspace for a standalone note.
+    BaseOpenWorkspace,
     /// Switch the active view tab on an embedded Base block.
     BaseSwitchView {
         /// Identifier of the embedded Base block.

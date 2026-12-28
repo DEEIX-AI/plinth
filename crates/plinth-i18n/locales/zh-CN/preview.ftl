@@ -244,6 +244,9 @@ base-view-list = 紧凑列表视图
 base-view-duplicate = 复制此视图
 base-view-delete = 删除此视图
 base-embed-open = 打开
+base-embed-no-workspace = 尚未打开工作区
+base-embed-open-workspace = 打开工作区
+base-embed-view-missing = 找不到视图“{ $view }”
 base-embed-not-found = 找不到引用的数据库文件
 base-embed-more = 其余 { $count } 项未展开
 

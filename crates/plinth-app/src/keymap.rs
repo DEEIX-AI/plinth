@@ -563,13 +563,6 @@ impl Group {
         Group::Terminal,
     ];
 
-    /// 组名是否已说明生效区域。
-    ///
-    /// 组名已说明生效区域时，组内命令不再标注生效范围。
-    fn implies_scope(self) -> bool {
-        matches!(self, Group::Writing | Group::Edit | Group::Terminal)
-    }
-
     /// 返回分组的标题。
     pub fn title(self) -> &'static str {
         match self {

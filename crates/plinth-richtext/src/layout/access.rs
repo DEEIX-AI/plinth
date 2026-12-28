@@ -182,14 +182,29 @@ impl Laid {
         // 光标两侧至少留出的距离（逻辑像素），与单元格的内边距相近。
         let margin = (self.key.base * 0.8125).round();
         let now = self.hscroll_of(block, s);
-        let next = if x < rect.x + margin {
-            now - (rect.x + margin - x)
-        } else if x > rect.right() - margin {
-            now + (x - (rect.right() - margin))
-        } else {
+        // Use the unscrolled grid even when the caret is outside the clip.
+        let cell = super::query::table_cell(
+            &self.blocks,
+            &self.tops,
+            block..block + 1,
+            x + now,
+            y + self.tops[block],
+            &|_, _| (0.0, None),
+        );
+        let delta = table_reveal_delta(
+            rect,
+            cell.map(|(_, mut cell)| {
+                cell.x -= now;
+                cell
+            }),
+            x,
+            margin,
+        );
+        if delta == 0.0 {
             return;
-        };
-        self.hscroll.insert((block, s), next.clamp(0.0, max));
+        }
+        self.hscroll
+            .insert((block, s), (now + delta).clamp(0.0, max));
         // 光标位置按滚动位置算过，滚动后重新计算。
         self.caret.set(None);
     }
@@ -404,5 +419,29 @@ impl Laid {
             y,
             &|block, item| self.shift(block, item),
         )
+    }
+}
+
+// All positions are relative to the visible strip after horizontal scrolling.
+fn table_reveal_delta(strip: Rect, cell: Option<Rect>, caret: f32, margin: f32) -> f32 {
+    let margin = margin.min(strip.w * 0.5);
+    let (left, right) = cell
+        .filter(|cell| cell.w <= strip.w)
+        .map_or((caret - margin, caret + margin), |cell| {
+            (cell.x, cell.right())
+        });
+    (left - strip.x).min(0.0) + (right - strip.right()).max(0.0)
+}
+
+#[test]
+fn polish_table_reveal_tracks_only_the_caret_in_an_oversized_cell() {
+    let strip = Rect::new(15., 0., 300., 24.);
+    let wide = Some(Rect::new(-115., 0., 660., 24.));
+    for (x, expected) in [(200., 0.), (15., -10.), (318., 13.)] {
+        assert_eq!(table_reveal_delta(strip, wide, x, 10.), expected);
+    }
+    for (x, expected) in [(15., 0.), (215., 0.), (2., -13.), (235., 20.)] {
+        let cell = Some(Rect::new(x, 0., 100., 24.));
+        assert_eq!(table_reveal_delta(strip, cell, x + 50., 10.), expected);
     }
 }

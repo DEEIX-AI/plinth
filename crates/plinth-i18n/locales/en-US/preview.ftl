@@ -244,6 +244,9 @@ base-view-list = List view
 base-view-duplicate = Duplicate view
 base-view-delete = Delete view
 base-embed-open = Open
+base-embed-no-workspace = No workspace open
+base-embed-open-workspace = Open workspace
+base-embed-view-missing = View “{ $view }” not found
 base-embed-not-found = Referenced Base file was not found
 base-embed-more = +{ $count } more notes
 

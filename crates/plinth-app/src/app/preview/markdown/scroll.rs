@@ -119,6 +119,7 @@ impl MarkdownPreview {
     }
 
     /// 锚点 `anchor` 在内容里的高度。
+    #[cfg(test)]
     pub(crate) fn anchor_top(&self, anchor: &str) -> Option<f32> {
         let anchor = percent_decode(anchor).to_lowercase();
         self.session.layout.as_ref()?.anchor_top(&anchor)
@@ -189,8 +190,11 @@ impl App {
             self.preview.markdown.pending_anchor = Some((id, anchor));
             return;
         }
-        match self.preview.markdown.anchor_top(&anchor) {
-            Some(y) => self.scroll_markdown_to(y),
+        match self.preview.markdown.anchor_box(&anchor) {
+            Some(bounds) => {
+                self.scroll_markdown_to(bounds.0);
+                self.mark_anchor(bounds);
+            }
             None => self.flash(t!("preview-markdown-heading-not-found")),
         }
     }
@@ -349,6 +353,14 @@ impl App {
         self.scroll_markdown_to(y);
     }
 
+    fn mark_anchor(&mut self, bounds: (f32, f32)) {
+        // Landing feedback also works without a scroll animation.
+        self.preview.markdown.anchor_flash = Some((
+            bounds,
+            crate::app::animation::Clock::new(crate::app::animation::TOC_FLASH),
+        ));
+    }
+
     /// 跳转到预览中的锚点 `anchor`（标题、脚注、脚注引用）；找不到时提示。
     ///
     /// 标题滚动到预览顶部。脚注和脚注引用滚动到预览上部三分之一处，上方保留一段上下文，并像
@@ -365,6 +377,7 @@ impl App {
             self.flash(t!("preview-markdown-heading-not-found"));
             return;
         };
+        self.mark_anchor((top, height));
         let lower = anchor.to_lowercase();
         if !(lower.starts_with("fn-") || lower.starts_with("fnref-")) {
             // 书中不用过渡：过渡中的滚动会被当成用户滚动，不再对齐。
@@ -385,8 +398,6 @@ impl App {
             ScrollTarget::Markdown,
             top - self.preview.markdown.area.h / 3.0,
         );
-        let clock = self.clock(crate::app::animation::TOC_FLASH);
-        self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
 
     /// 固定本帧的绘制与命中坐标。补排或跳转尚未完成时保留逻辑目标。

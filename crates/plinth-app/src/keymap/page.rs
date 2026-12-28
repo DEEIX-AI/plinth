@@ -66,9 +66,6 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                         display_keys: Vec::new(),
                     });
                 }
-                if mine.len() == 1 && group.implies_scope() {
-                    mine[0].when = When::Global;
-                }
                 rows.extend(mine);
             }
             (group, rows)
