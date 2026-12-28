@@ -2,14 +2,16 @@
 
 use super::ImeState;
 use crate::app::{App, Focus, editor::edit_point};
+use plinth_core::Selection;
 use plinth_editor::{Document, DocumentId};
 use plinth_richtext::lifecycle::EditPoint;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::Ime;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(super) enum Target {
-    Document(EditPoint<DocumentId>),
+    // 只记录位置。主光标不变也可能增加、移除或调换副选区。
+    Document(EditPoint<DocumentId>, Box<[Selection]>),
     // 同一焦点也可能先后指向不同输入框，例如链接的标题与地址。
     Field(Focus, u64),
     Other(Focus),
@@ -18,13 +20,25 @@ pub(super) enum Target {
     Cancelled,
 }
 
+impl Target {
+    fn document(doc: &Document, virtual_tail: bool) -> Self {
+        Self::Document(edit_point(doc, virtual_tail), doc.extra_selections().into())
+    }
+
+    fn matches_document(&self, doc: &Document, virtual_tail: bool) -> bool {
+        matches!(self, Self::Document(point, extra)
+            if *point == edit_point(doc, virtual_tail) && extra.as_ref() == doc.extra_selections())
+    }
+}
+
 impl ImeState {
     /// 测试只对照提交归属，不保存候选文字或活动文档编号。
     /// None 表示没有待核对的提交，Some(false) 表示当前文档落点不可接收。
     #[cfg(test)]
     pub(in crate::app) fn pending_for(&self, doc: &Document, virtual_tail: bool) -> Option<bool> {
         self.composition
-            .map(|owner| owner == Target::Document(edit_point(doc, virtual_tail)))
+            .as_ref()
+            .map(|owner| owner.matches_document(doc, virtual_tail))
     }
 
     fn clear_display(&mut self) {
@@ -40,28 +54,51 @@ impl ImeState {
         doc: &mut Document,
         tidy: impl FnOnce(&mut Document) -> bool,
     ) {
-        let active = match &mut self.composition {
-            Some(Target::Document(at)) if *at == edit_point(doc, at.virtual_tail) => Some(at),
+        let active = match &self.composition {
+            Some(owner @ Target::Document(at, _))
+                if owner.matches_document(doc, at.virtual_tail) =>
+            {
+                Some(at.virtual_tail)
+            }
             _ => None,
         };
         if tidy(doc)
-            && let Some(at) = active
+            && let Some(virtual_tail) = active
         {
-            *at = edit_point(doc, at.virtual_tail);
+            self.composition = Some(Target::document(doc, virtual_tail));
         }
     }
 }
 
 impl App {
+    fn ime_document(&self) -> Option<&Document> {
+        if self.focus != Focus::Editor
+            || self.has_seamless_popover()
+            || self.popup().is_some_and(|p| p.filterable())
+        {
+            return None;
+        }
+        self.editor.active()
+    }
+
+    fn still_composing_here(&self, owner: &Target) -> bool {
+        self.ime_document()
+            .is_some_and(|doc| owner.matches_document(doc, self.virtual_tail_active()))
+    }
+
+    fn accepts_commit(&mut self, owner: &Target) -> bool {
+        match owner {
+            Target::Document(..) => self.still_composing_here(owner),
+            _ => *owner == self.ime_target(),
+        }
+    }
+
     fn ime_target(&mut self) -> Target {
+        if let Some(doc) = self.ime_document() {
+            return Target::document(doc, self.virtual_tail_active());
+        }
         if self.popup().is_some_and(|p| p.filterable()) {
             return Target::Menu;
-        }
-        if self.focus == Focus::Editor
-            && !self.has_seamless_popover()
-            && let Some(doc) = self.editor.active()
-        {
-            return Target::Document(edit_point(doc, self.virtual_tail_active()));
         }
         let focus = self.focus;
         if let Some(field) = self.focused_field()
@@ -81,7 +118,7 @@ impl App {
             Target::Field(focus, next)
         } else {
             let target = self.ime_target();
-            if let Target::Document(point) = target
+            if let Target::Document(point, _) = &target
                 && !point.selection.is_empty()
                 && self.markdown_live()
             {
@@ -116,7 +153,7 @@ impl App {
             }
             Ime::Commit(_) => {
                 if let Some(start) = self.ime.composition.take()
-                    && start != self.ime_target()
+                    && !self.accepts_commit(&start)
                 {
                     self.ime.clear_display();
                     self.request_redraw();
@@ -188,10 +225,10 @@ impl App {
     /// 光标、选区或焦点一旦离开过组字的目标，稍后即使回到同一处，
     /// 也不能用相等的原文坐标恢复旧候选。只检查一次操作的最终落点。
     pub(in crate::app) fn discard_displaced_composition(&mut self) {
-        let Some(owner @ Target::Document(_)) = self.ime.composition else {
+        let Some(owner @ Target::Document(..)) = &self.ime.composition else {
             return;
         };
-        if owner == self.ime_target() {
+        if self.still_composing_here(owner) {
             return;
         }
         if self.ime.preedit.is_empty() {
@@ -212,7 +249,7 @@ impl App {
     pub(in crate::app) fn cancel_document_composition(&mut self) {
         if matches!(
             self.ime.composition,
-            Some(Target::Document(_) | Target::Field(Focus::Editor, _))
+            Some(Target::Document(..) | Target::Field(Focus::Editor, _))
         ) {
             self.ime.clear_display();
             self.ime.composition = Some(Target::Cancelled);

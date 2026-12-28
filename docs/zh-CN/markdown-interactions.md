@@ -694,7 +694,7 @@ flowchart TD
 
 ## IME 拼音、候选字与真正写入
 
-预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。如果一直停在原选区，仍可以接收上屏。即使只离开一个字再回来，原候选也已失效。换笔记、切源码、在查找框与正文间换焦点也要检查归属。保存时编辑器自己整理行尾，组字可随这次整理映射到新落点。
+预编辑是输入法正在组织的内容。光标要有可见位置，但候选字尚未写入原文。部分平台会先送一次空预编辑，再送上屏事件，所以看到清空不能假定下一步一定取消。如果一直停在原选区，仍可以接收上屏。即使只离开一个字再回来，原候选也已失效。换笔记、切源码、在查找框与正文间换焦点也要检查归属。多个光标一起编辑时，每一处选区都是输入目标的一部分。只去掉副光标，或者改一个副选区的端点，都会结束旧候选。保存时编辑器自己整理行尾，组字可随这次整理映射到新落点。
 
 ```mermaid
 stateDiagram-v2
@@ -707,10 +707,11 @@ stateDiagram-v2
     Compose --> Compose : 修改候选
     Compose --> Cleared : 收到空预编辑
     Cleared --> Cleared : 按键没有挪动落点
+    Compose --> Compose : 保存整理安全映射全部选区
     Cleared --> Base : 重启输入法
     Cleared --> Written : 一直留在原处且收到上屏
     Compose --> Written : 直接上屏
-    Compose --> Next : 改换目标
+    Compose --> Next : 主副选区任一处改换目标
     Cleared --> Next : 上屏前改换目标
     Next --> Next : 回到原位仍失效
     Next --> Base : 丢弃一次迟到提交或重启
@@ -744,6 +745,11 @@ stateDiagram-v2
 | 查找跳到下一处匹配再回来 | 两种视图都保留原文和选区，只有新一轮组字可以替换 | `a_match_revisited_by_find_does_not_own_its_previous_candidate` |
 | 组字和上屏后的字面文本相同 | 复用排版时保留组字标记，普通文字不能继承候选状态 | `reusing_a_paragraph_distinguishes_composition_from_identical_literal_text` |
 | 拆开代码围栏，粘贴标题后连续组字 | 相邻的拼音只排一次，缓存重排后候选位置不动 | `a_draft_after_splitting_a_fence_places_the_same_preedit_on_a_cache_hit` |
+| 组字中只删副光标，或清空候选显示后再删 | 原来的“拼”不落在剩余光标处。新输入仍能写进去 | `changing_only_secondary_cursors_rejects_the_old_composition` |
+| 副光标数量没变，将其中一处改成反向选区 | 旧提交不替换文字，新提交按新的所有选区处理 | `changing_one_range_with_the_same_number_of_cursors_cannot_take_a_commit` |
+| 移除副光标又用光标撤销恢复 | 即使全部落点与开始时相同，迟到的字也不出现 | `toggling_a_secondary_caret_off_and_back_does_not_restore_a_candidate` |
+| 保持两个光标，输入拼音、清空候选、上屏、撤销 | 两个光标各写一个字，一次撤销恢复两处原文和两个位置 | `unchanged_secondary_cursors_receive_one_commit_and_undo_together` |
+| 组字中保存，整理行尾把后一光标向前移动 | 由保存映射全部位置，继续接受刚才的候选 | `explicit_save_can_map_all_composing_carets_past_trimmed_whitespace` |
 
 ## POPOVER 在链接和公式编辑框里输入中文
 

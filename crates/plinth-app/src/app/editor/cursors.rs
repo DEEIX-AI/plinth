@@ -221,6 +221,7 @@ impl App {
 
     /// 选区变化后滚动到主光标，并使光标重新开始闪烁。
     fn cursors_changed(&mut self) {
+        self.discard_displaced_composition();
         self.tell_cursors_capped();
         self.ensure_caret_visible();
         self.reset_blink();
