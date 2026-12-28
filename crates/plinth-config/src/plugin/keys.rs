@@ -16,8 +16,14 @@ pub const ROOT_FIELDS: &[&str] = &[
 ];
 
 /// `contributes` 的键，出现其他键时报告问题。
-pub const CONTRIBUTION_FIELDS: &[&str] =
-    &["themes", "styleOverlays", "iconThemes", "localizations"];
+pub const CONTRIBUTION_FIELDS: &[&str] = &[
+    "themes",
+    "styleOverlays",
+    "iconThemes",
+    "templates",
+    "panels",
+    "localizations",
+];
 
 /// `platforms` 中的系统名称。
 pub const PLATFORM_NAMES: &[&str] = &["macos", "linux", "windows"];

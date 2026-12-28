@@ -1384,18 +1384,35 @@ impl App {
                 self.set_sidebar(false);
                 self.panels.sidebar.focus_hidden = true;
             }
+            self.close_right_sidebar_sheet();
+            if self.panels.right_sidebar.visible || self.panels.right_sidebar.auto_hidden {
+                self.set_right_sidebar(false);
+                self.panels.right_sidebar.focus_hidden = true;
+            }
             if matches!(
                 self.focus,
                 Focus::Tree | Focus::Outline | Focus::GlobalQuery
             ) {
                 self.focus = Focus::Editor;
             }
-        } else if self.panels.sidebar.focus_hidden {
-            self.panels.sidebar.focus_hidden = false;
-            if self.layout.window.w == 0.0 || self.layout.window.w >= SIDEBAR_AUTO_HIDE_WIDTH {
-                self.set_sidebar(true);
-            } else {
-                self.panels.sidebar.auto_hidden = true;
+        } else {
+            if self.panels.sidebar.focus_hidden {
+                self.panels.sidebar.focus_hidden = false;
+                if self.layout.window.w == 0.0 || self.layout.window.w >= SIDEBAR_AUTO_HIDE_WIDTH {
+                    self.set_sidebar(true);
+                } else {
+                    self.panels.sidebar.auto_hidden = true;
+                }
+            }
+            if self.panels.right_sidebar.focus_hidden {
+                self.panels.right_sidebar.focus_hidden = false;
+                if self.layout.window.w == 0.0
+                    || self.layout.window.w >= RIGHT_SIDEBAR_AUTO_HIDE_WIDTH
+                {
+                    self.set_right_sidebar(true);
+                } else {
+                    self.panels.right_sidebar.auto_hidden = true;
+                }
             }
         }
     }

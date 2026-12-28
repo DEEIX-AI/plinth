@@ -113,6 +113,7 @@ case "$phase" in
     cargo xtask app --target "$target" --no-build
     mkdir -p "$bundle/macos"
     mv "$bundle/plinth.app" "$app"
+    node release/common/check-plugin-payload.mjs "$app"
     if [[ "$mode" == apple ]]; then
       sign_apple_app
     fi
@@ -137,6 +138,7 @@ case "$phase" in
   dmg)
     [[ -d "$app" ]] || fail "missing $app"
     mkdir -p "$bundle/dmg"
+    node release/common/check-plugin-payload.mjs "$app"
     cargo xtask dmg --app "$app" --output "$dmg"
     ;;
   sign-dmg)

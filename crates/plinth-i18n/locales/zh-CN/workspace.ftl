@@ -264,6 +264,8 @@ workspace-conflict-modified = 「{ $name }」已被其他程序修改
 
 workspace-tip-expand = 展开
 workspace-tip-collapse = 收起
+workspace-tip-right-sidebar-show = 展开右侧边栏
+workspace-tip-right-sidebar-hide = 收起右侧边栏
 workspace-tip-collapse-all = 全部收起
 workspace-tip-expand-all = 全部展开
 workspace-tip-files = 文件
@@ -633,6 +635,8 @@ workspace-template-no-workspace = 请先打开一个工作区目录以使用模�
 workspace-template-scan-failed = 无法读取模板目录：{ $error }
 workspace-template-read-failed = 无法读取模板：{ $error }
 workspace-template-merge-failed = 无法合并 YAML 属性，请检查笔记和模板的属性头。未插入任何内容。
+workspace-template-no-change = 模板没有可插入的正文或新的文档属性，笔记未更改。
+workspace-template-invalid-position = 请将光标放在正文或单个表格单元格中再插入模板。
 workspace-template-create-failed = 从模板创建笔记失败：{ $error }
 workspace-template-saved = 已保存模板至 { $path }
 workspace-template-save-failed = 保存模板失败：{ $error }

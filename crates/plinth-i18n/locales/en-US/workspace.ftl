@@ -336,6 +336,8 @@ workspace-conflict-modified = “{ $name }” was changed by another app
 
 workspace-tip-expand = Expand
 workspace-tip-collapse = Collapse
+workspace-tip-right-sidebar-show = Show Right Sidebar
+workspace-tip-right-sidebar-hide = Hide Right Sidebar
 workspace-tip-collapse-all = Collapse All
 workspace-tip-expand-all = Expand All
 workspace-tip-files = Files
@@ -750,6 +752,8 @@ workspace-template-no-workspace = Open a workspace folder to use templates.
 workspace-template-scan-failed = Could not read templates folder: { $error }
 workspace-template-read-failed = Could not read template: { $error }
 workspace-template-merge-failed = Could not merge the YAML properties. Check the note and template. Nothing was inserted.
+workspace-template-no-change = The template has no text or new properties to insert. The note is unchanged.
+workspace-template-invalid-position = Place the cursor in the note body or a single table cell before inserting a template.
 workspace-template-create-failed = Could not create note from template: { $error }
 workspace-template-saved = Saved template to { $path }
 workspace-template-save-failed = Could not save template: { $error }

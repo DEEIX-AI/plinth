@@ -50,6 +50,16 @@ accent = "#0969da"
     app.sync_extensions();
     assert!(!app.extensions.entries[0].is_valid());
     assert!(app.extensions.themes.is_empty());
+    app.toggle_extension(0);
+    assert!(
+        !app.extensions
+            .state
+            .is_enabled(&app.extensions.entries[0].id)
+    );
+    fs::write(folder.join("plugin.json"), source).unwrap();
+    app.sync_extensions();
+    assert!(app.extensions.entries[0].is_valid());
+    assert!(!app.extensions.entries[0].enabled);
     app.set_experimental_extensions(false);
     assert!(app.extensions.entries.is_empty());
 }
@@ -119,11 +129,22 @@ fn desktop_resource_entry_allows_manual_archives_but_rejects_command_and_snippet
     let source = sample_folder("resources-manual-source").join("package");
     fs::create_dir_all(&source).unwrap();
     fs::write(source.join("plugin.json"), FORMAT).unwrap();
-    app.prepare_local_plugin(None, source.clone());
+    app.prepare_local_plugin(None, source);
     assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 1);
     app.alert_key(&Key::Named(NamedKey::Escape), false);
     assert!(!root.join("test.words").exists());
 
+    let archive = icon_archive();
+    app.prepare_local_plugin(None, archive);
+    assert!(!root.join("example.icons").exists());
+    approve(&mut app);
+    assert!(root.join("example.icons").join("icons.json").is_file());
+    assert!(app.extensions.entries[0].enabled);
+}
+
+fn icon_archive() -> std::path::PathBuf {
+    let source = sample_folder("plugin-icons").join("package");
+    fs::create_dir_all(&source).unwrap();
     fs::write(
         source.join("plugin.json"),
         r#"{
@@ -144,10 +165,99 @@ fn desktop_resource_entry_allows_manual_archives_but_rejects_command_and_snippet
     .unwrap();
     let archive = source.with_extension("zip");
     fs::write(&archive, plinth_plugin::pack(&source).unwrap()).unwrap();
-    app.prepare_local_plugin(None, archive);
-    assert!(!root.join("example.icons").exists());
-    approve(&mut app);
-    assert!(root.join("example.icons").join("icons.json").is_file());
+    archive
+}
+
+#[test]
+fn plugin_update_and_reinstall_keep_the_disabled_preference() {
+    use plinth_plugin::Change;
+    let (mut app, root) = super::store_tests::manager("plugin-reinstall");
+    let archive = icon_archive();
+    let id = "example.icons";
+    app.apply_plugin_change(Change::stage(&root, &archive, None).unwrap());
+    assert!(app.extensions.entries[0].enabled);
+    app.toggle_extension(0);
+    let state = plinth_config::files::extensions_state_path().unwrap();
+    let disabled = fs::read(&state).unwrap();
+    app.apply_plugin_change(Change::stage(&root, &archive, Some(id)).unwrap());
+    assert!(!app.extensions.entries[0].enabled);
+    app.apply_plugin_change(Change::removal(&root, id).unwrap());
+    app.apply_plugin_change(Change::stage(&root, &archive, None).unwrap());
+    assert!(!app.extensions.entries[0].enabled);
+    assert_eq!(fs::read(&state).unwrap(), disabled);
+}
+
+#[test]
+fn plugin_install_reports_when_enabling_fails_without_changing_the_state() {
+    use plinth_plugin::Change;
+    let (mut app, root) = super::store_tests::manager("plugin-enable-failed");
+    let archive = icon_archive();
+    let state = plinth_config::files::extensions_state_path().unwrap();
+    let id = "example.icons";
+    for original in [r#"{"enabled":{"other.pack":false}}"#, "invalid"] {
+        fs::write(&state, original).unwrap();
+        let _lock = (original != "invalid").then(|| {
+            plinth_config::WorkspaceLayout::acquire_lock_at(&state.with_extension("json.lock"))
+                .unwrap()
+        });
+        app.apply_plugin_change(Change::stage(&root, &archive, None).unwrap());
+        assert!(!app.plugin_transfer_active());
+        assert!(root.join(id).join("icons.json").is_file());
+        assert_eq!(fs::read_to_string(&state).unwrap(), original);
+        assert!(app.extensions.icon_packs.is_empty());
+        assert_eq!(app.notice.kind, crate::app::NoticeKind::Error);
+        assert!(app.notice.text.as_deref().unwrap().contains(id));
+        plinth_plugin::remove(id, &root).unwrap();
+    }
+}
+
+#[test]
+fn plugin_install_completion_rejects_same_version_replacement() {
+    let (mut app, root) = super::store_tests::manager("replaced-before-callback");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_runs.defer_completion = Some(tx);
+    let archive = icon_archive();
+    app.apply_plugin_change(plinth_plugin::Change::stage(&root, &archive, None).unwrap());
+    plinth_plugin::remove("example.icons", &root).unwrap();
+    plinth_plugin::install(&archive, &root).unwrap();
+    app.handle_event(rx.try_recv().unwrap());
+    assert!(app.extensions.entries[0].is_valid());
+    assert!(!app.extensions.entries[0].enabled);
+    let path = plinth_config::files::extensions_state_path().unwrap();
+    assert!(
+        !plinth_plugin::state::read_state(&path)
+            .unwrap()
+            .enabled
+            .contains_key("example.icons")
+    );
+}
+
+#[test]
+fn plugin_install_completion_cannot_enable_an_already_removed_package() {
+    let (mut app, root) = super::store_tests::manager("plugin-removed-mid-install");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_runs.defer_completion = Some(tx);
+    app.apply_plugin_change(plinth_plugin::Change::stage(&root, &icon_archive(), None).unwrap());
+    plinth_plugin::remove("example.icons", &root).unwrap();
+    app.handle_event(rx.try_recv().unwrap());
+    assert!(!app.plugin_transfer_active());
+    assert!(app.extensions.entries.is_empty());
+    let path = plinth_config::files::extensions_state_path().unwrap();
+    let state = plinth_plugin::state::read_state(&path).unwrap();
+    assert!(!state.enabled.contains_key("example.icons"));
+}
+
+#[test]
+fn plugin_install_completion_respects_the_global_switch() {
+    let (mut app, root) = super::store_tests::manager("plugin-disabled-mid-install");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.plugin_runs.defer_completion = Some(tx);
+    app.apply_plugin_change(plinth_plugin::Change::stage(&root, &icon_archive(), None).unwrap());
+    app.set_experimental_extensions(false);
+    app.handle_event(rx.try_recv().unwrap());
+    assert!(!app.plugin_transfer_active());
+    app.set_experimental_extensions(true);
+    assert!(!app.extensions.entries[0].enabled);
 }
 
 #[test]

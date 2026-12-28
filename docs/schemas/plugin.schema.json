@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plinth:plugin.schema.json",
   "title": "Plinth resource extension manifest",
-  "description": "The plugin.json file of a declarative Plinth resource extension (themes, style overlays, file icon themes, and UI language packs).",
+  "description": "The plugin.json file of a declarative Plinth extension (themes, style overlays, file icons, Markdown templates, sidebar panels and UI language packs).",
   "type": "object",
   "required": ["id", "name", "version"],
   "additionalProperties": false,
@@ -74,6 +74,16 @@
         { "type": "string" }
       ]
     },
+    "singleLine": {
+      "$ref": "#/$defs/localized",
+      "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028-\\u202e\\u2066-\\u2069]" }
+    },
+    "actionTitle": {
+      "$ref": "#/$defs/singleLine",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "\\S"
+    },
     "platforms": {
       "type": "array",
       "minItems": 1,
@@ -85,6 +95,9 @@
     "contributes": {
       "type": "object",
       "additionalProperties": false,
+      "if": { "required": ["localizations"] },
+      "then": { "maxProperties": 1 },
+      "dependentRequired": { "panels": ["templates"] },
       "properties": {
         "themes": {
           "description": "Theme files relative to the extension folder.",
@@ -113,9 +126,54 @@
             }
           }
         },
+        "templates": {
+          "description": "Insert Markdown from the extension folder. Each template has its own command ID and a UTF-8 file no larger than 1 MiB.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "path"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localIdentifier" },
+              "title": { "$ref": "#/$defs/actionTitle" },
+              "path": {
+                "$ref": "#/$defs/relativePath",
+                "pattern": "^(?!\\.)(?:[^/\\\\:]+/(?!\\.))*[^/\\\\:]+\\.[mM](?:[dD]|[aA][rR][kK][dD][oO][wW][nN])$"
+              }
+            }
+          }
+        },
+        "panels": {
+          "description": "An optional native right sidebar panel that lists this extension's template commands.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "actions"],
+            "properties": {
+              "id": { "$ref": "#/$defs/localIdentifier" },
+              "title": { "$ref": "#/$defs/actionTitle" },
+              "description": { "$ref": "#/$defs/singleLine", "maxLength": 240 },
+              "actions": {
+                "description": "Template IDs from contributes.templates, in display order.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "uniqueItems": true,
+                "items": { "$ref": "#/$defs/localIdentifier" }
+              }
+            }
+          }
+        },
         "localizations": {
           "description": "Plinth UI translations in Fluent files. Must be the only contribution in a language pack.",
           "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
           "items": {
             "type": "object",
             "additionalProperties": false,

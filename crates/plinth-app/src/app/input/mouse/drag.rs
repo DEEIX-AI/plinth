@@ -376,6 +376,25 @@ impl App {
         }
     }
 
+    fn drag_right_splitter(&mut self, start_width: f32, delta: f32) {
+        let width = start_width + delta;
+        if width < MIN_RIGHT_PANEL_WIDTH / 2.0 {
+            if self.panels.right_sidebar.visible {
+                self.panels.right_sidebar.width = start_width;
+                self.set_right_sidebar(false);
+            }
+            return;
+        }
+        self.panels.right_sidebar.width =
+            width.clamp(MIN_RIGHT_PANEL_WIDTH, self.max_right_sidebar_width());
+        if self.panels.right_sidebar.visible {
+            self.relayout();
+            self.request_redraw();
+        } else {
+            self.set_right_sidebar(true);
+        }
+    }
+
     fn update_active_drag(&mut self, x: f32, y: f32) {
         match self.pointer.drag {
             Drag::Preview(PreviewDrag::Picture { at }) => self.drag_picture(x, y, at),
@@ -426,6 +445,12 @@ impl App {
                 } else {
                     self.set_sidebar(true);
                 }
+            }
+            Drag::Divider(DividerDrag::RightSplitter {
+                start_x,
+                start_width,
+            }) => {
+                self.drag_right_splitter(start_width, start_x - x);
             }
             Drag::Divider(DividerDrag::Terminal { start, size }) => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，

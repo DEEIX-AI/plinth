@@ -6,7 +6,7 @@ use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
 use plinth_markdown::cells::{self, Step as TableStep};
 use ropey::Rope;
 
-use super::{EditPlan, LiveLeaf, encode_table_text};
+use super::{EditPlan, LiveLeaf, encode_table_text_at};
 
 /// 表格单元格导航（Tab / ⇧Tab / Enter）的计算结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,11 +151,18 @@ pub struct MissingCell {
 impl MissingCell {
     /// Insert the separators and input in a single undoable edit.
     pub fn insert(self, rope: &Rope, text: &str) -> EditPlan {
+        self.insert_at(rope, text, text.len())
+    }
+
+    /// Materialize the cell with a caret inside the supplied text (UTF-8 byte offset).
+    pub fn insert_at(self, rope: &Rope, text: &str, cursor_byte: usize) -> EditPlan {
         let at = rope.byte_to_char(self.anchor);
         let mut insert = self.padding;
         insert.push(' ');
-        insert.push_str(&encode_table_text(text, false).0);
-        let selection = Selection::point(at + insert.chars().count());
+        let (encoded, _, cursor) = encode_table_text_at(text, false, cursor_byte);
+        let selection =
+            Selection::point(at + insert.chars().count() + encoded[..cursor].chars().count());
+        insert.push_str(&encoded);
         insert.push_str(" |");
         EditPlan {
             replace: at..at,

@@ -9,12 +9,16 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use plinth_core::edit::Change;
+use plinth_core::Selection;
+use plinth_core::edit::{Change, EditKind, Transaction};
 use plinth_editor::{EntryKind, PreviewKind};
 use plinth_i18n::t;
 
 use super::picker::PickerMode;
 use crate::app::{App, NoticeKind};
+
+mod plugin;
+pub(crate) use plugin::PluginTemplateTarget;
 
 pub(crate) const DEFAULT_DATE_FORMAT: &str = "YYYY-MM-DD";
 pub(crate) const DEFAULT_TIME_FORMAT: &str = "HH:mm";
@@ -1080,6 +1084,11 @@ impl App {
                 return false;
             }
         };
+        self.insert_template_content(&raw)
+    }
+
+    /// Workspace and plugin templates must each pass their own file checks before expansion.
+    fn insert_template_content(&mut self, raw: &str) -> bool {
         let Some(doc) = self.editor.active() else {
             self.flash(t!("workspace-template-no-active-doc"));
             return false;
@@ -1089,24 +1098,65 @@ impl App {
             .as_deref()
             .and_then(Path::file_stem)
             .and_then(|s| s.to_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| doc.title.clone().unwrap_or_default());
-        let now = crate::system::local_time();
-        let date_format = self.effective_date_format().to_owned();
-        let time_format = self.effective_time_format().to_owned();
+            .or(doc.title.as_deref())
+            .unwrap_or_default();
         let expanded = expand_template(
-            &raw,
+            raw,
             &TemplateContext {
-                title: &title,
-                now,
-                date_format: &date_format,
-                time_format: &time_format,
+                title,
+                now: crate::system::local_time(),
+                date_format: self.effective_date_format(),
+                time_format: self.effective_time_format(),
             },
         );
         self.apply_expanded_template(&expanded)
     }
 
+    // Plan against the original rope. The header delta is applied only when forming the transaction.
+    fn template_body_at_caret(
+        &self,
+        body: String,
+        cursor: Option<usize>,
+    ) -> Option<(String, usize)> {
+        use plinth_richtext::commands;
+
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        let cursor = cursor.unwrap_or(body.len());
+        if self.markdown_live() {
+            if self.virtual_tail_active() {
+                let (_, prefix) = commands::plan_open_paragraph_below_body(rope, doc.selection)?;
+                let mut text = if doc.line_ending == plinth_core::LineEnding::CrLf {
+                    prefix.replace('\n', "\r\n")
+                } else {
+                    prefix
+                };
+                let offset = text.chars().count() + body.get(..cursor)?.chars().count();
+                text.push_str(&body);
+                return Some((text, offset));
+            }
+            if let Some(cell) = self.selected_missing_cell() {
+                let plan = cell.insert_at(rope, &body, cursor);
+                return Some((plan.insert, plan.selection.head - plan.replace.start));
+            }
+            if let Some(leaf) = self.live_leaf().filter(|leaf| leaf.table) {
+                let (text, at) =
+                    commands::plan_table_paste_at(rope, Some(&leaf), doc.selection, &body, cursor)?;
+                let offset = text[..at].chars().count();
+                return Some((text, offset));
+            }
+            if self.active_table_selection().is_some() {
+                return None;
+            }
+        }
+        let offset = body.get(..cursor)?.chars().count();
+        Some((body, offset))
+    }
+
     fn apply_expanded_template(&mut self, expanded: &ExpandedTemplate) -> bool {
+        if self.markdown_live() {
+            self.parse_markdown_inline();
+        }
         let doc = match self.template_insert_target() {
             Ok(doc) => doc,
             Err(reason) => {
@@ -1124,8 +1174,6 @@ impl App {
         let doc_text = rope.to_string();
         let sel_from = doc.selection.from().min(rope.len_chars());
         let sel_to = doc.selection.to().min(rope.len_chars());
-        let before_caret = doc.selection.head;
-
         use plinth_preview::markdown::properties::{self, TemplateInsertion};
 
         let merge = if is_markdown {
@@ -1140,79 +1188,85 @@ impl App {
         } else {
             None
         };
-        let applied = if let Some(merge) = merge {
-            let fm_start_char = byte_to_char_clamped(rope, merge.front_matter_range.start);
-            let fm_end_char = byte_to_char_clamped(rope, merge.front_matter_range.end);
-            let insert_from = sel_from.max(fm_end_char);
-            let insert_to = sel_to.max(fm_end_char);
-
-            let fm_removed = doc_text[merge.front_matter_range.clone()].to_owned();
-            let body_removed = rope.slice(insert_from..insert_to).to_string();
-
-            let fm_delta = merge.front_matter_text.chars().count() as isize
-                - (fm_end_char - fm_start_char) as isize;
-            let adjusted_insert_from = (insert_from as isize + fm_delta).max(0) as usize;
-
-            let body_cursor_chars = expanded
-                .cursor_byte
-                .filter(|&cb| cb >= merge.body_start_in_template)
-                .map(|cb| {
-                    let rel = (cb - merge.body_start_in_template).min(merge.body.len());
-                    merge.body[..rel].chars().count()
-                })
-                .unwrap_or_else(|| merge.body.chars().count());
-            let after_caret = adjusted_insert_from + body_cursor_chars;
-
-            let changes = vec![
-                Change {
-                    start: fm_start_char,
-                    removed: fm_removed,
+        let mut changes = Vec::with_capacity(2);
+        let (body, cursor, start, end, delta) = if let Some(merge) = merge {
+            let range = merge.front_matter_range;
+            let fm_start = byte_to_char_clamped(rope, range.start);
+            let fm_end = byte_to_char_clamped(rope, range.end);
+            let delta =
+                merge.front_matter_text.chars().count() as isize - (fm_end - fm_start) as isize;
+            if doc_text[range.clone()] != merge.front_matter_text {
+                changes.push(Change {
+                    start: fm_start,
+                    removed: doc_text[range].to_owned(),
                     inserted: merge.front_matter_text,
-                },
-                Change {
-                    start: adjusted_insert_from,
-                    removed: body_removed,
-                    inserted: merge.body,
-                },
-            ];
-            let Some(doc) = self.editor.active_mut() else {
-                return false;
-            };
-            doc.apply_changes(changes, before_caret, after_caret)
-        } else {
-            let removed = rope.slice(sel_from..sel_to).to_string();
-            let cursor_chars = expanded
+                });
+            }
+            let cursor = expanded
                 .cursor_byte
-                .map(|cb| expanded.text[..cb.min(expanded.text.len())].chars().count())
-                .unwrap_or_else(|| expanded.text.chars().count());
-            let after_caret = sel_from + cursor_chars;
-            let changes = vec![Change {
-                start: sel_from,
-                removed,
-                inserted: expanded.text,
-            }];
-            let Some(doc) = self.editor.active_mut() else {
-                return false;
-            };
-            doc.apply_changes(changes, before_caret, after_caret)
+                .and_then(|at| at.checked_sub(merge.body_start_in_template));
+            (
+                merge.body,
+                cursor,
+                sel_from.max(fm_end),
+                sel_to.max(fm_end),
+                delta,
+            )
+        } else {
+            (expanded.text, expanded.cursor_byte, sel_from, sel_to, 0)
         };
 
-        if applied {
-            let doc_lines_changed = self
-                .editor
-                .active()
-                .and_then(|d| d.text().rope())
-                .is_some_and(|r| r.len_lines() != doc_lines_before);
-            self.finish_live_edit();
-            if doc_lines_changed {
-                self.relayout();
+        let after = if body.trim_start_matches('\u{feff}').trim().is_empty() {
+            // A properties-only template must not turn a selection into a deletion.
+            if changes.is_empty() {
+                self.flash(t!("workspace-template-no-change"));
+                return false;
             }
-            self.focus = crate::app::Focus::Editor;
-            self.ensure_caret_visible();
-            self.reset_blink();
-            self.request_redraw();
+            let shift = |at: usize| {
+                if at >= start {
+                    at.saturating_add_signed(delta)
+                } else {
+                    at.min(start.saturating_add_signed(delta))
+                }
+            };
+            Selection::new(shift(doc.selection.anchor), shift(doc.selection.head))
+        } else {
+            let Some((inserted, offset)) = self.template_body_at_caret(body, cursor) else {
+                self.flash(t!("workspace-template-invalid-position"));
+                return false;
+            };
+            let at = start.saturating_add_signed(delta);
+            changes.push(Change {
+                start: at,
+                removed: rope.slice(start..end).to_string(),
+                inserted,
+            });
+            Selection::point(at + offset)
+        };
+
+        // One undo restores both the original YAML and the entire selection, including direction.
+        let tx = Transaction::new(changes, doc.selection, after, EditKind::Other);
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        if let Err(reason) = doc.apply_planned_edit([tx], []) {
+            self.notify(NoticeKind::Error, reason);
+            return false;
         }
-        applied
+        let doc_lines_changed = doc
+            .text()
+            .rope()
+            .is_some_and(|r| r.len_lines() != doc_lines_before);
+        self.clear_table_selection_overlay();
+        self.finish_live_edit();
+        if doc_lines_changed {
+            self.relayout();
+        }
+        self.focus = crate::app::Focus::Editor;
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
+        true
     }
 
     /// Insert the current local date using `files.templateDateFormat`.

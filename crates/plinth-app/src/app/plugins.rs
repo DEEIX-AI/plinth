@@ -1,4 +1,4 @@
-//! 桌面端资源扩展事件与后台任务管理（仅提供主题、样式覆盖层、文件图标主题和界面语言包）。
+//! 桌面端资源与模板扩展事件和后台任务管理。
 use super::lifecycle::alert::AlertButton;
 use super::{App, UserEvent};
 use plinth_i18n::t;
@@ -16,6 +16,8 @@ mod language_tests;
 mod resource_tests;
 #[cfg(all(test, unix, feature = "resource-extensions"))]
 mod store_tests;
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+mod template_tests;
 
 /// 资源扩展子系统送回事件循环的事件。
 #[derive(Debug)]
@@ -34,8 +36,11 @@ pub enum PluginEvent {
     Prepared(Result<(Box<plinth_plugin::Change>, String), String>),
     /// 单次确认后提交暂存的副本。
     Approved(Box<plinth_plugin::Change>),
-    /// 文件系统操作完成。
-    Finished(Result<String, String>),
+    /// 文件系统操作完成。只有新装时才携带已审阅副本的身份。
+    Finished {
+        result: Result<String, String>,
+        installed: Option<plinth_plugin::Installation>,
+    },
 }
 
 impl From<PluginEvent> for UserEvent {
@@ -56,7 +61,9 @@ impl App {
             } => self.finish_catalog_with(request_id, interactive, result),
             PluginEvent::Prepared(result) => self.review_plugin_change(result),
             PluginEvent::Approved(change) => self.apply_plugin_change(*change),
-            PluginEvent::Finished(result) => self.finish_plugin_change(result),
+            PluginEvent::Finished { result, installed } => {
+                self.finish_plugin_change(result, installed)
+            }
         }
     }
 }
@@ -64,7 +71,6 @@ impl App {
 #[derive(Default)]
 pub(super) struct Runs {
     transferring: bool,
-    auto_enable_id: Option<String>,
     #[cfg(test)]
     defer_completion: Option<mpsc::Sender<UserEvent>>,
     browser: catalog::Browser,

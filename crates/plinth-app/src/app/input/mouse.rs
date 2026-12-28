@@ -121,6 +121,7 @@ impl App {
         let was_divider = matches!(
             self.pointer.drag,
             Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
                 | Drag::Divider(DividerDrag::Terminal { .. })
                 | Drag::Divider(DividerDrag::Split { .. })
                 | Drag::Divider(DividerDrag::Pane { .. })
@@ -138,6 +139,14 @@ impl App {
             )
         {
             self.remember_panel_width();
+        }
+        if matches!(button, MouseButton::Left)
+            && matches!(
+                self.pointer.drag,
+                Drag::Divider(DividerDrag::RightSplitter { .. })
+            )
+        {
+            self.remember_right_panel_width();
         }
         let finish_table_drag =
             matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::TableHandle));
@@ -272,8 +281,10 @@ impl App {
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         self.pointer.header_hit = None;
         let fresh = self.note_wheel_gesture(delta, phase);
+        let (x, y) = self.pointer.mouse;
+        let over_right = self.right_sidebar_present() && self.layout.right_sidebar.contains(x, y);
         let wheel = move |app: &mut App| {
-            if !app.wheel_json(delta) && !app.wheel_zoom(delta, fresh) {
+            if over_right || (!app.wheel_json(delta) && !app.wheel_zoom(delta, fresh)) {
                 app.scroll_by_wheel(delta, true);
             }
             if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -283,8 +294,9 @@ impl App {
             }
         };
         // 在前台以外的窗格上滚动：滚动或缩放那个窗格，前台不变。
-        let (x, y) = self.pointer.mouse;
-        if let Some(pane) = self.background_pane_at(x, y) {
+        if over_right {
+            wheel(self);
+        } else if let Some(pane) = self.background_pane_at(x, y) {
             self.with_pane(pane, wheel);
             self.refresh_pointer_hover();
             self.request_redraw();

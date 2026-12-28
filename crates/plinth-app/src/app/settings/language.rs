@@ -8,7 +8,6 @@ use plinth_i18n::LocaleChoice;
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug)]
 pub(crate) struct LanguageInstall {
-    id: String,
     revision: u64,
     previous_locale: Option<String>,
 }
@@ -62,31 +61,42 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn begin_catalog_language_install(&self, id: String) -> LanguageInstall {
+    pub(in crate::app) fn begin_catalog_language_install(&self) -> LanguageInstall {
         LanguageInstall {
-            id,
             revision: self.advance_language_choice(),
             previous_locale: ExtensionRegistry::saved_state().active_locale,
         }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn enable_installed_language(&mut self, install: LanguageInstall) {
+    pub(in crate::app) fn enable_installed_language(
+        &mut self,
+        install: LanguageInstall,
+        copy: &plinth_plugin::Installation,
+    ) {
         // 其他窗口可能已写入选择，而目录监听事件还没送达。基于最新快照保存，
         // 写入期间若再次变化，仍由 edit_extension_state 拒绝覆盖。
         self.extensions.state = ExtensionRegistry::saved_state();
         let current = self.link.shared.language_choice_revision.get() == install.revision
             && self.extensions.state.active_locale == install.previous_locale;
-        if !self.edit_extension_state(|state| {
-            state.set_enabled(&install.id, true);
-        }) {
+        let id = copy.id();
+        // Only a first install without an explicit choice may opt in.
+        if !copy.is_update()
+            && !self.extensions.state.enabled.contains_key(id)
+            && !self.edit_extension_state(|state| {
+                state.enable_on_install(id);
+            })
+        {
             return;
         }
         self.sync_extensions();
-        if !current {
+        if !current
+            || !self.extensions.state.is_enabled(id)
+            || self.extensions.state.active_locale != install.previous_locale
+        {
             return;
         }
-        let prefix = format!("{}:", install.id);
+        let prefix = format!("{id}:");
         let Some(key) = self
             .extensions
             .localizations

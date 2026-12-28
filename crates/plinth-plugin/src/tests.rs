@@ -150,6 +150,56 @@ fn executable_and_snippet_packs_fail_resource_policy() {
 }
 
 #[test]
+fn valid_assets_do_not_mask_unsupported_declarations() {
+    let root = scratch("mixed-resources");
+    let source = root.join("source");
+    let dest = root.join("installed");
+    example(&source);
+    let manifest = source.join("plugin.json");
+    let clean = fs::read_to_string(&manifest).unwrap();
+    for mixed in [
+        clean.replace("\"contributes\":", r#""main":"bad","contributes":"#),
+        clean.replace("\"iconThemes\":", r#""commands":[],"iconThemes":"#),
+        clean.replace("\"path\":", r#""unknown":true,"path":"#),
+        clean.replace("\"id\":\"ink\"", r#""id":"first","id":"ink""#),
+    ] {
+        fs::write(&manifest, mixed).unwrap();
+        let pkg = plugin::inspect(&source).unwrap();
+        assert!(pkg.has_assets());
+        assert!(!pkg.can_activate());
+        assert!(pkg.check_resources().is_err());
+        assert!(plugin::pack(&source).is_err());
+        assert!(plugin::Change::stage(&dest, &source, None).is_err());
+        assert!(!dest.join("paper.icons").exists());
+    }
+}
+
+#[test]
+fn authoring_rejects_nested_manifests_and_empty_packages() {
+    let source = scratch("pack-authoring");
+    example(&source);
+    for name in [
+        "icons/Plugin.JSON",
+        "icons/Examples/demo.md",
+        "TestData/a.svg",
+        "kit.ZIP",
+    ] {
+        let nested = source.join(name);
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, "{}").unwrap();
+        assert!(plugin::pack(&source).unwrap_err().contains(name));
+        fs::remove_file(nested).unwrap();
+    }
+    assert!(plugin::pack(&source).is_ok());
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"id":"paper.icons","name":"Paper","version":"1.0.0","contributes":{}}"#,
+    )
+    .unwrap();
+    assert!(plugin::pack(&source).is_err());
+}
+
+#[test]
 fn invalid_assets_and_symlinks_are_rejected() {
     let dir = scratch("unsafe-pack");
     example(&dir);
@@ -382,10 +432,32 @@ fn desktop_review_rejects_inactive_packages_and_respects_cli_lock() {
     )
     .unwrap();
     assert!(Change::stage(&root, &source, Some(id)).is_err());
+    assert!(plugin::update(id, &source, &root).is_err());
     assert_eq!(
         plugin::inspect(&root.join(id)).unwrap().manifest.version,
         "1.0.0"
     );
+    assert!(plugin::backups(&root).is_empty());
+}
+
+#[test]
+fn direct_install_rejects_a_mixed_package_before_committing() {
+    let temp = scratch("mixed-install");
+    let source = temp.join("source");
+    let root = temp.join("extensions");
+    example(&source);
+    let manifest = source.join("plugin.json");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        text.replace("\"iconThemes\":", "\"commands\": [], \"iconThemes\":"),
+    )
+    .unwrap();
+    let pkg = plugin::inspect(&source).unwrap();
+    assert!(pkg.has_assets());
+    assert!(!pkg.can_activate());
+    assert!(plugin::install(&source, &root).is_err());
+    assert!(!root.join("paper.icons").exists());
     assert!(plugin::backups(&root).is_empty());
 }
 
@@ -542,6 +614,73 @@ fn parse_catalog(entries: &[serde_json::Value]) -> Result<Vec<crate::catalog::Re
 }
 
 #[test]
+fn development_packages_stay_local_even_with_the_official_prefix() {
+    let (entry, _) = catalog_fixture("1.0.0");
+    for id in [
+        "example.notebook",
+        "example.future",
+        "writer.interview",
+        "writer.questions",
+    ] {
+        for official in [false, true] {
+            let mut row = entry.clone();
+            if official {
+                row["official"] = true.into();
+                row["repository"] = "DEEIX-AI/plinth-extensions".into();
+                row["id"] = format!("plinth.{id}").into();
+            } else {
+                row["id"] = id.into();
+            }
+            assert!(
+                parse_catalog(&[row]).is_err(),
+                "{id}, official = {official}"
+            );
+        }
+    }
+    assert!(parse_catalog(&[entry]).is_ok());
+}
+
+#[test]
+fn catalog_template_category_must_match_the_staged_package() {
+    let root = scratch("catalog-templates");
+    let (mut entry, icons) = catalog_fixture("1.0.0");
+    entry["categories"] = serde_json::json!(["icons", "templates"]);
+    let release = parse_catalog(std::slice::from_ref(&entry))
+        .unwrap()
+        .remove(0);
+    assert!(release.stage(&root, &icons, None).is_err());
+
+    let source = scratch("catalog-writing-pack");
+    fs::write(
+        source.join("plugin.json"),
+        serde_json::json!({
+            "id":"writer.ink","name":"Ink","version":"1.0.0",
+            "contributes":{
+                "templates":[{"id":"note","title":"Insert note","path":"note.md"}],
+                "panels":[{"id":"tools","title":"Tools","actions":["note"]}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(source.join("note.md"), "## {{title}}").unwrap();
+    let zip = plugin::pack(&source).unwrap();
+    entry["sha256"] = plinth_ext::sha256_hex(&zip).into();
+    entry["categories"] = serde_json::json!(["icons"]);
+    let release = parse_catalog(std::slice::from_ref(&entry))
+        .unwrap()
+        .remove(0);
+    assert!(release.stage(&root, &zip, None).is_err());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    entry["categories"] = serde_json::json!(["templates"]);
+    let release = parse_catalog(&[entry]).unwrap().remove(0);
+    let change = release.stage(&root, &zip, None).unwrap();
+    assert_eq!(change.preview().templates, ["Insert note"]);
+    assert_eq!(change.preview().panels, ["Tools"]);
+    assert!(!root.join("writer.ink").exists());
+}
+
+#[test]
 fn catalog_accepts_only_complete_rgb_swatches_without_loading_preview_assets() {
     let (mut entry, _) = catalog_fixture("1.0.0");
     entry["categories"] = serde_json::json!(["themes"]);
@@ -561,6 +700,22 @@ fn catalog_accepts_only_complete_rgb_swatches_without_loading_preview_assets() {
     ] {
         entry["themePreview"]["card"] = invalid;
         assert_eq!(colors(entry.clone()), None);
+    }
+}
+
+#[test]
+fn catalog_checks_platform_before_install_or_update() {
+    use plinth_config::plugin::{Platform, Platforms};
+    let (mut row, _) = catalog_fixture("1.0.0");
+    assert!(parse_catalog(&[row.clone()]).unwrap()[0].compatible());
+    for os in Platforms::ALL.iter() {
+        row["platforms"] = serde_json::json!([os.key()]);
+        let release = parse_catalog(&[row.clone()]).unwrap().remove(0);
+        assert_eq!(release.compatible(), os == Platform::LOCAL);
+    }
+    for bad in ["[]", "null", r#"["bsd"]"#, r#"["macos","macos"]"#] {
+        row["platforms"] = serde_json::from_str(bad).unwrap();
+        assert!(parse_catalog(&[row.clone()]).is_err());
     }
 }
 
@@ -915,4 +1070,179 @@ accent = "#0969da"
             .get(modern_id)
             .is_some_and(|p| p.ends_with("themes/modern.toml"))
     );
+}
+
+const INTERVIEW: &str = r#"{
+    "id":"writer.interview","name":"Interview","version":"1.0.0",
+    "contributes":{"templates":[{"id":"record","title":"插入记录","path":"record.md"}]}
+}"#;
+
+#[test]
+fn template_only_archive_is_reviewed_and_updated_without_caching_the_body() {
+    let dir = scratch("template-archive");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    let installed = root.join("writer.interview");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    fs::write(source.join("record.md"), "采访 🌳 {{cursor}}").unwrap();
+    let archive = dir.join("interview.zip");
+    fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
+    let pending = plugin::Change::stage(&root, &archive, None).unwrap();
+    assert_eq!(pending.preview().templates, ["插入记录"]);
+    assert!(pending.preview().panels.is_empty());
+    assert!(!installed.exists());
+    pending.apply().unwrap();
+    let package = plugin::scan(&installed).unwrap().resolve("zh-CN");
+    assert!(package.can_activate());
+    let path = &package.manifest.templates[0].path;
+    assert_eq!(
+        plugin::read_template(&installed, path).unwrap(),
+        "采访 🌳 {{cursor}}"
+    );
+    fs::write(
+        source.join("plugin.json"),
+        INTERVIEW.replace("1.0.0", "1.1.0"),
+    )
+    .unwrap();
+    fs::write(source.join(path), "追问").unwrap();
+    let pending = plugin::Change::stage(&root, &source, Some("writer.interview")).unwrap();
+    assert_eq!(pending.preview().to.as_deref(), Some("1.1.0"));
+    let backup = pending.apply().unwrap().unwrap();
+    assert_eq!(plugin::read_template(&installed, path).unwrap(), "追问");
+    assert_eq!(
+        plugin::read_template(&backup, path).unwrap(),
+        "采访 🌳 {{cursor}}"
+    );
+}
+
+#[test]
+fn review_panel_with_templates_and_refuse_invalid_update_as_a_unit() {
+    let dir = scratch("panel-archive");
+    let source = dir.join("source");
+    let root = dir.join("extensions");
+    fs::create_dir(&source).unwrap();
+    let manifest = INTERVIEW.replace(
+        r#""templates""#,
+        r#""panels":[{"id":"interview","title":"采访","actions":["record"]}],"templates""#,
+    );
+    fs::write(source.join("plugin.json"), &manifest).unwrap();
+    fs::write(source.join("record.md"), "问题").unwrap();
+    let archive = dir.join("interview.zip");
+    fs::write(&archive, plugin::pack(&source).unwrap()).unwrap();
+    let pending = plugin::Change::stage(&root, &archive, None).unwrap();
+    assert_eq!(pending.preview().templates, ["插入记录"]);
+    assert_eq!(pending.preview().panels, ["采访"]);
+    pending.apply().unwrap();
+
+    fs::write(source.join("record.md"), "replacement").unwrap();
+    let bad = manifest.replace(r#"["record"]"#, r#"["other.record"]"#);
+    fs::write(source.join("plugin.json"), bad).unwrap();
+    assert!(plugin::Change::stage(&root, &source, Some("writer.interview")).is_err());
+    let installed = root.join("writer.interview");
+    let package = plugin::inspect(&installed).unwrap();
+    assert!(package.can_activate());
+    assert_eq!(package.manifest.panels[0].actions, ["record"]);
+    assert!(package.manifest.panels[0].description.is_empty());
+    assert_eq!(
+        fs::read_to_string(installed.join("record.md")).unwrap(),
+        "问题"
+    );
+}
+
+#[test]
+fn empty_templates_are_rejected_during_pack_install_and_invocation() {
+    let dir = scratch("template-empty");
+    let root = dir.join("extensions");
+    let source = dir.join("source");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    let file = Path::new("record.md");
+    for body in [
+        "",
+        " \t\r\n　",
+        "{{cursor}}",
+        "\u{feff} {{ cursor }}\n{{cursor}}",
+    ] {
+        fs::write(source.join(file), body).unwrap();
+        assert!(
+            plugin::read_template(&source, file)
+                .unwrap_err()
+                .contains("record.md")
+        );
+        assert!(plugin::inspect(&source).is_err());
+        assert!(plugin::pack(&source).is_err());
+        assert!(plugin::install(&source, &root).is_err());
+        assert!(!root.join("writer.interview").exists());
+    }
+    for body in [
+        "---\ntags: [test]\n---\n",
+        "{{title}}",
+        "{{cursor}}正文",
+        "{{unknown}}",
+    ] {
+        fs::write(source.join(file), body).unwrap();
+        assert_eq!(plugin::read_template(&source, file).unwrap(), body);
+        assert!(plugin::pack(&source).is_ok());
+    }
+}
+
+#[test]
+fn templates_recheck_file_bounds_and_identity_at_install_and_read() {
+    let dir = scratch("template-bounds");
+    let root = dir.join("extensions");
+    let source = dir.join("source");
+    fs::create_dir(&source).unwrap();
+    let file = Path::new("record.md");
+    let manifest = source.join("plugin.json");
+    fs::write(&manifest, INTERVIEW).unwrap();
+    let rejected = || {
+        assert!(plugin::read_template(&source, file).is_err());
+        assert!(plugin::install(&source, &root).is_err());
+        assert!(!root.join("writer.interview").exists());
+    };
+    rejected();
+    let path = source.join(file);
+    fs::write(&path, vec![b'a'; plugin::MAX_TEMPLATE_BYTES as usize + 1]).unwrap();
+    assert!(plugin::scan(&source).is_err());
+    rejected();
+    fs::write(&path, [0xff]).unwrap();
+    // Registry discovery only needs the declaration. Explicit validation checks UTF-8 too.
+    assert!(plugin::scan(&source).is_ok());
+    rejected();
+    fs::write(&path, "valid").unwrap();
+    for bad in ["../source/record.md", "plugin.json", "./record.md"] {
+        assert!(plugin::read_template(&source, Path::new(bad)).is_err());
+    }
+    for invalid in [
+        INTERVIEW.replace("\"templates\"", r#""commands":[],"templates""#),
+        INTERVIEW.replace("\"templates\"", r#""panels":[],"templates""#),
+        INTERVIEW.replace("\"templates\"", r#""localizations":[],"templates""#),
+        INTERVIEW.replace("\"title\"", r#""onClick":"edit","title""#),
+    ] {
+        fs::write(&manifest, invalid).unwrap();
+        assert!(plugin::Change::stage(&root, &source, None).is_err());
+        assert!(!root.join("writer.interview").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn templates_reject_replaced_package_and_file_links() {
+    use std::os::unix::fs::symlink;
+    let dir = scratch("template-links");
+    let source = dir.join("package");
+    fs::create_dir(&source).unwrap();
+    let path = Path::new("record.md");
+    fs::write(source.join(path), "local").unwrap();
+    fs::write(source.join("plugin.json"), INTERVIEW).unwrap();
+    assert!(plugin::inspect(&source).unwrap().can_activate());
+    symlink(&source, dir.join("linked-package")).unwrap();
+    assert!(plugin::read_template(&dir.join("linked-package"), path).is_err());
+    symlink(&source, source.join("linked-dir")).unwrap();
+    assert!(plugin::read_template(&source, Path::new("linked-dir/record.md")).is_err());
+    fs::rename(source.join(path), dir.join("outside.md")).unwrap();
+    symlink(dir.join("outside.md"), source.join(path)).unwrap();
+    assert!(plugin::read_template(&source, path).is_err());
+    assert!(plugin::inspect(&source).is_err());
 }

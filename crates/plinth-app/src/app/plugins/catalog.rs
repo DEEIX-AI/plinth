@@ -5,12 +5,11 @@ use crate::layout::SettingsPage;
 use crate::plinth::WindowKey;
 use plinth_plugin::catalog::{self, Release};
 use std::cell::Ref;
+use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
 const CATALOG_TTL: Duration = Duration::from_secs(86400);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(300);
-#[cfg(not(test))]
-const DISK_CACHE_FILE: &str = "extension-catalog-v1.json";
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CatalogView {
@@ -20,11 +19,18 @@ pub(crate) enum CatalogView {
     All,
     Themes,
     Icons,
+    Templates,
     Languages,
 }
 
 impl CatalogView {
-    pub(crate) const GROUPS: [Self; 4] = [Self::All, Self::Themes, Self::Icons, Self::Languages];
+    pub(crate) const GROUPS: [Self; 5] = [
+        Self::All,
+        Self::Themes,
+        Self::Icons,
+        Self::Templates,
+        Self::Languages,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -33,6 +39,7 @@ impl CatalogView {
             Self::All => t!("catalog-all"),
             Self::Themes => t!("catalog-themes"),
             Self::Icons => t!("catalog-icons"),
+            Self::Templates => t!("catalog-templates"),
             Self::Languages => t!("catalog-languages"),
         }
     }
@@ -67,7 +74,10 @@ impl CatalogView {
 
     pub(crate) fn summary(r: &Release, installed: Option<&str>) -> String {
         let mut text = r.description().to_owned();
-        if !r.compatible() {
+        if !r.supports_platform() {
+            text.push('\n');
+            text.push_str(t!("catalog-platform-unavailable"));
+        } else if !r.compatible() {
             text.push_str(&format!(
                 "\n{}",
                 t!("catalog-requires", version = r.min_plinth.as_str())
@@ -95,6 +105,7 @@ impl CatalogView {
         match self {
             Self::Themes => Some("themes"),
             Self::Icons => Some("icons"),
+            Self::Templates => Some("templates"),
             Self::Languages => Some("languages"),
             _ => None,
         }
@@ -180,26 +191,32 @@ impl Browser {
 fn filter_releases(items: &mut Vec<Release>) {
     // Discovery filter only. Admission is rechecked against the staged package.
     items.retain(|r| {
-        r.categories
-            .iter()
-            .all(|s| matches!(s.as_str(), "languages" | "themes" | "icons"))
+        r.categories.iter().all(|s| {
+            CatalogView::GROUPS
+                .iter()
+                .any(|v| v.category() == Some(s.as_str()))
+        })
     });
 }
 
-#[cfg(not(test))]
-fn disk_cache_path() -> Option<PathBuf> {
-    plinth_config::files::cache_dir().map(|dir| dir.join(DISK_CACHE_FILE))
+fn disk_cache_path(source: &str, schema: u32) -> Option<PathBuf> {
+    let dir = plinth_config::files::cache_dir()?;
+    // Only the original v1 catalog may reuse the cache written before the split.
+    if source == catalog::EXTENSIONS_INDEX && schema == 1 {
+        return Some(dir.join("extension-catalog-v1.json"));
+    }
+    let key = plinth_ext::sha256_hex(source.as_bytes());
+    Some(dir.join(format!("extension-catalog-v{schema}-{key}.json")))
 }
 
-#[cfg(not(test))]
 #[allow(
     clippy::disallowed_methods,
     reason = "local-only: caches the public extension catalog under the local cache directory"
 )]
 fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
-    let path = disk_cache_path()?;
-    let meta = std::fs::metadata(&path).ok()?;
-    if meta.len() > catalog::INDEX_LIMIT as u64 {
+    let path = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA)?;
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > catalog::INDEX_LIMIT as u64 {
         return None;
     }
     let age = meta
@@ -207,7 +224,12 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
         .ok()
         .and_then(|modified| modified.elapsed().ok())
         .unwrap_or(CATALOG_TTL);
-    let bytes = std::fs::read(&path).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(catalog::INDEX_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let mut items = catalog::parse(&bytes).ok()?;
     filter_releases(&mut items);
     // A catalog cached before a desktop upgrade may have no builds for this host.
@@ -222,7 +244,6 @@ fn read_disk_cache() -> Option<(Vec<Release>, Duration)> {
     Some((items, age))
 }
 
-#[cfg(not(test))]
 #[allow(
     clippy::disallowed_methods,
     reason = "local-only: caches the public extension catalog under the local cache directory"
@@ -231,7 +252,7 @@ fn write_disk_cache(bytes: &[u8]) {
     if bytes.len() > catalog::INDEX_LIMIT {
         return;
     }
-    let Some(path) = disk_cache_path() else {
+    let Some(path) = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA) else {
         return;
     };
     let Some(parent) = path.parent() else {
@@ -240,24 +261,65 @@ fn write_disk_cache(bytes: &[u8]) {
     if std::fs::create_dir_all(parent).is_err() {
         return;
     }
-    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let temp = path.with_extension(format!(
-        "json.tmp.{}.{}",
-        std::process::id(),
-        NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    if std::fs::write(&temp, bytes).is_err() {
-        let _ = std::fs::remove_file(&temp);
+    let Ok((temp, mut file)) =
+        plinth_config::files::create_temporary(parent, "extension-catalog", true)
+    else {
         return;
-    }
-    if std::fs::rename(&temp, &path).is_err() {
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    if written.is_err() || std::fs::rename(&temp, &path).is_err() {
         let _ = std::fs::remove_file(&temp);
     }
 }
 
-fn fetch(url: &str, limit: usize) -> Result<Vec<u8>, String> {
-    crate::web::fetch_public_https_bytes(url, limit as u64, Duration::from_secs(45))
+// Retry once within the original deadline. Parsing, checksum and package validation
+// happen outside this function, so rejected content never triggers another download.
+fn fetch(
+    url: &str,
+    limit: usize,
+    mut get: impl FnMut(&str, u64, Duration) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    let budget = Duration::from_secs(45);
+    let deadline = Instant::now() + budget;
+    let index = url == catalog::INDEX;
+    let first = if index {
+        Duration::from_secs(25)
+    } else {
+        budget
+    };
+    get(url, limit as u64, first)
+        .or_else(|err| {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            // Only retry transient HTTP responses or a dropped curl connection.
+            let transient = matches!(
+                err.as_str(),
+                "HTTP error 502"
+                    | "HTTP error 503"
+                    | "HTTP error 504"
+                    | "Remote download timed out"
+            ) || ["curl: (28)", "curl: (35)", "curl: (52)", "curl: (56)"]
+                .iter()
+                .any(|prefix| err.starts_with(prefix));
+            if !transient || remaining < Duration::from_secs(1) {
+                return Err(err);
+            }
+            if index {
+                // Both names point to the same file on the registry's main branch.
+                let explicit_ref = url.replace("/main/", "/refs/heads/main/");
+                get(&explicit_ref, limit as u64, remaining)
+            } else {
+                get(url, limit as u64, remaining)
+            }
+        })
         .map_err(|_| t!("catalog-network").to_owned())
+}
+
+fn fetch_index(
+    get: impl FnMut(&str, u64, Duration) -> Result<Vec<u8>, String>,
+) -> Result<(Vec<Release>, Option<Vec<u8>>), String> {
+    let data = fetch(catalog::INDEX, catalog::INDEX_LIMIT, get)?;
+    catalog::parse(&data).map(|items| (items, Some(data)))
 }
 
 impl App {
@@ -299,7 +361,6 @@ impl App {
             return;
         }
         catalog.disk_checked = true;
-        #[cfg(not(test))]
         if catalog.releases.is_empty()
             && let Some((items, age)) = read_disk_cache()
         {
@@ -363,6 +424,9 @@ impl App {
         if !e.contributed_icons.is_empty() {
             push(CatalogView::Icons);
         }
+        if e.has_templates {
+            push(CatalogView::Templates);
+        }
         let loc_prefix = format!("{}:", e.id);
         if self
             .extensions
@@ -419,10 +483,7 @@ impl App {
         else {
             return;
         };
-        let fetch_catalog = || {
-            fetch(catalog::INDEX, catalog::INDEX_LIMIT)
-                .and_then(|data| catalog::parse(&data).map(|items| (items, Some(data))))
-        };
+        let fetch_catalog = || fetch_index(crate::web::fetch_public_https_bytes);
         let Some(proxy) = self.link.proxy.clone() else {
             self.finish_catalog_with(request_id, interactive, fetch_catalog());
             return;
@@ -485,12 +546,9 @@ impl App {
                     catalog.loaded = Some(Instant::now());
                     catalog.last_failed = None;
                 }
-                #[cfg(not(test))]
                 if let Some(bytes) = raw_bytes {
                     write_disk_cache(&bytes);
                 }
-                #[cfg(test)]
-                let _ = raw_bytes;
                 // 语言列表即使顺序不变，在整个目录里的位置、版本和更新按钮也可能已变。
                 self.hits.extensions_parts.clear();
                 self.catalog_layout_changed();
@@ -534,7 +592,11 @@ impl App {
         };
         self.prepare_plugin(move || {
             let url = release.url();
-            let data = fetch(&url, catalog::ZIP_LIMIT)?;
+            let data = fetch(
+                &url,
+                catalog::ZIP_LIMIT,
+                crate::web::fetch_public_https_bytes,
+            )?;
             let change = release.stage(&root, &data, previous.as_deref())?;
             Ok((Box::new(change), url))
         });
@@ -553,4 +615,128 @@ fn catalog_lookup_waits_for_a_language_or_extension_request() {
     app.open_context_menu(crate::app::MenuTarget::SettingsLanguage, (10., 10.));
     assert!(app.link.shared.extension_catalog.borrow().disk_checked);
     assert!(!app.catalog_loading());
+}
+
+#[test]
+fn catalog_caches_are_scoped_to_source_and_schema() {
+    let original = catalog::EXTENSIONS_INDEX;
+    let split = catalog::INDEX;
+    let existing = disk_cache_path(original, 1).unwrap();
+    assert!(existing.ends_with("extension-catalog-v1.json"));
+    assert_ne!(existing, disk_cache_path(split, 1).unwrap());
+    assert_ne!(disk_cache_path(split, 1), disk_cache_path(split, 2));
+}
+
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+#[test]
+fn offline_catalog_after_restart_keeps_only_supported_entries_and_rejects_bad_cache() {
+    let (mut app, _) = super::store_tests::manager("catalog-offline");
+    let icon = serde_json::json!({
+        "id":"writer.ink","name":"Ink","version":"1.2.0","minPlinth":"0.1.0-beta.1",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["icons"],"permissions":[],
+        "summary":{"en":"Icons","zh":"图标"}
+    });
+    let mut other = icon.clone();
+    other["id"] = "writer.other".into();
+    other["categories"] = serde_json::json!(["icons", "unsupported"]);
+    let raw =
+        serde_json::to_vec(&serde_json::json!({"schema":1,"extensions":[icon,other]})).unwrap();
+    let cache = disk_cache_path(catalog::INDEX, catalog::INDEX_SCHEMA).unwrap();
+    let prior = disk_cache_path(catalog::INDEX, 0).unwrap();
+    plinth_backend::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    plinth_backend::fs::write(&prior, &raw).unwrap();
+    std::os::unix::fs::symlink(&prior, &cache).unwrap();
+    assert!(read_disk_cache().is_none());
+    let id = app.link.shared.extension_catalog.borrow().request_id;
+    app.finish_catalog_with(
+        id,
+        false,
+        Ok((catalog::parse(&raw).unwrap(), Some(raw.clone()))),
+    );
+    assert_eq!(plinth_backend::fs::read(&cache).unwrap(), raw);
+    let mut reopened = crate::app::snapshot::blank_app(false);
+    reopened.config.experimental_extensions = Some(true);
+    reopened.ensure_disk_catalog_loaded();
+    assert!(reopened.catalog_stale());
+    let id = reopened.link.shared.extension_catalog.borrow().request_id;
+    reopened.finish_catalog_with(id, false, Err("offline".into()));
+    assert_eq!(reopened.catalog_releases().len(), 1);
+    assert_eq!(reopened.catalog_releases()[0].id, "writer.ink");
+    assert_eq!(plinth_backend::fs::read(&cache).unwrap(), raw);
+    plinth_backend::fs::write(&cache, br#"{"schema":2,"extensions":[]}"#).unwrap();
+    assert!(read_disk_cache().is_none());
+    assert_eq!(plinth_backend::fs::read(prior).unwrap(), raw);
+}
+
+#[test]
+fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
+    let mut requests = Vec::new();
+    let bytes = br#"{"schema":1,"extensions":[]}"#;
+    let (_, cached) = fetch_index(|url, limit, timeout| {
+        assert_eq!(limit, catalog::INDEX_LIMIT as u64);
+        assert!(timeout <= Duration::from_secs(45));
+        requests.push(url.to_owned());
+        if requests.len() == 1 {
+            Err("HTTP error 503".into())
+        } else {
+            Ok(bytes.to_vec())
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        requests,
+        [
+            catalog::INDEX,
+            "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/refs/heads/main/index.json"
+        ]
+    );
+    assert_eq!(cached.as_deref(), Some(bytes.as_slice()));
+
+    let mut calls = 0;
+    assert!(
+        fetch_index(|_, _, _| {
+            calls += 1;
+            Ok(b"invalid index".to_vec())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 1);
+    calls = 0;
+    assert!(
+        fetch_index(|_, _, _| {
+            calls += 1;
+            Err("HTTP error 503".into())
+        })
+        .is_err()
+    );
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn archive_retry_keeps_the_original_url_limit_and_deadline() {
+    let url = "https://github.com/author/main/releases/download/v1/pack.zip";
+    for failure in [
+        "curl: (35) Connection reset by peer",
+        "HTTP error 503",
+        "HTTP error 404",
+        "Remote resource exceeds size limit",
+        "curl: (60) certificate error",
+    ] {
+        let mut calls = 0;
+        let result = fetch(url, catalog::ZIP_LIMIT, |target, limit, timeout| {
+            assert_eq!(target, url);
+            assert_eq!(limit, catalog::ZIP_LIMIT as u64);
+            assert!(timeout <= Duration::from_secs(45));
+            calls += 1;
+            if calls == 1 {
+                Err(failure.to_owned())
+            } else {
+                Ok(vec![42])
+            }
+        });
+        let retry = failure.starts_with("curl: (35)") || failure == "HTTP error 503";
+        assert_eq!(result.is_ok(), retry, "{failure}");
+        assert_eq!(calls, if retry { 2 } else { 1 });
+    }
 }

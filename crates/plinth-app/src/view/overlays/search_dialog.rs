@@ -519,6 +519,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, rect: Rect, parts: &Picker
     draw_selection_pill(app, frame, parts);
 
     if app.picker_lists_commands() {
+        app.overlays.picker.command_rows_pending = false;
         draw_palette_rows(app, frame, parts);
         return;
     }

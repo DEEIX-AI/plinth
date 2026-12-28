@@ -577,6 +577,18 @@ pub fn plan_table_paste(
     selection: Selection,
     content: &str,
 ) -> Option<String> {
+    plan_table_paste_at(rope, leaf, selection, content, content.len()).map(|(text, _)| text)
+}
+
+/// Like a single-cell paste, preserving a template's byte offset through pipe and line escaping.
+/// Returns the encoded text and a byte offset within it, before any protective trailing space.
+pub fn plan_table_paste_at(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    content: &str,
+    cursor_byte: usize,
+) -> Option<(String, usize)> {
     let (line, from, to) = table_edit_context(rope, leaf, selection)?;
     let escaped = line[..from]
         .bytes()
@@ -585,26 +597,44 @@ pub fn plan_table_paste(
         .count()
         % 2
         != 0;
-    let (mut encoded, trailing_escape) = encode_table_text(content, escaped);
+    let (mut encoded, trailing_escape, cursor) =
+        encode_table_text_at(content, escaped, cursor_byte);
     if trailing_escape && line[to..].starts_with('|') {
         // Keep an unescaped trailing backslash from escaping the existing cell separator.
         encoded.push(' ');
     }
-    Some(encoded)
+    Some((encoded, cursor))
 }
 
-fn encode_table_text(content: &str, mut escaped: bool) -> (String, bool) {
-    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+fn encode_table_text(content: &str, escaped: bool) -> (String, bool) {
+    let (text, trailing, _) = encode_table_text_at(content, escaped, content.len());
+    (text, trailing)
+}
+
+fn encode_table_text_at(
+    content: &str,
+    mut escaped: bool,
+    cursor_byte: usize,
+) -> (String, bool, usize) {
     let mut encoded = String::with_capacity(content.len());
-    for ch in content.chars() {
+    let mut cursor = 0;
+    let mut chars = content.char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
         match ch {
+            '\r' => {
+                chars.next_if(|&(_, next)| next == '\n');
+                encoded.push_str("<br>");
+            }
             '\n' => encoded.push_str("<br>"),
             '|' if !escaped => encoded.push_str("\\|"),
             _ => encoded.push(ch),
         }
+        if offset < cursor_byte {
+            cursor = encoded.len();
+        }
         escaped = ch == '\\' && !escaped;
     }
-    (encoded, escaped)
+    (encoded, escaped, cursor)
 }
 
 /// 单元格内的选区可原位替换。跨列、跨行及分隔行都不属于单个可编辑区域。

@@ -313,14 +313,18 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     if app.writing_workspace()
-        && [app.layout.doc_actions, app.layout.terminal_button]
-            .into_iter()
-            .any(|r| {
-                r.w > 0.0
-                    && r.h > 0.0
-                    && r.y < app.layout.controls.bottom()
-                    && r.right() < app.layout.controls.x
-            })
+        && [
+            app.layout.doc_actions,
+            app.layout.terminal_button,
+            app.layout.right_sidebar_button,
+        ]
+        .into_iter()
+        .any(|r| {
+            r.w > 0.0
+                && r.h > 0.0
+                && r.y < app.layout.controls.bottom()
+                && r.right() < app.layout.controls.x
+        })
     {
         let div_x = (app.layout.controls.x - 6.0).round();
         let div_y = (center(app.layout.controls).1 - 7.0).round();

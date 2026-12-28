@@ -7,6 +7,7 @@ pub(super) mod flat_list;
 mod notebook;
 pub(super) mod outline;
 pub(super) mod panel;
+pub(super) mod right_sidebar;
 pub(super) mod sidebar;
 pub(super) mod start;
 pub(super) mod top_bar;

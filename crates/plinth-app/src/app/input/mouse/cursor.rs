@@ -60,10 +60,13 @@ impl App {
                 .button_at(x, y)
                 .map_or(Hover::None, |b| Hover::Editor(EditorHover::Search(b))),
             Target::Splitter => Hover::Editor(EditorHover::Splitter),
+            Target::RightSplitter => Hover::Editor(EditorHover::RightSplitter),
             Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::PluginPanel(hit) => Hover::Sidebar(SidebarHover::PluginPanel(hit)),
+            Target::RightSidebarButton => Hover::Chrome(ChromeHover::RightSidebarButton),
             Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
             Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
             Target::Base(target) => Hover::Preview(PreviewHover::Base(target)),
@@ -397,10 +400,14 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Divider(DividerDrag::Splitter { .. }) | Drag::Divider(DividerDrag::Split { .. })
+            Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
+                | Drag::Divider(DividerDrag::Split { .. })
         ) || matches!(
             self.pointer.hover,
-            Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
+            Hover::Editor(EditorHover::Splitter)
+                | Hover::Editor(EditorHover::RightSplitter)
+                | Hover::Editor(EditorHover::SplitDivider)
         ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. })) {
@@ -486,6 +493,7 @@ impl App {
                     Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
                 ))
                 | Hover::Sidebar(SidebarHover::TreeRowAction(..))
+                | Hover::Sidebar(SidebarHover::PluginPanel(_))
                 | Hover::Sidebar(SidebarHover::Outline(
                     crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
                 ))

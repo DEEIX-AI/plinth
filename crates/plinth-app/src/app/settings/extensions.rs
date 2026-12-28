@@ -6,12 +6,13 @@
 )]
 
 use super::*;
+use crate::extensions::PluginTemplate;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl App {
-    /// 桌面端默认开启资源扩展（主题、样式覆盖层、文件图标主题与语言包）。
+    /// 桌面端默认开启资源扩展。
     pub(crate) fn extensions_enabled(&self) -> bool {
         crate::extensions::AVAILABLE && self.config.experimental_extensions != Some(false)
     }
@@ -29,6 +30,8 @@ impl App {
             }
             self.extensions.deactivate();
             self.desktop_deactivate_extensions();
+            self.sync_plugin_panel();
+            self.refresh_plugin_commands();
             self.theme.registry.set_extension_themes(Vec::new());
             self.theme.registry.set_style_overlays(Vec::new());
             self.apply_theme(self.theme.choice);
@@ -52,6 +55,8 @@ impl App {
         crate::macos::refresh_menu_titles();
         crate::refresh_cjk_language();
 
+        self.sync_plugin_panel();
+        self.refresh_plugin_commands();
         self.theme
             .registry
             .set_extension_themes(self.extensions.themes.clone());
@@ -69,6 +74,36 @@ impl App {
     pub(in crate::app) fn reload_extensions(&mut self) {
         if self.extensions_enabled() {
             self.sync_extensions();
+        }
+    }
+
+    pub(crate) fn plugin_templates(&self) -> &[PluginTemplate] {
+        if self.extensions_enabled() {
+            &self.extensions.templates
+        } else {
+            &[]
+        }
+    }
+
+    pub(in crate::app) fn run_plugin_template(&mut self, command: &PluginTemplate) {
+        self.apply_plugin_template(command, None);
+    }
+
+    pub(in crate::app) fn apply_plugin_template(
+        &mut self,
+        command: &PluginTemplate,
+        panel_action: Option<(&str, usize)>,
+    ) {
+        if !self.extensions_enabled() || !self.can_insert_plugin_template() {
+            self.notify(
+                NoticeKind::Error,
+                plinth_i18n::t!("plugin-template-unavailable"),
+            );
+            return;
+        }
+        match self.extensions.template_content(command, panel_action) {
+            Ok(content) => self.insert_plugin_template(&content),
+            Err(error) => self.notify(NoticeKind::Error, error),
         }
     }
 

@@ -29,7 +29,7 @@
 | 内容 | 位置 |
 | --- | --- |
 | 产品代码与测试素材 | 样本放在所属 crate 的 `testdata/` 下。其他 crate 也会读取的样本按下文登记。 |
-| 主题、插件和品牌 | 在[扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)维护示例与开发指南。主仓库保留 [Schema](../schemas)和[品牌素材](../../.github/assets/brand)。 |
+| 主题、插件和品牌 | 在[扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)维护示例与开发指南，向[目录仓库](https://github.com/DEEIX-AI/plinth-registry)提交社区扩展登记。主仓库保留 [Schema](../schemas)和[品牌素材](../../.github/assets/brand)。 |
 | 开发工具 | 日常使用 `cargo xtask`。CI 在编译 Rust 前也可以直接调用[辅助脚本](../../xtask/scripts)。 |
 | 打包与分发 | 参见[发布手册](../../release/README.md)、[发布测试](../../release/tests)和 [Scoop 清单](../../bucket/plinth.json)。 |
 

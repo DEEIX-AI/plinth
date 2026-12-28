@@ -7,7 +7,7 @@ use super::issue::Step;
 mod check;
 pub(crate) mod tree;
 
-pub use check::{analyze, check, missing_files};
+pub use check::{analyze, analyze_with_files, check, missing_files};
 
 /// 扩展清单的结构说明（JSON Schema 2020-12）。
 pub const SCHEMA: &str = include_str!("../../../../docs/schemas/plugin.schema.json");
@@ -44,10 +44,10 @@ pub struct Problem {
 }
 
 /// 返回清单中被后面同名键覆盖的键：路径从清单顶层起，另附键在文字中的字节位置。
-pub(crate) fn duplicate_keys(text: &str) -> Vec<(Vec<Step>, usize)> {
+pub(crate) fn duplicate_keys(tree: Option<&tree::Node>) -> Vec<(Vec<Step>, usize)> {
     let mut out = Vec::new();
-    if let Some(root) = tree::parse(text) {
-        collect_duplicates(&root, &mut Vec::new(), &mut out);
+    if let Some(root) = tree {
+        collect_duplicates(root, &mut Vec::new(), &mut out);
     }
     out
 }

@@ -24,6 +24,7 @@ pub(crate) enum ScrollTarget {
     Tabs,
     /// 文件视图底部的大纲列表。
     Outline,
+    PluginPanel,
     /// 全局搜索的结果列表。
     Results,
     /// 文件树。
@@ -74,6 +75,7 @@ impl App {
             return ScrollTarget::Settings(hit);
         }
         if !self.overlays.picker.open
+            && !(self.right_sidebar_present() && l.right_sidebar.contains(x, y))
             && self
                 .terminal_find_bar()
                 .is_some_and(|bar| bar.contains(x, y))
@@ -94,6 +96,12 @@ impl App {
         let terminal_header = l.terminal.y + crate::app::terminal::header_height(l.terminal);
         if self.overlays.picker.open && l.picker.contains(x, y) {
             ScrollTarget::Picker
+        } else if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
+            if self.plugin_panel_interactive() {
+                ScrollTarget::PluginPanel
+            } else {
+                ScrollTarget::Blocked
+            }
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
         } else if self.outline_shown()
@@ -156,7 +164,9 @@ impl App {
     ) {
         let (x, y) = origin;
         // 补全列表浮在编辑区之上，滚轮落在列表上时滚动列表。
-        if self.scroll_suggest(origin, dy) {
+        if !matches!(target, ScrollTarget::PluginPanel | ScrollTarget::Blocked)
+            && self.scroll_suggest(origin, dy)
+        {
             return;
         }
         // 可以横向滚动的区域按住 `Shift` 时改为横向滚动；列表仍按竖直方向滚动。
@@ -269,6 +279,19 @@ impl App {
                 }
             }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
+            ScrollTarget::PluginPanel => {
+                // 惯性滚动可能晚于面板切换或浮层关闭。
+                if !self.plugin_panel_interactive() {
+                    return;
+                }
+                let panel = &mut self.panels.right_sidebar.plugin;
+                let next = (panel.scroll - dy).clamp(0., self.hits.panel.max_scroll);
+                if (panel.scroll - next).abs() > f32::EPSILON {
+                    panel.scroll = next;
+                    panel.reveal = false;
+                    self.hits.panel.keyboard = None;
+                }
+            }
             ScrollTarget::Picker | ScrollTarget::Outline | ScrollTarget::Results => {
                 self.scroll_pane_by(target, dy)
             }

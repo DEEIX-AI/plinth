@@ -331,6 +331,30 @@ impl App {
                 "\n\n{}",
                 plinth_i18n::trusted!("plugin-resource-hint")
             ));
+            if !p.templates.is_empty() {
+                let count = p.templates.len();
+                let mut labels = p
+                    .templates
+                    .iter()
+                    .take(2)
+                    .map(|title| literal(title))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                if count > 2 {
+                    labels.push_str(" …");
+                }
+                detail.push_str(&format!(
+                    "\n{}\n{labels}",
+                    plinth_i18n::trusted!("plugin-template-review", count = count)
+                ));
+            }
+            if let Some(title) = p.panels.first() {
+                let title = literal(title);
+                detail.push_str(&format!(
+                    "\n{}",
+                    plinth_i18n::trusted!("plugin-panel-review", title = title.as_str())
+                ));
+            }
             if p.from.is_some() {
                 detail.push_str(&format!(
                     "\n{}",
@@ -364,34 +388,63 @@ impl App {
             return;
         }
         let preview = change.preview();
-        let id = preview.id.clone();
-        let auto_enable = preview.from.is_none() && preview.to.is_some();
-        self.plugin_runs.auto_enable_id = auto_enable.then(|| id.clone());
+        let installed = change.installation().filter(|copy| !copy.is_update());
         let message = if preview.to.is_none() {
-            t!("plugin-removed", id = id.as_str())
+            t!("plugin-removed", id = preview.id.as_str())
         } else {
-            t!("plugin-installed", id = id.as_str())
+            t!("plugin-installed", id = preview.id.as_str())
         };
         self.plugin_worker(move || {
-            super::PluginEvent::Finished(change.apply().map(|_| message)).into()
+            super::PluginEvent::Finished {
+                result: change.apply().map(|_| message),
+                installed,
+            }
+            .into()
         });
     }
 
-    pub(in crate::app) fn finish_plugin_change(&mut self, result: Result<String, String>) {
+    pub(super) fn finish_plugin_change(
+        &mut self,
+        result: Result<String, String>,
+        installed: Option<plinth_plugin::Installation>,
+    ) {
         self.plugin_runs.transferring = false;
-        let auto_enable_id = self.plugin_runs.auto_enable_id.take();
         self.sync_extensions();
-        match result {
-            Ok(message) => {
-                if let Some(id) = auto_enable_id
-                    && self.edit_extension_state(|state| state.set_enabled(&id, true))
-                {
-                    self.sync_extensions();
-                    self.catalog_layout_changed();
-                }
-                self.flash_done(message);
+        let message = match result {
+            Ok(message) => message,
+            Err(e) => return self.package_error(&e),
+        };
+        let Some(installed) = installed else {
+            return self.flash_done(message);
+        };
+        if !self.extensions_enabled() {
+            return;
+        }
+        let Some(root) = self.extensions.effective_dir() else {
+            return;
+        };
+        let _guard = match installed.lock_current(&root) {
+            Ok(lock) => lock,
+            Err(error) => return self.package_error(&error),
+        };
+        let id = installed.id();
+        if !self.extensions.state.enabled.contains_key(id) {
+            if !self.edit_extension_state(|state| {
+                state.enable_on_install(id);
+            }) {
+                self.notify(
+                    crate::app::NoticeKind::Error,
+                    t!("plugin-install-enable-failed", id = id),
+                );
+                return;
             }
-            Err(e) => self.package_error(&e),
+            self.sync_extensions();
+            self.catalog_layout_changed();
+        }
+        if self.extensions.state.is_enabled(id) {
+            self.flash_done(message);
+        } else {
+            self.flash_done(t!("plugin-installed-disabled", id = id));
         }
     }
 }

@@ -29,7 +29,7 @@ For a new feature or substantial interaction change, open an issue and discuss t
 | Content | Location |
 | --- | --- |
 | Product code and test data | Put fixtures in the owning crate’s `testdata/` directory. Register readers in other crates as described below. |
-| Themes, plugins and branding | Maintain examples and author guides in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions). See [schemas](../docs/schemas) and [brand assets](assets/brand). |
+| Themes, plugins and branding | Maintain examples and author guides in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions). Submit community listings to [plinth-registry](https://github.com/DEEIX-AI/plinth-registry). See [schemas](../docs/schemas) and [brand assets](assets/brand). |
 | Development commands | Use `cargo xtask`. [Helper scripts](../xtask/scripts) also run directly in CI before Rust is built. |
 | Packaging and distribution | [Release guide](../release/README.md), [release tests](../release/tests) and [Scoop manifest](../bucket/plinth.json). |
 

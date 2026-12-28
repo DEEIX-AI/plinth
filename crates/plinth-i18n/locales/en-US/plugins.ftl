@@ -38,6 +38,14 @@ config-plugin-missing-file = { $key } names { $value }, which doesn’t exist in
 config-plugin-not-one-of = { $key } is { $value }, expected { $values }
 config-plugin-root-not-object = The top level of plugin.json must be an object
 config-plugin-syntax = plugin.json isn’t valid JSONC at line { $line }, column { $column }: { $reason }
+config-plugin-template-count = Provide between 1 and { $limit } templates
+config-plugin-template-title = Use a one-line template title with 1 to { $limit } characters
+config-plugin-template-path = Use a relative path to a .md or .markdown file inside the package
+config-plugin-panel-count = Declare exactly one sidebar panel or omit panels
+config-plugin-panel-title = Use a one-line panel title with 1 to { $limit } characters
+config-plugin-panel-description = Use one line of plain text up to { $limit } characters for the panel description
+config-plugin-panel-actions = List between 1 and { $limit } template IDs from this extension
+config-plugin-panel-template = { $key } refers to template { $value }, which this extension does not declare
 config-plugin-the-entry = the entry
 config-plugin-type = { $key } must be { $expected }
 config-plugin-unknown-key = unknown key { $key } is ignored, expected one of { $values }
@@ -48,6 +56,7 @@ plugin-directory-mismatch = The plugin folder must be named { $id }.
 plugin-no-supported-assets = This plugin has no assets supported by this version of Plinth.
 
 plugin-state-save-failed = Extension settings changed or could not be saved. Settings have been reloaded. Review them and try again.
+plugin-state-read-failed = Couldn’t read extension settings. Extension loading is paused. The original file is unchanged.
 
 plugin-install = Install
 plugin-update = Update
@@ -57,7 +66,22 @@ plugin-asset-icons = File icons
 plugin-asset-themes = Color themes
 plugin-asset-style-overlays = Style overlays
 plugin-unsupported-resource = Unsupported in resource mode: { $field }.
-plugin-resource-mode = Install themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
+plugin-resource-mode = Install writing templates, themes, file icons, and interface languages. Extensions provide resources only and cannot run programs.
+plugin-panel-asset = Right sidebar panel
+plugin-panel-review = Adds { $title } to the right sidebar
+plugin-panel-open = Open { $title }
+plugin-template-count = { $count ->
+    [one] One writing template
+   *[other] { $count } writing templates
+    }
+plugin-template-review = { $count ->
+    [one] Adds one template command to the command palette
+   *[other] Adds { $count } template commands to the command palette
+    }
+plugin-template-empty = Add text or document properties to the empty template { $file }.
+plugin-template-unavailable = Use a single selection in an editable local Markdown note and finish any text composition first.
+plugin-template-stale = The template changed or is unavailable. Reload extensions and select it again.
+plugin-template-target-changed = The note or selection changed. Open the command palette and choose the template again.
 plugin-nothing-supported = { $id } has no resources supported by this version of Plinth.
 plugin-update-id-mismatch = Choose a package for { $expected }. The selected package has the ID { $found }.
 plugin-already-installed = { $id } is already installed. Choose Update on its card to replace it.
@@ -82,6 +106,8 @@ plugin-resource-hint = This package provides resources only. It cannot launch pr
 plugin-change-error = Couldn’t complete the extension operation
 plugin-removed = Removed { $id } and kept a local backup
 plugin-installed = Installed { $id }
+plugin-installed-disabled = Installed { $id } and kept it disabled
+plugin-install-enable-failed = Installed { $id } but couldn’t save its enabled state. Check extension settings and enable it manually.
 plugin-removed-note = Removed · Available to reinstall from a local backup
 plugin-off-detail = Enable extensions to open the extensions folder, install or reload extensions.
 
@@ -95,11 +121,13 @@ catalog-search = Search Extensions
 catalog-all = All
 catalog-themes = Themes
 catalog-icons = Icons
+catalog-templates = Templates
 catalog-languages = Language Packs
 catalog-official = Official
 catalog-community = Community
 catalog-no-match = No matching extensions
 catalog-current = No updates available
+catalog-platform-unavailable = Unavailable on this operating system
 catalog-requires = Requires Plinth { $version } or later
 catalog-active = Installed { $version }
 catalog-more-themes = Get More Themes…

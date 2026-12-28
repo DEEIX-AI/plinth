@@ -337,6 +337,9 @@ impl App {
         picker.doc = None;
         picker.input = TextField::default();
         picker.hits.clear();
+        picker.commands.clear();
+        picker.template_target = None;
+        picker.command_rows_pending = false;
         picker.quick.clear();
         picker.quick_pin = None;
         picker.cancel_body_search();
@@ -374,6 +377,7 @@ impl App {
         // 在打开面板时获取快照，输入时只匹配候选。清空历史后不会再回退到已注册的目录。
         if matches!(mode, PickerMode::Search) {
             self.overlays.picker.locations = self.quick_locations();
+            self.overlays.picker.template_target = self.plugin_template_target();
         }
         let picker = &mut self.overlays.picker;
         picker.mode = mode;
@@ -773,6 +777,10 @@ impl App {
     }
 
     fn refresh_with_pin(&mut self, pin: Option<QuickHit>) {
+        if !self.picker_lists_commands() {
+            self.overlays.picker.commands.clear();
+            self.overlays.picker.command_rows_pending = false;
+        }
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
@@ -1611,6 +1619,11 @@ pub struct Picker {
     pub(crate) property: Option<PropertyPopup>,
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
+    /// 命令列表的快照。搜索、绘制、执行共用同一份，不能用行号直接查新注册表。
+    pub(crate) commands: Vec<PaletteCommand>,
+    pub(in crate::app) template_target: Option<super::templates::PluginTemplateTarget>,
+    /// 重新加载后，绘制新行之前忽略指向旧布局的点击。
+    pub(crate) command_rows_pending: bool,
     quick: Vec<quick::QuickRow>,
     quick_pin: Option<QuickHit>,
     body_due: Option<Instant>,
@@ -1649,7 +1662,7 @@ pub struct Picker {
     /// 产品化搜索对话框：索引超过宽限期后再展示轻骨架占位，避免快库闪屏。
     pub(crate) indexing_delay: IndexingDelay,
     mtime_cache: std::cell::RefCell<std::collections::HashMap<usize, Option<u64>>>,
-    /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
+    /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。命令被移除时用列表长度表示未选中。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
     ///
@@ -1701,6 +1714,9 @@ impl Default for Picker {
             notebook_cache: Default::default(),
             property: None,
             hits: Vec::new(),
+            commands: Vec::new(),
+            template_target: None,
+            command_rows_pending: false,
             quick: Vec::new(),
             quick_pin: None,
             body_due: None,
