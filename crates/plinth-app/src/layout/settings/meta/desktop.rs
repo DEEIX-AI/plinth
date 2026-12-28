@@ -1,6 +1,7 @@
 //! Desktop-only settings metadata labels, descriptions, controls, and parent-page links.
 
-use super::{DesktopSetting, Setting, SettingControl};
+use super::{Setting, SettingControl};
+use crate::layout::DesktopSetting;
 use plinth_i18n::t;
 
 pub(super) fn label(setting: DesktopSetting) -> &'static str {
