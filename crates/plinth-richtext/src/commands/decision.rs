@@ -239,8 +239,11 @@ impl<'a> KeyContext<'a> {
             && leaf.is_some_and(|l| !l.kind.is_prose())
             && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
         plan_enter_after(
-            rope,
-            leaf.filter(|_| !after_fence),
+            EnterContext {
+                rope,
+                leaf: leaf.filter(|_| !after_fence),
+                source: self.source.as_ref(),
+            },
             sel,
             operation,
             shift,

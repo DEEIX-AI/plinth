@@ -717,8 +717,11 @@ pub fn plan_enter(
     line_ending: LineEnding,
 ) -> Option<EnterPlan> {
     plan_enter_after(
-        rope,
-        leaf,
+        EnterContext {
+            rope,
+            leaf,
+            source: None,
+        },
         selection,
         operation_range,
         shift,
@@ -727,15 +730,34 @@ pub fn plan_enter(
     )
 }
 
+struct EnterContext<'a> {
+    rope: &'a Rope,
+    leaf: Option<&'a LiveLeaf>,
+    source: Option<&'a crate::mapping::SourceBridge<'a>>,
+}
+
+impl EnterContext<'_> {
+    /// 反选时光标端未必包含选区末尾。是否需要额外空行取决于被替换
+    /// 区间右侧的原文。同段续行已带换行，不能按另一个块重复补间距。
+    fn continues(&self, end: usize, next: usize, replacing_end: bool) -> bool {
+        let next_byte = self.rope.line_to_byte(next);
+        if replacing_end && let Some(source) = self.source {
+            return source.prose_range(end).is_some_and(|r| next_byte < r.end);
+        }
+        self.leaf
+            .is_some_and(|leaf| leaf.leaf.contains(&end) && next_byte < leaf.leaf.end)
+    }
+}
+
 fn plan_enter_after(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
+    context: EnterContext<'_>,
     selection: Selection,
     operation_range: Option<Range<usize>>,
     shift: bool,
     line_ending: LineEnding,
     previous: Option<&ParagraphRetraction>,
 ) -> Option<EnterPlan> {
+    let (rope, leaf) = (context.rope, context.leaf);
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
@@ -827,9 +849,7 @@ fn plan_enter_after(
             NextLine::BlankOrEnd
         } else if enter::list_prefix(&line_text(rope, next_line)).is_some() {
             NextLine::Block
-        } else if leaf.is_some_and(|leaf| {
-            leaf.leaf.contains(&to) && rope.line_to_byte(next_line) < leaf.leaf.end
-        }) {
+        } else if context.continues(to, next_line, from != to && after.is_empty()) {
             NextLine::Continuation
         } else {
             NextLine::Block

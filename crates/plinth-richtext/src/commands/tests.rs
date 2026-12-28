@@ -2106,3 +2106,37 @@ fn joining_list_paragraphs_requires_two_prose_edges_with_the_same_owner() {
     }
     assert!(mistakes.is_empty(), "{mistakes:#?}");
 }
+
+#[test]
+fn replacing_a_line_end_uses_the_current_paragraph_on_both_selection_directions() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let eol = ending.as_str();
+        for (suffix, breaks) in [("末行", 2), ("# 标题", 4)] {
+            let text = format!("甲拼{eol}{suffix}");
+            // 长度相同，旧解析却把末行当作另一段。不能按旧段尾或选区方向猜间距。
+            let old = format!("甲{eol}{eol}{suffix}{}", "a".repeat(3 - eol.len()));
+            assert_eq!(old.len(), text.len());
+            for parsed in [&text, &old] {
+                let tree = markdown::parse(parsed);
+                for sel in [Selection::new(1, 2), Selection::new(2, 1)] {
+                    let mut rope = Rope::from_str(&text);
+                    let current = u64::from(parsed == &text);
+                    let source = SourceBridge::new(&rope, &tree, 1, Some(current));
+                    let Some(KeyPlan::Enter(plan)) =
+                        KeyContext::new(source, sel, ending).enter(false, None)
+                    else {
+                        panic!("行尾反选应能分段")
+                    };
+                    let tx = plan.into_transaction(&rope, sel);
+                    assert_eq!(tx.before, sel);
+                    tx.apply(&mut rope);
+                    assert_eq!(
+                        rope,
+                        format!("甲{}{suffix}", eol.repeat(breaks)),
+                        "{sel:?} current={current}"
+                    );
+                }
+            }
+        }
+    }
+}

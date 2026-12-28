@@ -461,6 +461,11 @@ flowchart TD
     A[同一段正文] -->|窗宽变化| B[视觉上分行]
     B -->|上下移动| C[寻找同一段的上一行或下一行]
     A -->|段中回车| D[分开原文并安放光标]
+    A -->|选中行尾回车| H{选区右端与下一行同段吗}
+    H -->|同段| I[复用已有换行]
+    H -->|下一行是另一个块| J[保留块前间隔]
+    I --> D
+    J --> D
     D -->|撤销| A
     A -->|显式硬换行| E[在原容器内继续]
     A -->|点击文末下方| F[虚拟末行]
@@ -478,6 +483,7 @@ flowchart TD
 | 子项里写一个 `#`，向左，按 Shift+回车再补空格 | 原文留下硬换行，空格仍在井号之前 | `indented_hash_in_a_child_item_survives_a_hard_break` |
 | 有序项开头粘两行，回车、上移、回车、向左扩选、硬换行、回车 | 空行里的三个空格各占一列。逐个比较连打后的落点和清空缓存重排后的落点 | `a_list_break_then_enter_preserves_each_space_in_the_separator` |
 | 在文首空白处对照下一行的表格、引用、列表、分隔线与代码 | 空白是正文，进入非正文块后才使用该块的命令 | `a_leading_blank_never_belongs_to_a_later_table_fence_or_rule` |
+| 正反选行尾最后一个字再回车，下一行分别是续行、标题 | 是否复用行尾已有换行，由选区末端在当前原文的归属决定。不能由旧段尾或选区方向决定 | `replacing_a_line_end_uses_the_current_paragraph_on_both_selection_directions` |
 
 ## INLINE 加粗闭合后，下一字写在哪里
 
