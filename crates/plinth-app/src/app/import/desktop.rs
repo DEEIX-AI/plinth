@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
-use plinth_preview::import::{ImportOptions, ImportReport, ImportSource, import_path};
+use plinth_preview::import::{ImportOptions, ImportReport, ImportSource, import_path_with_images};
 
 use super::ImportFormat;
 use crate::app::{App, NoticeKind, WorkspaceEvent};
@@ -19,7 +19,7 @@ struct ImportJob<'a> {
     source: &'a Path,
     dest: &'a Path,
     format: ImportFormat,
-    assets_dir: String,
+    images: ImportImages,
     localize_images: bool,
     open_after: bool,
 }
@@ -29,13 +29,13 @@ fn run_import_job(job: ImportJob<'_>) -> ImportOutcome {
         source,
         dest,
         format,
-        assets_dir,
+        images,
         localize_images,
         open_after,
     } = job;
     let options = ImportOptions {
         source: format.to_source(),
-        assets_dir,
+        assets_dir: images.assets_dir.clone(),
         localize_images,
         normalize_wikilinks: false,
     };
@@ -46,7 +46,9 @@ fn run_import_job(job: ImportJob<'_>) -> ImportOutcome {
     let fetcher: Option<plinth_preview::import::ImageFetcher<'_>> = None;
     ImportOutcome {
         open_after,
-        result: import_path(source, dest, &options, fetcher),
+        result: import_path_with_images(source, dest, &options, fetcher, &|doc, asset| {
+            images.path(doc, asset)
+        }),
     }
 }
 
@@ -86,7 +88,14 @@ impl App {
         let owner = self.workspace_folder_of(&dest);
         let localize_images = self.config.import_localize_images.unwrap_or(true);
         let open_after = self.config.import_open_after.unwrap_or(true);
-        let assets_dir = resolve_import_assets_dir(self.image_destination());
+        let (location, raw) = self.image_destination();
+        let images = ImportImages {
+            location,
+            folder: crate::app::editor::paste::expand_folder_date(raw).into_owned(),
+            assets_dir: resolve_import_assets_dir((location, raw)),
+            name: self.effective_image_name().map(str::to_owned),
+            stamp: crate::app::editor::paste::local_stamp(),
+        };
 
         let run = move || {
             let _lock = match crate::app::workspace::note_io::acquire_workspace_write_lock(
@@ -100,11 +109,17 @@ impl App {
                     };
                 }
             };
+            if owner.is_some() && dest.parent().is_some_and(plinth_backend::fs::is_symlink) {
+                return ImportOutcome {
+                    open_after,
+                    result: Err(t!("import-linked-folder").to_owned()),
+                };
+            }
             run_import_job(ImportJob {
                 source: &source,
                 dest: &dest,
                 format,
-                assets_dir,
+                images,
                 localize_images,
                 open_after,
             })
@@ -165,6 +180,39 @@ impl App {
             }
         }
         self.request_redraw();
+    }
+}
+
+struct ImportImages {
+    location: plinth_editor::paste::ImageLocation,
+    folder: String,
+    assets_dir: String,
+    name: Option<String>,
+    stamp: String,
+}
+
+impl ImportImages {
+    fn path(&self, doc: &Path, asset: &Path) -> Option<PathBuf> {
+        use plinth_editor::paste::{self, ImageLocation};
+        let template = self.name.as_deref().filter(|n| !n.trim().is_empty());
+        let folder = if matches!(
+            self.location,
+            ImageLocation::DocumentFolder | ImageLocation::WorkspaceFolder
+        ) && !self.folder.contains("..")
+        {
+            self.location
+                .resolve(Some(Path::new("")), doc, &self.folder.replace('\\', "/"))
+        } else {
+            PathBuf::from(&self.assets_dir)
+        };
+        let file = if let Some(name) = template {
+            let mut path = PathBuf::from(paste::image_name(doc, Some(name), || self.stamp.clone()));
+            path.set_extension(asset.extension()?);
+            path
+        } else {
+            PathBuf::from(asset.file_name()?)
+        };
+        Some(folder.join(file))
     }
 }
 

@@ -836,6 +836,7 @@ import-done = Imported { $docs } notes, { $assets } assets, { $links } rewritten
 import-done-warnings = Imported { $docs } notes, { $assets } assets ({ $warnings } items need review in import-report.md)
 import-failed = Import failed: { $error }
 import-started = Importing notes…
+import-linked-folder = Import stopped because the workspace Imported folder is a symbolic link
 import-in-progress = An import is already in progress
 import-web-unsupported = Batch import is not available in the web preview
 

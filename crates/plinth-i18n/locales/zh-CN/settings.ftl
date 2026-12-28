@@ -832,6 +832,7 @@ import-done = 已导入 { $docs } 篇文档、{ $assets } 个资源，重写 { $
 import-done-warnings = 已导入 { $docs } 篇文档、{ $assets } 个资源（有 { $warnings } 项请在 import-report.md 核对）
 import-failed = 导入失败：{ $error }
 import-started = 正在导入笔记…
+import-linked-folder = 工作区的 Imported 目录是符号链接，已停止导入
 import-in-progress = 正在导入，请等待当前任务完成
 import-web-unsupported = 网页版暂不支持本地批量导入
 

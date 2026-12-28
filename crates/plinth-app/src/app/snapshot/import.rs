@@ -72,3 +72,72 @@ fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn polish_batch_import_uses_each_note_and_preserves_shared_sources() {
+    let dir = temp_dir("per-note-images");
+    let workspace = dir.join("ws");
+    let source = dir.join("bundle");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    let text =
+        "![first](../one.png) ![again](../one.png) ![second](../two.png)\n[download](../one.png)\n";
+    for name in ["A", "B"] {
+        std::fs::write(source.join(format!("sub/{name}.md")), text).unwrap();
+    }
+    std::fs::write(source.join("one.png"), b"one").unwrap();
+    std::fs::write(source.join("two.png"), b"two").unwrap();
+    let mut app = app_with(&workspace, false);
+    app.config.markdown_image_folder = Some("images/${filename}/${date}".into());
+    app.config.markdown_image_name = Some("photo-${filename}".into());
+    app.config.import_open_after = Some(false);
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    let out = workspace.join("Imported/bundle/sub");
+    for name in ["A", "B"] {
+        let note = std::fs::read_to_string(out.join(format!("{name}.md"))).unwrap();
+        let targets: Vec<_> = note
+            .split("](")
+            .skip(1)
+            .map(|s| s.split(')').next().unwrap())
+            .collect();
+        assert_eq!(targets.len(), 4);
+        assert_eq!(targets[0], targets[1]);
+        assert_ne!(targets[0], targets[2]);
+        for (index, target) in targets.iter().enumerate() {
+            assert!(target.starts_with(&format!("images/{name}/")), "{note}");
+            let date = target.split('/').nth(2).unwrap();
+            assert_eq!(date.len(), 8);
+            assert!(date.bytes().all(|b| b.is_ascii_digit()));
+            assert!(target.contains(&format!("/photo-{name}")));
+            assert_eq!(
+                std::fs::read(out.join(target)).unwrap(),
+                if index == 2 { b"two" } else { b"one" }
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(source.join(format!("sub/{name}.md"))).unwrap(),
+            text
+        );
+    }
+    assert_eq!(std::fs::read(source.join("one.png")).unwrap(), b"one");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn polish_import_does_not_follow_a_workspace_destination_symlink() {
+    let dir = temp_dir("linked-import");
+    let workspace = dir.join("ws");
+    let source = dir.join("bundle");
+    let outside = dir.join("outside");
+    for folder in [&workspace, &source, &outside] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    std::fs::write(source.join("note.md"), "original").unwrap();
+    std::os::unix::fs::symlink(&outside, workspace.join("Imported")).unwrap();
+    let mut app = app_with(&workspace, false);
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert!(std::fs::read_dir(outside).unwrap().next().is_none());
+    assert_eq!(std::fs::read(source.join("note.md")).unwrap(), b"original");
+    std::fs::remove_dir_all(dir).unwrap();
+}

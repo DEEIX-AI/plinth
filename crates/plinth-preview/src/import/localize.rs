@@ -311,6 +311,12 @@ fn map_line_links(
                 i = paren_end + 1;
                 continue;
             }
+            if is_image {
+                // An unchanged image is not a second, ordinary link starting at '['.
+                out.push_str(&line[i..=paren_end]);
+                i = paren_end + 1;
+                continue;
+            }
         }
         let ch = line[i..].chars().next().unwrap_or(' ');
         out.push(ch);

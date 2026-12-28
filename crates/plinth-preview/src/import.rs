@@ -173,6 +173,21 @@ pub fn import_path(
     options: &ImportOptions,
     fetcher: Option<ImageFetcher<'_>>,
 ) -> Result<ImportReport, String> {
+    import_path_with_images(source_path, dest_dir, options, fetcher, &|_, _| None)
+}
+
+/// Import with a destination policy for each note's images. Both inputs and
+/// the returned path are relative to the new import directory.
+///
+/// # Errors
+/// Returns the same errors as [`import_path`]. Unsafe image paths are skipped.
+pub fn import_path_with_images(
+    source_path: &Path,
+    dest_dir: &Path,
+    options: &ImportOptions,
+    fetcher: Option<ImageFetcher<'_>>,
+    image_path: &dyn Fn(&Path, &Path) -> Option<PathBuf>,
+) -> Result<ImportReport, String> {
     let tree = source::SourceTree::load(source_path)?;
     let kind = match options.source {
         ImportSource::Auto => source::detect_source(&tree),
@@ -204,8 +219,9 @@ pub fn import_path(
         0
     };
 
+    let assets = plan_image_paths(&mut plan, image_path);
     let target_dir = allocate_non_destructive_dir(dest_dir)?;
-    write_plan(&target_dir, &plan)?;
+    write_plan(&target_dir, &plan, &assets)?;
 
     let entry_document = plan
         .entry_rel
@@ -218,7 +234,7 @@ pub fn import_path(
         output_dir: target_dir.clone(),
         entry_document,
         documents_imported: plan.documents.len(),
-        assets_copied: plan.assets.len(),
+        assets_copied: assets.len(),
         remote_images_localized,
         links_rewritten: plan.links_rewritten,
         front_matter_injected: plan.front_matter_injected,
@@ -226,7 +242,7 @@ pub fn import_path(
     };
 
     let report_path = target_dir.join("import-report.md");
-    plinth_backend::fs::write(&report_path, report.to_markdown().as_bytes())
+    plinth_backend::fs::create_new(&report_path, report.to_markdown().as_bytes())
         .map_err(|e| format!("Failed to write import-report.md: {e}"))?;
     if report.entry_document.is_none() {
         report.entry_document = Some(report_path);
@@ -240,11 +256,7 @@ fn clean_assets_dir(raw: &str) -> String {
         .trim()
         .trim_start_matches("./")
         .trim_matches(['/', '\\']);
-    if trimmed.is_empty() || trimmed.contains("..") {
-        "assets".to_owned()
-    } else {
-        trimmed.replace('\\', "/")
-    }
+    source::validate_entry_path(trimmed).unwrap_or_else(|| "assets".to_owned())
 }
 
 /// 若 `dest` 已存在且非空，则依次分配 `<dest>-2`、`<dest>-3`……确保永不覆盖既有文件。
@@ -254,7 +266,7 @@ fn allocate_non_destructive_dir(dest: &Path) -> Result<PathBuf, String> {
             .map_err(|e| format!("Failed to create destination {}: {e}", dest.display()))?;
         return Ok(dest.to_path_buf());
     }
-    if plinth_backend::fs::is_dir(dest) {
+    if !plinth_backend::fs::is_symlink(dest) && plinth_backend::fs::is_dir(dest) {
         let is_empty = plinth_backend::fs::read_dir(dest)
             .map(|mut rd| rd.next().is_none())
             .unwrap_or(false);
@@ -283,24 +295,104 @@ fn allocate_non_destructive_dir(dest: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-fn write_plan(target_dir: &Path, plan: &ImportPlan) -> Result<(), String> {
-    for (rel, content) in &plan.documents {
-        let full = target_dir.join(rel);
-        if let Some(parent) = full.parent() {
-            plinth_backend::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-        }
-        plinth_backend::fs::write(&full, content.as_bytes())
-            .map_err(|e| format!("Failed to write {}: {e}", full.display()))?;
+// Map output paths back to original buffers. Shared images can have different
+// destinations without duplicating the bytes in memory.
+fn plan_image_paths(
+    plan: &mut ImportPlan,
+    image_path: &dyn Fn(&Path, &Path) -> Option<PathBuf>,
+) -> BTreeMap<String, String> {
+    use source::{dir_of_posix, resolve_source_target};
+    let mut used: HashSet<_> = plan
+        .assets
+        .keys()
+        .chain(plan.documents.keys())
+        .map(|p| p.to_ascii_lowercase())
+        .collect();
+    let mut outputs = BTreeMap::new();
+    let mut assigned = BTreeMap::new();
+    let mut moved = HashSet::new();
+    for (doc, text) in &mut plan.documents {
+        let dir = dir_of_posix(doc);
+        *text = localize::map_markdown_links(text, |image, label, target| {
+            let (old, anchor) = resolve_source_target(dir, target)?;
+            if !plan.assets.contains_key(&old) || !crate::image::is_image(Path::new(&old)) {
+                return None;
+            }
+            let Some(desired) = image_path(Path::new(doc), Path::new(&old)) else {
+                outputs.insert(old.clone(), old);
+                return None;
+            };
+            let Some(raw) = desired.to_str().and_then(source::validate_entry_path) else {
+                plan.warnings.push(ImportWarning {
+                    path: doc.clone(),
+                    message: "Unsafe image destination, kept original import path".into(),
+                });
+                outputs.insert(old.clone(), old);
+                return None;
+            };
+            let desired = raw
+                .split('/')
+                .map(sanitize_file_name)
+                .collect::<Vec<_>>()
+                .join("/");
+            if desired == old {
+                outputs.insert(old.clone(), old);
+                return None;
+            }
+            let path = assigned
+                .entry((old.clone(), desired.clone()))
+                .or_insert_with(|| {
+                    let path = unique_rel_path(&desired, &mut used);
+                    outputs.insert(path.clone(), old.clone());
+                    moved.insert(old);
+                    path
+                });
+            let rel = relative_posix_path(dir, path)
+                .replace('%', "%25")
+                .replace('#', "%23");
+            let url = crate::convert::destination(&format!("{rel}{anchor}"));
+            let prefix = if image { "!" } else { "" };
+            Some(format!("{prefix}[{label}]({url})"))
+        });
     }
-    for (rel, bytes) in &plan.assets {
-        let full = target_dir.join(rel);
-        if let Some(parent) = full.parent() {
-            plinth_backend::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+    for old in plan.assets.keys().filter(|old| !moved.contains(*old)) {
+        outputs.insert(old.clone(), old.clone());
+    }
+    outputs
+}
+
+fn write_plan(
+    target_dir: &Path,
+    plan: &ImportPlan,
+    assets: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let files = plan
+        .documents
+        .iter()
+        .map(|(rel, text)| (rel, text.as_bytes()))
+        .chain(
+            assets
+                .iter()
+                .map(|(rel, original)| (rel, plan.assets[original].as_slice())),
+        );
+    for (rel, bytes) in files {
+        let Some(safe) = source::validate_entry_path(rel) else {
+            return Err(format!("Unsafe import destination: {rel}"));
+        };
+        let full = target_dir.join(&safe);
+        let mut parent = target_dir.to_owned();
+        for component in Path::new(&safe).parent().into_iter().flat_map(Path::iter) {
+            parent.push(component);
+            if plinth_backend::fs::is_symlink(&parent) {
+                return Err(format!("Refusing to follow a link at {}", parent.display()));
+            }
+            if !plinth_backend::fs::is_dir(&parent) {
+                plinth_backend::fs::create_dir(&parent)
+                    .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+            }
         }
-        plinth_backend::fs::write(&full, bytes)
-            .map_err(|e| format!("Failed to write asset {}: {e}", full.display()))?;
+        plinth_backend::fs::create_new(&full, bytes)
+            .map_err(|e| format!("Failed to write {}: {e}", full.display()))?;
     }
     Ok(())
 }
@@ -361,7 +453,7 @@ pub(crate) fn unique_rel_path(desired: &str, used: &mut HashSet<String>) -> Stri
         Some((s, e)) if !s.is_empty() => (s, Some(e)),
         _ => (file, None),
     };
-    for n in 2..10_000 {
+    for n in 2usize.. {
         let candidate_file = match ext {
             Some(ext) => format!("{stem}-{n}.{ext}"),
             None => format!("{stem}-{n}"),
@@ -374,5 +466,5 @@ pub(crate) fn unique_rel_path(desired: &str, used: &mut HashSet<String>) -> Stri
             return candidate;
         }
     }
-    norm
+    unreachable!()
 }
