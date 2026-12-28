@@ -996,3 +996,194 @@ fn single_file_running_app_recovers_a_closed_workspace_draft() {
         ExternalOpenPlan::NewWindow(Some(root))
     );
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tree_export_preserves_dirty_active_note_buffer_and_selection() {
+    use crate::app::export::ExportFormat;
+    use plinth_core::Selection;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("tree-export-isolation")).unwrap();
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let out_md = dir.join("out-b.md");
+    let out_html = dir.join("out-b.html");
+    let orig_a = "# Alpha\nOriginal A\n";
+    let orig_b = "# Beta\nBody B\n";
+    std::fs::write(&a, orig_a).unwrap();
+    std::fs::write(&b, orig_b).unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&a);
+    paint(&mut app);
+
+    // 制造未保存修改和非空选区。
+    app.run(Command::Insert("DRAFT ".into()));
+    let id_a = app.editor.active().unwrap().id;
+    let dirty_a = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let sel_a = Selection::new(0, 6);
+    app.editor.active_mut().unwrap().selection = sel_a;
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 对未打开的 b.md 走侧栏右键导出路径。
+    app.finish_export_path(ExportFormat::Markdown, b.clone(), out_md.clone());
+    app.finish_export_path(ExportFormat::Html, b.clone(), out_html.clone());
+
+    let exported_md = std::fs::read_to_string(&out_md).unwrap();
+    let exported_html = std::fs::read_to_string(&out_html).unwrap();
+    assert!(exported_md.contains("Beta") && exported_md.contains("Body B"));
+    assert!(!exported_md.contains("Alpha") && !exported_md.contains("DRAFT"));
+    assert!(exported_html.contains("Beta") && exported_html.contains("Body B"));
+    assert!(!exported_html.contains("Alpha") && !exported_html.contains("DRAFT"));
+
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        dirty_a
+    );
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 后台打开 b.md 并写入未保存修改，切回 a.md 后导出 b.md 应使用最新缓冲区。
+    app.open_path(&b);
+    app.run(Command::Insert("UPDATED ".into()));
+    let dirty_b = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.open_path(&a);
+    app.editor.active_mut().unwrap().selection = sel_a;
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+
+    let out_b_dirty = dir.join("out-b-dirty.md");
+    app.finish_export_path(ExportFormat::Markdown, b.clone(), out_b_dirty.clone());
+    assert_eq!(std::fs::read_to_string(&out_b_dirty).unwrap(), dirty_b);
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), orig_b);
+
+    // 导出不存在的文件时报告错误，不影响活动文档 a.md。
+    let missing = dir.join("missing.md");
+    let out_missing = dir.join("out-missing.md");
+    app.finish_export_path(ExportFormat::Markdown, missing, out_missing.clone());
+    assert!(!out_missing.exists());
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(app.notice.kind, crate::app::NoticeKind::Error);
+    assert!(app.notice.text.is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encoding_commands_guard_target_document_and_preserve_state_on_cancel() {
+    use crate::app::input::context_menu::MenuTarget;
+    use plinth_core::Selection;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("encoding-guard")).unwrap();
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let orig_a = "# Alpha\nLine A\n";
+    let orig_b = "# Beta\nLine B\n";
+    std::fs::write(&a, orig_a).unwrap();
+    std::fs::write(&b, orig_b).unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&a);
+    app.run(Command::Insert("UNSAVED ".into()));
+    let id_a = app.editor.active().unwrap().id;
+    let enc_a = app.editor.active().unwrap().encoding;
+    let dirty_a = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let sel_a = Selection::new(0, 7);
+    app.editor.active_mut().unwrap().selection = sel_a;
+
+    // 打开编码选择菜单后取消，未保存内容、选区与磁盘字节均不变。
+    app.open_encoding_action_menu(true);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| m.target.clone()),
+        Some(MenuTarget::ReopenEncoding(id_a))
+    );
+    app.dismiss_popup();
+    assert!(app.overlays.context_menu.is_none());
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        dirty_a
+    );
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 切到 b.md 后向旧 id_a 投递过期编码命令，守卫必须忽略。
+    app.open_path(&b);
+    let id_b = app.editor.active().unwrap().id;
+    let enc_b = app.editor.active().unwrap().encoding;
+    assert_ne!(id_a, id_b);
+
+    app.run_status_command(MenuCommand::SaveEncoding(0), id_a);
+    app.run_status_command(MenuCommand::ReopenEncoding(0), id_a);
+
+    let doc_a = app.editor.document(id_a).unwrap();
+    let doc_b = app.editor.document(id_b).unwrap();
+    assert_eq!(doc_a.encoding, enc_a);
+    assert_eq!(doc_b.encoding, enc_b);
+    assert_eq!(doc_a.text().rope().unwrap().to_string(), dirty_a);
+    assert_eq!(doc_b.text().rope().unwrap().to_string(), orig_b);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), orig_b);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unexposed_keymap_action_ids_remain_resolvable_and_bound() {
+    for action in [
+        Action::SelectAllMatches,
+        Action::ColumnSelectUp,
+        Action::ColumnSelectDown,
+        Action::ColumnSelectLeft,
+        Action::ColumnSelectRight,
+    ] {
+        let id = action.id();
+        assert_eq!(
+            Action::from_id(&id),
+            Some(action),
+            "action ID {id} must round-trip for persisted keymaps"
+        );
+    }
+}
