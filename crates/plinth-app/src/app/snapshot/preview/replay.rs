@@ -1044,6 +1044,7 @@ mod inline;
 mod input_trace;
 mod lifecycle;
 mod markers;
+mod metadata;
 mod navigation;
 mod paths;
 mod pointer;

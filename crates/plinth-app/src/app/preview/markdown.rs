@@ -35,6 +35,7 @@ mod images;
 mod lifecycle;
 pub(crate) mod table_drag_fx;
 mod task_draft;
+mod template;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 pub(crate) use images::{ImageTarget, image_path};

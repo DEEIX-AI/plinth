@@ -9,7 +9,6 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use plinth_core::edit::Change;
 use plinth_editor::{EntryKind, PreviewKind};
 use plinth_i18n::t;
 
@@ -1107,6 +1106,8 @@ impl App {
     }
 
     fn apply_expanded_template(&mut self, expanded: &ExpandedTemplate) -> bool {
+        use plinth_preview::markdown::properties::{self, TemplateInsertion};
+
         let doc = match self.template_insert_target() {
             Ok(doc) => doc,
             Err(reason) => {
@@ -1114,105 +1115,54 @@ impl App {
                 return false;
             }
         };
-        let is_markdown = doc.preview_kind() == Some(PreviewKind::Markdown);
-        let is_crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
-        let expanded = normalize_expanded_eol(expanded, is_crlf);
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let doc_lines_before = rope.len_lines();
-        let doc_text = rope.to_string();
-        let sel_from = doc.selection.from().min(rope.len_chars());
-        let sel_to = doc.selection.to().min(rope.len_chars());
-        let before_caret = doc.selection.head;
-
-        use plinth_preview::markdown::properties::{self, TemplateInsertion};
-
-        let merge = if is_markdown {
-            match properties::plan_template_insertion(&doc_text, &expanded.text) {
-                TemplateInsertion::Merge(merge) => Some(merge),
-                TemplateInsertion::Plain => None,
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let mut expanded = normalize_expanded_eol(expanded, crlf);
+        let mut header = None;
+        // Dates and plain snippets don't need a copy of the entire note.
+        if doc.preview_kind() == Some(PreviewKind::Markdown)
+            && expanded
+                .text
+                .trim_start_matches('\u{feff}')
+                .starts_with("---")
+        {
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
+            let original = rope.to_string();
+            match properties::plan_template_insertion(&original, &expanded.text) {
                 TemplateInsertion::Unsafe => {
                     self.notify(NoticeKind::Error, t!("workspace-template-merge-failed"));
                     return false;
                 }
+                TemplateInsertion::Plain => {}
+                TemplateInsertion::Merge(merge) => {
+                    expanded.text = merge.body;
+                    expanded.cursor_byte = expanded
+                        .cursor_byte
+                        .and_then(|at| at.checked_sub(merge.body_start_in_template));
+                    let span = merge.front_matter_range;
+                    if original[span.clone()] != merge.front_matter_text {
+                        header = Some((span, merge.front_matter_text));
+                    }
+                }
             }
-        } else {
-            None
-        };
-        let applied = if let Some(merge) = merge {
-            let fm_start_char = byte_to_char_clamped(rope, merge.front_matter_range.start);
-            let fm_end_char = byte_to_char_clamped(rope, merge.front_matter_range.end);
-            let insert_from = sel_from.max(fm_end_char);
-            let insert_to = sel_to.max(fm_end_char);
-
-            let fm_removed = doc_text[merge.front_matter_range.clone()].to_owned();
-            let body_removed = rope.slice(insert_from..insert_to).to_string();
-
-            let fm_delta = merge.front_matter_text.chars().count() as isize
-                - (fm_end_char - fm_start_char) as isize;
-            let adjusted_insert_from = (insert_from as isize + fm_delta).max(0) as usize;
-
-            let body_cursor_chars = expanded
-                .cursor_byte
-                .filter(|&cb| cb >= merge.body_start_in_template)
-                .map(|cb| {
-                    let rel = (cb - merge.body_start_in_template).min(merge.body.len());
-                    merge.body[..rel].chars().count()
-                })
-                .unwrap_or_else(|| merge.body.chars().count());
-            let after_caret = adjusted_insert_from + body_cursor_chars;
-
-            let changes = vec![
-                Change {
-                    start: fm_start_char,
-                    removed: fm_removed,
-                    inserted: merge.front_matter_text,
-                },
-                Change {
-                    start: adjusted_insert_from,
-                    removed: body_removed,
-                    inserted: merge.body,
-                },
-            ];
-            let Some(doc) = self.editor.active_mut() else {
-                return false;
-            };
-            doc.apply_changes(changes, before_caret, after_caret)
-        } else {
-            let removed = rope.slice(sel_from..sel_to).to_string();
-            let cursor_chars = expanded
-                .cursor_byte
-                .map(|cb| expanded.text[..cb.min(expanded.text.len())].chars().count())
-                .unwrap_or_else(|| expanded.text.chars().count());
-            let after_caret = sel_from + cursor_chars;
-            let changes = vec![Change {
-                start: sel_from,
-                removed,
-                inserted: expanded.text,
-            }];
-            let Some(doc) = self.editor.active_mut() else {
-                return false;
-            };
-            doc.apply_changes(changes, before_caret, after_caret)
-        };
-
-        if applied {
-            let doc_lines_changed = self
-                .editor
-                .active()
-                .and_then(|d| d.text().rope())
-                .is_some_and(|r| r.len_lines() != doc_lines_before);
-            self.finish_live_edit();
-            if doc_lines_changed {
-                self.relayout();
-            }
-            self.focus = crate::app::Focus::Editor;
-            self.ensure_caret_visible();
-            self.reset_blink();
-            self.request_redraw();
         }
-        applied
+
+        // A properties-only template is a panel edit. It never consumes the
+        // note's selection, even if expansion left just a cursor or whitespace.
+        if expanded
+            .text
+            .trim_start_matches('\u{feff}')
+            .trim()
+            .is_empty()
+        {
+            let Some((span, replacement)) = header else {
+                self.flash(t!("workspace-template-no-change"));
+                return false;
+            };
+            return self.apply_property_patch(span, replacement);
+        }
+        self.insert_template_body(header, expanded.text, expanded.cursor_byte)
     }
 
     /// Insert the current local date using `files.templateDateFormat`.

@@ -1196,7 +1196,11 @@ impl App {
     }
 
     /// 面板编辑只迁移正文选区，不把光标或视口带到 YAML 区域。
-    fn apply_property_patch(&mut self, span: std::ops::Range<usize>, replacement: String) -> bool {
+    pub(in crate::app) fn apply_property_patch(
+        &mut self,
+        span: std::ops::Range<usize>,
+        replacement: String,
+    ) -> bool {
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };

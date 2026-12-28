@@ -798,6 +798,39 @@ flowchart TD
 | 多光标输入后撤销，再从正文开头和别处一起退格 | 越界的光标移到开头，不能只做一半删除 | `extra_carets_never_write_to_collapsed_metadata` |
 | 属性下方连续换行，再退格到只剩一个分隔行 | 解析仍在队列里时提交汉字，也会写在分隔行下方 | `returning_to_a_single_separator_recomputes_the_first_editable_position` |
 
+## TEMPLATE 插入模板时选中的字去了哪里
+
+**先看模板展开后有没有正文。** 在 `甲乙丙` 里从右往左选中 `乙`。只改作者名，`乙` 仍要被选中。有插入正文时才允许用它替换 `乙`。展开后什么都没有，文档和历史都不动。
+
+```mermaid
+flowchart TD
+    A[记住原文与选区方向] --> B{模板展开后有什么}
+    B -->|只有占位符或空白| C[原文和历史不变]
+    B -->|只有新属性| D[改属性并移动原选区]
+    B -->|有正文| E{在什么位置插入}
+    E -->|普通文字或整条分隔线| F[确定正文范围和光标]
+    E -->|同一格或缺格| G[转义竖线和换行并计算光标]
+    E -->|跨格或无法安全合并| C
+    G --> F
+    F --> H[一次写入属性和正文]
+    H -->|撤销| I[恢复原文和原选区]
+    D -->|撤销| I
+    I -->|重做正文插入| H
+```
+
+| 操作 | 观察点 | 回归用例 |
+| --- | --- | --- |
+| 选中字后插入只有光标占位符的模板 | 不删字，选区、修订和历史不变 | `empty_template_preserves_revision_history_and_selection` |
+| 反选后只补作者字段 | 选中的字和方向不变，撤销只还原文首 | `template_with_only_properties_preserves_selected_prose` |
+| 反选两字后插入带光标的中文正文 | 光标停在两字之间，撤销恢复整个反向选区 | `template_with_text_undo_restores_a_reverse_selection` |
+| 用模板替换整条分隔线 | 一次收尾，撤销后仍是可操作的一整条线 | `template_replaces_a_selected_rule_once_and_undo_recovers_the_kind` |
+| 光标从源码留在已折叠字段里 | 内容写在正文开头，字段不变 | `template_never_pastes_a_body_into_folded_yaml` |
+| 在只有属性的笔记里插入正文 | 补齐必要换行，撤销回到原来的行尾 | `a_template_in_a_properties_only_note_starts_a_real_body` |
+| 单元格内插入竖线、换行和中文 | 列数不变，光标按转义后的文字定位 | `template_in_a_table_encodes_the_cell_and_relocates_the_unicode_cursor` |
+| 补齐一格并插入属性与文字 | 只补一次，撤销同时还原原行和属性 | `a_template_in_a_missing_cell_fills_once_and_undo_restores_the_row` |
+| 跨两个单元格插入带作者的模板 | 整笔拒绝，两格与作者字段均不改 | `template_cannot_overwrite_two_cells_and_change_the_header_on_failure` |
+| 有两个独立选区，插入只能放一个光标的模板 | 不丢第二个选区，属性也不改 | `a_template_with_one_cursor_must_not_drop_another_selection` |
+
 ## SELECT 选字、选块和修改跨段内容
 
 切换选择单位会改变下一键。按住 Shift 跨过段间分隔时，要保留最初的锚点。反向选区撤销后，光标端也要回到原来那边。拖选看起来覆盖整个符号，不自动取得对象命令。
