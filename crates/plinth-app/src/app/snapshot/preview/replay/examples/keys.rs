@@ -23,6 +23,8 @@ pub(super) fn key(name: &str) -> Option<ReplayAction<'_>> {
         "Shift+ArrowRight" => ExtendRight,
         "Shift+ArrowUp" => ExtendUp,
         "Shift+ArrowDown" => ExtendDown,
+        "Shift+Home" => ExtendHome,
+        "Shift+End" => ExtendEnd,
         "InsertFootnote" => InsertFootnote,
         "Undo" => Undo,
         "Redo" => Redo,
@@ -81,7 +83,18 @@ fn examples_use_physical_keys_for_ascii_but_never_dispatch_commands() {
             );
         }
     }
-    for name in ["", "输入", "Cmd+S", "Ctrl+V", "\t", "Escape ", "ab"] {
+    assert_eq!(key("Shift+Home"), Some(ExtendHome));
+    assert_eq!(key("Shift+End"), Some(ExtendEnd));
+    for name in [
+        "",
+        "输入",
+        "Cmd+S",
+        "Ctrl+V",
+        "Cmd+Shift+Home",
+        "\t",
+        "Escape ",
+        "ab",
+    ] {
         assert_eq!(key(name), None);
     }
 }

@@ -32,6 +32,7 @@ LIBS = {
                     #[test] fn generated_composition_paths() {}
                     #[test] fn generated_list_block_paths() {}
                     #[test] fn generated_definition_paths() {}
+                    #[test] fn generated_line_edge_paths() {}
                     #[test] fn generated_edit_paths() {
                         if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
                             std::fs::write("ran-path", spec).unwrap();
@@ -380,7 +381,7 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         for arg in ("--case", "--topics", "--check-topics", "--quick", "--latency", "--standards", "--replay"):
             self.assertIn(arg, result.stdout)
-        self.assertIn("view|unicode|ime|blocks|notes", result.stdout)
+        self.assertIn("view|unicode|ime|blocks|notes|edges", result.stdout)
         self.assertFalse(self.probe.exists())
         self.assertFalse((self.app / "ran-edit").exists())
 
@@ -400,6 +401,12 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(LIBS["plinth-app"], "--topic", "HR")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("wrong reason", result.stdout)
+
+    def test_line_edge_paths_still_have_to_run_on_the_quick_path(self):
+        source = LIBS["plinth-app"].replace("fn generated_line_edge_paths", "#[ignore] fn generated_line_edge_paths")
+        result = self.check_script(source, "--check-groups")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("generated_line_edge_paths", result.stdout)
 
     def test_note_paths_remain_required_when_the_diagram_cases_change(self):
         source = LIBS["plinth-app"].replace("fn generated_definition_paths", "#[ignore] fn generated_definition_paths")
@@ -565,7 +572,7 @@ class MarkdownCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual((self.app / "ran-path").read_text(), "0 0 512 1 notes")
 
-        for profile in ["view", "unicode", "ime", "blocks", "notes"]:
+        for profile in ["view", "unicode", "ime", "blocks", "notes", "edges"]:
             for args, count in [((), 1), (("7",), 7)]:
                 result = self.check_script(source, "--replay", profile, "233729", "20", "16", *args)
                 self.assertEqual(result.returncode, 0, result.stdout)

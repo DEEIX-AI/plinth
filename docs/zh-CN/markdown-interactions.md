@@ -1078,6 +1078,8 @@ stateDiagram-v2
 
 再把「工具」换成 `**工具**` 或有定义的 `[工具][x]`。到行首时，光标应该越过行内标记，仍在清单的短横和空格之后。到行尾时也要能越过闭合标记。若一段折成多行，先确定是哪一个显示行。
 
+按住 Shift 选到行首或行尾时，先检查哪一端没动。替换之后撤销，选区方向和范围都应回来。`--replay edges` 从 20 个落点混合这些操作。五种时序都一致之后，再按下表检查独立预期。
+
 ```mermaid
 stateDiagram-v2
     state "子项末尾" as Tail
@@ -1113,6 +1115,7 @@ stateDiagram-v2
 | 从列表项内链接末尾按 Shift+Home，替换，再撤销 | 只选整条链接，前缀不动。撤销后保留原来的反向选区 | `shift_home_preserves_the_anchor_and_selects_the_whole_link` |
 | 在子项和多层续段的末尾连按两次 Home，再打 7、撤销 | 光标留在本行的正文开头，7 在格式外，缩进不变 | `home_in_a_nested_item_stays_in_front_of_its_hidden_inline_markers` |
 | 在四格或更深的合法续段里按 End，再打 7、撤销 | 识别列表缩进，7 在闭合符号外，撤销回到符号后 | `end_after_deeply_indented_list_prose_respects_the_actual_paragraph` |
+| 混合行首尾、Shift 选择、输入和撤销 | 每组第一步就是行首尾移动或选择。用 --replay edges 和原编号核对各步结果与最终画面 | `generated_line_edge_paths` |
 
 ## FRAME 画面还没刷新就点击
 

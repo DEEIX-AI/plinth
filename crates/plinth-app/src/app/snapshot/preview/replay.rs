@@ -17,6 +17,8 @@ pub(super) enum ReplayAction<'input> {
     ExtendRight,
     ExtendUp,
     ExtendDown,
+    ExtendHome,
+    ExtendEnd,
     CancelComposition,
     Preedit(&'input str),
     ImeCommit(&'input str),
@@ -70,6 +72,8 @@ impl ReplayAction<'_> {
             ExtendRight => shifted(app, NamedKey::ArrowRight),
             ExtendUp => shifted(app, NamedKey::ArrowUp),
             ExtendDown => shifted(app, NamedKey::ArrowDown),
+            ExtendHome => shifted(app, NamedKey::Home),
+            ExtendEnd => shifted(app, NamedKey::End),
             CancelComposition => {
                 Preedit("pin").apply(app);
                 RestartIme.apply(app);

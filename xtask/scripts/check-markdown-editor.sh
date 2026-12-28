@@ -14,9 +14,10 @@ show_markdown_help() {
   --check-topics BASE    对照本地提交 BASE，核对图谱原有的主题和测试名，提示文字变化
   --topic HR HRKEY       只运行指定主题中的测试，可换成其他编号
   --case FILE.md         重放文中的 plinth-case，核对原文、选区和指定的画面
-  --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT]
+  --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT]
                          从第 INDEX 组开始，按种子 SEED 生成操作，编号从 0 开始
                          每组 KEYS 步（1 到 512），默认只跑一组
+                         edges 从 Home、End 或按住 Shift 的行首尾选择开始
   --check-groups         检查用例是否仍存在并可运行，不执行测试
   --latency              在优化构建中测量长文编辑
   --standards --help     查看 CommonMark 与 GFM 的语料及差异检查参数
@@ -164,6 +165,7 @@ elif [[ $# == 0 || ( $# == 1 && ( $1 == --quick || $1 == --check-groups ) ) ]]; 
         preview::replay::paths::generated_composition_paths
         preview::replay::paths::generated_list_block_paths
         preview::replay::paths::generated_definition_paths
+        preview::replay::paths::generated_line_edge_paths
         bare_heading_marks_keep_source_positions_while_composing
         body_rules_after_a_header_are_exported_as_markdown_content
         body_rules_after_front_matter_survive_incremental_edits
@@ -268,14 +270,14 @@ elif [[ $# == 2 && $1 == --case ]]; then
     PLINTH_MARKDOWN_CASE="$input" run_one_replay examples::writing_examples_match_every_step
 elif [[ $# -gt 0 && $1 == --replay ]]; then
     profile=
-    if [[ ${2-} == view || ${2-} == unicode || ${2-} == ime || ${2-} == blocks || ${2-} == notes ]]; then
+    if [[ ${2-} == view || ${2-} == unicode || ${2-} == ime || ${2-} == blocks || ${2-} == notes || ${2-} == edges ]]; then
         profile=" $2"
         shift
     fi
     count=${5-1}
     if [[ $# != 4 && $# != 5 ]] || ! [[ $2 =~ ^[0-9]+$ && $3 =~ ^[0-9]+$ &&
         $4 =~ ^[1-9][0-9]{0,2}$ && $4 -le 512 && $count =~ ^[1-9][0-9]*$ ]]; then
-        echo "Expected --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS 1..512, COUNT > 0)" >&2
+        echo "Expected --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT] (decimal numbers, KEYS 1..512, COUNT > 0)" >&2
         exit 2
     fi
     PLINTH_MARKDOWN_REPLAY="$2 $3 $4 $count$profile" run_one_replay paths::generated_edit_paths

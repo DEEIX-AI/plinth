@@ -204,6 +204,44 @@ const MULTILINGUAL: &[Action] = &[
     Clipboard("✈️"),
 ];
 
+// 行首尾最容易在容器、隐藏标记、文字选择与后台刷新交叉时失去原文边界。
+// 每组先走一次行首尾，再混入原有按键。不改变其他场景的随机序列。
+const EDGES: &[(&str, &str)] = &[
+    ("- 父\n  - **茶** 后\n- 末", "后"),
+    ("- 父\n  - 乙\n\n    前 `茶`\n\n尾", "前"),
+    ("> 1. 甲\n>    - 子\n>\n>      **茶** 后", "后"),
+    ("- 甲\n  - # **茶** 后", "后"),
+    ("- 甲  \n  [茶](a) 后", "后"),
+    ("> 甲\n> [**茶**](./x) 后", "后"),
+    ("- 前 [茶][]\n\n[茶]: /x", "前"),
+    ("1. [茶][x]\n\n[x]: /x", "茶"),
+    ("[茶][x]\n\n[x]: /x", "[茶][x]"),
+    ("[茶][x]\n\n无定义", "茶"),
+    ("# [茶][x] 后\n\n[x]: /x", "后"),
+    ("- [x] 前 ~~茶~~  \n- [ ] 乙", "前"),
+    ("> ~~~\n>   > 茶\n> ~~~\n\n乙", "茶"),
+    ("- 父\n  - > ```text\n    > **茶** 后\n    > ```", "后"),
+    ("> 甲\n>\n>     **茶** 后\n\n乙", "后"),
+    ("- 甲\n\n      一\n      > 茶\n\n乙", "茶"),
+    ("| 前 | 后 |\n| --- | --- |\n| **茶** | 乙 |", "茶"),
+    ("前\n\n---\n\n后文", "后文"),
+    ("- 👩🏽‍💻 **茶** 后\n- 乙", "👩🏽‍💻"),
+    (
+        "**把一段文字写到下一行，继续写到换行，再回头看。把一段文字写到下一行，继续写到换行，再回头看。请把这里再读一遍。** 末",
+        "这里",
+    ),
+];
+
+const EDGE_MOVES: &[Action] = &[Key(K::Home), Key(K::End), ExtendHome, ExtendEnd];
+const EDGE_KEYS: &[Action] = &[
+    Commit("又"),
+    Character("7", C::Digit7),
+    Clipboard("**茶**"),
+    Clipboard("[茶][x]"),
+    Undo,
+    Redo,
+];
+
 #[derive(Clone, Copy)]
 enum Profile {
     Original,
@@ -212,6 +250,7 @@ enum Profile {
     Ime,
     Blocks,
     Notes,
+    Edges,
 }
 
 impl Profile {
@@ -223,6 +262,7 @@ impl Profile {
             Self::Ime => "ime ",
             Self::Blocks => "blocks ",
             Self::Notes => "notes ",
+            Self::Edges => "edges ",
         }
     }
 
@@ -232,6 +272,7 @@ impl Profile {
             Self::Unicode => UNICODE,
             Self::Blocks => BLOCKS,
             Self::Notes => NOTES,
+            Self::Edges => EDGES,
         };
         let (text, anchor) = samples[index % samples.len()];
         if !matches!(self, Self::View) {
@@ -265,7 +306,9 @@ impl Profile {
         let mut actions = Vec::with_capacity(keys);
         while actions.len() < keys {
             let choice = pick(state);
-            if matches!(self, Self::Ime) && choice.is_multiple_of(5) {
+            if matches!(self, Self::Edges) && (actions.is_empty() || choice.is_multiple_of(5)) {
+                actions.push(EDGE_MOVES[(choice / 5) % EDGE_MOVES.len()]);
+            } else if matches!(self, Self::Ime) && choice.is_multiple_of(5) {
                 actions.extend([Preedit("z"), Preedit("zhong")]);
                 match pick(state) % 6 {
                     0 => actions.push(ImeCommit("中")),
@@ -290,6 +333,7 @@ impl Profile {
             Self::Unicode => MULTILINGUAL,
             Self::Blocks => BLOCK_KEYS,
             Self::Notes => NOTE_KEYS,
+            Self::Edges => EDGE_KEYS,
         };
         let i = choice % (KEYS.len() + SELECTIONS.len() + extra.len());
         if i < KEYS.len() {
@@ -380,6 +424,7 @@ fn generated_edit_paths() {
         Some("ime") => Profile::Ime,
         Some("blocks") => Profile::Blocks,
         Some("notes") => Profile::Notes,
+        Some("edges") => Profile::Edges,
         Some(other) => panic!("未知场景 {other}"),
     };
     assert!(parts.next().is_none() && (1..=512).contains(&keys) && count > 0);
@@ -422,5 +467,12 @@ fn generated_list_block_paths() {
 fn generated_definition_paths() {
     for i in 0..NOTES.len() {
         trace(Profile::Notes, 233729, i, 16, false);
+    }
+}
+
+#[test]
+fn generated_line_edge_paths() {
+    for i in 0..EDGES.len() {
+        trace(Profile::Edges, 233729, i, 20, false);
     }
 }

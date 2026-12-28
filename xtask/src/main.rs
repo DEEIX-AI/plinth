@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo xtask dev [--once]    构建并启动隔离的 macOS 开发应用
-//! cargo xtask markdown [--help | --quick | --topics | --check-topics BASE | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] | --latency | --standards ...] 运行 Markdown 回归
+//! cargo xtask markdown [--help | --quick | --topics | --check-topics BASE | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT] | --latency | --standards ...] 运行 Markdown 回归
 //! cargo xtask check-save-failures  在临时目录验证 Unix 保存失败处理
 //! cargo xtask check-data-compat [--staged] [--from 标签…] 验证旧版数据往返
 //! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
@@ -99,7 +99,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask dev [--once] | markdown [--help | --quick | --topics | --check-topics BASE | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes] SEED INDEX KEYS [COUNT] | --latency | --standards ...] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy | debt [--check | --update] | snapshot-diff [--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]"
+                "用法：cargo xtask dev [--once] | markdown [--help | --quick | --topics | --check-topics BASE | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT] | --latency | --standards ...] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy | debt [--check | --update] | snapshot-diff [--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]"
             );
             return ExitCode::from(2);
         }

@@ -72,6 +72,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 - `cargo xtask markdown --replay view 233729 0 16 30` 给同样的场景加前后文，在不同滚动位置跨行选取、撤销、重做。开头的元数据仍在文首。对照光标、正文和滚动是否一起稳定。
 - `cargo xtask markdown --replay unicode 233729 0 16 16` 从 16 份混合文字开始，包含组合音标、肤色、家庭表情、国旗、中英混排和双向文字。两组都可能先预编辑再停用、启用输入法，检查不提交文字时下一键的行为。相同操作在五种时序下一致，仍需用有独立答案的短例判断一个表情该选多长，也需要在实机看字体和方向。
 - `cargo xtask markdown --replay notes 233729 0 16 20` 从 20 个正文、脚注与链接定义的交界处开始，混合插入脚注、粘贴、不同输入间隔、选择和原文编辑。
+- `cargo xtask markdown --replay edges 233729 0 20 20` 从 20 个位置开始，每组先按 Home、End、Shift+Home 或 Shift+End，再混入输入、粘贴、选择、撤销和重做。重点看引用、列表、容器里的代码、表格和跨行的格式。单跑 `cargo xtask markdown --replay edges 233729 0 20` 可以看到每一步。其余场景的初稿和按键序列保留原编号。
 - `cargo xtask markdown --replay blocks 233729 0 16 20` 从项内标题、引用、父子项、分隔线、表格、围栏、公式和多余空行两侧开始，混合普通粘贴、纯文本粘贴、移动与删除。固定每步的目标行为另查图谱 JOIN、COLUMN 和 PASTE。
 - `cargo xtask markdown --replay ime 233729 0 21 30` 在相同的 30 份初稿里穿插拼音更新、清空、上屏和打断。有时在清空候选后才收到提交，中间还可能移过光标或重启输入法。缩短操作数可以单独停在仍有拼音的画面。单组 `cargo xtask markdown --replay ime 233729 0 21` 用来看每步的原文、选区与输入状态。
 - 用 `cargo xtask markdown --replay view 233729 3 16` 可以复查长文中的横线。旧版方向键选中后，能在原文中找到完整选区，画面却可能根本看不到横线。现在滚动和绘制共用高亮位置，测试独立从排版块顶和窗口边距换算位置，再核对两端颜色。另一个曾失败的短例是从上一段结尾按 Shift+↓、`*`。只有临时帧时可能还找不到刚出现的选区末端，解析追平后仍要让它可见。
@@ -529,6 +530,8 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 ### 到行尾继续写
 
+也可以把示例里的 `End` 换成 `Shift+End`。起点是 `前│ [茶][]` 且有对应定义，预期为 `前⟦ [茶][]⟧`。反向的 `Shift+Home` 以 `⟧` 标记左侧终点，`⟦` 留在右侧起点。替换后撤销，核对选区方向和原文是否一起恢复。
+
 `End` 和 `Home` 表示到当前显示行的末尾和开头。macOS 的 ⌘→ 和 ⌘← 也会走这条路径。这个样例从编辑中开始。刚打开文件时标记还没展开，另用 `LINK` 的离屏排版测试核对。
 
 ```plinth-case
@@ -566,7 +569,7 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 | 操作 | 可填的值 |
 | --- | --- |
-| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Home`、`End`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo`、`InsertFootnote` |
+| `key` | 单个可打印 ASCII 字符、`Space`、`ArrowLeft`、`ArrowRight`、`ArrowUp`、`ArrowDown`、`Home`、`End`、`Enter`、`Backspace`、`Delete`、`Tab`、`Escape`、`Shift+Enter`、`Shift+Tab`、`Shift+Home`、`Shift+End`、`Shift+方向键`（如 `Shift+ArrowLeft`）、`Undo`、`Redo`、`InsertFootnote` |
 | `paste` | 非空文本，经测试剪贴板走普通粘贴路径 |
 | `pastePlain` | 非空文本，粘贴为纯文本。正文里的 Markdown 记号可能被转义，列表续段不自动补缩进 |
 | `commit` | 非空文本，便利写法。先发一次模拟组字，再提交这串文字 |
