@@ -425,3 +425,45 @@ fn a_quoted_item_can_start_a_heading_before_an_inner_block() {
         }
     }
 }
+
+#[test]
+fn starting_a_heading_before_a_quoted_rule_keeps_the_same_draft() {
+    for eol in ["\n", "\r\n"] {
+        for mark in ["---", "* * *", "___"] {
+            let source = format!("前文{eol}{eol}{mark}{eol}{eol}后文");
+            let keys = [
+                ExtendLeft,
+                Key(NamedKey::ArrowDown),
+                Character(">", KeyCode::Period),
+                HASH,
+                SPACE,
+                Commit("中"),
+                Undo,
+                Redo,
+            ];
+            let result = compare("在引用内的横线前起草", &source, "前文", &keys);
+            for (i, middle, draft) in [
+                (2, ">|", false),
+                (3, ">#|", false),
+                (4, "># |", true),
+                (5, "># 中|", true),
+                // 相邻键入按词合并，空格开始新词，紧跟的单字属于同一撤销单元。
+                (6, ">#|", false),
+                (7, "># 中|", true),
+            ] {
+                let expected = format!("前文{eol}{eol}{middle}{mark}{eol}{eol}后文");
+                check_state(
+                    &result.states[i],
+                    &expected,
+                    &format!("{mark} step={}", i + 1),
+                );
+                assert_eq!(
+                    result.evidence[i].drafting_heading(),
+                    draft,
+                    "{mark} step={}",
+                    i + 1
+                );
+            }
+        }
+    }
+}

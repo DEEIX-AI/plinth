@@ -191,7 +191,7 @@ fn multiline_inline_segments(
     parsed: Option<&Markdown>,
     live_leaf: Option<&LiveLeaf>,
 ) -> Option<Vec<(usize, String, Range<usize>)>> {
-    if live_leaf.is_some_and(|leaf| !leaf.prose || leaf.table) {
+    if live_leaf.is_some_and(|leaf| !leaf.kind.is_prose()) {
         return None;
     }
     let chars = rope.len_chars();
@@ -221,7 +221,7 @@ fn multiline_inline_segments(
             let lead = text.len() - text.trim_start().len();
             let probe = line_start + lead;
             if let Some(leaf) = bridge.leaf_at(probe)
-                && (!leaf.prose || leaf.table)
+                && !leaf.kind.is_prose()
             {
                 return None;
             }
@@ -264,7 +264,8 @@ pub fn inline_format_segments(
         let text = line_text(rope, line);
         let a = (rope.char_to_byte(from) - start).min(text.len());
         let b = (rope.char_to_byte(to) - start).min(text.len());
-        let range = clamp_single_line_inline(&text, a, b, live_leaf.is_some_and(|l| l.table));
+        let range =
+            clamp_single_line_inline(&text, a, b, live_leaf.is_some_and(|l| l.kind.is_table()));
         return Some(vec![(text, range)]);
     }
     let segs = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
@@ -287,8 +288,10 @@ pub fn inline_format_available_in(
     let line = rope.char_to_line(a);
     if rope.char_to_line(b) == line {
         return match live_leaf {
-            Some(leaf) if leaf.table => super::selection_in_table_cell(rope, leaf, selection),
-            Some(leaf) => leaf.prose,
+            Some(leaf) if leaf.kind.is_table() => {
+                super::selection_in_table_cell(rope, leaf, selection)
+            }
+            Some(leaf) => leaf.kind.is_prose(),
             None => true,
         };
     }
@@ -356,7 +359,7 @@ fn plan_inline_with(
             &text,
             local(from),
             local(to),
-            live_leaf.is_some_and(|l| l.table),
+            live_leaf.is_some_and(|l| l.kind.is_table()),
         );
         let toggled = delim.toggle(&text, range);
         let first = rope.line_to_char(line);

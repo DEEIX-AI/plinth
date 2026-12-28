@@ -188,11 +188,11 @@ fn preedit_selection(app: &App, leaf: &LiveLeaf) -> Option<(usize, usize)> {
     if from < leaf.leaf.start || to > leaf.leaf.end {
         return None;
     }
-    let replaceable = if leaf.table {
+    let replaceable = if leaf.kind.is_table() {
         let doc = app.editor.active()?;
         plinth_richtext::commands::selection_in_table_cell(doc.text().rope()?, leaf, doc.selection)
     } else {
-        leaf.prose
+        leaf.kind.is_prose()
     };
     replaceable.then_some((from, to))
 }

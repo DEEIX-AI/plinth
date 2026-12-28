@@ -111,7 +111,7 @@ fn rule_preview_tracks_typing_without_jumping() {
         settle(&mut app);
         Type("7").apply(&mut app);
         check_rule(&mut app, &format!("{prefix}---{eol}{eol}7|"), Divider);
-        assert!(app.live_leaf().is_some_and(|leaf| leaf.prose));
+        assert!(app.live_leaf().is_some_and(|leaf| leaf.kind.is_prose()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -322,7 +322,7 @@ fn marker_retraction_and_decimal_to_list_leave_normal_prose() {
             }
         }
         assert_eq!(with_caret(&app), expected);
-        assert!(app.live_leaf().is_some_and(|leaf| leaf.prose));
+        assert!(app.live_leaf().is_some_and(|leaf| leaf.kind.is_prose()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

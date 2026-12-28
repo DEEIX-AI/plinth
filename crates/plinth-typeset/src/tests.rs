@@ -1042,7 +1042,7 @@ fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
     ] {
         let source = format!("```mermaid\n{code}\n```");
         let parsed = plinth_markdown::parse(&source);
-        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let leaf = parsed.leaves.iter().find(|l| !l.kind.is_prose()).unwrap();
         let raw = Raw::new(
             source.clone().into(),
             leaf.range.clone(),

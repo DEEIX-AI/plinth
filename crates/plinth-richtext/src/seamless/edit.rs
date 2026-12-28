@@ -67,7 +67,7 @@ pub fn plan_insert(
         });
     }
 
-    let leaf = leaf.filter(|l| l.prose)?;
+    let leaf = leaf.filter(|l| l.kind.is_prose())?;
     let (leaf_start, leaf_end, leaf_text) = slice_leaf(rope, leaf)?;
     let from_byte = rope.char_to_byte(sel.from());
     let to_byte = rope.char_to_byte(sel.to());
@@ -100,7 +100,7 @@ pub fn plan_backspace(
 ) -> Option<EditPlan> {
     let chars = rope.len_chars();
     let sel = Selection::new(selection.anchor.min(chars), selection.head.min(chars));
-    let leaf = leaf.filter(|l| l.prose)?;
+    let leaf = leaf.filter(|l| l.kind.is_prose())?;
     let (leaf_start, leaf_end, leaf_text) = slice_leaf(rope, leaf)?;
     let from_byte = rope.char_to_byte(sel.from());
     let to_byte = rope.char_to_byte(sel.to());
@@ -243,7 +243,7 @@ pub fn plan_delete(
 ) -> Option<EditPlan> {
     let chars = rope.len_chars();
     let sel = Selection::new(selection.anchor.min(chars), selection.head.min(chars));
-    let leaf = leaf.filter(|l| l.prose)?;
+    let leaf = leaf.filter(|l| l.kind.is_prose())?;
     let (leaf_start, leaf_end, leaf_text) = slice_leaf(rope, leaf)?;
     let from_byte = rope.char_to_byte(sel.from());
     let to_byte = rope.char_to_byte(sel.to());
@@ -346,7 +346,7 @@ pub fn plan_format_toggle<D: Copy + Eq>(
     }
     let chars = rope.len_chars();
     let head_char = selection.head.min(chars);
-    if let Some(leaf) = leaf.filter(|l| l.prose)
+    if let Some(leaf) = leaf.filter(|l| l.kind.is_prose())
         && let Some((leaf_start, leaf_end, leaf_text)) = slice_leaf(rope, leaf)
     {
         let byte = rope.char_to_byte(head_char);

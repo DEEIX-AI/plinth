@@ -839,8 +839,8 @@ pub fn visible_position(
             return rope.byte_to_char(if forward { image.end } else { image.start });
         }
         // 单独成块的 <img> 也有可编辑的右边界，不应被下方的 HTML 跳过逻辑吞掉。
-        if !leaf.prose
-            && !leaf.table
+        if !leaf.kind.is_prose()
+            && !leaf.kind.is_table()
             && byte > 0
             && rope.get_byte(byte - 1) == Some(b'>')
             && bridge
@@ -850,8 +850,8 @@ pub fn visible_position(
             return pos;
         }
         // 换行处没有字形，不能据此判定普通代码行被隐藏。只有闭合的嵌入块需要跨越。
-        if !leaf.prose
-            && !leaf.table
+        if !leaf.kind.is_prose()
+            && !leaf.kind.is_table()
             && let (Some(laid), Some(block)) = (laid, block)
             && (block.source_targets().iter().any(|target| {
                 use plinth_typeset::SourceBlockKind;
@@ -876,7 +876,7 @@ pub fn visible_position(
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
     let line = rope.char_to_line(pos);
     if let Some(leaf) = leaf
-        && leaf.table
+        && leaf.kind.is_table()
         && line == rope.byte_to_line(leaf.leaf.start) + 1
     {
         let clamp_to_header_end = || {

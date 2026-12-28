@@ -148,7 +148,7 @@ impl App {
             return None;
         }
         let leaf = self.live_source().and_then(|s| s.command_leaf_at(at));
-        if leaf.as_ref().is_some_and(|l| l.table) {
+        if leaf.as_ref().is_some_and(|l| l.kind.is_table()) {
             return None;
         }
         let start =

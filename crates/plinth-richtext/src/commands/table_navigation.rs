@@ -89,7 +89,7 @@ pub fn plan_table_step_from(
     step: TableStep,
     missing_col: Option<usize>,
 ) -> Option<TableStepPlan> {
-    if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
+    if !leaf.kind.is_table() || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
         return None;
     }
     let table = rope.get_byte_slice(leaf.leaf.clone())?;

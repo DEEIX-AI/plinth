@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use plinth_core::Selection;
-use plinth_markdown::{self as markdown, LeafRange, Markdown};
+use plinth_markdown::{self as markdown, LeafKind, LeafRange, Markdown};
 use ropey::{Rope, RopeSlice};
 
 /// 正文区间的起点和终点均递增。保留边界上相邻的候选块，调用方分别处理
@@ -154,10 +154,8 @@ pub struct LiveLeaf {
     pub fresh: bool,
     /// 截至当前行的原文可能带有公式开栏。过期叶子不得凭此跳过原文核对。
     pub may_have_math_fence: bool,
-    /// 是否为正文叶子块（段落、标题、块间空行）。
-    pub prose: bool,
-    /// 是否为表格叶子块。
-    pub table: bool,
+    /// 当前显示位置的类型。块间空行和可编辑的列表额外空白以正文处理。
+    pub kind: LeafKind,
     /// Same grammar that produced the visible cells in this leaf.
     pub parse_options: plinth_markdown::ParseOptions,
     /// 光标当前行是否为叶子块内的空白行。
@@ -175,7 +173,7 @@ pub struct LiveLeaf {
 impl LiveLeaf {
     /// 按键规划已定位叶子，避免再次查询或重映射同一位置。
     pub(crate) fn fenced(&self, rope: &Rope) -> Option<Fenced> {
-        if self.prose || self.table {
+        if self.kind.uses_text_position() {
             return None;
         }
         fenced_lines(rope, self.leaf.clone())
@@ -184,7 +182,7 @@ impl LiveLeaf {
     /// 构造本叶子块的缓存键；`preedit` 是输入法正在组合的文字，在正文中排入光标所在的行，
     /// 因此其变化同样需要重排。
     pub fn key(&self, preedit: &str) -> LayoutLiveKey {
-        let text = self.prose || self.table;
+        let text = self.kind.uses_text_position();
         LayoutLiveKey {
             block: self.block,
             range: ByteOffset::range(self.range.clone()),
@@ -634,7 +632,7 @@ impl<'a> SourceBridge<'a> {
     /// 段间空行，不把临时结果提交给会话，也不在键盘事件里重解析长篇文档。
     pub(crate) fn navigation_window(&self, leaf: &LiveLeaf) -> Option<(usize, Rope, Markdown)> {
         const MAX_BYTES: usize = 16 * 1024;
-        if self.is_fresh() || (!leaf.prose && !leaf.table) {
+        if self.is_fresh() || !leaf.kind.uses_text_position() {
             return None;
         }
         // 相邻块按完整叶子取，固定向前或向后读取两行会把闭围栏误判为
@@ -755,7 +753,7 @@ impl<'a> SourceBridge<'a> {
         let rope = self.rope;
         let len = rope.len_bytes();
         if len <= COMMAND_PARSE_BYTES {
-            if !leaf.table
+            if !leaf.kind.is_table()
                 && !rope
                     .line(rope.byte_to_line(leaf.at))
                     .bytes()
@@ -766,13 +764,13 @@ impl<'a> SourceBridge<'a> {
             let now = markdown::parse_with_options(&rope.to_string(), self.parsed.parse_options);
             let current =
                 SourceBridge::new(rope, &now, self.revision, Some(self.revision)).leaf_at(caret)?;
-            return if current.table {
+            return if current.kind.is_table() {
                 Some(current)
             } else {
-                (!leaf.table).then_some(leaf)
+                (!leaf.kind.is_table()).then_some(leaf)
             };
         }
-        if !leaf.table {
+        if !leaf.kind.is_table() {
             return Some(leaf);
         }
         // 大文档从旧顶层块开始，只有块前未改动且有独立空行时才能截断。
@@ -806,7 +804,7 @@ impl<'a> SourceBridge<'a> {
         let now = markdown::parse_with_options(&Cow::<str>::from(slice), leaf.parse_options);
         let local = Rope::from(slice);
         let current = SourceBridge::current(&local, &now).leaf_at(leaf.at.checked_sub(start)?)?;
-        if !current.table || start + current.leaf.start != leaf.leaf.start {
+        if !current.kind.is_table() || start + current.leaf.start != leaf.leaf.start {
             return None;
         }
         // 保留旧快照的块号和版本。只用核对过的表格范围规划事务。
@@ -894,7 +892,7 @@ impl<'a> SourceBridge<'a> {
                             .min(line_start)
                             .min(start)
                     })
-                } else if leaf.prose
+                } else if leaf.kind.is_prose()
                     && (line_start..=line_end).contains(&start)
                     && markdown::line_prefix::task_body_start(
                         Cow::<str>::from(row).trim_end_matches(['\r', '\n']),
@@ -928,17 +926,16 @@ impl<'a> SourceBridge<'a> {
         // 解析范围可能包含末尾换行。换行之后是另一行，即使没有下一块。
         // 未闭合的代码或公式围栏仍拥有自己的尾行。
         let gap = gap
-            || (!found.prose
+            || (!found.kind.is_prose()
                 && caret == line_start
                 && caret == leaf.end
                 && leaf.start < caret
                 && fenced_lines(self.rope, leaf.clone()).is_none_or(|f| f.closed));
         // 块之间的空行视为正文：回车另起一段。
-        let mut prose = gap || found.prose;
-        let table = !gap && found.table;
+        let mut kind = if gap { LeafKind::Prose } else { found.kind };
         let before = self.rope.byte_slice(line_start..caret.max(line_start));
         let blank = line_start > self.mapped_start(found.range.start)
-            && found.prose
+            && found.kind.is_prose()
             && before.chars().all(char::is_whitespace);
         // 文末空项的锚点恰在顶层块半开范围的右端，由左边的列表承接。
         let block = block_of(found.range.start).or_else(|| {
@@ -955,7 +952,7 @@ impl<'a> SourceBridge<'a> {
         // 解析器把空项的空白归入列表前缀，填字后还可能转为缩进代码。
         // 在活动首行保留相同的可编辑范围，阅读和导出仍沿用原来的块结构。
         if !gap
-            && !table
+            && !kind.is_table()
             && (line_start..=line_end).contains(&leaf.start)
             && matches!(
                 self.parsed.blocks.get(block),
@@ -972,10 +969,10 @@ impl<'a> SourceBridge<'a> {
                 let start = line_start + body;
                 if extra > 0
                     && (start..=start + extra).contains(&leaf.start)
-                    && (prose || (extra >= 4 && leaf.end <= line_start + row.len_bytes()))
+                    && (kind.is_prose() || (extra >= 4 && leaf.end <= line_start + row.len_bytes()))
                 {
                     leaf.start = start;
-                    prose = true;
+                    kind = LeafKind::Prose;
                 }
             }
         }
@@ -990,9 +987,9 @@ impl<'a> SourceBridge<'a> {
         let range =
             self.snap_byte(range.start)..self.snap_byte(range.end).max(self.snap_byte(range.start));
         let last = self.rope.byte_to_line(leaf.end.min(len));
-        let edge =
-            (!prose && !table && (line <= self.rope.byte_to_line(leaf.start) || line + 1 >= last))
-                .then_some(line);
+        let edge = (!kind.uses_text_position()
+            && (line <= self.rope.byte_to_line(leaf.start) || line + 1 >= last))
+            .then_some(line);
         Some(LiveLeaf {
             block,
             range,
@@ -1004,8 +1001,7 @@ impl<'a> SourceBridge<'a> {
             // 保护区仍从实际语法起点算起，不能用扩大的显示范围阻止项内起草。
             fresh: self.is_fresh() && !gap && caret >= found.range.start,
             may_have_math_fence: self.parsed.may_have_math_fence_before(line_end),
-            prose,
-            table,
+            kind,
             blank,
             at: caret,
             preedit_end: None,
@@ -1021,7 +1017,7 @@ impl<'a> SourceBridge<'a> {
         }
         Some(
             leaf_at_or_before(self.parsed, at)
-                .is_some_and(|leaf| leaf.prose && at <= leaf.range.end),
+                .is_some_and(|leaf| leaf.kind.is_prose() && at <= leaf.range.end),
         )
     }
 
@@ -1065,13 +1061,13 @@ impl<'a> SourceBridge<'a> {
             {
                 prefix = body;
             }
-            if leaf.prose
+            if leaf.kind.is_prose()
                 && let Some(atx) = markdown::line_prefix::atx_heading_prefix_len(&text[prefix..])
             {
                 prefix += atx;
             }
             prefix
-        } else if leaf.prose && start <= leaf.range.end {
+        } else if leaf.kind.is_prose() && start <= leaf.range.end {
             markdown::line_prefix::indent(text)
         } else {
             0
@@ -1109,7 +1105,7 @@ impl<'a> SourceBridge<'a> {
             }
         }
 
-        let Some(leaf) = leaf.filter(|leaf| leaf.prose) else {
+        let Some(leaf) = leaf.filter(|leaf| leaf.kind.is_prose()) else {
             let line = self.rope.byte_to_line(source);
             let span = line_span(line);
             let start = (span.start + self.hidden_prefix_chars(line)).min(span.end);
@@ -1452,7 +1448,7 @@ mod tests {
                 for at in [0, eol.len()] {
                     let leaf = bridge.command_leaf_at(at);
                     assert!(
-                        leaf.as_ref().is_none_or(|l| l.prose && !l.table),
+                        leaf.as_ref().is_none_or(|l| l.kind.is_prose()),
                         "{text:?} {at} {leaf:?}"
                     );
                     assert_eq!(
@@ -1464,8 +1460,11 @@ mod tests {
                 let at = 2 * eol.len();
                 if tail.starts_with('|') || tail.starts_with("~~~") || tail.starts_with("---") {
                     let leaf = bridge.command_leaf_at(at).unwrap();
-                    assert!(!leaf.prose && leaf.fresh, "{text:?} {at} {leaf:?}");
-                    assert_eq!(leaf.table, tail.starts_with('|'));
+                    assert!(
+                        !leaf.kind.is_prose() && leaf.fresh,
+                        "{text:?} {at} {leaf:?}"
+                    );
+                    assert_eq!(leaf.kind.is_table(), tail.starts_with('|'));
                 }
             }
         }
@@ -1494,9 +1493,9 @@ mod tests {
                 let current = markdown::parse(&changed);
                 let reference = SourceBridge::current(&rope, &current)
                     .leaf_at(target)
-                    .filter(|l| l.table);
+                    .filter(|l| l.kind.is_table());
                 assert_eq!(reference.is_some(), still_a_table, "{at} {inserted:?}");
-                let checked = bridge.command_leaf_at(target).filter(|l| l.table);
+                let checked = bridge.command_leaf_at(target).filter(|l| l.kind.is_table());
                 assert_eq!(checked.map(|l| l.leaf), reference.map(|l| l.leaf));
             }
         }
@@ -1660,8 +1659,8 @@ mod tests {
 
         let caret = "第一段文字追加".len();
         let leaf = src.leaf_at(caret).expect("应定位到正在输入的第一段");
-        assert!(leaf.prose);
-        assert!(!leaf.table);
+        assert!(leaf.kind.is_prose());
+        assert!(!leaf.kind.is_table());
         assert_eq!(leaf.revision, 2);
         assert!(leaf.leaf.end >= caret);
         assert!(typed.is_char_boundary(leaf.leaf.start));
@@ -1715,9 +1714,15 @@ mod tests {
             (text.len() - "乙".len(), 0, "乙".len()),
         ]);
         let leaf = bridge.leaf_at(at).unwrap();
-        assert!(leaf.prose);
+        assert!(leaf.kind.is_prose());
         assert_eq!(leaf.leaf.start, at);
-        assert!(!bridge.leaf_at(text.find("示例").unwrap()).unwrap().prose);
+        assert!(
+            !bridge
+                .leaf_at(text.find("示例").unwrap())
+                .unwrap()
+                .kind
+                .is_prose()
+        );
         let (start, slice, local) = bridge.navigation_window(&leaf).unwrap();
         assert_eq!(start, text.find("~~~").unwrap());
         assert_eq!(slice.to_string(), text[start..]);

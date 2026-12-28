@@ -21,7 +21,7 @@ impl App {
     pub(super) fn editable_table_leaf(&self) -> Option<plinth_richtext::LiveLeaf> {
         self.live_source()?
             .command_leaf_at(self.live_caret_source()?)
-            .filter(|l| l.table)
+            .filter(|l| l.kind.is_table())
     }
 
     pub(super) fn apply_table_plan(&mut self, plan: plinth_richtext::EditPlan) -> bool {
@@ -421,7 +421,7 @@ impl App {
                 .and_then(|p| {
                     p.leaves
                         .iter()
-                        .find(|l| l.table && l.range.start == old_range.start)
+                        .find(|l| l.kind.is_table() && l.range.start == old_range.start)
                         .map(|l| l.range.end)
                 })
                 .unwrap_or_else(|| {

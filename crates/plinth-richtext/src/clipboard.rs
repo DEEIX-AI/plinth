@@ -95,7 +95,7 @@ pub fn prose_spot(
     let fresh_non_prose = fresh
         && parsed
             .and_then(|p| leaf_at_or_before(p, from_byte))
-            .is_some_and(|leaf| leaf.range.contains(&from_byte) && !leaf.prose);
+            .is_some_and(|leaf| leaf.range.contains(&from_byte) && !leaf.kind.is_prose());
     let live = parsed
         .filter(|_| fresh)
         .and_then(|md| crate::mapping::SourceBridge::current(rope, md).leaf_at(from_byte));
@@ -171,7 +171,7 @@ pub fn operation_range(
                 .into_iter()
                 .find_map(|at| {
                     leaf_at_or_before(parsed, at)
-                        .filter(|leaf| leaf.prose && leaf.range.contains(&at))
+                        .filter(|leaf| leaf.kind.is_prose() && leaf.range.contains(&at))
                 })
             else {
                 continue;
@@ -280,7 +280,7 @@ pub fn plan_copy(
         let from = rope.char_to_byte(start);
         let to = rope.char_to_byte(end);
         leaf_at_or_before(parsed, from).is_some_and(|leaf| {
-            !leaf.prose && !leaf.table && from < leaf.range.end && to <= leaf.range.end
+            !leaf.kind.uses_text_position() && from < leaf.range.end && to <= leaf.range.end
         })
     });
 
@@ -303,7 +303,7 @@ pub fn plan_copy(
         let (a, b) = (rope.char_to_byte(start), rope.char_to_byte(end));
         let leaf_at = |at| {
             let leaf = leaf_at_or_before(parsed?, at)?;
-            (leaf.prose && at <= leaf.range.end).then_some(&leaf.range)
+            (leaf.kind.is_prose() && at <= leaf.range.end).then_some(&leaf.range)
         };
         let first = leaf_at(a).map_or(line, |r| rope.byte_to_line(r.start));
         let last = leaf_at(b).map_or(end_line, |r| rope.byte_to_line(r.end));

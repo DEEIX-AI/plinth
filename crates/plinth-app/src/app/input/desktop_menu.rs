@@ -47,7 +47,7 @@ impl App {
                 | MarkdownTableDelete => {
                     self.focus == Focus::Editor
                         && self.markdown_live()
-                        && self.live_leaf().is_some_and(|l| l.table)
+                        && self.live_leaf().is_some_and(|l| l.kind.is_table())
                 }
                 MarkdownOpenLink | MarkdownCopyLinkAddress => {
                     self.focus == Focus::Editor

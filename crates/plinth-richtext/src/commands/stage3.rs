@@ -154,7 +154,7 @@ pub fn plan_table_empty_last_row_exit(
     caret_byte: usize,
     crlf: bool,
 ) -> Option<EnterPlan> {
-    if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
+    if !leaf.kind.is_table() || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
         return None;
     }
     let table = rope.get_byte_slice(leaf.leaf.clone())?;

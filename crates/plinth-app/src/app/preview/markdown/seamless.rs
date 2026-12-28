@@ -278,7 +278,7 @@ impl App {
         let opts = self.markdown_parse_options();
         self.preview.markdown.set_parse_options(opts);
         if let Some(byte) = source_byte
-            && let Some(leaf) = self.live_leaf_at(byte).filter(|l| l.prose)
+            && let Some(leaf) = self.live_leaf_at(byte).filter(|l| l.kind.is_prose())
             && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
         {
             let end = leaf.leaf.end.min(rope.len_bytes());
@@ -592,7 +592,7 @@ impl App {
         let from_byte = rope.char_to_byte(sel.from());
         let to_byte = rope.char_to_byte(sel.to());
 
-        if let Some(leaf) = leaf.as_ref().filter(|l| l.prose) {
+        if let Some(leaf) = leaf.as_ref().filter(|l| l.kind.is_prose()) {
             let end = leaf.leaf.end.min(rope.len_bytes());
             let start = leaf.leaf.start.min(end);
             if from_byte >= start && to_byte <= end {
@@ -693,7 +693,7 @@ impl App {
             self.close_seamless_popovers();
             return;
         };
-        let Some(leaf) = leaf.filter(|l| l.prose) else {
+        let Some(leaf) = leaf.filter(|l| l.kind.is_prose()) else {
             self.close_seamless_popovers();
             return;
         };

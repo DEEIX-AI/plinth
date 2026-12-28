@@ -1737,7 +1737,7 @@ fn table_cell_centers_survive_nesting_zoom_and_horizontal_scrolling() {
                         let table = parsed
                             .leaves
                             .iter()
-                            .find(|l| l.table)
+                            .find(|l| l.kind.is_table())
                             .expect("parsed table");
                         let focus = source.find("前 | ").unwrap() + "前 | ".len();
                         for (w, size) in [(232., 18.), (460., 15.), (860., 13.)] {

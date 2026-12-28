@@ -15,7 +15,7 @@ struct ListSpan {
 
 impl ListSpan {
     fn resolve(rope: &Rope, selection: Selection, leaf: Option<&LiveLeaf>) -> Option<Self> {
-        if leaf.is_some_and(|l| !l.prose) {
+        if leaf.is_some_and(|l| !l.kind.is_prose()) {
             return None;
         }
         let (first, last, _) = writing::selected_lines(rope, selection);

@@ -93,7 +93,7 @@ impl App {
             && self.markdown_live()
             && self.preview.markdown.session.overlays.is_none()
             && !self.single_image_selected()
-            && self.live_leaf().is_none_or(|leaf| leaf.prose)
+            && self.live_leaf().is_none_or(|leaf| leaf.kind.is_prose())
             && self.inline_format_available()
     }
 

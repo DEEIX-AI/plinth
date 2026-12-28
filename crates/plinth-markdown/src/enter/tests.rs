@@ -23,11 +23,9 @@ fn press(text: &str) -> String {
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     let next = match text.get(end + 1..).and_then(|t| t.split('\n').next()) {
         Some(line) if !line.trim().is_empty() => {
-            if super::super::parse(&text)
-                .leaves
-                .iter()
-                .any(|leaf| leaf.prose && leaf.range.contains(&at) && leaf.range.end > end + 1)
-            {
+            if super::super::parse(&text).leaves.iter().any(|leaf| {
+                leaf.kind.is_prose() && leaf.range.contains(&at) && leaf.range.end > end + 1
+            }) {
                 NextLine::Continuation
             } else {
                 NextLine::Block

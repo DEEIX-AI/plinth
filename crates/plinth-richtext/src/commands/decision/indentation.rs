@@ -24,7 +24,7 @@ impl KeyContext<'_> {
         let block = self
             .leaf
             .as_ref()
-            .filter(|l| !l.prose && l.leaf.start <= from && to <= l.leaf.end);
+            .filter(|l| !l.kind.is_prose() && l.leaf.start <= from && to <= l.leaf.end);
         let current = self.source.as_ref().filter(|s| s.is_fresh());
         if block.is_some() && current.is_some() {
             return None;
@@ -55,7 +55,7 @@ impl KeyContext<'_> {
                 .source
                 .as_ref()
                 .and_then(|s| s.leaf_at(from))
-                .is_some_and(|l| !l.prose && l.leaf.start < base)
+                .is_some_and(|l| !l.kind.is_prose() && l.leaf.start < base)
         {
             return Some(KeyPlan::Consume);
         }
@@ -63,8 +63,7 @@ impl KeyContext<'_> {
         // 旧表格范围可能把刚在上方输入的正文也圈进来。用当前原文验证
         // 块的起点和整个选区，不能仅凭光标这一端交给块内命令。
         if let (Some(old), Some(now)) = (block, &first)
-            && !now.prose
-            && old.table == now.table
+            && old.kind == now.kind
             && old.leaf.start == base + now.leaf.start
             && to <= base + now.leaf.end
         {
@@ -114,7 +113,7 @@ impl KeyContext<'_> {
         tab_width: usize,
     ) -> Option<KeyPlan> {
         let line = self.rope.char_to_line(self.selection.from());
-        if self.leaf.as_ref().is_some_and(|l| !l.prose)
+        if self.leaf.as_ref().is_some_and(|l| !l.kind.is_prose())
             || crate::context::block_at(self.rope, line, self.leaf.as_ref()).is_some()
         {
             return None;
@@ -150,7 +149,7 @@ impl KeyContext<'_> {
             if first != last
                 && source
                     .and_then(|s| s.leaf_at(row + text.len()))
-                    .is_some_and(|leaf| !leaf.prose)
+                    .is_some_and(|leaf| !leaf.kind.is_prose())
             {
                 continue;
             }

@@ -66,9 +66,20 @@ pub fn rule_input_candidate(rope: &Rope, head: CharOffset, leaf: Option<&LiveLea
     }
     let line = rope.char_to_line(head.0);
     if rope.len_bytes() > CONTEXT_BYTES {
-        return leaf.is_some_and(|l| l.fresh && l.prose && l.at == rope.char_to_byte(head.0));
+        return leaf
+            .is_some_and(|l| l.fresh && l.kind.is_prose() && l.at == rope.char_to_byte(head.0));
     }
     crate::context::block_at(rope, line, leaf).is_none()
+}
+
+// 在分隔线前落笔可以改变本行的结构，例如 `>---` → `>#---` → `># ---`。
+// 叶子只提供已核对的语法信息。原文中的围栏、属性和公式仍优先保护，
+// 即使上一版在同一位置画的是横线，也不能据此决定是否允许起草。
+fn protected_prefix(rope: &Rope, line: usize, at: usize, leaf: Option<&LiveLeaf>) -> bool {
+    let here = leaf.filter(|l| l.at == at);
+    here.is_some_and(|l| {
+        l.fresh && !matches!(l.kind, crate::LeafKind::Prose | crate::LeafKind::Rule)
+    }) || crate::context::block_at(rope, line, here).is_some()
 }
 
 /// 返回手写标题第一个井号的原文字节位置。只在可能的列表前缀上回看上文，
@@ -84,9 +95,7 @@ pub fn heading_input_start_with_leaf(
     leaf: Option<&LiveLeaf>,
 ) -> Option<usize> {
     let line = rope.try_byte_to_line(at).ok()?;
-    if leaf.is_some_and(|l| l.fresh && l.at == at && !l.prose)
-        || crate::context::block_at(rope, line, leaf).is_some()
-    {
+    if protected_prefix(rope, line, at, leaf) {
         return None;
     }
     let row = rope.line_to_byte(line);
@@ -127,9 +136,7 @@ pub fn item_path_at(
 ) -> Result<enter::ItemPath, enter::ItemBoundary> {
     use enter::ItemBoundary::{Protected, Unknown};
     let line = rope.try_byte_to_line(at).map_err(|_| Unknown)?;
-    if leaf.is_some_and(|l| l.fresh && l.at == at && !l.prose)
-        || crate::context::block_at(rope, line, leaf).is_some()
-    {
+    if protected_prefix(rope, line, at, leaf) {
         return Err(Protected);
     }
     let start = rope.line_to_byte(line);

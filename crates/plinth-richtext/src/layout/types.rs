@@ -335,11 +335,12 @@ pub(super) fn build_live_raw(
     let leaf =
         snap(live.leaf.start).saturating_sub(start)..snap(live.leaf.end).saturating_sub(start);
     let caret = snap(live.at).saturating_sub(start);
-    let preedit = ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit));
+    let preedit =
+        (live.kind.uses_text_position() && !preedit.is_empty()).then(|| Arc::from(preedit));
     let parsed_end = live.parsed_end.saturating_sub(start);
     Some((
         live.block,
-        Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
+        Raw::new(text, leaf, parsed_end, caret, live.kind.is_prose(), preedit)
             .with_preedit_end(live.preedit_end.map(|end| snap(end).saturating_sub(start)))
             .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
             .with_parse_options(parsed.parse_options)
@@ -391,8 +392,11 @@ impl DraftHeading {
         // 已按正文显示，也要让外层块使用正文间距。既有「# 」仍是标题。
         let Some(start) = key.draft_heading.or_else(|| {
             let leaf = live?;
-            (!key.hide_syntax && leaf.prose && !leaf.blank && leaf.leaf.len() <= "######\r\n".len())
-                .then_some(leaf.leaf.start)
+            (!key.hide_syntax
+                && leaf.kind.is_prose()
+                && !leaf.blank
+                && leaf.leaf.len() <= "######\r\n".len())
+            .then_some(leaf.leaf.start)
         }) else {
             return Self::default();
         };

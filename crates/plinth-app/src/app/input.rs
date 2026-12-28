@@ -1110,7 +1110,8 @@ impl App {
             | Action::MarkdownTableDeleteRow
             | Action::MarkdownTableDeleteCol
             | Action::MarkdownTableDelete
-                if !self.markdown_live() || !self.live_leaf().is_some_and(|l| l.table) =>
+                if !self.markdown_live()
+                    || !self.live_leaf().is_some_and(|l| l.kind.is_table()) =>
             {
                 return false;
             }

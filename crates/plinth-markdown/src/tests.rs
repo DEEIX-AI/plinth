@@ -486,3 +486,34 @@ fn autolink_a_literal_pair_of_angles_stays_literal() {
     let doc = parse("<https://abc.example> <dev+qa@email.test>");
     assert_eq!(doc.links_with_text().len(), 2);
 }
+
+// 同一串符号可以是分隔线、表格的一部分或保护区里的字面量。
+// 编辑器从所属叶子读取结构，不能只看光标所在行是否像 `---`。
+#[test]
+fn a_rule_and_literal_dashes_keep_distinct_leaf_kinds() {
+    use LeafKind::{Code, Html, Math, Prose, Rule, Table};
+    for eol in ["\n", "\r\n"] {
+        for (fragment, at, want) in [
+            ("# 标题", "标题", Prose),
+            ("- 甲", "甲", Prose),
+            ("> ---", "---", Rule),
+            ("- 甲\n\n  * * *", "* * *", Rule),
+            ("~~~\n---\n~~~", "---", Code),
+            ("- 甲\n\n      ---", "---", Code),
+            ("$$\n---\n$$", "---", Math),
+            ("| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |", "---", Table),
+            ("<div>\n---\n</div>", "---", Html),
+        ] {
+            let body = format!("前文\n\n{fragment}\n\n后文").replace('\n', eol);
+            let doc = parse(&body);
+            let pos = body.find(at).unwrap();
+            let leaves: Vec<_> = doc
+                .leaves
+                .iter()
+                .filter(|leaf| leaf.range.contains(&pos))
+                .map(|leaf| leaf.kind)
+                .collect();
+            assert_eq!(leaves, [want], "{body:?}");
+        }
+    }
+}

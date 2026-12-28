@@ -733,8 +733,7 @@ pub fn reparse_list_items_local(
         }
         let leaf = LeafRange {
             range: start + leaf.range.start..start + leaf.range.end,
-            prose: leaf.prose,
-            table: leaf.table,
+            kind: leaf.kind,
         };
         Some((block_index, index, item, leaf, leaf_index, delta))
     }
@@ -1041,8 +1040,7 @@ fn reparse_window(
     }
     let local_leaves = local.leaves.into_iter().map(|l| LeafRange {
         range: (l.range.start + old_start)..(l.range.end + old_start),
-        prose: l.prose,
-        table: l.table,
+        kind: l.kind,
     });
     if local_leaves.len() == suffix_leaves - prefix_leaves {
         for (dst, src) in doc.leaves[prefix_leaves..suffix_leaves]

@@ -19,16 +19,48 @@ pub fn is_markdown(path: &Path) -> bool {
     })
 }
 
+/// 叶子承载的内容。一个引用或列表内可以同时有正文、代码和分隔线。
+/// 只描述这次解析的结果，不记录用户是手写、粘贴还是重新进入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeafKind {
+    /// 段落、标题和空列表项。
+    Prose,
+    /// 缩进或围栏代码。
+    Code,
+    /// 块级公式。
+    Math,
+    /// 分隔线。
+    Rule,
+    /// 表格。
+    Table,
+    /// 原生 HTML 块。
+    Html,
+}
+
+impl LeafKind {
+    /// 正文允许结构化回车和列表续写。
+    pub fn is_prose(self) -> bool {
+        self == Self::Prose
+    }
+
+    /// 表格按单元格处理光标与选择。
+    pub fn is_table(self) -> bool {
+        self == Self::Table
+    }
+
+    /// 正文和单元格按文字位置排版，其余按整块或块边缘排版。
+    pub fn uses_text_position(self) -> bool {
+        matches!(self, Self::Prose | Self::Table)
+    }
+}
+
 /// 一个叶子块（见 [`Markdown::leaves`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeafRange {
     /// 在原文中的字节范围。
     pub range: Range<usize>,
-    /// 是否为正文（段落、标题）：正文中回车另起一段、列表续一项；代码块、公式、表格、HTML 块中
-    /// 回车只是换行。
-    pub prose: bool,
-    /// 是否为表格：可编辑的预览中按单元格编辑。
-    pub table: bool,
+    /// 叶子在所属容器内的语法类型。
+    pub kind: LeafKind,
 }
 
 fn collect_inline_links<'a>(

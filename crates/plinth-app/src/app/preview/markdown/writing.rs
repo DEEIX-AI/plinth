@@ -12,7 +12,7 @@ impl App {
             return false;
         }
         self.parse_markdown_inline();
-        self.live_leaf().is_some_and(|l| !l.prose)
+        self.live_leaf().is_some_and(|l| !l.kind.is_prose())
     }
 
     /// 统一执行由内核规划的写作命令；`skip_raw_block` 为真时在代码块/公式/表格内不生效。
@@ -92,7 +92,7 @@ impl App {
     pub(in crate::app) fn markdown_insert_paragraph(&mut self, above: bool) {
         let block_lines = if self.markdown_live() {
             self.parse_markdown_inline();
-            let leaf = self.live_leaf().filter(|l| !l.prose || l.table);
+            let leaf = self.live_leaf().filter(|l| !l.kind.is_prose());
             leaf.and_then(|l| {
                 let rope = self.editor.active()?.text().rope()?;
                 let start = rope.byte_to_line(l.leaf.start.min(rope.len_bytes()));

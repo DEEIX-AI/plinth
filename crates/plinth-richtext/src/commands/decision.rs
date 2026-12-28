@@ -125,7 +125,7 @@ impl<'a> KeyContext<'a> {
 
     /// 普通单元格和省略格共用步进规则。空尾行的回车先尝试退表。
     pub fn table_step(&self, step: TableStep, missing_col: Option<usize>) -> Option<KeyPlan> {
-        let leaf = self.leaf.as_ref().filter(|l| l.table)?;
+        let leaf = self.leaf.as_ref().filter(|l| l.kind.is_table())?;
         if step == TableStep::Down
             && let Some(plan) = plan_table_empty_last_row_exit(
                 self.rope,
@@ -148,7 +148,10 @@ impl<'a> KeyContext<'a> {
     /// 只移动本次编辑的插入点，保留真实选区作为撤销落点。
     fn setext_end(&self) -> Option<usize> {
         use plinth_markdown::Block;
-        let leaf = self.leaf.as_ref().filter(|l| l.prose && !l.blank)?;
+        let leaf = self
+            .leaf
+            .as_ref()
+            .filter(|l| l.kind.is_prose() && !l.blank)?;
         let block = self.source.as_ref()?.parsed.blocks.get(leaf.block)?;
         if !matches!(
             block,
@@ -223,7 +226,7 @@ impl<'a> KeyContext<'a> {
         // 闭围栏末尾已回到正文边界，开围栏和块内仍受非正文保护。
         let after_fence = !shift
             && sel.is_empty()
-            && leaf.is_some_and(|l| !l.prose)
+            && leaf.is_some_and(|l| !l.kind.is_prose())
             && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
         plan_enter(
             rope,

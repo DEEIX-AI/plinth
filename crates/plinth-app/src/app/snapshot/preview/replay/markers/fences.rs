@@ -52,7 +52,7 @@ fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
                 Type("7").apply(&mut app);
                 settle(&mut app);
                 assert_eq!(with_caret(&app), format!("{source}7|"));
-                assert!(app.live_leaf().is_some_and(|l| l.prose));
+                assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
                 assert!(
                     app.preview
                         .markdown
@@ -85,7 +85,7 @@ fn pasted_opener_then_enter_closes_before_existing_prose() {
         Type("7").apply(&mut app);
         settle(&mut app);
         assert_eq!(with_caret(&app), format!("{opener}\n\n{close}\n\n后文7|"));
-        assert!(app.live_leaf().is_some_and(|l| l.prose));
+        assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -111,7 +111,7 @@ fn paste_then_click_away_keeps_following_text_outside_code() {
             Type("7").apply(&mut app);
             settle(&mut app);
             assert_eq!(with_caret(&app), format!("{paired}7|"));
-            assert!(app.live_leaf().is_some_and(|l| l.prose));
+            assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
             app.save_active();
             app.wait_for_saves();
             let path = dir.join("LIVE.md");
@@ -123,7 +123,7 @@ fn paste_then_click_away_keeps_following_text_outside_code() {
             reopened.set_preview_mode(PreviewMode::Preview);
             settle(&mut reopened);
             click_end(&mut reopened);
-            assert!(reopened.live_leaf().is_some_and(|l| l.prose));
+            assert!(reopened.live_leaf().is_some_and(|l| l.kind.is_prose()));
             std::fs::remove_dir_all(dir).unwrap();
         }
     }

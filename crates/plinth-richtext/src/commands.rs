@@ -352,7 +352,7 @@ pub fn plan_leave_fenced(rope: &Rope, fenced: &Fenced, crlf: bool) -> Option<Ent
 
 /// 规划在表格之后另起一段（⌘⇧↩ 退出表格）。
 pub fn plan_leave_table(rope: &Rope, leaf: &LiveLeaf, crlf: bool) -> Option<EnterPlan> {
-    if !leaf.table {
+    if !leaf.kind.is_table() {
         return None;
     }
     let end_byte = leaf.leaf.end.min(rope.len_bytes());
@@ -502,7 +502,7 @@ pub fn plan_table_tool(
     caret_byte: usize,
     op: &str,
 ) -> Option<EditPlan> {
-    if !leaf.table {
+    if !leaf.kind.is_table() {
         return None;
     }
     let range = leaf.leaf.start..leaf.leaf.end.min(rope.len_bytes());
@@ -627,7 +627,7 @@ fn table_edit_context(
     leaf: Option<&LiveLeaf>,
     selection: Selection,
 ) -> Option<(String, usize, usize)> {
-    let leaf = leaf.filter(|l| l.table)?;
+    let leaf = leaf.filter(|l| l.kind.is_table())?;
     let (from, to) = (selection.from(), selection.to());
     if to > rope.len_chars() {
         return None;
@@ -692,7 +692,7 @@ pub fn plan_enter(
             line_ending == LineEnding::CrLf,
         ));
     }
-    if leaf.is_some_and(|l| !l.prose) {
+    if leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     if from_line == to_line {
@@ -1027,10 +1027,10 @@ pub fn plan_backspace(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<BackspaceAction> {
-    if let Some(leaf) = leaf.filter(|l| l.table) {
+    if let Some(leaf) = leaf.filter(|l| l.kind.is_table()) {
         return plan_table_backspace(leaf, rope, caret_char);
     }
-    if leaf.is_some_and(|l| !l.prose) {
+    if leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     if let Some(action) = stage3::plan_callout_backspace(rope, caret_char) {
@@ -1240,7 +1240,7 @@ fn prev_line_in_same_list(
             return false;
         };
         let at = rope.line_to_byte(line) + before.len();
-        if !above.prose
+        if !above.kind.is_prose()
             || bridge
                 .leaf_at(at)
                 .is_none_or(|current| current.block != above.block)
@@ -1391,10 +1391,10 @@ pub fn plan_delete(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<DeleteAction> {
-    if let Some(leaf) = leaf.filter(|l| l.table) {
+    if let Some(leaf) = leaf.filter(|l| l.kind.is_table()) {
         return plan_table_delete(leaf, rope, caret_char);
     }
-    if leaf.is_none_or(|l| !l.prose) {
+    if leaf.is_none_or(|l| !l.kind.is_prose()) {
         return None;
     }
     let head = caret_char.min(rope.len_chars());
@@ -1468,7 +1468,7 @@ fn gap_edge(
     let byte = rope.char_to_byte(pos);
     let prose = bridge.prose_at(byte)?;
     if !prose && let Some(leaf) = leaf_at_or_before(parsed, byte) {
-        if leaf.table {
+        if leaf.kind.is_table() {
             let row = if above && line == rope.byte_to_line(leaf.range.start) + 1 {
                 line.saturating_sub(1)
             } else {
@@ -1537,7 +1537,7 @@ fn select_all_local(
     doc_end: usize,
 ) -> Option<std::ops::Range<usize>> {
     let leaf = leaf?;
-    if leaf.table {
+    if leaf.kind.is_table() {
         let caret_byte = rope.char_to_byte(selection.head.min(doc_end));
         let line = rope.byte_to_line(caret_byte);
         let line_start = rope.line_to_byte(line);
@@ -1554,7 +1554,7 @@ fn select_all_local(
         let s = rope.byte_to_char(line_start + cell.content.start);
         let e = rope.byte_to_char(line_start + cell.content.end);
         (s < e && s >= doc_start).then_some(s..e)
-    } else if !leaf.prose {
+    } else if !leaf.kind.is_prose() {
         let fenced = fenced_lines(rope, leaf.leaf.clone())?;
         if fenced.content.is_empty() {
             return None;

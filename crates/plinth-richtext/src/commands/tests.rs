@@ -1986,3 +1986,46 @@ fn a_container_prefix_can_use_the_next_leaf_for_display_but_not_protection() {
         }
     }
 }
+
+#[test]
+fn rule_beginning_is_an_insertion_point_unless_the_container_protects_it() {
+    for eol in ["\n", "\r\n"] {
+        for (marked, prefix) in [
+            ("│---\n\n后文", true),
+            ("上文\n\n│* * *\n\n下文", true),
+            (">│___", true),
+            ("> 1. 一\n>    > │---", true),
+            ("- 一\n  │---\n- 三", true),
+            ("---\n│---", false),
+            ("~~~\n│---\n~~~", false),
+            ("$$\n│***\n$$", false),
+            ("    │---", false),
+            (">     │---", false),
+            ("1. 一\n\n       │---", false),
+            ("> 1. 一\n>    ~~~\n>    │---\n>    ~~~", false),
+        ] {
+            let marked = marked.replace('\n', eol);
+            let at = marked.find('│').unwrap();
+            let text = marked.replace('│', "");
+            let rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let current = SourceBridge::current(&rope, &parsed);
+            let old = markdown::parse("旧段落\n");
+            let stale = SourceBridge::new(&rope, &old, 2, Some(1));
+            for leaf in [current.command_leaf_at(at), stale.command_leaf_at(at), None] {
+                assert_eq!(
+                    heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                    prefix.then_some(at),
+                    "{marked:?} {leaf:?}"
+                );
+                if prefix {
+                    assert_eq!(
+                        item_path_at(&rope, at, leaf.as_ref()),
+                        item_path_at(&rope, at, None),
+                        "{marked:?} {leaf:?}"
+                    );
+                }
+            }
+        }
+    }
+}

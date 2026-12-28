@@ -40,8 +40,8 @@ pub use search_text::{SearchPassage, SearchText, search_source_line, search_text
 mod types;
 use types::backlink;
 pub use types::{
-    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, ListItemMeta,
-    Markdown, RenderIndex, Run, Style, is_markdown,
+    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafKind, LeafRange, Length,
+    ListItemMeta, Markdown, RenderIndex, Run, Style, is_markdown,
 };
 
 /// 容器块的最大嵌套层数（层）：引用、列表和列表项、脚注、`<details>` 各算一层。
@@ -665,23 +665,21 @@ impl Builder<'_> {
     }
 
     fn push_block(&mut self, mut block: Block) {
-        let table = matches!(block, Block::Table(..));
         let leaf = match block {
-            Block::Paragraph(_) | Block::Heading(..) => self.leaf.clone().map(|r| (r, true)),
-            Block::Code { .. } | Block::Math(..) | Block::Rule(_) | Block::Table(..) => {
-                Some((self.start..self.end, false))
+            Block::Paragraph(_) | Block::Heading(..) => {
+                self.leaf.clone().map(|r| (r, LeafKind::Prose))
             }
+            Block::Code { .. } => Some((self.start..self.end, LeafKind::Code)),
+            Block::Math(..) => Some((self.start..self.end, LeafKind::Math)),
+            Block::Rule(_) => Some((self.start..self.end, LeafKind::Rule)),
+            Block::Table(..) => Some((self.start..self.end, LeafKind::Table)),
             _ => None,
         };
-        if let Some((mut range, prose)) = leaf.filter(|_| !self.in_html) {
-            let prose = (self.options.show_marker_spaces
-                && self.show_marker_spaces(&mut block, &mut range))
-                || prose;
-            self.leaves.push(LeafRange {
-                range,
-                prose,
-                table,
-            });
+        if let Some((mut range, mut kind)) = leaf.filter(|_| !self.in_html) {
+            if self.options.show_marker_spaces && self.show_marker_spaces(&mut block, &mut range) {
+                kind = LeafKind::Prose;
+            }
+            self.leaves.push(LeafRange { range, kind });
         }
         self.place(block);
     }
@@ -749,8 +747,7 @@ impl Builder<'_> {
             if !self.in_html {
                 self.leaves.push(LeafRange {
                     range: at..at,
-                    prose: true,
-                    table: false,
+                    kind: LeafKind::Prose,
                 });
             }
             self.leaf = None;
@@ -1159,8 +1156,7 @@ impl Builder<'_> {
                 self.in_html = false;
                 self.leaves.push(LeafRange {
                     range: self.start..self.end,
-                    prose: false,
-                    table: false,
+                    kind: LeafKind::Html,
                 });
             }
             TagEnd::List(_) => {

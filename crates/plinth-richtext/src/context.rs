@@ -32,6 +32,10 @@ pub enum CursorContext {
     FencedCode,
     /// 块级数学公式 `$$...$$`。
     DisplayMath,
+    /// 已核对的非正文块。例如列表中的分隔线或缩进代码。
+    Block(crate::LeafKind),
+    /// 旧画面中的块尚未确认。暂不触发智能输入，也不把它认作围栏。
+    UnverifiedBlock,
     /// 行内代码（按 `CommonMark` 连续反引号串长度配对）。
     InlineCode,
     /// 行内数学公式（按 Pandoc 规则配对 `$...$` 或 `$$...$$`）。
@@ -549,7 +553,7 @@ pub(crate) fn find_inline_math_close(bytes: &[u8], open: usize) -> Option<(usize
 /// 已解析的正文可排除围栏代码。属性头或潜在的未闭合公式仍须核对原文。
 fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, line: usize) -> bool {
     leaf.fresh
-        && leaf.prose
+        && leaf.kind.is_prose()
         && leaf.at <= rope.len_bytes()
         && rope.byte_to_line(leaf.at) == line
         && !leaf.may_have_math_fence
@@ -582,8 +586,12 @@ pub(crate) fn cursor_context(
     if let Some((ctx, _)) = block_at(rope, line, leaf.filter(|l| l.at == caret_byte)) {
         return ctx;
     }
-    if leaf.is_some_and(|l| !l.prose && !l.table) {
-        return CursorContext::FencedCode;
+    if let Some(leaf) = leaf.filter(|l| !l.kind.uses_text_position()) {
+        return if leaf.fresh && leaf.at == caret_byte {
+            CursorContext::Block(leaf.kind)
+        } else {
+            CursorContext::UnverifiedBlock
+        };
     }
     let text = rope_line_trimmed(rope, line);
     let at = (caret_byte - rope.line_to_byte(line)).min(text.len());
@@ -641,6 +649,33 @@ mod tests {
             .as_ref()
             .and_then(|p| SourceBridge::new(&rope, p, 1, Some(1)).leaf_at(at_byte));
         cursor_context(&rope, caret_char, leaf.as_ref())
+    }
+
+    #[test]
+    fn non_text_leaves_do_not_masquerade_as_code_fences() {
+        use crate::LeafKind;
+        for (marked, kind) in [
+            ("> │---", LeafKind::Rule),
+            ("    │---", LeafKind::Code),
+            ("<div>\n│---\n</div>", LeafKind::Html),
+        ] {
+            let context = ctx_at(marked, "│", true);
+            assert_eq!(context, CursorContext::Block(kind), "{marked:?}");
+            assert!(!context.is_prose());
+        }
+        let text = "前文\n\n---";
+        let rope = Rope::from_str(text);
+        let md = markdown::parse(text);
+        let stale = SourceBridge::new(&rope, &md, 2, Some(1)).leaf_at(text.len());
+        let at = rope.len_chars();
+        assert_eq!(
+            cursor_context(&rope, at, stale.as_ref()),
+            CursorContext::UnverifiedBlock
+        );
+        assert_eq!(
+            ctx_at("~~~\n│---\n~~~", "│", true),
+            CursorContext::FencedCode
+        );
     }
 
     #[test]

@@ -284,7 +284,10 @@ impl App {
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
     pub(super) fn live_line_edge(&mut self, end: bool) -> bool {
-        if self.live_leaf().is_none_or(|l| !l.prose && !l.table) {
+        if self
+            .live_leaf()
+            .is_none_or(|l| !l.kind.uses_text_position())
+        {
             return false;
         }
         self.prepare_navigation_layout();

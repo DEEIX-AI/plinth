@@ -70,6 +70,7 @@ pub use mapping::{
     SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before, line_end,
     line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
 };
+pub use plinth_markdown::LeafKind;
 pub use selection::{
     LiveDrag, SelectionTarget, SelectionUnit, caret_on_blank_line, selection_from_click,
     selection_target, selection_unit_for_click, virtual_tail_caret_point,

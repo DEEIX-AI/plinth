@@ -110,7 +110,7 @@ pub fn plan_space_input_rule_with(
     line_ending: LineEnding,
     cjk_shortcuts: bool,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty() || leaf.is_some_and(|l| !l.prose) {
+    if !selection.is_empty() || leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -239,7 +239,7 @@ pub fn plan_fence_char_rule(
     let caret = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret);
     let on_leaf_first_line =
-        leaf.is_none_or(|l| l.prose || rope.byte_to_line(l.leaf.start) == line);
+        leaf.is_none_or(|l| l.kind.is_prose() || rope.byte_to_line(l.leaf.start) == line);
     if !on_leaf_first_line {
         return None;
     }
@@ -283,7 +283,7 @@ pub fn plan_fence_char_rule(
         return Some(InputRulePlan { raw, transform });
     }
 
-    if leaf.is_some_and(|l| !l.prose) {
+    if leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     let typed = format!("{}{mark}", &current[..at]);
@@ -338,7 +338,7 @@ pub fn plan_fence_enter_rule(
     }
     let caret_char = selection.head.min(rope.len_chars());
     let line = rope.char_to_line(caret_char);
-    if leaf.is_some_and(|l| !l.prose && rope.byte_to_line(l.leaf.start) != line) {
+    if leaf.is_some_and(|l| !l.kind.is_prose() && rope.byte_to_line(l.leaf.start) != line) {
         return None;
     }
     let byte = rope.char_to_byte(caret_char);
@@ -396,14 +396,14 @@ pub fn plan_rule_enter_rule(
     selection: Selection,
     line_ending: LineEnding,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty() || leaf.is_some_and(|l| l.table) {
+    if !selection.is_empty() || leaf.is_some_and(|l| l.kind.is_table()) {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
     let caret = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret);
     if let Some(l) = leaf
-        && !l.prose
+        && !l.kind.is_prose()
         && rope.byte_to_line(l.leaf.start.min(rope.len_bytes())) != line
     {
         return None;
@@ -481,7 +481,7 @@ pub fn plan_table_header_enter_rule(
     selection: Selection,
     line_ending: LineEnding,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty() || leaf.is_some_and(|l| l.table || !l.prose) {
+    if !selection.is_empty() || leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -642,7 +642,7 @@ fn inline_pair_caret(
     leaf: Option<&LiveLeaf>,
     enabled: bool,
 ) -> Option<usize> {
-    if !enabled || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+    if !enabled || !selection.is_empty() || leaf.is_some_and(|l| !l.kind.uses_text_position()) {
         return None;
     }
     Some(selection.head.min(rope.len_chars()))
@@ -897,7 +897,7 @@ mod tests {
         let leaf = crate::mapping::SourceBridge::new(&rope, &parsed, 1, Some(1))
             .leaf_at(2)
             .expect("table leaf");
-        assert!(leaf.table);
+        assert!(leaf.kind.is_table());
         assert!(
             plan_space_input_rule_with(
                 &rope,

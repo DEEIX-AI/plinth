@@ -320,7 +320,7 @@ fn focused_code_keeps_content_position_and_copy_without_container_indent() {
         "  ```bash\n  python3 工作台/a.py --check\n    echo ok\n  ```",
     ] {
         let parsed = plinth_markdown::parse(source);
-        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let leaf = parsed.leaves.iter().find(|l| !l.kind.is_prose()).unwrap();
         let raw = Raw::new(
             source.into(),
             leaf.range.clone(),
@@ -392,7 +392,7 @@ fn code_toolbar_clears_the_first_line_in_preview_and_live_editing() {
         "> > ```txt\n> > > color\n> > ```",
     ] {
         let parsed = plinth_markdown::parse(source);
-        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let leaf = parsed.leaves.iter().find(|l| !l.kind.is_prose()).unwrap();
         let raw = Raw::new(
             source.into(),
             leaf.range.clone(),
