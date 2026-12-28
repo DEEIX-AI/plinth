@@ -29,6 +29,7 @@ LIBS = {
                 }
                 mod paths {
                     #[test] fn generated_view_and_unicode_paths() {}
+                    #[test] fn generated_composition_paths() {}
                     #[test] fn generated_edit_paths() {
                         if let Ok(spec) = std::env::var("PLINTH_MARKDOWN_REPLAY") {
                             std::fs::write("ran-path", spec).unwrap();
@@ -468,7 +469,7 @@ class MarkdownCheckTests(unittest.TestCase):
             self.assertEqual((self.app / "ran-path").read_text(), f"233729 20 16 {count}")
             self.assertFalse((self.app / "ran-edit").exists())
 
-        for profile in ["view", "unicode"]:
+        for profile in ["view", "unicode", "ime"]:
             for args, count in [((), 1), (("7",), 7)]:
                 result = self.check_script(source, "--replay", profile, "233729", "20", "16", *args)
                 self.assertEqual(result.returncode, 0, result.stdout)
@@ -477,7 +478,7 @@ class MarkdownCheckTests(unittest.TestCase):
 
     def test_replay_rejects_invalid_arguments_or_a_missing_test(self):
         source = LIBS["plinth-app"]
-        for args in [(), ("view",), ("nowhere", "1", "0", "4"), ("unicode", "0", "0", "2", "0"),
+        for args in [(), ("view",), ("ime", "0", "0", "0"), ("nowhere", "1", "0", "4"), ("unicode", "0", "0", "2", "0"),
                      ("view", "1", "0", "2", "3", "4"), ("0",), ("x", "0", "5"), ("1", "-1", "5"), ("1", "0", "0"),
                      ("1", "0", "4", "0"), ("1", "0", "4", "2", "3")]:
             result = self.check_script(source, "--replay", *args)

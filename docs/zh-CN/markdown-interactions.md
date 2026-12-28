@@ -788,6 +788,8 @@ stateDiagram-v2
 
 ## FRAME 画面还没刷新就点击
 
+如果看到 `**甲中z乙**`，其中 `z` 还是候选，重新拖选三个汉字再写「新」，应留下 `**新**`。如果先选好一条收起地址的链接，再开始打拼音，候选期间临时露出的符号不应把原来的替换范围缩成链接文字。先选好和重新拖选的差别在于，这次操作依据的是哪一帧。
+
 屏幕上的坐标来自刚才真正显示的那一帧。上面插入一个“新”会让后续文字的 UTF-8 位置向后移三个字节。先按旧画面找到对象，再查这段内容从当时到现在有没有被动过。
 
 ```mermaid
@@ -799,6 +801,9 @@ flowchart TD
     E -->|途中被修改或缺记录| D
     E -->|范围完整未碰过| F[换算到当前原文]
     F -->|普通文字| G[放置光标或选区]
+    G -->|对选区开始组字| I[保留起选时的替换范围]
+    I -->|直接上屏| J[按保留的范围替换]
+    I -->|改用鼠标重新拖选| K[按最新显示的标记重新确定范围]
     F -->|对象动作| H[另验当前结构和权限]
 ```
 
@@ -815,6 +820,8 @@ flowchart TD
 | 给最终画面一次和两次测量的预算 | 一次测量必须报告证据不足，追平后需连续两次相同才能验收 | `final_frame_requires_two_current_observations_and_reports_exhaustion` |
 | 用空格加 LF 替换同样长的 CRLF 空行 | 两行占的字节数相同，光标却应多出一列。即使是折叠的空行也不能复用旧宽度 | `equal_blank_row_counts_and_byte_spans_can_hide_a_changed_column` |
 | 给相同画面的锚点逐个方向加 0.25、0.5 个逻辑像素，再移除文末位置 | 重排次数可不同。测试应放过四分之一像素的误差，拒绝半像素漂移和落点消失 | `view_comparison_separates_pixel_drift_from_background_counters` |
+| 打完「中」马上开始下个拼音，再反向拖选粗体中的汉字 | 若星号已经画出，只替换三个汉字，撤销后星号和原字仍在 | `dragging_visible_emphasis_during_composition_keeps_the_visible_markers` |
+| 已有选区先组字再开始新拖选 | 原操作沿用起选时的判断，新拖选读取屏幕上最新的标记 | `composition_protects_the_old_selection_while_a_new_drag_reads_the_latest_frame` |
 
 ## MENU 右键按下和选择菜单命令
 
@@ -1028,6 +1035,7 @@ flowchart TD
 | 负号、旧横线、缩进代码和属性中的短横线 | 不把单个减号当横线，候选也不授予删除权限 | `input_trace_only_calls_a_complete_marker_a_handwritten_rule` |
 | 让同一组合经历逐键绘制、连打和解析延迟 | 比较每步原文和选区，末尾重建布局。用 `cargo xtask markdown --replay 233729 20 16` 看其中一组 | `generated_edit_paths` |
 | 让长文、跨行选取和组合字符经历五种时序 | 用 view 和 unicode 两套样本复现。复现命令保留场景名，旧编号含义不变 | `generated_view_and_unicode_paths` |
+| 打断组字，停在候选显示或清空后 | 用 `--replay ime` 比较上屏归属、选择、可见标记和最后的输入位置 | `generated_composition_paths` |
 
 ### 怎样改这份图谱
 

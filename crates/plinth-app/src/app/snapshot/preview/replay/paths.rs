@@ -127,6 +127,7 @@ enum Profile {
     Original,
     View,
     Unicode,
+    Ime,
 }
 
 impl Profile {
@@ -135,12 +136,13 @@ impl Profile {
             Self::Original => "",
             Self::View => "view ",
             Self::Unicode => "unicode ",
+            Self::Ime => "ime ",
         }
     }
 
     fn initial(self, index: usize) -> (String, &'static str) {
         let samples = match self {
-            Self::Original | Self::View => INITIAL,
+            Self::Original | Self::View | Self::Ime => INITIAL,
             Self::Unicode => UNICODE,
         };
         let (text, anchor) = samples[index % samples.len()];
@@ -169,10 +171,34 @@ impl Profile {
         (note, anchor)
     }
 
+    // 以短串模拟候选的变化、清空、提交和打断。每个事件仍占一步，
+    // 所以截断到第 K 步可以停在拼音可见时，也可以停在清空与提交之间。
+    fn actions(self, state: &mut u64, keys: usize) -> Vec<Action> {
+        let mut actions = Vec::with_capacity(keys);
+        while actions.len() < keys {
+            let choice = pick(state);
+            if matches!(self, Self::Ime) && choice.is_multiple_of(5) {
+                actions.extend([Preedit("z"), Preedit("zhong")]);
+                match pick(state) % 6 {
+                    0 => actions.push(ImeCommit("中")),
+                    1 => actions.push(CancelComposition),
+                    2 => actions.extend([Preedit(""), ImeCommit("中")]),
+                    3 => actions.extend([Preedit(""), RestartIme, ImeCommit("中")]),
+                    4 => actions.extend([Preedit(""), Key(K::ArrowLeft), ImeCommit("中")]),
+                    _ => actions.extend([Preedit("zh"), Preedit("zhi"), ImeCommit("纸")]),
+                }
+            } else {
+                actions.push(self.action(choice));
+            }
+        }
+        actions.truncate(keys);
+        actions
+    }
+
     fn action(self, choice: usize) -> Action {
         let extra = match self {
             Self::Original => return KEYS[choice % KEYS.len()],
-            Self::View => &[][..],
+            Self::View | Self::Ime => &[][..],
             Self::Unicode => MULTILINGUAL,
         };
         let i = choice % (KEYS.len() + SELECTIONS.len() + extra.len());
@@ -203,9 +229,7 @@ fn trace(profile: Profile, seed: u64, index: usize, keys: usize, verbose: bool) 
     };
     let source = source.replace('\n', eol);
     let anchor = anchor.replace('\n', eol);
-    let actions: Vec<_> = (0..keys)
-        .map(|_| profile.action(pick(&mut state)))
-        .collect();
+    let actions = profile.actions(&mut state, keys);
     let name = format!(
         "cargo xtask markdown --replay {}{seed} {index} {keys}",
         profile.prefix()
@@ -263,6 +287,7 @@ fn generated_edit_paths() {
         None => Profile::Original,
         Some("view") => Profile::View,
         Some("unicode") => Profile::Unicode,
+        Some("ime") => Profile::Ime,
         Some(other) => panic!("未知场景 {other}"),
     };
     assert!(parts.next().is_none() && (1..=512).contains(&keys) && count > 0);
@@ -284,5 +309,12 @@ fn generated_view_and_unicode_paths() {
         for i in 0..samples.len() {
             trace(profile, 233729, i, 16, false);
         }
+    }
+}
+
+#[test]
+fn generated_composition_paths() {
+    for i in 0..INITIAL.len() {
+        trace(Profile::Ime, 233729, i, 21, false);
     }
 }
