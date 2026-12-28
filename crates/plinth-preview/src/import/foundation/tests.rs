@@ -130,7 +130,10 @@ fn html_detection_and_mixed_notion_pages() {
             None,
         );
         if kind == ImportSource::Notion {
-            assert!(p.unwrap_err().contains("--format html"));
+            assert_eq!(
+                p.unwrap_err(),
+                plinth_i18n::trusted!("import-report-notion-error")
+            );
         } else {
             let p = p.unwrap();
             assert_eq!(p.report.source_kind, ImportSource::Html);
@@ -353,7 +356,10 @@ fn corrupt_entries_and_excessive_nesting_are_visible() {
     assert_eq!(s.plan(&src).report.documents_imported, 1);
     fs::write(&src, crate::zip::build(&[("part.zip", &zip)], false)).unwrap();
     let err = prepare_import(&src, &s.0.join("out"), &ImportOptions::default(), None).unwrap_err();
-    assert!(err.contains("depth limit"));
+    assert!(
+        err.contains(&Notice::Depth.at("").localized_message()),
+        "{err}"
+    );
 }
 
 #[test]
@@ -383,4 +389,50 @@ fn cancelled_desktop_job_never_publishes_private_vault_data() {
     let report = s.plan(&src).publish().unwrap();
     assert!(!report.output_dir.join(".obsidian").exists());
     assert_eq!(report.assets_copied, 0);
+}
+
+#[test]
+fn notion_export_index_does_not_disable_database_conversion() {
+    let s = Sample::new();
+    let src=s.zip(&[
+        ("Export-123/index.html",br#"<html><title>Export-123</title><a href="Tasks.csv">Tasks</a></html>"#),
+        ("Export-123/Tasks 11111111111111111111111111111111.csv",b"Name,State\nOne,Done"),
+        ("Export-123/Tasks 11111111111111111111111111111111/One 22222222222222222222222222222222.md",b"# One")
+    ]);
+    let p = s.plan(&src);
+    assert_eq!(p.report.source_kind, ImportSource::Notion);
+    assert_eq!(p.report.front_matter_injected, 1);
+    assert_eq!(p.manifest()["csv_rows"], 1);
+    assert_eq!(p.manifest()["counts"]["skipped"], 1);
+    assert!(p.plan.documents.contains_key("Tasks/One.md"));
+}
+
+#[test]
+fn html_attachment_links_keep_literal_percent_and_shared_bytes() {
+    let s = Sample::new();
+    let src = s.zip(&[
+        (
+            "a.html",
+            br#"<a href="sub/%25D0%25BA.jpg">File</a> <a href="sub/%25D0%25BA.jpg">Again</a>"#,
+        ),
+        ("sub/%D0%BA.jpg", b"photo"),
+    ]);
+    let p = s.plan(&src);
+    assert_eq!(p.report.assets_copied, 1);
+    assert!(p.report.warnings.is_empty(), "{:?}", p.report.warnings);
+    assert!(p.plan.documents["a.md"].contains("%25D0%25BA.jpg"));
+}
+
+#[test]
+fn deep_links_are_not_missing_files_or_report_payloads() {
+    let s = Sample::new();
+    let src=s.zip(&[("a.md",b"[app](obsidian://open?vault=private) [file](file:///secret/file) [url](HTTPS://example.org/token)")]);
+    let p = s.plan(&src);
+    assert_eq!(p.report.warnings.len(), 1);
+    assert_eq!(p.report.warnings[0].notice, Notice::ExternalFile);
+    assert!(
+        !p.markdown.contains("private")
+            && !p.markdown.contains("secret")
+            && !p.markdown.contains("token")
+    );
 }

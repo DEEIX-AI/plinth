@@ -1,5 +1,6 @@
 //! 通用导入器：支持 `.docx`、`.epub`、`.html` 及通用/Obsidian Markdown 目录或压缩包。
 
+use super::Notice;
 use std::collections::{HashMap, HashSet};
 
 use crate::convert::destination;
@@ -13,8 +14,8 @@ use super::source::{
     is_docx_path, is_docxml_entry, is_markdown_path, join_posix, resolve_source_target, stem_posix,
 };
 use super::{
-    ImportOptions, ImportPlan, ImportSource, ImportWarning, relative_posix_path,
-    sanitize_file_name, unique_rel_path,
+    ImportOptions, ImportPlan, ImportSource, relative_posix_path, sanitize_file_name,
+    unique_rel_path,
 };
 
 pub(crate) fn convert(
@@ -130,10 +131,7 @@ pub(crate) fn convert(
                         rel.clone()
                     } else {
                         let Some((suffix, data)) = inline_image(src) else {
-                            plan.warnings.push(ImportWarning {
-                                path: old_rel.clone(),
-                                message: "Invalid, oversized or unsupported embedded image".into(),
-                            });
+                            plan.warnings.push(Notice::Embedded.at(old_rel.clone()));
                             return None;
                         };
                         let rel = unique_rel_path(
@@ -150,10 +148,7 @@ pub(crate) fn convert(
                         return Some(src.to_owned());
                     };
                     let Some(data) = tree.files.get(&old) else {
-                        plan.warnings.push(ImportWarning {
-                            path: old_rel.clone(),
-                            message: "Image missing from import source".into(),
-                        });
+                        plan.warnings.push(Notice::ImageMissing.at(old_rel.clone()));
                         return Some(src.to_owned());
                     };
                     if !crate::image::is_image(std::path::Path::new(&old)) {
@@ -176,12 +171,23 @@ pub(crate) fn convert(
                     return None;
                 }
                 let (old, anchor) = resolve_source_target(dir, target)?;
-                let page = pages.get(&old)?;
-                if *page == old {
+                let output = if let Some(page) = pages.get(&old) {
+                    page
+                } else if crate::image::is_image(std::path::Path::new(&old)) {
+                    // Notion exports file attachments as <a href>, not <img>.
+                    let data = tree.files.get(&old)?;
+                    copied_sources.entry(old.clone()).or_insert_with(|| {
+                        let name =
+                            join_posix(assets_dir, &sanitize_file_name(file_name_posix(&old)));
+                        let rel = unique_rel_path(&name, &mut used_assets);
+                        plan.assets.insert(rel.clone(), data.clone());
+                        rel
+                    })
+                } else {
                     return None;
-                }
+                };
                 plan.links_rewritten += 1;
-                Some(format_markdown_link(false, label, doc_dir, page, &anchor))
+                Some(format_markdown_link(false, label, doc_dir, output, &anchor))
             });
             plan.documents.insert(doc_rel, rewritten);
             continue;
@@ -287,10 +293,8 @@ fn import_epub_entry(
     let book = match epub::convert(bytes) {
         Ok(b) => b,
         Err(err) => {
-            plan.warnings.push(ImportWarning {
-                path: old_rel.to_owned(),
-                message: format!("Failed to convert EPUB: {err}"),
-            });
+            plan.warnings
+                .push(Notice::Epub.detail(old_rel.to_owned(), err));
             return;
         }
     };

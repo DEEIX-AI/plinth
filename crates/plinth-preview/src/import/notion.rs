@@ -32,6 +32,9 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
             old_to_new_doc.insert(old_rel.clone(), assigned.clone());
             old_to_new_doc.insert(old_rel.to_ascii_lowercase(), assigned.clone());
             md_entries.push((old_rel.clone(), assigned, bytes.as_slice()));
+        } else if old_rel == "index.html" {
+            // Only generated indexes reach this importer. Other HTML is rejected in preflight.
+            continue;
         } else if super::source::ext_lower(old_rel) == "csv" {
             csv_entries.push((old_rel.clone(), bytes.as_slice()));
         } else {

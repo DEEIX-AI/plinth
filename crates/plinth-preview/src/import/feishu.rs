@@ -3,6 +3,7 @@
 //! - 抽取 `.docx` 内嵌媒体并保留复杂表格；
 //! - 清洗 Markdown 中的冗余空标签，转换 `<callout>`，归整散落本地图片与路径编码。
 
+use super::Notice;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -65,29 +66,24 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
                         &anchor,
                     ));
                 }
-                if let Some(asset_bytes) = tree.files.get(&resolved_old) {
-                    if !is_markdown_path(&resolved_old) {
-                        let desired = join_posix(
-                            assets_dir,
-                            &sanitize_file_name(file_name_posix(&resolved_old)),
-                        );
-                        let asset_rel = unique_rel_path(&desired, &mut used_assets);
-                        plan.assets.insert(asset_rel.clone(), asset_bytes.clone());
-                        copied_sources.insert(resolved_old, asset_rel.clone());
-                        plan.links_rewritten += 1;
-                        return Some(format_markdown_link(
-                            is_image,
-                            label,
-                            doc_new_dir,
-                            &asset_rel,
-                            &anchor,
-                        ));
-                    }
-                } else if is_image {
-                    plan.warnings.push(ImportWarning {
-                        path: doc_new.clone(),
-                        message: "Missing local attachment referenced by Markdown".into(),
-                    });
+                if let Some(asset_bytes) = tree.files.get(&resolved_old)
+                    && !is_markdown_path(&resolved_old)
+                {
+                    let desired = join_posix(
+                        assets_dir,
+                        &sanitize_file_name(file_name_posix(&resolved_old)),
+                    );
+                    let asset_rel = unique_rel_path(&desired, &mut used_assets);
+                    plan.assets.insert(asset_rel.clone(), asset_bytes.clone());
+                    copied_sources.insert(resolved_old, asset_rel.clone());
+                    plan.links_rewritten += 1;
+                    return Some(format_markdown_link(
+                        is_image,
+                        label,
+                        doc_new_dir,
+                        &asset_rel,
+                        &anchor,
+                    ));
                 }
                 None
             });
@@ -114,14 +110,19 @@ pub(crate) fn import_docx_entry(
     let converted = match docx::convert(bytes) {
         Ok(c) => c,
         Err(err) => {
-            plan.warnings.push(ImportWarning {
-                path: old_rel.to_owned(),
-                message: format!("Failed to convert docx: {err}"),
-            });
+            plan.warnings
+                .push(Notice::Docx.detail(old_rel.to_owned(), err));
             return;
         }
     };
 
+    if !converted.media.is_empty()
+        && converted
+            .markdown
+            .contains("Click the image to view the sheet")
+    {
+        plan.warnings.push(Notice::Sheet.at(old_rel));
+    }
     super::localize::finalize_extracted_document(
         old_rel,
         &converted.markdown,
@@ -147,10 +148,8 @@ pub(crate) fn import_docxml_entry(
     let converted = match docxml::convert(bytes) {
         Ok(c) => c,
         Err(err) => {
-            plan.warnings.push(ImportWarning {
-                path: old_rel.to_owned(),
-                message: format!("Failed to convert DocxXML: {err}"),
-            });
+            plan.warnings
+                .push(Notice::Docxml.detail(old_rel.to_owned(), err));
             return;
         }
     };
@@ -272,10 +271,7 @@ fn clean_feishu_markdown(input: &str, doc_rel: &str, warnings: &mut Vec<ImportWa
 
         if !noted_raw_table && line.to_ascii_lowercase().contains("<table") {
             noted_raw_table = true;
-            warnings.push(ImportWarning {
-                path: doc_rel.to_owned(),
-                message: "Contains raw HTML <table> block kept for manual verification.".to_owned(),
-            });
+            warnings.push(Notice::RawTable.at(doc_rel.to_owned()));
         }
 
         if trimmed.starts_with("<callout") {

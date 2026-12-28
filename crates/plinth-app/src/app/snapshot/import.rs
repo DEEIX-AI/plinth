@@ -276,5 +276,122 @@ fn narrow_import_review_supports_opening_original_without_copy() {
         )
     );
     assert!(!dir.join("笔记 Vault-imported").exists());
+
+    let bundle = dir.join("bundle");
+    std::fs::create_dir_all(bundle.join(".obsidian")).unwrap();
+    std::fs::write(bundle.join("import-report.md"), "![missing](gone.png)").unwrap();
+    app.finish_import(ImportFormat::Auto, bundle);
+    let (title, diagnosis, evidence) = if tag == "zh-CN" {
+        ("# 导入报告", "无法解析本地链接", "检测到通用 Markdown 笔记")
+    } else {
+        (
+            "# Import Report",
+            "Unresolved local link",
+            "Generic Markdown source",
+        )
+    };
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains(diagnosis)
+    );
+    choose(&mut app, 1);
+    assert!(
+        app.overlays
+            .alert
+            .as_ref()
+            .unwrap()
+            .detail
+            .contains(evidence)
+    );
+    press(&mut app, winit::keyboard::NamedKey::Escape);
+    press(&mut app, winit::keyboard::NamedKey::Enter);
+    let report =
+        std::fs::read_to_string(source.join("Imported/bundle/import-report-2.md")).unwrap();
+    assert!(
+        report.starts_with(title) && report.contains(diagnosis) && report.contains("gone.png"),
+        "{report}"
+    );
+    if tag == "zh-CN" {
+        assert!(!report.contains("Skipped") && !report.contains("Warnings"));
+    }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn polish_batch_import_uses_each_note_and_preserves_shared_sources() {
+    let dir = temp_dir("per-note-images");
+    let workspace = dir.join("ws");
+    let source = dir.join("bundle");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(source.join("sub")).unwrap();
+    let text =
+        "![first](../one.png) ![again](../one.png) ![second](../two.png)\n[download](../one.png)\n";
+    for name in ["A", "B"] {
+        std::fs::write(source.join(format!("sub/{name}.md")), text).unwrap();
+    }
+    std::fs::write(source.join("one.png"), b"one").unwrap();
+    std::fs::write(source.join("two.png"), b"two").unwrap();
+    let mut app = app_with(&workspace, false);
+    app.config.markdown_image_folder = Some("images/${filename}/${date}".into());
+    app.config.markdown_image_name = Some("photo-${filename}".into());
+    app.config.import_open_after = Some(false);
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert!(!workspace.join("Imported").exists());
+    press(&mut app, winit::keyboard::NamedKey::Enter);
+    let out = workspace.join("Imported/bundle/sub");
+    for name in ["A", "B"] {
+        let note = std::fs::read_to_string(out.join(format!("{name}.md"))).unwrap();
+        let targets: Vec<_> = note
+            .split("](")
+            .skip(1)
+            .map(|s| s.split(')').next().unwrap())
+            .collect();
+        assert_eq!(targets.len(), 4);
+        assert_eq!(targets[0], targets[1]);
+        assert_ne!(targets[0], targets[2]);
+        for (index, target) in targets.iter().enumerate() {
+            assert!(target.starts_with(&format!("images/{name}/")), "{note}");
+            let date = target.split('/').nth(2).unwrap();
+            assert_eq!(date.len(), 8);
+            assert!(date.bytes().all(|b| b.is_ascii_digit()));
+            assert!(target.contains(&format!("/photo-{name}")));
+            assert_eq!(
+                std::fs::read(out.join(target)).unwrap(),
+                if index == 2 { b"two" } else { b"one" }
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(source.join(format!("sub/{name}.md"))).unwrap(),
+            text
+        );
+    }
+    assert_eq!(std::fs::read(source.join("one.png")).unwrap(), b"one");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn polish_import_does_not_follow_a_workspace_destination_symlink() {
+    let dir = temp_dir("linked-import");
+    let workspace = dir.join("ws");
+    let source = dir.join("bundle");
+    let outside = dir.join("outside");
+    for folder in [&workspace, &source, &outside] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    std::fs::write(source.join("note.md"), "original").unwrap();
+    std::os::unix::fs::symlink(&outside, workspace.join("Imported")).unwrap();
+    let mut app = app_with(&workspace, false);
+    app.finish_import(ImportFormat::MarkdownFolder, source.clone());
+    assert_eq!(
+        app.overlays.alert.as_ref().unwrap().message,
+        plinth_i18n::t!("import-unavailable")
+    );
+    assert!(std::fs::read_dir(outside).unwrap().next().is_none());
+    assert_eq!(std::fs::read(source.join("note.md")).unwrap(), b"original");
+    std::fs::remove_dir_all(dir).unwrap();
 }

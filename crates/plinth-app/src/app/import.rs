@@ -3,16 +3,12 @@
 #[cfg(target_arch = "wasm32")]
 use plinth_i18n::t;
 
-use crate::app::App;
-
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use desktop::ImportOutcome;
-#[cfg(not(target_arch = "wasm32"))]
-pub use desktop::ImportRequest;
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
 pub(in crate::app) use desktop::curl_fetch_image;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use desktop::{ImportOutcome, ImportRequest};
 
 /// 界面触发的导入来源类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,22 +25,11 @@ pub enum ImportFormat {
     MarkdownFolder,
 }
 
-impl App {
+#[cfg(target_arch = "wasm32")]
+impl crate::app::App {
     /// 打开系统文件/目录选择框以开始导入。
     pub(crate) fn start_import(&mut self, format: ImportFormat) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = format;
-            self.flash(t!("import-web-unsupported"));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if self.offer_cancel_import() {
-                return;
-            }
-            self.pick(crate::app::Pick::Desktop(crate::app::DesktopPick::Import(
-                format,
-            )));
-        }
+        let _ = format;
+        self.flash(t!("import-web-unsupported"));
     }
 }

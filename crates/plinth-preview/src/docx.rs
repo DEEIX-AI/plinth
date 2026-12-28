@@ -424,8 +424,12 @@ impl Numbering {
                 continue;
             };
             let mut levels = vec![Level::default(); LEVELS];
-            for l in a.children().filter(|n| n.tag_name().name() == "lvl") {
+            let definitions = a.children().filter(|n| n.tag_name().name() == "lvl");
+            // Feishu omits ilvl for a single-level list. Never guess in a multilevel definition.
+            let single = definitions.clone().take(2).count() == 1;
+            for l in definitions {
                 let Some(slot) = attr(l, "ilvl")
+                    .or_else(|| single.then_some("0"))
                     .and_then(|v| v.parse::<usize>().ok())
                     .and_then(|i| levels.get_mut(i))
                 else {

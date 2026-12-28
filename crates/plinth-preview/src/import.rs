@@ -9,6 +9,8 @@ mod generic;
 mod localize;
 mod notion;
 mod publish;
+mod report;
+use report::Notice;
 mod source;
 mod wiki;
 pub use foundation::{PreparedImport, prepare_import};
@@ -19,7 +21,7 @@ pub use localize::{validate_remote_image_url, validate_remote_image_url_with_dns
 mod tests;
 
 use std::collections::{BTreeMap, HashSet};
-use std::fmt::Write as _;
+
 use std::path::{Path, PathBuf};
 
 /// 导入来源格式。
@@ -88,6 +90,8 @@ pub struct ImportWarning {
     pub path: String,
     /// 供用户核对的原因说明。
     pub message: String,
+    notice: Notice,
+    detail: String,
 }
 
 /// 一次导入完成后生成的结构化迁移报告。
@@ -115,50 +119,6 @@ pub struct ImportReport {
     pub warnings: Vec<ImportWarning>,
 }
 
-impl ImportReport {
-    /// 将导入报告格式化为易读的 Markdown 摘要（保存为目标目录下的 `import-report.md`）。
-    pub fn to_markdown(&self) -> String {
-        let mut out = String::new();
-        let _ = writeln!(out, "# Import Report\n");
-        let _ = writeln!(out, "- Source type: `{}`", self.source_kind.as_str());
-
-        let _ = writeln!(out, "- Documents imported: {}", self.documents_imported);
-        let _ = writeln!(out, "- Local assets copied: {}", self.assets_copied);
-        let _ = writeln!(
-            out,
-            "- Remote images localized: {}",
-            self.remote_images_localized
-        );
-        let _ = writeln!(out, "- Links rewritten: {}", self.links_rewritten);
-        let _ = writeln!(
-            out,
-            "- Front matter blocks injected: {}",
-            self.front_matter_injected
-        );
-        if let Some(entry) = &self.entry_document {
-            let _ = writeln!(
-                out,
-                "- Entry document: `{}`",
-                entry
-                    .strip_prefix(&self.output_dir)
-                    .unwrap_or(entry)
-                    .display()
-            );
-        }
-        if !self.warnings.is_empty() {
-            let _ = writeln!(
-                out,
-                "\n## Warnings & Manual Review ({})\n",
-                self.warnings.len()
-            );
-            for warning in &self.warnings {
-                let _ = writeln!(out, "- `{}`: {}", warning.path, warning.message);
-            }
-        }
-        out
-    }
-}
-
 /// 可选的外链图片抓取回调，用于把 `http(s)` 图片下载为原始字节。
 pub type ImageFetcher<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
@@ -178,7 +138,7 @@ pub(crate) struct ImportPlan {
 
 /// 从 `source` 读取文件、目录或 Zip 归档，转换并写入非破坏性新目录 `dest_dir`。
 ///
-/// 若 `dest_dir` 已存在且非空，会自动在同级或子路径分配全新目录名，绝不覆盖现有笔记。
+/// 若 `dest_dir` 已存在，会自动分配新的同级目录名，绝不覆盖现有笔记。
 ///
 /// # Errors
 ///
@@ -189,24 +149,23 @@ pub fn import_path(
     options: &ImportOptions,
     fetcher: Option<ImageFetcher<'_>>,
 ) -> Result<ImportReport, String> {
-    let prepared = prepare_import(source_path, dest_dir, options, fetcher)?;
-    // Keep the experimental desktop writer separate until its per-note image
-    // policy can be passed to foundation::prepare_with_assets.
-    let target_dir = allocate_non_destructive_dir(dest_dir)?;
-    write_plan(&target_dir, &prepared.plan)?;
-    let mut report = prepared.report;
-    report.entry_document = prepared
-        .plan
-        .entry_rel
-        .as_ref()
-        .or_else(|| prepared.plan.documents.keys().next())
-        .map(|p| target_dir.join(p));
-    report.output_dir = target_dir;
-    let report_path = report.output_dir.join(&report.report_path);
-    plinth_backend::fs::create_new(&report_path, report.to_markdown().as_bytes())
-        .map_err(|e| format!("Failed to write {}: {e}", report.report_path))?;
+    prepare_import(source_path, dest_dir, options, fetcher)?.publish()
+}
 
-    Ok(report)
+/// Apply per-note image destinations before verifying links and calculating the manifest.
+///
+/// # Errors
+/// Returns the same errors as [`prepare_import`]. Unsafe names fall back to the original import path.
+pub fn prepare_import_with_images(
+    source_path: &Path,
+    dest_dir: &Path,
+    options: &ImportOptions,
+    fetcher: Option<ImageFetcher<'_>>,
+    image_path: &dyn Fn(&Path, &Path) -> Option<PathBuf>,
+) -> Result<PreparedImport, String> {
+    foundation::prepare_with_assets(source_path, dest_dir, options, fetcher, |plan| {
+        plan_image_paths(plan, image_path)
+    })
 }
 
 fn clean_assets_dir(raw: &str) -> String {
@@ -214,69 +173,71 @@ fn clean_assets_dir(raw: &str) -> String {
         .trim()
         .trim_start_matches("./")
         .trim_matches(['/', '\\']);
-    if trimmed.is_empty() || trimmed.contains("..") {
-        "assets".to_owned()
-    } else {
-        trimmed.replace('\\', "/")
-    }
+    source::validate_entry_path(trimmed).unwrap_or_else(|| "assets".to_owned())
 }
 
-/// 若 `dest` 已存在且非空，则依次分配 `<dest>-2`、`<dest>-3`……确保永不覆盖既有文件。
-fn allocate_non_destructive_dir(dest: &Path) -> Result<PathBuf, String> {
-    if !plinth_backend::fs::exists(dest) {
-        plinth_backend::fs::create_dir_all(dest)
-            .map_err(|e| format!("Failed to create destination {}: {e}", dest.display()))?;
-        return Ok(dest.to_path_buf());
+// Map output paths back to original buffers. Shared images can have different
+// destinations without duplicating the bytes in memory.
+fn plan_image_paths(
+    plan: &mut ImportPlan,
+    image_path: &dyn Fn(&Path, &Path) -> Option<PathBuf>,
+) -> BTreeMap<String, String> {
+    use source::{dir_of_posix, resolve_source_target};
+    let mut used: HashSet<_> = plan
+        .assets
+        .keys()
+        .chain(plan.documents.keys())
+        .map(|p| foundation::path_key(p))
+        .collect();
+    let mut outputs = BTreeMap::new();
+    let mut assigned = BTreeMap::new();
+    let mut moved = HashSet::new();
+    for (doc, text) in &mut plan.documents {
+        let dir = dir_of_posix(doc);
+        *text = localize::map_markdown_links(text, |image, label, target| {
+            let (old, anchor) = resolve_source_target(dir, target)?;
+            if !plan.assets.contains_key(&old) || !crate::image::is_image(Path::new(&old)) {
+                return None;
+            }
+            let Some(desired) = image_path(Path::new(doc), Path::new(&old)) else {
+                outputs.insert(old.clone(), old);
+                return None;
+            };
+            let Some(raw) = desired.to_str().and_then(source::validate_entry_path) else {
+                plan.warnings.push(Notice::ImagePath.at(doc.clone()));
+                outputs.insert(old.clone(), old);
+                return None;
+            };
+            let desired = raw
+                .split('/')
+                .map(sanitize_file_name)
+                .collect::<Vec<_>>()
+                .join("/");
+            if desired == old {
+                outputs.insert(old.clone(), old);
+                return None;
+            }
+            let path = assigned
+                .entry((old.clone(), desired.clone()))
+                .or_insert_with(|| {
+                    let path = unique_rel_path(&desired, &mut used);
+                    outputs.insert(path.clone(), old.clone());
+                    moved.insert(old);
+                    path
+                });
+            plan.links_rewritten += 1;
+            let rel = relative_posix_path(dir, path)
+                .replace('%', "%25")
+                .replace('#', "%23");
+            let url = crate::convert::destination(&format!("{rel}{anchor}"));
+            let prefix = if image { "!" } else { "" };
+            Some(format!("{prefix}[{label}]({url})"))
+        });
     }
-    if plinth_backend::fs::is_dir(dest) {
-        let is_empty = plinth_backend::fs::read_dir(dest)
-            .map(|mut rd| rd.next().is_none())
-            .unwrap_or(false);
-        if is_empty {
-            return Ok(dest.to_path_buf());
-        }
+    for old in plan.assets.keys().filter(|old| !moved.contains(*old)) {
+        outputs.insert(old.clone(), old.clone());
     }
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    let stem = dest
-        .file_name()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Imported");
-    for n in 2..10_000 {
-        let candidate = parent.join(format!("{stem}-{n}"));
-        if !plinth_backend::fs::exists(&candidate) {
-            plinth_backend::fs::create_dir_all(&candidate).map_err(|e| {
-                format!("Failed to create destination {}: {e}", candidate.display())
-            })?;
-            return Ok(candidate);
-        }
-    }
-    Err(format!(
-        "Unable to find an unused destination directory near {}",
-        dest.display()
-    ))
-}
-
-fn write_plan(target_dir: &Path, plan: &ImportPlan) -> Result<(), String> {
-    for (rel, content) in &plan.documents {
-        let full = target_dir.join(rel);
-        if let Some(parent) = full.parent() {
-            plinth_backend::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-        }
-        plinth_backend::fs::write(&full, content.as_bytes())
-            .map_err(|e| format!("Failed to write {}: {e}", full.display()))?;
-    }
-    for (rel, bytes) in &plan.assets {
-        let full = target_dir.join(rel);
-        if let Some(parent) = full.parent() {
-            plinth_backend::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
-        }
-        plinth_backend::fs::write(&full, bytes)
-            .map_err(|e| format!("Failed to write asset {}: {e}", full.display()))?;
-    }
-    Ok(())
+    outputs
 }
 
 /// 计算从 `from_dir`（如 `"sub/notes"` 或 `""`）指向 `to_rel`（如 `"assets/a.png"`）的 POSIX 相对路径。

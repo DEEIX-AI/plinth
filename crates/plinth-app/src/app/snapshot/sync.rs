@@ -221,7 +221,7 @@ fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
         );
     }
 
-    app.tasks.importing = true;
+    app.tasks.import_cancel = Some(Default::default());
     app.finish_import(ImportFormat::Auto, dir.clone());
     assert_eq!(
         app.status.message.as_deref(),

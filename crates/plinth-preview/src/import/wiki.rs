@@ -1,5 +1,6 @@
 //! Discover Wiki dependencies before ordinary Markdown links claim asset names.
-use super::{ImportPlan, ImportWarning, relative_posix_path, source::*, unique_rel_path};
+use super::Notice;
+use super::{ImportPlan, relative_posix_path, source::*, unique_rel_path};
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::{
     collections::{HashMap, HashSet},
@@ -23,8 +24,8 @@ impl<'a> WikiImages<'a> {
         Self { tree, names }
     }
 
-    fn resolve(&self, dir: &str, target: &str) -> Result<&str, &'static str> {
-        let missing = "Missing Wiki image";
+    fn resolve(&self, dir: &str, target: &str) -> Result<&str, Notice> {
+        let missing = Notice::WikiMissing;
         if let Some((path, _)) = resolve_source_target(dir, target)
             && let Some((key, _)) = self.tree.files.get_key_value(&path)
         {
@@ -41,7 +42,7 @@ impl<'a> WikiImages<'a> {
         self.names
             .get(&target.to_lowercase())
             .ok_or(missing)?
-            .ok_or("Ambiguous Wiki image")
+            .ok_or(Notice::WikiAmbiguous)
     }
 
     pub(super) fn collect(
@@ -100,10 +101,7 @@ impl<'a> WikiImages<'a> {
             let src = match self.resolve(dir, target) {
                 Ok(src) => src,
                 Err(reason) => {
-                    plan.warnings.push(ImportWarning {
-                        path: doc.into(),
-                        message: format!("{reason}: {target}"),
-                    });
+                    plan.warnings.push(reason.detail(doc, target));
                     continue;
                 }
             };

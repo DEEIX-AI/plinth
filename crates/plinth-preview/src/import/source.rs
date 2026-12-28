@@ -1,5 +1,6 @@
 //! 导入来源加载、安全路径规范化、编码解码与来源类型自动识别。
 
+use super::Notice;
 use plinth_backend::fs;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
@@ -30,21 +31,15 @@ pub(crate) struct SourceTree {
 }
 
 impl SourceTree {
-    fn skip(&mut self, path: &str, message: &str) {
-        self.warnings.push(ImportWarning {
-            path: path.into(),
-            message: message.into(),
-        });
+    fn skip(&mut self, path: &str, message: Notice) {
+        self.warnings.push(message.at(path));
     }
 
     fn insert(&mut self, path: String, bytes: Vec<u8>) {
         match self.files.entry(path) {
-            std::collections::btree_map::Entry::Occupied(entry) => {
-                self.warnings.push(ImportWarning {
-                    path: entry.key().clone(),
-                    message: "Skipped duplicate entry; kept first occurrence".into(),
-                })
-            }
+            std::collections::btree_map::Entry::Occupied(entry) => self
+                .warnings
+                .push(Notice::Duplicate.at(entry.key().clone())),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 entry.insert(bytes);
             }
@@ -142,10 +137,8 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
         let entry = match entry {
             Ok(e) => e,
             Err(e) => {
-                tree.warnings.push(ImportWarning {
-                    path: prefix.to_owned(),
-                    message: format!("Skipped unreadable entry: {e}"),
-                });
+                tree.warnings
+                    .push(Notice::Unreadable.detail(prefix.to_owned(), e));
                 continue;
             }
         };
@@ -156,17 +149,17 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
                     prefix,
                     &path.file_name().unwrap_or_default().to_string_lossy(),
                 ),
-                "Skipped non-UTF8 filename",
+                Notice::Filename,
             );
             continue;
         };
         let rel = join_posix(prefix, name);
         if validate_entry_path(&rel).as_deref() != Some(&rel) {
-            tree.skip(&rel, "Skipped ignored or unsafe path");
+            tree.skip(&rel, Notice::Ignored);
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(&path) else {
-            tree.skip(&rel, "Skipped unreadable metadata");
+            tree.skip(&rel, Notice::Metadata);
             continue;
         };
         if tree.revisions.len() > MAX_IMPORT_ENTRIES {
@@ -174,14 +167,12 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
         }
         tree.revisions.insert(rel.clone(), meta);
         if meta.is_symlink() || meta.kind.is_other() {
-            tree.skip(&rel, "Skipped link or special file");
+            tree.skip(&rel, Notice::Link);
             continue;
         }
         if meta.cloud_placeholder {
-            tree.warnings.push(ImportWarning {
-                path: join_posix(prefix, name),
-                message: "Skipped online-only cloud placeholder file.".to_owned(),
-            });
+            tree.warnings
+                .push(Notice::Cloud.at(join_posix(prefix, name)));
             continue;
         }
 
@@ -200,10 +191,7 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
                     tree.reserve_entry(bytes.len())?;
                     tree.insert(rel, bytes);
                 }
-                Err(e) => tree.warnings.push(ImportWarning {
-                    path: rel,
-                    message: format!("Failed to read file: {e}"),
-                }),
+                Err(e) => tree.warnings.push(Notice::ReadFile.detail(rel, e)),
             }
         }
     }
@@ -237,7 +225,7 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
 
     for index in 0..entry_count {
         let Some(raw_name) = archive.entry_name(index) else {
-            tree.skip(&format!("#{index}"), "Skipped unreadable archive name");
+            tree.skip(&format!("#{index}"), Notice::ArchiveName);
             continue;
         };
         if raw_name.ends_with('/') {
@@ -245,33 +233,26 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
         }
         let Some(safe) = validate_entry_path(raw_name) else {
             if is_noise_path(raw_name) {
-                tree.skip(raw_name, "Skipped ignored archive entry");
+                tree.skip(raw_name, Notice::ArchiveIgnored);
             } else {
-                tree.warnings.push(ImportWarning {
-                    path: raw_name.to_owned(),
-                    message: "Skipped unsafe archive path.".to_owned(),
-                });
+                tree.warnings.push(Notice::Unsafe.at(raw_name.to_owned()));
             }
             continue;
         };
         if depth >= MAX_ZIP_DEPTH && all_nested_zip {
-            tree.skip(&safe, "Skipped nested ZIP beyond depth limit (3)");
+            tree.skip(&safe, Notice::Depth);
             continue;
         }
         let remaining = tree.remaining_bytes();
         let Some(entry_res) = archive.read_checked(index, remaining) else {
-            tree.skip(&safe, "Skipped unreadable or oversized archive entry");
+            tree.skip(&safe, Notice::Oversized);
             continue;
         };
         let data = match entry_res {
             Ok(d) => d,
             Err(e) => {
-                tree.warnings.push(ImportWarning {
-                    path: safe,
-                    message: format!(
-                        "Skipped invalid, non-regular or oversized archive entry ({e:?})."
-                    ),
-                });
+                tree.warnings
+                    .push(Notice::InvalidEntry.detail(safe, format!("{e:?}")));
                 continue;
             }
         };
@@ -288,10 +269,7 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
                 join_posix(prefix, stem)
             };
             if let Err(err) = load_zip(&data, &sub_prefix, depth + 1, tree) {
-                tree.warnings.push(ImportWarning {
-                    path: safe,
-                    message: err,
-                });
+                tree.warnings.push(Notice::Nested.detail(safe, err));
             }
             continue;
         }
@@ -411,42 +389,45 @@ pub(super) fn classify(tree: &SourceTree) -> Detection {
         *formats.entry(format).or_default() += 1;
     }
     let has = |k| formats.contains_key(k);
-    let mixed = has("html") && (has("markdown") || has("docx") || has("docxml") || has("epub"));
+    // A Notion Markdown archive can include a generated HTML navigation
+    // page. Only exclude that page if the export signature matches.
+    let index_only = notion
+        && has("markdown")
+        && formats.get("html") == Some(&1)
+        && tree.files.get("index.html").is_some_and(|bytes| {
+            let head = &bytes[..bytes.len().min(4096)];
+            String::from_utf8_lossy(head).contains("<title>Export-")
+        });
+    let mixed = !index_only
+        && has("html")
+        && (has("markdown") || has("docx") || has("docxml") || has("epub"));
     let (kind, reason) =
         if mixed || (has("epub") && (has("markdown") || has("docx") || has("docxml"))) {
-            (
-                ImportSource::Markdown,
-                "Mixed document formats; using generic converters",
-            )
-        } else if has("html") {
+            (ImportSource::Markdown, Notice::Mixed)
+        } else if has("html") && !index_only {
             (
                 ImportSource::Html,
                 if notion {
-                    "Notion-style HTML IDs; generic HTML only"
+                    Notice::HtmlIds
                 } else {
-                    "HTML pages"
+                    Notice::HtmlPages
                 },
             )
         } else if has("epub") {
-            (ImportSource::Epub, "EPUB books")
+            (ImportSource::Epub, Notice::Books)
         } else if notion && has("markdown") {
-            (
-                ImportSource::Notion,
-                "Notion-style page or table IDs with Markdown",
-            )
+            (ImportSource::Notion, Notice::NotionIds)
         } else if feishu || has("docxml") || (has("docx") && has("markdown")) {
-            (
-                ImportSource::Feishu,
-                "Feishu markers, DocXML or Word with Markdown",
-            )
+            (ImportSource::Feishu, Notice::Feishu)
         } else if has("docx") {
-            (ImportSource::Docx, "Word documents")
+            (ImportSource::Docx, Notice::Word)
         } else {
-            (ImportSource::Markdown, "Generic Markdown source")
+            (ImportSource::Markdown, Notice::Markdown)
         };
     Detection {
         kind,
         reason,
+        index_only,
         formats,
         notion,
     }
@@ -454,9 +435,10 @@ pub(super) fn classify(tree: &SourceTree) -> Detection {
 
 pub(super) struct Detection {
     pub kind: ImportSource,
-    pub reason: &'static str,
+    pub reason: Notice,
     pub formats: BTreeMap<&'static str, usize>,
     pub notion: bool,
+    pub index_only: bool,
 }
 
 /// 判断单个路径片段（目录名或去扩展名后的文件名）是否带有 Notion 的空格 + 32 位十六进制 ID。
@@ -526,10 +508,7 @@ fn decode_utf8_or_lossy(bytes: &[u8], rel_path: &str, warnings: &mut Vec<ImportW
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_owned(),
         Err(_) => {
-            warnings.push(ImportWarning {
-                path: rel_path.to_owned(),
-                message: "File was not valid UTF-8 and was decoded lossily.".to_owned(),
-            });
+            warnings.push(Notice::Encoding.at(rel_path.to_owned()));
             String::from_utf8_lossy(bytes).into_owned()
         }
     }
@@ -573,7 +552,9 @@ pub(crate) fn format_markdown_link(
     target_rel: &str,
     anchor: &str,
 ) -> String {
-    let rel = super::relative_posix_path(from_dir, target_rel);
+    let rel = super::relative_posix_path(from_dir, target_rel)
+        .replace('%', "%25")
+        .replace('#', "%23");
     let dest = crate::convert::destination(&format!("{rel}{anchor}"));
     if is_image {
         format!("![{label}]({dest})")
@@ -585,12 +566,18 @@ pub(crate) fn format_markdown_link(
 /// 将相对 Markdown 目录 `base_dir` 的 URL（可能带 `%XX` 与 `../`）规范化为 `SourceTree` 键。
 pub(crate) fn resolve_source_target(base_dir: &str, raw_target: &str) -> Option<(String, String)> {
     let trimmed = raw_target.trim();
+    // Application deep links are not paths inside the selected tree.
     if trimmed.is_empty()
         || trimmed.starts_with('#')
-        || trimmed.starts_with("http://")
-        || trimmed.starts_with("https://")
-        || trimmed.starts_with("data:")
-        || trimmed.starts_with("mailto:")
+        || trimmed.split_once(':').is_some_and(|(scheme, _)| {
+            scheme
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic)
+                && scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
+        })
     {
         return None;
     }

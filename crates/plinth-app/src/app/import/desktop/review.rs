@@ -50,25 +50,13 @@ const FORMATS: [ImportSource; 7] = [
     ImportSource::Epub,
 ];
 
-fn label(kind: ImportSource) -> &'static str {
-    match kind {
-        ImportSource::Auto => t!("import-auto"),
-        ImportSource::Markdown => "Markdown",
-        ImportSource::Notion => "Notion",
-        ImportSource::Feishu => t!("import-feishu"),
-        ImportSource::Docx => "Word",
-        ImportSource::Html => "HTML",
-        ImportSource::Epub => "EPUB",
-    }
-}
-
 fn summary(plan: &PreparedImport) -> String {
     let r = plan.report();
     let m = plan.manifest();
     let counts = &m["counts"];
     let mut text = t!(
         "import-summary",
-        kind = label(r.source_kind),
+        kind = r.source_kind.label(),
         docs = r.documents_imported.to_string(),
         assets = r.assets_copied.to_string(),
         bytes = m["required_bytes"].to_string(),
@@ -79,7 +67,7 @@ fn summary(plan: &PreparedImport) -> String {
     );
     text.push_str(&format!("\n{}\n{}", r.output_dir.display(), r.report_path));
     if let Some(w) = r.warnings.first() {
-        text.push_str(&format!("\n{} · {}", w.path, w.message));
+        text.push_str(&format!("\n{} · {}", w.path, w.localized_message()));
     }
     text
 }
@@ -156,16 +144,12 @@ impl Review {
                     .join(" · ");
                 (
                     t!("import-options"),
-                    format!(
-                        "{}\n{formats}\n{}",
-                        m["evidence"].as_str().unwrap_or_default(),
-                        t!("import-offline")
-                    ),
+                    format!("{}\n{formats}\n{}", plan.evidence(), t!("import-offline")),
                 )
             }
             Page::Format(start) => {
                 for &f in FORMATS.iter().skip(start).take(2) {
-                    add(label(f), Choice::Format(f));
+                    add(f.label(), Choice::Format(f));
                 }
                 if start + 2 < FORMATS.len() {
                     add(t!("import-more"), Go(Page::Format(start + 2)));
@@ -192,7 +176,7 @@ impl Review {
                 let mut lines = Vec::new();
                 let total = if matches!(filter, Filter::Warnings) {
                     for w in warnings.iter().skip(start).take(3) {
-                        lines.push(format!("{} · {}", w.path, w.message));
+                        lines.push(format!("{} · {}", w.path, w.localized_message()));
                     }
                     warnings.len()
                 } else {
@@ -217,16 +201,26 @@ impl Review {
                             .flatten()
                             .filter_map(|v| v.as_str())
                             .collect::<Vec<_>>();
-                        let reason = item["reason"].as_str().unwrap_or_default();
+                        let path = item["path"].as_str().unwrap_or_default();
                         let dest = if outputs.is_empty() {
-                            reason.to_owned()
+                            warnings
+                                .iter()
+                                .find(|w| w.path == path)
+                                .map(|w| w.localized_message())
+                                .unwrap_or_default()
                         } else {
                             format!("→ {}", outputs.join(", "))
                         };
                         lines.push(format!(
                             "{} · {} {}",
-                            item["path"].as_str().unwrap_or_default(),
-                            status,
+                            path,
+                            match status {
+                                "normal" => t!("import-report-normal"),
+                                "degraded" => t!("import-degraded"),
+                                "failed" => t!("import-failed-items"),
+                                "skipped" => t!("import-skipped"),
+                                other => other,
+                            },
                             dest
                         ));
                     }

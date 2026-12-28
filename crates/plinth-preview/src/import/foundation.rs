@@ -12,6 +12,7 @@ pub(super) fn path_key(path: &str) -> String {
 #[derive(Debug)]
 pub struct PreparedImport {
     pub(super) report: ImportReport,
+    evidence: Notice,
     pub(super) plan: ImportPlan,
     pub(super) source: PathBuf,
     pub(super) destination: PathBuf,
@@ -26,6 +27,10 @@ impl PreparedImport {
     /// Planned counts and paths. No files have been written yet.
     pub fn report(&self) -> &ImportReport {
         &self.report
+    }
+    /// Localized explanation of source detection.
+    pub fn evidence(&self) -> &'static str {
+        self.evidence.label(plinth_i18n::trusted_locale())
     }
     /// Stable per-input dispositions and output sizes, excluding document contents.
     pub fn manifest(&self) -> &Value {
@@ -95,7 +100,12 @@ fn reserve_report(plan: &ImportPlan, assets: &BTreeMap<String, String>) -> Resul
 fn check_links(plan: &mut ImportPlan, assets: &BTreeMap<String, String>) {
     for (doc, text) in &plan.documents {
         let mut missing = std::collections::BTreeSet::new();
+        let mut external_file = false;
         localize::map_markdown_links(text, |_, _, target| {
+            external_file |= target
+                .trim()
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
             if let Some((p, _)) = source::resolve_source_target(source::dir_of_posix(doc), target)
                 && !assets.contains_key(&p)
                 && !plan.documents.contains_key(&p)
@@ -104,11 +114,14 @@ fn check_links(plan: &mut ImportPlan, assets: &BTreeMap<String, String>) {
             }
             None
         });
+        if external_file {
+            plan.warnings
+                .push(Notice::ExternalFile.at(plan.origins.get(doc).unwrap_or(doc)));
+        }
         for path in missing {
-            plan.warnings.push(ImportWarning {
-                path: plan.origins.get(doc).unwrap_or(doc).clone(),
-                message: format!("Unresolved local link: {path}"),
-            });
+            plan.warnings.push(
+                Notice::Unresolved.detail(plan.origins.get(doc).unwrap_or(doc).clone(), path),
+            );
         }
     }
 }
@@ -148,21 +161,18 @@ fn account_inputs(
         let outputs = mapping.get(path.as_str()).cloned().unwrap_or_default();
         let csv = kind == ImportSource::Notion && source::ext_lower(path) == "csv";
         let status = if csv {
-            plan.warnings.push(ImportWarning {
-                path: path.clone(),
-                message:
-                    "CSV used for matching page properties only; unmatched rows are not exported"
-                        .into(),
-            });
+            plan.warnings.push(Notice::Csv.at(path.clone()));
             "degraded"
         } else if outputs.is_empty() {
             if issues.contains(path) {
                 "failed"
             } else {
-                plan.warnings.push(ImportWarning {
-                    path: path.clone(),
-                    message: "Skipped unreferenced or unsupported input for selected format".into(),
-                });
+                let reason = if kind == ImportSource::Notion && path == "index.html" {
+                    Notice::Index
+                } else {
+                    Notice::Unused
+                };
+                plan.warnings.push(reason.at(path));
                 "skipped"
             }
         } else if issues.contains(path) {
@@ -219,9 +229,9 @@ pub(super) fn prepare_with_assets(
         ImportSource::Auto => detection.kind,
         other => other,
     };
-    let html = detection.formats.contains_key("html");
+    let html = detection.formats.contains_key("html") && !detection.index_only;
     if kind == ImportSource::Notion && html {
-        return Err("Notion HTML is unsupported. Use --format html for generic conversion without database or cross-page fidelity.".into());
+        return Err(plinth_i18n::trusted!("import-report-notion-error").into());
     }
     let assets_dir = clean_assets_dir(&options.assets_dir);
     let mut plan = match kind {
@@ -235,10 +245,7 @@ pub(super) fn prepare_with_assets(
             .keys()
             .filter(|p| matches!(source::ext_lower(p).as_str(), "htm" | "html"))
         {
-            plan.warnings.push(ImportWarning {
-                path: path.clone(),
-                message: "Notion HTML is unsupported. Generic HTML conversion cannot guarantee databases or cross-page links. Use --format html for HTML pages only.".into()
-            });
+            plan.warnings.push(Notice::NotionHtml.at(path.clone()));
         }
     }
     if plan.documents.is_empty() {
@@ -246,9 +253,12 @@ pub(super) fn prepare_with_assets(
             .warnings
             .first()
             .or(tree.warnings.first())
-            .map(|w| format!(" {}: {}", w.path, w.message))
+            .map(|w| format!(" {}: {}", w.path, w.localized_message()))
             .unwrap_or_default();
-        return Err(format!("No importable documents found.{reason}"));
+        return Err(format!(
+            "{}{reason}",
+            plinth_i18n::trusted!("import-report-empty")
+        ));
     }
     let remote_images_localized = if options.localize_images
         && let Some(fetch) = fetcher
@@ -299,6 +309,7 @@ pub(super) fn prepare_with_assets(
     };
     let markdown = report.to_markdown();
     let mut prepared = PreparedImport {
+        evidence: detection.reason,
         parent_scope: publish::scope(&report.output_dir)?,
         report,
         plan,
@@ -326,7 +337,7 @@ pub(super) fn prepare_with_assets(
         .collect();
     prepared.manifest = json!({
         "detected_source": detection.kind.as_str(),
-        "evidence": detection.reason,
+        "evidence": detection.reason.label(plinth_i18n::Locale::EnUs),
         "formats": detection.formats,
         "notion_ids": detection.notion,
         "requested_format": options.source.as_str(),

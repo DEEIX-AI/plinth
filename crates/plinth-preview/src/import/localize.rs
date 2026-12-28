@@ -1,10 +1,11 @@
 //! 外链图片本地化与围栏代码块感知的 Markdown 行内链接扫描辅助。
 
+use super::Notice;
 use std::collections::{HashMap, HashSet};
 
 use crate::convert::destination;
 
-use super::{ImageFetcher, ImportPlan, ImportWarning, relative_posix_path, unique_rel_path};
+use super::{ImageFetcher, ImportPlan, relative_posix_path, unique_rel_path};
 
 const MAX_REMOTE_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 
@@ -59,20 +60,13 @@ pub(crate) fn localize_remote_images(
                     Some(format!("![{alt}]({rel})"))
                 }
                 Ok(_) => {
-                    let msg = "Downloaded image was empty or exceeded 25 MiB limit.".to_owned();
                     failed_urls.insert(url.to_owned());
-                    plan.warnings.push(ImportWarning {
-                        path: doc_rel.clone(),
-                        message: msg,
-                    });
+                    plan.warnings.push(Notice::RemoteSize.at(doc_rel.clone()));
                     None
                 }
                 Err(_) => {
                     failed_urls.insert(url.to_owned());
-                    plan.warnings.push(ImportWarning {
-                        path: doc_rel.clone(),
-                        message: "Failed to download remote image; original URL retained".into(),
-                    });
+                    plan.warnings.push(Notice::RemoteError.at(doc_rel.clone()));
                     None
                 }
             }
@@ -310,6 +304,12 @@ fn map_line_links(
             let label = &line[bracket_start + 1..label_end];
             if let Some(replacement) = transform(is_image, label, target_raw) {
                 out.push_str(&replacement);
+                i = paren_end + 1;
+                continue;
+            }
+            if is_image {
+                // An unchanged image is not a second, ordinary link starting at '['.
+                out.push_str(&line[i..=paren_end]);
                 i = paren_end + 1;
                 continue;
             }

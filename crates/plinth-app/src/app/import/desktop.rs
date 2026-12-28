@@ -2,7 +2,7 @@
 use plinth_config::{WorkspaceLayout, files};
 use plinth_i18n::t;
 use plinth_preview::import::{
-    ImportOptions, ImportReport, ImportSource, PreparedImport, prepare_import,
+    ImportOptions, ImportReport, ImportSource, PreparedImport, prepare_import_with_images,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -65,7 +65,13 @@ impl ImportRequest {
 }
 
 impl App {
-    pub(super) fn offer_cancel_import(&mut self) -> bool {
+    pub(crate) fn start_import(&mut self, format: ImportFormat) {
+        if !self.offer_cancel_import() {
+            self.pick(Pick::Desktop(DesktopPick::Import(format)));
+        }
+    }
+
+    fn offer_cancel_import(&mut self) -> bool {
         if let Some(token) = self.tasks.import_cancel.clone() {
             self.show_alert(
                 t!("import-in-progress"),
@@ -83,7 +89,7 @@ impl App {
                 },
             );
         }
-        self.tasks.importing
+        self.tasks.import_cancel.is_some()
     }
 
     pub(crate) fn finish_import(&mut self, format: ImportFormat, source: PathBuf) {
@@ -133,15 +139,41 @@ impl App {
             self.flash(t!("import-stale"));
             return;
         }
+        let (location, raw) = self.image_destination();
+        let images = ImportImages {
+            location,
+            folder: crate::app::editor::paste::expand_folder_date(raw).into_owned(),
+            assets_dir: resolve_import_assets_dir((location, raw)),
+            name: self.effective_image_name().map(str::to_owned),
+            stamp: crate::app::editor::paste::local_stamp(),
+        };
+
         let options = ImportOptions {
             source: request.format,
-            assets_dir: resolve_import_assets_dir(self.image_destination()),
+            assets_dir: images.assets_dir.clone(),
             localize_images: false,
             normalize_wikilinks: false,
         };
         let owner = self.workspace_folder_of(&request.dest);
         self.import_job(t!("import-scanning"), move |token| {
-            let result = prepare_import(&request.source, &request.dest, &options, None);
+            let result =
+                if request.root.as_ref().is_some_and(|root| {
+                    request.dest.parent() == Some(root.join("Imported").as_path())
+                }) && request
+                    .dest
+                    .parent()
+                    .is_some_and(plinth_backend::fs::is_symlink)
+                {
+                    Err(t!("import-linked-folder").to_owned())
+                } else {
+                    prepare_import_with_images(
+                        &request.source,
+                        &request.dest,
+                        &options,
+                        None,
+                        &|doc, asset| images.path(doc, asset),
+                    )
+                };
             if token.load(Ordering::Relaxed) {
                 return ImportOutcome::Cancelled;
             }
@@ -154,13 +186,12 @@ impl App {
         label: &str,
         run: impl FnOnce(Arc<AtomicBool>) -> ImportOutcome + Send + 'static,
     ) {
-        if self.tasks.importing {
+        if self.tasks.import_cancel.is_some() {
             self.flash(t!("import-in-progress"));
             return;
         }
         let token = Arc::new(AtomicBool::new(false));
         self.tasks.import_cancel = Some(token.clone());
-        self.tasks.importing = true;
         if let Some(proxy) = self.link.proxy.clone() {
             self.flash(label);
             plinth_editor::background::spawn_blocking(move || {
@@ -175,7 +206,6 @@ impl App {
         use ImportOutcome::*;
         match outcome {
             Review(review) => {
-                self.tasks.importing = false;
                 self.tasks.import_cancel = None;
                 if review.request.root.as_deref() != self.editor.root()
                     || self.workspace_folder_of(&review.request.dest) != review.owner
@@ -203,12 +233,10 @@ impl App {
             Open(path) => self.open_path(&path),
             Reveal(path) => self.reveal_in_file_manager(&path),
             Cancelled => {
-                self.tasks.importing = false;
                 self.tasks.import_cancel = None;
                 self.flash(t!("import-cancelled"));
             }
             Finished(request, result) => {
-                self.tasks.importing = false;
                 self.tasks.import_cancel = None;
                 let report = match result {
                     Ok(report) => report,
@@ -242,6 +270,39 @@ impl App {
         }
     }
 }
+struct ImportImages {
+    location: plinth_editor::paste::ImageLocation,
+    folder: String,
+    assets_dir: String,
+    name: Option<String>,
+    stamp: String,
+}
+
+impl ImportImages {
+    fn path(&self, doc: &Path, asset: &Path) -> Option<PathBuf> {
+        use plinth_editor::paste::{self, ImageLocation};
+        let template = self.name.as_deref().filter(|n| !n.trim().is_empty());
+        let folder = if matches!(
+            self.location,
+            ImageLocation::DocumentFolder | ImageLocation::WorkspaceFolder
+        ) && !self.folder.contains("..")
+        {
+            self.location
+                .resolve(Some(Path::new("")), doc, &self.folder.replace('\\', "/"))
+        } else {
+            PathBuf::from(&self.assets_dir)
+        };
+        let file = if let Some(name) = template {
+            let mut path = PathBuf::from(paste::image_name(doc, Some(name), || self.stamp.clone()));
+            path.set_extension(asset.extension()?);
+            path
+        } else {
+            PathBuf::from(asset.file_name()?)
+        };
+        Some(folder.join(file))
+    }
+}
+
 fn resolve_import_assets_dir(
     (location, raw): (plinth_editor::paste::ImageLocation, &str),
 ) -> String {
