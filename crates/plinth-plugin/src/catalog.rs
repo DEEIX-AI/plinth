@@ -12,7 +12,8 @@ use std::{collections::HashSet, path::Path};
 pub const EXTENSIONS_INDEX: &str =
     "https://raw.githubusercontent.com/DEEIX-AI/plinth-extensions/main/index.json";
 /// The only online index used by the desktop client.
-pub const INDEX: &str = EXTENSIONS_INDEX;
+pub const INDEX: &str =
+    "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/main/index.json";
 /// Version checked on both fresh and cached catalogs.
 pub const INDEX_SCHEMA: u32 = 1;
 const OFFICIAL: &str = "DEEIX-AI/plinth-extensions";
