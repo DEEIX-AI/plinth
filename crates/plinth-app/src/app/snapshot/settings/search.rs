@@ -32,23 +32,21 @@ fn beta_badges_follow_pages_and_sections_in_search() {
     app.config.terminal_enabled = Some(true);
     app.open_settings();
     for page in SettingsPage::ALL {
-        let whole_page = matches!(page, Workspaces | Extensions | Terminal)
-            || (page == ImportExport && !cfg!(feature = "experimental-modules"));
-        assert_eq!(page.is_beta(), whole_page, "{page:?}");
+        assert!(!page.is_beta(), "{page:?}");
     }
 
     for (page, expected) in [
         (Appearance, vec![t!("settings-section-theme-files")]),
+        (Files, vec![]),
+        (Images, vec![]),
         (
-            Files,
+            Workspaces,
             vec![
-                t!("settings-section-save-restore"),
-                t!("settings-section-new-files"),
-                t!("settings-section-workspace-startup"),
+                #[cfg(feature = "experimental-modules")]
+                t!("settings-section-sync-status"),
             ],
         ),
-        (Images, vec![]),
-        (Workspaces, vec![]),
+        (Terminal, vec![t!("settings-section-terminal-integration")]),
     ] {
         app.settings_show_page(page);
         let layout = app.settings_layout();
@@ -72,10 +70,11 @@ fn beta_badges_follow_pages_and_sections_in_search() {
             true,
         ),
         (Setting::MarkdownFontSize, false),
-        (Setting::DefaultLineEnding, true),
+        (Setting::DefaultLineEnding, false),
         (Setting::ConfirmDelete, false),
-        (Setting::ExportPreset, true),
-        (Setting::TerminalSize, true),
+        (Setting::ExportPreset, false),
+        (Setting::TerminalSize, false),
+        (Setting::TerminalShellIntegration, true),
         (Setting::ImageLocation, false),
         #[cfg(feature = "experimental-modules")]
         (Setting::ImportOpenAfter, false),
@@ -620,5 +619,32 @@ fn modified_compact_filter_keeps_reset_hits_and_excludes_actions() {
         assert_eq!(app.config.ui_animations, Some(false));
         assert_eq!(app.config.markdown_image_upload, Some(true));
         assert_eq!(app.config.markdown_font_size, Some(25.));
+    }
+}
+
+#[test]
+fn renamed_settings_keep_their_previous_search_terms() {
+    let mut app = blank_app(false);
+    app.config.terminal_enabled = Some(true);
+    app.open_settings();
+    for (query, setting) in [
+        (
+            "恢复草稿",
+            Setting::Desktop(crate::layout::DesktopSetting::DiscardedDraftsFolder),
+        ),
+        (
+            "recover drafts",
+            Setting::Desktop(crate::layout::DesktopSetting::DiscardedDraftsFolder),
+        ),
+        ("终端应用优先", Setting::TerminalApplicationPriority),
+        (
+            "terminal application priority",
+            Setting::TerminalApplicationPriority,
+        ),
+        ("颜色模式", Setting::Theme),
+        ("appearance", Setting::Theme),
+    ] {
+        search(&mut app, query);
+        assert!(listed(&app).0.contains(&setting), "{query}");
     }
 }

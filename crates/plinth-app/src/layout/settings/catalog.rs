@@ -825,7 +825,17 @@ impl Setting {
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
             Self::WordWrap => &["自动换行", "word wrap"],
-            Self::Theme => &["主题", "背景颜色", "theme"],
+            Self::Theme => &["主题", "背景颜色", "theme", "外观", "appearance"],
+            Self::FileSwitch(FileSwitch::HotExit) => {
+                &["退出时保留未保存的修改", "keep changes on quit"]
+            }
+            Self::TerminalApplicationPriority => &["终端应用优先", "terminal application priority"],
+            Self::ImageLocation => &[
+                "恢复全局默认",
+                "restore global default",
+                "使用全局图片目录",
+                "use global image folder",
+            ],
             #[cfg(not(target_arch = "wasm32"))]
             Self::Desktop(setting) => match setting {
                 DesktopSetting::ThemeBuilder => &[
@@ -835,7 +845,10 @@ impl Setting {
                     "theme builder",
                     "customize online",
                 ],
-                DesktopSetting::InstallTheme => &["导入主题", "import theme"],
+                DesktopSetting::DiscardedDraftsFolder => &["恢复草稿", "不保存", "recover drafts"],
+                DesktopSetting::InstallTheme => {
+                    &["导入主题", "import theme", "主题定制", "customize themes"]
+                }
                 DesktopSetting::ExportTheme => &["导出主题", "export theme"],
                 _ => &[],
             },

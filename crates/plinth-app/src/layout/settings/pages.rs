@@ -20,7 +20,7 @@ pub enum SettingsPage {
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
-    /// 扩展与插件（Beta）：管理本地 L0/L1 扩展包与目录。
+    /// 扩展与插件：管理本地 L0/L1 扩展包与目录。
     Extensions,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
     Terminal,
@@ -102,8 +102,8 @@ impl SettingsPage {
 
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
-        matches!(self, Self::Workspaces | Self::Extensions | Self::Terminal)
-            || (self == Self::ImportExport && !cfg!(feature = "experimental-modules"))
+        // No entire category is experimental. Keep navigation and search in sync.
+        false
     }
 
     /// 返回该设置页在当前构建配置下是否对外展示。
@@ -237,11 +237,7 @@ impl SettingsPage {
                 vec![
                     group(
                         t!("settings-section-terminal-shell"),
-                        vec![
-                            Setting::TerminalShell,
-                            Setting::TerminalPrompt,
-                            Setting::TerminalShellIntegration,
-                        ],
+                        vec![Setting::TerminalShell, Setting::TerminalPrompt],
                     ),
                     group(
                         t!("settings-section-terminal-layout"),
@@ -253,6 +249,10 @@ impl SettingsPage {
                         ],
                     ),
                     group(t!("settings-section-terminal-input"), behavior),
+                    beta_group(
+                        t!("settings-section-terminal-integration"),
+                        vec![Setting::TerminalShellIntegration],
+                    ),
                 ]
             }
             SettingsPage::Keys => Vec::new(),
@@ -269,8 +269,6 @@ impl SettingsPage {
     }
 
     fn import_export_sections(self) -> Vec<Section> {
-        // 实验构建中导入、导出共用一页，只给导出部分标记。
-        let export_group = if self.is_beta() { group } else { beta_group };
         #[cfg_attr(
             not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
             allow(unused_mut, reason = "mutated when experimental-modules is enabled")
@@ -281,14 +279,14 @@ impl SettingsPage {
                 t!("settings-section-import-defaults"),
                 vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
             ),
-            export_group(t!("settings-section-export-defaults"), {
+            group(t!("settings-section-export-defaults"), {
                 let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 items.push(Setting::Desktop(super::DesktopSetting::ExportPresetsFile));
                 items.push(Setting::ExportPresetsManager);
                 items
             }),
-            export_group(
+            group(
                 t!("settings-section-export-pdf-image"),
                 vec![
                     Setting::ExportPdfPageSize,
@@ -297,7 +295,7 @@ impl SettingsPage {
                     Setting::ExportImageScale,
                 ],
             ),
-            export_group(
+            group(
                 t!("settings-section-export-html-md"),
                 vec![
                     Setting::ExportHtmlInlineAssets,
@@ -307,7 +305,7 @@ impl SettingsPage {
             ),
         ];
         #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-        sections.push(export_group(
+        sections.push(beta_group(
             t!("settings-section-external-tools"),
             vec![Setting::Desktop(super::DesktopSetting::ExportPandocPath)],
         ));
@@ -583,8 +581,8 @@ fn files_sections() -> Vec<Section> {
         Setting::OpenTemplatesFolder,
     ];
     vec![
-        beta_group(t!("settings-section-save-restore"), save_restore),
-        beta_group(
+        group(t!("settings-section-save-restore"), save_restore),
+        group(
             t!("settings-section-new-files"),
             vec![
                 Setting::DefaultFileName,
@@ -595,7 +593,7 @@ fn files_sections() -> Vec<Section> {
             ],
         ),
         group(t!("settings-section-templates"), template_items),
-        beta_group(
+        group(
             t!("settings-section-workspace-startup"),
             vec![
                 Setting::StartupBehavior,
@@ -1098,7 +1096,7 @@ mod desktop {
     pub(super) fn sync_status_sections() -> Vec<Section> {
         #[cfg(feature = "experimental-modules")]
         {
-            vec![group(
+            vec![beta_group(
                 t!("settings-section-sync-status"),
                 vec![
                     Setting::Desktop(DesktopSetting::SyncNow),

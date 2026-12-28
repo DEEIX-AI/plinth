@@ -413,7 +413,7 @@ fn export_preset_navigation_stays_in_the_detail_page_and_returns_to_its_button()
             SettingsPart::Action(Setting::ExportPresetsManager),
         );
         assert_eq!(app.settings.selected, Setting::ExportSubpagePreset);
-        assert!(app.settings_layout().header_is_beta());
+        assert!(!app.settings_layout().header_is_beta());
         press(&mut app, key);
         assert_eq!(app.settings.selected, Setting::ExportSubpageName);
         for _ in 0..15 {
@@ -823,5 +823,42 @@ fn font_filter_popover_hit_parity_dismisses_outside_panel() {
             x += 4.0;
         }
         y += 4.0;
+    }
+}
+
+#[test]
+fn recovery_and_typography_fit_both_window_modes() {
+    for (dark, standalone, width, name) in [
+        (true, true, 520., "narrow-dark"),
+        (false, false, 1000., "overlay-light"),
+    ] {
+        let mut app = blank_app(dark);
+        app.settings.standalone = standalone;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(width, 825., SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Files));
+        for (setting, task) in [
+            (
+                Setting::Desktop(crate::layout::DesktopSetting::DiscardedDraftsFolder),
+                "drafts",
+            ),
+            (
+                Setting::Desktop(crate::layout::DesktopSetting::CleanRecoveryCopies),
+                "copies",
+            ),
+            (Setting::MarkdownFontSize, "type"),
+        ] {
+            app.settings_open_result(setting);
+            app.settings_scroll_setting_into_view(setting);
+            shoot(&mut app, &format!("settings-{task}-{name}"));
+            let layout = app.settings_layout();
+            let row = layout.row(setting).unwrap();
+            assert!(row.control.right() <= row.row.right());
+            assert!(row.control.x >= row.text.right() || row.control.y >= row.text.bottom());
+        }
     }
 }

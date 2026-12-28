@@ -423,10 +423,7 @@ fn image_folder_controls(
 
 impl SettingsLayout {
     pub(crate) fn header_is_beta(&self) -> bool {
-        !self.searching
-            && (self.page.is_beta()
-                || self.font_subpage.is_some()
-                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+        !self.searching && self.page.is_beta()
     }
 
     /// 计算设置浮层的几何。
