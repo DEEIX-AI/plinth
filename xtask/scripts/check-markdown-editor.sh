@@ -72,8 +72,11 @@ require_quick_groups() {
 }
 
 resolve_chart_cases() {
+    # macOS 的 Bash 3.2 对整份名单逐个替换换行会耗时数秒。按字节流转换一次。
+    local guide_names
+    guide_names=$(printf '%s' "$chart_cases" | LC_ALL=C tr '\n' ' ') || return 1
     # 一次统计模块路径后缀。同前缀变体不能代替原用例，重名的图谱项要补模块路径。
-    LC_ALL=C awk -v required="$1" -v emit="$2" -v guide="${chart_cases//$'\n'/ }" '
+    LC_ALL=C awk -v required="$1" -v emit="$2" -v guide="$guide_names" '
         {
             # --list 输出的每行已补 :: 前缀。跳过它再按模块逐层缩短。
             sub(/^::/, "")
