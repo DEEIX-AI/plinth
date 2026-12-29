@@ -307,12 +307,12 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     let source = "前文段落\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n后文段落\n";
     let (mut app, dir) = live_doc("md-mermaid-ux", source);
 
-    // 1. 悬停闭合态 Mermaid 图表：光标为 Pointer，按钮顺序为「源码、复制、预览」。
+    // 1. 悬停闭合态 Mermaid 图表：光标为 Default，按钮顺序为「源码、复制、预览」。
     let mermaid = find_target(&app, SourceBlockKind::Mermaid);
     app.on_mouse_move(mermaid.rect.x + 16.0, mermaid.rect.y + 16.0);
     settle_hover(&mut app);
     paint(&mut app);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     let btns: Vec<SourceButtonKind> = app
         .hits
         .markdown_source_buttons
@@ -363,11 +363,11 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     let preview = open.preview_rect.unwrap();
     assert!(open.rect.y >= preview.bottom());
 
-    // 4. 展开态下预览侧光标为 Pointer，源码编辑器侧光标为 Text。
+    // 4. 展开态下预览侧光标为 Default，源码编辑器侧光标为 Text。
     app.on_mouse_move(preview.x + 16.0, preview.y + 16.0);
     settle_hover(&mut app);
     paint(&mut app);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     app.on_mouse_move(open.rect.x + 16.0, open.rect.y + 20.0);
     settle_hover(&mut app);
     paint(&mut app);

@@ -967,12 +967,12 @@ fn search_input_shows_text_cursor_and_clicks_place_caret_and_refocus() {
         .rect_of(&PickerPart::ToggleFilterBar)
         .expect("ToggleFilterBar button registered");
 
-    // Hovering input well gives Text (I-beam) cursor; buttons keep Pointer cursor.
+    // Hovering input well gives Text (I-beam) cursor; buttons keep Default arrow cursor.
     app.on_mouse_move(input_rect.x + 40.0, input_rect.y + input_rect.h * 0.5);
     assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
     for btn in [clear_rect, preview_rect, filter_rect] {
         app.on_mouse_move(btn.x + btn.w * 0.5, btn.y + btn.h * 0.5);
-        assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
+        assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
     }
 
     // Clicking inside the text area places caret and starts EditorDrag::Field.
