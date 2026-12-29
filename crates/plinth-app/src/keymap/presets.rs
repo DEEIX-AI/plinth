@@ -107,7 +107,7 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     ),
     row(MarkdownCodeBlock, Markdown, &["alt+cmd+c"], &["ctrl+alt+c"]),
     row(MarkdownMathBlock, Markdown, &["alt+cmd+b"], &["ctrl+alt+b"]),
-    row(MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+alt+t"]),
+    row(MarkdownTable, Markdown, &["alt+cmd+t"], &["ctrl+t"]),
     row(MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]),
     row(MarkdownImage, Markdown, &["ctrl+cmd+i"], &["ctrl+shift+i"]),
     row(MarkdownFocusMode, Markdown, &["f8"], &["f8"]),

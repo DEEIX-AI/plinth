@@ -398,3 +398,37 @@ fn polish_command_delete_keeps_distinct_editor_and_tree_scopes() {
         );
     }
 }
+
+#[test]
+fn insert_table_avoids_the_desktop_terminal_shortcut() {
+    let ctrl_t = parse_spec("ctrl+t").unwrap().0;
+    let terminal = parse_spec("ctrl+alt+t").unwrap();
+    let insert = Lookup::Run(vec![Action::MarkdownTable]);
+    for os in [Os::Linux, Os::Windows] {
+        let table = default_bindings(os);
+        assert_eq!(
+            lookup(&table, ctrl_t, None, Context::Markdown),
+            insert,
+            "{os:?}"
+        );
+        assert_eq!(
+            lookup(&table, terminal.0, None, Context::Markdown),
+            Lookup::None
+        );
+        for context in [Context::Editor, Context::Terminal] {
+            assert_eq!(lookup(&table, ctrl_t, None, context), Lookup::None);
+        }
+
+        let mut custom = Custom::default();
+        custom.set(Action::MarkdownTable, vec![terminal]);
+        let table = custom.apply(os);
+        assert_eq!(lookup(&table, terminal.0, None, Context::Markdown), insert);
+        assert_eq!(
+            lookup(&table, ctrl_t, None, Context::Markdown),
+            Lookup::None
+        );
+    }
+    let mac = default_bindings(Os::Mac);
+    let option_cmd_t = parse_spec("alt+cmd+t").unwrap().0;
+    assert_eq!(lookup(&mac, option_cmd_t, None, Context::Markdown), insert);
+}
