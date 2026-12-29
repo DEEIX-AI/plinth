@@ -1145,8 +1145,8 @@ pub enum MenuEntry {
     Alternate(MenuCommand, bool),
     /// 分隔线。
     Separator,
-    /// 内嵌四档正文宽度分段胶囊（在 CPUI 弹出菜单中就地切换，原生菜单回退为子菜单）。
-    TextWidth,
+    /// 内嵌四档正文宽度分段胶囊（布尔值表示是否可用；原生菜单与 CPUI 均就地切换）。
+    TextWidth(bool),
     /// 子菜单，参数为标题、可选语义锚点图标和子项。
     Submenu(
         String,
@@ -1177,7 +1177,7 @@ impl MenuEntry {
                             return Some(command);
                         }
                     }
-                    MenuEntry::Separator | MenuEntry::Heading(_) | MenuEntry::TextWidth => {}
+                    MenuEntry::Separator | MenuEntry::Heading(_) | MenuEntry::TextWidth(_) => {}
                 }
             }
             None
@@ -1194,7 +1194,9 @@ impl MenuEntry {
             MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
                 MenuEntry::offers(items, command)
             }
-            MenuEntry::TextWidth => matches!(command, MenuCommand::TextWidth(_)),
+            MenuEntry::TextWidth(enabled) => {
+                *enabled && matches!(command, MenuCommand::TextWidth(_))
+            }
             MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })
     }

@@ -88,6 +88,8 @@ impl App {
 
         let doc = self.editor.active();
         let has_doc = doc.is_some();
+        let is_markdown =
+            doc.is_some_and(|d| d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown));
         let has_path = doc.and_then(|d| d.path.as_deref()).is_some();
         let editable = doc.is_some_and(|d| d.readonly_reason().is_none());
         let can_export = self.desktop_menu_state(Action::ExportPdf).enabled;
@@ -123,7 +125,7 @@ impl App {
             items.push(MenuEntry::Separator);
         }
         items.extend([
-            MenuEntry::TextWidth,
+            MenuEntry::TextWidth(is_markdown),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownSourceMode),
                 self.desktop_menu_state(Action::MarkdownSourceMode).enabled,

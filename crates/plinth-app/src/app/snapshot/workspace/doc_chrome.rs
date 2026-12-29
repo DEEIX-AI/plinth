@@ -346,11 +346,25 @@ fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     let mut app = blank_app(false);
     paint(&mut app);
 
+    // Without an active Markdown document, TextWidth is present but disabled.
+    assert!(
+        app.doc_more_menu_entries()
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::TextWidth(false)))
+    );
+
+    let dir =
+        plinth_config::files::canonicalize(sample_folder("doc-more-text-width-submenu")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    app.open_path(&note);
+    paint(&mut app);
+
     let entries = app.doc_more_menu_entries();
     assert!(
         entries
             .iter()
-            .any(|entry| matches!(entry, MenuEntry::TextWidth))
+            .any(|entry| matches!(entry, MenuEntry::TextWidth(true)))
     );
     let submenu = crate::app::input::context_menu::text_width_menu();
     let commands: Vec<MenuCommand> = submenu
@@ -1505,7 +1519,7 @@ fn doc_more_menu_embeds_live_inline_text_width_capsule() {
         .as_ref()
         .and_then(|m| m.popup.as_ref())
         .expect("DocumentMore should render via CPUI PopupMenu");
-    assert!(matches!(popup.levels[0].rows[0], PopupRow::TextWidth));
+    assert!(matches!(popup.levels[0].rows[0], PopupRow::TextWidth(true)));
     let wide_rect = popup.levels[0]
         .hits
         .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
@@ -1583,6 +1597,35 @@ fn doc_more_menu_embeds_live_inline_text_width_capsule() {
     assert!(
         sub_rect.x >= 0.0 && sub_rect.right() <= 420.0,
         "export submenu {sub_rect:?} must fit inside 420px narrow window"
+    );
+
+    // Non-Markdown files show the TextWidth row disabled and non-interactive.
+    let json = dir.join("config.json");
+    std::fs::write(&json, "{}\n").unwrap();
+    app.open_path(&json);
+    paint(&mut app);
+    app.open_doc_more_menu();
+    paint(&mut app);
+    assert!(matches!(
+        app.doc_more_menu_entries()[0],
+        crate::app::input::context_menu::MenuEntry::TextWidth(false)
+    ));
+    let json_popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .expect("DocumentMore popup for JSON file");
+    assert!(matches!(
+        json_popup.levels[0].rows[0],
+        PopupRow::TextWidth(false)
+    ));
+    assert!(!json_popup.levels[0].rows[0].selectable());
+    assert!(
+        json_popup.levels[0]
+            .hits
+            .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
+            .is_none()
     );
 
     let _ = std::fs::remove_dir_all(&dir);

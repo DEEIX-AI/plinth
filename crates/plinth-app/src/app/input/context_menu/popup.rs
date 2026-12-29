@@ -159,8 +159,8 @@ pub(crate) enum PopupRow {
     },
     /// 筛选时第一行写出键入的文字，前面是搜索图标；不能选中。
     Query(String),
-    /// 内嵌四档正文宽度胶囊行（点击或 `←`/`→` 实时切换，不关闭菜单）。
-    TextWidth,
+    /// 内嵌四档正文宽度胶囊行（布尔值表示是否可用；可用时点击或 `←`/`→` 实时切换，不关闭菜单）。
+    TextWidth(bool),
     /// 分组内就地展开/收起「查看更多」的开关行（点击或回车切换，不关闭菜单）。
     MoreToggle {
         id: usize,
@@ -184,10 +184,8 @@ impl PopupRow {
         match self {
             PopupRow::Heading(_) | PopupRow::Separator | PopupRow::Query(_) => false,
             PopupRow::Item { enabled, .. } => *enabled,
-            PopupRow::Submenu { .. }
-            | PopupRow::Entry { .. }
-            | PopupRow::MoreToggle { .. }
-            | PopupRow::TextWidth => true,
+            PopupRow::Submenu { .. } | PopupRow::Entry { .. } | PopupRow::MoreToggle { .. } => true,
+            PopupRow::TextWidth(enabled) => *enabled,
         }
     }
 
@@ -862,8 +860,8 @@ impl App {
                 MenuEntry::Heading(title) => {
                     rows.push(PopupRow::Heading(title.clone()));
                 }
-                MenuEntry::TextWidth => {
-                    rows.push(PopupRow::TextWidth);
+                MenuEntry::TextWidth(enabled) => {
+                    rows.push(PopupRow::TextWidth(*enabled));
                 }
                 MenuEntry::Separator => {
                     // 开头、结尾和连着的分隔线不画。
@@ -1289,7 +1287,7 @@ impl App {
         let level = popup.levels.len() - 1;
         let hovered = popup.levels[level].hover;
         let row = hovered.map(|r| &popup.levels[level].rows[r]);
-        if !picker && matches!(row, Some(PopupRow::TextWidth)) {
+        if !picker && matches!(row, Some(PopupRow::TextWidth(true))) {
             let outcome = match key {
                 Key::Named(NamedKey::ArrowLeft) => {
                     let prev = current_width_idx.saturating_sub(1);

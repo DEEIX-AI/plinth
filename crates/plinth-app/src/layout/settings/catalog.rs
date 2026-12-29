@@ -1126,6 +1126,14 @@ impl Setting {
             .collect()
     }
 
+    /// 返回当前模块配置下全部可被搜索定位的设置项（含二级页设置项），保持页面与分组顺序。
+    pub fn searchable(modules: Modules) -> Vec<Setting> {
+        SettingsPage::listed(modules)
+            .flat_map(|page| super::pages::searchable_page_sections(page, modules))
+            .flat_map(|section| section.items)
+            .collect()
+    }
+
     /// 返回设置项所在的页。
     pub fn page(self) -> Option<SettingsPage> {
         static PAGES: LazyLock<HashMap<Setting, SettingsPage>> = LazyLock::new(|| {

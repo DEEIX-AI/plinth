@@ -151,6 +151,18 @@ fn panel_messages_match_appkit_signatures() {
         encoding(c"NSSegmentedControl", sel!(setSegmentStyle:), true),
         "v@:q"
     );
+    assert_eq!(encoding(c"NSMenu", sel!(numberOfItems), true), "q@:");
+    assert_eq!(encoding(c"NSMenu", sel!(itemAtIndex:), true), "@@:q");
+    assert_eq!(encoding(c"NSMenuItem", sel!(view), true), "@@:");
+    assert_eq!(
+        encoding(c"NSView", sel!(setFrameSize:), true),
+        "v@:{CGSize=dd}"
+    );
+    assert_eq!(
+        encoding(c"NSColor", sel!(disabledControlTextColor), false),
+        "@@:"
+    );
+    assert_eq!(encoding(c"NSControl", sel!(setEnabled:), true), bool_setter);
 
     // 最近项目菜单：小字、图标、悬停提示、分栏对齐属性串。
     // 与 fill_menu 一致，macOS 14.4 之前没有 setSubtitle:。

@@ -852,7 +852,7 @@ fn measure(
                     frame.measure(FontKind::Ui, size, query) + pre
                 }
             }
-            PopupRow::TextWidth => {
+            PopupRow::TextWidth(_) => {
                 let title_w = frame.measure(FontKind::Ui, size, plinth_i18n::t!("menu-text-width"));
                 let labels = crate::layout::Setting::ContentWidth
                     .segmented_labels()
@@ -930,7 +930,7 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
         PopupRow::Separator => SEPARATOR,
         PopupRow::Heading(_) => 20.0,
         PopupRow::Query(_) => 30.0,
-        PopupRow::TextWidth => 32.0,
+        PopupRow::TextWidth(_) => 32.0,
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => row_base,
     }
@@ -1258,6 +1258,7 @@ struct SpecialRowSpec<'a> {
 #[derive(Clone, Copy)]
 struct TextWidthRowSpec {
     index: usize,
+    enabled: bool,
     row_h: f32,
     lead_w: f32,
     right_pad: f32,
@@ -1307,11 +1308,12 @@ fn build_special_level_row<'a>(
             spec.search,
             (spec.lead_w, spec.row_h, spec.size),
         )),
-        PopupRow::TextWidth => Some(build_text_width_row(
+        PopupRow::TextWidth(enabled) => Some(build_text_width_row(
             app,
             level,
             TextWidthRowSpec {
                 index,
+                enabled: *enabled,
                 row_h: spec.row_h,
                 lead_w: spec.lead_w,
                 right_pad: spec.right_pad,
@@ -1330,6 +1332,7 @@ fn build_text_width_row(
 ) -> Node<'static, PopupHit> {
     let TextWidthRowSpec {
         index,
+        enabled,
         row_h,
         lead_w,
         right_pad,
@@ -1337,16 +1340,22 @@ fn build_text_width_row(
         small,
     } = spec;
     let p = &app.palette;
-    let hovered = level.hover == Some(index);
+    let hovered = enabled && level.hover == Some(index);
     let active_idx = app.segmented_index(crate::layout::Setting::ContentWidth);
     let labels = crate::layout::Setting::ContentWidth
         .segmented_labels()
         .unwrap_or(&[]);
-    let track_bg = p.text.alpha(if p.dark { 0.08 } else { 0.055 });
-    let active_bg = if p.dark {
-        p.text.alpha(0.18)
+    let track_bg = p.text.alpha(if p.dark {
+        if enabled { 0.08 } else { 0.04 }
+    } else if enabled {
+        0.055
     } else {
-        Color::hex(0xffffff)
+        0.03
+    });
+    let active_bg = if p.dark {
+        p.text.alpha(if enabled { 0.18 } else { 0.09 })
+    } else {
+        Color::hex(0xffffff).alpha(if enabled { 1.0 } else { 0.55 })
     };
     let inactive_ink =
         plinth_theme::ColorPair::on(p.popup_bg, Color::hex(0).alpha(0.0), p.text_muted).foreground;
@@ -1363,20 +1372,24 @@ fn build_text_width_row(
     for (seg_idx, choice) in plinth_config::TextWidth::ALL.into_iter().enumerate() {
         let label = labels.get(seg_idx).map_or("", |f| f());
         let selected = seg_idx == active_idx;
-        let seg_hovered = level.hovered_hit == Some(PopupHit::TextWidth(choice));
+        let seg_hovered = enabled && level.hovered_hit == Some(PopupHit::TextWidth(choice));
         let mut seg = ui::hstack()
             .h_full()
             .px(7.0)
             .items_center()
             .justify_center()
-            .rounded(seg_radius)
-            .hit(PopupHit::TextWidth(choice));
+            .rounded(seg_radius);
+        if enabled {
+            seg = seg.hit(PopupHit::TextWidth(choice));
+        }
         if selected {
             seg = seg.bg(active_bg);
         } else if seg_hovered {
             seg = seg.bg(p.popup_ui.controls.ghost.hover.background);
         }
-        let color = if selected || seg_hovered {
+        let color = if !enabled {
+            p.text_dim
+        } else if selected || seg_hovered {
             p.text
         } else {
             inactive_ink
@@ -1405,7 +1418,7 @@ fn build_text_width_row(
         .child(
             ui::text(plinth_i18n::t!("menu-text-width"))
                 .text_size(size)
-                .color(p.text)
+                .color(if enabled { p.text } else { p.text_dim })
                 .flex_shrink(0.0),
         )
         .child(ui::box_().flex_1())

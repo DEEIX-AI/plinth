@@ -1294,7 +1294,7 @@ impl App {
                     segmented: None,
                     children: self.prepare_menu(items, context, false, numbered),
                 }),
-                MenuEntry::TextWidth => {
+                MenuEntry::TextWidth(enabled) => {
                     let labels: Vec<&'static str> = crate::layout::Setting::ContentWidth
                         .segmented_labels()
                         .unwrap_or(&[])
@@ -1308,7 +1308,7 @@ impl App {
                         icon: None,
                         sf_symbol: None,
                         icon_size: MENU_ICON,
-                        enabled: true,
+                        enabled: *enabled,
                         checked: false,
                         alternate: false,
                         tag: 0,

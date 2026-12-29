@@ -832,6 +832,52 @@ fn match_rank(
     Some(rank)
 }
 
+/// 返回当前模块配置下某设置页参与搜索的分组列表（包含下钻二级页中的设置项）。
+pub(super) fn searchable_page_sections(page: SettingsPage, modules: Modules) -> Vec<Section> {
+    let mut sections = if page == SettingsPage::Keys {
+        vec![group(None, vec![Setting::KeySearch])]
+    } else {
+        page.visible_sections(modules)
+    };
+    if page == SettingsPage::General {
+        for section in subpage_sections(Setting::AdvancedSettings) {
+            sections.push(section);
+        }
+    }
+    desktop::extend_search_subpages(page, &mut sections);
+    if page == SettingsPage::Editor {
+        for section in subpage_sections(Setting::SourceDiffSettings) {
+            sections.push(section);
+        }
+    }
+    if page == SettingsPage::Files {
+        for section in subpage_sections(Setting::TemplateSettings) {
+            sections.push(section);
+        }
+    }
+    if page == SettingsPage::Interface {
+        for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
+            for section in subpage_sections(entry) {
+                sections.push(section);
+            }
+        }
+    }
+    if page == SettingsPage::Images {
+        for entry in [Setting::ImageLocation, Setting::ImageDetails] {
+            let items = subpage_sections(entry)
+                .into_iter()
+                .flat_map(|s| s.items)
+                .filter(|s| {
+                    !matches!(s, Setting::ImageWorkspaceOverride | Setting::ImageScope)
+                        && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
+                })
+                .collect();
+            sections.push(group(entry.label(), items));
+        }
+    }
+    sections
+}
+
 /// 将相邻的同组命中合并，保留每一组的来源标题。
 pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Section)> {
     let query = query.trim().to_lowercase();
@@ -848,47 +894,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             page_name.push(' ');
             page_name.push_str(&t!("settings-extensions-alias").to_lowercase());
         }
-        let mut sections = if page == SettingsPage::Keys {
-            vec![group(None, vec![Setting::KeySearch])]
-        } else {
-            page.visible_sections(modules)
-        };
-        if page == SettingsPage::General {
-            for section in subpage_sections(Setting::AdvancedSettings) {
-                sections.push(section);
-            }
-        }
-        desktop::extend_search_subpages(page, &mut sections);
-        if page == SettingsPage::Editor {
-            for section in subpage_sections(Setting::SourceDiffSettings) {
-                sections.push(section);
-            }
-        }
-        if page == SettingsPage::Files {
-            for section in subpage_sections(Setting::TemplateSettings) {
-                sections.push(section);
-            }
-        }
-        if page == SettingsPage::Interface {
-            for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
-                for section in subpage_sections(entry) {
-                    sections.push(section);
-                }
-            }
-        }
-        if page == SettingsPage::Images {
-            for entry in [Setting::ImageLocation, Setting::ImageDetails] {
-                let items = subpage_sections(entry)
-                    .into_iter()
-                    .flat_map(|s| s.items)
-                    .filter(|s| {
-                        !matches!(s, Setting::ImageWorkspaceOverride | Setting::ImageScope)
-                            && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
-                    })
-                    .collect();
-                sections.push(group(entry.label(), items));
-            }
-        }
+        let sections = searchable_page_sections(page, modules);
         let mut inherited_title: Option<&'static str> = None;
         for section in sections {
             if section.title.is_some() {

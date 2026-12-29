@@ -240,6 +240,8 @@ const SEGMENT_HORIZONTAL_INSET: f64 = 14.0;
 const SEGMENT_LABEL_GAP: f64 = 12.0;
 /// `NSViewMinXMargin`：菜单变宽时保持分段控件贴齐右侧。
 const NS_VIEW_MIN_X_MARGIN: usize = 1;
+/// `NSViewWidthSizable`：自定义菜单行容器跟随菜单宽度同步拉宽。
+const NS_VIEW_WIDTH_SIZABLE: usize = 2;
 /// `NSControlSizeSmall`。
 const NS_CONTROL_SIZE_SMALL: usize = 1;
 /// `NSSegmentSwitchTrackingSelectOne`。
@@ -302,6 +304,7 @@ extern "C-unwind" fn menu_segment_changed(
 unsafe fn segmented_menu_view(
     title: &str,
     spec: MenuSegmented<'_>,
+    enabled: bool,
     target: &AnyObject,
     font: Option<&AnyObject>,
 ) -> Option<Retained<AnyObject>> {
@@ -337,7 +340,11 @@ unsafe fn segmented_menu_view(
         if let Some(font) = font {
             let () = msg_send![&*label, setFont: font];
         }
-        let color: *mut AnyObject = msg_send![class!(NSColor), labelColor];
+        let color: *mut AnyObject = if enabled {
+            msg_send![class!(NSColor), labelColor]
+        } else {
+            msg_send![class!(NSColor), disabledControlTextColor]
+        };
         if let Some(color) = color.as_ref() {
             let () = msg_send![&*label, setTextColor: color];
         }
@@ -354,6 +361,7 @@ unsafe fn segmented_menu_view(
         let seg = Retained::retain(seg)?;
         let () = msg_send![&*seg, setSegmentStyle: NS_SEGMENT_STYLE_AUTOMATIC];
         let () = msg_send![&*seg, setControlSize: NS_CONTROL_SIZE_SMALL];
+        let () = msg_send![&*seg, setEnabled: enabled];
         if spec.selected < spec.labels.len()
             && let Ok(idx) = isize::try_from(spec.selected)
         {
@@ -392,9 +400,38 @@ unsafe fn segmented_menu_view(
             initWithFrame: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(total_w, row_h))
         ];
         let view = Retained::from_raw(view)?;
+        let () = msg_send![&*view, setAutoresizingMask: NS_VIEW_WIDTH_SIZABLE];
         let () = msg_send![&*view, addSubview: &*label];
         let () = msg_send![&*view, addSubview: &*seg];
         Some(view)
+    }
+}
+
+/// 将宽度小于最终菜单宽度的自定义 `NSMenuItem.view` 同步拉宽至 `width`，确保右对齐子控件
+/// 始终贴齐菜单右边缘。
+///
+/// # Safety
+///
+/// `menu` 必须指向有效的 `NSMenu`，并在主线程上调用。
+unsafe fn stretch_custom_menu_views(menu: &AnyObject, width: f64) {
+    // SAFETY: 由调用方保证 `menu` 为有效 `NSMenu` 且在主线程调用；`numberOfItems`、`itemAtIndex:`、
+    // `view`、`frame` 与 `setFrameSize:` 均为 AppKit 公开 API，返回值判空后再解引用。
+    unsafe {
+        let count: isize = msg_send![menu, numberOfItems];
+        for i in 0..count {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            let Some(item) = item.as_ref() else {
+                continue;
+            };
+            let view: *mut AnyObject = msg_send![item, view];
+            let Some(view) = view.as_ref() else {
+                continue;
+            };
+            let frame: CGRect = msg_send![view, frame];
+            if frame.size.width < width {
+                let () = msg_send![view, setFrameSize: CGSize::new(width, frame.size.height)];
+            }
+        }
     }
 }
 
@@ -434,6 +471,7 @@ pub fn popup_menu(
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
         let size: CGSize = msg_send![&*menu, size];
+        stretch_custom_menu_views(&menu, size.width);
         if place.right_aligned {
             at.0 -= size.width;
         }
@@ -496,9 +534,13 @@ unsafe fn fill_menu(
                     let Some(entry) = menu_item(item.title, None, "") else {
                         continue;
                     };
-                    if let Some(view) =
-                        segmented_menu_view(item.title, seg_spec, target, menu_font.as_deref())
-                    {
+                    if let Some(view) = segmented_menu_view(
+                        item.title,
+                        seg_spec,
+                        item.enabled,
+                        target,
+                        menu_font.as_deref(),
+                    ) {
                         let () = msg_send![&*entry, setView: &*view];
                     }
                     let () = msg_send![&*entry, setEnabled: item.enabled];

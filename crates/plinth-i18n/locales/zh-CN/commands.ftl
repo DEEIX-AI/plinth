@@ -321,8 +321,8 @@ cmd-markdown-preserve-line-breaks = 切换单次回车换行
 
 cmd-move-tab-to-window = 将标签移到新窗口
 cmd-open-in-new-tab = 在新标签页中打开
-cmd-reopen-with-encoding = 用指定编码重新打开
-cmd-save-with-encoding = 用指定编码保存
+cmd-reopen-with-encoding = 用指定编码重新打开…
+cmd-save-with-encoding = 用指定编码保存…
 cmd-toggle-hide-markdown-syntax = 切换隐藏 Markdown 语法标记
 cmd-toggle-smart-quotes = 智能标点：智能引号
 cmd-toggle-smart-dashes = 智能标点：智能破折号
