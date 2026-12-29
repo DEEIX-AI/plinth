@@ -141,7 +141,9 @@ pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
 }
 
 pub(crate) use math_source::source_events;
-pub use math_source::{body_events_with, source_events_with};
+pub use math_source::source_events_with;
+mod reading;
+pub use reading::{body_events_with, reading_fragment};
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -1344,7 +1346,7 @@ fn contents(blocks: &mut [Block]) -> bool {
 }
 
 /// 把按先后排列的（级别，标题）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
-fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
+pub fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
     let mut items = Vec::new();
     let mut i = 0;
     while i < headings.len() {

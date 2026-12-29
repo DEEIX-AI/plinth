@@ -42,6 +42,17 @@ struct ControllerTest {
 
         <img src="one.png" alt="safe &lt; text" onerror="unsafe()" srcset="https://example.invalid/ping">
 
+        %%draft-only%% ==Visible== $x^2$
+
+        $$
+        \\frac{1}{2}
+        $$
+
+        ~~~mermaid
+        graph TD
+          A --> B
+        ~~~
+
         word[^id]
 
         [^id]: Footnote
@@ -106,7 +117,13 @@ struct ControllerTest {
             document.querySelector("meta[http-equiv='Content-Security-Policy']").content ===
                 "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" &&
             !document.querySelector("[src^=http], [href], script, object, iframe, form, [srcset], [onerror]") && document.title !== "unsafe" &&
-            document.images.length === 3 && Array.from(document.images).every(image => image.naturalWidth === 1) &&
+            document.images.length === 4 && Array.from(document.images).every(image =>
+                image.classList.contains("diagram") ? image.naturalWidth > 1 : image.naturalWidth === 1) &&
+            !document.body.textContent.includes("draft-only") &&
+            document.querySelector("mark").textContent === "Visible" &&
+            document.querySelector("math msup") !== null &&
+            document.querySelector("mfrac > :first-child").getBoundingClientRect().top <
+                document.querySelector("mfrac > :last-child").getBoundingClientRect().top &&
             document.body.textContent.includes("safe < text") &&
             document.querySelectorAll("aside").length === 1 &&
             document.querySelector(".missing").textContent.includes("remote") &&

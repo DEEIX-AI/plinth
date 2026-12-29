@@ -13,6 +13,8 @@ use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, 
 use plinth_render::{Color, Faux, FontKind, FontMeasurer, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
+mod static_diagram;
+pub use static_diagram::DiagramRenderer;
 mod out;
 pub use out::{BlockGap, BlockLayoutOptions, Out};
 
