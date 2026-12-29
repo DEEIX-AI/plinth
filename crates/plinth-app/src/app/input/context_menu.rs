@@ -96,6 +96,8 @@ pub enum MenuButton {
     AppMenu,
     /// 侧栏顶部的项目名。
     Project,
+    /// 右栏顶行放不下的工具。
+    SidebarMore,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
@@ -126,6 +128,7 @@ pub enum MenuCommand {
     ManageWorkspaces,
     WorkspacePinToggle,
     WorkspaceHideFromList,
+    SidebarTool(crate::app::workspace::right_sidebar::tools::Tool),
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
@@ -238,6 +241,7 @@ pub enum MenuCommand {
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     ImageHost(usize),
     MarkdownDropFileAction(usize),
+    WorkspaceStyle(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
     FileTreeSortOrder(usize),
@@ -616,6 +620,7 @@ impl MenuCommand {
             MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
             MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
             MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
+            MenuCommand::SidebarTool(tool) => tool.title(),
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
@@ -730,6 +735,7 @@ impl MenuCommand {
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
+            MenuCommand::WorkspaceStyle(i) => crate::app::settings::workspace_style::label(i),
             MenuCommand::FileTreeSortOrder(i) => plinth_config::FileTreeSortOrder::ALL
                 .get(i)
                 .map_or("", |&choice| {
@@ -1034,6 +1040,7 @@ pub enum MenuTarget {
     /// 设置的工作区页中的「向正文拖入文件」。
     ImageHosts,
     MarkdownDropFileAction,
+    WorkspaceStyle,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,
     /// 文件图标来源。
@@ -1117,6 +1124,8 @@ pub enum MenuTarget {
     Shortcut(Action),
     /// 状态栏中一个文档的语言。
     Language(DocumentId),
+    /// 右侧栏更多工具菜单。
+    SidebarTools,
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
     /// 写作侧栏底部「新建」按钮弹出的菜单。

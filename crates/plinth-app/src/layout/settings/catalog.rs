@@ -387,8 +387,12 @@ pub enum Setting {
     TextDirection,
     /// 主区域的表面样式。
     EditorSurface,
-    /// 固定侧栏的表面样式。
+    /// 固定左栏的表面样式。
     SidebarSurface,
+    /// 固定右栏的表面样式。
+    RightSidebarSurface,
+    /// 仅设置三区外观和标签形状，保留面板显隐。
+    WorkspaceStyle,
     /// 工作区布局预设。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
@@ -870,6 +874,7 @@ impl Setting {
                 "rich text",
                 "default view",
             ],
+            Self::RightSidebarSurface => &["右侧边栏", "右侧栏", "right sidebar"],
             Self::SidebarSurface
             | Self::SidebarVibrancy
             | Self::SidebarDensity
@@ -1021,7 +1026,15 @@ impl Setting {
                 "workbench",
             ],
             Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
-            Self::TabStyle => &["连体", "胶囊", "joined", "pill", "tab style"],
+            Self::TabStyle => &[
+                "书签",
+                "经典",
+                "连体",
+                "胶囊",
+                "joined",
+                "pill",
+                "tab style",
+            ],
             Self::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 &["阅读节奏", "排版预设", "reading rhythm", "spacing preset"]
             }
@@ -1446,7 +1459,9 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
-            Setting::EditorSurface | Setting::SidebarSurface => Some(&SURFACE_LABELS),
+            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
+                Some(&SURFACE_LABELS)
+            }
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),

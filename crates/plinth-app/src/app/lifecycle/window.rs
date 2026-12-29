@@ -374,7 +374,7 @@ impl App {
         plinth_config::TabBarMode::MultiOnly
     }
 
-    /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
+    /// 标签形状独立于编辑区是否有圆角，分屏时也保留写作工作区的选择。
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
         self.config
             .ui_tab_style

@@ -297,6 +297,7 @@ impl App {
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::FirstLineIndent => MenuTarget::FirstLineIndent,
             Setting::FileIconThemes => MenuTarget::FileIconThemes,
+            Setting::WorkspaceStyle => MenuTarget::WorkspaceStyle,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => self.default_file_location_menu(),

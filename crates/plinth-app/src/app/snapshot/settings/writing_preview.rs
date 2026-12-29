@@ -229,7 +229,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Appearance, 1),
             (
                 SettingsPage::Interface,
-                3 + plinth_config::Motion::ALL.len(),
+                4 + plinth_config::Motion::ALL.len(),
             ),
             (SettingsPage::Images, 7),
         ] {
@@ -357,6 +357,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
         (TreeMenuStyle, &[2670]),
         (CompactFolders, &[360, 2080]),
         (LayoutPreset, &[2100]),
+        (WorkspaceStyle, &[0]),
         (TabBarMode, &[500, 2020]),
         (FirstLineIndent, &[500, 2020]),
     ] {

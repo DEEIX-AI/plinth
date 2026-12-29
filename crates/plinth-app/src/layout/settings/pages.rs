@@ -416,20 +416,24 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
 }
 
 fn interface_sections(macos: bool) -> Vec<Section> {
-    let mut window = vec![
-        Setting::LayoutPreset,
-        Setting::UiZoom,
-        Setting::EditorSurface,
-        Setting::SidebarSurface,
-    ];
+    let mut window = vec![Setting::LayoutPreset, Setting::UiZoom];
     desktop::extend_interface_window(macos, &mut window);
     vec![
         group(t!("settings-section-interface"), window),
         group(
+            t!("settings-section-surfaces"),
+            vec![
+                Setting::WorkspaceStyle,
+                Setting::SidebarSurface,
+                Setting::EditorSurface,
+                Setting::RightSidebarSurface,
+                Setting::TabStyle,
+            ],
+        ),
+        group(
             t!("settings-section-tabs"),
             vec![
                 Setting::TabBarMode,
-                Setting::TabStyle,
                 Setting::StatusBarSettings,
                 Setting::MotionSettings,
             ],

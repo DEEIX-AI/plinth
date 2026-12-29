@@ -525,7 +525,11 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = app.layout.tabs;
     let card = app.layout.card.w > 0.0;
-    let style = tab_style(app);
+    let style = if app.writing_workspace() {
+        app.effective_tab_style()
+    } else {
+        plinth_config::TabStyle::Joined
+    };
     let top_bar_inside_card = card
         && app.layout.top_bar.y >= app.layout.card.y
         && app.layout.top_bar.bottom() <= app.layout.card.bottom();
@@ -1385,15 +1389,6 @@ fn draw_tab(
 
 /// 胶囊样式中每个标签的高度（逻辑像素），在 `38 px` 卡片内顶栏中形成对称的 `6 px` 上下左右留白。
 const PILL_TAB_H: f32 = TAB_HEIGHT;
-
-/// 当前实际生效的标签样式：只有浮起卡片布局才按设置切换，贴边布局（分屏、传统模式）始终为连体。
-fn tab_style(app: &App) -> plinth_config::TabStyle {
-    if app.layout.card.w > 0.0 {
-        app.effective_tab_style()
-    } else {
-        plinth_config::TabStyle::Joined
-    }
-}
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
 /// 并沿外沿纸面外侧绘制极淡 `1 px` 轮廓线，保持内部底色纯净无侵入。

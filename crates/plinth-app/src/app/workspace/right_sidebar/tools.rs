@@ -24,6 +24,31 @@ pub(crate) enum Tool {
     Plugins,
 }
 
+impl Tool {
+    const ALL: [Self; 7] = [
+        Self::Outline,
+        Self::Incoming,
+        Self::Outgoing,
+        Self::Tags,
+        Self::Keys,
+        Self::Properties,
+        Self::Plugins,
+    ];
+
+    pub(crate) fn title(self) -> &'static str {
+        use plinth_i18n::t;
+        match self {
+            Self::Outline => t!("workspace-outline-title"),
+            Self::Incoming => t!("sidebar-tools-incoming"),
+            Self::Outgoing => t!("sidebar-tools-outgoing"),
+            Self::Tags => t!("sidebar-tools-tags"),
+            Self::Keys => t!("sidebar-tools-keys"),
+            Self::Properties => t!("sidebar-tools-properties"),
+            Self::Plugins => t!("sidebar-tools-plugins"),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum Action {
     Heading(usize),
@@ -105,6 +130,35 @@ impl Tools {
 }
 
 impl App {
+    pub(crate) fn sidebar_tools(&self) -> &'static [Tool] {
+        let count = Tool::ALL.len() - usize::from(self.plugin_panels().is_empty());
+        &Tool::ALL[..count]
+    }
+
+    pub(in crate::app) fn activate_sidebar_tool(&mut self, tool: Tool) {
+        if !(self.right_sidebar_open() || self.panels.right_sidebar.peek)
+            || self.settings.open
+            || !self.ime.preedit.is_empty()
+            || !self.ime.field_preedit.is_empty()
+        {
+            return;
+        }
+        let panel = match tool {
+            Tool::Plugins => {
+                let Some(p) = self.plugin_panels().first() else {
+                    return;
+                };
+                RightPanel::from(p)
+            }
+            Tool::Outline => RightPanel::Outline,
+            _ => RightPanel::Tool(tool),
+        };
+        if self.active_right_panel() != Some(&panel) {
+            self.select_right_panel(panel);
+        }
+        self.focus_right_panel();
+    }
+
     pub(crate) fn sidebar_tool(&self) -> Tool {
         match self.active_right_panel() {
             Some(RightPanel::Plugin { .. }) => Tool::Plugins,
@@ -355,27 +409,15 @@ impl App {
         let current = self.sidebar_tool();
         match key {
             NamedKey::ArrowLeft | NamedKey::ArrowRight => {
-                let tabs = [
-                    Tool::Outline,
-                    Tool::Incoming,
-                    Tool::Outgoing,
-                    Tool::Tags,
-                    Tool::Keys,
-                    Tool::Properties,
-                    Tool::Plugins,
-                ];
-                let n = if self.plugin_panels().is_empty() {
-                    6
-                } else {
-                    7
-                };
+                let tabs = self.sidebar_tools();
+                let n = tabs.len();
                 let i = tabs.iter().position(|&t| t == current).unwrap_or_default();
                 let step = if *key == NamedKey::ArrowLeft {
                     n - 1
                 } else {
                     1
                 };
-                self.click_sidebar_tool(PanelHit::Tool(tabs[(i + step) % n]));
+                self.activate_sidebar_tool(tabs[(i + step) % n]);
             }
             NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Home | NamedKey::End => {
                 let panel = &mut self.panels.right_sidebar;
@@ -418,18 +460,16 @@ impl App {
             return;
         };
         if let PanelHit::Tool(tool) = hit {
-            let panel = match tool {
-                Tool::Plugins => {
-                    let Some(p) = self.plugin_panels().first() else {
-                        return;
-                    };
-                    RightPanel::from(p)
-                }
-                Tool::Outline => RightPanel::Outline,
-                _ => RightPanel::Tool(tool),
-            };
-            self.select_right_panel(panel);
-            self.focus_right_panel();
+            self.activate_sidebar_tool(tool);
+            return;
+        }
+        if hit == PanelHit::More {
+            use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
+            self.open_button_menu(
+                MenuButton::SidebarMore,
+                MenuTarget::SidebarTools,
+                menu_below(rect),
+            );
             return;
         }
         if matches!(hit, PanelHit::Tree | PanelHit::Sort) {

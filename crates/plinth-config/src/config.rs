@@ -83,11 +83,13 @@ pub struct Config {
     pub ui_layout_preset: Option<LayoutPreset>,
     /// 主区域的表面样式。
     pub ui_editor_surface: Option<SurfaceStyle>,
-    /// 固定侧栏的表面样式。
+    /// 固定左栏的表面样式。保留原有 sidebarSurface 键。
     pub ui_sidebar_surface: Option<SurfaceStyle>,
+    /// 固定右栏的表面样式。临时浮层不读取此项。
+    pub ui_right_sidebar_surface: Option<SurfaceStyle>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
-    /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。
+    /// 写作工作区的标签样式。书签与编辑区相连，胶囊彼此独立。
     pub ui_tab_style: Option<TabStyle>,
     /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
     pub ui_icon_style: Option<IconStyle>,

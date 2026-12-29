@@ -188,6 +188,11 @@ impl App {
                     self.choose_file_icons(i);
                 }
             }
+            MenuTarget::WorkspaceStyle => {
+                if let MenuCommand::WorkspaceStyle(i) = command {
+                    self.set_workspace_style(i);
+                }
+            }
             MenuTarget::FileTreeSortOrder => {
                 if let MenuCommand::FileTreeSortOrder(i) = command
                     && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
@@ -731,6 +736,11 @@ impl App {
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 _ => {}
             },
+            MenuTarget::SidebarTools => {
+                if let MenuCommand::SidebarTool(tool) = command {
+                    self.activate_sidebar_tool(tool);
+                }
+            }
             MenuTarget::TreeTools => self.run_tree_tools_menu_command(command),
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}

@@ -144,10 +144,35 @@ impl App {
         self.writing_workspace() && self.sidebar_tree().is_some()
     }
 
-    /// 固定文件侧栏的绘制与点按共用同一块内收区域。浮层沿用原来的边界。
     pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
-        let layout = self.theme.active.layout;
-        let (inset, radius) = match self.config.ui_sidebar_surface.unwrap_or_default() {
+        if !self.notebook_sidebar()
+            || self.panels.sidebar.peek
+            || !matches!(
+                self.panels.sidebar.view,
+                SidebarView::Files | SidebarView::Search
+            )
+        {
+            return None;
+        }
+        self.docked_card(self.layout.sidebar, self.config.ui_sidebar_surface)
+    }
+
+    pub(crate) fn right_sidebar_card(&self) -> Option<(Rect, f32)> {
+        if !self.writing_workspace() || self.panels.right_sidebar.peek {
+            return None;
+        }
+        self.docked_card(
+            self.layout.right_sidebar,
+            self.config.ui_right_sidebar_surface,
+        )
+    }
+
+    pub(crate) fn sidebar_metrics(
+        &self,
+        style: Option<plinth_config::SurfaceStyle>,
+    ) -> Option<(f32, f32)> {
+        let layout = &self.theme.active.layout;
+        Some(match style.unwrap_or_default() {
             plinth_config::SurfaceStyle::Flat => return None,
             plinth_config::SurfaceStyle::Card => {
                 (crate::theme::CARD_MARGIN, crate::theme::RADIUS_ISLAND)
@@ -156,19 +181,28 @@ impl App {
                 f32::from(layout.sidebar_inset?),
                 f32::from(layout.sidebar_radius.unwrap_or(0)),
             ),
+        })
+    }
+
+    /// A separate title bar stays outside all three cards. Splitters keep the full dock bounds.
+    fn docked_card(
+        &self,
+        side: Rect,
+        style: Option<plinth_config::SurfaceStyle>,
+    ) -> Option<(Rect, f32)> {
+        let (inset, radius) = self.sidebar_metrics(style)?;
+        let top = if self.window.controls || self.layout.card.y >= self.layout.top_bar.bottom() {
+            self.layout.top_bar.bottom().max(side.y + inset)
+        } else {
+            side.y + inset
         };
-        let side = self.layout.sidebar;
-        if !self.notebook_sidebar()
-            || self.panels.sidebar.peek
-            || !(self.panels.sidebar.view == SidebarView::Files
-                || (self.panels.sidebar.view == SidebarView::Search
-                    && self.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card)))
-            || side.w <= 2.0 * inset
-            || side.h <= 2.0 * inset
-        {
-            return None;
-        }
-        Some((side.inset(inset, inset), radius))
+        let area = Rect::new(
+            side.x + inset,
+            top,
+            side.w - 2. * inset,
+            side.bottom() - inset - top,
+        );
+        (area.w > 0. && area.h > 0.).then_some((area, radius))
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {

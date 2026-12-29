@@ -393,6 +393,16 @@ impl App {
         l.text = Rect::new(text_x, l.editor.y, text_w, l.editor.h);
     }
 
+    pub(crate) fn writing_surface(&self, shell: f32) -> WritingSurface {
+        match self.config.ui_editor_surface.unwrap_or_default() {
+            plinth_config::SurfaceStyle::Theme => {
+                WritingSurface::at(&self.theme.active.layout, shell)
+            }
+            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
+            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), shell),
+        }
+    }
+
     /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：左右任一侧栏展开时保持圆角浮起，
     /// 连体标签排在卡片上方，胶囊标签与单文档面包屑嵌在卡片第一行；两侧都收起时平滑贴满窗口。
     fn place_writing_card(&mut self, left_shown: f32, right_shown: f32) {
@@ -409,17 +419,11 @@ impl App {
         let outer_tabs = (tabbed && style == plinth_config::TabStyle::Joined) || force_outer_bar;
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
-        let l = &mut self.layout;
         let ls = left_shown.clamp(0.0, 1.0);
         let rs = right_shown.clamp(0.0, 1.0);
         let shell = ls.max(rs);
-        let surface = match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => {
-                WritingSurface::at(&self.theme.active.layout, shell)
-            }
-            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
-            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), shell),
-        };
+        let surface = self.writing_surface(shell);
+        let l = &mut self.layout;
         let [inset_t, inset_r, inset_b, inset_l] = surface.insets;
         let mut x = l.top_bar.x + (surface.gap * ls + inset_l * (1.0 - ls)).round();
         if outer_chrome {

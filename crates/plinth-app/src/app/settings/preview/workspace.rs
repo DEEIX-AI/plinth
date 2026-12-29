@@ -8,6 +8,7 @@ pub(crate) enum WorkspaceSample {
     Menu,
     Tabs,
     Layout,
+    Surfaces,
     Filter {
         visible: [bool; 4],
         supported_only: bool,
@@ -22,6 +23,7 @@ impl WorkspaceSample {
         match setting {
             Setting::TreeMenuStyle => Self::Menu,
             Setting::TabBarMode => Self::Tabs,
+            Setting::WorkspaceStyle => Self::Surfaces,
             Setting::LayoutPreset => Self::Layout,
             Setting::FilesExclude => {
                 // “全部”暂不应用规则，演示用标明的“自定义”模式展示通配符的作用。
@@ -43,6 +45,7 @@ impl WorkspaceSample {
         match self {
             Self::Filter { .. } => &[0, 430, 570, 710, 850, 990, 1530],
             Self::Menu => &[0, 640, 1410, 2040],
+            Self::Surfaces => &[0],
             Self::Tabs => &[0, 980, 2450],
             _ => &[0, 960],
         }

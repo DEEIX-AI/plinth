@@ -95,11 +95,12 @@ fn editor_and_chrome_tooltip<'a>(
             (rect, label.to_owned())
         }
         Hover::Editor(EditorHover::Gutter) => gutter_fold_tooltip(app)?,
+        Hover::Sidebar(SidebarHover::PluginPanel(hit @ crate::app::hits::PanelHit::More)) => (
+            app.hits.panel.rows.rect_of(&hit)?,
+            t!("workspace-tip-more").to_owned(),
+        ),
         Hover::Sidebar(SidebarHover::PluginPanel(hit @ crate::app::hits::PanelHit::Tool(tool))) => {
-            (
-                app.hits.panel.rows.rect_of(&hit)?,
-                crate::view::workspace::right_sidebar::tools::title(tool),
-            )
+            (app.hits.panel.rows.rect_of(&hit)?, tool.title().to_owned())
         }
         Hover::Sidebar(SidebarHover::TreeTool(tool)) => {
             let button = app

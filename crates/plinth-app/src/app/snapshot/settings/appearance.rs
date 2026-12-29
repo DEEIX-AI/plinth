@@ -325,6 +325,68 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
     }
 }
 
+#[test]
+fn workspace_style_menu_preserves_visibility_and_recognizes_manual_edits() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use plinth_config::{
+        LayoutPreset,
+        SurfaceStyle::{Card, Flat},
+        TabBarMode,
+        TabStyle::Joined,
+    };
+    let mut app = blank_app(false);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(625., 618., SCALE);
+    app.config.ui_layout_preset = Some(LayoutPreset::Minimal);
+    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
+    app.relayout();
+    app.open_settings_page(Some(SettingsPage::Interface));
+    let before = app.config.clone();
+    let visible = |app: &App| (app.panels.sidebar.visible, app.panels.right_sidebar.visible);
+    let initial = visible(&app);
+    let layout = app.settings_layout();
+    app.settings.scroll =
+        (layout.row(Setting::WorkspaceStyle).unwrap().row.y - layout.body.y - 42.)
+            .clamp(0., layout.max_scroll());
+    let open = |app: &mut App| {
+        paint(app);
+        click_part(app, SettingsPart::Action(Setting::WorkspaceStyle));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(&MenuTarget::WorkspaceStyle)
+        );
+    };
+    open(&mut app);
+    assert!(app.menu_checked(MenuCommand::WorkspaceStyle(0)));
+    shoot(&mut app, "workspace-styles-menu");
+    app.run_menu_command(MenuCommand::WorkspaceStyle(5));
+    assert_eq!(app.config.ui_tab_style, Some(Joined));
+    assert_eq!(app.config.ui_editor_surface, Some(Card));
+    assert_eq!(app.config.ui_sidebar_surface, Some(Flat));
+    assert_eq!(app.config.ui_right_sidebar_surface, Some(Flat));
+    assert_eq!(app.workspace_style_index(), Some(5));
+    assert_eq!(visible(&app), initial);
+    assert_eq!(app.config.ui_layout_preset, before.ui_layout_preset);
+    assert_eq!(app.config.ui_tab_bar_mode, before.ui_tab_bar_mode);
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::RightSidebarSurface, 2),
+    );
+    assert_eq!(app.workspace_style_index(), None);
+    assert_eq!(app.config.ui_sidebar_surface, Some(Flat));
+    assert_eq!(app.config.ui_right_sidebar_surface, Some(Card));
+    shoot(&mut app, "workspace-styles-custom");
+    open(&mut app);
+    app.run_menu_command(MenuCommand::WorkspaceStyle(0));
+    assert_eq!(app.workspace_style_index(), Some(0));
+    assert_eq!(app.config, before);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
@@ -336,6 +398,10 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
         (layout.row(Setting::EditorSurface).unwrap().row.y - layout.body.y - 72.0)
             .clamp(0.0, layout.max_scroll());
     paint_once(settings);
+    click_part(
+        settings,
+        SettingsPart::Segment(Setting::RightSidebarSurface, 1),
+    );
     click_part(settings, SettingsPart::Segment(Setting::EditorSurface, 1));
     click_part(settings, SettingsPart::Segment(Setting::SidebarSurface, 2));
     shoot(settings, "settings-surfaces");
@@ -343,6 +409,7 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
     for config in [&plinth.app(main).config, &Config::load_from(&path).0] {
         assert_eq!(config.ui_editor_surface, Some(Flat));
         assert_eq!(config.ui_sidebar_surface, Some(Card));
+        assert_eq!(config.ui_right_sidebar_surface, Some(Flat));
     }
 }
 

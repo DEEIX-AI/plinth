@@ -348,7 +348,13 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "sidebarSurface",
                     Some(SurfaceStyle::Theme.name()),
                     enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
-                    "Sidebar surface in the writing workspace. 侧栏外观。",
+                    "Docked left sidebar surface. 固定左栏外观。",
+                ),
+                e(
+                    "rightSidebarSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Docked right sidebar surface. 固定右栏外观。",
                 ),
                 e(
                     "tabBarMode",

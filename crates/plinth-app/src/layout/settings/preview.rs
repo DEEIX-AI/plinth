@@ -62,9 +62,11 @@ impl Setting {
                 Clipboard(t!("settings-demo-clipboard"))
             }
             Self::MarkdownLinkClick => Link,
-            Self::FilesExclude | Self::TreeMenuStyle | Self::LayoutPreset | Self::TabBarMode => {
-                Workspace
-            }
+            Self::FilesExclude
+            | Self::TreeMenuStyle
+            | Self::WorkspaceStyle
+            | Self::LayoutPreset
+            | Self::TabBarMode => Workspace,
             Self::FirstLineIndent => Typography(t!("settings-demo-page")),
             Self::DiffInline => Diff,
             Self::LineNumbers => LineNumbers,
@@ -186,7 +188,7 @@ impl SettingsLayout {
             Setting::MarkdownBulletMarker => 104.0,
             Setting::CompactFolders | Setting::MarkdownDropFileAction => 138.0,
             Setting::AutoUpdateLinksOnRename => 124.0,
-            Setting::LayoutPreset => 168.0,
+            Setting::WorkspaceStyle | Setting::LayoutPreset => 168.0,
             Setting::TabBarMode => 144.0,
             Setting::FilesExclude | Setting::TreeMenuStyle => 178.0,
             Setting::FirstLineIndent => 154.0,

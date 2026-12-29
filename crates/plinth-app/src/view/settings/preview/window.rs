@@ -3,6 +3,104 @@ use super::*;
 use crate::icons::UiIcon;
 use plinth_config::{LayoutPreset, TabBarMode, TabStyle};
 
+/// Show the saved geometry even if one or both docks are currently closed.
+pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    let p = &app.palette;
+    let cfg = &app.config;
+    let side = (area.w * 0.24).round();
+    let joined = app.effective_tab_style() == TabStyle::Joined;
+    let layout = &app.theme.active.layout;
+    let outer = joined
+        || app.window.controls
+        || layout.tabs_inside == Some(false)
+        || p.window_frame == plinth_theme::WindowFrame::Classic;
+    let paper = app.writing_surface(1.);
+    frame.rounded(area, p.secondary_bg(), 8.);
+    for (i, (x, w)) in [
+        (area.x, side),
+        (area.x + side, area.w - 2. * side),
+        (area.right() - side, side),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let editor = i == 1;
+        let style = if i == 0 {
+            cfg.ui_sidebar_surface
+        } else {
+            cfg.ui_right_sidebar_surface
+        };
+        let inset = if editor {
+            paper.radius > 0. || paper.insets.iter().any(|&v| v > 0.)
+        } else {
+            app.sidebar_metrics(style).is_some()
+        };
+        let gap = if inset { 4. } else { 0. };
+        let top = if outer { 24. } else { gap };
+        let panel = Rect::new(x + gap, area.y + top, w - 2. * gap, area.h - top - gap);
+        let bg = if editor { p.editor_bg } else { p.sidebar_bg };
+        let radius = if inset { 6. } else { 0. };
+        frame.rect_clipped(panel, p.text.alpha(0.16), radius, area);
+        frame.rect_clipped(panel.inset(1., 1.), bg, (radius - 1.).max(0.), area);
+        if editor {
+            let tab = Rect::new(
+                panel.x + 6.,
+                area.y + 7.,
+                panel.w * 0.44,
+                if joined { 19. } else { 14. },
+            );
+            if joined {
+                crate::view::workspace::top_bar::draw_connected_tab_fill(
+                    frame,
+                    tab,
+                    bg,
+                    p.chrome_border(),
+                    area,
+                    area,
+                    5.,
+                );
+            } else {
+                frame.rect_clipped(tab, p.text.alpha(0.12), 7., area);
+            }
+            frame.rect_clipped(
+                tab.inset(7., (tab.h - 3.) / 2.),
+                p.text.alpha(0.64),
+                1.5,
+                area,
+            );
+        } else {
+            for j in 0..3 {
+                frame.rect_clipped(
+                    Rect::new(panel.x + 8. + j as f32 * 11., area.y + 12., 5., 5.),
+                    p.text_muted,
+                    2.,
+                    area,
+                );
+            }
+        }
+        for j in 0..5 {
+            let y = area.y + 36. + j as f32 * 17.;
+            let x = panel.x + 8. + if i == 2 && j > 0 { 6. } else { 0. };
+            if !editor && j == 1 {
+                frame.rect_clipped(
+                    Rect::new(panel.x + 4., y - 5., panel.w - 8., 14.),
+                    p.text.alpha(0.1),
+                    3.,
+                    panel,
+                );
+            }
+            let width = (panel.right() - x - 7.) * [0.75, 0.92, 0.68, 1., 0.5][j];
+            let title = editor && j == 0;
+            frame.rect_clipped(
+                Rect::new(x, y, width, if title { 7. } else { 4. }),
+                p.text.alpha(if title { 0.72 } else { 0.28 }),
+                2.,
+                panel,
+            );
+        }
+    }
+}
+
 pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
     let second = m.slide(1) - m.slide(2);
     let tabs = if app.effective_tab_bar_mode() == TabBarMode::Always {

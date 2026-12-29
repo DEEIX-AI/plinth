@@ -42,11 +42,11 @@ impl App {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
-            Setting::EditorSurface | Setting::SidebarSurface => {
-                let value = if setting == Setting::EditorSurface {
-                    self.config.ui_editor_surface
-                } else {
-                    self.config.ui_sidebar_surface
+            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
+                let value = match setting {
+                    Setting::EditorSurface => self.config.ui_editor_surface,
+                    Setting::RightSidebarSurface => self.config.ui_right_sidebar_surface,
+                    _ => self.config.ui_sidebar_surface,
                 };
                 plinth_config::SurfaceStyle::ALL
                     .iter()
@@ -266,13 +266,15 @@ impl App {
                     self.set_tab_bar_mode(choice);
                 }
             }
-            Setting::EditorSurface | Setting::SidebarSurface => {
+            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
                 if let Some(&style) = plinth_config::SurfaceStyle::ALL.get(index) {
                     let value = (style != plinth_config::SurfaceStyle::Theme).then_some(style);
-                    if setting == Setting::EditorSurface {
-                        self.config.ui_editor_surface = value;
-                    } else {
-                        self.config.ui_sidebar_surface = value;
+                    match setting {
+                        Setting::EditorSurface => self.config.ui_editor_surface = value,
+                        Setting::RightSidebarSurface => {
+                            self.config.ui_right_sidebar_surface = value
+                        }
+                        _ => self.config.ui_sidebar_surface = value,
                     }
                     self.save_config();
                     self.relayout();

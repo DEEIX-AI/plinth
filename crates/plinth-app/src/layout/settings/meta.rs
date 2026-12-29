@@ -33,6 +33,8 @@ impl Setting {
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
             Setting::EditorSurface => t!("settings-editor-surface"),
+            Setting::WorkspaceStyle => t!("settings-workspace-style"),
+            Setting::RightSidebarSurface => t!("settings-right-sidebar-surface"),
             Setting::SidebarSurface => t!("settings-sidebar-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::IconStyle => t!("settings-icon-style"),
@@ -345,6 +347,8 @@ impl Setting {
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::EditorSurface => Some(t!("settings-editor-surface-desc")),
+            Setting::WorkspaceStyle => Some(t!("settings-workspace-style-desc")),
+            Setting::RightSidebarSurface => Some(t!("settings-right-sidebar-surface-desc")),
             Setting::SidebarSurface => Some(t!("settings-sidebar-surface-desc")),
             Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::IconStyle => Some(t!("settings-icon-style-desc")),
@@ -594,6 +598,7 @@ impl Setting {
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::EditorSurface
+            | Setting::RightSidebarSurface
             | Setting::SidebarSurface
             | Setting::TabStyle
             | Setting::IconStyle
@@ -753,6 +758,7 @@ impl Setting {
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
+            | Setting::WorkspaceStyle
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
             | Setting::Language

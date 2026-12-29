@@ -510,7 +510,16 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.begin_scrollbars();
 
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-        draw_sidebar_card_surface(app, frame, layout);
+        if let Some((side, radius)) = app.sidebar_card() {
+            draw_sidebar_card_surface(
+                app,
+                frame,
+                layout.sidebar,
+                side,
+                radius,
+                app.config.ui_sidebar_surface,
+            );
+        }
         if sidebar_backdrop_translucent(app) {
             frame.with_translucent(|frame| draw_sidebar(app, frame));
         } else {
@@ -790,88 +799,101 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
     }
 }
 
-fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
+fn sidebar_outer_bg(app: &App, dock: Rect, style: Option<plinth_config::SurfaceStyle>) -> Color {
     let p = &app.palette;
-    if let Some((side, radius)) = app.sidebar_card() {
-        let has_backdrop =
-            app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
-        let shell_bg = workspace_sidebar_bg(app);
-        let use_editor_outer = app.config.ui_sidebar_surface
-            == Some(plinth_config::SurfaceStyle::Card)
-            || (app.layout.card_radius <= 0.25
-                && app.layout.card.x <= app.layout.sidebar.right() + 0.5
-                && p.sidebar_border_width <= 0.0
-                && p.sidebar_shadow.is_none());
-        let outer_bg = if use_editor_outer {
-            p.editor_bg
-        } else {
-            shell_bg
-        };
-        if !has_backdrop && outer_bg != shell_bg {
-            frame.rect(layout.sidebar, outer_bg);
-        }
-        let shadow_preset = p.sidebar_shadow.or_else(|| {
-            (app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card))
-                .then_some(plinth_theme::CardShadow::Subtle)
-        });
-        match shadow_preset {
-            Some(preset @ plinth_theme::CardShadow::Custom(_)) => {
-                let shadows = floating_card_shadows(p.dark, 1.0, preset);
-                frame.rounded(side, p.sidebar_bg, radius);
-                frame.within(layout.window, |f| {
-                    if let Some(gradient) = app.theme_variant().backdrop {
-                        let win = app.layout.window;
-                        let mid_x = (win.w * 0.5).floor();
-                        let mid_y = (win.h * 0.5).floor();
-                        for (x, w, cx) in
-                            [(0.0, mid_x, side.x), (mid_x, win.w - mid_x, side.right())]
+    let shell_bg = workspace_sidebar_bg(app);
+    let use_editor_outer = style == Some(plinth_config::SurfaceStyle::Card)
+        || (app.layout.card_radius <= 0.25
+            && (app.layout.card.x - dock.right())
+                .abs()
+                .min((dock.x - app.layout.card.right()).abs())
+                <= 0.5
+            && p.sidebar_border_width <= 0.0
+            && p.sidebar_shadow.is_none());
+    if use_editor_outer {
+        p.editor_bg
+    } else {
+        shell_bg
+    }
+}
+
+fn draw_sidebar_card_surface(
+    app: &App,
+    frame: &mut Frame<'_>,
+    dock: Rect,
+    side: Rect,
+    radius: f32,
+    style: Option<plinth_config::SurfaceStyle>,
+) {
+    let layout = app.layout;
+    let p = &app.palette;
+    let has_backdrop =
+        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
+    let shell_bg = workspace_sidebar_bg(app);
+    let outer_bg = sidebar_outer_bg(app, dock, style);
+    if !has_backdrop && outer_bg != shell_bg {
+        frame.rect(dock, outer_bg);
+    }
+    let shadow_preset = p.sidebar_shadow.or_else(|| {
+        (style == Some(plinth_config::SurfaceStyle::Card))
+            .then_some(plinth_theme::CardShadow::Subtle)
+    });
+    match shadow_preset {
+        Some(preset @ plinth_theme::CardShadow::Custom(_)) => {
+            let shadows = floating_card_shadows(p.dark, 1.0, preset);
+            frame.rounded(side, p.sidebar_bg, radius);
+            frame.within(layout.window, |f| {
+                if let Some(gradient) = app.theme_variant().backdrop {
+                    let win = app.layout.window;
+                    // Each dock has four corners, even when it lies entirely on one side of the window.
+                    let mid_x = (side.x + side.w * 0.5).floor().clamp(0., win.w);
+                    let mid_y = (side.y + side.h * 0.5).floor().clamp(0., win.h);
+                    for (x, w, cx) in [(0.0, mid_x, side.x), (mid_x, win.w - mid_x, side.right())] {
+                        for (y, h, cy) in
+                            [(0.0, mid_y, side.y), (mid_y, win.h - mid_y, side.bottom())]
                         {
-                            for (y, h, cy) in
-                                [(0.0, mid_y, side.y), (mid_y, win.h - mid_y, side.bottom())]
-                            {
-                                let color = backdrop::corner(gradient, win, cx, cy);
-                                f.within(Rect::new(x, y, w, h), |qf| {
-                                    qf.finish_card(side, radius, color, None, &shadows);
-                                });
-                            }
+                            let color = backdrop::corner(gradient, win, cx, cy);
+                            f.within(Rect::new(x, y, w, h), |qf| {
+                                qf.finish_card(side, radius, color, None, &shadows);
+                            });
                         }
-                    } else {
-                        f.finish_card(side, radius, outer_bg, None, &shadows);
                     }
-                });
-            }
-            Some(plinth_theme::CardShadow::Subtle) => {
-                let covered = frame.covered(side, radius);
-                let mut spec = p.shadow_spec(ShadowLevel::Edge);
-                spec.offset_y = 1.0;
-                spec.color = p.shadow.alpha(0.10);
-                paint_shadow(frame, side, radius, spec, Some(covered));
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
-            Some(plinth_theme::CardShadow::Elevated) => {
-                let covered = frame.covered(side, radius);
-                frame.shadow(side, radius, 12.0, 2.0, p.shadow.alpha(0.18), Some(covered));
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
-            Some(plinth_theme::CardShadow::None) | None => {
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
+                } else {
+                    f.finish_card(side, radius, outer_bg, None, &shadows);
+                }
+            });
         }
-        if p.sidebar_border_width > 0.0 {
-            draw_styled_rect_outline(
-                frame,
-                layout.window,
-                side,
-                radius,
-                RectOutlineStyle {
-                    border: p.floating_card_border(),
-                    stroke_w: p.sidebar_border_width,
-                    style: p.surface_border_style,
-                    bevel_light: p.bevel_light,
-                    bevel_dark: p.bevel_dark,
-                },
-            );
+        Some(plinth_theme::CardShadow::Subtle) => {
+            let covered = frame.covered(side, radius);
+            let mut spec = p.shadow_spec(ShadowLevel::Edge);
+            spec.offset_y = 1.0;
+            spec.color = p.shadow.alpha(0.10);
+            paint_shadow(frame, side, radius, spec, Some(covered));
+            frame.rounded(side, p.sidebar_bg, radius);
         }
+        Some(plinth_theme::CardShadow::Elevated) => {
+            let covered = frame.covered(side, radius);
+            frame.shadow(side, radius, 12.0, 2.0, p.shadow.alpha(0.18), Some(covered));
+            frame.rounded(side, p.sidebar_bg, radius);
+        }
+        Some(plinth_theme::CardShadow::None) | None => {
+            frame.rounded(side, p.sidebar_bg, radius);
+        }
+    }
+    if p.sidebar_border_width > 0.0 {
+        draw_styled_rect_outline(
+            frame,
+            layout.window,
+            side,
+            radius,
+            RectOutlineStyle {
+                border: p.floating_card_border(),
+                stroke_w: p.sidebar_border_width,
+                style: p.surface_border_style,
+                bevel_light: p.bevel_light,
+                bevel_dark: p.bevel_dark,
+            },
+        );
     }
 }
 

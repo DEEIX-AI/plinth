@@ -1630,6 +1630,7 @@ impl App {
             }
             MenuCommand::ImageHost(i) => self.host_menu().0 == i,
             MenuCommand::FileIconTheme(i) => self.file_icon_choice() == i,
+            MenuCommand::WorkspaceStyle(i) => self.workspace_style_index() == Some(i),
             MenuCommand::FileTreeSortOrder(i) => {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
             }

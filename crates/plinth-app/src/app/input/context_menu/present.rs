@@ -425,6 +425,9 @@ impl App {
                 self.extend_file_icon_theme_desktop(&mut entries);
                 entries
             }
+            MenuTarget::WorkspaceStyle => crate::app::settings::workspace_style::indices()
+                .map(|i| MenuEntry::Item(MenuCommand::WorkspaceStyle(i), true))
+                .collect(),
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
@@ -845,6 +848,19 @@ impl App {
                 },
                 self.panels.global.replace_open,
             ),
+            MenuTarget::SidebarTools => self
+                .sidebar_tools()
+                .iter()
+                .copied()
+                .filter(|&tool| {
+                    self.hits
+                        .panel
+                        .rows
+                        .rect_of(&crate::app::hits::PanelHit::Tool(tool))
+                        .is_none()
+                })
+                .map(|tool| MenuEntry::Item(MenuCommand::SidebarTool(tool), true))
+                .collect(),
             MenuTarget::TreeTools => self.tree_tools_menu(),
             MenuTarget::SidebarNew => {
                 let has_workspace = self.sidebar_root().or_else(|| self.editor.root()).is_some();
@@ -938,6 +954,7 @@ impl App {
             }
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
+            MenuTarget::WorkspaceStyle => Some(Setting::WorkspaceStyle),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
@@ -1005,6 +1022,7 @@ impl App {
                 | MenuTarget::ImageHosts
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
+                | MenuTarget::WorkspaceStyle
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode

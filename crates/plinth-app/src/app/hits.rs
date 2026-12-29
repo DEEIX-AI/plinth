@@ -111,6 +111,7 @@ pub(crate) enum SidebarHeaderHit {
 /// 右栏标题切换器与本帧可见的面板或模板。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelHit {
+    More,
     Tool(workspace::right_sidebar::tools::Tool),
     Item(usize),
     Fold(usize),

@@ -1424,6 +1424,16 @@
           "description": "Drag to reorder. 拖拽排序。",
           "type": "boolean"
         },
+        "rightSidebarSurface": {
+          "default": "theme",
+          "description": "Docked right sidebar surface. 固定右栏外观。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
+          ],
+          "type": "string"
+        },
         "scrollBounce": {
           "default": false,
           "description": "Scroll bounce. 滚动回弹。",
@@ -1450,7 +1460,7 @@
         },
         "sidebarSurface": {
           "default": "theme",
-          "description": "Sidebar surface in the writing workspace. 侧栏外观。",
+          "description": "Docked left sidebar surface. 固定左栏外观。",
           "enum": [
             "theme",
             "flat",

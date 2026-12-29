@@ -92,7 +92,8 @@ impl App {
     pub(in crate::app) fn click_plugin_panel(&mut self, hit: PanelHit) {
         if matches!(
             hit,
-            PanelHit::Tool(_)
+            PanelHit::More
+                | PanelHit::Tool(_)
                 | PanelHit::Item(_)
                 | PanelHit::Fold(_)
                 | PanelHit::Sort

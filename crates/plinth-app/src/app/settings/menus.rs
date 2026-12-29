@@ -45,6 +45,7 @@ impl App {
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
             Setting::FirstLineIndent => *target == MenuTarget::FirstLineIndent,
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
+            Setting::WorkspaceStyle => *target == MenuTarget::WorkspaceStyle,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => {
@@ -202,13 +203,19 @@ impl App {
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())
             }
+            Setting::WorkspaceStyle => self.workspace_style_index().map_or_else(
+                || plinth_i18n::t!("settings-workspace-custom"),
+                workspace_style::label,
+            ),
             Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
-            Setting::EditorSurface | Setting::SidebarSurface => setting
-                .segmented_labels()
-                .and_then(|labels| labels.get(self.segmented_index(setting)))
-                .map_or("", |label| label()),
+            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
+                setting
+                    .segmented_labels()
+                    .and_then(|labels| labels.get(self.segmented_index(setting)))
+                    .map_or("", |label| label())
+            }
             Setting::TabStyle => tab_style_label(self.effective_tab_style()),
             Setting::IconStyle => icon_style_label(self.effective_icon_style()),
             Setting::FileIconThemes => {

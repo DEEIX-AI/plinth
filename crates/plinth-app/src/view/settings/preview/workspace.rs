@@ -20,6 +20,7 @@ pub(super) fn draw(
             supported_only,
         } => filter(app, frame, area, m, visible, *supported_only),
         WorkspaceSample::Tabs => window::tabs(app, frame, area, m),
+        WorkspaceSample::Surfaces => window::surfaces(app, frame, area),
         WorkspaceSample::Layout => window::layout(app, frame, area, m),
     });
 }

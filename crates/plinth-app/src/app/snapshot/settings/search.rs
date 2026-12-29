@@ -795,6 +795,23 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
     };
     plinth_i18n::set_locale(locale);
 
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        let mut app = blank_app(false);
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(625., 618., SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Interface));
+        app.set_workspace_style(5);
+        let layout = app.settings_layout();
+        app.settings.scroll =
+            (layout.row(Setting::WorkspaceStyle).unwrap().row.y - layout.body.y - 42.)
+                .clamp(0., layout.max_scroll());
+        shoot(&mut app, &format!("workspace-styles-{ltag}"));
+    }
     let mut violations: Vec<String> = Vec::new();
 
     let check_layout = |app: &App, ctx: &str, out: &mut Vec<String>| {
