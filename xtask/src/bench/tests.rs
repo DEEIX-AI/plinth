@@ -1,4 +1,4 @@
-//! 基准输出的解析测试：`footprint` 的单位换算与 `PLINTH` 字段的提取。
+//! 基准采样、门禁判定和历史记录的回归测试。
 
 use super::*;
 
@@ -62,7 +62,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
         ],
     };
 
-    let line = baseline.to_json_line();
+    let line = baseline.to_json_line().unwrap();
     let decoded = BenchRecord::from_json_line(&line).expect("JSONL 行应可无损解析");
     assert_eq!(decoded, baseline);
 
@@ -167,6 +167,79 @@ fn writing_gate_distinguishes_hard_limits_regressions_and_stress() {
 }
 
 #[test]
+fn stress_archive_keeps_the_whole_run_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bench.jsonl");
+    let base = writing_record("base", 150.0, 2.0, 160.0);
+    for (startup, typing, expected) in
+        [(200.0, 2.0, true), (200.1, 2.0, false), (165.0, 2.4, false)]
+    {
+        let mut record = writing_record("candidate", startup, typing, startup + 100.0);
+        record.all_passed = passed(&record.metrics, &compare_records(&base, &record));
+        assert_eq!(record.all_passed, expected);
+        let stress_path = append_run(&path, &record).unwrap();
+        assert_eq!(stress_path, dir.path().join("bench.stress.jsonl"));
+        let full = read_latest(&path, false).unwrap().unwrap();
+        let stress = read_latest(&stress_path, false).unwrap().unwrap();
+        assert_eq!(full, record);
+        assert_eq!(stress.all_passed, full.all_passed);
+        assert_eq!(stress.metrics, record.metrics[2..]);
+    }
+}
+
+#[test]
+fn replaying_history_preserves_budget_and_regression_boundaries() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bench.jsonl");
+    let baseline = writing_record("base", 150.0, 2.0, 160.0);
+    for (startup, typing) in [(200.0001, 2.0), (180.0, 2.3001)] {
+        let mut record = writing_record("candidate", startup, typing, 160.0);
+        record.metrics[0].budget = Some(200.00005);
+        record.all_passed = passed(&record.metrics, &compare_records(&baseline, &record));
+        assert!(!record.all_passed);
+        append_history(&path, &record).unwrap();
+        let saved = read_latest(&path, false).unwrap().unwrap();
+        assert_eq!(
+            passed(&saved.metrics, &compare_records(&baseline, &saved)),
+            saved.all_passed
+        );
+        assert_eq!(saved, record);
+    }
+}
+
+#[test]
+fn invalid_history_cannot_replace_a_valid_baseline() {
+    use std::io::Write as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bench.jsonl");
+    let mut base = writing_record("base", 150.0, 2.0, 160.0);
+    base.all_passed = true;
+    append_history(&path, &base).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let mut invalid = base.clone();
+    invalid.metrics[0].value = f64::NAN;
+    assert!(append_history(&path, &invalid).is_err());
+    invalid.metrics[0].value = 100.0;
+    invalid.metrics[0].budget = Some(f64::INFINITY);
+    assert!(append_history(&path, &invalid).is_err());
+    invalid.metrics[0].budget = None;
+    assert!(append_history(&path, &invalid).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(&invalid).unwrap()).unwrap();
+    invalid.metrics.clear();
+    writeln!(file, "{}", serde_json::to_string(&invalid).unwrap()).unwrap();
+    writeln!(file, "{{").unwrap();
+    assert_eq!(read_latest(&path, true).unwrap(), Some(base.clone()));
+    assert_eq!(read_latest(&path, false).unwrap(), Some(base));
+}
+
+#[test]
 fn older_records_compare_by_unit_and_current_tier() {
     let old = BenchRecord::from_json_line(r#"{"commit":"old","timestamp_s":1,"all_passed":false,"metrics":[{"key":"startup_huge_rs_ms","value":160.0,"unit":"ms","budget":200.0}]}"#).unwrap();
     let next = writing_record("new", 140.0, 2.0, 211.572);
@@ -175,7 +248,7 @@ fn older_records_compare_by_unit_and_current_tier() {
     assert_eq!(diffs[0].tier, Tier::P2);
     assert!(passed(&next.metrics, &diffs));
     assert_eq!(
-        BenchRecord::from_json_line(&next.to_json_line()),
+        BenchRecord::from_json_line(&next.to_json_line().unwrap()),
         Some(next)
     );
 }

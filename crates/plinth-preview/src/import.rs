@@ -66,9 +66,9 @@ pub struct ImportOptions {
     pub source: ImportSource,
     /// 输出目录中用于存放本地图片资源的相对目录名（如 `"assets"`）。
     pub assets_dir: String,
-    /// 为 `true` 时下载文档中的 `http(s)` 外链图片到本地资源目录。
+    /// 仅在启用此项且调用方提供下载器时，才尝试将网络图片保存到本地资源目录。
     pub localize_images: bool,
-    /// 为 `true` 时将 Obsidian `![[image]]` 等双链图片嵌入转为标准相对路径。
+    /// 将 `![[image]]` 等双链图片嵌入转为标准相对路径。
     pub normalize_wikilinks: bool,
 }
 

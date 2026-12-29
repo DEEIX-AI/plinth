@@ -264,3 +264,46 @@ fn script_commands_find_the_checkout_and_preserve_arguments_and_status() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing tag"));
     assert_eq!(run(&["markdown", "--unknown"]).status.code(), Some(2));
 }
+
+#[test]
+fn maintenance_help_lists_supported_commands_and_options() {
+    let root = tempfile::tempdir().unwrap();
+    let cli = |arg: &str| isolated_xtask(root.path()).arg(arg).output().unwrap();
+    let help = cli("--help");
+    assert!(help.status.success());
+    assert!(help.stderr.is_empty());
+    let text = String::from_utf8(help.stdout).unwrap();
+    for (name, option) in [
+        ("verify-updates", "--bundle"),
+        ("verify-updates", "--platform"),
+        ("macos-icon", ".icns"),
+        ("theme-preview", "--scale"),
+        ("markdown", "--quick"),
+        ("bench", "--compare"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.trim_start().starts_with(name) && line.contains(option)),
+            "{name} {option}"
+        );
+    }
+    let unknown = cli("missing-task");
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+    assert!(String::from_utf8(unknown.stderr).unwrap().contains(&text));
+}
+
+#[test]
+fn icon_help_does_not_create_output() {
+    let root = tempfile::tempdir().unwrap();
+    for (command, flag) in [("icons", "--help"), ("macos-icon", "-h")] {
+        let output = isolated_xtask(root.path())
+            .current_dir(root.path())
+            .args([command, flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8(output.stdout).unwrap().contains(command));
+        assert!(!root.path().join(flag).exists());
+    }
+}

@@ -1271,9 +1271,7 @@ impl App {
         }
     }
 
-    /// 保存有路径的文档 `id`。
-    ///
-    /// 不检查磁盘冲突，调用方已确认可以覆盖。
+    /// 显式保存已有路径的文档。写入前仍会复核磁盘冲突。
     pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
         self.write_document_with(id, None, false, SaveMode::Background);
     }
@@ -1457,15 +1455,14 @@ impl App {
         true
     }
 
-    /// 返回是否保存成功：保存标签 `id`（给出 `to` 时另存为到该路径），并在状态栏提示结果。
+    /// 同步保存文档 `id`，返回是否写入成功。给出 `to` 时另存为到该路径。
     ///
-    /// 另存为会产生新文件，文件树和 `⌘P` 的文件表随之更新。
+    /// 另存为成功后刷新文件树和快速打开面板的文件表。
     pub(in crate::app) fn save_document(&mut self, id: DocumentId, to: Option<PathBuf>) -> bool {
         self.write_document(id, to, false)
     }
 
-    /// 返回是否保存成功；行为与 [`App::save_document`] 相同，但 `quiet` 为 `true` 时保存成功
-    /// 不提示。
+    /// 同步写入，返回是否成功。`quiet` 沿用 [`App::write_document_with`] 的自动保存语义。
     pub(in crate::app) fn write_document(
         &mut self,
         id: DocumentId,
@@ -1475,8 +1472,11 @@ impl App {
         self.write_document_with(id, to, quiet, SaveMode::Sync)
     }
 
-    /// 同步写入返回是否成功。仅 ⌘S 和自动保存允许后台写出，此时返回是否已受理，
-    /// 实际结果由 `background_save.rs` 处理。关闭和提交前必须等写完。
+    /// `quiet` 为真时按自动保存处理。排队时记录稿件版本，遇到冲突不切换标签，
+    /// 清理行尾空白时跳过光标或选区所在行，限制历史快照频率，省略常规成功提示。
+    ///
+    /// 同步写入返回是否成功。允许后台写入时，`true` 也可能表示请求已排队或任务已启动。
+    /// 需要确认写入结果的调用方应使用同步保存。
     pub(in crate::app) fn write_document_with(
         &mut self,
         id: DocumentId,

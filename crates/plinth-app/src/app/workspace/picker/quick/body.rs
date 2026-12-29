@@ -1,4 +1,4 @@
-//! Filename results are available immediately. A single pending request owns its
+//! After filename filtering, a single pending request owns its
 //! reply channel, so a late completion can never deliver another query's rows.
 use super::grouped::Item;
 use super::names::{Evidence, Names};
@@ -18,7 +18,7 @@ struct Request {
     field: SearchField,
     kind: Option<SearchGroup>,
     folder: Option<String>,
-    modified_filter: Option<ModifiedFilter>,
+    modified_filter: Option<Modified>,
     filter: PickerFilter,
     recent: Vec<usize>,
     notes: Arc<NoteIndex>,
@@ -79,28 +79,13 @@ impl Request {
             && picker.search_field == self.field
             && picker.search_type == self.kind
             && picker.scope_folder() == self.folder.as_deref()
-            && picker.modified_filter == self.modified_filter
+            && picker.modified_filter == self.modified_filter.as_ref().map(|m| m.filter)
             && picker.filter == self.filter
             && picker.index.same_search_snapshot(files)
             && picker
                 .notebook_cache
                 .quick_index()
                 .is_some_and(|idx| Arc::ptr_eq(idx, &self.notes))
-    }
-
-    fn matches_modified(&self, path: &Path) -> bool {
-        let Some(filter) = self.modified_filter else {
-            return true;
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let cutoff = now.saturating_sub(filter.seconds());
-        plinth_backend::fs::metadata(path)
-            .ok()
-            .and_then(|m| m.modified)
-            .is_some_and(|stamp| stamp.secs >= 0 && stamp.secs as u64 >= cutoff)
     }
 
     fn recency(&self, id: usize) -> usize {
@@ -198,8 +183,11 @@ impl Request {
             let covered = ev.covered;
             if let Some(evidence) =
                 scorer.observe(i, note, covered, &mut reader, hits.len() < limit)
-                && self.matches_modified(&note.path)
                 && let Some(id) = scoped.or_else(|| files.position_of(&note.path))
+                && self
+                    .modified_filter
+                    .as_ref()
+                    .is_none_or(|m| m.matches(files, id))
             {
                 hits.push((id, i, ev, evidence));
             }
@@ -314,6 +302,13 @@ impl Matches {
             let Some(id) = id.or_else(|| files.position_of(&request.notes.notes[i].path)) else {
                 continue;
             };
+            if request
+                .modified_filter
+                .as_ref()
+                .is_some_and(|m| !m.matches(files, id))
+            {
+                continue;
+            }
             result.candidates.push(Candidate {
                 hit: QuickHit::File(id),
                 rank,
@@ -370,10 +365,13 @@ impl App {
                 .then(|| Instant::now() + delay);
     }
 
-    pub(super) fn refresh_grouped(&mut self, text: &str) {
+    pub(super) fn refresh_grouped(
+        &mut self,
+        text: &str,
+        mut search: Search,
+        candidates: Vec<Candidate>,
+    ) {
         let uses_notes = self.quick_uses_notes();
-        let mut search = Search::new(text);
-        let candidates = search.candidates(self);
         let rows = self.grouped_search(text, &mut search, &candidates, Vec::new());
         self.install_quick_rows(rows, text);
         // Install this query's filename hits before choosing first-page reads.
@@ -461,7 +459,7 @@ impl App {
             field: picker.search_field,
             kind: picker.search_type,
             folder: picker.scope_folder().map(str::to_owned),
-            modified_filter: picker.modified_filter,
+            modified_filter: picker.modified.clone(),
             filter: picker.filter,
             recent: Search::recent_indices(self),
             notes: Arc::clone(notes),
@@ -1103,7 +1101,12 @@ mod tests {
             ("图标", "Tahoe 的图标令人难评", vec![7, 8]),
         ] {
             let mut search = Search::new(text);
-            let mut names = search.candidates(&mut app);
+            let mut names = files::FileQuery::new(&app, text).ranked(
+                &mut app.overlays.picker.index,
+                &search.query,
+                &AtomicBool::new(false),
+            );
+            search.add_other(&app, &mut names);
             let p = &app.overlays.picker;
             let request = Arc::new(Request {
                 text: text.into(),

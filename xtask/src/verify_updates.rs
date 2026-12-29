@@ -62,6 +62,9 @@ impl Platform {
     }
 }
 
+pub(super) const ARGS: &str =
+    "--platform <linux-x64|linux-arm64|windows-x64|windows-arm64> --bundle <目录>";
+
 /// 解析 CLI 参数并校验指定平台的签名 appcast 与安装包。
 ///
 /// # Errors
@@ -84,10 +87,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             other => return Err(format!("verify-updates 不认识参数 {other}")),
         }
     }
-    let platform = platform.ok_or(
-        "verify-updates 需要 --platform <linux-x64|linux-arm64|windows-x64|windows-arm64>",
-    )?;
-    let bundle = bundle.ok_or("verify-updates 需要 --bundle <目录>")?;
+    let (Some(platform), Some(bundle)) = (platform, bundle) else {
+        return Err(format!("用法：cargo xtask verify-updates {ARGS}"));
+    };
     let encoded = std::env::var("PLINTH_UPDATE_PUBLIC_KEY")
         .map_err(|_| "未设置环境变量 PLINTH_UPDATE_PUBLIC_KEY".to_owned())?;
     verify_bundle(platform, &bundle, &encoded, plinth_version::VERSION)

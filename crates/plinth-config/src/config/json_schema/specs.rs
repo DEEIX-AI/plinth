@@ -44,7 +44,7 @@ fn s(key: &'static str, default: Option<&str>, description: &'static str) -> Spe
 fn n(
     key: &'static str,
     kind: ConfigValueKind,
-    default: Option<f64>,
+    default: Option<f32>,
     range: std::ops::RangeInclusive<f32>,
     description: &'static str,
 ) -> Spec {
@@ -52,9 +52,12 @@ fn n(
         key,
         kind,
         description,
-        default_value: default.map(Json::Number),
+        default_value: default.map(schema::decimal).map(Json::Number),
         enum_values: Vec::new(),
-        range: Some((f64::from(*range.start()), f64::from(*range.end()))),
+        range: Some((
+            schema::decimal(*range.start()),
+            schema::decimal(*range.end()),
+        )),
         deprecated: false,
     }
 }
@@ -151,21 +154,24 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     Config::TAB_WIDTH_RANGE,
                     "Tab display width in spaces (integer 1–16). 制表符显示宽度（空格数，整数 1–16）。",
                 ),
-                e(
-                    "autoSave",
-                    Some(AutoSave::AfterDelay.name()),
-                    enum_names(&AutoSave::ALL, AutoSave::name),
-                    "Save after 15 seconds of inactivity. The legacy onFocusChange mode also saves on focus loss. 停止输入 15 秒后保存，旧版失焦模式仍然生效。",
-                ),
+                Spec {
+                    kind: ConfigValueKind::StringWithBooleanAlias,
+                    ..e(
+                        "autoSave",
+                        Some(AutoSave::AfterDelay.name()),
+                        enum_names(&AutoSave::ALL, AutoSave::name),
+                        "Save after an idle period by default. Legacy true means onFocusChange and false means off. 默认停笔后保存。旧值 true 表示失焦保存，false 表示关闭。",
+                    )
+                },
                 b(
                     "saveOnSwitch",
-                    false,
-                    "Save when switching documents, independently of the idle timer. 切换文件时保存，独立于停笔计时。",
+                    None,
+                    "Save when switching documents. Defaults to on only in legacy onFocusChange mode. 切换文档时保存。未设置时仅旧版失焦保存模式开启。",
                 ),
                 b(
                     "hotExit",
                     true,
-                    "Preserve unsaved buffers across exit without prompting. 热退出：退出时保留未保存内容并在下次启动恢复。",
+                    "Skip the save prompt on quit only for drafts verified as recoverable. 热退出时仅对已确认可恢复的草稿跳过保存询问。",
                 ),
                 b(
                     "confirmClose",
@@ -174,14 +180,14 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "restoreFolder",
-                    true,
-                    "Legacy folder restoration flag (superseded by editor.startupBehavior). 旧版恢复上次目录开关。",
+                    None,
+                    "Legacy setting. If startupBehavior is unset, false shows the start page. 旧版开关。未设置 startupBehavior 时，false 表示显示开始页。",
                 ),
                 e(
                     "startupBehavior",
-                    Some(StartupBehavior::RestoreFilesAndFolders.name()),
+                    Some(StartupBehavior::default().name()),
                     enum_names(&StartupBehavior::ALL, StartupBehavior::name),
-                    "Choose the start page (new-file), restore folders or restore folders and files. 可显示开始页、恢复文件夹或恢复文件夹和文件。",
+                    "When launched without a path, show the start page (new-file), restore folders, or restore folders and files. 未指定路径时，显示开始页（new-file）、恢复文件夹或同时恢复文件和文件夹。",
                 ),
                 e(
                     "externalFileOpen",
@@ -201,8 +207,8 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "openFolderInNewWindow",
-                    false,
-                    "Open a second folder in a new window instead of replacing the current one. 打开新文件夹时在新窗口打开。",
+                    None,
+                    "Open another folder in a new window. If unset, ask which window to use. 在新窗口打开另一个文件夹。未设置时询问使用哪个窗口。",
                 ),
                 e(
                     "dropFolder",
@@ -217,8 +223,8 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 b(
                     "wordWrap",
-                    true,
-                    "Soft-wrap long lines to the editor viewport width. 自动换行显示长行。",
+                    None,
+                    "Wrap long lines to fit the editor. Defaults to on in source views and off in diffs. 长行按编辑区宽度折行显示。未设置时源码视图开启，差异视图关闭。",
                 ),
                 b(
                     "wholeLines",
@@ -738,7 +744,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 n(
                     "fontSize",
                     ConfigValueKind::Number,
-                    Some(f64::from(Config::MARKDOWN_FONT_SIZE)),
+                    Some(Config::MARKDOWN_FONT_SIZE),
                     Config::MARKDOWN_FONT_SIZE_RANGE,
                     "Custom Markdown body font size in logical px (12–28). Markdown 自定义正文字号（12–28）。",
                 ),
@@ -747,7 +753,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     ConfigValueKind::Number,
                     None,
                     Config::LINE_HEIGHT_RANGE,
-                    "Markdown body line-height multiplier (1.0–2.8). Markdown 正文行高倍数（1.0–2.8）。",
+                    "Markdown body line-height multiplier. Markdown 正文行高倍数。",
                 ),
                 n(
                     "contentWidth",
@@ -782,7 +788,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     ConfigValueKind::Number,
                     None,
                     Config::LETTER_SPACING_RANGE,
-                    "Extra letter spacing in em (-0.05–0.20). 正文附加字间距（em）。",
+                    "Extra letter spacing in em. 正文附加字间距（em）。",
                 ),
                 b(
                     "remoteImages",
@@ -804,12 +810,15 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     true,
                     "Enable writing shortcuts (headings, lists, links) in Markdown source mode. Markdown 源码模式也启用写作快捷键。",
                 ),
-                e(
-                    "focusMode",
-                    Some(FocusMode::Off.name()),
-                    enum_names(&FocusMode::ALL, FocusMode::name),
-                    "Focus mode scope: off, sentence, or paragraph. 写作专注模式：关闭、高亮当前句、高亮当前段。",
-                ),
+                Spec {
+                    kind: ConfigValueKind::StringWithBooleanAlias,
+                    ..e(
+                        "focusMode",
+                        Some(FocusMode::Off.name()),
+                        enum_names(&FocusMode::ALL, FocusMode::name),
+                        "Highlight the current sentence or paragraph. Legacy true means paragraph and false means off. 专注模式高亮当前句或段落。旧值 true 表示段落，false 表示关闭。",
+                    )
+                },
                 b(
                     "typewriterMode",
                     false,
@@ -1144,9 +1153,9 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "channel",
-                    Some(UpdateChannel::Stable.name()),
+                    None,
                     enum_names(&UpdateChannel::ALL, UpdateChannel::name),
-                    "Update release channel: stable or beta. 更新通道：稳定版或测试版。",
+                    "Update channel. Defaults to the channel of the installed build. 更新通道。未设置时跟随当前安装的版本。",
                 ),
             ],
         ),
@@ -1322,54 +1331,57 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
         ),
         (
             "import",
-            "Default behavior when importing Notion, Feishu, Docx, HTML, or Markdown. 导入默认策略。",
+            "File import preferences. 文件导入偏好。",
             vec![
-                b(
+                deprecated(
                     "localizeImages",
-                    true,
-                    "Download external images locally during document import. 导入时自动下载外链图片到本地。",
+                    ConfigValueKind::Boolean,
+                    "Legacy preference only. Desktop file imports run offline and keep remote image links. 仅保留旧版偏好。桌面文件导入始终离线，保留网络图片链接。",
                 ),
                 b(
                     "openAfter",
                     true,
-                    "Open the destination folder after import finishes. 导入完成后自动打开目录。",
+                    "Open the imported entry document. You can change this before confirming each import. 导入后打开入口文档，可在每次确认导入前调整。",
                 ),
             ],
         ),
         (
             "export",
-            "PDF, HTML, PNG, and clean Markdown export defaults. PDF / HTML / 长图 / Markdown 导出默认设置。",
+            "Individual format settings override the active export preset. 各格式的导出选项未设置时跟随当前预设。",
             vec![
                 e(
                     "pdfPageSize",
-                    Some(PdfPageSize::A4.name()),
+                    None,
                     enum_names(&PdfPageSize::ALL, PdfPageSize::name),
-                    "Default PDF page size: a4, letter, or a5. 导出 PDF 纸张尺寸。",
+                    "PDF page size. 导出 PDF 纸张尺寸。",
                 ),
                 b(
                     "htmlInlineAssets",
-                    true,
+                    None,
                     "Inline CSS and images into exported single-file HTML. 导出 HTML 时内联样式与图片。",
                 ),
                 b(
                     "pdfIncludeOutline",
-                    true,
+                    None,
                     "Include PDF bookmark outline (/Outlines). 导出 PDF 包含书签目录大纲。",
                 ),
                 b(
                     "pdfHeaderFooter",
-                    true,
+                    None,
                     "Include page numbers/headers/footers in exported PDF. 导出 PDF 显示页眉页脚与页码。",
                 ),
-                e(
-                    "imageScale",
-                    Some(ExportImageScale::TwoX.name()),
-                    enum_names(&ExportImageScale::ALL, ExportImageScale::name),
-                    "Pixel scale factor for PNG export: 1x, 2x, or 3x. 导出 PNG 长图缩放倍率。",
-                ),
+                Spec {
+                    kind: ConfigValueKind::StringWithScaleAlias,
+                    ..e(
+                        "imageScale",
+                        None,
+                        enum_names(&ExportImageScale::ALL, ExportImageScale::name),
+                        "PNG export scale. Numeric values are accepted and saved as strings such as 2x. 导出 PNG 的缩放倍率。兼容数值，写回时使用 2x 等字符串。",
+                    )
+                },
                 b(
                     "markdownWikilinksToRelative",
-                    true,
+                    None,
                     "Convert [[WikiLinks]] to standard relative Markdown links on export. 导出 Markdown 时将双链转为相对路径链接。",
                 ),
                 e(
@@ -1380,7 +1392,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "markdownFrontMatter",
-                    Some(FrontMatterExport::Keep.name()),
+                    None,
                     enum_names(&FrontMatterExport::ALL, FrontMatterExport::name),
                     "How exported Markdown handles YAML front matter: keep or strip. 导出 Markdown 时 Front Matter 处理方式。",
                 ),

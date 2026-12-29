@@ -631,6 +631,28 @@ impl FileIndex {
         recent: &[usize],
         secondary: impl Fn(IndexedFile<'_>) -> bool,
     ) -> (RankedFiles, RankedFiles) {
+        self.ranked_partitions_matching(
+            query,
+            title_only,
+            scope,
+            recent,
+            |_, file| Some(secondary(file)),
+            None::<fn(&Self, usize) -> bool>,
+        )
+    }
+
+    /// Classify cheap matches first (primary, secondary, or None to skip).
+    /// Apply the expensive predicate in rank order until each page is full.
+    /// The match count still describes the text query before this extra filter.
+    pub fn ranked_partitions_matching(
+        &mut self,
+        query: &QuickQuery,
+        title_only: bool,
+        scope: Option<&str>,
+        recent: &[usize],
+        secondary: impl Fn(usize, IndexedFile<'_>) -> Option<bool>,
+        mut accept: Option<impl FnMut(&Self, usize) -> bool>,
+    ) -> (RankedFiles, RankedFiles) {
         // 简拼和错字容错不保证追加字符后命中集递减，不能用上次的命中集过滤。
         let mut scored = fuzzy::score_all(&self.files, query, title_only, scope);
         if !self.excludes.patterns.is_empty() || self.rules.needs_filter() {
@@ -654,19 +676,53 @@ impl FileIndex {
         };
         let mut other = Vec::new();
         scored.retain(|&hit| {
-            if self.files.get(hit.1).is_some_and(&secondary) {
-                other.push(hit);
-                false
-            } else {
-                true
+            match self
+                .files
+                .get(hit.1)
+                .and_then(|file| secondary(hit.1, file))
+            {
+                Some(false) => true,
+                Some(true) => {
+                    other.push(hit);
+                    false
+                }
+                None => false,
             }
         });
         for group in [&mut scored, &mut other] {
-            if group.len() > MAX_RESULTS {
-                group.select_nth_unstable_by(MAX_RESULTS - 1, order);
-                group.truncate(MAX_RESULTS);
+            let Some(accept) = &mut accept else {
+                if group.len() > MAX_RESULTS {
+                    group.select_nth_unstable_by(MAX_RESULTS - 1, order);
+                    group.truncate(MAX_RESULTS);
+                }
+                group.sort_by(order);
+                continue;
+            };
+            // Select the usual first page once. Only expand the search if a
+            // candidate was rejected. Doubling avoids repeatedly partitioning
+            // the entire tail for sparse matches.
+            let mut kept = 0;
+            let mut start = 0;
+            let mut batch = MAX_RESULTS;
+            while start < group.len() && kept < MAX_RESULTS {
+                let end = (start + batch).min(group.len());
+                if end < group.len() {
+                    group[start..].select_nth_unstable_by(batch - 1, order);
+                }
+                group[start..end].sort_unstable_by(order);
+                for i in start..end {
+                    if accept(self, group[i].1) {
+                        group[kept] = group[i];
+                        kept += 1;
+                        if kept == MAX_RESULTS {
+                            break;
+                        }
+                    }
+                }
+                start = end;
+                batch *= 2;
             }
-            group.sort_by(order);
+            group.truncate(kept);
         }
         (scored, other)
     }

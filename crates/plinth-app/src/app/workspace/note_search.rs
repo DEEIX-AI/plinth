@@ -200,6 +200,9 @@ impl App {
     }
 
     pub(in crate::app) fn notebook_search_changed(&mut self, rescan: bool, paths: &[PathBuf]) {
+        if !rescan {
+            self.picker_times_changed(paths);
+        }
         let folders = self.notebook_search_folders();
         if folders.is_empty() {
             return;

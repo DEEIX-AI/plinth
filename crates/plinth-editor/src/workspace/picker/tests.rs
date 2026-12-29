@@ -357,6 +357,33 @@ fn scope_is_applied_before_top_k_and_parallel_matches_keep_their_order() {
 }
 
 #[test]
+fn ranked_partitions_stop_checking_each_group_as_soon_as_it_is_full() {
+    let paths: Vec<_> = (0..MAX_RESULTS * 4)
+        .flat_map(|i| [format!("report-{i:04}.md"), format!("report-{i:04}.pdf")])
+        .collect();
+    let mut idx = index(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut checks = [0; 2];
+    let (notes, attachments) = idx.ranked_partitions_matching(
+        &QuickQuery::new("report"),
+        true,
+        None,
+        &[],
+        |_, file| Some(file.name.ends_with(".pdf")),
+        Some(|_: &FileIndex, id: usize| {
+            checks[id % 2] += 1;
+            id.is_multiple_of(2) || id / 2 > MAX_RESULTS
+        }),
+    );
+    assert_eq!(checks, [MAX_RESULTS, 2 * MAX_RESULTS + 1]);
+    assert_eq!(notes.len(), MAX_RESULTS);
+    assert_eq!(attachments.len(), MAX_RESULTS);
+    for (i, ((_, note), (_, attachment))) in notes.iter().zip(&attachments).enumerate() {
+        assert_eq!(*note, 2 * i);
+        assert_eq!(*attachment, 2 * (i + MAX_RESULTS + 1) + 1);
+    }
+}
+
+#[test]
 fn quick_search_highlights_words_in_dated_and_mixed_titles() {
     let mut idx = index(&[
         "2026-12-20 产品会议纪要.md",

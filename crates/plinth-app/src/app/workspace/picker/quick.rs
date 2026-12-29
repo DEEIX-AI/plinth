@@ -4,6 +4,8 @@ mod articles;
 mod body;
 mod relevance;
 pub(super) use body::{PendingBody, WaitingForIndex};
+mod files;
+pub(super) use files::{Modified, PendingFiles};
 mod grouped;
 mod names;
 mod rank;
@@ -202,22 +204,6 @@ impl App {
             .collect()
     }
 
-    pub(super) fn refresh_quick_open(&mut self, text: &str) {
-        let text = text.trim();
-        let recent_only = self.overlays.picker.filter == PickerFilter::Recent;
-        let rows = if recent_only && (text.is_empty() || !self.overlays.picker.literal_body()) {
-            self.quick_recent_files(text)
-        } else if text.is_empty() {
-            self.quick_defaults()
-        } else if self.product_search_shows_filters() && self.overlays.picker.goto.is_none() {
-            self.refresh_grouped(text);
-            return;
-        } else {
-            self.quick_search(text)
-        };
-        self.install_quick_rows(rows, text);
-    }
-
     fn install_quick_rows(&mut self, rows: Vec<QuickRow>, text: &str) {
         let picker = &mut self.overlays.picker;
         let recent_only = picker.filter == PickerFilter::Recent;
@@ -236,40 +222,12 @@ impl App {
             .unwrap_or(0);
     }
 
-    fn quick_recent_files(&self, text: &str) -> Vec<QuickRow> {
-        let p = &self.overlays.picker;
-        let mut query = QuickQuery::new(text);
-        let paths: Vec<&Path> = if self.config.remember_recent_files != Some(false) {
-            self.recent_file_paths().collect()
-        } else {
-            self.history.files.iter().map(PathBuf::as_path).collect()
-        };
-        paths
-            .into_iter()
-            .filter_map(|path| {
-                let i = p.index.position_of(path)?;
-                if !p.accepts_file(i) {
-                    return None;
-                }
-                if !text.is_empty() {
-                    query.score_file(p.index.file(i)?, p.search_field == SearchField::Name)?;
-                }
-                Some(QuickRow::label(
-                    QuickHit::File(i),
-                    query.positions().to_vec(),
-                ))
-            })
-            .collect()
-    }
-
-    fn quick_defaults(&mut self) -> Vec<QuickRow> {
+    fn quick_defaults(&mut self, mut rows: Vec<QuickRow>, recent: usize) -> Vec<QuickRow> {
         let p = &self.overlays.picker;
         let include_all_workspaces =
             self.editor.root().is_none() || p.search_scope == SearchScope::AllWorkspaces;
         let active = self.editor.active().and_then(|d| d.path.as_deref());
-        let mut rows = Vec::new();
         let mut sections = Vec::new();
-        let mut seen = HashSet::new();
 
         if self.editor.root().is_none() {
             // 无工作区起始页：先列最近文件，再列最近工作区（已过滤系统临时路径）。
@@ -325,30 +283,6 @@ impl App {
             return rows;
         }
 
-        // 有工作区态：默认仅展示当前工作区（或选定子目录）内文件，严禁混入其他工作区条目；
-        // 仅当用户显式切换作用域为「全部工作区」时才附带跨工作区最近文件与工作区。
-        if self.config.remember_recent_files != Some(false) {
-            for path in self
-                .recent_file_items_filtered()
-                .into_iter()
-                .filter(|path| Some(*path) != active)
-            {
-                if let Some(i) = p.index.position_of(path)
-                    && p.accepts_file(i)
-                    && seen.insert(i)
-                {
-                    rows.push(QuickRow::plain(QuickHit::File(i)));
-                }
-            }
-        }
-        let recent = rows.len();
-        let remaining = plinth_editor::PICKER_MAX_RESULTS.saturating_sub(rows.len());
-        rows.extend(
-            (0..p.index.len())
-                .filter(|&i| !seen.contains(&i) && p.index.is_allowed(i) && p.accepts_file(i))
-                .take(remaining)
-                .map(|i| QuickRow::plain(QuickHit::File(i))),
-        );
         if !rows.is_empty() && self.product_search_shows_filters() {
             sections.push(SearchSection {
                 row: 0,
@@ -409,9 +343,11 @@ impl App {
         rows
     }
 
-    fn quick_search(&mut self, text: &str) -> Vec<QuickRow> {
-        let mut search = Search::new(text);
-        let candidates = search.candidates(self);
+    fn quick_search(
+        &mut self,
+        mut search: Search,
+        candidates: Vec<rank::Candidate>,
+    ) -> Vec<QuickRow> {
         let ranked = RankedHits::select(candidates);
         let mut rows: Vec<_> = ranked
             .primary
@@ -434,7 +370,7 @@ impl App {
 
     pub(super) fn accept_quick_hit(&mut self) {
         let p = &self.overlays.picker;
-        if p.pin_missing() {
+        if p.pending_files.is_some() || p.pin_missing() {
             return;
         }
         let hit = p.quick_hit(p.selected);

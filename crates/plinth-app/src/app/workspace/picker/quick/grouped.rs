@@ -87,28 +87,11 @@ impl Picker {
                 && self
                     .effective_type()
                     .is_none_or(|kind| kind == SearchGroup::file(f.name))
-                && self.file_matches_modified(i)
+                && self
+                    .modified
+                    .as_ref()
+                    .is_none_or(|m| m.cached(i) == Some(true))
         })
-    }
-
-    pub(super) fn file_matches_modified(&self, i: usize) -> bool {
-        let Some(filter) = self.modified_filter else {
-            return true;
-        };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let cutoff = now.saturating_sub(filter.seconds());
-        let mut cache = self.mtime_cache.borrow_mut();
-        let mtime = *cache.entry(i).or_insert_with(|| {
-            let abs = self.index.absolute(i)?;
-            plinth_backend::fs::metadata(&abs)
-                .ok()
-                .and_then(|m| m.modified)
-                .and_then(|stamp| u64::try_from(stamp.secs).ok())
-        });
-        mtime.is_some_and(|secs| secs >= cutoff)
     }
 }
 

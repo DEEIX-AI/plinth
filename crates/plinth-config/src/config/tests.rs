@@ -584,6 +584,107 @@ fn generated_json_schema_covers_all_config_fields_and_matches_committed_file() {
 }
 
 #[test]
+fn schema_bounds_match_the_decimals_written_to_config() {
+    let entries = config_schema_entries();
+    for (key, min, max) in [("lineHeight", 1.0, 2.8), ("letterSpacing", -0.05, 0.2)] {
+        let field = entries
+            .iter()
+            .find(|e| e.section == Some("markdown") && e.key == key)
+            .unwrap();
+        for (value, bound) in [(min, field.minimum), (max, field.maximum)] {
+            let raw = format!(r#"{{"markdown":{{"{key}":{value}}}}}"#);
+            let (config, problems) = Config::parse(&raw);
+            assert!(problems.is_empty(), "{raw}: {problems:?}");
+            let saved = Json::parse(&config.to_json()).unwrap();
+            let written = saved.get("markdown").unwrap().get(key).unwrap().as_number();
+            assert_eq!(written, Some(value), "{raw}");
+            assert_eq!(bound, written, "Schema disagrees with {raw}");
+        }
+    }
+}
+
+#[test]
+fn schema_accepts_legacy_flags_and_numeric_export_scales() {
+    let entries = config_schema_entries();
+    for path in [
+        "editor.autoSave",
+        "markdown.focusMode",
+        "editor.lineNumbers",
+    ] {
+        let field = entries.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(
+            field.kind,
+            ConfigValueKind::StringWithBooleanAlias,
+            "{path}"
+        );
+    }
+    let scale = entries
+        .iter()
+        .find(|e| e.path == "export.imageScale")
+        .unwrap();
+    assert_eq!(scale.kind, ConfigValueKind::StringWithScaleAlias);
+
+    let raw =
+        r#"{"editor":{"autoSave":true},"markdown":{"focusMode":false},"export":{"imageScale":2}}"#;
+    let (config, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    let expected = r#"{"editor":{"autoSave":"onFocusChange"},"markdown":{"focusMode":"off"},"export":{"imageScale":"2x"}}"#;
+    assert_eq!(Json::parse(&config.to_json()), Json::parse(expected));
+}
+
+#[test]
+fn schema_leaves_conditional_defaults_unset() {
+    let entries = config_schema_entries();
+    for path in [
+        "editor.wordWrap",
+        "editor.openFolderInNewWindow",
+        "editor.restoreFolder",
+        "editor.saveOnSwitch",
+        "update.channel",
+        "export.pdfPageSize",
+        "export.pdfIncludeOutline",
+        "export.pdfHeaderFooter",
+        "export.htmlInlineAssets",
+        "export.imageScale",
+        "export.markdownFrontMatter",
+        "export.markdownWikilinksToRelative",
+    ] {
+        let entry = entries.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(entry.default_value, None, "{path}");
+    }
+}
+
+#[test]
+fn legacy_import_image_preference_round_trips_without_a_download_default() {
+    let entries = config_schema_entries();
+    let images = entries
+        .iter()
+        .find(|e| e.path == "import.localizeImages")
+        .unwrap();
+    assert!(images.deprecated);
+    assert_eq!(images.default_value, None);
+    for enabled in [true, false] {
+        let raw = format!(r#"{{"import":{{"localizeImages":{enabled}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(config.import_localize_images, Some(enabled));
+        assert_eq!(Json::parse(&config.to_json()), Json::parse(&raw));
+    }
+}
+
+#[test]
+fn explicit_startup_behavior_overrides_the_legacy_folder_flag() {
+    let raw = r#"{"editor":{"restoreFolder":true,"startupBehavior":"new-file"}}"#;
+    let (config, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        config.effective_startup_behavior(),
+        StartupBehavior::StartPage
+    );
+    assert_eq!(Json::parse(&config.to_json()), Json::parse(raw));
+}
+
+#[test]
 fn extension_default_is_left_to_the_application_build() {
     let entries = config_schema_entries();
     let extensions = entries

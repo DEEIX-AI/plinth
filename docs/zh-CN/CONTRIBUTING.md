@@ -39,7 +39,7 @@
 | --- | --- |
 | 文本、选区与撤销 | [core](../../crates/plinth-core) · [editor](../../crates/plinth-editor) |
 | 解析、源码映射与输入 | [markdown](../../crates/plinth-markdown) · [richtext](../../crates/plinth-richtext) |
-| 排版、绘制与命中 | [typeset](../../crates/plinth-typeset) · [render](../../crates/plinth-render) · [cpui](../../crates/plinth-cpui) · [组件指南](cpui.md) · [emoji](../../crates/plinth-emoji) |
+| 排版、绘制与命中 | [typeset](../../crates/plinth-typeset) · [render](../../crates/plinth-render) · [cpui](../../crates/plinth-cpui) · [emoji](../../crates/plinth-emoji) |
 | 文件预览与检索 | [preview](../../crates/plinth-preview) · [syntax](../../crates/plinth-syntax) · [search](../../crates/plinth-search) |
 | 保存、监听与远端访问 | [backend](../../crates/plinth-backend) · [watch](../../crates/plinth-watch) · [server](../../crates/plinth-server) · [pty](../../crates/plinth-pty) |
 | 配置、翻译与扩展 | [config](../../crates/plinth-config) · [theme](../../crates/plinth-theme) · [i18n](../../crates/plinth-i18n) · [ext](../../crates/plinth-ext) · [plugin](../../crates/plinth-plugin) |
@@ -87,7 +87,7 @@ cargo test --locked -p plinth-richtext --lib m1_11_repeated_enter_and_backspace_
 
 | 改动 | 重点核对 | 入口 |
 | --- | --- | --- |
-| Markdown 与输入 | 分别用 LF、CRLF 核对文本、光标、选区和撤销。输入法还要覆盖组字、提交和取消。 | 在 Bash 中执行 `cargo xtask markdown --quick` · [内核测试](../../crates/plinth-richtext/tests/coverage_matrix) · [按键回放](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) · [回归索引与实机验收](markdown-editing-regressions.md) |
+| Markdown 与输入 | 分别用 LF、CRLF 核对文本、光标、选区和撤销。输入法还要覆盖组字、提交和取消。 | 在 Bash 中执行 `cargo xtask markdown --quick` · [内核测试](../../crates/plinth-richtext/tests/coverage_matrix) · [按键回放](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) |
 | 文件操作 | 模拟写入失败、并发修改和扫描中断，检查原件与恢复副本。涉及多个入口时同时走 GUI 和 CLI。 | [保存](../../crates/plinth-backend/src/fs/save.rs) · [工作区锁](../../crates/plinth-config/src/workspace.rs) |
 | 界面文案 | 同步更新[简体中文](../../crates/plinth-i18n/locales/zh-CN)和[英文](../../crates/plinth-i18n/locales/en-US) Fluent 词条，检查两种语言下的窄窗口。 | `cargo test --locked -p plinth-i18n` |
 | 主题与插件 | 验证浅色和深色外观、缺字回退以及无效安装包。 | [主题开发指南](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/themes.md) · [插件示例](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/plugins) |
