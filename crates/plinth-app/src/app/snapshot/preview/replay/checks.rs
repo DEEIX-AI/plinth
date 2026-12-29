@@ -308,7 +308,7 @@ fn check_rebuild(
 ) -> Result<(), Drift> {
     // 从实际提交日志独立重建最后一次单处替换的终点。不能读待验树的
     // 临时标记，也不能用导航后的光标替代当时的输入位置。
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     let last = doc
         .revision
         .checked_sub(1)
@@ -330,7 +330,7 @@ fn check_rebuild(
         return Err(Drift::rebuilt(label, view.difference(&rebuilt)));
     }
     let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     assert_eq!(
         app.edit_evidence(),
         evidence,
@@ -432,7 +432,7 @@ fn check_rebuild(
 
 impl State {
     pub(super) fn read(app: &App) -> Self {
-        let doc = app.editor.active().unwrap();
+        let doc = app.replay_doc();
         Self {
             text: doc.text().rope().unwrap().clone(),
             selection: doc.selection,
@@ -445,8 +445,8 @@ pub(super) fn open_replay(
     source: &str,
     anchor: &str,
     first_break: Option<plinth_core::LineEnding>,
-) -> (App, std::path::PathBuf) {
-    let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
+) -> (App, CaseDir) {
+    let (mut app, dir) = open_case("md-replay", source, anchor, |app| {
         app.config.ui_animations = Some(false);
         if let Some(ending) = first_break {
             let doc = app.editor.active_mut().unwrap();
@@ -473,9 +473,9 @@ fn play(
     schedule: Schedule,
     first_break: Option<plinth_core::LineEnding>,
 ) -> Result<Replay, Drift> {
-    let (mut app, dir) = open_replay(source, anchor, first_break);
+    let (mut app, _dir) = open_replay(source, anchor, first_break);
     app.preview.markdown.background_only = schedule.delayed();
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     let initial_revision = doc.revision;
     let mut journal = roundtrip::Journal::opened(doc.text().rope().unwrap());
     let mut states = Vec::new();
@@ -490,7 +490,6 @@ fn play(
         let start = app.markdown_point().expect("编辑开始时应有实时文档");
         let counts = app.settlements();
         if let Err(reason) = action.try_apply(&mut app) {
-            std::fs::remove_dir_all(dir).unwrap();
             panic!("{schedule:?} 第 {} 步 {action:?}，{reason}", step + 1);
         }
         let point = app.markdown_point();
@@ -506,7 +505,6 @@ fn play(
         );
         let expected = (u32::from(edited), u32::from(moved));
         if actual != expected {
-            std::fs::remove_dir_all(dir).unwrap();
             return Err(Drift {
                 kind: Kind::Settlement { expected, actual },
                 step: Some(step + 1),
@@ -515,11 +513,8 @@ fn play(
                 ),
             });
         }
-        let text = app.editor.active().unwrap().text().rope().unwrap();
-        if let Err(error) = journal.observe(end.history, text, Some(step + 1), "按键") {
-            std::fs::remove_dir_all(dir).unwrap();
-            return Err(error);
-        }
+        let text = app.replay_doc().text().rope().unwrap();
+        journal.observe(end.history, text, Some(step + 1), "按键")?;
         let evidence = app.edit_evidence();
         schedule.refresh(&mut app, step);
         assert_eq!(
@@ -542,7 +537,6 @@ fn play(
         let doc = app.editor.active_mut().unwrap();
         journal.verify(&mut doc.history, last.text.clone())
     });
-    std::fs::remove_dir_all(dir).unwrap();
     result.map(|()| Replay {
         states,
         evidence,

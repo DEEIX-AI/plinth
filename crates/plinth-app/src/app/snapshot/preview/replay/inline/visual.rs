@@ -7,11 +7,6 @@ const BACK: Action = Key(NamedKey::Backspace);
 const DASH: Action = Character("-", KeyCode::Minus);
 const SPACE: Action = Character(" ", KeyCode::Space);
 
-fn setup(app: &mut App) {
-    app.config.ui_animations = Some(false);
-    app.window.focused = true;
-}
-
 enum RuleView {
     Text,
     Divider,
@@ -36,10 +31,7 @@ fn check_rule(app: &mut App, expected: &str, view: RuleView) -> f32 {
             .count();
         // 文首 --- 可能打开 YAML。后台解析完成前沿用上一帧的段落结构，
         // 但必须立刻显示全部短横线，且稳定帧必须给出正确的横线和光标。
-        let pending = !app
-            .preview
-            .markdown
-            .is_checked(app.editor.active().unwrap());
+        let pending = !app.parse_is_current();
         if frame == 1 {
             assert!(!pending, "未收敛 {expected:?}");
         }
@@ -77,7 +69,7 @@ fn rule_preview_tracks_typing_without_jumping() {
         ("9\n\n", "\n", 25),
         ("9\r\n\r\n", "\r\n", 25),
     ] {
-        let (mut app, dir) = live_editing_doc("md-rule-transition", prefix, prefix, setup);
+        let (mut app, _dir) = open_case("md-rule-transition", prefix, prefix, focused_editor);
         DASH.apply(&mut app);
         check_rule(&mut app, &format!("{prefix}-|"), Text);
         DASH.apply(&mut app);
@@ -112,7 +104,6 @@ fn rule_preview_tracks_typing_without_jumping() {
         Type("7").apply(&mut app);
         check_rule(&mut app, &format!("{prefix}---{eol}{eol}7|"), Divider);
         assert!(app.live_leaf().is_some_and(|leaf| leaf.kind.is_prose()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -186,7 +177,7 @@ fn check_style(app: &mut App, mark: &str, expected: &str) {
 #[test]
 fn inline_style_stays_inside_delimiters_when_reentering() {
     for (mark, key) in [("*", STAR), ("**", STAR), ("~~", TILDE), ("`", TICK)] {
-        let (mut app, dir) = live_editing_doc("md-inline-style", "9 ", "9 ", setup);
+        let (mut app, _dir) = open_case("md-inline-style", "9 ", "9 ", focused_editor);
         for action in std::iter::repeat_n(key, mark.len())
             .chain([Type("1")])
             .chain(std::iter::repeat_n(key, mark.len()))
@@ -204,7 +195,6 @@ fn inline_style_stays_inside_delimiters_when_reentering() {
         check_style(&mut app, mark, &format!("9 {mark}17|{mark}2"));
         TAB.apply(&mut app);
         check_style(&mut app, mark, &format!("9 {mark}17{mark}|2"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -216,7 +206,7 @@ fn inline_code_expands_on_click_without_changing_the_hit() {
     };
     for ticks in ["`", "``"] {
         let src = format!("前{ticks}ab{ticks}、`cd`后\n\n末行");
-        let (mut app, dir) = live_editing_doc("md-code-click", &src, "末行", setup);
+        let (mut app, _dir) = open_case("md-code-click", &src, "末行", focused_editor);
         let b = src.find('b').unwrap();
         let d = src.find('d').unwrap();
         let (before_b, before_d) = (x(&app, b), x(&app, d));
@@ -237,7 +227,6 @@ fn inline_code_expands_on_click_without_changing_the_hit() {
         click_at(&mut app, src.len());
         assert_eq!(with_caret(&app), format!("{src}|"));
         assert!((x(&app, d) - before_d).abs() < 0.1, "{src}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -277,16 +266,15 @@ fn typed_prefixes_keep_tags_breaks_and_reversible_indents() {
             "# 中文标7\n\n|题",
         ),
     ] {
-        let (mut app, dir) = live_editing_doc("md-typed-prefixes", "", "", setup);
+        let (mut app, dir) = open_case("md-typed-prefixes", "", "", focused_editor);
         play(&mut app, keys);
         assert_eq!(with_caret(&app), expected, "{keys:?}");
         app.save_active();
         app.wait_for_saves();
         assert_eq!(
-            std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
+            std::fs::read_to_string(dir.file("LIVE.md")).unwrap(),
             expected.replace('|', "")
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -309,7 +297,7 @@ fn marker_retraction_and_decimal_to_list_leave_normal_prose() {
             "1. 3\n\n4|",
         ),
     ] {
-        let (mut app, dir) = live_editing_doc("md-retract-marker", "", "", setup);
+        let (mut app, _dir) = open_case("md-retract-marker", "", "", focused_editor);
         for (i, action) in keys.iter().enumerate() {
             play(&mut app, &[*action]);
             if expected.starts_with('1') {
@@ -323,34 +311,32 @@ fn marker_retraction_and_decimal_to_list_leave_normal_prose() {
         }
         assert_eq!(with_caret(&app), expected);
         assert!(app.live_leaf().is_some_and(|leaf| leaf.kind.is_prose()));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn select_all_after_typing_expands_from_block_to_document() {
-    let (mut app, dir) = live_editing_doc("md-typed-select", "", "", setup);
+    let (mut app, _dir) = open_case("md-typed-select", "", "", focused_editor);
     play(&mut app, &[Type("1"), ENTER, Type("2")]);
     for selected in ["2", "1\n\n2"] {
         app.run_action(crate::keymap::Action::SelectAll);
-        let doc = app.editor.active().unwrap();
+        let doc = app.replay_doc();
         assert_eq!(
             doc.text().rope().unwrap().slice(doc.selection.range()),
             selected
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn saved_draft_confirms_and_supports_reentry_from_the_next_line() {
-    let (mut app, dir) = live_editing_doc("md-heading-save-return", "", "", setup);
+    let (mut app, dir) = open_case("md-heading-save-return", "", "", focused_editor);
     let height = app.ime.cursor.unwrap().h;
     play(&mut app, &[HASH, SPACE, Type("1"), Type("3")]);
     app.save_active();
     app.wait_for_saves();
     settle(&mut app);
-    let path = dir.join("LIVE.md");
+    let path = dir.file("LIVE.md");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 13");
     assert_eq!(app.ime.cursor.unwrap().h, height);
     assert_eq!(app.preview.markdown.full_text().unwrap().trim(), "# 13");
@@ -369,12 +355,11 @@ fn saved_draft_confirms_and_supports_reentry_from_the_next_line() {
     app.save_active();
     app.wait_for_saves();
     assert_eq!(std::fs::read_to_string(path).unwrap(), "# 134\n\n");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn heading_list_and_tab_inside_a_pasted_fence_are_code() {
-    let (mut app, dir) = live_editing_doc("md-fence-markers", "", "", setup);
+    let (mut app, _dir) = open_case("md-fence-markers", "", "", focused_editor);
     play(
         &mut app,
         &[
@@ -396,5 +381,4 @@ fn heading_list_and_tab_inside_a_pasted_fence_are_code() {
     let items = layout.block_at(0).unwrap().items();
     assert!(items.iter().any(|item| matches!(item, Item::Code { .. })));
     assert!(!items.iter().any(|item| matches!(item, Item::Marker { .. })));
-    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -39,7 +39,7 @@ impl Target {
                 (pt, 1)
             }
             Self::Rule(n) | Self::DoubleRule(n) => {
-                let doc = app.editor.active().unwrap();
+                let doc = app.replay_doc();
                 let parsed = md.parsed_for(doc.id).unwrap();
                 let pt = parsed
                     .blocks
@@ -84,7 +84,7 @@ pub(super) fn point(app: &mut App, pt: (f32, f32), clicks: u8) {
 #[test]
 fn a_task_toggle_keeps_the_empty_paragraph_before_the_same_items_body() {
     let task = Click(Target::Task(NonZeroUsize::MIN));
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "- [ ] 交稿\n- 准备\n\n  7\n\n  说明\n- 验收".replace('\n', eol);
         for history in [vec![], vec![Undo, Redo], vec![Type("字"), Undo]] {
             let mut actions = vec![Key(NamedKey::Enter), task];
@@ -92,8 +92,7 @@ fn a_task_toggle_keeps_the_empty_paragraph_before_the_same_items_body() {
             actions.push(Key(NamedKey::Enter));
             let name = "点完别处的框，仍可在原空段再按回车";
             let replay = compare(name, &source, "7", &actions);
-            check_state(
-                replay.states.last().unwrap(),
+            replay.expect_final(
                 &"- [x] 交稿\n- 准备\n\n  7\n\n  说明\n- |\n- 验收".replace('\n', eol),
                 name,
             );
@@ -105,7 +104,7 @@ fn a_task_toggle_keeps_the_empty_paragraph_before_the_same_items_body() {
 fn a_task_toggle_preserves_the_generated_child_but_cannot_revive_a_closed_gap() {
     let task = Click(Target::Task(NonZeroUsize::MIN));
     let enter = Key(NamedKey::Enter);
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let name = "空子项和勾选标记分别撤回";
         let original = "- [ ] 交稿\n- 计划\n- 后续".replace('\n', eol);
         let replay = compare(
@@ -124,8 +123,8 @@ fn a_task_toggle_preserves_the_generated_child_but_cannot_revive_a_closed_gap() 
             ],
         );
         for i in [5, 7] {
-            check_state(
-                &replay.states[i],
+            replay.expect_at(
+                i,
                 &"- [x] 交稿\n- 计划\n- |\n- 后续".replace('\n', eol),
                 name,
             );
@@ -154,8 +153,7 @@ fn a_task_toggle_preserves_the_generated_child_but_cannot_revive_a_closed_gap() 
             ],
         ] {
             let replay = compare(name, &original, "7", &actions);
-            check_state(
-                replay.states.last().unwrap(),
+            replay.expect_final(
                 &"- [x] 交稿\n- 准备\n\n  7\n\n\n  说明\n- |\n- 验收".replace('\n', eol),
                 name,
             );
@@ -166,9 +164,7 @@ fn a_task_toggle_preserves_the_generated_child_but_cannot_revive_a_closed_gap() 
 #[test]
 fn a_missing_click_target_cannot_toggle_its_neighbor_or_select_an_underline() {
     let original = "- [ ] 交稿\n\n标题\n---\n\n[文字](#本页)\n";
-    let (mut app, dir) = live_editing_doc("missing-target", original, "交稿", |app| {
-        app.config.ui_animations = Some(false)
-    });
+    let (mut app, _dir) = open_case("missing-target", original, "交稿", no_animation);
     let point = app.markdown_point().unwrap();
     for target in [
         Target::Task(NonZeroUsize::new(2).unwrap()),
@@ -178,5 +174,4 @@ fn a_missing_click_target_cannot_toggle_its_neighbor_or_select_an_underline() {
         assert!(target.press(&mut app).is_err());
         assert_eq!(app.markdown_point(), Some(point));
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }

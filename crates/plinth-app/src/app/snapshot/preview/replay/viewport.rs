@@ -31,7 +31,7 @@ fn after_move(name: &str, note: &str, anchor: &str, prefix: &[Action], next: Act
 
 #[test]
 fn replacing_a_selection_at_the_bottom_keeps_the_moving_end_in_view() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let note = long_note("甲\n\n乙").replace('\n', eol);
         let head = note.split_once('甲').unwrap().0.chars().count() + 1;
         for next in [
@@ -47,8 +47,8 @@ fn replacing_a_selection_at_the_bottom_keeps_the_moving_end_in_view() {
                 Character(s, _) | Commit(s) | Clipboard(s) => s,
                 _ => unreachable!(),
             };
-            check_state(
-                &result.states[1],
+            result.expect_at(
+                1,
                 &long_note(&format!("甲{word}|")).replace('\n', eol),
                 "覆盖跨段选区",
             );
@@ -67,8 +67,8 @@ fn undo_after_moving_down_retains_the_destination_margin() {
         &[input, Key(ArrowDown)],
         Undo,
     );
-    check_state(&result.states[1], &long_note("甲7\n\n乙|"), "移到第二段");
-    check_state(&result.states[2], &long_note("甲|\n\n乙"), "撤销输入");
+    result.expect_at(1, &long_note("甲7\n\n乙|"), "移到第二段");
+    result.expect_at(2, &long_note("甲|\n\n乙"), "撤销输入");
 }
 
 #[test]
@@ -81,17 +81,13 @@ fn pasting_a_rule_does_not_forget_the_new_empty_line_height() {
         &[Key(Enter)],
         Clipboard("---"),
     );
-    check_state(&result.states[0], &long_note("--\n\n|\n\n乙"), "生成新段");
-    check_state(
-        &result.states[1],
-        &long_note("--\n\n---|\n\n乙"),
-        "粘贴分隔线",
-    );
+    result.expect_at(0, &long_note("--\n\n|\n\n乙"), "生成新段");
+    result.expect_at(1, &long_note("--\n\n---|\n\n乙"), "粘贴分隔线");
 }
 
 #[test]
 fn wrapping_a_paragraph_gap_reveals_the_new_selection_even_after_a_stale_paint() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let note = long_note("前文\n\n---\n\n后文").replace('\n', eol);
         let split = note.find("前文").unwrap() + "前文".len();
         let head = note[..split].chars().count() + 1;
@@ -115,8 +111,8 @@ fn wrapping_a_paragraph_gap_reveals_the_new_selection_even_after_a_stale_paint()
             &input,
             Character("-", KeyCode::Minus),
         );
-        check_state(
-            &result.states[2],
+        result.expect_at(
+            2,
             &long_note("前文*-|*---\n\n后文").replace('\n', eol),
             "星号必须保留",
         );
@@ -137,13 +133,13 @@ fn closing_an_empty_list_after_a_multi_line_paste_keeps_the_last_row_visible() {
         ],
         Character("#", KeyCode::Digit3),
     );
-    check_state(
-        &result.states[2],
+    result.expect_at(
+        2,
         &long_note("前文 **粗一\n|* 和 [链](a.md) 末尾"),
         "退到星号左边",
     );
-    check_state(
-        &result.states[3],
+    result.expect_at(
+        3,
         &long_note("前文 **粗一\n#|* 和 [链](a.md) 末尾"),
         "撤去列表",
     );
@@ -166,8 +162,8 @@ fn leaving_an_unpainted_rule_selection_keeps_the_last_visible_margin() {
         );
         assert!(result.evidence[0].rule_selected());
         assert!(!result.evidence[1].rule_selected());
-        check_state(
-            &result.states[1],
+        result.expect_at(
+            1,
             &long_note(&format!("前文\n\n{cursor}\n\n后文")),
             "按键决定源码落点",
         );
@@ -177,9 +173,7 @@ fn leaving_an_unpainted_rule_selection_keeps_the_last_visible_margin() {
 #[test]
 fn consecutive_text_input_can_wait_for_a_single_frame() {
     let note = long_note("起点");
-    let (mut app, dir) = live_editing_doc("follow-typing", &note, "起点", |app| {
-        app.config.ui_animations = Some(false)
-    });
+    let (mut app, _dir) = open_case("follow-typing", &note, "起点", no_animation);
     app.scroll_markdown_to(0.);
     let layout_rev = app
         .preview
@@ -206,14 +200,13 @@ fn consecutive_text_input_can_wait_for_a_single_frame() {
     assert_live_settled(&mut app);
     assert!(app.preview.markdown.scroll() > 0.);
     assert_eq!(with_caret(&app), long_note("起点7中文a|"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page() {
     // 尾部星号是空子项。它的右边和上一显示行末可能共用同一个原文位置。
     // 连按时上一行未必画过，收起选择不能把两行的高度差算成前文重排。
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for lines in [12, 32] {
             let prefix = format!("{}- 甲\n  \n  ", "上文\n\n".repeat(lines)).replace('\n', eol);
             let note = format!("{prefix}*");
@@ -230,7 +223,7 @@ fn ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page() {
             let end = note.chars().count();
             assert_eq!(result.states[0].selection.anchor, end - 1);
             assert_eq!(result.states[0].selection.head, end);
-            check_state(&result.states[2], &format!("{note}|"), "光标在星号之后");
+            result.expect_at(2, &format!("{note}|"), "光标在星号之后");
             assert!((result.view.scroll_y() - scroll).abs() < 0.5);
         }
     }
@@ -239,7 +232,7 @@ fn ending_a_selection_at_a_list_marker_does_not_scroll_a_visible_page() {
 #[test]
 fn typing_through_a_temporary_heading_keeps_the_same_viewport() {
     // 标题的字号变大时刚好越过下沿。后一键插到分隔空格前，标题又变回正文。
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for left in [" ", "  ", "   ", "#", "##"] {
             let note = |row: &str| long_note(row).replace('\n', eol);
             let anchor = format!("{}{left}", "上文\n\n".repeat(32)).replace('\n', eol);
@@ -250,23 +243,15 @@ fn typing_through_a_temporary_heading_keeps_the_same_viewport() {
                 &[Character("#", KeyCode::Digit3)],
                 Character("a", KeyCode::KeyA),
             );
-            check_state(
-                &result.states[0],
-                &note(&format!("{left}#| ")),
-                "井号在分隔空格前",
-            );
-            check_state(
-                &result.states[1],
-                &note(&format!("{left}#a| ")),
-                "原有空格应保留",
-            );
+            result.expect_at(0, &note(&format!("{left}#| ")), "井号在分隔空格前");
+            result.expect_at(1, &note(&format!("{left}#a| ")), "原有空格应保留");
         }
     }
 }
 
 #[test]
 fn typing_through_a_setext_underline_keeps_the_same_viewport() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for prefix in ["甲\n", "> 甲\n> ", "- 父\n  "] {
             let note = |tail: &str| long_note(&format!("{prefix}{tail}")).replace('\n', eol);
             for (mark, key) in [("=", KeyCode::Equal), ("-", KeyCode::Minus)] {
@@ -277,12 +262,8 @@ fn typing_through_a_setext_underline_keeps_the_same_viewport() {
                     &[Character(mark, key)],
                     Character("a", KeyCode::KeyA),
                 );
-                check_state(&result.states[0], &note(&format!("{mark}|")), "下划线成形");
-                check_state(
-                    &result.states[1],
-                    &note(&format!("{mark}a|")),
-                    "原文只增加输入的字",
-                );
+                result.expect_at(0, &note(&format!("{mark}|")), "下划线成形");
+                result.expect_at(1, &note(&format!("{mark}a|")), "原文只增加输入的字");
             }
         }
     }
@@ -290,7 +271,7 @@ fn typing_through_a_setext_underline_keeps_the_same_viewport() {
 
 #[test]
 fn typing_inside_the_last_task_marker_never_adds_a_row() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = "滚动参照。上下移动后继续输入。\n\n"
             .repeat(25)
             .replace('\n', eol);
@@ -308,8 +289,7 @@ fn typing_inside_the_last_task_marker_never_adds_a_row() {
         for tail in ["[ |]", "[  |]"] {
             keys.push(space);
             let replay = compare("在文末列表里填一格再多打一格", &note, "标题", &keys);
-            check_state(
-                replay.states.last().unwrap(),
+            replay.expect_final(
                 &format!("{note}{eol}{eol}- {tail}"),
                 "括号里的空格不创建新行",
             );

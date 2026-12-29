@@ -14,11 +14,8 @@ const DOC_END: Action = if cfg!(target_os = "macos") {
     Key(NamedKey::End)
 };
 
-fn sample(source: &str, anchor: &str) -> (App, std::path::PathBuf) {
-    live_editing_doc("md-heading-transition", source, anchor, |app| {
-        app.config.ui_animations = Some(false);
-        app.window.focused = true;
-    })
+fn sample(source: &str, anchor: &str) -> (App, CaseDir) {
+    open_case("md-heading-transition", source, anchor, focused_editor)
 }
 
 fn row(app: &App) -> (f32, f32) {
@@ -46,7 +43,7 @@ fn stays(app: &mut App, expected: (f32, f32), source: &str, shown: &str) {
 fn hashes_after_prose_keep_the_body_row_until_confirmation() {
     for (before, eol, cost) in [("## 你好", "\n", 0), ("前文", "\r\n", 25)] {
         let prefix = format!("{before}{eol}{eol}");
-        let (mut app, dir) = sample(&prefix, &prefix);
+        let (mut app, _dir) = sample(&prefix, &prefix);
         let body = row(&app);
         let mut hashes = String::new();
         for _ in 1..=7 {
@@ -75,28 +72,27 @@ fn hashes_after_prose_keep_the_body_row_until_confirmation() {
         Commit("错位了").apply(&mut app);
         stays(&mut app, body, &format!("{prefix}#错位了|"), "#错位了");
         assert_parsed_matches_full(&app);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn leaving_a_filled_heading_confirms_before_the_next_keystroke() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("## 你好{eol}{eol}#");
         let end = format!("{eol}{eol}");
-        let (mut app, dir) = sample(&format!("{prefix}错位了{end}"), &prefix);
+        let (mut app, _dir) = sample(&format!("{prefix}错位了{end}"), &prefix);
         for key in [SPACE, RIGHT, RIGHT, RIGHT] {
             key.apply(&mut app);
             settle(&mut app);
             assert!(visible(&app).contains("# 错位了"));
         }
         let text = format!("{prefix} 错位了{end}");
-        let version = app.editor.active().unwrap().history.version();
+        let version = app.replay_doc().history.version();
         DOWN.apply(&mut app);
         paint_once(&mut app);
         assert_eq!(with_caret(&app), format!("{text}|"));
         assert!(!visible(&app).contains('#'), "{:?}", visible(&app));
-        assert_eq!(app.editor.active().unwrap().history.version(), version);
+        assert_eq!(app.replay_doc().history.version(), version);
         let next = row(&app);
         let x = app.ime.cursor.unwrap().x;
         // 空行的组字是光标覆盖层，不会出现在 layout.full_text() 中。
@@ -116,7 +112,6 @@ fn leaving_a_filled_heading_confirms_before_the_next_keystroke() {
         settle(&mut app);
         assert_eq!(with_caret(&app), format!("{text}案例|"));
         assert!(!visible(&app).contains('#'));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -134,9 +129,9 @@ fn crossing_matches_reopened_heading_and_body_on_the_first_frame() {
         let (reference, saved_dir) = sample(&saved, &saved);
         let expected = points(&reference);
         drop(reference);
-        std::fs::remove_dir_all(saved_dir).unwrap();
+        drop(saved_dir);
 
-        let (mut app, dir) = sample(&format!("{prefix}{tail}"), &prefix);
+        let (mut app, _dir) = sample(&format!("{prefix}{tail}"), &prefix);
         SPACE.apply(&mut app);
         settle(&mut app);
         assert!(visible(&app).contains("# 错位了"));
@@ -147,13 +142,12 @@ fn crossing_matches_reopened_heading_and_body_on_the_first_frame() {
         assert_eq!(points(&app), expected, "H{level} 首帧");
         settle(&mut app);
         assert_eq!(points(&app), expected, "H{level} 稳定帧");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn leaving_and_returning_between_frames_does_not_reopen_the_draft() {
-    let (mut app, dir) = sample("前文\n\n", "前文\n\n");
+    let (mut app, _dir) = sample("前文\n\n", "前文\n\n");
     let body = row(&app);
     Paste("## 标题").apply(&mut app);
     settle(&mut app);
@@ -166,7 +160,6 @@ fn leaving_and_returning_between_frames_does_not_reopen_the_draft() {
     assert!(!visible(&app).contains('#'));
     assert!(row(&app).1 > body.1);
     assert_eq!(doc_text(&app), "前文\n\n## 标题");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -177,7 +170,7 @@ fn changing_paragraph_by_arrow_or_document_edge_confirms_a_heading() {
         (Key(NamedKey::PageDown), ModifiersState::empty()),
         (DOC_END, command_modifiers()),
     ] {
-        let (mut app, dir) = sample("前文\n\n#字\n\n尾", "前文\n\n#");
+        let (mut app, _dir) = sample("前文\n\n#字\n\n尾", "前文\n\n#");
         SPACE.apply(&mut app);
         settle(&mut app);
         RIGHT.apply(&mut app);
@@ -195,13 +188,12 @@ fn changing_paragraph_by_arrow_or_document_edge_confirms_a_heading() {
         );
         assert!(!visible(&app).contains('#'), "{key:?} {modifiers:?}");
         assert_eq!(doc_text(&app), "前文\n\n# 字\n\n尾");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn clicking_below_the_last_heading_confirms_without_inserting_a_line() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     Paste("# 正文").apply(&mut app);
     settle(&mut app);
     assert!(visible(&app).contains("# 正文"));
@@ -219,7 +211,6 @@ fn clicking_below_the_last_heading_confirms_without_inserting_a_line() {
     let body = row(&app);
     Type("7").apply(&mut app);
     stays(&mut app, body, "# 正文\n\n7|", "正文\n7");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -228,20 +219,19 @@ fn backspacing_a_saved_literal_to_bare_marks_keeps_the_row() {
         let prefix = "前文\n\n";
         let tail = "\n\n后文";
         let anchor = format!("{prefix}{line}");
-        let (mut app, dir) = sample(&format!("{anchor}{tail}"), &anchor);
+        let (mut app, _dir) = sample(&format!("{anchor}{tail}"), &anchor);
         let body = row(&app);
         BACK.apply(&mut app);
         stays(&mut app, body, &format!("{prefix}{marks}|{tail}"), marks);
         SPACE.apply(&mut app);
         stays(&mut app, body, &format!("{prefix}{marks} |{tail}"), marks);
         assert!(visible(&app).contains("后文"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn reopening_bare_marks_and_an_empty_heading_keeps_them_distinct() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
         let tail = format!("{eol}{eol}后文");
         let (mut app, dir) = sample(&format!("{prefix}#{tail}"), &format!("{prefix}#"));
@@ -251,17 +241,16 @@ fn reopening_bare_marks_and_an_empty_heading_keeps_them_distinct() {
         stays(&mut app, body, &format!("{prefix}#1|{tail}"), "#1");
         Undo.apply(&mut app);
         stays(&mut app, body, &format!("{prefix}#|{tail}"), "#");
-        std::fs::remove_dir_all(dir).unwrap();
+        drop(dir);
 
         let anchor = format!("{prefix}# ");
-        let (mut app, dir) = sample(&format!("{anchor}{tail}"), &anchor);
+        let (mut app, _dir) = sample(&format!("{anchor}{tail}"), &anchor);
         let heading = row(&app);
         assert!(heading.1 > body.1);
         assert!(!visible(&app).contains('#'));
         Type("1").apply(&mut app);
         stays(&mut app, heading, &format!("{anchor}1|{tail}"), "1");
         assert!(!visible(&app).contains('#'));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -269,7 +258,7 @@ fn reopening_bare_marks_and_an_empty_heading_keeps_them_distinct() {
 fn hashes_in_a_fence_do_not_start_a_heading() {
     let anchor = "前文\n\n```md\n";
     let tail = "\n```\n\n后文";
-    let (mut app, dir) = sample(&format!("{anchor}{tail}"), anchor);
+    let (mut app, _dir) = sample(&format!("{anchor}{tail}"), anchor);
     let code = row(&app);
     for (key, shown) in [(HASH, "#"), (SPACE, "# "), (Type("7"), "# 7")] {
         key.apply(&mut app);
@@ -284,14 +273,13 @@ fn hashes_in_a_fence_do_not_start_a_heading() {
     click_at(&mut app, format!("{anchor}# 7{tail}").len());
     assert!(visible(&app).contains("# 7"));
     assert_eq!(doc_text(&app), format!("{anchor}# 7{tail}"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn wrapping_and_extending_a_selection_do_not_confirm_the_heading() {
     let text = "待确认的长标题".repeat(20);
     let src = format!("#{text}\n\n后文");
-    let (mut app, dir) = sample(&src, "#");
+    let (mut app, _dir) = sample(&src, "#");
     SPACE.apply(&mut app);
     settle(&mut app);
     let start = row(&app);
@@ -299,33 +287,32 @@ fn wrapping_and_extending_a_selection_do_not_confirm_the_heading() {
     settle(&mut app);
     assert!(row(&app).0 > start.0);
     assert!(visible(&app).contains("# 待确认"));
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     let anchor = doc.selection.head;
     app.pointer.modifiers = ModifiersState::SHIFT | command_modifiers();
     DOC_END.apply(&mut app);
     app.pointer.modifiers = ModifiersState::empty();
     settle(&mut app);
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     assert_eq!(doc.selection.anchor, anchor);
     assert_eq!(doc.selection.head, doc.text().rope().unwrap().len_chars());
     assert!(visible(&app).contains("# 待确认"));
     RIGHT.apply(&mut app);
     settle(&mut app);
-    assert!(app.editor.active().unwrap().selection.is_empty());
+    assert!(app.replay_doc().selection.is_empty());
     assert!(!visible(&app).contains('#'));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn heading_before_the_first_block_survives_undo_and_a_slow_parse() {
     const OPEN: Action = Character("[", KeyCode::BracketLeft);
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "前\n\n\n\n---\n\n末".replace('\n', eol);
         let anchor = "前\n\n".replace('\n', eol);
         let steps = [LEFT, BACK, OPEN, Undo, HASH, SPACE, Commit("题")];
         let result = compare("撤销后在文首起草标题", &source, &anchor, &steps);
-        check_state(
-            &result.states[6],
+        result.expect_at(
+            6,
             &"# 题|\n\n\n\n---\n\n末".replace('\n', eol),
             "原有横线应保持",
         );
@@ -335,7 +322,7 @@ fn heading_before_the_first_block_survives_undo_and_a_slow_parse() {
             "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |",
         ] {
             let initial = format!("\n\n{tail}").replace('\n', eol);
-            let (mut app, dir) = sample(&initial, "");
+            let (mut app, _dir) = sample(&initial, "");
             for op in [HASH, SPACE, Commit("题")] {
                 op.apply(&mut app);
                 assert_eq!(app.draft_heading_start(), Some(0), "{tail:?} {op:?}");
@@ -351,14 +338,13 @@ fn heading_before_the_first_block_survives_undo_and_a_slow_parse() {
                     with_caret(&app)
                 );
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let note = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后".replace('\n', eol);
         let steps = [
             DOWN,
@@ -388,7 +374,7 @@ fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
             ("$$\nx\n", false),
         ] {
             let text = prefix.replace('\n', eol);
-            let (mut app, dir) = sample(&text, &text);
+            let (mut app, _dir) = sample(&text, &text);
             HASH.apply(&mut app);
             assert_eq!(
                 app.draft_heading_start(),
@@ -397,7 +383,6 @@ fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
                 app.live_leaf()
             );
             assert_eq!(with_caret(&app), format!("{text}#|"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -406,7 +391,7 @@ fn a_newline_ends_the_quoted_rule_but_not_an_open_code_fence() {
 /// 两条路径都不补第二个井号。撤销时要恢复各自的字号与编辑权。
 #[test]
 fn splitting_a_draft_or_a_revisited_heading_restores_its_own_stage_on_undo() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let note = "前文\n\n后文".replace('\n', eol);
         for revisited in [false, true] {
             let mut actions = vec![ENTER, HASH, SPACE, Type("7"), Type("8"), Type("9")];
@@ -424,7 +409,7 @@ fn splitting_a_draft_or_a_revisited_heading_restores_its_own_stage_on_undo() {
                 (split + 2, "前文\n\n# 78\n\n|9\n\n后文", false),
                 (split + 3, "前文\n\n# 78\n\n新|9\n\n后文", false),
             ] {
-                check_state(&replay.states[at], &source.replace('\n', eol), "标题拆段");
+                replay.expect_at(at, &source.replace('\n', eol), "标题拆段");
                 assert_eq!(
                     replay.evidence[at].drafting_heading(),
                     draft,
@@ -447,11 +432,10 @@ fn a_draft_after_splitting_a_fence_places_the_same_preedit_on_a_cache_hit() {
         Commit("测"),
         Preedit("z"),
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let note = "~~~rust\nx\n~~~\n\n后文".replace('\n', eol);
         let replay = compare("拆围栏后在标题组字", &note, "x", &actions);
-        check_state(
-            replay.states.last().unwrap(),
+        replay.expect_final(
             &"~\n# 标题测|~~rust\nx\n~~~\n\n后文".replace('\n', eol),
             "组字不能写入原文",
         );

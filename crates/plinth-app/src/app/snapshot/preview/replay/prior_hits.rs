@@ -4,14 +4,8 @@ use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 fn setup(app: &mut App) {
-    app.window.focused = true;
-    app.config.ui_animations = Some(false);
+    focused_editor(app);
     app.config.markdown_link_click = None;
-}
-
-fn stamp(app: &App) -> (plinth_editor::DocumentId, u64, u64) {
-    let d = app.editor.active().unwrap();
-    (d.id, d.revision, d.history.version())
 }
 
 // Validate the old pixel against the old source before changing anything.
@@ -31,23 +25,18 @@ fn old_frame(app: &mut App, delayed: bool) {
     } else {
         assert!(app.parse_markdown_inline());
     }
-    assert_eq!(
-        app.preview
-            .markdown
-            .is_checked(app.editor.active().unwrap()),
-        !delayed
-    );
+    assert_eq!(app.parse_is_current(), !delayed);
     assert!(!app.markdown_hits_current());
 }
 
 #[test]
 fn prior_pixel_tracks_unchanged_prose_and_list_after_insert_or_undo() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for body in ["正文甲乙丙", "- 同名甲乙丙\n- 同名甲乙丙"] {
             let original = format!("首{eol}{eol}{}", body.replace('\n', eol));
             for undo in [false, true] {
                 for delayed in [true, false] {
-                    let (mut app, dir) = live_editing_doc("prior-prose", &original, "首", setup);
+                    let (mut app, _dir) = open_case("prior-prose", &original, "首", setup);
                     if undo {
                         Commit("中😀").apply(&mut app);
                         settle(&mut app);
@@ -75,7 +64,7 @@ fn prior_pixel_tracks_unchanged_prose_and_list_after_insert_or_undo() {
                         Some(target),
                         "{body} undo={undo} delayed={delayed}"
                     );
-                    assert!(app.editor.active().unwrap().selection.is_empty());
+                    assert!(app.replay_doc().selection.is_empty());
                     assert_eq!(stamp(&app), before);
                     Character("7", KeyCode::Digit7).apply(&mut app);
                     let mut typed = expected.clone();
@@ -85,7 +74,6 @@ fn prior_pixel_tracks_unchanged_prose_and_list_after_insert_or_undo() {
                     settle(&mut app);
                     assert_eq!(doc_text(&app), expected);
                     assert_eq!(stamp(&app).2, before.2);
-                    std::fs::remove_dir_all(dir).unwrap();
                 }
             }
         }
@@ -94,10 +82,10 @@ fn prior_pixel_tracks_unchanged_prose_and_list_after_insert_or_undo() {
 
 #[test]
 fn prior_drag_maps_both_ends_inside_a_link_label() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for delayed in [true, false] {
             let source = format!("首{eol}{eol}前 [甲乙丙丁](note.md) 后{eol}{eol}尾");
-            let (mut app, dir) = live_editing_doc("prior-link", &source, "首", setup);
+            let (mut app, _dir) = open_case("prior-link", &source, "首", setup);
             let right = pixel(&app, source.find('丁').unwrap());
             let left = pixel(&app, source.find('乙').unwrap());
             app.preview.markdown.background_only = delayed;
@@ -112,16 +100,16 @@ fn prior_drag_maps_both_ends_inside_a_link_label() {
             assert_eq!(stamp(&app), before);
             let start = expected[..expected.find('乙').unwrap()].chars().count();
             let selected = plinth_core::Selection::new(start + 2, start);
-            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert_eq!(app.replay_doc().selection, selected);
             assert_eq!(app.markdown_operation_range(), Some(start..start + 2));
             settle(&mut app);
-            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert_eq!(app.replay_doc().selection, selected);
             assert_eq!(app.markdown_operation_range(), Some(start..start + 2));
             // Compare actual row highlight geometry with the visual center of
             // each character. Neither outside neighbor may be highlighted.
             let md = &app.preview.markdown;
             let laid = md.session.layout.as_ref().unwrap();
-            let rope = app.editor.active().unwrap().text().rope().unwrap();
+            let rope = app.replay_doc().text().rope().unwrap();
             let from = rope.char_to_byte(selected.from());
             let to = rope.char_to_byte(selected.to());
             let block = laid.block_at_source(from).unwrap();
@@ -157,18 +145,17 @@ fn prior_drag_maps_both_ends_inside_a_link_label() {
             assert_eq!(doc_text(&app), expected.replace("乙丙", "换"));
             Undo.apply(&mut app);
             assert_eq!(doc_text(&app), expected);
-            assert_eq!(app.editor.active().unwrap().selection, selected);
-            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(app.replay_doc().selection, selected);
         }
     }
 }
 
 #[test]
 fn prior_replaced_row_cannot_redirect_the_next_commit() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("首{eol}{eol}");
         let source = format!("{prefix}旧甲乙丙{eol}{eol}尾");
-        let (mut app, dir) = live_editing_doc("prior-overlap", &source, "首", setup);
+        let (mut app, _dir) = open_case("prior-overlap", &source, "首", setup);
         let old = pixel(&app, source.find('乙').unwrap());
         app.preview.markdown.background_only = true;
         let start = prefix.chars().count();
@@ -178,15 +165,14 @@ fn prior_replaced_row_cannot_redirect_the_next_commit() {
         assert_eq!(doc_text(&app), expected);
         old_frame(&mut app, true);
         let before = stamp(&app);
-        let caret = app.editor.active().unwrap().selection;
+        let caret = app.replay_doc().selection;
         assert_eq!(caret, plinth_core::Selection::point(start + 4));
         click(&mut app, old);
         assert_eq!(stamp(&app), before);
-        assert_eq!(app.editor.active().unwrap().selection, caret);
+        assert_eq!(app.replay_doc().selection, caret);
         assert!(app.preview.markdown.live_drag.is_none());
         Commit("终").apply(&mut app);
         assert_eq!(doc_text(&app), expected.replace('午', "午终"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -203,23 +189,23 @@ fn omitted(app: &App) -> (f32, f32) {
 
 #[test]
 fn prior_omitted_cell_maps_or_rejects_without_a_prose_fallback() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for delayed in [true, false] {
             let source = "首\n\n| A | B | C |\n|---|---|---|\n| 雨棚 |\n| 灯架 | 10 | 小宁 |\n"
                 .replace('\n', eol);
-            let (mut app, dir) = live_editing_doc("prior-table", &source, "首", setup);
+            let (mut app, _dir) = open_case("prior-table", &source, "首", setup);
             let old = omitted(&app);
             app.preview.markdown.background_only = delayed;
             Commit("中😀").apply(&mut app);
             old_frame(&mut app, delayed);
             let expected = source.replacen('首', "首中😀", 1);
             let before = stamp(&app);
-            let caret = app.editor.active().unwrap().selection;
+            let caret = app.replay_doc().selection;
             click(&mut app, old);
             assert_eq!(stamp(&app), before);
             assert_eq!(doc_text(&app), expected);
             if app.active_table_selection().is_none() {
-                assert_eq!(app.editor.active().unwrap().selection, caret);
+                assert_eq!(app.replay_doc().selection, caret);
                 assert!(!app.virtual_tail_active());
                 settle(&mut app);
                 let (x, y) = omitted(&app);
@@ -238,16 +224,15 @@ fn prior_omitted_cell_maps_or_rejects_without_a_prose_fallback() {
             Undo.apply(&mut app);
             assert_eq!(doc_text(&app), expected);
             assert_eq!(stamp(&app).2, before.2);
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn navigation_measurement_cannot_replace_the_pixels_used_for_a_click() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("首{eol}{eol}甲乙丙丁{eol}{eol}尾");
-        let (mut app, dir) = live_editing_doc("prior-measure", &source, "首", setup);
+        let (mut app, _dir) = open_case("prior-measure", &source, "首", setup);
         let pt = pixel(&app, source.find('乙').unwrap());
         Paste("段\n\n另一段\n\n新的行").apply(&mut app);
         old_frame(&mut app, false);
@@ -272,13 +257,12 @@ fn navigation_measurement_cannot_replace_the_pixels_used_for_a_click() {
         Undo.apply(&mut app);
         settle(&mut app);
         assert_eq!(doc_text(&app), expected);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn a_drag_cannot_span_an_unseen_replacement_between_unchanged_ends() {
-    let (mut app, dir) = live_editing_doc("prior-drag-overlap", "甲乙丙丁戊", "甲乙", setup);
+    let (mut app, _dir) = open_case("prior-drag-overlap", "甲乙丙丁戊", "甲乙", setup);
     let left = pixel(&app, "甲".len());
     let right = pixel(&app, "甲乙丙丁".len());
     app.preview.markdown.background_only = true;
@@ -292,12 +276,11 @@ fn a_drag_cannot_span_an_unseen_replacement_between_unchanged_ends() {
     assert_eq!(with_caret(&app), "甲乙新丁|戊");
     Commit("终").apply(&mut app);
     assert_eq!(doc_text(&app), "甲乙新丁终戊");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_live_frame_already_contains_the_shift_of_later_paragraphs() {
-    let (mut app, dir) = live_editing_doc("prior-live", "首\n\n甲乙丙", "首", setup);
+    let (mut app, _dir) = open_case("prior-live", "首\n\n甲乙丙", "首", setup);
     app.preview.markdown.background_only = true;
     Commit("中😀").apply(&mut app);
     paint_once(&mut app);
@@ -315,13 +298,12 @@ fn a_live_frame_already_contains_the_shift_of_later_paragraphs() {
     assert_eq!(app.live_caret_source(), Some(target));
     Commit("改").apply(&mut app);
     assert_eq!(doc_text(&app), "首中😀\n\n甲改乙丙");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn visible_snapshot_matches_drawn_positions_without_the_rest_of_the_document() {
     let sample = "首¶¶# 题¶¶- 甲¶- [ ] 乙¶¶  续段¶¶¶行 **内** [字](note.md)¶¶---¶¶| 名称 | 备注 |¶| --- | --- |¶| 左 | 右 |¶¶尾¶".replace('¶', "\n");
-    let (mut app, dir) = live_editing_doc("prior-window", &sample.repeat(20), "首", setup);
+    let (mut app, _dir) = open_case("prior-window", &sample.repeat(20), "首", setup);
     for scroll in [0., 180., 971., 1853.] {
         app.preview.markdown.set_scroll(scroll);
         paint_once(&mut app);
@@ -349,14 +331,13 @@ fn visible_snapshot_matches_drawn_positions_without_the_rest_of_the_document() {
         }
         assert!(sampled > 100);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn clicking_new_prose_never_transfers_an_old_candidate_to_the_hit() {
     for cleared in [false, true] {
         let src = "前文\n\n后文";
-        let (mut app, dir) = live_editing_doc("ime-prior-click", src, "前文", setup);
+        let (mut app, _dir) = open_case("ime-prior-click", src, "前文", setup);
         let at = pixel(&app, src.rfind('文').unwrap());
         let before = stamp(&app);
         app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
@@ -373,14 +354,13 @@ fn clicking_new_prose_never_transfers_an_old_candidate_to_the_hit() {
         assert_eq!(stamp(&app), before);
         Commit("新").apply(&mut app);
         assert_eq!(with_caret(&app), "前文\n\n后新|文");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn keyboard_measurement_does_not_move_the_pointer_reveal_anchor() {
     let source = "首\n\n正文 [文本](a.md)\n\n尾";
-    let (mut app, dir) = live_editing_doc("prior-reveal", source, "首", setup);
+    let (mut app, _dir) = open_case("prior-reveal", source, "首", setup);
     let (id, rev, _) = stamp(&app);
     let painted = Some("首".len());
     let anchor = |app: &App| app.preview.markdown.session.live.layout_caret_for(id, rev);
@@ -393,15 +373,14 @@ fn keyboard_measurement_does_not_move_the_pointer_reveal_anchor() {
     assert_eq!(anchor(&app), painted);
     paint_once(&mut app);
     assert_eq!(anchor(&app), current);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("首{eol}{eol}前文甲乙丙{eol}{eol}尾");
         for delayed in [true, false] {
-            let (mut app, dir) = live_editing_doc("prior-context", &source, "首", setup);
+            let (mut app, _dir) = open_case("prior-context", &source, "首", setup);
             let pt = pixel(&app, source.find('乙').unwrap());
             app.preview.markdown.background_only = delayed;
             Commit("中😀").apply(&mut app);
@@ -415,7 +394,6 @@ fn a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character() 
             assert_eq!(doc_text(&app), expected.replace('乙', "界乙"));
             Undo.apply(&mut app);
             assert_eq!(doc_text(&app), expected);
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -424,7 +402,7 @@ fn a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character() 
 fn a_context_click_on_replaced_text_never_falls_through_to_source_commands() {
     let source = "首\n\n甲乙丙丁\n\n尾";
     for delayed in [true, false] {
-        let (mut app, dir) = live_editing_doc("reject-context", source, "首", setup);
+        let (mut app, _dir) = open_case("reject-context", source, "首", setup);
         let pt = pixel(&app, source.find('丙').unwrap());
         app.preview.markdown.background_only = delayed;
         app.select(3, 7);
@@ -436,14 +414,13 @@ fn a_context_click_on_replaced_text_never_falls_through_to_source_commands() {
         assert!(app.overlays.context_menu.is_none());
         Commit("字").apply(&mut app);
         assert_eq!(doc_text(&app), "首\n\n新字\n\n尾");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn a_stale_link_cannot_supply_a_context_menu_for_its_old_address() {
     let source = "首\n\n正文 [甲乙丙](old.md)\n\n尾";
-    let (mut app, dir) = live_editing_doc("prior-context-link", source, "首", setup);
+    let (mut app, _dir) = open_case("prior-context-link", source, "首", setup);
     let pt = pixel(&app, source.find('乙').unwrap());
     assert!(app.markdown_link_at(pt.0, pt.1).is_some());
     let start = source[..source.find("old.md").unwrap()].chars().count();
@@ -464,7 +441,6 @@ fn a_stale_link_cannot_supply_a_context_menu_for_its_old_address() {
         target,
         &plinth_preview::note_links::LinkTarget::LocalPath("new.md".into())
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -472,7 +448,7 @@ fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
     use crate::app::input::context_menu::MenuCommand;
     for change in ["none", "selection", "extra", "revision", "undo", "mode"] {
         let src = "首\n\n甲乙丙丁\n\n尾";
-        let (mut app, dir) = live_editing_doc("context-dispatch", src, "首", setup);
+        let (mut app, _dir) = open_case("context-dispatch", src, "首", setup);
         let pt = pixel(&app, src.find('丙').unwrap());
         app.clipboard.copied = Some("测".into());
         app.context_click(pt.0, pt.1);
@@ -512,7 +488,6 @@ fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
             assert_eq!(doc_text(&app), text, "{change}");
             assert_eq!(stamp(&app), prior, "{change}");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -520,7 +495,7 @@ fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
 fn a_context_click_preserves_a_reversed_selection_in_reading_order() {
     use crate::app::input::context_menu::MenuCommand;
     let src = "首\n\n甲乙丙丁\n\n尾";
-    let (mut app, dir) = live_editing_doc("context-reversed", src, "首", setup);
+    let (mut app, _dir) = open_case("context-reversed", src, "首", setup);
     app.select(7, 3);
     settle(&mut app);
     let selected = app.markdown_point().unwrap();
@@ -532,15 +507,14 @@ fn a_context_click_preserves_a_reversed_selection_in_reading_order() {
     assert_eq!(doc_text(&app), "首\n\n替\n\n尾");
     Undo.apply(&mut app);
     assert_eq!(doc_text(&app), src);
-    assert_eq!(app.editor.active().unwrap().selection, selected.selection);
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(app.replay_doc().selection, selected.selection);
 }
 
 #[test]
 fn a_cleared_candidate_cannot_return_with_a_second_click() {
     for cleared in [false, true] {
         let src = "甲乙\n\n丙丁";
-        let (mut app, dir) = live_editing_doc("ime-click-out-and-back", src, "甲", setup);
+        let (mut app, _dir) = open_case("ime-click-out-and-back", src, "甲", setup);
         let away = pixel(&app, src.find('丁').unwrap());
         let home = pixel(&app, src.find('乙').unwrap());
         let before = stamp(&app);
@@ -560,14 +534,13 @@ fn a_cleared_candidate_cannot_return_with_a_second_click() {
         assert_eq!(with_caret(&app), "甲|乙\n\n丙丁");
         Commit("新").apply(&mut app);
         assert_eq!(with_caret(&app), "甲新|乙\n\n丙丁");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn dragging_a_selection_out_and_back_never_restores_a_cleared_candidate() {
     let src = "甲乙丙丁";
-    let (mut app, dir) = live_editing_doc("ime-drag-round-trip", src, "甲", setup);
+    let (mut app, _dir) = open_case("ime-drag-round-trip", src, "甲", setup);
     let (x, y) = pixel(&app, src.find('乙').unwrap());
     let (right, baseline) = pixel(&app, src.find('丁').unwrap());
     let before = stamp(&app);
@@ -578,21 +551,17 @@ fn dragging_a_selection_out_and_back_never_restores_a_cleared_candidate() {
     assert_eq!(with_caret(&app), "甲|乙丙丁");
     app.on_mouse_move(right, baseline);
     assert_eq!(
-        app.editor.active().unwrap().selection,
+        app.replay_doc().selection,
         plinth_core::Selection::new(1, 3)
     );
     app.on_mouse_move(x, y);
     app.on_mouse_up(MouseButton::Left);
-    assert_eq!(
-        app.editor.active().unwrap().selection,
-        plinth_core::Selection::point(1)
-    );
+    assert_eq!(app.replay_doc().selection, plinth_core::Selection::point(1));
     ImeCommit("旧").apply(&mut app);
     assert_eq!(stamp(&app), before);
     assert_eq!(with_caret(&app), "甲|乙丙丁");
     Commit("新").apply(&mut app);
     assert_eq!(with_caret(&app), "甲新|乙丙丁");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// 前一个字和下一个拼音之间可能来不及画一帧。鼠标始终从已经
@@ -600,7 +569,7 @@ fn dragging_a_selection_out_and_back_never_restores_a_cleared_candidate() {
 #[test]
 fn dragging_visible_emphasis_during_composition_keeps_the_visible_markers() {
     for draw_between in [true, false] {
-        let (mut app, dir) = live_editing_doc("ime-shown", "前 **甲乙** 后", "甲", setup);
+        let (mut app, _dir) = open_case("ime-shown", "前 **甲乙** 后", "甲", setup);
         Commit("中").apply(&mut app);
         if draw_between {
             assert_live_settled(&mut app);
@@ -621,7 +590,7 @@ fn dragging_visible_emphasis_during_composition_keeps_the_visible_markers() {
         app.on_mouse_up(MouseButton::Left);
         assert_eq!(stamp(&app), original);
         let expected = a.chars().count()..b.chars().count();
-        assert_eq!(app.editor.active().unwrap().selection.range(), expected);
+        assert_eq!(app.replay_doc().selection.range(), expected);
         assert_eq!(
             app.markdown_operation_range(),
             Some(expected),
@@ -631,6 +600,5 @@ fn dragging_visible_emphasis_during_composition_keeps_the_visible_markers() {
         assert_eq!(with_caret(&app), "前 **新|** 后");
         Undo.apply(&mut app);
         assert_eq!(doc_text(&app), "前 **甲中乙** 后");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

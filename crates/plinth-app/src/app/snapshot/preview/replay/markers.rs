@@ -73,11 +73,8 @@ fn list_marker_transitions() {
     ] {
         for marker in ["-", "*", "+", "1.", "9)", "10.", "123456789)"] {
             for hide in [false, true] {
-                let (mut app, dir) =
-                    live_editing_doc("md-marker-transitions", prefix, prefix, |app| {
-                        app.window.focused = true;
-                        app.config.ui_animations = Some(false);
-                    });
+                let (mut app, _dir) =
+                    open_case("md-marker-transitions", prefix, prefix, focused_editor);
                 if hide {
                     app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
                     settle(&mut app);
@@ -155,7 +152,6 @@ fn list_marker_transitions() {
                         errors.push(format!("{source:?} delete {prev:?} -> {now:?}"));
                     }
                 }
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -170,10 +166,7 @@ fn list_marker_transitions() {
 #[test]
 fn neighboring_bare_block_markers() {
     for marker in ["#", "##", "######", ">", ">>"] {
-        let (mut app, dir) = live_editing_doc("md-adjacent-marker", "", "", |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-adjacent-marker", "", "", focused_editor);
         let mut issues = vec![];
         for i in 0..marker.len() {
             Type(&marker[i..=i]).apply(&mut app);
@@ -205,22 +198,17 @@ fn neighboring_bare_block_markers() {
         };
         assert_eq!(content.text.trim(), expected);
         assert!(issues.is_empty(), "{issues:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn first_character_in_an_empty_note_survives_a_slow_initial_parse() {
     for typed in ["1", "-", "字"] {
-        let (mut app, dir) = live_editing_doc("md-empty-first-frame", "", "", |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-empty-first-frame", "", "", focused_editor);
         app.preview.markdown.cost = Some(std::time::Duration::from_millis(25));
         Type(typed).apply(&mut app);
         let mut issues = vec![];
         check(&mut app, 0, typed, typed, false, &mut issues);
-        std::fs::remove_dir_all(dir).unwrap();
         assert!(issues.is_empty(), "{issues:?}");
     }
 }
@@ -249,10 +237,7 @@ fn list_enter_preserves_previous_body_and_resets_separator() {
         ("- [ ] ", 3, "正文", "- [ ] "),
         ("- ", 3, "", "- "),
     ] {
-        let (mut app, dir) = live_editing_doc("md-enter-spaces", prefix, prefix, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, dir) = open_case("md-enter-spaces", prefix, prefix, focused_editor);
         let origin = list_caret(&mut app);
         for _ in 0..count {
             Type(" ").apply(&mut app);
@@ -296,9 +281,9 @@ fn list_enter_preserves_previous_body_and_resets_separator() {
             app.start_live_editing();
             settle(&mut app);
             check(&app, "切回预览");
-            let id = app.editor.active().unwrap().id;
+            let id = app.replay_doc().id;
             assert!(app.save_document(id, None));
-            let path = dir.join("LIVE.md");
+            let path = dir.file("LIVE.md");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
             let mut reopened = app_with(&path, false);
             reopened.set_preview_mode(PreviewMode::Preview);
@@ -308,14 +293,13 @@ fn list_enter_preserves_previous_body_and_resets_separator() {
             settle(&mut app);
             check(&app, "移回上一项");
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
 #[test]
 fn list_enter_spacing_survives_burst_input_and_late_parsing() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (marker, next) in [
             ("- ", "- "),
             ("9) ", "10) "),
@@ -383,10 +367,7 @@ fn task_frame(app: &mut App, source: &str, literal: &str, checks: &[bool]) {
 #[test]
 fn task_pasted_brackets_need_a_separator_before_conversion() {
     for (mark, checked) in [("[ ]", false), ("[x]", true), ("[X]", true)] {
-        let (mut app, dir) = live_editing_doc("md-pending-task", "", "", |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-pending-task", "", "", focused_editor);
         for key in [
             Character("-", KeyCode::Minus),
             Character(" ", KeyCode::Space),
@@ -402,17 +383,13 @@ fn task_pasted_brackets_need_a_separator_before_conversion() {
         task_frame(&mut app, &format!("- {mark} |7"), "7", &[checked]);
         Key(NamedKey::Backspace).apply(&mut app);
         task_frame(&mut app, "- |7", "7", &[]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn task_typing_and_backspace_edit_literal_brackets() {
     for (mark, mid) in [("[ ]", " "), ("[x]", "x"), ("[X]", "X")] {
-        let (mut app, dir) = live_editing_doc("md-type-task", "- ", "- ", |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-type-task", "- ", "- ", focused_editor);
         for key in [
             Character("[", KeyCode::BracketLeft),
             Character(
@@ -431,16 +408,12 @@ fn task_typing_and_backspace_edit_literal_brackets() {
         task_frame(&mut app, &format!("- {mark}|"), mark, &[]);
         Key(NamedKey::Backspace).apply(&mut app);
         task_frame(&mut app, &format!("- [{mid}|"), mark[..2].trim_end(), &[]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn task_space_confirms_an_empty_box_and_undo_restores_the_brackets() {
-    let (mut app, dir) = live_editing_doc("md-confirm-task", "- ", "- ", |app| {
-        app.window.focused = true;
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, _dir) = open_case("md-confirm-task", "- ", "- ", focused_editor);
     Paste("[ ]").apply(&mut app);
     settle(&mut app);
     Character(" ", KeyCode::Space).apply(&mut app);
@@ -451,32 +424,24 @@ fn task_space_confirms_an_empty_box_and_undo_restores_the_brackets() {
     task_frame(&mut app, "- [ ] |", "", &[false]);
     Key(NamedKey::Backspace).apply(&mut app);
     task_frame(&mut app, "- |", "", &[]);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn task_opened_or_created_by_command_is_already_confirmed() {
     for existing in [true, false] {
         let s = if existing { "- [ ]" } else { "" };
-        let (mut app, dir) = live_editing_doc("md-task-existing", s, s, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-task-existing", s, s, focused_editor);
         if !existing {
             app.run_action(crate::keymap::Action::MarkdownTaskList);
             settle(&mut app);
         }
         assert_eq!(task_checks(&app), [false], "{:?}", with_caret(&app));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn task_history_branch_at_the_same_position_cannot_reuse_confirmation() {
-    let (mut app, dir) = live_editing_doc("md-task-branch", "- ", "- ", |app| {
-        app.window.focused = true;
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, _dir) = open_case("md-task-branch", "- ", "- ", focused_editor);
     Clipboard("[ ]").apply(&mut app);
     task_frame(&mut app, "- [ ]|", "[ ]", &[]);
     Character(" ", KeyCode::Space).apply(&mut app);
@@ -488,7 +453,6 @@ fn task_history_branch_at_the_same_position_cannot_reuse_confirmation() {
     task_frame(&mut app, "- [x] |", "", &[true]);
     Key(NamedKey::Backspace).apply(&mut app);
     assert_eq!(with_caret(&app), "|");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -500,10 +464,7 @@ fn task_draft_only_affects_the_active_item_and_preserves_neighbors() {
         ("1. [x] 已有\n2. ", "\n3. 保留"),
     ] {
         let source = format!("{prefix}{suffix}");
-        let (mut app, dir) = live_editing_doc("md-task-neighbors", &source, prefix, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-task-neighbors", &source, prefix, focused_editor);
         Clipboard("[X]").apply(&mut app);
         paint_once(&mut app);
         for _ in 0..2 {
@@ -521,16 +482,12 @@ fn task_draft_only_affects_the_active_item_and_preserves_neighbors() {
         assert_eq!(task_checks(&app), [true, true]);
         Key(NamedKey::Backspace).apply(&mut app);
         assert_eq!(with_caret(&app), format!("{prefix}|{suffix}"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn task_composition_before_confirmation_does_not_toggle_or_change_saved_bytes() {
-    let (mut app, dir) = live_editing_doc("md-task-ime", "- ", "- ", |app| {
-        app.window.focused = true;
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, dir) = open_case("md-task-ime", "- ", "- ", focused_editor);
     Clipboard("[x]").apply(&mut app);
     task_frame(&mut app, "- [x]|", "[x]", &[]);
     app.on_ime(Ime::Preedit("wen".into(), Some((3, 3))));
@@ -539,7 +496,7 @@ fn task_composition_before_confirmation_does_not_toggle_or_change_saved_bytes() 
     app.save_active();
     app.wait_for_saves();
     task_frame(&mut app, "- [x]|", "[x]", &[]);
-    let path = dir.join("LIVE.md");
+    let path = dir.file("LIVE.md");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "- [x]");
     let mut reopened = app_with(&path, false);
     reopened.set_preview_mode(PreviewMode::Preview);
@@ -547,12 +504,11 @@ fn task_composition_before_confirmation_does_not_toggle_or_change_saved_bytes() 
     assert_eq!(task_checks(&reopened), [true]);
     Commit("文").apply(&mut app);
     task_frame(&mut app, "- [x]文|", "[x]文", &[]);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn task_typing_without_pairing_still_waits_for_a_separator() {
-    let (mut app, dir) = live_editing_doc("md-task-no-pair", "- ", "- ", |app| {
+    let (mut app, _dir) = open_case("md-task-no-pair", "- ", "- ", |app| {
         app.window.focused = true;
         app.config.ui_animations = Some(false);
         app.config.markdown_auto_pair = Some(false);
@@ -567,14 +523,13 @@ fn task_typing_without_pairing_still_waits_for_a_separator() {
     task_frame(&mut app, "- [x]|", "[x]", &[]);
     Character(" ", KeyCode::Space).apply(&mut app);
     task_frame(&mut app, "- [x] |", "", &[true]);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings() {
     for pair in [true, false] {
         for shortcuts in [true, false] {
-            let (mut app, dir) = live_editing_doc("md-task-fullwidth", "- ", "- ", |app| {
+            let (mut app, dir) = open_case("md-task-fullwidth", "- ", "- ", |app| {
                 app.window.focused = true;
                 app.config.ui_animations = Some(false);
                 app.config.markdown_auto_pair_cjk = Some(pair);
@@ -591,7 +546,7 @@ fn task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings() {
             app.save_active();
             app.wait_for_saves();
             assert_eq!(
-                std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
+                std::fs::read_to_string(dir.file("LIVE.md")).unwrap(),
                 "- 【 】"
             );
             let before = app.settlements();
@@ -610,7 +565,6 @@ fn task_fullwidth_pair_waits_for_the_outer_space_and_respects_settings() {
             } else {
                 task_frame(&mut app, "- 【 】 |", "【 】", &[]);
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -624,14 +578,10 @@ fn task_closed_shorthands_keep_their_space_shortcut() {
         ("- ", "[]"),
         ("", "[]"),
     ] {
-        let (mut app, dir) = live_editing_doc("md-task-shortcuts", start, start, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-task-shortcuts", start, start, focused_editor);
         Clipboard(mark).apply(&mut app);
         Character(" ", KeyCode::Space).apply(&mut app);
         task_frame(&mut app, "- [ ] |", "", &[false]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -639,12 +589,9 @@ mod fences;
 
 #[test]
 fn clicking_an_existing_rule_keeps_following_prose_in_place() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let src = format!("前文{eol}{eol}---{eol}{eol}后文");
-        let (mut app, dir) = live_editing_doc("md-existing-rule", &src, "前文", |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-existing-rule", &src, "前文", focused_editor);
         let position = |app: &App| {
             let md = &app.preview.markdown;
             let layout = md.session.layout.as_ref().unwrap();
@@ -697,7 +644,6 @@ fn clicking_an_existing_rule_keeps_following_prose_in_place() {
         settle(&mut app);
         assert!((position(&app).1 - end.1).abs() < 1.);
         assert_eq!(with_caret(&app), format!("{src}|"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -707,10 +653,7 @@ fn rule_fourth_dash_and_backspace_keep_the_same_row() {
         let initial = if saved { "----" } else { "" };
         let prefix = format!("前文\n\n{initial}");
         let source = format!("{prefix}\n\n后文");
-        let (mut app, dir) = live_editing_doc("md-rule-fourth", &source, &prefix, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-rule-fourth", &source, &prefix, focused_editor);
         let dash = Character("-", KeyCode::Minus);
         if !saved {
             for _ in 0..3 {
@@ -737,7 +680,6 @@ fn rule_fourth_dash_and_backspace_keep_the_same_row() {
             );
         }
         assert_eq!(with_caret(&app), "前文\n\n---|\n\n后文");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -745,10 +687,7 @@ fn rule_fourth_dash_and_backspace_keep_the_same_row() {
 fn pending_task_after_prose_stays_on_the_marker_row() {
     for prefix in ["上文\n\n- ", "上文\r\n\r\n> - ", "上文\n\n1. "] {
         for (mid, code) in [(" ", KeyCode::Space), ("x", KeyCode::KeyX)] {
-            let (mut app, dir) = live_editing_doc("task-last", prefix, prefix, |app| {
-                app.window.focused = true;
-                app.config.ui_animations = Some(false);
-            });
+            let (mut app, _dir) = open_case("task-last", prefix, prefix, focused_editor);
             Character("[", KeyCode::BracketLeft).apply(&mut app);
             settle(&mut app);
             let y = app.ime.cursor.unwrap().y;
@@ -761,7 +700,6 @@ fn pending_task_after_prose_stays_on_the_marker_row() {
                 assert!(task_checks(&app).is_empty());
                 assert_eq!(now.y, y, "{prefix}");
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }

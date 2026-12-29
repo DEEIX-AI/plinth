@@ -10,10 +10,7 @@ fn heading_gap_is_visible_and_navigable() {
     for prefix in ["# ", "## ", "### ", "#### ", "##### ", "###### ", "> ## "] {
         let anchor = format!("上一段\n\n{prefix}");
         let text = format!("{anchor}你好");
-        let (mut app, dir) = live_editing_doc("md-tab-h", &text, &anchor, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-tab-h", &text, &anchor, focused_editor);
         let origin = app.ime.cursor.unwrap();
         TAB.apply(&mut app);
         settle(&mut app);
@@ -37,24 +34,21 @@ fn heading_gap_is_visible_and_navigable() {
         Type(" ").apply(&mut app);
         BACK.apply(&mut app);
         assert_eq!(with_caret(&app), format!("{anchor}|你好"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn existing_heading_gap() {
     for (action, left) in [(BACK, 5), (Outdent, 4)] {
-        let (mut app, dir) =
-            live_editing_doc("md-tab-before", "##       世界", "##       ", |_| {});
+        let (mut app, _dir) = open_case("md-tab-before", "##       世界", "##       ", |_| {});
         action.apply(&mut app);
         assert_eq!(with_caret(&app), format!("## {}|世界", " ".repeat(left)));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn first_list_item_tab_preserves_children() {
-    let (mut app, dir) = live_editing_doc("md-tab-list", "- 甲\n  - 子\n- 乙", "- ", |_| {});
+    let (mut app, _dir) = open_case("md-tab-list", "- 甲\n  - 子\n- 乙", "- ", |_| {});
     TAB.apply(&mut app);
     assert_eq!(with_caret(&app), "- 　|甲\n  - 子\n- 乙");
     Outdent.apply(&mut app);
@@ -62,14 +56,13 @@ fn first_list_item_tab_preserves_children() {
     put_caret(&mut app, "甲", true);
     TAB.apply(&mut app);
     assert!(with_caret(&app).starts_with("- 甲 |") || with_caret(&app).starts_with("- 甲  |"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn repeated_indent_keeps_independent_prose() {
     for pre in ["", "- 列表\n\n", "1. 列表\r\n\r\n"] {
         let src = format!("{pre}正文");
-        let (mut app, dir) = live_editing_doc("md-tab-prose", &src, pre, |_| {});
+        let (mut app, _dir) = open_case("md-tab-prose", &src, pre, |_| {});
         for action in [TAB, TAB, LEFT, Type("中")] {
             action.apply(&mut app);
         }
@@ -80,7 +73,6 @@ fn repeated_indent_keeps_independent_prose() {
             parsed.blocks.last(),
             Some(plinth_preview::markdown::Block::Paragraph(_))
         ));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -158,7 +150,7 @@ fn selected_prose_preserves_text_direction_and_structure() {
         ("- 首项\n\n独立", "- 　首项\n\n　独立"),
     ] {
         for backward in [true, false] {
-            let (mut app, dir) = live_editing_doc("md-tab-select", src, src, |_| {});
+            let (mut app, _dir) = open_case("md-tab-select", src, src, |_| {});
             let sel = |s: &str| {
                 if backward {
                     Selection::new(s.chars().count(), 0)
@@ -176,9 +168,8 @@ fn selected_prose_preserves_text_direction_and_structure() {
                 key.apply(&mut app);
                 settle(&mut app);
                 assert_eq!(doc_text(&app), want, "{key:?}");
-                assert_eq!(app.editor.active().unwrap().selection, sel(want));
+                assert_eq!(app.replay_doc().selection, sel(want));
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -200,10 +191,7 @@ fn typed_indent_survives_focus_changes_and_reopen() {
         "- 甲\n\n",
     ] {
         let source = format!("{prefix}中文\n\n下一段");
-        let (mut app, dir) = live_editing_doc("md-tab-persist", &source, prefix, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, dir) = open_case("md-tab-persist", &source, prefix, focused_editor);
         let point = |app: &App, at| {
             app.preview
                 .markdown
@@ -240,25 +228,21 @@ fn typed_indent_survives_focus_changes_and_reopen() {
         let at = app.live_caret_source().unwrap();
         put_caret(&mut app, "下一段", true);
         assert_eq!(point(&app, at), last, "{prefix:?}");
-        let id = app.editor.active().unwrap().id;
+        let id = app.replay_doc().id;
         assert!(app.save_document(id, None));
-        let path = dir.join("LIVE.md");
+        let path = dir.file("LIVE.md");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), doc_text(&app));
         let mut reopened = app_with(&path, false);
         reopened.set_preview_mode(PreviewMode::Preview);
         settle(&mut reopened);
         assert_eq!(point(&reopened, at), last, "{prefix:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn empty_paragraph_tab_and_backspace() {
     for src in ["", "上一段\n\n", "# ", "> ## ", "普通段落\n\n## "] {
-        let (mut app, dir) = live_editing_doc("md-tab-blank", src, src, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-tab-blank", src, src, focused_editor);
         let old = app.ime.cursor.unwrap();
         TAB.apply(&mut app);
         paint_once(&mut app);
@@ -279,7 +263,6 @@ fn empty_paragraph_tab_and_backspace() {
             with_caret(&app),
             format!("{src}{}字|", if src.contains('#') { "  " } else { "　" })
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -292,7 +275,7 @@ fn hidden_syntax_gap_and_arrow_keys() {
         "上一段\n\n",
     ] {
         let src = format!("{prefix}你好");
-        let (mut app, dir) = live_editing_doc("md-tab-hide", &src, prefix, |_| {});
+        let (mut app, _dir) = open_case("md-tab-hide", &src, prefix, |_| {});
         app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
         settle(&mut app);
         for key in [TAB, LEFT, RIGHT, BACK] {
@@ -306,7 +289,6 @@ fn hidden_syntax_gap_and_arrow_keys() {
                 if prefix.contains('#') { " " } else { "" }
             )
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -349,7 +331,7 @@ fn leading_space_and_tab_round_trips() {
         for input in [TAB, Type(" ")] {
             for exit in [BACK, Outdent] {
                 for hide in [true, false] {
-                    let (mut app, dir) = live_editing_doc("md-space-matrix", &src, &prefix, |_| {});
+                    let (mut app, _dir) = open_case("md-space-matrix", &src, &prefix, |_| {});
                     if hide {
                         app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
                         settle(&mut app);
@@ -387,7 +369,6 @@ fn leading_space_and_tab_round_trips() {
                             break;
                         }
                     }
-                    std::fs::remove_dir_all(dir).unwrap();
                 }
             }
         }
@@ -409,7 +390,7 @@ fn click_then_tab_inside_indented_code() {
     for ending in ["\n", "\r\n"] {
         let src = "缩进代码\n\n    first()\n    second()\n\n结束".replace('\n', ending);
         for target in ["first()", "second()"] {
-            let (mut app, dir) = live_doc("md-tab-code", &src);
+            let (mut app, _dir) = preview_case("md-tab-code", &src);
             let at = src.find(target).unwrap();
             let (x, y) = screen_point(&app, at);
             click(&mut app, (x + 1., y));
@@ -420,7 +401,7 @@ fn click_then_tab_inside_indented_code() {
                 "{target} {:?}",
                 with_caret(&app)
             );
-            let unit = app.editor.active().unwrap().indent().unit().to_string();
+            let unit = app.replay_doc().indent().unit().to_string();
             TAB.apply(&mut app);
             settle(&mut app);
             assert_eq!(
@@ -435,7 +416,6 @@ fn click_then_tab_inside_indented_code() {
                 Some(at + unit.len()),
                 "{target:?} {y} -> {new_y}"
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -446,7 +426,7 @@ fn click_then_tab_on_empty_heading() {
         let prefix = format!("标题前\n\n{marker}");
         let src = format!("{prefix}\n\n结尾");
         for dx in [0., -6., 12., 120.] {
-            let (mut app, dir) = live_doc("md-tab-click", &src);
+            let (mut app, _dir) = preview_case("md-tab-click", &src);
             let (x, y) = screen_point(&app, prefix.len());
             // 避开标题右边的折叠按钮，点击可输入区域。
             let px = if app.heading_fold_at(x + dx, y).is_some() {
@@ -466,7 +446,6 @@ fn click_then_tab_on_empty_heading() {
                 format!("{prefix}  1|\n\n结尾"),
                 "click {clicked:?} at {px}, {y} (base {x})"
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -478,7 +457,7 @@ fn moving_into_empty_heading_keeps_the_marker() {
             let prefix = format!("段首{ending}{ending}{marker}");
             let src = format!("{prefix}{ending}{ending}结尾");
             for (key, typed) in [(NamedKey::ArrowDown, "1"), (NamedKey::ArrowUp, "2")] {
-                let (mut app, dir) = live_editing_doc(
+                let (mut app, _dir) = open_case(
                     "md-heading-move",
                     &src,
                     if key == NamedKey::ArrowDown {
@@ -511,7 +490,6 @@ fn moving_into_empty_heading_keeps_the_marker() {
                     with_caret(&app),
                     format!("{prefix}{gap}{typed}|{ending}{ending}结尾")
                 );
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -558,12 +536,12 @@ fn outdent_reverses_only_the_separator_added_by_tab() {
 #[test]
 fn code_tabs_follow_document_stops_without_expanding_source() {
     for lang in ["python", ""] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let src = format!(
                 "开头\n\n```{lang}\nX0\n X1\n\tXT\n\t\tXTT\nab\tXab\nabcd\tXabcd\n中\tX单\n中文\tX双\n中a\tX混\n中\t文\tX复\n```\n\n尾"
             )
             .replace('\n', eol);
-            let (mut app, dir) = live_editing_doc("md-real-tab", &src, "开头", |app| {
+            let (mut app, dir) = open_case("md-real-tab", &src, "开头", |app| {
                 app.config.ui_animations = Some(false);
                 app.editor.active_mut().unwrap().tab_width_override = Some(4);
             });
@@ -628,13 +606,12 @@ fn code_tabs_follow_document_stops_without_expanding_source() {
             }
             put_caret(&mut app, "尾", true);
             Type("!").apply(&mut app);
-            let id = app.editor.active().unwrap().id;
+            let id = app.replay_doc().id;
             assert!(app.save_document(id, None));
             assert_eq!(
-                std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
+                std::fs::read_to_string(dir.file("LIVE.md")).unwrap(),
                 format!("{src}!")
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -644,7 +621,7 @@ fn code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save() {
     use crate::app::hits::MarkdownHit;
     for (tabs, expected) in [(true, "\t"), (false, "  ")] {
         let src = "```python\nabX\n```\n";
-        let (mut app, dir) = live_editing_doc("md-code-insert-tab", src, "ab", |app| {
+        let (mut app, dir) = open_case("md-code-insert-tab", src, "ab", |app| {
             let doc = app.editor.active_mut().unwrap();
             doc.use_indent(tabs, 4);
             doc.set_indent_size(4);
@@ -665,9 +642,9 @@ fn code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save() {
             app.clipboard.copied.as_deref(),
             Some(format!("ab{expected}X").as_str())
         );
-        let id = app.editor.active().unwrap().id;
+        let id = app.replay_doc().id;
         assert!(app.save_document(id, None));
-        let path = dir.join("LIVE.md");
+        let path = dir.file("LIVE.md");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), output);
         let mut reopened = app_with(&path, false);
         reopened.set_preview_mode(PreviewMode::Preview);
@@ -681,7 +658,6 @@ fn code_tabs_obey_indent_mode_and_round_trip_through_copy_and_save() {
         );
         Undo.apply(&mut app);
         assert_eq!(doc_text(&app), output);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -695,7 +671,7 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
         (0x8312, "- ", "  - 子项\n- 同级\n"),
         (0x91b5, "> - ", ">   - 子项\n> - 同级\n"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let prefix = format!("前文{eol}{eol}{marker}");
             let suffix = format!("你👩‍💻好\n{tail}\n后文").replace('\n', eol);
             let mut gap = String::new();
@@ -761,7 +737,7 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
 #[test]
 fn ime_opener_then_keyboard_closer_and_unfinished_metadata_keep_literal_input() {
     use winit::keyboard::KeyCode;
-    let (mut app, dir) = live_editing_doc("literal-backtick", "Hello", "Hello", |app| {
+    let (mut app, dir) = open_case("literal-backtick", "Hello", "Hello", |app| {
         app.config.markdown_auto_pair = Some(true);
         app.window.focused = true;
     });
@@ -770,10 +746,10 @@ fn ime_opener_then_keyboard_closer_and_unfinished_metadata_keep_literal_input() 
         settle(&mut app);
     }
     assert_eq!(doc_text(&app), "Hello`abc`");
-    assert_eq!(app.editor.active().unwrap().selection.head, 10);
-    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(app.replay_doc().selection.head, 10);
+    drop(dir);
     for text in ["---\n[]", "---\ntitle: Demo\n[]", "+++\r\n[]"] {
-        let (mut app, dir) = live_editing_doc("literal-property", text, "[]", |app| {
+        let (mut app, _dir) = open_case("literal-property", text, "[]", |app| {
             app.window.focused = true
         });
         Character(" ", KeyCode::Space).apply(&mut app);
@@ -782,7 +758,6 @@ fn ime_opener_then_keyboard_closer_and_unfinished_metadata_keep_literal_input() 
         Undo.apply(&mut app);
         settle(&mut app);
         assert_eq!(doc_text(&app), text);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

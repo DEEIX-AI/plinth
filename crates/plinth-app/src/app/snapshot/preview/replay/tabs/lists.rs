@@ -28,12 +28,12 @@ fn tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways() {
         let after = "\n>    - 邻项\n> 10. 验收\n>     - 原有";
         // 仅给“工具”这棵子树整体多加两格，保留空引用行以及代码内的相对缩进。
         let moved = item.replace(">    ", ">      ");
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let source = format!("{before}{item}{after}").replace('\n', eol);
             let expected = format!("{before}{moved}{after}").replace('\n', eol);
             for backward in [false, true] {
                 let selection = |s: &str| span(s, "工具", "示例", backward);
-                let (mut app, dir) = live_editing_doc("md-tab-subtree", &source, "工具", |_| {});
+                let (mut app, _dir) = open_case("md-tab-subtree", &source, "工具", |_| {});
                 app.editor.active_mut().unwrap().selection = selection(&source);
                 for (key, want) in [
                     (TAB, &expected),
@@ -44,10 +44,9 @@ fn tab_across_a_list_and_its_fence_or_table_moves_the_same_subtree_both_ways() {
                     key.apply(&mut app);
                     settle(&mut app);
                     assert_eq!(doc_text(&app), *want, "{key:?} {backward} {eol:?}");
-                    assert_eq!(app.editor.active().unwrap().selection, selection(want));
+                    assert_eq!(app.replay_doc().selection, selection(want));
                     assert_parsed_matches_full(&app);
                 }
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -67,7 +66,7 @@ fn tab_in_a_list_continuation_preserves_the_owner_during_late_parsing() {
     ] {
         let gap = format!("\n{}\n{margin}", margin.trim_end());
         let body = format!("{item}{gap}说明");
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let source = format!("{body}{tail}").replace('\n', eol);
             let name = format!("{item} {eol:?}");
             let replay = compare(
@@ -98,7 +97,7 @@ fn tab_in_a_list_continuation_preserves_the_owner_during_late_parsing() {
                 (8, "新"),
             ] {
                 let want = format!("{body}{gap}{text}|{tail}").replace('\n', eol);
-                check_state(&replay.states[step], &want, &name);
+                replay.expect_at(step, &want, &name);
             }
         }
     }
@@ -120,8 +119,7 @@ fn selected_item_paragraphs_indent_only_prose_and_preserve_blank_quote_lines() {
                         "> 9. 准备\n>    - 工具\n>\n>      {first}\n>\n>      {lines}\n> 10. 验收\n>     - 原有"
                     )
                 };
-                let (mut app, dir) =
-                    live_editing_doc("md-tab-para", &note("说明", last), "说明", |_| {});
+                let (mut app, _dir) = open_case("md-tab-para", &note("说明", last), "说明", |_| {});
                 app.preview.markdown.background_only = background;
                 Type("甲").apply(&mut app);
                 if background {
@@ -134,13 +132,12 @@ fn selected_item_paragraphs_indent_only_prose_and_preserve_blank_quote_lines() {
                 let sel = span(&before, "说明", "行二", backward);
                 app.editor.active_mut().unwrap().selection = sel;
                 TAB.apply(&mut app);
-                let current = app.editor.active().unwrap().selection;
+                let current = app.replay_doc().selection;
                 assert_eq!(doc_text(&app), after, "{last} {background} {backward}");
                 assert_eq!(current, span(&after, "　说明", "行二", backward));
                 Undo.apply(&mut app);
                 assert_eq!(doc_text(&app), before);
-                assert_eq!(app.editor.active().unwrap().selection, sel);
-                std::fs::remove_dir_all(dir).unwrap();
+                assert_eq!(app.replay_doc().selection, sel);
             }
         }
     }
@@ -168,7 +165,7 @@ fn outdenting_an_empty_child_keeps_following_siblings_with_their_parent() {
             "\n- |\n- 验收",
         ),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let source = format!("{head}{rest}{tail}").replace('\n', eol);
             let want = format!("{head}{rest}{promoted}").replace('\n', eol);
             let result = compare(

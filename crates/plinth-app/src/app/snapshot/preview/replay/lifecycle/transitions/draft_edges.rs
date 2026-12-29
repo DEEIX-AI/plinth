@@ -13,11 +13,11 @@ fn shown(app: &App) -> String {
 
 #[test]
 fn d03_undoing_a_second_draft_matches_undoing_plain_text() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let run = |second: &'static str| {
             let tail = format!("{eol}- {eol}- 后文");
-            let (mut app, dir) =
-                live_editing_doc("draft-second", &format!("- {tail}"), "- ", setup);
+            let (mut app, _dir) =
+                open_case("draft-second", &format!("- {tail}"), "- ", manual_save);
             Clipboard("[ ]").apply(&mut app);
             SPACE.apply(&mut app);
             settle(&mut app);
@@ -46,7 +46,6 @@ fn d03_undoing_a_second_draft_matches_undoing_plain_text() {
             assert_eq!(typed, after.replace('|', "甲|"));
             Redo.apply(&mut app);
             point(&app, &typed);
-            std::fs::remove_dir_all(dir).unwrap();
             (after, typed)
         };
         let plain = run("abc");
@@ -60,11 +59,15 @@ fn d03_undoing_a_second_draft_matches_undoing_plain_text() {
 
 #[test]
 fn d07_nested_pending_after_undo_survives_cancel_save_and_redo() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("> - [x] 旧项{eol}> - ");
         let tail = format!("{eol}> - 后文");
-        let (mut app, dir) =
-            live_editing_doc("draft-quoted", &format!("{prefix}{tail}"), &prefix, setup);
+        let (mut app, dir) = open_case(
+            "draft-quoted",
+            &format!("{prefix}{tail}"),
+            &prefix,
+            manual_save,
+        );
         app.config.markdown_auto_pair = Some(false);
         for action in [
             Character("[", KeyCode::BracketLeft),
@@ -90,18 +93,18 @@ fn d07_nested_pending_after_undo_survives_cancel_save_and_redo() {
         settle(&mut app);
         point(&app, &format!("{prefix}[ ]|{tail}"));
         assert_eq!(checks(&app), [true]);
-        let path = dir.join("LIVE.md");
+        let path = dir.file("LIVE.md");
         let saved = format!("{prefix}[ ]{tail}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
         // Reopening should match an independent file with identical bytes.
         // Saved bytes have no pending gesture. Both existing tasks are visible.
         let mut reopened = app_with(&path, false);
-        setup(&mut reopened);
+        manual_save(&mut reopened);
         reopened.set_preview_mode(PreviewMode::Preview);
         reopened.start_live_editing();
         let anchor = format!("{prefix}[ ]");
         put_caret(&mut reopened, &anchor, true);
-        let (control, other) = live_editing_doc("draft-existing", &saved, &anchor, setup);
+        let (control, _other) = open_case("draft-existing", &saved, &anchor, manual_save);
         assert_eq!(checks(&reopened), [true, false]);
         assert_eq!(checks(&reopened), checks(&control));
         assert_eq!(shown(&reopened), shown(&control));
@@ -114,18 +117,20 @@ fn d07_nested_pending_after_undo_survives_cancel_save_and_redo() {
         Commit("续").apply(&mut app);
         point(&app, &format!("{prefix}续|{tail}"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
-        std::fs::remove_dir_all(other).unwrap();
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn d04_unrelated_checkbox_keeps_the_same_heading_caret_and_draft() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("- [ ] 旧任务{eol}{eol}> > ");
         let tail = format!("{eol}{eol}后文");
-        let (mut app, dir) =
-            live_editing_doc("draft-in-place", &format!("{prefix}{tail}"), &prefix, setup);
+        let (mut app, _dir) = open_case(
+            "draft-in-place",
+            &format!("{prefix}{tail}"),
+            &prefix,
+            manual_save,
+        );
         for action in [Character("#", KeyCode::Digit3), SPACE, Commit("标题")] {
             action.apply(&mut app);
         }
@@ -172,15 +177,14 @@ fn d04_unrelated_checkbox_keeps_the_same_heading_caret_and_draft() {
         assert!((checked.len()..=checked.len() + "# 标题新".len()).contains(&back));
         assert_eq!(app.draft_heading_start(), None);
         assert_eq!(doc_text(&app), format!("{checked}# 标题新{tail}"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn d05_redo_preserves_single_line_paste_and_branch_imports_multiple_blocks() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("# 同名{eol}{eol}前文{eol}{eol}");
-        let (mut app, dir) = live_editing_doc("draft-paste-branch", &prefix, &prefix, setup);
+        let (mut app, _dir) = open_case("draft-paste-branch", &prefix, &prefix, manual_save);
         Clipboard("# 同名").apply(&mut app);
         settle(&mut app);
         point(&app, &format!("{prefix}# 同名|"));
@@ -217,17 +221,20 @@ fn d05_redo_preserves_single_line_paste_and_branch_imports_multiple_blocks() {
         settle(&mut app);
         assert!(!shown(&app).contains('#'));
         assert_eq!(doc_text(&app), format!("{prefix}# 同名{eol}{eol}说明"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn undoing_the_second_quote_restores_the_first_generated_gap() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let head = "> 旧文";
         let tail = format!("{eol}{eol}> 新文{eol}{eol}尾段");
-        let (mut app, dir) =
-            live_editing_doc("draft-two-quotes", &format!("{head}{tail}"), head, setup);
+        let (mut app, _dir) = open_case(
+            "draft-two-quotes",
+            &format!("{head}{tail}"),
+            head,
+            manual_save,
+        );
         ENTER.apply(&mut app);
         let first = format!("{head}{eol}>{eol}> ");
         point(&app, &format!("{first}|{tail}"));
@@ -245,7 +252,6 @@ fn undoing_the_second_quote_restores_the_first_generated_gap() {
         app.select(pos, pos);
         ENTER.apply(&mut app);
         point(&app, &format!("{head}{eol}{eol}|{tail}"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -254,7 +260,7 @@ fn toggling_another_task_keeps_a_fresh_checkbox_retractable() {
     for (before, expected) in [("- [x] 旧项\n- ", "- [ ] 旧项\n- "), ("- ", "- ")] {
         let mut source = before.to_owned();
         source.push_str("\n- 尾段");
-        let (mut app, dir) = live_editing_doc("draft-check", &source, before, setup);
+        let (mut app, _dir) = open_case("draft-check", &source, before, manual_save);
         Clipboard("[ ]").apply(&mut app);
         SPACE.apply(&mut app);
         settle(&mut app);
@@ -272,6 +278,5 @@ fn toggling_another_task_keeps_a_fresh_checkbox_retractable() {
         BACK.apply(&mut app);
         let retained = if other { expected } else { "" };
         point(&app, &format!("{retained}|\n- 尾段"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

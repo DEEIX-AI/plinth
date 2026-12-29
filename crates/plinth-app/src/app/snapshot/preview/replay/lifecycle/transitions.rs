@@ -9,25 +9,14 @@ const DOWN: Action = Key(NamedKey::ArrowDown);
 const UP: Action = Key(NamedKey::ArrowUp);
 const SPACE: Action = Character(" ", KeyCode::Space);
 
-fn setup(app: &mut App) {
-    app.window.focused = true;
-    app.config.ui_animations = Some(false);
-    app.config.auto_save = Some(plinth_config::AutoSave::Off);
-}
-
-fn stamp(app: &App) -> (plinth_editor::DocumentId, u64, u64) {
-    let d = app.editor.active().unwrap();
-    (d.id, d.revision, d.history.version())
-}
-
 fn point(app: &App, expected: &str) {
-    assert!(app.editor.active().unwrap().selection.is_empty());
+    assert!(app.replay_doc().selection.is_empty());
     assert_eq!(with_caret(app), expected);
 }
 
 fn cancel(app: &mut App) {
     let before = stamp(app);
-    let selection = app.editor.active().unwrap().selection;
+    let selection = app.replay_doc().selection;
     let text = doc_text(app);
     app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
     paint_once(app);
@@ -36,7 +25,7 @@ fn cancel(app: &mut App) {
     BACK.apply(app);
     app.on_ime(Ime::Preedit(String::new(), None));
     assert_eq!(before, stamp(app));
-    assert_eq!(app.editor.active().unwrap().selection, selection);
+    assert_eq!(app.replay_doc().selection, selection);
     assert_eq!(doc_text(app), text);
 }
 
@@ -58,13 +47,13 @@ fn checks(app: &App) -> Vec<bool> {
 
 #[test]
 fn d03_new_and_existing_tasks_have_different_revisit_backspace_targets() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let tail = format!("{eol}- 后文");
         for existing in [false, true] {
             for frames in 0..3 {
                 let anchor = if existing { "- [ ] " } else { "- " };
-                let (mut app, dir) =
-                    live_editing_doc("audit-d03", &format!("{anchor}{tail}"), anchor, setup);
+                let (mut app, _dir) =
+                    open_case("audit-d03", &format!("{anchor}{tail}"), anchor, manual_save);
                 if !existing {
                     Clipboard("[ ]").apply(&mut app);
                     SPACE.apply(&mut app);
@@ -76,7 +65,7 @@ fn d03_new_and_existing_tasks_have_different_revisit_backspace_targets() {
                 DOWN.apply(&mut app);
                 let start = "- [ ] ".len() + eol.len();
                 assert!((start..=doc_text(&app).len()).contains(&app.live_caret_source().unwrap()));
-                assert!(app.editor.active().unwrap().selection.is_empty());
+                assert!(app.replay_doc().selection.is_empty());
                 match frames {
                     0 => (),
                     1 => paint_once(&mut app),
@@ -92,7 +81,6 @@ fn d03_new_and_existing_tasks_have_different_revisit_backspace_targets() {
                 settle(&mut app);
                 point(&app, &format!("{retained}7|{tail}"));
                 assert!(checks(&app).is_empty());
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -138,7 +126,7 @@ fn d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column() {
             false,
         ),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let lines = |text: String| text.replace('\n', eol);
             let initial = lines(format!("{above}\n{empty}|\n{after}"));
             let note = initial.replace('|', "");
@@ -159,7 +147,7 @@ fn d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column() {
                 .into_iter()
                 .enumerate()
             {
-                check_state(&trace.states[i], expected, &note);
+                trace.expect_at(i, expected, &note);
             }
         }
     }
@@ -167,11 +155,15 @@ fn d03_backspacing_a_saved_task_in_a_list_uses_the_previous_content_column() {
 
 #[test]
 fn d03_identical_bytes_on_a_new_branch_do_not_inherit_confirmation() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for branch in [false, true] {
             let tail = format!("{eol}- 后文");
-            let (mut app, dir) =
-                live_editing_doc("audit-task-history", &format!("- {tail}"), "- ", setup);
+            let (mut app, _dir) = open_case(
+                "audit-task-history",
+                &format!("- {tail}"),
+                "- ",
+                manual_save,
+            );
             Clipboard("[ ]").apply(&mut app);
             let pending = stamp(&app).2;
             cancel(&mut app);
@@ -203,17 +195,16 @@ fn d03_identical_bytes_on_a_new_branch_do_not_inherit_confirmation() {
             point(&app, &format!("{prefix}|{tail}"));
             Commit("字").apply(&mut app);
             point(&app, &format!("{prefix}字|{tail}"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn d04_confirm_only_when_collapsed_outside_the_logical_line() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for extend in [false, true] {
             let prefix = format!("前文{eol}{eol}");
-            let (mut app, dir) = live_editing_doc("audit-heading", &prefix, &prefix, setup);
+            let (mut app, _dir) = open_case("audit-heading", &prefix, &prefix, manual_save);
             Paste("## 标题").apply(&mut app);
             settle(&mut app);
             cancel(&mut app);
@@ -225,14 +216,14 @@ fn d04_confirm_only_when_collapsed_outside_the_logical_line() {
             }
             UP.apply(&mut app);
             app.pointer.modifiers = ModifiersState::empty();
-            let selection = app.editor.active().unwrap().selection;
+            let selection = app.replay_doc().selection;
             assert!(selection.head <= "前文".chars().count());
             assert_eq!(selection.is_empty(), !extend);
             if extend {
                 assert_eq!(selection.anchor, format!("{prefix}## 标题").chars().count());
                 assert_eq!(app.draft_heading_start(), start);
                 Key(NamedKey::ArrowLeft).apply(&mut app);
-                assert!(app.editor.active().unwrap().selection.is_empty());
+                assert!(app.replay_doc().selection.is_empty());
                 assert!(app.live_caret_source().unwrap() <= "前文".len());
             }
             // No frame is allowed to perform the confirmation for this assertion.
@@ -253,16 +244,15 @@ fn d04_confirm_only_when_collapsed_outside_the_logical_line() {
                     .full_text()
                     .contains('#')
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn d04_undo_split_restores_draft_but_branch_discards_old_redo() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
-        let (mut app, dir) = live_editing_doc("audit-heading-undo", &prefix, &prefix, setup);
+        let (mut app, _dir) = open_case("audit-heading-undo", &prefix, &prefix, manual_save);
         Paste("# 12").apply(&mut app);
         settle(&mut app);
         Key(NamedKey::ArrowLeft).apply(&mut app);
@@ -284,19 +274,18 @@ fn d04_undo_split_restores_draft_but_branch_discards_old_redo() {
         assert_eq!(stamp(&app), branched);
         assert_eq!(app.draft_heading_start(), Some(prefix.len()));
         point(&app, &format!("{prefix}# 1新|2"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn quote_gap_reuse_requires_the_generated_history_version() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let head = "> 旧文";
         let gap = format!("{eol}>{eol}> ");
         let tail = format!("{eol}{eol}尾段");
         for generated in [false, true] {
-            let (mut app, dir) =
-                live_editing_doc("audit-quote", &format!("{head}{tail}"), head, setup);
+            let (mut app, _dir) =
+                open_case("audit-quote", &format!("{head}{tail}"), head, manual_save);
             ENTER.apply(&mut app);
             point(&app, &format!("{head}{gap}|{tail}"));
             let generated_version = stamp(&app).2;
@@ -325,13 +314,12 @@ fn quote_gap_reuse_requires_the_generated_history_version() {
             Commit("新").apply(&mut app);
             settle(&mut app);
             point(&app, &format!("{head}{eol}{preserved}{eol}新|{tail}"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 fn can_reverse_tab(app: &App) -> bool {
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     app.preview
         .markdown
         .session
@@ -342,10 +330,10 @@ fn can_reverse_tab(app: &App) -> bool {
 
 #[test]
 fn list_empty_tab_inverse_follows_the_restored_history_position() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for redo in [false, true] {
             let src = format!("- 丙{eol}- 丁");
-            let (mut app, dir) = live_editing_doc("audit-list", &src, "丙", setup);
+            let (mut app, _dir) = open_case("audit-list", &src, "丙", manual_save);
             ENTER.apply(&mut app);
             point(&app, &format!("- 丙{eol}- |{eol}- 丁"));
             Key(NamedKey::Tab).apply(&mut app);
@@ -368,7 +356,6 @@ fn list_empty_tab_inverse_follows_the_restored_history_position() {
             point(&app, &format!("- 丙{eol}- |{eol}- 丁"));
             Commit("新").apply(&mut app);
             point(&app, &format!("- 丙{eol}- 新|{eol}- 丁"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -376,12 +363,16 @@ fn list_empty_tab_inverse_follows_the_restored_history_position() {
 #[test]
 fn d10_focus_flag_and_redraw_preserve_active_drafts() {
     // Models the drawing side of WindowEvent::Focused only. No OS window.
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for task in [false, true] {
             let tail = format!("{eol}{eol}尾段");
             let prefix = if task { "- " } else { "" };
-            let (mut app, dir) =
-                live_editing_doc("audit-focus", &format!("{prefix}{tail}"), prefix, setup);
+            let (mut app, _dir) = open_case(
+                "audit-focus",
+                &format!("{prefix}{tail}"),
+                prefix,
+                manual_save,
+            );
             if task {
                 Paste("[ ]").apply(&mut app);
                 SPACE.apply(&mut app);
@@ -406,16 +397,15 @@ fn d10_focus_flag_and_redraw_preserve_active_drafts() {
                 point(&app, &format!("# 标题新|{tail}"));
                 assert_eq!(app.draft_heading_start(), Some(0));
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn d10_new_note_and_return_cannot_borrow_an_old_task_shortcut() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let tail = format!("{eol}- 后文");
-        let (mut app, dir) = live_editing_doc("audit-note", &format!("- {tail}"), "- ", setup);
+        let (mut app, _dir) = open_case("audit-note", &format!("- {tail}"), "- ", manual_save);
         Clipboard("[ ]").apply(&mut app);
         SPACE.apply(&mut app);
         settle(&mut app);
@@ -427,10 +417,7 @@ fn d10_new_note_and_return_cannot_borrow_an_old_task_shortcut() {
         put_caret(&mut app, "- [ ] ", true);
         assert_ne!(stamp(&app).0, original.0);
         // New documents normalize inserted newlines to their own line ending.
-        let new_tail = format!(
-            "{}- 后文",
-            app.editor.active().unwrap().line_ending.as_str()
-        );
+        let new_tail = format!("{}- 后文", app.replay_doc().line_ending.as_str());
         point(&app, &format!("- [ ] |{new_tail}"));
         BACK.apply(&mut app);
         point(&app, &format!("|{new_tail}"));
@@ -440,21 +427,20 @@ fn d10_new_note_and_return_cannot_borrow_an_old_task_shortcut() {
         point(&app, &format!("- [ ] |{tail}"));
         BACK.apply(&mut app);
         point(&app, &format!("|{tail}"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn list_empty_tab_inverse_is_gone_after_vertical_departure() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let src = format!("- 丙{eol}- 丁");
-        let (mut app, dir) = live_editing_doc("audit-empty-leave", &src, "丙", setup);
+        let (mut app, _dir) = open_case("audit-empty-leave", &src, "丙", manual_save);
         ENTER.apply(&mut app);
         Key(NamedKey::Tab).apply(&mut app);
         settle(&mut app);
         let before = stamp(&app);
         let nested = doc_text(&app);
-        let saved = app.editor.active().unwrap().selection;
+        let saved = app.replay_doc().selection;
         assert!(can_reverse_tab(&app));
         DOWN.apply(&mut app);
         assert!(app.live_caret_source().unwrap() >= nested.find("- 丁").unwrap());
@@ -469,7 +455,6 @@ fn list_empty_tab_inverse_is_gone_after_vertical_departure() {
                 .is_none()
         );
         assert_eq!(doc_text(&app), nested);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

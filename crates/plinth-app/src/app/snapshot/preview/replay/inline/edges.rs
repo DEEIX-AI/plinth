@@ -23,23 +23,15 @@ fn leaving_a_paired_style_uses_the_inner_edge_after_typing() {
             "茶",
             &[Type("新"), RIGHT, Commit("外"), Undo, Redo],
         );
-        check_state(
-            &trace.states[0],
-            &format!("{before}茶新|{after}"),
-            "还在里面",
-        );
+        trace.expect_at(0, &format!("{before}茶新|{after}"), "还在里面");
         for step in [1, 3] {
-            check_state(&trace.states[step], &format!("{updated}| 乙"), "走到格式外");
+            trace.expect_at(step, &format!("{updated}| 乙"), "走到格式外");
         }
         for step in [2, 4] {
-            check_state(&trace.states[step], &format!("{updated}外| 乙"), "外面写字");
+            trace.expect_at(step, &format!("{updated}外| 乙"), "外面写字");
         }
         let trace = compare("离开开头", &source, &before, &[LEFT, Commit("外")]);
-        check_state(
-            &trace.states[1],
-            &format!("甲 外|{open}茶{after}"),
-            "走到前方",
-        );
+        trace.expect_at(1, &format!("甲 外|{open}茶{after}"), "走到前方");
     }
 }
 
@@ -51,7 +43,7 @@ fn moving_within_a_link_or_extending_over_a_delimiter_still_visits_one_character
         "(文",
         &[RIGHT, RIGHT, LEFT, Type("书")],
     );
-    check_state(&trace.states[3], "甲 [茶](文(书|一).md) 乙", "编辑链接地址");
+    trace.expect_at(3, "甲 [茶](文(书|一).md) 乙", "编辑链接地址");
     let trace = compare(
         "星号上扩选",
         "甲 **茶** 乙",
@@ -63,8 +55,8 @@ fn moving_within_a_link_or_extending_over_a_delimiter_still_visits_one_character
         trace.states[0].selection,
         plinth_core::Selection::new(start, start + 1)
     );
-    check_state(&trace.states[1], "甲 **茶|** 乙", "缩回");
-    check_state(&trace.states[2], "甲 **茶**| 乙", "普通移动");
+    trace.expect_at(1, "甲 **茶|** 乙", "缩回");
+    trace.expect_at(2, "甲 **茶**| 乙", "普通移动");
 }
 
 #[test]
@@ -75,6 +67,6 @@ fn a_fence_or_an_unpaired_token_does_not_allow_an_inline_exit() {
         ("甲 `**茶**` 乙", "甲 `**茶新*字|*` 乙"),
     ] {
         let trace = compare("星号是原文", source, "茶", &[Type("新"), RIGHT, Type("字")]);
-        check_state(&trace.states[2], expected, "每次只走一个标记");
+        trace.expect_at(2, expected, "每次只走一个标记");
     }
 }

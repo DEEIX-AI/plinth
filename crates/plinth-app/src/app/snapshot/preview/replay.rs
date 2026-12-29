@@ -79,11 +79,11 @@ impl ReplayAction<'_> {
                 RestartIme.apply(app);
             }
             Preedit(text) => {
-                let doc = app.editor.active().unwrap();
+                let doc = app.replay_doc();
                 let before = (doc.revision, doc.history.version(), doc.selection);
                 let end = (!text.is_empty()).then_some((text.len(), text.len()));
                 app.on_ime(Ime::Preedit(text.into(), end));
-                let doc = app.editor.active().unwrap();
+                let doc = app.replay_doc();
                 assert_eq!(
                     (doc.revision, doc.history.version(), doc.selection),
                     before,
@@ -92,11 +92,11 @@ impl ReplayAction<'_> {
             }
             ImeCommit(text) => app.on_ime(Ime::Commit(text.into())),
             RestartIme => {
-                let doc = app.editor.active().unwrap();
+                let doc = app.replay_doc();
                 let before = (doc.revision, doc.history.version(), doc.selection);
                 app.on_ime(Ime::Disabled);
                 app.on_ime(Ime::Enabled);
-                let doc = app.editor.active().unwrap();
+                let doc = app.replay_doc();
                 assert_eq!(
                     (doc.revision, doc.history.version(), doc.selection),
                     before,
@@ -192,6 +192,7 @@ struct State {
     paragraph_starts: Vec<usize>,
 }
 
+#[track_caller]
 fn check_state(state: &State, expected: &str, name: &str) {
     let (left, right) = expected.split_once('|').unwrap();
     assert_eq!(state.text.to_string(), format!("{left}{right}"), "{name}");
@@ -220,6 +221,44 @@ struct Replay {
     evidence: Vec<EditEvidence>,
     view: settlement::Observation,
 }
+
+impl Replay {
+    #[track_caller]
+    fn expect_at(&self, index: usize, expected: &str, name: &str) {
+        check_state(
+            &self.states[index],
+            expected,
+            &format!("{name} 第 {} 步", index + 1),
+        );
+    }
+
+    #[track_caller]
+    fn expect_final(&self, expected: &str, name: &str) {
+        check_state(
+            self.states.last().unwrap(),
+            expected,
+            &format!("{name} 稳定后"),
+        );
+    }
+
+    // 末尾另有一次稳定后的记录。完整剧本不能因为 zip 取较短的一侧而漏掉按键。
+    #[track_caller]
+    fn expect_steps(&self, expected: &[&str], name: &str) {
+        assert_eq!(
+            self.states.len(),
+            expected.len() + 1,
+            "{name} 操作与预期的步数不符"
+        );
+        for (i, value) in expected.iter().enumerate() {
+            self.expect_at(i, value, name);
+        }
+    }
+}
+
+mod fixture;
+use fixture::{
+    CaseDir, ENDINGS, focused_editor, manual_save, no_animation, open_case, preview_case, stamp,
+};
 
 mod checks;
 use checks::{compare, run};
@@ -275,7 +314,7 @@ fn exiting_a_list_and_typing_keep_the_reserved_row_across_schedules() {
         Undo,
         Redo,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let head = format!("- 甲{eol}- 乙{eol}- 丙");
         let source = format!("{head}{eol}{eol}正文");
         let start = head.len() + 2 * eol.len();
@@ -304,7 +343,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
     let actions = [
         enter, enter, backspace, backspace, Undo, Undo, Undo, Undo, Redo, Redo, Redo, Redo,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         // 保留末尾换行，让编辑器识别原文件的换行格式。
         let source = format!("甲 乙{eol}");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
@@ -325,7 +364,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
 
 #[test]
 fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for boundary in [eol.repeat(2), "![图](missing.png)".to_owned()] {
             let source = format!("甲{boundary}乙{eol}");
             for (key, anchor) in [
@@ -359,7 +398,7 @@ fn backspace_on_the_first_child_opens_the_parent_paragraph() {
         enter,
         enter,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("- 计划{eol}- 后续");
         let paragraph = format!("- 计划{eol}{eol}  ");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
@@ -386,7 +425,7 @@ fn backspace_on_the_first_child_opens_the_parent_paragraph() {
 
 #[test]
 fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("1. 甲{eol}2. {eol}3. 乙{eol}");
         let anchor = format!("1. 甲{eol}2. ");
         let states = run(
@@ -574,7 +613,7 @@ fn deleting_across_a_paragraph_separator() {
 fn delete_stops_at_a_table_and_backspace_stops_at_code() {
     use plinth_core::Selection;
 
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let table = format!("| 甲 | 乙 |{eol}| --- | --- |{eol}| 一 | 二 |{eol}");
         let source = format!("起点{eol}{eol}{table}");
         let typed = format!("起点中{eol}{eol}{table}");
@@ -615,27 +654,24 @@ fn delete_stops_at_a_table_and_backspace_stops_at_code() {
                 Redo,
             ],
         );
-        for (state, expected) in result.states.iter().zip([
-            format!("{prefix}{suffix}中|起点"),
-            format!("{prefix}{suffix}|中起点"),
-            format!("{prefix}|{suffix}中起点"),
-            format!("{prefix}x|{suffix}中起点"),
-            format!("{prefix}|{suffix}中起点"),
-            format!("{prefix}x|{suffix}中起点"),
-        ]) {
-            check_state(
-                state,
-                &expected,
-                "first Backspace moves to the code, never into the fence",
-            );
-        }
+        result.expect_steps(
+            &[
+                &format!("{prefix}{suffix}中|起点"),
+                &format!("{prefix}{suffix}|中起点"),
+                &format!("{prefix}|{suffix}中起点"),
+                &format!("{prefix}x|{suffix}中起点"),
+                &format!("{prefix}|{suffix}中起点"),
+                &format!("{prefix}x|{suffix}中起点"),
+            ],
+            "first Backspace moves to the code, never into the fence",
+        );
     }
 }
 
 #[test]
 fn editing_next_to_an_image_deletes_one_object_and_undo_restores_the_original_edge() {
     let image = "![图](missing.png)";
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let left = format!("开头{eol}{eol}段落 ");
         let right = format!(" 结尾{eol}{eol}后文");
         let source = format!("{left}{image}{right}");
@@ -652,20 +688,17 @@ fn editing_next_to_an_image_deletes_one_object_and_undo_restores_the_original_ed
             let deleted = format!("{left}|{right}");
             let typed = format!("{left}x|{right}");
             let restored = format!("{left}{edge}{right}");
-            for (state, expected) in result
-                .states
-                .iter()
-                .zip([&deleted, &typed, &deleted, &restored, &deleted, &typed])
-            {
-                check_state(state, expected, "image edge");
-            }
+            result.expect_steps(
+                &[&deleted, &typed, &deleted, &restored, &deleted, &typed],
+                "image edge",
+            );
         }
     }
 }
 
 #[test]
 fn unwrapping_a_fence_keeps_literal_content_and_restores_the_caret() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for content in ["(", "[", "\"", "  x\n    y"] {
             let content = content.replace('\n', eol);
             let source = format!("~~~{eol}{content}{eol}~~~");
@@ -706,7 +739,7 @@ fn selection_inside_a_newly_exposed_list_marker() {
 fn list_middle_ime_and_history_agree_across_schedules() {
     let enter = Key(NamedKey::Enter);
     let erase = Key(NamedKey::Backspace);
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "- 甲\n- 乙\n- ".replace('\n', eol);
         for actions in [
             [enter, enter, Commit("拼"), erase, Undo, Redo],
@@ -720,7 +753,7 @@ fn list_middle_ime_and_history_agree_across_schedules() {
 
 #[test]
 fn multibyte_edits_preserve_geometry_in_prose_and_structured_blocks() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for body in [
             "正文 **混排** 定位和后文",
             "1. 上层\n   1. 定位\n   2. 末项\n2. 下层",
@@ -762,7 +795,7 @@ fn list_caret(app: &mut App) -> (f32, f32) {
 
 #[test]
 fn replacing_a_selected_list_space_keeps_the_marker_across_schedules() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for marker in ["- ", "1. ", "- [ ] ", "> - "] {
             let source = format!("{marker}{eol}{eol}结尾");
             let actions = [Type(" "), ExtendLeft, Commit("拼"), Undo, Redo];
@@ -787,10 +820,7 @@ fn spaces_after_a_list_marker_advance_before_the_first_character() {
         "> - ",
     ] {
         let initial = if prefix == "1. " { "" } else { prefix };
-        let (mut app, dir) = live_editing_doc("md-list-typed-spaces", initial, initial, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-typed-spaces", initial, initial, focused_editor);
         if initial.is_empty() {
             for key in ["1", ".", " "] {
                 Type(key).apply(&mut app);
@@ -855,7 +885,6 @@ fn spaces_after_a_list_marker_advance_before_the_first_character() {
             assert_eq!(list_caret(&mut app), stops[n]);
             assert_eq!(doc_text(&app), format!("{prefix}{}", " ".repeat(n)));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -871,10 +900,7 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
         ("> 外层\r\n>\r\n> 1. 甲", "\r\n>\r\n>    ", false),
         ("> 1. 甲\n>    - 乙", "\n>\n>      ", false),
     ] {
-        let (mut app, dir) = live_editing_doc("md-list-paragraph-x", source, source, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-paragraph-x", source, source, focused_editor);
         Key(NamedKey::Enter).apply(&mut app);
         let item = list_caret(&mut app);
         if tab {
@@ -919,7 +945,6 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
             (left - x - (extra.0 - body.0)).abs() < 0.5,
             "{source:?} 空行 {body:?} -> {extra:?}，填字后 {x} -> {left}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -927,10 +952,7 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
 fn a_list_marker_stays_literal_until_its_separator_is_typed() {
     for marker in ["-", "+", "*", "1.", "2)"] {
         let source = "# # biaoti";
-        let (mut app, dir) = live_editing_doc("md-list-separator", source, source, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-separator", source, source, focused_editor);
         Key(NamedKey::Enter).apply(&mut app);
         let origin = list_caret(&mut app);
         for i in 0..marker.len() {
@@ -991,7 +1013,6 @@ fn a_list_marker_stays_literal_until_its_separator_is_typed() {
             shown.trim_end().ends_with("?为什么") && !shown.contains(&format!("{marker}?")),
             "{shown:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -1007,10 +1028,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
     ] {
         let before = format!("{prefix}{marker}");
         let source = format!("{before}{suffix}");
-        let (mut app, dir) = live_editing_doc("md-marker-space", &source, &before, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-marker-space", &source, &before, focused_editor);
         for hide in [false, true] {
             if hide {
                 app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
@@ -1035,7 +1053,6 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
             assert_eq!(doc_text(&app), source);
             assert_eq!(list_caret(&mut app), pos);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

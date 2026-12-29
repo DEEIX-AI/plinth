@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn adding_a_footnote_preserves_selected_words_and_undo_restores_direction() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let tail = format!("{eol}{eol}后文{eol}");
         let note = format!("甲乙丙{tail}");
         let after = format!("甲乙[^1]丙{tail}{eol}[^1]: ");
@@ -42,7 +42,7 @@ fn adding_a_footnote_preserves_selected_words_and_undo_restores_direction() {
 
 #[test]
 fn inserting_a_footnote_at_the_end_leaves_a_writable_definition() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for initial in ["", "甲", "甲\n", "甲\n\n", "甲[^2]\n\n[^2]: 旧\n\n"] {
             let ending = if eol == "\r\n" {
                 plinth_core::LineEnding::CrLf
@@ -60,10 +60,10 @@ fn inserting_a_footnote_at_the_end_leaves_a_writable_definition() {
                 &[InsertFootnote, Commit("茶"), Undo, Undo],
                 Some(ending),
             );
-            check_state(&result.states[0], &format!("{joined}|"), &text);
-            check_state(&result.states[1], &format!("{joined}茶|"), &text);
+            result.expect_at(0, &format!("{joined}|"), &text);
+            result.expect_at(1, &format!("{joined}茶|"), &text);
             assert_eq!(result.states[0], result.states[2]);
-            check_state(&result.states[3], &format!("{text}|"), &text);
+            result.expect_at(3, &format!("{text}|"), &text);
         }
     }
 }
@@ -72,16 +72,16 @@ const BACK: Action = Key(NamedKey::Backspace);
 const DEL: Action = Key(NamedKey::Delete);
 
 fn check_boundary(left: &str, gap: &str, right: &str) {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = format!("{left}{gap}{right}").replace('\n', eol);
         let before = left.replace('\n', eol);
         let after = format!("{left}{gap}").replace('\n', eol);
         for (anchor, key) in [(&before, DEL), (&after, BACK)] {
             let result = compare(&text, &text, anchor, &[key, Type("7"), Undo]);
             let expected = text.replacen(anchor, &format!("{anchor}|"), 1);
-            check_state(&result.states[0], &expected, &text);
-            check_state(&result.states[1], &expected.replace('|', "7|"), &text);
-            check_state(&result.states[2], &expected, &text);
+            result.expect_at(0, &expected, &text);
+            result.expect_at(1, &expected.replace('|', "7|"), &text);
+            result.expect_at(2, &expected, &text);
         }
     }
 }
@@ -105,7 +105,7 @@ fn deleting_at_a_footnote_boundary_cannot_move_its_content_into_the_body() {
 
 #[test]
 fn editing_before_a_footnote_then_deleting_uses_the_current_document() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = "茶[^a]正文\n\n[^a]: 解释\n\n尾".replace('\n', eol);
         let typed = text.replace("正文", "正文新|");
         let result = compare(
@@ -114,11 +114,11 @@ fn editing_before_a_footnote_then_deleting_uses_the_current_document() {
             "正文",
             &[Commit("新"), DEL, Type("7"), Undo, Redo],
         );
-        check_state(&result.states[0], &typed, &text);
-        check_state(&result.states[1], &typed, &text);
-        check_state(&result.states[2], &typed.replace('|', "7|"), &text);
+        result.expect_at(0, &typed, &text);
+        result.expect_at(1, &typed, &text);
+        result.expect_at(2, &typed.replace('|', "7|"), &text);
         // Delete 没有改字或移动光标。「新7」仍然是同一组连续输入。
-        check_state(&result.states[3], &text.replace("正文", "正文|"), &text);
+        result.expect_at(3, &text.replace("正文", "正文|"), &text);
         assert_eq!(result.states[4], result.states[2]);
     }
 }
@@ -130,16 +130,12 @@ fn an_internal_footnote_paragraph_and_a_literal_marker_remain_editable() {
         ("茶", "", "\\[^a]: 普通"),
         ("茶", "", "[^尚未闭合"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let left = first.replace('\n', eol);
             let text = format!("{left}{eol}{eol}{margin}{second}");
             let replay = compare(&text, &text, &left, &[DEL, Undo]);
-            check_state(&replay.states[0], &format!("{left}|{second}"), &text);
-            check_state(
-                &replay.states[1],
-                &text.replacen(&left, &format!("{left}|"), 1),
-                &text,
-            );
+            replay.expect_at(0, &format!("{left}|{second}"), &text);
+            replay.expect_at(1, &text.replacen(&left, &format!("{left}|"), 1), &text);
         }
     }
 }
@@ -160,7 +156,7 @@ fn deleting_across_a_reference_cannot_detach_its_target() {
 #[test]
 fn extra_blank_lines_can_be_removed_without_joining_a_definition() {
     for right in ["[^A]: 注", "[A]: url"] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let before = format!("甲{eol}{eol}{eol}");
             let text = format!("{before}{right}");
             for (anchor, key) in [("甲", DEL), (before.as_str(), BACK)] {
@@ -168,9 +164,9 @@ fn extra_blank_lines_can_be_removed_without_joining_a_definition() {
                 let original = text.replacen(anchor, &format!("{anchor}|"), 1);
                 let expected = original.replacen(eol, "", 1);
                 for i in [0, 1, 3] {
-                    check_state(&replay.states[i], &expected, &text);
+                    replay.expect_at(i, &expected, &text);
                 }
-                check_state(&replay.states[2], &original, &text);
+                replay.expect_at(2, &original, &text);
             }
         }
     }
@@ -194,7 +190,7 @@ fn inserting_a_footnote_requires_an_editable_reference_and_a_reachable_definitio
         ("甲\n\n```\n代码\n```", "代码"),
         ("甲\n\n| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |", "| 甲"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let text = text.replace('\n', eol);
             let at = at.replace('\n', eol);
             let at = at.as_str();
@@ -212,7 +208,7 @@ fn inserting_a_footnote_requires_an_editable_reference_and_a_reachable_definitio
 
 #[test]
 fn a_fresh_rule_in_a_note_or_quote_cannot_take_a_second_reference() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = "甲文[^茶]之后\n\n[^茶]: 一杯茶\n\n乙文".replace('\n', eol);
         let result = compare(
             "脚注里的横线",
@@ -227,13 +223,9 @@ fn a_fresh_rule_in_a_note_or_quote_cannot_take_a_second_reference() {
             ],
         );
         let first = format!("{text}[^1]{eol}{eol}[^1]: ---");
-        check_state(&result.states[1], &format!("{first}|"), &text);
+        result.expect_at(1, &format!("{first}|"), &text);
         assert_eq!(result.states[1], result.states[2]);
-        check_state(
-            &result.states[4],
-            &format!("{first}c[^2]{eol}{eol}[^2]: |"),
-            &text,
-        );
+        result.expect_at(4, &format!("{first}c[^2]{eol}{eol}[^2]: |"), &text);
 
         let text = "[茶]\n\n> - [茶]: a.md\n\n尾".replace('\n', eol);
         let result = compare(
@@ -247,8 +239,8 @@ fn a_fresh_rule_in_a_note_or_quote_cannot_take_a_second_reference() {
                 InsertFootnote,
             ],
         );
-        check_state(
-            &result.states[2],
+        result.expect_at(
+            2,
             &text.replacen("[茶]", &format!("[茶]  {eol}>---|"), 1),
             &text,
         );
@@ -266,12 +258,8 @@ fn a_closed_example_leaves_room_for_a_definition_in_the_body() {
             "甲",
             &[InsertFootnote, Commit("正文注"), Undo, Undo],
         );
-        check_state(
-            &result.states[1],
-            &format!("甲[^1]\n\n{ending}\n[^1]: 正文注|"),
-            &text,
-        );
-        check_state(&result.states[3], &format!("甲|\n\n{ending}"), &text);
+        result.expect_at(1, &format!("甲[^1]\n\n{ending}\n[^1]: 正文注|"), &text);
+        result.expect_at(3, &format!("甲|\n\n{ending}"), &text);
     }
 }
 
@@ -320,12 +308,9 @@ fn empty_definition_point(app: &App, at: usize, why: &str) -> (f32, f32) {
 
 #[test]
 fn an_empty_definition_and_its_first_character_share_one_visible_line() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = format!("甲乙丙{eol}{eol}后文{eol}");
-        let (mut app, dir) = live_editing_doc("md-empty-footnote-frame", &text, "甲乙", |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-empty-footnote-frame", &text, "甲乙", focused_editor);
         ExtendLeft.apply(&mut app);
         InsertFootnote.apply(&mut app);
         let inserted = format!("甲乙[^1]丙{eol}{eol}后文{eol}{eol}[^1]: ");
@@ -353,12 +338,11 @@ fn an_empty_definition_and_its_first_character_share_one_visible_line() {
         Undo.apply(&mut app);
         assert_eq!(doc_text(&app), text);
         assert_eq!(
-            app.editor.active().unwrap().selection,
+            app.replay_doc().selection,
             plinth_core::Selection::new(2, 1)
         );
         Redo.apply(&mut app);
         settle(&mut app);
         assert_eq!(empty_definition_point(&app, at, "重做插入"), empty);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

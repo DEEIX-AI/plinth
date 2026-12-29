@@ -3,11 +3,11 @@ use super::*;
 
 #[test]
 fn crossing_a_paragraph_separates_typing_without_a_new_undo_step() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for frames in 0..3 {
             let prefix = format!("前文{eol}{eol}");
             let suffix = format!("{eol}{eol}后文");
-            let (mut app, dir) = live_editing_doc(
+            let (mut app, _dir) = open_case(
                 "md-history-leave",
                 &format!("{prefix}{suffix}"),
                 &prefix,
@@ -17,7 +17,7 @@ fn crossing_a_paragraph_separates_typing_without_a_new_undo_step() {
                 Type(c).apply(&mut app);
             }
             settle(&mut app);
-            let history = app.editor.active().unwrap().history.version();
+            let history = app.replay_doc().history.version();
             Key(NamedKey::ArrowDown).apply(&mut app);
             assert!(app.live_caret_source().unwrap() > prefix.len() + 3);
             match frames {
@@ -27,15 +27,14 @@ fn crossing_a_paragraph_separates_typing_without_a_new_undo_step() {
             }
             Key(NamedKey::ArrowUp).apply(&mut app);
             assert_eq!(with_caret(&app), format!("{prefix}abc|{suffix}"));
-            assert_eq!(app.editor.active().unwrap().history.version(), history);
+            assert_eq!(app.replay_doc().history.version(), history);
             Type("7").apply(&mut app);
             assert_eq!(with_caret(&app), format!("{prefix}abc7|{suffix}"));
             Undo.apply(&mut app);
             assert_eq!(with_caret(&app), format!("{prefix}abc|{suffix}"));
-            assert_eq!(app.editor.active().unwrap().history.version(), history);
+            assert_eq!(app.replay_doc().history.version(), history);
             Redo.apply(&mut app);
             assert_eq!(with_caret(&app), format!("{prefix}abc7|{suffix}"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -43,14 +42,12 @@ fn crossing_a_paragraph_separates_typing_without_a_new_undo_step() {
 #[test]
 fn a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can() {
     let lead = "前文\n\n";
-    let (mut app, dir) = live_editing_doc("md-draft-jump", lead, lead, |app| {
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, _dir) = open_case("md-draft-jump", lead, lead, no_animation);
     Type("# 标题").apply(&mut app);
     settle(&mut app);
     let start = Some(lead.len());
     assert_eq!(app.draft_heading_start(), start);
-    let end = app.editor.active().unwrap().selection.head;
+    let end = app.replay_doc().selection.head;
     // Inject a raw, temporary caret for measurement. No input event occurred.
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(0);
     settle(&mut app);
@@ -60,7 +57,6 @@ fn a_paint_cannot_confirm_a_heading_but_an_explicit_jump_can() {
     app.select(0, 0);
     app.select(end, end);
     assert_eq!(app.draft_heading_start(), None);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 mod cursors;
@@ -70,28 +66,27 @@ mod transitions;
 #[test]
 fn first_direct_edit_activates_the_caret_before_any_paint() {
     for action in [Type("字"), Clipboard("文"), Key(NamedKey::ArrowRight)] {
-        let (mut app, dir) = live_doc("read-to-write", "开头\n\n后文");
+        let (mut app, _dir) = preview_case("read-to-write", "开头\n\n后文");
         assert!(!app.live_caret_shown(), "{action:?}");
         action.apply(&mut app);
         assert!(
             app.live_caret_shown(),
             "{action:?} 必须在事件结束前进入编辑态"
         );
-        let id = app.editor.active().unwrap().id;
+        let id = app.replay_doc().id;
         let before = app.markdown_point();
         for _ in 0..2 {
             paint_once(&mut app);
             assert!(app.live_caret_shown());
             assert_eq!(app.markdown_point(), before);
-            assert_eq!(app.editor.active().unwrap().id, id);
+            assert_eq!(app.replay_doc().id, id);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn restoring_a_source_position_while_reading_does_not_start_typing_on_repaint() {
-    let (mut app, dir) = live_doc(
+    let (mut app, _dir) = preview_case(
         "read-with-restored-position",
         "开头\n\n正文 **粗体**\n\n后文",
     );
@@ -108,15 +103,14 @@ fn restoring_a_source_position_while_reading_does_not_start_typing_on_repaint() 
     Key(NamedKey::ArrowLeft).apply(&mut app);
     assert!(app.live_caret_shown());
     assert_eq!(
-        app.editor.active().unwrap().selection.head,
+        app.replay_doc().selection.head,
         "开头\n\n正文 **".chars().count()
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn revealing_a_search_match_is_an_explicit_selection_before_paint() {
-    let (mut app, dir) = live_doc("read-to-search", "第一段\n\n第二段");
+    let (mut app, _dir) = preview_case("read-to-search", "第一段\n\n第二段");
     assert!(!app.live_caret_shown());
     let old = app.markdown_point().unwrap();
     app.reveal_match(5, 8);
@@ -129,13 +123,12 @@ fn revealing_a_search_match_is_an_explicit_selection_before_paint() {
     assert_eq!(doc_text(&app), "第一段\n\n新");
     Undo.apply(&mut app);
     assert_eq!(doc_text(&app), "第一段\n\n第二段");
-    assert_eq!(app.editor.active().unwrap().selection, selected.selection);
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(app.replay_doc().selection, selected.selection);
 }
 
 #[test]
 fn final_frame_requires_two_current_observations_and_reports_exhaustion() {
-    let (mut app, dir) = live_editing_doc(
+    let (mut app, _dir) = open_case(
         "md-observations",
         "第一段\n\n中间\n\n后文",
         "中间",
@@ -159,5 +152,4 @@ fn final_frame_requires_two_current_observations_and_reports_exhaustion() {
     assert_live_settled(&mut app);
     assert!(app.markdown_hits_current());
     assert_parsed_matches_full(&app);
-    std::fs::remove_dir_all(dir).unwrap();
 }

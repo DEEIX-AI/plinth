@@ -3,12 +3,12 @@ use super::*;
 
 const SEVEN: Action = Character("7", KeyCode::Digit7);
 
-fn selected(prefix: &str, suffix: &str) -> (App, PathBuf) {
-    let (mut app, dir) = live_editing_doc(
+fn selected(prefix: &str, suffix: &str) -> (App, CaseDir) {
+    let (mut app, dir) = open_case(
         "md-rule-operations",
         &format!("{prefix}{suffix}"),
         prefix,
-        setup,
+        focused_editor,
     );
 
     for _ in 0..3 {
@@ -23,7 +23,7 @@ fn selected(prefix: &str, suffix: &str) -> (App, PathBuf) {
 
 #[test]
 fn rule_revisit_commands_restore_the_object_and_accept_the_next_key() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文😀{eol}{eol}");
         let suffix = format!("{eol}{eol}后文");
         let original = format!("{prefix}---{suffix}");
@@ -51,12 +51,12 @@ fn rule_revisit_commands_restore_the_object_and_accept_the_next_key() {
         ] {
             for delayed in [false, true] {
                 for frames in GAPS {
-                    let (mut app, dir) = selected(&prefix, &suffix);
+                    let (mut app, _dir) = selected(&prefix, &suffix);
                     app.preview.markdown.background_only = delayed;
-                    let version = app.editor.active().unwrap().history.version();
+                    let version = app.replay_doc().history.version();
                     let restored = |app: &App| {
                         assert_eq!(doc_text(app), original);
-                        assert_eq!(app.editor.active().unwrap().history.version(), version);
+                        assert_eq!(app.replay_doc().history.version(), version);
                         assert_selected(app, &prefix);
                     };
                     let changed = |app: &App| {
@@ -83,11 +83,7 @@ fn rule_revisit_commands_restore_the_object_and_accept_the_next_key() {
                     gap(&mut app, frames);
                     if delayed {
                         if !matches!(frames, Gap::Settled) {
-                            assert!(
-                                !app.preview
-                                    .markdown
-                                    .is_checked(app.editor.active().unwrap())
-                            );
+                            assert!(!app.parse_is_current());
                         }
                         DOWN.apply(&mut app);
                         assert!(app.live_caret_source().unwrap() >= original.find("后文").unwrap());
@@ -113,7 +109,6 @@ fn rule_revisit_commands_restore_the_object_and_accept_the_next_key() {
                     settle(&mut app);
                     restored(&app);
                     assert_feedback(&app, &prefix);
-                    std::fs::remove_dir_all(dir).unwrap();
                 }
             }
         }
@@ -124,8 +119,8 @@ fn rule_revisit_commands_restore_the_object_and_accept_the_next_key() {
 fn rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule() {
     for frames in GAPS {
         let prefix = "前文\n\n";
-        let (mut app, dir) = selected(prefix, "\n\n后文");
-        let version = app.editor.active().unwrap().history.version();
+        let (mut app, _dir) = selected(prefix, "\n\n后文");
+        let version = app.replay_doc().history.version();
         app.on_ime(Ime::Preedit("xia".into(), Some((3, 3))));
         gap(&mut app, frames);
         Key(NamedKey::Enter).apply(&mut app);
@@ -133,7 +128,7 @@ fn rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule() {
         app.on_ime(Ime::Preedit(String::new(), None));
         assert_selected(&app, prefix);
         assert_eq!(doc_text(&app), "前文\n\n---\n\n后文");
-        assert_eq!(app.editor.active().unwrap().history.version(), version);
+        assert_eq!(app.replay_doc().history.version(), version);
         Commit("下一节").apply(&mut app);
         Undo.apply(&mut app);
         assert_selected(&app, prefix);
@@ -144,8 +139,7 @@ fn rule_revisit_preedit_cancel_and_undo_preserve_a_navigable_rule() {
         gap(&mut app, frames);
         UP.apply(&mut app);
         assert_selected(&app, prefix);
-        assert_eq!(app.editor.active().unwrap().history.version(), version);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(app.replay_doc().history.version(), version);
     }
 }
 
@@ -154,7 +148,7 @@ fn rule_revisit_manual_selection_and_other_documents_are_not_objects() {
     let prefix = "前文\n\n";
     let original = "前文\n\n---\n\n后文";
     let (mut app, dir) = selected(prefix, "\n\n后文");
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     let range = doc.selection;
     let id = doc.id;
     SEVEN.apply(&mut app);
@@ -165,16 +159,16 @@ fn rule_revisit_manual_selection_and_other_documents_are_not_objects() {
     Type("新").apply(&mut app);
     assert_eq!(with_caret(&app), "前文\n\n新|\n\n后文");
     Undo.apply(&mut app);
-    assert_eq!(app.editor.active().unwrap().selection, range);
+    assert_eq!(app.replay_doc().selection, range);
     assert!(app.selected_rule().is_none());
-    let other = dir.join("OTHER.md");
+    let other = dir.file("OTHER.md");
     std::fs::write(&other, original).unwrap();
     app.open_path(&other);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     app.start_live_editing();
     settle(&mut app);
-    assert_ne!(app.editor.active().unwrap().id, id);
+    assert_ne!(app.replay_doc().id, id);
 
     app.select(range.anchor, range.head);
     assert!(app.selected_rule().is_none());
@@ -184,23 +178,22 @@ fn rule_revisit_manual_selection_and_other_documents_are_not_objects() {
     settle(&mut app);
     assert_eq!(doc_text(&app), original);
     assert!(app.selected_rule().is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn rule_revisit_same_history_numbers_in_two_tabs_do_not_share_an_object() {
     let text = "前文\n\n---\n\n后文";
-    let (mut app, dir) = live_editing_doc("md-rule-tabs", text, "前文\n\n---", setup);
-    let other = dir.join("SECOND.md");
-    let original = dir.join("LIVE.md");
+    let (mut app, dir) = open_case("md-rule-tabs", text, "前文\n\n---", focused_editor);
+    let other = dir.file("SECOND.md");
+    let original = dir.file("LIVE.md");
     std::fs::write(&other, text).unwrap();
     DOWN.apply(&mut app);
     UP.apply(&mut app);
     assert_selected(&app, "前文\n\n");
-    let range = app.editor.active().unwrap().selection;
+    let range = app.replay_doc().selection;
 
     SEVEN.apply(&mut app);
-    let version = app.editor.active().unwrap().history.version();
+    let version = app.replay_doc().history.version();
     app.open_path(&other);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
@@ -208,24 +201,23 @@ fn rule_revisit_same_history_numbers_in_two_tabs_do_not_share_an_object() {
     settle(&mut app);
     app.select(range.anchor, range.head);
     SEVEN.apply(&mut app);
-    assert_eq!(app.editor.active().unwrap().history.version(), version);
+    assert_eq!(app.replay_doc().history.version(), version);
     Undo.apply(&mut app);
     assert_eq!(doc_text(&app), text);
-    assert_eq!(app.editor.active().unwrap().selection, range);
+    assert_eq!(app.replay_doc().selection, range);
     assert!(app.selected_rule().is_none());
     app.open_path(&original);
     settle(&mut app);
     Undo.apply(&mut app);
     assert_selected(&app, "前文\n\n");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn rule_revisit_evicts_only_the_oldest_of_33_object_edits() {
     let prefix = "前文\n\n";
-    let (mut app, dir) = selected(prefix, "\n\n后文");
+    let (mut app, _dir) = selected(prefix, "\n\n后文");
     let original = doc_text(&app);
-    let range = app.editor.active().unwrap().selection;
+    let range = app.replay_doc().selection;
     for i in 0..33 {
         if i > 0 {
             put_caret(&mut app, "---", true);
@@ -241,15 +233,14 @@ fn rule_revisit_evicts_only_the_oldest_of_33_object_edits() {
     }
     Undo.apply(&mut app);
     assert_eq!(doc_text(&app), original);
-    assert_eq!(app.editor.active().unwrap().selection, range);
+    assert_eq!(app.replay_doc().selection, range);
     assert!(app.selected_rule().is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn rule_revisit_discarded_branches_do_not_evict_reachable_objects() {
     let prefix = "前文\n\n";
-    let (mut app, dir) = selected(prefix, "\n\n后文");
+    let (mut app, _dir) = selected(prefix, "\n\n后文");
     Key(NamedKey::Enter).apply(&mut app);
     put_caret(&mut app, "---", true);
     UP.apply(&mut app);
@@ -267,7 +258,6 @@ fn rule_revisit_discarded_branches_do_not_evict_reachable_objects() {
     Undo.apply(&mut app);
     assert_selected(&app, prefix);
     assert_eq!(doc_text(&app), "前文\n\n---\n\n后文");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -280,20 +270,16 @@ fn rule_revisit_after_undo_when_the_intervening_edit_was_already_painted() {
     ] {
         for (out, back, word) in [(DOWN, UP, "后文"), (UP, DOWN, "前文")] {
             let prefix = "序言\n\n前文\n\n";
-            let (mut app, dir) = selected(prefix, "\n\n后文\n\n尾段");
+            let (mut app, _dir) = selected(prefix, "\n\n后文\n\n尾段");
             app.preview.markdown.background_only = true;
             let original = doc_text(&app);
-            let version = app.editor.active().unwrap().history.version();
+            let version = app.replay_doc().history.version();
             action.apply(&mut app);
             settle(&mut app);
             assert_parsed_matches_full(&app);
             Undo.apply(&mut app);
             assert_selected(&app, prefix);
-            assert!(
-                !app.preview
-                    .markdown
-                    .is_checked(app.editor.active().unwrap())
-            );
+            assert!(!app.parse_is_current());
             out.apply(&mut app);
             let start = original.find(word).unwrap();
             assert!(
@@ -308,22 +294,21 @@ fn rule_revisit_after_undo_when_the_intervening_edit_was_already_painted() {
             settle(&mut app);
             assert_selected(&app, prefix);
             assert_eq!(doc_text(&app), original);
-            assert_eq!(app.editor.active().unwrap().history.version(), version);
-            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(app.replay_doc().history.version(), version);
         }
     }
 }
 
 #[test]
 fn task_toggle_preserves_the_visible_divider_target_across_in_place_history() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("- [ ] 任务{eol}{eol}前文{eol}{eol}");
         let tail = format!("{eol}{eol}后文");
         for undo in [false, true] {
-            let (mut app, dir) = selected(&prefix, &tail);
+            let (mut app, _dir) = selected(&prefix, &tail);
             settle(&mut app);
             assert_feedback(&app, &prefix);
-            let before = app.editor.active().unwrap().history.version();
+            let before = app.replay_doc().history.version();
             let rect = app
                 .hits
                 .markdown_links
@@ -337,7 +322,7 @@ fn task_toggle_preserves_the_visible_divider_target_across_in_place_history() {
             assert_eq!(doc_text(&app), format!("{checked}---{tail}"));
             let active = if undo {
                 Undo.apply(&mut app);
-                assert_eq!(app.editor.active().unwrap().history.version(), before);
+                assert_eq!(app.replay_doc().history.version(), before);
                 &prefix
             } else {
                 &checked
@@ -354,14 +339,13 @@ fn task_toggle_preserves_the_visible_divider_target_across_in_place_history() {
             Undo.apply(&mut app);
             assert_eq!(doc_text(&app), format!("{active}---{tail}"));
             assert_selected(&app, active);
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "前文\n\n---\n\n后文".replace('\n', eol);
         for same in [Clipboard("---"), Paste("---"), Commit("---"), Type("---")] {
             let ops = [UP, same, SEVEN, Undo];
@@ -369,21 +353,21 @@ fn replacing_a_selected_rule_with_itself_finishes_one_move_and_no_edit() {
             assert!(replay.evidence[0].rule_selected());
             let caret = "前文\n\n---|\n\n后文".replace('\n', eol);
             for i in [1, 3] {
-                check_state(&replay.states[i], &caret, "收起选择，保留原文");
+                replay.expect_at(i, &caret, "收起选择，保留原文");
                 assert!(!replay.evidence[i].rule_selected());
             }
-            check_state(&replay.states[2], &caret.replace('|', "7|"), "下一字在末尾");
+            replay.expect_at(2, &caret.replace('|', "7|"), "下一字在末尾");
         }
     }
 }
 
 #[test]
 fn entering_below_a_rule_keeps_the_composing_row_above_the_next_paragraph() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
         let suffix = format!("{eol}{eol}后文{eol}");
         let source = format!("{prefix}---{suffix}");
-        let (mut app, dir) = live_editing_doc("rule-composition-row", &source, "后", setup);
+        let (mut app, _dir) = open_case("rule-composition-row", &source, "后", focused_editor);
         UP.apply(&mut app);
         assert_selected(&app, &prefix);
         Key(NamedKey::Enter).apply(&mut app);
@@ -413,6 +397,5 @@ fn entering_below_a_rule_keeps_the_composing_row_above_the_next_paragraph() {
         check(&app);
         Undo.apply(&mut app);
         assert_selected(&app, &prefix);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -4,14 +4,9 @@ use crate::app::preview::markdown::trace::{Gesture, Row, State as Phase};
 use plinth_richtext::lifecycle::Change;
 use winit::keyboard::KeyCode;
 
-fn setup(app: &mut App) {
-    app.window.focused = true;
-    app.config.ui_animations = Some(false);
-}
-
 #[test]
 fn input_trace_only_keeps_four_redacted_results_in_the_current_view() {
-    let (mut app, dir) = live_editing_doc("trace-private", "原文", "原文", setup);
+    let (mut app, _dir) = open_case("trace-private", "原文", "原文", focused_editor);
     app.config.ui_markdown_input_trace = Some(true);
     Character("f", KeyCode::KeyF).apply(&mut app);
     assert!(app.input_trace_bounds().is_none());
@@ -79,14 +74,13 @@ fn input_trace_only_keeps_four_redacted_results_in_the_current_view() {
     app.adopt_config(next);
     assert_eq!(app.recent_markdown_input().len(), 0);
     assert!(app.input_trace_bounds().is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn input_trace_paints_without_changing_geometry_or_divider_history() {
     let text = "前文\n\n---\n\n后文";
     let run = |enabled| {
-        let (mut app, dir) = live_editing_doc("trace-geometry", text, text, setup);
+        let (mut app, _dir) = open_case("trace-geometry", text, text, focused_editor);
         app.config.ui_developer_mode = Some(true);
         app.config.ui_markdown_input_trace = Some(enabled);
         let mut states = Vec::new();
@@ -102,7 +96,7 @@ fn input_trace_paints_without_changing_geometry_or_divider_history() {
             }
             settle(&mut app);
             let md = &app.preview.markdown;
-            let doc = app.editor.active().unwrap();
+            let doc = app.replay_doc();
             let layout = md.session.layout.as_ref().unwrap();
             states.push((
                 doc_text(&app),
@@ -141,7 +135,6 @@ fn input_trace_paints_without_changing_geometry_or_divider_history() {
         let width = image.width as usize;
         let scale = frame.scale_factor();
         let rect = app.input_trace_bounds();
-        std::fs::remove_dir_all(dir).unwrap();
         (states, pixels, width, scale, rect)
     };
     let (expected, clean, _, _, _) = run(false);
@@ -164,7 +157,7 @@ fn input_trace_paints_without_changing_geometry_or_divider_history() {
 
 #[test]
 fn input_trace_does_not_follow_a_switch_or_record_a_field() {
-    let (mut app, dir) = live_editing_doc("trace-scope", "文", "文", setup);
+    let (mut app, dir) = open_case("trace-scope", "文", "文", focused_editor);
     app.config.ui_developer_mode = Some(true);
     app.config.ui_markdown_input_trace = Some(true);
     app.focus = Focus::GlobalQuery;
@@ -173,23 +166,22 @@ fn input_trace_does_not_follow_a_switch_or_record_a_field() {
     app.focus = Focus::Editor;
     Key(NamedKey::ArrowLeft).apply(&mut app);
     assert_eq!(app.recent_markdown_input().len(), 1);
-    let first = app.editor.active().unwrap().id;
-    let other = dir.join("SECOND.md");
+    let first = app.replay_doc().id;
+    let other = dir.file("SECOND.md");
     std::fs::write(&other, "文").unwrap();
     app.open_path(&other);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
     app.start_live_editing();
     settle(&mut app);
-    assert_ne!(app.editor.active().unwrap().id, first);
+    assert_ne!(app.replay_doc().id, first);
     assert_eq!(app.recent_markdown_input().len(), 0);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn input_trace_uses_source_bytes_for_a_task_after_chinese_prose() {
     let prefix = "> - [x] 中文旧项\n> - ";
-    let (mut app, dir) = live_editing_doc("trace-task", prefix, prefix, setup);
+    let (mut app, _dir) = open_case("trace-task", prefix, prefix, focused_editor);
     app.config.ui_developer_mode = Some(true);
     app.config.ui_markdown_input_trace = Some(true);
     app.config.markdown_auto_pair = Some(false);
@@ -205,7 +197,6 @@ fn input_trace_uses_source_bytes_for_a_task_after_chinese_prose() {
         app.recent_markdown_input().last().unwrap().state,
         Phase::PendingTask
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -219,7 +210,7 @@ fn input_trace_only_calls_a_complete_marker_a_handwritten_rule() {
         ("---\ntitle: A\n--\n---", "---\ntitle: A\n--", false),
         ("    --", "    --", false),
     ] {
-        let (mut app, dir) = live_editing_doc("trace-rule", source, at, setup);
+        let (mut app, _dir) = open_case("trace-rule", source, at, focused_editor);
         app.config.ui_developer_mode = Some(true);
         app.config.ui_markdown_input_trace = Some(true);
         Character("-", KeyCode::Minus).apply(&mut app);
@@ -229,14 +220,13 @@ fn input_trace_only_calls_a_complete_marker_a_handwritten_rule() {
             "{source:?} {:?}",
             with_caret(&app)
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn desktop_menu_history_updates_the_trace_once_without_inventing_a_keystroke() {
     use crate::keymap::Action as Command;
-    let (mut app, dir) = live_editing_doc("trace-menu", "复核", "复核", setup);
+    let (mut app, _dir) = open_case("trace-menu", "复核", "复核", focused_editor);
     app.config.ui_developer_mode = Some(true);
     app.config.ui_markdown_input_trace = Some(true);
     Character("7", KeyCode::Digit7).apply(&mut app);
@@ -267,5 +257,4 @@ fn desktop_menu_history_updates_the_trace_once_without_inventing_a_keystroke() {
         app.recent_markdown_input().last().unwrap().gesture,
         Gesture::Menu(Command::SelectAll)
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }

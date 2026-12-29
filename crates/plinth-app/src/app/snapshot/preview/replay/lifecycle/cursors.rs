@@ -2,11 +2,8 @@
 use super::*;
 use plinth_core::Selection;
 
-fn note(live: bool) -> (App, PathBuf) {
-    let (mut app, dir) = live_editing_doc("ime-cursors", "甲乙丙丁", "甲乙丙", |app| {
-        app.config.ui_animations = Some(false);
-        app.window.focused = true;
-    });
+fn note(live: bool) -> (App, CaseDir) {
+    let (mut app, dir) = open_case("ime-cursors", "甲乙丙丁", "甲乙丙", focused_editor);
     if !live {
         app.set_preview_mode(PreviewMode::Source);
     }
@@ -21,21 +18,20 @@ fn note(live: bool) -> (App, PathBuf) {
 fn changing_only_secondary_cursors_rejects_the_old_composition() {
     for live in [false, true] {
         for clear in [false, true] {
-            let (mut app, dir) = note(live);
-            let primary = app.editor.active().unwrap().selection;
-            let revision = app.editor.active().unwrap().revision;
+            let (mut app, _dir) = note(live);
+            let primary = app.replay_doc().selection;
+            let revision = app.replay_doc().revision;
             Preedit("pin").apply(&mut app);
             if clear {
                 Preedit("").apply(&mut app);
             }
             assert!(app.remove_secondary_cursors());
-            assert_eq!(app.editor.active().unwrap().selection, primary);
+            assert_eq!(app.replay_doc().selection, primary);
             ImeCommit("拼").apply(&mut app);
             assert_eq!(doc_text(&app), "甲乙丙丁");
-            assert_eq!(app.editor.active().unwrap().revision, revision);
+            assert_eq!(app.replay_doc().revision, revision);
             Commit("新").apply(&mut app);
             assert_eq!(with_caret(&app), "甲乙丙新|丁");
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -43,43 +39,41 @@ fn changing_only_secondary_cursors_rejects_the_old_composition() {
 #[test]
 fn unchanged_secondary_cursors_receive_one_commit_and_undo_together() {
     for live in [false, true] {
-        let (mut app, dir) = note(live);
+        let (mut app, _dir) = note(live);
         Preedit("pin").apply(&mut app);
         Preedit("").apply(&mut app);
         ImeCommit("拼").apply(&mut app);
         assert_eq!(doc_text(&app), "甲拼乙丙拼丁");
         Undo.apply(&mut app);
         assert_eq!(doc_text(&app), "甲乙丙丁");
-        let doc = app.editor.active().unwrap();
+        let doc = app.replay_doc();
         assert_eq!(doc.selection, Selection::point(3));
         assert_eq!(doc.extra_selections(), &[Selection::point(1)]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn toggling_a_secondary_caret_off_and_back_does_not_restore_a_candidate() {
     for live in [false, true] {
-        let (mut app, dir) = note(live);
-        let original = app.editor.active().unwrap().selections();
+        let (mut app, _dir) = note(live);
+        let original = app.replay_doc().selections();
         Preedit("pin").apply(&mut app);
         Preedit("").apply(&mut app);
         app.toggle_cursor(1);
-        assert!(!app.editor.active().unwrap().has_cursors());
+        assert!(!app.replay_doc().has_cursors());
         app.step_cursors(false);
-        assert_eq!(app.editor.active().unwrap().selections(), original);
+        assert_eq!(app.replay_doc().selections(), original);
         ImeCommit("拼").apply(&mut app);
         assert_eq!(doc_text(&app), "甲乙丙丁");
         Commit("新").apply(&mut app);
         assert_eq!(doc_text(&app), "甲新乙丙新丁");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn changing_one_range_with_the_same_number_of_cursors_cannot_take_a_commit() {
     for live in [false, true] {
-        let (mut app, dir) = note(live);
+        let (mut app, _dir) = note(live);
         Preedit("pin").apply(&mut app);
         Preedit("").apply(&mut app);
         // 宿主换了副选区，未另行通知输入法，写入之前也要再次核对。
@@ -89,26 +83,21 @@ fn changing_one_range_with_the_same_number_of_cursors_cannot_take_a_commit() {
             .set_selections(vec![Selection::new(2, 0), Selection::point(3)], 1);
         ImeCommit("拼").apply(&mut app);
         assert_eq!(doc_text(&app), "甲乙丙丁");
-        assert_eq!(
-            app.editor.active().unwrap().extra_selections(),
-            &[Selection::new(2, 0)]
-        );
+        assert_eq!(app.replay_doc().extra_selections(), &[Selection::new(2, 0)]);
         Commit("新").apply(&mut app);
         assert_eq!(doc_text(&app), "新丙新丁");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn explicit_save_can_map_all_composing_carets_past_trimmed_whitespace() {
     for live in [false, true] {
-        let (mut app, dir) =
-            live_editing_doc("ime-save-cursors", "甲 \n乙丙", "甲 \n乙", |app| {
-                app.window.focused = true;
-                app.config.ui_animations = Some(false);
-                app.config.trim_trailing_whitespace = Some(true);
-                app.config.insert_final_newline = Some(true);
-            });
+        let (mut app, _dir) = open_case("ime-save-cursors", "甲 \n乙丙", "甲 \n乙", |app| {
+            app.window.focused = true;
+            app.config.ui_animations = Some(false);
+            app.config.trim_trailing_whitespace = Some(true);
+            app.config.insert_final_newline = Some(true);
+        });
         if !live {
             app.set_preview_mode(PreviewMode::Source);
         }
@@ -124,6 +113,5 @@ fn explicit_save_can_map_all_composing_carets_past_trimmed_whitespace() {
         Preedit("").apply(&mut app);
         ImeCommit("拼").apply(&mut app);
         assert_eq!(doc_text(&app), "甲拼\n乙拼丙\n");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

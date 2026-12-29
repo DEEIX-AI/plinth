@@ -4,14 +4,14 @@ use super::*;
 
 #[test]
 fn saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
         let suffix = format!("{eol}{eol}后文");
         for marker in ["---", "***", "___", "  - - - ", "----"] {
             let text = format!("{prefix}{marker}{suffix}");
             for x in [None, Some(0.2), Some(0.8)] {
-                let (mut app, dir) = live_editing_doc("md-rule-entry", &text, &text, setup);
-                let v = app.editor.active().unwrap().history.version();
+                let (mut app, _dir) = open_case("md-rule-entry", &text, &text, focused_editor);
+                let v = app.replay_doc().history.version();
                 let ink = format!(
                     "{prefix}{}",
                     &marker[..marker.len() - marker.trim_start().len()]
@@ -36,13 +36,12 @@ fn saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing() {
                 point(&mut app, pt, 2);
                 assert!(app.selected_rule().is_none());
                 assert_eq!(with_caret(&app), format!("{prefix}{marker}|{suffix}"));
-                assert_eq!(app.editor.active().unwrap().history.version(), v);
+                assert_eq!(app.replay_doc().history.version(), v);
                 Character("7", KeyCode::Digit7).apply(&mut app);
                 assert_eq!(with_caret(&app), format!("{prefix}{marker}7|{suffix}"));
                 Undo.apply(&mut app);
                 assert_eq!(doc_text(&app), text);
                 assert!(app.selected_rule().is_none());
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -51,7 +50,7 @@ fn saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing() {
 #[test]
 fn shift_click_and_click_inside_handwriting_are_text_gestures() {
     let prefix = "前文\n\n";
-    let (mut app, dir) = live_editing_doc("md-rule-mod", "前文\n\n\n\n后文", prefix, setup);
+    let (mut app, _dir) = open_case("md-rule-mod", "前文\n\n\n\n后文", prefix, focused_editor);
     for _ in 0..3 {
         DASH.apply(&mut app);
         settle(&mut app);
@@ -61,30 +60,29 @@ fn shift_click_and_click_inside_handwriting_are_text_gestures() {
     assert!(app.selected_rule().is_none());
     DOWN.apply(&mut app);
     settle(&mut app);
-    let anchor = app.editor.active().unwrap().selection.head;
+    let anchor = app.replay_doc().selection.head;
     let pt = rule_pixel(&app, prefix.len(), 0.5);
     app.pointer.modifiers = ModifiersState::SHIFT;
     point(&mut app, pt, 1);
     app.pointer.modifiers = ModifiersState::empty();
-    let sel = app.editor.active().unwrap().selection;
+    let sel = app.replay_doc().selection;
     assert_eq!(sel.anchor, anchor);
     assert!(sel.head < anchor);
     assert!(app.selected_rule().is_none());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn handwritten_variants_can_return_even_with_a_busy_parser() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("# 标题{eol}{eol}");
         let suffix = format!("{eol}{eol}后文");
         for (mark, count) in [("-", 3), ("-", 5), ("*", 3), ("_", 3)] {
             for frames in GAPS {
-                let (mut app, dir) = live_editing_doc(
+                let (mut app, _dir) = open_case(
                     "md-rule-variants",
                     &format!("{prefix}{suffix}"),
                     &prefix,
-                    setup,
+                    focused_editor,
                 );
                 app.preview.markdown.background_only = true;
                 let held = app.preview.markdown.session.parsed.clone().unwrap();
@@ -111,7 +109,6 @@ fn handwritten_variants_can_return_even_with_a_busy_parser() {
                 assert_feedback(&app, &prefix);
                 Character("7", KeyCode::Digit7).apply(&mut app);
                 assert_eq!(with_caret(&app), format!("{prefix}7|{suffix}"));
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -128,12 +125,13 @@ fn editing_below_a_saved_divider_keeps_the_first_arrow_and_click_consistent() {
 }
 
 fn neighbor_entry(above: bool) {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = format!("前文{eol}{eol}---{eol}{eol}后文");
         for click in [false, true] {
             for frames in GAPS {
                 let anchor = if above { "前文" } else { &text };
-                let (mut app, dir) = live_editing_doc("md-rule-other-edit", &text, anchor, setup);
+                let (mut app, _dir) =
+                    open_case("md-rule-other-edit", &text, anchor, focused_editor);
                 app.preview.markdown.background_only = true;
                 let held = app.preview.markdown.session.parsed.clone().unwrap();
                 let pt = rule_pixel(&app, text.find("---").unwrap(), 0.25);
@@ -144,7 +142,7 @@ fn neighbor_entry(above: bool) {
                     text.replace("后文", "后文新")
                 };
                 assert_eq!(doc_text(&app), expected);
-                let changed = app.editor.active().unwrap().history.version();
+                let changed = app.replay_doc().history.version();
                 gap(&mut app, frames);
                 if click {
                     point(&mut app, pt, 1);
@@ -160,13 +158,9 @@ fn neighbor_entry(above: bool) {
                     "above={above} click={click} frame={frames:?} {eol:?} {:?}",
                     with_caret(&app)
                 );
-                assert_eq!(app.editor.active().unwrap().history.version(), changed);
+                assert_eq!(app.replay_doc().history.version(), changed);
                 paint_once(&mut app);
-                let displayed = if app
-                    .preview
-                    .markdown
-                    .is_checked(app.editor.active().unwrap())
-                {
+                let displayed = if app.parse_is_current() {
                     &expected
                 } else {
                     &text
@@ -184,7 +178,6 @@ fn neighbor_entry(above: bool) {
                 drop(held);
                 settle(&mut app);
                 assert_feedback(&app, &expected[..start]);
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -192,11 +185,11 @@ fn neighbor_entry(above: bool) {
 
 #[test]
 fn removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let text = format!("标题{eol}{eol}---{eol}{eol}后文");
         let expected = format!("标题{eol}---{eol}{eol}后文");
         for action in GAPS {
-            let (mut app, dir) = live_editing_doc("md-rule-setext", &text, "标题", setup);
+            let (mut app, _dir) = open_case("md-rule-setext", &text, "标题", focused_editor);
             app.preview.markdown.background_only = true;
             let held = app.preview.markdown.session.parsed.clone().unwrap();
             let pt = rule_pixel(&app, text.find("---").unwrap(), 0.5);
@@ -205,27 +198,26 @@ fn removing_a_blank_row_never_selects_the_setext_underline_from_an_old_frame() {
             edit.after = doc.selection;
             doc.apply(edit);
             app.advance_markdown();
-            let v = app.editor.active().unwrap().history.version();
+            let v = app.replay_doc().history.version();
             gap(&mut app, action);
             point(&mut app, pt, 1);
             assert!(app.selected_rule().is_none(), "{eol:?} {action:?}");
             assert_eq!(doc_text(&app), expected);
-            assert_eq!(app.editor.active().unwrap().history.version(), v);
+            assert_eq!(app.replay_doc().history.version(), v);
             drop(held);
             settle(&mut app);
             assert!(app.selected_rule().is_none());
             assert_parsed_matches_full(&app);
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
 
 #[test]
 fn a_whole_rule_target_confirms_the_nonempty_heading_above_it() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for mouse in [false, true] {
             let text = format!("{eol}{eol}---{eol}{eol}后文");
-            let (mut app, dir) = live_editing_doc("md-heading-rule", &text, "", setup);
+            let (mut app, _dir) = open_case("md-heading-rule", &text, "", focused_editor);
             Clipboard("# 题").apply(&mut app);
             assert_live_settled(&mut app);
             assert_eq!(app.draft_heading_start(), Some(0));
@@ -261,7 +253,6 @@ fn a_whole_rule_target_confirms_the_nonempty_heading_above_it() {
                 "返回已确认标题不能再变成草稿"
             );
             assert_eq!(doc_text(&app), format!("# 题{text}"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }

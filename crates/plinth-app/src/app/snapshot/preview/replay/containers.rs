@@ -175,11 +175,7 @@ fn nested_item_and_fence_paste_preserve_existing_children() {
         "项目",
         &[ENTER, Key(NamedKey::Tab), Commit("插入")],
     );
-    check_state(
-        tree.states.last().unwrap(),
-        "- 项目\n\n  - 插入|\n  - 已有\n    - 孙项\n- 后续",
-        "L2",
-    );
+    tree.expect_final("- 项目\n\n  - 插入|\n  - 已有\n    - 孙项\n- 后续", "L2");
     let head = "- 示例\n\n  ```python\n  if ok:\n      work()";
     let tail = "\n  ```\n\n  说明\n- 后续";
     paste(
@@ -229,7 +225,7 @@ fn unquoted_continuation_keeps_its_children() {
 fn saved_quote_retains_two_ordered_items_and_their_original_children() {
     use plinth_preview::markdown::Block;
     for (indent, text) in [(3, "甲\n乙"), (3, "甲\n\n乙"), (4, LIST)] {
-        let (mut app, dir) = live_editing_doc(
+        let (mut app, dir) = open_case(
             "quoted-reopen",
             "> 1. 准备\r\n> 2. 验收\r\n",
             "准备",
@@ -246,7 +242,7 @@ fn saved_quote_retains_two_ordered_items_and_their_original_children() {
         settle(&mut app);
         let edited = doc_text(&app);
         app.save_active();
-        let path = dir.join("LIVE.md");
+        let path = dir.file("LIVE.md");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
         let mut reopened = app_with(&path, false);
         reopened.set_preview_mode(PreviewMode::Preview);
@@ -270,7 +266,6 @@ fn saved_quote_retains_two_ordered_items_and_their_original_children() {
             assert_eq!(children.len(), if text.contains("\n\n") { 4 } else { 3 });
             assert!(children.iter().all(|b| matches!(b, Block::Paragraph(_))));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -324,7 +319,7 @@ fn deleting_task_separator_keeps_the_outer_bullet() {
         Undo,
         Redo,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
         let suffix = format!("{eol}{eol}后文");
         let replay = compare("L04–L06", &format!("{prefix}{suffix}"), &prefix, &keys);
@@ -332,8 +327,8 @@ fn deleting_task_separator_keeps_the_outer_bullet() {
             "-|", "- |", "- [ ]|", "- [ ]7|", "- [ ]|7", "- [ ] |7", "- |7", "- [ ] |7", "- |7",
         ];
         for (i, body) in expected.iter().enumerate() {
-            check_state(
-                &replay.states[i],
+            replay.expect_at(
+                i,
                 &format!("{prefix}{body}{suffix}"),
                 &format!("L04–L06 {eol:?} step {}", i + 1),
             );
@@ -345,16 +340,16 @@ fn deleting_task_separator_keeps_the_outer_bullet() {
 fn undoing_a_marker_space_restores_the_child_before_the_next_enter() {
     let space = Character(" ", winit::keyboard::KeyCode::Space);
     let remove = [Key(NamedKey::ArrowLeft), space, Key(NamedKey::Backspace)];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "- 一\n- 二\n  - 子\n- 三".replace('\n', eol);
         let start = "- 一\n- |二\n  - 子\n- 三".replace('\n', eol);
         let wide = "- 一\n-  |二\n  - 子\n- 三".replace('\n', eol);
         let next = "- 一\n- 二\n  - 子\n  - |\n- 三".replace('\n', eol);
         // 中间先核对增量树，避免之后的回车触发重解析、掩盖短暂的错误层级。
         let restored = compare("缩回列表间距", &source, "二", &remove);
-        check_state(&restored.states[0], &start, "父项开头");
-        check_state(&restored.states[1], &wide, "多一个空格");
-        check_state(&restored.states[2], &start, "去掉空格");
+        restored.expect_at(0, &start, "父项开头");
+        restored.expect_at(1, &wide, "多一个空格");
+        restored.expect_at(2, &start, "去掉空格");
         let mut keys = remove.to_vec();
         keys.extend([
             Key(NamedKey::ArrowDown),
@@ -366,10 +361,10 @@ fn undoing_a_marker_space_restores_the_child_before_the_next_enter() {
         let replay = compare("缩回间距后在子项回车", &source, "二", &keys);
         let before = "- 一\n- 二\n  - 子|\n- 三".replace('\n', eol);
         for i in [4, 6] {
-            check_state(&replay.states[i], &before, "子项行尾");
+            replay.expect_at(i, &before, "子项行尾");
         }
         for i in [5, 7] {
-            check_state(&replay.states[i], &next, "增加同级子项");
+            replay.expect_at(i, &next, "增加同级子项");
         }
     }
 }
@@ -378,7 +373,7 @@ fn undoing_a_marker_space_restores_the_child_before_the_next_enter() {
 /// 新项要越过同一项的说明，但不能在 7 和说明之间多留一个空行。
 #[test]
 fn starting_a_sibling_after_existing_body_removes_only_the_generated_gap() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (head, body, continuation, sibling, tail, renumbered) in [
             ("- 准备", "  ", "\n\n  说明", "- ", "- 验收", "- 验收"),
             ("- 准备", "  ", "\n\n\n  说明", "- ", "- 验收", "- 验收"),
@@ -440,7 +435,7 @@ fn joining_list_paragraphs_from_either_side_keeps_the_quotes_and_user_spaces() {
         ("- 准备", "  "),
         ("- 父\n  - 准备", "    "),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let gap = format!("{eol}{}{eol}{prefix}", prefix.trim_end());
             let title = format!("{}{gap}# 标题", head.replace('\n', eol));
             let tail = format!("{gap}说明{eol}{eol}- 验收");
@@ -482,7 +477,7 @@ fn joining_list_paragraphs_from_either_side_keeps_the_quotes_and_user_spaces() {
 fn backspace_after_a_typed_space_in_a_list_continuation_never_joins_the_paragraph() {
     let back = Key(NamedKey::Backspace);
     for (head, prefix) in [("- 准备", "  "), ("> - 准备", ">   "), ("9. 准备", "   ")] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let gap = format!("{eol}{}{eol}{prefix}", prefix.trim_end());
             let title = format!("{head}{gap}# 标题");
             let start = format!("{title}{gap}");
@@ -514,7 +509,7 @@ fn backspace_after_a_typed_space_in_a_list_continuation_never_joins_the_paragrap
 /// 结构检查拒绝合段后，不能回落到原文编辑器删掉一个 > 或列表缩进。
 #[test]
 fn deleting_across_list_structures_does_not_fall_back_to_plain_erasure() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (left, gap, right) in [
             ("- 父", "\n\n  ", "# 标题"),
             ("- 父", "\n\n  ", "标题\n  ---"),
@@ -555,7 +550,7 @@ fn a_parent_cannot_donate_its_description_to_its_last_child_by_deleting_the_gap(
         ("- 父\n  - 子", "  ", ""),
         ("> - 父\n>   - 子", ">   ", ">"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let prefix = format!("{head}\n{blank}\n{indent}");
             let note = format!("{prefix}说明\n\n后文").replace('\n', eol);
             for (key, anchor) in [
@@ -566,13 +561,7 @@ fn a_parent_cannot_donate_its_description_to_its_last_child_by_deleting_the_gap(
                 let result = compare(&note, &note, &anchor, &[Key(key), Type("7"), Undo, Redo]);
                 let initial = note.replacen(&anchor, &format!("{anchor}|"), 1);
                 let typed = initial.replace('|', "7|");
-                for (state, expected) in result
-                    .states
-                    .iter()
-                    .zip([&initial, &typed, &initial, &typed])
-                {
-                    check_state(state, expected, &note);
-                }
+                result.expect_steps(&[&initial, &typed, &initial, &typed], &note);
             }
         }
     }
@@ -589,7 +578,7 @@ fn extra_list_separators_disappear_one_at_a_time_in_both_directions() {
         ("- 父\n  - 子", "    "),
         ("- 父\n  - 子", "  "),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let top = upper.replace('\n', eol);
             let blank = margin.trim_end();
             for n in [2, 3] {
@@ -606,11 +595,10 @@ fn extra_list_separators_disappear_one_at_a_time_in_both_directions() {
                     let before = note.replacen(anchor, &format!("{anchor}|"), 1);
                     let want = format!("{new}{tail}").replacen(after, &format!("{after}|"), 1);
                     let typed = want.replace('|', "7|");
-                    for (state, expected) in
-                        actual.states.iter().zip([&want, &before, &want, &typed])
-                    {
-                        check_state(state, expected, &format!("{note:?} {key:?}"));
-                    }
+                    actual.expect_steps(
+                        &[&want, &before, &want, &typed],
+                        &format!("{note:?} {key:?}"),
+                    );
                 }
             }
         }
@@ -620,7 +608,7 @@ fn extra_list_separators_disappear_one_at_a_time_in_both_directions() {
 #[test]
 fn list_separator_with_literal_space_remains_editable() {
     for (head, blank, margin) in [("- 准备", "   ", "  "), ("> - 准备", "> ", ">   ")] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let line = format!("{head}{eol}{blank}");
             let prefix = format!("{line}{eol}{margin}");
             let note = format!("{prefix}说明");
@@ -630,9 +618,9 @@ fn list_separator_with_literal_space_remains_editable() {
             ] {
                 let result = compare(&note, &note, anchor, &[Key(key), Type("7"), Undo]);
                 let at = note.replacen(&line, &format!("{line}|"), 1);
-                check_state(&result.states[0], &at, &note);
-                check_state(&result.states[1], &at.replace('|', "7|"), &note);
-                check_state(&result.states[2], &at, &note);
+                result.expect_at(0, &at, &note);
+                result.expect_at(1, &at.replace('|', "7|"), &note);
+                result.expect_at(2, &at, &note);
             }
         }
     }
@@ -646,7 +634,7 @@ fn editing_inside_a_list_separator_keeps_the_neighboring_prefixes_intact() {
         ("> - 父", ">", ">   "),
         ("> > 10. 父", "> >", "> >     "),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let line = format!("{head}{eol}{blank}");
             let rest = format!("{eol}{margin}说明{eol}{eol}尾");
             let empty = format!("{line}{rest}");
@@ -655,26 +643,22 @@ fn editing_inside_a_list_separator_keeps_the_neighboring_prefixes_intact() {
             let at = format!("{line} |{rest}");
             let literal = at.replace('|', "");
             let text = compare(&literal, &literal, &format!("{line} "), &[back, Undo, Redo]);
-            check_state(&text.states[0], &format!("{line}|{rest}"), &literal);
-            check_state(&text.states[1], &at, &literal);
+            text.expect_at(0, &format!("{line}|{rest}"), &literal);
+            text.expect_at(1, &at, &literal);
             assert_eq!(text.states[2], text.states[0], "{literal:?}");
             for (key, expected) in [
                 (del, empty.replace("说明", "|说明")),
                 (back, empty.replacen(head, &format!("{head}|"), 1)),
             ] {
                 let kept = compare(&empty, &empty, &line, &[key, Type("7"), Undo]);
-                check_state(&kept.states[0], &expected, &empty);
-                check_state(&kept.states[1], &expected.replace('|', "7|"), &empty);
-                check_state(&kept.states[2], &expected, &empty);
+                kept.expect_at(0, &expected, &empty);
+                kept.expect_at(1, &expected.replace('|', "7|"), &empty);
+                kept.expect_at(2, &expected, &empty);
             }
             let extra = format!("{line}{eol}{blank}{rest}");
             let deleted = compare(&extra, &extra, &line, &[del, Undo, Redo]);
-            check_state(&deleted.states[0], &format!("{line}|{rest}"), &extra);
-            check_state(
-                &deleted.states[1],
-                &format!("{line}|{eol}{blank}{rest}"),
-                &extra,
-            );
+            deleted.expect_at(0, &format!("{line}|{rest}"), &extra);
+            deleted.expect_at(1, &format!("{line}|{eol}{blank}{rest}"), &extra);
             assert_eq!(deleted.states[0], deleted.states[2], "{extra:?}");
         }
     }
@@ -683,7 +667,7 @@ fn editing_inside_a_list_separator_keeps_the_neighboring_prefixes_intact() {
 // 只在可编辑预览里完整选中一段代码。第二次全选和部分选区保留 Markdown。
 #[test]
 fn copying_all_code_uses_the_same_bounds_as_the_first_select_all() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (open, margin, mark) in [
             ("- 示例\n\n  ", "  ", "```"),
             ("> ", "> ", "~~~"),
@@ -692,17 +676,15 @@ fn copying_all_code_uses_the_same_bounds_as_the_first_select_all() {
             let head = format!("{open}{mark}txt\n").replace('\n', eol);
             let body = format!("{margin}甲{eol}{margin}    乙");
             let source = format!("{head}{body}{eol}{margin}{mark}{eol}{eol}后文{eol}");
-            let (mut app, dir) = live_editing_doc("md-copy-contained", &source, "乙", |app| {
-                app.config.ui_animations = Some(false);
-            });
-            let history = app.editor.active().unwrap().history.version();
+            let (mut app, _dir) = open_case("md-copy-contained", &source, "乙", no_animation);
+            let history = app.replay_doc().history.version();
             assert!(app.live_select_all());
-            let selected = app.editor.active().unwrap().selection;
+            let selected = app.replay_doc().selection;
             let from = head.chars().count();
             assert_eq!(selected.range(), from..from + body.chars().count());
             app.copy(false);
             assert_eq!(app.clipboard.copied, Some(format!("甲{eol}    乙")));
-            assert_eq!(app.editor.active().unwrap().selection, selected);
+            assert_eq!(app.replay_doc().selection, selected);
             assert!(app.live_select_all());
             app.copy(false);
             assert_eq!(app.clipboard.copied.as_deref(), Some(source.as_str()));
@@ -710,10 +692,9 @@ fn copying_all_code_uses_the_same_bounds_as_the_first_select_all() {
             app.editor.active_mut().unwrap().selection = partial;
             app.copy(false);
             assert_eq!(app.clipboard.copied.as_deref(), body.strip_suffix('乙'));
-            assert_eq!(app.editor.active().unwrap().selection, partial);
+            assert_eq!(app.replay_doc().selection, partial);
             assert_eq!(doc_text(&app), source);
-            assert_eq!(app.editor.active().unwrap().history.version(), history);
-            std::fs::remove_dir_all(dir).unwrap();
+            assert_eq!(app.replay_doc().history.version(), history);
         }
     }
 }

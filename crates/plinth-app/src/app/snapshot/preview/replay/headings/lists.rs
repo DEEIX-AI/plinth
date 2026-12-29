@@ -5,11 +5,8 @@ use winit::keyboard::KeyCode;
 const HASH: Action = Character("#", KeyCode::Digit3);
 const SPACE: Action = Character(" ", KeyCode::Space);
 
-fn item(source: &str, anchor: &str) -> (App, std::path::PathBuf) {
-    live_editing_doc("md-item-heading", source, anchor, |app| {
-        app.config.ui_animations = Some(false);
-        app.window.focused = true;
-    })
+fn item(source: &str, anchor: &str) -> (App, CaseDir) {
+    open_case("md-item-heading", source, anchor, focused_editor)
 }
 
 fn steps(app: &mut App, actions: &[Action]) {
@@ -66,7 +63,7 @@ fn list_heading_keeps_following_paragraphs_until_empty_enter() {
             (12, sibling.clone()),
             (13, sibling.replace('|', "7|")),
         ] {
-            check_state(&result.states[at], &expected, head);
+            result.expect_at(at, &expected, head);
         }
     }
 }
@@ -74,7 +71,7 @@ fn list_heading_keeps_following_paragraphs_until_empty_enter() {
 #[test]
 fn list_heading_draft_keeps_the_item_row_through_ime_and_undo() {
     for level in 1..=6 {
-        let (mut app, dir) = item("- 甲", "甲");
+        let (mut app, _dir) = item("- 甲", "甲");
         for action in [ENTER, BACK] {
             action.apply(&mut app);
             settle(&mut app);
@@ -119,14 +116,13 @@ fn list_heading_draft_keeps_the_item_row_through_ime_and_undo() {
                 assert!((app.ime.cursor.unwrap().x - body.x).abs() < 0.5);
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn saved_heading_and_body_stay_with_their_numbered_parent() {
     use plinth_preview::markdown::Block;
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "> 9. 准备\n> 10. 验收\n>     - 原有".replace('\n', eol);
         let (mut app, dir) = item(&source, "准备");
         steps(&mut app, &[ENTER, BACK, Clipboard("## 标题")]);
@@ -143,7 +139,7 @@ fn saved_heading_and_body_stay_with_their_numbered_parent() {
         steps(&mut app, &[Redo, Type("新")]);
         app.save_active();
         app.wait_for_saves();
-        let path = dir.join("LIVE.md");
+        let path = dir.file("LIVE.md");
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             sibling.replace('|', "新")
@@ -164,14 +160,13 @@ fn saved_heading_and_body_stay_with_their_numbered_parent() {
             if p.text == "准备" && h.text == "标题" && a.text == "3" && b.text == "4"));
         assert!(matches!(&items[2].blocks[..],
             [Block::Paragraph(p), Block::List(None, children)] if p.text == "验收" && children.len() == 1));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn first_line_heading_is_a_draft_but_enter_still_continues_the_list() {
     for (marker, next) in [("- ", "- "), ("9. ", "10. "), ("1. 父\n   - ", "   - ")] {
-        let (mut app, dir) = item(marker, marker);
+        let (mut app, _dir) = item(marker, marker);
         steps(&mut app, &[HASH, SPACE, BACK, Type("7")]);
         assert_eq!(with_caret(&app), format!("{marker}#7|"));
         steps(&mut app, &[LEFT, SPACE]);
@@ -183,7 +178,6 @@ fn first_line_heading_is_a_draft_but_enter_still_continues_the_list() {
         steps(&mut app, &[Key(NamedKey::ArrowRight), ENTER, Type("8")]);
         assert_eq!(with_caret(&app), format!("{marker}# 7\n{next}8|"));
         assert!(!visible(&app).contains('#'));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -191,7 +185,7 @@ fn first_line_heading_is_a_draft_but_enter_still_continues_the_list() {
 fn crossing_a_list_heading_confirms_only_the_edited_row() {
     let prefix = "1. 父\n   - # 同名\n\n     ";
     let tail = "\n\n     后文\n2. 尾";
-    let (mut app, dir) = item(&format!("{prefix}{tail}"), prefix);
+    let (mut app, _dir) = item(&format!("{prefix}{tail}"), prefix);
     steps(&mut app, &[HASH, SPACE, Type("同名")]);
     assert_eq!(visible(&app).matches('#').count(), 1, "{:?}", visible(&app));
     assert_eq!(visible(&app).matches("同名").count(), 2);
@@ -201,7 +195,6 @@ fn crossing_a_list_heading_confirms_only_the_edited_row() {
     steps(&mut app, &[Key(NamedKey::ArrowUp)]);
     assert!(!visible(&app).contains('#'));
     assert_eq!(doc_text(&app), format!("{prefix}# 同名{tail}"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -220,24 +213,20 @@ fn a_hard_break_does_not_create_an_independent_list_paragraph() {
         Type("7"),
     ];
     let result = compare("首段和说明段内的换行", "- 甲", "甲", &actions);
-    check_state(&result.states[2], "- 甲  \n  3\n- |", "首段");
-    check_state(
-        &result.states[10],
-        "- 甲  \n  3\n- 4\n\n  5  \n  6\n\n  7|",
-        "说明段",
-    );
+    result.expect_at(2, "- 甲  \n  3\n- |", "首段");
+    result.expect_at(10, "- 甲  \n  3\n- 4\n\n  5  \n  6\n\n  7|", "说明段");
 }
 
 #[test]
 fn split_at_the_start_or_middle_keeps_the_parent_and_selection() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let gap = format!("{eol}{eol}  ");
         let prefix = format!("- 甲{gap}");
         let tail = format!("{eol}{eol}- 乙");
         let source = format!("{prefix}说明{tail}");
         for (left, right) in [("", "说明"), ("说", "明")] {
             let first = format!("{prefix}{left}");
-            let (mut app, dir) = item(&source, &first);
+            let (mut app, _dir) = item(&source, &first);
             steps(&mut app, &[ENTER]);
             let split = format!("{first}{gap}|{right}{tail}");
             assert_eq!(with_caret(&app), split);
@@ -245,18 +234,16 @@ fn split_at_the_start_or_middle_keeps_the_parent_and_selection() {
             assert_eq!(with_caret(&app), format!("{first}|{right}{tail}"));
             steps(&mut app, &[Redo, Type("7")]);
             assert_eq!(with_caret(&app), split.replace('|', "7|"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
-        let (mut app, dir) = item(&source, "说明");
+        let (mut app, _dir) = item(&source, "说明");
         steps(&mut app, &[ExtendLeft]);
-        let selection = app.editor.active().unwrap().selection;
+        let selection = app.replay_doc().selection;
         assert_eq!(selection.range().len(), 1);
         steps(&mut app, &[ENTER]);
         assert_eq!(with_caret(&app), format!("{prefix}说{gap}|{tail}"));
         steps(&mut app, &[Undo]);
         assert_eq!(doc_text(&app), source);
-        assert_eq!(app.editor.active().unwrap().selection, selection);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(app.replay_doc().selection, selection);
     }
 }
 
@@ -271,7 +258,7 @@ fn list_heading_burst_keeps_nearby_headings_and_the_caret() {
         let gap = format!("\n{}\n{margin}", margin.trim_end());
         let prefix = format!("{head}## 原有{gap}");
         let tail = format!("{gap}## 后文\n\n末行");
-        let (mut app, dir) = item(&format!("{prefix}{tail}"), &prefix);
+        let (mut app, _dir) = item(&format!("{prefix}{tail}"), &prefix);
         app.preview.markdown.cost = Some(std::time::Duration::from_millis(25));
         for key in [HASH, HASH, SPACE, Type("新")] {
             key.apply(&mut app);
@@ -293,7 +280,6 @@ fn list_heading_burst_keeps_nearby_headings_and_the_caret() {
         assert!(!visible(&app).contains('#'));
         steps(&mut app, &[Type("7")]);
         assert_eq!(with_caret(&app), format!("{prefix}## 新{tail}7|"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -302,7 +288,7 @@ fn nested_heading_opens_a_child_peer_without_renumbering_the_next_parent() {
     let head = "> 9. 准备\n>    - 工具";
     let tail = "\n> 10. 验收\n>     - 原有";
     let body = format!("{head}\n>\n>      # 清单\n>\n>      带伞\n>\n>      带水");
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("{head}{tail}").replace('\n', eol);
         let pending = format!("{body}\n>\n>      |{tail}").replace('\n', eol);
         let peer = format!("{body}\n>\n>    - |{tail}").replace('\n', eol);
@@ -332,14 +318,14 @@ fn nested_heading_opens_a_child_peer_without_renumbering_the_next_parent() {
                 for (&key, expected) in actions[blank + 1..].iter().zip(&replay.states[blank + 1..])
                 {
                     steps(&mut app, &[key]);
-                    let doc = app.editor.active().unwrap();
+                    let doc = app.replay_doc();
                     assert_eq!(doc.text().rope().unwrap(), &expected.text, "{name} {key:?}");
                     assert_eq!(doc.selection, expected.selection, "{name} {key:?}");
                 }
                 assert_eq!(with_caret(&app), peer.replace('|', "新|"));
                 app.save_active();
                 app.wait_for_saves();
-                let path = dir.join("LIVE.md");
+                let path = dir.file("LIVE.md");
                 assert_eq!(
                     std::fs::read_to_string(&path).unwrap(),
                     peer.replace('|', "新")
@@ -348,7 +334,6 @@ fn nested_heading_opens_a_child_peer_without_renumbering_the_next_parent() {
                 reopened.set_preview_mode(PreviewMode::Preview);
                 settle(&mut reopened);
                 assert_nested_children(&reopened);
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -383,7 +368,7 @@ fn assert_nested_children(app: &App) {
 
 #[test]
 fn a_quoted_item_can_start_a_heading_before_an_inner_block() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for inner in [">     - 原有", ">     原有", "> ---"] {
             let anchor = "> 10. 验收";
             let text = format!("{anchor}{eol}{inner}");
@@ -413,7 +398,7 @@ fn a_quoted_item_can_start_a_heading_before_an_inner_block() {
                     (5, format!("{heading}|{inner}"), true),
                     (6, format!("{heading}中|{inner}"), true),
                 ] {
-                    check_state(&trace.states[i], &want, inner);
+                    trace.expect_at(i, &want, inner);
                     assert_eq!(
                         trace.evidence[i].drafting_heading(),
                         draft,
@@ -428,7 +413,7 @@ fn a_quoted_item_can_start_a_heading_before_an_inner_block() {
 
 #[test]
 fn starting_a_heading_before_a_quoted_rule_keeps_the_same_draft() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for mark in ["---", "* * *", "___"] {
             let source = format!("前文{eol}{eol}{mark}{eol}{eol}后文");
             let keys = [
@@ -452,11 +437,7 @@ fn starting_a_heading_before_a_quoted_rule_keeps_the_same_draft() {
                 (7, "># 中|", true),
             ] {
                 let expected = format!("前文{eol}{eol}{middle}{mark}{eol}{eol}后文");
-                check_state(
-                    &result.states[i],
-                    &expected,
-                    &format!("{mark} step={}", i + 1),
-                );
+                result.expect_at(i, &expected, &format!("{mark} step={}", i + 1));
                 assert_eq!(
                     result.evidence[i].drafting_heading(),
                     draft,
@@ -479,11 +460,11 @@ fn an_empty_continuation_before_existing_text_starts_where_its_first_character_w
         ("- 父\n  - 准备", "    ", "- 验收"),
         ("> 9. 准备", ">    ", "> 10. 验收"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let gap = format!("\n{}\n{body}", body.trim_end());
             for title in ["# 标题", "正文"] {
                 let src = format!("{head}{gap}{title}{gap}说明\n{next}").replace('\n', eol);
-                let (mut app, dir) = item(&src, title);
+                let (mut app, _dir) = item(&src, title);
                 let column = |app: &App, byte| {
                     app.preview
                         .markdown
@@ -529,7 +510,6 @@ fn an_empty_continuation_before_existing_text_starts_where_its_first_character_w
                     (reopened.0 - current.0).abs() < 0.5,
                     "{src:?} 撤销后 {reopened:?}"
                 );
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -546,7 +526,7 @@ fn continuation_spaces_stay_visible_and_clickable_while_parsing() {
         let gap = format!("\n{}\n{body}", body.trim_end());
         let src = format!("{head}{gap}# 标题{gap}说明");
         for delayed in [false, true] {
-            let (mut app, dir) = item(&src, "标题");
+            let (mut app, _dir) = item(&src, "标题");
             app.preview.markdown.background_only = delayed;
             ENTER.apply(&mut app);
             let at = app.live_caret_source().unwrap();
@@ -574,7 +554,6 @@ fn continuation_spaces_stay_visible_and_clickable_while_parsing() {
                     );
                 }
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -589,7 +568,7 @@ fn horizontal_keys_cross_automatic_list_indent_but_keep_typed_spaces() {
         ("- 父\n  - 准备", "    ", "- 验收"),
         ("> 9. 准备", ">    ", "> 10. 验收"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let gap = format!("{eol}{}{eol}{body}", body.trim_end());
             let title = format!("{}{gap}# 标题", head.replace('\n', eol));
             let start = format!("{title}{gap}");
@@ -653,7 +632,7 @@ fn entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening()
         ("> 9. 准备", ">    ", "> 10. 验收"),
         ("> > - 准备", "> >   ", "> > - 验收"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let gap = format!("{eol}{}{eol}{body}", body.trim_end());
             let title = format!("{}{gap}# 标题", head.replace('\n', eol));
             let tail = format!("{gap}说明{eol}{next}");
@@ -668,10 +647,10 @@ fn entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening()
                 let at_title = format!("{title}|{gap}{typed}{tail}");
                 let at_start = format!("{start}|{typed}{tail}");
                 check_state(&fresh.states[actions.len() - 2], &at_title, &written);
-                check_state(fresh.states.last().unwrap(), &at_start, &written);
-                check_state(&reopened.states[0], &at_start, &written);
-                check_state(&reopened.states[1], &at_title, &written);
-                check_state(&reopened.states[2], &at_start, &written);
+                fresh.expect_final(&at_start, &written);
+                reopened.expect_at(0, &at_start, &written);
+                reopened.expect_at(1, &at_title, &written);
+                reopened.expect_at(2, &at_start, &written);
             }
         }
     }

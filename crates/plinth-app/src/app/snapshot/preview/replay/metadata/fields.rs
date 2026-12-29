@@ -9,29 +9,28 @@ const BACK: Action = Key(NamedKey::Backspace);
 
 #[test]
 fn editing_a_field_keeps_a_second_caret_and_both_directions() {
-    let (mut app, dir) = live_editing_doc("property-cursors", FRONT, FRONT, setup);
+    let (mut app, _dir) = open_case("property-cursors", FRONT, FRONT, manual_save);
     let carets = |at: usize| vec![Selection::new(at - 3, at - 4), Selection::point(at)];
     app.editor
         .active_mut()
         .unwrap()
         .set_selections(carets(FRONT.chars().count()), 1);
-    let first = app.editor.active().unwrap().selections();
+    let first = app.replay_doc().selections();
     assert_eq!(first.0.len(), 2);
     app.remove_note_property(0);
     assert_eq!(doc_text(&app), SHORT);
-    let second = app.editor.active().unwrap().selections();
+    let second = app.replay_doc().selections();
     assert_eq!(second.0, carets(SHORT.chars().count()));
     assert_eq!(second.1, first.1);
     Undo.apply(&mut app);
-    assert_eq!(app.editor.active().unwrap().selections(), first);
+    assert_eq!(app.replay_doc().selections(), first);
     Redo.apply(&mut app);
-    assert_eq!(app.editor.active().unwrap().selections(), second);
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(app.replay_doc().selections(), second);
 }
 
 #[test]
 fn editing_metadata_preserves_the_current_heading_draft() {
-    let (mut app, dir) = live_editing_doc("property-heading", FRONT, FRONT, setup);
+    let (mut app, _dir) = open_case("property-heading", FRONT, FRONT, manual_save);
     Paste("## 标题").apply(&mut app);
     settle(&mut app);
     assert_eq!(app.draft_heading_start(), Some(FRONT.len()));
@@ -42,13 +41,12 @@ fn editing_metadata_preserves_the_current_heading_draft() {
     assert_eq!(app.draft_heading_start(), Some(FRONT.len()));
     Redo.apply(&mut app);
     assert_eq!(app.draft_heading_start(), Some(SHORT.len()));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn editing_metadata_preserves_task_stage_and_next_backspace() {
     let initial = format!("{FRONT}- ");
-    let (mut app, dir) = live_editing_doc("property-task", &initial, &initial, setup);
+    let (mut app, _dir) = open_case("property-task", &initial, &initial, manual_save);
     Clipboard("[ ]").apply(&mut app);
     Character(" ", KeyCode::Space).apply(&mut app);
     settle(&mut app);
@@ -58,13 +56,12 @@ fn editing_metadata_preserves_task_stage_and_next_backspace() {
     assert_eq!(app.edit_evidence().task_stage(), TaskStage::Confirmed);
     Key(NamedKey::Backspace).apply(&mut app);
     assert_eq!(with_caret(&app), format!("{SHORT}- |"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_prefix_edit_does_not_confirm_pending_tasks_or_reopen_old_headings() {
     let initial = format!("{FRONT}- ");
-    let (mut app, dir) = live_editing_doc("meta-pending", &initial, &initial, setup);
+    let (mut app, dir) = open_case("meta-pending", &initial, &initial, manual_save);
     Clipboard("[ ]").apply(&mut app);
     assert_eq!(app.edit_evidence().task_stage(), TaskStage::Pending);
     app.remove_note_property(0);
@@ -75,9 +72,9 @@ fn a_prefix_edit_does_not_confirm_pending_tasks_or_reopen_old_headings() {
     assert_eq!(app.edit_evidence().task_stage(), TaskStage::Confirmed);
     BACK.apply(&mut app);
     assert_eq!(with_caret(&app), format!("{SHORT}- |"));
-    std::fs::remove_dir_all(dir).unwrap();
+    drop(dir);
 
-    let (mut app, dir) = live_editing_doc("meta-closed", FRONT, FRONT, setup);
+    let (mut app, _dir) = open_case("meta-closed", FRONT, FRONT, manual_save);
     Paste("## 手写").apply(&mut app);
     app.remove_note_property(0);
     settle(&mut app);
@@ -86,12 +83,11 @@ fn a_prefix_edit_does_not_confirm_pending_tasks_or_reopen_old_headings() {
     Undo.apply(&mut app);
     Redo.apply(&mut app);
     assert_eq!(app.draft_heading_start(), None);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn editing_a_longer_field_does_not_consume_a_paragraph_or_empty_child() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let h = SHORT.replace('\n', eol);
         let longer = "静静写作📝";
         let projected = h.replace("中文", longer);
@@ -103,7 +99,7 @@ fn editing_a_longer_field_does_not_consume_a_paragraph_or_empty_child() {
         ] {
             for steps in [&[][..], &[Undo, Redo], &[Type("字"), Undo]] {
                 let original = format!("{h}{}", body.replace('\n', eol));
-                let (mut app, dir) = live_editing_doc("meta-separators", &original, "计划", setup);
+                let (mut app, _dir) = open_case("meta-separators", &original, "计划", manual_save);
                 ENTER.apply(&mut app);
                 if let Some(action) = extra {
                     action.apply(&mut app);
@@ -124,7 +120,6 @@ fn editing_a_longer_field_does_not_consume_a_paragraph_or_empty_child() {
                 );
                 Undo.apply(&mut app);
                 assert_eq!(with_caret(&app), before.replace("中文", longer));
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -134,7 +129,7 @@ fn editing_a_longer_field_does_not_consume_a_paragraph_or_empty_child() {
 fn a_shifted_rule_is_still_a_rule_but_a_matching_text_selection_is_not() {
     for object in [true, false] {
         let source = format!("{FRONT}---\n\n尾段");
-        let (mut app, dir) = live_editing_doc("meta-rule", &source, "正文", setup);
+        let (mut app, _dir) = open_case("meta-rule", &source, "正文", manual_save);
         if object {
             Key(NamedKey::ArrowDown).apply(&mut app);
         } else {
@@ -155,14 +150,13 @@ fn a_shifted_rule_is_still_a_rule_but_a_matching_text_selection_is_not() {
         assert_eq!(with_caret(&app), format!("{SHORT}字|\n\n尾段"));
         Undo.apply(&mut app);
         assert_eq!(app.edit_evidence().rule_selected(), object);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn a_missing_cell_is_preserved_across_property_history_and_filled_only_on_input() {
     let source = format!("{FRONT}{TABLE}");
-    let (mut app, dir) = live_editing_doc("meta-missing", &source, "雨棚", setup);
+    let (mut app, _dir) = open_case("meta-missing", &source, "雨棚", manual_save);
     TAB.apply(&mut app);
     settle(&mut app);
     assert!(app.selected_missing_cell().is_some());
@@ -180,12 +174,11 @@ fn a_missing_cell_is_preserved_across_property_history_and_filled_only_on_input(
         doc_text(&app),
         format!("{SHORT}{TABLE}").replace("| 雨棚 |", "| 雨棚 | 字 |")
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn a_typed_rule_keeps_its_own_height_after_changing_a_field() {
-    let (mut app, dir) = live_editing_doc("meta-typed-rule", FRONT, FRONT, setup);
+    let (mut app, _dir) = open_case("meta-typed-rule", FRONT, FRONT, manual_save);
     for _ in 0..3 {
         Character("-", KeyCode::Minus).apply(&mut app);
     }
@@ -195,7 +188,7 @@ fn a_typed_rule_keeps_its_own_height_after_changing_a_field() {
         if let Some(action) = previous {
             action.apply(&mut app);
         }
-        let d = app.editor.active().unwrap();
+        let d = app.replay_doc();
         assert_eq!(
             app.preview.markdown.editing.typed_rule,
             Some((d.id, d.revision, d.selection.head))
@@ -204,12 +197,11 @@ fn a_typed_rule_keeps_its_own_height_after_changing_a_field() {
     }
     BACK.apply(&mut app);
     assert_eq!(with_caret(&app), format!("{SHORT}--|"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn adding_attributes_above_a_heading_moves_the_first_hash_even_at_byte_zero() {
-    let (mut app, dir, entry) = template("", "---\n作者: 言\n---\n");
+    let (mut app, _dir, entry) = template("", "---\n作者: 言\n---\n");
     Paste("## 计划").apply(&mut app);
     assert_eq!(app.draft_heading_start(), Some(0));
     assert!(app.insert_template_into_active(&entry));
@@ -222,5 +214,4 @@ fn adding_attributes_above_a_heading_moves_the_first_hash_even_at_byte_zero() {
     assert_eq!(app.draft_heading_start(), Some(text.len()));
     Type("书").apply(&mut app);
     assert_eq!(with_caret(&app), format!("{text}## 计划书|"));
-    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -5,7 +5,7 @@ const TAB: Action = Key(NamedKey::Tab);
 
 #[test]
 fn restored_child_can_drop_only_its_generated_separator() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (source, anchor, original) in [
             ("- 计划\n- 后续", "计划", "- 计划\n- |\n- 后续"),
             ("> - 计划\n> - 后续", "计划", "> - 计划\n> - |\n> - 后续"),
@@ -44,7 +44,7 @@ fn restored_child_can_drop_only_its_generated_separator() {
 
 #[test]
 fn restored_empty_paragraph_retracts_to_its_exact_origin() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (source, anchor) in [
             ("# 计划\n- 后续", "计划"),
             ("# 计划\n\n- 后续", "计划"),
@@ -74,10 +74,10 @@ fn restored_empty_paragraph_retracts_to_its_exact_origin() {
 
 #[test]
 fn selection_or_a_new_branch_cannot_revive_an_old_separator() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let src = format!("- 计划{eol}- 后续");
         for fork in [false, true] {
-            let (mut app, dir) = live_editing_doc("empty-boundary-lifetime", &src, "计划", setup);
+            let (mut app, _dir) = open_case("empty-boundary-lifetime", &src, "计划", manual_save);
             ENTER.apply(&mut app);
             TAB.apply(&mut app);
             let original = stamp(&app);
@@ -92,7 +92,7 @@ fn selection_or_a_new_branch_cannot_revive_an_old_separator() {
                 app.select(at, at);
                 assert_ne!(stamp(&app).2, original.2);
             } else {
-                let at = app.editor.active().unwrap().selection.head;
+                let at = app.replay_doc().selection.head;
                 app.select(at - 1, at);
                 app.select(at, at);
                 assert_eq!(stamp(&app), original);
@@ -105,7 +105,6 @@ fn selection_or_a_new_branch_cannot_revive_an_old_separator() {
             assert!(!can_reverse_tab(&app));
             Outdent.apply(&mut app);
             point(&app, &format!("- 计划{eol}{eol}- |{eol}- 后续"));
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -118,7 +117,7 @@ fn moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line() {
     const OPEN: &str = "- 甲\n\n  前\n\n  |\n\n  后\n- 乙";
     const CREATED: &str = "- 甲\n\n  前\n\n  后\n- |\n- 乙";
     const EXISTING: &str = "- 甲\n\n  前\n\n\n  后\n- |\n- 乙";
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let open = OPEN.replace('\n', eol);
         for (name, actions, expected) in [
             ("刚生成", [ENTER, Undo, Redo, ENTER], CREATED),
@@ -130,8 +129,8 @@ fn moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line() {
             ),
         ] {
             let replay = compare(name, &SOURCE.replace('\n', eol), "前", &actions);
-            check_state(&replay.states[2], &open, name);
-            check_state(&replay.states[3], &expected.replace('\n', eol), name);
+            replay.expect_at(2, &open, name);
+            replay.expect_at(3, &expected.replace('\n', eol), name);
         }
         let reopened = compare(
             "重新打开",
@@ -139,10 +138,6 @@ fn moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line() {
             open.split_once('|').unwrap().0,
             &[ENTER],
         );
-        check_state(
-            &reopened.states[0],
-            &EXISTING.replace('\n', eol),
-            "原稿中的空白",
-        );
+        reopened.expect_at(0, &EXISTING.replace('\n', eol), "原稿中的空白");
     }
 }

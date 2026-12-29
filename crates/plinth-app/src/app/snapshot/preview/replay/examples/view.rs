@@ -147,41 +147,36 @@ impl Example {
         else {
             return Ok(());
         };
-        let (mut app, dir) = checks::open_replay(source, anchor, Some(ending));
+        let (mut app, _dir) = checks::open_replay(source, anchor, Some(ending));
         app.window.focused = true;
-        let mut run = || -> Result<(), String> {
-            settlement::converge(&mut app, 8)?;
-            for (i, (step, action)) in self.steps.iter().zip(actions).take(last + 1).enumerate() {
-                let before = Point::read(&app);
-                let context = || format!("第 {} 步 {action:?}", i + 1);
-                action
-                    .try_apply(&mut app)
-                    .map_err(|s| format!("{}，{s}", context()))?;
-                if let Some(view) = &step.first_view {
-                    paint_once(&mut app);
-                    view.check(&app, before)
-                        .map_err(|s| format!("{} 首帧，{s}", context()))?;
-                }
-                settlement::converge(&mut app, 8).map_err(|s| format!("{}，{s}", context()))?;
-                let state = State::read(&app);
-                if state != reference.states[i] || app.edit_evidence() != reference.evidence[i] {
-                    return Err(format!(
-                        "{} 观察画面时改变了编辑结果，预期 {:?}，实际 {:?}",
-                        context(),
-                        marked(&reference.states[i]),
-                        marked(&state)
-                    ));
-                }
-                if let Some(view) = &step.view {
-                    view.check(&app, before)
-                        .map_err(|s| format!("{} 稳定帧，{s}", context()))?;
-                }
+        settlement::converge(&mut app, 8)?;
+        for (i, (step, action)) in self.steps.iter().zip(actions).take(last + 1).enumerate() {
+            let before = Point::read(&app);
+            let context = || format!("第 {} 步 {action:?}", i + 1);
+            action
+                .try_apply(&mut app)
+                .map_err(|s| format!("{}，{s}", context()))?;
+            if let Some(view) = &step.first_view {
+                paint_once(&mut app);
+                view.check(&app, before)
+                    .map_err(|s| format!("{} 首帧，{s}", context()))?;
             }
-            Ok(())
-        };
-        let result = run();
-        std::fs::remove_dir_all(dir).unwrap();
-        result
+            settlement::converge(&mut app, 8).map_err(|s| format!("{}，{s}", context()))?;
+            let state = State::read(&app);
+            if state != reference.states[i] || app.edit_evidence() != reference.evidence[i] {
+                return Err(format!(
+                    "{} 观察画面时改变了编辑结果，预期 {:?}，实际 {:?}",
+                    context(),
+                    marked(&reference.states[i]),
+                    marked(&state)
+                ));
+            }
+            if let Some(view) = &step.view {
+                view.check(&app, before)
+                    .map_err(|s| format!("{} 稳定帧，{s}", context()))?;
+            }
+        }
+        Ok(())
     }
 }
 

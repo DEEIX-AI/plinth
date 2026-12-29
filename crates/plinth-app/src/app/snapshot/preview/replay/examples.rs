@@ -199,8 +199,9 @@ fn writing_examples_match_every_step() {
     }
     .unwrap_or_else(|reason| panic!("{reason}"));
     for example in &examples {
-        example.run("\n");
-        example.run("\r\n");
+        for eol in ENDINGS {
+            example.run(eol);
+        }
     }
     eprintln!(
         "核对完成，共 {} 个写作示例，每个示例均检查五种时序。",

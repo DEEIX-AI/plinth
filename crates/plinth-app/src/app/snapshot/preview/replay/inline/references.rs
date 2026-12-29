@@ -4,7 +4,7 @@ use plinth_core::Selection;
 use plinth_preview::note_links::LinkTarget;
 
 fn check_frame(app: &App, text: &str, caret: usize, settled: bool) {
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     assert_eq!(doc_text(app), text);
     assert_eq!(doc.selection, Selection::point(caret));
     if !app.preview.markdown.is_checked(doc) {
@@ -26,7 +26,7 @@ fn check_frame(app: &App, text: &str, caret: usize, settled: bool) {
 
 #[test]
 fn quoted_reference_survives_typing_commit_undo_and_redo() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for prefix in [
             "", "> ", "> - ", "- ", "- > ", "> 10. ", "> > ", ">>", ">\t", "   > ", ">",
         ] {
@@ -36,26 +36,23 @@ fn quoted_reference_survives_typing_commit_undo_and_redo() {
                 let mut edited = source.clone();
                 edited.insert(at, '中');
                 for input in [Type("中"), Commit("中")] {
-                    let (mut app, dir) = live_editing_doc("md-ref", &source, anchor, |app| {
-                        app.config.ui_animations = Some(false);
-                    });
+                    let (mut app, _dir) = open_case("md-ref", &source, anchor, no_animation);
                     check_frame(&app, &source, at, true);
                     for (action, text, caret) in [
                         (input, &edited, at + 1),
                         (Undo, &source, at),
                         (Redo, &edited, at + 1),
                     ] {
-                        let before = app.editor.active().unwrap().revision;
+                        let before = app.replay_doc().revision;
                         action.apply(&mut app);
                         paint_once(&mut app);
-                        let revision = app.editor.active().unwrap().revision;
+                        let revision = app.replay_doc().revision;
                         assert_ne!(revision, before, "{action:?}");
                         check_frame(&app, text, caret, false);
                         assert_live_settled(&mut app);
-                        assert_eq!(app.editor.active().unwrap().revision, revision);
+                        assert_eq!(app.replay_doc().revision, revision);
                         check_frame(&app, text, caret, true);
                     }
-                    std::fs::remove_dir_all(dir).unwrap();
                 }
             }
         }
@@ -66,7 +63,7 @@ fn quoted_reference_survives_typing_commit_undo_and_redo() {
 fn quoted_reference_tracks_definition_edits() {
     let source = "[foo]\n\n> [foo]: /url\n";
     for (old, new, target) in [("foo", "bar", None), ("/url", "/new", Some("/new"))] {
-        let (mut app, dir) = live_editing_doc("md-ref-def", source, "", |_| {});
+        let (mut app, _dir) = open_case("md-ref-def", source, "", |_| {});
         let at = source.rfind(old).unwrap();
         app.editor.active_mut().unwrap().selection = Selection::new(at, at + old.len());
         Type(new).apply(&mut app);
@@ -78,14 +75,13 @@ fn quoted_reference_tracks_definition_edits() {
         let full = assert_parsed_matches_full(&app);
         let expected = target.map(|url| (1..4, LinkTarget::LocalPath(url.into()), "foo"));
         assert_eq!(full.links_with_text(), expected.as_slice());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn quoted_reference_click_opens_the_local_note_after_typing() {
     for background in [false, true] {
-        let (mut app, dir) = live_editing_doc(
+        let (mut app, dir) = open_case(
             "md-ref-click",
             "[foo]\n\n> [foo]: target.md\n",
             "target.md",
@@ -93,34 +89,29 @@ fn quoted_reference_click_opens_the_local_note_after_typing() {
                 app.config.markdown_link_click = Some(plinth_config::LinkClickBehavior::Open);
             },
         );
-        std::fs::write(dir.join("target.md"), "目标笔记").unwrap();
-        let original = app.editor.active().unwrap().id;
+        std::fs::write(dir.file("target.md"), "目标笔记").unwrap();
+        let original = app.replay_doc().id;
         let rect = app.hits.markdown_links[0].0;
         set_caret(&mut app, "", false);
         app.preview.markdown.background_only = background;
         Type("中").apply(&mut app);
         paint_once(&mut app);
         if background {
-            assert!(
-                !app.preview
-                    .markdown
-                    .is_checked(app.editor.active().unwrap())
-            );
+            assert!(!app.parse_is_current());
             click(&mut app, (rect.x + rect.w / 2., rect.y + rect.h / 2.));
-            assert_eq!(app.editor.active().unwrap().id, original);
+            assert_eq!(app.replay_doc().id, original);
         }
         put_caret(&mut app, "target.md", true);
         assert_parsed_matches_full(&app);
         // 按新原文的字节位置点击 foo 中间，避免沿用旧帧矩形。
         click_at(&mut app, "中[f".len());
         assert_eq!(doc_text(&app), "目标笔记");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn quoted_reference_still_points_across_a_half_typed_fence() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for mark in ["```", "~~~"] {
             let original = format!("文中 [Foo]{eol}{eol}{eol}{eol}> - [foo]: /url{eol}");
             let prefix = format!("文中 [Foo]{eol}{eol}");
@@ -128,9 +119,7 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
             let mut draft = original.clone();
             draft.insert_str(at, mark);
             for background in [false, true] {
-                let (mut app, dir) = live_editing_doc("md-ref-fence", &original, &prefix, |app| {
-                    app.config.ui_animations = Some(false);
-                });
+                let (mut app, _dir) = open_case("md-ref-fence", &original, &prefix, no_animation);
                 app.preview.markdown.background_only = background;
                 let label = "文中 [".len();
                 for (action, open) in [(Type(mark), true), (Undo, false), (Redo, true)] {
@@ -140,7 +129,7 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
                     assert_eq!(&doc_text(&app), expected);
                     let end = if open { at + mark.len() } else { at };
                     assert_eq!(
-                        app.editor.active().unwrap().selection,
+                        app.replay_doc().selection,
                         Selection::point(expected[..end].chars().count())
                     );
                     assert_live_settled(&mut app);
@@ -155,7 +144,6 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
                         )]
                     );
                 }
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -164,7 +152,7 @@ fn quoted_reference_still_points_across_a_half_typed_fence() {
 #[test]
 fn leaving_a_resolved_reference_skips_the_label_even_after_editing_its_text() {
     let right = Key(NamedKey::ArrowRight);
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let gap = eol.repeat(2);
         let long = format!("{}{gap}", "下午的记录放在第二行。 ".repeat(8)).repeat(63);
         for (before, after) in [
@@ -186,16 +174,12 @@ fn leaving_a_resolved_reference_skips_the_label_even_after_editing_its_text() {
                         Redo,
                     ],
                 );
-                check_state(&trace.states[0], &line("[茶7|][Name]"), "仍在可见文字中");
+                trace.expect_at(0, &line("[茶7|][Name]"), "仍在可见文字中");
                 for index in [1, 3] {
-                    check_state(&trace.states[index], &line("[茶7][Name]|"), "在标签之后");
+                    trace.expect_at(index, &line("[茶7][Name]|"), "在标签之后");
                 }
                 for index in [2, 4] {
-                    check_state(
-                        &trace.states[index],
-                        &line("[茶7][Name]外|"),
-                        "正文不改标签",
-                    );
+                    trace.expect_at(index, &line("[茶7][Name]外|"), "正文不改标签");
                 }
             }
         }
@@ -219,7 +203,7 @@ fn only_resolved_labels_can_be_crossed_as_a_unit() {
     ] {
         for exit in [Key(NamedKey::ArrowRight), TAB] {
             let trace = compare("由解析器确认引用", source, "[茶", &[exit]);
-            check_state(&trace.states[0], expected, &format!("{exit:?} {source}"));
+            trace.expect_at(0, expected, &format!("{exit:?} {source}"));
         }
     }
     let trace = compare(
@@ -251,12 +235,8 @@ fn the_reference_exit_depends_on_the_changed_span_not_the_input_alphabet() {
                 "茶单",
                 &[action, exit],
             );
-            check_state(&trace.states[0], &note(&format!("[{text}|][名]")), "改文字");
-            check_state(
-                &trace.states[1],
-                &note(&format!("[{text}][名]|")),
-                "越过标签",
-            );
+            trace.expect_at(0, &note(&format!("[{text}|][名]")), "改文字");
+            trace.expect_at(1, &note(&format!("[{text}][名]|")), "越过标签");
         }
     }
 }
@@ -283,7 +263,7 @@ fn completing_a_split_reference_with_a_paste_uses_the_current_paragraph() {
         .iter()
         .enumerate()
         {
-            check_state(&trace.states[i], &note(line), line);
+            trace.expect_at(i, &note(line), line);
         }
     }
 }
@@ -300,13 +280,9 @@ fn pasting_a_literal_opening_bracket_does_not_create_a_reference_exit() {
             "",
             &[PlainClipboard("[茶"), exit],
         );
-        check_state(
-            &trace.states[0],
-            "&#91;茶|][x] 后\n\n[x]: /tea",
-            "左括号转义",
-        );
-        check_state(
-            &trace.states[1],
+        trace.expect_at(0, "&#91;茶|][x] 后\n\n[x]: /tea", "左括号转义");
+        trace.expect_at(
+            1,
             &format!("{expected} 后\n\n[x]: /tea"),
             "按普通正文移动或缩进",
         );
@@ -350,7 +326,7 @@ fn a_link_in_one_long_paragraph_keeps_its_label_after_the_next_write() {
             &[input, movement, Commit("外"), Undo, Redo],
         );
         for (i, expected) in [(1, &moved), (2, &typed), (3, &moved), (4, &typed)] {
-            check_state(&trace.states[i], expected, "落点与下一键");
+            trace.expect_at(i, expected, "落点与下一键");
         }
     }
 }

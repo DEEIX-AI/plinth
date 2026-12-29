@@ -4,11 +4,8 @@ const BACK: Action = Key(NamedKey::Backspace);
 const LEFT: Action = Key(NamedKey::ArrowLeft);
 const ENTER: Action = Key(NamedKey::Enter);
 
-fn note() -> (App, std::path::PathBuf) {
-    live_editing_doc("md-heading-draft", "", "", |app| {
-        app.config.ui_animations = Some(false);
-        app.window.focused = true;
-    })
+fn note() -> (App, CaseDir) {
+    open_case("md-heading-draft", "", "", focused_editor)
 }
 
 fn visible(app: &App) -> String {
@@ -33,7 +30,7 @@ fn draft(app: &mut App, expected: &str, height: f32) {
 #[test]
 fn hand_typed_heading_stays_at_body_size_through_composition() {
     for level in 1..=6 {
-        let (mut app, dir) = note();
+        let (mut app, _dir) = note();
         let h = app.ime.cursor.unwrap().h;
         let marks = "#".repeat(level);
         for _ in 0..level {
@@ -58,7 +55,6 @@ fn hand_typed_heading_stays_at_body_size_through_composition() {
         settle(&mut app);
         assert_eq!(visible(&app).trim(), "标题");
         assert_eq!(with_caret(&app), format!("{marks} 标题\n\n|"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -76,19 +72,18 @@ fn backspace_retracts_only_the_separator() {
             Type("1"),
         ],
     ] {
-        let (mut app, dir) = note();
+        let (mut app, _dir) = note();
         for key in keys {
             key.apply(&mut app);
             settle(&mut app);
         }
         assert_eq!(with_caret(&app), "#1|");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn change_level_before_confirming() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     for key in [Type("#"), Type("#"), Type(" "), Type("2"), LEFT, BACK] {
         key.apply(&mut app);
         settle(&mut app);
@@ -100,12 +95,11 @@ fn change_level_before_confirming() {
     }
     assert_eq!(with_caret(&app), "### 2\n\n|");
     assert_eq!(visible(&app).trim(), "2");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn split_and_undo_restore_both_draft_and_caret() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     let h = app.ime.cursor.unwrap().h;
     for key in [Type("#"), Type(" "), Type("12"), LEFT, ENTER] {
         key.apply(&mut app);
@@ -121,7 +115,6 @@ fn split_and_undo_restore_both_draft_and_caret() {
     settle(&mut app);
     assert_eq!(with_caret(&app), "# 1\n\n7|2");
     assert!(!visible(&app).contains('#'));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -133,7 +126,7 @@ fn saving_keeps_the_draft_but_reopening_shows_a_heading() {
     app.save_active();
     app.wait_for_saves();
     draft(&mut app, "# 中文标题", h);
-    let path = dir.join("LIVE.md");
+    let path = dir.file("LIVE.md");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "# 中文标题");
     // 模拟停笔、跨过历史快照间隔，再次保存。计时器不能把原文换成空稿。
     app.config.auto_save = Some(plinth_config::AutoSave::AfterDelay);
@@ -154,12 +147,11 @@ fn saving_keeps_the_draft_but_reopening_shows_a_heading() {
     LEFT.apply(&mut app);
     ENTER.apply(&mut app);
     assert_eq!(with_caret(&app), "# 中文标\n\n|题");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn moving_within_the_row_keeps_the_draft_and_clicking_away_confirms_it() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     for key in [
         Type("9"),
         ENTER,
@@ -184,12 +176,11 @@ fn moving_within_the_row_keeps_the_draft_and_clicking_away_confirms_it() {
     Type("4").apply(&mut app);
     settle(&mut app);
     assert!(!visible(&app).contains('#'));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn blank_heading_is_discoverable_until_filled() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     for key in [Type("#"), Type(" "), ENTER, Type("7")] {
         key.apply(&mut app);
         settle(&mut app);
@@ -206,12 +197,11 @@ fn blank_heading_is_discoverable_until_filled() {
     settle(&mut app);
     assert_eq!(doc_text(&app), "# 8\n\n79");
     assert!(!visible(&app).contains('#'));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn visible_hashes_are_individually_navigable() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     for key in [Type("##"), Type(" "), Type("a"), LEFT, LEFT, LEFT] {
         key.apply(&mut app);
         settle(&mut app);
@@ -221,7 +211,6 @@ fn visible_hashes_are_individually_navigable() {
     settle(&mut app);
     assert_eq!(with_caret(&app), "|# a");
     assert_eq!(visible(&app).trim(), "# a");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -232,19 +221,18 @@ fn literal_hashes_and_multiline_paste_do_not_start_a_heading_draft() {
         ("####### 7", "####### 7"),
         ("# 标题\n\n正文", "标题"),
     ] {
-        let (mut app, dir) = note();
+        let (mut app, _dir) = note();
         Paste(source).apply(&mut app);
         settle(&mut app);
         assert_eq!(doc_text(&app), source);
         assert!(visible(&app).starts_with(expected));
         assert_eq!(app.draft_heading_start(), None);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn burst_input_with_slow_parsing_preserves_the_first_visible_frame() {
-    let (mut app, dir) = note();
+    let (mut app, _dir) = note();
     let h = app.ime.cursor.unwrap().h;
     app.preview.markdown.cost = Some(std::time::Duration::from_millis(25));
     for action in [Type("#"), Type(" "), Type("1"), Type("3")] {
@@ -252,17 +240,13 @@ fn burst_input_with_slow_parsing_preserves_the_first_visible_frame() {
     }
     draft(&mut app, "# 13", h);
     assert_eq!(with_caret(&app), "# 13|");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn same_text_in_an_existing_heading_keeps_its_size_and_line_endings() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let src = format!("# 同文{eol}{eol}正文");
-        let (mut app, dir) = live_editing_doc("md-heading-existing", &src, &src, |app| {
-            app.config.ui_animations = Some(false);
-            app.window.focused = true;
-        });
+        let (mut app, _dir) = open_case("md-heading-existing", &src, &src, focused_editor);
         let h = app.ime.cursor.unwrap().h;
         for key in [ENTER, Type("#"), Type(" "), Commit("同文")] {
             key.apply(&mut app);
@@ -283,7 +267,6 @@ fn same_text_in_an_existing_heading_keeps_its_size_and_line_endings() {
         settle(&mut app);
         assert_eq!(doc_text(&app), typed);
         assert!(!visible(&app).contains('#'));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

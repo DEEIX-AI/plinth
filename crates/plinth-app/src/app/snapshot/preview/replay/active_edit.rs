@@ -5,7 +5,7 @@ use plinth_richtext::ByteOffset;
 #[test]
 fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
     use plinth_preview::markdown::Block;
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for (schedule, prepare) in [
             (Schedule::Frame, false),
             (Schedule::Burst, false),
@@ -21,9 +21,7 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
                 } else {
                     ((middle.as_str(), "--"), ("前", "乙"))
                 };
-                let (mut app, dir) = live_editing_doc("md-short-setext", &source, first.0, |app| {
-                    app.config.ui_animations = Some(false);
-                });
+                let (mut app, _dir) = open_case("md-short-setext", &source, first.0, no_animation);
                 app.preview.markdown.background_only = schedule != Schedule::Frame;
                 Type(first.1).apply(&mut app);
                 if schedule == Schedule::Frame {
@@ -42,11 +40,7 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
                 set_caret(&mut app, "标题", false);
                 if prepare {
                     app.prepare_markdown_command();
-                    assert!(
-                        app.preview
-                            .markdown
-                            .is_checked(app.editor.active().unwrap())
-                    );
+                    assert!(app.parse_is_current());
                 }
                 settle(&mut app);
                 let parsed = assert_parsed_for_editing(&app, ByteOffset(target));
@@ -55,7 +49,6 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
                     !underline_last
                 );
                 assert_eq!(doc_text(&app), expected);
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -64,7 +57,7 @@ fn only_the_last_change_can_keep_a_short_setext_underline_in_progress() {
 #[test]
 fn a_partial_underline_retains_its_source_range_after_navigation() {
     use NamedKey::{ArrowLeft, Backspace};
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for tail in ["", "\n\n尾"] {
             let source = format!("标题\n{tail}").replace('\n', eol);
             let anchor = format!("标题{eol}");
@@ -74,11 +67,7 @@ fn a_partial_underline_retains_its_source_range_after_navigation() {
             ] {
                 let trace = compare("刚写到一半的下划线", &source, &anchor, ops);
                 let expected = format!("标题\n{expected}{tail}").replace('\n', eol);
-                check_state(
-                    trace.states.last().unwrap(),
-                    &expected,
-                    "短下划线原文和位置",
-                );
+                trace.expect_final(&expected, "短下划线原文和位置");
             }
         }
     }
@@ -87,7 +76,7 @@ fn a_partial_underline_retains_its_source_range_after_navigation() {
 #[test]
 fn the_first_word_after_clearing_a_note_does_not_touch_properties() {
     use winit::keyboard::KeyCode;
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let header = "---\nname: 笔记\n---\n\n".replace('\n', eol);
         let source = format!("{header}写作");
         let trace = compare(
@@ -111,11 +100,7 @@ fn the_first_word_after_clearing_a_note_does_not_touch_properties() {
             (5, " [|]"),
             (6, " [新|]"),
         ] {
-            check_state(
-                &trace.states[step],
-                &format!("{header}{suffix}"),
-                "文件头后的首段",
-            );
+            trace.expect_at(step, &format!("{header}{suffix}"), "文件头后的首段");
         }
     }
 }

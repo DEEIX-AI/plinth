@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 
 #[test]
 fn table_tab_after_composing_in_a_link_targets_the_next_cell() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for container in ["", "> "] {
             let source = format!(
                 "前文\n\n{container}| 甲 | 乙 |\n{container}| --- | --- |\n{container}| [中](笔记.md) | 右 |\n\n后文"
@@ -48,7 +48,7 @@ fn table_tab_after_composing_in_a_link_targets_the_next_cell() {
 
 #[test]
 fn table_last_cell_tab_history_and_first_character_keep_the_container() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for container in ["", "> "] {
             let source = format!(
                 "前文\n\n{container}| 甲 | 乙 |\n{container}| --- | --- |\n{container}| 左 | 右 |\n\n后文"
@@ -85,7 +85,7 @@ fn table_last_cell_tab_history_and_first_character_keep_the_container() {
 
 #[test]
 fn replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for container in ["", "> "] {
             let source = format!(
                 "前\n\n{container}| 甲 | 乙 |\n{container}| --- | --- |\n{container}| 左 | 右 |\n\n后"
@@ -125,7 +125,7 @@ fn replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers() {
 #[test]
 fn heading_replacing_a_table_header_moves_up_from_its_first_column() {
     use NamedKey::{ArrowRight, ArrowUp, Backspace, Delete};
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "前\n\n| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |\n\n后".replace('\n', eol);
         let replay = compare(
             "用标题替换表头",

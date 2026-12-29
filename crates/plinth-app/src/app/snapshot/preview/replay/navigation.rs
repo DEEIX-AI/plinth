@@ -6,7 +6,7 @@ use winit::keyboard::{
 };
 
 fn with_endings(mut check: impl FnMut(&str)) {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         check(eol);
     }
 }
@@ -40,11 +40,7 @@ fn navigating_between_created_rows_keeps_the_current_source_range() {
             ),
         ] {
             let state = compare("空行", &note, "--", keys);
-            check_state(
-                state.states.last().unwrap(),
-                &expected.replace('\n', eol),
-                "空行之间",
-            );
+            state.expect_final(&expected.replace('\n', eol), "空行之间");
         }
     });
 }
@@ -64,8 +60,7 @@ fn indented_hash_in_a_child_item_survives_a_hard_break() {
                 Character(" ", KeyCode::Space),
             ],
         );
-        check_state(
-            state.states.last().unwrap(),
+        state.expect_final(
             &"- 父\n  - 子  \n     |#\n\n    续段\n- 末".replace('\n', eol),
             "列表内井号",
         );
@@ -87,11 +82,7 @@ fn navigating_across_two_empty_quote_lines_keeps_the_following_list() {
                 Key(ArrowDown),
             ],
         );
-        check_state(
-            state.states.last().unwrap(),
-            &"> \n>|\n> - 下一项".replace('\n', eol),
-            "引用空行",
-        );
+        state.expect_final(&"> \n>|\n> - 下一项".replace('\n', eol), "引用空行");
     });
 }
 
@@ -268,12 +259,12 @@ fn queued_navigation_after_a_multi_range_command_uses_the_final_source() {
 #[test]
 fn shared_parse_must_verify_the_current_table_before_escaping_a_paste() {
     use std::sync::Arc;
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let table = "| 甲 | 乙 |\n| --- | --- |\n| 左 | 右 |".replace('\n', eol);
         let prefix = format!("前{eol}{eol}");
         let tail = format!("{eol}{eol}后");
         for inside in [false, true] {
-            let (mut app, dir) = live_editing_doc(
+            let (mut app, _dir) = open_case(
                 "md-shared-table",
                 &format!("{prefix}{table}{tail}"),
                 if inside { "左" } else { "前" },
@@ -286,7 +277,7 @@ fn shared_parse_must_verify_the_current_table_before_escaping_a_paste() {
             }
             Commit("测").apply(&mut app);
             app.advance_markdown();
-            let doc = app.editor.active().unwrap();
+            let doc = app.replay_doc();
             assert!(!app.preview.markdown.is_checked(doc));
             let before = doc_text(&app);
             Clipboard("一\n二").apply(&mut app);
@@ -305,7 +296,6 @@ fn shared_parse_must_verify_the_current_table_before_escaping_a_paste() {
             assert_parsed_matches_full(&app);
             Undo.apply(&mut app);
             assert_eq!(doc_text(&app), before);
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -315,18 +305,16 @@ fn navigation_in_a_long_note_can_use_a_small_window_while_a_parse_is_pending() {
     let tail = format!("{}\n\n", "普通段落".repeat(50)).repeat(230);
     let source = format!("> 9. 准备\n>    - 工具\n> 10. 验收\n>     - 原有\n\n{tail}");
     assert!(source.len() > 128 * 1024);
-    let (mut app, dir) = live_editing_doc("md-large-pending", &source, "工具", |app| {
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, _dir) = open_case("md-large-pending", &source, "工具", no_animation);
     app.preview.markdown.background_only = true;
     Key(Enter).apply(&mut app);
     app.advance_markdown();
-    let revision = app.editor.active().unwrap().revision;
+    let revision = app.replay_doc().revision;
     assert_eq!(app.preview.markdown.pending, Some(revision));
     // 真实后台结果还未收取，按键的紧迫性与测试开关无关。
     app.preview.markdown.background_only = false;
     Key(ArrowUp).apply(&mut app);
-    let doc = app.editor.active().unwrap();
+    let doc = app.replay_doc();
     assert_eq!(doc.revision, revision);
     assert!(app.preview.markdown.is_checked(doc));
     assert_eq!(
@@ -341,7 +329,6 @@ fn navigation_in_a_long_note_can_use_a_small_window_while_a_parse_is_pending() {
     assert_eq!(doc_text(&app), expected);
     settle(&mut app);
     assert_parsed_matches_full(&app);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -435,11 +422,9 @@ fn a_list_break_then_enter_preserves_each_space_in_the_separator() {
         let src = "1. 项\n2. 次\n3. 末".replace('\n', eol);
         let expected = "1. 一  \n   \n\n|二\n\n项\n2. 次\n3. 末".replace('\n', eol);
         let trace = compare("有序项中的硬换行与空行", &src, "1. ", &path);
-        check_state(&trace.states[6], &expected, "硬换行后空行");
+        trace.expect_at(6, &expected, "硬换行后空行");
         // 冷热两次排版若同时把缩进吞掉，单靠两者相等无法发现。
-        let (mut app, dir) = live_editing_doc("md-row-columns", &src, "1. ", |app| {
-            app.config.ui_animations = Some(false)
-        });
+        let (mut app, _dir) = open_case("md-row-columns", &src, "1. ", no_animation);
         for action in path {
             action.apply(&mut app);
         }
@@ -454,7 +439,6 @@ fn a_list_break_then_enter_preserves_each_space_in_the_separator() {
             assert!((a - x - width * col as f32).abs() < 0.5);
             assert_eq!((y, h), (b, c));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     });
 }
 
@@ -473,20 +457,14 @@ fn a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo() {
         let anchor = "前文\n\n".replace('\n', eol);
         let expected = "中|文\n\n\n\n后文".replace('\n', eol);
         let trace = compare("输入、空白行和撤销", &source, &anchor, &keys);
-        check_state(&trace.states[5], &expected, "撤销后保留分隔行");
-        let (mut app, dir) = live_editing_doc("md-incomplete-blanks", &source, &anchor, |app| {
-            app.config.ui_animations = Some(false)
-        });
+        trace.expect_at(5, &expected, "撤销后保留分隔行");
+        let (mut app, _dir) = open_case("md-incomplete-blanks", &source, &anchor, no_animation);
         app.preview.markdown.background_only = true;
         for (step, action) in keys.into_iter().enumerate() {
             action.apply(&mut app);
             Schedule::Interrupted.refresh(&mut app, step);
             if step == 4 {
-                assert!(
-                    !app.preview
-                        .markdown
-                        .is_checked(app.editor.active().unwrap())
-                );
+                assert!(!app.parse_is_current());
                 assert!(
                     !app.preview
                         .markdown
@@ -507,7 +485,6 @@ fn a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo() {
                 "丢失第 {row} 行 {expected:?}"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     });
 }
 
@@ -553,19 +530,13 @@ fn a_pending_nested_paragraph_is_measured_once_after_parsing() {
                 Key(NamedKey::Tab),
             ],
         );
-        check_state(
-            replay.states.last().unwrap(),
-            &expected.replace('\n', eol),
-            "只排一次空行",
-        );
+        replay.expect_final(&expected.replace('\n', eol), "只排一次空行");
     });
 }
 
-fn long_pending_note() -> (App, std::path::PathBuf) {
+fn long_pending_note() -> (App, CaseDir) {
     let note = format!("{}起点\n\n落点\n\n收尾", "一段文字\n\n".repeat(38));
-    let (mut app, dir) = live_editing_doc("pending-viewport", &note, "起点", |app| {
-        app.config.ui_animations = Some(false);
-    });
+    let (mut app, dir) = open_case("pending-viewport", &note, "起点", no_animation);
     // 文件中预先放入的分隔行会折叠。实际键入的空段才有独立行高。
     for _ in 0..8 {
         Key(Enter).apply(&mut app);
@@ -578,7 +549,7 @@ fn long_pending_note() -> (App, std::path::PathBuf) {
     for i in 0..2 {
         Schedule::PendingFrame.refresh(&mut app, i);
         let md = &app.preview.markdown;
-        assert!(!md.is_checked(app.editor.active().unwrap()));
+        assert!(!md.is_checked(app.replay_doc()));
         let layout = md.session.layout.as_ref().unwrap();
         let pos = app.live_caret_source().unwrap();
         let (_, y, h) = layout.caret_point(pos).unwrap();
@@ -595,7 +566,7 @@ fn long_pending_note() -> (App, std::path::PathBuf) {
 
 #[test]
 fn a_provisional_view_follows_typing_without_saving_estimated_height() {
-    let (mut app, dir) = long_pending_note();
+    let (mut app, _dir) = long_pending_note();
     let guess = app.preview.markdown.scroll();
     assert_live_settled(&mut app);
     let md = &app.preview.markdown;
@@ -611,12 +582,11 @@ fn a_provisional_view_follows_typing_without_saving_estimated_height() {
     );
     assert!(y >= md.scroll() && y + h <= md.scroll() + md.area.h + 0.5);
     assert!(with_caret(&app).ends_with("落点a|\n\n收尾"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn scrolling_away_cancels_a_provisional_caret_follow() {
-    let (mut app, dir) = long_pending_note();
+    let (mut app, _dir) = long_pending_note();
     let before = app.markdown_point();
     app.scroll_markdown_to(80.0);
     Schedule::PendingFrame.refresh(&mut app, 0);
@@ -624,7 +594,6 @@ fn scrolling_away_cancels_a_provisional_caret_follow() {
     assert_live_settled(&mut app);
     assert_eq!(app.markdown_point(), before);
     assert!((app.preview.markdown.scroll() - 80.0).abs() < 0.5);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -688,8 +657,8 @@ fn pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item() 
             ] {
                 let result = compare(&note, &note, "写", &[Clipboard(input), Undo, Redo]);
                 let expected = format!("{prefix}{inserted}|作\n\n尾").replace('\n', eol);
-                check_state(&result.states[0], &expected, &note);
-                check_state(&result.states[1], &note.replace('写', "写|"), &note);
+                result.expect_at(0, &expected, &note);
+                result.expect_at(1, &note.replace('写', "写|"), &note);
                 assert_eq!(result.states[0], result.states[2], "{note:?}");
             }
         }
@@ -740,16 +709,12 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
                 assert!(offset > 0.0, "粘贴处应已越过屏幕下沿");
             }
             let result = compare(name, &note, "1. ", &actions);
-            check_state(
-                &result.states[3],
+            result.expect_at(
+                3,
                 &format!("{prefix}1. \n   # 标题\n\n   {continued}|项\n2. 次\n3. 末"),
                 name,
             );
-            check_state(
-                result.states.last().unwrap(),
-                &format!("{prefix}1. \n   # 标题\n\n   {final_text}"),
-                name,
-            );
+            result.expect_final(&format!("{prefix}1. \n   # 标题\n\n   {final_text}"), name);
             // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
             assert!((result.view.scroll_y() - offset).abs() < 0.5);
         }
@@ -778,11 +743,7 @@ fn a_line_break_follow_is_independent_of_paint_before_backspace_or_undo() {
     ] {
         let note = "上文\n\n".repeat(22) + "最后一行";
         let replay = follow_before_returning(&note, "最后一行", input, back);
-        check_state(
-            replay.states.last().unwrap(),
-            &format!("{note}|"),
-            "返回行尾",
-        );
+        replay.expect_final(&format!("{note}|"), "返回行尾");
     }
 }
 
@@ -795,8 +756,7 @@ fn a_keyboard_move_after_menu_paste_keeps_the_paste_margin() {
         Clipboard("第一行\n第二行\n第三行\n第四行"),
         Key(ArrowUp),
     );
-    check_state(
-        replay.states.last().unwrap(),
+    replay.expect_final(
         &format!("{note}第一行\n第二行\n第三行|\n第四行"),
         "回到第三行",
     );
@@ -818,10 +778,7 @@ fn moving_back_from_a_new_table_row_keeps_the_origin_visible() {
 fn manual_scroll_after_input_wins_even_before_the_first_frame() {
     for delayed in [false, true] {
         let note = format!("{}起点", "前文\n\n".repeat(36));
-        let (mut app, dir) =
-            live_editing_doc("manual-scroll-before-frame", &note, "起点", |app| {
-                app.config.ui_animations = Some(false);
-            });
+        let (mut app, _dir) = open_case("manual-scroll-before-frame", &note, "起点", no_animation);
         app.preview.markdown.background_only = delayed;
         Key(Enter).apply(&mut app);
         let before = app.markdown_point();
@@ -837,7 +794,6 @@ fn manual_scroll_after_input_wins_even_before_the_first_frame() {
         assert_live_settled(&mut app);
         assert_eq!(with_caret(&app), format!("{note}\n\n新|"));
         assert!(app.preview.markdown.scroll() > 100.0);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -858,9 +814,9 @@ fn an_opening_fence_moved_down_by_enter_keeps_its_new_leading_row() {
                     "x",
                     &[Key(ArrowUp), Key(ArrowUp), Key(Enter), insert],
                 );
-                check_state(&replay.states[1], &format!("|{source}"), name);
-                check_state(&replay.states[2], &format!("{eol}|{source}"), name);
-                check_state(&replay.states[3], &format!("{eol}{word}|{source}"), name);
+                replay.expect_at(1, &format!("|{source}"), name);
+                replay.expect_at(2, &format!("{eol}|{source}"), name);
+                replay.expect_at(3, &format!("{eol}{word}|{source}"), name);
                 assert!(replay.view.tops()[0] > 0.0, "第一行可写，正文必须在下方");
             }
         }
