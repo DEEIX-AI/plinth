@@ -654,7 +654,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
         app.overlays.context_menu = None;
     }
 
-    // 主题选择器：搜索栏显示文本光标、可选项显示手形、菜单外显示箭头且不漏出底层设置控件。
+    // 主题选择器：搜索栏显示文本光标、可选项与菜单外显示默认箭头且不漏出底层设置控件。
     app.open_settings_page(Some(SettingsPage::Appearance));
     let theme_row = app
         .settings_layout()
@@ -684,7 +684,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
     app.on_mouse_move(search_pt.0, search_pt.1);
     assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Text);
     app.on_mouse_move(item_pt.0, item_pt.1);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     app.on_mouse_move(outside_pt.0, outside_pt.1);
     assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     app.on_mouse_move(search_pt.0, search_pt.1);
@@ -824,4 +824,153 @@ fn font_filter_popover_hit_parity_dismisses_outside_panel() {
         }
         y += 4.0;
     }
+}
+
+#[test]
+fn native_cursor_conventions_reserve_pointer_for_links() {
+    use crate::layout::AboutAction;
+    use winit::window::CursorIcon;
+
+    // 1. Settings chrome, switches, and About pill buttons stay Default; links use Pointer.
+    let mut settings_app = blank_app(false);
+    settings_app.open_settings_page(Some(SettingsPage::About));
+    paint(&mut settings_app);
+    assert_eq!(
+        settings_app.settings_cursor_icon(Some(SettingsPart::Close)),
+        CursorIcon::Default
+    );
+    assert_eq!(
+        settings_app.settings_cursor_icon(Some(SettingsPart::Page(SettingsPage::General))),
+        CursorIcon::Default
+    );
+    assert_eq!(
+        settings_app.settings_cursor_icon(Some(SettingsPart::Switch(Setting::AutoSave))),
+        CursorIcon::Default
+    );
+    for link in [
+        SettingsPart::Link(Setting::Website),
+        SettingsPart::About(AboutAction::Winc),
+        SettingsPart::About(AboutAction::Feedback),
+        SettingsPart::About(AboutAction::Privacy),
+        SettingsPart::About(AboutAction::License),
+    ] {
+        assert_eq!(
+            settings_app.settings_cursor_icon(Some(link)),
+            CursorIcon::Pointer,
+            "{link:?} should use Pointer"
+        );
+    }
+    for action in [
+        AboutAction::Contact,
+        AboutAction::Diagnostics,
+        AboutAction::Website,
+    ] {
+        assert_eq!(
+            settings_app.settings_cursor_icon(Some(SettingsPart::About(action))),
+            CursorIcon::Default,
+            "{action:?} should use Default"
+        );
+    }
+    // Check live mouse move over the rendered Winc row and Diagnostics button.
+    let about = settings_app.settings_layout().about_layout.unwrap();
+    let winc = about.winc_row;
+    settings_app.on_mouse_move(winc.x + winc.w * 0.5, winc.y + winc.h * 0.5);
+    assert_eq!(settings_app.pointer.cursor_icon, CursorIcon::Pointer);
+
+    // 2. Live preview: plain link is Text, cmd/ctrl+hover link is Pointer,
+    //    task checkbox is Default, block handle is Grab, and splitter is ColResize.
+    let dir = sample_folder("cursor-conventions");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(
+        &note,
+        "Visit [Plinth](https://plinthwrite.com)\n\n- [ ] Task item\n",
+    )
+    .unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    settle_markdown(&mut app, 4);
+
+    // Splitter uses ColResize.
+    let splitter = app.layout.splitter;
+    app.on_mouse_move(splitter.x + splitter.w * 0.5, splitter.y + splitter.h * 0.5);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::ColResize);
+
+    // Block handle uses Grab.
+    let handle = app
+        .preview
+        .markdown
+        .blocks
+        .hits
+        .first()
+        .expect("block handle hit")
+        .handle;
+    app.on_mouse_move(handle.x + handle.w * 0.5, handle.y + handle.h * 0.5);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Grab);
+
+    // Plain link vs command-hover link.
+    let link_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::Link(_)))
+        .map(|(r, _)| *r)
+        .expect("markdown link hit");
+    let link_pt = (
+        link_rect.x + link_rect.w * 0.5,
+        link_rect.y + link_rect.h * 0.5,
+    );
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    app.on_mouse_move(link_pt.0, link_pt.1);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        command_modifiers()
+    } else {
+        winit::keyboard::ModifiersState::CONTROL
+    };
+    app.on_mouse_move(link_pt.0, link_pt.1);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+
+    // Task checkbox (preview control) uses Default, not Pointer or Text.
+    let checkbox_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, hit)| {
+            matches!(
+                hit,
+                crate::app::hits::MarkdownHit::Task(_) | crate::app::hits::MarkdownHit::Control(_)
+            )
+        })
+        .map(|(r, _)| *r)
+        .expect("markdown task checkbox hit");
+    app.on_mouse_move(
+        checkbox_rect.x + checkbox_rect.w * 0.5,
+        checkbox_rect.y + checkbox_rect.h * 0.5,
+    );
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+
+    // 3. Invalid file-tree drop inside the tree pane uses NotAllowed.
+    app.set_sidebar(true);
+    paint(&mut app);
+    let tree = app.editor.workspace.as_ref().unwrap();
+    let note_row = tree
+        .rows()
+        .iter()
+        .position(|r| r.name == "note.md")
+        .expect("note.md row");
+    let note_y = app.layout.tree.y + (note_row as f32 + 0.5) * app.tree_row_height();
+    let note_x = app.layout.tree.x + 40.0;
+    app.on_mouse_move(note_x, note_y);
+    app.on_mouse_down(MouseButton::Left);
+    // Move past drag threshold while staying on the same file (parent is unchanged -> invalid target).
+    app.on_mouse_move(note_x + 12.0, note_y);
+    assert!(app.tree_dragging().is_some());
+    assert!(app.tree_dragging().unwrap().target.is_none());
+    assert!(app.layout.tree.contains(note_x + 12.0, note_y));
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::NotAllowed);
+    app.cancel_tree_drag();
 }

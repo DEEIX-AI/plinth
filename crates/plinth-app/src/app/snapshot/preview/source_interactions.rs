@@ -213,7 +213,7 @@ fn task_checkbox_click_toggles_inplace_and_preserves_selection() {
         .expect("task checkbox hit should be recorded");
     let c = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
     app.on_mouse_move(c.0, c.1);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     let doc = app.editor.active().unwrap();
