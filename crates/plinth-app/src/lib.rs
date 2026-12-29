@@ -277,6 +277,7 @@ fn open_initial_window(
     editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
 
     App::apply_preview_state(&mut editor, &state);
+    App::apply_markdown_default_view(&mut editor, &config, &state);
     let (problems, restored) =
         open_launch_targets(&mut editor, &args, &config, &state, backup_root.as_deref());
     for problem in problems {

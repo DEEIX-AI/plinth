@@ -252,8 +252,8 @@ base-embed-more = 其余 { $count } 项未展开
 
 ## 纯净写作模式（隐藏语法）与浮层编辑
 
-preview-syntax-hidden-on = 已切换为纯净写作模式（隐藏语法标记）
-preview-syntax-hidden-off = 已切换为即时预览模式（显示光标处语法）
+preview-syntax-hidden-on = 已隐藏 Markdown 语法标记
+preview-syntax-hidden-off = 已显示光标处 Markdown 语法标记
 popover-link-title = 编辑链接
 popover-link-text = 文字
 popover-link-url = 链接

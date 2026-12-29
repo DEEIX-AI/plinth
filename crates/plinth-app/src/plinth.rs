@@ -1525,6 +1525,7 @@ impl Plinth {
         app.restore_right_sidebar_state();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         App::apply_preview_state(&mut app.editor, &app.state);
+        App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
         app.store.state_path = template.state_path;
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;

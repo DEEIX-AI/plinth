@@ -61,7 +61,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         let cy = center(switcher).1;
         let managed = workspace.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
         let kind_icon = match crate::app::WorkspaceMenuIcon::for_path(root, managed) {
-            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Bookmark, p.accent),
+            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Notebook, p.accent),
             crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.accent),
             crate::app::WorkspaceMenuIcon::Local => (icons::UiIcon::Folder, p.text_muted),
         };

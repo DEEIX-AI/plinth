@@ -70,30 +70,31 @@ impl App {
         if more_rect.w <= 0.0 {
             return;
         }
-        self.overlays.menu_button = Some(MenuButton::DocMore);
-        self.open_context_menu(
+        self.open_button_menu(
+            MenuButton::DocMore,
             MenuTarget::DocumentMore,
             (more_rect.right(), more_rect.bottom() + 4.0),
         );
     }
 
     /// 构造右上角「⋮」更多操作下拉菜单。
+    ///
+    /// 仅保留当前文档的阅读版式、查找/结构/分栏与交付/路径操作；布局预设、窗口置顶与状态栏
+    /// 归入主菜单「视图」。侧栏底部设置入口不可见时动态追加「设置…」。
     pub(in crate::app) fn doc_more_menu_entries(
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
-        use crate::app::input::context_menu::{MenuCommand, MenuEntry, text_width_menu};
-        use plinth_config::LayoutPreset;
+        use crate::app::input::context_menu::{MenuCommand, MenuEntry};
 
         let doc = self.editor.active();
         let has_doc = doc.is_some();
+        let is_markdown =
+            doc.is_some_and(|d| d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown));
         let has_path = doc.and_then(|d| d.path.as_deref()).is_some();
         let editable = doc.is_some_and(|d| d.readonly_reason().is_none());
         let can_export = self.desktop_menu_state(Action::ExportPdf).enabled;
-        let presets = vec![
-            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Minimal), true),
-            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Document), true),
-            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Workbench), true),
-        ];
+        let can_export_image = self.desktop_menu_state(Action::ExportImage).enabled;
+        let can_export_last = self.desktop_menu_state(Action::ExportLastSettings).enabled;
         let export = vec![
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ExportMarkdown),
@@ -101,6 +102,16 @@ impl App {
             ),
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportHtml), can_export),
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportPdf), can_export),
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::ExportImage),
+                can_export_image,
+            ),
+            MenuEntry::Separator,
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::ExportLastSettings),
+                can_export_last,
+            ),
+            MenuEntry::Item(MenuCommand::DesktopAction(Action::OpenExportSettings), true),
         ];
         let mut items = Vec::new();
         if self.layout.app_menu_button.w <= 0.0
@@ -113,33 +124,18 @@ impl App {
             ));
             items.push(MenuEntry::Separator);
         }
-        items.push(MenuEntry::Submenu(
-            t!("menu-layout-preset-group").to_owned(),
-            None,
-            presets,
-        ));
-        if self.editor.panes.is_split() {
-            items.push(MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::Unsplit),
-                true,
-            ));
-        } else {
-            items.push(MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::SplitRight),
-                has_doc,
-            ));
-        }
-        items.push(MenuEntry::Separator);
         items.extend([
-            MenuEntry::Submenu(t!("menu-text-width").to_owned(), None, text_width_menu()),
+            MenuEntry::TextWidth(is_markdown),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownSourceMode),
                 self.desktop_menu_state(Action::MarkdownSourceMode).enabled,
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ToggleHideMarkdownSyntax),
-                self.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
-                    .enabled,
+                doc.is_some_and(|d| {
+                    d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                        && d.preview_mode() != plinth_editor::PreviewMode::Source
+                }),
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownFocusMode),
@@ -150,10 +146,6 @@ impl App {
                 self.desktop_menu_state(Action::MarkdownTypewriterMode)
                     .enabled,
             ),
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::AlwaysOnTop),
-                self.desktop_menu_state(Action::AlwaysOnTop).enabled,
-            ),
             MenuEntry::Separator,
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::Find),
@@ -163,7 +155,6 @@ impl App {
                 MenuCommand::DesktopAction(Action::ShowOutline),
                 has_doc && self.outline_view_available(),
             ),
-            MenuEntry::Item(MenuCommand::DesktopAction(Action::ToggleStatusBar), true),
         ]);
         if self.note_properties_available() {
             let mut prop_entries = self.property_menu(None);
@@ -175,15 +166,28 @@ impl App {
                 prop_entries,
             ));
         }
-        items.extend([
-            MenuEntry::Item(
+        if self.editor.panes.is_split() {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::Unsplit),
+                true,
+            ));
+        } else {
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::SplitRight),
+                has_doc,
+            ));
+        }
+        items.push(MenuEntry::Item(
+            MenuCommand::DesktopAction(Action::ToggleReadOnly),
+            self.desktop_menu_state(Action::ToggleReadOnly).enabled,
+        ));
+        if !self.window.standalone_doc {
+            items.push(MenuEntry::Item(
                 MenuCommand::OpenInStandaloneWindow,
-                !self.window.standalone_doc && has_path,
-            ),
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::ToggleReadOnly),
-                self.desktop_menu_state(Action::ToggleReadOnly).enabled,
-            ),
+                has_path,
+            ));
+        }
+        items.extend([
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-export-group").to_owned(),
@@ -195,11 +199,13 @@ impl App {
                 self.desktop_menu_state(Action::MarkdownCopy).enabled,
             ),
             MenuEntry::Item(MenuCommand::CopyPath, has_path),
-            MenuEntry::Separator,
-            MenuEntry::Item(MenuCommand::DesktopAction(Action::Settings), true),
         ]);
-        if self.window.standalone_doc {
-            items.retain(|e| !matches!(e, MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, _)));
+        if !self.sidebar_footer_present() {
+            items.push(MenuEntry::Separator);
+            items.push(MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::Settings),
+                true,
+            ));
         }
         items
     }

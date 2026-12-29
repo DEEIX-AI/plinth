@@ -384,6 +384,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&TreeMenuStyle::ALL, TreeMenuStyle::name),
                     "Sidebar context menu layout: note-first or file-explorer. 侧栏文件树右键菜单风格。",
                 ),
+                e(
+                    "treeDoubleClick",
+                    Some(TreeDoubleClick::StandaloneWindow.name()),
+                    enum_names(&TreeDoubleClick::ALL, TreeDoubleClick::name),
+                    "Where a note opens when double-clicked in the sidebar: standalone-window or current-window. 侧栏双击文件打开位置。",
+                ),
                 b(
                     "menuButton",
                     true,
@@ -1118,6 +1124,12 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     Some(TextWidth::Standard.name()),
                     enum_names(&TextWidth::ALL, TextWidth::name),
                     "Markdown reading/editing column width preset: narrow, standard, wide, or full. 正文栏宽预设（窄/标准/宽/全宽）。",
+                ),
+                e(
+                    "defaultView",
+                    Some(MarkdownDefaultView::Rich.name()),
+                    enum_names(&MarkdownDefaultView::ALL, MarkdownDefaultView::name),
+                    "Default initial view for Markdown notes: rich or source. Markdown 默认写作视图（富文本/源码）。",
                 ),
             ],
         ),

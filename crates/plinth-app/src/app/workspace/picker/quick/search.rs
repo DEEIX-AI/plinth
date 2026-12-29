@@ -188,7 +188,7 @@ impl Search {
     }
 
     fn actions(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
-        for setting in Setting::all(app.settings_modules()) {
+        for setting in Setting::searchable(app.settings_modules()) {
             #[cfg(feature = "experimental-modules")]
             if setting.is_sync_form_input() {
                 continue;

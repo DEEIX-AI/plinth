@@ -54,6 +54,7 @@ impl App {
                         && self.markdown_writing()
                         && self.markdown_link_at_caret().is_some()
                 }
+                ToggleHideMarkdownSyntax => self.focus == Focus::Editor && self.markdown_live(),
                 action if action.markdown_only() => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }
@@ -163,6 +164,15 @@ impl App {
             ToggleSidebar => self.panels.sidebar.visible,
             ToggleRightSidebar => {
                 self.panels.right_sidebar.visible || self.panels.right_sidebar.peek
+            }
+            LayoutPresetMinimal => {
+                self.effective_layout_preset() == plinth_config::LayoutPreset::Minimal
+            }
+            LayoutPresetDocument => {
+                self.effective_layout_preset() == plinth_config::LayoutPreset::Document
+            }
+            LayoutPresetWorkbench => {
+                self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
             }
             ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
             ShowOutline => self.panels.outline.pinned && self.outline_view_available(),

@@ -153,19 +153,23 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
     if kind == Some(EntryKind::File) {
         menu.extend([
             Item(OpenInNewTab, true),
+            Item(TreeOpenSplitRight, true),
+            Item(TreeOpenSplitDown, true),
             Item(OpenInNewWindow, true),
             Separator,
         ]);
     } else if kind == Some(EntryKind::Dir) {
         menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
-    menu.extend([
-        Item(NewFile, true),
-        Item(NewFromTemplate, true),
-        Item(NewBase, true),
-        Item(NewFolder, true),
-        Separator,
-    ]);
+    if kind != Some(EntryKind::File) {
+        menu.extend([
+            Item(NewFile, true),
+            Item(NewFromTemplate, true),
+            Item(NewBase, true),
+            Item(NewFolder, true),
+            Separator,
+        ]);
+    }
     menu.push(Item(Reveal, true));
     menu.push(Item(OpenInTerminal, true));
     if kind != Some(EntryKind::File) {
@@ -321,32 +325,41 @@ pub struct EditorMenuState {
     pub editable: bool,
     /// 光标所在行是否已加书签。
     pub bookmarked: bool,
+    /// 当前文档是否为 Markdown（写作源码模式隐藏代码引用，剪贴板操作置顶）。
+    pub is_markdown: bool,
 }
 
-/// 返回编辑区菜单的菜单项：转到定义、查找引用，添加/删除书签、列出书签，格式化（有选区时多一项
-/// 「格式化选中部分」）、修复问题，最后是剪切、复制、粘贴。
+/// 返回编辑区菜单的菜单项：剪贴板与全选置顶；Markdown 源码模式省略代码引用并将书签收至末尾。
 ///
-/// 没有选区时剪切、复制作用于光标所在的整行，与 `⌘X`、`⌘C` 相同；只读的文件不能格式化、
-/// 剪切、粘贴。格式化和修复总是可以点击，无法执行时点击后说明原因。「粘贴」不检查剪贴板里
-/// 有没有文字：弹出菜单不应读取其他应用复制的内容。
+/// 没有选区时剪切、复制作用于光标所在的整行，与 `⌘X`、`⌘C` 相同；只读的文件不能剪切、粘贴。
+/// 「粘贴」不检查剪贴板里有没有文字：弹出菜单不应读取其他应用复制的内容。
 pub fn editor_menu(state: EditorMenuState) -> Vec<MenuEntry> {
     let EditorMenuState {
         editable,
         bookmarked,
+        is_markdown,
     } = state;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    vec![
-        Item(AddBookmark, !bookmarked),
-        Item(RemoveBookmark, bookmarked),
-        Item(ListBookmarks, true),
-        Separator,
+    let mut menu = vec![
         Item(Cut, editable),
         Item(Copy, true),
         Item(Paste, editable),
-        Item(CopyReference, true),
-    ]
+        Item(PastePlain, editable),
+    ];
+    if !is_markdown {
+        menu.push(Item(CopyReference, true));
+    }
+    menu.extend([
+        Separator,
+        Item(SelectAll, true),
+        Separator,
+        Item(AddBookmark, !bookmarked),
+        Item(RemoveBookmark, bookmarked),
+        Item(ListBookmarks, true),
+    ]);
+    menu
 }
 
 /// 终端命令块右键菜单能力。
@@ -502,6 +515,10 @@ pub fn letter_spacing_menu() -> Vec<MenuEntry> {
 }
 
 /// 返回与设置页「外观 › 内容宽度」一致的四档正文宽度菜单项（窄 / 标准 / 宽 / 全宽）。
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "kept for menu command coverage tests")
+)]
 pub fn text_width_menu() -> Vec<MenuEntry> {
     plinth_config::TextWidth::ALL
         .into_iter()

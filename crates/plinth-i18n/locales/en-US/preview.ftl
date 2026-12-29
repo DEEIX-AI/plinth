@@ -252,8 +252,8 @@ base-embed-more = +{ $count } more notes
 
 ## Syntax-hidden writing mode & popovers
 
-preview-syntax-hidden-on = Pure writing mode: Markdown syntax hidden
-preview-syntax-hidden-off = Live preview mode: show syntax at cursor
+preview-syntax-hidden-on = Markdown syntax hidden
+preview-syntax-hidden-off = Showing Markdown syntax at cursor
 popover-link-title = Edit Link
 popover-link-text = Text
 popover-link-url = URL

@@ -99,6 +99,8 @@ pub struct Config {
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
     pub ui_tree_menu_style: Option<TreeMenuStyle>,
+    /// 写作工作区侧栏双击文件时的打开位置，默认为 [`TreeDoubleClick::StandaloneWindow`]。
+    pub ui_tree_double_click: Option<TreeDoubleClick>,
     /// 自定义界面强调色（十六进制 `#RRGGBB`）；未设置时跟随当前主题强调色。
     pub ui_accent_color: Option<String>,
     /// 旧版侧栏贴边预览开关。仅保留读写兼容性，不影响当前侧栏交互。
@@ -223,6 +225,8 @@ pub struct Config {
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
+    /// Markdown 文档新建或打开时的默认写作视图，默认为 [`MarkdownDefaultView::Rich`]。
+    pub markdown_default_view: Option<MarkdownDefaultView>,
     /// Markdown 正文字体；未设置时跟随主题默认字体。
     pub markdown_body_font: Option<String>,
     /// Markdown 标题字体；未设置时跟随主题或正文字体。

@@ -44,8 +44,8 @@ pub(crate) use default_app::preferred_uti_for_extension;
 pub use default_app::{default_markdown_status, set_default_markdown_app};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
 pub use dialogs::{
-    AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, Panel, alert, key_equivalent,
-    popup_menu, show_panel,
+    AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, MenuSegmented, Panel, alert,
+    key_equivalent, popup_menu, show_panel,
 };
 pub use display_link::DisplayLink;
 #[cfg_attr(

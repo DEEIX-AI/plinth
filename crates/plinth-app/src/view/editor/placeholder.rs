@@ -207,10 +207,17 @@ pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
 
         match icon {
             Icon::Open => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, editor),
-            Icon::OpenFile => icons::files(frame, (cx, cy), 1.0, color, editor),
+            Icon::OpenFile => icons::ui(
+                frame,
+                icons::UiIcon::FileText,
+                (cx, cy),
+                15.0,
+                color,
+                editor,
+            ),
             Icon::New => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, editor),
             Icon::Find => icons::search(frame, (cx, cy), 1.0, color, editor),
-            Icon::Quick => icons::files(frame, (cx, cy), 1.0, color, editor),
+            Icon::Quick => icons::search(frame, (cx, cy), 1.0, color, editor),
             Icon::Sidebar => icons::sidebar(frame, (cx, cy), true, color, editor),
             Icon::Settings => icons::gear(frame, (cx, cy), color, editor),
         }

@@ -26,6 +26,9 @@ impl App {
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
+        let already_open = self
+            .open_document(&plinth_editor::canonical_path(path))
+            .is_some();
         self.open_path_then(path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
@@ -43,9 +46,11 @@ impl App {
             }
             match doc.preview_kind() {
                 Some(PreviewKind::Markdown) => {
-                    let preferred = app.preferred_markdown_mode();
-                    if doc.preview_mode() != preferred {
-                        app.set_preview_mode(preferred);
+                    if !already_open {
+                        let preferred = app.preferred_markdown_mode();
+                        if doc.preview_mode() != preferred {
+                            app.set_preview_mode(preferred);
+                        }
                     }
                 }
                 Some(

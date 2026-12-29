@@ -7,7 +7,7 @@ use super::*;
 
 /// 菜单中一项需要的数据，由 `Prepared` 持有，弹出菜单时借给系统菜单。
 #[cfg(target_os = "macos")]
-struct Prepared {
+pub(in crate::app) struct Prepared {
     label: MenuLabel,
     /// 快捷键的按键字符和修饰键位。
     key: (String, usize),
@@ -20,8 +20,10 @@ struct Prepared {
     checked: bool,
     /// 按住 `⌥` 时代替前一项（[`MenuEntry::Alternate`]）。
     alternate: bool,
-    tag: isize,
-    children: Vec<Option<Prepared>>,
+    pub(in crate::app) tag: isize,
+    /// 嵌入该行的原生分段控件（标签列表与当前选中下标）。
+    pub(in crate::app) segmented: Option<(Vec<&'static str>, usize)>,
+    pub(in crate::app) children: Vec<Option<Prepared>>,
 }
 
 #[cfg(target_os = "macos")]
@@ -43,6 +45,12 @@ impl Prepared {
             checked: self.checked,
             alternate: self.alternate,
             tag: self.tag,
+            segmented: self.segmented.as_ref().map(|(labels, selected)| {
+                crate::macos::MenuSegmented {
+                    labels,
+                    selected: *selected,
+                }
+            }),
             submenu: self
                 .children
                 .iter()
@@ -674,19 +682,27 @@ impl App {
                 let mut menu = editor_menu(EditorMenuState {
                     editable,
                     bookmarked,
+                    is_markdown,
                 });
-                self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-copy-as-group").into(),
-                        None,
-                        vec![
-                            MenuEntry::Item(MenuCommand::CopyRichText, true),
-                            MenuEntry::Item(MenuCommand::CopyPlainText, true),
-                            MenuEntry::Item(MenuCommand::CopyHtml, true),
-                        ],
-                    ));
+                    let insert_at = menu
+                        .iter()
+                        .position(|e| matches!(e, MenuEntry::Item(MenuCommand::PastePlain, _)))
+                        .map_or(menu.len(), |i| i + 1);
+                    menu.insert(
+                        insert_at,
+                        MenuEntry::Submenu(
+                            t!("menu-copy-as-group").into(),
+                            None,
+                            vec![
+                                MenuEntry::Item(MenuCommand::CopyRichText, true),
+                                MenuEntry::Item(MenuCommand::CopyPlainText, true),
+                                MenuEntry::Item(MenuCommand::CopyHtml, true),
+                            ],
+                        ),
+                    );
                 }
+                self.prepend_spell_entries(editable, &mut menu);
                 menu
             }
             MenuTarget::NoteProperty(menu) => {
@@ -1167,7 +1183,12 @@ impl App {
                 right_aligned,
                 min_width: f64::from(min_width) * zoom,
             };
-            let picked = crate::macos::popup_menu(&window, &items, place);
+            let picked = crate::macos::popup_menu(&window, &items, place, |seg_idx| {
+                if let Some(&width) = plinth_config::TextWidth::ALL.get(seg_idx) {
+                    self.set_markdown_text_width(width);
+                    self.paint_now();
+                }
+            });
             if !picked {
                 // 系统菜单被取消（Esc 或点击菜单外）时不会派发 `MenuCommand`，立即清理状态并刷新悬停。
                 self.overlays.context_menu = None;
@@ -1183,7 +1204,7 @@ impl App {
     /// 菜单项按显示顺序从 1 起编号，和 [`MenuEntry::command_at`] 数的一样。
     /// `numbered` 是已经编到的号。
     #[cfg(target_os = "macos")]
-    fn prepare_menu(
+    pub(in crate::app) fn prepare_menu(
         &mut self,
         entries: &[MenuEntry],
         context: Context,
@@ -1222,6 +1243,7 @@ impl App {
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
                         alternate: matches!(entry, MenuEntry::Alternate(..)),
+                        segmented: None,
                         children: Vec::new(),
                     })
                 }
@@ -1241,6 +1263,7 @@ impl App {
                         checked: false,
                         alternate: false,
                         tag: 0,
+                        segmented: None,
                         children: self.prepare_menu(items, context, false, numbered),
                     })
                 }
@@ -1254,6 +1277,7 @@ impl App {
                     checked: false,
                     alternate: false,
                     tag: 0,
+                    segmented: None,
                     children: Vec::new(),
                 }),
                 MenuEntry::More { label, items, .. } => Some(Prepared {
@@ -1266,8 +1290,31 @@ impl App {
                     checked: false,
                     alternate: false,
                     tag: 0,
+                    segmented: None,
                     children: self.prepare_menu(items, context, false, numbered),
                 }),
+                MenuEntry::TextWidth(enabled) => {
+                    let labels: Vec<&'static str> = crate::layout::Setting::ContentWidth
+                        .segmented_labels()
+                        .unwrap_or(&[])
+                        .iter()
+                        .map(|f| f())
+                        .collect();
+                    let selected = self.segmented_index(crate::layout::Setting::ContentWidth);
+                    Some(Prepared {
+                        label: MenuLabel::plain(t!("menu-text-width")),
+                        key: Default::default(),
+                        icon: None,
+                        sf_symbol: None,
+                        icon_size: MENU_ICON,
+                        enabled: *enabled,
+                        checked: false,
+                        alternate: false,
+                        tag: 0,
+                        segmented: Some((labels, selected)),
+                        children: Vec::new(),
+                    })
+                }
                 MenuEntry::Separator => None,
             })
             .collect()
@@ -1291,7 +1338,7 @@ impl App {
             MenuIcon::Workspace { kind, .. } => icons::with_emphasized(true, || match kind {
                 WorkspaceMenuIcon::Builtin => icons::ui(
                     frame,
-                    crate::icons::UiIcon::Bookmark,
+                    crate::icons::UiIcon::Notebook,
                     (x + 7.5, y + 7.0),
                     14.0,
                     self.palette.accent,

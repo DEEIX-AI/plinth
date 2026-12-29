@@ -30,7 +30,7 @@ fn wheel(app: &mut App) {
 
 #[test]
 fn general_open_paint_and_input_skip_workspace_list() {
-    let mut app = settings_window(750.);
+    let mut app = settings_window(520.);
     paint_once(&mut app);
     let body = app.settings_layout().body;
     for i in 0..20 {

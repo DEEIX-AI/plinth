@@ -36,6 +36,8 @@ pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
     PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
+#[cfg(all(test, target_os = "macos"))]
+pub(in crate::app) use present::Prepared;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 168.0;
 
@@ -303,7 +305,11 @@ pub enum MenuCommand {
     LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
-    /// 右上角更多菜单「正文宽度」子菜单项，与设置页「内容宽度」四档一致。
+    /// 右上角更多菜单「正文宽度」命令项，与设置页「内容宽度」四档一致（macOS 原生菜单与 CPUI 均改为内联分段控件）。
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "kept for MenuEntry::offers and command tests")
+    )]
     TextWidth(plinth_config::TextWidth),
     /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
     ContentWidthFull,
@@ -433,10 +439,9 @@ pub enum MenuCommand {
     ToggleFullscreen,
     /// 在默认收起侧栏的单文件窗口中打开文件。
     OpenInStandaloneWindow,
-    /// 一键应用界面布局预设。
-    LayoutPreset(plinth_config::LayoutPreset),
     /// 在右侧分栏中打开笔记。
     TreeOpenSplitRight,
+    TreeOpenSplitDown,
     /// 拷贝笔记 `[[标题]]` 双链。
     TreeCopyNoteLink,
     /// Pin (`true`) or unpin (`false`) a note in the file tree and flat list.
@@ -785,13 +790,9 @@ impl MenuCommand {
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
-            MenuCommand::LayoutPreset(preset) => match preset {
-                plinth_config::LayoutPreset::Minimal => t!("menu-layout-preset-minimal"),
-                plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
-                plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
-            },
             MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
+            MenuCommand::TreeOpenSplitDown => t!("menu-tree-open-split-down"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
             MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),
             MenuCommand::TreePinNote(false) => t!("menu-tree-unpin-note"),
@@ -1157,6 +1158,8 @@ pub enum MenuEntry {
     Alternate(MenuCommand, bool),
     /// 分隔线。
     Separator,
+    /// 内嵌四档正文宽度分段胶囊（布尔值表示是否可用；原生菜单与 CPUI 均就地切换）。
+    TextWidth(bool),
     /// 子菜单，参数为标题、可选语义锚点图标和子项。
     Submenu(
         String,
@@ -1187,7 +1190,7 @@ impl MenuEntry {
                             return Some(command);
                         }
                     }
-                    MenuEntry::Separator | MenuEntry::Heading(_) => {}
+                    MenuEntry::Separator | MenuEntry::Heading(_) | MenuEntry::TextWidth(_) => {}
                 }
             }
             None
@@ -1203,6 +1206,9 @@ impl MenuEntry {
             }
             MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
                 MenuEntry::offers(items, command)
+            }
+            MenuEntry::TextWidth(enabled) => {
+                *enabled && matches!(command, MenuCommand::TextWidth(_))
             }
             MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })

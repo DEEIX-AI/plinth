@@ -502,7 +502,6 @@ impl App {
             },
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
                 MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
@@ -788,6 +787,10 @@ impl App {
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
             MenuCommand::Paste => self.paste(),
+            MenuCommand::PastePlain => self.paste_plain(),
+            MenuCommand::SelectAll => {
+                self.run_action(crate::keymap::Action::SelectAll);
+            }
             MenuCommand::AddBookmark => self.set_bookmark(true),
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),

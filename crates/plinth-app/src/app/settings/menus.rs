@@ -245,7 +245,12 @@ impl App {
                     t!("settings-motion-summary-custom")
                 }
             }
-            Setting::AdvancedSettings => "",
+            Setting::AdvancedSettings | Setting::SourceDiffSettings => "",
+            Setting::TemplateSettings => self
+                .config
+                .templates_folder
+                .as_deref()
+                .unwrap_or("templates"),
             Setting::ImageLocation => {
                 let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();

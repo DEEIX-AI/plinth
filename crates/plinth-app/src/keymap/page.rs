@@ -91,8 +91,15 @@ pub fn row_matches(row: &Row, query: &str, os: Os, recorded: bool) -> bool {
         });
     }
     let lower = query.to_lowercase();
+    let menu_title = crate::app::desktop_menu::spec::action_title(row.action);
     if row.action.title().to_lowercase().contains(&lower)
         || row.action.english().to_lowercase().contains(&lower)
+        || menu_title.to_lowercase().contains(&lower)
+        || row
+            .action
+            .search_aliases()
+            .iter()
+            .any(|alias| alias.to_lowercase().contains(&lower))
     {
         return true;
     }

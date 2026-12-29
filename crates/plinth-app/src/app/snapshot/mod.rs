@@ -377,7 +377,8 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
                     flatten(items, out)
                 }
                 crate::app::input::context_menu::MenuEntry::Separator
-                | crate::app::input::context_menu::MenuEntry::Heading(_) => {}
+                | crate::app::input::context_menu::MenuEntry::Heading(_)
+                | crate::app::input::context_menu::MenuEntry::TextWidth(_) => {}
             }
         }
     }
@@ -549,7 +550,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
         SettingsPart::NavToggle(page) => {
             let r = layout.pages.iter().find(|(p, _)| *p == page).unwrap().1;
-            Rect::new(r.x, r.y, 22.0, r.h)
+            Rect::new(r.right() - 22.0, r.y, 22.0, r.h)
         }
         SettingsPart::Result(setting) => {
             let row = layout.row(setting).unwrap().row;

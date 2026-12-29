@@ -75,8 +75,10 @@ pub(in crate::app) fn action_rank(
     query: &mut plinth_editor::QuickQuery,
     action: Action,
 ) -> Option<plinth_editor::MatchRank> {
-    [action.title(), action.english()]
+    let menu_title = crate::app::desktop_menu::spec::action_title(action);
+    [action.title(), action.english(), menu_title]
         .into_iter()
+        .chain(action.search_aliases().iter().copied())
         .filter_map(|name| query.score(name))
         .min()
 }

@@ -1,6 +1,7 @@
 //! Desktop-only settings metadata labels, descriptions, controls, and parent-page links.
 
-use super::{DesktopSetting, Setting, SettingControl};
+use super::super::DesktopSetting;
+use super::{Setting, SettingControl};
 use plinth_i18n::t;
 
 pub(super) fn label(setting: DesktopSetting) -> &'static str {
@@ -11,6 +12,7 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::SyncNow => t!("settings-sync-now"),
         DesktopSetting::SyncProfilesFile => t!("settings-sync-profiles-file"),
         DesktopSetting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
+        DesktopSetting::RecoveryCopies => t!("settings-recovery-copies"),
         DesktopSetting::FileRecoveryFolder => t!("settings-file-recovery-folder"),
         DesktopSetting::SyncRecoveryFolder => t!("settings-sync-recovery-folder"),
         DesktopSetting::CleanRecoveryCopies => t!("settings-clean-recovery"),
@@ -20,6 +22,7 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::TestImageUpload => t!("settings-image-upload-test"),
         DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
         DesktopSetting::ThemesDirectory => t!("settings-themes-directory"),
+        DesktopSetting::ThemeFiles => t!("settings-theme-files-entry"),
         DesktopSetting::ThemeBuilder => t!("settings-theme-builder"),
         DesktopSetting::ExportTheme => t!("settings-theme-export"),
         DesktopSetting::ResetTheme => t!("settings-theme-defaults"),
@@ -41,6 +44,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::TestImageUpload => Some(t!("settings-image-upload-test-desc")),
         DesktopSetting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
         DesktopSetting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
+        DesktopSetting::RecoveryCopies => Some(t!("settings-recovery-copies-desc")),
         DesktopSetting::FileRecoveryFolder => Some(t!("settings-file-recovery-folder-desc")),
         DesktopSetting::SyncRecoveryFolder => Some(t!("settings-sync-recovery-folder-desc")),
         DesktopSetting::CleanRecoveryCopies => Some(t!("settings-clean-recovery-desc")),
@@ -49,6 +53,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::ExportTheme => Some(t!("settings-theme-export-desc")),
         DesktopSetting::InstallTheme => Some(t!("settings-theme-import-desc")),
         DesktopSetting::ResetTheme => Some(t!("settings-theme-defaults-desc")),
+        DesktopSetting::ThemeFiles => Some(t!("settings-theme-files-entry-desc")),
         DesktopSetting::ThemesDirectory => None,
     }
 }
@@ -56,6 +61,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
 pub(super) fn control(setting: DesktopSetting) -> SettingControl {
     match setting {
         DesktopSetting::ImageUpload => SettingControl::Switch,
+        DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles => SettingControl::Choice,
         DesktopSetting::ImageUploadPort => SettingControl::Text,
         DesktopSetting::TestImageUpload => SettingControl::Button,
         DesktopSetting::ExportPandocPath => SettingControl::Text,
@@ -84,6 +90,18 @@ pub(super) fn detail_parent(setting: Setting) -> Option<Setting> {
         | Setting::DeveloperMode
         | Setting::MarkdownLayoutGuides
         | Setting::OpenLogsDirectory => Some(Setting::AdvancedSettings),
+        Setting::Desktop(
+            DesktopSetting::FileRecoveryFolder
+            | DesktopSetting::SyncRecoveryFolder
+            | DesktopSetting::CleanRecoveryCopies,
+        ) => Some(Setting::Desktop(DesktopSetting::RecoveryCopies)),
+        Setting::Desktop(
+            DesktopSetting::ThemeBuilder
+            | DesktopSetting::InstallTheme
+            | DesktopSetting::ExportTheme
+            | DesktopSetting::ThemesDirectory
+            | DesktopSetting::ResetTheme,
+        ) => Some(Setting::Desktop(DesktopSetting::ThemeFiles)),
         _ => None,
     }
 }

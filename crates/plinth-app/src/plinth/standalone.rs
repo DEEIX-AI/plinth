@@ -160,6 +160,7 @@ impl Plinth {
         app.init_standalone_doc();
         app.editor.diff_unified = app.config.diff_inline == Some(true);
         App::apply_preview_state(&mut app.editor, &app.state);
+        App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
         // 第一个独立文档优先使用自己的位置，不能被工作区的层叠偏移覆盖。
         // 已有独立文档时仍错开窗口，避免看起来只打开了一篇。
         let previous = self

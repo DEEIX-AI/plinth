@@ -212,7 +212,7 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
         _ => {
             let icon = match glyph {
                 FileGlyph::Code => UiIcon::FileCode,
-                FileGlyph::Data => UiIcon::LayoutList,
+                FileGlyph::Data => UiIcon::Brackets,
                 FileGlyph::Shell => UiIcon::Terminal,
                 FileGlyph::Image => UiIcon::Image,
                 FileGlyph::Archive => UiIcon::FileZip,
@@ -222,7 +222,7 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
                 FileGlyph::Binary => UiIcon::Binary,
                 FileGlyph::Lock => UiIcon::Lock,
                 FileGlyph::Json => UiIcon::Braces,
-                FileGlyph::Config => UiIcon::Settings,
+                FileGlyph::Config => UiIcon::FileSliders,
                 FileGlyph::Docker => UiIcon::Box,
                 FileGlyph::Git => UiIcon::GitBranch,
                 FileGlyph::License => UiIcon::Certificate,

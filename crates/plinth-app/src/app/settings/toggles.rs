@@ -458,14 +458,16 @@ impl App {
             setting if self.workspace_controls_attachment(setting) => true,
             Setting::ImageBase(_) => self.restoring_image_location(),
             Setting::ImageWorkspaceOverride => self.workspace_config_root().is_none(),
-            Setting::FilesRespectGitignore
-            | Setting::FilesFilterMode
+            Setting::FilesRespectGitignore => {
+                self.config.files_visibility == Some(plinth_config::FileTreeVisibility::All)
+            }
+            Setting::FilesFilterMode
             | Setting::FilesShowNotes
             | Setting::FilesShowAttachments
             | Setting::FilesShowConfig
             | Setting::FilesShowCode
             | Setting::FilesCustomFormats => {
-                self.config.files_visibility == Some(plinth_config::FileTreeVisibility::All)
+                self.config.files_visibility != Some(plinth_config::FileTreeVisibility::Custom)
             }
             Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
             Setting::Motion(_) => !self.animations_on(),
@@ -481,6 +483,10 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            Setting::MarkdownTypewriterSyncFocus => !self.switch_on(Setting::MarkdownTypewriter),
+            Setting::SpellAutoCorrect | Setting::SpellCheckDictionary => {
+                !self.switch_on(Setting::SpellCheck)
+            }
             Setting::WordCountUnit | Setting::StatusBarReadTime | Setting::StatusBarAutoFade => {
                 !setting.visible_in_status_mode(self.status_bar_mode())
             }

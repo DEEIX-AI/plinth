@@ -6,8 +6,6 @@ use plinth_i18n::t;
 use super::{Setting, SettingControl};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::DesktopSetting;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl Setting {
@@ -41,8 +39,10 @@ impl Setting {
             Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
+            Setting::TreeDoubleClick => t!("settings-tree-double-click"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::MarkdownHideSyntax => t!("settings-markdown-hide-syntax"),
+            Setting::MarkdownDefaultView => t!("settings-markdown-default-view"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
@@ -95,6 +95,8 @@ impl Setting {
             Setting::StatusBarSettings => t!("settings-status-bar-entry"),
             Setting::MotionSettings => t!("settings-motion-entry"),
             Setting::AdvancedSettings => t!("settings-advanced-entry"),
+            Setting::SourceDiffSettings => t!("settings-source-diff-entry"),
+            Setting::TemplateSettings => t!("settings-templates-entry"),
             Setting::ThemeStudio => t!("settings-theme-studio"),
             Setting::QuickFont(slot) if slot.cjk() => t!("settings-font-cjk"),
             Setting::QuickFont(_) => t!("settings-font-western"),
@@ -297,6 +299,7 @@ impl Setting {
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::MarkdownHideSyntax => Some(t!("settings-markdown-hide-syntax-desc")),
+            Setting::MarkdownDefaultView => Some(t!("settings-markdown-default-view-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownAutoPair => Some(t!("settings-markdown-auto-pair-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
@@ -349,6 +352,7 @@ impl Setting {
             Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
+            Setting::TreeDoubleClick => Some(t!("settings-tree-double-click-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
@@ -513,6 +517,8 @@ impl Setting {
             Setting::StatusBarSettings => Some(t!("settings-status-bar-entry-desc")),
             Setting::MotionSettings => Some(t!("settings-motion-entry-desc")),
             Setting::AdvancedSettings => Some(t!("settings-advanced-entry-desc")),
+            Setting::SourceDiffSettings => Some(t!("settings-source-diff-entry-desc")),
+            Setting::TemplateSettings => Some(t!("settings-templates-entry-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -597,9 +603,11 @@ impl Setting {
             | Setting::FilesVisibility
             | Setting::FilesFilterMode
             | Setting::TreeMenuStyle
+            | Setting::TreeDoubleClick
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
             | Setting::MarkdownLinkClick
+            | Setting::MarkdownDefaultView
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign
@@ -743,6 +751,8 @@ impl Setting {
             | Setting::StatusBarSettings
             | Setting::MotionSettings
             | Setting::AdvancedSettings
+            | Setting::SourceDiffSettings
+            | Setting::TemplateSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
             | Setting::FileIconThemes
@@ -965,11 +975,10 @@ impl Setting {
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
-        self.opens_image_subpage()
-            || matches!(
-                self,
-                Self::StatusBarSettings | Self::MotionSettings | Self::AdvancedSettings
-            )
+        super::pages::detail_subpage_roots()
+            .iter()
+            .any(|&(entry, _)| entry == self)
+            && !matches!(self, Self::ExportPresetsManager | Self::SyncProfileForm)
     }
 
     pub(crate) fn detail_parent(self) -> Option<Self> {
@@ -987,6 +996,16 @@ impl Setting {
             | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
             Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
             Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
+            Self::EditorSize
+            | Self::TabWidth
+            | Self::LineNumbers
+            | Self::WordWrap
+            | Self::DiffInline
+            | Self::MarkdownShortcuts => Some(Self::SourceDiffSettings),
+            Self::TemplatesFolder
+            | Self::TemplateDateFormat
+            | Self::TemplateTimeFormat
+            | Self::OpenTemplatesFolder => Some(Self::TemplateSettings),
             _ => None,
         }
     }

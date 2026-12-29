@@ -852,9 +852,28 @@ fn measure(
                     frame.measure(FontKind::Ui, size, query) + pre
                 }
             }
+            PopupRow::TextWidth(_) => {
+                let title_w = frame.measure(FontKind::Ui, size, plinth_i18n::t!("menu-text-width"));
+                let labels = crate::layout::Setting::ContentWidth
+                    .segmented_labels()
+                    .unwrap_or(&[]);
+                let medium = Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(500),
+                };
+                let segs_w: f32 = labels
+                    .iter()
+                    .map(|l| frame.measure_faux(FontKind::Ui, medium, small, l()) + 14.0)
+                    .sum::<f32>()
+                    + labels.len().saturating_sub(1) as f32 * 2.0
+                    + 4.0;
+                title_w + 14.0 + segs_w
+            }
         };
         w = w.max(lead + text + right_pad);
     }
+    let has_text_width = rows.iter().any(|r| matches!(r, PopupRow::TextWidth(_)));
     let (min_w, max_w) = if search.is_some() {
         WIDTH
     } else if workspace {
@@ -864,6 +883,8 @@ fn measure(
             216.0
         };
         (168.0, cap)
+    } else if has_text_width {
+        (136.0, 368.0)
     } else {
         (136.0, 260.0)
     };
@@ -917,6 +938,7 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
         PopupRow::Separator => SEPARATOR,
         PopupRow::Heading(_) => 20.0,
         PopupRow::Query(_) => 30.0,
+        PopupRow::TextWidth(_) => 32.0,
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => row_base,
     }
@@ -983,233 +1005,228 @@ fn draw_level(
         app.motion.popup_pill.set(pill);
     }
 
-    let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
-        .build(|i| {
-            let row = &level.rows[i];
-            let row_h = level.row_rects[i].h;
-            let (title, detail, subtitle, icon, checked, enabled, destructive, key, submenu, tag) =
-                match row {
-                    PopupRow::Heading(label) => {
-                        return ui::hstack()
-                            .w_full()
-                            .h(row_h)
-                            .flex_shrink(0.0)
-                            .pl(WORKSPACE_INSET)
-                            .items_center()
-                            .child(
-                                ui::text(label.as_str())
-                                    .text_size(small)
-                                    .color(p.text_muted)
-                                    .faux(Faux {
-                                        bold: false,
-                                        italic: false,
-                                        weight: Some(500),
-                                    })
-                                    .flex_shrink(0.0),
-                            );
-                    }
-                    PopupRow::Separator => {
-                        return ui::box_()
-                            .w_full()
-                            .h(row_h)
-                            .flex_shrink(0.0)
-                            .px(ROW_INSET + 6.0)
-                            .justify_center()
-                            .child(ui::divider(p.separator));
-                    }
-                    PopupRow::Query(query) => {
-                        return build_level_query_row(
-                            app,
-                            query,
-                            search,
-                            (check_col + icons, row_h, size),
-                        );
-                    }
-                    other => {
-                        let parts = resolve_level_item(other, workspace);
-                        (
-                            parts.title,
-                            parts.detail,
-                            parts.subtitle,
-                            parts.icon,
-                            parts.checked,
-                            parts.enabled,
-                            parts.destructive,
-                            parts.key,
-                            parts.submenu,
-                            parts.tag,
-                        )
-                    }
-                };
-
-            let delete = theme_delete_hit(app, row);
-            let remove_idx = if workspace && !checked {
-                tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
-                    Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
-                    _ => None,
-                })
-            } else {
-                None
-            };
-
-            let hovered = level.hover == Some(i);
-            let (ink, dim) = if hovered && enabled {
-                let ink = if destructive {
-                    p.error
+    let list =
+        ui::VisibleWindow::from_rects(&level.row_rects, clip)
+            .build(|i| {
+                let row = &level.rows[i];
+                let row_h = level.row_rects[i].h;
+                let right_pad = if workspace {
+                    WORKSPACE_PAD_X
                 } else {
-                    p.popup_ui.controls.ghost.hover.foreground
+                    RIGHT_PAD
                 };
-                (ink, p.text_muted)
-            } else if enabled && destructive {
-                (p.error, p.text_muted)
-            } else if enabled {
-                (p.text, p.text_muted)
-            } else {
-                (p.text_dim, p.text_dim)
-            };
-            let title_h = WORKSPACE_ROW;
-            let tail_download =
-                lang_menu && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
-            let leading_icon = if tail_download { None } else { icon };
-            let lead_w = check_col + icons;
-            let right_pad = if workspace {
-                WORKSPACE_PAD_X
-            } else {
-                RIGHT_PAD
-            };
-            let workspace_check = workspace && checked;
-            let mut room = card.w - lead_w - right_pad;
-            if !key.is_empty() {
-                let w = frame.measure(FontKind::Ui, small, key);
-                room -= w + KEY_GAP / 2.0;
-            }
-            if submenu {
-                room -= KEY_GAP / 2.0;
-            }
-            let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
-            if remove_idx.is_some() || delete.is_some() {
-                room -= 24.0;
-            } else if tail_download || workspace_check {
-                room -= 22.0;
-            } else if workspace_pinned {
-                room -= 18.0;
-            }
-            let shown_title = if workspace {
-                truncate_end(frame, title, size, room.max(0.0)).into_owned()
-            } else {
-                ellipsize(frame, title, size, room.max(0.0)).into_owned()
-            };
-            let shown_subtitle =
-                subtitle.map(|sub| ellipsize(frame, sub, small, room.max(0.0)).into_owned());
-
-            let band_title_h = (title_h - 2.0).max(0.0);
-            let lead_slot = build_level_lead_slot(
-                app,
-                LevelLeadSpec {
-                    lead_w,
-                    band_title_h,
-                    title_h,
-                    check_col,
-                    size,
-                    checked,
-                    left_check: checked && !workspace,
-                    hovered,
-                    enabled,
-                    destructive,
-                    ink,
-                    leading_icon,
-                },
-            );
-
-            let text_col = build_level_text_col(
-                frame,
-                LevelTextColSpec {
+                if let Some(node) = build_special_level_row(
+                    app,
+                    level,
+                    i,
+                    SpecialRowSpec {
+                        row,
+                        row_h,
+                        lead_w: check_col + icons,
+                        right_pad,
+                        size,
+                        small,
+                        search,
+                    },
+                ) {
+                    return node;
+                }
+                let (
                     title,
                     detail,
-                    shown_title,
-                    shown_subtitle,
-                    detail_col,
-                    room,
-                    size,
-                    small,
-                    ink,
-                    dim,
-                },
-            );
-
-            let mut band = ui::hstack()
-                .w_full()
-                .h_full()
-                .pr((right_pad - ROW_INSET).max(0.0))
-                .rounded(p.popup_ui.row_radius)
-                .child(lead_slot)
-                .child(text_col);
-            if hovered && enabled {
-                band = band.bg(p.popup_ui.controls.ghost.hover.background);
-            } else if workspace_check {
-                band = band.bg(p.text.alpha(0.045));
-            }
-            if !key.is_empty() {
-                band = band.child(
-                    ui::hstack()
-                        .h(band_title_h)
-                        .items_center()
-                        .flex_shrink(0.0)
-                        .child(ui::text(key).text_size(small).color(dim).flex_shrink(0.0)),
-                );
-            }
-            if submenu {
-                let chev_color = if hovered && enabled {
-                    p.text_muted
-                } else {
-                    p.text_dim
+                    subtitle,
+                    icon,
+                    checked,
+                    enabled,
+                    destructive,
+                    key,
+                    submenu,
+                    tag,
+                ) = {
+                    let parts = resolve_level_item(row, workspace);
+                    (
+                        parts.title,
+                        parts.detail,
+                        parts.subtitle,
+                        parts.icon,
+                        parts.checked,
+                        parts.enabled,
+                        parts.destructive,
+                        parts.key,
+                        parts.submenu,
+                        parts.tag,
+                    )
                 };
-                band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
-                    let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                    let cy = icon_center_y(app, row_ref, size);
-                    icons::chevron(
-                        frame,
-                        (slot.right() - 3.0, cy),
-                        6.0,
-                        Direction::Right,
-                        chev_color,
-                        clip,
-                    );
-                }));
-            }
-            band = append_level_trailing(
-                app,
-                ctx,
-                band,
-                LevelTrailingSpec {
-                    level,
-                    delete,
-                    remove_idx,
-                    tail_download,
-                    workspace_check,
-                    workspace_pinned,
-                    hovered,
-                    band_title_h,
-                    title_h,
-                    size,
-                    ink,
-                    dim,
-                },
-            );
 
-            let mut row_node = ui::box_()
-                .w_full()
-                .h(row_h)
-                .flex_shrink(0.0)
-                .px(ROW_INSET)
-                .py(1.0)
-                .child(band);
-            if remove_idx.is_some() {
-                row_node = row_node.group("folder-row");
-            }
-            row_node
-        })
-        .flex_1();
+                let delete = theme_delete_hit(app, row);
+                let remove_idx = if workspace && !checked {
+                    tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
+                        Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+
+                let hovered = level.hover == Some(i);
+                let (ink, dim) = if hovered && enabled {
+                    let ink = if destructive {
+                        p.error
+                    } else {
+                        p.popup_ui.controls.ghost.hover.foreground
+                    };
+                    (ink, p.text_muted)
+                } else if enabled && destructive {
+                    (p.error, p.text_muted)
+                } else if enabled {
+                    (p.text, p.text_muted)
+                } else {
+                    (p.text_dim, p.text_dim)
+                };
+                let title_h = WORKSPACE_ROW;
+                let tail_download = lang_menu
+                    && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
+                let leading_icon = if tail_download { None } else { icon };
+                let lead_w = check_col + icons;
+                let right_pad = if workspace {
+                    WORKSPACE_PAD_X
+                } else {
+                    RIGHT_PAD
+                };
+                let workspace_check = workspace && checked;
+                let mut room = card.w - lead_w - right_pad;
+                if !key.is_empty() {
+                    let w = frame.measure(FontKind::Ui, small, key);
+                    room -= w + KEY_GAP / 2.0;
+                }
+                if submenu {
+                    room -= KEY_GAP / 2.0;
+                }
+                let workspace_pinned =
+                    matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
+                if remove_idx.is_some() || delete.is_some() {
+                    room -= 24.0;
+                } else if tail_download || workspace_check {
+                    room -= 22.0;
+                } else if workspace_pinned {
+                    room -= 18.0;
+                }
+                let shown_title = if workspace {
+                    truncate_end(frame, title, size, room.max(0.0)).into_owned()
+                } else {
+                    ellipsize(frame, title, size, room.max(0.0)).into_owned()
+                };
+                let shown_subtitle =
+                    subtitle.map(|sub| ellipsize(frame, sub, small, room.max(0.0)).into_owned());
+
+                let band_title_h = (title_h - 2.0).max(0.0);
+                let lead_slot = build_level_lead_slot(
+                    app,
+                    LevelLeadSpec {
+                        lead_w,
+                        band_title_h,
+                        title_h,
+                        check_col,
+                        size,
+                        checked,
+                        left_check: checked && !workspace,
+                        hovered,
+                        enabled,
+                        destructive,
+                        ink,
+                        leading_icon,
+                    },
+                );
+
+                let text_col = build_level_text_col(
+                    frame,
+                    LevelTextColSpec {
+                        title,
+                        detail,
+                        shown_title,
+                        shown_subtitle,
+                        detail_col,
+                        room,
+                        size,
+                        small,
+                        ink,
+                        dim,
+                    },
+                );
+
+                let mut band = ui::hstack()
+                    .w_full()
+                    .h_full()
+                    .pr((right_pad - ROW_INSET).max(0.0))
+                    .rounded(p.popup_ui.row_radius)
+                    .child(lead_slot)
+                    .child(text_col);
+                if hovered && enabled {
+                    band = band.bg(p.popup_ui.controls.ghost.hover.background);
+                } else if workspace_check {
+                    band = band.bg(p.text.alpha(0.045));
+                }
+                if !key.is_empty() {
+                    band = band.child(
+                        ui::hstack()
+                            .h(band_title_h)
+                            .items_center()
+                            .flex_shrink(0.0)
+                            .child(ui::text(key).text_size(small).color(dim).flex_shrink(0.0)),
+                    );
+                }
+                if submenu {
+                    let chev_color = if hovered && enabled {
+                        p.text_muted
+                    } else {
+                        p.text_dim
+                    };
+                    band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
+                        let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
+                        let cy = icon_center_y(app, row_ref, size);
+                        icons::chevron(
+                            frame,
+                            (slot.right() - 3.0, cy),
+                            6.0,
+                            Direction::Right,
+                            chev_color,
+                            clip,
+                        );
+                    }));
+                }
+                band = append_level_trailing(
+                    app,
+                    ctx,
+                    band,
+                    LevelTrailingSpec {
+                        level,
+                        delete,
+                        remove_idx,
+                        tail_download,
+                        workspace_check,
+                        workspace_pinned,
+                        hovered,
+                        band_title_h,
+                        title_h,
+                        size,
+                        ink,
+                        dim,
+                    },
+                );
+
+                let mut row_node = ui::box_()
+                    .w_full()
+                    .h(row_h)
+                    .flex_shrink(0.0)
+                    .px(ROW_INSET)
+                    .py(1.0)
+                    .child(band);
+                if remove_idx.is_some() {
+                    row_node = row_node.group("folder-row");
+                }
+                row_node
+            })
+            .flex_1();
 
     draw_card(
         frame,
@@ -1233,6 +1250,202 @@ fn draw_level(
         }
     }
     hits
+}
+
+#[derive(Clone, Copy)]
+struct SpecialRowSpec<'a> {
+    row: &'a PopupRow,
+    row_h: f32,
+    lead_w: f32,
+    right_pad: f32,
+    size: f32,
+    small: f32,
+    search: Option<(&'a str, &'a str)>,
+}
+
+#[derive(Clone, Copy)]
+struct TextWidthRowSpec {
+    index: usize,
+    enabled: bool,
+    row_h: f32,
+    lead_w: f32,
+    right_pad: f32,
+    size: f32,
+    small: f32,
+}
+
+fn build_special_level_row<'a>(
+    app: &'a App,
+    level: &'a PopupLevel,
+    index: usize,
+    spec: SpecialRowSpec<'a>,
+) -> Option<Node<'a, PopupHit>> {
+    let p = &app.palette;
+    match spec.row {
+        PopupRow::Heading(label) => Some(
+            ui::hstack()
+                .w_full()
+                .h(spec.row_h)
+                .flex_shrink(0.0)
+                .pl(WORKSPACE_INSET)
+                .items_center()
+                .child(
+                    ui::text(label.as_str())
+                        .text_size(spec.small)
+                        .color(p.text_muted)
+                        .faux(Faux {
+                            bold: false,
+                            italic: false,
+                            weight: Some(500),
+                        })
+                        .flex_shrink(0.0),
+                ),
+        ),
+        PopupRow::Separator => Some(
+            ui::box_()
+                .w_full()
+                .h(spec.row_h)
+                .flex_shrink(0.0)
+                .px(ROW_INSET + 6.0)
+                .justify_center()
+                .child(ui::divider(p.separator)),
+        ),
+        PopupRow::Query(query) => Some(build_level_query_row(
+            app,
+            query,
+            spec.search,
+            (spec.lead_w, spec.row_h, spec.size),
+        )),
+        PopupRow::TextWidth(enabled) => Some(build_text_width_row(
+            app,
+            level,
+            TextWidthRowSpec {
+                index,
+                enabled: *enabled,
+                row_h: spec.row_h,
+                lead_w: spec.lead_w,
+                right_pad: spec.right_pad,
+                size: spec.size,
+                small: spec.small,
+            },
+        )),
+        _ => None,
+    }
+}
+
+fn build_text_width_row(
+    app: &App,
+    level: &PopupLevel,
+    spec: TextWidthRowSpec,
+) -> Node<'static, PopupHit> {
+    let TextWidthRowSpec {
+        index,
+        enabled,
+        row_h,
+        lead_w,
+        right_pad,
+        size,
+        small,
+    } = spec;
+    let p = &app.palette;
+    let hovered = enabled && level.hover == Some(index);
+    let active_idx = app.segmented_index(crate::layout::Setting::ContentWidth);
+    let labels = crate::layout::Setting::ContentWidth
+        .segmented_labels()
+        .unwrap_or(&[]);
+    let track_bg = p.text.alpha(if p.dark {
+        if enabled { 0.08 } else { 0.04 }
+    } else if enabled {
+        0.055
+    } else {
+        0.03
+    });
+    let active_bg = if p.dark {
+        p.text.alpha(if enabled { 0.18 } else { 0.09 })
+    } else {
+        Color::hex(0xffffff).alpha(if enabled { 1.0 } else { 0.55 })
+    };
+    let inactive_ink =
+        plinth_theme::ColorPair::on(p.popup_bg, Color::hex(0).alpha(0.0), p.text_muted).foreground;
+    let seg_radius = (p.popup_ui.row_radius - 1.5).max(3.0);
+
+    let mut capsule = ui::hstack()
+        .h(22.0)
+        .p(2.0)
+        .gap(2.0)
+        .items_center()
+        .rounded(p.popup_ui.row_radius)
+        .bg(track_bg)
+        .flex_shrink(0.0);
+    for (seg_idx, choice) in plinth_config::TextWidth::ALL.into_iter().enumerate() {
+        let label = labels.get(seg_idx).map_or("", |f| f());
+        let selected = seg_idx == active_idx;
+        let seg_hovered = enabled && level.hovered_hit == Some(PopupHit::TextWidth(choice));
+        let mut seg = ui::hstack()
+            .h_full()
+            .px(7.0)
+            .items_center()
+            .justify_center()
+            .rounded(seg_radius);
+        if enabled {
+            seg = seg.hit(PopupHit::TextWidth(choice));
+        }
+        if selected {
+            seg = seg.bg(active_bg);
+        } else if seg_hovered {
+            seg = seg.bg(p.popup_ui.controls.ghost.hover.background);
+        }
+        let color = if !enabled {
+            p.text_dim
+        } else if selected || seg_hovered {
+            p.text
+        } else {
+            inactive_ink
+        };
+        let mut text = ui::text(label)
+            .text_size(small)
+            .color(color)
+            .flex_shrink(0.0);
+        if selected {
+            text = text.faux(Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            });
+        }
+        capsule = capsule.child(seg.child(text));
+    }
+
+    let mut band = ui::hstack()
+        .w_full()
+        .h_full()
+        .pr((right_pad - ROW_INSET).max(0.0))
+        .items_center()
+        .rounded(p.popup_ui.row_radius)
+        .child(
+            ui::box_()
+                .w((lead_w - ROW_INSET).max(0.0))
+                .h_full()
+                .flex_shrink(0.0),
+        )
+        .child(
+            ui::text(plinth_i18n::t!("menu-text-width"))
+                .text_size(size)
+                .color(if enabled { p.text } else { p.text_dim })
+                .flex_shrink(0.0),
+        )
+        .child(ui::box_().min_w(12.0).flex_1())
+        .child(capsule);
+    if hovered {
+        band = band.bg(p.popup_ui.controls.ghost.hover.background);
+    }
+    ui::box_()
+        .w_full()
+        .h(row_h)
+        .flex_shrink(0.0)
+        .px(ROW_INSET)
+        .py(1.0)
+        .child(band)
 }
 
 struct LevelRowParts<'a> {

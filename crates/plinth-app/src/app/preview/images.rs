@@ -476,8 +476,8 @@ impl App {
         self.choose_preview_mode(mode);
     }
 
-    /// 用户选择以 `mode` 显示当前标签（标签栏右端的三段切换、切换预览的命令）：切换成功时
-    /// 为同类文件记住该方式，之后打开的同类文件按它显示，下次启动沿用。
+    /// 用户选择以 `mode` 显示当前标签（标签栏右端的三段切换、切换预览的命令）：对非 Markdown
+    /// 类型切换成功时为同类文件记住该方式；对 Markdown 仅切换当前文档，默认视图由设置控制。
     pub(in crate::app) fn choose_preview_mode(&mut self, mode: PreviewMode) {
         if !self.preview_switch_available() {
             return;
@@ -489,7 +489,29 @@ impl App {
         let Some(kind) = doc.preview_kind() else {
             return;
         };
-        self.remember_preview_mode(kind, mode);
+        if kind != PreviewKind::Markdown {
+            self.remember_preview_mode(kind, mode);
+        }
+    }
+
+    /// 设置新建或新打开 Markdown 文档的默认写作视图（富文本 / 源码）并写回配置。
+    pub(in crate::app) fn set_markdown_default_view(
+        &mut self,
+        view: plinth_config::MarkdownDefaultView,
+    ) {
+        self.config.markdown_default_view = Some(view);
+        let mode = match view {
+            plinth_config::MarkdownDefaultView::Rich => PreviewMode::Preview,
+            plinth_config::MarkdownDefaultView::Source => PreviewMode::Source,
+        };
+        self.editor.set_preview_default(PreviewKind::Markdown, mode);
+        self.update_state(|state| {
+            state
+                .preview_modes
+                .remove(preview_key(PreviewKind::Markdown));
+        });
+        self.save_config();
+        self.request_redraw();
     }
 
     /// 为可预览类型 `kind` 记录并持久化当前显示方式，后续打开同类文件及重启后沿用。
@@ -507,29 +529,32 @@ impl App {
         });
     }
 
-    /// 返回当前窗口对 Markdown 文档偏好的显示方式（默认为实时排版 `Preview`）。
+    /// 返回当前窗口对 Markdown 文档偏好的初始显示方式（优先读取设置中的默认写作视图）。
     pub(in crate::app) fn preferred_markdown_mode(&self) -> PreviewMode {
-        saved_preview_mode(&self.state, PreviewKind::Markdown)
-    }
-
-    /// 同步除当前活动文档外的其他已加载、非差异 Markdown 文档的显示方式。
-    pub(in crate::app) fn sync_open_markdown_modes(&mut self, mode: PreviewMode) {
-        let active_id = self.editor.active().map(|doc| doc.id);
-        for doc in &mut self.editor.documents {
-            if Some(doc.id) != active_id
-                && !doc.is_pending()
-                && doc.diff.is_none()
-                && doc.preview_kind() == Some(PreviewKind::Markdown)
-                && doc.preview_mode() != mode
-            {
-                doc.set_preview_mode(mode);
-            }
+        match self.config.markdown_default_view {
+            Some(plinth_config::MarkdownDefaultView::Rich) => PreviewMode::Preview,
+            Some(plinth_config::MarkdownDefaultView::Source) => PreviewMode::Source,
+            None => saved_preview_mode(&self.state, PreviewKind::Markdown),
         }
     }
 
-    /// 所有可预览类型默认进入预览/实时排版，并沿用上次持久化保存的选择（含 Markdown 源码模式）。
+    /// 所有可预览类型默认进入预览/实时排版，并沿用上次持久化保存的选择。
     pub(crate) fn apply_preview_state(editor: &mut Editor, state: &State) {
         editor.apply_preview_defaults(|kind| saved_preview_mode(state, kind));
+    }
+
+    /// 将 `config.markdown_default_view` 同步到编辑器默认预览模式。
+    pub(crate) fn apply_markdown_default_view(
+        editor: &mut Editor,
+        config: &plinth_config::Config,
+        state: &State,
+    ) {
+        let mode = match config.markdown_default_view {
+            Some(plinth_config::MarkdownDefaultView::Rich) => PreviewMode::Preview,
+            Some(plinth_config::MarkdownDefaultView::Source) => PreviewMode::Source,
+            None => saved_preview_mode(state, PreviewKind::Markdown),
+        };
+        editor.set_preview_default(PreviewKind::Markdown, mode);
     }
 }
 

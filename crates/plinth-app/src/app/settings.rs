@@ -832,6 +832,7 @@ impl App {
             font_chain_len,
             font_catalog_indices: &font_catalog,
             status_bar_mode: self.status_bar_mode(),
+            files_visibility: self.config.files_visibility.unwrap_or_default(),
             body_supports_light: self.body_supports_light(),
             about_update_label,
         };
@@ -843,6 +844,11 @@ impl App {
             SettingsMeasure::Title(text) => {
                 measure(crate::layout::settings::MEDIUM, self.fonts.ui, text)
             }
+            SettingsMeasure::SubpageTitle(text) => measure(
+                crate::layout::settings::BOLD,
+                (self.fonts.ui + 2.0).round(),
+                text,
+            ),
             SettingsMeasure::Popup(setting) => measure(
                 Default::default(),
                 self.fonts.ui,

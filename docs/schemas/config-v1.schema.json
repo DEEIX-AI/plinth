@@ -655,6 +655,15 @@
           "description": "Enable custom Markdown body font size instead of theme default. 启用自定义 Markdown 正文字号。",
           "type": "boolean"
         },
+        "defaultView": {
+          "default": "rich",
+          "description": "Default initial view for Markdown notes: rich or source. Markdown 默认写作视图（富文本/源码）。",
+          "enum": [
+            "rich",
+            "source"
+          ],
+          "type": "string"
+        },
         "diagramCollapseTall": {
           "default": true,
           "description": "Collapse very tall Mermaid diagrams with an expand toggle. 超高 Mermaid 图表默认折叠。",
@@ -1522,6 +1531,15 @@
           "enum": [
             "custom",
             "native"
+          ],
+          "type": "string"
+        },
+        "treeDoubleClick": {
+          "default": "standalone-window",
+          "description": "Where a note opens when double-clicked in the sidebar: standalone-window or current-window. 侧栏双击文件打开位置。",
+          "enum": [
+            "standalone-window",
+            "current-window"
           ],
           "type": "string"
         },

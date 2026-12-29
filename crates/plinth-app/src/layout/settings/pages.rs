@@ -100,6 +100,26 @@ impl SettingsPage {
         SettingsPage::About,
     ];
 
+    /// 返回该分页在设置左侧分类栏中显示的线性图标。
+    pub const fn icon(self) -> crate::icons::UiIcon {
+        use crate::icons::UiIcon;
+        match self {
+            SettingsPage::General => UiIcon::Sliders,
+            SettingsPage::Appearance => UiIcon::Palette,
+            SettingsPage::Interface => UiIcon::PanelLeft,
+            SettingsPage::Editor => UiIcon::ComposeNew,
+            SettingsPage::Markdown => UiIcon::Markdown,
+            SettingsPage::Files => UiIcon::Save,
+            SettingsPage::Workspaces => UiIcon::WorkspaceGrid,
+            SettingsPage::Images => UiIcon::Image,
+            SettingsPage::ImportExport => UiIcon::ShareExport,
+            SettingsPage::Keys => UiIcon::Keyboard,
+            SettingsPage::Extensions => UiIcon::Puzzle,
+            SettingsPage::Terminal => UiIcon::SquareTerminal,
+            SettingsPage::About => UiIcon::Info,
+        }
+    }
+
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
         matches!(self, Self::Workspaces | Self::Extensions | Self::Terminal)
@@ -163,14 +183,12 @@ impl SettingsPage {
         }
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
-                if modules.icon_packs || (modules.extensions && cfg!(not(target_arch = "wasm32"))) {
+                if modules.icon_packs || (modules.extensions && desktop::IS_DESKTOP) {
                     if let Some(setting) =
                         section.items.iter_mut().find(|s| **s == Setting::FileIcons)
                     {
                         *setting = Setting::FileIconThemes;
-                    } else if cfg!(not(target_arch = "wasm32"))
-                        && section.items.contains(&Setting::IconStyle)
-                    {
+                    } else if desktop::IS_DESKTOP && section.items.contains(&Setting::IconStyle) {
                         section.items.push(Setting::FileIconThemes);
                     }
                 }
@@ -271,10 +289,6 @@ impl SettingsPage {
     fn import_export_sections(self) -> Vec<Section> {
         // 实验构建中导入、导出共用一页，只给导出部分标记。
         let export_group = if self.is_beta() { group } else { beta_group };
-        #[cfg_attr(
-            not(all(not(target_arch = "wasm32"), feature = "experimental-modules")),
-            allow(unused_mut, reason = "mutated when experimental-modules is enabled")
-        )]
         let mut sections = vec![
             #[cfg(feature = "experimental-modules")]
             group(
@@ -283,8 +297,7 @@ impl SettingsPage {
             ),
             export_group(t!("settings-section-export-defaults"), {
                 let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                items.push(Setting::Desktop(super::DesktopSetting::ExportPresetsFile));
+                items.extend(desktop::export_default_item());
                 items.push(Setting::ExportPresetsManager);
                 items
             }),
@@ -306,11 +319,7 @@ impl SettingsPage {
                 ],
             ),
         ];
-        #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-        sections.push(export_group(
-            t!("settings-section-external-tools"),
-            vec![Setting::Desktop(super::DesktopSetting::ExportPandocPath)],
-        ));
+        sections.extend(desktop::import_export_extra_section(export_group));
         sections
     }
 
@@ -365,29 +374,13 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
     ];
     let mut icons = vec![Setting::IconStyle];
     desktop::extend_appearance_theme_and_icons(macos, &mut theme, &mut icons);
-    let mut sections = vec![group(t!("settings-section-theme"), theme)];
-    sections.extend(desktop::theme_files_sections());
-    sections.extend([
-        group(t!("settings-section-icons"), icons),
-        group(
-            t!("settings-ui-font"),
-            vec![
-                Setting::QuickFont(QuickFont::UiLatin),
-                Setting::QuickFont(QuickFont::UiCjk),
-            ],
-        ),
+    vec![
+        group(t!("settings-section-theme"), theme),
         group(
             t!("settings-body-font"),
             vec![
                 Setting::QuickFont(QuickFont::BodyLatin),
                 Setting::QuickFont(QuickFont::BodyCjk),
-            ],
-        ),
-        group(
-            t!("settings-code-font"),
-            vec![
-                Setting::QuickFont(QuickFont::CodeLatin),
-                Setting::QuickFont(QuickFont::CodeCjk),
             ],
         ),
         group(
@@ -404,8 +397,22 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
                 Setting::MarkdownLineNumbers,
             ],
         ),
-    ]);
-    sections
+        group(
+            t!("settings-code-font"),
+            vec![
+                Setting::QuickFont(QuickFont::CodeLatin),
+                Setting::QuickFont(QuickFont::CodeCjk),
+            ],
+        ),
+        group(
+            t!("settings-ui-font"),
+            vec![
+                Setting::QuickFont(QuickFont::UiLatin),
+                Setting::QuickFont(QuickFont::UiCjk),
+            ],
+        ),
+        group(t!("settings-section-icons"), icons),
+    ]
 }
 
 fn interface_sections(macos: bool) -> Vec<Section> {
@@ -435,9 +442,30 @@ fn editor_sections() -> Vec<Section> {
         group(
             t!("settings-section-writing-interaction"),
             vec![
+                Setting::MarkdownDefaultView,
                 Setting::MarkdownHideSyntax,
                 Setting::SelectionToolbar,
                 Setting::MarkdownLinkClick,
+                Setting::SourceDiffSettings,
+            ],
+        ),
+        group(
+            t!("settings-section-pairing-shortcuts"),
+            vec![
+                Setting::MarkdownAutoPair,
+                Setting::MarkdownTabEscape,
+                Setting::AutoPairCjk,
+                Setting::CornerQuotes,
+                Setting::CjkShortcuts,
+            ],
+        ),
+        group(
+            t!("settings-section-punctuation-spacing"),
+            vec![
+                Setting::AutoSpaceCjk,
+                Setting::MarkdownSmartQuotes,
+                Setting::MarkdownSmartDashes,
+                Setting::MarkdownTextReplacements,
             ],
         ),
         group(
@@ -449,51 +477,14 @@ fn editor_sections() -> Vec<Section> {
             ],
         ),
         group(
-            t!("settings-section-input-assistance"),
-            vec![Setting::MarkdownAutoPair, Setting::MarkdownTabEscape],
-        ),
-        group(
-            t!("settings-section-smart-punctuation"),
-            vec![
-                Setting::MarkdownSmartQuotes,
-                Setting::MarkdownSmartDashes,
-                Setting::MarkdownTextReplacements,
-            ],
-        ),
-        group(
-            t!("settings-section-cjk-typography"),
-            vec![
-                Setting::AutoSpaceCjk,
-                Setting::AutoPairCjk,
-                Setting::CornerQuotes,
-                Setting::CjkShortcuts,
-            ],
-        ),
-        group(
-            t!("settings-section-focus-flow"),
+            t!("settings-section-focus-and-proofing"),
             vec![
                 Setting::MarkdownFocus,
                 Setting::MarkdownTypewriter,
                 Setting::MarkdownTypewriterSyncFocus,
-            ],
-        ),
-        group(
-            t!("settings-section-spell-check"),
-            vec![
                 Setting::SpellCheck,
                 Setting::SpellAutoCorrect,
                 Setting::SpellCheckDictionary,
-            ],
-        ),
-        group(
-            t!("settings-section-source-diff"),
-            vec![
-                Setting::EditorSize,
-                Setting::TabWidth,
-                Setting::LineNumbers,
-                Setting::WordWrap,
-                Setting::DiffInline,
-                Setting::MarkdownShortcuts,
             ],
         ),
     ]
@@ -504,7 +495,6 @@ fn markdown_sections() -> Vec<Section> {
         group(
             t!("settings-section-markdown-syntax"),
             vec![
-                Setting::MarkdownStrictMode,
                 Setting::MarkdownPreserveLineBreaks,
                 Setting::MarkdownBulletMarker,
                 Setting::MarkdownTaskStrikethrough,
@@ -524,6 +514,7 @@ fn markdown_sections() -> Vec<Section> {
         group(
             t!("settings-section-markdown-extensions"),
             vec![
+                Setting::MarkdownStrictMode,
                 Setting::MarkdownExtHighlight,
                 Setting::MarkdownExtSuperSub,
                 Setting::MarkdownExtComments,
@@ -575,16 +566,9 @@ fn files_sections() -> Vec<Section> {
         Setting::FileSwitch(FileSwitch::HotExit),
     ];
     save_restore.extend(desktop::files_recovery_items());
-    let template_items = vec![
-        Setting::TemplatesFolder,
-        Setting::TemplateDateFormat,
-        Setting::TemplateTimeFormat,
-        #[cfg(not(target_arch = "wasm32"))]
-        Setting::OpenTemplatesFolder,
-    ];
     vec![
-        beta_group(t!("settings-section-save-restore"), save_restore),
-        beta_group(
+        group(t!("settings-section-save-restore"), save_restore),
+        group(
             t!("settings-section-new-files"),
             vec![
                 Setting::DefaultFileName,
@@ -592,10 +576,10 @@ fn files_sections() -> Vec<Section> {
                 Setting::DefaultLineEnding,
                 Setting::FileSwitch(FileSwitch::InsertFinalNewline),
                 Setting::FileSwitch(FileSwitch::TrimTrailingWhitespace),
+                Setting::TemplateSettings,
             ],
         ),
-        group(t!("settings-section-templates"), template_items),
-        beta_group(
+        group(
             t!("settings-section-workspace-startup"),
             vec![
                 Setting::StartupBehavior,
@@ -625,6 +609,17 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     let mut sections = vec![
         group(t!("settings-section-sync-folders"), folder_items),
         group(
+            t!("settings-section-tree-outline"),
+            vec![
+                Setting::CompactFolders,
+                Setting::HideMarkdownExt,
+                Setting::SidebarDensity,
+                Setting::TreeMenuStyle,
+                Setting::TreeDoubleClick,
+                Setting::Outline,
+            ],
+        ),
+        group(
             t!("settings-section-tree-filters"),
             vec![
                 Setting::FilesVisibility,
@@ -641,16 +636,6 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
             ],
         ),
         group(
-            t!("settings-section-tree-outline"),
-            vec![
-                Setting::CompactFolders,
-                Setting::HideMarkdownExt,
-                Setting::SidebarDensity,
-                Setting::TreeMenuStyle,
-                Setting::Outline,
-            ],
-        ),
-        group(
             t!("settings-section-sync-policy"),
             vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
         ),
@@ -659,8 +644,21 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     sections
 }
 
+/// 返回当前平台是否包含桌面端专属设置项。
+pub(super) const fn is_desktop() -> bool {
+    desktop::IS_DESKTOP
+}
+
+/// 返回全部详情二级设置页入口及其所属一级页。
+pub(super) fn detail_subpage_roots() -> &'static [(Setting, SettingsPage)] {
+    desktop::DETAIL_SUBPAGE_ROOTS
+}
+
 /// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
 pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
+    if let Some(sections) = desktop::subpage_sections(entry) {
+        return sections;
+    }
     match entry {
         Setting::StatusBarSettings => vec![group(
             t!("settings-section-status-bar"),
@@ -682,6 +680,26 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
             items.extend([Setting::ResetWarnings, Setting::CopyDiagnostics]);
             items.extend(desktop::advanced_suffix_items());
             vec![group(t!("settings-section-advanced"), items)]
+        }
+        Setting::SourceDiffSettings => vec![group(
+            t!("settings-section-source-diff"),
+            vec![
+                Setting::EditorSize,
+                Setting::TabWidth,
+                Setting::LineNumbers,
+                Setting::WordWrap,
+                Setting::DiffInline,
+                Setting::MarkdownShortcuts,
+            ],
+        )],
+        Setting::TemplateSettings => {
+            let mut items = vec![
+                Setting::TemplatesFolder,
+                Setting::TemplateDateFormat,
+                Setting::TemplateTimeFormat,
+            ];
+            desktop::extend_template_items(&mut items);
+            vec![group(t!("settings-section-templates"), items)]
         }
         Setting::ImageLocation => {
             let mut items: Vec<_> = plinth_editor::paste::ImageLocation::ALL
@@ -763,29 +781,6 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 ],
             ),
         ],
-        #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
-        Setting::SyncProfileForm => vec![
-            group(
-                t!("settings-section-sync-form-channel"),
-                vec![
-                    Setting::SyncFormWorkspace,
-                    Setting::SyncFormEnabled,
-                    Setting::SyncFormChannel,
-                ],
-            ),
-            group(
-                t!("settings-section-sync-form-endpoint"),
-                vec![
-                    Setting::SyncFormRemoteUrl,
-                    Setting::SyncFormBucketOrRepo,
-                    Setting::SyncFormPrefixOrBranch,
-                    Setting::SyncFormRegion,
-                    Setting::SyncFormE2ee,
-                    Setting::SyncFormSave,
-                    Setting::SyncFormRemove,
-                ],
-            ),
-        ],
         _ => Vec::new(),
     }
 }
@@ -794,6 +789,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum MatchRank {
     Exact,
+    AliasExact,
     Label,
     Category,
     Description,
@@ -812,6 +808,9 @@ fn match_rank(
         return Some(MatchRank::Exact);
     }
     let aliases = setting.search_aliases();
+    if aliases.iter().any(|alias| alias.to_lowercase() == query) {
+        return Some(MatchRank::AliasExact);
+    }
     let mut rank = MatchRank::Label;
     for &word in words {
         if label.contains(word) || aliases.iter().any(|alias| alias.contains(word)) {
@@ -833,6 +832,52 @@ fn match_rank(
     Some(rank)
 }
 
+/// 返回当前模块配置下某设置页参与搜索的分组列表（包含下钻二级页中的设置项）。
+pub(super) fn searchable_page_sections(page: SettingsPage, modules: Modules) -> Vec<Section> {
+    let mut sections = if page == SettingsPage::Keys {
+        vec![group(None, vec![Setting::KeySearch])]
+    } else {
+        page.visible_sections(modules)
+    };
+    if page == SettingsPage::General {
+        for section in subpage_sections(Setting::AdvancedSettings) {
+            sections.push(section);
+        }
+    }
+    desktop::extend_search_subpages(page, &mut sections);
+    if page == SettingsPage::Editor {
+        for section in subpage_sections(Setting::SourceDiffSettings) {
+            sections.push(section);
+        }
+    }
+    if page == SettingsPage::Files {
+        for section in subpage_sections(Setting::TemplateSettings) {
+            sections.push(section);
+        }
+    }
+    if page == SettingsPage::Interface {
+        for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
+            for section in subpage_sections(entry) {
+                sections.push(section);
+            }
+        }
+    }
+    if page == SettingsPage::Images {
+        for entry in [Setting::ImageLocation, Setting::ImageDetails] {
+            let items = subpage_sections(entry)
+                .into_iter()
+                .flat_map(|s| s.items)
+                .filter(|s| {
+                    !matches!(s, Setting::ImageWorkspaceOverride | Setting::ImageScope)
+                        && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
+                })
+                .collect();
+            sections.push(group(entry.label(), items));
+        }
+    }
+    sections
+}
+
 /// 将相邻的同组命中合并，保留每一组的来源标题。
 pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Section)> {
     let query = query.trim().to_lowercase();
@@ -849,36 +894,7 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
             page_name.push(' ');
             page_name.push_str(&t!("settings-extensions-alias").to_lowercase());
         }
-        let mut sections = if page == SettingsPage::Keys {
-            vec![group(None, vec![Setting::KeySearch])]
-        } else {
-            page.visible_sections(modules)
-        };
-        if page == SettingsPage::General {
-            for section in subpage_sections(Setting::AdvancedSettings) {
-                sections.push(section);
-            }
-        }
-        if page == SettingsPage::Interface {
-            for entry in [Setting::StatusBarSettings, Setting::MotionSettings] {
-                for section in subpage_sections(entry) {
-                    sections.push(section);
-                }
-            }
-        }
-        if page == SettingsPage::Images {
-            for entry in [Setting::ImageLocation, Setting::ImageDetails] {
-                let items = subpage_sections(entry)
-                    .into_iter()
-                    .flat_map(|s| s.items)
-                    .filter(|s| {
-                        !matches!(s, Setting::ImageWorkspaceOverride | Setting::ImageScope)
-                            && !(cfg!(target_arch = "wasm32") && *s == Setting::ImageBrowse)
-                    })
-                    .collect();
-                sections.push(group(entry.label(), items));
-            }
-        }
+        let sections = searchable_page_sections(page, modules);
         let mut inherited_title: Option<&'static str> = None;
         for section in sections {
             if section.title.is_some() {
@@ -972,7 +988,7 @@ mod tests {
             .collect();
         assert_eq!(
             macos_items.contains(&Setting::FileIcons),
-            cfg!(not(target_arch = "wasm32"))
+            desktop::IS_DESKTOP
         );
         assert!(!other_items.contains(&Setting::FileIcons));
     }
@@ -1014,8 +1030,32 @@ mod tests {
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop {
     use super::super::DesktopSetting;
-    use super::{Section, Setting, beta_group, group};
+    use super::{Section, Setting, SettingsPage, beta_group, group};
     use plinth_i18n::t;
+
+    pub(super) const IS_DESKTOP: bool = true;
+
+    pub(super) const DETAIL_SUBPAGE_ROOTS: &[(Setting, SettingsPage)] = &[
+        (Setting::StatusBarSettings, SettingsPage::Interface),
+        (Setting::MotionSettings, SettingsPage::Interface),
+        (Setting::AdvancedSettings, SettingsPage::General),
+        (Setting::SourceDiffSettings, SettingsPage::Editor),
+        (Setting::TemplateSettings, SettingsPage::Files),
+        (
+            Setting::Desktop(DesktopSetting::ThemeFiles),
+            SettingsPage::Appearance,
+        ),
+        (
+            Setting::Desktop(DesktopSetting::RecoveryCopies),
+            SettingsPage::Files,
+        ),
+        (Setting::ImageLocation, SettingsPage::Images),
+        (Setting::ImageDetails, SettingsPage::Images),
+        (Setting::ImageUploads, SettingsPage::Images),
+        (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+        #[cfg(feature = "experimental-modules")]
+        (Setting::SyncProfileForm, SettingsPage::Workspaces),
+    ];
 
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
         Setting::Desktop(DesktopSetting::ImageUpload),
@@ -1054,19 +1094,7 @@ mod desktop {
             theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
             icons.push(Setting::FileIcons);
         }
-    }
-
-    pub(super) fn theme_files_sections() -> Vec<Section> {
-        vec![beta_group(
-            t!("settings-section-theme-files"),
-            vec![
-                Setting::Desktop(DesktopSetting::ThemeBuilder),
-                Setting::Desktop(DesktopSetting::InstallTheme),
-                Setting::Desktop(DesktopSetting::ExportTheme),
-                Setting::Desktop(DesktopSetting::ThemesDirectory),
-                Setting::Desktop(DesktopSetting::ResetTheme),
-            ],
-        )]
+        theme.push(Setting::Desktop(DesktopSetting::ThemeFiles));
     }
 
     pub(super) fn extend_interface_window(macos: bool, window: &mut Vec<Setting>) {
@@ -1078,9 +1106,7 @@ mod desktop {
     pub(super) fn files_recovery_items() -> Vec<Setting> {
         vec![
             Setting::Desktop(DesktopSetting::DiscardedDraftsFolder),
-            Setting::Desktop(DesktopSetting::FileRecoveryFolder),
-            Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
-            Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
+            Setting::Desktop(DesktopSetting::RecoveryCopies),
         ]
     }
 
@@ -1124,11 +1150,113 @@ mod desktop {
     pub(super) fn advanced_suffix_items() -> Vec<Setting> {
         vec![Setting::OpenLogsDirectory]
     }
+
+    pub(super) fn export_default_item() -> Option<Setting> {
+        #[cfg(feature = "experimental-modules")]
+        {
+            Some(Setting::Desktop(DesktopSetting::ExportPresetsFile))
+        }
+        #[cfg(not(feature = "experimental-modules"))]
+        {
+            None
+        }
+    }
+
+    pub(super) fn import_export_extra_section(
+        export_group: fn(&'static str, Vec<Setting>) -> Section,
+    ) -> Option<Section> {
+        #[cfg(feature = "experimental-modules")]
+        {
+            Some(export_group(
+                t!("settings-section-external-tools"),
+                vec![Setting::Desktop(DesktopSetting::ExportPandocPath)],
+            ))
+        }
+        #[cfg(not(feature = "experimental-modules"))]
+        {
+            let _ = export_group;
+            None
+        }
+    }
+
+    pub(super) fn subpage_sections(entry: Setting) -> Option<Vec<Section>> {
+        match entry {
+            Setting::Desktop(DesktopSetting::RecoveryCopies) => Some(vec![group(
+                t!("settings-section-save-restore"),
+                vec![
+                    Setting::Desktop(DesktopSetting::FileRecoveryFolder),
+                    Setting::Desktop(DesktopSetting::SyncRecoveryFolder),
+                    Setting::Desktop(DesktopSetting::CleanRecoveryCopies),
+                ],
+            )]),
+            Setting::Desktop(DesktopSetting::ThemeFiles) => Some(vec![beta_group(
+                t!("settings-section-theme-files"),
+                vec![
+                    Setting::Desktop(DesktopSetting::ThemeBuilder),
+                    Setting::Desktop(DesktopSetting::InstallTheme),
+                    Setting::Desktop(DesktopSetting::ExportTheme),
+                    Setting::Desktop(DesktopSetting::ThemesDirectory),
+                    Setting::Desktop(DesktopSetting::ResetTheme),
+                ],
+            )]),
+            #[cfg(feature = "experimental-modules")]
+            Setting::SyncProfileForm => Some(vec![
+                group(
+                    t!("settings-section-sync-form-channel"),
+                    vec![
+                        Setting::SyncFormWorkspace,
+                        Setting::SyncFormEnabled,
+                        Setting::SyncFormChannel,
+                    ],
+                ),
+                group(
+                    t!("settings-section-sync-form-endpoint"),
+                    vec![
+                        Setting::SyncFormRemoteUrl,
+                        Setting::SyncFormBucketOrRepo,
+                        Setting::SyncFormPrefixOrBranch,
+                        Setting::SyncFormRegion,
+                        Setting::SyncFormE2ee,
+                        Setting::SyncFormSave,
+                        Setting::SyncFormRemove,
+                    ],
+                ),
+            ]),
+            _ => None,
+        }
+    }
+
+    pub(super) fn extend_template_items(items: &mut Vec<Setting>) {
+        items.push(Setting::OpenTemplatesFolder);
+    }
+
+    pub(super) fn extend_search_subpages(page: SettingsPage, sections: &mut Vec<Section>) {
+        let entry = match page {
+            SettingsPage::Appearance => Setting::Desktop(DesktopSetting::ThemeFiles),
+            SettingsPage::Files => Setting::Desktop(DesktopSetting::RecoveryCopies),
+            _ => return,
+        };
+        sections.extend(super::subpage_sections(entry));
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 mod desktop {
-    use super::{Section, Setting};
+    use super::{Section, Setting, SettingsPage};
+
+    pub(super) const IS_DESKTOP: bool = false;
+
+    pub(super) const DETAIL_SUBPAGE_ROOTS: &[(Setting, SettingsPage)] = &[
+        (Setting::StatusBarSettings, SettingsPage::Interface),
+        (Setting::MotionSettings, SettingsPage::Interface),
+        (Setting::AdvancedSettings, SettingsPage::General),
+        (Setting::SourceDiffSettings, SettingsPage::Editor),
+        (Setting::TemplateSettings, SettingsPage::Files),
+        (Setting::ImageLocation, SettingsPage::Images),
+        (Setting::ImageDetails, SettingsPage::Images),
+        (Setting::ImageUploads, SettingsPage::Images),
+        (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+    ];
 
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[];
 
@@ -1152,10 +1280,6 @@ mod desktop {
     ) {
     }
 
-    pub(super) fn theme_files_sections() -> Vec<Section> {
-        Vec::new()
-    }
-
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
 
     pub(super) fn files_recovery_items() -> Vec<Setting> {
@@ -1177,4 +1301,22 @@ mod desktop {
     pub(super) fn advanced_suffix_items() -> Vec<Setting> {
         Vec::new()
     }
+
+    pub(super) fn export_default_item() -> Option<Setting> {
+        None
+    }
+
+    pub(super) fn import_export_extra_section(
+        _export_group: fn(&'static str, Vec<Setting>) -> Section,
+    ) -> Option<Section> {
+        None
+    }
+
+    pub(super) fn subpage_sections(_entry: Setting) -> Option<Vec<Section>> {
+        None
+    }
+
+    pub(super) fn extend_template_items(_items: &mut Vec<Setting>) {}
+
+    pub(super) fn extend_search_subpages(_page: SettingsPage, _sections: &mut Vec<Section>) {}
 }
