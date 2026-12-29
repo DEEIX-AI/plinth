@@ -46,6 +46,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 2.0,
                 unit: "ms".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
             MetricSample {
                 tier: Tier::P1,
@@ -53,6 +54,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 3.0,
                 unit: "ms".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
             MetricSample {
                 tier: Tier::P1,
@@ -60,6 +62,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 44.0,
                 unit: "MB".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
         ],
     };
@@ -87,6 +90,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 2.6,
                 unit: "ms".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
             // 小幅改善 -> 不预警。
             MetricSample {
@@ -95,6 +99,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 2.7,
                 unit: "ms".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
             // +1.0MB < 2MB 噪声门限 -> 不预警。
             MetricSample {
@@ -103,6 +108,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
                 value: 45.0,
                 unit: "MB".to_owned(),
                 budget: None,
+                diagnostics: None,
             },
         ],
     };
@@ -475,4 +481,80 @@ fn benchmark_lock_rejects_symlinks_without_touching_the_target() {
     std::os::unix::fs::symlink(&target, dir.path().join("bench.lock")).unwrap();
     assert!(lock_bench(dir.path()).is_err());
     assert_eq!(std::fs::read(target).unwrap(), b"keep");
+}
+
+#[test]
+fn malformed_frame_diagnostics_cannot_look_like_legacy_output() {
+    let core = "scroll_frames=300 p50_ms=1 p95_ms=2";
+    for extra in [
+        "max_ms=1",
+        "max_ms=NaN",
+        "max_ms=5 max_ms=5",
+        "peak_frame=1",
+        "max_ms=5 peak_frame=1 peak_parse_ms=1",
+    ] {
+        assert!(
+            FrameStats::parse(&format!("{core} {extra}")).is_err(),
+            "{extra}"
+        );
+    }
+}
+
+#[test]
+fn a_single_slow_frame_survives_history_without_changing_the_gate() {
+    let core = "scroll_frames=300 p50_ms=1 p95_ms=2";
+    let out = format!(
+        "{core} max_ms=120 peak_frame=300 peak_parse_ms=0.01 peak_layout_ms=1.01 peak_draw_ms=110 peak_present_ms=3 peak_other_ms=6"
+    );
+    let frames = FrameStats::parse(&out).unwrap();
+    let base = writing_record("base", 150., 2., 160.);
+    let mut next = writing_record("next", 150., frames.p95, 160.);
+    next.metrics[1].diagnostics = frames.diagnostics();
+    let diffs = compare_records(&base, &next);
+    assert_eq!(next.assess(&diffs, true).unwrap().verdict, Verdict::Passed);
+    standard::check_metrics(&base.metrics, &next.metrics).unwrap();
+    let line = next.to_json_line().unwrap();
+    let json: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let data = &json["metrics"][1]["diagnostics"]["frames"];
+    assert_eq!(data["max_ms"], 120.0);
+    assert_eq!(data["peak"]["frame"], 300);
+    assert_eq!(data["peak"]["draw_ms"], 110.0);
+    assert_eq!(BenchRecord::from_json_line(&line).unwrap(), next);
+    assert!(FrameStats::parse(core).unwrap().diagnostics().is_none());
+    let old = FrameStats::parse(&format!("{core} max_ms=3")).unwrap();
+    assert!(
+        old.diagnostics()
+            .unwrap()
+            .comparison(&frames.diagnostics().unwrap())
+            .unwrap()
+            .contains("+117.00")
+    );
+    for bad in ["0", "301", "1.5", "NaN"] {
+        assert!(FrameStats::parse(&out.replace("frame=300", &format!("frame={bad}"))).is_err());
+    }
+    assert!(FrameStats::parse(&out.replace("draw_ms=110", "draw_ms=1")).is_err());
+    assert!(BenchRecord::from_json_line(&line.replace("\"frame\":300", "\"frame\":0")).is_none());
+}
+
+#[test]
+fn startup_samples_keep_order_and_stay_with_their_own_tier() {
+    let slow = Startup::from([4., 2., 3., 4., 5., 6., 7.]);
+    let fast = Startup::from([2., 2., 3., 4., 5., 6., 7.]);
+    let mut record = writing_record("next", 30., 2., 30.);
+    record.metrics[0].diagnostics = Diagnostics::startup(vec![slow, fast], 2).unwrap();
+    record.metrics[2].diagnostics = Diagnostics::startup(vec![fast, slow], 2).unwrap();
+    let line = record.to_json_line().unwrap();
+    assert_eq!(BenchRecord::from_json_line(&line).unwrap(), record);
+    let json: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let samples = &json["metrics"][0]["diagnostics"]["startup"];
+    assert_eq!(samples[0]["process_entry_ms"], 4.);
+    assert_eq!(samples[1]["first_present_ms"], 7.);
+    assert_eq!(stress_record(&record).metrics, record.metrics[2..]);
+    assert_eq!(Diagnostics::startup(Vec::new(), 2).unwrap(), None);
+    assert!(Diagnostics::startup(vec![slow], 2).is_err());
+    let reference = Diagnostics::Startup(vec![fast]);
+    let changes = reference
+        .comparison(record.metrics[0].diagnostics.as_ref().unwrap())
+        .unwrap();
+    assert!(changes.contains("入口 +1.000"));
 }

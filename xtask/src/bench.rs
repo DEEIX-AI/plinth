@@ -14,9 +14,11 @@ use crate::{build_release, root};
 
 #[cfg(target_os = "macos")]
 mod conditions;
+mod diagnostics;
 mod history;
 mod probe;
 mod standard;
+use diagnostics::{Diagnostics, FRAME_COUNT, FramePeak, Startup};
 use history::{
     BenchRecord, MetricSample, Tier, Verdict, append_history, compare_records, print_comparison,
     read_latest,
@@ -74,6 +76,7 @@ impl BenchOptions {
 struct FrameStats {
     p50: f64,
     p95: f64,
+    peak: Option<FramePeak>,
     parse_p95: Option<f64>,
     layout_p95: Option<f64>,
     draw_p95: Option<f64>,
@@ -83,8 +86,8 @@ struct FrameStats {
 impl FrameStats {
     /// 从 `plinth` 的标准输出解析帧耗时与分阶段 p95 字段。
     fn parse(output: &str) -> Result<Self, String> {
-        if field(output, "scroll_frames") != Some(300.0) {
-            return Err("未采满 300 帧".into());
+        if field(output, "scroll_frames") != Some(f64::from(FRAME_COUNT)) {
+            return Err(format!("未采满 {FRAME_COUNT} 帧"));
         }
         let p50 = field(output, "p50_ms").ok_or("plinth 没有输出滚动耗时")?;
         let p95 = field(output, "p95_ms").ok_or("plinth 没有输出滚动耗时")?;
@@ -94,6 +97,7 @@ impl FrameStats {
         Ok(Self {
             p50,
             p95,
+            peak: FramePeak::parse(output, p95)?,
             parse_p95: field(output, "parse_p95_ms"),
             layout_p95: field(output, "layout_p95_ms"),
             draw_p95: field(output, "draw_p95_ms"),
@@ -101,8 +105,15 @@ impl FrameStats {
         })
     }
 
-    /// 如果包含分阶段 p95 数据，输出一行紧凑的阶段分解说明。
+    fn diagnostics(&self) -> Option<Diagnostics> {
+        self.peak.map(Diagnostics::Frames)
+    }
+
+    /// 峰值来自同一帧，各阶段 P95 则可能来自不同帧。
     fn print_phases(&self) {
+        if let Some(peak) = self.peak {
+            peak.print();
+        }
         if let (Some(parse), Some(layout), Some(draw), Some(present)) = (
             self.parse_p95,
             self.layout_p95,
@@ -136,6 +147,7 @@ fn sample(policy: Policy, key: &str, value: f64, unit: &str) -> MetricSample {
         unit: unit.into(),
         tier,
         budget,
+        diagnostics: None,
     }
 }
 
@@ -169,16 +181,24 @@ fn append_run(path: &Path, record: &BenchRecord) -> Result<PathBuf, String> {
 }
 
 /// 用一次预热排除首次加载影响。每次启动都从创建进程前计时。
-fn median(runs: usize, mut measure: impl FnMut() -> Result<f64, String>) -> Result<f64, String> {
-    let warmup = measure()?;
+fn median(
+    runs: usize,
+    mut measure: impl FnMut() -> Result<(f64, Option<Startup>), String>,
+) -> Result<(f64, Option<Diagnostics>), String> {
+    let (warmup, _) = measure()?;
     let mut times = Vec::with_capacity(runs);
+    let mut phases = Vec::new();
     for _ in 0..runs {
         std::thread::sleep(Duration::from_millis(200));
-        times.push(measure()?);
+        let (ms, startup) = measure()?;
+        times.push(ms);
+        if let Some(parts) = startup {
+            phases.push(parts);
+        }
     }
     println!("  预热 {warmup:.3}ms，按采样顺序 {times:.3?}ms");
-    times.sort_by(f64::total_cmp);
-    Ok(times[(runs - 1) / 2].midpoint(times[runs / 2]))
+    let ms = diagnostics::median_ms(&mut times);
+    Ok((ms, Diagnostics::startup(phases, runs)?))
 }
 
 struct BenchLock(std::fs::File);
@@ -264,8 +284,9 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     let long_md = dir.join("long.md");
     let runs = options.runs.max(1);
     let mut metrics = Vec::new();
-    let mut add = |policy, key: &str, value, unit: &str| {
-        let m = sample(policy, key, value, unit);
+    let mut add = |policy, key: &str, value, unit: &str, diagnostics| {
+        let mut m = sample(policy, key, value, unit);
+        m.diagnostics = diagnostics;
         let limit = m.budget.map_or(String::new(), |b| {
             format!(" / {b:.2}{unit} {}", if value <= b { "✓" } else { "✗" })
         });
@@ -284,21 +305,21 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         ("startup_huge_rs_ms", Some(&huge_rs), Stress),
         ("startup_stress_md_ms", Some(&stress), Stress),
     ] {
-        let ms = median(runs, || {
+        let (ms, phases) = median(runs, || {
             probe.timed(
                 file.map(PathBuf::as_path),
                 "startup",
                 "first_present_epoch_ms",
             )
         })?;
-        add(policy, key, ms, "ms");
+        add(policy, key, ms, "ms", phases);
     }
-    let first = median(runs, || {
+    let (first, _) = median(runs, || {
         probe.timed(Some(&article), "live-first-key", "edit_present_epoch_ms")
     })?;
-    add(Core(250.0), "first_key_article_ms", first, "ms");
-    let paste = median(5, || probe.timed(Some(&article), "live-paste", "edit_ms"))?;
-    add(Heavy, "paste_article_ms", paste, "ms");
+    add(Core(250.0), "first_key_article_ms", first, "ms", None);
+    let (paste, _) = median(5, || probe.timed(Some(&article), "live-paste", "edit_ms"))?;
+    add(Heavy, "paste_article_ms", paste, "ms", None);
 
     for (file, mode, key, policy) in [
         (
@@ -352,14 +373,14 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     ] {
         let (_, text) = probe.run(Some(file), mode)?;
         let stats = FrameStats::parse(&text).map_err(|e| format!("{key} {e}"))?;
-        add(policy, key, stats.p95, "ms");
+        add(policy, key, stats.p95, "ms", stats.diagnostics());
         println!("  p50={:.2}ms", stats.p50);
         stats.print_phases();
         if mode == "live-ime" {
             let slow = field(&text, "ime_over_120hz_frames")
-                .filter(|frames| frames.fract() == 0.0 && *frames <= 300.0)
+                .filter(|frames| frames.fract() == 0.0 && *frames <= f64::from(FRAME_COUNT))
                 .ok_or("中文输入慢帧数缺失或越界")?;
-            add(Core(15.0), "ime_article_over_120hz", slow, "frames");
+            add(Core(15.0), "ime_article_over_120hz", slow, "frames", None);
         }
     }
 
@@ -368,7 +389,13 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         let mode = "terminal:/usr/bin/yes | /usr/bin/head -n 20000 | /usr/bin/perl -ne 'BEGIN{$|=1}print; select undef,undef,undef,0.012 if $.%32==0'";
         let (_, text) = probe.run(Some(&readme), mode)?;
         let stats = FrameStats::parse(&text)?;
-        add(Stress, "terminal_paced_20k_p95_ms", stats.p95, "ms");
+        add(
+            Stress,
+            "terminal_paced_20k_p95_ms",
+            stats.p95,
+            "ms",
+            stats.diagnostics(),
+        );
         stats.print_phases();
     }
 
@@ -378,10 +405,10 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         } else {
             probe.notes(count).map_err(|e| e.to_string())?
         };
-        let ms = median(5, || {
+        let (ms, _) = median(5, || {
             probe.timed(Some(&vault), "first-search:PlinthNeedle", "progress_ms")
         })?;
-        add(Heavy, key, ms, "ms");
+        add(Heavy, key, ms, "ms", None);
     }
 
     for (file, mode, prefix, policy) in [
@@ -397,7 +424,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
             ("settle_ms", "ms"),
         ] {
             let value = field(&text, key).ok_or_else(|| format!("{mode} 缺少 {key}"))?;
-            add(policy, &format!("{prefix}_{key}"), value, unit);
+            add(policy, &format!("{prefix}_{key}"), value, unit, None);
         }
     }
     for (file, mode, key) in [
@@ -410,6 +437,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
             key,
             field(&text, "progress_ms").ok_or("缺少任务耗时")?,
             "ms",
+            None,
         );
         println!(
             "  {:.0} 帧",
@@ -427,7 +455,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
             (&huge_rs, "idle_huge_rs_mb", Stress),
         ] {
             let (mb, rss) = probe.memory(file, "idle")?;
-            add(policy, key, mb, "MB");
+            add(policy, key, mb, "MB", None);
             println!("  RSS={rss:.1}MB");
         }
         for mode in ["search:fn", "picker"] {

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::{epoch_ms, field, parse_footprint};
+use super::{diagnostics::Startup, epoch_ms, field, parse_footprint};
 
 pub(super) struct Probe {
     pub(super) home: PathBuf,
@@ -138,15 +138,18 @@ impl Probe {
         file: Option<&Path>,
         mode: &str,
         metric: &str,
-    ) -> Result<f64, String> {
+    ) -> Result<(f64, Option<Startup>), String> {
         let (start, output) = self.run(file, mode)?;
         let value =
             field(&output, metric).ok_or_else(|| format!("{mode} {file:?} 缺少 {metric}"))?;
-        if mode == "startup"
-            && let Some(parts) = startup_phases(start, &output)?
-        {
-            println!("  启动分段 ms {parts:.3?}");
-        }
+        let startup = if mode == "startup" {
+            startup_phases(start, &output)?.map(|parts| {
+                println!("  启动分段 ms {parts:.3?}");
+                Startup::from(parts)
+            })
+        } else {
+            None
+        };
         if metric == "progress_ms" {
             let frames = field(&output, "progress_frames").ok_or("首搜缺少结果呈现帧")?;
             let cpu = field(&output, "progress_cpu_ms").ok_or("缺少首搜 CPU 时间")?;
@@ -160,7 +163,7 @@ impl Probe {
         if elapsed < 0.0 {
             return Err(format!("{mode} 系统时钟异常"));
         }
-        Ok(elapsed)
+        Ok((elapsed, startup))
     }
 
     pub(super) fn memory(&self, file: &Path, mode: &str) -> Result<(f64, f64), String> {

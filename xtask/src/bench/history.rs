@@ -2,6 +2,7 @@
 //!
 //! 默认使用最近一次通过或仅建档的记录。显式指定 `--compare` 时，使用该文件最近一条有效记录。
 
+use super::diagnostics::Diagnostics;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions, create_dir_all};
@@ -32,6 +33,8 @@ pub struct MetricSample {
     pub unit: String,
     /// 只有 P0 使用绝对预算。
     pub budget: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<Diagnostics>,
     #[serde(default)]
     pub tier: Tier,
 }
@@ -89,6 +92,7 @@ pub struct TrendDiff {
     pub tier: Tier,
     /// 是否达到显著退化阈值。
     pub regressed: bool,
+    diagnostic_summary: Option<String>,
 }
 
 impl BenchRecord {
@@ -155,6 +159,12 @@ impl BenchRecord {
             }
             if !keys.insert(&m.key) {
                 return Err(format!("基准指标重复：{}", m.key));
+            }
+            if m.diagnostics
+                .as_ref()
+                .is_some_and(|d| m.unit != "ms" || !d.valid(m.value))
+            {
+                return Err(format!("{} 的诊断数据无效", m.key));
             }
             // JSON 会把非有限浮点数写成 null，不能让无效预算看起来像未设预算。
             if !valid_number(m.value)
@@ -287,6 +297,11 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
             delta,
             pct,
             regressed,
+            diagnostic_summary: base
+                .diagnostics
+                .as_ref()
+                .zip(cur.diagnostics.as_ref())
+                .and_then(|(old, new)| old.comparison(new)),
         });
     }
     diffs
@@ -317,5 +332,8 @@ pub fn print_comparison(baseline: &BenchRecord, diffs: &[TrendDiff]) {
             "  {:?} {:<32} {:>7.2} -> {:>7.2}{} ({:+.2}{}, {pct}){flag}",
             diff.tier, diff.key, diff.baseline, diff.current, diff.unit, diff.delta, diff.unit,
         );
+        if let Some(summary) = &diff.diagnostic_summary {
+            println!("     {summary}");
+        }
     }
 }
