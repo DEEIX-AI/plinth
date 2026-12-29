@@ -111,15 +111,15 @@ Keep `main` protected against deletion and force pushes, and require the CI chec
 
 [Release](../.github/workflows/release.yml) queues [Sync website](../.github/workflows/release-sync-website.yml) on protected `main` with the verified tag and commit. A new stable release from `release/*` waits for promotion. Eligible prereleases can refresh the editor without moving `main`. Artifact builds, drafts, GitHub-only releases, existing-tag runs and failed verification never trigger this dispatch.
 
-The separate run verifies the tag, source archive and active releases with tooling from protected `main`, then calls the website workflow with the tag and commit. The App can trigger Actions but cannot write repository contents. If the App is unconfigured, the hourly website check picks up the latest stable release.
+**Sync website** verifies the tag, source archive and active releases with tooling from protected `main`. The App can trigger Actions but cannot write repository contents. If the App token or `PLINTH_SITE_REPO` is missing, this run can succeed without starting a website sync.
 
-The website repository does the rest in its own **Sync Plinth release** workflow. It loads the same verification code from Plinth's protected `main`, rechecks the release and the public download routes, builds the browser editor from the release's source archive together with its site changes in `public/wasm/site-demo/`, and commits the result to its `main`. Each route must serve the expected size or redirect to the exact GitHub release asset.
+Check [Sync Plinth release](https://github.com/DEEIX-AI/plinth-website/actions/workflows/sync-plinth-release.yml) in the website repository. Plinth sends the verified tag and commit. Scheduled runs select the latest stable release. The workflow loads the same verification code from Plinth's protected `main`, rechecks the release and the public download routes, builds the browser editor from the release's source archive together with its site changes in `public/wasm/site-demo/`, and commits the result to its `main`. Each route must serve the expected size or redirect to the exact GitHub release asset.
 
 The newest eligible release supplies `public/wasm`, including `LICENSE`, `NOTICE` and `SOURCE.txt`. The site's description of its own changes below the source link is kept. Only the latest stable updates the fallback version, publication time and asset sizes in `src/lib/releases.ts`. It also supplies `content/changelog.en.md` and `content/changelog.zh-CN.md` from the same tagged commit, so keep every published version in `docs/changelog/`. A stable hotfix can refresh downloads while a newer Beta keeps its editor.
 
-Deploy the website after the sync commit lands, then verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. The download pages are generated at build time. If a sync has no file changes, it makes no commit.
+For a new sync commit, review **Site checks** and confirm deployment separately. If the files already match, the sync makes no commit. The download pages are generated at build time. Verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt` on the live site.
 
-To retry, run **Sync Plinth release** in the website repository with the tag, or dispatch **Sync website** here on protected `main` with `release_tag` and the approved `expected_sha`. Leave the publisher alone.
+If no sync started or a retry is needed, run **Sync Plinth release** on the website repository's `main` with `tag` and the approved `expected_sha`. To retry the dispatch from here, run **Sync website** on protected `main` with `release_tag` and the same `expected_sha`. Never rerun publication for a public release.
 
 - For the latest stable release, verify the published checksums and run `node release/windows/scoop.mjs --version "$version" --checksums /path/to/SHA256SUMS`. The manifest requires both CPU architectures from 0.0.11 onward. Verify both hashes and the license for the exact version, then run `node release/windows/scoop.mjs --check`. Submit the updated [manifest](../bucket/plinth.json) through the normal contribution process.
 
@@ -184,7 +184,7 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 | `signing` | `SIGN_AND_NOTARIZE_*` or `APPLE_*` | Optional macOS signing and notarization. Without a configured provider the bundle is ad hoc signed. |
 | `signing` | `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | Optional PFX and password for Authenticode. |
 | `release` | Secrets `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and variables `CLOUDFLARE_ACCOUNT_ID`, `R2_BUCKET` | Optional mirror. Give R2 Object Read & Write access only to the release bucket. Use the same destination for recovery. |
-| `language-packs`, `website` | Variable `PLINTH_RELEASE_APP_CLIENT_ID` | Client ID of the organization’s private dispatch App. Without it, both repositories check hourly. |
+| `language-packs`, `website` | Variable `PLINTH_RELEASE_APP_CLIENT_ID` | Client ID of the organization’s private dispatch App for immediate sync. |
 | `website` | Variable `PLINTH_SITE_REPO` | `DEEIX-AI/plinth-website` |
 
 ### Official language packs
