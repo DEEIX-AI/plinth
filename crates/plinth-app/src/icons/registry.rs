@@ -189,7 +189,10 @@ macro_rules! icon_table {
             const ALL: &'static [Self] = &[ $(Self::$variant),* ];
 
             /// 按内置 SVG 文件名（不含 `.svg`）解析图标枚举；未知名称返回 `None`。
-            #[cfg(any(test, feature = "resource-extensions"))]
+            #[cfg_attr(
+                target_arch = "wasm32",
+                allow(dead_code, reason = "used by desktop extension panel groups")
+            )]
             pub fn from_slug(slug: &str) -> Option<Self> {
                 match slug {
                     $( $file => Some(Self::$variant), )*
