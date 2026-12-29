@@ -464,12 +464,11 @@ impl App {
     }
 
     pub(in crate::app) fn open_notebook_workspaces(&mut self, at: (f32, f32)) {
-        use crate::app::input::context_menu::MenuTarget;
+        use crate::app::input::context_menu::{MenuTarget, NotebookWorkspace};
         let Some(root) = self.sidebar_root() else {
             return;
         };
-        let mut unique = Vec::new();
-        for path in std::iter::once(root)
+        let paths = std::iter::once(root)
             .chain(
                 self.registries
                     .workspaces
@@ -477,25 +476,46 @@ impl App {
                     .iter()
                     .map(|w| w.path.as_path()),
             )
-            .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
-        {
-            let buf = path.to_path_buf();
-            if !unique.contains(&buf) {
-                unique.push(buf);
+            .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path));
+        // 置顶项只改变顺序，不能让已从切换器移除的路径重新出现。
+        let mut remaining: std::collections::HashSet<_> = paths.clone().collect();
+        let pinned = self
+            .state
+            .pinned_folders
+            .iter()
+            .map(|p| (p.as_path(), true));
+        let registered = self.workspace_index();
+        let mut titles = HashMap::new();
+        let mut items = Vec::with_capacity(remaining.len());
+        for (path, pinned) in pinned.chain(paths.map(|p| (p, false))) {
+            if !remaining.remove(path) {
+                continue;
             }
+            let entry = registered.get(path).or_else(|| {
+                let canonical = plinth_config::files::canonicalize(path).ok()?;
+                registered.get(canonical.as_path())
+            });
+            #[cfg(test)]
+            self.settings
+                .workspace_titles
+                .set(self.settings.workspace_titles.get() + 1);
+            let title = entry
+                .map(|w| std::borrow::Cow::Borrowed(w.name.as_str()))
+                .unwrap_or_else(|| plinth_editor::display_name(path))
+                .replace(['\n', '\r', '\t'], " ");
+            *titles.entry(title.clone()).or_insert(0usize) += 1;
+            items.push(NotebookWorkspace {
+                path: path.to_owned(),
+                title,
+                duplicate: false,
+                managed: entry.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed),
+                pinned,
+            });
         }
-        let mut roots = Vec::with_capacity(unique.len());
-        for path in &self.state.pinned_folders {
-            if unique.contains(path) && !roots.contains(path) {
-                roots.push(path.clone());
-            }
+        for item in &mut items {
+            item.duplicate = titles[&item.title] > 1;
         }
-        for path in unique {
-            if !roots.contains(&path) {
-                roots.push(path);
-            }
-        }
-        self.open_context_menu(MenuTarget::NotebookWorkspaces { roots }, at);
+        self.open_context_menu(MenuTarget::NotebookWorkspaces { items }, at);
     }
 
     pub(crate) fn sidebar_flat_list(&self) -> bool {

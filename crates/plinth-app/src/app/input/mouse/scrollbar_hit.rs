@@ -167,7 +167,16 @@ impl App {
     ///
     /// 可点击的范围与唤出滚动条的范围相同：滚动区域右边 [`SCROLLBAR_HIT`] 以内。
     pub(super) fn settings_scrollbar_at(&self, x: f32, y: f32) -> Option<f32> {
-        let (area, max) = self.settings_scroll_area();
+        self.settings_scrollbar_in(&self.settings_layout(), x, y)
+    }
+
+    pub(super) fn settings_scrollbar_in(
+        &self,
+        layout: &crate::layout::SettingsLayout,
+        x: f32,
+        y: f32,
+    ) -> Option<f32> {
+        let (area, max) = self.settings_scroll_area_in(layout);
         let thumb = settings_thumb(area, self.settings.scroll, max)?;
         if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
             return None;

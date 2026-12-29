@@ -381,9 +381,8 @@ impl App {
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
-            MenuTarget::DefaultFileLocation => {
+            MenuTarget::DefaultFileLocation { options, .. } => {
                 let mut entries = vec![MenuEntry::Item(MenuCommand::DefaultFileLocationNone, true)];
-                let options = self.default_file_location_options();
                 if !options.is_empty() {
                     entries.push(MenuEntry::Separator);
                     entries.extend(
@@ -636,8 +635,8 @@ impl App {
                 self.add_folder_entries(&mut menu);
                 menu
             }
-            MenuTarget::NotebookWorkspaces { roots } => {
-                notebook_workspace_entries(roots, self.sidebar_root().is_some())
+            MenuTarget::NotebookWorkspaces { items } => {
+                notebook_workspace_entries(items.len(), self.sidebar_root().is_some())
             }
             MenuTarget::NotebookWorkspaceItem(path) => {
                 let not_active = self.sidebar_root() != Some(path.as_path());
@@ -917,7 +916,7 @@ impl App {
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
-            MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
+            MenuTarget::DefaultFileLocation { .. } => Some(Setting::DefaultFileLocation),
             MenuTarget::ImageHosts => {
                 Some(Setting::ImageHost(crate::app::image_hosts::Field::Profile))
             }
@@ -986,7 +985,7 @@ impl App {
                 | MenuTarget::ParagraphSpacing
                 | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
-                | MenuTarget::DefaultFileLocation
+                | MenuTarget::DefaultFileLocation { .. }
                 | MenuTarget::ImageHosts
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
@@ -1510,11 +1509,8 @@ impl App {
     }
 }
 
-pub(super) fn notebook_workspace_entries(
-    roots: &[PathBuf],
-    has_workspace_root: bool,
-) -> Vec<MenuEntry> {
-    let mut menu: Vec<MenuEntry> = (0..roots.len())
+pub(super) fn notebook_workspace_entries(count: usize, has_workspace_root: bool) -> Vec<MenuEntry> {
+    let mut menu: Vec<MenuEntry> = (0..count)
         .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true))
         .collect();
     menu.push(MenuEntry::Separator);
@@ -1720,4 +1716,24 @@ impl App {
             .map(|ext_idx| MenuEntry::Item(MenuCommand::SettingsExternalLocale(ext_idx), true))
             .collect()
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn native_default_location_uses_the_same_menu_snapshot() {
+    let mut app = crate::app::snapshot::blank_app(false);
+    let base = crate::app::snapshot::empty_folder("native-location-menu");
+    app.state.notebook_workspaces = (0..200).map(|i| base.join(format!("notes-{i}"))).collect();
+    app.config.default_file_location = Some(base.join("notes-199").to_string_lossy().into_owned());
+    app.open_settings_page(Some(crate::layout::SettingsPage::Files));
+    app.settings_open_menu(Setting::DefaultFileLocation);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    let entries = menu.entries.clone();
+    let context = app.menu_key_context(&menu.target);
+    let anchors = super::anchors::target_uses_anchor_icons(&menu.target);
+    let rows = app.prepare_menu(&entries, context, anchors, &mut 0);
+    let checked: Vec<_> = rows.iter().flatten().filter(|row| row.checked).collect();
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0].label.title, "notes-199");
+    assert_eq!(app.settings.location_lists.get(), 1);
 }

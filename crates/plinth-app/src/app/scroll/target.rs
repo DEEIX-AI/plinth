@@ -14,8 +14,8 @@ pub(crate) enum ScrollTarget {
     Blocked,
     /// 窗口内的菜单：滚动鼠标所在的一级。
     Popup,
-    /// 设置浮层的分组区；`false` 表示浮层打开而位置不在分组区上，不滚动。
-    Settings(bool),
+    /// 设置浮层。用起点区分分类栏与正文。
+    Settings,
     /// 终端查找条；`true` 表示位于输入框上，文字过长时横向滚动输入框。
     TerminalFind(bool),
     /// `⌘P` 面板的列表。
@@ -59,6 +59,19 @@ impl App {
     /// 只做判断，不改变任何状态。浮层与对话框优先于下方的区域；三栏合并的两侧按中间的文档
     /// 处理。
     pub(crate) fn scroll_target_at(&self, x: f32, y: f32) -> ScrollTarget {
+        let target = self.wheel_target_at(x, y);
+        // 惯性滚动会保存目标，不能把标题栏上的手势合并到正文。
+        if target == ScrollTarget::Settings {
+            let layout = self.settings_layout();
+            if !layout.body.contains(x, y) && !layout.nav_list_clip.contains(x, y) {
+                return ScrollTarget::Blocked;
+            }
+        }
+        target
+    }
+
+    /// 即时滚动把设置内的命中判断留到应用位移时，与滚动范围共用一次布局。
+    pub(super) fn wheel_target_at(&self, x: f32, y: f32) -> ScrollTarget {
         let l = self.layout;
         if self.overlays.alert.is_some() {
             return ScrollTarget::Blocked;
@@ -70,9 +83,7 @@ impl App {
             return ScrollTarget::Blocked;
         }
         if self.settings.open {
-            let layout = self.settings_layout();
-            let hit = layout.body.contains(x, y) || layout.nav_list_clip.contains(x, y);
-            return ScrollTarget::Settings(hit);
+            return ScrollTarget::Settings;
         }
         if !self.overlays.picker.open
             && !(self.right_sidebar_present() && l.right_sidebar.contains(x, y))
@@ -174,7 +185,7 @@ impl App {
         // 竖直滚动同样用于横向排列的标签栏、标签条和输入框。
         let along = if dx.abs() > dy.abs() { dx } else { dy };
         match target {
-            ScrollTarget::Blocked | ScrollTarget::Settings(false) | ScrollTarget::Nothing => {
+            ScrollTarget::Blocked | ScrollTarget::Nothing => {
                 return;
             }
             ScrollTarget::Popup => {
@@ -183,14 +194,18 @@ impl App {
                 self.popup_wheel(dy);
                 self.pointer.mouse = mouse;
             }
-            ScrollTarget::Settings(true) => {
+            ScrollTarget::Settings => {
                 let layout = self.settings_layout();
                 if layout.nav_list_clip.contains(x, y) {
-                    let max = (layout.nav_content_h - layout.nav_list_clip.h).max(0.0);
-                    if max > 0.0 {
-                        self.settings.nav_scroll = (self.settings.nav_scroll - dy).clamp(0.0, max);
+                    let offset =
+                        (self.settings.nav_scroll - dy).clamp(0.0, layout.nav_max_scroll());
+                    if offset != self.settings.nav_scroll {
+                        self.settings.nav_scroll = offset;
                         self.request_redraw();
                     }
+                    return;
+                }
+                if !layout.body.contains(x, y) {
                     return;
                 }
                 if let Some(fonts) = &layout.font_subpage_layout
@@ -212,7 +227,7 @@ impl App {
                     let view = &mut studio.source_editor.view;
                     view.scroll = (view.scroll - dy).max(0.0);
                 } else {
-                    self.settings_scroll_by(dy);
+                    self.settings_scroll_by_in(&layout, dy);
                 }
             }
             ScrollTarget::TerminalFind(on_field) => {

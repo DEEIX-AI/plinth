@@ -158,6 +158,15 @@ struct SearchOrigin {
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
+    #[cfg(test)]
+    pub(super) layout_passes: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(super) folder_lists: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(super) location_lists: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(super) workspace_titles: std::cell::Cell<usize>,
+    folder_cache: std::cell::RefCell<Option<sync_folders::FolderCache>>,
     /// 内部编辑器用例显式开启，普通用例始终遵守当前构建的可见性。
     #[cfg(test)]
     pub(crate) test_theme_tools: bool,
@@ -202,6 +211,9 @@ pub struct SettingsState {
     pub search: TextField,
     /// 首次输入前的选中项和滚动位置。取消搜索时恢复，确认跳转时丢弃。
     search_origin: Option<Box<SearchOrigin>>,
+    search_cache: std::cell::RefCell<Option<Box<navigation::SearchResults>>>,
+    #[cfg(test)]
+    pub(super) searches: std::cell::Cell<usize>,
     pub extension_query: TextField,
     /// 快捷键页的搜索框：按命令名或按键搜索。
     pub keys_query: TextField,
@@ -401,6 +413,8 @@ impl App {
             self.pointer.drag = Drag::None;
         }
         self.settings.open = false;
+        self.settings.search_cache.take();
+        self.invalidate_sync_folders();
         self.settings.settings_probe_request = self.settings.settings_probe_request.wrapping_add(1);
         self.settings.font_probe_request = self.settings.font_probe_request.wrapping_add(1);
         #[cfg(target_os = "macos")]
@@ -656,7 +670,9 @@ impl App {
     /// 返回「当前同步与云盘状态概览」的单行状态摘要。
     pub(crate) fn sync_status_summary_label(&self) -> String {
         #[cfg(not(target_arch = "wasm32"))]
-        let count = self.sync_folder_items().len();
+        let count = self
+            .cached_sync_folders()
+            .map_or_else(|| self.sync_folder_paths().count(), |list| list.items.len());
         #[cfg(target_arch = "wasm32")]
         let count = 0usize;
         if let Some(root) = self.effective_active_workspace_root() {
@@ -761,7 +777,10 @@ impl App {
         &self,
         measure: &mut dyn FnMut(plinth_render::Faux, f32, &str) -> f32,
     ) -> SettingsLayout {
-        let sync_folders = self.sync_folder_items();
+        #[cfg(test)]
+        self.settings
+            .layout_passes
+            .set(self.settings.layout_passes.get() + 1);
         let font_subpage = self.settings.font_subpage();
         let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
@@ -774,6 +793,7 @@ impl App {
             self.settings_update_action()
                 .unwrap_or_else(|| t!("settings-check-now"))
         });
+        let modules = self.settings_modules();
         let view = SettingsView {
             page,
             query: self.settings.search.text(),
@@ -784,7 +804,8 @@ impl App {
                 .module_fx
                 .terminal
                 .share(self.terminal_enabled()),
-            modules: self.settings_modules(),
+            modules,
+            search_sections: &|| self.settings.search_sections(modules),
             show_image_folder: self.show_image_folder(),
             image_upload: self.config.markdown_image_upload == Some(true),
             host_expanded: self.settings.host_expanded,
@@ -803,7 +824,7 @@ impl App {
             nav_expanded: self.settings.nav_expanded,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
-            sync_folders: &sync_folders,
+            sync_folders: &|| self.sync_folder_list(),
             font_subpage,
             font_subpage_title,
             theme_studio: theme_studio.map(|sub| (sub, &self.theme.active)),
@@ -974,33 +995,43 @@ impl App {
         !self.settings.search.text().trim().is_empty()
     }
 
-    /// 返回「默认文件位置」设置菜单中列出的候选目录（常用文件夹 + 当前配置但未在列表中的目录）。
-    pub(crate) fn default_file_location_options(&self) -> Vec<(String, PathBuf)> {
+    /// 只在弹出时去重和定位当前目录。菜单中的编号始终指向当时显示的路径。
+    fn default_file_location_menu(&self) -> MenuTarget {
+        #[cfg(test)]
+        self.settings
+            .location_lists
+            .set(self.settings.location_lists.get() + 1);
+        let registered = self.workspace_index();
         let mut options = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let push_unique = |options: &mut Vec<(String, PathBuf)>,
-                           seen: &mut std::collections::HashSet<PathBuf>,
-                           name: String,
-                           path: PathBuf| {
-            let key = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if seen.insert(key) {
-                options.push((name, path));
-            }
-        };
-        for item in self.sync_folder_items() {
-            push_unique(&mut options, &mut seen, item.name, item.path);
-        }
-        if let Some(raw) = self
+        let current = self
             .config
             .default_file_location
             .as_deref()
             .filter(|p| !p.trim().is_empty())
-        {
-            let path = PathBuf::from(raw);
-            let name = plinth_editor::display_name(&path).into_owned();
-            push_unique(&mut options, &mut seen, name, path);
+            .map(Path::new);
+        let canonical = |path: &Path| {
+            plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+        };
+        let current_key = current.map(canonical);
+        let mut selected = None;
+        for path in self.sync_folder_paths().chain(current) {
+            let key = canonical(path);
+            if seen.contains(&key) {
+                continue;
+            }
+            if current_key.as_ref() == Some(&key) {
+                selected = Some(options.len());
+            }
+            let name = registered
+                .get(path)
+                .or_else(|| registered.get(key.as_path()))
+                .map(|w| w.name.clone())
+                .unwrap_or_else(|| plinth_editor::display_name(path).into_owned());
+            seen.insert(key);
+            options.push((name, path.to_owned()));
         }
-        options
+        MenuTarget::DefaultFileLocation { options, selected }
     }
 
     pub(in crate::app) fn set_startup_behavior(&mut self, choice: plinth_config::StartupBehavior) {
@@ -1353,7 +1384,7 @@ impl App {
         }
         if setting == Setting::SyncStatusOverview {
             #[cfg(not(target_arch = "wasm32"))]
-            let folders = self.sync_folder_items().len();
+            let folders = self.sync_folder_paths().count();
             #[cfg(target_arch = "wasm32")]
             let folders = 0usize;
             let workspace = self

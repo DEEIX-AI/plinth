@@ -325,8 +325,15 @@ impl App {
             }
             _ => false,
         };
-        let part = if dragging {
-            None
+        let (part, on_bar) = if dragging {
+            let on_bar = matches!(
+                self.pointer.drag,
+                Drag::Editor(EditorDrag::Scrollbar {
+                    bar: Scrollbar::Settings,
+                    ..
+                })
+            );
+            (None, on_bar)
         } else {
             let layout = self.settings_layout();
             let part = self.settings_part_in(&layout, x, y);
@@ -334,7 +341,8 @@ impl App {
             if modality_flipped {
                 self.request_overlay_redraw();
             }
-            part
+            let on_bar = part.is_none() && self.settings_scrollbar_in(&layout, x, y).is_some();
+            (part, on_bar)
         };
         if part != self.settings.hover {
             self.preview_colorway(part);
@@ -348,24 +356,17 @@ impl App {
             // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
             self.request_redraw();
         }
-        let on_bar = if dragging {
-            matches!(
-                self.pointer.drag,
-                Drag::Editor(EditorDrag::Scrollbar {
-                    bar: Scrollbar::Settings,
-                    ..
-                })
-            )
-        } else {
-            part.is_none() && self.settings_scrollbar_at(x, y).is_some()
-        };
         self.set_hover(if on_bar {
             Hover::Editor(EditorHover::Scrollbar(Scrollbar::Settings))
         } else {
             Hover::None
         });
 
-        self.update_cursor_icon();
+        if dragging {
+            self.update_cursor_icon();
+        } else {
+            self.update_settings_cursor(part);
+        }
 
         if self.pointer.drag == Drag::Editor(EditorDrag::Field)
             && let Some(field) = self.focused_field()

@@ -67,34 +67,23 @@ impl App {
                 MenuLabel::plain(label)
             }
             MenuCommand::SwitchNotebookWorkspace(i) => {
-                let Some(MenuTarget::NotebookWorkspaces { roots }) =
+                let Some(MenuTarget::NotebookWorkspaces { items }) =
                     self.overlays.context_menu.as_ref().map(|menu| &menu.target)
                 else {
                     return MenuLabel::plain("");
                 };
-                let Some(path) = roots.get(i) else {
+                let Some(item) = items.get(i) else {
                     return MenuLabel::plain("");
                 };
-                let full = plinth_editor::display_path(path, None);
-                let title_for = |p: &Path| {
-                    let raw = self
-                        .registries
-                        .workspaces
-                        .find_by_path(p)
-                        .map(|w| w.name.clone())
-                        .unwrap_or_else(|| plinth_editor::display_name(p).into_owned());
-                    raw.replace(['\n', '\r', '\t'], " ")
-                };
-                let title = title_for(path);
-                let duplicate = roots.iter().filter(|p| title_for(p) == title).count() > 1;
                 MenuLabel {
-                    title,
+                    title: item.title.clone(),
                     detail: None,
-                    subtitle: path
+                    subtitle: item
+                        .path
                         .parent()
-                        .filter(|_| duplicate)
+                        .filter(|_| item.duplicate)
                         .map(|p| plinth_editor::display_path(p, None)),
-                    tooltip: Some(full),
+                    tooltip: Some(plinth_editor::display_path(&item.path, None)),
                 }
             }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
@@ -226,7 +215,10 @@ impl App {
                 MenuLabel::plain(title.as_ref())
             }
             MenuCommand::DefaultFileLocationPreset(index) => {
-                if let Some((name, path)) = self.default_file_location_options().get(index) {
+                if let Some(MenuTarget::DefaultFileLocation { options, .. }) =
+                    self.overlays.context_menu.as_ref().map(|m| &m.target)
+                    && let Some((name, path)) = options.get(index)
+                {
                     MenuLabel {
                         title: name.clone(),
                         detail: None,

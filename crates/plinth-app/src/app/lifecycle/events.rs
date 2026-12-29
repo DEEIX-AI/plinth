@@ -388,6 +388,7 @@ impl ApplicationHandler<UserEvent> for App {
                     // 其他 plinth 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
                     if let Some(path) = &self.store.state_path {
                         self.state = State::load_from(path);
+                        self.invalidate_sync_folders();
                     }
                     self.sync_cursor_on_focus();
                 } else {

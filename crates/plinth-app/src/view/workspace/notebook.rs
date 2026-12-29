@@ -42,10 +42,8 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
                 active: folders_open,
             },
         );
-        let base_name = app
-            .registries
-            .workspaces
-            .find_by_path(root)
+        let workspace = app.registries.workspaces.find_by_path(root);
+        let base_name = workspace
             .map(|w| w.name.clone())
             .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
         let raw_name = match app.sidebar_tree() {
@@ -61,7 +59,8 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             _ => base_name,
         };
         let cy = center(switcher).1;
-        let kind_icon = match app.workspace_menu_icon_kind(root) {
+        let managed = workspace.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
+        let kind_icon = match crate::app::WorkspaceMenuIcon::for_path(root, managed) {
             crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Bookmark, p.accent),
             crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.accent),
             crate::app::WorkspaceMenuIcon::Local => (icons::UiIcon::Folder, p.text_muted),

@@ -90,6 +90,15 @@ impl From<WorkspaceEvent> for UserEvent {
 }
 
 impl App {
+    /// 批量构造菜单和设置列表时共用一次索引，重复路径沿用注册表中的第一项。
+    pub(in crate::app) fn workspace_index(&self) -> HashMap<&Path, &plinth_config::WorkspaceEntry> {
+        let mut entries = HashMap::with_capacity(self.registries.workspaces.workspaces.len());
+        for entry in &self.registries.workspaces.workspaces {
+            entries.entry(entry.path.as_path()).or_insert(entry);
+        }
+        entries
+    }
+
     pub(in crate::app) fn handle_workspace_event(&mut self, event: WorkspaceEvent) {
         match event {
             WorkspaceEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),

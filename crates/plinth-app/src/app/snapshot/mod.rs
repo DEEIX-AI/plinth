@@ -446,6 +446,14 @@ fn finish_search(app: &mut App) {
 /// 几何数据来自 `settings_layout`，与绘制、点击使用同一份布局。
 fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let layout = app.settings_layout();
+    let folder_row = |index: usize| {
+        layout
+            .sync_folders
+            .rows
+            .iter()
+            .find(|row| row.index == index)
+            .expect("workspace row in viewport")
+    };
     let rect = match part {
         SettingsPart::Preview(s) => layout.row(s).unwrap().preview.unwrap(),
         SettingsPart::PreviewBody => layout
@@ -600,10 +608,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::ThemeStudio(_) => {
             unreachable!("Theme Studio subpage uses ThemeStudioLayout directly")
         }
-        SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
-        SettingsPart::SyncFolderRename(i) => layout.sync_folders.rows[i].rename,
-        SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
-        SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
+        SettingsPart::SyncFolderOpen(i) => folder_row(i).row,
+        SettingsPart::SyncFolderRename(i) => folder_row(i).rename,
+        SettingsPart::SyncFolderPin(i) => folder_row(i).pin,
+        SettingsPart::SyncFolderRemove(i) => folder_row(i).remove,
         #[cfg(not(target_arch = "wasm32"))]
         SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_) => {
             app.extensions_layout(layout.body)
