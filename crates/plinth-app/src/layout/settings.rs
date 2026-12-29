@@ -62,4 +62,4 @@ pub use meta::*;
     reason = "re-exports shared types to layout submodules"
 )]
 pub use pages::{Modules, Section, SettingsPage, search_sections};
-pub use sync::{SyncFolderItem, SyncFoldersLayout};
+pub use sync::{SyncFolderItem, SyncFolderList, SyncFoldersLayout};

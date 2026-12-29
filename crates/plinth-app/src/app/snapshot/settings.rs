@@ -2,6 +2,7 @@
 
 mod appearance;
 mod general;
+mod performance;
 mod search;
 mod shortcuts;
 mod startup;

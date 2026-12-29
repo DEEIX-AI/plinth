@@ -178,12 +178,13 @@ pub enum SettingsPart {
 }
 
 /// 计算设置浮层布局所需的界面状态。
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct SettingsView<'a> {
     /// 当前页。
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    pub search_sections: &'a dyn Fn() -> Vec<(SettingsPage, Section)>,
     /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
     pub keys_query_non_empty: bool,
     /// 是否存在用户自定义修改的快捷键（决定是否显示「恢复全部默认」按钮）。
@@ -212,8 +213,8 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
-    /// 「同步」页要展示的常用文件夹列表。
-    pub sync_folders: &'a [SyncFolderItem],
+    /// 仅在布局包含工作区卡片时组装列表，其他页面和搜索不访问目录。
+    pub sync_folders: &'a dyn Fn() -> SyncFolderList,
     /// 若已进入字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<&'a crate::app::settings::FontSubpageState>,
     /// 从主题工作室进入字体二级页时的自定义标题（例如具体槽位名）。
@@ -600,7 +601,7 @@ impl SettingsLayout {
                 .map(|section| (page, section))
                 .collect()
         } else if searching {
-            search_sections(query, modules)
+            (view.search_sections)()
         } else {
             page.visible_sections(modules)
                 .into_iter()
@@ -871,7 +872,8 @@ impl SettingsLayout {
         if bar.reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::ThemeMixReset);
         }
-        for (i, row) in self.sync_folders.rows.iter().enumerate() {
+        for row in &self.sync_folders.rows {
+            let i = row.index;
             if row.rename.contains(x, y) {
                 return Some(SettingsPart::SyncFolderRename(i));
             }
@@ -1259,7 +1261,7 @@ fn compute_sections_body(
         }
         #[cfg(not(target_arch = "wasm32"))]
         if has_sync_folders {
-            sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders);
+            sync_folders = sync::compute(x, &mut y, group_w, (view.sync_folders)(), body);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = view.sync_folders;

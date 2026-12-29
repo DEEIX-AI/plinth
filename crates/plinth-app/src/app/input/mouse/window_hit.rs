@@ -164,8 +164,8 @@ impl App {
         }
         if self.settings.open {
             let layout = self.settings_layout();
-            return self.settings_part_at(x, y).is_none()
-                && (self.settings_scrollbar_at(x, y).is_some()
+            return self.settings_part_in(&layout, x, y).is_none()
+                && (self.settings_scrollbar_in(&layout, x, y).is_some()
                     || layout.title_strip().contains(x, y));
         }
         if self

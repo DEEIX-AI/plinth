@@ -27,7 +27,7 @@ pub(super) fn draw(
     }
 
     let p = &app.palette;
-    let items = app.sync_folder_items();
+    let items = &sync.items;
 
     frame.within(clip, |frame| {
         widgets::card_surface(frame, p, sync.card, clip);
@@ -52,10 +52,9 @@ pub(super) fn draw(
         let pointer = widgets::pointer_in(app, clip, None);
         let mut hovered_tip: Option<(Rect, &'static str)> = None;
 
-        for (i, (row, item)) in sync.rows.iter().zip(items.iter()).enumerate() {
-            if row.row.bottom() < clip.y || row.row.y > clip.bottom() {
-                continue;
-            }
+        for row in &sync.rows {
+            let i = row.index;
+            let item = &items[i];
             let row_hovered = pointer.is_some_and(|(x, y)| {
                 row.row.contains(x, y)
                     && ![row.rename, row.pin, row.remove]

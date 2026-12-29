@@ -299,7 +299,7 @@ impl App {
             Setting::FileIconThemes => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
-            Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
+            Setting::DefaultFileLocation => self.default_file_location_menu(),
             Setting::ImageHost(_) => MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => MenuTarget::ExportPreset,

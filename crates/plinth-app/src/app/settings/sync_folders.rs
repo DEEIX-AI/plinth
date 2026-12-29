@@ -1,7 +1,17 @@
 //! 设置页「常用文件夹与同步」列表的数据组装、置顶、移除与打开操作。
 
 use super::*;
+use crate::layout::{SyncFolderItem, SyncFolderList};
 use plinth_i18n::t;
+
+/// 仅保存当前设置窗口的列表。写入注册表和更新运行状态时主动清除。
+#[derive(Debug)]
+pub(super) struct FolderCache {
+    locale: u64,
+    editor_root: Option<PathBuf>,
+    registry_len: usize,
+    list: SyncFolderList,
+}
 
 impl App {
     /// 返回当前实际激活的工作区根目录：主窗口取打开目录，独立设置窗口回退到工作区注册表的活跃项。
@@ -23,17 +33,14 @@ impl App {
         })
     }
 
-    /// 「工作区」列表的数据。
-    pub(crate) fn sync_folder_items(&self) -> Vec<crate::layout::SyncFolderItem> {
-        let mut items = Vec::new();
+    /// 置顶目录优先，活跃项和注册表中重复的路径只保留第一项。
+    pub(super) fn sync_folder_paths(&self) -> impl Iterator<Item = &Path> {
         let mut seen = std::collections::HashSet::new();
-        let active_root = self.effective_active_workspace_root();
-        for path in self
-            .state
+        self.state
             .pinned_folders
             .iter()
             .map(PathBuf::as_path)
-            .chain(active_root)
+            .chain(self.effective_active_workspace_root())
             .chain(
                 self.registries
                     .workspaces
@@ -42,16 +49,52 @@ impl App {
                     .map(|w| w.path.as_path()),
             )
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
-        {
-            if !seen.insert(path.to_path_buf()) {
-                continue;
-            }
+            .filter(move |&path| seen.insert(path))
+    }
+
+    pub(in crate::app) fn invalidate_sync_folders(&self) {
+        self.settings.folder_cache.take();
+    }
+
+    pub(super) fn cached_sync_folders(&self) -> Option<SyncFolderList> {
+        let cache = self.settings.folder_cache.borrow();
+        let cached = cache.as_ref()?;
+        (cached.locale == plinth_i18n::locale_rev()
+            && cached.editor_root.as_deref() == self.editor.root()
+            && cached.registry_len == self.registries.workspaces.workspaces.len())
+        .then(|| cached.list.clone())
+    }
+
+    pub(crate) fn sync_folder_items(&self) -> std::sync::Arc<[SyncFolderItem]> {
+        self.sync_folder_list().items
+    }
+
+    pub(super) fn sync_folder_list(&self) -> SyncFolderList {
+        if let Some(list) = self.cached_sync_folders() {
+            return list;
+        }
+        #[cfg(test)]
+        self.settings
+            .folder_lists
+            .set(self.settings.folder_lists.get() + 1);
+        let mut items = Vec::new();
+        let active_root = self.effective_active_workspace_root();
+        // 注册表中的路径已经规范化。只为其他来源的别名解析路径，避免逐行扫描注册表。
+        let registered = self.workspace_index();
+        let pinned: std::collections::HashSet<_> = self
+            .state
+            .pinned_folders
+            .iter()
+            .map(PathBuf::as_path)
+            .collect();
+        for path in self.sync_folder_paths() {
             let provider = crate::system::detect_sync_provider(path);
-            let managed = self.registries.workspaces.is_managed(path);
-            let name = self
-                .registries
-                .workspaces
-                .find_by_path(path)
+            let entry = registered.get(path).or_else(|| {
+                let canonical = plinth_config::files::canonicalize(path).ok()?;
+                registered.get(canonical.as_path())
+            });
+            let managed = entry.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
+            let name = entry
                 .map(|w| w.name.clone())
                 .unwrap_or_else(|| plinth_editor::display_name(path).into_owned());
             let provider_label = if managed && !provider.is_system_managed() {
@@ -59,18 +102,28 @@ impl App {
             } else {
                 provider.label()
             };
-            items.push(crate::layout::SyncFolderItem {
+            items.push(SyncFolderItem {
                 path: path.to_path_buf(),
                 name,
                 display_path: crate::system::abbreviate_home(path),
                 provider_label,
                 managed,
                 system_managed: provider.is_system_managed(),
-                pinned: self.state.is_folder_pinned(path),
+                pinned: pinned.contains(path),
                 active: active_root.is_some_and(|root| root == path),
             });
         }
-        items
+        let list = SyncFolderList {
+            has_managed: items.iter().any(|item| item.managed),
+            items: items.into(),
+        };
+        self.settings.folder_cache.replace(Some(FolderCache {
+            locale: plinth_i18n::locale_rev(),
+            editor_root: self.editor.root().map(Path::to_owned),
+            registry_len: self.registries.workspaces.workspaces.len(),
+            list: list.clone(),
+        }));
+        list
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -109,7 +162,7 @@ impl App {
 
     /// 在当前所属工作区窗口打开第 `index` 个常用文件夹。
     pub(crate) fn open_sync_folder(&mut self, index: usize) {
-        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+        let Some(item) = self.sync_folder_items().get(index).cloned() else {
             return;
         };
         if self.settings.standalone {
@@ -124,7 +177,7 @@ impl App {
 
     /// 在新窗口中打开第 `index` 个常用文件夹。
     pub(crate) fn open_sync_folder_in_new_window(&mut self, index: usize) {
-        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+        let Some(item) = self.sync_folder_items().get(index).cloned() else {
             return;
         };
         if !self.settings.standalone {
@@ -134,7 +187,7 @@ impl App {
     }
 
     pub(in crate::app) fn toggle_pin_sync_folder(&mut self, index: usize) {
-        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+        let Some(item) = self.sync_folder_items().get(index).cloned() else {
             return;
         };
         let path = item.path;
@@ -145,7 +198,7 @@ impl App {
     }
 
     pub(in crate::app) fn remove_sync_folder(&mut self, index: usize) {
-        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+        let Some(item) = self.sync_folder_items().get(index).cloned() else {
             return;
         };
         if item.active {
@@ -164,7 +217,7 @@ impl App {
     }
 
     pub(in crate::app) fn start_rename_workspace(&mut self, index: usize) {
-        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+        let Some(item) = self.sync_folder_items().get(index).cloned() else {
             return;
         };
         if !item.managed {

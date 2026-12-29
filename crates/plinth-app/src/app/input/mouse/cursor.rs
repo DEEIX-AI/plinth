@@ -252,10 +252,15 @@ impl App {
     /// 卡片浮于文字之上，点击、右键和指针样式都不应作用于下方的文字。
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
     pub(in crate::app) fn update_cursor_icon(&mut self) {
-        self.in_hovered_pane(Self::place_cursor_icon);
+        self.in_hovered_pane(|app| app.place_cursor_icon(None));
     }
 
-    fn place_cursor_icon(&mut self) {
+    /// 本次移动已经命中过设置控件或空白处，沿用结果并保留上层弹窗的优先级。
+    pub(super) fn update_settings_cursor(&mut self, part: Option<SettingsPart>) {
+        self.place_cursor_icon(Some(self.settings_cursor_icon(part)));
+    }
+
+    fn place_cursor_icon(&mut self, settings_cursor: Option<CursorIcon>) {
         let (x, y) = self.pointer.mouse;
         // 新建工作树对话框打开时只判断对话框自身：
         // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
@@ -317,7 +322,9 @@ impl App {
             return;
         }
         if self.settings.open {
-            self.set_cursor_icon(self.settings_cursor_icon(x, y));
+            let icon = settings_cursor
+                .unwrap_or_else(|| self.settings_cursor_icon(self.settings_part_at(x, y)));
+            self.set_cursor_icon(icon);
             return;
         }
 
@@ -526,11 +533,11 @@ impl App {
         self.set_cursor_icon(icon);
     }
 
-    fn settings_cursor_icon(&self, x: f32, y: f32) -> CursorIcon {
+    fn settings_cursor_icon(&self, part: Option<SettingsPart>) -> CursorIcon {
         // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
         // 可点击控件上显示手形，其余位置显示箭头。
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        match self.settings_part_at(x, y) {
+        match part {
             _ if matches!(
                 self.pointer.drag,
                 Drag::Settings(SettingsDrag::FontChain { .. })
