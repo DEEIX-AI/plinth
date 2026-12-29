@@ -730,12 +730,6 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
                 word_at_column(&app, "次", caret_column(&app))
             };
             let (left, right) = word.split_once('|').unwrap();
-            let final_text = match paste {
-                PlainClipboard(_) => {
-                    format!("{start}项\n2. {left}\n3. ~|~\n   ---\n\n[ ] {right}\n4. 末")
-                }
-                _ => format!("{start}项\n2. 次\n3. \n   ~|---\n   [ ] \n4. 末"),
-            };
             let before = run(&note, "1. ", &actions[..actions.len() - 2], Schedule::Frame);
             let offset = before.view.scroll_y();
             if prefix.is_empty() {
@@ -755,6 +749,18 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
                 &format!("{start}项\n2. {left}\n3. |{right}\n4. 末"),
                 name,
             );
+            let final_text = match paste {
+                PlainClipboard(_) => {
+                    // 行中回车会把“次”带到新段。行尾回车时下一行已是列表，
+                    // 新段要多留一个换行，避免与第四项连在一起。
+                    let tail = if right.is_empty() { "\n" } else { right };
+                    let list = format!("{start}项\n2. {left}\n3. ");
+                    result.expect_at(11, &format!("{list}\n   ---|{right}\n4. 末"), name);
+                    result.expect_at(12, &format!("{list}\n   ---\n\n|{tail}\n4. 末"), name);
+                    format!("{list}~|~\n   ---\n\n[ ] {tail}\n4. 末")
+                }
+                _ => format!("{start}项\n2. 次\n3. \n   ~|---\n   [ ] \n4. 末"),
+            };
             result.expect_final(&final_text, name);
             // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
             assert!((result.view.scroll_y() - offset).abs() < 0.5);
