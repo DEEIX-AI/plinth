@@ -2,7 +2,7 @@
 
 Start with a writer’s action. For an edit, what should happen to the text, caret and selection? What should Undo restore? Reproduce bugs with a small example.
 
-Trace the action from its entry point to the code that handles it. Use the [source map](.github/CONTRIBUTING.md#source-map) for orientation, [NAMES.md](NAMES.md) for ambiguous terms and [DESIGN.md](DESIGN.md) for interface decisions.
+Trace the action from its entry point to the code that handles it. Use the [source map](.github/CONTRIBUTING.md#source-map) for orientation, [NAMES.md](NAMES.md) for ambiguous terms, [DESIGN.md](DESIGN.md) for interface decisions and [INTERACTION.md](INTERACTION.md) for desktop interaction rules.
 
 ## Keep the change easy to read
 

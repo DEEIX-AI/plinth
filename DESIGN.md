@@ -29,3 +29,5 @@ Start and empty screens should offer a useful next step. In settings, keep each 
 Reuse familiar controls and the theme’s type, spacing, colors and shapes. Give small icons comfortable targets. When shortening translated labels, preserve whole characters and the words that distinguish similar choices.
 
 Check text against the visible background, including translucent layers. Hints and empty states need to be readable. Reserve the faintest tones for decoration and disabled controls.
+
+Reserve the hand cursor for navigation links. Use the default arrow on buttons, switches, menus, checkboxes, pills and non-link overlays, `Text` on editable fields and selectable text, `Grab`/`Grabbing` on handles and pannable canvases, resize cursors on splitters, `Crosshair` on color pickers and `NotAllowed` on invalid drops. Keep focus rings for keyboard traversal, not routine pointer clicks outside text inputs. See [INTERACTION.md](INTERACTION.md#pointers-and-direct-manipulation).
