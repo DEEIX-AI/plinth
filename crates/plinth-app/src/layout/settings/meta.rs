@@ -188,6 +188,7 @@ impl Setting {
             },
             Setting::SidebarVibrancy => t!("settings-sidebar-vibrancy"),
             Setting::SidebarTransparency => t!("settings-sidebar-transparency"),
+            Setting::NativeMenus => t!("settings-native-menus"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
             Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
             Setting::CornerQuotes => t!("settings-corner-quotes"),
@@ -465,6 +466,7 @@ impl Setting {
                 Some(t!("settings-markdown-diagram-collapse-tall-desc"))
             }
             Setting::SidebarVibrancy => Some(t!("settings-sidebar-vibrancy-desc")),
+            Setting::NativeMenus => Some(t!("settings-native-menus-desc")),
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
             Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
@@ -671,6 +673,7 @@ impl Setting {
             | Setting::UiAnimations
             | Setting::Motion(_)
             | Setting::SidebarVibrancy
+            | Setting::NativeMenus
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
             | Setting::MarkdownLineNumbers

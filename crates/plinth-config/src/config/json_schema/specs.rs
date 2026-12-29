@@ -402,6 +402,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",
                 ),
                 b(
+                    "nativeMenus",
+                    true,
+                    "Use native macOS menus for context menus and single-choice pop-ups. Disable to use themed in-window menus. 在 macOS 上使用系统原生右键与下拉菜单，关闭后使用跟随主题的窗口内菜单。",
+                ),
+                b(
                     "sidebarAutoPeek",
                     true,
                     "Legacy sidebar auto-peek setting. Preserved without affecting the sidebar. 旧版侧栏贴边预览设置，仅保留读写兼容性。",

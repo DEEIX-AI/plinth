@@ -1091,7 +1091,11 @@ mod desktop {
         icons: &mut Vec<Setting>,
     ) {
         if macos {
-            theme.extend([Setting::SidebarVibrancy, Setting::SidebarTransparency]);
+            theme.extend([
+                Setting::SidebarVibrancy,
+                Setting::SidebarTransparency,
+                Setting::NativeMenus,
+            ]);
             icons.push(Setting::FileIcons);
         }
         theme.push(Setting::Desktop(DesktopSetting::ThemeFiles));

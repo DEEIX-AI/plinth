@@ -314,7 +314,11 @@ impl App {
             _ => return,
         };
         self.settings.selected = setting;
-        let (_, y) = menu_below(row.control);
+        let y = if Self::menu_is_popup_select(&target) {
+            row.control.y + row.control.h * 0.5
+        } else {
+            menu_below(row.control).1
+        };
         self.open_context_menu(target, (row.control.right(), y));
     }
 

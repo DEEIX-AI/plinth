@@ -2,7 +2,6 @@
 
 settings-title = Settings
 settings-search-placeholder = Search Settings
-settings-theme-search-placeholder = Search theme…
 settings-font-picker-search-placeholder = Search font…
 settings-font-manage-library = Advanced Settings…
 settings-font-picker-more = Show more (+{ $count })
@@ -303,6 +302,8 @@ settings-ui-animations = Interface Animations
 settings-sidebar-transparency = Glass Transparency
 settings-sidebar-vibrancy = Frosted Glass
 settings-sidebar-vibrancy-desc = Frost the workspace sidebar, window frame, and settings sidebar. Turns off in full screen or when Reduce Transparency is on.
+settings-native-menus = Native menus
+settings-native-menus-desc = Use macOS system menus for context menus and dropdowns; turn off to use themed in-app menus
 settings-word-count-words = Words
 settings-word-count-chars = Characters (No Spaces)
 settings-word-count-chars-spaces = Characters (With Spaces)

@@ -518,6 +518,7 @@ impl App {
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
+            Setting::NativeMenus => self.config.ui_native_menus != Some(false),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::MarkdownHideSyntax => self.markdown_hide_syntax(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
@@ -735,6 +736,7 @@ impl App {
                         self.settings.selected = Setting::SidebarVibrancy;
                     }
                 }
+                Setting::NativeMenus => self.config.ui_native_menus = Some(on),
                 Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
                 Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
                 Setting::MarkdownHideSyntax => {

@@ -59,6 +59,12 @@ impl ThemeRegistry {
         }
     }
 
+    pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
+        self.custom
+            .get(index)
+            .is_some_and(|(_, theme)| theme.is_some())
+    }
+
     pub(crate) fn custom_entries(&self, dark: bool) -> impl Iterator<Item = (usize, &Arc<Theme>)> {
         let base = self.custom.len();
         self.custom

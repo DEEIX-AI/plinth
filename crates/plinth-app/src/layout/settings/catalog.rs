@@ -643,6 +643,8 @@ pub enum Setting {
     SidebarVibrancy,
     /// 界面与动效页（macOS）：透过主题底色显示的原生毛玻璃比例。
     SidebarTransparency,
+    /// 外观页（macOS）：右键菜单与单选下拉框是否使用系统原生菜单（默认启用）。
+    NativeMenus,
     /// 编辑与写作页：中文与英文数字间自动加空格。
     AutoSpaceCjk,
     /// 编辑与写作页：中文全角括号、书名号、直角引号自动配对。
@@ -876,6 +878,17 @@ impl Setting {
             | Self::SidebarVibrancy
             | Self::SidebarDensity
             | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::NativeMenus => &[
+                "原生菜单",
+                "系统菜单",
+                "自绘菜单",
+                "右键菜单",
+                "菜单样式",
+                "native menus",
+                "system menus",
+                "custom menus",
+                "context menu",
+            ],
             Self::TreeDoubleClick => &[
                 "双击",
                 "独立窗口",

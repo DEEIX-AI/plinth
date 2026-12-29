@@ -18,6 +18,7 @@ pub(in crate::app) struct Prepared {
     icon_size: (f32, f32),
     enabled: bool,
     checked: bool,
+    heading: bool,
     /// 按住 `⌥` 时代替前一项（[`MenuEntry::Alternate`]）。
     alternate: bool,
     pub(in crate::app) tag: isize,
@@ -43,6 +44,7 @@ impl Prepared {
             modifiers: self.key.1,
             enabled: self.enabled,
             checked: self.checked,
+            heading: self.heading,
             alternate: self.alternate,
             tag: self.tag,
             segmented: self.segmented.as_ref().map(|(labels, selected)| {
@@ -899,7 +901,7 @@ impl App {
         items
     }
 
-    fn menu_key_context(&self, target: &MenuTarget) -> Context {
+    pub(super) fn menu_key_context(&self, target: &MenuTarget) -> Context {
         match target {
             MenuTarget::AppMenu => self.key_context(),
             MenuTarget::Tree(_) => Context::Tree,
@@ -915,7 +917,7 @@ impl App {
         }
     }
 
-    fn menu_setting_anchor(target: &MenuTarget) -> Option<Setting> {
+    pub(crate) fn menu_setting_anchor(target: &MenuTarget) -> Option<Setting> {
         match *target {
             MenuTarget::LightTheme => Some(Setting::LightTheme),
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
@@ -953,6 +955,69 @@ impl App {
         }
     }
 
+    /// 复合选择器（带搜索框、字体预览或行内管理按钮）始终使用应用内自绘 Popover。
+    pub(crate) fn menu_uses_custom_popover(target: &MenuTarget) -> bool {
+        matches!(
+            target,
+            MenuTarget::AppMenu | MenuTarget::NotebookWorkspaces { .. } | MenuTarget::Font(_)
+        )
+    }
+
+    fn theme_menu_has_deletable_items(&self, target: &MenuTarget) -> bool {
+        let dark = match target {
+            MenuTarget::LightTheme => false,
+            MenuTarget::DarkTheme => true,
+            _ => return false,
+        };
+        self.theme
+            .registry
+            .custom_entries(dark)
+            .any(|(idx, _)| self.theme.registry.is_user_theme_index(idx))
+    }
+
+    /// 单选值 Pop-Up 选择器：弹出时将当前打勾项对准触发控件（遵循 macOS `NSPopUpButton` 规范）。
+    pub(crate) fn menu_is_popup_select(target: &MenuTarget) -> bool {
+        matches!(
+            target,
+            MenuTarget::Indent(_)
+                | MenuTarget::LineEnding(_)
+                | MenuTarget::SettingsLanguage
+                | MenuTarget::OpenFolderMode
+                | MenuTarget::DropFolder
+                | MenuTarget::ExternalFileOpen
+                | MenuTarget::NetworkProxy
+                | MenuTarget::LightTheme
+                | MenuTarget::DarkTheme
+                | MenuTarget::WordCountUnit
+                | MenuTarget::MarkdownFontSize
+                | MenuTarget::LineHeight
+                | MenuTarget::LetterSpacing
+                | MenuTarget::ContentWidth
+                | MenuTarget::ParagraphSpacing
+                | MenuTarget::FirstLineIndent
+                | MenuTarget::FileIconThemes
+                | MenuTarget::FileTreeSortOrder
+                | MenuTarget::StartupBehavior
+                | MenuTarget::DefaultFileLocation { .. }
+                | MenuTarget::ImageHosts
+                | MenuTarget::MarkdownDropFileAction
+                | MenuTarget::ExportPreset
+                | MenuTarget::ExportSubpagePreset
+                | MenuTarget::OptionAsMeta
+                | MenuTarget::DefaultShell
+                | MenuTarget::ThemeOption(..)
+                | MenuTarget::ThemeGroup(..)
+        )
+    }
+
+    /// 当前目标菜单是否应走系统原生 `NSMenu`。
+    pub(crate) fn should_use_native_popup_menu(&self, target: &MenuTarget) -> bool {
+        self.window.handle.is_some()
+            && self.native_menus_enabled()
+            && !Self::menu_uses_custom_popover(target)
+            && !self.theme_menu_has_deletable_items(target)
+    }
+
     /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
     ///
     /// 目标文档已不存在时不弹出。
@@ -983,65 +1048,41 @@ impl App {
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
         let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = self.menu_key_context(&target);
-        // 状态栏的菜单行为类似弹出式按钮：当前选中的项显示在被点击的位置上。
-        let at_checked = matches!(target, MenuTarget::Indent(_) | MenuTarget::LineEnding(_));
-        // 拆分按钮的菜单：`at` 是菜单的右上角，菜单往左展开。
-        let right_aligned = matches!(
-            target,
-            MenuTarget::TabList
-                | MenuTarget::LightTheme
-                | MenuTarget::DarkTheme
-                | MenuTarget::ThemeOption(..)
-                | MenuTarget::ThemeGroup(..)
-                | MenuTarget::WordCountUnit
-                | MenuTarget::MarkdownFontSize
-                | MenuTarget::LineHeight
-                | MenuTarget::LetterSpacing
-                | MenuTarget::ContentWidth
-                | MenuTarget::ParagraphSpacing
-                | MenuTarget::FirstLineIndent
-                | MenuTarget::StartupBehavior
-                | MenuTarget::DefaultFileLocation { .. }
-                | MenuTarget::ImageHosts
-                | MenuTarget::MarkdownDropFileAction
-                | MenuTarget::FileIconThemes
-                | MenuTarget::FileTreeSortOrder
-                | MenuTarget::SettingsLanguage
-                | MenuTarget::OpenFolderMode
-                | MenuTarget::DropFolder
-                | MenuTarget::ExternalFileOpen
-                | MenuTarget::NetworkProxy
-                | MenuTarget::DefaultShell
-                | MenuTarget::ExportPreset
-                | MenuTarget::ExportSubpagePreset
-                | MenuTarget::OptionAsMeta
-                | MenuTarget::Font(_)
-                | MenuTarget::DocumentMore
-                | MenuTarget::StatusWords
-                | MenuTarget::StatusTextDirection
-                | MenuTarget::Zoom
-        );
+        // 单选值 Pop-Up 选择器弹出时将当前打勾项对准触发控件位置。
+        let at_checked = Self::menu_is_popup_select(&target);
+        // 拆分按钮的菜单：`at` 是菜单的右上角，菜单往左展开；单选 Pop-Up 选择器改为文字原点锚定，
+        // 避免展开时当前项文字相对触发按钮发生水平位移。
+        let right_aligned = !at_checked
+            && matches!(
+                target,
+                MenuTarget::TabList
+                    | MenuTarget::Font(_)
+                    | MenuTarget::DocumentMore
+                    | MenuTarget::StatusWords
+                    | MenuTarget::StatusTextDirection
+                    | MenuTarget::Zoom
+            );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = Self::menu_setting_anchor(&target);
-        // 主题、语言、字体及通用/外观页的下拉菜单统一使用自绘弹出菜单。
         let theme_menu = matches!(target, MenuTarget::LightTheme | MenuTarget::DarkTheme);
         let language_menu = matches!(target, MenuTarget::SettingsLanguage);
         let font_menu_target = matches!(target, MenuTarget::Font(_));
-        let settings_dropdown = matches!(
-            target,
-            MenuTarget::ExternalFileOpen
-                | MenuTarget::NetworkProxy
-                | MenuTarget::FileIconThemes
-                | MenuTarget::ThemeOption(..)
-                | MenuTarget::ThemeGroup(..)
-        );
         let workspace_menu = matches!(target, MenuTarget::NotebookWorkspaces { .. });
+        let use_native = self.should_use_native_popup_menu(&target);
+        let control_rect =
+            control.and_then(|setting| self.settings_layout().row(setting).map(|r| r.control));
+        let custom_lead_offset = CHECK_COLUMN - plinth_cpui::widgets::SELECT_TEXT_INSET;
         let min_width = if workspace_menu {
             NOTEBOOK_MENU_WIDTH
+        } else if at_checked && let Some(ctrl) = control_rect {
+            ctrl.w + custom_lead_offset
         } else {
-            control
-                .and_then(|setting| self.settings_layout().row(setting).map(|row| row.control.w))
-                .unwrap_or(0.0)
+            control_rect.map_or(0.0, |r| r.w)
+        };
+        let custom_at = if at_checked && let Some(ctrl) = control_rect {
+            (ctrl.x - custom_lead_offset, ctrl.y + ctrl.h * 0.5)
+        } else {
+            at
         };
 
         if entries.is_empty() {
@@ -1070,23 +1111,8 @@ impl App {
         });
         self.set_hover(Hover::None);
 
-        // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
-        // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        // `+ 新建` 菜单需要稳定向上弹出在底栏按钮上方，也使用窗口内弹出菜单。
-        let sidebar_new = matches!(
-            self.overlays.context_menu.as_ref().map(|m| &m.target),
-            Some(MenuTarget::SidebarNew)
-        );
-        if app_menu
-            || workspace_menu
-            || theme_menu
-            || language_menu
-            || font_menu_target
-            || settings_dropdown
-            || sidebar_new
-            || !cfg!(target_os = "macos")
-            || self.window.handle.is_none()
-        {
+        // 使用应用内自绘菜单：非 macOS、无窗口测试、复合搜索 Picker，或用户在 macOS 关闭了原生菜单。
+        if !use_native {
             let mut more_groups = Vec::new();
             let mut rows = self.popup_rows_with_more(
                 &entries,
@@ -1095,7 +1121,7 @@ impl App {
                 &mut 0,
                 &mut more_groups,
             );
-            if app_menu || theme_menu || font_menu_target {
+            if app_menu || font_menu_target {
                 rows.insert(0, PopupRow::Query(String::new()));
             }
             if let Some(menu) = &mut self.overlays.context_menu {
@@ -1103,27 +1129,15 @@ impl App {
                     MenuTarget::Font(setting) => Some(*setting),
                     _ => None,
                 };
-                let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
+                let mut popup = PopupMenu::new(rows, custom_at, (at_checked, right_aligned));
+                popup.opened_on_press = Some(self.pointer.mouse);
                 popup.install_more_groups(more_groups);
                 if app_menu {
                     popup.min_width = 236.0;
                     popup.search_placeholder = Some(t!("menu-search-commands").to_owned());
-                } else if theme_menu {
-                    popup.picker_style = true;
-                    popup.min_width = min_width.max(168.0);
-                    popup.max_height = Some(304.0);
-                    popup.search_placeholder =
-                        Some(t!("settings-theme-search-placeholder").to_owned());
-                    popup.reveal_initial_hover = true;
-                    let level = &mut popup.levels[0];
-                    level.hover = level
-                        .rows
-                        .iter()
-                        .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
-                        .or_else(|| level.rows.iter().position(PopupRow::selectable));
                 } else if font_menu_target {
                     popup.picker_style = true;
-                    popup.min_width = min_width.max(236.0);
+                    popup.min_width = min_width.max(248.0);
                     popup.max_height = Some(340.0);
                     popup.search_placeholder =
                         Some(t!("settings-font-picker-search-placeholder").to_owned());
@@ -1141,19 +1155,21 @@ impl App {
                         .iter()
                         .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
                         .or_else(|| level.rows.iter().position(PopupRow::selectable));
+                } else if theme_menu {
+                    popup.min_width = min_width.max(180.0);
+                    popup.max_height = Some(288.0);
                 } else if language_menu {
                     popup.min_width = min_width.max(148.0);
                     popup.max_height = Some(288.0);
-                } else if settings_dropdown {
+                } else if at_checked {
                     popup.min_width = min_width.max(136.0);
                     popup.max_height = Some(288.0);
                 } else {
                     popup.min_width = min_width;
                 }
-                popup.opened_at_mouse = self.pointer.cursor_inside.then_some(self.pointer.mouse);
                 menu.popup = Some(popup);
             }
-            if theme_menu || font_menu_target || app_menu {
+            if font_menu_target || app_menu {
                 self.reset_blink();
                 self.update_ime_area();
             }
@@ -1177,12 +1193,24 @@ impl App {
                 .collect();
             // 界面的逻辑像素乘以界面缩放倍数得到 `AppKit` 的点。
             let zoom = f64::from(self.zoom());
-            let at = (f64::from(at.0) * zoom, f64::from(at.1) * zoom);
+            let native_lead_offset = 22.0 - plinth_cpui::widgets::SELECT_TEXT_INSET;
+            let (native_x, native_y, native_min_w) = if at_checked && let Some(ctrl) = control_rect
+            {
+                (
+                    ctrl.x - native_lead_offset,
+                    ctrl.y + ((ctrl.h - 22.0) * 0.5).max(0.0),
+                    (ctrl.w + native_lead_offset).max(min_width),
+                )
+            } else {
+                (at.0, at.1, min_width)
+            };
+            let at = (f64::from(native_x) * zoom, f64::from(native_y) * zoom);
             let place = crate::macos::MenuPlace {
                 at,
                 at_checked,
                 right_aligned,
-                min_width: f64::from(min_width) * zoom,
+                min_width: f64::from(native_min_w) * zoom,
+                dark: self.palette.dark,
             };
             let picked = crate::macos::popup_menu(&window, &items, place, |seg_idx| {
                 if let Some(&width) = plinth_config::TextWidth::ALL.get(seg_idx) {
@@ -1243,6 +1271,7 @@ impl App {
                         icon_size: menu_icon_size(*command),
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
+                        heading: false,
                         alternate: matches!(entry, MenuEntry::Alternate(..)),
                         segmented: None,
                         children: Vec::new(),
@@ -1262,6 +1291,7 @@ impl App {
                             .map_or(MENU_ICON, menu_icon_size),
                         enabled: true,
                         checked: false,
+                        heading: false,
                         alternate: false,
                         tag: 0,
                         segmented: None,
@@ -1276,6 +1306,7 @@ impl App {
                     icon_size: MENU_ICON,
                     enabled: false,
                     checked: false,
+                    heading: true,
                     alternate: false,
                     tag: 0,
                     segmented: None,
@@ -1289,6 +1320,7 @@ impl App {
                     icon_size: MENU_ICON,
                     enabled: true,
                     checked: false,
+                    heading: false,
                     alternate: false,
                     tag: 0,
                     segmented: None,
@@ -1310,6 +1342,7 @@ impl App {
                         icon_size: MENU_ICON,
                         enabled: *enabled,
                         checked: false,
+                        heading: false,
                         alternate: false,
                         tag: 0,
                         segmented: Some((labels, selected)),
