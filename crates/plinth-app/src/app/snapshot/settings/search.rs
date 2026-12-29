@@ -673,3 +673,60 @@ fn plain_language_copy_keeps_old_terms_searchable() {
         SettingsPage::ALL.into_iter().map(|p| p.icon()).collect();
     assert_eq!(icons.len(), SettingsPage::ALL.len());
 }
+
+#[test]
+fn single_section_detail_subpages_omit_duplicate_heading_and_keep_header_resets() {
+    use crate::layout::DesktopSetting;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+
+    for (page, entry) in [
+        (SettingsPage::General, Setting::AdvancedSettings),
+        (SettingsPage::Interface, Setting::StatusBarSettings),
+        (SettingsPage::Interface, Setting::MotionSettings),
+        (SettingsPage::Editor, Setting::SourceDiffSettings),
+        (SettingsPage::Files, Setting::TemplateSettings),
+        (
+            SettingsPage::Appearance,
+            Setting::Desktop(DesktopSetting::ThemeFiles),
+        ),
+        (
+            SettingsPage::Files,
+            Setting::Desktop(DesktopSetting::RecoveryCopies),
+        ),
+    ] {
+        app.settings_show_page(page);
+        app.open_detail_subpage(entry);
+        let layout = app.settings_layout();
+        assert!(layout.subpage_back.is_some(), "{entry:?}");
+        assert!(
+            layout.headings.is_empty(),
+            "single-section subpage {entry:?} must not duplicate its title as a heading: {:?}",
+            layout.headings
+        );
+        let reset = match entry {
+            Setting::StatusBarSettings => layout.status_bar_reset,
+            Setting::MotionSettings => layout.motion_reset,
+            Setting::SourceDiffSettings => layout.source_diff_reset,
+            _ => None,
+        };
+        if matches!(
+            entry,
+            Setting::StatusBarSettings | Setting::MotionSettings | Setting::SourceDiffSettings
+        ) {
+            let rect = reset.unwrap_or_else(|| panic!("missing header reset for {entry:?}"));
+            assert!(
+                rect.y >= layout.header.y && rect.bottom() <= layout.header.bottom(),
+                "reset rect {rect:?} must sit inside header {:?}",
+                layout.header
+            );
+        }
+        app.close_settings_subpage();
+    }
+
+    // Multi-section subpages keep their distinct section headings.
+    app.settings_show_page(SettingsPage::Images);
+    app.open_detail_subpage(Setting::ImageDetails);
+    assert!(!app.settings_layout().headings.is_empty());
+}

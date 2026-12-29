@@ -402,6 +402,36 @@ fn draw_header(
         if layout.header_is_beta() {
             draw_beta_badge(app, p, frame, end + 10.0, back, header);
         }
+        if let Some(reset) = layout.status_bar_reset {
+            widgets::reset_link(
+                app,
+                frame,
+                reset,
+                t!("settings-status-bar-reset"),
+                !app.status_bar_is_default(),
+                header,
+            );
+        }
+        if let Some(reset) = layout.motion_reset {
+            widgets::reset_link(
+                app,
+                frame,
+                reset,
+                t!("settings-motion-reset"),
+                !app.motion_is_default(),
+                header,
+            );
+        }
+        if let Some(reset) = layout.source_diff_reset {
+            widgets::reset_link(
+                app,
+                frame,
+                reset,
+                t!("settings-source-diff-reset"),
+                !app.source_diff_is_default(),
+                header,
+            );
+        }
         if !app.settings.standalone {
             hits.merge(widgets::close_button(
                 app,
@@ -542,19 +572,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             draw_beta_badge(app, p, frame, end + 8.0, heading.rect, body);
         }
     }
-    if let Some(reset) = layout.motion_reset
-        && reset.bottom() >= body.y
-        && reset.y <= body.bottom()
-    {
-        widgets::reset_link(
-            app,
-            frame,
-            reset,
-            t!("settings-motion-reset"),
-            !app.motion_is_default(),
-            body,
-        );
-    }
     if let Some(reset) = layout.typography_reset
         && reset.bottom() >= body.y
         && reset.y <= body.bottom()
@@ -566,19 +583,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
             reset,
             t!("settings-typography-reset"),
             !is_default,
-            body,
-        );
-    }
-    if let Some(reset) = layout.source_diff_reset
-        && reset.bottom() >= body.y
-        && reset.y <= body.bottom()
-    {
-        widgets::reset_link(
-            app,
-            frame,
-            reset,
-            t!("settings-source-diff-reset"),
-            !app.source_diff_is_default(),
             body,
         );
     }
@@ -614,16 +618,6 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     }
     app.settings.editing = editing;
     themes::draw(app, frame, layout, &mut hits);
-    if let Some(reset) = layout.status_bar_reset {
-        widgets::reset_link(
-            app,
-            frame,
-            reset,
-            t!("settings-status-bar-reset"),
-            !app.status_bar_is_default(),
-            body,
-        );
-    }
     sync::draw(app, frame, layout, &mut hits);
     app.hits.settings_parts.merge(hits);
 

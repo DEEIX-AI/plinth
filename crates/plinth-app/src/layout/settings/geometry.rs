@@ -609,6 +609,14 @@ impl SettingsLayout {
                 .map(|section| (page, section))
                 .collect()
         };
+        let (source_diff_reset, motion_reset, status_bar_reset) = compute_subpage_header_resets(
+            active_detail_subpage,
+            subpage_back,
+            header,
+            close,
+            standalone,
+            measure,
+        );
         let body_layout = compute_sections_body(
             body,
             view,
@@ -724,9 +732,9 @@ impl SettingsLayout {
             theme_bar: body_layout.theme_bar,
             colorways: body_layout.colorways,
             typography_reset: body_layout.typography_reset,
-            source_diff_reset: body_layout.source_diff_reset,
-            motion_reset: body_layout.motion_reset,
-            status_bar_reset: body_layout.status_bar_reset,
+            source_diff_reset,
+            motion_reset,
+            status_bar_reset,
             sync_folders: body_layout.sync_folders,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
@@ -817,6 +825,15 @@ impl SettingsLayout {
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);
         }
+        if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::MotionReset);
+        }
+        if self.source_diff_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SourceDiffReset);
+        }
+        if self.status_bar_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::StatusBarReset);
+        }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SearchClear);
         }
@@ -853,14 +870,8 @@ impl SettingsLayout {
             return None;
         }
 
-        if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::MotionReset);
-        }
         if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::TypographyReset);
-        }
-        if self.source_diff_reset.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::SourceDiffReset);
         }
 
         let bar = &self.theme_bar;
@@ -886,12 +897,6 @@ impl SettingsLayout {
             if row.row.contains(x, y) {
                 return Some(SettingsPart::SyncFolderOpen(i));
             }
-        }
-
-        if let Some(reset) = self.status_bar_reset
-            && reset.contains(x, y)
-        {
-            return Some(SettingsPart::StatusBarReset);
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
@@ -1144,11 +1149,46 @@ struct BodyLayout {
     theme_bar: themes::ThemeBarLayout,
     colorways: [Option<themes::ColorwayParts>; 2],
     typography_reset: Option<Rect>,
-    source_diff_reset: Option<Rect>,
-    motion_reset: Option<Rect>,
-    status_bar_reset: Option<Rect>,
     sync_folders: SyncFoldersLayout,
     y_end: f32,
+}
+
+fn compute_subpage_header_resets(
+    active_detail_subpage: Option<Setting>,
+    subpage_back: Option<Rect>,
+    header: Rect,
+    close: Rect,
+    standalone: bool,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> (Option<Rect>, Option<Rect>, Option<Rect>) {
+    let (mut source_diff_reset, mut motion_reset, mut status_bar_reset) = (None, None, None);
+    let (Some(sub), Some(back)) = (active_detail_subpage, subpage_back) else {
+        return (None, None, None);
+    };
+    let (slot, label) = match sub {
+        Setting::SourceDiffSettings => (&mut source_diff_reset, t!("settings-source-diff-reset")),
+        Setting::MotionSettings => (&mut motion_reset, t!("settings-motion-reset")),
+        Setting::StatusBarSettings => (&mut status_bar_reset, t!("settings-status-bar-reset")),
+        _ => return (None, None, None),
+    };
+    let reset_w = (measure(SettingsMeasure::SmallText(label)) + 16.0).round();
+    // `widgets::reset_link` 内部文字右端距 `rect.right()` 有 8px 内边距，独立窗口向右补 8px
+    // 使文字与下方卡片右边缘对齐。
+    let right_edge = if standalone {
+        header.right() - SETTINGS_PAD + 8.0
+    } else {
+        close.x - 4.0
+    };
+    let min_x = back.right() + 12.0;
+    if right_edge - reset_w >= min_x {
+        *slot = Some(Rect::new(
+            right_edge - reset_w,
+            header.y + (header.h - SETTINGS_TITLE) * 0.5,
+            reset_w,
+            SETTINGS_TITLE,
+        ));
+    }
+    (source_diff_reset, motion_reset, status_bar_reset)
 }
 
 fn compute_sections_body(
@@ -1175,9 +1215,6 @@ fn compute_sections_body(
     let mut theme_bar = themes::ThemeBarLayout::default();
     let mut colorways = [None; 2];
     let mut typography_reset = None;
-    let mut source_diff_reset = None;
-    let mut motion_reset = None;
-    let mut status_bar_reset = None;
     #[cfg_attr(
         target_arch = "wasm32",
         allow(unused_mut, reason = "mutated on desktop targets, unchanged on wasm32")
@@ -1194,16 +1231,8 @@ fn compute_sections_body(
             (false, title) => title.map(str::to_owned),
         };
         if let Some(title) = heading {
-            let reset = if searching {
-                None
-            } else if section.items.contains(&Setting::StatusBarMode) {
-                Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
-            } else if section.items.contains(&Setting::MarkdownFontSize) {
+            let reset = if !searching && section.items.contains(&Setting::MarkdownFontSize) {
                 Some((&mut typography_reset, t!("settings-typography-reset")))
-            } else if section.items.contains(&Setting::EditorSize) {
-                Some((&mut source_diff_reset, t!("settings-source-diff-reset")))
-            } else if section.items.contains(&Setting::UiAnimations) {
-                Some((&mut motion_reset, t!("settings-motion-reset")))
             } else {
                 None
             };
@@ -1313,9 +1342,6 @@ fn compute_sections_body(
         theme_bar,
         colorways,
         typography_reset,
-        source_diff_reset,
-        motion_reset,
-        status_bar_reset,
         sync_folders,
         y_end: y,
     }
@@ -1491,6 +1517,10 @@ fn visible_subpage_sections(sub: Setting, view: &SettingsView<'_>) -> Vec<super:
             });
         }
         sections.retain(|section| !section.items.is_empty());
+    }
+    // 单组二级页的标题（及 Beta 标记）已在顶栏「< 二级页名」中展示，不再在卡片上方重复。
+    if sections.len() == 1 {
+        sections[0].title = None;
     }
     sections
 }
