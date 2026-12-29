@@ -257,6 +257,8 @@ pub(crate) enum Reason {
     PanelTitle,
     PanelDescription,
     PanelActions,
+    PanelGroupCount,
+    PanelGroupTitle,
     PanelTemplate(String),
 }
 
@@ -403,6 +405,15 @@ impl Reason {
                 limit = super::MAX_PANEL_DESCRIPTION
             ),
             Self::PanelActions => t!("config-plugin-panel-actions", limit = super::MAX_TEMPLATES),
+            Self::PanelGroupCount => {
+                t!(
+                    "config-plugin-panel-group-count",
+                    limit = super::MAX_PANEL_GROUPS
+                )
+            }
+            Self::PanelGroupTitle => {
+                t!("config-plugin-panel-group-title", limit = super::MAX_TITLE)
+            }
             Self::PanelTemplate(id) => t!(
                 "config-plugin-panel-template",
                 key = key,

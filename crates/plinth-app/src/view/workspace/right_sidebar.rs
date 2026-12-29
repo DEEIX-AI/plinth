@@ -168,6 +168,24 @@ fn draw_plugin_panel(
     } else {
         lines.len() as f32 * line_h + 10.
     };
+    if !menu && !panel.groups.is_empty() {
+        return draw_grouped_panel_actions(
+            app,
+            frame,
+            GroupedPanelView {
+                clip,
+                panel,
+                state,
+                lines: &lines,
+                line_h,
+                intro,
+                row_h,
+                enabled,
+                target,
+            },
+            hits,
+        );
+    }
     let content = intro + count as f32 * row_h;
     let metrics = ScrollMetrics::new(clip.h, content, state.scroll);
     let scroll = if state.reveal && state.selected < count {
@@ -254,6 +272,176 @@ fn draw_plugin_panel(
     hits.keyboard = keyboard;
     hits.max_scroll = metrics.max_offset();
     hits.target = target;
+    Some(scroll)
+}
+
+struct GroupedPanelView<'a> {
+    clip: Rect,
+    panel: &'a PluginPanel,
+    state: &'a crate::app::workspace::right_sidebar::PluginPanelState,
+    lines: &'a [&'a str],
+    line_h: f32,
+    intro: f32,
+    row_h: f32,
+    enabled: bool,
+    target: Option<crate::app::workspace::templates::PluginTemplateTarget>,
+}
+
+fn draw_grouped_panel_actions(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: GroupedPanelView<'_>,
+    hits: &mut PanelHits,
+) -> Option<f32> {
+    const GROUP_HEADER_H: f32 = 26.0;
+    const GROUP_GAP: f32 = 6.0;
+
+    let p = &app.palette;
+    let clip = view.clip;
+    let panel = view.panel;
+    let row_h = view.row_h;
+    let mut items: Vec<(f32, f32, Option<usize>)> = Vec::new();
+    let mut action_spans: Vec<(f32, f32)> = vec![(0.0, row_h); panel.actions.len()];
+    let mut y = view.intro;
+    for (i, span) in action_spans
+        .iter_mut()
+        .enumerate()
+        .take(panel.ungrouped_len)
+    {
+        items.push((y, row_h, Some(i)));
+        *span = (y, row_h);
+        y += row_h;
+    }
+    let mut group_headers: Vec<(f32, &crate::extensions::registry::PluginPanelGroup)> =
+        Vec::with_capacity(panel.groups.len());
+    for group in &panel.groups {
+        if y > view.intro {
+            y += GROUP_GAP;
+        }
+        group_headers.push((y, group));
+        items.push((y, GROUP_HEADER_H, None));
+        y += GROUP_HEADER_H;
+        for i in group.range.clone() {
+            items.push((y, row_h, Some(i)));
+            action_spans[i] = (y, row_h);
+            y += row_h;
+        }
+    }
+    let content = y;
+    let metrics = ScrollMetrics::new(clip.h, content, view.state.scroll);
+    let scroll = if view.state.reveal && view.state.selected < panel.actions.len() {
+        let (ay, ah) = action_spans[view.state.selected];
+        if view.state.selected == 0 && panel.ungrouped_len == 0 {
+            metrics.ensure_visible(0.0, ay + ah)
+        } else {
+            metrics.ensure_visible(ay, ah)
+        }
+    } else {
+        metrics.clamp(view.state.scroll)
+    };
+    let intro_view = ScrollViewport::new(clip, content, scroll);
+    for i in intro_view.visible_rows(view.line_h, view.lines.len()) {
+        ui_text_small(
+            frame,
+            app,
+            clip.x + 20.,
+            intro_view.row(i, view.line_h),
+            view.lines[i],
+            p.text_muted,
+            clip,
+        );
+    }
+
+    let heading_color = plinth_theme::ColorPair::on(
+        workspace_sidebar_bg(app),
+        Color::hex(0).alpha(0.0),
+        p.text_muted,
+    )
+    .foreground;
+    for (gy, group) in group_headers {
+        let header = Rect::new(clip.x, clip.y + gy - scroll, clip.w, GROUP_HEADER_H);
+        if header.bottom() < clip.y || header.y > clip.bottom() {
+            continue;
+        }
+        let mut text_x = header.x + 14.0;
+        if let Some(icon) = group.icon {
+            icons::ui(
+                frame,
+                icon,
+                (header.x + 21.0, center(header).1),
+                13.0,
+                heading_color,
+                clip,
+            );
+            text_x = header.x + 33.0;
+        }
+        let title = ellipsize(
+            frame,
+            &group.title,
+            app.fonts.ui_small,
+            (header.right() - text_x - 14.0).max(0.0),
+        );
+        ui_text_small(frame, app, text_x, header, &title, heading_color, clip);
+    }
+
+    let mut keyboard = None;
+    let viewport = clip.intersect(app.layout.window);
+    for (ay, ah, idx) in items {
+        let Some(i) = idx else {
+            continue;
+        };
+        let row = Rect::new(clip.x, clip.y + ay - scroll, clip.w, ah).inset(12., 3.);
+        if row.bottom() < clip.y || row.y > clip.bottom() {
+            continue;
+        }
+        let hit = PanelHit::Action(i);
+        let focused = app.focus == Focus::RightSidebar && view.state.selected == i;
+        if view.enabled {
+            hits.rows.push(row.intersect(viewport), hit);
+            if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
+                keyboard = Some(hit);
+            }
+        }
+        frame.rect_clipped(
+            row,
+            p.tint_neutral(TintTier::Subtle),
+            p.control_radius,
+            clip,
+        );
+        draw_toggle(
+            frame,
+            p,
+            row,
+            clip,
+            ButtonState {
+                hovered: view.enabled && app.shell_hovered(row, clip),
+                active: focused,
+            },
+        );
+        let color = if view.enabled { p.text } else { p.text_dim };
+        let icon = if view.enabled {
+            p.text_muted
+        } else {
+            p.text_dim
+        };
+        icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
+        let title = ellipsize(frame, panel.actions[i].label(), app.fonts.ui, row.w - 40.);
+        ui_text(frame, app, row.x + 30., row, &title, color, clip);
+    }
+    if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
+        draw_thumb(
+            frame,
+            p,
+            thumb,
+            ThumbLook {
+                opacity: 0.65,
+                heat: 0.,
+            },
+        );
+    }
+    hits.keyboard = keyboard;
+    hits.max_scroll = metrics.max_offset();
+    hits.target = view.target;
     Some(scroll)
 }
 

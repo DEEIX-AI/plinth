@@ -111,23 +111,41 @@ impl ExtensionRegistry {
             }));
         for panel in manifest.panels {
             // Package validation guarantees unique references. Resolve only inside this package.
-            let actions = panel
-                .actions
+            let ungrouped_ids = panel.ungrouped_actions();
+            let ungrouped_len = ungrouped_ids.len();
+            let effective = panel.effective_actions();
+            let actions = effective
                 .iter()
                 .map(|id| {
                     self.templates[start..]
                         .iter()
-                        .find(|t| &t.id == id)
+                        .find(|t| t.id == *id)
                         .cloned()
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(actions) = actions {
+                let mut cursor = ungrouped_len;
+                let groups = panel
+                    .groups
+                    .into_iter()
+                    .map(|g| {
+                        let start_idx = cursor;
+                        cursor += g.actions.len();
+                        PluginPanelGroup {
+                            title: g.title,
+                            icon: g.icon.as_deref().and_then(crate::icons::UiIcon::from_slug),
+                            range: start_idx..cursor,
+                        }
+                    })
+                    .collect();
                 self.panels.push(PluginPanel {
                     plugin_id: manifest.id.clone(),
                     plugin_name: manifest.name.clone(),
                     id: panel.id,
                     title: panel.title,
                     description: panel.description,
+                    ungrouped_len,
+                    groups,
                     actions,
                 });
             }

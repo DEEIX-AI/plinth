@@ -6,6 +6,7 @@ mod host;
 mod panel;
 
 pub(crate) use host::RightPanel;
+pub(crate) use panel::PluginPanelState;
 
 pub struct RightSidebar {
     // 窗口独立选择内容，扩展刷新只更新插件自己的列表。

@@ -252,6 +252,31 @@ fn manifest_fields_match_the_embedded_schema() {
             Some(false)
         );
     }
+    let icon_enum = definitions
+        .get("contributes")
+        .unwrap()
+        .get("properties")
+        .unwrap()
+        .get("panels")
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .get("properties")
+        .unwrap()
+        .get("groups")
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .get("properties")
+        .unwrap()
+        .get("icon")
+        .unwrap()
+        .get("enum")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    let actual_icons: Vec<&str> = icon_enum.iter().filter_map(Json::as_str).collect();
+    assert_eq!(actual_icons, keys::PANEL_GROUP_ICONS);
 }
 
 #[test]
@@ -411,5 +436,78 @@ fn panels_only_reference_distinct_template_ids_in_the_same_package() {
     ] {
         assert!(authoring::check(&bad).iter().any(|p| p.error), "{bad}");
         assert!(Plugin::parse(&bad).unwrap().panels.is_empty());
+    }
+}
+
+#[test]
+fn panel_groups_validate_icons_uniqueness_and_localize_titles() {
+    let grouped_only = r#"{
+        "id":"example.writing-kit","name":"Writing Kit","version":"1.0.0",
+        "contributes":{
+            "templates":[
+                {"id":"daily","title":"Daily","path":"daily.md"},
+                {"id":"weekly","title":"Weekly","path":"weekly.md"},
+                {"id":"inbox","title":"Inbox","path":"inbox.md"}
+            ],
+            "panels":[{
+                "id":"main","title":"Writing Tools",
+                "groups":[
+                    {"title":"%cycle%","icon":"calendar","actions":["daily","weekly"]},
+                    {"title":"Capture","icon":"list-tree","actions":["inbox"]}
+                ]
+            }]
+        }
+    }"#;
+    let mut manifest = Plugin::parse(grouped_only).unwrap();
+    assert!(manifest.problems.is_empty(), "{:?}", manifest.problems);
+    let mut tables = LocaleTables::default();
+    assert!(tables.insert("zh", parse_locale_table(r#"{"cycle":"周期记录"}"#).unwrap()));
+    manifest.apply_locale_tag(&tables, "zh-CN");
+    assert!(manifest.problems.is_empty(), "{:?}", manifest.problems);
+    let panel = &manifest.panels[0];
+    assert_eq!(panel.groups.len(), 2);
+    assert_eq!(panel.groups[0].title, "周期记录");
+    assert_eq!(panel.groups[0].icon.as_deref(), Some("calendar"));
+    assert_eq!(panel.effective_actions(), ["daily", "weekly", "inbox"]);
+    assert!(panel.ungrouped_actions().is_empty());
+
+    // Report manifest style: both actions & groups present (ungrouped + grouped order preserved).
+    let mixed = r#"{
+        "id":"example.writing-kit","name":"Writing Kit","version":"1.0.0",
+        "contributes":{
+            "templates":[
+                {"id":"quick","title":"Quick","path":"quick.md"},
+                {"id":"daily","title":"Daily","path":"daily.md"},
+                {"id":"weekly","title":"Weekly","path":"weekly.md"}
+            ],
+            "panels":[{
+                "id":"main","title":"Writing Tools",
+                "actions":["quick","daily","weekly"],
+                "groups":[{"title":"Cycle","icon":"calendar","actions":["daily","weekly"]}]
+            }]
+        }
+    }"#;
+    let panel = &Plugin::parse(mixed).unwrap().panels[0];
+    assert_eq!(panel.ungrouped_actions(), ["quick"]);
+    assert_eq!(panel.effective_actions(), ["quick", "daily", "weekly"]);
+
+    // Reject unknown icon (with diagnostic), duplicate across groups, empty groups, missing both, >32 groups.
+    let too_many_groups = (0..=MAX_PANEL_GROUPS)
+        .map(|i| format!(r#"{{"title":"G{i}","actions":["daily"]}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    for bad in [
+        grouped_only.replace(r#""calendar""#, r#""calender""#),
+        grouped_only.replace(r#"["inbox"]"#, r#"["daily"]"#),
+        grouped_only.replace(r#"["inbox"]"#, r#"["unknown"]"#),
+        grouped_only.replace(r#""groups":[
+                    {"title":"%cycle%","icon":"calendar","actions":["daily","weekly"]},
+                    {"title":"Capture","icon":"list-tree","actions":["inbox"]}
+                ]"#, r#""groups":[]"#),
+        r#"{"id":"a.b","name":"A","version":"1.0.0","contributes":{"templates":[{"id":"daily","title":"D","path":"d.md"}],"panels":[{"id":"p","title":"P"}]}}"#.to_owned(),
+        format!(r#"{{"id":"a.b","name":"A","version":"1.0.0","contributes":{{"templates":[{{"id":"daily","title":"D","path":"d.md"}}],"panels":[{{"id":"p","title":"P","groups":[{too_many_groups}]}}]}}}}"#),
+    ] {
+        assert!(authoring::check(&bad).iter().any(|p| p.error), "{bad}");
+        assert!(Plugin::parse(&bad).unwrap().panels.is_empty(), "{bad}");
     }
 }
