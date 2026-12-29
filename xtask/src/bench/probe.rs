@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use super::{epoch_ms, field, parse_footprint};
 
 pub(super) struct Probe {
-    home: PathBuf,
-    exe: PathBuf,
+    pub(super) home: PathBuf,
+    pub(super) exe: PathBuf,
     #[cfg(target_os = "macos")]
     pub(super) conditions: super::conditions::Conditions,
 }
@@ -37,8 +37,12 @@ impl Probe {
         })
     }
 
+    pub(super) fn notes_path(&self, count: usize) -> PathBuf {
+        self.home.join(format!("notes-{count}"))
+    }
+
     pub(super) fn notes(&self, count: usize) -> std::io::Result<PathBuf> {
-        let dir = self.home.join(format!("notes-{count}"));
+        let dir = self.notes_path(count);
         for i in 0..count {
             let folder = dir.join(format!("{:02}", i % 20));
             if i < 20 {

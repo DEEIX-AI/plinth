@@ -1,5 +1,6 @@
 //! 只在启动子进程前等待空闲，不按采样值丢弃或重测慢样本。
 
+use super::standard::Screen;
 use std::cell::OnceCell;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ pub(super) struct Conditions {
     document: OnceCell<String>,
     workspace: OnceCell<String>,
     requested: Option<String>,
+    internal: OnceCell<(String, Option<Screen>)>,
 }
 
 impl Conditions {
@@ -22,9 +24,33 @@ impl Conditions {
         Ok(Self {
             power,
             display: OnceCell::new(),
+            internal: OnceCell::new(),
             document: OnceCell::new(),
             workspace: OnceCell::new(),
             requested,
+        })
+    }
+
+    pub(super) fn require_internal(
+        &self,
+        id: String,
+        expected: Option<Screen>,
+    ) -> Result<(), String> {
+        self.internal
+            .set((id, expected))
+            .map_err(|_| "重复指定标准显示器".into())
+    }
+
+    pub(super) fn screen(&self) -> Result<Screen, String> {
+        let (_, mode) = self
+            .display
+            .get()
+            .and_then(|s| s.split_once(':'))
+            .ok_or("缺少显示器读数")?;
+        Ok(Screen {
+            mode: mode.to_owned(),
+            document_px: self.document.get().ok_or("缺少文档窗口读数")?.clone(),
+            workspace_px: self.workspace.get().ok_or("缺少工作区窗口读数")?.clone(),
         })
     }
 
@@ -41,6 +67,26 @@ impl Conditions {
             }
             (format!("{screen}@{scale}"), pixels)
         };
+        if let Some((id, expected)) = self.internal.get() {
+            let (actual, mode) = screen
+                .split_once(':')
+                .ok_or("标准测试要求程序报告实测窗口")?;
+            if actual != id || mode.contains(":0mHz@") {
+                return Err(
+                    "标准测试需要在内屏上测量并报告刷新率，请检查 PLINTH_BENCH_DISPLAY".into(),
+                );
+            }
+            if let Some(base) = expected {
+                let size = if document {
+                    &base.document_px
+                } else {
+                    &base.workspace_px
+                };
+                if mode != base.mode || pixels != size {
+                    return Err("内屏模式、缩放或窗口大小与标准基线不一致".into());
+                }
+            }
+        }
         let first = self.display.get_or_init(|| screen.clone());
         if first != &screen {
             return Err(format!("屏幕、刷新率或缩放发生变化，{first} → {screen}"));
@@ -210,15 +256,47 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_changed_display_scale_or_window_invalidates_the_run() {
-        let conditions = Conditions {
+    fn conditions() -> Conditions {
+        Conditions {
             power: String::new(),
             display: OnceCell::new(),
+            internal: OnceCell::new(),
             document: OnceCell::new(),
             workspace: OnceCell::new(),
             requested: None,
+        }
+    }
+
+    #[test]
+    fn standard_checks_actual_internal_display_and_both_window_sizes() {
+        let c = conditions();
+        let expected = Screen {
+            mode: "2880x1800:120000mHz@2".into(),
+            workspace_px: "2304x1600".into(),
+            document_px: "1600x1400".into(),
         };
+        c.require_internal("7".into(), Some(expected.clone()))
+            .unwrap();
+        let workspace = "PLINTH bench_display=7:2880x1800:120000mHz:2304x1600@2";
+        assert!(c.check_display("", false).is_err());
+        assert!(
+            c.check_display(&workspace.replace("7:", "1:"), false)
+                .is_err()
+        );
+        assert!(
+            c.check_display(&workspace.replace("120000", "60000"), false)
+                .is_err()
+        );
+        c.check_display(workspace, false).unwrap();
+        assert!(c.check_display(workspace, true).is_err());
+        c.check_display(&workspace.replace("2304x1600", "1600x1400"), true)
+            .unwrap();
+        assert_eq!(c.screen().unwrap(), expected);
+    }
+
+    #[test]
+    fn a_changed_display_scale_or_window_invalidates_the_run() {
+        let conditions = conditions();
         let sample = "PLINTH bench_display=1:2560x1440:144000mHz:1280x820@1";
         conditions.check_display(sample, false).unwrap();
         conditions.check_display(sample, false).unwrap();

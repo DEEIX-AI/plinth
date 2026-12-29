@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::samples::{samples, samples_dir};
+use crate::samples;
 use crate::{build_release, root};
 
 #[cfg(target_os = "macos")]
 mod conditions;
 mod history;
 mod probe;
+mod standard;
 use history::{
     BenchRecord, MetricSample, Tier, Verdict, append_history, compare_records, print_comparison,
     read_latest,
@@ -24,6 +25,8 @@ use history::{
 /// `cargo xtask bench` 的运行选项。
 #[derive(Debug, Clone)]
 pub struct BenchOptions {
+    /// 发布前手动对照，使用独立样稿和单次记录。
+    pub standard: bool,
     /// 启动耗时测量次数（至少 1 次）。
     pub runs: usize,
     /// 基准历史 JSONL 落盘路径（默认 `target/bench-history.jsonl`）。
@@ -36,10 +39,13 @@ pub struct BenchOptions {
     pub binary: Option<PathBuf>,
 }
 
+pub(crate) const STANDARD_RUNS: usize = 20;
+
 impl BenchOptions {
     /// 返回默认配置（给定启动测量次数）。
     pub fn with_runs(runs: usize) -> Self {
         Self {
+            standard: false,
             runs: runs.max(1),
             record_path: root().join("target").join("bench-history.jsonl"),
             compare_path: None,
@@ -49,6 +55,9 @@ impl BenchOptions {
     }
 
     fn baseline(&self) -> Result<Option<BenchRecord>, String> {
+        if self.standard {
+            return standard::baseline(&self.record_path, self.compare_path.as_deref());
+        }
         let Some(path) = &self.compare_path else {
             return read_latest(&self.record_path, true);
         };
@@ -138,6 +147,7 @@ fn stress_record(record: &BenchRecord) -> BenchRecord {
             .filter(|m| m.tier == Tier::P2)
             .cloned()
             .collect(),
+        standard: record.standard.clone(),
         assessment: record.assessment,
         all_passed: record.all_passed,
         commit: record.commit.clone(),
@@ -147,8 +157,14 @@ fn stress_record(record: &BenchRecord) -> BenchRecord {
 
 fn append_run(path: &Path, record: &BenchRecord) -> Result<PathBuf, String> {
     let stress_path = path.with_extension("stress.jsonl");
-    append_history(&stress_path, &stress_record(record))?;
-    append_history(path, record)?;
+    let stress = stress_record(record);
+    if record.standard.is_some() {
+        standard::write_new(&stress_path, &stress)?;
+        standard::write_new(path, record)?;
+    } else {
+        append_history(&stress_path, &stress)?;
+        append_history(path, record)?;
+    }
     Ok(stress_path)
 }
 
@@ -200,7 +216,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         if !exe.is_file() || (options.terminal && !exe.with_file_name("plinth-pty").is_file()) {
             return Err("检查待测程序和同目录的终端辅助程序".into());
         }
-        println!("使用预先构建的程序 {}，请另存版本和哈希", exe.display());
+        println!("使用预先构建的程序 {}，请另存版本和构建来源", exe.display());
         (exe, "unknown".to_owned())
     } else {
         build_release(&[], &[])?;
@@ -211,15 +227,37 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
             git_short_head(),
         )
     };
-    samples().map_err(|e| e.to_string())?;
     let probe = probe::Probe::new(exe)?;
-    let dir = samples_dir();
+    let dir = if options.standard {
+        probe.home.join("samples")
+    } else {
+        samples::samples_dir()
+    };
+    samples::generate(&dir).map_err(|e| e.to_string())?;
     let article = dir.join("article-10k.md");
     let answer = dir.join("answer-50k.md");
     let formula = dir.join("formula-2k.md");
     let stress = dir.join("stress-5m.md");
     let readme = root().join("README.md");
     let showcase = root().join("crates/plinth-markdown/testdata/epidemic-modeling/index.md");
+    let searches = [
+        (1000, "search_first_1k_ms"),
+        (10_000, "search_first_10k_ms"),
+    ];
+    #[cfg(target_os = "macos")]
+    let standard = if options.standard {
+        for (count, _) in searches {
+            probe.notes(count).map_err(|e| e.to_string())?;
+        }
+        Some(standard::Run::start(
+            &probe,
+            &readme,
+            &showcase,
+            baseline.as_ref(),
+        )?)
+    } else {
+        None
+    };
     let large = dir.join("large.rs");
     let huge_rs = dir.join("huge.rs");
     let huge_txt = dir.join("huge.txt");
@@ -334,11 +372,12 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         stats.print_phases();
     }
 
-    for (count, key) in [
-        (1000, "search_first_1k_ms"),
-        (10_000, "search_first_10k_ms"),
-    ] {
-        let vault = probe.notes(count).map_err(|e| e.to_string())?;
+    for (count, key) in searches {
+        let vault = if options.standard {
+            probe.notes_path(count)
+        } else {
+            probe.notes(count).map_err(|e| e.to_string())?
+        };
         let ms = median(5, || {
             probe.timed(Some(&vault), "first-search:PlinthNeedle", "progress_ms")
         })?;
@@ -404,17 +443,25 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     let mut record = BenchRecord {
         commit,
         timestamp_s: (epoch_ms() / 1000.0) as u64,
+        standard: None,
         assessment: None,
         all_passed: false,
         metrics,
     };
+    #[cfg(target_os = "macos")]
+    if let Some(run) = standard {
+        record.standard = Some(run.finish(&probe, baseline.as_ref())?);
+    }
     let diffs = baseline
         .as_ref()
         .map_or_else(Vec::new, |base| compare_records(base, &record));
+    let assessment = record.assess(&diffs, options.compare_path.is_some())?;
     if let Some(base) = &baseline {
+        if options.standard {
+            standard::check_metrics(&base.metrics, &record.metrics)?;
+        }
         print_comparison(base, &diffs);
     }
-    let assessment = record.assess(&diffs, options.compare_path.is_some())?;
     println!(
         "P1 已对比 {}/{} 项",
         assessment.p1_compared, assessment.p1_total

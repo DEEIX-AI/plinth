@@ -60,6 +60,8 @@ pub struct BenchRecord {
     pub commit: String,
     /// 记录时刻（Unix 秒时间戳）。
     pub timestamp_s: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard: Option<super::standard::Profile>,
     /// 旧记录只有 `all_passed`，无法还原当时的对比覆盖率。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assessment: Option<Assessment>,
@@ -244,6 +246,16 @@ pub fn read_latest(path: &Path, automatic: bool) -> Result<Option<BenchRecord>, 
 
 /// 对比当前构建与基线记录的同名指标，计算差值、百分比变化与退化标记。
 pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<TrendDiff> {
+    // 标准测试可区分同一提交的不同构建，也能识别预构建程序的重复测量。
+    let repeated = match (&baseline.standard, &current.standard) {
+        (Some(a), Some(b)) => a.same_build(b),
+        (None, None) => {
+            baseline.commit == current.commit
+                && baseline.commit != "unknown"
+                && !baseline.commit.ends_with("-dirty")
+        }
+        _ => false,
+    };
     let mut diffs = Vec::new();
     for cur in &current.metrics {
         let Some(base) = baseline
@@ -263,13 +275,9 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
             "MB" => 2.0,
             _ => 0.1,
         };
-        // 同一个提交的重复测量用于展示波动，预算超限仍由 bench 独立判定。
-        let same_commit = baseline.commit == current.commit
-            && baseline.commit != "unknown"
-            && !baseline.commit.ends_with("-dirty");
         // 滚轮滞后可以从零开始。按基线值换算差值，避免把无定义的百分比当成零增长。
         let regressed =
-            !same_commit && delta > base.value * (REGRESSION_PCT / 100.0) && delta > noise_floor;
+            !repeated && delta > base.value * (REGRESSION_PCT / 100.0) && delta > noise_floor;
         diffs.push(TrendDiff {
             key: cur.key.clone(),
             tier: cur.tier,

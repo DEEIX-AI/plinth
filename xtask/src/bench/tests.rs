@@ -36,6 +36,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     let baseline = BenchRecord {
         commit: "abc1234".to_owned(),
         timestamp_s: 1_700_000_000,
+        standard: None,
         assessment: None,
         all_passed: true,
         metrics: vec![
@@ -75,6 +76,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     let current = BenchRecord {
         commit: "def5678".to_owned(),
         timestamp_s: 1_700_000_600,
+        standard: None,
         assessment: None,
         all_passed: true,
         metrics: vec![
@@ -142,6 +144,7 @@ fn writing_record(commit: &str, startup: f64, typing: f64, stress: f64) -> Bench
     BenchRecord {
         commit: commit.into(),
         timestamp_s: 1,
+        standard: None,
         assessment: None,
         all_passed: false,
         metrics: vec![
