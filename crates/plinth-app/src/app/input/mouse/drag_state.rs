@@ -115,6 +115,8 @@ pub(in crate::app) enum TerminalDrag {
 pub(in crate::app) enum SettingsDrag {
     FontChain {
         from: usize,
+        start: (f32, f32),
+        active: bool,
     },
     Card {
         grab: (f32, f32),

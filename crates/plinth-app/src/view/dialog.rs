@@ -115,7 +115,11 @@ fn draw_question(
         DialogPart::Close | DialogPart::Cancel | DialogPart::Confirm => header_hits.rect_of(&focus),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if let Some(rect) = ring
+        && app.pointer.modality == crate::ui::InputModality::Keyboard
+        && app.focus == crate::app::Focus::Dialog
+        && app.window_active()
+    {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),
@@ -135,13 +139,22 @@ fn render_dialog_header(
     title: &str,
 ) -> ui::HitMap<DialogPart> {
     let theme = app.palette.cpui_theme();
+    let (mx, my) = app.mouse();
+    let pressed = matches!(
+        app.pointer.armed_press,
+        Some(crate::app::input::ArmedPress::DialogButton(
+            DialogPart::Close
+        ))
+    ) && app.pointer.cursor_inside
+        && app.dialog_part_at(mx, my) == Some(DialogPart::Close);
     let node = widgets::dialog_header(theme, app.fonts.ui, title, DialogPart::Close);
     ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         header,
         node,
-        app.ui_input(),
+        app.ui_input()
+            .with_pressed(pressed.then_some(&DialogPart::Close)),
     )
 }
 
@@ -198,12 +211,19 @@ fn render_dialog_footer(
             action: DialogPart::Confirm,
         },
     );
+    let (mx, my) = app.mouse();
+    let pressed = match app.pointer.armed_press {
+        Some(crate::app::input::ArmedPress::DialogButton(
+            p @ (DialogPart::Cancel | DialogPart::Confirm),
+        )) if app.pointer.cursor_inside && app.dialog_part_at(mx, my) == Some(p) => Some(p),
+        _ => None,
+    };
     ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         layout.footer,
         node,
-        app.ui_input(),
+        app.ui_input().with_pressed(pressed.as_ref()),
     )
 }
 

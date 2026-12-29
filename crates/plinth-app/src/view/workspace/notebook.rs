@@ -232,7 +232,8 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
         .active()
         .filter(|_| !app.tree_open_pending())
         .and_then(|d| d.path.as_deref());
-    let selected_tree_dir = (app.focus == crate::app::Focus::Tree)
+    let window_active = app.window_active();
+    let selected_tree_dir = (app.focus == crate::app::Focus::Tree && window_active)
         .then(|| {
             app.sidebar_tree()
                 .and_then(|ws| ws.selected_entry())
@@ -240,12 +241,20 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 .map(|e| e.path.as_path())
         })
         .flatten();
-    let active_fill = if crate::view::sidebar_backdrop_translucent(app) {
+    let active_fill = if !window_active {
+        if crate::view::sidebar_backdrop_translucent(app) {
+            p.sidebar_selected()
+        } else {
+            over(side_bg, p.sidebar_selected())
+        }
+    } else if crate::view::sidebar_backdrop_translucent(app) {
         p.tint_accent(TintTier::Hover)
     } else {
         over(side_bg, p.tint_accent(TintTier::Soft))
     };
-    let active_text = if p.dark {
+    let active_text = if !window_active {
+        p.text
+    } else if p.dark {
         over(p.text, p.accent.alpha(0.35))
     } else {
         over(p.accent, p.text.alpha(0.28))

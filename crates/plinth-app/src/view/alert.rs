@@ -81,7 +81,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
-        let frame_input: ui::FrameInput<'_, AlertPart> = app.ui_input();
+        let (mx, my) = app.mouse();
+        let pressed_part = match (app.pointer.armed_press, app.overlays.alert.as_ref()) {
+            (Some(crate::app::input::ArmedPress::AlertButton(i)), Some(alert))
+                if app.pointer.cursor_inside
+                    && alert.part_at(mx, my) == Some(AlertPart::Button(i)) =>
+            {
+                Some(AlertPart::Button(i))
+            }
+            _ => None,
+        };
+        let frame_input: ui::FrameInput<'_, AlertPart> =
+            app.ui_input().with_pressed(pressed_part.as_ref());
         if let Some(alert) = app.overlays.alert.as_mut()
             && let Some((_, laid)) = alert.layout_cache.as_mut()
         {
@@ -177,21 +188,29 @@ fn build_card(
             .when_some(checkbox, |col, box_node| col.child(box_node))
             .child(stacked_buttons)
     } else if stacked {
-        let buttons = ui::hstack_rev()
-            .w_full()
-            .gap(BUTTON_GAP)
-            .children(button_nodes);
+        let buttons = if cfg!(target_os = "windows") {
+            ui::hstack()
+        } else {
+            ui::hstack_rev()
+        }
+        .w_full()
+        .gap(BUTTON_GAP)
+        .children(button_nodes);
         ui::vstack()
             .w_full()
             .gap(BUTTON_GAP)
             .when_some(checkbox, |col, box_node| col.child(box_node))
             .child(buttons)
     } else {
-        // 按钮顺序：第一个在最右边，其余依次向左（`hstack_rev`）。
-        let buttons = ui::hstack_rev()
-            .gap(BUTTON_GAP)
-            .flex_shrink(0.0)
-            .children(button_nodes);
+        // macOS/Linux 默认按钮在最右边（`hstack_rev`），Windows 默认按钮在左边（`hstack`）。
+        let buttons = if cfg!(target_os = "windows") {
+            ui::hstack()
+        } else {
+            ui::hstack_rev()
+        }
+        .gap(BUTTON_GAP)
+        .flex_shrink(0.0)
+        .children(button_nodes);
         ui::hstack()
             .w_full()
             .items_center()

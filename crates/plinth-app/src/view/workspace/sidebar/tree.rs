@@ -339,13 +339,16 @@ fn draw_tree_entry(
         tree_row_pill(row, overflows)
     };
 
-    let focused = app.focus == Focus::Tree;
+    let focused = app.focus == Focus::Tree && app.window_active();
     let active_file = notebook
         && app.editor.active().and_then(|d| d.path.as_deref()) == Some(entry.path.as_path());
     let focused_selected = focused
         && selected
         && !(notebook && app.tree_open_pending() && !ws.is_some_and(|w| w.multi_selected()));
-    let focused_ring = notebook && focused_selected && primary_selected;
+    let focused_ring = notebook
+        && focused_selected
+        && primary_selected
+        && app.pointer.modality == crate::ui::InputModality::Keyboard;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, RowFocus { selected, focused }, view.progress)
@@ -353,7 +356,7 @@ fn draw_tree_entry(
         if active_file {
             None
         } else if focused_selected {
-            Some(p.sidebar_selected())
+            Some(p.sidebar_selected_focused())
         } else if hovered {
             Some(p.sidebar.row.hover.background)
         } else {
@@ -806,7 +809,7 @@ fn draw_name_input(
     // 一行很窄，再套一个框显得拥挤。
     let columns = app.tree_columns(row.x, depth);
     let text_x = columns.label_x;
-    let focused = app.focus == Focus::Prompt;
+    let focused = app.focus == Focus::Prompt && app.window_active();
     let (pill, radii) = tree_row_pill(row, false);
     if error.is_some() {
         let ring = radii.map(|r| r + 1.0);
@@ -910,7 +913,7 @@ pub(super) fn tree_entry_color(app: &App, entry: &Entry, state: TreeEntryState) 
     let color = if app.notebook_sidebar() {
         if is_active {
             p.sidebar.row.selected.foreground
-        } else if app.focus == Focus::Tree && selected {
+        } else if app.focus == Focus::Tree && app.window_active() && selected {
             p.text
         } else if hovered {
             p.sidebar.row.hover.foreground

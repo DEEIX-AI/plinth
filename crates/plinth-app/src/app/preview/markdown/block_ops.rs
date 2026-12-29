@@ -17,7 +17,7 @@ use web_time::{Duration, Instant};
 use crate::app::MarkdownDrag;
 use crate::app::{App, Drag, Focus};
 
-const DRAG_THRESHOLD: f32 = 4.0;
+const DRAG_THRESHOLD: f32 = crate::app::input::mouse::drag_session::DRAG_THRESHOLD;
 /// 鼠标进入左侧拖拽区后立即显示句柄并切换抓取光标。
 pub(crate) const HANDLE_HOVER_DELAY: Duration = Duration::ZERO;
 

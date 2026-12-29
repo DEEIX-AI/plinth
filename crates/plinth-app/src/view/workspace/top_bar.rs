@@ -41,7 +41,15 @@ fn draw_cpui_icon_button<F>(
         },
     )
     .rounded(style.radius)
-    .when_some(style.hover, |n, pair| n.hit(()).hover(|s| s.colors(pair)));
+    .when_some(style.hover, |n, pair| {
+        let active_pair = plinth_theme::ColorPair {
+            background: pair.background.alpha((pair.background.a * 1.45).min(1.0)),
+            foreground: pair.foreground,
+        };
+        n.hit(())
+            .hover(|s| s.colors(pair))
+            .active(|s| s.colors(active_pair))
+    });
     frame.within(clip, |frame| {
         #[expect(
             clippy::let_underscore_must_use,
@@ -335,8 +343,12 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     let maximized = app.window_maximized();
     let classic = p.window_controls == plinth_theme::WindowControlsStyle::Classic;
     let input: FrameInput<'static, ()> = app.ui_input();
+    let (mx, my) = app.mouse();
     for (button, control) in app.window_control_rects() {
         let close = control == WindowControl::Close;
+        let pressed = app.pointer.control_pressed == Some(control)
+            && app.pointer.cursor_inside
+            && button.contains(mx, my);
         let hover = if close {
             p.controls().window_close
         } else {
@@ -347,7 +359,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             basis,
             button,
             window,
-            input,
+            input.with_pressed(pressed.then_some(&())),
             IconButtonStyle {
                 pressed_bg: classic.then_some(p.sidebar_bg),
                 hover: Some(hover),
@@ -366,15 +378,20 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
             },
         );
         if classic {
-            frame.rect(Rect::new(button.x, button.y, button.w, 1.0), p.bevel_light);
-            frame.rect(Rect::new(button.x, button.y, 1.0, button.h), p.bevel_light);
+            let (top_left, bot_right) = if pressed {
+                (p.bevel_dark, p.bevel_light)
+            } else {
+                (p.bevel_light, p.bevel_dark)
+            };
+            frame.rect(Rect::new(button.x, button.y, button.w, 1.0), top_left);
+            frame.rect(Rect::new(button.x, button.y, 1.0, button.h), top_left);
             frame.rect(
                 Rect::new(button.x, button.bottom() - 1.0, button.w, 1.0),
-                p.bevel_dark,
+                bot_right,
             );
             frame.rect(
                 Rect::new(button.right() - 1.0, button.y, 1.0, button.h),
-                p.bevel_dark,
+                bot_right,
             );
         }
     }
@@ -1317,12 +1334,18 @@ fn draw_tab(
         } else {
             p.text_muted
         };
+        let (mx, my) = app.mouse();
+        let pressed = app.pointer.armed_press
+            == Some(crate::app::input::ArmedPress::UnpinTab(doc.id))
+            && app.pointer.cursor_inside
+            && close.contains(mx, my);
         draw_cpui_icon_button(
             frame,
             basis,
             close,
             view,
-            app.shell_ui_input_in(view),
+            app.shell_ui_input_in(view)
+                .with_pressed(pressed.then_some(&())),
             IconButtonStyle {
                 pressed_bg: None,
                 hover: Some(action),
@@ -1341,12 +1364,17 @@ fn draw_tab(
         } else {
             p.chrome_icon().alpha(0.65)
         };
+        let (mx, my) = app.mouse();
+        let pressed = app.pointer.close_pressed == Some(doc.id)
+            && app.pointer.cursor_inside
+            && close.contains(mx, my);
         draw_cpui_icon_button(
             frame,
             basis,
             close,
             view,
-            app.shell_ui_input_in(view),
+            app.shell_ui_input_in(view)
+                .with_pressed(pressed.then_some(&())),
             IconButtonStyle {
                 pressed_bg: None,
                 hover: Some(action),
@@ -1492,6 +1520,7 @@ pub(in crate::view) struct TabFillState {
 pub(in crate::view) struct TabCloseState {
     pub active: bool,
     pub hovered: bool,
+    pub pressed: bool,
 }
 
 /// 选中与悬停的区分依靠实底与浅色，而非两种相近的灰色。
@@ -1529,6 +1558,7 @@ pub(in crate::view) fn draw_tab_close(
     let TabCloseState {
         active,
         hovered: on,
+        pressed,
     } = state;
     let tabs = &p.controls().tab;
     let action = if active {
@@ -1537,7 +1567,14 @@ pub(in crate::view) fn draw_tab_close(
         tabs.hover_action
     };
     if on {
-        frame.rect_clipped(close, action.background, close.h / 2.0, clip);
+        let bg = if pressed {
+            action
+                .background
+                .alpha((action.background.a * 1.5).min(1.0))
+        } else {
+            action.background
+        };
+        frame.rect_clipped(close, bg, close.h / 2.0, clip);
     }
     let color = if on {
         action.foreground

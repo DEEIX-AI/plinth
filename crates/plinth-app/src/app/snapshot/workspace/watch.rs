@@ -273,6 +273,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
         Hover::Chrome(ChromeHover::ConflictButton(ConflictAction::Compare))
     );
     app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
     let diff = app.editor.active().unwrap();
     assert_eq!(diff.title.as_deref(), Some("比较：a.txt"));
     assert!(diff.readonly && !diff.shows_text());
@@ -288,6 +289,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     let take = button(&app, ConflictAction::TakeDisk);
     app.on_mouse_move(take.x + 4.0, take.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "theirs\n");
     assert!(!doc.is_dirty() && !doc.in_conflict());
@@ -302,6 +304,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     let keep = button(&app, ConflictAction::KeepMine);
     app.on_mouse_move(keep.x + 4.0, keep.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
     assert!(app.active_conflict().is_none());
     app.save_active();
     assert!(disk("short.rs").starts_with("// mine\n"));
@@ -552,6 +555,7 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
         .unwrap();
     app.on_mouse_move(recreate.x + 4.0, recreate.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
 
     assert!(note.exists(), "Recreate action should recreate file");
     assert!(!app.editor.active().unwrap().is_deleted_on_disk());
@@ -567,6 +571,7 @@ fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
         .unwrap();
     app.on_mouse_move(close.x + 4.0, close.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
     assert!(app.editor.documents.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);

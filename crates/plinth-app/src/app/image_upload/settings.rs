@@ -157,10 +157,19 @@ impl App {
             return;
         }
         let book = Arc::new(self.image_book().clone());
-        let detail = match field {
-            Field::Remove => t!("host-remove-desc"),
-            Field::Secret => t!("host-secret-desc"),
-            Field::Forget => t!("host-forget-desc"),
+        let (detail, confirm) = match field {
+            Field::Remove => (
+                t!("host-remove-desc"),
+                AlertButton::destructive(t!("host-remove-confirm")),
+            ),
+            Field::Secret => (
+                t!("host-secret-desc"),
+                AlertButton::new(t!("host-secret-confirm")),
+            ),
+            Field::Forget => (
+                t!("host-forget-desc"),
+                AlertButton::destructive(t!("host-forget-confirm")),
+            ),
             _ => return,
         };
         let description = format!(
@@ -172,13 +181,10 @@ impl App {
         self.show_alert(
             field.label(),
             &description,
-            vec![
-                AlertButton::cancel(t!("common-cancel")),
-                AlertButton::new(t!("host-confirm")),
-            ],
+            vec![confirm, AlertButton::cancel(t!("common-cancel"))],
             None,
             move |index, _| {
-                (index == 1).then(|| {
+                (index == 0).then(|| {
                     WorkspaceEvent::ImageUpload(Action(Command::Edit(book.clone(), field))).into()
                 })
             },

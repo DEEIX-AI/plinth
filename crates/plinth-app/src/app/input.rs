@@ -13,6 +13,18 @@ pub(super) mod palette;
 pub(super) mod tap;
 pub(super) mod touch;
 
+/// 按下后需在松开且指针仍在原控件内时才提交的离散按钮目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArmedPress {
+    AlertButton(usize),
+    DialogButton(crate::layout::DialogPart),
+    NoticeButton,
+    ConflictAction(ConflictAction),
+    DeletedAction(DeletedAction),
+    UnpinTab(DocumentId),
+    TerminalTabClose(u16),
+}
+
 /// 鼠标与修饰键的状态：位置、悬停与拖动的目标、按下时所在的控件。
 pub(crate) struct Pointer {
     /// 鼠标悬停的目标。
@@ -35,12 +47,14 @@ pub(crate) struct Pointer {
     /// 上一次在顶栏空白处的按下，用于识别双击。
     pub(in crate::app) title_click: Option<Click>,
     /// 鼠标按下时所在的标签关闭按钮（或中键按下的标签）；松开时仍在同一个标签上才关闭。
-    pub(in crate::app) close_pressed: Option<DocumentId>,
+    pub(crate) close_pressed: Option<DocumentId>,
     /// 鼠标按下时所在的窗口按钮；松开时仍在同一个按钮上才执行。
     ///
     /// 在按下时就关闭或最小化窗口，松开事件会落到下层窗口：下层窗口的标题栏按钮如果正好在
     /// 这个位置（这类按钮通常在松开时触发），就会被误触发。
-    pub(in crate::app) control_pressed: Option<WindowControl>,
+    pub(crate) control_pressed: Option<WindowControl>,
+    /// 按下后等待松开确认的模态框、横幅、取消置顶或终端标签关闭按钮。
+    pub(crate) armed_press: Option<ArmedPress>,
     /// 当前的鼠标指针形状。
     pub(in crate::app) cursor_icon: CursorIcon,
     /// 系统侧光标形态可能已因窗口失焦/切窗被重置，下次同步时强制向窗口重设。
@@ -48,10 +62,12 @@ pub(crate) struct Pointer {
     /// 拖选时最近一次因鼠标超出编辑区上下边缘而滚动的时刻，用于按经过的时间计算滚动量
     /// （见 `scroll_while_dragging`）；鼠标不在边缘之外时为 `None`。
     pub(in crate::app) drag_scrolled_at: Option<Instant>,
+    /// 拖动滚动条滑块起拖时的原始滚动位置，用于 `Esc` 取消回滚。
+    pub(in crate::app) drag_scroll_restore: Option<(Scrollbar, f64)>,
     /// 鼠标是否在窗口内：移进来时置位，离开窗口时清除。
-    pub(in crate::app) cursor_inside: bool,
+    pub(crate) cursor_inside: bool,
     /// 最近一次输入设备的交互模态。
-    pub(in crate::app) modality: crate::ui::InputModality,
+    pub(crate) modality: crate::ui::InputModality,
 }
 
 #[derive(Clone, Copy)]
@@ -180,7 +196,10 @@ impl App {
                 id,
                 close,
                 offset,
-            } if (left || (close && self.pointer.close_pressed == Some(id)))
+            } if (left
+                || (close
+                    && (self.pointer.close_pressed == Some(id)
+                        || self.pointer.armed_press == Some(ArmedPress::UnpinTab(id)))))
                 && self.tabs.view.w > 0.0
                 && self.editor.documents.get(index).is_some_and(|d| d.id == id) =>
             {

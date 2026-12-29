@@ -87,6 +87,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
+        self.overlays.tooltip.warm_until = None;
         if self.closed_header_tools_present() != prev_header_tools
             || self.terminal_button_present() != prev_terminal_hover
         {
@@ -760,6 +761,8 @@ pub struct WindowState {
     /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
     pub(crate) app_menu: bool,
     pub(crate) focused: bool,
+    /// 是否收到过真实的窗口焦点变化事件（无头快照测试未显式切换焦点时保持活跃配色）。
+    pub(in crate::app) focus_observed: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
     /// macOS 上关闭窗口不退出应用，点击程序坞中的图标时重新显示窗口。
@@ -782,6 +785,26 @@ pub struct WindowState {
     pub(in crate::app) reopen_folder: Option<PathBuf>,
 }
 
+impl App {
+    /// 窗口当前是否按活跃前台渲染（真实窗口及显式切换过焦点的测试按 `window.focused` 判断）。
+    pub(crate) fn window_active(&self) -> bool {
+        if self.window.handle.is_some() || self.window.focus_observed {
+            self.window.focused
+        } else {
+            true
+        }
+    }
+
+    /// 更新窗口焦点状态并标记已观察到真实焦点事件；失焦时立即熄灭光标。
+    pub(in crate::app) fn set_window_focused(&mut self, focused: bool) {
+        self.window.focus_observed = true;
+        self.window.focused = focused;
+        if !focused {
+            self.blink.visible = false;
+        }
+    }
+}
+
 impl Default for WindowState {
     fn default() -> Self {
         Self {
@@ -795,6 +818,7 @@ impl Default for WindowState {
             controls: false,
             app_menu: false,
             focused: true,
+            focus_observed: false,
             hidden: false,
             frame: None,
             frame_due: None,

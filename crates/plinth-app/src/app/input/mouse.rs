@@ -43,20 +43,120 @@ use crate::theme::*;
 pub(in crate::app) const ZOOM_WHEEL_PIXELS: f32 = 48.0;
 
 impl App {
+    /// 处理菜单双模式松开及按下后等待确认的离散按钮提交；返回 `true` 时提前结束 `on_mouse_up`。
+    fn finish_armed_mouse_up(&mut self, button: MouseButton) -> bool {
+        if self.popup_mouse_up(button) {
+            return true;
+        }
+        if self.overlays.alert.is_some() {
+            if button == MouseButton::Left
+                && let Some(armed) = self.pointer.armed_press.take()
+            {
+                let (x, y) = self.pointer.mouse;
+                if let crate::app::input::ArmedPress::AlertButton(i) = armed
+                    && self
+                        .overlays
+                        .alert
+                        .as_ref()
+                        .is_some_and(|a| a.part_at(x, y) == Some(crate::app::AlertPart::Button(i)))
+                {
+                    self.press_alert(i);
+                } else {
+                    self.request_overlay_redraw();
+                }
+            }
+            return true;
+        }
+        if self.overlays.form_dialog.is_some()
+            && button == MouseButton::Left
+            && let Some(crate::app::input::ArmedPress::DialogButton(part)) =
+                self.pointer.armed_press.take()
+        {
+            let (x, y) = self.pointer.mouse;
+            if self.dialog_part_at(x, y) == Some(part) {
+                self.press_form_part(part);
+            } else {
+                self.request_overlay_redraw();
+            }
+            return true;
+        }
+        if button == MouseButton::Left
+            && let Some(armed) = self.pointer.armed_press.take()
+        {
+            let (x, y) = self.pointer.mouse;
+            match armed {
+                crate::app::input::ArmedPress::NoticeButton => {
+                    if matches!(self.target_at(x, y), Target::NoticeButton) {
+                        self.run_notice_action();
+                    }
+                }
+                crate::app::input::ArmedPress::ConflictAction(action) => {
+                    if matches!(self.target_at(x, y), Target::Conflict(a) if a == action) {
+                        self.resolve_conflict(action);
+                    }
+                }
+                crate::app::input::ArmedPress::DeletedAction(action) => {
+                    if matches!(self.target_at(x, y), Target::Deleted(a) if a == action) {
+                        self.resolve_deleted(action);
+                    }
+                }
+                crate::app::input::ArmedPress::UnpinTab(id) => {
+                    let released = match self.header_target() {
+                        Some((
+                            super::HeaderAction::Tab {
+                                index, close: true, ..
+                            },
+                            _,
+                        )) => Some(index),
+                        _ => self
+                            .tab_at(x, y)
+                            .and_then(|(i, on_close)| on_close.then_some(i)),
+                    };
+                    self.pointer.header_hit = None;
+                    if let Some(index) = released
+                        && self
+                            .editor
+                            .documents
+                            .get(index)
+                            .is_some_and(|d| d.id == id && d.is_pinned())
+                    {
+                        self.set_tab_pinned(id, false);
+                    }
+                }
+                crate::app::input::ArmedPress::TerminalTabClose(id) => {
+                    if let Some(&crate::app::terminal::HeaderHit::Close(idx)) =
+                        self.hits.terminal.at(x, y)
+                        && self.terminal.tabs.get(idx).is_some_and(|t| t.id == id)
+                    {
+                        self.close_terminal_tab(idx);
+                    }
+                }
+                crate::app::input::ArmedPress::AlertButton(_)
+                | crate::app::input::ArmedPress::DialogButton(_) => {}
+            }
+            self.request_redraw();
+        }
+        false
+    }
+
     /// 处理鼠标按键 `button` 松开：结束拖动，并在需要时关闭标签或执行窗口按钮。
     ///
     /// 左键按在关闭按钮上、或中键按在标签上之后，松开时鼠标仍在同一个标签上才关闭该标签；
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
+        if self.finish_armed_mouse_up(button) {
+            return;
+        }
         // 拖动标签时悬停目标被清除，松开后重新判断鼠标下方的部件。
-        if let Drag::Settings(SettingsDrag::FontChain { from }) = self.pointer.drag {
+        if let Drag::Settings(SettingsDrag::FontChain { from, active, .. }) = self.pointer.drag {
             if button == MouseButton::Left {
                 self.pointer.drag = Drag::None;
                 let (x, y) = self.pointer.mouse;
-                if let Some(to) = self
-                    .settings_layout()
-                    .font_subpage_layout
-                    .and_then(|sub| sub.drop_index(x, y))
+                if active
+                    && let Some(to) = self
+                        .settings_layout()
+                        .font_subpage_layout
+                        .and_then(|sub| sub.drop_index(x, y))
                 {
                     self.font_subpage_move(from, to);
                 }
@@ -279,6 +379,7 @@ impl App {
     ///
     /// 触控板的手势阶段 `phase` 用于区分两次手势：调整字号与滚动的方向都在手势开始时确定。
     pub(in crate::app) fn on_wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        self.dismiss_tooltip();
         self.pointer.header_hit = None;
         let fresh = self.note_wheel_gesture(delta, phase);
         let (x, y) = self.pointer.mouse;
@@ -318,7 +419,28 @@ impl App {
         if self.settings.open
             || self.overlays.alert.is_some()
             || self.overlays.form_dialog.is_some()
+            || self.overlays.picker.open
             || self.popup().is_some()
+            || self.over_corner_card(x, y)
+            || self.hits.selection_bar.at(x, y).is_some()
+            || self
+                .preview
+                .markdown
+                .link_hover
+                .as_ref()
+                .is_some_and(|h| h.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .link_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .math_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
             || self
                 .preview
                 .markdown

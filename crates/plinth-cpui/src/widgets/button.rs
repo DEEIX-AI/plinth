@@ -498,12 +498,21 @@ pub fn dialog_footer<'a, A>(
         None => spacer(),
     };
 
-    let buttons = hstack()
-        .gap(8.0)
-        .flex_shrink(0.0)
-        .items_center()
-        .child(footer_button(theme, size, cancel))
-        .child(footer_button(theme, size, confirm));
+    let buttons = if cfg!(target_os = "windows") {
+        hstack()
+            .gap(8.0)
+            .flex_shrink(0.0)
+            .items_center()
+            .child(footer_button(theme, size, confirm))
+            .child(footer_button(theme, size, cancel))
+    } else {
+        hstack()
+            .gap(8.0)
+            .flex_shrink(0.0)
+            .items_center()
+            .child(footer_button(theme, size, cancel))
+            .child(footer_button(theme, size, confirm))
+    };
 
     hstack()
         .w_full()

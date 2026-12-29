@@ -32,15 +32,23 @@ impl App {
         if self.link_tooltip_at(x, y).is_some() {
             return self.pointer.hover;
         }
-        if self
-            .preview
-            .markdown
-            .diagram
-            .as_ref()
-            .is_some_and(|view| view.area.contains(x, y))
+        if let Some(view) = &self.preview.markdown.diagram
+            && view.area.contains(x, y)
             && !matches!(self.target_at(x, y), Target::Splitter)
         {
+            if !self.has_active_drag()
+                && let Some(&(_, tool)) = view.buttons.iter().rev().find(|(r, _)| r.contains(x, y))
+                && !matches!(tool, crate::app::preview::markdown::DiagramTool::Thumb(_))
+            {
+                return Hover::Markdown(MarkdownHover::DiagramTool(tool));
+            }
             return Hover::None;
+        }
+        if let Some(hover) = &self.preview.markdown.link_hover
+            && hover.card.contains(x, y)
+            && let Some(&(_, action)) = hover.buttons.iter().find(|(r, _)| r.contains(x, y))
+        {
+            return Hover::Markdown(MarkdownHover::LinkHover(action));
         }
         match self.target_at(x, y) {
             Target::WindowControl(control) => Hover::Chrome(ChromeHover::WindowControl(control)),

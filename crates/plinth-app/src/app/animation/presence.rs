@@ -293,6 +293,10 @@ impl App {
         if !fx.closed_header_tools.moving()
             && !fx.terminal_hover.moving()
             && self.pointer.close_pressed.is_none()
+            && !matches!(
+                self.pointer.armed_press,
+                Some(crate::app::input::ArmedPress::UnpinTab(_))
+            )
         {
             self.pointer.header_hit = None;
         }

@@ -357,6 +357,33 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn settings_scroll_by_at(
+        &mut self,
+        layout: &SettingsLayout,
+        (x, y): (f32, f32),
+        dy: f32,
+    ) {
+        // 主题工坊取色盘浮层打开时锁住底层设置页滚动，避免色块锚点移出视口。
+        if layout
+            .theme_studio_layout
+            .as_ref()
+            .and_then(|s| s.color_picker.as_ref())
+            .is_some()
+        {
+            return;
+        }
+        if self.settings.font_subpage().is_some_and(|s| s.show_filters)
+            && let Some(panel) = layout
+                .font_subpage_layout
+                .as_ref()
+                .and_then(|s| s.panel.as_ref())
+            && !panel.rect.contains(x, y)
+        {
+            return;
+        }
+        self.settings_scroll_by_in(layout, dy);
+    }
+
     /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
     pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
         self.settings_scroll_area_in(&self.settings_layout())

@@ -272,7 +272,11 @@ impl App {
             Some(SettingsPart::SourceDiffReset) => self.reset_source_diff_settings(),
             Some(SettingsPart::MotionReset) => self.reset_motion_settings(),
             Some(SettingsPart::FontChainDrag(from)) => {
-                self.pointer.drag = Drag::Settings(SettingsDrag::FontChain { from });
+                self.pointer.drag = Drag::Settings(SettingsDrag::FontChain {
+                    from,
+                    start: (x, y),
+                    active: false,
+                });
                 self.focus = Focus::Settings;
                 self.update_cursor_icon();
                 self.request_redraw();

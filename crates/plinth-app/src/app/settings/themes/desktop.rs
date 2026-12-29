@@ -356,11 +356,11 @@ impl App {
         let message = t!("settings-theme-delete-confirm", name = name);
         let detail = t!("settings-theme-delete-detail", id = theme.meta.id.as_str());
         let buttons = vec![
-            AlertButton::cancel(t!("common-cancel")),
             AlertButton::destructive(t!("settings-theme-remove")),
+            AlertButton::cancel(t!("common-cancel")),
         ];
         self.show_alert(&message, &detail, buttons, None, move |button, _| {
-            (button == 1).then(|| ThemeEvent::Remove(index, Arc::clone(&theme)).into())
+            (button == 0).then(|| ThemeEvent::Remove(index, Arc::clone(&theme)).into())
         });
     }
 

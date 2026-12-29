@@ -25,7 +25,7 @@ const BTN_PAD_X: f32 = 11.0;
 const HOVER_H: f32 = 34.0;
 const HOVER_PAD_X: f32 = 6.0;
 const HOVER_ICON_BTN: f32 = 26.0;
-const HOVER_URL_MAX_W: f32 = 216.0;
+pub(in crate::view) const HOVER_URL_MAX_W: f32 = 216.0;
 
 /// 若纯净模式打开了编辑浮层或悬停链接操作条，在正文的锚点下方/上方绘制卡片并记录命中矩形。
 pub(in crate::view) fn draw_seamless_popovers(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
@@ -140,7 +140,7 @@ fn draw_pill_button_rev(
     rect
 }
 
-fn format_url_preview(url: &str) -> &str {
+pub(in crate::view) fn format_url_preview(url: &str) -> &str {
     url.strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url)

@@ -115,16 +115,18 @@ pub(crate) enum AlertPart {
 
 impl InAppAlert {
     /// 点 `(x, y)` 落在哪个部分上。
-    fn part_at(&self, x: f32, y: f32) -> Option<AlertPart> {
+    pub(crate) fn part_at(&self, x: f32, y: f32) -> Option<AlertPart> {
         self.hits.at(x, y).copied()
     }
 
     /// 按键 `key`（`command` 为按着 ⌘，其他平台是 Ctrl）对应的按钮。
     fn button_for(&self, key: &Key, command: bool) -> Option<usize> {
         match key {
-            Key::Named(NamedKey::Enter) => {
-                self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
-            }
+            Key::Named(NamedKey::Enter) => self
+                .buttons
+                .first()
+                .filter(|b| b.key.is_none() || self.buttons.len() == 1)
+                .map(|_| 0),
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()
@@ -281,7 +283,8 @@ impl App {
     }
 
     /// 选中第 `index` 个按钮：关掉提示框，处理它的事件。
-    fn press_alert(&mut self, index: usize) {
+    pub(in crate::app) fn press_alert(&mut self, index: usize) {
+        self.pointer.armed_press = None;
         let Some(alert) = self.overlays.alert.take() else {
             return;
         };
@@ -312,14 +315,17 @@ impl App {
 
     /// 鼠标按下：窗口内的提示框打开时返回 `true`。
     ///
-    /// 点在按钮上选中它，点在勾选框上切换；点在空白处不做什么（提示框要用按钮关掉）。
+    /// 按钮在松开时仍在原按钮内才提交，按下时仅记录 armed 状态并重绘；勾选框仍即时切换。
     pub(in crate::app) fn alert_mouse_down(&mut self) -> bool {
         let (x, y) = self.pointer.mouse;
         let Some(alert) = &mut self.overlays.alert else {
             return false;
         };
         match alert.part_at(x, y) {
-            Some(AlertPart::Button(i)) => self.press_alert(i),
+            Some(AlertPart::Button(i)) => {
+                self.pointer.armed_press = Some(crate::app::input::ArmedPress::AlertButton(i));
+                self.request_overlay_redraw();
+            }
             Some(AlertPart::Checkbox) => {
                 alert.checked = !alert.checked;
                 self.request_overlay_redraw();

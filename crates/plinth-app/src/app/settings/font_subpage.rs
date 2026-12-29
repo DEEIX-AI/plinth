@@ -543,9 +543,9 @@ impl App {
 
     pub(crate) fn font_chain_drag(&self) -> Option<(usize, (f32, f32))> {
         match self.pointer.drag {
-            crate::app::Drag::Settings(SettingsDrag::FontChain { from }) => {
-                Some((from, self.pointer.mouse))
-            }
+            crate::app::Drag::Settings(SettingsDrag::FontChain {
+                from, active: true, ..
+            }) => Some((from, self.pointer.mouse)),
             _ => None,
         }
     }

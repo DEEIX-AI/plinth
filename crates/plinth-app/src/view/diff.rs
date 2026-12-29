@@ -612,8 +612,9 @@ fn draw_body(
     let (ascent, descent) = (app.metrics.mono.ascent, app.metrics.mono.descent);
     let tab_width = app.editor.tab_width;
     // 光标只在编辑区有焦点时绘制。
-    let carets_shown = edit.editing && app.focus == Focus::Editor;
-    let read_caret = (edit.read_caret).filter(|_| app.focus == Focus::Editor);
+    let carets_shown = edit.editing && app.focus == Focus::Editor && app.window_active();
+    let read_caret =
+        (edit.read_caret).filter(|_| app.focus == Focus::Editor && app.window_active());
     let unified = view.is_unified();
     // 预先取出单栏时的换算表：绘制过程中需要修改差异两侧的着色状态。
     let map = view.unified_map();
@@ -1103,7 +1104,12 @@ fn draw_diff_selections_and_highlights(
             };
         if x1 > x0 {
             let rect = Rect::new(x0, ctx.y, x1 - x0, lh);
-            frame.rect_clipped(rect, p.selection, 0.0, ctx.clip);
+            let sel_color = if app.focus == Focus::Editor && app.window_active() {
+                p.selection
+            } else {
+                p.selected_inactive
+            };
+            frame.rect_clipped(rect, sel_color, 0.0, ctx.clip);
         }
     }
 
