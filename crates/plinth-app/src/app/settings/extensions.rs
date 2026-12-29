@@ -19,6 +19,9 @@ impl App {
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部资源能力。
     pub(crate) fn sync_extensions(&mut self) {
+        let prev_fonts = self.theme.active.fonts.clone();
+        let prev_locale = plinth_i18n::external_locale();
+        let prev_font_rev = self.font_rev;
         self.settings.snapshots.invalidate_motion();
         if !self.extensions_enabled() {
             if matches!(
@@ -39,7 +42,13 @@ impl App {
             crate::refresh_cjk_language();
             #[cfg(target_os = "macos")]
             crate::macos::refresh_menu_titles();
-            let _ = self.apply_fonts();
+            if self.font_rev == prev_font_rev
+                && (self.theme.active.fonts != prev_fonts
+                    || !self.theme.active.fonts.assets.is_empty()
+                    || plinth_i18n::external_locale() != prev_locale)
+            {
+                let _ = self.apply_fonts();
+            }
             self.request_redraw();
             return;
         }
@@ -65,7 +74,14 @@ impl App {
             .set_style_overlays(self.extensions.style_overlays.clone());
         self.apply_theme(self.theme.choice);
 
-        let _ = self.apply_fonts();
+        // 仅在活动主题字体、随包字体资产或外部界面语言变化时重载字体，避免纯图标/模板插件启停清空正文排版缓存。
+        if self.font_rev == prev_font_rev
+            && (self.theme.active.fonts != prev_fonts
+                || !self.theme.active.fonts.assets.is_empty()
+                || plinth_i18n::external_locale() != prev_locale)
+        {
+            let _ = self.apply_fonts();
+        }
         self.settings_search_changed();
         self.request_redraw();
     }

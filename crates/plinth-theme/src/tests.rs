@@ -1111,3 +1111,38 @@ frame_border_width = 2.0
         Some("#102030")
     );
 }
+
+#[test]
+fn with_accent_clears_primary_hover_and_pressed_overrides() {
+    let mut palette = crate::PLINTH_DAY;
+    palette.interaction.primary_hover = Some(Rgba::hex(0x00FF00));
+    palette.interaction.primary_pressed = Some(Rgba::hex(0x0000FF));
+
+    let overridden = palette.with_accent(Rgba::hex(0xD95F02));
+    assert_eq!(overridden.interaction.primary_hover, None);
+    assert_eq!(overridden.interaction.primary_pressed, None);
+    let hover = overridden
+        .control_colors(overridden.editor_surface())
+        .primary
+        .hover
+        .background;
+    assert_ne!(hover, Rgba::hex(0x00FF00));
+}
+
+#[test]
+fn style_overlay_schema_is_valid_json() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/schemas/style-overlay-v1.schema.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        schema.get("$id").and_then(serde_json::Value::as_str),
+        Some("urn:plinth:style-overlay-v1.schema.json")
+    );
+    assert_eq!(
+        schema
+            .get("additionalProperties")
+            .and_then(serde_json::Value::as_bool),
+        Some(false)
+    );
+}

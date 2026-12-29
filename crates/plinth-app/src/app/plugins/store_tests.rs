@@ -26,7 +26,7 @@ pub(super) fn press_first_action(app: &mut App) {
         .as_ref()
         .unwrap()
         .hits
-        .rect_of(&AlertPart::Button(1))
+        .rect_of(&AlertPart::Button(0))
         .unwrap();
     click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
 }

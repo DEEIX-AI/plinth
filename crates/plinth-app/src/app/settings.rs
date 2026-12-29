@@ -834,6 +834,7 @@ impl App {
             status_bar_mode: self.status_bar_mode(),
             files_visibility: self.config.files_visibility.unwrap_or_default(),
             body_supports_light: self.body_supports_light(),
+            control_height: self.palette.cpui_theme().control_height,
             about_update_label,
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {

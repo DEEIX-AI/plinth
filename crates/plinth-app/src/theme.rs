@@ -65,6 +65,8 @@ pub struct ResolvedPalette {
     pub(crate) mermaid_frame_radius: Option<f32>,
     pub(crate) mermaid_frame_border_width: f32,
     pub(crate) control_radius_explicit: bool,
+    pub(crate) control_border_explicit: Option<Color>,
+    tab_divider_explicit: bool,
     ui: plinth_cpui::Theme,
     pub(crate) sidebar: plinth_theme::SidebarColors,
     pub(crate) sidebar_tabs: plinth_theme::ItemColors,
@@ -107,7 +109,7 @@ impl Palette {
                 (SETTINGS_CONTROL_H, SETTINGS_PAD)
             }
         };
-        let ui = plinth_cpui::Theme {
+        let mut ui = plinth_cpui::Theme {
             control_height,
             icon_button_size: BUTTON,
             dialog_button_width: DIALOG_BUTTON_W,
@@ -116,12 +118,36 @@ impl Palette {
             panel_pad,
             ..plinth_cpui::Theme::from_palette(&base)
         };
+        // 仅在主题显式声明 `[chrome]` 对应键时覆盖默认中性表面，保持内置主题纯白卡片与细线外观不变。
+        if variant.has_chrome_override("group_bg") {
+            ui.surface = base.group_bg;
+        }
+        if variant.has_chrome_override("group_border") {
+            ui.surface_border = base.group_border;
+        }
+        if variant.has_chrome_override("separator") {
+            ui.divider = base.separator;
+        }
+        let has_control_bg = variant.has_chrome_override("control_bg");
+        if has_control_bg {
+            ui.controls.secondary.normal =
+                plinth_theme::ColorPair::on(ui.surface, base.control_bg, base.text);
+        }
+        let mut popup_controls = base.control_colors(base.popup_bg.over(base.editor_surface()));
+        if has_control_bg {
+            popup_controls.secondary.normal =
+                plinth_theme::ColorPair::on(base.popup_bg, base.control_bg, base.text);
+        }
+        let control_border_explicit = variant
+            .has_chrome_override("control_border")
+            .then_some(base.control_border);
+        let tab_divider_explicit = variant.has_chrome_override("tab_divider");
         Self(Arc::new(ResolvedPalette {
             sidebar: variant.workspace_colors(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
             popup_ui: plinth_cpui::Theme {
-                controls: base.control_colors(base.popup_bg.over(base.editor_surface())),
+                controls: popup_controls,
                 ..ui
             },
             base,
@@ -174,6 +200,8 @@ impl Palette {
             mermaid_frame_radius: variant.style.mermaid.frame_radius,
             mermaid_frame_border_width: variant.style.mermaid.frame_border_width,
             control_radius_explicit: layout.control_radius.is_some(),
+            control_border_explicit,
+            tab_divider_explicit,
             ui,
         }))
     }
@@ -277,6 +305,9 @@ impl Palette {
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
     pub(crate) fn tab_strip_divider(&self) -> Color {
+        if self.tab_divider_explicit {
+            return self.tab_divider;
+        }
         let ink = if self.dark {
             Color::hex(0xFFFFFF)
         } else {

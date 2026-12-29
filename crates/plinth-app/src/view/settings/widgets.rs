@@ -960,7 +960,11 @@ pub(super) fn text_input(
         && state.font_combo
         && ptr.is_some_and(|(x, y)| crate::layout::font_menu_button(rect).contains(x, y));
     let hovered = state.enabled && !menu_hovered && ptr.is_some_and(|(x, y)| rect.contains(x, y));
-    let radius = RADIUS_ROW + 1.0;
+    let radius = if p.control_radius_explicit {
+        p.control_radius
+    } else {
+        RADIUS_ROW + 1.0
+    };
 
     if state.editing {
         let ring = if state.has_error {
@@ -985,12 +989,16 @@ pub(super) fn text_input(
             pill_bg(p, hovered)
         };
         frame.rect_clipped(rect, bg, radius, clip);
-        if state.has_error || (state.enabled && !p.dark) {
-            let border = if state.has_error {
-                p.error
-            } else {
-                card_border(p)
-            };
+        let border = if state.has_error {
+            Some(p.error)
+        } else if let Some(explicit) = p.control_border_explicit.filter(|_| state.enabled) {
+            Some(explicit)
+        } else if state.enabled && !p.dark {
+            Some(card_border(p))
+        } else {
+            None
+        };
+        if let Some(border) = border {
             let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
             frame.stroke(&outline, 1.0, border, clip);
         }

@@ -616,6 +616,9 @@ impl Palette {
         );
         self.occurrence = accent.alpha(if self.dark { 0.14 } else { 0.10 });
         self.drop_target = accent.alpha(if self.dark { 0.14 } else { 0.10 });
+        // 用户自定义强调色时清掉主题原有的主操作悬停/按下覆写，避免残留旧色相。
+        self.interaction.primary_hover = None;
+        self.interaction.primary_pressed = None;
         self
     }
 }

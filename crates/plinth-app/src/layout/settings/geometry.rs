@@ -236,6 +236,8 @@ pub struct SettingsView<'a> {
     pub files_visibility: plinth_config::FileTreeVisibility,
     /// 当前正文字体是否原生支持偏细（350）字重。
     pub body_supports_light: bool,
+    /// 当前主题密度解析后的标准控件高度（未设置或 `comfortable` 时为 `SETTINGS_CONTROL_H`）。
+    pub control_height: f32,
     /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
     pub about_update_label: Option<&'a str>,
 }
@@ -375,15 +377,16 @@ pub(crate) enum SettingsMeasure<'a> {
 /// The hint spans both controls so longer validation errors have room.
 fn image_folder_controls(
     mut row: Rect,
+    control_h: f32,
     rows: &mut Vec<SettingRow>,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> f32 {
     let left = row.x + SETTINGS_INSET + 23.;
     let width = (row.right() - SETTINGS_INSET - left).max(0.);
-    let height = SETTINGS_CONTROL_H + 34.;
+    let height = control_h + 34.;
     row.h = height;
-    let mut button = control_rect(Setting::ImageBrowse, row, false, measure);
-    let mut field = Rect::new(left, row.y + 2., width, SETTINGS_CONTROL_H);
+    let mut button = control_rect(Setting::ImageBrowse, row, false, control_h, measure);
+    let mut field = Rect::new(left, row.y + 2., width, control_h);
     let hint = Rect::new(left, field.bottom() + 3., width, 22.);
     if !cfg!(target_arch = "wasm32") {
         button.w = button.w.min(width * 0.54);
@@ -1401,7 +1404,7 @@ fn layout_section_row(
         return row.h;
     }
     if setting == Setting::ImageFolder {
-        return image_folder_controls(row, out.rows, measure);
+        return image_folder_controls(row, view.control_height, out.rows, measure);
     }
     if setting == Setting::StatusBarMode && !searching {
         // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
@@ -1461,13 +1464,16 @@ fn layout_section_row(
             );
             (track, equal_segments(track, labels.len()).collect())
         } else {
-            compute_segments(row, labels, &mut |text| {
+            compute_segments(row, labels, view.control_height, &mut |text| {
                 measure(SettingsMeasure::SmallText(text))
             })
         };
         (track, Some(segs))
     } else {
-        (control_rect(setting, row, editing, measure), None)
+        (
+            control_rect(setting, row, editing, view.control_height, measure),
+            None,
+        )
     };
     let room = description_room(row, control);
     let stacked = seg_rects.is_some()

@@ -283,13 +283,14 @@ impl Theme {
         }
     }
 
-    /// 返回柔和弱化提示、箭头与分组小标题颜色。
+    /// 返回柔和弱化提示、箭头与分组小标题颜色（经 `ColorPair::on` 保证在浮层底面上满足 4.5:1）。
     pub fn muted_heading_color(&self) -> Color {
-        if self.dark {
-            Color::hex(0xFFFFFF).alpha(0.48)
-        } else {
-            Color::hex(0x000000).alpha(0.44)
-        }
+        plinth_theme::ColorPair::on(
+            self.surface_elevated,
+            Color::hex(0).alpha(0.0),
+            self.text_muted,
+        )
+        .foreground
     }
 
     /// 返回区域边界或激活输入框的发丝细线颜色。
@@ -507,4 +508,50 @@ pub fn field_slot<'a, A>(
     .w_full()
     .h(height)
     .flex_shrink(0.0)
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::Theme;
+    use plinth_theme::CONTROL_CONTRAST;
+
+    #[test]
+    fn muted_heading_color_meets_control_contrast() {
+        for base in plinth_theme::builtin_themes() {
+            for dark in [false, true] {
+                let Some(variant) = base.variant(dark) else {
+                    continue;
+                };
+                let ui = Theme::from_palette(&variant.palette);
+                let ratio = ui
+                    .muted_heading_color()
+                    .over(ui.surface_elevated)
+                    .contrast(ui.surface_elevated);
+                assert!(
+                    ratio >= CONTROL_CONTRAST,
+                    "{} dark={dark}: muted_heading_color contrast {ratio:.2} < {CONTROL_CONTRAST}",
+                    base.meta.id
+                );
+            }
+            for colorway in base.options.labels(plinth_theme::ThemeOption::Colorway) {
+                let customized = base.customized(Some(&colorway.id), None);
+                for dark in [false, true] {
+                    let Some(variant) = customized.variant(dark) else {
+                        continue;
+                    };
+                    let ui = Theme::from_palette(&variant.palette);
+                    let ratio = ui
+                        .muted_heading_color()
+                        .over(ui.surface_elevated)
+                        .contrast(ui.surface_elevated);
+                    assert!(
+                        ratio >= CONTROL_CONTRAST,
+                        "{} colorway={} dark={dark}: contrast {ratio:.2} < {CONTROL_CONTRAST}",
+                        base.meta.id,
+                        colorway.id
+                    );
+                }
+            }
+        }
+    }
 }
