@@ -1,0 +1,10 @@
+math[display=block] { margin: 1em 0; overflow-x: auto; max-width: 100%; }
+math .boxed { border: 1px solid currentColor; padding: .15em; }
+math { font-family: var(--math-font, math); }
+.alert-title { display: block; color: var(--accent, var(--link)); }
+blockquote.markdown-alert-warning, blockquote.markdown-alert-caution { border-inline-start-color: #b87820; }
+code .tok-kw { color: #953047; color: light-dark(#953047, #ff9eaf); }
+code .tok-comment { color: #606c77; color: light-dark(#606c77, #acb6c0); font-style: italic; }
+code .tok-str { color: #236144; color: light-dark(#236144, #85d8ab); }
+code .tok-value { color: #215ca7; color: light-dark(#215ca7, #9ac8ff); }
+code .tok-name { color: #7445a2; color: light-dark(#7445a2, #ceb0f7); }

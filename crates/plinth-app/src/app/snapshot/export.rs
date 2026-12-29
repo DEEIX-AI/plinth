@@ -79,9 +79,14 @@ fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
 
     let dir = temp_dir("off-thread-export");
     let note = dir.join("thread.md");
-    std::fs::write(&note, "# Background Export\n\nRendered off UI thread.\n").unwrap();
+    std::fs::write(
+        &note,
+        include_str!("../../../../plinth-preview/testdata/reading.md"),
+    )
+    .unwrap();
 
     let mut app = app_with(&note, false);
+    app.config.export_pdf_include_outline = Some(true);
     let doc = app.editor.active().unwrap();
     let doc_id = doc.id;
     let source = doc.text().rope().unwrap().to_string();
@@ -104,6 +109,32 @@ fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
             .expect("worker thread panicked");
         assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
         assert!(out.exists(), "{name} not created");
+        match format {
+            ExportFormat::Html => {
+                let html = std::fs::read_to_string(out).unwrap();
+                for needle in [
+                    "<mfrac>",
+                    "tok-kw",
+                    "<mark>Visible</mark>",
+                    "class=\"diagram\"",
+                ] {
+                    assert!(html.contains(needle), "missing {needle}");
+                }
+                assert!(!html.contains("draft-only") && !html.contains("unread.png"));
+            }
+            ExportFormat::Pdf => {
+                let outline = plinth_preview::pdf::read_outline(&out);
+                assert_eq!(
+                    outline
+                        .iter()
+                        .map(|item| item.title.as_str())
+                        .collect::<Vec<_>>(),
+                    ["Static reading", "Results"]
+                );
+                assert!(outline.iter().all(|item| item.page.is_some()));
+            }
+            _ => {}
+        }
     }
 
     // 在途导出不重复重入。

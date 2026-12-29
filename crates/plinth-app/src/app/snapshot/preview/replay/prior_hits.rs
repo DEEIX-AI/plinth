@@ -444,6 +444,37 @@ fn a_stale_link_cannot_supply_a_context_menu_for_its_old_address() {
 }
 
 #[test]
+fn keyboard_menu_uses_the_live_selection_and_forgets_old_link_hits() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    let src = "首\n\n正文 [甲乙丙](old.md)\n\n尾";
+    let (mut app, _dir) = open_case("keyboard-menu", src, "首", setup);
+    let pt = pixel(&app, src.find('乙').unwrap());
+    assert!(app.markdown_context_target(pt.0, pt.1));
+    assert!(app.preview.markdown.menu_link.is_some());
+
+    app.clipboard.copied = Some("测".into());
+    app.select(1, 1);
+    Key(NamedKey::ContextMenu).apply(&mut app);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert!(!MenuEntry::offers(
+        &menu.entries,
+        MenuCommand::CopyLinkAddress
+    ));
+    assert!(MenuEntry::offers(&menu.entries, MenuCommand::Paste));
+    app.select(0, 0);
+    let before = stamp(&app);
+    app.run_menu_command(MenuCommand::Paste);
+    assert_eq!(doc_text(&app), src);
+    assert_eq!(stamp(&app), before);
+
+    Key(NamedKey::ContextMenu).apply(&mut app);
+    app.run_menu_command(MenuCommand::Paste);
+    assert_eq!(doc_text(&app), format!("测{src}"));
+    Undo.apply(&mut app);
+    assert_eq!(doc_text(&app), src);
+}
+
+#[test]
 fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
     use crate::app::input::context_menu::MenuCommand;
     for change in ["none", "selection", "extra", "revision", "undo", "mode"] {

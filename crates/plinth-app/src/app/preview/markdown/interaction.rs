@@ -262,16 +262,21 @@ impl App {
         self.request_redraw();
     }
 
-    /// 处理预览上不在链接上的右键点击，返回是否点在预览上。
-    ///
-    /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
-    /// （点在文档的选区内时不移动）。
-    pub(in crate::app) fn markdown_context_target(&mut self, x: f32, y: f32) -> bool {
+    pub(in crate::app) fn clear_markdown_menu_hit(&mut self) {
         let md = &mut self.preview.markdown;
         md.menu_link = None;
         md.menu_picture = None;
         md.menu_image = None;
         md.menu_spell = None;
+    }
+
+    /// 处理预览上不在链接上的右键点击，返回是否点在预览上。
+    ///
+    /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
+    /// （点在文档的选区内时不移动）。
+    pub(in crate::app) fn markdown_context_target(&mut self, x: f32, y: f32) -> bool {
+        self.clear_markdown_menu_hit();
+        let md = &mut self.preview.markdown;
         if !md.area.contains(x, y) {
             return false;
         }

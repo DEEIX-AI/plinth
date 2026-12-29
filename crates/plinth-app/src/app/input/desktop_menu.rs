@@ -18,7 +18,7 @@ impl App {
         use Action::*;
 
         let doc = self.editor.active();
-        let field = self.focus.is_field();
+        let field = self.focus.is_field() || self.has_popup_search_field();
         let accepts_copy = field
             || self.focus.in_terminal()
             || self.focus == Focus::Tree && self.editor.workspace.is_some()
@@ -223,7 +223,9 @@ impl App {
         if !self.desktop_menu_state(action).enabled {
             return;
         }
-        if self.focus.is_field() && self.run_field_edit_action(action) {
+        if (self.focus.is_field() || self.has_popup_search_field())
+            && self.run_field_edit_action(action)
+        {
             return;
         }
         if self.focus.in_terminal() {

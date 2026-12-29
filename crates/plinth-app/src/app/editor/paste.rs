@@ -30,6 +30,18 @@ impl App {
     ///
     /// 焦点在输入框时插入文本；在编辑区时粘贴文件、文本或图片，在文件树中粘贴文件或图片。
     pub(in crate::app) fn paste(&mut self) {
+        if self.popup().is_some_and(|p| p.filterable()) {
+            if let Some(content) = self.clipboard_text()
+                && let Some(popup) = self.popup_mut()
+                && popup.query_field.insert(&content)
+            {
+                popup.sync_query();
+                self.update_ime_area();
+            }
+            self.reset_blink();
+            self.request_overlay_redraw();
+            return;
+        }
         if self.focus == Focus::Editor && self.start_page_shown() {
             self.open_picker();
         }

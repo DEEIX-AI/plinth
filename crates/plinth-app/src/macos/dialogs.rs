@@ -174,6 +174,8 @@ pub struct MenuItem<'a> {
     pub enabled: bool,
     /// 是否在左边打勾（多选的菜单，例如保存时跳过哪些语言）。
     pub checked: bool,
+    /// 是否为分组小标题（macOS 14+ 使用 `sectionHeaderWithTitle:`，旧版退回禁用项）。
+    pub heading: bool,
     /// 是否是前一项的备选项：按住 ⌥ 时代替前一项显示（`setAlternate:`）。
     ///
     /// 前一项不能有快捷键，
@@ -215,6 +217,8 @@ pub struct MenuPlace {
     pub right_aligned: bool,
     /// 菜单的最小宽度（`AppKit` 的点）；没有要求时为 0。
     pub min_width: f64,
+    /// 菜单是否使用深色外观（显式同步 `NSAppearance`，避免 `Auto` + 自定义深色主题时反差刺眼）。
+    pub dark: bool,
 }
 
 /// 菜单离屏幕可见区域上下边缘预留的安全距离（AppKit 点），避免贴边触发系统折叠滚动。
@@ -466,6 +470,22 @@ pub fn popup_menu(
     // SAFETY: `menu` 是刚创建的有效 NSMenu，`fill_menu` 返回的打勾项由它持有；调用方在主线程
     // 上调用（winit 只在主线程派发事件）。
     unsafe {
+        if let Some(cls) = AnyClass::get(c"NSAppearance") {
+            let can: bool = msg_send![&*menu, respondsToSelector: sel!(setAppearance:)];
+            if can {
+                let name = if place.dark {
+                    "NSAppearanceNameDarkAqua"
+                } else {
+                    "NSAppearanceNameAqua"
+                };
+                if let Some(ns_name) = ns_string(name) {
+                    let appearance: *mut AnyObject = msg_send![cls, appearanceNamed: &*ns_name];
+                    if !appearance.is_null() {
+                        let () = msg_send![&*menu, setAppearance: appearance];
+                    }
+                }
+            }
+        }
         let checked = fill_menu(&menu, items, &target);
         let positioning = checked.as_deref().filter(|_| place.at_checked);
         let mut at = place.at;
@@ -499,6 +519,10 @@ unsafe fn fill_menu(
     // SAFETY: `instancesRespondToSelector:` 是公开的类方法，只读查询，参数是有效的 selector。
     let subtitles: bool =
         unsafe { msg_send![class!(NSMenuItem), instancesRespondToSelector: sel!(setSubtitle:)] };
+    // `sectionHeaderWithTitle:` 从 macOS 14.0 起才有；更早的系统退回普通禁用项。
+    // SAFETY: `respondsToSelector:` 为 NSObject 公开类方法，只读查询。
+    let section_headers: bool =
+        unsafe { msg_send![class!(NSMenuItem), respondsToSelector: sel!(sectionHeaderWithTitle:)] };
     // SAFETY: 在主线程查询当前菜单使用的系统字体与最大标题宽度，用于给带 `detail` 的选项
     // 设置对齐制表位。
     let menu_font = unsafe { menu_font() };
@@ -530,6 +554,17 @@ unsafe fn fill_menu(
                     .flatten()
                     .any(|item| item.sf_symbol.is_some());
             for item in section.iter().flatten() {
+                if item.heading
+                    && section_headers
+                    && let Some(ns_title) = ns_string(item.title)
+                {
+                    let header: *mut AnyObject =
+                        msg_send![class!(NSMenuItem), sectionHeaderWithTitle: &*ns_title];
+                    if let Some(header) = header.as_ref() {
+                        let () = msg_send![menu, addItem: header];
+                        continue;
+                    }
+                }
                 if let Some(seg_spec) = item.segmented {
                     let Some(entry) = menu_item(item.title, None, "") else {
                         continue;

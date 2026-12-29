@@ -6,6 +6,7 @@
 pub mod html;
 pub mod markdown;
 pub mod pdf;
+pub mod reading;
 pub mod rich_html;
 
 #[cfg(test)]

@@ -1194,6 +1194,7 @@ flowchart TD
 | 替换整段后立即右键原来的位置 | 不移动选区，不打开源码菜单，下一字仍在更新后的位置 | `a_context_click_on_replaced_text_never_falls_through_to_source_commands` |
 | 链接文字不变，只改地址，再右键旧画面 | 不拿旧地址生成菜单。更新画面后再点能取得新地址 | `a_stale_link_cannot_supply_a_context_menu_for_its_old_address` |
 | 反向选字并在选区内右键粘贴 | 保留完整范围，撤销恢复原来的选取方向 | `a_context_click_preserves_a_reversed_selection_in_reading_order` |
+| 右击链接后移到正文，再用键盘打开菜单 | 不沿用刚才的链接。菜单打开后若移动了光标，旧菜单不能往新位置粘贴。重新打开后可以粘贴并撤销 | `keyboard_menu_uses_the_live_selection_and_forgets_old_link_hits` |
 | 弹出菜单后换选区、增加光标、改字、撤销或切模式 | 即使原文已撤回，旧菜单也不再代替用户粘贴。目标不变时照常执行 | `an_open_menu_cannot_paste_at_a_different_selection_or_revision` |
 
 ## UNDO 离开再回来，撤销该撤多少

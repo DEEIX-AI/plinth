@@ -1405,6 +1405,11 @@
           "description": "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",
           "type": "boolean"
         },
+        "nativeMenus": {
+          "default": true,
+          "description": "Use native macOS menus for context menus and single-choice pop-ups. Disable to use themed in-window menus. 在 macOS 上使用系统原生右键与下拉菜单，关闭后使用跟随主题的窗口内菜单。",
+          "type": "boolean"
+        },
         "outlineSide": {
           "default": "left",
           "description": "Document outline dock position: left sidebar or right inspector. 文档大纲停靠位置：左侧栏或编辑区右侧。",

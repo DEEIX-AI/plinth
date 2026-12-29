@@ -278,3 +278,50 @@ fn unsuitable_local_files_do_not_block_or_hide_later_images() {
     assert_eq!(page.matches("<img ").count(), 1);
     assert!(page.contains(PIXEL));
 }
+
+#[test]
+fn reading_matches_the_document_without_running_page_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("read.md");
+    fs::write(
+        &file,
+        include_str!("../../plinth-preview/testdata/reading.md"),
+    )
+    .unwrap();
+    let page = render(&file).unwrap();
+    for expected in [
+        "<mark>Visible</mark>",
+        "🎉",
+        "<msup>",
+        "<mfrac>",
+        "tok-kw",
+        "alert-title",
+        "%%literal%%",
+        "class=\"diagram\"",
+        "data:image/png;base64,",
+    ] {
+        assert!(page.contains(expected), "missing {expected}");
+    }
+    for hidden in [
+        "draft-only",
+        "unread.png",
+        "[TOC]",
+        "href=",
+        "<script",
+        "<aside>",
+    ] {
+        assert!(!page.contains(hidden), "{hidden}");
+    }
+}
+
+#[test]
+fn simple_html_keeps_readable_text_but_no_attributes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("blocks.md");
+    fs::write(&file,"a<br>b\n\n<div onclick='bad()'>plain &amp; sound</div>\n\n<details>\n<summary>Title</summary>\nbody-text\n</details>").unwrap();
+    let page = render(&file).unwrap();
+    for keep in ["a<br>b", "plain &amp; sound", "Title", "body-text"] {
+        assert!(page.contains(keep), "missing {keep}: {page}");
+    }
+    assert!(!page.contains("bad()"));
+}

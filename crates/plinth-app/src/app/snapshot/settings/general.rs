@@ -667,26 +667,28 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
         app.overlays.context_menu = None;
     }
 
-    // 主题选择器：搜索栏显示文本光标、可选项与菜单外显示默认箭头且不漏出底层设置控件。
+    // 字体选择器：搜索栏显示文本光标、可选项与菜单外显示默认箭头且不漏出底层设置控件。
     app.open_settings_page(Some(SettingsPage::Appearance));
-    let theme_row = app
+    let font_setting = Setting::QuickFont(crate::layout::QuickFont::BodyLatin);
+    app.settings_scroll_setting_into_view(font_setting);
+    let font_row = app
         .settings_layout()
-        .row(Setting::LightTheme)
+        .row(font_setting)
         .copied()
-        .expect("light theme row");
+        .expect("body latin font row");
     app.open_context_menu(
-        crate::app::MenuTarget::LightTheme,
-        (theme_row.control.right(), theme_row.control.bottom() + 4.0),
+        crate::app::MenuTarget::Font(font_setting),
+        (font_row.control.x, font_row.control.bottom() + 4.0),
     );
     paint(&mut app);
     let (search_pt, item_pt, outside_pt) = {
-        let popup = app.popup().expect("light theme popup");
+        let popup = app.popup().expect("font picker popup");
         let level = &popup.levels[0];
         let search = level.row_rects[0];
         let item = level.row_rects[1];
         let outside = (
             (level.rect.x - 40.0).max(4.0),
-            theme_row.control.y + theme_row.control.h * 0.5,
+            font_row.control.y + font_row.control.h * 0.5,
         );
         (
             (search.x + search.w * 0.5, search.y + search.h * 0.5),

@@ -540,9 +540,18 @@ pub fn render_html(
     out_stem: &str,
     options: &HtmlExportOptions<'_>,
 ) -> HtmlExportOutput {
+    render_with_diagrams(source, out_stem, options, &mut |_| None)
+}
+
+fn render_with_diagrams(
+    source: &str,
+    out_stem: &str,
+    options: &HtmlExportOptions<'_>,
+    diagram: super::reading::Diagram<'_>,
+) -> HtmlExportOutput {
     let mut parse_options = options.parse_options;
     parse_options.preserve_line_breaks |= options.preserve_line_breaks;
-    let (yaml_title, parser) = document_events(source, parse_options);
+    let (yaml_title, parser) = super::reading::document(source, parse_options);
     let title = yaml_title.as_deref().unwrap_or(options.title);
     let files_dir = format!("{}_files", sanitize_stem(out_stem));
     let mut used_names = HashSet::new();
@@ -595,7 +604,10 @@ pub fn render_html(
     });
 
     let mut body_html = String::new();
-    html::push_html(&mut body_html, events);
+    html::push_html(
+        &mut body_html,
+        super::reading::present(events, parse_options, diagram),
+    );
 
     let theme = &options.theme;
     let page_size = sanitize_css_page_size(theme.page_size_css);
@@ -731,6 +743,7 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
 }}"#,
     );
 
+    let css = format!("{css}\n{}", super::reading::CSS);
     let dir = match theme.text_direction {
         "ltr" => "ltr",
         "rtl" => "rtl",
@@ -761,12 +774,25 @@ pub fn write_html_export(
     out_path: &Path,
     options: &HtmlExportOptions<'_>,
 ) -> std::io::Result<usize> {
+    write_with_diagrams(source, out_path, options, &mut |_| None)
+}
+
+/// Write HTML with a host-supplied offline diagram renderer.
+///
+/// # Errors
+/// Returns the same resource and publication errors as [`write_html_export`].
+pub fn write_with_diagrams(
+    source: &str,
+    out_path: &Path,
+    options: &HtmlExportOptions<'_>,
+    diagram: super::reading::Diagram<'_>,
+) -> std::io::Result<usize> {
     let stem = out_path
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("export");
-    let rendered = render_html(source, stem, options);
+    let rendered = render_with_diagrams(source, stem, options, diagram);
     if rendered.blocked_metadata {
         return Err(super::private_asset_error());
     }

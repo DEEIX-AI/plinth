@@ -28,6 +28,7 @@ plinth-backend.workspace = true
 plinth-core.workspace = true
 plinth-i18n.workspace = true
 plinth-markdown.workspace = true
+plinth-syntax.workspace = true
 
 # macOS：要缩小的 JPEG 交给 ImageIO 按目标大小解码（见 src/image/imageio.rs），PDF 由 CoreGraphics
 # 渲染（见 src/pdf/mac.rs）。和 plinth-render 用的是同一版本的绑定，不多出新的 crate。

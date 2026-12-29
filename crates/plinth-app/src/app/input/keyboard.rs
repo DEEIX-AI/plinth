@@ -63,6 +63,61 @@ impl App {
         self.on_key_press(&press, &base, Some(event));
     }
 
+    /// 响应键盘呼出右键菜单快捷键（`ContextMenu` / `Shift+F10` / macOS `⌃↩`）。
+    fn open_context_menu_from_keyboard(&mut self) -> bool {
+        use crate::app::input::context_menu::MenuTarget;
+
+        if self.settings.open
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.picker.open
+            || self.overlays.context_menu.is_some()
+        {
+            return false;
+        }
+        let (target, at) = match self.focus {
+            Focus::Editor => {
+                let Some(target) = self.keyboard_editor_menu() else {
+                    return false;
+                };
+                let at = self.ime.cursor.map_or(
+                    (self.layout.editor.x + 24.0, self.layout.editor.y + 24.0),
+                    |c| (c.x, c.bottom() + 2.0),
+                );
+                (target, at)
+            }
+            Focus::Tree => {
+                let Some(ws) = self.sidebar_tree() else {
+                    return false;
+                };
+                let (path, at) = if let Some(sel) = ws.selected
+                    && let Some(entry) = ws.rows().get(sel)
+                {
+                    let path = entry.path.clone();
+                    let (_, row) = self.tree_row_geometry(sel);
+                    (Some(path), (row.x + 24.0, row.bottom() + 2.0))
+                } else {
+                    (
+                        None,
+                        (self.layout.sidebar.x + 24.0, self.layout.sidebar.y + 48.0),
+                    )
+                };
+                (MenuTarget::Tree(path), at)
+            }
+            Focus::Terminal if self.terminal.open => (
+                MenuTarget::Terminal(None),
+                (self.layout.terminal.x + 24.0, self.layout.terminal.y + 32.0),
+            ),
+            _ => return false,
+        };
+        self.open_context_menu(target, at);
+        if let Some(popup) = self.popup_mut() {
+            popup.opened_on_press = None;
+            popup.jump_edge(false);
+        }
+        true
+    }
+
     /// 按 [`KeyPress`] 与未修饰基础字符 `base` 分发一次键盘事件。
     pub(in crate::app) fn on_key_press(
         &mut self,
@@ -139,6 +194,9 @@ impl App {
             self.ime.field_preedit.clear();
             self.ime.preedit.clear();
             self.ime.preedit_cursor = None;
+            if let Some(popup) = self.popup_mut() {
+                popup.preedit.clear();
+            }
             self.request_redraw();
             return;
         }
@@ -174,7 +232,7 @@ impl App {
             }
         }
         // 窗口内的提示框、菜单打开时，按键只给它们。
-        if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
+        if self.alert_key(&event.logical_key, cmd) || self.popup_key(event, base, cmd) {
             return;
         }
         // 表单模态对话框优先级高于设置页（例如从工作区设置页弹出的重命名弹窗）。
@@ -212,6 +270,23 @@ impl App {
 
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
+            return;
+        }
+
+        // 键盘呼出右键菜单：Windows/Linux 的 ContextMenu / Shift+F10，macOS 15 的 Ctrl+Return。
+        let open_ctx_key = matches!(event.logical_key, Key::Named(NamedKey::ContextMenu))
+            || (m.shift_key()
+                && !cmd
+                && !m.alt_key()
+                && !m.control_key()
+                && matches!(event.logical_key, Key::Named(NamedKey::F10)))
+            || (cfg!(target_os = "macos")
+                && m.control_key()
+                && !cmd
+                && !m.alt_key()
+                && !m.shift_key()
+                && matches!(event.logical_key, Key::Named(NamedKey::Enter)));
+        if open_ctx_key && self.open_context_menu_from_keyboard() {
             return;
         }
 
