@@ -89,6 +89,12 @@ python3 -B xtask/scripts/test-markdown-editor.py
 
 如果看到 `- should panic ... ok`，这是故意写错预期的反例。测试会检查回放是否在指定的地方报错。误把错例判成通过、或只因别的原因失败，都不能通过这项检查。
 
+### 改了回放器，怎么确认它还能抓住旧问题
+
+先用 `cargo xtask markdown --quick` 检查工作区。要检查未提交的改动，先把相关源码和新文件一起暂存，再运行 `cargo xtask markdown --check-regressions --staged`。去掉 `--staged` 就检查当前提交。两种方式都不读取未暂存的改动作为测试对象。
+
+这项[独立检查](../../xtask/scripts/markdown_regressions.py)在临时副本里先跑通七项测试，再分别模拟整线替换时仍显示横线、排版缓存丢失组字标记、长段落内移出链接失败。每次都要由指定用例报出对应的错误。编译失败、漏跑或其他原因引起的失败都会中止检查。若提示注入位置已变，核对新代码中对应的行为再更新检查。它需要多次编译，日常快检不会触发。
+
 ## 直接在 Markdown 里写验收样例
 
 把下面任意一个完整代码块复制到临时文件 `试写.md`，改成自己的虚构例子。在仓库根目录运行 `cargo xtask markdown --case 试写.md`。也可以运行 `cargo xtask markdown --case docs/zh-CN/markdown-editing-regressions.md` 检查本篇。快检和普通测试会自动运行仓库里的这些样例。

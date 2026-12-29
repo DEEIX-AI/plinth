@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from markdown_regressions import verify
+
 
 SCRIPT = Path(__file__).with_name("check-markdown-editor.sh")
 CHART = Path("docs/zh-CN/markdown-interactions.md")
@@ -379,7 +381,8 @@ class MarkdownCheckTests(unittest.TestCase):
     def test_help_includes_the_replay_profiles_and_examples_without_building(self):
         result = self.check_script(LIBS["plinth-app"], "--help")
         self.assertEqual(result.returncode, 0, result.stdout)
-        for arg in ("--case", "--topics", "--check-topics", "--check-cases", "--quick", "--latency", "--standards", "--replay"):
+        for arg in ("--case", "--topics", "--check-topics", "--check-cases", "--check-regressions",
+                    "--quick", "--latency", "--standards", "--replay"):
             self.assertIn(arg, result.stdout)
         self.assertIn("view|unicode|ime|blocks|notes|edges", result.stdout)
         self.assertFalse(self.probe.exists())
@@ -671,6 +674,30 @@ class MarkdownCheckTests(unittest.TestCase):
         result = self.check_script(source, "--latency")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("No matching tests", result.stdout)
+
+
+class RegressionChecks(unittest.TestCase):
+    def test_clean_run_requires_each_test_once(self):
+        cases = {"caret": "wrong row"}
+        line = "test caret ... ok\n"
+        verify(subprocess.CompletedProcess([], 0, line), cases, False)
+        for output in ("", line * 2, "test caret ... ignored\n", "test caret_extra ... ok\n"):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                verify(subprocess.CompletedProcess([], 0, output), cases, False)
+
+    def test_injection_requires_the_right_failure_in_each_test(self):
+        cases = {"caret": "wrong row", "undo": "wrong text"}
+        output = "".join(
+            f"test {name} ... FAILED\n---- {name} stdout ----\n"
+            f"thread '{name}' panicked at test.rs\n{signal}\n"
+            for name, signal in cases.items()
+        )
+        verify(subprocess.CompletedProcess([], 101, output), cases, True)
+        for code, text in [(0, output), (101, "could not compile"),
+                           (101, output.replace("wrong row", "unrelated panic")),
+                           (101, output.replace("FAILED", "ok", 1))]:
+            with self.subTest(code=code, output=text), self.assertRaises(ValueError):
+                verify(subprocess.CompletedProcess([], code, text), cases, True)
 
 
 if __name__ == "__main__":
