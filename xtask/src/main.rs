@@ -79,7 +79,7 @@ const TASKS: &[(&str, &str, Handler)] = &[
     ),
     (
         "bench",
-        "[次数] [--record 路径] [--compare 路径] [--binary 文件] [--terminal]  # --terminal 仅支持 macOS",
+        "[次数] [--record 路径] [--compare 路径] [--binary 文件] [--terminal] [--standard]  # --terminal 仅 macOS，--standard 用于发布前对照，需 Apple 芯片 Mac、内屏、接电、关闭低电量模式和新的 --record 路径",
         Builtin(|args| bench_options(args).and_then(bench::bench)),
     ),
     ("theme", "--help  # 查看主题命令", Authoring),
@@ -218,17 +218,20 @@ fn script(name: &str, args: &[String]) -> ExitCode {
 
 /// 解析基准运行选项。
 fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
-    let mut opts = bench::BenchOptions::with_runs(20);
+    let mut opts = bench::BenchOptions::with_runs(bench::STANDARD_RUNS);
+    let mut explicit_record = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--terminal" => opts.terminal = true,
+            "--standard" => opts.standard = true,
             "--binary" => {
                 opts.binary = Some(PathBuf::from(
                     args.next().ok_or("--binary 后面要跟待测程序路径")?,
                 ));
             }
             "--record" => {
+                explicit_record = true;
                 opts.record_path =
                     PathBuf::from(args.next().ok_or("--record 后面要跟历史文件路径")?);
             }
@@ -244,6 +247,18 @@ fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
                 opts.runs = runs.max(1);
             }
         }
+    }
+    if opts.standard {
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return Err("--standard 仅支持 Apple 芯片 Mac".into());
+        }
+        if opts.runs != bench::STANDARD_RUNS || !explicit_record {
+            return Err(format!(
+                "--standard 固定测量 {} 次启动，需用 --record 指定新文件",
+                bench::STANDARD_RUNS
+            ));
+        }
+        opts.terminal = true;
     }
     Ok(opts)
 }
