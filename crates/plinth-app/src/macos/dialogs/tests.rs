@@ -101,7 +101,56 @@ fn panel_messages_match_appkit_signatures() {
         format!("{objc_bool}@:")
     );
     assert_eq!(encoding(c"NSMenuItem", sel!(setTarget:), true), "v@:@");
+    assert_eq!(encoding(c"NSMenuItem", sel!(setView:), true), "v@:@");
     assert_eq!(encoding(c"NSMenuItem", sel!(separatorItem), false), "@@:");
+
+    // 内嵌分段选择器自定义视图。
+    assert_eq!(
+        encoding(c"NSView", sel!(initWithFrame:), true),
+        "@@:{CGRect={CGPoint=dd}{CGSize=dd}}"
+    );
+    assert_eq!(encoding(c"NSView", sel!(addSubview:), true), "v@:@");
+    assert_eq!(
+        encoding(c"NSView", sel!(setAutoresizingMask:), true),
+        "v@:Q"
+    );
+    assert_eq!(
+        encoding(c"NSView", sel!(frame), true),
+        "{CGRect={CGPoint=dd}{CGSize=dd}}@:"
+    );
+    assert_eq!(
+        encoding(c"NSView", sel!(setFrame:), true),
+        "v@:{CGRect={CGPoint=dd}{CGSize=dd}}"
+    );
+    assert_eq!(
+        encoding(c"NSTextField", sel!(labelWithString:), false),
+        "@@:@"
+    );
+    assert_eq!(encoding(c"NSTextField", sel!(setFont:), true), "v@:@");
+    assert_eq!(encoding(c"NSTextField", sel!(setTextColor:), true), "v@:@");
+    assert_eq!(encoding(c"NSColor", sel!(labelColor), false), "@@:");
+    assert_eq!(encoding(c"NSControl", sel!(sizeToFit), true), "v@:");
+    assert_eq!(encoding(c"NSControl", sel!(setControlSize:), true), "v@:Q");
+    assert_eq!(
+        encoding(
+            c"NSSegmentedControl",
+            sel!(segmentedControlWithLabels:trackingMode:target:action:),
+            false
+        ),
+        "@@:@Q@:"
+    );
+    assert_eq!(
+        encoding(c"NSSegmentedControl", sel!(setSelectedSegment:), true),
+        "v@:q"
+    );
+    assert_eq!(
+        encoding(c"NSSegmentedControl", sel!(selectedSegment), true),
+        "q@:"
+    );
+    assert_eq!(
+        encoding(c"NSSegmentedControl", sel!(setSegmentStyle:), true),
+        "v@:q"
+    );
 
     // 最近项目菜单：小字、图标、悬停提示、分栏对齐属性串。
     // 与 fill_menu 一致，macOS 14.4 之前没有 setSubtitle:。

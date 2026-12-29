@@ -1717,3 +1717,60 @@ fn semantic_menu_anchor_icons_use_distinct_standard_glyphs() {
         Some(MenuAnchorIcon::Rename)
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_doc_more_prepare_menu_embeds_segmented_text_width_and_keeps_command_tags_aligned() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::layout::Setting;
+    use plinth_config::TextWidth;
+
+    let dir =
+        plinth_config::files::canonicalize(sample_folder("doc-more-native-seg-tags")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n\nBody.\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    app.config.markdown_text_width = Some(TextWidth::Wide);
+
+    let entries = app.doc_more_menu_entries();
+    let prepared = app.prepare_menu(&entries, crate::keymap::Context::Editor, true, &mut 0);
+
+    let expected_labels: Vec<&'static str> = Setting::ContentWidth
+        .segmented_labels()
+        .expect("ContentWidth segmented labels")
+        .iter()
+        .map(|f| f())
+        .collect();
+    let first = prepared[0].as_ref().expect("TextWidth row");
+    assert_eq!(first.segmented.as_ref(), Some(&(expected_labels, 2)));
+    assert_eq!(first.tag, 0);
+    assert!(first.children.is_empty());
+
+    fn walk(
+        items: &[Option<crate::app::input::context_menu::Prepared>],
+        entries: &[MenuEntry],
+        seen_tags: &mut Vec<isize>,
+    ) {
+        for item in items.iter().flatten() {
+            if item.tag > 0 {
+                assert!(
+                    MenuEntry::command_at(entries, item.tag).is_some(),
+                    "prepared tag {} has no matching command",
+                    item.tag
+                );
+                seen_tags.push(item.tag);
+            }
+            walk(&item.children, entries, seen_tags);
+        }
+    }
+    let mut seen_tags = Vec::new();
+    walk(&prepared, &entries, &mut seen_tags);
+    assert!(!seen_tags.is_empty());
+    assert_eq!(
+        MenuEntry::command_at(&entries, 1),
+        Some(MenuCommand::DesktopAction(Action::MarkdownSourceMode))
+    );
+}

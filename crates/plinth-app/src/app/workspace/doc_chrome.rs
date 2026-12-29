@@ -70,8 +70,8 @@ impl App {
         if more_rect.w <= 0.0 {
             return;
         }
-        self.overlays.menu_button = Some(MenuButton::DocMore);
-        self.open_context_menu(
+        self.open_button_menu(
+            MenuButton::DocMore,
             MenuTarget::DocumentMore,
             (more_rect.right(), more_rect.bottom() + 4.0),
         );

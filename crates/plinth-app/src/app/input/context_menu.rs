@@ -36,6 +36,8 @@ pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
     PopupRow, WorkspaceMenuIcon, draw_callout_menu_icon, folder_rows,
 };
+#[cfg(all(test, target_os = "macos"))]
+pub(in crate::app) use present::Prepared;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 168.0;
 
@@ -303,7 +305,8 @@ pub enum MenuCommand {
     LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
-    /// 右上角更多菜单「正文宽度」子菜单项，与设置页「内容宽度」四档一致。
+    /// 右上角更多菜单「正文宽度」命令项，与设置页「内容宽度」四档一致（macOS 原生菜单与 CPUI 均改为内联分段控件）。
+    #[cfg_attr(not(test), allow(dead_code))]
     TextWidth(plinth_config::TextWidth),
     /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
     ContentWidthFull,
