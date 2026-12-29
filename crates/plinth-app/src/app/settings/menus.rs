@@ -243,13 +243,7 @@ impl App {
                     t!("settings-motion-summary-custom")
                 }
             }
-            Setting::AdvancedSettings => "",
-            Setting::SourceDiffSettings => {
-                return Cow::Owned(format!(
-                    "{:.0} px",
-                    self.config.editor_size.unwrap_or(CODE_FONT)
-                ));
-            }
+            Setting::AdvancedSettings | Setting::SourceDiffSettings => "",
             Setting::TemplateSettings => self
                 .config
                 .templates_folder

@@ -714,7 +714,7 @@ pub const SETTINGS_POPUP_INSET: f32 = 10.0;
 /// 下拉菜单触发器为箭头和文字到箭头的间距预留的宽度。
 pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
 /// 设置行右侧的文本输入框和链接控件的宽度。
-pub const SETTINGS_FIELD_W: f32 = 172.0;
+pub const SETTINGS_FIELD_W: f32 = 192.0;
 /// 设置行右侧按钮的最小宽度（按文字自适应加宽）。
 pub const SETTINGS_BUTTON_MIN_W: f32 = 68.0;
 /// 设置行右侧按钮（「检查更新」）的默认宽度。

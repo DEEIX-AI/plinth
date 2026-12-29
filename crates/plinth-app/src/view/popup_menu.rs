@@ -857,9 +857,14 @@ fn measure(
                 let labels = crate::layout::Setting::ContentWidth
                     .segmented_labels()
                     .unwrap_or(&[]);
+                let medium = Faux {
+                    bold: false,
+                    italic: false,
+                    weight: Some(500),
+                };
                 let segs_w: f32 = labels
                     .iter()
-                    .map(|l| frame.measure(FontKind::Ui, small, l()) + 14.0)
+                    .map(|l| frame.measure_faux(FontKind::Ui, medium, small, l()) + 14.0)
                     .sum::<f32>()
                     + labels.len().saturating_sub(1) as f32 * 2.0
                     + 4.0;
@@ -868,6 +873,7 @@ fn measure(
         };
         w = w.max(lead + text + right_pad);
     }
+    let has_text_width = rows.iter().any(|r| matches!(r, PopupRow::TextWidth(_)));
     let (min_w, max_w) = if search.is_some() {
         WIDTH
     } else if workspace {
@@ -877,6 +883,8 @@ fn measure(
             216.0
         };
         (168.0, cap)
+    } else if has_text_width {
+        (136.0, 368.0)
     } else {
         (136.0, 260.0)
     };
@@ -1414,14 +1422,19 @@ fn build_text_width_row(
         .pr((right_pad - ROW_INSET).max(0.0))
         .items_center()
         .rounded(p.popup_ui.row_radius)
-        .child(ui::box_().w(lead_w).h_full().flex_shrink(0.0))
+        .child(
+            ui::box_()
+                .w((lead_w - ROW_INSET).max(0.0))
+                .h_full()
+                .flex_shrink(0.0),
+        )
         .child(
             ui::text(plinth_i18n::t!("menu-text-width"))
                 .text_size(size)
                 .color(if enabled { p.text } else { p.text_dim })
                 .flex_shrink(0.0),
         )
-        .child(ui::box_().flex_1())
+        .child(ui::box_().min_w(12.0).flex_1())
         .child(capsule);
     if hovered {
         band = band.bg(p.popup_ui.controls.ghost.hover.background);
