@@ -17,7 +17,8 @@ mod conditions;
 mod history;
 mod probe;
 use history::{
-    BenchRecord, MetricSample, Tier, append_history, compare_records, print_comparison, read_latest,
+    BenchRecord, MetricSample, Tier, Verdict, append_history, compare_records, print_comparison,
+    read_latest,
 };
 
 /// `cargo xtask bench` 的运行选项。
@@ -27,7 +28,7 @@ pub struct BenchOptions {
     pub runs: usize,
     /// 基准历史 JSONL 落盘路径（默认 `target/bench-history.jsonl`）。
     pub record_path: PathBuf,
-    /// 可选对比基线 JSONL 路径；为空时默认与 `record_path` 中最近一次通过的记录对比。
+    /// 可选对比基线 JSONL 路径；为空时默认与 `record_path` 中最近一次通过或仅建档的记录对比。
     pub compare_path: Option<PathBuf>,
     /// 在 macOS 上额外测量终端分批输出时的渲染耗时。
     pub terminal: bool,
@@ -45,6 +46,17 @@ impl BenchOptions {
             terminal: false,
             binary: None,
         }
+    }
+
+    fn baseline(&self) -> Result<Option<BenchRecord>, String> {
+        let Some(path) = &self.compare_path else {
+            return read_latest(&self.record_path, true);
+        };
+        let record = read_latest(path, false)?.ok_or("指定的 --compare 文件没有有效基线")?;
+        if record.stress_only() {
+            return Err("指定的是 P2 压力档案，请用完整记录进行对比".into());
+        }
+        Ok(Some(record))
     }
 }
 
@@ -118,14 +130,6 @@ fn sample(policy: Policy, key: &str, value: f64, unit: &str) -> MetricSample {
     }
 }
 
-fn passed(metrics: &[MetricSample], diffs: &[history::TrendDiff]) -> bool {
-    metrics.iter().all(|m| {
-        m.value.is_finite()
-            && m.value >= 0.0
-            && (m.tier != Tier::P0 || m.budget.is_some_and(|b| m.value <= b))
-    }) && !diffs.iter().any(|d| d.tier == Tier::P1 && d.regressed)
-}
-
 fn stress_record(record: &BenchRecord) -> BenchRecord {
     BenchRecord {
         metrics: record
@@ -134,6 +138,7 @@ fn stress_record(record: &BenchRecord) -> BenchRecord {
             .filter(|m| m.tier == Tier::P2)
             .cloned()
             .collect(),
+        assessment: record.assessment,
         all_passed: record.all_passed,
         commit: record.commit.clone(),
         timestamp_s: record.timestamp_s,
@@ -185,16 +190,7 @@ fn lock_bench(dir: &std::path::Path) -> Result<BenchLock, String> {
 pub fn bench(options: BenchOptions) -> Result<bool, String> {
     use Policy::{Core, Heavy, Stress};
     let _lock = lock_bench(&root().join("target"))?;
-    let baseline = read_latest(
-        options
-            .compare_path
-            .as_deref()
-            .unwrap_or(&options.record_path),
-        options.compare_path.is_none(),
-    )?;
-    if options.compare_path.is_some() && baseline.is_none() {
-        return Err("指定的 --compare 文件没有有效基线".into());
-    }
+    let baseline = options.baseline()?;
     if options.terminal && !cfg!(target_os = "macos") {
         return Err("--terminal 仅支持 macOS".into());
     }
@@ -408,6 +404,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     let mut record = BenchRecord {
         commit,
         timestamp_s: (epoch_ms() / 1000.0) as u64,
+        assessment: None,
         all_passed: false,
         metrics,
     };
@@ -417,28 +414,25 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     if let Some(base) = &baseline {
         print_comparison(base, &diffs);
     }
-    let heavy_count = record.metrics.iter().filter(|m| m.tier == Tier::P1).count();
-    let compared = diffs.iter().filter(|d| d.tier == Tier::P1).count();
-    println!("P1 已对比 {compared}/{heavy_count} 项，缺少同口径基线的项目仅建档");
-    if options.compare_path.is_some() && compared == 0 {
-        return Err("指定的基线没有可比的 P1 指标".into());
-    }
-    record.all_passed = passed(&record.metrics, &diffs);
+    let assessment = record.assess(&diffs, options.compare_path.is_some())?;
+    println!(
+        "P1 已对比 {}/{} 项",
+        assessment.p1_compared, assessment.p1_total
+    );
     let stress_path = append_run(&options.record_path, &record)?;
     println!(
         "完整记录 {}\n压力档案 {}",
         options.record_path.display(),
         stress_path.display()
     );
-    println!(
-        "{}",
-        if record.all_passed {
-            "写作性能门禁通过"
-        } else {
-            "P0 超出预算或 P1 明显退化"
-        }
-    );
-    Ok(record.all_passed)
+    let message = match assessment.verdict {
+        Verdict::Passed => "写作性能门禁通过",
+        Verdict::Failed => "P0 超出预算或 P1 明显退化",
+        Verdict::Recorded => "P0 通过，P1 缺少同口径基线，本次仅建档",
+        Verdict::Incomparable => "指定的基线未覆盖全部 P1 指标，无法完整比较",
+    };
+    println!("{message}");
+    Ok(record.succeeded())
 }
 
 /// 返回当前工作区的 git 短提交哈希，不可用时返回 `"unknown"`。

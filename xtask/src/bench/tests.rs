@@ -36,6 +36,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     let baseline = BenchRecord {
         commit: "abc1234".to_owned(),
         timestamp_s: 1_700_000_000,
+        assessment: None,
         all_passed: true,
         metrics: vec![
             MetricSample {
@@ -74,6 +75,7 @@ fn bench_history_round_trips_jsonl_and_flags_regressions() {
     let current = BenchRecord {
         commit: "def5678".to_owned(),
         timestamp_s: 1_700_000_600,
+        assessment: None,
         all_passed: true,
         metrics: vec![
             // +30% 且 +0.6ms > 噪声门限 -> 触发退化预警。
@@ -140,6 +142,7 @@ fn writing_record(commit: &str, startup: f64, typing: f64, stress: f64) -> Bench
     BenchRecord {
         commit: commit.into(),
         timestamp_s: 1,
+        assessment: None,
         all_passed: false,
         metrics: vec![
             sample(Policy::Core(200.0), "startup_article_ms", startup, "ms"),
@@ -153,13 +156,13 @@ fn writing_record(commit: &str, startup: f64, typing: f64, stress: f64) -> Bench
 fn writing_gate_distinguishes_hard_limits_regressions_and_stress() {
     let base = writing_record("old", 150.0, 2.0, 160.0);
     let check = |a, b| {
-        let next = writing_record("new", a, b, 211.572);
-        passed(&next.metrics, &compare_records(&base, &next))
+        let mut next = writing_record("new", a, b, 211.572);
+        next.assess(&compare_records(&base, &next), true).unwrap();
+        next.all_passed
     };
     assert!(check(200.0, 2.29));
     assert!(!check(200.1, 2.0));
     assert!(!check(165.0, 2.4));
-    assert!(passed(&base.metrics, &[]));
     let archive = stress_record(&base);
     assert_eq!(archive.metrics.len(), 1);
     assert_eq!(archive.metrics[0].budget, None);
@@ -175,7 +178,9 @@ fn stress_archive_keeps_the_whole_run_verdict() {
         [(200.0, 2.0, true), (200.1, 2.0, false), (165.0, 2.4, false)]
     {
         let mut record = writing_record("candidate", startup, typing, startup + 100.0);
-        record.all_passed = passed(&record.metrics, &compare_records(&base, &record));
+        record
+            .assess(&compare_records(&base, &record), true)
+            .unwrap();
         assert_eq!(record.all_passed, expected);
         let stress_path = append_run(&path, &record).unwrap();
         assert_eq!(stress_path, dir.path().join("bench.stress.jsonl"));
@@ -183,6 +188,7 @@ fn stress_archive_keeps_the_whole_run_verdict() {
         let stress = read_latest(&stress_path, false).unwrap().unwrap();
         assert_eq!(full, record);
         assert_eq!(stress.all_passed, full.all_passed);
+        assert_eq!(stress.assessment, full.assessment);
         assert_eq!(stress.metrics, record.metrics[2..]);
     }
 }
@@ -195,14 +201,16 @@ fn replaying_history_preserves_budget_and_regression_boundaries() {
     for (startup, typing) in [(200.0001, 2.0), (180.0, 2.3001)] {
         let mut record = writing_record("candidate", startup, typing, 160.0);
         record.metrics[0].budget = Some(200.00005);
-        record.all_passed = passed(&record.metrics, &compare_records(&baseline, &record));
+        record
+            .assess(&compare_records(&baseline, &record), true)
+            .unwrap();
         assert!(!record.all_passed);
         append_history(&path, &record).unwrap();
-        let saved = read_latest(&path, false).unwrap().unwrap();
-        assert_eq!(
-            passed(&saved.metrics, &compare_records(&baseline, &saved)),
-            saved.all_passed
-        );
+        let mut saved = read_latest(&path, false).unwrap().unwrap();
+        assert_eq!(saved, record);
+        saved
+            .assess(&compare_records(&baseline, &saved), true)
+            .unwrap();
         assert_eq!(saved, record);
     }
 }
@@ -265,15 +273,143 @@ fn invalid_history_cannot_replace_a_valid_baseline() {
 #[test]
 fn older_records_compare_by_unit_and_current_tier() {
     let old = BenchRecord::from_json_line(r#"{"commit":"old","timestamp_s":1,"all_passed":false,"metrics":[{"key":"startup_huge_rs_ms","value":160.0,"unit":"ms","budget":200.0}]}"#).unwrap();
-    let next = writing_record("new", 140.0, 2.0, 211.572);
+    let mut next = writing_record("new", 140.0, 2.0, 211.572);
     let diffs = compare_records(&old, &next);
     assert!(diffs[0].regressed);
     assert_eq!(diffs[0].tier, Tier::P2);
-    assert!(passed(&next.metrics, &diffs));
+    assert_eq!(
+        next.assess(&diffs, false).unwrap().verdict,
+        Verdict::Recorded
+    );
     assert_eq!(
         BenchRecord::from_json_line(&next.to_json_line().unwrap()),
         Some(next)
     );
+}
+
+#[test]
+fn partial_heavy_comparison_cannot_pass() {
+    let base = writing_record("base", 150.0, 2.0, 160.0);
+    let mut next = writing_record("candidate", 150.0, 2.0, 160.0);
+    next.metrics
+        .push(sample(Policy::Heavy, "paste_article_ms", 4.0, "ms"));
+    let diffs = compare_records(&base, &next);
+    let result = next.assess(&diffs, true).unwrap();
+    assert_eq!(result.verdict, Verdict::Incomparable);
+    assert_eq!((result.p1_compared, result.p1_total), (1, 2));
+    assert!(!next.all_passed && !next.succeeded());
+
+    let result = next.assess(&diffs, false).unwrap();
+    assert_eq!(result.verdict, Verdict::Recorded);
+    assert!(!next.all_passed && next.succeeded());
+}
+
+#[test]
+fn ambiguous_metrics_are_rejected_on_read_and_write() {
+    let base = writing_record("base", 150.0, 2.0, 160.0);
+    let mut duplicate = base.clone();
+    duplicate.metrics[2].key.clone_from(&base.metrics[1].key);
+    duplicate.metrics[2].unit = "MB".into();
+    let mut blank_key = base.clone();
+    blank_key.metrics[1].key.clear();
+    let mut blank_unit = base;
+    blank_unit.metrics[1].unit = "  ".into();
+    for record in [duplicate, blank_key, blank_unit] {
+        assert!(record.to_json_line().is_err());
+        assert!(BenchRecord::from_json_line(&serde_json::to_string(&record).unwrap()).is_none());
+    }
+}
+
+#[test]
+fn zero_lag_baseline_still_detects_changes_above_the_noise_floor() {
+    let mut base = writing_record("base", 150.0, 2.0, 160.0);
+    base.metrics
+        .push(sample(Policy::Heavy, "wheel_lag", 0.0, "notches"));
+    let mut next = base.clone();
+    next.commit = "next".into();
+    for (lag, expected) in [
+        (0.0, Verdict::Passed),
+        (0.1, Verdict::Passed),
+        (1.0, Verdict::Failed),
+    ] {
+        next.metrics[3].value = lag;
+        let diffs = compare_records(&base, &next);
+        assert_eq!(diffs[3].pct, None);
+        assert_eq!(next.assess(&diffs, true).unwrap().verdict, expected);
+    }
+}
+
+#[test]
+fn automatic_history_can_start_from_a_recording_but_skips_incomplete_comparisons() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = BenchOptions::with_runs(1);
+    options.record_path = dir.path().join("bench.jsonl");
+    let mut base = writing_record("base", 150.0, 2.0, 160.0);
+    assert!(options.baseline().unwrap().is_none());
+    assert_eq!(base.assess(&[], false).unwrap().verdict, Verdict::Recorded);
+    let stress = append_run(&options.record_path, &base).unwrap();
+    let saved = options.baseline().unwrap().unwrap();
+    assert_eq!(saved, base);
+    assert!(!saved.all_passed);
+
+    let mut next = writing_record("next", 150.0, 2.0, 160.0);
+    next.metrics[1].unit = "us".into();
+    let diffs = compare_records(&saved, &next);
+    assert_eq!(
+        next.assess(&diffs, true).unwrap().verdict,
+        Verdict::Incomparable
+    );
+    append_run(&options.record_path, &next).unwrap();
+    assert_eq!(options.baseline().unwrap(), Some(base));
+    assert_eq!(
+        read_latest(&stress, false).unwrap().unwrap().assessment,
+        next.assessment
+    );
+    options.compare_path = Some(stress);
+    assert!(options.baseline().is_err());
+
+    // 超出今日预算的正式版仍能作为显式对照。
+    next.metrics[0].value = 250.0;
+    assert_eq!(next.assess(&diffs, true).unwrap().verdict, Verdict::Failed);
+    append_run(&options.record_path, &next).unwrap();
+    options.compare_path = Some(options.record_path.clone());
+    assert_eq!(options.baseline().unwrap(), Some(next));
+}
+
+#[test]
+fn legacy_metrics_use_current_units_and_missing_coverage_cannot_hide_regressions() {
+    let old = BenchRecord::from_json_line(
+        r#"{"commit":"old","timestamp_s":1,"all_passed":true,"metrics":[{"key":"typing_formula_2k_p95_ms","value":2.0,"unit":"ms"}]}"#,
+    ).unwrap();
+    let mut next = writing_record("new", 150.0, 2.0, 160.0);
+    let diffs = compare_records(&old, &next);
+    assert_eq!(next.assess(&diffs, true).unwrap().verdict, Verdict::Passed);
+    next.metrics[1].value = 3.0;
+    next.metrics
+        .push(sample(Policy::Heavy, "paste_article_ms", 4.0, "ms"));
+    let diffs = compare_records(&old, &next);
+    for explicit in [false, true] {
+        assert_eq!(
+            next.assess(&diffs, explicit).unwrap().verdict,
+            Verdict::Failed
+        );
+        assert!(!next.succeeded());
+    }
+}
+
+#[test]
+fn inconsistent_verdict_or_coverage_cannot_become_a_baseline() {
+    let mut record = writing_record("base", 150.0, 2.0, 160.0);
+    record.assess(&[], false).unwrap();
+    let mut json = serde_json::to_value(&record).unwrap();
+    json["all_passed"] = true.into();
+    assert!(BenchRecord::from_json_line(&json.to_string()).is_none());
+    json["assessment"]["verdict"] = "passed".into();
+    assert!(BenchRecord::from_json_line(&json.to_string()).is_none());
+    json["assessment"]["p1_compared"] = 1.into();
+    assert!(BenchRecord::from_json_line(&json.to_string()).is_some());
+    json["assessment"]["p1_total"] = 2.into();
+    assert!(BenchRecord::from_json_line(&json.to_string()).is_none());
 }
 
 #[test]

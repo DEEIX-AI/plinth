@@ -1,8 +1,9 @@
 //! 基准结果的历史落盘（JSONL）与跨构建趋势对比。
 //!
-//! 默认使用最近一次通过的记录。显式指定 `--compare` 时，使用该文件最近一条有效记录。
+//! 默认使用最近一次通过或仅建档的记录。显式指定 `--compare` 时，使用该文件最近一条有效记录。
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions, create_dir_all};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -35,6 +36,23 @@ pub struct MetricSample {
     pub tier: Tier,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Passed,
+    Failed,
+    Recorded,
+    Incomparable,
+}
+
+/// 压力档案也保留整轮的 P1 覆盖情况。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assessment {
+    pub verdict: Verdict,
+    pub p1_compared: usize,
+    pub p1_total: usize,
+}
+
 /// 一次运行的完整记录或压力档案。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BenchRecord {
@@ -42,7 +60,10 @@ pub struct BenchRecord {
     pub commit: String,
     /// 记录时刻（Unix 秒时间戳）。
     pub timestamp_s: u64,
-    /// 整轮门禁的结论。单独归档压力样本时也保留这个值。
+    /// 旧记录只有 `all_passed`，无法还原当时的对比覆盖率。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<Assessment>,
+    /// 兼容旧读取器，只有完整通过时为 true。
     pub all_passed: bool,
     /// 完整记录包含所有指标，压力档案只包含 P2。
     pub metrics: Vec<MetricSample>,
@@ -62,33 +83,112 @@ pub struct TrendDiff {
     /// 绝对变化量（`current - baseline`）。
     pub delta: f64,
     /// 相对变化百分比。
-    pub pct: f64,
+    pub pct: Option<f64>,
     pub tier: Tier,
     /// 是否达到显著退化阈值。
     pub regressed: bool,
 }
 
 impl BenchRecord {
-    fn valid(&self) -> bool {
+    pub(super) fn assess(
+        &mut self,
+        diffs: &[TrendDiff],
+        explicit: bool,
+    ) -> Result<Assessment, String> {
+        let p1_total = self.p1_count();
+        let p1_compared = diffs.iter().filter(|d| d.tier == Tier::P1).count();
+        let verdict =
+            if self.over_budget() || diffs.iter().any(|d| d.tier == Tier::P1 && d.regressed) {
+                Verdict::Failed
+            } else if p1_compared == p1_total && p1_total > 0 {
+                Verdict::Passed
+            } else if explicit {
+                Verdict::Incomparable
+            } else {
+                // 首次运行或新增指标时建立本地基线，下一次即可完整对比。
+                Verdict::Recorded
+            };
+        let assessment = Assessment {
+            verdict,
+            p1_compared,
+            p1_total,
+        };
+        self.all_passed = verdict == Verdict::Passed;
+        self.assessment = Some(assessment);
+        self.validate()?;
+        Ok(assessment)
+    }
+
+    fn p1_count(&self) -> usize {
+        self.metrics.iter().filter(|m| m.tier == Tier::P1).count()
+    }
+
+    fn over_budget(&self) -> bool {
+        self.metrics
+            .iter()
+            .any(|m| m.tier == Tier::P0 && m.budget.is_some_and(|limit| m.value > limit))
+    }
+
+    pub(super) fn stress_only(&self) -> bool {
+        self.metrics.iter().all(|m| m.tier == Tier::P2)
+    }
+
+    /// 本地建档成功后可用作下次基线，但不宣称全部通过。
+    pub(super) fn succeeded(&self) -> bool {
+        self.all_passed
+            || self
+                .assessment
+                .is_some_and(|a| a.verdict == Verdict::Recorded)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.metrics.is_empty() {
+            return Err("基准记录没有指标".into());
+        }
         let valid_number = |n: f64| n.is_finite() && n >= 0.0;
-        !self.metrics.is_empty()
-            && self.metrics.iter().all(|m| {
-                valid_number(m.value)
-                    && m.budget.is_none_or(valid_number)
-                    && (m.tier != Tier::P0 || m.budget.is_some())
-            })
+        let mut keys = HashSet::new();
+        for m in &self.metrics {
+            if m.key.trim().is_empty() || m.unit.trim().is_empty() {
+                return Err("基准指标缺少名称或单位".into());
+            }
+            if !keys.insert(&m.key) {
+                return Err(format!("基准指标重复：{}", m.key));
+            }
+            // JSON 会把非有限浮点数写成 null，不能让无效预算看起来像未设预算。
+            if !valid_number(m.value)
+                || m.budget.is_some_and(|b| !valid_number(b))
+                || (m.tier == Tier::P0 && m.budget.is_none())
+            {
+                return Err(format!("{} 的读数或预算无效", m.key));
+            }
+        }
+        if let Some(a) = self.assessment {
+            let complete = a.p1_compared == a.p1_total && a.p1_total > 0;
+            let consistent = match a.verdict {
+                Verdict::Passed => complete && !self.over_budget(),
+                Verdict::Recorded | Verdict::Incomparable => !complete && !self.over_budget(),
+                Verdict::Failed => true,
+            };
+            if !consistent
+                || a.p1_compared > a.p1_total
+                || (!self.stress_only() && self.p1_count() != a.p1_total)
+                || self.all_passed != (a.verdict == Verdict::Passed)
+            {
+                return Err("基准判定与覆盖情况不一致".into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn to_json_line(&self) -> Result<String, String> {
-        // JSON 会把非有限浮点数写成 null，不能让无效预算看起来像未设预算。
-        if !self.valid() {
-            return Err("基准记录缺少指标或包含无效的读数或预算".into());
-        }
+        self.validate()?;
         serde_json::to_string(self).map_err(|e| format!("序列化基准记录失败：{e}"))
     }
 
     pub(super) fn from_json_line(line: &str) -> Option<Self> {
-        serde_json::from_str::<Self>(line).ok().filter(Self::valid)
+        let record: Self = serde_json::from_str(line).ok()?;
+        record.validate().ok()?;
+        Some(record)
     }
 }
 
@@ -124,7 +224,7 @@ fn append_line(file: &mut File, mut line: String) -> io::Result<()> {
 }
 
 /// 读取 JSONL 历史文件中最近一条有效记录；文件不存在或为空时返回 `Ok(None)`。
-pub fn read_latest(path: &Path, passing_only: bool) -> Result<Option<BenchRecord>, String> {
+pub fn read_latest(path: &Path, automatic: bool) -> Result<Option<BenchRecord>, String> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -134,7 +234,7 @@ pub fn read_latest(path: &Path, passing_only: bool) -> Result<Option<BenchRecord
         if !line.is_empty()
             && let Ok(text) = std::str::from_utf8(line)
             && let Some(record) = BenchRecord::from_json_line(text)
-            && (!passing_only || record.all_passed)
+            && (!automatic || (record.succeeded() && !record.stress_only()))
         {
             return Ok(Some(record));
         }
@@ -154,11 +254,9 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
             continue;
         };
         let delta = cur.value - base.value;
-        let pct = if base.value.abs() > 1e-9 {
-            delta / base.value * 100.0
-        } else {
-            0.0
-        };
+        let pct = (base.value > 0.0)
+            .then(|| delta / base.value * 100.0)
+            .filter(|pct| pct.is_finite());
         let noise_floor = match cur.unit.as_str() {
             "ms" if cur.key.starts_with("search_first_") || cur.key == "paste_article_ms" => 5.0,
             "ms" => 0.25,
@@ -169,7 +267,9 @@ pub fn compare_records(baseline: &BenchRecord, current: &BenchRecord) -> Vec<Tre
         let same_commit = baseline.commit == current.commit
             && baseline.commit != "unknown"
             && !baseline.commit.ends_with("-dirty");
-        let regressed = !same_commit && pct > REGRESSION_PCT && delta > noise_floor;
+        // 滚轮滞后可以从零开始。按基线值换算差值，避免把无定义的百分比当成零增长。
+        let regressed =
+            !same_commit && delta > base.value * (REGRESSION_PCT / 100.0) && delta > noise_floor;
         diffs.push(TrendDiff {
             key: cur.key.clone(),
             tier: cur.tier,
@@ -202,16 +302,12 @@ pub fn print_comparison(baseline: &BenchRecord, diffs: &[TrendDiff]) {
         } else {
             ""
         };
+        let pct = diff
+            .pct
+            .map_or_else(|| "—".to_owned(), |p| format!("{p:+.1}%"));
         println!(
-            "  {:?} {:<32} {:>7.2} -> {:>7.2}{} ({:+.2}{}, {:+.1}%){flag}",
-            diff.tier,
-            diff.key,
-            diff.baseline,
-            diff.current,
-            diff.unit,
-            diff.delta,
-            diff.unit,
-            diff.pct,
+            "  {:?} {:<32} {:>7.2} -> {:>7.2}{} ({:+.2}{}, {pct}){flag}",
+            diff.tier, diff.key, diff.baseline, diff.current, diff.unit, diff.delta, diff.unit,
         );
     }
 }
