@@ -137,7 +137,7 @@ cargo xtask bench 20 --compare /path/to/reference.jsonl --record target/candidat
 cargo xtask markdown --latency
 ```
 
-[Daily writing (P0)](../xtask/src/bench.rs) uses absolute budgets. [Heavy workloads (P1)](../xtask/src/bench/history.rs) must exceed both the relative and absolute thresholds to count as a regression. Document missing baselines. Stress results (P2) track trends. Crashes, timeouts and invalid readings fail the run in every tier.
+[Daily writing (P0)](../xtask/src/bench.rs) uses absolute budgets. [Heavy workloads (P1)](../xtask/src/bench/history.rs) must exceed both the relative and absolute thresholds to count as a regression. Document missing baselines. Stress results (P2) track trends. The stress archive contains only P2 measurements, but its `all_passed` field reports the verdict for the entire run. Crashes, timeouts and invalid readings fail the run in every tier.
 
 On macOS, add `--terminal` to both bench commands to include terminal rendering. Pin a unique physical display with `PLINTH_BENCH_DISPLAY=2560x1440` when needed.
 

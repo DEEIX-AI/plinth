@@ -5,7 +5,7 @@
 //! P1 在同机对照下同时检查相对增幅和绝对差值，避免把计时抖动当成退化。P2 记录压力
 //! 趋势。三档都拒绝超时和无效读数。判定逻辑由 `bench::tests` 覆盖。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -134,10 +134,17 @@ fn stress_record(record: &BenchRecord) -> BenchRecord {
             .filter(|m| m.tier == Tier::P2)
             .cloned()
             .collect(),
-        all_passed: true,
+        all_passed: record.all_passed,
         commit: record.commit.clone(),
         timestamp_s: record.timestamp_s,
     }
+}
+
+fn append_run(path: &Path, record: &BenchRecord) -> Result<PathBuf, String> {
+    let stress_path = path.with_extension("stress.jsonl");
+    append_history(&stress_path, &stress_record(record))?;
+    append_history(path, record)?;
+    Ok(stress_path)
 }
 
 /// 用一次预热排除首次加载影响。每次启动都从创建进程前计时。
@@ -417,9 +424,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
         return Err("指定的基线没有可比的 P1 指标".into());
     }
     record.all_passed = passed(&record.metrics, &diffs);
-    let stress_path = options.record_path.with_extension("stress.jsonl");
-    append_history(&stress_path, &stress_record(&record))?;
-    append_history(&options.record_path, &record)?;
+    let stress_path = append_run(&options.record_path, &record)?;
     println!(
         "完整记录 {}\n压力档案 {}",
         options.record_path.display(),
