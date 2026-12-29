@@ -889,3 +889,59 @@ fn state_classes_are_distinct_from_transition_and_node_labels() {
     }
     assert_eq!(f.edges[0].label, "finish: ok");
 }
+
+#[test]
+fn flow_edge_ids_do_not_create_nodes() {
+    let f = flow(
+        "flowchart LR\nroute@{ animate: true }\nA route@==>|go| B return_2@--> C\nreturn_2@{ curve: linear }\nclass route active",
+    );
+    assert_eq!(
+        f.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+        ["A", "B", "C"]
+    );
+    assert_eq!(
+        f.edges.iter().map(|e| (e.from, e.to)).collect::<Vec<_>>(),
+        [(0, 1), (1, 2)]
+    );
+    assert_eq!(f.edges[0].line, Line::Thick);
+    assert_eq!(f.edges[0].label, "go");
+}
+
+#[test]
+fn flow_multiline_markdown_keeps_labels_and_recovers_on_unclosed_input() {
+    let f = flow(
+        r#"flowchart LR
+A["`第一行
+第二行`"] --> B("`one
+two`"); B --> C
+D["`unfinished
+E --> F
+G["`valid`"] --> H"#,
+    );
+    assert_eq!(f.nodes[0].label, "第一行\n第二行");
+    assert_eq!(f.nodes[1].label, "one\ntwo");
+    assert_eq!(
+        f.edges
+            .iter()
+            .map(|e| (f.nodes[e.from].id.as_str(), f.nodes[e.to].id.as_str()))
+            .collect::<Vec<_>>(),
+        [("A", "B"), ("B", "C"), ("E", "F"), ("G", "H")]
+    );
+}
+
+#[test]
+fn flow_extended_shapes_keep_labels_and_edges() {
+    let f = flow(
+        r#"flowchart LR
+A@{ shape: cyl, label: "Cache, v2 } ; ok" } --> B@{ label: "Next", shape: unknown } --> C
+C@{ shape: diam }"#,
+    );
+    assert_eq!(f.nodes.len(), 3);
+    assert_eq!(f.edges.len(), 2);
+    assert_eq!(f.nodes[0].shape, Shape::Cylinder);
+    assert_eq!(f.nodes[0].label, "Cache, v2 } ; ok");
+    assert_eq!(f.nodes[1].label, "Next");
+    assert_eq!(f.nodes[1].shape, Shape::Rect);
+    assert_eq!(f.nodes[2].shape, Shape::Diamond);
+    assert_eq!(f.nodes[2].label, "C");
+}
