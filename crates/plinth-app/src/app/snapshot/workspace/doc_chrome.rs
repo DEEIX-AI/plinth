@@ -64,8 +64,6 @@ fn double_clicking_file_uses_writing_chrome_with_sidebar_initially_closed() {
     assert_eq!(solo.layout.sidebar.right(), 0.0);
     assert!(solo.tabs.new_tab.w > 0.0);
     assert!(solo.layout.doc_actions.w > 0.0);
-    assert_eq!(solo.panels.outline.items.len(), 1);
-    assert_eq!(solo.layout.outline_rail, Rect::default());
     assert!(solo.run_action(Action::ShowFiles));
     paint(&mut solo);
     assert!(solo.sidebar_open());

@@ -304,7 +304,6 @@ impl App {
             | Focus::GlobalExclude => self.on_key_panel_field(event, base, cmd),
             Focus::Results => self.on_key_results(event),
             Focus::RightSidebar => {}
-            Focus::Outline => self.outline_key(&event.logical_key),
             Focus::Terminal => {
                 if let Some(raw) = raw_terminal {
                     self.on_key_terminal(raw);

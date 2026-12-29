@@ -76,7 +76,6 @@ impl App {
             Focus::Tree
             | Focus::Results
             | Focus::Settings
-            | Focus::Outline
             | Focus::RightSidebar
             | Focus::Terminal => None,
         }

@@ -355,7 +355,6 @@ impl WritingPreview {
             Scene::Bullets(_) => 3640,
             Scene::Files(_) | Scene::Diff(_) => 3920,
             Scene::LineNumbers => 3600,
-            Scene::Workspace(WorkspaceSample::Outline) => 5110,
             Scene::Workspace(_) => 3960,
             Scene::Toolbar | Scene::Link | Scene::Clipboard(_) => 3720,
             Scene::Motion(_) => 3020,
@@ -427,7 +426,6 @@ impl WritingPreview {
                     WorkspaceSample::Filter { .. } if i <= WorkspaceSample::RULE.len() => 0,
                     WorkspaceSample::Menu if i == 2 => 0,
                     WorkspaceSample::Menu => GLIDE_MS,
-                    WorkspaceSample::Outline if i < 4 => GLIDE_MS,
                     _ => SLIDE_MS,
                 };
                 (i, age, next, motion)

@@ -555,8 +555,13 @@ fn right_sidebar_index_navigation_and_property_target() {
     assert_eq!(app.panels.right_sidebar.tools.rows[0].detail, "1");
     assert_eq!(app.panels.right_sidebar.tools.rows[1].depth, 1);
     shoot(&mut app, "sidebar-tags");
-    app.click_plugin_panel(PanelHit::Item(1));
-    assert_eq!(app.panels.global.query.text(), "reading/books");
+    app.panels.global.query.set_text("previous");
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_none());
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.folded.contains(&0));
+    assert_eq!(app.panels.global.query.text(), "previous");
     app.set_preview_mode(plinth_editor::PreviewMode::Preview);
     app.wait_for_markdown();
     app.open_right_panel(RightPanel::Tool(Tool::Properties));

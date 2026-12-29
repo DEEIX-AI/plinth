@@ -33,7 +33,10 @@ impl App {
         if self.overlays.picker.open {
             self.close_picker();
         }
-        self.select_right_panel(panel);
+        // Reopening the outline should preserve folded headings and scroll position.
+        if panel != RightPanel::Outline || self.active_right_panel() != Some(&panel) {
+            self.select_right_panel(panel);
+        }
         if self.right_sidebar_uses_sheet() {
             self.open_right_sidebar_sheet();
         } else {
@@ -90,7 +93,6 @@ impl App {
             self.focus = match previous {
                 Some(Focus::Terminal) if self.terminal.open => Focus::Terminal,
                 Some(Focus::Tree) if self.panels.sidebar.visible => Focus::Tree,
-                Some(Focus::Outline) if self.outline_shown() => Focus::Outline,
                 _ => Focus::Editor,
             };
             self.request_redraw();

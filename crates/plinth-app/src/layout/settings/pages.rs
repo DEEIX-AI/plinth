@@ -16,7 +16,7 @@ pub enum SettingsPage {
     Files,
     /// 图像与附件：目录、命名规则与网络图片加载策略。
     Images,
-    /// 工作区管理、文件树、侧栏大纲与同步。
+    /// 工作区管理、文件树、侧栏与同步。
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
@@ -609,14 +609,13 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     let mut sections = vec![
         group(t!("settings-section-sync-folders"), folder_items),
         group(
-            t!("settings-section-tree-outline"),
+            t!("settings-section-tree"),
             vec![
                 Setting::CompactFolders,
                 Setting::HideMarkdownExt,
                 Setting::SidebarDensity,
                 Setting::TreeMenuStyle,
                 Setting::TreeDoubleClick,
-                Setting::Outline,
             ],
         ),
         group(

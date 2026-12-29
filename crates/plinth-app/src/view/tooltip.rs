@@ -645,7 +645,7 @@ fn status_tooltip(app: &App, item: crate::app::StatusItem) -> Option<(Rect, Stri
 
 /// 返回面板/工作区部件的悬停提示（按钮矩形和简洁提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
-    use crate::app::{DiffTarget, OutlineTarget, ResultRow};
+    use crate::app::{DiffTarget, ResultRow};
     use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
     match app.pointer.hover {
         Hover::Overlay(OverlayHover::Start(action @ crate::app::StartAction::Update(_))) => {
@@ -655,15 +655,6 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::Sidebar(SidebarHover::NotebookNav(target)) => notebook_nav_tooltip(app, target),
         Hover::Terminal(TerminalHover::Header(hit)) => terminal_header_tooltip(app, hit),
         Hover::Status(StatusHover::Item(item)) => status_tooltip(app, item),
-        Hover::Sidebar(SidebarHover::Outline(OutlineTarget::Pin)) => {
-            let rect = app.hits.outline.rect_of(&OutlineTarget::Pin)?;
-            let label = if app.panels.outline.pinned {
-                t!("workspace-doc-outline-unpin")
-            } else {
-                t!("workspace-doc-outline-pin")
-            };
-            Some((rect, label.to_owned()))
-        }
         Hover::Preview(PreviewHover::Diff(target)) => {
             let rect = app.hits.diff.rect_of(&target)?;
             let label = match target {

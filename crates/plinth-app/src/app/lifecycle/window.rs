@@ -76,7 +76,6 @@ impl App {
             self.dismiss_hover_preview();
             self.settings.preview_hover = Default::default();
         }
-        self.clear_outline_hover();
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
@@ -224,9 +223,6 @@ impl App {
             if let Some(line) = target.line {
                 self.jump_to_with_pulse(line, target.col.unwrap_or(0), 0);
             }
-        }
-        if self.state.sidebar_outline {
-            self.restore_sidebar_view();
         }
         if !opened_file && self.editor.workspace.is_none() && self.panels.sidebar.visible {
             self.set_sidebar(false);

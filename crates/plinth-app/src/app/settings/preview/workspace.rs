@@ -5,7 +5,6 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(crate) enum WorkspaceSample {
-    Outline,
     Menu,
     Tabs,
     Layout,
@@ -21,7 +20,6 @@ impl WorkspaceSample {
 
     pub fn new(setting: Setting, config: &Config) -> Self {
         match setting {
-            Setting::Outline => Self::Outline,
             Setting::TreeMenuStyle => Self::Menu,
             Setting::TabBarMode => Self::Tabs,
             Setting::LayoutPreset => Self::Layout,
@@ -43,7 +41,6 @@ impl WorkspaceSample {
 
     pub fn stages(&self) -> &'static [u64] {
         match self {
-            Self::Outline => &[0, 720, 1620, 2470, 3200],
             Self::Filter { .. } => &[0, 430, 570, 710, 850, 990, 1530],
             Self::Menu => &[0, 640, 1410, 2040],
             Self::Tabs => &[0, 980, 2450],

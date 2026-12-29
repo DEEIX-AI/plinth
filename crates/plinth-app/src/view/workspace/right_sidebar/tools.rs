@@ -165,7 +165,7 @@ pub(super) fn list(
         scroll = scroll.min(y).max(y + h - clip.h).clamp(0., hits.max_scroll);
     }
     let active = if tool == Tool::Outline {
-        app.outline_highlight()
+        app.outline_current()
     } else {
         None
     };
@@ -184,9 +184,16 @@ pub(super) fn list(
             continue;
         }
         let enabled = !matches!(item.action, Action::ReadOnly);
-        let hovered = enabled && app.shell_hovered(r, clip);
-        if selected == Some(position) && enabled && hit.h >= r.h - 0.1 {
-            hits.keyboard = Some(PanelHit::Item(i));
+        let action = if enabled {
+            Some(PanelHit::Item(i))
+        } else if tools.parent(i) {
+            Some(PanelHit::Fold(i))
+        } else {
+            None
+        };
+        let hovered = action.is_some() && app.shell_hovered(r, clip);
+        if selected == Some(position) && hit.h >= r.h - 0.1 {
+            hits.keyboard = action;
         }
         if hovered || selected == Some(position) || (selected.is_none() && active == Some(i)) {
             frame.rect_clipped(r.inset(0., 1.), p.chrome_border(), 5., clip);
@@ -227,15 +234,17 @@ pub(super) fn list(
             },
             clip,
         );
-        if enabled {
-            hits.rows.push(hit, PanelHit::Item(i));
-            if tools.parent(i) {
-                let direction = if tools.folded.contains(&i) {
-                    icons::Direction::Right
-                } else {
-                    icons::Direction::Down
-                };
-                icons::chevron(frame, center(disclosure), 8., direction, p.text_muted, clip);
+        if let Some(action) = action {
+            hits.rows.push(hit, action);
+        }
+        if tools.parent(i) {
+            let direction = if tools.folded.contains(&i) {
+                icons::Direction::Right
+            } else {
+                icons::Direction::Down
+            };
+            icons::chevron(frame, center(disclosure), 8., direction, p.text_muted, clip);
+            if enabled {
                 hits.rows
                     .push(disclosure.intersect(clip), PanelHit::Fold(i));
             }

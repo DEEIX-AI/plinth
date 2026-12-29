@@ -1,8 +1,6 @@
 //! EPUB 电子书的阅读视图：转换后排版、跳转到各章锚点，阅读位置在切换标签、
 //! 关闭后重新打开和重新启动后保留，且非 Markdown 文档不渲染页内大纲。
 
-use crate::app::OutlineDisplay;
-
 use super::*;
 
 /// 三章的书，每章一个标题和 40 段正文；第二章有一节被目录指向。目录为两层。
@@ -77,7 +75,6 @@ fn epub_books_open_as_a_reading_view_with_their_contents() {
     assert!(doc.readonly);
     assert_eq!(app.preview.markdown.area, app.layout.editor);
     assert!(app.preview.markdown.failed.is_none());
-    assert_eq!(app.panels.outline.display, OutlineDisplay::Hidden);
     assert!(app.panels.outline.items.is_empty());
 
     let anchors: Vec<String> = app

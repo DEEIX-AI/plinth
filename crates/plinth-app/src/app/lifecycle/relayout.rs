@@ -349,7 +349,6 @@ impl App {
     /// 合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
         self.place_view_header();
-        self.place_outline();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();

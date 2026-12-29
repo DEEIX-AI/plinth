@@ -540,34 +540,27 @@ impl App {
         let scroll_h = (safe_bottom - safe_top).max(0.0);
         let top_damage_h = (safe_top - cur.area.y).max(0.0);
         let bottom_damage_h = (cur.area.bottom() - safe_bottom).max(0.0);
-        let outline_left_raw = self.markdown_outline_visual_left_width(cur.area);
-        let outline_left_w =
-            ((outline_left_raw * cur.scale).ceil() / cur.scale).clamp(0.0, scroll_w);
-        let blit_x = cur.area.x + outline_left_w;
-        let blit_w = (scroll_w - outline_left_w).max(0.0);
         if dy.abs() <= 0.0
             || dy.abs() >= scroll_h
-            || blit_w <= 0.0
+            || scroll_w <= 0.0
             || !self.markdown_hover_clear_for_scroll(cur.area, dy)
         {
             return None;
         }
-        renderer.scroll_next_frame(Rect::new(blit_x, safe_top, blit_w, scroll_h), 0.0, dy);
-        if outline_left_w > 0.0 {
-            let vr = self.panels.outline.visual_rect;
-            let strip = Rect::new(cur.area.x, vr.y, outline_left_w, vr.h).intersect(cur.area);
-            if strip.w > 0.0 && strip.h > 0.0 {
-                renderer.damage_next_frame(strip);
-            }
-        }
+        renderer.scroll_next_frame(Rect::new(cur.area.x, safe_top, scroll_w, scroll_h), 0.0, dy);
         if bar_w > 0.0 {
             renderer.damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
         }
         if top_damage_h > 0.0 {
-            renderer.damage_next_frame(Rect::new(blit_x, cur.area.y, blit_w, top_damage_h));
+            renderer.damage_next_frame(Rect::new(cur.area.x, cur.area.y, scroll_w, top_damage_h));
         }
         if bottom_damage_h > 0.0 {
-            renderer.damage_next_frame(Rect::new(blit_x, safe_bottom, blit_w, bottom_damage_h));
+            renderer.damage_next_frame(Rect::new(
+                cur.area.x,
+                safe_bottom,
+                scroll_w,
+                bottom_damage_h,
+            ));
         }
         Some(dy)
     }
@@ -777,8 +770,6 @@ impl App {
             && self.panels.global.overflow.is_none()
             && self.panes.drop.is_none()
             && self.ime.preedit.is_empty()
-            && !self.panels.outline.popover_open
-            && self.panels.outline.popover_motion.is_none()
     }
 
     /// 采集当前处于干净纯文本编辑态时的滚动快照；若存在浮层、分栏、折行动画、粘滞行或水平滚动条

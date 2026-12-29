@@ -5,7 +5,6 @@ use super::*;
 pub(super) mod doc_chrome;
 pub(super) mod flat_list;
 mod notebook;
-pub(super) mod outline;
 pub(super) mod panel;
 pub(super) mod right_sidebar;
 pub(super) mod sidebar;

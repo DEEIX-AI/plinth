@@ -713,7 +713,6 @@ impl App {
                 if self.panels.sidebar.view != SidebarView::Files {
                     self.set_sidebar_view(SidebarView::Files);
                 }
-                self.remember_sidebar_outline(false);
                 if self.panels.sidebar.file_mode == FlatList {
                     self.sync_flat_notes();
                     self.clamp_flat_scroll();

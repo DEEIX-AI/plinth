@@ -445,7 +445,6 @@ pub(super) fn prepare(
     } else {
         0.0
     };
-    let outline_right = app.outline_left_exclusion_x();
 
     let mut hits = Vec::new();
     let mut fold_hits = Vec::new();
@@ -563,7 +562,7 @@ pub(super) fn prepare(
                 let content_left = visual_left - reserved;
                 let ideal_right = content_left - HANDLE_TEXT_SAFE_GAP;
                 let ideal_left = ideal_right - TOP_HANDLE_W;
-                let min_left = (area.x + 1.0).max(outline_right);
+                let min_left = area.x + 1.0;
                 if ideal_left >= min_left {
                     (ideal_left, ideal_right)
                 } else {

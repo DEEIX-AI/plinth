@@ -225,7 +225,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Editor, 21),
             (SettingsPage::Markdown, 25),
             (SettingsPage::Files, 1),
-            (SettingsPage::Workspaces, 4),
+            (SettingsPage::Workspaces, 3),
             (SettingsPage::Appearance, 1),
             (
                 SettingsPage::Interface,
@@ -353,8 +353,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
     let before = app.config.clone();
     app.open_settings_page(Some(SettingsPage::Workspaces));
     for (setting, times) in [
-        (Outline, &[370, 1360, 2850, 4120][..]),
-        (FilesExclude, &[840, 2200]),
+        (FilesExclude, &[840, 2200][..]),
         (TreeMenuStyle, &[2670]),
         (CompactFolders, &[360, 2080]),
         (LayoutPreset, &[2100]),
@@ -384,7 +383,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
             }
             _ => {}
         }
-        assert!(app.hits.outline.is_empty() && app.overlays.context_menu.is_none());
+        assert!(app.overlays.context_menu.is_none());
         app.cursor_left();
     }
     assert_eq!(app.config, before);
@@ -991,7 +990,6 @@ fn compact_window_keeps_preview_triggers_clear_and_clickable() {
         Setting::MarkdownFrontMatterView,
         Setting::FilesExclude,
         Setting::MarkdownTableHorizontalScroll,
-        Setting::Outline,
     ] {
         app.settings_show_page(setting.page().unwrap());
         let layout = app.settings_layout();

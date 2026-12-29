@@ -271,12 +271,12 @@ impl App {
                         entries.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
                     }
                     for (name, count) in entries {
-                        let query = if tool == Tool::Tags {
-                            name.clone()
+                        let action = if tool == Tool::Tags {
+                            Action::ReadOnly
                         } else {
-                            format!("{name}:")
+                            Action::Search(format!("{name}:"))
                         };
-                        let mut row = Row::new(name, count.to_string(), Action::Search(query));
+                        let mut row = Row::new(name, count.to_string(), action);
                         if tool == Tool::Tags && tree {
                             row.depth = name.matches('/').count().min(5) as u8;
                             row.name = name.rsplit('/').next().unwrap_or(name).to_owned();
@@ -394,7 +394,10 @@ impl App {
                 self.request_redraw();
             }
             NamedKey::Enter | NamedKey::Space => {
-                if !repeat && let Some(hit @ PanelHit::Item(_)) = self.hits.panel.keyboard {
+                if !repeat
+                    && let Some(hit @ (PanelHit::Item(_) | PanelHit::Fold(_))) =
+                        self.hits.panel.keyboard
+                {
                     self.click_sidebar_tool(hit);
                 }
             }

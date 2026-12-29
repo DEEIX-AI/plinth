@@ -49,10 +49,6 @@ pub struct Layout {
     pub right_splitter: Rect,
     /// 顶栏右上角的右侧边栏开关按钮。
     pub right_sidebar_button: Rect,
-    /// Markdown in-document outline card or docked list bounds (empty when collapsed to ticks or hidden).
-    pub outline: Rect,
-    /// Collapsed Markdown outline tick rail / left-edge hover trigger bounds.
-    pub outline_rail: Rect,
     /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
     pub card: Rect,
     /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
@@ -255,8 +251,6 @@ impl Layout {
             right_sidebar,
             right_splitter,
             right_sidebar_button: Rect::default(),
-            outline: Rect::default(),
-            outline_rail: Rect::default(),
             card: Rect::default(),
             card_radius: 0.0,
             splitter,
@@ -547,8 +541,6 @@ pub enum Scrollbar {
     Panel,
     /// Quick-open results.
     Picker,
-    /// 文件视图底部大纲符号列表的竖直滚动条。
-    Outline,
     /// 终端面板的竖直滚动条（回滚缓冲）。
     Terminal,
     /// Markdown 预览的竖直滚动条。

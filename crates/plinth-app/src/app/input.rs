@@ -40,7 +40,7 @@ pub(crate) struct Pointer {
     pub(in crate::app) drag: Drag,
     /// 顶栏按钮让位时暂时保留的鼠标落点和操作。
     pub(in crate::app) header_hit: Option<HeaderHit>,
-    /// 当前悬停的行、图片或大纲，以及附加操作的显示时间。
+    /// 当前悬停的行或图片，以及附加操作的显示时间。
     pub(in crate::app) hover_tools: Option<mouse::hover_tools::HoverTools>,
     /// 上一次鼠标按下，用于识别连击。
     pub(in crate::app) last_click: Option<Click>,

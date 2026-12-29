@@ -223,15 +223,6 @@ impl App {
         if self.seamless_popover_mouse_down(x, y) {
             return;
         }
-        if !self.overlays.picker.open
-            && (self.panels.outline.popover_open || self.panels.outline.popover_forced)
-            && self.layout.outline.w > 0.0
-            && !self.layout.outline.contains(x, y)
-            && self.layout.editor.contains(x, y)
-        {
-            self.dismiss_outline_popover();
-        }
-
         // 点在预览以外：预览的选区和焦点不要了（`click_markdown` 再拿回来）。拖预览的滚动条不算。
         let keeps_preview = matches!(
             target,
@@ -472,7 +463,7 @@ impl App {
             }
             _ if self.overlays.picker.open => self.dismiss_picker_or_popover(),
             Target::Blocked | Target::None => {}
-            Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
+            Target::Scrollbar(bar @ Scrollbar::Panel, grab) => {
                 self.grab_scrollbar(bar, grab);
             }
             Target::Panel(_) => {

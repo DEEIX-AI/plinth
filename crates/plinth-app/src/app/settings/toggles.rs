@@ -547,7 +547,6 @@ impl App {
             Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::WordWrap => self.effective_word_wrap(),
-            Setting::Outline => self.config.outline != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
@@ -775,7 +774,6 @@ impl App {
                 Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
                 Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
                 Setting::WordWrap => self.config.word_wrap = Some(on),
-                Setting::Outline => self.config.outline = Some(on),
                 Setting::DiffInline => self.config.diff_inline = Some(on),
                 Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
                 Setting::CompactFolders => self.config.compact_folders = Some(on),
@@ -814,14 +812,8 @@ impl App {
         if setting == Setting::WordWrap {
             self.word_wrap_changed();
         }
-        if matches!(
-            setting,
-            Setting::Outline | Setting::AppMenuButton | Setting::TerminalModule
-        ) {
+        if matches!(setting, Setting::AppMenuButton | Setting::TerminalModule) {
             self.relayout();
-        }
-        if setting == Setting::Outline && !on {
-            self.outline_disabled();
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();

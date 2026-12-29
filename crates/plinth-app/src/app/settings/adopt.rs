@@ -57,9 +57,7 @@ impl App {
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar
-            || old.ui_menu_button != new.ui_menu_button
-            || old.outline != new.outline;
-        let hide_outline = old.outline != new.outline && new.outline == Some(false);
+            || old.ui_menu_button != new.ui_menu_button;
         let stop_preview_tabs =
             old.preview_on_click != new.preview_on_click && new.preview_on_click == Some(false);
         let compact = old.compact_folders != new.compact_folders;
@@ -136,9 +134,6 @@ impl App {
             self.word_wrap_changed();
         }
         let _ = minimap || terminal_module;
-        if hide_outline {
-            self.outline_disabled();
-        }
         if stop_preview_tabs {
             self.preview_tab = None;
         }

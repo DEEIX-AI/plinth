@@ -192,8 +192,6 @@ pub struct Hits {
     pub(crate) picker_parts: plinth_cpui::HitMap<PickerPart>,
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
-    /// 绘制时记下的可点击位置。
-    pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: plinth_cpui::HitMap<crate::app::terminal::HeaderHit>,
     /// 右上角提示条卡片与按钮的声明式命中表。
@@ -344,7 +342,6 @@ impl Hits {
             cloud_badges,
             picker_parts,
             tabs,
-            outline,
             terminal,
             notice,
             markdown_version,
@@ -397,7 +394,6 @@ impl Hits {
         cloud_badges.clear();
         picker_parts.clear();
         tabs.clear();
-        outline.clear();
         terminal.clear();
         notice.clear();
         *markdown_version = None;

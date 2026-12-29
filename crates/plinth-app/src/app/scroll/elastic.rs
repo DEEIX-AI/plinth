@@ -119,7 +119,6 @@ impl App {
                 self.markdown_viewport()
             }
             ScrollTarget::Tree => self.sidebar_viewport(),
-            ScrollTarget::Outline => self.outline_viewport(self.layout.outline),
             _ => return None,
         };
         let m = view.metrics();

@@ -101,7 +101,7 @@ impl Palette {
         }
     }
 
-    /// 抽屉、浮出大纲卡片等双层阴影（接触影 + 环境扩散影）。
+    /// 抽屉等双层阴影（接触影 + 环境扩散影）。
     pub(crate) fn sheet_shadows(&self) -> [ShadowSpec; 2] {
         let black = Color::hex(0x000000);
         [
@@ -197,11 +197,6 @@ impl Palette {
     /// 同心内圆角派生：`R_inner = (R_outer - pad).max(0)`。
     pub(crate) fn inner_radius(&self, outer: f32, pad: f32) -> f32 {
         (outer - pad).max(0.0)
-    }
-
-    /// 分组与浮出卡片圆角（跟随主题 `popup_radius` / `SETTINGS_CARD_RADIUS`）。
-    pub(crate) fn card_radius(&self) -> f32 {
-        self.ui.card_radius
     }
 
     /// 紧凑提示气泡圆角（跟随主题 `control_radius`）。

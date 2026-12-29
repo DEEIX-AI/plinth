@@ -126,7 +126,6 @@ impl Setting {
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
             Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
             Setting::ExtensionsReload => t!("settings-extensions-reload"),
-            Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
             Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
@@ -361,7 +360,6 @@ impl Setting {
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
-            Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
@@ -666,7 +664,6 @@ impl Setting {
             | Setting::ConfirmDelete
             | Setting::CompactFolders
             | Setting::WordWrap
-            | Setting::Outline
             | Setting::DiffInline
             | Setting::UiAnimations
             | Setting::Motion(_)

@@ -117,11 +117,7 @@ impl App {
 
     /// Hit-test collapsible heading chevrons or collapsed `⋯` pills.
     pub(crate) fn heading_fold_at(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.markdown_collapsible_headings_on()
-            || !self.preview.markdown.area.contains(x, y)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
-        {
+        if !self.markdown_collapsible_headings_on() || !self.preview.markdown.area.contains(x, y) {
             return None;
         }
         self.preview
@@ -135,11 +131,7 @@ impl App {
 
     /// Hit-test collapsible heading rows (used to reveal the trailing fold button on hover).
     pub(crate) fn heading_row_at(&self, x: f32, y: f32) -> Option<usize> {
-        if !self.markdown_collapsible_headings_on()
-            || !self.preview.markdown.area.contains(x, y)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
-        {
+        if !self.markdown_collapsible_headings_on() || !self.preview.markdown.area.contains(x, y) {
             return None;
         }
         self.preview

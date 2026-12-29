@@ -553,8 +553,6 @@ pub enum Setting {
     OpenTemplatesFolder,
     /// 自动换行。
     WordWrap,
-    /// 文件视图底部的大纲。
-    Outline,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。

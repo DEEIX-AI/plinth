@@ -764,7 +764,7 @@ impl App {
                 // 保留独立窗口的会话归属，避免从空白页退出时清空上一次工作区。
                 self.clear_parent_tree();
                 self.set_sidebar(false);
-                if self.focus_in_sidebar() || self.focus == Focus::Outline {
+                if self.focus_in_sidebar() {
                     self.focus = Focus::Editor;
                 }
             }

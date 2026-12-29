@@ -22,8 +22,6 @@ pub(crate) enum ScrollTarget {
     Picker,
     /// 编辑区的标签栏。
     Tabs,
-    /// 文件视图底部的大纲列表。
-    Outline,
     PluginPanel,
     /// 全局搜索的结果列表。
     Results,
@@ -153,13 +151,6 @@ impl App {
             }
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
-        } else if self.outline_shown()
-            && self.layout.outline.contains(x, y)
-            && !(self.panels.sidebar.peek
-                && !self.panels.sidebar.visible
-                && l.sidebar.contains(x, y))
-        {
-            ScrollTarget::Outline
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {
@@ -361,9 +352,7 @@ impl App {
                     self.hits.panel.keyboard = None;
                 }
             }
-            ScrollTarget::Picker | ScrollTarget::Outline | ScrollTarget::Results => {
-                self.scroll_pane_by(target, dy)
-            }
+            ScrollTarget::Picker | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
         self.sync_scrolled_row(target);
         self.request_redraw();
@@ -394,7 +383,6 @@ impl App {
         match target {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
-            ScrollTarget::Outline => Some(self.panels.outline.scroll),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
@@ -422,7 +410,6 @@ impl App {
                 parts.extent(rows) - parts.list.h
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
-            ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => self.sidebar_viewport().metrics().max_offset(),
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),
@@ -452,7 +439,6 @@ impl App {
         match target {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
-            ScrollTarget::Outline => self.panels.outline.scroll = scroll,
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {

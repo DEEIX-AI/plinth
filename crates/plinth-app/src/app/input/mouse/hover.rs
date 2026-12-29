@@ -1,9 +1,8 @@
 //! Mouse hover target grouped by UI domain.
 
 use crate::app::{
-    ConflictAction, DeletedAction, DiffTarget, HistoryStep, OutlineTarget, PickerPart,
-    PlaceholderAction, StartAction, StatusItem, TreeRowAction, WindowControl, preview, terminal,
-    workspace,
+    ConflictAction, DeletedAction, DiffTarget, HistoryStep, PickerPart, PlaceholderAction,
+    StartAction, StatusItem, TreeRowAction, WindowControl, preview, terminal, workspace,
 };
 use crate::layout::{PanelButton, RowAction, Scrollbar, SearchButton, SidebarView, TreeTool};
 
@@ -53,7 +52,6 @@ pub enum SidebarHover {
     TreeRowAction(usize, TreeRowAction),
     CloudBadge(usize),
     NotebookNav(workspace::notebook::SidebarTarget),
-    Outline(OutlineTarget),
     Panel(PanelButton),
     PluginPanel(crate::app::hits::PanelHit),
     Result(usize),
@@ -174,7 +172,6 @@ impl SidebarHover {
                         | workspace::notebook::SidebarTarget::Update(_)
                         | workspace::notebook::SidebarTarget::Settings
                 )
-                | Self::Outline(OutlineTarget::Pin)
                 | Self::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details

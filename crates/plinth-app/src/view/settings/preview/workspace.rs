@@ -1,110 +1,9 @@
-//! 只画示例文件树，不登记工作区的菜单、大纲或文件命中区域。
+//! 只画示例文件树，不登记工作区的菜单或文件命中区域。
 use super::*;
 use crate::app::settings::preview::WorkspaceSample;
 use crate::icons::UiIcon;
 use crate::view::popup_menu;
 use plinth_config::TreeMenuStyle;
-
-/// 正文列固定，只有跳转时才垂直滚动。停靠不推移正文。
-fn outline(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
-    let p = &app.palette;
-    let open = m.stage(1);
-    let dock = m.stage(2);
-    let jump = m.slide(4);
-    let headings = [
-        t!("settings-demo-shore"),
-        t!("settings-demo-tides"),
-        t!("settings-demo-tower"),
-    ];
-    let lines = [
-        t!("settings-demo-shore-line"),
-        t!("settings-demo-tides-line"),
-        t!("settings-demo-tower-line"),
-    ];
-    let gutter = area.w * 0.46;
-    let body = Rect::new(
-        area.x + gutter + 6.0,
-        area.y + 6.0,
-        area.w - gutter - 6.0,
-        area.h - 12.0,
-    );
-    for (i, (&title, line)) in headings.iter().zip(lines).enumerate() {
-        let top = body.y + 4.0 + i as f32 * 64.0 - jump * 64.0;
-        let r = Rect::new(body.x, top, body.w, 24.0);
-        let size = if i == 0 {
-            app.fonts.ui + 2.0
-        } else {
-            app.fonts.ui + 0.5
-        };
-        widgets::label_bold(frame, app, size, (r.x, r), title, p.text, body);
-        let r = Rect::new(r.x, top + 24.0, r.w, 23.0);
-        label(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (r.x, r),
-            line,
-            p.text_muted,
-            body,
-        );
-    }
-    let list = Rect::new(
-        area.x - 4.0 - (1.0 - open) * 6.0,
-        area.y + 7.0,
-        gutter,
-        100.0,
-    );
-    if open < 1.0 {
-        for (i, w) in [16.0, 12.0, 12.0].into_iter().enumerate() {
-            let r = Rect::new(list.right() - 24.0, list.y + 17.0 + i as f32 * 10.0, w, 2.0);
-            let ink = if i == 0 {
-                p.text.alpha(0.82)
-            } else {
-                p.text_dim.alpha(0.42)
-            };
-            frame.with_opacity(1.0 - open, |frame| frame.rounded(r, ink, 1.0));
-        }
-    }
-    if open <= 0.0 {
-        return;
-    }
-    frame.with_opacity(open, |frame| {
-        if dock < 1.0 {
-            frame.with_opacity(1.0 - dock, |frame| {
-                draw_card(frame, p, list, 9.0, p.popup_bg)
-            });
-        }
-        let pin = Rect::new(list.right() - 24.0, list.y + 5.0, 20.0, 20.0);
-        if m.index == 2 {
-            frame.rounded(pin, p.accent.alpha(0.16 * (1.0 - dock)), 4.0);
-        }
-        crate::view::workspace::outline::draw_pin_icon(
-            frame,
-            p,
-            center(pin),
-            crate::view::workspace::outline::PinIconState {
-                pinned: dock > 0.0,
-                hovered: m.index == 2,
-            },
-            pin,
-        );
-        for (i, title) in headings.into_iter().enumerate() {
-            let row = Rect::new(
-                list.x + 4.0,
-                list.y + 6.0 + i as f32 * 29.0,
-                list.w - 8.0,
-                26.0,
-            );
-            let active = i == if m.index >= 4 { 2 } else { 0 };
-            if i == 2 && m.index >= 3 {
-                frame.rounded(row, p.accent.alpha(0.1 * m.stage(3) * (1.0 - jump)), 5.0);
-            }
-            let x = row.x + 6.0 + if i == 0 { 0.0 } else { 10.0 };
-            let ink = if active { p.accent } else { p.text_muted };
-            label(frame, app, app.fonts.ui_small, (x, row), title, ink, row);
-        }
-    });
-}
 
 pub(super) fn draw(
     app: &App,
@@ -115,7 +14,6 @@ pub(super) fn draw(
 ) {
     let area = card.inset(18.0, 12.0);
     frame.with_opacity(m.opacity, |frame| match sample {
-        WorkspaceSample::Outline => outline(app, frame, area, m),
         WorkspaceSample::Menu => menu(app, frame, area, m),
         WorkspaceSample::Filter {
             visible,

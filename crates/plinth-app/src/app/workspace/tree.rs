@@ -277,13 +277,6 @@ impl App {
         self.update_state(|state| state.panel_width = Some(width));
     }
 
-    /// 记录侧栏的默认视图偏好（大纲或目录），供后续新窗口与再次打开文件时沿用。
-    pub(in crate::app) fn remember_sidebar_outline(&mut self, outline: bool) {
-        if self.state.sidebar_outline != outline {
-            self.update_state(|state| state.sidebar_outline = outline);
-        }
-    }
-
     /// 当前活动文档是否为 Markdown（含后台加载中按扩展名识别的情况）。
     pub(in crate::app) fn active_is_markdown(&self) -> bool {
         self.editor.active().is_some_and(|doc| {
@@ -388,10 +381,7 @@ impl App {
         }
         self.finish_name_input();
         self.panels.sidebar.peek = false;
-        if matches!(
-            self.focus,
-            Focus::Tree | Focus::Outline | Focus::GlobalQuery
-        ) {
+        if matches!(self.focus, Focus::Tree | Focus::GlobalQuery) {
             self.focus = Focus::Editor;
         }
         self.relayout();
@@ -427,10 +417,7 @@ impl App {
             } else {
                 None
             };
-            if matches!(
-                self.focus,
-                Focus::Tree | Focus::Outline | Focus::GlobalQuery
-            ) {
+            if matches!(self.focus, Focus::Tree | Focus::GlobalQuery) {
                 self.focus = Focus::Editor;
             }
             self.request_redraw();
@@ -486,13 +473,6 @@ impl App {
         {
             self.panels.sidebar.visible = open;
             self.panels.sidebar.motion = None;
-            if open && self.state.sidebar_outline && self.markdown_outline_eligible() {
-                self.restore_sidebar_view();
-            }
-            return;
-        }
-        if !self.is_start_home() && self.state.sidebar_outline {
-            self.restore_sidebar_view();
         }
     }
 
@@ -1042,7 +1022,7 @@ impl App {
         ws.reveal(path);
         let selected = ws.selected;
 
-        // 侧栏显示搜索、大纲或平铺列表时文件树不在屏幕上，只展开、选中，切回文件树后再滚动。
+        // 侧栏显示搜索或平铺列表时文件树不在屏幕上，只展开、选中，切回文件树后再滚动。
         if self.panels.sidebar.view != SidebarView::Files || self.sidebar_flat_list() {
             return;
         }

@@ -310,7 +310,7 @@ pub(crate) struct Panels {
     pub(crate) project_markdown: ProjectMarkdownOverrides,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
-    /// 文件视图底部大纲的状态。
+    /// 右侧栏文档大纲的标题索引。
     pub outline: OutlineState,
     /// 窗口级右侧边栏的状态。
     pub right_sidebar: workspace::right_sidebar::RightSidebar,

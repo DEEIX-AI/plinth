@@ -95,8 +95,7 @@ pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::OUTLINE_ROW_H;
-pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
+pub use workspace::outline::OutlineState;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -428,9 +427,7 @@ pub enum Focus {
     ThemeStudioField,
     /// 外观 → 主题工作室二级页的 TOML 多行源码编辑器。
     ThemeStudioSource,
-    /// 文件视图底部大纲的符号列表。
-    Outline,
-    /// 右侧栏当前面板（独立于左栏的大纲焦点）。
+    /// 右侧栏当前面板。
     RightSidebar,
     /// 表单对话框里的输入框。
     Dialog,
@@ -451,7 +448,6 @@ impl Focus {
                 | Focus::Tree
                 | Focus::Results
                 | Focus::Settings
-                | Focus::Outline
                 | Focus::RightSidebar
                 | Focus::Terminal
         )

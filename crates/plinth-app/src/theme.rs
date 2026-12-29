@@ -55,7 +55,6 @@ pub struct ResolvedPalette {
     pub(crate) window_controls: plinth_theme::WindowControlsStyle,
     pub(crate) scrollbar_radius: Option<f32>,
     pub(crate) scrollbar_width: Option<f32>,
-    pub(crate) outline_minimap: plinth_theme::OutlineMinimap,
     pub(crate) surface_pattern: plinth_theme::SurfacePattern,
     pub(crate) surface_pattern_color: Color,
     pub(crate) surface_pattern_opacity: f32,
@@ -182,7 +181,6 @@ impl Palette {
             window_controls: layout.window_controls.unwrap_or_default(),
             scrollbar_radius: layout.scrollbar_radius.map(f32::from),
             scrollbar_width: layout.scrollbar_width.map(f32::from),
-            outline_minimap: layout.outline_minimap.unwrap_or_default(),
             surface_pattern: layout.surface_pattern.unwrap_or_default(),
             surface_pattern_color: variant.surface_pattern_color.unwrap_or(base.text),
             surface_pattern_opacity: layout.surface_pattern_opacity.unwrap_or(if base.dark {
