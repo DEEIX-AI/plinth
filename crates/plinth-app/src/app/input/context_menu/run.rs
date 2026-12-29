@@ -12,11 +12,13 @@ impl App {
                 if let Some(spell) = self.preview.markdown.menu_spell.take()
                     && let Some(word) = spell.suggestions.get(i)
                 {
-                    self.replace_misspelled_word(spell.range, word);
+                    self.replace_misspelled_word(&spell, word);
                 }
             }
             MenuCommand::SpellAddToDictionary => {
-                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && self.valid_spell_menu(&spell)
+                {
                     self.add_spell_dictionary_word(&spell.word);
                 }
             }
@@ -151,12 +153,11 @@ impl App {
                     self.set_startup_behavior(choice);
                 }
             }
-            MenuTarget::DefaultFileLocation => match command {
+            MenuTarget::DefaultFileLocation { options, .. } => match command {
                 MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
                 MenuCommand::DefaultFileLocationPreset(i) => {
-                    if let Some((_, path)) = self.default_file_location_options().into_iter().nth(i)
-                    {
-                        self.set_default_file_location(Some(path));
+                    if let Some((_, path)) = options.get(i) {
+                        self.set_default_file_location(Some(path.clone()));
                     }
                 }
                 #[cfg(not(target_arch = "wasm32"))]
@@ -507,7 +508,6 @@ impl App {
             },
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
                 MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
@@ -554,14 +554,14 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::NotebookWorkspaces { roots } => match command {
+            MenuTarget::NotebookWorkspaces { items } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 MenuCommand::ManageWorkspaces => {
                     self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
                 }
                 MenuCommand::SwitchNotebookWorkspace(i) => {
-                    if let Some(path) = roots.get(i) {
+                    if let Some(path) = items.get(i).map(|item| &item.path) {
                         if self.editor.root() == Some(path.as_path()) {
                             self.return_to_new_tab();
                         } else if plinth_backend::fs::is_dir(path) {
@@ -780,17 +780,23 @@ impl App {
                 if let Some(spell) = self.preview.markdown.menu_spell.take()
                     && let Some(word) = spell.suggestions.get(i)
                 {
-                    self.replace_misspelled_word(spell.range, word);
+                    self.replace_misspelled_word(&spell, word);
                 }
             }
             MenuCommand::SpellAddToDictionary => {
-                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && self.valid_spell_menu(&spell)
+                {
                     self.add_spell_dictionary_word(&spell.word);
                 }
             }
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
             MenuCommand::Paste => self.paste(),
+            MenuCommand::PastePlain => self.paste_plain(),
+            MenuCommand::SelectAll => {
+                self.run_action(crate::keymap::Action::SelectAll);
+            }
             MenuCommand::AddBookmark => self.set_bookmark(true),
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),

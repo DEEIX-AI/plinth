@@ -6,18 +6,22 @@
 )]
 
 use super::*;
+use crate::extensions::PluginTemplate;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl App {
-    /// 桌面端默认开启资源扩展（主题、样式覆盖层、文件图标主题与语言包）。
+    /// 桌面端默认开启资源扩展。
     pub(crate) fn extensions_enabled(&self) -> bool {
         crate::extensions::AVAILABLE && self.config.experimental_extensions != Some(false)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部资源能力。
     pub(crate) fn sync_extensions(&mut self) {
+        let prev_fonts = self.theme.active.fonts.clone();
+        let prev_locale = plinth_i18n::external_locale();
+        let prev_font_rev = self.font_rev;
         self.settings.snapshots.invalidate_motion();
         if !self.extensions_enabled() {
             if matches!(
@@ -29,6 +33,8 @@ impl App {
             }
             self.extensions.deactivate();
             self.desktop_deactivate_extensions();
+            self.sync_plugin_panel();
+            self.refresh_plugin_commands();
             self.theme.registry.set_extension_themes(Vec::new());
             self.theme.registry.set_style_overlays(Vec::new());
             self.apply_theme(self.theme.choice);
@@ -36,7 +42,13 @@ impl App {
             crate::refresh_cjk_language();
             #[cfg(target_os = "macos")]
             crate::macos::refresh_menu_titles();
-            let _ = self.apply_fonts();
+            if self.font_rev == prev_font_rev
+                && (self.theme.active.fonts != prev_fonts
+                    || !self.theme.active.fonts.assets.is_empty()
+                    || plinth_i18n::external_locale() != prev_locale)
+            {
+                let _ = self.apply_fonts();
+            }
             self.request_redraw();
             return;
         }
@@ -52,6 +64,8 @@ impl App {
         crate::macos::refresh_menu_titles();
         crate::refresh_cjk_language();
 
+        self.sync_plugin_panel();
+        self.refresh_plugin_commands();
         self.theme
             .registry
             .set_extension_themes(self.extensions.themes.clone());
@@ -60,7 +74,14 @@ impl App {
             .set_style_overlays(self.extensions.style_overlays.clone());
         self.apply_theme(self.theme.choice);
 
-        let _ = self.apply_fonts();
+        // 仅在活动主题字体、随包字体资产或外部界面语言变化时重载字体，避免纯图标/模板插件启停清空正文排版缓存。
+        if self.font_rev == prev_font_rev
+            && (self.theme.active.fonts != prev_fonts
+                || !self.theme.active.fonts.assets.is_empty()
+                || plinth_i18n::external_locale() != prev_locale)
+        {
+            let _ = self.apply_fonts();
+        }
         self.settings_search_changed();
         self.request_redraw();
     }
@@ -69,6 +90,36 @@ impl App {
     pub(in crate::app) fn reload_extensions(&mut self) {
         if self.extensions_enabled() {
             self.sync_extensions();
+        }
+    }
+
+    pub(crate) fn plugin_templates(&self) -> &[PluginTemplate] {
+        if self.extensions_enabled() {
+            &self.extensions.templates
+        } else {
+            &[]
+        }
+    }
+
+    pub(in crate::app) fn run_plugin_template(&mut self, command: &PluginTemplate) {
+        self.apply_plugin_template(command, None);
+    }
+
+    pub(in crate::app) fn apply_plugin_template(
+        &mut self,
+        command: &PluginTemplate,
+        panel_action: Option<(&str, usize)>,
+    ) {
+        if !self.extensions_enabled() || !self.can_insert_plugin_template() {
+            self.notify(
+                NoticeKind::Error,
+                plinth_i18n::t!("plugin-template-unavailable"),
+            );
+            return;
+        }
+        match self.extensions.template_content(command, panel_action) {
+            Ok(content) => self.insert_plugin_template(&content),
+            Err(error) => self.notify(NoticeKind::Error, error),
         }
     }
 

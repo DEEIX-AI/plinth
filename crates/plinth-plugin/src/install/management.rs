@@ -14,6 +14,42 @@ pub struct Preview {
     pub from: Option<String>,
     /// Incoming version, absent on removal.
     pub to: Option<String>,
+    /// Localized insert commands provided by the incoming package.
+    pub templates: Vec<String>,
+    /// Localized sidebar panel titles provided by the incoming package.
+    pub panels: Vec<String>,
+}
+
+/// Identity of the reviewed copy. A reinstall can reuse both the ID and the version.
+#[derive(Debug)]
+pub struct Installation {
+    id: String,
+    fingerprint: String,
+    update: bool,
+}
+
+impl Installation {
+    /// Manifest ID of this copy.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Updates must preserve the existing activation preference, including an absent one.
+    pub fn is_update(&self) -> bool {
+        self.update
+    }
+
+    /// Hold this guard through the state write to prevent another package operation interleaving.
+    ///
+    /// # Errors
+    /// The package was removed, replaced, modified, or is busy.
+    pub fn lock_current(&self, root: &Path) -> Result<plinth_config::WorkspaceLock, String> {
+        let lock = lock_packages(root)?;
+        if !stamp(&root.join(&self.id), &self.id).is_ok_and(|hash| hash == self.fingerprint) {
+            return Err(t!("plugin-review-stale", id = self.id.as_str()));
+        }
+        Ok(lock)
+    }
 }
 
 /// Dropping a pending change discards its private staging folder.
@@ -75,14 +111,13 @@ impl Change {
         Self::from_package(root, staging, pkg, replace)
     }
 
-    fn from_package(
+    pub(super) fn from_package(
         root: &Path,
         staging: Staging,
         pkg: Package,
         replace: Option<&str>,
     ) -> Result<Self, String> {
         let id = &pkg.manifest.id;
-        pkg.check_resources()?;
         // Keep the displayed version and its fingerprint from the same installation.
         let _lock = lock_packages(root)?;
         let (before, replacing_legacy_language, from) = if let Some(expected) = replace {
@@ -117,6 +152,13 @@ impl Change {
                 name: pkg.manifest.name,
                 from,
                 to: Some(pkg.manifest.version),
+                templates: pkg
+                    .manifest
+                    .templates
+                    .into_iter()
+                    .map(|t| t.title)
+                    .collect(),
+                panels: pkg.manifest.panels.into_iter().map(|p| p.title).collect(),
             },
         })
     }
@@ -138,6 +180,8 @@ impl Change {
                 name: field(&header, "name"),
                 from: Some(field(&header, "version")),
                 to: None,
+                templates: Vec::new(),
+                panels: Vec::new(),
             },
         })
     }
@@ -145,6 +189,16 @@ impl Change {
     /// Metadata to present before consuming the change.
     pub fn preview(&self) -> &Preview {
         &self.preview
+    }
+
+    /// Capture the incoming identity before moving the staged directory into place.
+    pub fn installation(&self) -> Option<Installation> {
+        let (_, fingerprint) = self.incoming.as_ref()?;
+        Some(Installation {
+            id: self.preview.id.clone(),
+            fingerprint: fingerprint.clone(),
+            update: self.before.is_some(),
+        })
     }
 
     /// Commit the reviewed change once, returning a backup on update or removal.

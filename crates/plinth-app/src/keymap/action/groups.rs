@@ -227,6 +227,10 @@ impl Action {
             | UninstallShellCommand
             | AlwaysOnTop
             | ToggleSidebar
+            | ToggleRightSidebar
+            | LayoutPresetMinimal
+            | LayoutPresetDocument
+            | LayoutPresetWorkbench
             | ToggleHiddenFiles
             | FocusSidebar
             | ShowFiles

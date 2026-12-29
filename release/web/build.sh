@@ -59,6 +59,7 @@ if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$WASM_OUT" -o "$WASM_OUT"
 fi
 
+node release/common/check-plugin-payload.mjs "$OUT_DIR"
 echo "==> Built Wasm assets in $OUT_DIR:"
 ls -lh \
   "$OUT_DIR/plinth_web.js" \

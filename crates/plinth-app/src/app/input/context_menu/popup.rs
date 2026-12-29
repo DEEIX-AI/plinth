@@ -28,6 +28,18 @@ pub(crate) enum WorkspaceMenuIcon {
     Local,
 }
 
+impl WorkspaceMenuIcon {
+    pub(crate) fn for_path(path: &Path, managed: bool) -> Self {
+        if managed {
+            Self::Builtin
+        } else if crate::system::detect_sync_provider(path).is_system_managed() {
+            Self::Cloud
+        } else {
+            Self::Local
+        }
+    }
+}
+
 /// 菜单项左边的图标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuIcon {
@@ -159,6 +171,8 @@ pub(crate) enum PopupRow {
     },
     /// 筛选时第一行写出键入的文字，前面是搜索图标；不能选中。
     Query(String),
+    /// 内嵌四档正文宽度胶囊行（布尔值表示是否可用；可用时点击或 `←`/`→` 实时切换，不关闭菜单）。
+    TextWidth(bool),
     /// 分组内就地展开/收起「查看更多」的开关行（点击或回车切换，不关闭菜单）。
     MoreToggle {
         id: usize,
@@ -183,6 +197,7 @@ impl PopupRow {
             PopupRow::Heading(_) | PopupRow::Separator | PopupRow::Query(_) => false,
             PopupRow::Item { enabled, .. } => *enabled,
             PopupRow::Submenu { .. } | PopupRow::Entry { .. } | PopupRow::MoreToggle { .. } => true,
+            PopupRow::TextWidth(enabled) => *enabled,
         }
     }
 
@@ -206,6 +221,8 @@ pub(crate) enum PopupHit {
     ClearSearch,
     /// 点击字体选择器底部的固定按钮（打开字体库与降级链二级页）。
     FooterAction,
+    /// 内嵌正文宽度胶囊点击某档位（就地应用，不关闭菜单）。
+    TextWidth(plinth_config::TextWidth),
 }
 
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
@@ -855,6 +872,9 @@ impl App {
                 MenuEntry::Heading(title) => {
                     rows.push(PopupRow::Heading(title.clone()));
                 }
+                MenuEntry::TextWidth(enabled) => {
+                    rows.push(PopupRow::TextWidth(*enabled));
+                }
                 MenuEntry::Separator => {
                     // 开头、结尾和连着的分隔线不画。
                     if rows.last().is_some_and(|r| *r != PopupRow::Separator) {
@@ -1010,7 +1030,7 @@ impl App {
             };
             let clicked_workspace = tag_opt.and_then(|tag| {
                 let menu = self.overlays.context_menu.as_ref()?;
-                let MenuTarget::NotebookWorkspaces { roots } = &menu.target else {
+                let MenuTarget::NotebookWorkspaces { items } = &menu.target else {
                     return None;
                 };
                 let Some(MenuCommand::SwitchNotebookWorkspace(i)) =
@@ -1018,7 +1038,7 @@ impl App {
                 else {
                     return None;
                 };
-                roots.get(i).cloned()
+                items.get(i).map(|item| item.path.clone())
             });
             if let Some(path) = clicked_workspace {
                 self.dismiss_popup();
@@ -1119,6 +1139,10 @@ impl App {
                     }
                 }
             }
+            Outcome::Action(PopupHit::TextWidth(width)) => {
+                self.set_markdown_text_width(width);
+                self.request_overlay_redraw();
+            }
             Outcome::Open(path) => {
                 self.dismiss_popup();
                 self.open_path(&path);
@@ -1130,30 +1154,30 @@ impl App {
     /// 从侧栏底部工作目录弹出菜单中直接移除第 `root_idx` 个未使用目录（不删除磁盘文件），
     /// 并原地刷新菜单行以便连续清理多个目录。
     fn remove_notebook_workspace_from_popup(&mut self, root_idx: usize) {
-        let Some((path, new_target)) = self.overlays.context_menu.as_ref().and_then(|menu| {
-            let MenuTarget::NotebookWorkspaces { roots } = &menu.target else {
-                return None;
-            };
-            let removed = roots.get(root_idx)?.clone();
-            if self.editor.root() == Some(removed.as_path()) {
-                return None;
-            }
-            let mut next_roots = roots.clone();
-            next_roots.remove(root_idx);
-            Some((
-                removed,
-                MenuTarget::NotebookWorkspaces { roots: next_roots },
-            ))
-        }) else {
+        let Some(menu) = self.overlays.context_menu.as_mut() else {
             return;
         };
-
-        let name = self
-            .registries
-            .workspaces
-            .find_by_path(&path)
-            .map(|w| w.name.clone())
-            .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
+        let MenuTarget::NotebookWorkspaces { items } = &mut menu.target else {
+            return;
+        };
+        if items
+            .get(root_idx)
+            .is_none_or(|item| self.editor.root() == Some(&item.path))
+        {
+            return;
+        }
+        let removed = items.remove(root_idx);
+        if removed.duplicate {
+            let mut matches = items.iter_mut().filter(|item| item.title == removed.title);
+            if let Some(last) = matches.next()
+                && matches.next().is_none()
+            {
+                last.duplicate = false;
+            }
+        }
+        let count = items.len();
+        let path = removed.path;
+        let name = removed.title;
         if self.registries.workspaces.remove_by_path(&path) {
             self.save_workspaces();
         }
@@ -1163,22 +1187,15 @@ impl App {
         });
         self.flash(t!("workspace-hidden-toast", name = name));
 
-        let MenuTarget::NotebookWorkspaces { roots } = &new_target else {
-            return;
-        };
+        // 先更新目标，再按新的编号生成文字、图标和选中标记。
         let entries =
-            super::present::notebook_workspace_entries(roots, self.editor.root().is_some());
-        let mode = if super::anchors::target_uses_anchor_icons(&new_target) {
-            PopupAnchorMode::TopLevelOnly
-        } else {
-            PopupAnchorMode::None
-        };
+            super::present::notebook_workspace_entries(count, self.sidebar_root().is_some());
+        let mode = PopupAnchorMode::TopLevelOnly;
         let rows = self.popup_rows(&entries, Context::Other, mode, &mut 0);
 
         let Some(menu) = self.overlays.context_menu.as_mut() else {
             return;
         };
-        menu.target = new_target;
         menu.entries = entries;
         if let Some(popup) = menu.popup.as_mut() {
             popup.levels.truncate(1);
@@ -1233,6 +1250,7 @@ impl App {
     /// 同 [`App::popup_key`]，给的是按键的逻辑键。
     pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
         let mods = self.pointer.modifiers;
+        let current_width_idx = self.segmented_index(crate::layout::Setting::ContentWidth);
         let cmd = if cfg!(target_os = "macos") {
             mods.super_key()
         } else {
@@ -1274,6 +1292,28 @@ impl App {
         let level = popup.levels.len() - 1;
         let hovered = popup.levels[level].hover;
         let row = hovered.map(|r| &popup.levels[level].rows[r]);
+        if !picker && matches!(row, Some(PopupRow::TextWidth(true))) {
+            let outcome = match key {
+                Key::Named(NamedKey::ArrowLeft) => {
+                    let prev = current_width_idx.saturating_sub(1);
+                    Some(Outcome::Action(PopupHit::TextWidth(
+                        plinth_config::TextWidth::ALL[prev],
+                    )))
+                }
+                Key::Named(NamedKey::ArrowRight) => {
+                    let next = (current_width_idx + 1).min(plinth_config::TextWidth::ALL.len() - 1);
+                    Some(Outcome::Action(PopupHit::TextWidth(
+                        plinth_config::TextWidth::ALL[next],
+                    )))
+                }
+                Key::Named(NamedKey::Enter | NamedKey::Space) => Some(Outcome::Dismiss),
+                _ => None,
+            };
+            if let Some(outcome) = outcome {
+                self.popup_outcome(outcome);
+                return true;
+            }
+        }
         let outcome = match key {
             Key::Named(NamedKey::ArrowDown) => {
                 popup.step(true);
@@ -1403,9 +1443,9 @@ impl App {
             return matches!(
                 &self.overlays.context_menu,
                 Some(ContextMenu {
-                    target: MenuTarget::NotebookWorkspaces { roots },
+                    target: MenuTarget::NotebookWorkspaces { items },
                     ..
-                }) if roots.get(i).is_some_and(|p| self.editor.root() == Some(p.as_path()))
+                }) if items.get(i).is_some_and(|item| self.editor.root() == Some(&item.path))
             );
         }
         if command == MenuCommand::TerminalMaximize {
@@ -1416,9 +1456,6 @@ impl App {
         }
         if command == MenuCommand::ToggleFullscreen {
             return self.is_fullscreen();
-        }
-        if let MenuCommand::LayoutPreset(preset) = command {
-            return self.effective_layout_preset() == preset;
         }
         if let MenuCommand::TextWidth(width) = command {
             return plinth_config::TextWidth::ALL
@@ -1515,25 +1552,17 @@ impl App {
                 plinth_config::StartupBehavior::ALL.get(i)
                     == Some(&self.config.effective_startup_behavior())
             }
-            MenuCommand::DefaultFileLocationNone => self
-                .config
-                .default_file_location
-                .as_deref()
-                .is_none_or(|p| p.trim().is_empty()),
-            MenuCommand::DefaultFileLocationPreset(i) => self
-                .config
-                .default_file_location
-                .as_deref()
-                .filter(|p| !p.trim().is_empty())
-                .zip(self.default_file_location_options().get(i))
-                .is_some_and(|(current, (_, option_path))| {
-                    let current_path = Path::new(current);
-                    current_path == option_path.as_path()
-                        || plinth_config::files::canonicalize(current_path)
-                            .ok()
-                            .zip(plinth_config::files::canonicalize(option_path).ok())
-                            .is_some_and(|(a, b)| a == b)
-                }),
+            MenuCommand::DefaultFileLocationNone | MenuCommand::DefaultFileLocationPreset(_) => {
+                let Some(MenuTarget::DefaultFileLocation { selected, .. }) =
+                    self.overlays.context_menu.as_ref().map(|m| &m.target)
+                else {
+                    return false;
+                };
+                match command {
+                    MenuCommand::DefaultFileLocationPreset(i) => *selected == Some(i),
+                    _ => selected.is_none(),
+                }
+            }
             MenuCommand::MarkdownDropFileAction(i) => {
                 plinth_config::DropFileAction::ALL.get(i)
                     == Some(&self.effective_drop_file_action())
@@ -1787,16 +1816,6 @@ impl App {
         }
     }
 
-    pub(crate) fn workspace_menu_icon_kind(&self, path: &Path) -> WorkspaceMenuIcon {
-        if self.registries.workspaces.is_managed(path) {
-            WorkspaceMenuIcon::Builtin
-        } else if crate::system::detect_sync_provider(path).is_system_managed() {
-            WorkspaceMenuIcon::Cloud
-        } else {
-            WorkspaceMenuIcon::Local
-        }
-    }
-
     /// 返回菜单项左边的图标：最近的目录用目录图标，工作树用分支图标，标签列表用标签上的图标；
     /// 其他命令没有图标。
     pub(in crate::app) fn menu_icon_kind(&self, command: MenuCommand) -> Option<MenuIcon> {
@@ -1813,18 +1832,16 @@ impl App {
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
             MenuCommand::SwitchNotebookWorkspace(i) => {
-                let path = match &self.overlays.context_menu {
-                    Some(ContextMenu {
-                        target: MenuTarget::NotebookWorkspaces { roots },
-                        ..
-                    }) => roots.get(i),
-                    _ => None,
+                let MenuTarget::NotebookWorkspaces { items } =
+                    &self.overlays.context_menu.as_ref()?.target
+                else {
+                    return None;
                 };
-                let kind = path
-                    .map(|p| self.workspace_menu_icon_kind(p))
-                    .unwrap_or(WorkspaceMenuIcon::Local);
-                let pinned = path.is_some_and(|p| self.state.is_folder_pinned(p));
-                Some(MenuIcon::Workspace { kind, pinned })
+                let item = items.get(i)?;
+                Some(MenuIcon::Workspace {
+                    kind: WorkspaceMenuIcon::for_path(&item.path, item.managed),
+                    pinned: item.pinned,
+                })
             }
             MenuCommand::ShowTab(i) => self.editor.documents.get(i).map(|_| MenuIcon::Tab(i)),
             _ => None,

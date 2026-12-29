@@ -46,7 +46,7 @@ pub fn save_state(
 impl Package {
     /// 判断该资源包在给定状态快照下是否已启用。
     pub fn enabled(&self, state: &ExtensionsState) -> bool {
-        self.can_activate() && state.enabled.get(&self.manifest.id) == Some(&true)
+        state.is_enabled(&self.manifest.id) && self.can_activate()
     }
 
     /// 切换该资源包的启用状态。
@@ -56,9 +56,6 @@ impl Package {
     pub fn set_enabled(&self, state: &mut ExtensionsState, on: bool) -> Result<(), String> {
         if on {
             self.check_resources()?;
-            if !self.can_activate() {
-                return Err(format!("plugin {} unavailable", self.manifest.id));
-            }
         }
         state.set_enabled(&self.manifest.id, on);
         Ok(())

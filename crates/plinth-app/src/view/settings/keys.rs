@@ -136,7 +136,13 @@ fn draw_list(
         }
         let action = row.action;
         let customized = app.shortcut_customized(action);
-        let note = row.when.note();
+        let note = row.when.note().or_else(|| {
+            (!row.keys.is_empty()
+                && crate::keymap::current().iter().any(|b| {
+                    b.action == action && matches!(b.when, When::Everywhere | When::Global)
+                }))
+            .then(|| t!("cmd-when-global"))
+        });
         let active_edit = editing.filter(|edit| edit.action == action);
 
         let hovered = active_edit.is_none() && super::widgets::hovered_rect(app, rect, list, None);
@@ -234,7 +240,11 @@ fn draw_name(
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
     let room = (right - x).max(0.0);
-    let title = super::widgets::truncate_medium_end(frame, action.title(), app.fonts.ui, room);
+    let reserve = note.map_or(0.0, |label| {
+        (frame.measure(FontKind::Ui, size, label) + 10.0).min(room * 0.48)
+    });
+    let title =
+        super::widgets::truncate_medium_end(frame, action.title(), app.fonts.ui, room - reserve);
     let end = super::widgets::ui_text_medium(
         frame,
         app,

@@ -132,9 +132,13 @@ mod tests {
         assert!(old.valid());
         assert_eq!(old.sha256, "b".repeat(64));
         assert_eq!(old.min_plinth, "0.1.3");
-        assert!(old.url().ends_with(
-            "/plinth.locale-fr-fr-plinth-v0.1.3-r10/plinth.locale-fr-fr-plinth-v0.1.3-r10.zip"
-        ));
+        assert_eq!(
+            old.url(),
+            concat!(
+                "https://github.com/DEEIX-AI/plinth-extensions/releases/download/",
+                "plinth.locale-fr-fr-plinth-v0.1.3-r10/plinth.locale-fr-fr-plinth-v0.1.3-r10.zip"
+            )
+        );
         assert!(old.newer_than("0.1.3+rev.9"));
         assert!(!old.newer_than("0.1.3+rev.10"));
         assert!(!old.newer_than("0.1.4"));
@@ -209,6 +213,7 @@ mod tests {
         row["languageHistory"] = json!([]);
         for (field, value) in [
             ("categories", json!(["themes"])),
+            ("repository", json!("DEEIX-AI/plinth-registry")),
             ("tag", json!("other")),
             ("minPlinth", json!("0.1.3")),
         ] {

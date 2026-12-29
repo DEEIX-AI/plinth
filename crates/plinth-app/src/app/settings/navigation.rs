@@ -1,13 +1,51 @@
 //! 设置浮层的搜索跳转、分页切换、键盘移动与滚动视口控制。
 
 use super::*;
+use crate::layout::{Modules, Section};
+
+/// 只保留当前查询的匹配顺序。布局可在自己的副本上过滤依赖控件状态的项。
+#[derive(Debug)]
+pub(super) struct SearchResults {
+    query: String,
+    modules: Modules,
+    locale: u64,
+    sections: Vec<(SettingsPage, Section)>,
+}
+
+impl SettingsState {
+    pub(super) fn search_sections(&self, modules: Modules) -> Vec<(SettingsPage, Section)> {
+        let query = self.search.text().trim();
+        let locale = plinth_i18n::locale_rev();
+        if let Some(hit) = self.search_cache.borrow().as_ref()
+            && hit.query == query
+            && hit.modules == modules
+            && hit.locale == locale
+        {
+            return hit.sections.clone();
+        }
+        #[cfg(test)]
+        self.searches.set(self.searches.get() + 1);
+        let sections = crate::layout::search_sections(query, modules);
+        self.search_cache.replace(Some(Box::new(SearchResults {
+            query: query.to_owned(),
+            modules,
+            locale,
+            sections: sections.clone(),
+        })));
+        sections
+    }
+}
 
 impl App {
     /// 键盘顺序跟随当前搜索结果、详情页或一级设置列表。
     fn settings_items(&self) -> Vec<Setting> {
         let modules = self.settings_modules();
         if self.settings_searching() {
-            Setting::found(self.settings.search.text(), modules)
+            self.settings
+                .search_sections(modules)
+                .into_iter()
+                .flat_map(|(_, section)| section.items)
+                .collect()
         } else if self.detail_subpage_setting().is_some() {
             self.settings_layout()
                 .rows
@@ -128,10 +166,12 @@ impl App {
             self.settings_scroll_into_view();
             return;
         }
-        self.settings.selected = if setting.visible_in_status_mode(self.status_bar_mode()) {
-            setting
+        self.settings.selected = if !setting
+            .visible_in_files_visibility(self.config.files_visibility.unwrap_or_default())
+        {
+            Setting::FilesVisibility
         } else {
-            Setting::StatusBarMode
+            setting
         };
         self.settings.keyboard = true;
         self.settings_scroll_into_view();
@@ -292,21 +332,25 @@ impl App {
 
     /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
     pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
+        self.settings_scroll_by_in(&self.settings_layout(), dy);
+    }
+
+    pub(in crate::app) fn settings_scroll_by_in(&mut self, layout: &SettingsLayout, dy: f32) {
         self.preview_colorway(None);
         self.settings.hover = None;
         self.clear_writing_preview();
         if self.settings.font_subpage().is_some_and(|s| s.show_filters)
-            && let Some(panel) = self
-                .settings_layout()
+            && let Some(panel) = layout
                 .font_subpage_layout
-                .and_then(|s| s.panel)
+                .as_ref()
+                .and_then(|s| s.panel.as_ref())
             && let Some(state) = self.settings.font_subpage_mut()
         {
             state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
             self.request_redraw();
             return;
         }
-        let (_, max) = self.settings_scroll_area();
+        let (_, max) = self.settings_scroll_area_in(layout);
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);
         self.settings.scrolled_at = Some(Instant::now());
@@ -315,9 +359,12 @@ impl App {
 
     /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
     pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
-        let layout = self.settings_layout();
+        self.settings_scroll_area_in(&self.settings_layout())
+    }
+
+    pub(in crate::app) fn settings_scroll_area_in(&self, layout: &SettingsLayout) -> (Rect, f32) {
         if layout.page == SettingsPage::Keys && !layout.searching {
-            let keys = self.keys_layout_for(&layout);
+            let keys = self.keys_layout_for(layout);
             (keys.list, keys.max_scroll())
         } else {
             if layout.page == SettingsPage::Extensions && !layout.searching {

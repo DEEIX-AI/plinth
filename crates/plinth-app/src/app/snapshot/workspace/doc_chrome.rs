@@ -346,19 +346,27 @@ fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
     let mut app = blank_app(false);
     paint(&mut app);
 
-    let entries = app.doc_more_menu_entries();
-    let submenu = entries
-        .iter()
-        .find_map(|entry| match entry {
-            MenuEntry::Submenu(title, _, children)
-                if title == plinth_i18n::t!("menu-text-width") =>
-            {
-                Some(children.as_slice())
-            }
-            _ => None,
-        })
-        .expect("document more menu should contain text-width submenu");
+    // Without an active Markdown document, TextWidth is present but disabled.
+    assert!(
+        app.doc_more_menu_entries()
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::TextWidth(false)))
+    );
 
+    let dir =
+        plinth_config::files::canonicalize(sample_folder("doc-more-text-width-submenu")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    app.open_path(&note);
+    paint(&mut app);
+
+    let entries = app.doc_more_menu_entries();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::TextWidth(true)))
+    );
+    let submenu = crate::app::input::context_menu::text_width_menu();
     let commands: Vec<MenuCommand> = submenu
         .iter()
         .map(|entry| match entry {
@@ -994,5 +1002,818 @@ fn single_file_running_app_recovers_a_closed_workspace_draft() {
     assert_eq!(
         windows.external_open_plan_for_test(&targets),
         ExternalOpenPlan::NewWindow(Some(root))
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tree_export_preserves_dirty_active_note_buffer_and_selection() {
+    use crate::app::export::ExportFormat;
+    use plinth_core::Selection;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("tree-export-isolation")).unwrap();
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let out_md = dir.join("out-b.md");
+    let out_html = dir.join("out-b.html");
+    let orig_a = "# Alpha\nOriginal A\n";
+    let orig_b = "# Beta\nBody B\n";
+    std::fs::write(&a, orig_a).unwrap();
+    std::fs::write(&b, orig_b).unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&a);
+    paint(&mut app);
+
+    // 制造未保存修改和非空选区。
+    app.run(Command::Insert("DRAFT ".into()));
+    let id_a = app.editor.active().unwrap().id;
+    let dirty_a = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let sel_a = Selection::new(0, 6);
+    app.editor.active_mut().unwrap().selection = sel_a;
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 对未打开的 b.md 走侧栏右键导出路径。
+    app.finish_export_path(ExportFormat::Markdown, b.clone(), out_md.clone());
+    app.finish_export_path(ExportFormat::Html, b.clone(), out_html.clone());
+
+    let exported_md = std::fs::read_to_string(&out_md).unwrap();
+    let exported_html = std::fs::read_to_string(&out_html).unwrap();
+    assert!(exported_md.contains("Beta") && exported_md.contains("Body B"));
+    assert!(!exported_md.contains("Alpha") && !exported_md.contains("DRAFT"));
+    assert!(exported_html.contains("Beta") && exported_html.contains("Body B"));
+    assert!(!exported_html.contains("Alpha") && !exported_html.contains("DRAFT"));
+
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        dirty_a
+    );
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 后台打开 b.md 并写入未保存修改，切回 a.md 后导出 b.md 应使用最新缓冲区。
+    app.open_path(&b);
+    app.run(Command::Insert("UPDATED ".into()));
+    let dirty_b = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(app.editor.active().unwrap().is_dirty());
+    app.open_path(&a);
+    app.editor.active_mut().unwrap().selection = sel_a;
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+
+    let out_b_dirty = dir.join("out-b-dirty.md");
+    app.finish_export_path(ExportFormat::Markdown, b.clone(), out_b_dirty.clone());
+    assert_eq!(std::fs::read_to_string(&out_b_dirty).unwrap(), dirty_b);
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), orig_b);
+
+    // 导出不存在的文件时报告错误，不影响活动文档 a.md。
+    let missing = dir.join("missing.md");
+    let out_missing = dir.join("out-missing.md");
+    app.finish_export_path(ExportFormat::Markdown, missing, out_missing.clone());
+    assert!(!out_missing.exists());
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(app.notice.kind, crate::app::NoticeKind::Error);
+    assert!(app.notice.text.is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encoding_commands_guard_target_document_and_preserve_state_on_cancel() {
+    use crate::app::input::context_menu::MenuTarget;
+    use plinth_core::Selection;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("encoding-guard")).unwrap();
+    let a = dir.join("a.md");
+    let b = dir.join("b.md");
+    let orig_a = "# Alpha\nLine A\n";
+    let orig_b = "# Beta\nLine B\n";
+    std::fs::write(&a, orig_a).unwrap();
+    std::fs::write(&b, orig_b).unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&a);
+    app.run(Command::Insert("UNSAVED ".into()));
+    let id_a = app.editor.active().unwrap().id;
+    let enc_a = app.editor.active().unwrap().encoding;
+    let dirty_a = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let sel_a = Selection::new(0, 7);
+    app.editor.active_mut().unwrap().selection = sel_a;
+
+    // 打开编码选择菜单后取消，未保存内容、选区与磁盘字节均不变。
+    app.open_encoding_action_menu(true);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| m.target.clone()),
+        Some(MenuTarget::ReopenEncoding(id_a))
+    );
+    app.dismiss_popup();
+    assert!(app.overlays.context_menu.is_none());
+    assert_eq!(app.editor.active().unwrap().id, id_a);
+    assert_eq!(app.editor.active().unwrap().selection, sel_a);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        dirty_a
+    );
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+
+    // 切到 b.md 后向旧 id_a 投递过期编码命令，守卫必须忽略。
+    app.open_path(&b);
+    let id_b = app.editor.active().unwrap().id;
+    let enc_b = app.editor.active().unwrap().encoding;
+    assert_ne!(id_a, id_b);
+
+    app.run_status_command(MenuCommand::SaveEncoding(0), id_a);
+    app.run_status_command(MenuCommand::ReopenEncoding(0), id_a);
+
+    let doc_a = app.editor.document(id_a).unwrap();
+    let doc_b = app.editor.document(id_b).unwrap();
+    assert_eq!(doc_a.encoding, enc_a);
+    assert_eq!(doc_b.encoding, enc_b);
+    assert_eq!(doc_a.text().rope().unwrap().to_string(), dirty_a);
+    assert_eq!(doc_b.text().rope().unwrap().to_string(), orig_b);
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), orig_b);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unexposed_keymap_action_ids_remain_resolvable_and_bound() {
+    for action in [
+        Action::SelectAllMatches,
+        Action::ColumnSelectUp,
+        Action::ColumnSelectDown,
+        Action::ColumnSelectLeft,
+        Action::ColumnSelectRight,
+    ] {
+        let id = action.id();
+        assert_eq!(
+            Action::from_id(&id),
+            Some(action),
+            "action ID {id} must round-trip for persisted keymaps"
+        );
+    }
+}
+
+#[test]
+fn doc_more_menu_focuses_on_active_document_and_offers_full_export() {
+    use crate::app::desktop_menu::spec::{DesktopEntry, view_entries};
+    use crate::app::input::context_menu::MenuEntry;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("doc-more-focused")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    paint(&mut app);
+
+    assert!(app.sidebar_footer_present());
+    let entries = app.doc_more_menu_entries();
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::AlwaysOnTop)
+    ));
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::ToggleStatusBar)
+    ));
+    assert!(!MenuEntry::offers(
+        &entries,
+        MenuCommand::DesktopAction(Action::Settings)
+    ));
+    let has_preset_submenu = entries.iter().any(|e| match e {
+        MenuEntry::Submenu(title, _, _) => title == plinth_i18n::t!("menu-layout-preset-group"),
+        _ => false,
+    });
+    assert!(!has_preset_submenu);
+
+    let export = entries
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-export-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("export submenu");
+    assert!(MenuEntry::offers(
+        export,
+        MenuCommand::DesktopAction(Action::ExportImage)
+    ));
+    assert!(export.iter().any(|e| matches!(
+        e,
+        MenuEntry::Item(
+            MenuCommand::DesktopAction(Action::ExportLastSettings),
+            false
+        )
+    )));
+    assert!(MenuEntry::offers(
+        export,
+        MenuCommand::DesktopAction(Action::OpenExportSettings)
+    ));
+    app.tasks.last_export_format = Some(crate::app::export::ExportFormat::Pdf);
+    let after_export = app.doc_more_menu_entries();
+    let export_after = after_export
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-export-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("export submenu");
+    assert!(MenuEntry::offers(
+        export_after,
+        MenuCommand::DesktopAction(Action::ExportLastSettings)
+    ));
+
+    // 收起侧栏后，右上角更多菜单动态补上「设置…」兜底入口。
+    app.set_sidebar(false);
+    paint(&mut app);
+    assert!(!app.sidebar_footer_present());
+    let collapsed = app.doc_more_menu_entries();
+    assert!(MenuEntry::offers(
+        &collapsed,
+        MenuCommand::DesktopAction(Action::Settings)
+    ));
+
+    // 主菜单「视图」承接布局预设子菜单。
+    let view = view_entries(false);
+    let view_presets = view.iter().find_map(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-layout-preset-group") =>
+        {
+            Some(items)
+        }
+        _ => None,
+    });
+    assert!(view_presets.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn desktop_menus_follow_ellipsis_grouping_and_platform_rules() {
+    use crate::app::desktop_menu::spec::{
+        DesktopEntry, action_title, edit_entries, file_entries, format_entries, view_entries,
+    };
+
+    // Ellipsis honesty (M1).
+    assert!(action_title(Action::ExportLastSettings).ends_with('…'));
+    assert!(action_title(Action::ChangeEndOfLine).ends_with('…'));
+    assert!(!action_title(Action::MarkdownImage).ends_with('…'));
+
+    // View panel noun titles (M3).
+    assert_eq!(
+        action_title(Action::ShowOutline),
+        plinth_i18n::t!("menu-outline")
+    );
+    assert_eq!(
+        action_title(Action::ShowFiles),
+        plinth_i18n::t!("menu-files-panel")
+    );
+
+    // Edit: no single-item "Paste From" submenu; MarkdownPastePlain is top-level; ChangeEndOfLine is in Transform Text.
+    let edit = edit_entries();
+    assert!(
+        edit.iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::MarkdownPastePlain)))
+    );
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-transform-text-group") =>
+        {
+            items
+                .iter()
+                .any(|c| matches!(c, DesktopEntry::Command(Action::ChangeEndOfLine)))
+        }
+        _ => false,
+    }));
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, _) => {
+            title() == plinth_i18n::t!("menu-insert-template-date-group")
+        }
+        _ => false,
+    }));
+    assert!(edit.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, _) => {
+            title() == plinth_i18n::t!("menu-typing-preferences-group")
+        }
+        _ => false,
+    }));
+
+    // Format > Insert has no duplicate date command.
+    let format = format_entries();
+    let format_insert = format
+        .iter()
+        .find_map(|e| match e {
+            DesktopEntry::Submenu(title, _, items)
+                if title() == plinth_i18n::t!("menu-insert-group") =>
+            {
+                Some(items)
+            }
+            _ => None,
+        })
+        .expect("format insert submenu");
+    assert!(
+        !format_insert
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::MarkdownInsertDate)))
+    );
+
+    // File still keeps ExportLastSettings.
+    let file = file_entries(false);
+    assert!(file.iter().any(|e| match e {
+        DesktopEntry::Submenu(title, _, items)
+            if title() == plinth_i18n::t!("menu-export-group") =>
+        {
+            items
+                .iter()
+                .any(|c| matches!(c, DesktopEntry::Command(Action::ExportLastSettings)))
+        }
+        _ => false,
+    }));
+
+    // View: Terminal moved to top-level panels; AlwaysOnTop only in non-macOS view menu.
+    let mac_view = view_entries(false);
+    let win_view = view_entries(true);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        assert!(
+            mac_view
+                .iter()
+                .any(|e| matches!(e, DesktopEntry::Command(Action::ToggleTerminalPanel)))
+        );
+        assert!(
+            mac_view
+                .iter()
+                .any(|e| matches!(e, DesktopEntry::Command(Action::EnableTerminal)))
+        );
+    }
+    assert!(
+        !mac_view
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::AlwaysOnTop)))
+    );
+    assert!(
+        win_view
+            .iter()
+            .any(|e| matches!(e, DesktopEntry::Command(Action::AlwaysOnTop)))
+    );
+}
+
+#[test]
+fn context_menus_and_command_search_aliases_follow_target_rules() {
+    use crate::app::input::context_menu::{EditorMenuState, MenuEntry, editor_menu, tree_menu};
+    use crate::app::input::palette::action_rank;
+    use crate::keymap::{Os, Row, row_matches};
+    use plinth_editor::{EntryKind, QuickQuery};
+
+    // Source mode right-click: Markdown omits CopyReference and leads with clipboard.
+    let md_menu = editor_menu(EditorMenuState {
+        editable: true,
+        bookmarked: false,
+        is_markdown: true,
+    });
+    assert!(matches!(
+        md_menu.first(),
+        Some(MenuEntry::Item(MenuCommand::Cut, true))
+    ));
+    assert!(MenuEntry::offers(&md_menu, MenuCommand::PastePlain));
+    assert!(MenuEntry::offers(&md_menu, MenuCommand::SelectAll));
+    assert!(!MenuEntry::offers(&md_menu, MenuCommand::CopyReference));
+
+    let code_menu = editor_menu(EditorMenuState {
+        editable: true,
+        bookmarked: false,
+        is_markdown: false,
+    });
+    assert!(MenuEntry::offers(&code_menu, MenuCommand::CopyReference));
+
+    // Classic file tree file menu: includes split actions, omits creation items.
+    let file_tree = tree_menu(Some(EntryKind::File), true);
+    assert!(MenuEntry::offers(
+        &file_tree,
+        MenuCommand::TreeOpenSplitRight
+    ));
+    assert!(MenuEntry::offers(
+        &file_tree,
+        MenuCommand::TreeOpenSplitDown
+    ));
+    assert!(!MenuEntry::offers(&file_tree, MenuCommand::NewFile));
+    assert!(!MenuEntry::offers(&file_tree, MenuCommand::NewFolder));
+
+    // Folder menu still offers creation items.
+    let dir_tree = tree_menu(Some(EntryKind::Dir), true);
+    assert!(MenuEntry::offers(&dir_tree, MenuCommand::NewFile));
+
+    // Command Palette matches cross-entry aliases and desktop menu titles.
+    let mut q_prefs = QuickQuery::new("偏好设置");
+    assert!(action_rank(&mut q_prefs, Action::Settings).is_some());
+    let mut q_width = QuickQuery::new("正文宽度");
+    assert!(action_rank(&mut q_width, Action::Settings).is_some());
+    let mut q_trash = QuickQuery::new("移到废纸篓");
+    assert!(action_rank(&mut q_trash, Action::DeleteFile).is_some());
+    let mut q_backup = QuickQuery::new("backup");
+    assert!(action_rank(&mut q_backup, Action::LocalHistory).is_some());
+    let mut q_outline = QuickQuery::new("大纲");
+    assert!(action_rank(&mut q_outline, Action::ShowOutline).is_some());
+
+    // Keyboard shortcuts page matches cross-entry aliases too.
+    let dummy_row = |action: Action| Row {
+        action,
+        when: crate::keymap::When::Global,
+        keys: Vec::new(),
+        display_keys: Vec::new(),
+    };
+    assert!(row_matches(
+        &dummy_row(Action::SplitRight),
+        "左右分屏",
+        Os::Mac,
+        false
+    ));
+    assert!(row_matches(
+        &dummy_row(Action::MarkdownSourceMode),
+        "wysiwyg",
+        Os::Mac,
+        false
+    ));
+    assert!(row_matches(
+        &dummy_row(Action::DeleteFile),
+        "trash",
+        Os::Mac,
+        false
+    ));
+}
+
+#[test]
+fn doc_more_menu_embeds_live_inline_text_width_capsule() {
+    use crate::app::input::context_menu::{PopupHit, PopupRow};
+    use plinth_config::TextWidth;
+    use winit::keyboard::{Key, NamedKey};
+
+    let dir = plinth_config::files::canonicalize(sample_folder("doc-more-inline-width")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n\nParagraph text for width check.\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    app.config.markdown_text_width = Some(TextWidth::Standard);
+    paint(&mut app);
+
+    app.open_doc_more_menu();
+    paint(&mut app);
+
+    let popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .expect("DocumentMore should render via CPUI PopupMenu");
+    assert!(matches!(popup.levels[0].rows[0], PopupRow::TextWidth(true)));
+    let wide_rect = popup.levels[0]
+        .hits
+        .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
+        .expect("Wide segment hit rect");
+    for choice in TextWidth::ALL {
+        assert!(
+            popup.levels[0]
+                .hits
+                .rect_of(&PopupHit::TextWidth(choice))
+                .is_some(),
+            "missing hit rect for {choice:?}"
+        );
+    }
+
+    // Clicking Wide updates config in place without dismissing the menu.
+    app.pointer.mouse = (
+        wide_rect.x + wide_rect.w * 0.5,
+        wide_rect.y + wide_rect.h * 0.5,
+    );
+    assert!(app.popup_mouse_down(winit::event::MouseButton::Left));
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Wide));
+    assert!(app.overlays.context_menu.is_some());
+
+    // Keyboard ArrowDown selects row 0; ArrowRight steps Wide -> Full live; Enter dismisses.
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowDown)));
+    assert_eq!(
+        app.overlays
+            .context_menu
+            .as_ref()
+            .and_then(|m| m.popup.as_ref())
+            .and_then(|p| p.levels[0].hover),
+        Some(0)
+    );
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Full));
+    assert!(app.overlays.context_menu.is_some());
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::Enter)));
+    assert!(app.overlays.context_menu.is_none());
+
+    // Narrow 420px window still lays out DocumentMore and expands Export submenu inside bounds.
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(420.0, 560.0, SCALE);
+    app.relayout();
+    app.open_doc_more_menu();
+    paint(&mut app);
+    let export_rect = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .and_then(|p| {
+            let idx = p.levels[0].rows.iter().position(|r| {
+                matches!(r, PopupRow::Submenu { label, .. } if label.title == plinth_i18n::t!("menu-export-group"))
+            })?;
+            p.levels[0].row_rects.get(idx).copied()
+        })
+        .expect("export submenu row rect");
+    app.pointer.mouse = (
+        export_rect.x + export_rect.w * 0.5,
+        export_rect.y + export_rect.h * 0.5,
+    );
+    assert!(app.popup_mouse_down(winit::event::MouseButton::Left));
+    paint(&mut app);
+    let narrow_popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .unwrap();
+    assert!(narrow_popup.levels.len() >= 2);
+    let sub_rect = narrow_popup.levels[1].rect;
+    assert!(
+        sub_rect.x >= 0.0 && sub_rect.right() <= 420.0,
+        "export submenu {sub_rect:?} must fit inside 420px narrow window"
+    );
+
+    // Non-Markdown files show the TextWidth row disabled and non-interactive.
+    let json = dir.join("config.json");
+    std::fs::write(&json, "{}\n").unwrap();
+    app.open_path(&json);
+    paint(&mut app);
+    app.open_doc_more_menu();
+    paint(&mut app);
+    assert!(matches!(
+        app.doc_more_menu_entries()[0],
+        crate::app::input::context_menu::MenuEntry::TextWidth(false)
+    ));
+    let json_popup = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| m.popup.as_ref())
+        .expect("DocumentMore popup for JSON file");
+    assert!(matches!(
+        json_popup.levels[0].rows[0],
+        PopupRow::TextWidth(false)
+    ));
+    assert!(!json_popup.levels[0].rows[0].selectable());
+    assert!(
+        json_popup.levels[0]
+            .hits
+            .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
+            .is_none()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tree_double_click_setting_controls_standalone_vs_current_window() {
+    let dir = plinth_config::files::canonicalize(sample_folder("tree-double-click")).unwrap();
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    std::fs::write(&first, "# First\n").unwrap();
+    std::fs::write(&second, "# Second\n").unwrap();
+
+    let mut plinth = crate::Plinth::new(None, None);
+    let key = plinth.add_detached(blank_app(false));
+    {
+        let app = plinth.app(key);
+        app.panels.sidebar.legacy_chrome = false;
+        app.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
+        app.open_path(&dir);
+        app.open_path(&first);
+        app.show_files();
+        app.set_segmented_choice(crate::layout::Setting::TreeDoubleClick, 1);
+        assert_eq!(
+            app.effective_tree_double_click(),
+            plinth_config::TreeDoubleClick::CurrentWindow
+        );
+        paint(app);
+    }
+
+    let app = plinth.app(key);
+    let row = app
+        .editor
+        .workspace
+        .as_ref()
+        .unwrap()
+        .rows()
+        .iter()
+        .position(|e| e.path == second)
+        .expect("second.md row");
+    let (rx, ry) = (
+        app.layout.tree.x + 60.0,
+        app.tree_row_top(row) + TREE_ROW / 2.0,
+    );
+    app.pointer.last_click = None;
+    for _ in 0..2 {
+        app.on_mouse_move(rx, ry);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_up(MouseButton::Left);
+    }
+    let (requests, _) = plinth.settle_for_test();
+    assert!(
+        !requests
+            .iter()
+            .any(|r| matches!(r, Request::OpenStandaloneFile(_))),
+        "CurrentWindow preference must not open a standalone window: {requests:?}"
+    );
+    let app = plinth.app(key);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(second.as_path())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn note_first_file_menu_omits_creation_entries_from_file_ops() {
+    use crate::app::input::context_menu::MenuEntry;
+
+    let dir = plinth_config::files::canonicalize(sample_folder("note-first-trim")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&note);
+    paint(&mut app);
+
+    let file_menu = app.tree_menu_entries(Some(&note));
+    let file_ops = file_menu
+        .iter()
+        .find_map(|e| match e {
+            MenuEntry::Submenu(title, _, items)
+                if title == plinth_i18n::t!("menu-tree-file-ops-group") =>
+            {
+                Some(items.as_slice())
+            }
+            _ => None,
+        })
+        .expect("file_ops submenu");
+    for cmd in [
+        MenuCommand::NewFile,
+        MenuCommand::NewFromTemplate,
+        MenuCommand::NewBase,
+        MenuCommand::NewFolder,
+    ] {
+        assert!(
+            !MenuEntry::offers(file_ops, cmd),
+            "single-file file_ops should not repeat {cmd:?}"
+        );
+    }
+
+    let root_menu = app.tree_menu_entries(None);
+    assert!(MenuEntry::offers(&root_menu, MenuCommand::NewFile));
+    assert!(MenuEntry::offers(&root_menu, MenuCommand::NewFolder));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn semantic_menu_anchor_icons_use_distinct_standard_glyphs() {
+    use crate::app::desktop_menu::spec::{MenuAnchorIcon, action_icon};
+    use crate::icons::UiIcon;
+
+    assert_eq!(MenuAnchorIcon::Save.icon(), UiIcon::Save);
+    assert_eq!(MenuAnchorIcon::Export.icon(), UiIcon::ShareExport);
+    assert_eq!(MenuAnchorIcon::Download.icon(), UiIcon::Download);
+    assert_eq!(
+        action_icon(Action::MarkdownSourceMode),
+        Some(MenuAnchorIcon::Code)
+    );
+    assert_eq!(
+        action_icon(Action::ShowOutline),
+        Some(MenuAnchorIcon::Outline)
+    );
+    assert_eq!(
+        action_icon(Action::LocalHistory),
+        Some(MenuAnchorIcon::History)
+    );
+    assert_eq!(
+        action_icon(Action::RenameFile),
+        Some(MenuAnchorIcon::Rename)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_doc_more_prepare_menu_embeds_segmented_text_width_and_keeps_command_tags_aligned() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::layout::Setting;
+    use plinth_config::TextWidth;
+
+    let dir =
+        plinth_config::files::canonicalize(sample_folder("doc-more-native-seg-tags")).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n\nBody.\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&dir);
+    app.open_path(&note);
+    app.config.markdown_text_width = Some(TextWidth::Wide);
+
+    let entries = app.doc_more_menu_entries();
+    let prepared = app.prepare_menu(&entries, crate::keymap::Context::Editor, true, &mut 0);
+
+    let expected_labels: Vec<&'static str> = Setting::ContentWidth
+        .segmented_labels()
+        .expect("ContentWidth segmented labels")
+        .iter()
+        .map(|f| f())
+        .collect();
+    let first = prepared[0].as_ref().expect("TextWidth row");
+    assert_eq!(first.segmented.as_ref(), Some(&(expected_labels, 2)));
+    assert_eq!(first.tag, 0);
+    assert!(first.children.is_empty());
+
+    fn walk(
+        items: &[Option<crate::app::input::context_menu::Prepared>],
+        entries: &[MenuEntry],
+        seen_tags: &mut Vec<isize>,
+    ) {
+        for item in items.iter().flatten() {
+            if item.tag > 0 {
+                assert!(
+                    MenuEntry::command_at(entries, item.tag).is_some(),
+                    "prepared tag {} has no matching command",
+                    item.tag
+                );
+                seen_tags.push(item.tag);
+            }
+            walk(&item.children, entries, seen_tags);
+        }
+    }
+    let mut seen_tags = Vec::new();
+    walk(&prepared, &entries, &mut seen_tags);
+    assert!(!seen_tags.is_empty());
+    assert_eq!(
+        MenuEntry::command_at(&entries, 1),
+        Some(MenuCommand::DesktopAction(Action::MarkdownSourceMode))
     );
 }

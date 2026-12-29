@@ -3,14 +3,20 @@
 mod languages;
 use crate::Change;
 use languages::LanguageBuild;
+use plinth_config::plugin::Platform;
 use plinth_i18n::t;
 use semver::Version;
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
+/// Original catalog URL, also identifies the unqualified v1 desktop cache.
+pub const EXTENSIONS_INDEX: &str =
+    "https://raw.githubusercontent.com/DEEIX-AI/plinth-extensions/main/index.json";
 /// The only online index used by the desktop client.
 pub const INDEX: &str =
-    "https://raw.githubusercontent.com/DEEIX-AI/plinth-extensions/main/index.json";
+    "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/main/index.json";
+/// Version checked on both fresh and cached catalogs.
+pub const INDEX_SCHEMA: u32 = 1;
 const OFFICIAL: &str = "DEEIX-AI/plinth-extensions";
 /// Bound network reads even if the server omits Content-Length.
 pub const INDEX_LIMIT: usize = 2 * 1024 * 1024;
@@ -47,6 +53,8 @@ pub struct Release {
     pub categories: Vec<String>,
     /// Minimum desktop version, separate from Winc manifest compatibility.
     pub min_plinth: String,
+    #[serde(default = "desktop_platforms")]
+    platforms: Vec<String>,
     language_history: Option<Vec<LanguageBuild>>,
     tag: String,
     asset: String,
@@ -56,6 +64,13 @@ pub struct Release {
     permissions: Vec<serde_json::Value>,
     // An incomplete optional preview must not hide the entire catalog.
     theme_preview: Option<serde_json::Value>,
+}
+
+fn desktop_platforms() -> Vec<String> {
+    plinth_config::plugin::Platforms::ALL
+        .iter()
+        .map(|p| p.key().to_owned())
+        .collect()
 }
 
 fn invalid() -> String {
@@ -78,6 +93,12 @@ fn display(s: &str, max: usize) -> bool {
         })
 }
 
+/// Reserved examples may be packed and installed locally, never listed in the store.
+pub fn development_id(id: &str) -> bool {
+    let local = id.strip_prefix("plinth.").unwrap_or(id);
+    local.starts_with("example.")
+}
+
 /// Decode a complete catalog, rejecting conflicting or unsafe records.
 ///
 /// # Errors
@@ -92,7 +113,7 @@ fn parse_for(data: &[u8], host: &str) -> Result<Vec<Release>, String> {
     }
     let mut index: Index = serde_json::from_slice(data).map_err(|_| invalid())?;
     let mut ids = HashSet::new();
-    if index.schema != 1
+    if index.schema != INDEX_SCHEMA
         || index.extensions.len() > 1000
         || index
             .extensions
@@ -128,6 +149,14 @@ impl Release {
 
     fn valid(&self) -> bool {
         self.permissions.is_empty()
+            && (1..=3).contains(&self.platforms.len())
+            && self.platforms.iter().enumerate().all(|(i, key)| {
+                plinth_config::plugin::Platforms::ALL
+                    .iter()
+                    .any(|p| p.key() == key)
+                    && !self.platforms[..i].contains(key)
+            })
+            && !development_id(&self.id)
             && self
                 .repository
                 .split_once('/')
@@ -167,8 +196,18 @@ impl Release {
         )
     }
 
+    /// Whether the publisher includes this operating system.
+    pub fn supports_platform(&self) -> bool {
+        self.platforms
+            .iter()
+            .any(|key| key == Platform::LOCAL.key())
+    }
+
     /// Whether this release can be installed by this build.
     pub fn compatible(&self) -> bool {
+        if !self.supports_platform() {
+            return false;
+        }
         if self.language_history.is_some() {
             return self.min_plinth == plinth_version::VERSION;
         }
@@ -195,7 +234,7 @@ impl Release {
     /// Verify the exact bytes, then stage them for confirmation without running code.
     ///
     /// # Errors
-    /// Rejects checksum, ID, version, permission or compatibility mismatches and stale updates.
+    /// Rejects checksum, ID, version, template category, permission or compatibility mismatches and stale updates.
     pub fn stage(
         &self,
         root: &Path,
@@ -216,7 +255,11 @@ impl Release {
             self.language_history.is_some(),
         )?;
         let preview = change.preview();
+        // Panels only reference templates in the package and share their catalog category.
+        let lists_templates = self.categories.iter().any(|s| s == "templates");
+        let offers_templates = !preview.templates.is_empty();
         if preview.id != self.id
+            || lists_templates != offers_templates
             || preview.to.as_deref() != Some(&self.version)
             || preview.from.as_deref() != installed
             || installed.is_some_and(|v| !self.is_update_for(v, change.replacing_legacy_language))

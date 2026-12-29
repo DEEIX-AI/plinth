@@ -41,7 +41,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             app.fonts.ui_small,
             (heading.rect.x, heading.rect),
             &heading.label,
-            p.text_muted,
+            widgets::section_heading_color(p),
             list_clip.intersect(heading.rect),
         );
     }
@@ -53,7 +53,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
             rect.x,
             *rect,
             text,
-            p.text_muted,
+            widgets::section_heading_color(p),
             list_clip.intersect(*rect),
         );
     }
@@ -154,7 +154,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 title.x,
                 r,
                 line,
-                if row.error { p.error } else { p.text_muted },
+                if row.error {
+                    plinth_theme::ColorPair::on(
+                        widgets::card_bg(p),
+                        Color::hex(0).alpha(0.0),
+                        p.error,
+                    )
+                    .foreground
+                } else {
+                    widgets::desc_color(p)
+                },
                 list_clip.intersect(r),
             );
         }
@@ -167,7 +176,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 fr.x,
                 fr,
                 &ftext,
-                p.text_muted,
+                widgets::desc_color(p),
                 list_clip.intersect(fr),
             );
         }
@@ -221,28 +230,41 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     // Sticky lightweight category filter chips (distinct from the grooved tabs above).
     let p = &app.palette;
     let chip_r = p.control_radius;
+    let canvas = widgets::canvas_bg(p);
     for chip in &layout.chips {
         let hovered = !layout.busy && widgets::hovered_rect(app, chip.rect, body, None);
-        if chip.active {
+        let bg = if chip.active {
             let tier = if hovered {
                 TintTier::Hover
             } else {
                 TintTier::Soft
             };
-            frame.rect_clipped(chip.rect, p.tint_accent(tier), chip_r, body);
+            p.tint_accent(tier)
         } else if hovered {
-            frame.rect_clipped(chip.rect, p.tint_neutral(TintTier::Subtle), chip_r, body);
+            p.tint_neutral(TintTier::Subtle)
+        } else {
+            Color::hex(0).alpha(0.0)
+        };
+        if bg.a > 0.0 {
+            frame.rect_clipped(chip.rect, bg, chip_r, body);
         }
-        let color = if chip.active {
+        let raw_fg = if chip.active {
             p.accent
         } else if hovered {
             p.text
         } else {
             p.text_muted
         };
-        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, chip.label);
+        let color = plinth_theme::ColorPair::on(canvas, bg, raw_fg).foreground;
+        let label = ellipsize(
+            frame,
+            chip.label,
+            app.fonts.ui_small,
+            (chip.rect.w - 8.).max(0.),
+        );
+        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
         let tx = chip.rect.x + ((chip.rect.w - tw) * 0.5).max(0.);
-        ui_text_small(frame, app, tx, chip.rect, chip.label, color, body);
+        ui_text_small(frame, app, tx, chip.rect, &label, color, body);
     }
 
     let caret = layout.search.and_then(|rect| {

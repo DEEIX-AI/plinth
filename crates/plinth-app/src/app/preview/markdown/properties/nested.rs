@@ -167,6 +167,7 @@ impl App {
             super::popup::today(),
         );
         self.start_property_picker(PropertyPopup {
+            choices_hidden: false,
             edit: PropertyEdit {
                 doc: doc.id,
                 revision: doc.revision,

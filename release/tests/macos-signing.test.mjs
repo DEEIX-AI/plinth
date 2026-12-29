@@ -33,7 +33,7 @@ function fixture(t, arch = "arm64") {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), "plinth signing "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const path of [
-    "VERSION", "release/common/version.mjs", "release/macos/package.sh", "release/macos/configure-signing.sh",
+    "VERSION", "release/common/version.mjs", "release/common/check-plugin-payload.mjs", "release/macos/package.sh", "release/macos/configure-signing.sh",
     "release/macos/signing-identity.sh", "release/macos/plinth-icloud.entitlements",
   ]) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });

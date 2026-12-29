@@ -253,6 +253,10 @@ impl App {
                 self.focus = Focus::Editor;
             }
         }
+        let open_right = session
+            .as_ref()
+            .is_some_and(|session| session.right_sidebar_open);
+        self.set_right_sidebar(open_right);
         // 当前标签在后台读取：上次的当前标签可能是很大的文件或在很慢的磁盘上。
         self.load_active_in_background();
         if self.editor.active.is_some() {
@@ -276,8 +280,7 @@ impl App {
     ///
     /// 清除与上一个目录相关的状态，展开侧栏，把窗口标题改为目录名，并记入最近列表。不恢复标签。
     ///
-    /// 侧栏停在原来的视图上（在「搜索」里换目录还在「搜索」，查的内容不变、在新目录里重新搜），
-    /// 不跳回文件树；新目录不是 Git 仓库时「提交」视图没有了，由 `git_folder_changed` 回到文件树。
+    /// 保留侧栏当前视图。若「搜索」面板已有查询，在新目录中重新搜索。
     pub(super) fn folder_opened(&mut self) {
         // 目录已成功打开。必须先切换窗口模式，侧栏布局和会话恢复才能识别这个工作区。
         self.leave_standalone_doc();
@@ -515,6 +518,9 @@ impl App {
             name = session.name.clone();
         }
         let sidebar_hidden = !self.panels.sidebar.visible;
+        let right_sidebar_open = self.panels.right_sidebar.visible
+            || self.panels.right_sidebar.auto_hidden
+            || self.panels.right_sidebar.focus_hidden;
         let manual_sort = self.panels.sidebar.manual_sort;
         let manual_orders: Vec<(PathBuf, Vec<String>)> = if folder.is_some() {
             self.panels
@@ -595,6 +601,7 @@ impl App {
                 encodings,
                 text_scrolls,
                 sidebar_hidden,
+                right_sidebar_open,
                 manual_sort,
                 manual_orders,
                 pinned_notes,
@@ -633,6 +640,7 @@ impl App {
 
     // UI-only preferences don't need to stat recent files or rebuild the system menu.
     pub(in crate::app) fn update_preference(&mut self, change: impl FnOnce(&mut State)) {
+        self.invalidate_sync_folders();
         let Some(path) = self.store.state_path.clone() else {
             change(&mut self.state);
             return;
@@ -742,6 +750,7 @@ impl App {
     }
 
     pub(in crate::app) fn save_workspaces(&self) {
+        self.invalidate_sync_folders();
         #[cfg(not(any(test, target_arch = "wasm32")))]
         self.registries.workspaces.save();
     }

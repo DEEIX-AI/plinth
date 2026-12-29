@@ -587,16 +587,16 @@ fn notebook_workspace_popup_shows_hover_close_and_removes_unused_folder() {
             .as_ref()
             .expect("notebook menu open")
             .target;
-        let crate::app::MenuTarget::NotebookWorkspaces { roots } = target else {
+        let crate::app::MenuTarget::NotebookWorkspaces { items } = target else {
             panic!("expected NotebookWorkspaces target");
         };
-        let cur = roots
+        let cur = items
             .iter()
-            .position(|p| p == &current_root)
+            .position(|item| item.path == current_root)
             .expect("current workspace present");
-        let a = roots
+        let a = items
             .iter()
-            .position(|p| p == &folder_a)
+            .position(|item| item.path == folder_a)
             .expect("folder_a workspace present");
         (cur, a)
     };
@@ -671,11 +671,23 @@ fn notebook_workspace_popup_shows_hover_close_and_removes_unused_folder() {
         .as_ref()
         .expect("popup stays open")
         .target;
-    let crate::app::MenuTarget::NotebookWorkspaces { roots, .. } = target else {
+    let crate::app::MenuTarget::NotebookWorkspaces { items } = target else {
         panic!("expected NotebookWorkspaces target");
     };
-    assert!(!roots.contains(&folder_a));
-    assert!(roots.contains(&folder_b));
+    let rows = &app.popup().unwrap().levels[0].rows;
+    for (row, item) in rows.iter().zip(items) {
+        let root = &item.path;
+        let PopupRow::Item { label, checked, .. } = row else {
+            panic!("missing row")
+        };
+        assert_eq!(
+            label.tooltip.as_deref(),
+            Some(plinth_editor::display_path(root, None).as_str())
+        );
+        assert_eq!(*checked, root == &current_root);
+    }
+    assert!(!items.iter().any(|item| item.path == folder_a));
+    assert!(items.iter().any(|item| item.path == folder_b));
 
     let _ = std::fs::remove_dir_all(&base);
 }

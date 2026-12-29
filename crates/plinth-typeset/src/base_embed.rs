@@ -21,6 +21,8 @@ use super::{
 pub(super) const MAX_EMBED_ROWS: usize = 25;
 const CARD_RADIUS: f32 = 8.0;
 const HEADER_H: f32 = 34.0;
+// Leave room for the source toggle painted over the top-right corner on hover.
+const SOURCE_INSET: f32 = 38.0;
 pub(super) const TABLE_HEADER_H: f32 = 30.0;
 pub(super) const TABLE_ROW_H: f32 = 30.0;
 pub(super) const GROUP_H: f32 = 26.0;
@@ -59,6 +61,8 @@ pub struct BaseEmbedData {
 pub enum BaseEmbedResult {
     /// Successfully parsed and evaluated Base view.
     Ready(Box<BaseEmbedData>),
+    /// Unresolved file reference in a standalone note.
+    NeedsWorkspace(String),
     /// Parse error or missing `.base` target.
     Error {
         /// Short title for the card header.
@@ -122,7 +126,32 @@ impl Cx<'_, '_> {
                 title,
                 message,
                 source_url,
-            } => self.layout_embed_error(&title, &message, source_url.as_deref(), x, y, width, out),
+            } => self.layout_embed_error(
+                &title,
+                &message,
+                source_url.as_deref().map(|url| {
+                    (
+                        t!("base-embed-open"),
+                        PreviewAction::BaseOpen(Arc::from(url)),
+                    )
+                }),
+                x,
+                y,
+                width,
+                out,
+            ),
+            BaseEmbedResult::NeedsWorkspace(target) => self.layout_embed_error(
+                &target,
+                t!("base-embed-no-workspace"),
+                Some((
+                    t!("base-embed-open-workspace"),
+                    PreviewAction::BaseOpenWorkspace,
+                )),
+                x,
+                y,
+                width,
+                out,
+            ),
             BaseEmbedResult::Ready(data) => self.layout_embed_ready(&data, x, y, width, out),
         }
     }
@@ -135,7 +164,7 @@ impl Cx<'_, '_> {
         &mut self,
         title: &str,
         message: &str,
-        source_url: Option<&str>,
+        button: Option<(&str, PreviewAction)>,
         x: f32,
         y: f32,
         width: f32,
@@ -158,15 +187,13 @@ impl Cx<'_, '_> {
             radius: 0.0,
         });
 
-        let open_w = if let Some(url) = source_url {
-            let lbl = t!("base-embed-open");
-            let w = self.fonts.measure(FontKind::Ui, size, lbl) + 12.0;
-            let r = Rect::new(x + width - pad_x - w, y + 5.0, w, top_h - 10.0);
-            self.push_embed_text(lbl, r.x + 6.0, r, size, false, self.colors.link, out);
-            out.items.push(Item::Action {
-                rect: r,
-                action: PreviewAction::BaseOpen(Arc::from(url)),
-            });
+        let open_w = if let Some((lbl, action)) = button {
+            let available = (width - SOURCE_INSET - pad_x - 20.0).max(0.0);
+            let fitted = self.fit_embed_text(FontKind::Ui, size, lbl, available);
+            let w = self.fonts.measure(FontKind::Ui, size, &fitted) + 12.0;
+            let r = Rect::new(x + width - SOURCE_INSET - w, y + 5.0, w, top_h - 10.0);
+            self.push_embed_text(&fitted, r.x + 6.0, r, size, false, self.colors.link, out);
+            out.items.push(Item::Action { rect: r, action });
             w + 8.0
         } else {
             0.0
@@ -175,7 +202,7 @@ impl Cx<'_, '_> {
         let title_r = Rect::new(
             x + pad_x,
             y,
-            (width - pad_x * 2.0 - open_w).max(20.0),
+            (width - pad_x - SOURCE_INSET - open_w).max(0.0),
             top_h,
         );
         let fitted_title = self.fit_embed_text(FontKind::Ui, size, title, title_r.w);
@@ -237,7 +264,7 @@ impl Cx<'_, '_> {
             radius: 0.0,
         });
 
-        let mut right_limit = x + width - pad_x;
+        let mut right_limit = x + width - SOURCE_INSET;
         if let Some(url) = &data.source_url {
             let lbl = t!("base-embed-open");
             let w = self.fonts.measure(FontKind::Ui, small, lbl) + 10.0;
@@ -252,7 +279,7 @@ impl Cx<'_, '_> {
 
         let count_lbl = t!("base-item-count", count = data.evaluated.total_rows);
         let count_w = self.fonts.measure(FontKind::Ui, small, &count_lbl);
-        if right_limit - count_w > x + pad_x + 40.0 {
+        if right_limit - count_w > x + pad_x + 100.0 {
             let cr = Rect::new(right_limit - count_w, y, count_w, HEADER_H);
             self.push_embed_text(&count_lbl, cr.x, cr, small, false, self.colors.muted, out);
             right_limit = cr.x - 10.0;
@@ -260,12 +287,29 @@ impl Cx<'_, '_> {
 
         if data.views.len() > 1 {
             let mut tx = x + pad_x;
+            // When the full tab strip cannot fit, keep a reachable next view,
+            // including when the current view has no rows.
+            let room = (right_limit - tx).max(0.0);
+            let needed: f32 = data
+                .views
+                .iter()
+                .map(|(name, _)| {
+                    (self.fonts.measure(FontKind::Ui, small, name) + 14.0).ceil() + 4.0
+                })
+                .sum();
+            let compact = needed - 4.0 > room;
             for (idx, (name, _)) in data.views.iter().enumerate() {
-                let tw = self.fonts.measure(FontKind::Ui, small, name);
-                let pw = (tw + 14.0).ceil();
-                if tx + pw > right_limit {
-                    break;
+                if compact && idx != (data.active_view + 1) % data.views.len() {
+                    continue;
                 }
+                let label = if compact {
+                    format!("→ {name}")
+                } else {
+                    name.clone()
+                };
+                let text = self.fit_embed_text(FontKind::Ui, small, &label, (room - 14.0).max(0.0));
+                let tw = self.fonts.measure(FontKind::Ui, small, &text);
+                let pw = (tw + 14.0).ceil().min(room);
                 let pr = Rect::new(tx, y + 6.0, pw, HEADER_H - 12.0);
                 let active = idx == data.active_view;
                 if active {
@@ -276,7 +320,7 @@ impl Cx<'_, '_> {
                     });
                 }
                 self.push_embed_text(
-                    name,
+                    &text,
                     pr.x + 7.0,
                     pr,
                     small,

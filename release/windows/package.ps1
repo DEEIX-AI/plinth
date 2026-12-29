@@ -33,6 +33,8 @@ Copy-Item "$PSScriptRoot/path.ps1" $stage -Force
 # Document icons for the file types, one per group of types (see installer.nsi).
 New-Item -ItemType Directory -Force "$stage/icons" | Out-Null
 Copy-Item "$PSScriptRoot/icons/*.ico" "$stage/icons" -Force
+& node "$PSScriptRoot/../common/check-plugin-payload.mjs" $stage
+if ($LASTEXITCODE -ne 0) { throw 'invalid application payload' }
 if ($Phase -eq 'portable') {
     $portable = "$bundle/portable"
     New-Item -ItemType Directory -Force $portable | Out-Null

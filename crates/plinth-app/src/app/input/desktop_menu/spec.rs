@@ -80,6 +80,9 @@ pub(crate) enum MenuAnchorIcon {
     SortAsc,
     SortDesc,
     Pin,
+    Outline,
+    History,
+    Rename,
     #[cfg_attr(
         target_arch = "wasm32",
         allow(dead_code, reason = "desktop-only; not called on wasm32")
@@ -135,6 +138,9 @@ impl MenuAnchorIcon {
             Self::SortAsc => "arrow.up",
             Self::SortDesc => "arrow.down",
             Self::Pin => "pin",
+            Self::Outline => "list.bullet.indent",
+            Self::History => "clock.arrow.circlepath",
+            Self::Rename => "pencil",
             Self::Download => "arrow.down.circle",
         }
     }
@@ -147,9 +153,9 @@ impl MenuAnchorIcon {
             Self::NewFile => UiIcon::FilePlus,
             Self::NewWorkspace => UiIcon::WorkspacePlus,
             Self::OpenFolder => UiIcon::Folder,
-            Self::Save => UiIcon::Download,
+            Self::Save => UiIcon::Save,
             Self::Trash => UiIcon::Trash2,
-            Self::Export => UiIcon::Upload,
+            Self::Export => UiIcon::ShareExport,
             Self::Print => UiIcon::Printer,
             Self::Undo => UiIcon::Undo2,
             Self::Redo => UiIcon::Redo2,
@@ -186,6 +192,9 @@ impl MenuAnchorIcon {
             Self::SortAsc => UiIcon::ArrowUp,
             Self::SortDesc => UiIcon::ArrowDown,
             Self::Pin => UiIcon::Pin,
+            Self::Outline => UiIcon::ListTree,
+            Self::History => UiIcon::History,
+            Self::Rename => UiIcon::Pencil,
             Self::Download => UiIcon::Download,
         }
     }
@@ -219,6 +228,10 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
         ZoomOut => Some(MenuAnchorIcon::ZoomOut),
         ShowCommands => Some(MenuAnchorIcon::CommandPalette),
         Print => Some(MenuAnchorIcon::Print),
+        MarkdownSourceMode => Some(MenuAnchorIcon::Code),
+        ShowOutline => Some(MenuAnchorIcon::Outline),
+        LocalHistory => Some(MenuAnchorIcon::History),
+        RenameFile => Some(MenuAnchorIcon::Rename),
         _ => None,
     }
 }
@@ -238,6 +251,9 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         Settings => t!("menu-settings"),
         Quit => t!("menu-quit"),
         ToggleSidebar => t!("menu-sidebar"),
+        ToggleRightSidebar => t!("menu-right-sidebar"),
+        ShowFiles => t!("menu-files-panel"),
+        ShowOutline => t!("menu-outline"),
         ToggleStatusBar => t!("menu-status-bar"),
         ToggleLineNumbers => t!("settings-line-numbers"),
         ToggleWordWrap => t!("settings-word-wrap"),
@@ -259,6 +275,8 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         ToggleSmartDashes => t!("menu-smart-dashes"),
         ToggleTextReplacements => t!("menu-text-replacements"),
         ToggleAutoCorrectSpelling => t!("menu-auto-correct-spelling"),
+        ReopenWithEncoding => t!("menu-reopen-with-encoding-ellipsis"),
+        SaveWithEncoding => t!("menu-save-with-encoding-ellipsis"),
         _ => {
             let title = action.title();
             title
@@ -329,7 +347,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         MoveFile.into(),
         DeleteFile.into(),
         Divider,
-        #[cfg(feature = "experimental-modules")]
+        #[cfg(not(target_arch = "wasm32"))]
         DesktopEntry::Group(
             || t!("menu-import-group"),
             None,
@@ -382,6 +400,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         Cut.into(),
         Copy.into(),
         Paste.into(),
+        MarkdownPastePlain.into(),
         Submenu(
             || t!("menu-copy-as-group"),
             None,
@@ -391,11 +410,6 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 MarkdownCopyHtml.into(),
                 MarkdownCopyRich.into(),
             ],
-        ),
-        Submenu(
-            || t!("menu-paste-from-group"),
-            None,
-            vec![MarkdownPastePlain.into()],
         ),
         SelectAll.into(),
         Divider,
@@ -430,7 +444,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             ],
         ),
         Submenu(
-            || t!("menu-insert-group"),
+            || t!("menu-insert-template-date-group"),
             None,
             vec![
                 InsertTemplate.into(),
@@ -451,37 +465,26 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 SortLinesAscending.into(),
                 SortLinesDescending.into(),
                 TrimTrailingWhitespace.into(),
+                ChangeEndOfLine.into(),
                 Divider,
                 FormatCjkSpacing.into(),
                 ConvertFullHalfWidth.into(),
             ],
         ),
         Submenu(
-            || t!("menu-smart-punctuation-group"),
+            || t!("menu-typing-preferences-group"),
             None,
             vec![
                 ToggleSmartQuotes.into(),
                 ToggleSmartDashes.into(),
                 ToggleTextReplacements.into(),
-            ],
-        ),
-        Submenu(
-            || t!("menu-auto-typography-group"),
-            None,
-            vec![
+                Divider,
                 ToggleAutoPair.into(),
                 ToggleAutoPairCjk.into(),
                 ToggleAutoSpaceCjk.into(),
                 ToggleCjkShortcuts.into(),
-            ],
-        ),
-        Submenu(
-            || t!("menu-line-ending-group"),
-            None,
-            vec![
-                ChangeEndOfLine.into(),
-                MarkdownPreserveLineBreaks.into(),
                 Divider,
+                MarkdownPreserveLineBreaks.into(),
                 ToggleInsertFinalNewline.into(),
             ],
         ),
@@ -490,6 +493,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             None,
             vec![
                 CheckSpellingNow.into(),
+                Divider,
                 ToggleSpellCheck.into(),
                 ToggleAutoCorrectSpelling.into(),
             ],
@@ -614,7 +618,6 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
                 MarkdownHorizontalRule.into(),
                 MarkdownFootnote.into(),
                 MarkdownToc.into(),
-                MarkdownInsertDate.into(),
             ],
         ),
         Submenu(
@@ -637,11 +640,6 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleStickyScroll.into(),
         ToggleMinimap.into(),
         ToggleDiffLayout.into(),
-        Divider,
-        #[cfg(not(target_arch = "wasm32"))]
-        ToggleTerminalPanel.into(),
-        #[cfg(not(target_arch = "wasm32"))]
-        EnableTerminal.into(),
     ];
 
     let mut items = vec![
@@ -672,10 +670,24 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ),
         MarkdownTypewriterMode.into(),
         Divider,
+        Submenu(
+            || t!("menu-layout-preset-group"),
+            None,
+            vec![
+                LayoutPresetMinimal.into(),
+                LayoutPresetDocument.into(),
+                LayoutPresetWorkbench.into(),
+            ],
+        ),
         ToggleSidebar.into(),
+        ToggleRightSidebar.into(),
         ShowFiles.into(),
         ToggleHiddenFiles.into(),
         ShowOutline.into(),
+        #[cfg(not(target_arch = "wasm32"))]
+        ToggleTerminalPanel.into(),
+        #[cfg(not(target_arch = "wasm32"))]
+        EnableTerminal.into(),
         ToggleStatusBar.into(),
         Divider,
         GoBack.into(),
@@ -686,11 +698,10 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ZoomIn.into(),
         ZoomOut.into(),
         ResetZoom.into(),
-        Divider,
-        AlwaysOnTop.into(),
     ];
     if include_window_items {
         items.push(Divider);
+        items.push(AlwaysOnTop.into());
         items.push(ToggleFullscreen);
         items.push(Group(
             || t!("menu-tabs-and-splits"),

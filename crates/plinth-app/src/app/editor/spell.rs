@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
-use plinth_i18n::t;
+
 use plinth_richtext::{InputRulePlan, spell};
 
 use super::*;
@@ -17,12 +17,12 @@ pub(crate) struct SourceSpellIssue {
     pub(crate) word: String,
 }
 
-#[derive(Default)]
-pub(crate) struct SourceSpellState {
-    pub(crate) cache_key: Option<(DocumentId, u64, u64)>,
-    pub(crate) visible_doc: Option<DocumentId>,
-    pub(crate) issues: Vec<SourceSpellIssue>,
-}
+#[cfg_attr(target_arch = "wasm32", path = "spell/browser.rs")]
+mod english;
+pub(in crate::app) use english::suggestions;
+mod jobs;
+mod scan;
+pub(crate) use jobs::{Key, SourceSpellState};
 
 const COMMON_TYPOS: &[(&str, &str)] = &[
     ("accomodate", "accommodate"),
@@ -221,19 +221,9 @@ fn auto_correct_word(word: &str, custom_dict: &[String]) -> Option<String> {
     lookup_common_typo(word).map(|fix| match_case(word, fix))
 }
 
-fn dict_hash(config: &plinth_config::Config) -> u64 {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-    let mut h = DefaultHasher::new();
-    if let Some(dict) = &config.markdown_spell_check_dictionary {
-        dict.hash(&mut h);
-    }
-    h.finish()
-}
-
 impl App {
     /// 当前激活文档是否支持源码/排版英文拼写检查（仅可编辑 Markdown 或纯文本文档，且非超大文件）。
-    pub(in crate::app) fn spell_checkable_document(&self) -> bool {
+    pub(crate) fn spell_checkable_document(&self) -> bool {
         self.editor.active().is_some_and(|doc| {
             doc.edits_text()
                 && !doc.is_large()
@@ -243,117 +233,11 @@ impl App {
         })
     }
 
-    pub(in crate::app) fn clear_source_spell_issues(&mut self) {
-        self.source_spell.cache_key = None;
-        self.source_spell.visible_doc = None;
-        self.source_spell.issues.clear();
-    }
-
-    pub(crate) fn refresh_source_spell_issues(&mut self, force_visible: bool) {
-        if self.markdown_live() || !self.spell_checkable_document() {
-            if self.source_spell.visible_doc.is_some() {
-                self.clear_source_spell_issues();
-            }
-            return;
-        }
-        let enabled = self.config.markdown_spell_check == Some(true);
-        if !force_visible && !enabled {
-            if self.source_spell.visible_doc.is_some() {
-                self.clear_source_spell_issues();
-            }
-            return;
-        }
-        let Some(doc) = self.editor.active() else {
-            self.clear_source_spell_issues();
-            return;
-        };
-        let key = (doc.id, doc.revision, dict_hash(&self.config));
-        if self.source_spell.cache_key == Some(key) && self.source_spell.visible_doc == Some(doc.id)
-        {
-            return;
-        }
-        let Some(rope) = doc.text().rope() else {
-            self.clear_source_spell_issues();
-            return;
-        };
-        let source = rope.to_string();
-        let custom_dict = self
-            .config
-            .markdown_spell_check_dictionary
-            .clone()
-            .unwrap_or_default();
-        let mut issues = Vec::new();
-        for (range, word) in spell::extract_prose_words(&source) {
-            if spell::is_whitelisted_word(word, &custom_dict)
-                || spell::is_known_english_word(word, &custom_dict)
-            {
-                continue;
-            }
-            #[cfg(all(target_os = "macos", not(test)))]
-            if self
-                .preview
-                .markdown
-                .spell_cache
-                .is_correct(word, &custom_dict)
-            {
-                continue;
-            }
-            let start_char = rope.byte_to_char(range.start.min(rope.len_bytes()));
-            let end_char = rope.byte_to_char(range.end.min(rope.len_bytes()));
-            issues.push(SourceSpellIssue {
-                start_char,
-                end_char,
-                start_byte: range.start,
-                end_byte: range.end,
-                word: word.to_owned(),
-            });
-        }
-        self.source_spell.cache_key = Some(key);
-        self.source_spell.visible_doc = Some(doc.id);
-        self.source_spell.issues = issues;
-    }
-
-    pub(in crate::app) fn check_spelling_now_source(&mut self) {
-        if !self.spell_checkable_document() {
-            return;
-        }
-        if self.config.markdown_spell_check != Some(true) {
-            self.config.markdown_spell_check = Some(true);
-            self.save_config();
-        }
-        self.source_spell.cache_key = None;
-        self.refresh_source_spell_issues(true);
-        let count = self.source_spell.issues.len();
-        if count == 0 {
-            self.flash(t!("spell-check-clean"));
-            self.request_redraw();
-            return;
-        }
-        let caret = self.editor.active().map_or(0, |d| d.selection.head);
-        let target_start = self
-            .source_spell
-            .issues
-            .iter()
-            .find(|issue| issue.start_char > caret)
-            .or_else(|| self.source_spell.issues.first())
-            .map(|issue| issue.start_char);
-        if let Some(pos) = target_start
-            && let Some(doc) = self.editor.active_mut()
-        {
-            doc.collapse_selections();
-            doc.goal_cell = None;
-            doc.selection = Selection::point(pos);
-        }
-        self.ensure_caret_visible();
-        self.flash(t!("spell-check-found", count = count));
-        self.request_redraw();
-    }
-
     pub(in crate::app) fn source_spell_issue_at_caret(
         &self,
         doc_id: DocumentId,
     ) -> Option<(Range<usize>, String)> {
-        if self.source_spell.visible_doc != Some(doc_id) {
+        if !self.spell_ready() || self.source_spell.visible_doc != Some(doc_id) {
             return None;
         }
         let doc = self.editor.document(doc_id)?;

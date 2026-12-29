@@ -340,9 +340,6 @@ impl App {
             if pop.label_rect.contains(x, y) || pop.url_rect.contains(x, y) {
                 return Some(CursorIcon::Text);
             }
-            if pop.buttons.iter().any(|(r, _)| r.contains(x, y)) {
-                return Some(CursorIcon::Pointer);
-            }
             return Some(CursorIcon::Default);
         }
         if let Some(pop) = &self.preview.markdown.math_popover
@@ -351,15 +348,16 @@ impl App {
             if pop.field_rect.contains(x, y) {
                 return Some(CursorIcon::Text);
             }
-            if pop.buttons.iter().any(|(r, _)| r.contains(x, y)) {
-                return Some(CursorIcon::Pointer);
-            }
             return Some(CursorIcon::Default);
         }
         if let Some(hover) = &self.preview.markdown.link_hover
             && hover.card.contains(x, y)
         {
-            if hover.buttons.iter().any(|(r, _)| r.contains(x, y)) {
+            if hover
+                .buttons
+                .iter()
+                .any(|(r, action)| r.contains(x, y) && *action == LinkHoverAction::Open)
+            {
                 return Some(CursorIcon::Pointer);
             }
             return Some(CursorIcon::Default);

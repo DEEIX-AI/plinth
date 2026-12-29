@@ -329,6 +329,8 @@ pub enum DesktopSetting {
     ExportPandocPath,
     /// Open the user themes directory.
     ThemesDirectory,
+    /// Open local theme management detail subpage.
+    ThemeFiles,
     /// Open the official theme builder in the browser.
     ThemeBuilder,
     /// Save the active palette and styles as a standalone manifest.
@@ -339,6 +341,8 @@ pub enum DesktopSetting {
     InstallTheme,
     /// Open the discarded-drafts recovery folder.
     DiscardedDraftsFolder,
+    /// Open recovery copies management subpage.
+    RecoveryCopies,
     /// Open the local file recovery folder.
     FileRecoveryFolder,
     /// Open the local sync recovery folder.
@@ -402,9 +406,13 @@ pub enum Setting {
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
     TreeMenuStyle,
+    /// 写作工作区侧栏双击文件时的打开位置（独立窗口 / 当前窗口）。
+    TreeDoubleClick,
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     MarkdownHideSyntax,
+    /// Markdown 文档新建或打开时的默认写作视图（富文本 / 源码）。
+    MarkdownDefaultView,
     SelectionToolbar,
     MarkdownAutoPair,
     MarkdownShortcuts,
@@ -433,9 +441,9 @@ pub enum Setting {
     /// 磁盘与云端产生差异时的默认冲突处理策略。
     SyncConflictPolicy,
     WorkspaceConfig,
-    /// 导入时自动将外链图片本地化。
+    /// 旧版图片下载偏好。桌面文件导入始终离线。
     ImportLocalizeImages,
-    /// 导入完成后自动打开目标目录。
+    /// 导入后是否默认打开入口文档。
     ImportOpenAfter,
     /// 当前启用的导出预设方案。
     ExportPreset,
@@ -468,6 +476,10 @@ pub enum Setting {
     MotionSettings,
     /// 进入「高级与诊断」二级设置页。
     AdvancedSettings,
+    /// 进入「源码与差异编辑」二级设置页。
+    SourceDiffSettings,
+    /// 进入「笔记模板」二级设置页。
+    TemplateSettings,
     /// 打开全细粒度主题工作室二级页面。
     ThemeStudio,
     /// 从内置推荐中选择本机字体或按需下载。
@@ -508,7 +520,7 @@ pub enum Setting {
     FileSwitch(FileSwitch),
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
-    /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
+    /// 未指定启动目标时显示开始页或恢复上次会话。
     StartupBehavior,
     /// 默认文件位置。
     DefaultFileLocation,
@@ -815,9 +827,37 @@ impl Setting {
         }
     }
 
+    /// 仅在文件树显示范围为「自定义」时展开细分格式筛选。搜索仍能命中这些项。
+    pub(crate) fn visible_in_files_visibility(
+        self,
+        visibility: plinth_config::FileTreeVisibility,
+    ) -> bool {
+        use plinth_config::FileTreeVisibility;
+        match self {
+            Self::FilesFilterMode
+            | Self::FilesShowNotes
+            | Self::FilesShowAttachments
+            | Self::FilesShowConfig
+            | Self::FilesShowCode
+            | Self::FilesCustomFormats => visibility == FileTreeVisibility::Custom,
+            _ => true,
+        }
+    }
+
     /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
     pub(crate) fn search_aliases(self) -> &'static [&'static str] {
         match self {
+            Self::ContentWidth => &[
+                "内容宽度",
+                "正文宽度",
+                "行宽",
+                "栏宽",
+                "content width",
+                "text width",
+                "line width",
+                "column width",
+            ],
+            Self::LetterSpacing => &["字距", "字间距", "字符间距", "tracking", "letter spacing"],
             Self::LineHeight => &["行距", "line spacing", "line height"],
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
@@ -825,6 +865,41 @@ impl Setting {
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
+            Self::MarkdownDefaultView => &[
+                "源码模式",
+                "富文本",
+                "默认视图",
+                "source mode",
+                "rich text",
+                "default view",
+            ],
+            Self::SidebarSurface
+            | Self::SidebarVibrancy
+            | Self::SidebarDensity
+            | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::TreeDoubleClick => &[
+                "双击",
+                "独立窗口",
+                "新窗口打开",
+                "侧栏",
+                "double click",
+                "standalone window",
+            ],
+            Self::FileSwitch(FileSwitch::RememberRecentFiles) | Self::ClearRecentFiles => &[
+                "最近打开",
+                "打开最近",
+                "最近文件",
+                "open recent",
+                "recent files",
+            ],
+            Self::TerminalModule => &[
+                "终端",
+                "内置终端",
+                "命令行",
+                "terminal",
+                "built-in terminal",
+                "shell",
+            ],
             Self::WordWrap => &["自动换行", "word wrap"],
             Self::Theme => &["主题", "背景颜色", "theme"],
             #[cfg(not(target_arch = "wasm32"))]
@@ -837,7 +912,54 @@ impl Setting {
                     "customize online",
                 ],
                 DesktopSetting::InstallTheme => &["导入主题", "import theme"],
-                DesktopSetting::ExportTheme => &["导出主题", "export theme"],
+                DesktopSetting::ExportTheme => {
+                    &["导出主题", "备份主题", "export theme", "backup theme"]
+                }
+                DesktopSetting::DiscardedDraftsFolder => &[
+                    "备份",
+                    "草稿备份",
+                    "恢复草稿",
+                    "不保存",
+                    "backup",
+                    "recover drafts",
+                ],
+                DesktopSetting::RecoveryCopies => &[
+                    "备份",
+                    "恢复副本",
+                    "文件恢复副本",
+                    "同步恢复副本",
+                    "清理旧恢复副本",
+                    "查看旧副本",
+                    "backup",
+                    "recovery copies",
+                    "file recovery copies",
+                    "sync recovery copies",
+                    "clean up recovery copies",
+                ],
+                DesktopSetting::FileRecoveryFolder => &[
+                    "备份",
+                    "文件备份",
+                    "恢复副本",
+                    "backup",
+                    "file backup",
+                    "recovery copies",
+                ],
+                DesktopSetting::SyncRecoveryFolder => &[
+                    "备份",
+                    "同步备份",
+                    "恢复副本",
+                    "backup",
+                    "sync backup",
+                    "recovery copies",
+                ],
+                DesktopSetting::CleanRecoveryCopies => &[
+                    "备份",
+                    "清理备份",
+                    "恢复副本",
+                    "查看旧副本",
+                    "backup",
+                    "clean up recovery copies",
+                ],
                 _ => &[],
             },
             Self::ImageUploads => &[
@@ -869,12 +991,119 @@ impl Setting {
                 "uploader",
             ],
             Self::KeySearch => &["快捷键", "keyboard shortcuts"],
+            Self::RestoreWindow => &[
+                "启动",
+                "会话恢复",
+                "上次窗口",
+                "startup",
+                "session",
+                "reopen",
+            ],
+            Self::ExternalFileOpen | Self::OpenFolder | Self::DropFolder => &[
+                "默认打开方式",
+                "打开方式",
+                "不添加",
+                "启动",
+                "外部文件",
+                "open behavior",
+                "startup",
+            ],
+            Self::StartupBehavior => &["启动", "启动时", "startup", "on launch"],
+            Self::BodyFontWeight => &["字重", "粗细", "font weight"],
+            Self::ParagraphSpacing => &["段距", "段落间距", "paragraph spacing"],
+            Self::EditorSurface => &["主区域样式", "背景", "表面", "卡片", "surface"],
+            Self::LayoutPreset => &[
+                "极简",
+                "极简沉浸",
+                "清透文档",
+                "全面工作台",
+                "工作台",
+                "布局预设",
+                "minimal",
+                "document",
+                "workbench",
+            ],
+            Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
+            Self::TabStyle => &["连体", "胶囊", "joined", "pill", "tab style"],
+            Self::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
+                &["阅读节奏", "排版预设", "reading rhythm", "spacing preset"]
+            }
+            Self::StatusBarSettings => &[
+                "状态栏",
+                "字数",
+                "阅读时间",
+                "闲时淡化",
+                "自动半透明",
+                "status bar",
+                "word count",
+            ],
+            Self::StatusBarAutoFade => &["闲时淡化", "自动半透明", "dim when idle"],
+            Self::MotionSettings => &["动效", "动画", "animation", "motion"],
+            Self::UiZoom => &["缩放", "zoom", "scale"],
+            Self::MarkdownHideSyntax => &[
+                "实时预览",
+                "所见即所得",
+                "隐藏语法",
+                "live preview",
+                "wysiwyg",
+            ],
+            Self::MarkdownPreserveLineBreaks => {
+                &["保留换行", "单次回车", "换行", "preserve line breaks"]
+            }
+            Self::MarkdownTextReplacements => &["文本替换", "符号自动替换", "text replacements"],
+            Self::SelectionToolbar => &["浮动工具栏", "选中工具栏", "selection toolbar"],
+            Self::CornerQuotes => &["直角引号", "corner quotes"],
+            Self::AutoSpaceCjk => &["盘古之白", "中英文空格", "pangu", "cjk spacing"],
+            Self::MarkdownStrictMode => &["commonmark", "gfm", "严格模式", "strict mode"],
+            Self::MarkdownFrontMatterView | Self::MarkdownHideEmptyFrontMatter => &[
+                "YAML 属性头",
+                "属性头",
+                "yaml",
+                "属性",
+                "文档属性",
+                "front matter",
+                "properties",
+            ],
+            Self::MarkdownExtWikiLinks => &["双链", "wikilink", "wiki links"],
+            Self::MarkdownExtCallouts => &["提示块", "标注", "callout", "admonition"],
+            Self::MarkdownMathEnabled => &["latex", "公式", "math", "katex"],
+            Self::MarkdownMermaidEnabled => &["流程图", "图表", "mermaid", "diagram"],
+            Self::FileSwitch(FileSwitch::HotExit) => {
+                &["热退出", "未保存草稿", "hot exit", "unsaved"]
+            }
+            Self::TrashDestination => &["废纸篓", "回收站", "trash", "recycle bin"],
+            Self::AutoUpdateLinksOnRename => &["双链更新", "重命名链接", "update links"],
+            Self::FilesVisibility => &["过滤", "显示范围", "file filter", "visibility"],
+            Self::FilesFilterMode => &[
+                "黑名单",
+                "白名单",
+                "排除模式",
+                "仅显示所选",
+                "blacklist",
+                "whitelist",
+            ],
+            Self::HideMarkdownExt => &["扩展名", "后缀", "extension"],
+            Self::ExportPreset | Self::ExportPresetsManager => &[
+                "导出预设",
+                "简洁分享",
+                "紧凑阅读",
+                "默认标准",
+                "export preset",
+            ],
+            Self::ExportPdfPageSize => &["a4", "letter", "纸张", "pdf"],
+            Self::ExportPdfHeaderFooter => &["页码", "页眉", "页脚", "header", "footer"],
+            Self::ExportImageScale => &["长图", "png", "导出图片", "image scale"],
+            Self::TemplateSettings => &["模板", "日期格式", "时间格式", "templates"],
+            Self::ExperimentalExtensions => &["插件", "扩展包", "plugins", "extensions"],
+            Self::TerminalShell => &["zsh", "bash", "fish", "shell"],
+            Self::TerminalOptionAsMeta => &["option", "alt", "meta"],
             _ => &[],
         }
     }
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
+    #[cfg(test)]
     pub fn found(query: &str, modules: Modules) -> Vec<Setting> {
         (search_sections(query, modules).into_iter())
             .flat_map(|(_, section)| section.items)
@@ -899,6 +1128,14 @@ impl Setting {
             .collect()
     }
 
+    /// 返回当前模块配置下全部可被搜索定位的设置项（含二级页设置项），保持页面与分组顺序。
+    pub fn searchable(modules: Modules) -> Vec<Setting> {
+        SettingsPage::listed(modules)
+            .flat_map(|page| super::pages::searchable_page_sections(page, modules))
+            .flat_map(|section| section.items)
+            .collect()
+    }
+
     /// 返回设置项所在的页。
     pub fn page(self) -> Option<SettingsPage> {
         static PAGES: LazyLock<HashMap<Setting, SettingsPage>> = LazyLock::new(|| {
@@ -917,18 +1154,7 @@ impl Setting {
                     }
                 }
             }
-            let subpages: &[(Setting, SettingsPage)] = &[
-                (Setting::StatusBarSettings, SettingsPage::Interface),
-                (Setting::MotionSettings, SettingsPage::Interface),
-                (Setting::AdvancedSettings, SettingsPage::General),
-                (Setting::ImageLocation, SettingsPage::Images),
-                (Setting::ImageDetails, SettingsPage::Images),
-                (Setting::ImageUploads, SettingsPage::Images),
-                (Setting::ExportPresetsManager, SettingsPage::ImportExport),
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                (Setting::SyncProfileForm, SettingsPage::Workspaces),
-            ];
-            for &(entry, page) in subpages {
+            for &(entry, page) in super::pages::detail_subpage_roots() {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {
                         let previous = pages.insert(setting, page);
@@ -1029,10 +1255,19 @@ const TREE_MENU_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tree-menu-style-note-first"),
     || t!("settings-tree-menu-style-file-explorer"),
 ];
+const TREE_DOUBLE_CLICK_LABELS: [Label; 2] = [
+    || t!("settings-tree-double-click-new-window"),
+    || t!("settings-tree-double-click-current-window"),
+];
 
 const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-lf"),
     || t!("settings-default-eol-crlf"),
+];
+
+const MARKDOWN_DEFAULT_VIEW_LABELS: [Label; 2] = [
+    || t!("settings-markdown-default-view-rich"),
+    || t!("settings-markdown-default-view-source"),
 ];
 
 const TRASH_DESTINATION_LABELS: [Label; 3] = [
@@ -1219,6 +1454,7 @@ impl Setting {
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::TreeDoubleClick => Some(&TREE_DOUBLE_CLICK_LABELS),
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),
             Setting::FilesFilterMode => Some(&FILE_FILTER_MODE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
@@ -1234,6 +1470,7 @@ impl Setting {
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
             Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
             Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),
+            Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),

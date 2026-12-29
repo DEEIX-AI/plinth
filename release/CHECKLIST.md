@@ -34,7 +34,7 @@ Moving `main` starts **Release · Start from main**, which repeats the checks an
 The six platform builds take about 25 minutes. **Rerun runner shortages** reruns jobs that GitHub cancelled for lack of a macOS runner. When the builds pass, the run waits at **Publish release** for approval in the `release` environment.
 
 1. Open the run from `gh run list -R DEEIX-AI/plinth --workflow release.yml --limit 1`. Check that every build passed and that the summary shows the expected version and commit.
-2. Choose **Review deployments**, select `release` and approve. The workflow creates the tag, publishes the release, verifies the public downloads and notifies the website.
+2. Choose **Review deployments**, select `release` and approve. The workflow creates the tag, publishes the release, verifies the public downloads and queues the website sync.
 
 To stop instead, reject the deployment. No tag or release exists yet, so fix the problem on `dev` and repeat from step 2 with the same version.
 
@@ -56,7 +56,7 @@ It runs the public download check and prints a release record with the commit, r
 
 ## 5. Website, Scoop and devices
 
-1. **Website.** Check the **Sync Plinth release** run in the website repository and the commit it pushed, deploy the website, then check `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt`. Without a dispatch token the website syncs at 01:30 UTC; run **Sync Plinth release** by hand to sync sooner.
+1. **Website.** Check **Sync Plinth release** in the website repository. If no run started, follow the [website sync and retry instructions](README.md#4-update-the-website-and-scoop). For a new site commit, confirm **Site checks** and deployment succeeded. Verify `/downloads`, `/zh/downloads` and `/wasm/SOURCE.txt` on the live site.
 2. **Scoop.** Download `SHA256SUMS` from the release, then:
 
    ```sh

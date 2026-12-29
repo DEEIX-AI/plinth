@@ -188,17 +188,16 @@ impl App {
         }
         // 先把位移交给浮层，避免触发下层文档的原生滚动、回弹或连续重绘。
         let origin = self.pointer.mouse;
+        let target = self.wheel_target_at(origin.0, origin.1);
         if self.hits.suggest_card().is_some()
-            && matches!(
-                self.scroll_target_at(origin.0, origin.1),
-                ScrollTarget::Markdown | ScrollTarget::Editor(_)
-            )
+            && matches!(target, ScrollTarget::Markdown | ScrollTarget::Editor(_))
             && self.scroll_suggest(origin, dy)
         {
             self.pace_wheel_frame();
             return;
         }
         let line = matches!(delta, MouseScrollDelta::LineDelta(..));
+        let previous_input = self.scroll.wheel.input_at;
         if !line {
             self.scroll.wheel.input_at = Some(Instant::now());
         }
@@ -214,7 +213,6 @@ impl App {
         let (dx, dy) = axis.keep(dx, dy);
 
         self.motion.caret_glide = None;
-        let target = self.scroll_target_at(origin.0, origin.1);
         let vertical = gesture && !line && axis == Axis::Vertical;
         let Some(dy) = self.wheel_delta(target, dy, vertical) else {
             return;
@@ -230,6 +228,11 @@ impl App {
                 let shift = self.wheel_shift(dx, line);
                 self.scroll_target_by(target, origin, shift, (dx, dy));
             }
+        }
+        // 标题栏、无需滚动或已到边界的分类栏不启动连续重绘。
+        if target == ScrollTarget::Settings && !self.frame.dirty {
+            self.scroll.wheel.input_at = previous_input;
+            return;
         }
         self.pace_wheel_frame();
     }

@@ -26,7 +26,7 @@ pub(super) fn press_first_action(app: &mut App) {
         .as_ref()
         .unwrap()
         .hits
-        .rect_of(&AlertPart::Button(1))
+        .rect_of(&AlertPart::Button(0))
         .unwrap();
     click(app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
 }
@@ -60,6 +60,81 @@ pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
         view.body
     );
     click(app, (r.x + r.w / 2., r.y + r.h / 2.));
+}
+
+#[test]
+fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
+    use crate::app::CatalogView::{self, All, Templates};
+    use crate::layout::PluginAction::{Browse, FilterInstalled};
+    let (mut app, root) = manager("catalog-templates");
+    let raw = serde_json::json!({
+        "schema":1,"extensions":[{
+            "id":"writer.notes","name":"Notes","version":"1.0.0","minPlinth":"0.1.4",
+            "repository":"writer/notes","tag":"v1","asset":"notes.zip","official":false,
+            "sha256":"a".repeat(64),"categories":["templates"],"permissions":[],
+            "summary":{"en":"Writing tools","zh":"写作工具"}
+        }]
+    });
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&raw).unwrap(),
+    ));
+    manage_click(&mut app, Browse(All));
+    manage_click(&mut app, Browse(Templates));
+    let release = app.catalog_releases()[0].clone();
+    assert!(CatalogView::metadata(&release).contains(Templates.label()));
+    app.settings.extension_query.set_text(Templates.label());
+    let cards = app.extensions_layout(app.settings_layout().body).items;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].badges, [(Templates.label(), false)]);
+    shoot(&mut app, "catalog-templates");
+
+    // A local package remains filterable without a catalog entry or active commands.
+    plinth_plugin::install(super::template_tests::template_source().path(), &root).unwrap();
+    app.sync_extensions();
+    assert!(!app.extensions.entries[0].enabled);
+    app.manage_plugin(Browse(CatalogView::Installed));
+    manage_click(&mut app, FilterInstalled(Templates));
+    let cards = app.extensions_layout(app.settings_layout().body).items;
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].badges, [(Templates.label(), false)]);
+}
+
+#[test]
+fn incompatible_platform_explains_why_download_is_unavailable() {
+    use crate::app::CatalogView;
+    use crate::layout::PluginAction::{Browse, Download};
+    use plinth_config::plugin::Platform;
+
+    let (mut app, _) = manager("catalog-platform");
+    let other = if Platform::LOCAL == Platform::Linux {
+        "macos"
+    } else {
+        "linux"
+    };
+    let index = serde_json::json!({"schema":1, "extensions":[{
+        "id":"writer.ink","name":"Ink","version":"1.0.0","minPlinth":"0.1.0",
+        "repository":"writer/ink","tag":"v1","asset":"ink.zip","official":false,
+        "sha256":"a".repeat(64),"categories":["icons"],"platforms":[other],
+        "summary":{"en":"Icons","zh":"图标"}
+    }]});
+    app.finish_catalog(plinth_plugin::catalog::parse(
+        &serde_json::to_vec(&index).unwrap(),
+    ));
+    app.manage_plugin(Browse(CatalogView::All));
+    let summary = CatalogView::summary(&app.catalog_releases()[0], None);
+    assert!(summary.contains(t!("catalog-platform-unavailable")));
+    for width in [320., 800.] {
+        let layout = app.extensions_layout(plinth_render::Rect::new(0., 0., width, 920.));
+        assert_eq!(layout.items.len(), 1);
+        assert!(
+            !layout
+                .parts
+                .iter()
+                .any(|(_, part)| *part == crate::layout::SettingsPart::Plugin(Download(0)))
+        );
+    }
+    app.manage_plugin(Download(0));
+    assert!(!app.plugin_transfer_active());
 }
 
 #[test]
@@ -193,6 +268,67 @@ fn published_catalog_installs_official_resources_only_after_confirmation() {
             .iter()
             .any(|b| matches!(b.part, crate::layout::SettingsPart::Plugin(Download(_))))
     );
+}
+
+#[test]
+#[ignore = "requires access to the published GitHub catalog and release assets"]
+fn published_catalog_updates_and_removes_only_after_confirmation() {
+    use crate::app::CatalogView::*;
+    use crate::layout::PluginAction::*;
+    let (mut app, root) = manager("extension-catalog-update-live");
+    app.manage_plugin(Browse(All));
+    let (index, id) = app
+        .catalog_releases()
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r.official && r.compatible() && r.id.starts_with("plinth.locale-"))
+        .map(|(i, r)| (i, r.id.clone()))
+        .expect("compatible published language pack");
+    let path = root.join(&id).join("plugin.json");
+    assert!(!path.exists());
+    app.manage_plugin(Download(index));
+    approve(&mut app);
+    let current = fs::read(&path).unwrap();
+
+    // Simulate an older installed version only in the isolated profile. The update ZIP,
+    // catalog version and digest must come from the published release unchanged.
+    let mut old: serde_json::Value = serde_json::from_slice(&current).unwrap();
+    old["version"] = "0.0.1".into();
+    let old = serde_json::to_vec(&old).unwrap();
+    fs::write(&path, &old).unwrap();
+    app.sync_extensions();
+    assert_eq!(app.extensions.entries[0].id, id);
+    app.toggle_extension(0);
+    app.manage_plugin(Browse(Updates));
+    assert_eq!(
+        app.extensions_layout(app.settings_layout().body)
+            .items
+            .len(),
+        1
+    );
+    app.manage_plugin(Download(index));
+    assert!(app.overlays.alert.as_ref().unwrap().detail.contains(&id));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read(&path).unwrap(), old);
+    app.manage_plugin(Download(index));
+    approve(&mut app);
+    assert_eq!(fs::read(&path).unwrap(), current);
+    assert!(!app.extensions.state.is_enabled(&id));
+    app.manage_plugin(Browse(Updates));
+    assert!(
+        app.extensions_layout(app.settings_layout().body)
+            .items
+            .is_empty()
+    );
+
+    app.manage_plugin(Browse(Installed));
+    app.manage_plugin(Remove(0));
+    app.alert_key(&Key::Named(NamedKey::Escape), false);
+    assert_eq!(fs::read(&path).unwrap(), current);
+    app.manage_plugin(Remove(0));
+    approve(&mut app);
+    assert!(!root.join(id).exists());
+    assert!(app.extensions.entries.is_empty());
 }
 
 #[test]

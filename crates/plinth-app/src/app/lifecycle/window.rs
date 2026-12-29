@@ -459,6 +459,11 @@ impl App {
             .unwrap_or(plinth_config::TreeMenuStyle::NoteFirst)
     }
 
+    /// 写作工作区侧栏双击文件时的打开位置（默认为独立窗口）。
+    pub(crate) fn effective_tree_double_click(&self) -> plinth_config::TreeDoubleClick {
+        self.config.ui_tree_double_click.unwrap_or_default()
+    }
+
     /// 当前生效的状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
     pub(crate) fn status_bar_mode(&self) -> plinth_config::StatusBarMode {
         #[cfg(test)]

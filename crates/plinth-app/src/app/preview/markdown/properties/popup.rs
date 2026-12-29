@@ -43,6 +43,7 @@ pub(crate) enum PropertyInput {
 }
 
 pub(crate) struct PropertyPopup {
+    pub(crate) choices_hidden: bool,
     pub(super) edit: PropertyEdit,
     pub(crate) anchor: Rect,
     pub(crate) input: PropertyInput,
@@ -64,6 +65,10 @@ impl PropertyPopup {
 
     pub(crate) fn choices(&self) -> bool {
         self.input == PropertyInput::Value && self.kind().is_choice()
+    }
+
+    pub(crate) fn show_choices(&self) -> bool {
+        self.choices() && !self.choices_hidden
     }
 
     pub(crate) fn calendar(&self) -> bool {
@@ -94,7 +99,11 @@ impl PropertyPopup {
     }
 
     pub(crate) fn parts(&self, rect: Rect) -> PickerParts {
-        let caption = if self.choices() { CHOICE_CAPTION } else { 0.0 };
+        let caption = if self.show_choices() {
+            CHOICE_CAPTION
+        } else {
+            0.0
+        };
         let mut parts = PickerParts::menu(rect, caption, 0.0);
         parts.row_height = CHOICE_ROW;
         if self.calendar() {
@@ -132,6 +141,7 @@ impl App {
             return;
         };
         self.start_property_picker(PropertyPopup {
+            choices_hidden: false,
             edit: PropertyEdit {
                 doc: doc.id,
                 revision: doc.revision,
@@ -244,6 +254,7 @@ impl App {
             | PropertyInput::NestedAddTop(_) => return,
         };
         self.start_property_picker(PropertyPopup {
+            choices_hidden: false,
             edit,
             anchor,
             input,
@@ -266,6 +277,7 @@ impl App {
         };
         picker.goto = None;
         picker.default = None;
+        popup.choices_hidden = false;
         popup.rows.clear();
         let query = picker.input.text().trim();
         if popup.choices() {
@@ -341,7 +353,7 @@ impl App {
             self.layout.picker = Rect::default();
             return;
         }
-        if !popup.calendar() && !popup.choices() {
+        if !popup.calendar() && !popup.show_choices() {
             self.layout.picker = anchor;
             return;
         }
@@ -380,7 +392,7 @@ impl App {
             return;
         };
         let query = picker.input.text();
-        if !popup.choices() {
+        if !popup.show_choices() {
             self.finish_property_picker();
             return;
         }

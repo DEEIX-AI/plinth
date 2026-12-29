@@ -564,6 +564,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if app.picker_lists_commands() {
+        app.overlays.picker.command_rows_pending = false;
         draw_palette_rows(app, frame, &parts);
         return;
     }
@@ -724,9 +725,12 @@ pub(super) fn draw_heading_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
     }
 }
 
-/// 绘制命令面板的结果列表：命令名，其后是淡色的英文名，右侧是快捷键；最近执行过的命令
+/// 内置命令显示英文名和快捷键，扩展命令标明来源名称与 ID。最近执行过的命令
 /// 分组的第一行标注「最近使用」。
 pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    use crate::app::PaletteCommand;
+    use std::borrow::Cow;
+
     let p = &app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
@@ -745,8 +749,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let hit = app.overlays.picker.hits[i];
-        let Some(&action) = crate::app::palette().get(hit) else {
+        let Some(command) = app.palette_command(i) else {
             continue;
         };
         let row = parts.row(i, scroll);
@@ -754,21 +757,52 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
-        if app.overlays.picker.armed_confirm == Some(i) {
-            right = draw_picker_badge(
-                frame,
-                app,
-                right,
-                row,
-                t!("workspace-picker-confirm-enter"),
-                (p.error, p.tint_danger(TintTier::Soft)),
-                clip,
-            );
-            right -= 8.0;
-        } else if let Some(shortcut) = keymap::shortcut(action) {
-            right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
-            right -= 12.0;
-        }
+        let (title, detail) = match command {
+            PaletteCommand::BuiltIn(action) => {
+                if app.overlays.picker.armed_confirm == Some(i) {
+                    right = draw_picker_badge(
+                        frame,
+                        app,
+                        right,
+                        row,
+                        t!("workspace-picker-confirm-enter"),
+                        (p.error, p.tint_danger(TintTier::Soft)),
+                        clip,
+                    ) - 8.;
+                } else if let Some(shortcut) = keymap::shortcut(*action) {
+                    right = draw_picker_keycap(frame, app, right, row, &shortcut, clip) - 12.;
+                }
+                (
+                    Cow::Borrowed(action.title()),
+                    Cow::Borrowed(action.english()),
+                )
+            }
+            PaletteCommand::Template(_) | PaletteCommand::Panel(_) => {
+                let Some((title, name, id)) = command.plugin_label() else {
+                    continue;
+                };
+                icons::ui(
+                    frame,
+                    if matches!(command, PaletteCommand::Panel(_)) {
+                        icons::UiIcon::LayoutRight
+                    } else {
+                        icons::UiIcon::Puzzle
+                    },
+                    (
+                        row.x + PICKER_ICON_X + 8.,
+                        icon_center_y(app, row, app.fonts.ui),
+                    ),
+                    15.,
+                    p.text_dim,
+                    clip,
+                );
+                let space = (right - row.x - PICKER_TEXT_X - 8.).max(0.);
+                (
+                    ellipsize(frame, title, app.fonts.ui, space * 0.6),
+                    Cow::Owned(format!("{name} · {id}")),
+                )
+            }
+        };
         if i == 0 && app.overlays.picker.recent > 0 {
             let label = t!("workspace-picker-recently-used");
             right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
@@ -776,9 +810,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
             right -= 16.0;
         }
 
-        // 查询命中的字用强调色标出来：中文名、英文名谁命中标谁。
-        let title = action.title();
-        let marked = app.palette_matched(title);
+        let marked = app.palette_matched(&title);
         let at = (row.x + PICKER_TEXT_X, row);
         let x = marked_label(
             frame,
@@ -786,7 +818,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
             app.fonts.ui,
             at,
             MarkedText {
-                text: title,
+                text: &title,
                 marked: &marked,
             },
             p.text,
@@ -794,9 +826,9 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
         );
         let room = (right - x - 8.0).max(0.0);
         if room > 20.0 {
-            let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
-            let marked = if english.len() == action.english().len() {
-                app.palette_matched(&english)
+            let label = ellipsize(frame, &detail, app.fonts.ui_small, room);
+            let marked = if label.len() == detail.len() {
+                app.palette_matched(&label)
             } else {
                 Vec::new()
             };
@@ -807,7 +839,7 @@ pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &Picker
                 size,
                 at,
                 MarkedText {
-                    text: &english,
+                    text: &label,
                     marked: &marked,
                 },
                 p.text_muted,

@@ -2,10 +2,12 @@
 
 mod contributions;
 mod scan;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 
-use super::{ExtensionEntry, ExtensionRegistry, LoadedLocalizationEntry};
+use super::{ExtensionEntry, ExtensionRegistry, LoadedLocalizationEntry, PluginTemplate};
 
 pub(super) struct PendingPlugin {
     pub(super) dir: PathBuf,
@@ -21,12 +23,54 @@ impl ExtensionEntry {
             && release.is_update_for(&self.version, self.legacy_language)
     }
 
+    /// A broken package may lose activation, but cannot gain it.
+    pub(crate) fn toggle_value(&self, state: &plinth_ext::ExtensionsState) -> Option<bool> {
+        let enabled = state.is_enabled(&self.id);
+        (enabled || (self.is_valid() && self.platform_supported)).then_some(enabled)
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         self.errors.is_empty()
     }
 }
 
 impl ExtensionRegistry {
+    /// Another window can disable or replace the package before the watcher fires.
+    pub(crate) fn template_content(
+        &self,
+        command: &PluginTemplate,
+        panel_action: Option<(&str, usize)>,
+    ) -> Result<String, String> {
+        let stale = || plinth_i18n::t!("plugin-template-stale").to_owned();
+        let state = Self::read_state()
+            .map_err(|_| plinth_i18n::t!("plugin-state-read-failed").to_owned())?;
+        if !state.is_enabled(&command.plugin_id) || !self.templates.contains(command) {
+            return Err(stale());
+        }
+        let root = self
+            .effective_dir()
+            .ok_or_else(stale)?
+            .join(&command.plugin_id);
+        let package = plinth_plugin::scan(&root).map_err(|_| stale())?;
+        package.check_resources()?;
+        let manifest = package.resolve_current().manifest;
+        if manifest.id != command.plugin_id
+            || manifest.version != command.version
+            || panel_action.is_some_and(|(id, row)| {
+                !manifest.panels.iter().any(|p| {
+                    p.id == id
+                        && p.effective_actions().get(row).copied() == Some(command.id.as_str())
+                })
+            })
+            || !manifest.templates.iter().any(|item| {
+                item.id == command.id && item.path == command.path && item.title == command.title
+            })
+        {
+            return Err(stale());
+        }
+        plinth_plugin::read_template(&root, &command.path)
+    }
+
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
         plinth_config::files::extensions_dir()
     }
@@ -47,11 +91,16 @@ impl ExtensionRegistry {
         self._watcher = watch(root, proxy.clone());
     }
 
-    /// 从磁盘读取 `extensions-state.json`。
+    fn read_state() -> std::io::Result<plinth_ext::ExtensionsState> {
+        let Some(path) = plinth_config::files::extensions_state_path() else {
+            return Ok(Default::default());
+        };
+        plinth_plugin::state::read_state(&path)
+    }
+
+    /// 语言包安装只需当前选择的快照，保存时仍会复核原文件。
     pub(crate) fn saved_state() -> plinth_ext::ExtensionsState {
-        plinth_config::files::extensions_state_path()
-            .and_then(|path| plinth_plugin::state::read_state(&path).ok())
-            .unwrap_or_default()
+        Self::read_state().unwrap_or_default()
     }
 
     /// 仅用当前窗口实际读过的快照提交更改，不能用旧窗口覆盖新配置。
@@ -74,7 +123,10 @@ impl ExtensionRegistry {
 
     /// 先读取资源，再选定宿主语言，最后解析清单标题并注册资源。每次刷新只扫描一次目录。
     pub(crate) fn reload(&mut self, choice: plinth_i18n::LocaleChoice) -> Result<(), String> {
-        self.state = Self::saved_state();
+        // 读取失败时仍列出已安装的扩展，但不能沿用上一次加载的启用状态。
+        let state = Self::read_state();
+        let unreadable = state.is_err();
+        self.state = state.unwrap_or_default();
         let pending = if let Some(root) = self.effective_dir() {
             self.scan_assets(&root)
         } else {
@@ -84,6 +136,9 @@ impl ExtensionRegistry {
         self.match_system_language(choice);
         let result = self.apply_language();
         self.register_plugins(pending);
+        if unreadable {
+            return Err(plinth_i18n::t!("plugin-state-read-failed").to_owned());
+        }
         result
     }
 
@@ -104,11 +159,7 @@ impl ExtensionRegistry {
         Ok(())
     }
 
-    pub(super) fn enabled_resource(&self, id: &str) -> bool {
-        self.state.enabled.get(id) == Some(&true)
-    }
-
-    #[cfg(all(test, unix, feature = "experimental-modules"))]
+    #[cfg(test)]
     pub(crate) fn scan_dir(&mut self, root: &Path) {
         let pending = self.scan_assets(root);
         self.register_plugins(pending);
@@ -150,11 +201,13 @@ fn affects_extensions(root: &Path, path: &Path) -> bool {
         })
 }
 
-fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
+fn subscribe(root: &Path) -> Option<(notify::RecommendedWatcher, std::sync::mpsc::Receiver<()>)> {
     use notify::{Event, RecursiveMode, Watcher};
-    use std::{sync::mpsc, time::Duration};
+    use std::sync::mpsc;
 
     let (send, receive) = mpsc::sync_channel(1);
+    // Resolve the root once. Renames and removals may arrive after the event path has gone.
+    let root = plinth_config::files::canonicalize(root).ok()?;
     let watched = root.clone();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
         if event.is_err()
@@ -172,8 +225,14 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
     .ok()?;
     watcher.watch(&root, RecursiveMode::Recursive).ok()?;
     if let Some(parent) = root.parent() {
-        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+        watcher.watch(parent, RecursiveMode::NonRecursive).ok()?;
     }
+    Some((watcher, receive))
+}
+
+fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
+    use std::time::Duration;
+    let (watcher, receive) = subscribe(&root)?;
     std::thread::Builder::new()
         .name("plinth-extensions".to_owned())
         .spawn(move || {
@@ -189,6 +248,38 @@ fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::Rec
         })
         .ok()?;
     Some(watcher)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn watcher_matches_real_paths_for_an_aliased_config_directory() {
+    let folder = tempfile::tempdir().unwrap();
+    let real = folder.path().canonicalize().unwrap().join("real");
+    std::fs::create_dir_all(real.join("extensions")).unwrap();
+    let alias = folder.path().join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    for dir in [&real, &alias] {
+        let (_watcher, changes) = subscribe(&dir.join("extensions")).unwrap();
+        let wait = || {
+            changes
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+        };
+        let path = real.join("extensions-state.json");
+        let before = plinth_plugin::state::read_state(&path).unwrap();
+        let mut next = before.clone();
+        next.set_enabled("author.notes", !before.is_enabled("author.notes"));
+        assert!(plinth_plugin::state::save_state(&path, &before, &next).unwrap());
+        wait();
+        let (_watcher, changes) = subscribe(&dir.join("extensions")).unwrap();
+        let staging = real.join("extensions/.stage");
+        std::fs::create_dir(&staging).unwrap();
+        std::fs::rename(staging, real.join("extensions/author.notes")).unwrap();
+        changes
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        std::fs::remove_dir(real.join("extensions/author.notes")).unwrap();
+    }
 }
 
 #[cfg(test)]

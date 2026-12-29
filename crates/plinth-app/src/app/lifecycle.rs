@@ -291,7 +291,7 @@ pub(crate) struct BackgroundTasks {
     #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
     pub(crate) sync_guard: Option<std::sync::Arc<super::sync::SyncGuard>>,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) importing: bool,
+    pub(crate) import_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) last_export_format: Option<crate::app::export::ExportFormat>,

@@ -54,10 +54,12 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
             "plinth-app",
         ),
         ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
+        ("docs/schemas/style-overlay-v1.schema.json", "plinth-theme"),
         ("docs/schemas/config-v1.schema.json", "plinth-config"),
         ("docs/zh-CN/markdown-interactions.md", "plinth-typeset"),
         ("docs/zh-CN/markdown-editing-regressions.md", "plinth-app"),
         ("docs/schemas/plugin.schema.json", "plinth-config"),
+        ("docs/schemas/icon-theme-v1.schema.json", "plinth-plugin"),
         (
             "crates/plinth-plugin/testdata/notebook/plugin.json",
             "plinth-plugin",

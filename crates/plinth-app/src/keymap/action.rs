@@ -4,6 +4,7 @@ use plinth_i18n::t;
 
 use super::*;
 
+mod aliases;
 mod english;
 mod groups;
 
@@ -319,6 +320,10 @@ pub enum Action {
     FindInFolder,
 
     ToggleSidebar,
+    ToggleRightSidebar,
+    LayoutPresetMinimal,
+    LayoutPresetDocument,
+    LayoutPresetWorkbench,
     ToggleHiddenFiles,
     FocusSidebar,
     ShowFiles,
@@ -628,6 +633,10 @@ impl Action {
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
+            ToggleRightSidebar => t!("cmd-toggle-right-sidebar"),
+            LayoutPresetMinimal => t!("menu-layout-preset-minimal"),
+            LayoutPresetDocument => t!("menu-layout-preset-document"),
+            LayoutPresetWorkbench => t!("menu-layout-preset-workbench"),
             ToggleHiddenFiles => t!("workspace-tree-show-hidden"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
@@ -1003,7 +1012,12 @@ impl Action {
             && (self.module() == Some(Module::Terminal)
                 || matches!(
                     self,
-                    Action::EnableTerminal
+                    Action::ImportAuto
+                        | Action::ImportNotion
+                        | Action::ImportFeishu
+                        | Action::ImportDocx
+                        | Action::ImportMarkdownFolder
+                        | Action::EnableTerminal
                         | Action::UploadLocalImages
                         | Action::ShowImageUploadResult
                 ))
@@ -1015,15 +1029,7 @@ impl Action {
         }
         !matches!(
             self,
-            Action::ImportAuto
-                | Action::ImportNotion
-                | Action::ImportFeishu
-                | Action::ImportDocx
-                | Action::ImportMarkdownFolder
-                | Action::ExportDocx
-                | Action::ExportEpub
-                | Action::ExportLatex
-                | Action::ExportRtf
+            Action::ExportDocx | Action::ExportEpub | Action::ExportLatex | Action::ExportRtf
         )
     }
 
@@ -1315,6 +1321,10 @@ pub const ACTIONS: &[Action] = {
         ShowCommands,
         Settings,
         ToggleSidebar,
+        ToggleRightSidebar,
+        LayoutPresetMinimal,
+        LayoutPresetDocument,
+        LayoutPresetWorkbench,
         ToggleHiddenFiles,
         ShowFiles,
         ShowOutline,

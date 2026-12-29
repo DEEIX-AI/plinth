@@ -47,7 +47,9 @@ impl App {
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
-            Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::DefaultFileLocation => {
+                matches!(target, MenuTarget::DefaultFileLocation { .. })
+            }
             Setting::ImageHost(_) => *target == MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
@@ -243,7 +245,12 @@ impl App {
                     t!("settings-motion-summary-custom")
                 }
             }
-            Setting::AdvancedSettings => "",
+            Setting::AdvancedSettings | Setting::SourceDiffSettings => "",
+            Setting::TemplateSettings => self
+                .config
+                .templates_folder
+                .as_deref()
+                .unwrap_or("templates"),
             Setting::ImageLocation => {
                 let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();

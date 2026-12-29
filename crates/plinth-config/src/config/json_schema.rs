@@ -19,6 +19,8 @@ pub enum ConfigValueKind {
     String,
     /// 枚举写出字符串，读取时兼容旧版布尔值。
     StringWithBooleanAlias,
+    /// 导出倍率写出字符串，读取时也接受对应的数值。
+    StringWithScaleAlias,
     /// 字符串数组。
     StringArray,
     /// 字符串键值映射对象。
@@ -34,7 +36,7 @@ impl ConfigValueKind {
             Self::Boolean => "boolean",
             Self::Integer => "integer",
             Self::Number => "number",
-            Self::String | Self::StringWithBooleanAlias => "string",
+            Self::String | Self::StringWithBooleanAlias | Self::StringWithScaleAlias => "string",
             Self::StringArray => "array",
             Self::StringMap | Self::ShortcutsMap => "object",
         }
@@ -85,14 +87,21 @@ impl ConfigFieldMeta {
                 ),
             ));
         }
-        if self.kind == ConfigValueKind::StringWithBooleanAlias {
-            pairs.push((
-                "oneOf",
-                Json::Array(vec![
-                    Json::object(constraints),
-                    Json::object([("type", Json::String("boolean".into()))]),
-                ]),
-            ));
+        let alias = match self.kind {
+            ConfigValueKind::StringWithBooleanAlias => {
+                Some(Json::object([("type", Json::String("boolean".into()))]))
+            }
+            ConfigValueKind::StringWithScaleAlias => {
+                let scales = ExportImageScale::ALL
+                    .into_iter()
+                    .map(|scale| Json::Number(f64::from(scale.as_f32())))
+                    .collect();
+                Some(Json::object([("enum", Json::Array(scales))]))
+            }
+            _ => None,
+        };
+        if let Some(alias) = alias {
+            pairs.push(("oneOf", Json::Array(vec![Json::object(constraints), alias])));
         } else {
             pairs.extend(constraints);
         }

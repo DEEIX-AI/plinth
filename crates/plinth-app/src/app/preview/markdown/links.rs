@@ -244,6 +244,9 @@ impl App {
                     self.write_note_property(&target, &property, kind, &next_value);
                 }
             }
+            PreviewAction::BaseOpenWorkspace => {
+                self.run_action(crate::keymap::Action::OpenFolder);
+            }
             PreviewAction::BaseOpen(target) => {
                 let active_path = self.editor.active().and_then(|d| d.path.as_deref());
                 if let Some(path) = self.resolve_base_file_path(active_path, &target) {

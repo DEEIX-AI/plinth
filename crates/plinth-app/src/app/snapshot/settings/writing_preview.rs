@@ -241,6 +241,17 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .filter(|r| r.preview.is_some())
                 .map(|r| r.setting)
                 .collect();
+            if page == SettingsPage::Editor {
+                app.settings_open_menu(Setting::SourceDiffSettings);
+                examples.extend(
+                    app.settings_layout()
+                        .rows
+                        .iter()
+                        .filter(|r| r.preview.is_some())
+                        .map(|r| r.setting),
+                );
+                app.close_settings_subpage();
+            }
             if page == SettingsPage::Interface {
                 app.settings_open_menu(Setting::MotionSettings);
                 examples.extend(
@@ -892,13 +903,13 @@ fn writing_preview_uses_group_order_only_when_both_sides_fit() {
     // 可用高度扣掉间距和安全边距后，刚好能放下时不翻转，少一个像素时翻转。
     let layout = app.settings_layout();
     let h = layout.body.h;
-    let row_h = layout.row(MarkdownTabEscape).unwrap().row.h;
+    let row_h = layout.row(CjkShortcuts).unwrap().row.h;
     let space = 82.0 + 9.0 + 8.0;
     for (setting, offset, down) in [
         (MarkdownAutoPair, space, false),
         (MarkdownAutoPair, space - 1.0, true),
-        (MarkdownTabEscape, h - row_h - space, true),
-        (MarkdownTabEscape, h - row_h - space + 1.0, false),
+        (CjkShortcuts, h - row_h - space, true),
+        (CjkShortcuts, h - row_h - space + 1.0, false),
         // 打字机模式不是组末项，且其浮层比输入演示高。
         (MarkdownTypewriter, 200.0, false),
         (MarkdownTypewriter, 150.0, true),

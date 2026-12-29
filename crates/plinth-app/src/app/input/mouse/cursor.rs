@@ -60,10 +60,13 @@ impl App {
                 .button_at(x, y)
                 .map_or(Hover::None, |b| Hover::Editor(EditorHover::Search(b))),
             Target::Splitter => Hover::Editor(EditorHover::Splitter),
+            Target::RightSplitter => Hover::Editor(EditorHover::RightSplitter),
             Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
+            Target::PluginPanel(hit) => Hover::Sidebar(SidebarHover::PluginPanel(hit)),
+            Target::RightSidebarButton => Hover::Chrome(ChromeHover::RightSidebarButton),
             Target::WorkspaceHistory(step) => Hover::Chrome(ChromeHover::WorkspaceHistory(step)),
             Target::Json(target) => Hover::Preview(PreviewHover::Json(target)),
             Target::Base(target) => Hover::Preview(PreviewHover::Base(target)),
@@ -249,15 +252,32 @@ impl App {
     /// 卡片浮于文字之上，点击、右键和指针样式都不应作用于下方的文字。
     /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
     pub(in crate::app) fn update_cursor_icon(&mut self) {
-        self.in_hovered_pane(Self::place_cursor_icon);
+        self.in_hovered_pane(|app| app.place_cursor_icon(None));
     }
 
-    fn place_cursor_icon(&mut self) {
+    /// 本次移动已经命中过设置控件或空白处，沿用结果并保留上层弹窗的优先级。
+    pub(super) fn update_settings_cursor(&mut self, part: Option<SettingsPart>) {
+        self.place_cursor_icon(Some(self.settings_cursor_icon(part)));
+    }
+
+    fn place_cursor_icon(&mut self, settings_cursor: Option<CursorIcon>) {
         let (x, y) = self.pointer.mouse;
-        // 新建工作树对话框打开时只判断对话框自身：
-        // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
+        // 应用内确认框打开时位于最上层，统一显示默认箭头，避免底层文本或链接光标残留。
+        if self.overlays.alert.is_some() {
+            self.set_cursor_icon(CursorIcon::Default);
+            return;
+        }
+        // 表单对话框打开时只判断对话框自身：
+        // 输入框上显示文本光标（I 形），其余位置显示箭头。
         if self.overlays.form_dialog.is_some() {
-            let icon = if self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch) {
+            let icon = if matches!(
+                self.dialog_part_at(x, y),
+                Some(
+                    crate::layout::DialogPart::Branch
+                        | crate::layout::DialogPart::Second
+                        | crate::layout::DialogPart::Third
+                )
+            ) {
                 CursorIcon::Text
             } else {
                 CursorIcon::Default
@@ -265,17 +285,16 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
-        // 窗口内的弹出菜单位于最上层：搜索栏显示文本光标，可选项与按钮显示手形，其余位置显示箭头，
+        // 窗口内的弹出菜单位于最上层：搜索栏显示文本光标，菜单项、按钮与其余位置显示默认箭头，
         // 避免底层设置控件或编辑器漏出指针样式。
         if let Some(popup) = self.popup() {
             let icon = match popup.hit(x, y) {
                 Some((level, row)) => {
                     if popup.levels[level].hits.at(x, y).is_some() {
-                        CursorIcon::Pointer
+                        CursorIcon::Default
                     } else if let Some(row) = row {
                         match popup.levels[level].rows.get(row) {
                             Some(crate::app::PopupRow::Query(_)) => CursorIcon::Text,
-                            Some(r) if r.selectable() => CursorIcon::Pointer,
                             _ => CursorIcon::Default,
                         }
                     } else {
@@ -287,7 +306,7 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
-        // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针；
+        // 位于全屏查看的图片上时，工具栏按钮处显示默认箭头，其余图片区域显示表示可拖动的抓手指针；
         // 正在拖动外部部件（如侧栏分隔条）跨越查看区域时保留原拖动光标。
         if let Some(view) = &self.preview.markdown.diagram
             && (view.grab.is_some() || (!self.has_active_drag() && view.area.contains(x, y)))
@@ -297,7 +316,7 @@ impl App {
             let icon = if view.grab.is_some() {
                 CursorIcon::Grabbing
             } else if view.hover.is_some() {
-                CursorIcon::Pointer
+                CursorIcon::Default
             } else if let crate::app::preview::markdown::ViewerContent::Image(img) = &view.content
                 && img.shown_rect.w > 0.0
                 && !img.shown_rect.contains(x, y)
@@ -314,7 +333,9 @@ impl App {
             return;
         }
         if self.settings.open {
-            self.set_cursor_icon(self.settings_cursor_icon(x, y));
+            let icon = settings_cursor
+                .unwrap_or_else(|| self.settings_cursor_icon(self.settings_part_at(x, y)));
+            self.set_cursor_icon(icon);
             return;
         }
 
@@ -325,34 +346,34 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
+        let target = self.target_at(x, y);
         let in_capsule = self.hits.status.at(x, y).is_some();
         let in_text = !in_capsule
-            && (self.editor.active.is_some()
+            && matches!(target, Target::Editor)
+            && x < self.layout.editor.right() - SCROLLBAR_HIT
+            && ((self.editor.active.is_some()
                 && self.active_shows_text()
-                && !matches!(
-                    self.pointer.hover,
-                    Hover::Sidebar(SidebarHover::TreeRow(_))
-                        | Hover::Editor(EditorHover::Sticky(_))
-                        | Hover::Editor(EditorHover::Folded(_))
-                        | Hover::Editor(EditorHover::LongLine(_))
-                        | Hover::Editor(EditorHover::SourceTableAction(_))
-                        | Hover::Editor(EditorHover::SourceFenceAction(_))
-                        | Hover::Editor(EditorHover::SourceTask(_))
-                )
-                && self.layout.text.contains(x, y)
-                && !self.layout.search.contains(x, y)
-                && !(self.overlays.picker.open && self.layout.picker.contains(x, y))
-                && !self.over_corner_card(x, y)
-                && x < self.layout.editor.right() - SCROLLBAR_HIT
-                || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT);
-        let in_field = self.field_at(x, y).is_some()
+                && self.layout.text.contains(x, y))
+                || self.over_diff_text(x, y));
+        let over_non_field_overlay = (self.overlays.picker.open
+            && self.layout.picker.contains(x, y))
+            || matches!(
+                target,
+                Target::Blocked
+                    | Target::Suggest(_)
+                    | Target::SelectionTool(_)
+                    | Target::NoticeButton
+                    | Target::Conflict(_)
+                    | Target::Deleted(_)
+            );
+        let in_field = (!over_non_field_overlay && self.field_at(x, y).is_some())
             || matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
             || (!in_capsule
+                && matches!(target, Target::MarkdownText(_))
                 && self.preview.markdown.area.contains(x, y)
                 && self.preview.markdown.in_content_at(x, y)
                 && !self.layout.outline.contains(x, y)
-                && !self.layout.outline_rail.contains(x, y)
-                && self.markdown_link_at(x, y).is_none());
+                && !self.layout.outline_rail.contains(x, y));
         let in_property_field = self.focus == Focus::Picker
             && self.overlays.picker.property.is_some()
             && self.overlays.picker.input.view.area.contains(x, y);
@@ -374,6 +395,8 @@ impl App {
         } else if let Some(drag) = self.tree_dragging() {
             if self.pointer.modifiers.alt_key() && drag.target.is_some() {
                 CursorIcon::Copy
+            } else if drag.target.is_none() && self.layout.tree.contains(x, y) {
+                CursorIcon::NotAllowed
             } else {
                 CursorIcon::Default
             }
@@ -397,10 +420,14 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Divider(DividerDrag::Splitter { .. }) | Drag::Divider(DividerDrag::Split { .. })
+            Drag::Divider(DividerDrag::Splitter { .. })
+                | Drag::Divider(DividerDrag::RightSplitter { .. })
+                | Drag::Divider(DividerDrag::Split { .. })
         ) || matches!(
             self.pointer.hover,
-            Hover::Editor(EditorHover::Splitter) | Hover::Editor(EditorHover::SplitDivider)
+            Hover::Editor(EditorHover::Splitter)
+                | Hover::Editor(EditorHover::RightSplitter)
+                | Hover::Editor(EditorHover::SplitDivider)
         ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Preview(PreviewDrag::Json { .. })) {
@@ -408,17 +435,16 @@ impl App {
         } else if let Hover::Preview(PreviewHover::Json(hit)) = self.pointer.hover {
             use crate::app::preview::json::Target;
             match hit {
-                Target::Blank => CursorIcon::Default,
                 Target::Canvas => CursorIcon::Grab,
-                _ => CursorIcon::Pointer,
+                _ => CursorIcon::Default,
             }
         } else if let Hover::Preview(PreviewHover::Base(hit)) = self.pointer.hover {
             use crate::app::preview::base::Target;
             match hit {
-                Target::Body | Target::FilterPanel | Target::PropertiesPanel => CursorIcon::Default,
                 Target::Search | Target::CellEdit(..) | Target::FilterValue(_) => CursorIcon::Text,
                 Target::ColumnResize(_) => CursorIcon::ColResize,
-                _ => CursorIcon::Pointer,
+                Target::NoteLink(_) => CursorIcon::Pointer,
+                _ => CursorIcon::Default,
             }
         } else if in_property_field {
             CursorIcon::Text
@@ -440,11 +466,6 @@ impl App {
             Drag::Markdown(MarkdownDrag::MarginMarquee)
         ) {
             CursorIcon::Default
-        } else if matches!(
-            self.pointer.hover,
-            Hover::Markdown(MarkdownHover::HeadingFold(_))
-        ) {
-            CursorIcon::Pointer
         } else if self.pointer.hover == Hover::Markdown(MarkdownHover::BlockHandle) {
             CursorIcon::Grab
         } else if matches!(
@@ -464,35 +485,35 @@ impl App {
             CursorIcon::Text
         } else if matches!(
             self.pointer.hover,
-            Hover::Terminal(TerminalHover::Block(_))
-                | Hover::Preview(PreviewHover::Diff(
-                    crate::app::DiffTarget::Sticky(..)
-                        | crate::app::DiffTarget::Resolve(..)
-                        | crate::app::DiffTarget::Later(_)
-                ))
-                | Hover::Markdown(MarkdownHover::Link(_))
-                | Hover::Markdown(MarkdownHover::RemoteImage(_))
-                | Hover::Markdown(MarkdownHover::SourceButton(_))
-                | Hover::Editor(EditorHover::SourceTableAction(_))
-                | Hover::Editor(EditorHover::SourceFenceAction(_))
-                | Hover::Editor(EditorHover::SourceTask(_))
-                | Hover::Overlay(OverlayHover::PickerPart(_))
-                | Hover::Overlay(OverlayHover::Start(_))
-                | Hover::Overlay(OverlayHover::Placeholder(_))
-                | Hover::Chrome(ChromeHover::DocAction(_))
-                | Hover::Status(StatusHover::Crumb(_))
-                | Hover::Status(StatusHover::Item(_))
-                | Hover::Editor(EditorHover::Scrollbar(
-                    Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline
-                ))
-                | Hover::Sidebar(SidebarHover::TreeRowAction(..))
-                | Hover::Sidebar(SidebarHover::Outline(
-                    crate::app::OutlineTarget::Row(_) | crate::app::OutlineTarget::Pin,
-                ))
+            Hover::Markdown(MarkdownHover::Link(i)) if !self.markdown_link_is_control(i)
         ) || self.terminal.link.is_some()
         {
-            // 终端中命令块的色带和吸顶的命令行同样可点击。
+            // 手形指针仅保留给真正的导航链接。
             CursorIcon::Pointer
+        } else if matches!(
+            self.pointer.hover,
+            Hover::Markdown(
+                MarkdownHover::Link(_)
+                    | MarkdownHover::HeadingFold(_)
+                    | MarkdownHover::RemoteImage(_)
+                    | MarkdownHover::SourceButton(_)
+            ) | Hover::Editor(
+                EditorHover::Sticky(_)
+                    | EditorHover::Folded(_)
+                    | EditorHover::LongLine(_)
+                    | EditorHover::SourceTableAction(_)
+                    | EditorHover::SourceFenceAction(_)
+                    | EditorHover::SourceTask(_)
+            ) | Hover::Preview(PreviewHover::Diff(
+                crate::app::DiffTarget::Sticky(..)
+                    | crate::app::DiffTarget::Resolve(..)
+                    | crate::app::DiffTarget::Later(_)
+            ))
+        ) || (self.over_mermaid_preview(x, y)
+            && !matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text)))
+        {
+            // 覆盖在正文/预览区域上的非链接控件保持默认箭头，避免落入下方的文本光标分支。
+            CursorIcon::Default
         } else if self.pointer.hover == Hover::Markdown(MarkdownHover::Image)
             && !matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
         {
@@ -502,13 +523,9 @@ impl App {
             Drag::Preview(PreviewDrag::Picture { .. })
         ) {
             CursorIcon::Grabbing
-        } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
+        } else if self.picture_pannable() && matches!(target, Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
-        } else if self.over_mermaid_preview(x, y)
-            && !matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
-        {
-            CursorIcon::Pointer
         } else if in_text || in_field {
             CursorIcon::Text
         } else {
@@ -518,11 +535,11 @@ impl App {
         self.set_cursor_icon(icon);
     }
 
-    fn settings_cursor_icon(&self, x: f32, y: f32) -> CursorIcon {
-        // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
-        // 可点击控件上显示手形，其余位置显示箭头。
+    pub(in crate::app) fn settings_cursor_icon(&self, part: Option<SettingsPart>) -> CursorIcon {
+        // 设置浮层打开时只判断浮层自身：字体槽抓手显示抓手，输入框显示文本光标，取色器显示十字，
+        // 外部链接入口显示手形，其余按钮与控件保持默认箭头。
         let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
-        match self.settings_part_at(x, y) {
+        match part {
             _ if matches!(
                 self.pointer.drag,
                 Drag::Settings(SettingsDrag::FontChain { .. })
@@ -540,8 +557,6 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Some(SettingsPart::Plugin(crate::layout::PluginAction::Search)) => CursorIcon::Text,
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_)) => CursorIcon::Pointer,
             Some(
                 SettingsPart::KeySearch
                 | SettingsPart::SearchField
@@ -557,90 +572,14 @@ impl App {
                 | crate::app::settings::theme_studio::ThemeStudioPart::PickerHue
                 | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
             )) => CursorIcon::Crosshair,
-            Some(SettingsPart::ThemeStudio(
-                crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
-            )) => CursorIcon::Default,
-            Some(SettingsPart::PreviewBody) => CursorIcon::Default,
-            Some(SettingsPart::TypographyReset) => {
-                if self.typography_is_default() {
-                    CursorIcon::Default
-                } else {
-                    CursorIcon::Pointer
-                }
-            }
-            Some(SettingsPart::SourceDiffReset) => {
-                if self.source_diff_is_default() {
-                    CursorIcon::Default
-                } else {
-                    CursorIcon::Pointer
-                }
-            }
-            Some(SettingsPart::FontCatalogRow(i))
-                if self
-                    .settings
-                    .font_subpage()
-                    .is_some_and(|s| s.tab == crate::app::settings::FontTab::Online)
-                    && crate::font_library::PACKAGES.get(i).is_some_and(|pkg| {
-                        plinth_render::find_installed_family(pkg.family).is_none()
-                    }) =>
-            {
-                CursorIcon::Default
-            }
-            Some(
-                SettingsPart::Close
-                | SettingsPart::EditActiveTheme
-                | SettingsPart::Preview(_)
-                | SettingsPart::SubpageBack
-                | SettingsPart::SearchClear
-                | SettingsPart::KeySearchClear
-                | SettingsPart::Page(_)
-                | SettingsPart::NavToggle(_)
-                | SettingsPart::NavSection(..)
-                | SettingsPart::About(_)
-                | SettingsPart::Result(_)
-                | SettingsPart::Switch(_)
-                | SettingsPart::StatusBarReset
-                | SettingsPart::MotionReset
-                | SettingsPart::Action(_)
-                | SettingsPart::FontMenu(_)
-                | SettingsPart::Field(_)
-                | SettingsPart::Segment(..)
-                | SettingsPart::SidebarTransparency
-                | SettingsPart::Slider(_)
-                | SettingsPart::Decrease(_)
-                | SettingsPart::Increase(_)
-                | SettingsPart::Copy(_)
-                | SettingsPart::Link(_)
-                | SettingsPart::Record
-                | SettingsPart::KeyRow(_)
-                | SettingsPart::KeyClear
-                | SettingsPart::KeyReset(_)
-                | SettingsPart::KeyResetAll
-                | SettingsPart::KeySave
-                | SettingsPart::KeyCancel
-                | SettingsPart::ThemeMixShuffle
-                | SettingsPart::ThemeMixSave
-                | SettingsPart::ThemeMixReset
-                | SettingsPart::Colorway(..)
-                | SettingsPart::ThemeStudio(_)
-                | SettingsPart::SyncFolderOpen(_)
-                | SettingsPart::SyncFolderRename(_)
-                | SettingsPart::SyncFolderPin(_)
-                | SettingsPart::SyncFolderRemove(_)
-                | SettingsPart::FontChainReset
-                | SettingsPart::FontChainRemove(_)
-                | SettingsPart::FontSampleClear
-                | SettingsPart::FontFacet(_)
-                | SettingsPart::FontCatalogSearchClear
-                | SettingsPart::FontFilters
-                | SettingsPart::FontImport
-                | SettingsPart::FontTab(_)
-                | SettingsPart::FontPackageAction(_)
-                | SettingsPart::FontCatalogRefresh
-                | SettingsPart::FontCatalogFilter(_)
-                | SettingsPart::FontCatalogRow(_),
-            ) => CursorIcon::Pointer,
-            None => CursorIcon::Default,
+            Some(SettingsPart::Link(_))
+            | Some(SettingsPart::About(
+                crate::layout::AboutAction::Feedback
+                | crate::layout::AboutAction::License
+                | crate::layout::AboutAction::Privacy
+                | crate::layout::AboutAction::Winc,
+            )) => CursorIcon::Pointer,
+            _ => CursorIcon::Default,
         }
     }
 

@@ -337,6 +337,9 @@ impl App {
         picker.doc = None;
         picker.input = TextField::default();
         picker.hits.clear();
+        picker.commands.clear();
+        picker.template_target = None;
+        picker.command_rows_pending = false;
         picker.quick.clear();
         picker.quick_pin = None;
         picker.cancel_body_search();
@@ -365,7 +368,8 @@ impl App {
         picker.preview_cache = None;
         picker.preview_copied = None;
         picker.indexing_delay = IndexingDelay::Idle;
-        picker.mtime_cache.borrow_mut().clear();
+        picker.pending_files = None;
+        picker.modified = None;
     }
 
     pub(in crate::app) fn enter_picker(&mut self, mode: PickerMode) {
@@ -374,6 +378,7 @@ impl App {
         // 在打开面板时获取快照，输入时只匹配候选。清空历史后不会再回退到已注册的目录。
         if matches!(mode, PickerMode::Search) {
             self.overlays.picker.locations = self.quick_locations();
+            self.overlays.picker.template_target = self.plugin_template_target();
         }
         let picker = &mut self.overlays.picker;
         picker.mode = mode;
@@ -773,12 +778,17 @@ impl App {
     }
 
     fn refresh_with_pin(&mut self, pin: Option<QuickHit>) {
+        if !self.picker_lists_commands() {
+            self.overlays.picker.commands.clear();
+            self.overlays.picker.command_rows_pending = false;
+        }
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
         self.overlays.picker.quick_pin = pin;
+        self.overlays.picker.pending_files = None;
         self.overlays.picker.body_search = None;
         self.overlays.picker.waiting_for_index = None;
         self.overlays.picker.sections.clear();
@@ -900,6 +910,7 @@ impl App {
         self.overlays.picker.open
             && self.overlays.picker.hits.is_empty()
             && (self.picker_indexing()
+                || self.overlays.picker.pending_files.is_some()
                 || (self.overlays.picker.notebook_cache.response.is_some()
                     && self.quick_uses_notes()))
     }
@@ -988,6 +999,7 @@ impl App {
             return;
         }
 
+        self.overlays.picker.modified = None;
         let files = self.overlays.picker.property.is_none()
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
@@ -1287,6 +1299,7 @@ impl App {
     ///
     /// 文件表在后台只更新这几项，不等待目录监视的通知，也不重新遍历整个目录。
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
+        self.picker_times_changed(&paths);
         self.overlays.picker.index.apply(plinth_editor::Changes {
             paths,
             rescan: false,
@@ -1313,6 +1326,7 @@ impl App {
     ///
     /// 已有旧表时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
     fn build_index(&mut self, root: &Path) {
+        self.overlays.picker.modified = None;
         let extra = self.extra_folders();
         let Some(proxy) = self.link.proxy.clone() else {
             self.overlays.picker.index = FileIndex::collect_now_with(root, &extra);
@@ -1462,7 +1476,7 @@ impl Picker {
     }
 
     pub(crate) fn body_search_pending(&self) -> bool {
-        self.body_due.is_some() || self.body_search.is_some()
+        self.pending_files.is_some() || self.body_due.is_some() || self.body_search.is_some()
     }
 
     pub(crate) fn has_open_popover(&self) -> bool {
@@ -1596,7 +1610,7 @@ pub(crate) enum IndexingDelay {
     Shown,
 }
 
-/// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
+/// 快速打开面板与位置浮窗的状态，包括文件索引、查询和结果列表。
 pub struct Picker {
     passage_jump: Option<PassageJump>,
     /// 工作区中各文件的路径与匹配用的索引。
@@ -1611,6 +1625,11 @@ pub struct Picker {
     pub(crate) property: Option<PropertyPopup>,
     /// 当前列表的行下标。普通快速搜索指向 quick，其他专用列表仍使用各自的索引。
     pub(crate) hits: Vec<usize>,
+    /// 命令列表的快照。搜索、绘制、执行共用同一份，不能用行号直接查新注册表。
+    pub(crate) commands: Vec<PaletteCommand>,
+    pub(in crate::app) template_target: Option<super::templates::PluginTemplateTarget>,
+    /// 重新加载后，绘制新行之前忽略指向旧布局的点击。
+    pub(crate) command_rows_pending: bool,
     quick: Vec<quick::QuickRow>,
     quick_pin: Option<QuickHit>,
     body_due: Option<Instant>,
@@ -1648,13 +1667,11 @@ pub struct Picker {
     pub(crate) preview_copied: Option<(String, Instant)>,
     /// 产品化搜索对话框：索引超过宽限期后再展示轻骨架占位，避免快库闪屏。
     pub(crate) indexing_delay: IndexingDelay,
-    mtime_cache: std::cell::RefCell<std::collections::HashMap<usize, Option<u64>>>,
-    /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
+    // File IDs are valid only until the current index is replaced.
+    modified: Option<quick::Modified>,
+    pending_files: Option<quick::PendingFiles>,
+    /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。命令被移除时用列表长度表示未选中。
     pub(crate) selected: usize,
-    /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
-    ///
-    /// 自动选中的行不一定是当前分支：只列出最近使用的分支时，默认选中上一个用过的分支，
-    /// 回车即切回。该行因此以浅色底显示，避免强调色底被误认为当前分支；当前分支由行首的对勾标出。
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
@@ -1701,6 +1718,9 @@ impl Default for Picker {
             notebook_cache: Default::default(),
             property: None,
             hits: Vec::new(),
+            commands: Vec::new(),
+            template_target: None,
+            command_rows_pending: false,
             quick: Vec::new(),
             quick_pin: None,
             body_due: None,
@@ -1726,7 +1746,8 @@ impl Default for Picker {
             preview_cache: None,
             preview_copied: None,
             indexing_delay: IndexingDelay::Idle,
-            mtime_cache: Default::default(),
+            modified: None,
+            pending_files: None,
             selected: 0,
             default: None,
             recent: 0,

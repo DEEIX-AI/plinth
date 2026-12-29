@@ -8,7 +8,7 @@ use plinth_i18n::t;
 use plinth_richtext::commands;
 use std::ops::Range;
 
-type Header = (Range<usize>, String);
+type Header = (Range<usize>, Option<String>);
 
 impl App {
     pub(in crate::app) fn insert_template_body(
@@ -52,29 +52,31 @@ impl App {
         let mut start = protected.unwrap_or(0);
         let mut tail = self.virtual_tail_active() || protected == Some(rope.len_chars());
         let mut delta = 0;
-        if let Some((span, mut inserted)) = header {
-            let from = rope.try_byte_to_char(span.start).ok()?;
+        if let Some((span, replacement)) = header {
             let to = rope.try_byte_to_char(span.end).ok()?;
-            let removed = rope.get_byte_slice(span)?.to_string();
             start = start.max(to);
-            if tail && to == rope.len_chars() {
-                // 合并本身已补齐关闭标记的行尾。这里只补与新正文相隔的空行，
-                // 不能再按旧文末缺少的换行数补一次。
-                let eol = doc.line_ending.as_str();
-                if inserted
-                    .strip_suffix(eol)
-                    .is_some_and(|s| !s.ends_with(eol))
-                {
-                    inserted.push_str(eol);
+            if let Some(mut inserted) = replacement {
+                let from = rope.try_byte_to_char(span.start).ok()?;
+                let removed = rope.get_byte_slice(span)?.to_string();
+                if tail && to == rope.len_chars() {
+                    // 合并本身已补齐关闭标记的行尾。这里只补与新正文相隔的空行，
+                    // 不能再按旧文末缺少的换行数补一次。
+                    let eol = doc.line_ending.as_str();
+                    if inserted
+                        .strip_suffix(eol)
+                        .is_some_and(|s| !s.ends_with(eol))
+                    {
+                        inserted.push_str(eol);
+                    }
+                    tail = false;
                 }
-                tail = false;
+                delta = inserted.chars().count() as isize - (to - from) as isize;
+                changes.push(Change {
+                    start: from,
+                    removed,
+                    inserted,
+                });
             }
-            delta = inserted.chars().count() as isize - (to - from) as isize;
-            changes.push(Change {
-                start: from,
-                removed,
-                inserted,
-            });
         }
         let selection = Selection::new(
             doc.selection.anchor.max(start),

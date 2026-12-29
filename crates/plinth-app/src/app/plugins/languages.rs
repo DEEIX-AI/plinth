@@ -89,7 +89,7 @@ impl App {
         let Some(root) = self.extensions.effective_dir() else {
             return;
         };
-        let install = self.begin_catalog_language_install(release.id.clone());
+        let install = self.begin_catalog_language_install();
         self.plugin_worker(move || {
             let result = (|| {
                 let url = release.url();
@@ -100,8 +100,9 @@ impl App {
                 )
                 .map_err(|_| t!("catalog-network").to_owned())?;
                 let change = release.stage(&root, &data, previous.as_deref())?;
+                let copy = change.installation().ok_or("missing language package")?;
                 change.apply()?;
-                Ok(install)
+                Ok((install, copy))
             })();
             crate::app::SettingsEvent::LanguageInstalled(result).into()
         });
@@ -109,7 +110,7 @@ impl App {
 
     pub(in crate::app) fn finish_language_install(
         &mut self,
-        result: Result<LanguageInstall, String>,
+        result: Result<(LanguageInstall, plinth_plugin::Installation), String>,
     ) {
         self.plugin_runs.transferring = false;
         self.request_redraw();
@@ -117,7 +118,19 @@ impl App {
             return;
         }
         match result {
-            Ok(install) => self.enable_installed_language(install),
+            Ok((install, copy)) => {
+                let Some(root) = self.extensions.effective_dir() else {
+                    return;
+                };
+                let _guard = match copy.lock_current(&root) {
+                    Ok(lock) => lock,
+                    Err(error) => {
+                        self.sync_extensions();
+                        return self.package_error(&error);
+                    }
+                };
+                self.enable_installed_language(install, &copy);
+            }
             Err(e) => {
                 self.sync_extensions();
                 self.package_error(&e);

@@ -1,4 +1,4 @@
-//! Plinth 资源扩展包（配色主题、样式覆盖层、文件图标主题与界面语言包）。
+//! Plinth 声明式扩展包（配色主题、样式覆盖层、文件图标主题、Markdown 模板与界面语言包）。
 //! 检查、扫描与安装仅读取声明式资源，绝不执行任何程序。
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -20,11 +20,13 @@ pub mod state;
 mod themes;
 pub use icons::{IconPack, read_icon};
 pub use install::{
-    Backup, Change, Preview, backups, install, install_language, installed_language_version, pack,
-    remove, update,
+    Backup, Change, Installation, Preview, backups, inspect_archive, install, install_language,
+    installed_language_version, pack, remove, update,
 };
 
 use plinth_ext::PACKAGE_MAX_ENTRIES as MAX_ENTRIES;
+
+const MAX_TEMPLATE_BYTES: u64 = 1024 * 1024;
 
 #[cfg(test)]
 mod tests;
@@ -77,7 +79,7 @@ impl Package {
 
     /// 宿主具备该资源包所需的运行环境且整包符合资源准入规则。
     pub fn can_activate(&self) -> bool {
-        self.supported() && self.has_assets() && self.check_resources().is_ok()
+        self.check_resources().is_ok()
     }
 
     /// 本版本可激活的声明式资源贡献。
@@ -86,7 +88,43 @@ impl Package {
             || !self.icons.is_empty()
             || !self.themes.is_empty()
             || !self.style_overlays.is_empty()
+            || !self.manifest.templates.is_empty()
     }
+}
+
+/// Read a Markdown template at invocation time, rechecking the package and every path component.
+///
+/// # Errors
+/// Rejects invalid paths, links, oversized files, invalid UTF-8 and empty templates.
+pub fn read_template(root: &Path, relative: &Path) -> Result<String, String> {
+    let name = relative
+        .to_str()
+        .filter(|name| plugin::template_path(name).is_some())
+        .ok_or_else(|| plinth_i18n::t!("config-plugin-template-path").to_owned())?;
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Err(plinth_i18n::t!("workspace-template-read-invalid").to_owned());
+    }
+    let body = read_package_text(root, name, MAX_TEMPLATE_BYTES)?;
+    if body.contains('\0') {
+        return Err(plinth_i18n::t!("workspace-template-read-invalid").to_owned());
+    }
+    if empty_template(&body) {
+        return Err(plinth_i18n::t!("plugin-template-empty", file = name));
+    }
+    Ok(body)
+}
+
+// Cursor markers expand to no text. Only the editor can resolve contextual variables
+// and decide whether front matter changes the document.
+fn empty_template(body: &str) -> bool {
+    let mut rest = body.trim_start_matches('\u{feff}').trim_start();
+    while let Some(marker) = rest.strip_prefix("{{")
+        && let Some((expression, tail)) = marker.split_once("}}")
+        && expression.trim() == "cursor"
+    {
+        rest = tail.trim_start();
+    }
+    rest.is_empty()
 }
 
 fn text(root: &Path, name: &str, limit: u64) -> Result<String, String> {
@@ -130,6 +168,13 @@ fn locales(root: &Path) -> Result<LocaleTables, String> {
 /// 包含链接、超出体积上限、清单错误或资源无效时返回诊断。
 pub fn inspect(root: &Path) -> Result<Package, String> {
     let scanned = scan(root)?;
+    // Explicit checks, packing and installation validate the body. Registry scans only need metadata.
+    let mut checked = std::collections::BTreeSet::new();
+    for template in &scanned.package.manifest.templates {
+        if checked.insert(&template.path) {
+            read_template(root, &template.path)?;
+        }
+    }
     Ok(scanned.resolve_current())
 }
 
@@ -205,15 +250,9 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
     let source = text(root, authoring::MANIFEST_FILE, MANIFEST_MAX_BYTES)?;
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
-    let missing = authoring::missing_files(&source, &|p| resolve_safe_file(root, p).is_err());
-    let (parsed, problems) = authoring::analyze(&source);
-    for problem in problems
-        .into_iter()
-        .chain(missing.into_iter().map(|(_, mut p)| {
-            p.error = true;
-            p
-        }))
-    {
+    let (parsed, problems) =
+        authoring::analyze_with_files(&source, &|p| resolve_safe_file(root, p).is_err());
+    for problem in problems {
         let out = if problem.error {
             &mut errors
         } else {
@@ -235,6 +274,13 @@ pub fn scan(root: &Path) -> Result<ScannedPackage, String> {
         return Err(format!("invalid package id {}", manifest.id));
     }
     let tables = locales(root)?;
+    for template in &manifest.templates {
+        // The authoring pass has already checked the path. Do not load template bodies at startup.
+        let info = fs::symlink_metadata(root.join(&template.path)).map_err(|e| e.to_string())?;
+        if !info.is_file() || info.len() > MAX_TEMPLATE_BYTES {
+            return Err(plinth_i18n::t!("workspace-template-too-large").to_owned());
+        }
+    }
     let mut localizations = Vec::new();
     let mut dirs = std::collections::BTreeSet::new();
     for loc in &manifest.localizations {

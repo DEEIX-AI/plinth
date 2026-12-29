@@ -20,7 +20,7 @@ const BUFFER: usize = 1 << 20;
 /// 替换已有文件之前的回调，参数依次为目标文件和写好的临时文件。
 pub type BeforeReplace<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
-/// A destination check that runs immediately before publishing an atomic save.
+/// 替换、创建或原地改写文件前的目标检查。
 pub type BeforePublish<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
 
 /// 保存文件的选项。
@@ -33,14 +33,13 @@ pub struct SaveOptions<'a> {
     pub remote_version: Option<(Metadata, [u8; 32])>,
     /// 是否先写入 UTF-8 的字节序标记。
     pub bom: bool,
-    /// 是否全部内容都在内存中：为真时，改名替换不可行或会改变文件属性的情况改为原地写入；
-    /// 为假时内容引用着目标文件本身（大文件的片段），无法原地写入，这些情况返回错误。
+    /// 内容是否全部在内存中。仍需读取原文件片段时不能原地写入，否则可能覆盖尚未读取的内容。
     pub in_memory: bool,
     /// 是否在目标已存在且 `in_memory` 为真时直接原地写入：改名替换会丢失文件属性的文件系统使用。
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
-    /// Validate just before replacement, creation, or the first in-place write.
+    /// 检查失败时中止保存。远端保存时由客户端在提交前调用。
     pub before_publish: Option<BeforePublish<'a>>,
 }
 
@@ -124,8 +123,6 @@ pub(crate) fn save_local(
     let name = path
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
-    // 文件所在的目录可能已被删除（例如在文件树中删除了整个目录，而该文件的标签仍保留）：
-    // 重新创建后再保存。
     let existing = if options.create_new {
         // 不跟随同名链接，也不能退回原地写入。最终仍由 rename_no_replace 排他发布。
         match std::fs::symlink_metadata(path) {
@@ -134,6 +131,7 @@ pub(crate) fn save_local(
             Err(error) => return Err(error.into()),
         }
     } else {
+        // 删除目录后标签可能仍然打开。只有普通保存会补建目录。
         std::fs::create_dir_all(dir)?;
         match std::fs::metadata(path) {
             Ok(metadata) => Some(metadata),

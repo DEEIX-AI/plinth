@@ -353,7 +353,11 @@ impl App {
             let already_active = self.notebook_sidebar()
                 && self.editor.active().and_then(|d| d.path.as_deref()) == Some(path);
             if keep || !self.preview_on_click() {
-                if keep && self.writing_workspace() {
+                if keep
+                    && self.writing_workspace()
+                    && self.effective_tree_double_click()
+                        == plinth_config::TreeDoubleClick::StandaloneWindow
+                {
                     self.link
                         .shared
                         .request(crate::plinth::Request::OpenStandaloneFile(

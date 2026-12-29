@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:plinth:icon-theme-v1.schema.json",
+  "title": "Plinth file icon theme v1",
+  "description": "Mapping file referenced by contributes.iconThemes[].path in plugin.json. Limits enforced by plinth-plugin: up to 32 icon themes per extension, 8192 total mappings, 512 unique icon files, 256 KiB per icon, and 1024 px max PNG/SVG dimension.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "description": "URL of this schema. Plinth ignores the value.",
+      "type": "string"
+    },
+    "defaults": {
+      "description": "Fallback icon mappings shared by both light and dark appearances.",
+      "$ref": "#/$defs/iconMap"
+    },
+    "light": {
+      "description": "Appearance-specific overrides for light themes.",
+      "$ref": "#/$defs/iconMap"
+    },
+    "dark": {
+      "description": "Appearance-specific overrides for dark themes.",
+      "$ref": "#/$defs/iconMap"
+    }
+  },
+  "$defs": {
+    "iconPath": {
+      "description": "Path to a PNG or SVG icon relative to the extension folder.",
+      "type": "string",
+      "minLength": 1
+    },
+    "iconTable": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/iconPath" }
+    },
+    "iconMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fileNames": {
+          "description": "Exact filename matches (highest priority).",
+          "$ref": "#/$defs/iconTable"
+        },
+        "fileExtensions": {
+          "description": "Case-insensitive ASCII file extension matches without leading dots.",
+          "$ref": "#/$defs/iconTable"
+        },
+        "folderNames": {
+          "description": "Exact folder name matches when collapsed.",
+          "$ref": "#/$defs/iconTable"
+        },
+        "folderNamesExpanded": {
+          "description": "Exact folder name matches when expanded.",
+          "$ref": "#/$defs/iconTable"
+        },
+        "file": {
+          "description": "Default icon for unmatched files.",
+          "$ref": "#/$defs/iconPath"
+        },
+        "folder": {
+          "description": "Default icon for unmatched collapsed folders.",
+          "$ref": "#/$defs/iconPath"
+        },
+        "folderExpanded": {
+          "description": "Default icon for unmatched expanded folders.",
+          "$ref": "#/$defs/iconPath"
+        }
+      }
+    }
+  }
+}

@@ -123,6 +123,7 @@ impl App {
                 | DesktopPick::InstallTheme
                 | DesktopPick::ImportFonts
                 | DesktopPick::AddSyncFolder
+                | DesktopPick::ImportTarget(_)
                 | DesktopPick::Import(_) => (String::new(), None),
                 DesktopPick::DefaultFileLocation => {
                     (String::new(), self.default_file_location_dir())
@@ -193,6 +194,7 @@ impl App {
                 DesktopPick::AddSyncFolder
                 | DesktopPick::DefaultFileLocation
                 | DesktopPick::ImageFolder(_)
+                | DesktopPick::ImportTarget(_)
                 | DesktopPick::MoveTo(_),
             ) => Panel::Open {
                 files: false,
@@ -218,7 +220,7 @@ impl App {
                     directories: true,
                     dir: None,
                     extensions: Some(&[
-                        "zip", "docx", "docm", "xml", "md", "markdown", "html", "htm", "epub",
+                        "zip", "docx", "docm", "md", "markdown", "html", "htm", "epub",
                     ]),
                 },
             },
@@ -285,6 +287,7 @@ impl App {
             Pick::Desktop(DesktopPick::DefaultFileLocation | DesktopPick::ImageFolder(_)) => {
                 t!("settings-default-file-location-choose")
             }
+            Pick::Desktop(DesktopPick::ImportTarget(_)) => t!("import-target"),
             Pick::Desktop(DesktopPick::Import(..)) => t!("menu-import-group"),
             Pick::SaveAs(_) => t!("cmd-save-as"),
             Pick::Desktop(
@@ -365,6 +368,7 @@ impl App {
                     | DesktopPick::AddSyncFolder
                     | DesktopPick::DefaultFileLocation
                     | DesktopPick::ImageFolder(_)
+                    | DesktopPick::ImportTarget(_)
                     | DesktopPick::MoveTo(_)
                     | DesktopPick::Import(crate::app::import::ImportFormat::MarkdownFolder),
                 ) => dialog.pick_folder(),
@@ -458,6 +462,13 @@ fn open_portal_panel(
             };
             (choose, t!("settings-default-file-location-choose"))
         }
+        Pick::Desktop(DesktopPick::ImportTarget(_)) => (
+            Choose::Open {
+                directory: true,
+                dir,
+            },
+            t!("import-target"),
+        ),
         Pick::Desktop(DesktopPick::MoveTo(_)) => {
             let choose = Choose::Open {
                 directory: true,

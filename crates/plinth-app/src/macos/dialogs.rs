@@ -143,6 +143,15 @@ unsafe fn panel_path(panel: &AnyObject) -> Option<PathBuf> {
     }
 }
 
+/// 嵌入菜单项内的原生分段选择器（如右上角「⋮」中的「正文宽度：窄 / 标准 / 宽 / 全宽」）。
+#[derive(Clone, Copy)]
+pub struct MenuSegmented<'a> {
+    /// 各分段按顺序显示的短标签。
+    pub labels: &'a [&'a str],
+    /// 当前选中的分段下标（从 0 起）。
+    pub selected: usize,
+}
+
 /// 菜单中的一项。
 pub struct MenuItem<'a> {
     /// 标题。
@@ -172,6 +181,9 @@ pub struct MenuItem<'a> {
     pub alternate: bool,
     /// 菜单项的 `tag`，选中时传给 [`super::on_menu_command`] 注册的回调。
     pub tag: isize,
+    /// 嵌入该行的原生分段控件；设置后以自定义 `NSView` 承载标题与 `NSSegmentedControl`，
+    /// 点击分段实时回调而不关闭菜单。
+    pub segmented: Option<MenuSegmented<'a>>,
     /// 子菜单；不为空时该项本身不是命令，鼠标移上去时展开子菜单。
     pub submenu: Vec<Option<MenuItem<'a>>>,
 }
@@ -218,17 +230,239 @@ pub(super) fn flip_popup_y(at_y: f64, menu_height: f64, space_below: f64, space_
     }
 }
 
+/// 菜单内分段控件的动作名，添加在 `winit` 的应用委托上。
+const MENU_SEGMENT_ACTION: &CStr = c"plinthMenuSegmentChanged:";
+/// 嵌入分段控件的菜单行默认高度（AppKit 点）。
+const SEGMENT_ROW_HEIGHT: f64 = 28.0;
+/// 嵌入分段控件的菜单行左右内边距（AppKit 点）。
+const SEGMENT_HORIZONTAL_INSET: f64 = 14.0;
+/// 标题与分段控件之间的最小间距（AppKit 点）。
+const SEGMENT_LABEL_GAP: f64 = 12.0;
+/// `NSViewMinXMargin`：菜单变宽时保持分段控件贴齐右侧。
+const NS_VIEW_MIN_X_MARGIN: usize = 1;
+/// `NSViewWidthSizable`：自定义菜单行容器跟随菜单宽度同步拉宽。
+const NS_VIEW_WIDTH_SIZABLE: usize = 2;
+/// `NSControlSizeSmall`。
+const NS_CONTROL_SIZE_SMALL: usize = 1;
+/// `NSSegmentSwitchTrackingSelectOne`。
+const NS_SEGMENT_TRACKING_SELECT_ONE: usize = 0;
+/// `NSSegmentStyleAutomatic`。
+const NS_SEGMENT_STYLE_AUTOMATIC: isize = 0;
+
+type ErasedSegmentFn = *mut (dyn FnMut(usize) + 'static);
+
+thread_local! {
+    /// 当前正在模态跟踪的系统菜单所绑定的分段控件回调；只在主线程上设置和调用。
+    static SEGMENT_ACTION: std::cell::Cell<Option<ErasedSegmentFn>> =
+        const { std::cell::Cell::new(None) };
+}
+
+struct SegmentGuard {
+    prev: Option<ErasedSegmentFn>,
+}
+
+impl Drop for SegmentGuard {
+    fn drop(&mut self) {
+        SEGMENT_ACTION.with(|slot| slot.set(self.prev));
+    }
+}
+
+/// 实现 `- (void)plinthMenuSegmentChanged:(NSSegmentedControl *)sender`：
+/// 在系统菜单保持打开期间实时把新选中的分段下标回调给当前弹出菜单。
+extern "C-unwind" fn menu_segment_changed(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    sender: *mut AnyObject,
+) {
+    // SAFETY: 发送者是 `segmented_menu_view` 创建的 `NSSegmentedControl`，在回调期间由 AppKit 持有；
+    // 先判空再读取公开只读属性 `selectedSegment`。
+    let selected: Option<usize> = unsafe {
+        sender.as_ref().and_then(|control| {
+            let idx: isize = msg_send![control, selectedSegment];
+            usize::try_from(idx).ok()
+        })
+    };
+    let Some(index) = selected else {
+        return;
+    };
+    let Some(ptr) = SEGMENT_ACTION.with(|slot| slot.take()) else {
+        return;
+    };
+    let _restore = SegmentGuard { prev: Some(ptr) };
+    // SAFETY: `SEGMENT_ACTION` 由 `popup_menu` 中的 `SegmentGuard` 保护，回调返回或展开前必然清除；
+    // 取出时已清空槽位并在 `_restore` 析构时放回，避免重入产生可变引用别名。
+    unsafe {
+        (*ptr)(index);
+    }
+}
+
+/// 构建承载标题与原生 `NSSegmentedControl` 的自定义菜单项视图。
+///
+/// # Safety
+///
+/// `target` 必须是有效的应用委托，并在主线程上调用。
+unsafe fn segmented_menu_view(
+    title: &str,
+    spec: MenuSegmented<'_>,
+    enabled: bool,
+    target: &AnyObject,
+    font: Option<&AnyObject>,
+) -> Option<Retained<AnyObject>> {
+    if spec.labels.is_empty() {
+        return None;
+    }
+    let title_ns = ns_string(title)?;
+    let label_strings: Vec<_> = spec
+        .labels
+        .iter()
+        .map(|s| ns_string(s))
+        .collect::<Option<Vec<_>>>()?;
+    let label_ptrs: Vec<*const AnyObject> = label_strings
+        .iter()
+        .map(|s| (&**s) as *const AnyObject)
+        .collect();
+
+    // SAFETY: NSArray、NSTextField、NSColor、NSSegmentedControl、NSView 均为 AppKit/Foundation
+    // 公开 API，在主线程调用。所有返回值均判空；类方法返回的自动释放对象经 `Retained::retain`
+    // 持有，`alloc`+`initWithFrame:` 返回的 +1 对象由 `Retained::from_raw` 接管。
+    unsafe {
+        let labels_array: *mut AnyObject = msg_send![
+            class!(NSArray),
+            arrayWithObjects: label_ptrs.as_ptr(),
+            count: label_ptrs.len()
+        ];
+        if labels_array.is_null() {
+            return None;
+        }
+
+        let label: *mut AnyObject = msg_send![class!(NSTextField), labelWithString: &*title_ns];
+        let label = Retained::retain(label)?;
+        if let Some(font) = font {
+            let () = msg_send![&*label, setFont: font];
+        }
+        let color: *mut AnyObject = if enabled {
+            msg_send![class!(NSColor), labelColor]
+        } else {
+            msg_send![class!(NSColor), disabledControlTextColor]
+        };
+        if let Some(color) = color.as_ref() {
+            let () = msg_send![&*label, setTextColor: color];
+        }
+        let () = msg_send![&*label, sizeToFit];
+        let label_frame: CGRect = msg_send![&*label, frame];
+
+        let seg: *mut AnyObject = msg_send![
+            class!(NSSegmentedControl),
+            segmentedControlWithLabels: labels_array,
+            trackingMode: NS_SEGMENT_TRACKING_SELECT_ONE,
+            target: target,
+            action: Sel::register(MENU_SEGMENT_ACTION)
+        ];
+        let seg = Retained::retain(seg)?;
+        let () = msg_send![&*seg, setSegmentStyle: NS_SEGMENT_STYLE_AUTOMATIC];
+        let () = msg_send![&*seg, setControlSize: NS_CONTROL_SIZE_SMALL];
+        let () = msg_send![&*seg, setEnabled: enabled];
+        if spec.selected < spec.labels.len()
+            && let Ok(idx) = isize::try_from(spec.selected)
+        {
+            let () = msg_send![&*seg, setSelectedSegment: idx];
+        }
+        let () = msg_send![&*seg, sizeToFit];
+        let seg_frame: CGRect = msg_send![&*seg, frame];
+
+        let row_h = SEGMENT_ROW_HEIGHT.max(seg_frame.size.height + 6.0);
+        let total_w = (SEGMENT_HORIZONTAL_INSET
+            + label_frame.size.width
+            + SEGMENT_LABEL_GAP
+            + seg_frame.size.width
+            + SEGMENT_HORIZONTAL_INSET)
+            .ceil();
+        let label_y = ((row_h - label_frame.size.height) * 0.5).round();
+        let seg_y = ((row_h - seg_frame.size.height) * 0.5).round();
+        let seg_x = total_w - SEGMENT_HORIZONTAL_INSET - seg_frame.size.width;
+
+        let () = msg_send![
+            &*label,
+            setFrame: CGRect::new(
+                CGPoint::new(SEGMENT_HORIZONTAL_INSET, label_y),
+                label_frame.size
+            )
+        ];
+        let () = msg_send![
+            &*seg,
+            setFrame: CGRect::new(CGPoint::new(seg_x, seg_y), seg_frame.size)
+        ];
+        let () = msg_send![&*seg, setAutoresizingMask: NS_VIEW_MIN_X_MARGIN];
+
+        let view: *mut AnyObject = msg_send![class!(NSView), alloc];
+        let view: *mut AnyObject = msg_send![
+            view,
+            initWithFrame: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(total_w, row_h))
+        ];
+        let view = Retained::from_raw(view)?;
+        let () = msg_send![&*view, setAutoresizingMask: NS_VIEW_WIDTH_SIZABLE];
+        let () = msg_send![&*view, addSubview: &*label];
+        let () = msg_send![&*view, addSubview: &*seg];
+        Some(view)
+    }
+}
+
+/// 将宽度小于最终菜单宽度的自定义 `NSMenuItem.view` 同步拉宽至 `width`，确保右对齐子控件
+/// 始终贴齐菜单右边缘。
+///
+/// # Safety
+///
+/// `menu` 必须指向有效的 `NSMenu`，并在主线程上调用。
+unsafe fn stretch_custom_menu_views(menu: &AnyObject, width: f64) {
+    // SAFETY: 由调用方保证 `menu` 为有效 `NSMenu` 且在主线程调用；`numberOfItems`、`itemAtIndex:`、
+    // `view`、`frame` 与 `setFrameSize:` 均为 AppKit 公开 API，返回值判空后再解引用。
+    unsafe {
+        let count: isize = msg_send![menu, numberOfItems];
+        for i in 0..count {
+            let item: *mut AnyObject = msg_send![menu, itemAtIndex: i];
+            let Some(item) = item.as_ref() else {
+                continue;
+            };
+            let view: *mut AnyObject = msg_send![item, view];
+            let Some(view) = view.as_ref() else {
+                continue;
+            };
+            let frame: CGRect = msg_send![view, frame];
+            if frame.size.width < width {
+                let () = msg_send![view, setFrameSize: CGSize::new(width, frame.size.height)];
+            }
+        }
+    }
+}
+
 /// 在窗口上按 `place` 弹出系统菜单，`items` 中的 `None` 表示分隔线。
 ///
-/// 菜单关闭后才返回，选中的项通过 [`super::on_menu_command`] 注册的回调送出；返回是否选中了菜单项。
+/// 菜单关闭后才返回，选中的项通过 [`super::on_menu_command`] 注册的回调送出；菜单内的分段控件
+/// 变动时在菜单保持打开期间实时调用 `on_segment`。返回是否选中了菜单项。
 /// 可以在 `winit` 的事件回调中调用（菜单跟踪期间它把事件排队，回调返回后再派发）。
-pub fn popup_menu(window: &Window, items: &[Option<MenuItem<'_>>], place: MenuPlace) -> bool {
-    let Some(target) = AnyClass::get(DELEGATE).and_then(|_| app_delegate()) else {
+pub fn popup_menu(
+    window: &Window,
+    items: &[Option<MenuItem<'_>>],
+    place: MenuPlace,
+    mut on_segment: impl FnMut(usize),
+) -> bool {
+    let Some(delegate_cls) = AnyClass::get(DELEGATE) else {
+        return false;
+    };
+    super::app_menu::add_method(delegate_cls, MENU_SEGMENT_ACTION, menu_segment_changed);
+    let Some(target) = app_delegate() else {
         return false;
     };
     let Some(menu) = new_menu() else {
         return false;
     };
+    let raw_cb: *mut (dyn FnMut(usize) + '_) = &mut on_segment;
+    // SAFETY: `raw_cb` 仅在下方 `SegmentGuard` 存活期间存入当前线程槽位；守卫在 `popup_menu`
+    // 返回或 unwind 前必然恢复旧值，因此槽位中指针不会悬空超过 `on_segment` 的借用期。
+    let erased_cb: ErasedSegmentFn =
+        unsafe { std::mem::transmute::<*mut (dyn FnMut(usize) + '_), ErasedSegmentFn>(raw_cb) };
+    let prev = SEGMENT_ACTION.with(|slot| slot.replace(Some(erased_cb)));
+    let _guard = SegmentGuard { prev };
     // SAFETY: `menu` 是刚创建的有效 NSMenu，`fill_menu` 返回的打勾项由它持有；调用方在主线程
     // 上调用（winit 只在主线程派发事件）。
     unsafe {
@@ -237,6 +471,7 @@ pub fn popup_menu(window: &Window, items: &[Option<MenuItem<'_>>], place: MenuPl
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
         let size: CGSize = msg_send![&*menu, size];
+        stretch_custom_menu_views(&menu, size.width);
         if place.right_aligned {
             at.0 -= size.width;
         }
@@ -295,6 +530,23 @@ unsafe fn fill_menu(
                     .flatten()
                     .any(|item| item.sf_symbol.is_some());
             for item in section.iter().flatten() {
+                if let Some(seg_spec) = item.segmented {
+                    let Some(entry) = menu_item(item.title, None, "") else {
+                        continue;
+                    };
+                    if let Some(view) = segmented_menu_view(
+                        item.title,
+                        seg_spec,
+                        item.enabled,
+                        target,
+                        menu_font.as_deref(),
+                    ) {
+                        let () = msg_send![&*entry, setView: &*view];
+                    }
+                    let () = msg_send![&*entry, setEnabled: item.enabled];
+                    let () = msg_send![menu, addItem: &*entry];
+                    continue;
+                }
                 let parent = !item.submenu.is_empty();
                 let detail = item.detail.filter(|_| !parent && item.subtitle.is_none());
                 let title = match item.subtitle {

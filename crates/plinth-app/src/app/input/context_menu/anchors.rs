@@ -57,10 +57,11 @@ pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon
         MenuCommand::SplitRight | MenuCommand::TreeOpenSplitRight => {
             Some(MenuAnchorIcon::SplitRight)
         }
-        MenuCommand::SplitDown => Some(MenuAnchorIcon::SplitDown),
+        MenuCommand::SplitDown | MenuCommand::TreeOpenSplitDown => Some(MenuAnchorIcon::SplitDown),
         MenuCommand::AddBookmark => Some(MenuAnchorIcon::Bookmark),
         MenuCommand::CopyLinkAddress | MenuCommand::TreeCopyNoteLink => Some(MenuAnchorIcon::Link),
         MenuCommand::TreePinNote(_) | MenuCommand::PinTab(_) => Some(MenuAnchorIcon::Pin),
+        MenuCommand::Rename => Some(MenuAnchorIcon::Rename),
         MenuCommand::OpenImage => Some(MenuAnchorIcon::Image),
         MenuCommand::Table("sort-asc") | MenuCommand::BaseSortAsc => Some(MenuAnchorIcon::SortAsc),
         MenuCommand::Table("sort-desc") | MenuCommand::BaseSortDesc => {

@@ -220,3 +220,34 @@ fn double_clicking_empty_writing_sidebar_creates_file_in_root() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn polish_active_file_has_a_distinct_tree_focus_ring() {
+    let dir = sample_folder("active-focus");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "# Note").unwrap();
+    let mut app = app_with(&path, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_animations = Some(false);
+    paint(&mut app);
+    let row = row_of(&app, "note.md");
+    app.editor.workspace.as_mut().unwrap().select(Some(row));
+    let sample = |app: &mut App, focus| {
+        app.focus = focus;
+        paint(app);
+        let (_, y) = tree_row_center(app, row);
+        let renderer = app.frame.renderer.as_ref().unwrap();
+        let scale = renderer.scale_factor();
+        let image = renderer.image().unwrap();
+        let x = ((app.layout.tree.right() - 28.) * scale) as usize;
+        ((y - app.tree_row_height() / 2.).max(0.) as usize
+            ..(y + app.tree_row_height() / 2.) as usize + 1)
+            .map(|i| image.pixels[(i as f32 * scale) as usize * image.width as usize + x])
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(
+        sample(&mut app, Focus::Tree),
+        sample(&mut app, Focus::Editor)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

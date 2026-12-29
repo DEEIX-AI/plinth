@@ -944,6 +944,12 @@ impl App {
         use Action::*;
         match action {
             ToggleSidebar => self.toggle_sidebar(),
+            ToggleRightSidebar => self.toggle_right_sidebar(),
+            LayoutPresetMinimal => self.apply_layout_preset(plinth_config::LayoutPreset::Minimal),
+            LayoutPresetDocument => self.apply_layout_preset(plinth_config::LayoutPreset::Document),
+            LayoutPresetWorkbench => {
+                self.apply_layout_preset(plinth_config::LayoutPreset::Workbench)
+            }
             ToggleHiddenFiles => self.settings_toggle(crate::layout::Setting::ShowHiddenFiles),
             FocusSidebar => self.focus_sidebar(),
             ShowFiles => self.show_files(),

@@ -17,17 +17,25 @@ const displayNames = { nsis: "exe", portable: "zip" };
 async function checkWebsiteDownloads(tag, assets, request) {
   const downloads = assets.filter(asset => !asset.feed);
   let redirects = 0;
+  let challenged = 0;
   await forAssets(downloads, async asset => {
     const query = asset.name === CHECKSUMS_FILE ? "" : "?src=site";
     const url = `${MIRROR_BASE}/${tag}/${asset.name}${query}`;
     const response = await request(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    if (githubFallback(response, asset.url)) {
+    if (response.status === 403 && response.headers.get("cf-mitigated") === "challenge") {
+      const origin = await request(asset.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) });
+      if (origin.status !== 200 || origin.headers.get("content-length") !== String(asset.size)) {
+        throw new Error(`Unexpected GitHub download response for ${asset.name} (HTTP ${origin.status})`);
+      }
+      challenged++;
+    } else if (githubFallback(response, asset.url)) {
       redirects++;
     } else if (response.status !== 200 || response.headers.get("content-length") !== String(asset.size)) {
       throw new Error(`Unexpected website download response for ${asset.name} (HTTP ${response.status})`);
     }
   });
-  console.log(`Website ${tag}: ${downloads.length} routes checked, ${redirects} GitHub redirects`);
+  if (challenged) console.warn(`::warning::${challenged} download routes challenged. GitHub sizes verified, public mirror verification pending.`);
+  console.log(`Website ${tag}: ${downloads.length - challenged} routes checked, ${redirects} GitHub redirects`);
 }
 
 // Run from the trusted workflow checkout, both before building and before staging.

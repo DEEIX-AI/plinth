@@ -2,7 +2,7 @@
 
 use super::rank::{Candidate, Source};
 use super::{App, QuickHit, QuickRow, Recent, Setting, searchable};
-use super::{SearchField, SearchGroup, names};
+use super::{SearchField, names};
 use crate::app::input::palette::{action_rank, palette};
 use plinth_editor::{MatchKind, MatchRank, QuickQuery};
 use std::collections::HashSet;
@@ -14,7 +14,7 @@ thread_local! {
 }
 
 pub(super) struct Search {
-    query: QuickQuery,
+    pub(super) query: QuickQuery,
     pub(super) names: Option<names::Names>,
     with_path: bool,
     path: Option<String>,
@@ -23,8 +23,11 @@ pub(super) struct Search {
 
 impl Search {
     pub fn new(text: &str) -> Self {
+        Self::with_query(text, QuickQuery::new(text))
+    }
+
+    pub(super) fn with_query(text: &str, query: QuickQuery) -> Self {
         let path = text.contains(['/', '\\']).then(|| normalized_path(text));
-        let query = QuickQuery::new(text);
         Self {
             with_path: path.is_some() || text.contains(char::is_whitespace),
             include_actions: path.is_none() && text.chars().nth(1).is_some(),
@@ -34,15 +37,6 @@ impl Search {
             query,
             path,
         }
-    }
-
-    pub fn candidates(&mut self, app: &mut App) -> Vec<Candidate> {
-        let mut ranked = Vec::new();
-        if app.editor.root().is_some() && app.overlays.picker.search_field != SearchField::Body {
-            self.workspace_files(app, &mut ranked);
-        }
-        self.add_other(app, &mut ranked);
-        ranked
     }
 
     pub(super) fn add_other(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
@@ -83,40 +77,6 @@ impl Search {
                 .filter_map(|path| p.index.position_of(path))
                 .collect()
         }
-    }
-
-    fn workspace_files(&mut self, app: &mut App, ranked: &mut Vec<Candidate>) {
-        #[cfg(test)]
-        FILE_PASSES.set(FILE_PASSES.get() + 1);
-        let recent = Self::recent_indices(app);
-        let grouped = app.product_search_shows_filters();
-        let p = &mut app.overlays.picker;
-        let scope_folder = match &p.search_scope {
-            super::SearchScope::Folder(dir) => Some(dir.clone()),
-            _ => None,
-        };
-        let (mut hits, attachments) = p.index.ranked_partitions(
-            &self.query,
-            p.search_field == SearchField::Name,
-            scope_folder.as_deref(),
-            &recent,
-            |file| grouped && SearchGroup::file(file.name) == SearchGroup::Attachments,
-        );
-        if p.search_type == Some(SearchGroup::Attachments) {
-            hits.clear();
-        }
-        if p.search_type != Some(SearchGroup::Documents) {
-            hits.extend(attachments);
-        }
-        if p.modified_filter.is_some() {
-            hits.retain(|&(_, i)| p.file_matches_modified(i));
-        }
-        ranked.extend(hits.into_iter().map(|(rank, i)| Candidate {
-            hit: QuickHit::File(i),
-            rank,
-            source: Source::File,
-            recency: recent.iter().position(|&id| id == i).unwrap_or(usize::MAX),
-        }));
     }
 
     pub fn label(&mut self, text: &str) -> super::dialog::BodySnippet {
@@ -188,7 +148,7 @@ impl Search {
     }
 
     fn actions(&mut self, app: &App, ranked: &mut Vec<Candidate>) {
-        for setting in Setting::all(app.settings_modules()) {
+        for setting in Setting::searchable(app.settings_modules()) {
             #[cfg(feature = "experimental-modules")]
             if setting.is_sync_form_input() {
                 continue;

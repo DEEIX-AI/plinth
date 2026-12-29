@@ -22,6 +22,77 @@ pub use locales::{
 };
 pub use platforms::{Platform, Platforms};
 
+const MAX_TEMPLATES: usize = 256;
+/// Maximum number of action groups a panel may declare.
+pub const MAX_PANEL_GROUPS: usize = 32;
+const MAX_TITLE: usize = 80;
+const MAX_PANEL_DESCRIPTION: usize = 240;
+
+/// An insertion command backed by one Markdown file in the extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+    /// Stable ID scoped to this extension.
+    pub id: String,
+    /// Localizable label shown in the command palette.
+    pub title: String,
+    /// Markdown file relative to the package root.
+    pub path: PathBuf,
+}
+
+/// A named group of template actions inside a native sidebar panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelGroup {
+    /// Localizable group header.
+    pub title: String,
+    /// Optional whitelisted built-in Plinth UI icon slug.
+    pub icon: Option<String>,
+    /// Local template IDs in display order.
+    pub actions: Vec<String>,
+}
+
+/// A native sidebar panel backed by this extension's insertion commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    /// Stable panel ID scoped to this extension.
+    pub id: String,
+    /// Localizable header.
+    pub title: String,
+    /// Optional, localizable plain text.
+    pub description: String,
+    /// Local template IDs in display order.
+    pub actions: Vec<String>,
+    /// Optional named groups organizing this panel's template actions.
+    pub groups: Vec<PanelGroup>,
+}
+
+impl Panel {
+    /// 返回未归入任何分组的顶层模板 ID，保持声明顺序。
+    pub fn ungrouped_actions(&self) -> Vec<&str> {
+        if self.groups.is_empty() {
+            return self.actions.iter().map(String::as_str).collect();
+        }
+        let grouped: BTreeSet<&str> = self
+            .groups
+            .iter()
+            .flat_map(|g| g.actions.iter().map(String::as_str))
+            .collect();
+        self.actions
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !grouped.contains(id))
+            .collect()
+    }
+
+    /// 返回面板实际渲染与磁盘复核共用的有序模板 ID（先未分组，后各分组）。
+    pub fn effective_actions(&self) -> Vec<&str> {
+        let mut out = self.ungrouped_actions();
+        for group in &self.groups {
+            out.extend(group.actions.iter().map(String::as_str));
+        }
+        out
+    }
+}
+
 /// 文件图标主题。资源清单相对于包根目录，标识仅在当前包内唯一。
 #[derive(Debug, Clone)]
 pub struct IconTheme {
@@ -63,6 +134,10 @@ pub struct Plugin {
     pub style_overlays: Vec<PathBuf>,
     /// Plinth 文件图标主题。
     pub icon_themes: Vec<IconTheme>,
+    /// Markdown 模板及对应的插入命令。
+    pub templates: Vec<Template>,
+    /// 原生右侧栏面板及其引用的包内模板。
+    pub panels: Vec<Panel>,
     /// Plinth 界面语言包。
     pub localizations: Vec<Localization>,
     /// 被忽略的清单项及其原因。
@@ -76,28 +151,30 @@ impl Plugin {
     ///
     /// 清单不是有效的 JSONC 对象，或标识、名称、版本、`platforms`、`permissions` 等字段不合法时返回原因。
     pub fn parse(text: &str) -> Result<Self, String> {
-        Self::parse_located(text)
-            .map(|(plugin, _, _)| plugin)
+        Self::parse_document(text)
+            .and_then(|root| Self::parse_located(&root, authoring::tree::parse(text).as_ref()))
+            .map(|(plugin, _)| plugin)
             .map_err(|found| found.message)
     }
 
-    /// 解析清单，同时返回带有每个问题在清单中位置的记录。
-    ///
-    /// # Errors
-    ///
-    /// 清单整体无效时返回该问题。
-    pub(crate) fn parse_located(text: &str) -> Result<(Self, Report, Json), Found> {
-        let root = match Json::parse_jsonc_detailed(text) {
-            Ok((root, _)) => root,
-            Err(error) => {
+    fn parse_document(text: &str) -> Result<Json, Found> {
+        Json::parse_jsonc_detailed(text)
+            .map(|(root, _)| root)
+            .map_err(|error| {
                 let reason = Reason::Syntax(error.kind.text().to_owned(), error.line, error.column);
-                return Err(Found::at_offset(reason, error.offset));
-            }
-        };
+                Found::at_offset(reason, error.offset)
+            })
+    }
+
+    /// 按 JSONC 语义读取清单，使用保留位置的语法树识别被覆盖的键。
+    fn parse_located(
+        root: &Json,
+        tree: Option<&authoring::tree::Node>,
+    ) -> Result<(Self, Report), Found> {
         let mut report = Report::default();
-        let mut plugin = Self::from_json(&root, &mut report)?;
-        for (steps, offset) in authoring::duplicate_keys(text) {
-            report.duplicate_key(&root, steps, offset);
+        let mut plugin = Self::from_json(root, &mut report)?;
+        for (steps, offset) in authoring::duplicate_keys(tree) {
+            report.duplicate_key(root, steps, offset);
         }
         plugin.problems = report
             .found
@@ -116,7 +193,7 @@ impl Plugin {
                 ),
             })
             .collect();
-        Ok((plugin, report, root))
+        Ok((plugin, report))
     }
 
     fn from_json(root: &Json, report: &mut Report) -> Result<Self, Found> {
@@ -168,6 +245,8 @@ impl Plugin {
             themes: Vec::new(),
             style_overlays: Vec::new(),
             icon_themes: Vec::new(),
+            templates: Vec::new(),
+            panels: Vec::new(),
             localizations: Vec::new(),
             problems: Vec::new(),
         };
@@ -203,6 +282,8 @@ impl Plugin {
             }
             Ok(IconTheme { id, label, path })
         });
+        self.templates = templates(contributes, report);
+        self.panels = panels(contributes, &self.templates, report);
         let mut locales_seen = BTreeSet::new();
         self.localizations = items(contributes, "localizations", report, |item, notes| {
             notes.extend(unknown_keys(item, &["locale", "name", "dir"]));
@@ -233,6 +314,190 @@ impl Plugin {
     pub fn apply_locale_tag(&mut self, locales: &LocaleTables, tag: &str) {
         locales::apply(self, locales, tag);
     }
+}
+
+fn templates(contributes: &Json, report: &mut Report) -> Vec<Template> {
+    if let Some(entries) = contributes.get("templates").and_then(Json::as_array)
+        && !(1..=MAX_TEMPLATES).contains(&entries.len())
+    {
+        let issue = Issue::from(Reason::TemplateCount).at("templates");
+        report.top(issue.at("contributes"), true);
+        return Vec::new();
+    }
+    let mut ids = BTreeSet::new();
+    items(contributes, "templates", report, |item, _| {
+        if let Some(issue) = unknown_keys(item, &["id", "title", "path"])
+            .into_iter()
+            .next()
+        {
+            return Err(issue);
+        }
+        let id = local_id(item)?;
+        let title = text_field(item, "title")?;
+        if !valid_label(&title, MAX_TITLE) {
+            return Err(Issue::from(Reason::TemplateTitle).at("title"));
+        }
+        let raw = text_field(item, "path")?;
+        let path = template_path(&raw)
+            .ok_or_else(|| Issue::from(Reason::TemplatePath).at("path"))?
+            .to_owned();
+        if !ids.insert(id.clone()) {
+            return Err(Issue::from(Reason::Duplicate(id)).at("id"));
+        }
+        Ok(Template { id, title, path })
+    })
+}
+
+fn panels(contributes: &Json, templates: &[Template], report: &mut Report) -> Vec<Panel> {
+    if let Some(entries) = contributes.get("panels").and_then(Json::as_array)
+        && entries.len() != 1
+    {
+        let issue = Issue::from(Reason::PanelCount).at("panels");
+        report.top(issue.at("contributes"), true);
+        return Vec::new();
+    }
+    items(contributes, "panels", report, |item, _| {
+        if let Some(issue) =
+            unknown_keys(item, &["id", "title", "description", "actions", "groups"])
+                .into_iter()
+                .next()
+        {
+            return Err(issue);
+        }
+        let id = local_id(item)?;
+        let title = text_field(item, "title")?;
+        if !valid_label(&title, MAX_TITLE) {
+            return Err(Issue::from(Reason::PanelTitle).at("title"));
+        }
+        let description = optional_string(item, "description")?;
+        if !valid_label(&description, MAX_PANEL_DESCRIPTION) {
+            return Err(Issue::from(Reason::PanelDescription).at("description"));
+        }
+        let has_actions = item.get("actions").is_some();
+        let has_groups = item.get("groups").is_some();
+        if !has_actions && !has_groups {
+            return Err(Issue::from(Reason::PanelActions).at("actions"));
+        }
+        let groups = if has_groups {
+            panel_groups(item, templates).map_err(|issue| issue.at("groups"))?
+        } else {
+            Vec::new()
+        };
+        let actions = if has_actions {
+            panel_actions(item, templates).map_err(|issue| issue.at("actions"))?
+        } else {
+            groups
+                .iter()
+                .flat_map(|g| g.actions.iter().cloned())
+                .collect()
+        };
+        let panel = Panel {
+            id,
+            title,
+            description,
+            actions,
+            groups,
+        };
+        if panel.effective_actions().len() > MAX_TEMPLATES {
+            return Err(Issue::from(Reason::PanelActions).at("actions"));
+        }
+        Ok(panel)
+    })
+}
+
+fn panel_groups(item: &Json, templates: &[Template]) -> Result<Vec<PanelGroup>, Issue> {
+    let entries = item
+        .get("groups")
+        .and_then(Json::as_array)
+        .filter(|items| (1..=MAX_PANEL_GROUPS).contains(&items.len()))
+        .ok_or(Reason::PanelGroupCount)?;
+    let mut seen_across = BTreeSet::new();
+    let mut groups = Vec::with_capacity(entries.len());
+    for (g_idx, entry) in entries.iter().enumerate() {
+        if entry.as_object().is_none() {
+            return Err(Issue::from(Reason::Type(Expected::Object)).index(g_idx));
+        }
+        if let Some(issue) = unknown_keys(entry, &["title", "icon", "actions"])
+            .into_iter()
+            .next()
+        {
+            return Err(issue.index(g_idx));
+        }
+        let title = text_field(entry, "title").map_err(|issue| issue.index(g_idx))?;
+        if !valid_label(&title, MAX_TITLE) {
+            return Err(Issue::from(Reason::PanelGroupTitle)
+                .at("title")
+                .index(g_idx));
+        }
+        let icon = match entry.get("icon") {
+            None => None,
+            Some(value) => {
+                let raw = issue::string(value).map_err(|issue| issue.at("icon").index(g_idx))?;
+                if !keys::PANEL_GROUP_ICONS.contains(&raw.as_str()) {
+                    return Err(Issue::from(Reason::NotOneOf(raw, keys::PANEL_GROUP_ICONS))
+                        .at("icon")
+                        .index(g_idx));
+                }
+                Some(raw)
+            }
+        };
+        let actions =
+            panel_actions(entry, templates).map_err(|issue| issue.at("actions").index(g_idx))?;
+        for (a_idx, id) in actions.iter().enumerate() {
+            if !seen_across.insert(id.clone()) {
+                return Err(Issue::from(Reason::Duplicate(id.clone()))
+                    .index(a_idx)
+                    .at("actions")
+                    .index(g_idx));
+            }
+        }
+        groups.push(PanelGroup {
+            title,
+            icon,
+            actions,
+        });
+    }
+    Ok(groups)
+}
+
+fn panel_actions(item: &Json, templates: &[Template]) -> Result<Vec<String>, Issue> {
+    let values = item
+        .get("actions")
+        .and_then(Json::as_array)
+        .filter(|items| (1..=MAX_TEMPLATES).contains(&items.len()))
+        .ok_or(Reason::PanelActions)?;
+    let mut seen = BTreeSet::new();
+    let mut actions = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        let Some(id) = value.as_str() else {
+            return Err(Issue::from(Reason::Type(Expected::Text)).index(index));
+        };
+        // Only template IDs already validated in this package can become actions.
+        if !templates.iter().any(|template| template.id == id) {
+            return Err(Issue::from(Reason::PanelTemplate(id.to_owned())).index(index));
+        }
+        if !seen.insert(id) {
+            return Err(Issue::from(Reason::Duplicate(id.to_owned())).index(index));
+        }
+        actions.push(id.to_owned());
+    }
+    Ok(actions)
+}
+
+fn valid_label(text: &str, limit: usize) -> bool {
+    text.chars().count() <= limit
+        && !text.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+/// A packable Markdown path, checked both at registration and at command invocation.
+pub fn template_path(text: &str) -> Option<&Path> {
+    let path = relative_path(text)?;
+    let extension = path.extension()?.to_str()?;
+    (!text.split('/').any(|part| part.starts_with('.'))
+        && (extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown")))
+    .then_some(path)
 }
 
 /// 返回清单文字顶层 `version` 字段中的有效版本，清单无效或没有有效版本时为 `None`。

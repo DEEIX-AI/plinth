@@ -314,6 +314,8 @@ impl App {
         self.clear_parent_tree();
         self.panels.sidebar.visible = false;
         self.panels.sidebar.view = SidebarView::Files;
+        self.panels.right_sidebar.visible = false;
+        self.panels.right_sidebar.peek = false;
     }
 
     /// 独立文档窗口被用作普通窗口时，恢复工作区的布局偏好。
@@ -372,6 +374,7 @@ impl App {
 
     /// 在窄窗阈值下打开浮动侧栏 Sheet。
     pub(in crate::app) fn open_sidebar_sheet(&mut self) {
+        self.panels.right_sidebar.peek = false;
         self.panels.sidebar.peek = true;
         self.show_parent_tree();
         self.relayout();
@@ -457,6 +460,9 @@ impl App {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.view = SidebarView::Files;
             self.panels.sidebar.motion = None;
+            self.panels.right_sidebar.visible = false;
+            self.panels.right_sidebar.peek = false;
+            self.panels.right_sidebar.motion = None;
             return;
         }
         let session = self
@@ -471,6 +477,9 @@ impl App {
             self.panels.sidebar.visible = false;
             self.panels.sidebar.motion = None;
         }
+        self.panels.right_sidebar.visible =
+            !self.is_start_home() && session.is_some_and(|session| session.right_sidebar_open);
+        self.panels.right_sidebar.motion = None;
         if self.editor.workspace.is_none()
             && !self.is_start_home()
             && let Some(open) = self.state.draft_sidebar_open
@@ -487,7 +496,7 @@ impl App {
         }
     }
 
-    /// 焦点是否在侧栏里（文件树、搜索面板或提交视图）。
+    /// 焦点是否在文件树或侧栏搜索面板中。
     pub(in crate::app) fn focus_in_sidebar(&self) -> bool {
         matches!(
             self.focus,
@@ -614,7 +623,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 让文件树、提交视图的改动列表和历史提交的文件列表按设置合并或逐级显示连续的单子目录。
+    /// 按设置合并或逐级显示文件树中连续的单子目录。
     pub(in crate::app) fn apply_compact_folders(&mut self) {
         let compact = self.config.compact_folders != Some(false);
         if let Some(ws) = self.sidebar_tree_mut() {

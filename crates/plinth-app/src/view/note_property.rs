@@ -29,7 +29,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let (input, anchor, choices, calendar, kind) = (
         popup.input,
         popup.anchor,
-        popup.choices(),
+        popup.show_choices(),
         popup.calendar(),
         popup.kind(),
     );

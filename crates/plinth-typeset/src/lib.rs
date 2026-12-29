@@ -759,8 +759,21 @@ pub struct Span {
 }
 
 impl Span {
-    /// Scales span metrics and glyph advances by `factor`, preserving 1-em shaped runs.
+    /// Scale line metrics, advances and cached glyph positions in logical pixels.
     pub fn scaled(&self, factor: f32) -> Span {
+        if factor == 1.0 {
+            return self.clone();
+        }
+        // The painter reads offsets directly, without reconstructing them from advances.
+        // Keep the original run intact for the next zoom level.
+        let shaped = self.shaped.as_ref().map(|run| {
+            let mut scaled = (**run).clone();
+            for glyph in &mut scaled.glyphs {
+                glyph.x *= factor;
+                glyph.y *= factor;
+            }
+            Arc::new(scaled)
+        });
         Span {
             line: TextLine {
                 above: self.line.above * factor,
@@ -780,7 +793,7 @@ impl Span {
             preedit: self.preedit,
             source: self.source,
             jumps: self.jumps.clone(),
-            shaped: self.shaped.clone(),
+            shaped,
         }
     }
 

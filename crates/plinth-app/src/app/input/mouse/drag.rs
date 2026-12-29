@@ -328,8 +328,15 @@ impl App {
             }
             _ => false,
         };
-        let part = if dragging {
-            None
+        let (part, on_bar) = if dragging {
+            let on_bar = matches!(
+                self.pointer.drag,
+                Drag::Editor(EditorDrag::Scrollbar {
+                    bar: Scrollbar::Settings,
+                    ..
+                })
+            );
+            (None, on_bar)
         } else {
             let layout = self.settings_layout();
             let part = self.settings_part_in(&layout, x, y);
@@ -337,7 +344,8 @@ impl App {
             if modality_flipped {
                 self.request_overlay_redraw();
             }
-            part
+            let on_bar = part.is_none() && self.settings_scrollbar_in(&layout, x, y).is_some();
+            (part, on_bar)
         };
         if part != self.settings.hover {
             self.preview_colorway(part);
@@ -351,24 +359,17 @@ impl App {
             // 「关于」页小隙眼神实时跟随鼠标位置，无空闲计时器开销。
             self.request_redraw();
         }
-        let on_bar = if dragging {
-            matches!(
-                self.pointer.drag,
-                Drag::Editor(EditorDrag::Scrollbar {
-                    bar: Scrollbar::Settings,
-                    ..
-                })
-            )
-        } else {
-            part.is_none() && self.settings_scrollbar_at(x, y).is_some()
-        };
         self.set_hover(if on_bar {
             Hover::Editor(EditorHover::Scrollbar(Scrollbar::Settings))
         } else {
             Hover::None
         });
 
-        self.update_cursor_icon();
+        if dragging {
+            self.update_cursor_icon();
+        } else {
+            self.update_settings_cursor(part);
+        }
 
         if self.pointer.drag == Drag::Editor(EditorDrag::Field)
             && let Some(field) = self.focused_field()
@@ -376,6 +377,25 @@ impl App {
             let pos = field.view.position_at_point(x, y);
             field.set_caret(pos, true);
             self.request_redraw();
+        }
+    }
+
+    fn drag_right_splitter(&mut self, start_width: f32, delta: f32) {
+        let width = start_width + delta;
+        if width < MIN_RIGHT_PANEL_WIDTH / 2.0 {
+            if self.panels.right_sidebar.visible {
+                self.panels.right_sidebar.width = start_width;
+                self.set_right_sidebar(false);
+            }
+            return;
+        }
+        self.panels.right_sidebar.width =
+            width.clamp(MIN_RIGHT_PANEL_WIDTH, self.max_right_sidebar_width());
+        if self.panels.right_sidebar.visible {
+            self.relayout();
+            self.request_redraw();
+        } else {
+            self.set_right_sidebar(true);
         }
     }
 
@@ -429,6 +449,12 @@ impl App {
                 } else {
                     self.set_sidebar(true);
                 }
+            }
+            Drag::Divider(DividerDrag::RightSplitter {
+                start_x,
+                start_width,
+            }) => {
+                self.drag_right_splitter(start_width, start_x - x);
             }
             Drag::Divider(DividerDrag::Terminal { start, size }) => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，

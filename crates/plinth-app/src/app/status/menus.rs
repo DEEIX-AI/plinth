@@ -5,7 +5,6 @@ use plinth_editor::encoding::CHOICES;
 use plinth_editor::symbols::{self, Symbol, SymbolKind};
 use plinth_i18n::t;
 use plinth_preview::markdown::words::{Unit, count as count_words, count_unit};
-use plinth_richtext::DecorationLayer;
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTarget};
@@ -69,17 +68,7 @@ impl App {
 
     /// 返回当前文档的拼写问题数量（未启用或尚未扫描完成时返回 0）。
     pub(crate) fn active_spell_issue_count(&self) -> usize {
-        let Some(doc) = self.editor.active() else {
-            return 0;
-        };
-        if self.markdown_live() {
-            self.preview
-                .markdown
-                .session
-                .decorations
-                .in_layer(DecorationLayer::SpellCheck)
-                .count()
-        } else if self.source_spell.visible_doc == Some(doc.id) {
+        if self.spell_ready() {
             self.source_spell.issues.len()
         } else {
             0
@@ -415,28 +404,14 @@ impl App {
     }
 
     fn jump_to_first_spell_issue(&mut self) {
-        let range = if self.markdown_live() {
-            let first = self
-                .preview
-                .markdown
-                .session
-                .decorations
-                .in_layer(DecorationLayer::SpellCheck)
-                .min_by_key(|d| d.range.start.0);
-            first.and_then(|dec| {
-                let rope = self.editor.active()?.text().rope()?;
-                let len = rope.len_bytes();
-                let s = rope.byte_to_char(dec.range.start.0.min(len));
-                let e = rope.byte_to_char(dec.range.end.0.min(len).max(dec.range.start.0.min(len)));
-                Some((s, e))
-            })
-        } else {
-            let id = self.editor.active().map(|d| d.id);
-            (self.source_spell.visible_doc == id)
-                .then(|| self.source_spell.issues.first())
-                .flatten()
-                .map(|i| (i.start_char, i.end_char))
-        };
+        if !self.spell_ready() {
+            return;
+        }
+        let range = self
+            .source_spell
+            .issues
+            .first()
+            .map(|i| (i.start_char, i.end_char));
         let Some((start, end)) = range else {
             return;
         };

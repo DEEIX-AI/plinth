@@ -15,6 +15,46 @@ use plinth_ext::ExtensionsState;
 mod desktop;
 use plinth_theme::Theme;
 
+/// An installed command descriptor. Template text is read only when invoked.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginTemplate {
+    pub(crate) plugin_id: String,
+    pub(crate) plugin_name: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    qualified_title: Option<String>,
+    version: String,
+    path: PathBuf,
+}
+
+impl PluginTemplate {
+    /// Both surfaces share the display label. Revalidation compares the original title.
+    pub(crate) fn label(&self) -> &str {
+        self.qualified_title.as_deref().unwrap_or(&self.title)
+    }
+}
+
+/// 面板内的一个具名模板动作分组（`range` 指向 `PluginPanel::actions` 中的连续切片）。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginPanelGroup {
+    pub(crate) title: String,
+    pub(crate) icon: Option<crate::icons::UiIcon>,
+    pub(crate) range: std::ops::Range<usize>,
+}
+
+/// A native panel lists only templates owned by the same extension.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginPanel {
+    pub(crate) plugin_id: String,
+    pub(crate) plugin_name: String,
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) description: String,
+    pub(crate) ungrouped_len: usize,
+    pub(crate) groups: Vec<PluginPanelGroup>,
+    pub(crate) actions: Vec<PluginTemplate>,
+}
+
 /// 扩展目录中扫描出的一条资源扩展条目（含有效与损坏诊断）。
 #[derive(Debug, Clone)]
 #[cfg_attr(
@@ -45,6 +85,8 @@ pub(crate) struct ExtensionEntry {
     /// 该插件贡献的图标主题键列表（`IconPack::key`）。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) contributed_icons: Vec<String>,
+    /// Installed filters also include disabled packages that register no live commands.
+    pub(crate) has_templates: bool,
 }
 
 /// 来自已启用扩展的界面语言包。
@@ -62,6 +104,8 @@ pub(crate) struct LoadedLocalizationEntry {
 #[derive(Default)]
 pub(crate) struct ExtensionRegistry {
     pub(crate) entries: Vec<ExtensionEntry>,
+    pub(crate) templates: Vec<PluginTemplate>,
+    pub(crate) panels: Vec<PluginPanel>,
     pub(crate) state: ExtensionsState,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) icon_packs: Vec<plinth_plugin::IconPack>,
@@ -80,6 +124,8 @@ pub(crate) struct ExtensionRegistry {
 impl ExtensionRegistry {
     fn clear_assets(&mut self) {
         self.entries.clear();
+        self.templates.clear();
+        self.panels.clear();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.backups.clear();
@@ -99,6 +145,15 @@ impl ExtensionRegistry {
         {
             self._watcher = None;
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn template_content(
+        &self,
+        _: &PluginTemplate,
+        _: Option<(&str, usize)>,
+    ) -> Result<String, String> {
+        Err(plinth_i18n::t!("plugin-template-unavailable").to_owned())
     }
 
     #[cfg(target_arch = "wasm32")]

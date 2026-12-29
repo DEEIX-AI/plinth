@@ -1,9 +1,7 @@
-//! 在后台保存：大文件按片段整个写出需要数秒，在界面线程上写会阻塞事件循环。
+//! 后台保存写出发起时的快照，用户可以继续编辑。写入成功后只把写出的版本记为已保存。
 //!
-//! 发起时复制片段表（[`LargeText::try_clone`]，与原文件共用，不复制内容），后台按这份片段表写出
-//! 并替换原文件，界面线程上可以继续编辑。写完时期间没有再改就改为引用刚写好的文件，旧文件占的
-//! 磁盘空间随之释放；期间又改过则继续引用原文件，原文件已被改名替换，但打开着的文件句柄仍指向
-//! 原来的内容。
+//! 大文件只复制片段表，片段仍引用原文件。保存期间若有新编辑，旧片段仍然有效，
+//! 不能用刚写出的快照替换当前文档。
 
 use super::*;
 
@@ -59,7 +57,7 @@ enum Snapshot {
 pub struct Saved {
     origin: SaveOrigin,
     result: io::Result<Written>,
-    /// 文件已被其他程序修改而没有写入时，文件当前的修改时间和大小。
+    /// 保存失败时发现的磁盘变化，供接收结果时标记冲突。
     changed: Option<(Metadata, Option<FileRevision>)>,
 }
 
@@ -118,12 +116,13 @@ struct Written {
 
 impl SaveJob {
     /// 写出并改名替换原文件（在后台线程上调用）。大文件随后打开写好的文件并建好行索引，耗时
-    /// 和文件大小成正比。
+    /// 和文件大小成正比。仅对 UTF-8 大文件尝试重建索引，版本匹配后才能使用新索引。
+    ///
+    /// 远端普通文档由服务端选择写入方式，保留硬链接时可能原地写入。
     pub fn run(self) -> Saved {
         let dest_meta = self.destination.metadata;
         let resolved = self.destination.resolve();
         let expected_rev = resolved.as_ref().ok().and_then(|d| d.revision.verified());
-        // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
         let result = match (resolved, &self.text) {
             (Err(err), _) => Err(err),
             (Ok(destination), Snapshot::Large(large)) => {
@@ -187,8 +186,7 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// 与 [`Document::save`] 能发现的错误相同：没有路径、只读、原文件在打开后被其他程序修改。
-    /// 复制文件句柄失败时同样返回错误。写入时的错误在 [`Document::finish_save`] 里返回。
+    /// 文档没有路径、无法写回、准备快照或检查目标失败。后台写入的错误由 [`Self::finish_save`] 返回。
     pub fn begin_save(&mut self) -> io::Result<Option<SaveJob>> {
         let result = self.prepare_save(SaveTarget::Original);
         if result.is_err() {
@@ -277,12 +275,12 @@ impl Document {
         })
     }
 
-    /// 收下后台保存的结果：把发起时的版本记为已保存，记下磁盘文件的当前状态，清除冲突标记。
+    /// 接收后台保存结果。成功时更新磁盘基线，保留保存期间的新编辑。
     ///
     /// # Errors
     ///
-    /// 写入失败时返回 `std::io::Error`，文档不变。保存期间文档的路径改变（重命名、移动）时同样
-    /// 返回错误且文档不变：写入的是原来的路径，新路径上的文件没有保存。
+    /// 文档 ID、路径或磁盘基线已变时拒绝过期结果。写入失败且检测到外部修改时，
+    /// 先标记冲突再返回错误。
     pub fn finish_save(&mut self, saved: Saved) -> io::Result<()> {
         // 文件已被其他程序修改：记下它当前的状态并标记冲突，由用户决定保留哪一边。
         if !saved.origin.accepts(self) {

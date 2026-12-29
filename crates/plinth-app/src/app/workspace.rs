@@ -36,6 +36,7 @@ pub(crate) mod panes;
 pub(crate) mod picker;
 pub(crate) mod recent;
 pub(crate) mod relocate;
+pub(crate) mod right_sidebar;
 pub(crate) mod scan;
 pub(super) mod session;
 pub(super) mod tab_drag;
@@ -89,6 +90,15 @@ impl From<WorkspaceEvent> for UserEvent {
 }
 
 impl App {
+    /// 批量构造菜单和设置列表时共用一次索引，重复路径沿用注册表中的第一项。
+    pub(in crate::app) fn workspace_index(&self) -> HashMap<&Path, &plinth_config::WorkspaceEntry> {
+        let mut entries = HashMap::with_capacity(self.registries.workspaces.workspaces.len());
+        for entry in &self.registries.workspaces.workspaces {
+            entries.entry(entry.path.as_path()).or_insert(entry);
+        }
+        entries
+    }
+
     pub(in crate::app) fn handle_workspace_event(&mut self, event: WorkspaceEvent) {
         match event {
             WorkspaceEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
@@ -302,6 +312,8 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 窗口级右侧边栏的状态。
+    pub right_sidebar: workspace::right_sidebar::RightSidebar,
 }
 
 impl App {

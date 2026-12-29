@@ -65,6 +65,8 @@ pub struct ResolvedPalette {
     pub(crate) mermaid_frame_radius: Option<f32>,
     pub(crate) mermaid_frame_border_width: f32,
     pub(crate) control_radius_explicit: bool,
+    pub(crate) control_border_explicit: Option<Color>,
+    tab_divider_explicit: bool,
     ui: plinth_cpui::Theme,
     pub(crate) sidebar: plinth_theme::SidebarColors,
     pub(crate) sidebar_tabs: plinth_theme::ItemColors,
@@ -107,7 +109,7 @@ impl Palette {
                 (SETTINGS_CONTROL_H, SETTINGS_PAD)
             }
         };
-        let ui = plinth_cpui::Theme {
+        let mut ui = plinth_cpui::Theme {
             control_height,
             icon_button_size: BUTTON,
             dialog_button_width: DIALOG_BUTTON_W,
@@ -116,12 +118,36 @@ impl Palette {
             panel_pad,
             ..plinth_cpui::Theme::from_palette(&base)
         };
+        // 仅在主题显式声明 `[chrome]` 对应键时覆盖默认中性表面，保持内置主题纯白卡片与细线外观不变。
+        if variant.has_chrome_override("group_bg") {
+            ui.surface = base.group_bg;
+        }
+        if variant.has_chrome_override("group_border") {
+            ui.surface_border = base.group_border;
+        }
+        if variant.has_chrome_override("separator") {
+            ui.divider = base.separator;
+        }
+        let has_control_bg = variant.has_chrome_override("control_bg");
+        if has_control_bg {
+            ui.controls.secondary.normal =
+                plinth_theme::ColorPair::on(ui.surface, base.control_bg, base.text);
+        }
+        let mut popup_controls = base.control_colors(base.popup_bg.over(base.editor_surface()));
+        if has_control_bg {
+            popup_controls.secondary.normal =
+                plinth_theme::ColorPair::on(base.popup_bg, base.control_bg, base.text);
+        }
+        let control_border_explicit = variant
+            .has_chrome_override("control_border")
+            .then_some(base.control_border);
+        let tab_divider_explicit = variant.has_chrome_override("tab_divider");
         Self(Arc::new(ResolvedPalette {
             sidebar: variant.workspace_colors(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
             popup_ui: plinth_cpui::Theme {
-                controls: base.control_colors(base.popup_bg.over(base.editor_surface())),
+                controls: popup_controls,
                 ..ui
             },
             base,
@@ -174,6 +200,8 @@ impl Palette {
             mermaid_frame_radius: variant.style.mermaid.frame_radius,
             mermaid_frame_border_width: variant.style.mermaid.frame_border_width,
             control_radius_explicit: layout.control_radius.is_some(),
+            control_border_explicit,
+            tab_divider_explicit,
             ui,
         }))
     }
@@ -277,6 +305,9 @@ impl Palette {
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
     pub(crate) fn tab_strip_divider(&self) -> Color {
+        if self.tab_divider_explicit {
+            return self.tab_divider;
+        }
         let ink = if self.dark {
             Color::hex(0xFFFFFF)
         } else {
@@ -558,6 +589,14 @@ pub const DEFAULT_WRITING_PANEL_WIDTH: f32 = 230.0;
 pub const MIN_PANEL_WIDTH: f32 = 180.0;
 /// 窗口宽度窄于该阈值时自动收起停靠侧栏，并在写作工作区中将侧栏按钮切换为浮动圆角 Sheet 模式。
 pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = 720.0;
+/// 右侧边栏拖拽和恢复已保存宽度时的下限。
+pub const MIN_RIGHT_PANEL_WIDTH: f32 = 220.0;
+/// 右侧边栏的默认宽度。
+pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 264.0;
+/// 右侧边栏宽度上限。
+pub const MAX_RIGHT_PANEL_WIDTH: f32 = 560.0;
+/// 窗口宽度窄于该阈值时优先自动收起右侧停靠边栏，并在写作工作区中转为浮动圆角 Sheet 模式。
+pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 960.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。
@@ -706,7 +745,7 @@ pub const SETTINGS_POPUP_INSET: f32 = 10.0;
 /// 下拉菜单触发器为箭头和文字到箭头的间距预留的宽度。
 pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
 /// 设置行右侧的文本输入框和链接控件的宽度。
-pub const SETTINGS_FIELD_W: f32 = 172.0;
+pub const SETTINGS_FIELD_W: f32 = 192.0;
 /// 设置行右侧按钮的最小宽度（按文字自适应加宽）。
 pub const SETTINGS_BUTTON_MIN_W: f32 = 68.0;
 /// 设置行右侧按钮（「检查更新」）的默认宽度。

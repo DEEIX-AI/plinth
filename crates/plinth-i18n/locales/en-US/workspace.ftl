@@ -336,6 +336,8 @@ workspace-conflict-modified = “{ $name }” was changed by another app
 
 workspace-tip-expand = Expand
 workspace-tip-collapse = Collapse
+workspace-tip-right-sidebar-show = Show Right Sidebar
+workspace-tip-right-sidebar-hide = Hide Right Sidebar
 workspace-tip-collapse-all = Collapse All
 workspace-tip-expand-all = Expand All
 workspace-tip-files = Files

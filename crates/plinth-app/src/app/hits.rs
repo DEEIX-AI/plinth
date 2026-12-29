@@ -108,6 +108,36 @@ pub(crate) enum SidebarHeaderHit {
     More,
 }
 
+/// 右栏标题切换器与本帧可见的面板或模板。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelHit {
+    Selector,
+    Panel(usize),
+    Action(usize),
+}
+
+#[derive(Default)]
+pub(crate) struct PanelHits {
+    pub(crate) rows: plinth_cpui::HitMap<PanelHit>,
+    /// Only the fully visible, highlighted row of the last frame can be invoked by keyboard.
+    pub(crate) keyboard: Option<PanelHit>,
+    pub(crate) max_scroll: f32,
+    pub(crate) target: Option<workspace::templates::PluginTemplateTarget>,
+}
+
+impl PanelHits {
+    pub(crate) fn at(&self, x: f32, y: f32) -> Option<PanelHit> {
+        self.rows.at(x, y).copied()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+        self.keyboard = None;
+        self.max_scroll = 0.;
+        self.target = None;
+    }
+}
+
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]
 pub struct Hits {
@@ -135,6 +165,7 @@ pub struct Hits {
     pub(crate) deleted_card: plinth_cpui::HitMap<DeletedHit>,
     /// 侧栏标题行（项目名按钮、文件树工具栏与折叠「⋯」按钮）的命中表。
     pub(crate) sidebar_header: plinth_cpui::HitMap<SidebarHeaderHit>,
+    pub(crate) panel: PanelHits,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: plinth_cpui::HitMap<DiffTarget>,
     /// 状态栏可点击项与悬浮胶囊底板的命中表。
@@ -297,6 +328,7 @@ impl Hits {
             conflict_card,
             deleted_card,
             sidebar_header,
+            panel,
             diff,
             status,
             crumbs,
@@ -349,6 +381,7 @@ impl Hits {
         conflict_card.clear();
         deleted_card.clear();
         sidebar_header.clear();
+        panel.clear();
         diff.clear();
         status.clear();
         crumbs.clear();

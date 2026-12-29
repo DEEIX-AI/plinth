@@ -24,7 +24,7 @@ cmd-import-auto = 从文件或压缩包导入…
 cmd-import-notion = 导入 Notion 导出包…
 cmd-import-feishu = 导入飞书导出包…
 cmd-import-docx = 导入 Word 文档（.docx）…
-cmd-import-markdown-folder = 导入 Markdown 文件夹…
+cmd-import-markdown-folder = 从文件夹导入（Markdown、Obsidian 等）…
 cmd-export-pdf = 导出为 PDF…
 cmd-export-html = 导出为 HTML…
 cmd-export-image = 导出为 PNG 长图…
@@ -129,19 +129,19 @@ cmd-transform-to-lowercase = 转换为小写
 cmd-transform-to-titlecase = 转换为词首字母大写
 cmd-sort-lines-ascending = 按升序排列行
 cmd-sort-lines-descending = 按降序排列行
-cmd-trim-trailing-whitespace = 裁剪尾随空格
+cmd-trim-trailing-whitespace = 删除行尾空格
 cmd-indent-using-spaces = 使用空格缩进
 cmd-indent-using-tabs = 使用制表符缩进
 cmd-convert-indentation-to-spaces = 将缩进转换为空格
 cmd-convert-indentation-to-tabs = 将缩进转换为制表符
 cmd-detect-indentation = 从内容中检测缩进方式
-cmd-change-end-of-line = 更改行尾序列
+cmd-change-end-of-line = 更改换行符…
 cmd-change-language-mode = 更改文件的语言…
 cmd-fold = 折叠
 cmd-unfold = 展开
 cmd-toggle-fold = 切换折叠
-cmd-fold-recursively = 以递归方式折叠
-cmd-unfold-recursively = 以递归方式展开
+cmd-fold-recursively = 折叠当前及所有子级
+cmd-unfold-recursively = 展开当前及所有子级
 cmd-fold-all = 全部折叠
 cmd-unfold-all = 全部展开
 cmd-fold-level-1 = 折叠级别 1
@@ -181,6 +181,7 @@ cmd-open-selected = 打开
 cmd-preview-selected = 打开（焦点保留在文件树）
 cmd-find-in-folder = 在目录中查找…
 cmd-toggle-sidebar = 显示或隐藏侧栏
+cmd-toggle-right-sidebar = 显示或隐藏右侧栏
 cmd-focus-sidebar = 聚焦到侧栏
 cmd-show-files = 显示文件
 cmd-show-outline = 显示大纲
@@ -193,7 +194,7 @@ cmd-reset-zoom = 还原界面缩放
 cmd-theme-auto = 主题：跟随系统
 cmd-theme-light = 主题：浅色
 cmd-theme-dark = 主题：深色
-cmd-toggle-sticky-scroll = 切换粘滞滚动
+cmd-toggle-sticky-scroll = 滚动时固定顶部标题
 cmd-toggle-word-wrap = 切换自动换行
 cmd-toggle-minimap = 切换缩略图
 cmd-toggle-line-numbers = 显示或隐藏行号
@@ -201,7 +202,7 @@ cmd-toggle-status-bar = 显示或隐藏状态栏
 cmd-toggle-whitespace = 切换显示空白符
 cmd-next-difference = 下一处更改
 cmd-previous-difference = 上一处更改
-cmd-toggle-diff-layout = 切换差异单栏视图
+cmd-toggle-diff-layout = 切换单栏对比视图
 cmd-toggle-terminal = 聚焦或隐藏终端
 cmd-toggle-terminal-panel = 终端：显示或隐藏面板
 cmd-enable-terminal = 终端：启用内置终端
@@ -260,7 +261,7 @@ cmd-one-off-no-new-window = 临时窗口无法新建窗口
 cmd-cli-usage =
     用法：plinth [选项] [文件或目录 ...]
 
-      plinth                  恢复上次打开的目录
+      plinth                  按启动设置显示开始页或恢复上次会话
       plinth .                打开当前目录
       plinth 文件:行[:列]     打开文件并转到指定行
       plinth open PATH[:LINE[:COL]]           打开文件并定位，或打开目录
@@ -298,7 +299,8 @@ cmd-when-markdown = 写作视图
 cmd-when-editor-or-find = 编辑区、查找栏
 cmd-when-replace-input = 替换框
 cmd-when-panel = 搜索视图
-cmd-when-tree = 文件树
+cmd-when-global = 全局
+cmd-when-tree = 仅文件树聚焦时
 cmd-when-keys-page = 快捷键搜索
 cmd-when-terminal = 终端
 cmd-group-writing = 写作与格式
@@ -315,16 +317,16 @@ cmd-always-on-top = 切换窗口置顶
 cmd-recent-files = 工作区最近打开的文件
 
 cmd-markdown-toggle-task = 任务列表
-cmd-markdown-preserve-line-breaks = 切换普通换行显示
+cmd-markdown-preserve-line-breaks = 切换单次回车换行
 
 cmd-move-tab-to-window = 将标签移到新窗口
 cmd-open-in-new-tab = 在新标签页中打开
-cmd-reopen-with-encoding = 通过编码重新打开
-cmd-save-with-encoding = 通过编码保存
+cmd-reopen-with-encoding = 用指定编码重新打开…
+cmd-save-with-encoding = 用指定编码保存…
 cmd-toggle-hide-markdown-syntax = 切换隐藏 Markdown 语法标记
 cmd-toggle-smart-quotes = 智能标点：智能引号
 cmd-toggle-smart-dashes = 智能标点：智能破折号
-cmd-toggle-text-replacements = 智能标点：文本替换
+cmd-toggle-text-replacements = 智能标点：符号自动替换
 cmd-toggle-auto-correct-spelling = 拼写检查：自动更正拼写
 
 cmd-new-from-template = 从模板新建笔记…

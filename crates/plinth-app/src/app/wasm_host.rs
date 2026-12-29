@@ -357,6 +357,11 @@ impl WebApp {
             CursorIcon::Grabbing => "grabbing",
             CursorIcon::ColResize => "col-resize",
             CursorIcon::RowResize => "row-resize",
+            CursorIcon::NotAllowed | CursorIcon::NoDrop => "not-allowed",
+            CursorIcon::Copy => "copy",
+            CursorIcon::Crosshair => "crosshair",
+            CursorIcon::ZoomIn => "zoom-in",
+            CursorIcon::ZoomOut => "zoom-out",
             _ => "default",
         }
     }

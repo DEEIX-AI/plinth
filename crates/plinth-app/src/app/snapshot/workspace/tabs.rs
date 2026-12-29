@@ -198,3 +198,47 @@ fn pinned_tabs_stay_left_survive_closes_and_persist_in_session() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn polish_middle_click_opens_an_additional_tab() {
+    let dir = sample_folder("tree-middle");
+    for name in ["current.md", "next.md"] {
+        std::fs::write(dir.join(name), "# Note").unwrap();
+    }
+    for (pin, edit) in [(false, false), (true, false), (false, true)] {
+        let mut app = app_with(&dir.join("current.md"), false);
+        app.panels.sidebar.legacy_chrome = false;
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        let original = app.editor.active().unwrap().id;
+        if pin {
+            app.set_tab_pinned(original, true);
+        }
+        if edit {
+            app.run(plinth_editor::Command::Insert("draft".into()));
+        }
+        paint(&mut app);
+        let (x, y) = tree_row_center(&app, row_of(&app, "next.md"));
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Middle);
+        app.on_mouse_up(MouseButton::Middle);
+        assert_eq!(app.editor.documents.len(), 2);
+        assert!(
+            app.editor
+                .active()
+                .unwrap()
+                .path
+                .as_ref()
+                .unwrap()
+                .ends_with("next.md")
+        );
+        let kept = app
+            .editor
+            .documents
+            .iter()
+            .find(|doc| doc.id == original)
+            .unwrap();
+        assert_eq!(kept.is_pinned(), pin);
+        assert_eq!(kept.is_dirty(), edit);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

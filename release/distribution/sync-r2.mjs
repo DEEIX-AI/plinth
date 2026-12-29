@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
-import { checkBytes, download, forAssets, withPublished } from "./published.mjs";
+import { api, checkBytes, download, forAssets, withPublished } from "./published.mjs";
 import { workspaceVersion } from "../common/version.mjs";
 import { join } from "node:path";
 
@@ -54,6 +54,23 @@ export function createMissing({ name, tag, path }, run = execFileSync, env = pro
   ], { timeout: 120_000 });
 }
 
+// Publisher reads use the same bucket as conditional writes. The public CDN
+// can challenge a hosted runner and remains an independent delivery check.
+export function readMirrorObject({ tag, directory }, asset, run = execFileSync, env = process.env) {
+  const { account, bucket } = mirrorTarget(env);
+  const path = join(directory, ".r2-" + asset.name);
+  try {
+    run("aws", [
+      "s3api", "get-object", "--region", "auto", "--endpoint-url", `https://${account}.r2.cloudflarestorage.com`,
+      "--bucket", bucket, "--key", `${tag}/${asset.name}`, path,
+    ], { timeout: 60_000, stdio: "pipe" });
+  } catch (error) {
+    if (!error.signal && /\(NoSuchKey\) when calling the GetObject operation/.test(String(error.stderr))) return null;
+    throw error;
+  }
+  return readFileSync(path);
+}
+
 export async function verifyMirror({ assets, tag, directory, request }, {
   read = (asset) => download(request, `${MIRROR_BASE}/${tag}/${asset.name}`, asset.size, {
     optional: true, redirect: "manual", fallbackUrl: asset.url,
@@ -90,14 +107,29 @@ export function requireMirrorCredentials(env = process.env) {
   }
 }
 
+// Keep the credential out of download, mirror and redirected requests.
+export function mirrorRequest(token, request = fetch) {
+  return (url, options) => {
+    const target = new URL(url);
+    if (!token || !target.href.startsWith(api + "/")) return request(url, options);
+    const headers = new Headers(options?.headers);
+    headers.set("authorization", "Bearer " + token);
+    return request(url, { ...options, headers, redirect: "error" });
+  };
+}
+
 async function main() {
   const { values: { tag, dir } } = parseArgs({ options: { tag: { type: "string" }, dir: { type: "string" } } });
   if (!tag || !dir) throw new Error("Usage: node release/distribution/sync-r2.mjs --tag <tag> --dir <dir>");
   if (githubOnly(tag.slice(1))) throw new Error("GitHub-only releases cannot be mirrored");
   requireMirrorCredentials();
   await withPublished({
+    request: mirrorRequest(process.env.GITHUB_API_TOKEN),
     version: workspaceVersion(), tag, expectedSha: process.env.SOURCE_SHA, expectedDirectory: dir,
-  }, release => verifyMirror(release, { create: createMissing }));
+  }, release => verifyMirror(release, {
+    read: asset => readMirrorObject(release, asset),
+    create: createMissing,
+  }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

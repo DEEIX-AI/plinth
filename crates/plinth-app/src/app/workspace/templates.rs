@@ -15,6 +15,9 @@ use plinth_i18n::t;
 use super::picker::PickerMode;
 use crate::app::{App, NoticeKind};
 
+mod plugin;
+pub(crate) use plugin::PluginTemplateTarget;
+
 pub(crate) const DEFAULT_DATE_FORMAT: &str = "YYYY-MM-DD";
 pub(crate) const DEFAULT_TIME_FORMAT: &str = "HH:mm";
 const DEFAULT_TEMPLATE_DIRS: [&str; 2] = [".templates", "templates"];
@@ -1079,6 +1082,11 @@ impl App {
                 return false;
             }
         };
+        self.insert_template_content(&raw)
+    }
+
+    /// Workspace and plugin templates must each pass their own file checks before expansion.
+    fn insert_template_content(&mut self, raw: &str) -> bool {
         let Some(doc) = self.editor.active() else {
             self.flash(t!("workspace-template-no-active-doc"));
             return false;
@@ -1088,18 +1096,15 @@ impl App {
             .as_deref()
             .and_then(Path::file_stem)
             .and_then(|s| s.to_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| doc.title.clone().unwrap_or_default());
-        let now = crate::system::local_time();
-        let date_format = self.effective_date_format().to_owned();
-        let time_format = self.effective_time_format().to_owned();
+            .or(doc.title.as_deref())
+            .unwrap_or_default();
         let expanded = expand_template(
-            &raw,
+            raw,
             &TemplateContext {
-                title: &title,
-                now,
-                date_format: &date_format,
-                time_format: &time_format,
+                title,
+                now: crate::system::local_time(),
+                date_format: self.effective_date_format(),
+                time_format: self.effective_time_format(),
             },
         );
         self.apply_expanded_template(&expanded)
@@ -1141,9 +1146,10 @@ impl App {
                         .cursor_byte
                         .and_then(|at| at.checked_sub(merge.body_start_in_template));
                     let span = merge.front_matter_range;
-                    if original[span.clone()] != merge.front_matter_text {
-                        header = Some((span, merge.front_matter_text));
-                    }
+                    // The body must start after the header even when the YAML is unchanged.
+                    let replacement = (original[span.clone()] != merge.front_matter_text)
+                        .then_some(merge.front_matter_text);
+                    header = Some((span, replacement));
                 }
             }
         }
@@ -1156,11 +1162,15 @@ impl App {
             .trim()
             .is_empty()
         {
-            let Some((span, replacement)) = header else {
+            let Some((span, Some(replacement))) = header else {
                 self.flash(t!("workspace-template-no-change"));
                 return false;
             };
-            return self.apply_property_patch(span, replacement);
+            if !self.apply_property_patch(span, replacement) {
+                return false;
+            }
+            self.focus = crate::app::Focus::Editor;
+            return true;
         }
         self.insert_template_body(header, expanded.text, expanded.cursor_byte)
     }

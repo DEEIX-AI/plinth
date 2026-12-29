@@ -345,7 +345,7 @@ fn draw_tree_entry(
     let focused_selected = focused
         && selected
         && !(notebook && app.tree_open_pending() && !ws.is_some_and(|w| w.multi_selected()));
-    let focused_ring = notebook && focused_selected && primary_selected && !active_file;
+    let focused_ring = notebook && focused_selected && primary_selected;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let background = if retracting {
         retracting_color(p, RowFocus { selected, focused }, view.progress)
@@ -384,11 +384,7 @@ fn draw_tree_entry(
         let ring = pill.0.inset(0.625, 0.625);
         let outline =
             icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, (pill.1[0] - 0.625).max(0.0));
-        let border = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.15)
-        } else {
-            Color::hex(0x000000).alpha(0.12)
-        };
+        let border = p.accent.alpha(0.85);
         frame.stroke(&outline, 1.25, border, clip);
     }
 

@@ -69,6 +69,7 @@ use overlays::{
     draw_search,
 };
 use status::draw_status;
+use workspace::right_sidebar::{draw_right_sidebar, draw_right_sidebar_button};
 use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
@@ -517,6 +518,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar(app, frame);
         }
     }
+    let mut panel_hits = std::mem::take(&mut app.hits.panel);
+    let mut panel_scroll = None;
+    if !app.panels.right_sidebar.peek {
+        panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
+    }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tool_count() == 0
         && app
@@ -570,6 +576,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_peek_frame(app, frame, s);
         }
     }
+    if app.panels.right_sidebar.peek {
+        panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
+    }
+    app.hits.panel = panel_hits;
+    app.panels.right_sidebar.plugin.finish_frame(panel_scroll);
     app.hits.drop_options = drag_overlay::draw_drop_overlay(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);
@@ -881,6 +892,11 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         } else {
             draw_sidebar_button(app, frame);
         }
+    }
+    if focus_dim && !app.right_sidebar_open() {
+        frame.with_opacity(0.18, |frame| draw_right_sidebar_button(app, frame));
+    } else {
+        draw_right_sidebar_button(app, frame);
     }
 }
 

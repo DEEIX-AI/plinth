@@ -23,6 +23,8 @@ struct Map {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Theme {
+    #[serde(rename = "$schema", default)]
+    _schema: Option<String>,
     #[serde(default)]
     light: Map,
     #[serde(default)]

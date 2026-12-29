@@ -21,13 +21,6 @@ use crate::layout::{Setting, SettingsLayout, SettingsPart, SliderParts, StepperP
 pub(super) use crate::ui::widgets::BadgeTone;
 use crate::ui::widgets::SearchChromeState;
 
-/// 页面大标题与卡片标题使用的半粗/粗体字形参数。
-pub(super) const BOLD: Faux = Faux {
-    bold: true,
-    italic: false,
-    weight: None,
-};
-
 /// 桌面端大标题（20px–22px）使用的 `SemiBold` 600 字重，避免合成粗体过重发闷。
 pub(super) const SEMIBOLD: Faux = Faux {
     bold: false,
@@ -35,7 +28,7 @@ pub(super) const SEMIBOLD: Faux = Faux {
     weight: Some(600),
 };
 
-pub(super) use crate::layout::settings::MEDIUM;
+pub(super) use crate::layout::settings::{BOLD, MEDIUM};
 
 /// 在 `row` 内以 `SemiBold` 600 居中绘制页面大标题，返回末尾 x 坐标。
 pub(super) fn label_semibold(
@@ -967,7 +960,11 @@ pub(super) fn text_input(
         && state.font_combo
         && ptr.is_some_and(|(x, y)| crate::layout::font_menu_button(rect).contains(x, y));
     let hovered = state.enabled && !menu_hovered && ptr.is_some_and(|(x, y)| rect.contains(x, y));
-    let radius = RADIUS_ROW + 1.0;
+    let radius = if p.control_radius_explicit {
+        p.control_radius
+    } else {
+        RADIUS_ROW + 1.0
+    };
 
     if state.editing {
         let ring = if state.has_error {
@@ -992,12 +989,16 @@ pub(super) fn text_input(
             pill_bg(p, hovered)
         };
         frame.rect_clipped(rect, bg, radius, clip);
-        if state.has_error || (state.enabled && !p.dark) {
-            let border = if state.has_error {
-                p.error
-            } else {
-                card_border(p)
-            };
+        let border = if state.has_error {
+            Some(p.error)
+        } else if let Some(explicit) = p.control_border_explicit.filter(|_| state.enabled) {
+            Some(explicit)
+        } else if state.enabled && !p.dark {
+            Some(card_border(p))
+        } else {
+            None
+        };
+        if let Some(border) = border {
             let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
             frame.stroke(&outline, 1.0, border, clip);
         }

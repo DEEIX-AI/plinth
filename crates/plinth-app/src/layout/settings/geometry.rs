@@ -178,12 +178,13 @@ pub enum SettingsPart {
 }
 
 /// 计算设置浮层布局所需的界面状态。
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct SettingsView<'a> {
     /// 当前页。
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    pub search_sections: &'a dyn Fn() -> Vec<(SettingsPage, Section)>,
     /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
     pub keys_query_non_empty: bool,
     /// 是否存在用户自定义修改的快捷键（决定是否显示「恢复全部默认」按钮）。
@@ -212,8 +213,8 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
-    /// 「同步」页要展示的常用文件夹列表。
-    pub sync_folders: &'a [SyncFolderItem],
+    /// 仅在布局包含工作区卡片时组装列表，其他页面和搜索不访问目录。
+    pub sync_folders: &'a dyn Fn() -> SyncFolderList,
     /// 若已进入字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<&'a crate::app::settings::FontSubpageState>,
     /// 从主题工作室进入字体二级页时的自定义标题（例如具体槽位名）。
@@ -231,8 +232,12 @@ pub struct SettingsView<'a> {
     pub font_catalog_indices: &'a [usize],
     /// 当前状态栏显示模式（决定条件行是否显示）。
     pub status_bar_mode: plinth_config::StatusBarMode,
+    /// 当前文件树显示范围（非「自定义」时折叠细分格式筛选行）。
+    pub files_visibility: plinth_config::FileTreeVisibility,
     /// 当前正文字体是否原生支持偏细（350）字重。
     pub body_supports_light: bool,
+    /// 当前主题密度解析后的标准控件高度（未设置或 `comfortable` 时为 `SETTINGS_CONTROL_H`）。
+    pub control_height: f32,
     /// 「关于」页顶部「检查更新」链接文案（不支持应用内更新时为 `None`）。
     pub about_update_label: Option<&'a str>,
 }
@@ -363,6 +368,7 @@ pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
     Title(&'a str),
+    SubpageTitle(&'a str),
     Popup(Setting),
     Button(Setting),
 }
@@ -371,15 +377,16 @@ pub(crate) enum SettingsMeasure<'a> {
 /// The hint spans both controls so longer validation errors have room.
 fn image_folder_controls(
     mut row: Rect,
+    control_h: f32,
     rows: &mut Vec<SettingRow>,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> f32 {
     let left = row.x + SETTINGS_INSET + 23.;
     let width = (row.right() - SETTINGS_INSET - left).max(0.);
-    let height = SETTINGS_CONTROL_H + 34.;
+    let height = control_h + 34.;
     row.h = height;
-    let mut button = control_rect(Setting::ImageBrowse, row, false, measure);
-    let mut field = Rect::new(left, row.y + 2., width, SETTINGS_CONTROL_H);
+    let mut button = control_rect(Setting::ImageBrowse, row, false, control_h, measure);
+    let mut field = Rect::new(left, row.y + 2., width, control_h);
     let hint = Rect::new(left, field.bottom() + 3., width, 22.);
     if !cfg!(target_arch = "wasm32") {
         button.w = button.w.min(width * 0.54);
@@ -414,7 +421,18 @@ impl SettingsLayout {
         !self.searching
             && (self.page.is_beta()
                 || self.font_subpage.is_some()
-                || self.detail_subpage == Some(Setting::ExportPresetsManager))
+                || self.detail_subpage == Some(Setting::ExportPresetsManager)
+                || {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.detail_subpage
+                            == Some(Setting::Desktop(super::DesktopSetting::ThemeFiles))
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        false
+                    }
+                })
     }
 
     /// 计算设置浮层的几何。
@@ -528,18 +546,7 @@ impl SettingsLayout {
             && active_theme_studio.is_none())
         .then_some(detail_subpage)
         .flatten()
-        .filter(|s| {
-            (s.opens_image_subpage() && page == SettingsPage::Images)
-                || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
-                || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
-                || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
-                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                || (cfg!(all(
-                    not(target_arch = "wasm32"),
-                    feature = "experimental-modules"
-                )) && *s == Setting::SyncProfileForm
-                    && page == SettingsPage::Workspaces)
-        });
+        .filter(|s| super::pages::detail_subpage_roots().contains(&(*s, page)));
         let subpage_title = if active_font_subpage.is_some() {
             font_subpage_title.map(str::to_owned)
         } else if active_theme_studio.is_some_and(|(s, _)| s.source_copy) {
@@ -555,7 +562,7 @@ impl SettingsLayout {
                 let title = subpage_title
                     .as_deref()
                     .unwrap_or_else(|| sub_setting.label());
-                let back_w = measure(SettingsMeasure::UiText(title)) + 30.0;
+                let back_w = measure(SettingsMeasure::SubpageTitle(title)).ceil() + 32.0;
                 let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
                 Rect::new(
                     header.x + SETTINGS_PAD - 6.0,
@@ -600,13 +607,21 @@ impl SettingsLayout {
                 .map(|section| (page, section))
                 .collect()
         } else if searching {
-            search_sections(query, modules)
+            (view.search_sections)()
         } else {
             page.visible_sections(modules)
                 .into_iter()
                 .map(|section| (page, section))
                 .collect()
         };
+        let (source_diff_reset, motion_reset, status_bar_reset) = compute_subpage_header_resets(
+            active_detail_subpage,
+            subpage_back,
+            header,
+            close,
+            standalone,
+            measure,
+        );
         let body_layout = compute_sections_body(
             body,
             view,
@@ -616,7 +631,7 @@ impl SettingsLayout {
             measure,
         );
 
-        let edit_theme = if cfg!(not(target_arch = "wasm32"))
+        let edit_theme = if super::pages::is_desktop()
             && !searching
             && subpage_back.is_none()
             && page == SettingsPage::Appearance
@@ -722,9 +737,9 @@ impl SettingsLayout {
             theme_bar: body_layout.theme_bar,
             colorways: body_layout.colorways,
             typography_reset: body_layout.typography_reset,
-            source_diff_reset: body_layout.source_diff_reset,
-            motion_reset: body_layout.motion_reset,
-            status_bar_reset: body_layout.status_bar_reset,
+            source_diff_reset,
+            motion_reset,
+            status_bar_reset,
             sync_folders: body_layout.sync_folders,
             font_subpage: active_font_subpage.map(|s| s.setting),
             theme_studio: active_theme_studio.is_some(),
@@ -815,6 +830,15 @@ impl SettingsLayout {
         if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SubpageBack);
         }
+        if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::MotionReset);
+        }
+        if self.source_diff_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SourceDiffReset);
+        }
+        if self.status_bar_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::StatusBarReset);
+        }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SearchClear);
         }
@@ -831,7 +855,7 @@ impl SettingsLayout {
                 return Some(SettingsPart::NavSection(page, idx));
             }
             if let Some(&(page, row)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
-                if self.collapsible_pages.contains(&page) && x < row.x + 22.0 {
+                if self.collapsible_pages.contains(&page) && x >= row.right() - 22.0 {
                     return Some(SettingsPart::NavToggle(page));
                 }
                 return Some(SettingsPart::Page(page));
@@ -851,14 +875,8 @@ impl SettingsLayout {
             return None;
         }
 
-        if self.motion_reset.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::MotionReset);
-        }
         if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::TypographyReset);
-        }
-        if self.source_diff_reset.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::SourceDiffReset);
         }
 
         let bar = &self.theme_bar;
@@ -871,7 +889,8 @@ impl SettingsLayout {
         if bar.reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::ThemeMixReset);
         }
-        for (i, row) in self.sync_folders.rows.iter().enumerate() {
+        for row in &self.sync_folders.rows {
+            let i = row.index;
             if row.rename.contains(x, y) {
                 return Some(SettingsPart::SyncFolderRename(i));
             }
@@ -884,12 +903,6 @@ impl SettingsLayout {
             if row.row.contains(x, y) {
                 return Some(SettingsPart::SyncFolderOpen(i));
             }
-        }
-
-        if let Some(reset) = self.status_bar_reset
-            && reset.contains(x, y)
-        {
-            return Some(SettingsPart::StatusBarReset);
         }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
@@ -1033,7 +1046,29 @@ fn compute_nav(
     let nav_w = SettingsPage::listed(view.modules)
         .map(|p| {
             let badge = if p.is_beta() { beta_space } else { 0.0 };
-            measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 34.0 + badge
+            let section_titles: Vec<&str> = if matches!(
+                p,
+                SettingsPage::Keys | SettingsPage::Extensions | SettingsPage::About
+            ) {
+                Vec::new()
+            } else {
+                p.visible_sections(view.modules)
+                    .into_iter()
+                    .filter_map(|s| s.title)
+                    .collect()
+            };
+            let collapsible = section_titles.len() >= 2;
+            let chevron = if collapsible { 18.0 } else { 0.0 };
+            let page_w =
+                measure(SettingsMeasure::Title(p.title())).ceil() + 16.0 + 36.0 + badge + chevron;
+            if collapsible {
+                section_titles
+                    .into_iter()
+                    .map(|t| measure(SettingsMeasure::UiText(t)).ceil() + 34.0 + 16.0 + 2.0)
+                    .fold(page_w, f32::max)
+            } else {
+                page_w
+            }
         })
         .fold(SETTINGS_NAV_W, f32::max);
     let nav = Rect::new(card.x, card.y, nav_w.min(card.w * 0.38), card.h);
@@ -1132,11 +1167,46 @@ struct BodyLayout {
     theme_bar: themes::ThemeBarLayout,
     colorways: [Option<themes::ColorwayParts>; 2],
     typography_reset: Option<Rect>,
-    source_diff_reset: Option<Rect>,
-    motion_reset: Option<Rect>,
-    status_bar_reset: Option<Rect>,
     sync_folders: SyncFoldersLayout,
     y_end: f32,
+}
+
+fn compute_subpage_header_resets(
+    active_detail_subpage: Option<Setting>,
+    subpage_back: Option<Rect>,
+    header: Rect,
+    close: Rect,
+    standalone: bool,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> (Option<Rect>, Option<Rect>, Option<Rect>) {
+    let (mut source_diff_reset, mut motion_reset, mut status_bar_reset) = (None, None, None);
+    let (Some(sub), Some(back)) = (active_detail_subpage, subpage_back) else {
+        return (None, None, None);
+    };
+    let (slot, label) = match sub {
+        Setting::SourceDiffSettings => (&mut source_diff_reset, t!("settings-source-diff-reset")),
+        Setting::MotionSettings => (&mut motion_reset, t!("settings-motion-reset")),
+        Setting::StatusBarSettings => (&mut status_bar_reset, t!("settings-status-bar-reset")),
+        _ => return (None, None, None),
+    };
+    let reset_w = (measure(SettingsMeasure::SmallText(label)) + 16.0).round();
+    // `widgets::reset_link` 内部文字右端距 `rect.right()` 有 8px 内边距，独立窗口向右补 8px
+    // 使文字与下方卡片右边缘对齐。
+    let right_edge = if standalone {
+        header.right() - SETTINGS_PAD + 8.0
+    } else {
+        close.x - 4.0
+    };
+    let min_x = back.right() + 12.0;
+    if right_edge - reset_w >= min_x {
+        *slot = Some(Rect::new(
+            right_edge - reset_w,
+            header.y + (header.h - SETTINGS_TITLE) * 0.5,
+            reset_w,
+            SETTINGS_TITLE,
+        ));
+    }
+    (source_diff_reset, motion_reset, status_bar_reset)
 }
 
 fn compute_sections_body(
@@ -1163,9 +1233,6 @@ fn compute_sections_body(
     let mut theme_bar = themes::ThemeBarLayout::default();
     let mut colorways = [None; 2];
     let mut typography_reset = None;
-    let mut source_diff_reset = None;
-    let mut motion_reset = None;
-    let mut status_bar_reset = None;
     #[cfg_attr(
         target_arch = "wasm32",
         allow(unused_mut, reason = "mutated on desktop targets, unchanged on wasm32")
@@ -1182,16 +1249,8 @@ fn compute_sections_body(
             (false, title) => title.map(str::to_owned),
         };
         if let Some(title) = heading {
-            let reset = if searching {
-                None
-            } else if section.items.contains(&Setting::StatusBarMode) {
-                Some((&mut status_bar_reset, t!("settings-status-bar-reset")))
-            } else if section.items.contains(&Setting::MarkdownFontSize) {
+            let reset = if !searching && section.items.contains(&Setting::MarkdownFontSize) {
                 Some((&mut typography_reset, t!("settings-typography-reset")))
-            } else if section.items.contains(&Setting::EditorSize) {
-                Some((&mut source_diff_reset, t!("settings-source-diff-reset")))
-            } else if section.items.contains(&Setting::UiAnimations) {
-                Some((&mut motion_reset, t!("settings-motion-reset")))
             } else {
                 None
             };
@@ -1242,9 +1301,6 @@ fn compute_sections_body(
             }
         }
         let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
-        #[cfg(not(target_arch = "wasm32"))]
-        let has_sync_folders =
-            !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder));
         if has_theme_bar {
             theme_bar = themes::compute(
                 x,
@@ -1252,14 +1308,14 @@ fn compute_sections_body(
                 group_w,
                 themes::ThemeBarState {
                     mixer_active: view.theme_mixer_active,
-                    native: !cfg!(target_arch = "wasm32"),
+                    native: super::pages::is_desktop(),
                 },
                 &mut |text| measure(SettingsMeasure::SmallText(text)),
             );
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if has_sync_folders {
-            sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders);
+        if !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder)) {
+            sync_folders = sync::compute(x, &mut y, group_w, (view.sync_folders)(), body);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = view.sync_folders;
@@ -1267,7 +1323,10 @@ fn compute_sections_body(
         let top = y;
         let group_start = rows.len();
         for setting in items {
-            if !searching && !setting.visible_in_status_mode(view.status_bar_mode) {
+            if !searching
+                && (!setting.visible_in_status_mode(view.status_bar_mode)
+                    || !setting.visible_in_files_visibility(view.files_visibility))
+            {
                 continue;
             }
             if rows.len() > group_start && setting != Setting::ImageFolder {
@@ -1301,9 +1360,6 @@ fn compute_sections_body(
         theme_bar,
         colorways,
         typography_reset,
-        source_diff_reset,
-        motion_reset,
-        status_bar_reset,
         sync_folders,
         y_end: y,
     }
@@ -1348,7 +1404,7 @@ fn layout_section_row(
         return row.h;
     }
     if setting == Setting::ImageFolder {
-        return image_folder_controls(row, out.rows, measure);
+        return image_folder_controls(row, view.control_height, out.rows, measure);
     }
     if setting == Setting::StatusBarMode && !searching {
         // 样式图与标题共用一个点击区域。沿用分段控件的键盘导航和命中逻辑。
@@ -1408,13 +1464,16 @@ fn layout_section_row(
             );
             (track, equal_segments(track, labels.len()).collect())
         } else {
-            compute_segments(row, labels, &mut |text| {
+            compute_segments(row, labels, view.control_height, &mut |text| {
                 measure(SettingsMeasure::SmallText(text))
             })
         };
         (track, Some(segs))
     } else {
-        (control_rect(setting, row, editing, measure), None)
+        (
+            control_rect(setting, row, editing, view.control_height, measure),
+            None,
+        )
     };
     let room = description_room(row, control);
     let stacked = seg_rects.is_some()
@@ -1479,6 +1538,10 @@ fn visible_subpage_sections(sub: Setting, view: &SettingsView<'_>) -> Vec<super:
             });
         }
         sections.retain(|section| !section.items.is_empty());
+    }
+    // 单组二级页的标题（及 Beta 标记）已在顶栏「< 二级页名」中展示，不再在卡片上方重复。
+    if sections.len() == 1 {
+        sections[0].title = None;
     }
     sections
 }

@@ -224,6 +224,7 @@ impl App {
             done: Box::new(done),
         });
         self.set_hover(Hover::None);
+        self.update_cursor_icon();
         self.request_redraw();
         true
     }
@@ -285,6 +286,7 @@ impl App {
             return;
         };
         self.refresh_pointer_hover();
+        self.update_cursor_icon();
         self.request_redraw();
         if let Some(event) = (alert.done)(index, alert.checked) {
             self.handle_event(event);
@@ -304,6 +306,7 @@ impl App {
         if modality_flipped || alert.hits.hover_changed(prev, Some(next)) {
             self.request_overlay_redraw();
         }
+        self.update_cursor_icon();
         true
     }
 

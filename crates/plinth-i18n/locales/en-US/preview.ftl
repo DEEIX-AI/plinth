@@ -244,13 +244,16 @@ base-view-list = List view
 base-view-duplicate = Duplicate view
 base-view-delete = Delete view
 base-embed-open = Open
+base-embed-no-workspace = No workspace open
+base-embed-open-workspace = Open workspace
+base-embed-view-missing = View “{ $view }” not found
 base-embed-not-found = Referenced Base file was not found
 base-embed-more = +{ $count } more notes
 
 ## Syntax-hidden writing mode & popovers
 
-preview-syntax-hidden-on = Pure writing mode: Markdown syntax hidden
-preview-syntax-hidden-off = Live preview mode: show syntax at cursor
+preview-syntax-hidden-on = Markdown syntax hidden
+preview-syntax-hidden-off = Showing Markdown syntax at cursor
 popover-link-title = Edit Link
 popover-link-text = Text
 popover-link-url = URL

@@ -114,8 +114,11 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     write_png(output, &images)
 }
 
+pub(super) const ARGS: &str =
+    "DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] [--scale N]";
+
 fn usage() -> String {
-    "用法：cargo xtask theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] [--scale N]".to_owned()
+    format!("用法：cargo xtask theme-preview {ARGS}")
 }
 
 fn render(

@@ -24,7 +24,7 @@ cmd-import-auto = Import from File or Archive…
 cmd-import-notion = Import Notion Export…
 cmd-import-feishu = Import Feishu Package…
 cmd-import-docx = Import Word Document (.docx)…
-cmd-import-markdown-folder = Import Markdown Folder…
+cmd-import-markdown-folder = Import Folder (Markdown, Obsidian and More)…
 cmd-export-pdf = Export as PDF…
 cmd-export-html = Export as HTML…
 cmd-export-image = Export as PNG Image…
@@ -129,19 +129,19 @@ cmd-transform-to-lowercase = Transform to Lowercase
 cmd-transform-to-titlecase = Transform to Title Case
 cmd-sort-lines-ascending = Sort Lines Ascending
 cmd-sort-lines-descending = Sort Lines Descending
-cmd-trim-trailing-whitespace = Trim Trailing Whitespace
+cmd-trim-trailing-whitespace = Trim Trailing Spaces
 cmd-indent-using-spaces = Indent Using Spaces
 cmd-indent-using-tabs = Indent Using Tabs
 cmd-convert-indentation-to-spaces = Convert Indentation to Spaces
 cmd-convert-indentation-to-tabs = Convert Indentation to Tabs
 cmd-detect-indentation = Detect Indentation from Content
-cmd-change-end-of-line = Change End of Line Sequence
+cmd-change-end-of-line = Change Line Endings…
 cmd-change-language-mode = Change File Language…
 cmd-fold = Fold
 cmd-unfold = Unfold
 cmd-toggle-fold = Toggle Fold
-cmd-fold-recursively = Fold Recursively
-cmd-unfold-recursively = Unfold Recursively
+cmd-fold-recursively = Fold All Sublevels
+cmd-unfold-recursively = Unfold All Sublevels
 cmd-fold-all = Fold All
 cmd-unfold-all = Unfold All
 cmd-fold-level-1 = Fold Level 1
@@ -181,6 +181,7 @@ cmd-open-selected = Open
 cmd-preview-selected = Open (Keep Focus in File Tree)
 cmd-find-in-folder = Find in Folder…
 cmd-toggle-sidebar = Show or Hide Sidebar
+cmd-toggle-right-sidebar = Show or Hide Right Sidebar
 cmd-focus-sidebar = Focus Sidebar
 cmd-show-files = Show Files
 cmd-show-outline = Show Outline
@@ -193,7 +194,7 @@ cmd-reset-zoom = Reset Zoom
 cmd-theme-auto = Theme: Match System
 cmd-theme-light = Theme: Light
 cmd-theme-dark = Theme: Dark
-cmd-toggle-sticky-scroll = Toggle Sticky Scroll
+cmd-toggle-sticky-scroll = Pin Headings While Scrolling
 cmd-toggle-word-wrap = Toggle Word Wrap
 cmd-toggle-minimap = Toggle Minimap
 cmd-toggle-line-numbers = Show or Hide Line Numbers
@@ -260,7 +261,7 @@ cmd-one-off-no-new-window = Can’t open a new window from a temporary window
 cmd-cli-usage =
     Usage: plinth [options] [files or folders ...]
 
-      plinth                  Restore the last opened folder
+      plinth                  Follow startup settings (start page or last session)
       plinth .                Open the current folder
       plinth file:line[:col]  Open a file and go to that line
       plinth open PATH[:LINE[:COL]]           Open a file at a line or open a folder
@@ -298,7 +299,8 @@ cmd-when-markdown = Writing View
 cmd-when-editor-or-find = Editor, Find Bar
 cmd-when-replace-input = Replace Field
 cmd-when-panel = Search View
-cmd-when-tree = File Tree
+cmd-when-global = Global
+cmd-when-tree = File tree focused
 cmd-when-keys-page = Shortcut Search
 cmd-when-terminal = Terminal
 cmd-group-writing = Writing & Formatting
@@ -315,16 +317,16 @@ cmd-always-on-top = Toggle Always on Top
 cmd-recent-files = Recent Files in Workspace
 
 cmd-markdown-toggle-task = Task List
-cmd-markdown-preserve-line-breaks = Toggle Visible Line Breaks
+cmd-markdown-preserve-line-breaks = Toggle Single-Enter Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab
-cmd-reopen-with-encoding = Reopen with Encoding
-cmd-save-with-encoding = Save with Encoding
+cmd-reopen-with-encoding = Reopen with Encoding…
+cmd-save-with-encoding = Save with Encoding…
 cmd-toggle-hide-markdown-syntax = Toggle Hide Markdown Syntax
 cmd-toggle-smart-quotes = Smart Punctuation: Smart Quotes
 cmd-toggle-smart-dashes = Smart Punctuation: Smart Dashes
-cmd-toggle-text-replacements = Smart Punctuation: Text Replacements
+cmd-toggle-text-replacements = Smart Punctuation: Smart Symbols
 cmd-toggle-auto-correct-spelling = Spell Check: Correct Spelling Automatically
 
 cmd-new-from-template = New Note from Template…

@@ -6,7 +6,7 @@ use plinth_i18n::{Locale, t};
 
 use crate::Json;
 
-use super::{Plugin, relative_path};
+use super::{Issue, MAX_PANEL_DESCRIPTION, MAX_TITLE, Plugin, Reason, relative_path, valid_label};
 
 /// 单个语言文件的字节上限（64 KiB）。
 pub const MAX_LOCALE_BYTES: usize = 64 * 1024;
@@ -50,11 +50,18 @@ impl LocaleTables {
     }
 
     fn chain(&self, locale: &str) -> Vec<&LocaleTable> {
-        let tags = self.tables.keys().map(String::as_str);
-        fallback_for_tag(tags, locale)
-            .into_iter()
-            .filter_map(|tag| self.tables.get(tag))
-            .collect()
+        let mut order = fallback_for_tag(self.tables.keys().map(String::as_str), locale);
+        // Manifest labels can ship in just one language. Keep the normal UI and English
+        // preferences, then try the remaining tables per key in the catalog's stable order.
+        let mut rest: Vec<_> = self
+            .tables
+            .keys()
+            .map(String::as_str)
+            .filter(|tag| !order.contains(tag))
+            .collect();
+        rest.sort_by_key(|tag| tag.to_ascii_lowercase());
+        order.extend(rest);
+        order.into_iter().map(|tag| &self.tables[tag]).collect()
     }
 }
 
@@ -250,5 +257,30 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
     resolve(&mut plugin.description, false, problems);
     for theme in &mut plugin.icon_themes {
         resolve(&mut theme.label, true, problems);
+    }
+    // Keep the original key as a safe fallback for malformed translated labels.
+    let mut label = |target: &mut String, required, limit, reason: Reason| {
+        let mut translated = target.clone();
+        resolve(&mut translated, required, problems);
+        if valid_label(&translated, limit) {
+            *target = translated;
+        } else {
+            problems.push(Issue::from(reason).text());
+        }
+    };
+    for template in &mut plugin.templates {
+        label(&mut template.title, true, MAX_TITLE, Reason::TemplateTitle);
+    }
+    for panel in &mut plugin.panels {
+        label(&mut panel.title, true, MAX_TITLE, Reason::PanelTitle);
+        label(
+            &mut panel.description,
+            false,
+            MAX_PANEL_DESCRIPTION,
+            Reason::PanelDescription,
+        );
+        for group in &mut panel.groups {
+            label(&mut group.title, true, MAX_TITLE, Reason::PanelGroupTitle);
+        }
     }
 }

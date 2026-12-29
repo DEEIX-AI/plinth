@@ -32,11 +32,23 @@ impl App {
         let Some(entry) = self.extensions.entries.get(index) else {
             return;
         };
-        if !self.extensions_enabled() || !entry.is_valid() || !entry.platform_supported {
+        if !self.extensions_enabled() {
             return;
         }
+        let Some(enabled) = entry.toggle_value(&self.extensions.state) else {
+            return;
+        };
         let id = entry.id.clone();
-        let next = !entry.enabled;
+        let next = !enabled;
+        // Recheck the entire package on enable, even if the watcher is still debouncing.
+        if next
+            && !plinth_plugin::inspect(&entry.dir)
+                .is_ok_and(|package| package.manifest.id == id && package.can_activate())
+        {
+            self.sync_extensions();
+            self.flash(t!("plugin-review-stale", id = id.as_str()));
+            return;
+        }
         if self.edit_extension_state(|state| state.set_enabled(&id, next)) {
             self.sync_extensions();
         }

@@ -236,3 +236,67 @@ fn task_hit_cannot_toggle_a_new_task_at_the_same_offset() {
     assert_eq!(doc_text(&app), "- [x] 新任务\n- [ ] 旧任务\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn typing_heading_then_toggling_task_has_ordered_history() {
+    for eol in ["\n", "\r\n"] {
+        for mouse in [true, false] {
+            let prefix = "上文保持原样。\n\n".repeat(32);
+            let text = format!(
+                "{prefix}\n\n- [ ] 复核样稿\n\n{}",
+                "下文保持原样。\n\n".repeat(32)
+            )
+            .replace('\n', eol);
+            let (mut app, dir) = live_doc("md-task-heading-history", &text);
+            let start = text.find("- [ ]").unwrap() - 2 * eol.len();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+            let top = laid.top(laid.block_at_source(start + 2 * eol.len()).unwrap());
+            app.scroll_markdown_to(top - app.preview.markdown.area.h / 2.);
+            let at = text[..start].chars().count();
+            app.select(at, at);
+            settle(&mut app);
+            app.insert_typed_text("#".into());
+            app.insert_typed_text(" ".into());
+            let mut heading = text.clone();
+            heading.insert_str(start, "# ");
+            assert_eq!(doc_text(&app), heading);
+            app.on_ime(Ime::Commit("测试".into()));
+            settle(&mut app);
+            let typed = heading.replace("# ", "# 测试");
+            assert_eq!(doc_text(&app), typed);
+            if mouse {
+                let pt = first_task(&app);
+                super::click(&mut app, pt);
+            } else {
+                put_caret(&mut app, "复核", true);
+                assert!(app.run_action(crate::keymap::Action::MarkdownToggleTask));
+            }
+            let checked = typed.replace("[ ]", "[x]");
+            assert_eq!(doc_text(&app), checked);
+            for expected in [&typed, &heading] {
+                app.run(Command::Undo);
+                settle(&mut app);
+                assert_eq!(&doc_text(&app), expected);
+                first_task(&app);
+            }
+            let mut states = vec![heading.clone()];
+            for _ in 0..2 {
+                app.run(Command::Undo);
+                let current = doc_text(&app);
+                if current == text {
+                    break;
+                }
+                states.push(current);
+            }
+            assert_eq!(doc_text(&app), text);
+            assert_eq!(app.editor.active().unwrap().selection.head, at);
+            for expected in states.iter().rev().chain([&typed, &checked]) {
+                app.run(Command::Redo);
+                settle(&mut app);
+                assert_eq!(&doc_text(&app), expected);
+                first_task(&app);
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}

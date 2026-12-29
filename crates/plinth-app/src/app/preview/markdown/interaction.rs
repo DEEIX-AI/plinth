@@ -26,6 +26,9 @@ impl App {
             .split_once('#')
             .map(|(_, anchor)| anchor.to_owned())
             .filter(|a| !a.is_empty());
+        let already_open = self
+            .open_document(&plinth_editor::canonical_path(path))
+            .is_some();
         self.open_path_then(path, move |app| {
             let Some(doc) = app.editor.active() else {
                 return;
@@ -43,9 +46,11 @@ impl App {
             }
             match doc.preview_kind() {
                 Some(PreviewKind::Markdown) => {
-                    let preferred = app.preferred_markdown_mode();
-                    if doc.preview_mode() != preferred {
-                        app.set_preview_mode(preferred);
+                    if !already_open {
+                        let preferred = app.preferred_markdown_mode();
+                        if doc.preview_mode() != preferred {
+                            app.set_preview_mode(preferred);
+                        }
                     }
                 }
                 Some(
@@ -317,33 +322,16 @@ impl App {
             let before = self.markdown_point();
             self.preview.markdown.menu_image = self.image_at(x, y);
             if let Some(source) = source {
-                let spell_hit = self
-                    .editor
-                    .active()
-                    .filter(|doc| current && doc.readonly_reason().is_none() && doc.edits_text())
-                    .and_then(|doc| {
-                        let dec = self
-                            .preview
-                            .markdown
-                            .session
-                            .decorations
-                            .in_layer(plinth_richtext::DecorationLayer::SpellCheck)
-                            .into_iter()
-                            .find(|d| d.range.start.0 <= source && source <= d.range.end.0)?;
-                        let rope = doc.text().rope()?;
-                        let len = rope.len_bytes();
-                        let s0 = dec.range.start.0.min(len);
-                        let s1 = dec.range.end.0.min(len).max(s0);
-                        let word = rope.get_byte_slice(s0..s1)?;
-                        (s0 < s1).then(|| (s0..s1, word.to_string()))
-                    });
-                if let Some((range, word)) = spell_hit {
-                    let suggestions = self.spell_suggestions(&word);
-                    self.preview.markdown.menu_spell = Some(super::spell::SpellContextMenu {
-                        range,
-                        word,
-                        suggestions,
-                    });
+                if current
+                    && self.spell_ready()
+                    && let Some(issue) = self
+                        .source_spell
+                        .issues
+                        .iter()
+                        .find(|i| i.start_byte <= source && source <= i.end_byte)
+                {
+                    self.preview.markdown.menu_spell =
+                        self.spell_menu(issue.start_byte..issue.end_byte, issue.word.clone());
                 }
                 if let Some(doc) = self.editor.active_mut()
                     && let Some(rope) = doc.text().rope()

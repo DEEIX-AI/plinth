@@ -88,6 +88,7 @@ pub enum UiIcon {
     FileCode,
     FileMusic,
     FilePlus,
+    FileSliders,
     FileSpreadsheet,
     FileText,
     FileVideo,
@@ -106,11 +107,13 @@ pub enum UiIcon {
     Funnel,
     GitBranch,
     Globe,
+    GripVertical,
     Hash,
     Heading1,
     Heading2,
     Heading3,
     Highlighter,
+    History,
     Home,
     Image,
     Info,
@@ -131,7 +134,9 @@ pub enum UiIcon {
     Markdown,
     Menu,
     Minus,
+    Notebook,
     Package,
+    Palette,
     PanelLeft,
     Paperclip,
     Pencil,
@@ -147,12 +152,15 @@ pub enum UiIcon {
     Replace,
     ReplaceAll,
     Rows2,
+    Save,
     Scissors,
     Search,
     Settings,
+    ShareExport,
     SidebarClose,
     SidebarOpen,
     Sigma,
+    Sliders,
     SortLines,
     SquareCheck,
     SquareChevronRight,
@@ -179,6 +187,18 @@ macro_rules! icon_table {
         impl UiIcon {
             #[cfg(test)]
             const ALL: &'static [Self] = &[ $(Self::$variant),* ];
+
+            /// 按内置 SVG 文件名（不含 `.svg`）解析图标枚举；未知名称返回 `None`。
+            #[cfg_attr(
+                target_arch = "wasm32",
+                allow(dead_code, reason = "used by desktop extension panel groups")
+            )]
+            pub fn from_slug(slug: &str) -> Option<Self> {
+                match slug {
+                    $( $file => Some(Self::$variant), )*
+                    _ => None,
+                }
+            }
 
             fn parsed(self, filled: bool) -> &'static SvgIcon {
                 match self {
@@ -264,6 +284,7 @@ icon_table! {
     FileCode => "file-code",
     FileMusic => "file-music",
     FilePlus => "file-plus",
+    FileSliders => "file-sliders",
     FileSpreadsheet => "file-spreadsheet",
     FileText => "file-text",
     FileVideo => "file-video",
@@ -282,11 +303,13 @@ icon_table! {
     Funnel => "funnel",
     GitBranch => "git-branch",
     Globe => "globe",
+    GripVertical => "grip-vertical",
     Hash => "hash",
     Heading1 => "heading-1",
     Heading2 => "heading-2",
     Heading3 => "heading-3",
     Highlighter => "highlighter",
+    History => "history",
     Home => "home",
     Image => "image",
     Info => "info",
@@ -307,7 +330,9 @@ icon_table! {
     Markdown => "markdown",
     Menu => "menu",
     Minus => "minus",
+    Notebook => "notebook",
     Package => "package",
+    Palette => "palette",
     PanelLeft => "panel-left",
     Paperclip => "paperclip",
     Pencil => "pencil",
@@ -323,12 +348,15 @@ icon_table! {
     Replace => "replace",
     ReplaceAll => "replace-all",
     Rows2 => "rows-2",
+    Save => "save",
     Scissors => "scissors",
     Search => "search",
     Settings => "settings",
+    ShareExport => "share-export",
     SidebarClose => "sidebar-close",
     SidebarOpen => "sidebar-open",
     Sigma => "sigma",
+    Sliders => "sliders",
     SortLines => "sort-lines",
     SquareCheck => "square-check",
     SquareChevronRight => "square-chevron-right",
@@ -439,5 +467,16 @@ mod tests {
             }
         }
         set_style(IconStyle::Smart);
+    }
+
+    #[test]
+    fn panel_group_icon_whitelist_resolves_to_bundled_icons() {
+        for &slug in plinth_config::plugin::keys::PANEL_GROUP_ICONS {
+            assert!(
+                UiIcon::from_slug(slug).is_some(),
+                "PANEL_GROUP_ICONS entry {slug:?} has no matching UiIcon"
+            );
+        }
+        assert!(UiIcon::from_slug("does-not-exist").is_none());
     }
 }

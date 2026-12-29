@@ -158,3 +158,13 @@ fn images_links_notes_and_comments_are_carried_over() {
     assert_eq!(converted.media[0].0, "word/media/image1.png");
     assert_eq!(&*converted.media[0].1, png);
 }
+
+#[test]
+fn feishu_single_level_bullet_without_ilvl() {
+    let text = format!(
+        r#"<w:numbering {W}><w:abstractNum w:abstractNumId="10"><w:lvl><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="10"/></w:num></w:numbering>"#
+    );
+    let doc = Document::parse(&text).unwrap();
+    let numbering = Numbering::read(&doc);
+    assert_eq!(numbering.levels("1").unwrap()[0].format, "bullet");
+}

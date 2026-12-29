@@ -1,5 +1,6 @@
 //! 通用导入器：支持 `.docx`、`.epub`、`.html` 及通用/Obsidian Markdown 目录或压缩包。
 
+use super::Notice;
 use std::collections::{HashMap, HashSet};
 
 use crate::convert::destination;
@@ -7,14 +8,14 @@ use crate::epub;
 use crate::markdown::from_html::from_html_resolving_images;
 
 use super::feishu::{import_docx_entry, import_docxml_entry};
-use super::localize::{fence_marker, map_markdown_links};
+use super::localize::map_markdown_links;
 use super::source::{
-    SourceTree, decode_text, dir_of_posix, ext_lower, file_name_posix, is_docx_path,
-    is_docxml_entry, is_markdown_path, join_posix, resolve_source_target, stem_posix,
+    SourceTree, decode_text, dir_of_posix, ext_lower, file_name_posix, format_markdown_link,
+    is_docx_path, is_docxml_entry, is_markdown_path, join_posix, resolve_source_target, stem_posix,
 };
 use super::{
-    ImportOptions, ImportPlan, ImportSource, ImportWarning, relative_posix_path,
-    sanitize_file_name, unique_rel_path,
+    ImportOptions, ImportPlan, ImportSource, relative_posix_path, sanitize_file_name,
+    unique_rel_path,
 };
 
 pub(crate) fn convert(
@@ -28,7 +29,44 @@ pub(crate) fn convert(
     let mut used_assets = HashSet::new();
     let mut copied_sources: HashMap<String, String> = HashMap::new();
     let mut embedded = HashMap::<String, String>::new();
-    let asset_index = build_asset_index(tree);
+    // Reserve original Markdown names before converted HTML pages, including
+    // forward references. Wiki images keep their location when shared.
+    let mut markdown = HashMap::new();
+    let mut pages = HashMap::new();
+    let mut reserve_page = |path: &str| {
+        let name = format!("{}.md", sanitize_file_name(stem_posix(path)));
+        let output = unique_rel_path(&join_posix(dir_of_posix(path), &name), &mut used_docs);
+        plan.origins.insert(output.clone(), path.to_owned());
+        pages.insert(path.to_owned(), output);
+    };
+    if kind == ImportSource::Markdown {
+        for path in tree.files.keys().filter(|p| is_markdown_path(p)) {
+            reserve_page(path);
+        }
+    }
+    if matches!(kind, ImportSource::Html | ImportSource::Markdown) {
+        for path in tree.files.keys().filter(|p| {
+            matches!(ext_lower(p).as_str(), "html" | "htm")
+                || (tree.single_file && kind == ImportSource::Html)
+        }) {
+            reserve_page(path);
+        }
+    }
+    if kind == ImportSource::Markdown {
+        let wiki = super::wiki::WikiImages::new(tree);
+        for (path, bytes) in tree.files.iter().filter(|(p, _)| is_markdown_path(p)) {
+            let text = decode_text(bytes, path, &mut plan.warnings);
+            let text = wiki.collect(
+                path,
+                &text,
+                options.normalize_wikilinks,
+                &mut used_assets,
+                &mut copied_sources,
+                &mut plan,
+            );
+            markdown.insert(path, text);
+        }
+    }
 
     for (old_rel, bytes) in &tree.files {
         let ext = ext_lower(old_rel);
@@ -79,9 +117,7 @@ pub(crate) fn convert(
             let html = decode_text(bytes, old_rel, &mut plan.warnings);
 
             let dir = dir_of_posix(old_rel);
-            let stem = sanitize_file_name(stem_posix(old_rel));
-            let desired = join_posix(dir, &format!("{stem}.md"));
-            let doc_rel = unique_rel_path(&desired, &mut used_docs);
+            let doc_rel = pages[old_rel].clone();
             if plan.entry_rel.is_none() {
                 plan.entry_rel = Some(doc_rel.clone());
             }
@@ -95,16 +131,14 @@ pub(crate) fn convert(
                         rel.clone()
                     } else {
                         let Some((suffix, data)) = inline_image(src) else {
-                            plan.warnings.push(ImportWarning {
-                                path: old_rel.clone(),
-                                message: "Invalid, oversized or unsupported embedded image".into(),
-                            });
+                            plan.warnings.push(Notice::Embedded.at(old_rel.clone()));
                             return None;
                         };
                         let rel = unique_rel_path(
                             &join_posix(assets_dir, &format!("image.{suffix}")),
                             &mut used_assets,
                         );
+                        plan.origins.insert(rel.clone(), old_rel.clone());
                         plan.assets.insert(rel.clone(), data);
                         embedded.insert(src.to_owned(), rel.clone());
                         rel
@@ -114,10 +148,7 @@ pub(crate) fn convert(
                         return Some(src.to_owned());
                     };
                     let Some(data) = tree.files.get(&old) else {
-                        plan.warnings.push(ImportWarning {
-                            path: old_rel.clone(),
-                            message: "Image missing from import source".into(),
-                        });
+                        plan.warnings.push(Notice::ImageMissing.at(old_rel.clone()));
                         return Some(src.to_owned());
                     };
                     if !crate::image::is_image(std::path::Path::new(&old)) {
@@ -135,36 +166,54 @@ pub(crate) fn convert(
                 plan.links_rewritten += 1;
                 Some(relative_posix_path(doc_dir, &target))
             });
-            plan.documents.insert(doc_rel, converted.text);
+            let rewritten = map_markdown_links(&converted.text, |image, label, target| {
+                if image {
+                    return None;
+                }
+                let (old, anchor) = resolve_source_target(dir, target)?;
+                let output = if let Some(page) = pages.get(&old) {
+                    page
+                } else if crate::image::is_image(std::path::Path::new(&old)) {
+                    // Notion exports file attachments as <a href>, not <img>.
+                    let data = tree.files.get(&old)?;
+                    copied_sources.entry(old.clone()).or_insert_with(|| {
+                        let name =
+                            join_posix(assets_dir, &sanitize_file_name(file_name_posix(&old)));
+                        let rel = unique_rel_path(&name, &mut used_assets);
+                        plan.assets.insert(rel.clone(), data.clone());
+                        rel
+                    })
+                } else {
+                    return None;
+                };
+                plan.links_rewritten += 1;
+                Some(format_markdown_link(false, label, doc_dir, output, &anchor))
+            });
+            plan.documents.insert(doc_rel, rewritten);
             continue;
         }
         if is_markdown_path(old_rel) {
-            let dir = dir_of_posix(old_rel);
-            let stem = sanitize_file_name(stem_posix(old_rel));
-            let desired = join_posix(dir, &format!("{stem}.md"));
-            let doc_rel = unique_rel_path(&desired, &mut used_docs);
+            let doc_rel = pages[old_rel].clone();
             if plan.entry_rel.is_none() {
                 plan.entry_rel = Some(doc_rel.clone());
             }
             let doc_dir = dir_of_posix(&doc_rel);
             let old_dir = dir_of_posix(old_rel);
-            let mut text = decode_text(bytes, old_rel, &mut plan.warnings);
-
-            if options.normalize_wikilinks {
-                text = normalize_wiki_embeds(
-                    &text,
-                    doc_dir,
-                    assets_dir,
-                    tree,
-                    &asset_index,
-                    &mut copied_sources,
-                    &mut used_assets,
-                    &mut plan,
-                );
-            }
+            let Some(text) = markdown.remove(old_rel) else {
+                continue;
+            };
 
             let rewritten = map_markdown_links(&text, |is_image, label, target| {
                 let (resolved_old, anchor) = resolve_source_target(old_dir, target)?;
+                if !is_image && let Some(page) = pages.get(&resolved_old) {
+                    if page == &resolved_old {
+                        return None;
+                    }
+                    plan.links_rewritten += 1;
+                    let rel =
+                        destination(&format!("{}{anchor}", relative_posix_path(doc_dir, page)));
+                    return Some(format!("[{label}]({rel})"));
+                }
                 if let Some(asset_rel) = copied_sources.get(&resolved_old) {
                     plan.links_rewritten += 1;
                     let rel = destination(&format!(
@@ -205,6 +254,9 @@ pub(crate) fn convert(
         }
     }
 
+    for (src, path) in copied_sources {
+        plan.origins.insert(path, src);
+    }
     plan
 }
 
@@ -241,10 +293,8 @@ fn import_epub_entry(
     let book = match epub::convert(bytes) {
         Ok(b) => b,
         Err(err) => {
-            plan.warnings.push(ImportWarning {
-                path: old_rel.to_owned(),
-                message: format!("Failed to convert EPUB: {err}"),
-            });
+            plan.warnings
+                .push(Notice::Epub.detail(old_rel.to_owned(), err));
             return;
         }
     };
@@ -257,102 +307,4 @@ fn import_epub_entry(
         used_assets,
         plan,
     );
-}
-
-fn build_asset_index(tree: &SourceTree) -> HashMap<String, String> {
-    let mut map = HashMap::new();
-    for path in tree.files.keys() {
-        if !is_markdown_path(path) {
-            map.entry(file_name_posix(path).to_ascii_lowercase())
-                .or_insert_with(|| path.clone());
-        }
-    }
-    map
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-fn normalize_wiki_embeds(
-    input: &str,
-    doc_dir: &str,
-    assets_dir: &str,
-    tree: &SourceTree,
-    asset_index: &HashMap<String, String>,
-    copied_sources: &mut HashMap<String, String>,
-    used_assets: &mut HashSet<String>,
-    plan: &mut ImportPlan,
-) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_fence = false;
-    let mut fence_char = '`';
-
-    for segment in input.split_inclusive('\n') {
-        let (line, nl) = match segment.strip_suffix('\n') {
-            Some(l) => (l, "\n"),
-            None => (segment, ""),
-        };
-        let trimmed = line.trim_start();
-        if let Some(fc) = fence_marker(trimmed) {
-            if !in_fence {
-                in_fence = true;
-                fence_char = fc;
-            } else if fc == fence_char {
-                in_fence = false;
-            }
-            out.push_str(line);
-            out.push_str(nl);
-            continue;
-        }
-        if in_fence {
-            out.push_str(line);
-            out.push_str(nl);
-            continue;
-        }
-        let mut cur = line;
-        while let Some(pos) = cur.find("![[") {
-            out.push_str(&cur[..pos]);
-            let after = &cur[pos + 3..];
-            if let Some(end) = after.find("]]") {
-                let inner = &after[..end];
-                let target = inner.split('|').next().unwrap_or(inner).trim();
-                let key = file_name_posix(target).to_ascii_lowercase();
-                if let Some(src_rel) = tree
-                    .files
-                    .get_key_value(target)
-                    .map(|(k, _)| k.clone())
-                    .or_else(|| asset_index.get(&key).cloned())
-                    && let Some(bytes) = tree.files.get(&src_rel)
-                {
-                    let asset_rel = if let Some(existing) = copied_sources.get(&src_rel) {
-                        existing.clone()
-                    } else {
-                        let desired =
-                            join_posix(assets_dir, &sanitize_file_name(file_name_posix(&src_rel)));
-                        let assigned = unique_rel_path(&desired, used_assets);
-                        plan.assets.insert(assigned.clone(), bytes.clone());
-                        copied_sources.insert(src_rel, assigned.clone());
-                        assigned
-                    };
-                    let rel = destination(&relative_posix_path(doc_dir, &asset_rel));
-                    out.push_str(&format!("![]({rel})"));
-                    plan.links_rewritten += 1;
-                    cur = &after[end + 2..];
-                    continue;
-                }
-                out.push_str("![[");
-                out.push_str(inner);
-                out.push_str("]]");
-                cur = &after[end + 2..];
-            } else {
-                out.push_str("![[");
-                cur = after;
-                break;
-            }
-        }
-        out.push_str(cur);
-        out.push_str(nl);
-    }
-    out
 }

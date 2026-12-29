@@ -1,9 +1,7 @@
-//! 热退出：未保存的内容在修改后约 [`BACKUP_DELAY`] 内（内容大时更久，见 [`backup_delay`]）
-//! 在后台写入备份，退出时不再逐个询问是否保存，下次启动时原样恢复。
+//! 草稿备份与热退出。即使关闭热退出，仍会在后台备份未保存的修改，供异常退出后恢复。
 //!
-//! 只有退出时不询问；关闭标签、切换目录、关闭目录仍然询问。备份始终在写，关闭热退出
-//! （`editor.hotExit` 为 `false`）时也写，使进程中止或断电后仍能找回内容；关闭热退出时退出
-//! 仍然询问，询问完成（保存或放弃）后删除备份。
+//! 开启热退出时，退出前会复核草稿。只有确认当前版本可恢复的文档才能跳过保存询问。
+//! 关闭标签、切换或关闭目录仍走各自的确认流程。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
@@ -14,28 +12,19 @@ use plinth_editor::{Bookmarks, Document};
 
 use super::*;
 
-/// 文档修改后到写入备份之间的等待时间（内容不超过 [`BACKUP_SMALL`] 时）。
-///
-/// 从第一次出现待写备份起计时，持续输入时不会被推迟，因此约每隔该时长写一次。内容大时等得
-/// 更久，见 [`backup_delay`]。
+/// 待写批次的基础延迟。定时后继续输入不会推迟这一批。
 const BACKUP_DELAY: Duration = Duration::from_secs(1);
 
-/// 内容不超过该大小（字节）时按 [`BACKUP_DELAY`] 的间隔写一次。
+/// 批次中最大的文档不超过此大小时，只等基础延迟。
 const BACKUP_SMALL: usize = 4 << 20;
 
-/// 超过 [`BACKUP_SMALL`] 的部分每多 [`BACKUP_BYTES_PER_SECOND`] 字节（8 MiB）多等 1 秒：
-/// 64 MiB 的内容约 8.5 秒写一次。
+/// 超过 [`BACKUP_SMALL`] 的部分每增加这么多字节，多等一秒。
 const BACKUP_BYTES_PER_SECOND: usize = 8 << 20;
 
-/// 备份最多等多久（秒）：内容再大也至少按该间隔写一次，进程中止、断电时丢失的不超过这段时间的
-/// 修改。
+/// 单批备份的调度延迟上限。上一批写完后才开始计时，写入和失败重试还需要额外时间。
 const BACKUP_MAX_DELAY: Duration = Duration::from_secs(30);
 
-/// 待写的备份里最大的内容有 `bytes` 字节时，修改后等多久再写。
-///
-/// 每次备份都把整份内容写出：几百 KB 的内容 1 秒写一次，开销可以忽略；几十、几百 MB 的
-/// 内容每秒重写一遍，磁盘写入和 CPU 开销都很高。超过 [`BACKUP_SMALL`] 以后按大小线性
-/// 放慢，封顶 [`BACKUP_MAX_DELAY`]。
+/// 备份会写出整份内容。按批次中最大的文档延长等待，避免频繁重写大文件。
 fn backup_delay(bytes: usize) -> Duration {
     let over = bytes.saturating_sub(BACKUP_SMALL);
     let extra = Duration::from_secs_f64(over as f64 / BACKUP_BYTES_PER_SECOND as f64);
@@ -787,8 +776,7 @@ impl App {
             })
     }
 
-    /// 退出前备份全部未保存的内容：等待后台正在写的一批完成，再同步写入内容或头部有变化的文档
-    /// （见 [`App::backup_plan`]）。
+    /// 退出前等后台写完。开启热退出时，校验已有副本，同步补写过期、缺失或损坏的草稿。
     ///
     /// 返回已备份、退出时无需再询问的文档。没有备份目录，或关闭了热退出时返回空集合，
     /// 所有未保存的文档仍然询问。

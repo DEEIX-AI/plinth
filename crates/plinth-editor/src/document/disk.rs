@@ -1,5 +1,4 @@
-//! 文档与磁盘文件的同步：保存、另存为、磁盘文件被其他程序修改后的冲突与同步、按指定编码
-//! 重新打开、恢复现场时尚未读取的文档，以及读文件和原子写入。
+//! 文档与磁盘文件的同步，包括保存、另存为、处理外部修改、按指定编码重开和恢复会话。
 
 use super::*;
 
@@ -320,12 +319,11 @@ enum Outcome {
 impl Document {
     /// 把文档写回磁盘文件，成功后标记为已保存并清除冲突标记。
     ///
-    /// 先写同目录下的临时文件，成功后再改名替换目标文件，不会留下写了一半的文件。
+    /// 写入方式取决于目标文件。保留硬链接时可能原地写入，详见 [`plinth_backend::fs::save`]。
     ///
     /// # Errors
     ///
-    /// 文档没有路径或只读、文本含当前编码无法表示的字符、原文件在打开后被其他程序
-    /// 修改，或写入失败时返回 `std::io::Error`。
+    /// 文档没有路径、无法写回、目标只读或与预期版本不符、编码或写入失败时返回 `std::io::Error`。
     pub fn save(&mut self) -> io::Result<()> {
         self.save_current(SaveTarget::Original, None)
     }
@@ -417,7 +415,7 @@ impl Document {
             .map(drop)
     }
 
-    /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
+    /// 按当前编码写入，返回文件信息、新版本和覆盖前保留的原件副本（若有）。
     fn write_content(
         &self,
         target: &Path,
@@ -451,13 +449,11 @@ impl Document {
         }
     }
 
-    /// 另存为：换成新路径（语言按新文件名重新识别）并保存。
-    ///
-    /// 保存失败时文档仍对应原来的路径（语言、`.editorconfig` 也恢复），不会指向一个没有写成的文件。
+    /// 另存为。写入成功后才切换文档路径，写入失败时仍关联原文件。
     ///
     /// # Errors
     ///
-    /// 与 [`Document::save`] 相同。
+    /// 无法确认目标是否指向原文件，或目标检查、编码或写入失败。
     pub fn save_as(&mut self, path: PathBuf) -> io::Result<()> {
         // 选址或身份检查本身也可能失败，先消耗这次确认。
         let original = self.consume_overwrite(SaveTarget::Original);
@@ -477,11 +473,8 @@ impl Document {
         Ok(())
     }
 
-    /// 是否能不询问用户直接保存（自动保存）：磁盘文件自上次读写后没有被其他程序修改或删除，
-    /// 且文件不是只读的。
-    ///
-    /// 磁盘文件已被修改即为冲突，需要用户决定保留哪一边；已被删除的文件不会自动写回
-    /// （[`Document::deleted_on_disk`]），用户手动保存时由 [`Document::save`] 提示。
+    /// 在 [`Self::can_attempt_auto_save`] 的初筛之外，核对磁盘正文是否仍与上次读写时一致。
+    /// 文件已删除时跳过自动保存，由调用方询问用户是否重建。
     pub fn can_save_quietly(&self) -> bool {
         self.can_attempt_auto_save()
             && self
@@ -1536,11 +1529,7 @@ fn load_with(
     })
 }
 
-/// 把 `write` 写出的内容原子地保存到 `path`，返回写入后的文件信息，见 [`plinth_backend::fs::save`]。
-///
-/// # Errors
-///
-/// 目标文件只读、改名替换会改变文件身份，或写入失败时返回 `std::io::Error`。
+/// 调用 [`plinth_backend::fs::save`]，把后端错误映射到 `io::Error`，为已知情况提供本地化提示。
 pub(super) fn write_atomic(
     path: &Path,
     options: &SaveOptions<'_>,
@@ -1743,10 +1732,7 @@ fn write_large(
     Ok((written, FileRevision::from_digest(hash), recovery))
 }
 
-/// 把 `rope` 按编码 `encoding` 写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
-///
-/// 非 UTF-8 编码（GBK、UTF-16 等）按原编码写回；遇到该编码无法表示的字符时不写入，并在错误
-/// 信息中指出该字符。
+/// UTF-8 按片段直接写出。其他编码先转换整篇，遇到无法表示的字符时在写入前报错。
 fn write_rope(
     target: &Path,
     rope: &Rope,

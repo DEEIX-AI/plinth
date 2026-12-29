@@ -447,6 +447,7 @@ impl App {
         let changed = if open {
             md.property_expanded.insert(id)
         } else {
+            md.property_focus = None;
             md.property_expanded.remove(&id)
         };
         if let Some(path) = path {
@@ -734,6 +735,7 @@ impl App {
             NestedAction, PropertyControl, RowAction,
         };
         use popup::PropertyInput;
+        self.preview.markdown.property_focus = self.editor.active().map(|doc| doc.id);
         match control {
             PropertyControl::Add => self.open_property_menu(None, self.pointer.mouse),
             PropertyControl::Toggle => self.toggle_property_panel(),

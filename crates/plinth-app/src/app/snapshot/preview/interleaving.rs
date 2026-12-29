@@ -3,6 +3,7 @@ use super::*;
 use plinth_editor::Command;
 use winit::{event::Ime, keyboard::NamedKey};
 
+mod plugin_templates;
 mod tables_and_overlays;
 mod tasks_and_lists;
 mod wiki_and_images;

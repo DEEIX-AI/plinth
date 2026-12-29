@@ -9,6 +9,13 @@ pub(crate) const MEDIUM: plinth_render::Faux = plinth_render::Faux {
     weight: Some(500),
 };
 
+/// 二级设置页返回标题与卡片加粗文本共用的粗体参数。
+pub(crate) const BOLD: plinth_render::Faux = plinth_render::Faux {
+    bold: true,
+    italic: false,
+    weight: None,
+};
+
 mod about;
 mod catalog;
 mod controls;
@@ -62,4 +69,4 @@ pub use meta::*;
     reason = "re-exports shared types to layout submodules"
 )]
 pub use pages::{Modules, Section, SettingsPage, search_sections};
-pub use sync::{SyncFolderItem, SyncFoldersLayout};
+pub use sync::{SyncFolderItem, SyncFolderList, SyncFoldersLayout};

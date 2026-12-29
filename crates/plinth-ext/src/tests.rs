@@ -55,9 +55,24 @@ fn package_safety_and_localization_loading() {
 }
 
 #[test]
+fn install_enables_only_unrecorded_extensions() {
+    let mut state = ExtensionsState::default();
+    assert!(!state.is_enabled("manually.copied"));
+    assert!(state.enable_on_install("paper.icons"));
+    assert!(state.is_enabled("paper.icons"));
+    assert!(!state.enable_on_install("paper.icons"));
+    state.set_enabled("paper.icons", false);
+    let mut restored = ExtensionsState::parse(&state.to_json_pretty().unwrap());
+    assert!(!restored.enable_on_install("paper.icons"));
+    assert_eq!(restored, state);
+    assert!(!restored.is_enabled("paper.icons"));
+    assert!(!restored.is_enabled("manually.copied"));
+}
+
+#[test]
 fn state_round_trip_and_legacy_unknown_fields() {
     let mut state = ExtensionsState::default();
-    assert!(state.is_enabled("user.pack"));
+    assert!(!state.is_enabled("user.pack"));
     state.set_enabled("user.pack", false);
     state.active_locale = Some("plinth.locale-ja-jp:ja-JP".into());
     let json = state.to_json_pretty().unwrap();
@@ -75,6 +90,7 @@ fn state_round_trip_and_legacy_unknown_fields() {
     }"#;
     let parsed_legacy = ExtensionsState::parse(legacy);
     assert!(parsed_legacy.is_enabled("plinth.locale-ja-jp"));
+    assert!(!parsed_legacy.is_enabled("old.tool"));
     assert_eq!(
         parsed_legacy.active_locale.as_deref(),
         Some("plinth.locale-ja-jp:ja-JP")

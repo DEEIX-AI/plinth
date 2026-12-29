@@ -77,6 +77,10 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::TreeDoubleClick => match self.effective_tree_double_click() {
+                plinth_config::TreeDoubleClick::StandaloneWindow => 0,
+                plinth_config::TreeDoubleClick::CurrentWindow => 1,
+            },
             Setting::StatusBarMode => plinth_config::StatusBarMode::ALL
                 .iter()
                 .position(|&m| m == self.status_bar_mode())
@@ -117,6 +121,10 @@ impl App {
                     plinth_config::LinkClickBehavior::Open => 1,
                 }
             }
+            Setting::MarkdownDefaultView => match self.preferred_markdown_mode() {
+                plinth_editor::PreviewMode::Source => 1,
+                _ => 0,
+            },
             Setting::MarkdownFrontMatterView => match self.markdown_front_matter_view() {
                 plinth_config::FrontMatterView::Properties => 0,
                 plinth_config::FrontMatterView::Source => 1,
@@ -300,6 +308,11 @@ impl App {
                     self.set_tree_menu_style(choice);
                 }
             }
+            Setting::TreeDoubleClick => {
+                if let Some(&choice) = plinth_config::TreeDoubleClick::ALL.get(index) {
+                    self.set_tree_double_click(choice);
+                }
+            }
             Setting::StatusBarMode => {
                 if let Some(&mode) = plinth_config::StatusBarMode::ALL.get(index) {
                     self.set_status_bar_mode(mode);
@@ -343,6 +356,11 @@ impl App {
             Setting::MarkdownLinkClick => {
                 if let Some(&choice) = plinth_config::LinkClickBehavior::ALL.get(index) {
                     self.set_markdown_link_click(choice);
+                }
+            }
+            Setting::MarkdownDefaultView => {
+                if let Some(&choice) = plinth_config::MarkdownDefaultView::ALL.get(index) {
+                    self.set_markdown_default_view(choice);
                 }
             }
             Setting::MarkdownFrontMatterView => {

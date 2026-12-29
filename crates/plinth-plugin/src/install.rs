@@ -10,7 +10,7 @@ use std::{
 };
 
 mod management;
-pub use management::{Backup, Change, Preview, backups};
+pub use management::{Backup, Change, Installation, Preview, backups};
 
 #[derive(Debug)]
 struct Staging {
@@ -162,8 +162,22 @@ pub(super) fn fingerprint(root: &Path, manifest: &str, id: &str) -> Result<Strin
 ///
 /// 目录、清单或资源无效，或者 ZIP 超出上限时返回错误。
 pub fn pack(root: &Path) -> Result<Vec<u8>, String> {
-    inspect(root)?;
+    inspect(root)?.check_declarations()?;
     let files = files(root)?;
+    for file in &files {
+        let name = file.name.to_ascii_lowercase();
+        if name.ends_with("/plugin.json")
+            || name.ends_with(".zip")
+            || name
+                .split('/')
+                .any(|part| matches!(part, "examples" | "testdata"))
+        {
+            return Err(format!(
+                "exclude examples and embedded packages: {}",
+                file.name
+            ));
+        }
+    }
     let entries = files
         .iter()
         .map(|e| (e.name.as_str(), e.bytes.as_slice(), e.executable))
@@ -222,6 +236,23 @@ fn prepare(source: &Path, root: &Path) -> Result<(Staging, Package), String> {
 }
 
 fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
+    let (staging, package) = inspect_entries(root, entries)?;
+    package.check_resources()?;
+    Ok((staging, package))
+}
+
+/// Validate the actual archive in a private staging folder without installing it.
+/// Platform compatibility is reported separately, so this works on registry CI.
+///
+/// # Errors
+/// Refuses malformed ZIPs, invalid resources or unsupported declarations.
+pub fn inspect_archive(source: &Path, scratch: &Path) -> Result<Package, String> {
+    let (_staging, package) = inspect_entries(scratch, unpack(source)?)?;
+    package.check_declarations()?;
+    Ok(package)
+}
+
+fn inspect_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package), String> {
     let staging = Staging::new(root)?;
     for item in entries {
         let path = staging.path.join(safe(&item.name)?);
@@ -237,9 +268,6 @@ fn prepare_entries(root: &Path, entries: Vec<Entry>) -> Result<(Staging, Package
         }
     }
     let package = inspect(&staging.path)?;
-    if !package.supported() {
-        return Err(format!("incompatible plugin {}", package.manifest.id));
-    }
     Ok((staging, package))
 }
 
@@ -253,7 +281,7 @@ pub fn install_language(
     tag: &str,
     manifest: &str,
     messages: &str,
-) -> Result<(), String> {
+) -> Result<Installation, String> {
     let entries = [(MANIFEST_FILE, manifest), ("ui/main.ftl", messages)]
         .into_iter()
         .map(|(name, source)| Entry {
@@ -263,13 +291,14 @@ pub fn install_language(
         })
         .collect();
     let (staging, pkg) = prepare_entries(root, entries)?;
-    pkg.check_resources()?;
     if pkg.manifest.id != id || pkg.localizations.len() != 1 || pkg.localizations[0].0.locale != tag
     {
         return Err(format!("unexpected language package: {id}"));
     }
-    let _lock = lock_packages(root)?;
-    commit_install(staging, root, id)
+    let change = Change::from_package(root, staging, pkg, None)?;
+    let installed = change.installation().ok_or("missing language package")?;
+    change.apply()?;
+    Ok(installed)
 }
 
 /// 将目录或 ZIP 安装为独立副本。目标已存在时拒绝覆盖。

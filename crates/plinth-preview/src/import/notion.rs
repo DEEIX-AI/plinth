@@ -32,6 +32,9 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
             old_to_new_doc.insert(old_rel.clone(), assigned.clone());
             old_to_new_doc.insert(old_rel.to_ascii_lowercase(), assigned.clone());
             md_entries.push((old_rel.clone(), assigned, bytes.as_slice()));
+        } else if old_rel == "index.html" {
+            // Only generated indexes reach this importer. Other HTML is rejected in preflight.
+            continue;
         } else if super::source::ext_lower(old_rel) == "csv" {
             csv_entries.push((old_rel.clone(), bytes.as_slice()));
         } else {
@@ -40,12 +43,14 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
             let assigned = unique_rel_path(&desired, &mut used_asset_paths);
             old_to_new_asset.insert(old_rel.clone(), assigned.clone());
             old_to_new_asset.insert(old_rel.to_ascii_lowercase(), assigned.clone());
+            plan.origins.insert(assigned.clone(), old_rel.clone());
             plan.assets.insert(assigned, bytes.clone());
         }
     }
 
     // 解析 Notion Database CSV（键为规整后的“标题 -> 属性列表”，尽量匹配子页面与同级页面）。
-    let mut db_props = collect_database_properties(&csv_entries, &mut plan.warnings);
+    let mut db_props =
+        collect_database_properties(&csv_entries, &mut plan.warnings, &mut plan.csv_rows);
 
     // 优先记录深度最浅的根页面作为默认打开入口。
     plan.entry_rel = md_entries
@@ -85,6 +90,7 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
             normalized = inject_front_matter(&normalized, &fields);
             plan.front_matter_injected += 1;
         }
+        plan.origins.insert(new_rel.clone(), old_rel);
         plan.documents.insert(new_rel, normalized);
     }
 
@@ -122,11 +128,13 @@ fn clean_notion_segment(segment: &str, is_file: bool) -> String {
 fn collect_database_properties(
     csv_entries: &[(String, &[u8])],
     warnings: &mut Vec<super::ImportWarning>,
+    count: &mut usize,
 ) -> HashMap<String, Vec<(String, String)>> {
     let mut map = HashMap::new();
     for (csv_rel, bytes) in csv_entries {
         let text = decode_text(bytes, csv_rel, warnings);
         let rows = parse_csv(&text);
+        *count += rows.len().saturating_sub(1);
         if rows.len() < 2 {
             continue;
         }

@@ -177,6 +177,7 @@ jobs:
       - name: Sync release assets to Cloudflare R2
         if: ${{ !inputs.draft && needs.prepare.outputs.github-only == 'false' }}
         env:
+          GITHUB_API_TOKEN: ${{ github.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_EC2_METADATA_DISABLED: "true"
@@ -259,18 +260,29 @@ jobs:
       (needs.promote.result == 'success' ||
        (needs.promote.result == 'skipped' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-24.04
-    permissions: {}
+    permissions:
+      id-token: write
     environment: language-packs
     timeout-minutes: 5
     steps:
+      - name: Request a short-lived dispatch token
+        id: dispatch_token
+        if: github.ref == 'refs/heads/main' && vars.PLINTH_RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ vars.PLINTH_RELEASE_APP_CLIENT_ID }}
+          owner: DEEIX-AI
+          repositories: plinth-extensions
+          permission-actions: write
+
       - name: Dispatch the stable release to the extension catalog
         env:
-          GH_TOKEN: ${{ secrets.PLINTH_EXTENSIONS_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.dispatch_token.outputs.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::warning::No PLINTH_EXTENSIONS_DISPATCH_TOKEN. The hourly Catalog check will pick up $RELEASE_TAG."
+            echo "::warning::No release App token. The hourly Catalog check will pick up $RELEASE_TAG."
             exit 0
           fi
           gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f "release_tag=$RELEASE_TAG"

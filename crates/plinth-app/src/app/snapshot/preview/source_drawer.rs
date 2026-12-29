@@ -307,12 +307,12 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     let source = "前文段落\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n后文段落\n";
     let (mut app, dir) = live_doc("md-mermaid-ux", source);
 
-    // 1. 悬停闭合态 Mermaid 图表：光标为 Pointer，按钮顺序为「源码、复制、预览」。
+    // 1. 悬停闭合态 Mermaid 图表：光标为 Default，按钮顺序为「源码、复制、预览」。
     let mermaid = find_target(&app, SourceBlockKind::Mermaid);
     app.on_mouse_move(mermaid.rect.x + 16.0, mermaid.rect.y + 16.0);
     settle_hover(&mut app);
     paint(&mut app);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     let btns: Vec<SourceButtonKind> = app
         .hits
         .markdown_source_buttons
@@ -363,11 +363,11 @@ fn mermaid_pointer_click_to_open_outside_close_copy_and_split_modes() {
     let preview = open.preview_rect.unwrap();
     assert!(open.rect.y >= preview.bottom());
 
-    // 4. 展开态下预览侧光标为 Pointer，源码编辑器侧光标为 Text。
+    // 4. 展开态下预览侧光标为 Default，源码编辑器侧光标为 Text。
     app.on_mouse_move(preview.x + 16.0, preview.y + 16.0);
     settle_hover(&mut app);
     paint(&mut app);
-    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Pointer);
+    assert_eq!(app.pointer.cursor_icon, winit::window::CursorIcon::Default);
     app.on_mouse_move(open.rect.x + 16.0, open.rect.y + 20.0);
     settle_hover(&mut app);
     paint(&mut app);
@@ -1718,4 +1718,109 @@ fn collapsing_tall_mermaid_keeps_toggle_button_and_next_section_in_place() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn svg_drawer_edits_keep_later_blocks_and_anchor() {
+    use crate::app::hits::MarkdownHit;
+    use plinth_preview::note_links::LinkTarget;
+    use std::fs;
+    let source = r#"![折线](line.svg)
+
+<img src="grid.png" width="260" alt="网格">
+
+[![查看表格](grid.png)](#表格)
+
+## 表格
+
+| 项目 | 数值 |
+| --- | ---: |
+| 甲 | 3.14 |
+
+$$
+x^2+y^2=z^2
+$$
+
+```mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  起草 :a, 2026-03-01, 2d
+  校对 :b, after a, 1d
+```
+"#;
+    let dir = sample_folder("md-svg-mixed");
+    let path = dir.join("mixed.md");
+    fs::write(&path, source).unwrap();
+    fs::write(dir.join("line.svg"), LOGO).unwrap();
+    let png = plinth_editor::paste::encode_png(400, 40, &vec![255; 400 * 40 * 4]).unwrap();
+    fs::write(dir.join("grid.png"), png).unwrap();
+    let open = || {
+        let mut app = app_with(&path, false);
+        app.config.ui_animations = Some(false);
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(1024., 1600., 1.);
+        app.relayout();
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        app
+    };
+    let check = |app: &App, expected: &str| {
+        assert_eq!(doc_text(app), expected);
+        assert_parsed_matches_full(app);
+        assert_eq!(app.hits.markdown_images.len(), 3);
+        assert!((app.hits.markdown_images[1].rect.w - 260.).abs() < 1.);
+        assert!(app.hits.markdown_links.iter().any(
+            |(_, link)| matches!(link,MarkdownHit::Link(LinkTarget::Anchor(id)) if id=="表格")
+        ));
+        for kind in [
+            SourceBlockKind::Table,
+            SourceBlockKind::Math,
+            SourceBlockKind::Mermaid,
+        ] {
+            find_target(app, kind);
+        }
+    };
+    let mut app = open();
+    check(&app, source);
+    let target = find_target(&app, SourceBlockKind::Image);
+    hover_and_click_source(&mut app, &target);
+    put_caret(&mut app, "line.svg", false);
+    app.insert_typed_text("./".into());
+    settle(&mut app);
+    app.close_source_drawer();
+    settle(&mut app);
+    check(&app, &source.replace("line.svg", "./line.svg"));
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    check(&app, source);
+    app.save_active();
+    app.wait_for_saves();
+    drop(app);
+    let mut reopened = open();
+    check(&reopened, source);
+    reopened
+        .frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(1024., 480., 1.);
+    reopened.relayout();
+    settle(&mut reopened);
+    let index = reopened
+        .hits
+        .markdown_links
+        .iter()
+        .position(
+            |(_, link)| matches!(link, MarkdownHit::Link(LinkTarget::Anchor(id)) if id == "表格"),
+        )
+        .unwrap();
+    let top = reopened.preview.markdown.anchor_box("表格").unwrap().0;
+    reopened.open_markdown_link(index);
+    settle(&mut reopened);
+    let expected = top.min(reopened.preview.markdown.max_scroll());
+    assert!(expected > 0. && (reopened.preview.markdown.scroll() - expected).abs() < 1.);
+    fs::remove_dir_all(dir).unwrap();
 }

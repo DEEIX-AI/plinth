@@ -1,29 +1,4 @@
-//! 开发自动化：生成测试样本、测量启动与内存、打包 macOS 应用。
-//!
-//! ```text
-//! cargo xtask dev [--once]    构建并启动隔离的 macOS 开发应用
-//! cargo xtask markdown [--help | --quick | --topics | --check-topics BASE | --check-cases BASE | --check-regressions [--staged] | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT] | --latency | --standards ...] 运行 Markdown 回归
-//! cargo xtask check-save-failures  在临时目录验证 Unix 保存失败处理
-//! cargo xtask check-data-compat [--staged] [--from 标签…] 验证旧版数据往返
-//! cargo xtask server [目标]    将服务程序构建到 target/remote-server，可按系统或架构筛选
-//! cargo xtask samples          生成测试样本到 target/samples/
-//! cargo xtask bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件]
-//!                              构建 release，测启动、内存、滚动，对照预算并落盘趋势（默认启动测 20 次）
-//! cargo xtask app [--target 目标] [--no-build]
-//!                              构建 release，组成临时签名的 macOS 应用 plinth.app；目标是
-//!                              aarch64-apple-darwin 或 x86_64-apple-darwin，默认本机的架构
-//! cargo xtask sparkle          取得固定版本的 Sparkle，输出 Sparkle 的工具目录（发布更新用）
-//! cargo xtask dmg              构建 release，打成 macOS 的 plinth.app 和安装用的 dmg
-//! cargo xtask dmg --app 路径    把签好名的 plinth.app 原样做成 dmg，不重新构建、不重新签名
-//!     [--output 路径]           指定最终 dmg 的路径
-//! cargo xtask icons 目录        从应用的 SVG 生成打包用的 PNG 和 ICO
-//! cargo xtask test             只测和 HEAD 相比改动涉及的 crate，定期清理过时的目标文件
-//!     [--all] [--base 提交] [-- 测试名过滤等 cargo test 参数]
-//! cargo xtask tidy             删除 target/debug/deps 中没有程序引用的 .rcgu.o
-//! cargo xtask debt [--check | --update] 统计并校验 plinth-app 的结构性债务基线
-//! cargo xtask snapshot-diff [--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]
-//!                              逐字节比对基线与当前工作树的离屏快照 PNG，可选导出可视化对比报告
-//! ```
+//! Plinth 开发与发布工具。运行 `cargo xtask --help` 查看当前平台的命令。
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -47,64 +22,164 @@ mod theme;
 mod theme_preview;
 mod verify_updates;
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+enum Handler {
+    Authoring,
+    Markdown,
+    ScriptWithHelp(&'static str),
+    Script(&'static str),
+    Output(fn(&Path) -> Result<(), String>),
+    Builtin(fn(&[String]) -> Result<bool, String>),
+}
 
-    let result = match args.first().map(String::as_str) {
-        Some(cmd @ ("plugin" | "theme" | "import")) => return commands::run(cmd, &args[1..]),
-        Some("dev") => return script("dev.py", &args[1..]),
-        Some("markdown") if args.get(1).is_some_and(|flag| flag == "--standards") => {
-            return script("markdown_gate.py", &args[2..]);
-        }
-        Some("markdown") => return script("check-markdown-editor.sh", &args[1..]),
-        Some("check-save-failures") if args.len() == 1 => {
-            return script("check-save-failures.py", &[]);
-        }
-        Some("check-data-compat") => return script("check-data-compat.py", &args[1..]),
-        Some("samples") => samples::samples().map(|_| true).map_err(|e| e.to_string()),
-        Some("server") => server::build(&args[1..]).map(|_| true),
-        Some("app") => app_options(&args[1..])
-            .and_then(|(target, prebuilt)| dmg::app(target, prebuilt))
-            .map(|(app, version)| {
-                println!("{}（{version}）", app.display());
-                true
-            }),
-        Some("sparkle") => sparkle::unpacked().map(|dir| {
-            println!("{}", dir.join("bin").display());
-            true
+use Handler::{Authoring, Builtin, Markdown, Output, Script, ScriptWithHelp};
+
+// 命令名同时用于分派和帮助。带详细帮助的子命令仍由各自的解析器处理。
+const TASKS: &[(&str, &str, Handler)] = &[
+    (
+        "dev",
+        "[--once]  # 启动隔离的 macOS 开发应用",
+        ScriptWithHelp("dev.py"),
+    ),
+    (
+        "markdown",
+        "[--quick | --check-groups | --topic ID ... | --case FILE.md | --replay ... | --latency | --standards ... | --help]",
+        Markdown,
+    ),
+    (
+        "check-save-failures",
+        "# 验证保存失败时的恢复行为",
+        Script("check-save-failures.py"),
+    ),
+    (
+        "check-data-compat",
+        "[--staged] [--from 标签…]",
+        ScriptWithHelp("check-data-compat.py"),
+    ),
+    #[cfg(unix)]
+    (
+        "test",
+        "[--all] [--base 提交] [-- 测试参数…]",
+        Builtin(dev::test),
+    ),
+    #[cfg(unix)]
+    (
+        "tidy",
+        "# 清理过时的编译产物",
+        Builtin(|_| dev::tidy().map(|()| true)),
+    ),
+    ("debt", "[--check | --update]", Builtin(debt::run)),
+    (
+        "snapshot-diff",
+        "[--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]",
+        Builtin(snapshot_diff::run),
+    ),
+    (
+        "samples",
+        "# 生成性能测试样本",
+        Builtin(|_| samples::samples().map(|_| true).map_err(|e| e.to_string())),
+    ),
+    (
+        "bench",
+        "[次数] [--record 路径] [--compare 路径] [--binary 文件] [--terminal]  # --terminal 仅支持 macOS",
+        Builtin(|args| bench_options(args).and_then(bench::bench)),
+    ),
+    ("theme", "--help  # 查看主题命令", Authoring),
+    ("plugin", "--help  # 查看插件命令", Authoring),
+    ("import", "--help  # 查看导入选项", Authoring),
+    (
+        "theme-preview",
+        theme_preview::ARGS,
+        Builtin(|args| theme_preview::run(args).map(|()| true)),
+    ),
+    (
+        "server",
+        "[目标…]  # 构建远端服务程序",
+        Builtin(|args| server::build(args).map(|_| true)),
+    ),
+    ("icons", "目录", Output(icons::write)),
+    ("macos-icon", "输出文件.icns", Output(macos_icon)),
+    (
+        "app",
+        "[--target 目标] [--no-build]",
+        Builtin(|args| {
+            let (target, prebuilt) = app_options(args)?;
+            let (app, version) = dmg::app(target, prebuilt)?;
+            println!("{}（{version}）", app.display());
+            Ok(true)
         }),
-        Some("theme-preview") => theme_preview::run(&args[1..]).map(|()| true),
-        Some("verify-updates") => verify_updates::run(&args[1..]).map(|()| true),
-        Some("dmg") => dmg_options(&args[1..])
-            .and_then(|(app, output)| dmg::dmg(app, output))
-            .map(|_| true),
-        Some("icons") if args.len() == 2 => icons::write(Path::new(&args[1])).map(|_| true),
-        Some("macos-icon") if args.len() == 2 => {
-            let output = Path::new(&args[1]);
-            let work = output
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            std::fs::create_dir_all(work)
-                .map_err(|e| e.to_string())
-                .and_then(|()| dmg::app_icon(work, output))
-                .map(|()| true)
+    ),
+    (
+        "sparkle",
+        "# 获取 Sparkle 工具目录",
+        Builtin(|_| {
+            println!("{}", sparkle::unpacked()?.join("bin").display());
+            Ok(true)
+        }),
+    ),
+    (
+        "dmg",
+        "[--app 路径] [--output 路径]",
+        Builtin(|args| {
+            let (app, output) = dmg_options(args)?;
+            dmg::dmg(app, output).map(|_| true)
+        }),
+    ),
+    (
+        "verify-updates",
+        verify_updates::ARGS,
+        Builtin(|args| verify_updates::run(args).map(|()| true)),
+    ),
+];
+
+fn usage() -> String {
+    let mut text = String::from("用法：cargo xtask <命令> [参数]\n");
+    for (name, args, _) in TASKS {
+        text.push_str(&format!("  {name} {args}\n"));
+    }
+    text
+}
+
+fn main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let cmd = args.next().unwrap_or_default();
+    if matches!(cmd.as_str(), "-h" | "--help") {
+        print!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    let Some((name, syntax, handler)) = TASKS.iter().find(|(name, _, _)| *name == cmd) else {
+        eprint!("{}", usage());
+        return ExitCode::from(2);
+    };
+    let args: Vec<_> = args.collect();
+    let help = matches!(args.as_slice(), [arg] if arg == "--help" || arg == "-h");
+    let result = match handler {
+        Authoring => return commands::run(name, &args),
+        Markdown => {
+            // 语法对照可直接用 Python，其他选项和详细帮助仍由回放脚本解析。
+            return match args.split_first() {
+                Some((flag, rest)) if flag == "--standards" => script("markdown_gate.py", rest),
+                _ => script("check-markdown-editor.sh", &args),
+            };
         }
-        #[cfg(unix)]
-        Some("test") => dev::test(&args[1..]),
-        #[cfg(unix)]
-        Some("tidy") => dev::tidy().map(|()| true),
-        Some("debt") => debt::run(&args[1..]),
-        Some("snapshot-diff") => snapshot_diff::run(&args[1..]),
-        Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
-        _ => {
-            eprintln!(
-                "用法：cargo xtask dev [--once] | markdown [--help | --quick | --topics | --check-topics BASE | --check-cases BASE | --check-regressions [--staged] | --topic ID [ID ...] | --case FILE.md | --replay [view|unicode|ime|blocks|notes|edges] SEED INDEX KEYS [COUNT] | --latency | --standards ...] | check-save-failures | check-data-compat [--staged] [--from 标签…] | server [目标] | samples | bench [次数] [--record 路径] [--compare 路径] [--terminal] [--binary 文件] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme | plugin | import | theme-preview DIR|builtin:ID --out PNG [--sample MD] [--colorway ID] [--rhythm ID] | test [--all] [--base 提交] [-- 参数] | tidy | debt [--check | --update] | snapshot-diff [--base 提交] [--filter 模式] [--include-ignored] [--report-dir 目录]"
-            );
+        ScriptWithHelp(file) => return script(file, &args),
+        _ if help => {
+            println!("用法：cargo xtask {name} {syntax}");
+            return ExitCode::SUCCESS;
+        }
+        Script("check-save-failures.py") if !args.is_empty() => {
+            eprintln!("用法：cargo xtask {name} {syntax}");
             return ExitCode::from(2);
         }
+        Script(file) => return script(file, &args),
+        Output(write) => {
+            let [path] = args.as_slice() else {
+                eprintln!("用法：cargo xtask {name} {syntax}");
+                return ExitCode::from(2);
+            };
+            write(Path::new(path)).map(|()| true)
+        }
+        Builtin(run) => run(&args),
     };
-
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
@@ -113,6 +188,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn macos_icon(output: &Path) -> Result<(), String> {
+    let work = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    dmg::app_icon(work, output)
 }
 
 // 工具路径相对当前工作树，--dist 等用户参数仍相对调用目录。
@@ -140,7 +224,7 @@ fn script(name: &str, args: &[String]) -> ExitCode {
     }
 }
 
-/// 解析 `bench` 的启动次数、`--record` 历史写入路径与 `--compare` 基线对比路径。
+/// 解析基准运行选项。
 fn bench_options(args: &[String]) -> Result<bench::BenchOptions, String> {
     let mut opts = bench::BenchOptions::with_runs(20);
     let mut args = args.iter();

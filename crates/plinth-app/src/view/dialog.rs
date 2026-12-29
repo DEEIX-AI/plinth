@@ -112,7 +112,7 @@ fn draw_question(
         header_hits.push(r, p);
     }
     let ring = match focus {
-        DialogPart::Cancel | DialogPart::Confirm => header_hits.rect_of(&focus),
+        DialogPart::Close | DialogPart::Cancel | DialogPart::Confirm => header_hits.rect_of(&focus),
         _ => None,
     };
     if let Some(rect) = ring {

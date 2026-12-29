@@ -504,11 +504,10 @@ impl App {
         self.closing.quit_requested
     }
 
-    /// 按顺序保存 `prompt.dirty` 中的文档，全部保存后再执行关闭。
+    /// 依次同步保存仍有修改的文档。保存失败时停止关闭。
     ///
-    /// 遇到未命名的文档时弹出「另存为」面板，选好路径后由 `on_picked` 回到这里；开启了保存时
-    /// 格式化的文档先格式化，格式化并保存完成后由 `save_with_note` 回到这里。保存失败时中止，
-    /// 不关闭。
+    /// 用户为未命名文档选择路径时可能又有编辑。[`App::on_picked`] 在写入前复核关闭请求，
+    /// 所有文档处理完后再复核一次。
     pub(in crate::app) fn save_then_close(&mut self, mut prompt: SavePrompt) {
         while let Some(entry) = prompt.dirty.first() {
             let id = entry.id;
@@ -899,12 +898,9 @@ impl App {
         if !text.is_empty() {
             self.run(Command::Insert(text));
         }
-        let preferred_markdown = self.preferred_markdown_mode();
         if let Some(doc) = self.editor.active_mut() {
             let kind = plinth_editor::PreviewKind::of(language);
-            if kind == Some(plinth_editor::PreviewKind::Markdown) {
-                doc.set_preview_mode(preferred_markdown);
-            } else if kind.is_some() {
+            if kind.is_some() {
                 doc.set_preview_mode(preview_mode);
             }
             let end = doc.text().end_pos();

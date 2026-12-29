@@ -41,10 +41,16 @@ impl App {
     }
 
     fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
+        let (x, y) = self.pointer.mouse;
+        if self.overlays.context_menu.is_none()
+            && (!self.overlays.picker.open
+                || (!self.layout.picker.contains(x, y) && !self.property_input_at(x, y)))
+        {
+            self.preview.markdown.property_focus = None;
+        }
         self.taps.clear();
         self.diff.review_focus = None;
         self.scroll.keyed = false;
-        let (x, y) = self.pointer.mouse;
         if self.preview.markdown.suggest.code_badge.is_some()
             && !self
                 .hits
@@ -92,6 +98,46 @@ impl App {
             if !in_sheet && !on_toggle {
                 self.close_sidebar_sheet();
             }
+        }
+        if self.panels.right_sidebar.peek && !self.right_sidebar_open() {
+            let in_sheet = self.layout.right_sidebar.contains(x, y);
+            let on_toggle = self.right_sidebar_button_shown()
+                && self.layout.right_sidebar_button.contains(x, y);
+            if !in_sheet && !on_toggle {
+                self.close_right_sidebar_sheet();
+            }
+        }
+
+        // The sheet overlays panes and the terminal. Route its content before either can take focus.
+        if self.right_sidebar_present()
+            && self.layout.right_sidebar.contains(x, y)
+            && !self.settings.open
+            && !self.overlays.picker.open
+            && self.overlays.form_dialog.is_none()
+        {
+            match self.target_at(x, y) {
+                Target::PluginPanel(hit) => {
+                    if button == MouseButton::Left {
+                        // The first click outside an inline rename belongs to that field.
+                        // Submitting it can change the active document or open a dialog.
+                        if !self.ime.field_preedit.is_empty() {
+                            return;
+                        }
+                        if self.panels.name_input.is_some() {
+                            self.dismiss_or_submit_name_input();
+                        } else if self.terminal.rename.is_some() {
+                            self.finish_terminal_rename(true);
+                        } else {
+                            self.click_plugin_panel(hit);
+                        }
+                    }
+                    return;
+                }
+                Target::Blocked => return,
+                _ => {}
+            }
+        } else if self.focus == Focus::RightSidebar {
+            self.release_right_panel();
         }
 
         // The card opens its own link, not whatever happens to sit behind it.
@@ -194,8 +240,11 @@ impl App {
                 self.hits.markdown_links.get(i),
                 Some((_, crate::app::hits::MarkdownHit::Task(_)))
             ) && self.selected_missing_cell().is_some());
-        if !matches!(target, Target::MarkdownText(_) | Target::HeadingFold(_))
-            && !table_control_link
+        // The sidebar can insert into the highlighted cell even when it has no source yet.
+        if !matches!(
+            target,
+            Target::MarkdownText(_) | Target::HeadingFold(_) | Target::RightSidebarButton
+        ) && !table_control_link
             && !keep_missing_cell
             && !keep_image_prompt
             && self.preview.markdown.table_selection.is_some()
@@ -293,6 +342,20 @@ impl App {
         }
 
         if button == MouseButton::Middle {
+            if !self.settings.open
+                && self.overlays.form_dialog.is_none()
+                && !self.overlays.picker.open
+                && let Target::Tree(Some(index)) = self.target_at(x, y)
+                && let Some(path) = self
+                    .sidebar_tree()
+                    .and_then(|ws| ws.rows().get(index))
+                    .filter(|row| row.kind == plinth_editor::EntryKind::File)
+                    .map(|row| row.path.clone())
+                && (!self.window.standalone_doc || self.may_be_file(&path))
+            {
+                self.open_file_with(&path, crate::app::workspace::OpenTabOptions::NEW_TAB);
+                return true;
+            }
             // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
             // 因此用 `get` 取文档。
             self.pointer.close_pressed = self
@@ -344,6 +407,24 @@ impl App {
         false
     }
 
+    fn click_right_splitter(&mut self, x: f32, y: f32) {
+        if self.click_count(x, y) == 2 {
+            self.panels.right_sidebar.width = crate::theme::DEFAULT_RIGHT_PANEL_WIDTH;
+            self.remember_right_panel_width();
+            self.relayout();
+            self.request_redraw();
+        } else {
+            self.pointer.drag = Drag::Divider(DividerDrag::RightSplitter {
+                start_x: x,
+                start_width: self
+                    .panels
+                    .right_sidebar
+                    .width
+                    .min(self.max_right_sidebar_width()),
+            });
+        }
+    }
+
     fn dispatch_mouse_target(
         &mut self,
         target: Target,
@@ -390,11 +471,14 @@ impl App {
                     start_width: self.panels.sidebar.width.min(most),
                 });
             }
+            Target::RightSplitter => self.click_right_splitter(x, y),
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
             Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
+            Target::PluginPanel(hit) => self.click_plugin_panel(hit),
+            Target::RightSidebarButton => self.toggle_right_sidebar(),
             Target::Json(target) => self.click_json(target, x, y),
             Target::Base(target) => self.click_base(target, x, y),
             Target::NewTab => self.new_tab(),

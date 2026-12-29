@@ -1,29 +1,21 @@
-//! 纯资源扩展的整包准入规则：仅允许主题、样式覆盖层、文件图标主题与独立界面语言包。
+//! 声明式扩展的整包准入规则。界面语言包须独立发布。
 use super::{Package, Plugin};
 use plinth_config::Json;
+use plinth_config::plugin::keys::{CONTRIBUTION_FIELDS, ROOT_FIELDS};
 
 pub(super) fn unsupported(document: &Json, manifest: &Plugin) -> Option<String> {
-    const FIELDS: &[&str] = &[
-        "$schema",
-        "id",
-        "name",
-        "version",
-        "winc",
-        "description",
-        "platforms",
-        "permissions",
-        "contributes",
-    ];
-    const ASSETS: &[&str] = &["themes", "styleOverlays", "iconThemes", "localizations"];
     if let Some(field) = document
         .as_object()?
         .keys()
-        .find(|k| !FIELDS.contains(&k.as_str()))
+        .find(|k| !ROOT_FIELDS.contains(&k.as_str()))
     {
         return Some(field.clone());
     }
     let contributions = document.get("contributes")?.as_object()?;
-    if let Some(k) = contributions.keys().find(|k| !ASSETS.contains(&k.as_str())) {
+    if let Some(k) = contributions
+        .keys()
+        .find(|k| !CONTRIBUTION_FIELDS.contains(&k.as_str()))
+    {
         return Some(format!("contributes.{k}"));
     }
     if contributions.contains_key("localizations")
@@ -36,18 +28,30 @@ pub(super) fn unsupported(document: &Json, manifest: &Plugin) -> Option<String> 
 }
 
 impl Package {
-    /// Check the resource policy for a staged package, an installed folder or CLI inspection.
+    /// Validate all contributions, including when packing for a different platform.
     ///
     /// # Errors
     /// Returns the offending declaration if this package is not a supported resource pack.
-    pub fn check_resources(&self) -> Result<(), String> {
+    pub fn check_declarations(&self) -> Result<(), String> {
         if let Some(field) = &self.resource_issue {
             return Err(plinth_i18n::t!(
                 "plugin-unsupported-resource",
                 field = field.as_str()
             ));
         }
-        if !self.supported() || !self.has_assets() {
+        if !self.has_assets() {
+            return Err(plinth_i18n::t!("plugin-no-supported-assets").to_owned());
+        }
+        Ok(())
+    }
+
+    /// Check whether a package can be activated on this host.
+    ///
+    /// # Errors
+    /// Rejects invalid declarations or an unsupported host platform.
+    pub fn check_resources(&self) -> Result<(), String> {
+        self.check_declarations()?;
+        if !self.supported() {
             return Err(plinth_i18n::t!(
                 "plugin-nothing-supported",
                 id = self.manifest.id.as_str()

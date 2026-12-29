@@ -14,7 +14,8 @@ plinth-ext.workspace = true
 plinth-editor.workspace = true
 plinth-plugin.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# 回放基准时，读回的浮点数必须与判定时完全一致。
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 ed25519-dalek.workspace = true
 plinth-update.workspace = true
 plinth-config.workspace = true

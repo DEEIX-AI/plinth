@@ -63,6 +63,8 @@ pub use input::context_menu::{
     ContextMenu, DeleteEvent, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
 };
 pub(crate) use input::desktop_menu;
+pub(crate) use input::palette::PaletteCommand;
+#[cfg(test)]
 pub use input::palette::palette;
 pub(crate) use lifecycle::BackdropLayer;
 pub use lifecycle::ShellEvent;
@@ -240,6 +242,8 @@ pub enum BackgroundJob {
     TreeScanned,
     /// Notebook search index scan produced a page or finished.
     NotebookSearchScanned,
+    /// Quick-open modification times checked.
+    QuickFilesSearched,
     /// Quick-open body search produced a batch or finished.
     QuickBodySearched,
     /// Quick-open passage location finished.
@@ -426,6 +430,8 @@ pub enum Focus {
     ThemeStudioSource,
     /// 文件视图底部大纲的符号列表。
     Outline,
+    /// 右侧栏当前面板（独立于左栏的大纲焦点）。
+    RightSidebar,
     /// 表单对话框里的输入框。
     Dialog,
     /// `.base` 数据库工具栏上的快速筛选输入框。
@@ -446,6 +452,7 @@ impl Focus {
                 | Focus::Results
                 | Focus::Settings
                 | Focus::Outline
+                | Focus::RightSidebar
                 | Focus::Terminal
         )
     }
@@ -755,6 +762,7 @@ impl App {
             #[cfg(target_os = "macos")]
             BackgroundJob::CloudRows => self.poll_cloud_rows(),
             BackgroundJob::NotebookSearchScanned => self.poll_notebook_search(),
+            BackgroundJob::QuickFilesSearched => self.poll_quick_files(),
             BackgroundJob::QuickBodySearched => self.poll_quick_body(),
             BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
             BackgroundJob::NoteLinksScanned => self.poll_note_links(),

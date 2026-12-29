@@ -377,3 +377,24 @@ fn font_size_and_paragraph_shortcuts_are_consistent_across_platforms() {
         }
     }
 }
+
+#[test]
+fn polish_command_delete_keeps_distinct_editor_and_tree_scopes() {
+    let table = bindings(Os::Mac);
+    let rows = page::rows(&table, Os::Mac);
+    let stroke = parse_spec("cmd+backspace").unwrap().0;
+    for (context, action, when) in [
+        (Context::Tree, Action::DeleteFile, When::Tree),
+        (Context::Editor, Action::DeleteAllLeft, When::Editor),
+    ] {
+        assert_eq!(
+            lookup(&table, stroke, None, context),
+            Lookup::Run(vec![action])
+        );
+        assert!(
+            rows.iter()
+                .flat_map(|(_, rows)| rows)
+                .any(|row| row.action == action && row.when == when)
+        );
+    }
+}
