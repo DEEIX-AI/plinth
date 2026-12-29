@@ -1299,6 +1299,7 @@ impl App {
     ///
     /// 文件表在后台只更新这几项，不等待目录监视的通知，也不重新遍历整个目录。
     pub(in crate::app) fn picker_touched(&mut self, paths: Vec<PathBuf>) {
+        self.picker_times_changed(&paths);
         self.overlays.picker.index.apply(plinth_editor::Changes {
             paths,
             rescan: false,

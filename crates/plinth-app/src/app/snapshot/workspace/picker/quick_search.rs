@@ -801,3 +801,45 @@ fn quick_modified_applies_to_headings_aliases_and_body() {
         assert_eq!(app.overlays.picker.hits.len(), 1, "{query}");
     }
 }
+
+#[test]
+fn quick_modified_updates_open_results_when_a_file_changes_in_place() {
+    use crate::app::workspace::picker::ModifiedFilter;
+    let root = empty_folder("quick-modified-in-place");
+    let path = root.join("report.pdf");
+    old_search_file(&path, "old");
+    let mut app = ranked_garden(&root);
+    app.overlays.picker.search_field = SearchField::Name;
+    app.overlays.picker.modified_filter = Some(ModifiedFilter::Days7);
+    assert_eq!(first_file(&mut app, "report"), None);
+    let files = app.overlays.picker.index.search_snapshot();
+    let path = files.absolute(0).unwrap();
+    std::fs::write(&path, "updated").unwrap();
+    app.apply_changes(plinth_editor::Changes {
+        paths: vec![path.clone()],
+        rescan: false,
+    });
+    assert_eq!(app.overlays.picker.quick_file(0), Some(0));
+    assert_eq!(first_file(&mut app, "repo"), Some("report.pdf"));
+
+    old_search_file(&path, "restored");
+    app.picker_touched(vec![path]);
+    assert!(app.overlays.picker.hits.is_empty());
+    assert!(app.overlays.picker.index.same_search_snapshot(&files));
+}
+
+#[test]
+fn quick_modified_rechecks_saved_notes_without_a_file_table_rebuild() {
+    use crate::app::workspace::picker::ModifiedFilter;
+    let root = empty_folder("quick-modified-saved-note");
+    old_search_file(&root.join("note.md"), "# Meadow\nWaterfall");
+    let mut app = ranked_garden(&root);
+    app.overlays.picker.modified_filter = Some(ModifiedFilter::Days7);
+    assert_eq!(first_file(&mut app, "Waterfall"), None);
+    let path = app.overlays.picker.index.absolute(0).unwrap();
+    std::fs::write(&path, "# River\nWaterfall").unwrap();
+    app.notebook_search_changed(false, &[path]);
+    assert_eq!(app.overlays.picker.quick_file(0), Some(0));
+    assert_eq!(first_file(&mut app, "River"), Some("note.md"));
+    assert_eq!(first_file(&mut app, "Meadow"), None);
+}

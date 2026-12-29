@@ -3,15 +3,60 @@
 use super::rank::{Candidate, Source};
 use super::*;
 use plinth_editor::{FileIndex, PICKER_MAX_RESULTS};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
+
+// A slot holds a timestamp, zero for unavailable metadata, or a negative
+// token while a worker is reading. A watcher can clear it without waiting for I/O.
+const EMPTY: i64 = -1;
+
+struct Times {
+    slots: Vec<AtomicI64>,
+    next_read: AtomicI64,
+}
+
+impl Times {
+    fn new(len: usize) -> Self {
+        Self {
+            slots: (0..len).map(|_| AtomicI64::new(EMPTY)).collect(),
+            next_read: AtomicI64::new(EMPTY - 1),
+        }
+    }
+
+    fn get_or_read(&self, id: usize, read: impl FnOnce() -> i64) -> i64 {
+        let slot = &self.slots[id];
+        let mut state = slot.load(Ordering::Relaxed);
+        if state == EMPTY {
+            let token = self.next_read.fetch_sub(1, Ordering::Relaxed);
+            state = match slot.compare_exchange(EMPTY, token, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => token,
+                Err(current) => current,
+            };
+        }
+        if state >= 0 {
+            return state;
+        }
+        let time = read().max(0);
+        // An edit may have invalidated this read and started another one.
+        // Only the worker still holding the matching token can publish.
+        match slot.compare_exchange(state, time, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => time,
+            Err(current) => current.max(0),
+        }
+    }
+
+    fn invalidate(&self, id: usize) -> bool {
+        self.slots[id].swap(EMPTY, Ordering::Relaxed) != EMPTY
+    }
+}
 
 #[derive(Clone)]
 pub(in crate::app::workspace::picker) struct Modified {
     pub(super) filter: ModifiedFilter,
-    cutoff: u64,
+    cutoff: i64,
     // Allocate on the first worker lookup, never on picker open or plain input.
-    times: Arc<OnceLock<Vec<OnceLock<u64>>>>,
+    times: Arc<OnceLock<Times>>,
 }
 
 impl Modified {
@@ -22,29 +67,25 @@ impl Modified {
             .as_secs();
         Self {
             filter,
-            // Zero represents a missing or unreadable timestamp.
-            cutoff: now.saturating_sub(filter.seconds()).max(1),
+            cutoff: now.saturating_sub(filter.seconds()).max(1) as i64,
             times: previous.map(|m| m.times).unwrap_or_default(),
         }
     }
 
     pub(super) fn cached(&self, id: usize) -> Option<bool> {
-        Some(*self.times.get()?.get(id)?.get()? >= self.cutoff)
+        let time = self.times.get()?.slots.get(id)?.load(Ordering::Relaxed);
+        (time >= 0).then_some(time >= self.cutoff)
     }
 
     pub(super) fn matches(&self, files: &FileIndex, id: usize) -> bool {
-        let times = self
-            .times
-            .get_or_init(|| (0..files.len()).map(|_| OnceLock::new()).collect());
-        let time = times[id].get_or_init(|| {
+        let times = self.times.get_or_init(|| Times::new(files.len()));
+        times.get_or_read(id, || {
             files
                 .absolute(id)
                 .and_then(|path| plinth_backend::fs::metadata(&path).ok())
                 .and_then(|meta| meta.modified)
-                .and_then(|stamp| u64::try_from(stamp.secs).ok())
-                .unwrap_or(0)
-        });
-        *time >= self.cutoff
+                .map_or(0, |stamp| stamp.secs)
+        }) >= self.cutoff
     }
 }
 
@@ -232,6 +273,24 @@ impl Drop for PendingFiles {
 }
 
 impl App {
+    // A content-only change can leave the file table and every file ID intact.
+    pub(in crate::app::workspace) fn picker_times_changed(&mut self, paths: &[PathBuf]) {
+        let p = &self.overlays.picker;
+        let Some(times) = p.modified.as_ref().and_then(|m| m.times.get()) else {
+            return;
+        };
+        let mut changed = false;
+        for path in paths {
+            if let Some(id) = p.index.position_of(path) {
+                changed |= times.invalidate(id);
+            }
+        }
+        if changed && self.product_search_shows_filters() && p.modified_filter.is_some() {
+            self.refresh_indexed_hits(p.pinned_hit());
+            self.request_overlay_redraw();
+        }
+    }
+
     pub(in crate::app::workspace::picker) fn refresh_quick_open(&mut self, text: &str) {
         let text = text.trim();
         let p = &mut self.overlays.picker;
@@ -318,6 +377,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_modified_invalidates_only_the_changed_file_even_during_a_read() {
+        let times = Times::new(3);
+        assert_eq!(times.get_or_read(0, || 10), 10);
+        assert!(!times.invalidate(2));
+        let result = times.get_or_read(1, || {
+            assert!(times.invalidate(1));
+            assert_eq!(times.get_or_read(1, || 30), 30);
+            20
+        });
+        assert_eq!(result, 30);
+        assert_eq!(times.get_or_read(1, || unreachable!()), 30);
+        assert_eq!(times.get_or_read(0, || unreachable!()), 10);
+    }
 
     #[test]
     fn quick_modified_rejects_old_replies_and_cancels_replaced_queries() {
