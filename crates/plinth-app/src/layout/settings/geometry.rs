@@ -541,42 +541,7 @@ impl SettingsLayout {
             && active_theme_studio.is_none())
         .then_some(detail_subpage)
         .flatten()
-        .filter(|s| {
-            (s.opens_image_subpage() && page == SettingsPage::Images)
-                || (*s == Setting::StatusBarSettings && page == SettingsPage::Interface)
-                || (*s == Setting::MotionSettings && page == SettingsPage::Interface)
-                || (*s == Setting::AdvancedSettings && page == SettingsPage::General)
-                || (*s == Setting::SourceDiffSettings && page == SettingsPage::Editor)
-                || (page == SettingsPage::Appearance && {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        *s == Setting::Desktop(super::DesktopSetting::ThemeFiles)
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        false
-                    }
-                })
-                || (page == SettingsPage::Files && {
-                    let is_recovery = {
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            *s == Setting::Desktop(super::DesktopSetting::RecoveryCopies)
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            false
-                        }
-                    };
-                    is_recovery || *s == Setting::TemplateSettings
-                })
-                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                || (cfg!(all(
-                    not(target_arch = "wasm32"),
-                    feature = "experimental-modules"
-                )) && *s == Setting::SyncProfileForm
-                    && page == SettingsPage::Workspaces)
-        });
+        .filter(|s| super::pages::detail_subpage_roots().contains(&(*s, page)));
         let subpage_title = if active_font_subpage.is_some() {
             font_subpage_title.map(str::to_owned)
         } else if active_theme_studio.is_some_and(|(s, _)| s.source_copy) {
@@ -653,7 +618,7 @@ impl SettingsLayout {
             measure,
         );
 
-        let edit_theme = if cfg!(not(target_arch = "wasm32"))
+        let edit_theme = if super::pages::is_desktop()
             && !searching
             && subpage_back.is_none()
             && page == SettingsPage::Appearance
@@ -1289,9 +1254,6 @@ fn compute_sections_body(
             }
         }
         let has_theme_bar = !searching && items.contains(&Setting::ThemeStudio);
-        #[cfg(not(target_arch = "wasm32"))]
-        let has_sync_folders =
-            !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder));
         if has_theme_bar {
             theme_bar = themes::compute(
                 x,
@@ -1299,13 +1261,13 @@ fn compute_sections_body(
                 group_w,
                 themes::ThemeBarState {
                     mixer_active: view.theme_mixer_active,
-                    native: !cfg!(target_arch = "wasm32"),
+                    native: super::pages::is_desktop(),
                 },
                 &mut |text| measure(SettingsMeasure::SmallText(text)),
             );
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if has_sync_folders {
+        if !searching && items.contains(&Setting::Desktop(super::DesktopSetting::SyncAddFolder)) {
             sync_folders = sync::compute(x, &mut y, group_w, view.sync_folders);
         }
         #[cfg(target_arch = "wasm32")]

@@ -54,13 +54,10 @@ fn beta_badges_follow_pages_and_sections_in_search() {
         assert_eq!(badges, expected, "{page:?}");
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        app.settings_show_page(Appearance);
-        app.open_detail_subpage(Setting::Desktop(crate::layout::DesktopSetting::ThemeFiles));
-        assert!(app.settings_layout().header_is_beta());
-        app.close_settings_subpage();
-    }
+    app.settings_show_page(Appearance);
+    app.open_detail_subpage(Setting::Desktop(crate::layout::DesktopSetting::ThemeFiles));
+    assert!(app.settings_layout().header_is_beta());
+    app.close_settings_subpage();
 
     for (setting, beta) in [
         (

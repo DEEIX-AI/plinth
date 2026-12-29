@@ -255,11 +255,6 @@ impl App {
                 .templates_folder
                 .as_deref()
                 .unwrap_or("templates"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::Desktop(
-                crate::layout::DesktopSetting::RecoveryCopies
-                | crate::layout::DesktopSetting::ThemeFiles,
-            ) => "",
             Setting::ImageLocation => {
                 let label = Setting::ImageBase(self.image_location()).label();
                 let path = self.image_folder_input();

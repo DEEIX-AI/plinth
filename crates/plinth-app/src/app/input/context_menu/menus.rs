@@ -515,7 +515,10 @@ pub fn letter_spacing_menu() -> Vec<MenuEntry> {
 }
 
 /// 返回与设置页「外观 › 内容宽度」一致的四档正文宽度菜单项（窄 / 标准 / 宽 / 全宽）。
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "kept for menu command coverage tests")
+)]
 pub fn text_width_menu() -> Vec<MenuEntry> {
     plinth_config::TextWidth::ALL
         .into_iter()

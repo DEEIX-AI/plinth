@@ -306,7 +306,10 @@ pub enum MenuCommand {
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
     /// 右上角更多菜单「正文宽度」命令项，与设置页「内容宽度」四档一致（macOS 原生菜单与 CPUI 均改为内联分段控件）。
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "kept for MenuEntry::offers and command tests")
+    )]
     TextWidth(plinth_config::TextWidth),
     /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
     ContentWidthFull,

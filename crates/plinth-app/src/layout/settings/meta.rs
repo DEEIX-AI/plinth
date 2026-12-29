@@ -6,8 +6,6 @@ use plinth_i18n::t;
 use super::{Setting, SettingControl};
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::DesktopSetting;
-#[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 
 impl Setting {
@@ -977,22 +975,10 @@ impl Setting {
     }
 
     pub(crate) fn opens_detail_subpage(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if matches!(
-            self,
-            Self::Desktop(DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles)
-        ) {
-            return true;
-        }
-        self.opens_image_subpage()
-            || matches!(
-                self,
-                Self::StatusBarSettings
-                    | Self::MotionSettings
-                    | Self::AdvancedSettings
-                    | Self::SourceDiffSettings
-                    | Self::TemplateSettings
-            )
+        super::pages::detail_subpage_roots()
+            .iter()
+            .any(|&(entry, _)| entry == self)
+            && !matches!(self, Self::ExportPresetsManager | Self::SyncProfileForm)
     }
 
     pub(crate) fn detail_parent(self) -> Option<Self> {

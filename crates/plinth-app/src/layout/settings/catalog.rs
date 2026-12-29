@@ -1144,30 +1144,7 @@ impl Setting {
                     }
                 }
             }
-            let subpages: &[(Setting, SettingsPage)] = &[
-                (Setting::StatusBarSettings, SettingsPage::Interface),
-                (Setting::MotionSettings, SettingsPage::Interface),
-                (Setting::AdvancedSettings, SettingsPage::General),
-                (Setting::SourceDiffSettings, SettingsPage::Editor),
-                (Setting::TemplateSettings, SettingsPage::Files),
-                #[cfg(not(target_arch = "wasm32"))]
-                (
-                    Setting::Desktop(DesktopSetting::ThemeFiles),
-                    SettingsPage::Appearance,
-                ),
-                #[cfg(not(target_arch = "wasm32"))]
-                (
-                    Setting::Desktop(DesktopSetting::RecoveryCopies),
-                    SettingsPage::Files,
-                ),
-                (Setting::ImageLocation, SettingsPage::Images),
-                (Setting::ImageDetails, SettingsPage::Images),
-                (Setting::ImageUploads, SettingsPage::Images),
-                (Setting::ExportPresetsManager, SettingsPage::ImportExport),
-                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
-                (Setting::SyncProfileForm, SettingsPage::Workspaces),
-            ];
-            for &(entry, page) in subpages {
+            for &(entry, page) in super::pages::detail_subpage_roots() {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {
                         let previous = pages.insert(setting, page);
