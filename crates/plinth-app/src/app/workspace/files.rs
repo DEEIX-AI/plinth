@@ -251,6 +251,10 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 本次标签拖动开始前的文档顺序，用于 `Esc` 取消时无损还原。
+    pub(crate) drag_initial_order: Vec<DocumentId>,
+    /// 本次标签拖动开始前的活动文档，用于 `Esc` 取消时还原。
+    pub(crate) drag_initial_active: Option<DocumentId>,
     /// 当前向另一个窗口发送过的远端悬停目标窗口键（离开或结束拖放时用于发送清理请求）。
     pub(crate) remote_hover_target: Option<crate::plinth::WindowKey>,
     /// 其他窗口拖着标签悬停到本窗口时的实时落点预览。

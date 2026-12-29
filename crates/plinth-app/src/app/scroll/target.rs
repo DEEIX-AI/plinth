@@ -93,21 +93,59 @@ impl App {
         {
             return ScrollTarget::TerminalFind(self.field_at(x, y) == Some(Focus::TerminalFind));
         }
-        if self.overlays.picker.open && self.product_search_dialog() {
-            let parts = picker_parts(self, l.picker);
-            return if self.overlays.picker.has_open_popover()
-                || parts.list.contains(x, y)
-                || parts.preview.is_some_and(|r| r.contains(x, y))
-            {
+        if self.overlays.picker.open {
+            if self.overlays.picker.add_filter_menu.is_some() {
+                return ScrollTarget::Blocked;
+            }
+            if self.overlays.picker.folder_dropdown_open {
+                let pop = self.search_dialog_folder_popover_rect(l.picker, l.picker.x + 120.0);
+                return if pop.contains(x, y) {
+                    ScrollTarget::Picker
+                } else {
+                    ScrollTarget::Blocked
+                };
+            }
+            if self.product_search_dialog() {
+                let parts = picker_parts(self, l.picker);
+                return if parts.list.contains(x, y)
+                    || parts.preview.is_some_and(|r| r.contains(x, y))
+                {
+                    ScrollTarget::Picker
+                } else {
+                    ScrollTarget::Blocked
+                };
+            }
+            return if l.picker.contains(x, y) {
                 ScrollTarget::Picker
             } else {
                 ScrollTarget::Blocked
             };
         }
+        if self.over_corner_card(x, y)
+            || self.hits.selection_bar.at(x, y).is_some()
+            || self
+                .preview
+                .markdown
+                .link_hover
+                .as_ref()
+                .is_some_and(|h| h.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .link_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .math_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+        {
+            return ScrollTarget::Blocked;
+        }
         let terminal_header = l.terminal.y + crate::app::terminal::header_height(l.terminal);
-        if self.overlays.picker.open && l.picker.contains(x, y) {
-            ScrollTarget::Picker
-        } else if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
+        if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
             if self.plugin_panel_interactive() {
                 ScrollTarget::PluginPanel
             } else {
@@ -116,7 +154,7 @@ impl App {
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
         } else if self.outline_shown()
-            && self.outline_list().contains(x, y)
+            && self.layout.outline.contains(x, y)
             && !(self.panels.sidebar.peek
                 && !self.panels.sidebar.visible
                 && l.sidebar.contains(x, y))
@@ -151,7 +189,21 @@ impl App {
         } else if self.base_at(x, y).is_some()
             && let Some(target) = self.base_scroll_target()
         {
-            target
+            let in_popover = self
+                .preview
+                .base
+                .cell_edit
+                .as_ref()
+                .is_some_and(|e| !e.choice_hits.is_empty() && e.popover_rect.contains(x, y))
+                || (!matches!(
+                    self.preview.base.popover,
+                    crate::app::preview::base::BasePopover::None
+                ) && self.preview.base.layout.popover_rect.contains(x, y));
+            if in_popover {
+                ScrollTarget::Blocked
+            } else {
+                target
+            }
         } else if l.editor.contains(x, y)
             && let Some(doc) = self.editor.active()
         {
@@ -225,9 +277,10 @@ impl App {
                     .is_some_and(|r| r.contains(x, y));
                 if in_source_editor && let Some(studio) = self.settings.theme_studio_mut() {
                     let view = &mut studio.source_editor.view;
-                    view.scroll = (view.scroll - dy).max(0.0);
+                    let max = view.max_multiline_scroll();
+                    view.scroll = (view.scroll - dy).clamp(0.0, max);
                 } else {
-                    self.settings_scroll_by_in(&layout, dy);
+                    self.settings_scroll_by_at(&layout, (x, y), dy);
                 }
             }
             ScrollTarget::TerminalFind(on_field) => {
@@ -263,7 +316,8 @@ impl App {
             }
             ScrollTarget::Picker if self.overlays.picker.input.is_multiline() => {
                 let view = &mut self.overlays.picker.input.view;
-                view.scroll = (view.scroll - dy).max(0.0);
+                let max = view.max_multiline_scroll();
+                view.scroll = (view.scroll - dy).clamp(0.0, max);
             }
             ScrollTarget::Tabs => self.scroll_pane_by(target, along),
             ScrollTarget::Tree => self.scroll_pane_by(target, sy),

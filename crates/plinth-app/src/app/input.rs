@@ -48,6 +48,8 @@ pub(crate) struct Pointer {
     /// 拖选时最近一次因鼠标超出编辑区上下边缘而滚动的时刻，用于按经过的时间计算滚动量
     /// （见 `scroll_while_dragging`）；鼠标不在边缘之外时为 `None`。
     pub(in crate::app) drag_scrolled_at: Option<Instant>,
+    /// 拖动滚动条滑块起拖时的原始滚动位置，用于 `Esc` 取消回滚。
+    pub(in crate::app) drag_scroll_restore: Option<(Scrollbar, f64)>,
     /// 鼠标是否在窗口内：移进来时置位，离开窗口时清除。
     pub(in crate::app) cursor_inside: bool,
     /// 最近一次输入设备的交互模态。

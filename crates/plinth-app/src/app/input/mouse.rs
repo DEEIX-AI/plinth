@@ -49,14 +49,15 @@ impl App {
     /// 左键按在窗口按钮上之后，松开时鼠标仍在同一个按钮上才执行该按钮。
     pub(in crate::app) fn on_mouse_up(&mut self, button: MouseButton) {
         // 拖动标签时悬停目标被清除，松开后重新判断鼠标下方的部件。
-        if let Drag::Settings(SettingsDrag::FontChain { from }) = self.pointer.drag {
+        if let Drag::Settings(SettingsDrag::FontChain { from, active, .. }) = self.pointer.drag {
             if button == MouseButton::Left {
                 self.pointer.drag = Drag::None;
                 let (x, y) = self.pointer.mouse;
-                if let Some(to) = self
-                    .settings_layout()
-                    .font_subpage_layout
-                    .and_then(|sub| sub.drop_index(x, y))
+                if active
+                    && let Some(to) = self
+                        .settings_layout()
+                        .font_subpage_layout
+                        .and_then(|sub| sub.drop_index(x, y))
                 {
                     self.font_subpage_move(from, to);
                 }
@@ -318,7 +319,28 @@ impl App {
         if self.settings.open
             || self.overlays.alert.is_some()
             || self.overlays.form_dialog.is_some()
+            || self.overlays.picker.open
             || self.popup().is_some()
+            || self.over_corner_card(x, y)
+            || self.hits.selection_bar.at(x, y).is_some()
+            || self
+                .preview
+                .markdown
+                .link_hover
+                .as_ref()
+                .is_some_and(|h| h.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .link_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .math_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
             || self
                 .preview
                 .markdown

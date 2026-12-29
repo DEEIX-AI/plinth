@@ -339,22 +339,43 @@ impl App {
         self.preview_colorway(None);
         self.settings.hover = None;
         self.clear_writing_preview();
-        if self.settings.font_subpage().is_some_and(|s| s.show_filters)
-            && let Some(panel) = layout
-                .font_subpage_layout
-                .as_ref()
-                .and_then(|s| s.panel.as_ref())
-            && let Some(state) = self.settings.font_subpage_mut()
-        {
-            state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
-            self.request_redraw();
-            return;
-        }
         let (_, max) = self.settings_scroll_area_in(layout);
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);
         self.settings.scrolled_at = Some(Instant::now());
         self.request_redraw();
+    }
+
+    pub(in crate::app) fn settings_scroll_by_at(
+        &mut self,
+        layout: &SettingsLayout,
+        (x, y): (f32, f32),
+        dy: f32,
+    ) {
+        // 主题工坊取色盘浮层打开时锁住底层设置页滚动，避免色块锚点移出视口。
+        if layout
+            .theme_studio_layout
+            .as_ref()
+            .and_then(|s| s.color_picker.as_ref())
+            .is_some()
+        {
+            return;
+        }
+        if self.settings.font_subpage().is_some_and(|s| s.show_filters)
+            && let Some(panel) = layout
+                .font_subpage_layout
+                .as_ref()
+                .and_then(|s| s.panel.as_ref())
+        {
+            if panel.rect.contains(x, y)
+                && let Some(state) = self.settings.font_subpage_mut()
+            {
+                state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
+                self.request_redraw();
+            }
+            return;
+        }
+        self.settings_scroll_by_in(layout, dy);
     }
 
     /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。

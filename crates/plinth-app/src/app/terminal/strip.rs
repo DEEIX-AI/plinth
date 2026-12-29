@@ -23,8 +23,8 @@ pub(crate) const TAB_GAP: f32 = 4.0;
 ///
 /// 取自调参：底部和右侧面板中，相邻条目可区分，列表仍保持紧凑。
 pub(crate) const LIST_GAP: f32 = 2.0;
-/// 拖动起始距离（逻辑像素），与编辑区标签的拖动阈值相同。
-const THRESHOLD: f32 = 4.0;
+/// 拖动起始距离（逻辑像素），复用全局 [`DRAG_THRESHOLD`]。
+const THRESHOLD: f32 = crate::app::input::mouse::drag_session::DRAG_THRESHOLD;
 
 #[derive(Clone, Copy, Debug)]
 enum StripSlideKind {
@@ -150,6 +150,9 @@ pub(crate) struct Strip {
     slides: Vec<StripSlide>,
     /// 按住的标签；没按住时为 `None`。
     drag: Option<Drag>,
+    /// 本次终端标签拖动开始前的顺序与活动标签，用于 `Esc` 取消时无损还原。
+    drag_initial_order: Vec<u16>,
+    drag_initial_active: Option<u16>,
     /// 右侧标签列表的展开、收起；与其他侧栏元素共用显示比例和淡入、淡出曲线。
     pub position: Presence,
     /// 测试里没有窗口、没有时钟：设置后动画都停在这一时刻。
@@ -192,6 +195,8 @@ impl Strip {
 
     /// 取消终端标签的按住或拖动状态，返回是否确实取消了进行中的拖动。
     pub(crate) fn cancel_drag(&mut self) -> bool {
+        self.drag_initial_order.clear();
+        self.drag_initial_active = None;
         self.drag.take().is_some()
     }
 
@@ -365,8 +370,12 @@ impl App {
         };
         let start = strip.start + strip.slot(index) + strip.slide(tab.id);
         let id = tab.id;
+        let initial_order: Vec<u16> = self.terminal.tabs.iter().map(|t| t.id).collect();
+        let initial_active = self.terminal.tabs.get(self.terminal.active).map(|t| t.id);
         let strip = &mut self.terminal.strip;
         strip.slides.retain(|s| s.id != id);
+        strip.drag_initial_order = initial_order;
+        strip.drag_initial_active = initial_active;
         strip.drag = Some(Drag {
             id,
             grab: at - start,
@@ -489,6 +498,8 @@ impl App {
         let Some(drag) = self.terminal.strip.drag.take() else {
             return;
         };
+        self.terminal.strip.drag_initial_order.clear();
+        self.terminal.strip.drag_initial_active = None;
         if !drag.moving {
             return;
         }
@@ -499,6 +510,47 @@ impl App {
             self.slide_terminal_tab(drag.id, from);
         }
         self.request_redraw();
+    }
+
+    /// 取消当前终端标签拖拽并还原起拖前顺序与活动标签。
+    pub(in crate::app) fn cancel_terminal_tab_drag(&mut self) -> bool {
+        let Some(drag) = self.terminal.strip.drag.take() else {
+            return false;
+        };
+        let initial_order = std::mem::take(&mut self.terminal.strip.drag_initial_order);
+        let initial_active = self.terminal.strip.drag_initial_active.take();
+        if drag.moving && !initial_order.is_empty() {
+            let mut rank = std::collections::HashMap::with_capacity(initial_order.len());
+            for (idx, id) in initial_order.iter().copied().enumerate() {
+                rank.insert(id, idx);
+            }
+            let fallback = initial_order.len();
+            let mut pairs: Vec<_> = self
+                .terminal
+                .tabs
+                .drain(..)
+                .enumerate()
+                .map(|(i, tab)| {
+                    let size = self.terminal.strip.sizes.get(i).copied();
+                    (tab, size)
+                })
+                .collect();
+            pairs.sort_by_key(|(tab, _)| rank.get(&tab.id).copied().unwrap_or(fallback));
+            self.terminal.strip.sizes.clear();
+            for (tab, size) in pairs {
+                self.terminal.tabs.push(tab);
+                if let Some(s) = size {
+                    self.terminal.strip.sizes.push(s);
+                }
+            }
+            if let Some(active_id) = initial_active
+                && let Some(pos) = self.terminal.tabs.iter().position(|t| t.id == active_id)
+            {
+                self.terminal.active = pos;
+            }
+            self.terminal.strip.slides.clear();
+        }
+        true
     }
 
     /// 正在拖动的标签（编号，沿排列方向的起点坐标）；没有拖动时为 `None`。

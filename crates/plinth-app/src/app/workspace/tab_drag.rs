@@ -156,6 +156,8 @@ impl App {
         // 清除该标签上次松开后尚未结束的滑动，使本次拖动不再叠加旧的滑动偏移。
         self.tabs.slides.retain(|s| s.id != id);
         self.begin_exclusive_drag(crate::app::input::mouse::drag_session::ActiveDragKind::Tab);
+        self.tabs.drag_initial_order = self.editor.documents.iter().map(|d| d.id).collect();
+        self.tabs.drag_initial_active = self.editor.active().map(|d| d.id);
         self.tabs.drag = Some(TabDrag {
             id,
             grab,
@@ -313,8 +315,28 @@ impl App {
         }
     }
 
-    /// 结束拖动但不放到其他窗格（切到其他应用时收不到松开）。
+    /// 结束拖动但不放到其他窗格；若已在标签栏中交换过顺序，恢复至起拖前顺序。
     pub(in crate::app) fn cancel_tab_drag(&mut self) {
+        let should_restore = self.tabs.drag.is_some_and(|d| d.moving);
+        let initial_order = std::mem::take(&mut self.tabs.drag_initial_order);
+        let initial_active = self.tabs.drag_initial_active.take();
+        if should_restore && !initial_order.is_empty() {
+            let mut rank = std::collections::HashMap::with_capacity(initial_order.len());
+            for (idx, id) in initial_order.iter().copied().enumerate() {
+                rank.insert(id, idx);
+            }
+            let fallback = initial_order.len();
+            self.editor
+                .documents
+                .sort_by_key(|d| rank.get(&d.id).copied().unwrap_or(fallback));
+            if let Some(active_id) = initial_active
+                && let Some(pos) = self.editor.documents.iter().position(|d| d.id == active_id)
+            {
+                self.editor.active = Some(pos);
+            }
+            self.tabs.slides.clear();
+            self.tabs.width_lock = None;
+        }
         self.panes.drop = None;
         self.finish_tab_drag(false);
     }
