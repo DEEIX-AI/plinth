@@ -3,8 +3,8 @@
 //! 默认使用最近一次通过的记录。显式指定 `--compare` 时，使用该文件最近一条有效记录。
 
 use serde::{Deserialize, Serialize};
-use std::fs::{OpenOptions, create_dir_all};
-use std::io::Write as _;
+use std::fs::{File, OpenOptions, create_dir_all};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 /// 触发趋势退化预警的最小相对增幅（百分比）。
@@ -102,11 +102,25 @@ pub fn append_history(path: &Path, record: &BenchRecord) -> Result<(), String> {
     }
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(path)
         .map_err(|e| format!("打开基准历史文件失败：{e}"))?;
-    writeln!(file, "{line}").map_err(|e| format!("写入基准历史文件失败：{e}"))?;
-    Ok(())
+    append_line(&mut file, line).map_err(|e| format!("追加基准记录失败：{e}"))
+}
+
+fn append_line(file: &mut File, mut line: String) -> io::Result<()> {
+    // 上一轮可能在换行前中断。只检查末字节，保留原有内容，把新记录写到独立的一行。
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            line.insert(0, '\n');
+        }
+    }
+    line.push('\n');
+    file.write_all(line.as_bytes())
 }
 
 /// 读取 JSONL 历史文件中最近一条有效记录；文件不存在或为空时返回 `Ok(None)`。
@@ -114,14 +128,12 @@ pub fn read_latest(path: &Path, passing_only: bool) -> Result<Option<BenchRecord
     if !path.is_file() {
         return Ok(None);
     }
-    let content =
-        std::fs::read_to_string(path).map_err(|e| format!("读取基准历史文件失败：{e}"))?;
-    for line in content.lines().rev() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some(record) = BenchRecord::from_json_line(trimmed)
+    let content = std::fs::read(path).map_err(|e| format!("读取基准历史文件失败：{e}"))?;
+    // 按行验证 UTF-8，避免截断的多字节字符导致整份历史无法读取。
+    for line in content.rsplit(|&b| b == b'\n') {
+        if !line.is_empty()
+            && let Ok(text) = std::str::from_utf8(line)
+            && let Some(record) = BenchRecord::from_json_line(text)
             && (!passing_only || record.all_passed)
         {
             return Ok(Some(record));

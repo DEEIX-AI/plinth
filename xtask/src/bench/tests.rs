@@ -208,6 +208,29 @@ fn replaying_history_preserves_budget_and_regression_boundaries() {
 }
 
 #[test]
+fn append_separates_new_records_from_an_unterminated_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.jsonl");
+    let mut base = writing_record("base", 150.0, 2.0, 160.0);
+    base.all_passed = true;
+    let line = base.to_json_line().unwrap();
+    let candidate = writing_record("candidate", 210.0, 2.0, 160.0);
+    for tail in [b"".as_slice(), b"\n", b"\r\n", b"\n{", b"\n{\"key\":\"\xe4"] {
+        let prefix = [line.as_bytes(), tail].concat();
+        std::fs::write(&path, &prefix).unwrap();
+        append_history(&path, &candidate).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        assert!(saved.starts_with(&prefix));
+        assert!(!saved.windows(2).any(|pair| pair == b"\n\n"));
+        assert_eq!(
+            read_latest(&path, false).unwrap().as_ref(),
+            Some(&candidate)
+        );
+        assert_eq!(read_latest(&path, true).unwrap().as_ref(), Some(&base));
+    }
+}
+
+#[test]
 fn invalid_history_cannot_replace_a_valid_baseline() {
     use std::io::Write as _;
 
