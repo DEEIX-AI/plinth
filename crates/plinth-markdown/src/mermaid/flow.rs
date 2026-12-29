@@ -11,12 +11,115 @@ use super::{
 /// 解析流程图的正文；节点超过 `MAX_NODES` 或连线超过 `MAX_EDGES` 条时返回超限错误。
 pub(super) fn parse(dir: Dir, inline: &str, lines: &[&str]) -> Result<Flow, ParseError> {
     let mut b = FlowBuilder::new(dir);
-    for line in std::iter::once(inline).chain(lines.iter().copied()) {
+    let mut lines = std::iter::once(inline).chain(lines.iter().copied());
+    let mut joined = String::new();
+    while let Some(mut line) = lines.next() {
+        joined.clear();
+        loop {
+            let count = markdown_continuation(line, lines.clone());
+            if count == 0 {
+                break;
+            }
+            for part in lines.by_ref().take(count) {
+                joined.push_str(line);
+                joined.push('\n');
+                line = part;
+            }
+        }
+        let line = if joined.is_empty() {
+            line
+        } else {
+            joined.push_str(line);
+            &joined
+        };
         for statement in flow_statements(line) {
             b.statement(statement.trim());
         }
     }
     b.finish()
+}
+
+/// Only join a Markdown string if the next quote closes it. Look ahead without
+/// consuming lines so an unfinished node cannot hide later statements.
+fn markdown_continuation<'a>(line: &str, lines: impl Iterator<Item = &'a str>) -> usize {
+    let Some((before, tail)) = line.rsplit_once('"') else {
+        return 0;
+    };
+    if !tail.starts_with('`') || !before.trim_end().ends_with(['[', '(', '{', '>']) {
+        return 0;
+    }
+    for (index, next) in lines.enumerate() {
+        if let Some((text, rest)) = next.split_once('"') {
+            return if text.ends_with('`') && rest.trim_start().starts_with([']', ')', '}']) {
+                index + 1
+            } else {
+                0
+            };
+        }
+    }
+    0
+}
+
+#[derive(Default)]
+struct Attributes<'a> {
+    shape: Option<Shape>,
+    text: Option<&'a str>,
+    edge_style: bool,
+}
+
+/// Read flat flowchart attributes, leaving quoted punctuation in the label.
+fn attributes(s: &str) -> Option<(Attributes<'_>, &str)> {
+    let body = s.strip_prefix("@{")?;
+    let mut attrs = Attributes::default();
+    let mut start = 0;
+    let mut quote = None;
+    for (i, c) in body.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        if c == '"' || (c == '\'' && body[start..i].trim_end().ends_with(':')) {
+            quote = Some(c);
+            continue;
+        }
+        if !matches!(c, ',' | '}') {
+            continue;
+        }
+        if let Some((key, value)) = body[start..i].split_once(':') {
+            let value = value.trim();
+            match key.trim() {
+                "shape" => attrs.shape = Some(named_shape(super::unquote(value))),
+                "label" => attrs.text = Some(value),
+                "animate" | "animation" | "curve" => attrs.edge_style = true,
+                _ => {}
+            }
+        }
+        if c == '}' {
+            return Some((attrs, &body[i + 1..]));
+        }
+        start = i + 1;
+    }
+    None
+}
+
+fn named_shape(name: &str) -> Shape {
+    match name {
+        "cyl" | "cylinder" | "database" | "db" => Shape::Cylinder,
+        "diam" | "diamond" | "decision" | "question" => Shape::Diamond,
+        "rounded" | "event" => Shape::Round,
+        "stadium" | "terminal" | "pill" => Shape::Stadium,
+        "subproc" | "subroutine" | "subprocess" => Shape::Subroutine,
+        "circle" | "circ" => Shape::Circle,
+        "dbl-circ" | "double-circle" => Shape::DoubleCircle,
+        "hex" | "hexagon" | "prepare" => Shape::Hexagon,
+        "lean-r" | "lean-right" => Shape::Lean,
+        "lean-l" | "lean-left" => Shape::LeanLeft,
+        "trap-t" | "trapezoid-top" => Shape::TrapezoidDown,
+        "trap-b" | "trapezoid-bottom" => Shape::Trapezoid,
+        _ => Shape::Rect,
+    }
 }
 
 /// A semicolon only terminates a statement outside node shapes and quoted or piped labels.
@@ -328,8 +431,26 @@ impl FlowBuilder {
         }
         let id = &s[..end];
         let mut rest = &s[end..];
+        let props = attributes(rest);
+        if let Some((attrs, after)) = &props
+            && attrs.edge_style
+            && attrs.shape.is_none()
+            && attrs.text.is_none()
+            && after.trim().is_empty()
+        {
+            return None;
+        }
         let i = self.node(id);
-        if let Some((shape, text, after)) = shape(rest) {
+        if let Some((attrs, after)) = props {
+            let node = &mut self.flow.nodes[i];
+            if let Some(shape) = attrs.shape {
+                node.shape = shape;
+            }
+            if let Some(text) = attrs.text {
+                node.label = label(text);
+            }
+            rest = after;
+        } else if let Some((shape, text, after)) = shape(rest) {
             let node = &mut self.flow.nodes[i];
             node.shape = shape;
             node.label = label(text);
@@ -544,7 +665,14 @@ fn shape(s: &str) -> Option<(Shape, &str, &str)> {
 /// 一条连线（及上面的文字）：样子和后面剩下的。
 fn edge(s: &str) -> Option<(Edge, &str)> {
     let s = s.trim_start();
-    let mut rest = s;
+    // An edge ID precedes the stroke. Keep the connection even when
+    // its animation or curve is unsupported.
+    let end = id_end(s);
+    let mut rest = if end > 0 {
+        s[end..].strip_prefix('@').unwrap_or(s)
+    } else {
+        s
+    };
     let mut tail = Head::None;
     for (mark, head) in [('<', Head::Arrow), ('o', Head::Circle), ('x', Head::Cross)] {
         if let Some(after) = rest.strip_prefix(mark)
