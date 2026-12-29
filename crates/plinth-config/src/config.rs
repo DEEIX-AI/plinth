@@ -153,11 +153,11 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::TAB_WIDTH_RANGE`]。
     pub tab_width: Option<usize>,
-    /// 未设置时，所有有路径的文档均在停止输入后保存。
+    /// 未设置时，停止输入后自动保存符合条件的文档。
     pub auto_save: Option<AutoSave>,
-    /// 独立控制切换文档时的保存；旧版失焦模式仍包含切换文档。
+    /// 切换文档时是否保存。未设置时仅旧版失焦保存模式开启。
     pub save_on_switch: Option<bool>,
-    /// 热退出：退出时不逐个询问是否保存，未保存的内容在下次启动时恢复，默认为开。
+    /// 热退出默认开启。退出时仅对已确认可恢复的草稿跳过保存询问。
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
     pub confirm_close: Option<bool>,
@@ -165,7 +165,7 @@ pub struct Config {
     ///
     /// 启动行为现在由 [`Config::startup_behavior`] 控制；命令行指定了目录或文件时仍然直接打开目标。
     pub restore_folder: Option<bool>,
-    /// 启动时的默认行为：打开新文件、恢复上次的文件夹，或恢复上次的文件和文件夹。
+    /// 未指定启动目标时，显示开始页、恢复上次的文件夹，或同时恢复文件和文件夹。
     pub startup_behavior: Option<StartupBehavior>,
     /// 外部传入单个文档（不属于当前已打开工作区）时的打开方式。
     pub external_file_open: Option<ExternalFileOpen>,
@@ -182,7 +182,7 @@ pub struct Config {
     pub open_folder_in_new_window: Option<bool>,
     /// 滚动时，把已滚出可视区域的函数、类、标题的开头行固定在编辑区顶部，默认为开。
     pub sticky_scroll: Option<bool>,
-    /// 自动换行：按编辑区宽度把长行断开显示（不修改文件），默认为否。
+    /// 长行按编辑区宽度折行显示，不修改文件。未设置时源码视图开启，差异视图关闭。
     pub word_wrap: Option<bool>,
     /// 超长行显示全部内容，而不是只显示开头的一部分，默认为否。
     pub whole_lines: Option<bool>,
@@ -495,11 +495,11 @@ pub struct Config {
     /// 是否启用资源扩展。带有 `resource-extensions` 的桌面版默认开启，可显式关闭。
     /// Web 版和未编入该特性的构建不提供资源扩展。
     pub experimental_extensions: Option<bool>,
-    /// 导入时是否自动将外链图片下载至工作区附件目录，默认为是。
+    /// 仅保留旧版图片下载偏好。桌面文件导入始终离线，保留网络图片链接。
     pub import_localize_images: Option<bool>,
-    /// 导入完成后是否自动打开新目录，默认为是。
+    /// 导入后默认打开入口文档，可在每次确认导入前调整。
     pub import_open_after: Option<bool>,
-    /// 导出 PDF 的默认纸张尺寸，默认为 A4。
+    /// 导出 PDF 的纸张尺寸，未设置时跟随当前预设。
     pub export_pdf_page_size: Option<PdfPageSize>,
     /// 导出 PDF 时是否写入书签目录大纲（`/Outlines`），未设置时跟随当前预设。
     pub export_pdf_include_outline: Option<bool>,
@@ -507,9 +507,9 @@ pub struct Config {
     pub export_pdf_header_footer: Option<bool>,
     /// 导出 PNG 长图时的像素缩放倍率，未设置时跟随当前预设。
     pub export_image_scale: Option<ExportImageScale>,
-    /// 导出 HTML 时是否默认内联样式与图片资源，默认为是。
+    /// 导出 HTML 时是否内联样式与图片资源，未设置时跟随当前预设。
     pub export_html_inline_assets: Option<bool>,
-    /// 导出标准 Markdown 时如何处理 YAML Front Matter，默认保留。
+    /// 导出标准 Markdown 时如何处理 YAML Front Matter，未设置时跟随当前预设。
     pub export_markdown_front_matter: Option<FrontMatterExport>,
     /// 导出标准 Markdown 时是否将 `[[WikiLink]]` 转为标准相对链接，未设置时跟随当前预设。
     pub export_markdown_wikilinks_to_relative: Option<bool>,
@@ -604,7 +604,7 @@ impl Config {
         if self.restore_folder == Some(false) {
             return StartupBehavior::StartPage;
         }
-        StartupBehavior::RestoreFilesAndFolders
+        StartupBehavior::default()
     }
 
     /// 返回当前生效的更新通道：优先使用 [`Config::update_channel`]，未配置时按

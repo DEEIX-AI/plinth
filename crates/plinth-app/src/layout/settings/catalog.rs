@@ -432,9 +432,9 @@ pub enum Setting {
     /// 磁盘与云端产生差异时的默认冲突处理策略。
     SyncConflictPolicy,
     WorkspaceConfig,
-    /// 导入时自动将外链图片本地化。
+    /// 旧版图片下载偏好。桌面文件导入始终离线。
     ImportLocalizeImages,
-    /// 导入完成后自动打开目标目录。
+    /// 导入后是否默认打开入口文档。
     ImportOpenAfter,
     /// 当前启用的导出预设方案。
     ExportPreset,
@@ -507,7 +507,7 @@ pub enum Setting {
     FileSwitch(FileSwitch),
     /// 新建文档默认使用的换行符风格。
     DefaultLineEnding,
-    /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
+    /// 未指定启动目标时显示开始页或恢复上次会话。
     StartupBehavior,
     /// 默认文件位置。
     DefaultFileLocation,

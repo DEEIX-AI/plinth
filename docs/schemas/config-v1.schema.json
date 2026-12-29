@@ -35,13 +35,20 @@
       "properties": {
         "autoSave": {
           "default": "afterDelay",
-          "description": "Save after 15 seconds of inactivity. The legacy onFocusChange mode also saves on focus loss. 停止输入 15 秒后保存，旧版失焦模式仍然生效。",
-          "enum": [
-            "off",
-            "onFocusChange",
-            "afterDelay"
-          ],
-          "type": "string"
+          "description": "Save after an idle period by default. Legacy true means onFocusChange and false means off. 默认停笔后保存。旧值 true 表示失焦保存，false 表示关闭。",
+          "oneOf": [
+            {
+              "enum": [
+                "off",
+                "onFocusChange",
+                "afterDelay"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
         },
         "cjkFont": {
           "description": "General mode CJK code font. 通用模式的代码中日韩字体。",
@@ -87,7 +94,7 @@
         },
         "hotExit": {
           "default": true,
-          "description": "Preserve unsaved buffers across exit without prompting. 热退出：退出时保留未保存内容并在下次启动恢复。",
+          "description": "Skip the save prompt on quit only for drafts verified as recoverable. 热退出时仅对已确认可恢复的草稿跳过保存询问。",
           "type": "boolean"
         },
         "latinFont": {
@@ -117,8 +124,7 @@
           "type": "boolean"
         },
         "openFolderInNewWindow": {
-          "default": false,
-          "description": "Open a second folder in a new window instead of replacing the current one. 打开新文件夹时在新窗口打开。",
+          "description": "Open another folder in a new window. If unset, ask which window to use. 在新窗口打开另一个文件夹。未设置时询问使用哪个窗口。",
           "type": "boolean"
         },
         "outline": {
@@ -143,8 +149,7 @@
           "type": "string"
         },
         "restoreFolder": {
-          "default": true,
-          "description": "Legacy folder restoration flag (superseded by editor.startupBehavior). 旧版恢复上次目录开关。",
+          "description": "Legacy setting. If startupBehavior is unset, false shows the start page. 旧版开关。未设置 startupBehavior 时，false 表示显示开始页。",
           "type": "boolean"
         },
         "restoreWindow": {
@@ -153,8 +158,7 @@
           "type": "boolean"
         },
         "saveOnSwitch": {
-          "default": false,
-          "description": "Save when switching documents, independently of the idle timer. 切换文件时保存，独立于停笔计时。",
+          "description": "Save when switching documents. Defaults to on only in legacy onFocusChange mode. 切换文档时保存。未设置时仅旧版失焦保存模式开启。",
           "type": "boolean"
         },
         "size": {
@@ -170,7 +174,7 @@
         },
         "startupBehavior": {
           "default": "restore-files-and-folders",
-          "description": "Choose the start page (new-file), restore folders or restore folders and files. 可显示开始页、恢复文件夹或恢复文件夹和文件。",
+          "description": "When launched without a path, show the start page (new-file), restore folders, or restore folders and files. 未指定路径时，显示开始页（new-file）、恢复文件夹或同时恢复文件和文件夹。",
           "enum": [
             "new-file",
             "restore-folders",
@@ -201,8 +205,7 @@
           "type": "boolean"
         },
         "wordWrap": {
-          "default": true,
-          "description": "Soft-wrap long lines to the editor viewport width. 自动换行显示长行。",
+          "description": "Wrap long lines to fit the editor. Defaults to on in source views and off in diffs. 长行按编辑区宽度折行显示。未设置时源码视图开启，差异视图关闭。",
           "type": "boolean"
         }
       },
@@ -226,7 +229,7 @@
     },
     "export": {
       "additionalProperties": false,
-      "description": "PDF, HTML, PNG, and clean Markdown export defaults. PDF / HTML / 长图 / Markdown 导出默认设置。",
+      "description": "Individual format settings override the active export preset. 各格式的导出选项未设置时跟随当前预设。",
       "properties": {
         "afterAction": {
           "default": "none",
@@ -239,22 +242,30 @@
           "type": "string"
         },
         "htmlInlineAssets": {
-          "default": true,
           "description": "Inline CSS and images into exported single-file HTML. 导出 HTML 时内联样式与图片。",
           "type": "boolean"
         },
         "imageScale": {
-          "default": "2x",
-          "description": "Pixel scale factor for PNG export: 1x, 2x, or 3x. 导出 PNG 长图缩放倍率。",
-          "enum": [
-            "1x",
-            "2x",
-            "3x"
-          ],
-          "type": "string"
+          "description": "PNG export scale. Numeric values are accepted and saved as strings such as 2x. 导出 PNG 的缩放倍率。兼容数值，写回时使用 2x 等字符串。",
+          "oneOf": [
+            {
+              "enum": [
+                "1x",
+                "2x",
+                "3x"
+              ],
+              "type": "string"
+            },
+            {
+              "enum": [
+                1,
+                2,
+                3
+              ]
+            }
+          ]
         },
         "markdownFrontMatter": {
-          "default": "keep",
           "description": "How exported Markdown handles YAML front matter: keep or strip. 导出 Markdown 时 Front Matter 处理方式。",
           "enum": [
             "keep",
@@ -263,7 +274,6 @@
           "type": "string"
         },
         "markdownWikilinksToRelative": {
-          "default": true,
           "description": "Convert [[WikiLinks]] to standard relative Markdown links on export. 导出 Markdown 时将双链转为相对路径链接。",
           "type": "boolean"
         },
@@ -272,18 +282,15 @@
           "type": "string"
         },
         "pdfHeaderFooter": {
-          "default": true,
           "description": "Include page numbers/headers/footers in exported PDF. 导出 PDF 显示页眉页脚与页码。",
           "type": "boolean"
         },
         "pdfIncludeOutline": {
-          "default": true,
           "description": "Include PDF bookmark outline (/Outlines). 导出 PDF 包含书签目录大纲。",
           "type": "boolean"
         },
         "pdfPageSize": {
-          "default": "a4",
-          "description": "Default PDF page size: a4, letter, or a5. 导出 PDF 纸张尺寸。",
+          "description": "PDF page size. 导出 PDF 纸张尺寸。",
           "enum": [
             "a4",
             "letter",
@@ -500,16 +507,16 @@
     },
     "import": {
       "additionalProperties": false,
-      "description": "Default behavior when importing Notion, Feishu, Docx, HTML, or Markdown. 导入默认策略。",
+      "description": "File import preferences. 文件导入偏好。",
       "properties": {
         "localizeImages": {
-          "default": true,
-          "description": "Download external images locally during document import. 导入时自动下载外链图片到本地。",
+          "deprecated": true,
+          "description": "Legacy preference only. Desktop file imports run offline and keep remote image links. 仅保留旧版偏好。桌面文件导入始终离线，保留网络图片链接。",
           "type": "boolean"
         },
         "openAfter": {
           "default": true,
-          "description": "Open the destination folder after import finishes. 导入完成后自动打开目录。",
+          "description": "Open the imported entry document. You can change this before confirming each import. 导入后打开入口文档，可在每次确认导入前调整。",
           "type": "boolean"
         }
       },
@@ -694,13 +701,20 @@
         },
         "focusMode": {
           "default": "off",
-          "description": "Focus mode scope: off, sentence, or paragraph. 写作专注模式：关闭、高亮当前句、高亮当前段。",
-          "enum": [
-            "off",
-            "sentence",
-            "paragraph"
-          ],
-          "type": "string"
+          "description": "Highlight the current sentence or paragraph. Legacy true means paragraph and false means off. 专注模式高亮当前句或段落。旧值 true 表示段落，false 表示关闭。",
+          "oneOf": [
+            {
+              "enum": [
+                "off",
+                "sentence",
+                "paragraph"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
         },
         "fontSize": {
           "default": 16,
@@ -805,14 +819,14 @@
           "type": "string"
         },
         "letterSpacing": {
-          "description": "Extra letter spacing in em (-0.05–0.20). 正文附加字间距（em）。",
-          "maximum": 0.20000000298023224,
-          "minimum": -0.05000000074505806,
+          "description": "Extra letter spacing in em. 正文附加字间距（em）。",
+          "maximum": 0.2,
+          "minimum": -0.05,
           "type": "number"
         },
         "lineHeight": {
-          "description": "Markdown body line-height multiplier (1.0–2.8). Markdown 正文行高倍数（1.0–2.8）。",
-          "maximum": 2.799999952316284,
+          "description": "Markdown body line-height multiplier. Markdown 正文行高倍数。",
+          "maximum": 2.8,
           "minimum": 1,
           "type": "number"
         },
@@ -1564,8 +1578,7 @@
           "type": "boolean"
         },
         "channel": {
-          "default": "stable",
-          "description": "Update release channel: stable or beta. 更新通道：稳定版或测试版。",
+          "description": "Update channel. Defaults to the channel of the installed build. 更新通道。未设置时跟随当前安装的版本。",
           "enum": [
             "stable",
             "beta"

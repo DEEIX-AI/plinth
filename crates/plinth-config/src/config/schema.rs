@@ -4,8 +4,8 @@ use super::*;
 
 /// 一项设置在配置文件里的写法：键名、读入和写回。
 ///
-/// 解析、序列化以及写回时保留不认识的键，都以 [`Config::SECTIONS`] 和 [`Config::TOP_LEVEL`] 两张表
-/// 为准；新增一项设置在对应的表里加一行即可。
+/// [`Config::SECTIONS`] 和 [`Config::TOP_LEVEL`] 决定哪些键参与读写。面向配置编辑器的类型、
+/// 默认值和说明见 [`config_schema_entries`]。
 pub(super) struct Field<T> {
     /// 键名：节内的键（如 `size`），或顶层的键（如 `theme`）。
     pub(super) key: &'static str,
@@ -1208,7 +1208,11 @@ fn normalize_hex_rgb(raw: &str) -> Option<String> {
     Some(format!("#{}", hex.to_ascii_uppercase()))
 }
 
-/// 把 `f32` 转成 JSON 数字，按 `f32` 的最短十进制写法输出：`12.3` 不写成 `12.300000190734863`。
+/// 配置写回和 Schema 边界使用同一个最短十进制值，避免 `2.8` 被判定为超过自身的上限。
+pub(super) fn decimal(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+
 fn number(value: f32) -> Json {
-    Json::Number(value.to_string().parse().unwrap_or(f64::from(value)))
+    Json::Number(decimal(value))
 }

@@ -261,7 +261,7 @@ cmd-one-off-no-new-window = Can’t open a new window from a temporary window
 cmd-cli-usage =
     Usage: plinth [options] [files or folders ...]
 
-      plinth                  Restore the last opened folder
+      plinth                  Follow startup settings (start page or last session)
       plinth .                Open the current folder
       plinth file:line[:col]  Open a file and go to that line
       plinth open PATH[:LINE[:COL]]           Open a file at a line or open a folder

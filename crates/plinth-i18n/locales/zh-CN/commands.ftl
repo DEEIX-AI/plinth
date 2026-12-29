@@ -261,7 +261,7 @@ cmd-one-off-no-new-window = 临时窗口无法新建窗口
 cmd-cli-usage =
     用法：plinth [选项] [文件或目录 ...]
 
-      plinth                  恢复上次打开的目录
+      plinth                  按启动设置显示开始页或恢复上次会话
       plinth .                打开当前目录
       plinth 文件:行[:列]     打开文件并转到指定行
       plinth open PATH[:LINE[:COL]]           打开文件并定位，或打开目录
