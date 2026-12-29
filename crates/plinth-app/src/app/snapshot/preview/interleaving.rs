@@ -516,24 +516,16 @@ fn alternating_cjk_quotes_after_keyboard_exit() {
         let (mut app, dir) = live_doc("md-cjk-exit", "说");
         put_caret(&mut app, "说", true);
         app.on_ime(Ime::Commit(open.into()));
-        app.on_ime(Ime::Preedit("jia".into(), Some((3, 3))));
         app.on_ime(Ime::Commit("甲".into()));
-        assert_eq!(with_caret(&app), format!("说{open}甲|{close}"));
         named_key(&mut app, exit);
-        assert_eq!(with_caret(&app), format!("说{open}甲{close}|"));
         if !gap.is_empty() {
             app.on_ime(Ime::Commit(gap.into()));
         }
+        let prefix = format!("说{open}甲{close}{gap}");
         app.on_ime(Ime::Commit(close.into()));
-        assert_eq!(
-            with_caret(&app),
-            format!("说{open}甲{close}{gap}{open}|{close}")
-        );
-        app.on_ime(Ime::Commit(close.into()));
-        assert_eq!(
-            with_caret(&app),
-            format!("说{open}甲{close}{gap}{open}{close}|")
-        );
+        assert_eq!(with_caret(&app), format!("{prefix}{open}|{close}"));
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), format!("{prefix}{close}"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

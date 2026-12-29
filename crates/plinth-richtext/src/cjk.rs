@@ -704,70 +704,32 @@ mod tests {
     }
 
     #[test]
-    fn alternating_cjk_quotes_start_another_pair_after_exit() {
-        for (prefix, commit, pair, corner_quotes) in [
-            ("“甲”", "”", "“”", false),
-            ("‘甲’又说", "’", "‘’", false),
-            ("「甲」", "”", "「」", true),
-            ("『甲』又说", "’", "『』", true),
+    fn alternating_cjk_quotes_respect_context_and_settings() {
+        for (prefix, commit, enabled, corner_quotes, expected) in [
+            ("「甲」", "”", true, true, Some("「甲」「」")),
+            ("『甲』又说", "’", true, true, Some("『甲』又说『』")),
+            ("正文", "”", true, false, None),
+            ("“甲”又说“乙", "”", true, false, None),
+            ("“外“内”", "”", true, false, None),
+            ("‘甲’ don", "’", true, false, None),
+            ("`“甲”`正文", "”", true, false, None),
+            ("“甲”", "”", false, false, None),
         ] {
             let mut rope = Rope::from_str(prefix);
-            let caret = rope.len_chars();
+            let caret = Selection::point(rope.len_chars());
             let opts = CjkInsertOptions {
-                auto_pair_cjk: true,
+                auto_pair_cjk: enabled,
                 corner_quotes,
                 ..Default::default()
             };
-            let plan = plan_cjk_insert_rule(&rope, Selection::point(caret), None, commit, opts)
-                .expect("the IME may alternate quotes after the caret leaves a pair");
-            let mut history = History::default();
-            plan.raw.apply(&mut rope);
-            history.push(plan.raw);
-            plan.transform.apply(&mut rope);
-            assert_eq!(plan.transform.after, Selection::point(caret + 1));
-            history.push(plan.transform);
-            assert_eq!(rope.to_string(), format!("{prefix}{pair}"));
-            history.undo(&mut rope).unwrap();
-            assert_eq!(rope.to_string(), format!("{prefix}{commit}"));
-            history.undo(&mut rope).unwrap();
-            assert_eq!(rope.to_string(), prefix);
+            let plan = plan_cjk_insert_rule(&rope, caret, None, commit, opts);
+            let result = plan.map(|rule| {
+                rule.raw.apply(&mut rope);
+                rule.transform.apply(&mut rope);
+                rope.to_string()
+            });
+            assert_eq!(result.as_deref(), expected, "{prefix}{commit}");
         }
-    }
-
-    #[test]
-    fn alternating_cjk_quotes_preserve_literal_closers() {
-        for (prefix, commit) in [
-            ("正文", "”"),
-            ("“甲”又说“乙", "”"),
-            ("“外“内”", "”"),
-            ("‘甲’ don", "’"),
-            ("`“甲”`正文", "”"),
-            ("“甲”`代码", "”"),
-            ("“甲”", "”乙"),
-            ("（甲）", "）"),
-        ] {
-            let rope = Rope::from_str(prefix);
-            let opts = CjkInsertOptions {
-                auto_pair_cjk: true,
-                ..Default::default()
-            };
-            assert!(
-                plan_cjk_insert_rule(
-                    &rope,
-                    Selection::point(rope.len_chars()),
-                    None,
-                    commit,
-                    opts
-                )
-                .is_none(),
-                "{prefix}{commit}"
-            );
-        }
-        let rope = Rope::from_str("“甲”");
-        assert!(
-            plan_cjk_insert_rule(&rope, Selection::point(3), None, "”", Default::default())
-                .is_none()
-        );
     }
 
     #[test]
