@@ -47,7 +47,7 @@ impl ResultOpen {
 /// 取 300 ms（经验值）：连续键入时只在停顿之后搜索一次，避免每输入一个字符就重新搜索整个目录。
 pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
 
-/// 结果列表中单个文件折叠或展开的动画，实现方式与改动列表的 `CommitMotion` 相同。
+/// 搜索结果中单个文件的折叠或展开动画。
 #[derive(Debug)]
 pub struct ResultMotion {
     /// 动画期间绘制的结果行：展开时为展开后的行，折叠时为折叠前的行。

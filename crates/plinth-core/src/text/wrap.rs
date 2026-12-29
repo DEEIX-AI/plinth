@@ -369,8 +369,8 @@ impl RowChars for Ascii<'_> {
         char::from(self.0[i])
     }
 
-    /// 与 [`char_cells`] 的结果相同（见测试 `ascii_cells_match_char_cells`）：可打印字符占
-    /// 1 个显示列，控制字符不占宽度，不必查 Unicode 宽度表。
+    /// 与 [`char_cells`] 的 ASCII 规则一致。制表符补到下一个制表位，可打印字符占一列，
+    /// 其余字符不占宽度，无需查 Unicode 宽度表。
     fn cells(&self, i: usize, cell: usize, tab_width: usize) -> usize {
         match self.0[i] {
             b'\t' => tab_width - cell % tab_width,

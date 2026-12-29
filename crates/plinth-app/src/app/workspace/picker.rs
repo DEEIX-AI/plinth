@@ -1604,7 +1604,7 @@ pub(crate) enum IndexingDelay {
     Shown,
 }
 
-/// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
+/// 快速打开面板与位置浮窗的状态，包括文件索引、查询和结果列表。
 pub struct Picker {
     passage_jump: Option<PassageJump>,
     /// 工作区中各文件的路径与匹配用的索引。
@@ -1664,10 +1664,6 @@ pub struct Picker {
     mtime_cache: std::cell::RefCell<std::collections::HashMap<usize, Option<u64>>>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。命令被移除时用列表长度表示未选中。
     pub(crate) selected: usize,
-    /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
-    ///
-    /// 自动选中的行不一定是当前分支：只列出最近使用的分支时，默认选中上一个用过的分支，
-    /// 回车即切回。该行因此以浅色底显示，避免强调色底被误认为当前分支；当前分支由行首的对勾标出。
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,

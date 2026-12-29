@@ -64,9 +64,11 @@ Record the Intel Mac result separately. `passed` means the macOS job ran Intel t
 
 Check the [public reporting instructions](https://github.com/DEEIX-AI/plinth/security) as a regular user. If private reporting is disabled, confirm that a private contact route is visible and monitored. Escalate a missing route to the distribution repository administrator.
 
-A stable release starts when `main` moves. `main` only fast-forwards to commits already on `dev` (`node release/cli.mjs ship` does this after its checks). **Release · Start from main** then checks that `VERSION` has no tag, that the commit is on `dev` and that full CI passed, and dispatches [Release](../.github/workflows/release.yml) on `main` with that commit and version. A push whose version is already tagged fails. The tag is still created only after every platform builds, so a rejected or failed run never burns a version number.
+A stable release starts when `main` moves. `main` only fast-forwards to commits already on `dev` (`node release/cli.mjs ship` does this after its checks). **Release · Start from main** verifies that `VERSION` has no tag, the commit is on `dev` and full CI passed. It then dispatches [Release](../.github/workflows/release.yml) on `main` with that commit and version.
 
-**Publish release** runs in the `release` environment, which requires a maintainer's approval. Review the builds in the run and approve the deployment to create the tag and publish. Rejecting it leaves no tag or release behind. The `signing` and `release` environments allow `main`; grant a maintenance branch the same access only while it ships a hotfix.
+**Publish release** runs in the `release` environment. A maintainer must review the builds and approve the deployment. A failed build or a rejected deployment leaves the version untagged. After approval, the workflow validates the assets, pushes the tag and then uploads the files. If it fails after approval, check the tag and release status before retrying. Follow the [recovery steps](#artifacts--failure-recovery).
+
+The `signing` and `release` environments allow `main`. Grant a maintenance branch the same access only while it ships a hotfix.
 
 For a hotfix that cannot come from `dev`, cut a protected `release/<version>` branch, allow it in both environments, and dispatch Release there with `expected_sha` and `expected_version`. The promotion job described below then fast-forwards `main` if the commit is also on `dev`. Never grant signing access to a wildcard or the development branch.
 
@@ -131,13 +133,15 @@ Measure the baseline and candidate serially on the same idle machine, power sour
 # Baseline checkout
 cargo xtask bench 20 --record /path/to/reference.jsonl
 # Candidate checkout on the same machine
-cargo xtask bench 20 --compare /path/to/reference.jsonl --record target/candidate.jsonl --terminal
+cargo xtask bench 20 --compare /path/to/reference.jsonl --record target/candidate.jsonl
 cargo xtask markdown --latency
 ```
 
 [Daily writing (P0)](../xtask/src/bench.rs) uses absolute budgets. [Heavy workloads (P1)](../xtask/src/bench/history.rs) must exceed both the relative and absolute thresholds to count as a regression. Document missing baselines. Stress results (P2) track trends. Crashes, timeouts and invalid readings fail the run in every tier.
 
-On macOS, pin a unique physical display with `PLINTH_BENCH_DISPLAY=2560x1440` when needed. For a two-hour session, sample the same process with `python3 xtask/scripts/bench/writing_memory.py "$pid" > target/writing-memory.csv`. Repeat typing, composition, paste, scrolling and search every 20 minutes, then close extra documents and compare idle memory. Verify system IME and frame presentation on the device. The latency test replays input offscreen.
+On macOS, add `--terminal` to both bench commands to include terminal rendering. Pin a unique physical display with `PLINTH_BENCH_DISPLAY=2560x1440` when needed.
+
+For a two-hour session, sample the same process with `python3 xtask/scripts/bench/writing_memory.py "$pid" > target/writing-memory.csv`. Repeat typing, composition, paste, scrolling and search every 20 minutes, then close extra documents and compare idle memory. Verify system IME and frame presentation on the device. The latency test replays input offscreen.
 
 ## Versioning and Update Channels
 
