@@ -124,7 +124,7 @@ impl App {
             return true;
         }
         if self.terminal.strip.moving() {
-            self.terminal.strip.cancel_drag();
+            self.cancel_terminal_tab_drag();
             self.refresh_pointer_hover();
             self.update_cursor_icon();
             self.request_redraw();
@@ -133,11 +133,110 @@ impl App {
         if self.cancel_block_drag() || self.cancel_table_drag() {
             return true;
         }
+        if self.cancel_pointer_drag() {
+            return true;
+        }
         if self.panels.drop_plan.is_some() {
             self.end_file_hover();
             return true;
         }
+        if self.pointer.armed_press.take().is_some() {
+            self.request_overlay_redraw();
+            self.request_redraw();
+            return true;
+        }
         false
+    }
+
+    fn cancel_pointer_drag(&mut self) -> bool {
+        match std::mem::replace(&mut self.pointer.drag, Drag::None) {
+            Drag::Editor(EditorDrag::Scrollbar { bar, .. }) => {
+                if let Some((saved_bar, offset)) = self.pointer.drag_scroll_restore.take()
+                    && saved_bar == bar
+                {
+                    if bar == Scrollbar::Settings {
+                        self.settings.scroll = offset as f32;
+                    } else if bar == Scrollbar::Terminal {
+                        if let Some(tab) = self.terminal.tab_mut() {
+                            tab.scroll = offset.round() as usize;
+                        }
+                    } else if let Some(target) = match bar {
+                        Scrollbar::Tree => Some(crate::app::ScrollTarget::Tree),
+                        Scrollbar::Outline => Some(crate::app::ScrollTarget::Outline),
+                        Scrollbar::Panel => Some(crate::app::ScrollTarget::Results),
+                        Scrollbar::Markdown => Some(crate::app::ScrollTarget::Markdown),
+                        Scrollbar::Picker => Some(crate::app::ScrollTarget::Picker),
+                        Scrollbar::Pdf => Some(crate::app::ScrollTarget::Pdf),
+                        Scrollbar::Editor => self
+                            .editor
+                            .active()
+                            .map(|d| crate::app::ScrollTarget::Editor(d.id)),
+                        _ => None,
+                    } {
+                        self.set_pane_scroll(target, offset as f32);
+                    }
+                }
+                self.refresh_pointer_hover();
+                self.update_cursor_icon();
+                self.request_redraw();
+                true
+            }
+            Drag::Divider(div) => {
+                match div {
+                    DividerDrag::Splitter { start_width, .. } => {
+                        self.panels.sidebar.width = start_width;
+                    }
+                    DividerDrag::RightSplitter { start_width, .. } => {
+                        self.panels.right_sidebar.width = start_width;
+                    }
+                    DividerDrag::Terminal { size, .. } => {
+                        if self.terminal_drawn_right() {
+                            self.terminal.width = size;
+                        } else {
+                            self.terminal.height = size;
+                        }
+                        self.terminal_dragging(false);
+                    }
+                    DividerDrag::Split { start_left, .. } => {
+                        let total = self.layout.editor.w + self.layout.split.w + 1.0;
+                        if total > 0.0 {
+                            self.preview.split_share = Some((start_left / total).clamp(0.0, 1.0));
+                        }
+                    }
+                    DividerDrag::Pane { .. } => {}
+                }
+                self.relayout();
+                self.update_cursor_icon();
+                self.request_redraw();
+                true
+            }
+            Drag::Markdown(MarkdownDrag::TableColResize { .. }) => {
+                self.preview.markdown.table_col_resize = None;
+                self.update_cursor_icon();
+                self.request_redraw();
+                true
+            }
+            Drag::Preview(PreviewDrag::BaseColumn { .. }) => {
+                self.preview.base.col_width_preview = None;
+                self.update_cursor_icon();
+                self.request_redraw();
+                true
+            }
+            Drag::Settings(
+                SettingsDrag::FontChain { .. }
+                | SettingsDrag::Slider { .. }
+                | SettingsDrag::SidebarTransparency { .. }
+                | SettingsDrag::StudioColorPicker { .. },
+            ) => {
+                self.update_cursor_icon();
+                self.request_redraw();
+                true
+            }
+            other => {
+                self.pointer.drag = other;
+                false
+            }
+        }
     }
 
     /// 失焦或窗口切换时统一清除所有本地拖拽域状态及本窗口发出的远端标签悬停提示。
@@ -151,6 +250,7 @@ impl App {
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
+        self.pointer.armed_press = None;
     }
 }
 

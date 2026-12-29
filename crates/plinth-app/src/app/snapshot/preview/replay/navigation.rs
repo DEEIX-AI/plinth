@@ -158,12 +158,32 @@ fn moving_to_a_different_leaf_before_paint_uses_the_new_reveal_position() {
         &[Key(ArrowRight), Key(ArrowUp)],
         "- 父\n  - |子\n\n    续段\n- 末",
     );
+    // 离开标题后井号收起。上移时仍沿用粘贴之后、下移之前的横坐标。
+    let source = "1. 项\n2. 次\n3. 末";
+    let steps = [Clipboard("# 标题"), Key(ArrowDown), Key(ArrowUp)];
+    let target = {
+        let (mut app, _dir) = checks::open_replay(source, "1. ", None);
+        steps[0].apply(&mut app);
+        Schedule::Frame.refresh(&mut app, 0);
+        check_state(
+            &State::read(&app),
+            "1. # 标题|项\n2. 次\n3. 末",
+            "刚插入标题",
+        );
+        assert!(app.preview.markdown.full_text().unwrap().contains('#'));
+        let goal = caret_column(&app);
+        steps[1].apply(&mut app);
+        Schedule::Frame.refresh(&mut app, 1);
+        check_state(&State::read(&app), "1. # 标题项\n2. 次|\n3. 末", "移出标题");
+        assert!(!app.preview.markdown.full_text().unwrap().contains('#'));
+        word_at_column(&app, "标题项", goal)
+    };
     expect_next_write(
         "项内标题往返",
-        "1. 项\n2. 次\n3. 末",
+        source,
         "1. ",
-        &[Clipboard("# 标题"), Key(ArrowDown), Key(ArrowUp)],
-        "1. # 标|题项\n2. 次\n3. 末",
+        &steps,
+        &format!("1. # {target}\n2. 次\n3. 末"),
     );
     expect_next_write(
         "刚手写的引用前缀",
@@ -667,18 +687,10 @@ fn pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item() 
 
 #[test]
 fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
-    for (paste, continued, final_text) in [
-        (
-            // 原来没有自动缩进的路径仍可通过“粘贴为纯文本”重现。
-            PlainClipboard("一\n二"),
-            "一\n二",
-            "一\n二\n\n\n\u{3000}#项\n2. \n3. ~|~\n   ---\n\n[ ] 次\n4. 末",
-        ),
-        (
-            Clipboard("一\n二"),
-            "一\n   二",
-            "一\n   二\n\n   \n\n   \u{3000}#项\n2. 次\n3. \n   ~|---\n   [ ] \n4. 末",
-        ),
+    for (paste, continued, gap) in [
+        // 原来没有自动缩进的路径仍可通过“粘贴为纯文本”重现。
+        (PlainClipboard("一\n二"), "一\n二", "\n\n\n"),
+        (Clipboard("一\n二"), "一\n   二", "\n\n   \n\n   "),
     ] {
         let actions = [
             HardBreak,
@@ -701,6 +713,29 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
         let name = "粘贴后回到上一可见行，再键入波浪号";
         for prefix in ["", &"上文\n\n".repeat(18)] {
             let note = format!("{prefix}1. 项\n2. 次\n3. 末");
+            // 先从第八步的画面预测 ↓ 落在“次”的哪一侧。下一次回车
+            // 会把光标之后的文字带到新项，所以要一直跟踪这个字。
+            let start = format!("{prefix}1. \n   # 标题\n\n   {continued}{gap}\u{3000}#");
+            let word = {
+                let (mut app, _dir) = checks::open_replay(&note, "1. ", None);
+                for (step, action) in actions[..8].iter().enumerate() {
+                    action.apply(&mut app);
+                    Schedule::Frame.refresh(&mut app, step);
+                }
+                check_state(
+                    &State::read(&app),
+                    &format!("{start}|项\n2. 次\n3. 末"),
+                    name,
+                );
+                word_at_column(&app, "次", caret_column(&app))
+            };
+            let (left, right) = word.split_once('|').unwrap();
+            let final_text = match paste {
+                PlainClipboard(_) => {
+                    format!("{start}项\n2. {left}\n3. ~|~\n   ---\n\n[ ] {right}\n4. 末")
+                }
+                _ => format!("{start}项\n2. 次\n3. \n   ~|---\n   [ ] \n4. 末"),
+            };
             let before = run(&note, "1. ", &actions[..actions.len() - 2], Schedule::Frame);
             let offset = before.view.scroll_y();
             if prefix.is_empty() {
@@ -714,7 +749,13 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
                 &format!("{prefix}1. \n   # 标题\n\n   {continued}|项\n2. 次\n3. 末"),
                 name,
             );
-            result.expect_final(&format!("{prefix}1. \n   # 标题\n\n   {final_text}"), name);
+            result.expect_at(8, &format!("{start}项\n2. {word}\n3. 末"), name);
+            result.expect_at(
+                9,
+                &format!("{start}项\n2. {left}\n3. |{right}\n4. 末"),
+                name,
+            );
+            result.expect_final(&final_text, name);
             // 回到上一个仍然可见的行时，不能把整页跟着抬高或拉回。
             assert!((result.view.scroll_y() - offset).abs() < 0.5);
         }

@@ -298,15 +298,15 @@ pub(super) fn completed(app: &mut App, report: ImportReport) {
         &title,
         &detail,
         vec![
-            AlertButton::cancel(t!("common-close")),
             AlertButton::new(t!("import-report")),
             AlertButton::new(t!("import-reveal")),
+            AlertButton::cancel(t!("common-close")),
         ],
         None,
         move |index, _| {
             let action = match index {
-                1 => ImportOutcome::Open(path.clone()),
-                2 => ImportOutcome::Reveal(path.clone()),
+                0 => ImportOutcome::Open(path.clone()),
+                1 => ImportOutcome::Reveal(path.clone()),
                 _ => return None,
             };
             Some(WorkspaceEvent::ImportDone(Box::new(action)).into())

@@ -1163,6 +1163,7 @@ impl App {
                 } else {
                     popup.min_width = min_width;
                 }
+                popup.opened_at_mouse = self.pointer.cursor_inside.then_some(self.pointer.mouse);
                 menu.popup = Some(popup);
             }
             if theme_menu || font_menu_target || app_menu {

@@ -162,7 +162,7 @@ fn folder_import_reviews_warnings_switches_format_and_opens_actual_report() {
         std::fs::read_to_string(source.join("import-report.md")).unwrap(),
         original
     );
-    choose(&mut app, 1);
+    choose(&mut app, 0);
     assert_eq!(
         app.editor.active().unwrap().path.as_ref().unwrap(),
         &plinth_config::files::canonicalize(out.join("import-report-2.md")).unwrap()

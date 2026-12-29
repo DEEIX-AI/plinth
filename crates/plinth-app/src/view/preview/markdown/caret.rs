@@ -72,7 +72,7 @@ pub(super) fn draw_live_caret_overlay(
     // 也不占用输入法候选窗的位置。
     let ((x, y, h), font) = live_point.filter(|_| {
         app.focus == Focus::Editor
-            && app.window.focused
+            && app.window_active()
             && !app.has_seamless_popover()
             && app.active_table_selection().is_none()
             && app.active_block_selection().is_none()

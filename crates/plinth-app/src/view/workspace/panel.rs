@@ -639,7 +639,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             .global
             .selected_row()
             .map(|i| app.panels.global.rows()[i]),
-        focused: app.focus == Focus::Results,
+        focused: app.focus == Focus::Results && app.window_active(),
         replace_open,
         replacement: replace_open && app.panels.global.preview().is_some(),
         digit,
@@ -732,7 +732,11 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
                         2.5,
                         14.0,
                     ),
-                    p.accent,
+                    if shared.window_active() {
+                        p.accent
+                    } else {
+                        p.text_dim.alpha(0.45)
+                    },
                     1.25,
                     area,
                 );

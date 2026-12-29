@@ -237,6 +237,13 @@ impl FieldView {
             .map(|(&(pos, _), _)| pos)
     }
 
+    /// 多行输入框允许的最大纵向滚动偏移（逻辑像素）。
+    pub fn max_multiline_scroll(&self) -> f32 {
+        let rows = self.rows.last().copied().unwrap_or(0) as f32 + 1.0;
+        let content_h = rows * self.line_height.max(1.0);
+        (content_h - self.area.h.max(0.0)).max(0.0)
+    }
+
     /// 返回第 `row` 个显示行内距 `x` 最近的光标位置：（字节偏移，是否位于该行因折行而成的末尾）。
     ///
     /// 与 [`Self::nearest_in_row`] 相比多一个候选位置：该行因宽度不足而折行时的行尾。

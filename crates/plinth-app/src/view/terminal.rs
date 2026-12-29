@@ -68,7 +68,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &app.palette.clone();
-    let focused = app.focus == Focus::Terminal;
+    let focused = app.focus == Focus::Terminal && app.window_active();
     frame.rect(card, p.editor_bg);
     app.note_terminal_tabs();
     draw_header(app, frame, card);
@@ -667,6 +667,8 @@ fn draw_terminal_tab(
     let close = workspace::top_bar::tab_close(rect);
     if active || hovered {
         let on = app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Close(i)));
+        let pressed = app.pointer.armed_press
+            == Some(crate::app::input::ArmedPress::TerminalTabClose(tab.id));
         workspace::top_bar::draw_tab_close(
             frame,
             p,
@@ -674,6 +676,7 @@ fn draw_terminal_tab(
             workspace::top_bar::TabCloseState {
                 active,
                 hovered: on,
+                pressed,
             },
             clip,
         );

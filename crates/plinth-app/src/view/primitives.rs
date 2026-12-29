@@ -68,7 +68,7 @@ pub(in crate::view) fn field_box(
     let p = &app.palette;
     let ring = if error {
         Some(p.error)
-    } else if focused {
+    } else if focused && app.window_active() {
         Some(p.accent)
     } else {
         None

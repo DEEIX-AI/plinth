@@ -28,8 +28,13 @@ impl App {
         self.dispatch_mouse_down(button, native_click_count);
         self.discard_displaced_composition();
         self.trace_result(observation);
-        // 关闭标签在松开时执行，按下与松开之间仍要跟随同一文档。
-        if self.pointer.close_pressed.is_none() {
+        // 关闭标签或取消置顶在松开时执行，按下与松开之间仍要跟随同一文档。
+        if self.pointer.close_pressed.is_none()
+            && !matches!(
+                self.pointer.armed_press,
+                Some(crate::app::input::ArmedPress::UnpinTab(_))
+            )
+        {
             self.pointer.header_hit = None;
         }
         if let Some(from) = from {
@@ -42,6 +47,21 @@ impl App {
 
     fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
         let (x, y) = self.pointer.mouse;
+        if self.pointer.modality != crate::ui::InputModality::Mouse {
+            self.pointer.modality = crate::ui::InputModality::Mouse;
+            if self.overlays.alert.is_some()
+                || self.overlays.form_dialog.is_some()
+                || self.overlays.picker.open
+            {
+                self.request_overlay_redraw();
+            }
+        }
+        let on_link_tooltip = self
+            .link_tooltip_at(x, y)
+            .is_some_and(|card| card.contains(x, y));
+        if !on_link_tooltip {
+            self.dismiss_tooltip();
+        }
         if self.overlays.context_menu.is_none()
             && (!self.overlays.picker.open
                 || (!self.layout.picker.contains(x, y) && !self.property_input_at(x, y)))
@@ -433,9 +453,20 @@ impl App {
         native_click_count: Option<u8>,
     ) {
         match target {
-            Target::NoticeButton => self.run_notice_action(),
-            Target::Conflict(action) => self.resolve_conflict(action),
-            Target::Deleted(action) => self.resolve_deleted(action),
+            Target::NoticeButton => {
+                self.pointer.armed_press = Some(crate::app::input::ArmedPress::NoticeButton);
+                self.request_redraw();
+            }
+            Target::Conflict(action) => {
+                self.pointer.armed_press =
+                    Some(crate::app::input::ArmedPress::ConflictAction(action));
+                self.request_redraw();
+            }
+            Target::Deleted(action) => {
+                self.pointer.armed_press =
+                    Some(crate::app::input::ArmedPress::DeletedAction(action));
+                self.request_redraw();
+            }
             Target::Picker => {
                 self.click_picker(x, y);
             }
@@ -546,7 +577,9 @@ impl App {
                 if let Some(doc) = self.editor.documents.get(index) {
                     let id = doc.id;
                     if doc.is_pinned() {
-                        self.set_tab_pinned(id, false);
+                        self.pointer.armed_press =
+                            Some(crate::app::input::ArmedPress::UnpinTab(id));
+                        self.request_redraw();
                     } else {
                         self.pointer.close_pressed = Some(id);
                     }
@@ -665,29 +698,7 @@ impl App {
             Target::TerminalHeader(crate::app::terminal::HeaderHit::Find(part)) => {
                 self.press_terminal_find(part);
             }
-            Target::TerminalHeader(hit) => {
-                use crate::app::terminal::HeaderHit;
-                self.focus = Focus::Terminal;
-                match hit {
-                    // 双击标签重命名。
-                    HeaderHit::Tab(i) if self.click_count(x, y) == 2 => {
-                        self.activate_terminal_tab(i);
-                        self.open_terminal_rename(i);
-                    }
-                    HeaderHit::Tab(i) => {
-                        let at = self.terminal.strip.along((x, y));
-                        self.press_terminal_tab(i, at);
-                    }
-                    HeaderHit::Close(i) => self.close_terminal_tab(i),
-                    HeaderHit::New => self.new_terminal_tab(),
-                    HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
-                    HeaderHit::Restart => self.request_terminal_restart(),
-                    HeaderHit::Position => self.toggle_terminal_position(),
-                    HeaderHit::Maximize => self.toggle_terminal_maximized(),
-                    HeaderHit::Hide => self.click_terminal_button(),
-                    HeaderHit::Find(_) => {}
-                }
-            }
+            Target::TerminalHeader(hit) => self.click_terminal_header(hit, x, y),
             Target::PaneDivider(index) if self.click_count(x, y) >= 2 => {
                 self.reset_pane_divider(index);
             }
@@ -739,6 +750,37 @@ impl App {
                 };
                 self.click_field(x, y);
             }
+        }
+    }
+
+    /// 处理终端标签栏与结束提示栏按钮的左键按下。
+    fn click_terminal_header(&mut self, hit: crate::app::terminal::HeaderHit, x: f32, y: f32) {
+        use crate::app::terminal::HeaderHit;
+        self.focus = Focus::Terminal;
+        match hit {
+            // 双击标签重命名。
+            HeaderHit::Tab(i) if self.click_count(x, y) == 2 => {
+                self.activate_terminal_tab(i);
+                self.open_terminal_rename(i);
+            }
+            HeaderHit::Tab(i) => {
+                let at = self.terminal.strip.along((x, y));
+                self.press_terminal_tab(i, at);
+            }
+            HeaderHit::Close(i) => {
+                if let Some(tab) = self.terminal.tabs.get(i) {
+                    self.pointer.armed_press =
+                        Some(crate::app::input::ArmedPress::TerminalTabClose(tab.id));
+                    self.request_redraw();
+                }
+            }
+            HeaderHit::New => self.new_terminal_tab(),
+            HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
+            HeaderHit::Restart => self.request_terminal_restart(),
+            HeaderHit::Position => self.toggle_terminal_position(),
+            HeaderHit::Maximize => self.toggle_terminal_maximized(),
+            HeaderHit::Hide => self.click_terminal_button(),
+            HeaderHit::Find(_) => {}
         }
     }
 }

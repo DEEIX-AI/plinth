@@ -41,6 +41,35 @@ impl App {
     /// 无需等待鼠标移动。
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
         self.settle_glides();
+        self.pointer.drag_scroll_restore = match bar {
+            Scrollbar::Settings => Some((bar, f64::from(self.settings.scroll))),
+            Scrollbar::Terminal => self.terminal.tab().map(|t| (bar, t.scroll as f64)),
+            Scrollbar::Tree => self
+                .pane_scroll(ScrollTarget::Tree)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Outline => self
+                .pane_scroll(ScrollTarget::Outline)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Panel => self
+                .pane_scroll(ScrollTarget::Results)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Markdown => self
+                .pane_scroll(ScrollTarget::Markdown)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Picker => self
+                .pane_scroll(ScrollTarget::Picker)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Pdf => self
+                .pane_scroll(ScrollTarget::Pdf)
+                .map(|s| (bar, f64::from(s))),
+            Scrollbar::Editor => self.editor.active().map(|d| {
+                (
+                    bar,
+                    f64::from(self.pane_scroll(ScrollTarget::Editor(d.id)).unwrap_or(0.0)),
+                )
+            }),
+            _ => None,
+        };
         self.begin_exclusive_drag(drag_session::ActiveDragKind::Pointer);
         self.pointer.drag = Drag::Editor(EditorDrag::Scrollbar { bar, grab });
         let (x, y) = self.pointer.mouse;
@@ -290,7 +319,18 @@ impl App {
                 self.drag_settings_scrollbar(y, grab);
                 true
             }
-            Drag::Settings(SettingsDrag::FontChain { .. }) => {
+            Drag::Settings(SettingsDrag::FontChain {
+                from,
+                start,
+                active,
+            }) => {
+                if !active && drag_session::exceeded_drag_threshold(start, (x, y)) {
+                    self.pointer.drag = Drag::Settings(SettingsDrag::FontChain {
+                        from,
+                        start,
+                        active: true,
+                    });
+                }
                 if let Some(layout) = self.settings_layout().font_subpage_layout
                     && let Some(sub) = self.settings.font_subpage_mut()
                 {
@@ -661,7 +701,11 @@ impl App {
                 col_idx,
                 start_x,
                 start_w,
-            }) => self.drag_base_col_resize(col_idx, start_x, start_w, x),
+            }) => {
+                if (x - start_x).abs() >= drag_session::DRAG_THRESHOLD {
+                    self.drag_base_col_resize(col_idx, start_x, start_w, x);
+                }
+            }
             Drag::Markdown(MarkdownDrag::TableCells) => self.drag_table(x, y),
             Drag::Markdown(MarkdownDrag::TableHandle) => self.drag_table_handle(x, y),
             Drag::Markdown(MarkdownDrag::BlockHandle) => self.drag_block_handle(x, y),

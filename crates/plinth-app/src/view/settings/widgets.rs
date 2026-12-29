@@ -625,17 +625,6 @@ pub(super) fn button_sized(
     style: ButtonStyle<'_>,
     clip: Rect,
 ) -> plinth_cpui::HitMap<SettingsPart> {
-    button_sized_with_focus(app, frame, rect, style, false, clip)
-}
-
-fn button_sized_with_focus(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    style: ButtonStyle<'_>,
-    focused: bool,
-    clip: Rect,
-) -> plinth_cpui::HitMap<SettingsPart> {
     let ButtonStyle {
         label,
         font_size,
@@ -663,12 +652,7 @@ fn button_sized_with_focus(
         .text_size(font_size)
         .disabled(!enabled)
         .build(ctx);
-    let mut input = app.settings_ui_input_in(clip);
-    if focused && enabled {
-        input = input
-            .with_focused(Some(&action))
-            .with_modality(plinth_cpui::InputModality::Keyboard);
-    }
+    let input = app.settings_ui_input_in(clip);
     let hits = frame.within(clip, |frame| {
         render_with_input(frame, ctx.basis, rect, node, input)
     });

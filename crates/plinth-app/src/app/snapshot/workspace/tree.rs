@@ -234,6 +234,7 @@ fn polish_active_file_has_a_distinct_tree_focus_ring() {
     app.editor.workspace.as_mut().unwrap().select(Some(row));
     let sample = |app: &mut App, focus| {
         app.focus = focus;
+        app.pointer.modality = crate::ui::InputModality::Keyboard;
         paint(app);
         let (_, y) = tree_row_center(app, row);
         let renderer = app.frame.renderer.as_ref().unwrap();

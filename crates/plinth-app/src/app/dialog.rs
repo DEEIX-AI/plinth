@@ -216,6 +216,12 @@ impl App {
         if self.focus == Focus::Dialog {
             self.focus = dialog.back;
         }
+        if matches!(
+            self.pointer.armed_press,
+            Some(crate::app::input::ArmedPress::DialogButton(_))
+        ) {
+            self.pointer.armed_press = None;
+        }
         self.update_cursor_icon();
         self.request_redraw();
     }
@@ -370,7 +376,7 @@ impl App {
     }
 
     /// 对话框中窗口坐标 (`x`, `y`) 处的部件；主按钮不可用时不算。
-    pub(in crate::app) fn dialog_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
+    pub(crate) fn dialog_part_at(&self, x: f32, y: f32) -> Option<DialogPart> {
         let dialog = self.overlays.form_dialog.as_ref()?;
         let part = self
             .hits
@@ -400,14 +406,17 @@ impl App {
                 }
                 self.click_field(x, y);
             }
-            Some(part) => self.press_form_part(part),
+            Some(part @ (DialogPart::Close | DialogPart::Cancel | DialogPart::Confirm)) => {
+                self.pointer.armed_press = Some(crate::app::input::ArmedPress::DialogButton(part));
+                self.request_overlay_redraw();
+            }
             None => {}
         }
         self.request_redraw();
     }
 
     /// 执行点击（或以键盘激活）对话框中 `part` 的操作。
-    fn press_form_part(&mut self, part: DialogPart) {
+    pub(in crate::app) fn press_form_part(&mut self, part: DialogPart) {
         match part {
             DialogPart::Close | DialogPart::Cancel => self.close_form_dialog(),
             DialogPart::Confirm | DialogPart::Branch | DialogPart::Second | DialogPart::Third => {

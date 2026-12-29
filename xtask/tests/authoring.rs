@@ -286,6 +286,7 @@ fn maintenance_help_lists_supported_commands_and_options() {
         ("theme-preview", "--scale"),
         ("markdown", "--quick"),
         ("bench", "--compare"),
+        ("bench", "--standard"),
     ] {
         assert!(
             text.lines()

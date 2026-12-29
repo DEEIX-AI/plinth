@@ -144,7 +144,7 @@ fn draw_overflow_band(
     let rect = Rect::new(left, row.y + 1.0, clip.w, row.h - 2.0);
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     let selected = ws.is_selected(index);
-    let focused = app.focus == Focus::Tree;
+    let focused = app.focus == Focus::Tree && app.window_active();
 
     // 底层先垫一层侧栏底色，再叠半透明的选中色，使颜色与文件树中的那一段一致。
     frame.rect_corners(rect, crate::view::workspace_sidebar_bg(app), radii, clip);

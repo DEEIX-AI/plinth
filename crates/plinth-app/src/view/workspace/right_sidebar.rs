@@ -215,7 +215,8 @@ fn draw_plugin_panel(
         } else {
             PanelHit::Action(i)
         };
-        let focused = app.focus == Focus::RightSidebar && state.selected == i;
+        let focused =
+            app.focus == Focus::RightSidebar && app.window_active() && state.selected == i;
         if enabled {
             hits.rows.push(row.intersect(viewport), hit);
             if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {

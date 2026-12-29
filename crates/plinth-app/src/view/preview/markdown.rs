@@ -43,7 +43,7 @@ mod line_numbers;
 mod math_preview;
 mod post_pass;
 mod remote_image;
-mod seamless_popover;
+pub(in crate::view) mod seamless_popover;
 mod selection;
 mod source_controls;
 pub(crate) mod table;
@@ -231,7 +231,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         },
     );
     let table_drag_paint = table_drag::prepare(app, &laid, motion.as_ref(), left, origin_y);
-    let selection_color = if app.focus == Focus::Editor && app.window.focused {
+    let selection_color = if app.focus == Focus::Editor && app.window_active() {
         p.selection
     } else {
         p.selected_unfocused

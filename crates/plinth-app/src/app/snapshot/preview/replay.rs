@@ -203,6 +203,36 @@ fn check_state(state: &State, expected: &str, name: &str) {
     );
 }
 
+fn caret_column(app: &App) -> f32 {
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    layout
+        .caret_point(app.live_caret_source().unwrap())
+        .unwrap()
+        .0
+}
+
+// 这些样例的目标行只有独立汉字。用按键前画出的字形中点推算唯一落点，
+// 不复用上下键的命中逻辑。各平台的标点和汉字宽度不同。
+fn word_at_column(app: &App, word: &str, goal: f32) -> String {
+    assert!(goal.is_finite());
+    let start = doc_text(app).find(word).unwrap();
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    let point = |i| layout.caret_point(start + i).unwrap();
+    let (mut left, y, _) = point(0);
+    for (i, ch) in word.char_indices() {
+        let (right, top, _) = point(i + ch.len_utf8());
+        assert!(
+            right > left && top == y,
+            "{word} 的字形应在同一行并从左到右排列"
+        );
+        if goal < left.midpoint(right) {
+            return format!("{}|{}", &word[..i], &word[i..]);
+        }
+        left = right;
+    }
+    format!("{word}|")
+}
+
 fn click_at(app: &mut App, byte: usize) {
     let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let (x, y, h) = layout.caret_point(byte).unwrap();

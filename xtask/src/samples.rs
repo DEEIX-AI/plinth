@@ -21,8 +21,11 @@ type Writer = fn(&Path) -> std::io::Result<()>;
 ///
 /// 创建目录、写入文件或读取文件元数据时返回对应的 `std::io::Error`。
 pub fn samples() -> std::io::Result<()> {
-    let dir = samples_dir();
-    std::fs::create_dir_all(&dir)?;
+    generate(&samples_dir())
+}
+
+pub(crate) fn generate(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
 
     let jobs: [(&str, Writer); 13] = [
         ("article-10k.md", |p| write_article(p, 10_000)),

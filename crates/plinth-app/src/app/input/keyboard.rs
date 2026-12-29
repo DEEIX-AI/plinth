@@ -132,6 +132,16 @@ impl App {
         if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && self.cancel_active_drag() {
             return;
         }
+        // 输入法组字期间，Esc 优先取消组字，不误关弹窗、菜单或设置页。
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && (!self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty())
+        {
+            self.ime.field_preedit.clear();
+            self.ime.preedit.clear();
+            self.ime.preedit_cursor = None;
+            self.request_redraw();
+            return;
+        }
 
         // 「⋯」菜单打开时，按任意键（单独按修饰键除外）都会先关闭菜单；按的是 `Esc` 时只关闭
         // 菜单，不再继续处理。
@@ -139,13 +149,16 @@ impl App {
             event.logical_key,
             Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
         );
-        if !modifier && self.pointer.modality != crate::ui::InputModality::Keyboard {
-            self.pointer.modality = crate::ui::InputModality::Keyboard;
-            if self.overlays.alert.is_some()
-                || self.overlays.form_dialog.is_some()
-                || self.overlays.picker.open
-            {
-                self.request_overlay_redraw();
+        if !modifier {
+            self.dismiss_tooltip();
+            if self.pointer.modality != crate::ui::InputModality::Keyboard {
+                self.pointer.modality = crate::ui::InputModality::Keyboard;
+                if self.overlays.alert.is_some()
+                    || self.overlays.form_dialog.is_some()
+                    || self.overlays.picker.open
+                {
+                    self.request_overlay_redraw();
+                }
             }
         }
         let stroke = self.stroke_of(&event.logical_key, base, event.physical_key, event.location);
@@ -1112,7 +1125,9 @@ impl App {
             return false;
         }
         if self.settings.keys_query.text().is_empty() {
-            self.close_settings();
+            if !self.close_settings_subpage() {
+                self.close_settings();
+            }
         } else {
             self.edit_field(|f| {
                 f.set_text("");

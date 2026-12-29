@@ -362,8 +362,13 @@ fn rule_revisit_uses_fresh_evidence_after_an_edit() {
         DASH.apply(&mut app);
         settle(&mut app);
     }
+    assert_eq!(with_caret(&app), "前文\n\n---|\n\n后文");
+    let target = word_at_column(&app, "后文", caret_column(&app));
     DOWN.apply(&mut app);
     let away = app.replay_doc().selection;
+    assert!(away.is_empty());
+    assert_eq!(with_caret(&app), format!("{prefix}---\n\n{target}"));
+    let edited = target.replace('|', "新");
     let rev = app.replay_doc().revision;
     Type("新").apply(&mut app);
     Key(NamedKey::ArrowLeft).apply(&mut app);
@@ -372,7 +377,7 @@ fn rule_revisit_uses_fresh_evidence_after_an_edit() {
     assert_eq!(app.replay_doc().selection, away);
     UP.apply(&mut app);
     assert_selected(&app, prefix);
-    assert_eq!(doc_text(&app), "前文\n\n---\n\n后文新");
+    assert_eq!(doc_text(&app), format!("{prefix}---\n\n{edited}"));
     DOWN.apply(&mut app);
     // A host-side edit can invalidate the same position without moving
     // our caret or dispatching another Plinth command.
@@ -384,7 +389,7 @@ fn rule_revisit_uses_fresh_evidence_after_an_edit() {
     UP.apply(&mut app);
     assert!(app.selected_rule().is_none());
     assert!(app.replay_doc().selection.is_empty());
-    assert_eq!(doc_text(&app), "前文\n\nabc\n\n后文新");
+    assert_eq!(doc_text(&app), format!("{prefix}abc\n\n{edited}"));
 }
 
 #[test]

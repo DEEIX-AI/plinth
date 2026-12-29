@@ -321,6 +321,7 @@ struct DragUnderlayInput<'a> {
     origin_y: f32,
     base: f32,
     sel_pad_y: f32,
+    window_active: bool,
 }
 
 fn draw_drag_underlay(
@@ -333,7 +334,11 @@ fn draw_drag_underlay(
     let dragging_now = state.drag.as_ref().is_some_and(|d| d.dragging);
     // 1. 临时块选区柔和圆角底色（画在正文下方，不画外框和左竖条）。
     if let Some(sel) = sel {
-        let tint = palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 });
+        let tint = if input.window_active {
+            palette.accent.alpha(if palette.dark { 0.17 } else { 0.12 })
+        } else {
+            palette.selected_inactive
+        };
         for hit in &state.hits {
             let hidden_by_drag = dragging_now
                 && !state.fx.compact_section_drag
@@ -594,6 +599,7 @@ pub(super) fn prepare(
 
     let _ = (live_caret, live_selection);
     let animate = app.motion_on(plinth_config::Motion::Reorder);
+    let window_active = app.window_active();
     let palette = app.palette.clone();
     let sel = app.active_block_selection();
     let section_visual = app
@@ -662,6 +668,7 @@ pub(super) fn prepare(
             origin_y,
             base,
             sel_pad_y,
+            window_active,
         },
     );
 
@@ -1080,7 +1087,8 @@ pub(super) fn draw_overlays(
             let is_selected = sel
                 .as_ref()
                 .is_some_and(|s| s.contains_raw(&hit.unit.range));
-            let base_color = if is_selected || section_hover_sec.is_some() {
+            let base_color = if (is_selected && app.window_active()) || section_hover_sec.is_some()
+            {
                 p.accent.alpha(if p.dark { 0.85 } else { 0.78 })
             } else {
                 p.text_muted.alpha(if p.dark { 0.76 } else { 0.66 })

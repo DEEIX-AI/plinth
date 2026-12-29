@@ -331,7 +331,7 @@ fn settings_delete_saved_themes_without_selecting_them() {
             .as_ref()
             .unwrap()
             .hits
-            .rect_of(&AlertPart::Button(1))
+            .rect_of(&AlertPart::Button(0))
             .unwrap();
         click(app, mid(r));
         assert!(app.overlays.alert.is_none());

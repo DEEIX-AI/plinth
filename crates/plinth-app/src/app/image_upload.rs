@@ -630,25 +630,29 @@ impl App {
     }
 
     fn show_upload_report(&mut self, report: &Report) {
-        let mut buttons = vec![AlertButton::cancel(t!("common-close"))];
+        let mut buttons = Vec::new();
         let retry = report.retry.clone();
-        if retry.is_some() {
+        let retry_index = retry.is_some().then(|| {
+            let idx = buttons.len();
             buttons.push(AlertButton::new(t!("upload-image-retry")));
-        }
+            idx
+        });
         let links = report.links.join("\n");
-        let copy_index = buttons.len();
-        if !links.is_empty() {
+        let copy_index = (!links.is_empty()).then(|| {
+            let idx = buttons.len();
             buttons.push(AlertButton::new(t!("upload-image-copy")));
-        }
+            idx
+        });
+        buttons.push(AlertButton::cancel(t!("common-close")));
         self.show_alert(
             &report.summary,
             &report.details,
             buttons,
             None,
             move |index, _| {
-                let command = if index == copy_index && !links.is_empty() {
+                let command = if Some(index) == copy_index && !links.is_empty() {
                     Command::Copy(links.clone())
-                } else if index == 1 {
+                } else if Some(index) == retry_index {
                     Command::Start(retry.clone()?)
                 } else {
                     return None;

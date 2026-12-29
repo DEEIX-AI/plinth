@@ -77,12 +77,12 @@ impl App {
                 t!("import-in-progress"),
                 t!("import-stop-detail"),
                 vec![
+                    AlertButton::destructive(t!("import-stop")),
                     AlertButton::cancel(t!("import-continue")),
-                    AlertButton::new(t!("import-stop")),
                 ],
                 None,
                 move |i, _| {
-                    if i == 1 {
+                    if i == 0 {
                         token.store(true, Ordering::Relaxed);
                     }
                     None

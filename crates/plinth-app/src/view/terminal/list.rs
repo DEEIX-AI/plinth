@@ -243,6 +243,8 @@ fn draw_row(
             );
             let on =
                 app.pointer.hover == Hover::Terminal(TerminalHover::Header(HeaderHit::Close(i)));
+            let pressed = app.pointer.armed_press
+                == Some(crate::app::input::ArmedPress::TerminalTabClose(tab.id));
             workspace::top_bar::draw_tab_close(
                 frame,
                 p,
@@ -250,6 +252,7 @@ fn draw_row(
                 workspace::top_bar::TabCloseState {
                     active,
                     hovered: on,
+                    pressed,
                 },
                 clip,
             );
