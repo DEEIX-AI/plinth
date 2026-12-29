@@ -1102,6 +1102,7 @@ impl Setting {
 
     /// 返回搜索 `query` 时列出的设置项，顺序与搜索结果中从上到下的顺序相同（见
     /// [`search_sections`]）；键盘上下移动按此顺序进行。
+    #[cfg(test)]
     pub fn found(query: &str, modules: Modules) -> Vec<Setting> {
         (search_sections(query, modules).into_iter())
             .flat_map(|(_, section)| section.items)

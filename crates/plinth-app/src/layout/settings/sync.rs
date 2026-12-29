@@ -1,6 +1,7 @@
 //! 「工作区」设置页中「我的工作区」卡片布局。
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use plinth_i18n::t;
 use plinth_render::Rect;
@@ -42,9 +43,18 @@ impl SyncFolderItem {
     }
 }
 
+/// 列宽取决于整份列表中是否存在可重命名项；滚动时不再扫描屏幕外的项。
+#[derive(Debug, Clone)]
+pub struct SyncFolderList {
+    pub items: Arc<[SyncFolderItem]>,
+    pub has_managed: bool,
+}
+
 /// 一行工作区的点击与绘制几何。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SyncFolderRow {
+    /// 在完整列表中的下标，滚动后仍与点击命令对应。
+    pub index: usize,
     pub row: Rect,
     pub icon: Rect,
     pub info: Rect,
@@ -57,6 +67,8 @@ pub struct SyncFolderRow {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SyncFoldersLayout {
     pub card: Rect,
+    /// 绘制与命中使用同一批按行排列的数据。
+    pub items: Arc<[SyncFolderItem]>,
     pub rows: Vec<SyncFolderRow>,
     pub separators: Vec<Rect>,
 }
@@ -70,22 +82,23 @@ pub(crate) fn compute(
     x: f32,
     y: &mut f32,
     group_w: f32,
-    items: &[SyncFolderItem],
+    list: SyncFolderList,
+    clip: Rect,
 ) -> SyncFoldersLayout {
+    let items = list.items;
     let top = *y;
     if items.is_empty() {
         let card = Rect::new(x, top, group_w, SETTINGS_ROW);
         *y = card.bottom() + SYNC_CARD_BOTTOM_GAP;
         return SyncFoldersLayout {
             card,
-            rows: Vec::new(),
-            separators: Vec::new(),
+            ..Default::default()
         };
     }
 
     // 同一列使用固定尺寸的轻量图标按钮，切换当前工作区或置顶状态时，图标与路径都不左右跳动。
     let show_remove = items.len() > 1 || !items[0].active;
-    let show_rename = items.iter().any(|item| item.managed);
+    let show_rename = list.has_managed;
     let columns = 1 + usize::from(show_rename) + usize::from(show_remove);
     let inner_w = (group_w - SETTINGS_INSET * 2.0).max(0.0);
     let gaps = (columns - 1) as f32 * ACTION_GAP;
@@ -99,11 +112,18 @@ pub(crate) fn compute(
     let text_w = inner_w - icon_space;
     let stacked = text_w - SETTINGS_INSET - button_w * columns as f32 - gaps < MIN_INFO_WIDTH;
     let left = x + SETTINGS_INSET;
-    let mut rows = Vec::with_capacity(items.len());
-    let mut separators = Vec::with_capacity(items.len().saturating_sub(1));
-    let mut cur_y = top;
+    let height =
+        ROW_PADDING * 2.0 + INFO_HEIGHT + if stacked { ACTION_GAP + button_w } else { 0.0 };
+    let offset = clip.y - top;
+    let (visible, _, total_height) =
+        plinth_cpui::VisibleWindow::fixed(items.len(), height, clip.h + offset.min(0.0), offset)
+            .bounds();
+    let mut rows = Vec::with_capacity(visible.len());
+    let mut separators = Vec::with_capacity(visible.len());
 
-    for (i, item) in items.iter().enumerate() {
+    for i in visible {
+        let item = &items[i];
+        let cur_y = top + i as f32 * height;
         if i > 0 {
             separators.push(Rect::new(left, cur_y, inner_w, 1.0));
         }
@@ -143,22 +163,22 @@ pub(crate) fn compute(
         } else {
             Rect::default()
         };
-        let bottom = info.bottom().max(pin.bottom()) + ROW_PADDING;
         rows.push(SyncFolderRow {
-            row: Rect::new(x, cur_y, group_w, bottom - cur_y),
+            index: i,
+            row: Rect::new(x, cur_y, group_w, height),
             icon,
             info,
             rename,
             pin,
             remove,
         });
-        cur_y = bottom;
     }
 
-    let card = Rect::new(x, top, group_w, cur_y - top);
+    let card = Rect::new(x, top, group_w, total_height);
     *y = card.bottom() + SYNC_CARD_BOTTOM_GAP;
     SyncFoldersLayout {
         card,
+        items,
         rows,
         separators,
     }

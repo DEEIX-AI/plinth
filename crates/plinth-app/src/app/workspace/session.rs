@@ -641,6 +641,7 @@ impl App {
 
     // UI-only preferences don't need to stat recent files or rebuild the system menu.
     pub(in crate::app) fn update_preference(&mut self, change: impl FnOnce(&mut State)) {
+        self.invalidate_sync_folders();
         let Some(path) = self.store.state_path.clone() else {
             change(&mut self.state);
             return;
@@ -750,6 +751,7 @@ impl App {
     }
 
     pub(in crate::app) fn save_workspaces(&self) {
+        self.invalidate_sync_folders();
         #[cfg(not(any(test, target_arch = "wasm32")))]
         self.registries.workspaces.save();
     }

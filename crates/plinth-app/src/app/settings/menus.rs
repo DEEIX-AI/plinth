@@ -47,7 +47,9 @@ impl App {
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
-            Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::DefaultFileLocation => {
+                matches!(target, MenuTarget::DefaultFileLocation { .. })
+            }
             Setting::ImageHost(_) => *target == MenuTarget::ImageHosts,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,

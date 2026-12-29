@@ -973,6 +973,16 @@ pub enum TableMenuKind {
     },
 }
 
+/// 切换器的显示信息与命令目标共用同一个下标。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotebookWorkspace {
+    pub(crate) path: PathBuf,
+    pub(crate) title: String,
+    pub(crate) duplicate: bool,
+    pub(crate) managed: bool,
+    pub(crate) pinned: bool,
+}
+
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
@@ -982,7 +992,7 @@ pub enum MenuTarget {
     Tree(Option<PathBuf>),
     /// Workspace roots captured when the folder menu opens, with pinned roots first.
     NotebookWorkspaces {
-        roots: Vec<PathBuf>,
+        items: Vec<NotebookWorkspace>,
     },
     /// Right-click context menu for an individual workspace row inside the switcher dropdown.
     NotebookWorkspaceItem(PathBuf),
@@ -1017,7 +1027,10 @@ pub enum MenuTarget {
     /// 设置的工作区页中的「启动选项」。
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。
-    DefaultFileLocation,
+    DefaultFileLocation {
+        options: Vec<(String, PathBuf)>,
+        selected: Option<usize>,
+    },
     /// 设置的工作区页中的「向正文拖入文件」。
     ImageHosts,
     MarkdownDropFileAction,

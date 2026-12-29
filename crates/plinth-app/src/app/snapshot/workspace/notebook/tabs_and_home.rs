@@ -1101,11 +1101,12 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
     press(&mut app, trigger);
     paint(&mut app);
     let menu = app.overlays.context_menu.as_ref().unwrap();
+    let MenuTarget::NotebookWorkspaces { items } = &menu.target else {
+        panic!("expected workspace switcher");
+    };
     assert_eq!(
-        menu.target,
-        MenuTarget::NotebookWorkspaces {
-            roots: vec![beta_dir.clone(), root.clone(), alpha_dir],
-        }
+        items.iter().map(|item| &item.path).collect::<Vec<_>>(),
+        [&beta_dir, &root, &alpha_dir]
     );
     assert!(matches!(
         &menu.popup.as_ref().unwrap().levels[0].rows[0],
