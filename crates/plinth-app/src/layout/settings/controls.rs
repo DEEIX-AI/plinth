@@ -68,17 +68,13 @@ pub(super) fn equal_segments(track: Rect, count: usize) -> impl Iterator<Item = 
 pub(super) fn compute_segments(
     row: Rect,
     labels: &[Label],
+    control_h: f32,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> (Rect, Vec<Rect>) {
     let n = labels.len();
     if n == 0 {
         let right = row.right() - SETTINGS_INSET;
-        let track = Rect::new(
-            right,
-            row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,
-            0.0,
-            SETTINGS_CONTROL_H,
-        );
+        let track = Rect::new(right, row.y + (row.h - control_h) / 2.0, 0.0, control_h);
         return (track, Vec::new());
     }
     let ideal: Vec<f32> = labels
@@ -105,31 +101,26 @@ pub(super) fn compute_segments(
     let track_w = (widths.iter().sum::<f32>() + gaps).min(max_w);
     let track = Rect::new(
         row.right() - SETTINGS_INSET - track_w,
-        row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,
+        row.y + (row.h - control_h) / 2.0,
         track_w,
-        SETTINGS_CONTROL_H,
+        control_h,
     );
     let segments = widths.into_iter().map(place_segment(track)).collect();
     (track, segments)
 }
 
 /// 下拉触发器随当前值伸缩，右缘对齐 `row.right() - SETTINGS_INSET`，并为该行的名称留出空间。
-pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
+pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32, control_h: f32) -> Rect {
     let right = row.right() - SETTINGS_INSET;
     let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
     let w = if value_w <= 0.0 {
-        SETTINGS_CONTROL_H.min(max_w)
+        control_h.min(max_w)
     } else {
         (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD)
             .ceil()
             .min(max_w)
     };
-    Rect::new(
-        right - w,
-        row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,
-        w,
-        SETTINGS_CONTROL_H,
-    )
+    Rect::new(right - w, row.y + (row.h - control_h) / 2.0, w, control_h)
 }
 
 /// 返回一行中控件的位置：靠右、垂直居中。
@@ -137,6 +128,7 @@ pub(super) fn control_rect(
     setting: Setting,
     row: Rect,
     editing: bool,
+    control_h: f32,
     measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
 ) -> Rect {
     let control = setting.control();
@@ -146,15 +138,15 @@ pub(super) fn control_rect(
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
             let label_w = measure(SettingsMeasure::Title(setting.label()));
-            return popup_rect(row, value_w, label_w);
+            return popup_rect(row, value_w, label_w, control_h);
         }
         SettingControl::Command => {
             if editing {
-                (SETTINGS_FIELD_W, SETTINGS_CONTROL_H)
+                (SETTINGS_FIELD_W, control_h)
             } else {
                 let value_w = measure(SettingsMeasure::Popup(setting));
                 let label_w = measure(SettingsMeasure::Title(setting.label()));
-                return popup_rect(row, value_w, label_w);
+                return popup_rect(row, value_w, label_w, control_h);
             }
         }
         SettingControl::CopyValue
@@ -166,19 +158,19 @@ pub(super) fn control_rect(
             let title = measure(SettingsMeasure::Title(setting.label()));
             (
                 (row.w - title - 2.0 * SETTINGS_INSET - 18.0).max(0.0),
-                SETTINGS_CONTROL_H,
+                control_h,
             )
         }
         SettingControl::CopyValue if setting == Setting::Version => {
             let version = about_value(setting).unwrap_or_default();
             let text = measure(SettingsMeasure::UiText(&version));
             let width = (text + LINK_ICON_W + VALUE_PADDING).ceil();
-            (width.max(SETTINGS_FIELD_W), SETTINGS_CONTROL_H)
+            (width.max(SETTINGS_FIELD_W), control_h)
         }
         SettingControl::Font
         | SettingControl::Text
         | SettingControl::Link
-        | SettingControl::CopyValue => (SETTINGS_FIELD_W, SETTINGS_CONTROL_H),
+        | SettingControl::CopyValue => (SETTINGS_FIELD_W, control_h),
         SettingControl::Button => {
             let measured = measure(SettingsMeasure::Button(setting));
             let w = if measured > 0.0 {
@@ -186,7 +178,7 @@ pub(super) fn control_rect(
             } else {
                 SETTINGS_BUTTON_W
             };
-            (w, SETTINGS_CONTROL_H)
+            (w, control_h)
         }
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Slider => {
@@ -207,14 +199,14 @@ pub(super) fn control_rect(
                     })
                     .fold(110.0_f32, f32::max);
                 let room = row.w - SETTINGS_INSET * 2.0 - 16.0 - max_title;
-                (room.clamp(180.0, 320.0), SETTINGS_CONTROL_H)
+                (room.clamp(180.0, 320.0), control_h)
             } else {
                 let title = measure(SettingsMeasure::Title(setting.label())).ceil();
                 let room = row.w - 2.0 * SETTINGS_INSET - 16.0 - title;
-                (room.clamp(160.0, 248.0), SETTINGS_CONTROL_H)
+                (room.clamp(160.0, 248.0), control_h)
             }
         }
-        SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
+        SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, control_h),
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
     let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));

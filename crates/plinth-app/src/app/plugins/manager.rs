@@ -367,12 +367,12 @@ impl App {
             title,
             &detail,
             vec![
-                AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
                 button,
+                AlertButton::cancel(plinth_i18n::trusted!("common-cancel")),
             ],
             None,
             move |i, _| {
-                if i == 1 {
+                if i == 0 {
                     pending
                         .take()
                         .map(|c| super::PluginEvent::Approved(c).into())

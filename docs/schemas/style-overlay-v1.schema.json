@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:plinth:style-overlay-v1.schema.json",
+  "title": "Plinth style overlay v1",
+  "description": "Declarative TOML style overlay referenced by contributes.styleOverlays[] in plugin.json. Layers layout, typography, element, and syntax overrides onto the active theme without replacing [palette] or [chrome] (both are rejected).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "name"],
+  "properties": {
+    "schema_version": {
+      "description": "Must be 1.",
+      "const": 1
+    },
+    "id": {
+      "description": "Overlay identifier (lowercase letters, digits, dots, hyphens, underscores).",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "name": {
+      "description": "Display name shown in Extensions.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "style_preset": {
+      "description": "Optional base Markdown style preset ID.",
+      "type": "string"
+    },
+    "layout": {
+      "description": "Window chrome geometry overrides matching theme-v1 [layout].",
+      "type": "object"
+    },
+    "typography": {
+      "description": "Optional font family and reading rhythm metrics (font_size: 12..28, line_height: 1.1..2.4, letter_spacing: -0.05..0.25, paragraph_gap: 0.3..2.5, content_width: 480..1600).",
+      "type": "object"
+    },
+    "elements": {
+      "description": "Shared Markdown element style overrides matching theme-v1 [elements].",
+      "type": "object"
+    },
+    "syntax": {
+      "description": "Shared syntax token overrides matching theme-v1 [syntax].",
+      "type": "object"
+    },
+    "light": {
+      "description": "Light-appearance overrides (elements and syntax only).",
+      "$ref": "#/$defs/overlayVariant"
+    },
+    "dark": {
+      "description": "Dark-appearance overrides (elements and syntax only).",
+      "$ref": "#/$defs/overlayVariant"
+    }
+  },
+  "$defs": {
+    "overlayVariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "elements": { "type": "object" },
+        "syntax": { "type": "object" }
+      }
+    }
+  }
+}

@@ -1099,6 +1099,15 @@ pub struct ThemeVariant {
     pub style: TypesetStyle,
 }
 
+impl ThemeVariant {
+    /// 返回该明暗变体的 `[chrome]` 表是否显式声明了键 `key`。
+    pub fn has_chrome_override(&self, key: &str) -> bool {
+        self.overrides
+            .as_ref()
+            .is_some_and(|o| o.chrome.contains_key(key))
+    }
+}
+
 /// 可供多种渲染器消费的已解析主题。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {

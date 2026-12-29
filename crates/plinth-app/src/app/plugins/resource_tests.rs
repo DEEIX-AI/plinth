@@ -665,3 +665,220 @@ fn install_and_switch_language_packs_from_general_settings() {
     );
     assert_eq!(app.extension_browser().view, crate::app::CatalogView::All);
 }
+
+#[test]
+fn ui_audit_fixes_verify_alerts_theme_overrides_focus_and_font_reload() {
+    use super::store_tests::{manage_click, manager};
+    use crate::app::{CatalogView, snapshot::shoot};
+    use crate::layout::{DialogPart, PluginAction::*};
+    use plinth_plugin::Change;
+    use plinth_theme::CONTROL_CONTRAST;
+    use winit::keyboard::{Key, NamedKey};
+
+    // 1. Built-in themes & colorways keep active chip / heading / desc contrast >= 4.5:1
+    for theme in plinth_theme::builtin_themes() {
+        let mut variants = vec![theme.clone()];
+        for cw in theme.options.labels(plinth_theme::ThemeOption::Colorway) {
+            variants.push(std::sync::Arc::new(theme.customized(Some(&cw.id), None)));
+        }
+        for t in variants {
+            for dark in [false, true] {
+                let Some(variant) = t.variant(dark) else {
+                    continue;
+                };
+                let p = crate::theme::Palette::resolve(variant.palette, variant, &t.layout);
+                let canvas = if p.dark {
+                    p.editor_bg
+                } else {
+                    p.popup_bg.over(plinth_render::Color::hex(0).alpha(0.022))
+                };
+                let bg = p.tint_accent(crate::theme::TintTier::Soft);
+                let fg = plinth_theme::ColorPair::on(canvas, bg, p.accent).foreground;
+                let composited = bg.over(canvas);
+                let ratio = fg.over(composited).contrast(composited);
+                assert!(
+                    ratio >= CONTROL_CONTRAST,
+                    "{} dark={dark}: ExtChip active contrast {ratio:.2} < {CONTROL_CONTRAST}",
+                    t.meta.id
+                );
+                // Built-in themes omit density & [chrome] group_bg/separator, keeping defaults intact.
+                assert_eq!(
+                    p.cpui_theme().control_height,
+                    crate::theme::SETTINGS_CONTROL_H
+                );
+            }
+        }
+    }
+
+    let (mut app, root) = manager("ui-audit-fixes");
+    app.config.language = Some(plinth_i18n::LocaleChoice::Fixed(plinth_i18n::Locale::ZhCn));
+    plinth_i18n::set_locale(plinth_i18n::Locale::ZhCn);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(1000., 760., 2.);
+    app.settings.standalone = false;
+    app.settings.open = true;
+    app.settings_show_page(SettingsPage::Appearance);
+    app.relayout();
+
+    // 2. Explicit [chrome] overrides + popup_radius=0 + density="compact" apply without changing built-ins.
+    let sq_dir = root.join("audit.square");
+    fs::create_dir_all(&sq_dir).unwrap();
+    fs::write(
+        sq_dir.join("plugin.json"),
+        r#"{"id":"audit.square","name":"Audit Square","version":"1.0.0","contributes":{"themes":["theme.toml"]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        sq_dir.join("theme.toml"),
+        r##"
+schema_version = 1
+id = "audit.square"
+name = "Audit Square"
+version = "1.0.0"
+color_scheme = "light"
+
+[layout]
+popup_radius = 0
+control_radius = 0
+density = "compact"
+
+[palette]
+frame = "#f0ede6"
+card = "#faf7f0"
+text = "#1f2328"
+text_muted = "#59636e"
+accent = "#0969da"
+
+[chrome]
+group_bg = "#f4edf8"
+group_border = "#6b4c9a"
+separator = "#c48a3a"
+control_bg = "#e8e2f0"
+control_border = "#4a6fa5"
+tab_divider = "#d95f02"
+primary_hover = "#00ff00"
+"##,
+    )
+    .unwrap();
+    app.sync_extensions();
+    let sq_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "audit.square")
+        .unwrap();
+    app.toggle_extension(sq_idx);
+    let sq_tid = app.extensions.entries[sq_idx].contributed_themes[0].clone();
+    let prev_light = app.config.light_theme.clone();
+    app.config.light_theme = Some(sq_tid);
+    app.select_theme(false);
+    assert_eq!(app.palette.popup_radius, 0.0);
+    assert_eq!(app.palette.cpui_theme().control_height, 26.0);
+    assert_eq!(
+        app.palette.cpui_theme().surface,
+        plinth_render::Color::hex(0xF4EDF8)
+    );
+    assert_eq!(
+        app.palette.cpui_theme().surface_border,
+        plinth_render::Color::hex(0x6B4C9A)
+    );
+    assert_eq!(
+        app.palette.cpui_theme().divider,
+        plinth_render::Color::hex(0xC48A3A)
+    );
+    assert_eq!(
+        app.palette.control_border_explicit,
+        Some(plinth_render::Color::hex(0x4A6FA5))
+    );
+    assert_eq!(
+        app.palette.tab_strip_divider(),
+        plinth_render::Color::hex(0xD95F02)
+    );
+    assert_eq!(
+        app.settings_layout()
+            .row(crate::layout::Setting::LightTheme)
+            .map(|r| r.control.h),
+        Some(26.0)
+    );
+    app.relayout();
+    shoot(&mut app, "audit-square-fixed");
+
+    // 3. Accent override clears stale primary_hover.
+    app.set_accent_color(Some("#D95F02".into()));
+    assert_eq!(app.palette.interaction.primary_hover, None);
+    assert_eq!(app.palette.interaction.primary_pressed, None);
+    app.set_accent_color(None);
+    app.config.light_theme = prev_light;
+    app.select_theme(false);
+    app.toggle_extension(sq_idx);
+
+    // 4. Icon-only plugin toggle must NOT trigger apply_fonts() (font_rev stays unchanged).
+    let ic_dir = root.join("audit.icons");
+    fs::create_dir_all(&ic_dir).unwrap();
+    fs::write(
+        ic_dir.join("plugin.json"),
+        r#"{"id":"audit.icons","name":"Audit Icons","version":"1.0.0","contributes":{"iconThemes":[{"id":"ink","label":"Ink","path":"icons.json"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        ic_dir.join("icons.json"),
+        r#"{"$schema":"urn:plinth:icon-theme-v1.schema.json","defaults":{"folder":"f.svg"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        ic_dir.join("f.svg"),
+        r##"<svg width="16" height="16" xmlns="http://www.w3.org/2000/svg"><rect width="16" height="16" fill="#3b82f6"/></svg>"##,
+    )
+    .unwrap();
+    app.sync_extensions();
+    let ic_idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "audit.icons")
+        .unwrap();
+    let fr_before = app.font_rev;
+    app.toggle_extension(ic_idx);
+    assert_eq!(app.extensions.icon_packs.len(), 1);
+    assert_eq!(
+        app.font_rev, fr_before,
+        "icon-only toggle must not reload fonts"
+    );
+
+    // 5. Plugin removal & install confirmations place action at index 0 (rightmost) and accept Enter.
+    app.settings_show_page(SettingsPage::Extensions);
+    app.review_plugin_change(Ok((
+        Box::new(Change::removal(&root, "audit.icons").unwrap()),
+        "本地目录".into(),
+    )));
+    {
+        let alert = app.overlays.alert.as_ref().unwrap();
+        assert_eq!(alert.buttons[0].title, "移除");
+        assert!(alert.buttons[0].destructive);
+        assert!(alert.buttons[0].key.is_none());
+        assert_eq!(alert.buttons[1].title, "取消");
+    }
+    assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
+    assert!(app.overlays.alert.is_none());
+    assert!(app.extensions.entries.iter().all(|e| e.id != "audit.icons"));
+
+    // 6. Extension preview dialog keeps initial focus on Close (×) and draws Close focus ring.
+    let de = serde_json::json!({
+        "id":"plinth.locale-de-de", "name":"Deutsch", "version":"0.1.0","minPlinth":"0.1.0-beta.5",
+        "repository":"DEEIX-AI/plinth-extensions","tag":"v1","asset":"pack.zip","official":true,
+        "sha256":"a".repeat(64),"categories":["languages"],"permissions":[],
+        "summary":{"en":"German preview","zh":"德语界面预览，其余回退英文。"}
+    });
+    app.finish_catalog(Ok(vec![serde_json::from_value(de).unwrap()]));
+    manage_click(&mut app, Browse(CatalogView::All));
+    manage_click(&mut app, Preview(0));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().unwrap().focus,
+        DialogPart::Close
+    );
+    shoot(&mut app, "audit-dialog-close-ring");
+    app.dialog_key(&Key::Named(NamedKey::Escape), "", false);
+}

@@ -72,8 +72,8 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             frame.rect(layout.nav, nav_bg);
         }
     } else {
-        frame.rounded(layout.card, canvas, RADIUS_CARD);
-        let r = RADIUS_CARD;
+        let r = p.popup_radius;
+        frame.rounded(layout.card, canvas, r);
         frame.rect_corners(layout.nav, nav_bg, [r, 0.0, 0.0, r], layout.card);
     }
     frame.rect(

@@ -1241,3 +1241,35 @@ fn templates_reject_replaced_package_and_file_links() {
     assert!(plugin::read_template(&source, path).is_err());
     assert!(plugin::inspect(&source).is_err());
 }
+
+#[test]
+fn icon_theme_schema_is_valid_json_and_accepts_schema_field() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../docs/schemas/icon-theme-v1.schema.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        schema.get("$id").and_then(serde_json::Value::as_str),
+        Some("urn:plinth:icon-theme-v1.schema.json")
+    );
+
+    let dir = scratch("icon-schema-field");
+    fs::write(
+        dir.join("plugin.json"),
+        r#"{"id":"acme.icon-schema","name":"Icons","version":"1.0.0","contributes":{"iconThemes":[{"id":"ink","label":"Ink","path":"icons.json"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("icons.json"),
+        r#"{"$schema":"urn:plinth:icon-theme-v1.schema.json","defaults":{"folder":"f.svg"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("f.svg"),
+        r##"<svg width="16" height="16" xmlns="http://www.w3.org/2000/svg"><rect width="16" height="16" fill="#3b82f6"/></svg>"##,
+    )
+    .unwrap();
+    let pkg = plugin::inspect(&dir).unwrap();
+    assert_eq!(pkg.icons.len(), 1);
+    assert!(pkg.can_activate());
+}
