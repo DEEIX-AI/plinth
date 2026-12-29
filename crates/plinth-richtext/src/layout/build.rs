@@ -43,7 +43,7 @@ struct BuildKey {
     key: Key,
     source: usize,
     revision: u64,
-    live: Option<crate::mapping::LiveKey>,
+    live: Option<crate::mapping::LayoutLiveKey>,
     near: Option<Near>,
     drawer: Option<plinth_typeset::ActiveSourceDrawer>,
     widgets: u64,
@@ -153,7 +153,7 @@ pub(super) fn drawer_input_for_block(
 pub(super) fn mix_live_and_drawer_hash(
     hash: u64,
     has_raw: bool,
-    live_key: Option<&crate::mapping::LiveKey>,
+    live_key: Option<&crate::mapping::LayoutLiveKey>,
     drawer: Option<&plinth_typeset::SourceDrawerInput>,
 ) -> u64 {
     let hash = match (has_raw, live_key) {
@@ -264,7 +264,7 @@ impl Laid {
             && (live_on_blank_gap(parsed, live)
                 || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
-        let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(key, &input, parsed, live);
         let raw = build_live_raw(
             rope,
             preedit,
@@ -346,7 +346,11 @@ impl Laid {
                 let mut ranges = empty
                     .as_ref()
                     .map_or_else(|| parsed.ranges.clone(), |range| vec![range.clone()]);
-                shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                // 已按原文索引排好的空行有独立的命中位置。光标在这些行之间移动时，
+                // 不能让上一段的范围跟着光标改变，否则复用和全量重建会得到两套坐标。
+                if !on_gap || raw.is_some() {
+                    shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                }
                 let ordered_ranges = Self::ordered_prefix(&ranges);
                 // 编辑后重新定位各块，仅沿用同一排版条件下内容哈希仍匹配的结果。
                 let mut reuse: HashMap<_, _> = reuse.into_iter().collect();
@@ -543,6 +547,16 @@ impl Laid {
                 live_key_for_hash.as_ref(),
                 drawer_i.as_ref(),
             );
+            // 后台解析期间，实时叶子使用旧树的末端与原文长度差，还会代画新增
+            // 的空段。解析追平时，纵使正文、选区和修订号都未变，也不能沿用它。
+            // 只隔离这一块，其余数千个普通块仍可按内容复用。
+            let hash = if raw.is_some() && !checked {
+                plinth_typeset::memo_key(|h| {
+                    std::hash::Hash::hash(&("pending-live", source, hash), h)
+                })
+            } else {
+                hash
+            };
             let (slots, projected) =
                 block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
             let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
@@ -567,26 +581,15 @@ impl Laid {
             } else {
                 below.map_or(0.0, |prev: f32| prev.max(margin))
             };
-            // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
-            let starts_row = offsets.len() > 1
-                && (i == 0
-                    || paragraphs
-                        .binary_search(&blank.offsets()[offsets.start])
-                        .is_ok());
-            let space = if !editable
-                || !checked
-                || offsets.len() <= 1
-                || (!starts_row && offsets.len() == 2)
-            {
-                collapsed
-            } else {
-                let first = FirstLine::for_gap(
+            let space = if editable
+                && checked
+                && let Some(first) = FirstLine::before_block(
                     parsed,
-                    GapOwner::BeforeBlock(i),
+                    i,
                     rope,
                     &blank.offsets()[offsets.clone()],
-                    starts_row,
-                );
+                    paragraphs,
+                ) {
                 let gap = paragraph_gap(below.unwrap_or_default(), margin);
                 blanks.place(
                     rows.measure(
@@ -598,6 +601,8 @@ impl Laid {
                     ),
                     y,
                 )
+            } else {
+                collapsed
             };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -728,6 +733,7 @@ impl Laid {
         let laid = Laid {
             key,
             source,
+            source_rows: checked,
             blocks,
             tops,
             starts,

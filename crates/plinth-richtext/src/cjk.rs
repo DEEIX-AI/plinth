@@ -494,7 +494,8 @@ pub fn plan_cjk_pair_skip(
     auto_pair_cjk: bool,
     corner_quotes: bool,
 ) -> Option<Selection> {
-    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.kind.uses_text_position())
+    {
         return None;
     }
     let normalized = normalize_cjk_quote_char(ch, corner_quotes);
@@ -516,7 +517,8 @@ pub fn plan_cjk_pair_backspace(
     leaf: Option<&LiveLeaf>,
     auto_pair_cjk: bool,
 ) -> Option<Transaction> {
-    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.kind.uses_text_position())
+    {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());

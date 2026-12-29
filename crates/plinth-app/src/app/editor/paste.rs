@@ -84,6 +84,14 @@ impl App {
     }
 
     pub(in crate::app) fn paste_text(&mut self, content: String) {
+        self.prepare_markdown_command();
+        if !content.is_empty() {
+            self.prepare_body_input();
+        }
+        if self.focus == Focus::Editor && self.selected_rule().is_some() {
+            self.run(Command::Paste(content));
+            return;
+        }
         if self.paste_fence_opener(&content) {
             return;
         }
@@ -167,6 +175,7 @@ impl App {
     /// 粘贴到编辑区：依次尝试剪贴板中的文件、文本和图片。
     /// 需要本地化远程图片时返回实际插入起点。反向拖选表格时，原光标可能在右下角。
     fn paste_into_editor(&mut self) -> Option<(DocumentId, usize)> {
+        self.prepare_markdown_command();
         let table_sel = self.active_table_selection();
         // A short row uses an overlay to locate its caret. Only actual grids
         // should trigger rectangle paste and leave a rectangle selected.
@@ -177,6 +186,10 @@ impl App {
             return None;
         }
         let text = self.clipboard_text();
+        if text.as_deref().is_some_and(|t| !t.is_empty()) {
+            // 选区决定 URL 是否包住选中文字，在制作粘贴计划前先排除属性头。
+            self.prepare_body_input();
+        }
         if self.caret_in_source_drawer()
             && let Some(content) = text.as_ref().filter(|s| !s.is_empty())
         {

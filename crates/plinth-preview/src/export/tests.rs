@@ -342,6 +342,48 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
 }
 
 #[test]
+fn file_html_applies_gfm_tag_filter_to_raw_tags_only() {
+    let source = "甲 <strong>乙</strong> <TITLE>题</TITLE> <style>边</style> `<script>`\n\n\
+                  <blockquote>\n<XMP>文字</xmp> <iFrame src=\"/\"/> <textarea>字</textarea>\n\
+                  <noembed> <noframes> <PLAINTEXT> <scripture> <title-data>\n</blockquote>\n\n\
+                  <script type=\"module\">\n</script>\n";
+    let options = HtmlExportOptions {
+        title: "文档",
+        source_dir: None,
+        workspace_root: None,
+        inline_assets: false,
+        preserve_line_breaks: false,
+        parse_options: Default::default(),
+        theme: sample_theme(),
+    };
+    let rendered = render_html(source, "test", &options);
+    let html = rendered.html;
+    for expected in [
+        "<title>文档</title>",
+        "<style>",
+        "<strong>乙</strong>",
+        "&lt;TITLE>题&lt;/TITLE>",
+        "&lt;style>边&lt;/style>",
+        "<code>&lt;script&gt;</code>",
+        "&lt;XMP>文字&lt;/xmp>",
+        "&lt;iFrame src=\"/\"/>",
+        "&lt;textarea>字&lt;/textarea>",
+        "&lt;noembed> &lt;noframes> &lt;PLAINTEXT> <scripture> <title-data>",
+        "&lt;script type=\"module\">",
+        "&lt;/script>",
+    ] {
+        assert!(html.contains(expected), "missing {expected}");
+    }
+    // 语法层保留正文 HTML，导出策略不回写原文或修改公共事件。
+    let mut raw = String::new();
+    pulldown_cmark::html::push_html(
+        &mut raw,
+        super::html::document_events(source, options.parse_options).1,
+    );
+    assert!(raw.contains("<TITLE>题</TITLE>"));
+}
+
+#[test]
 fn html_tables_keep_the_cell_after_absolute_value_formulas() {
     for formula in [r"$|A| + |B| = |C|$", r"\(|x|\)"] {
         let source =
@@ -851,4 +893,91 @@ fn body_rules_opened_with_a_blank_line_keep_fields_in_the_body() {
             assert!(crate::markdown::parse(&src).properties.is_none());
         }
     }
+}
+
+#[test]
+fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
+    let theme = sample_theme();
+    let style = RichStyle {
+        fg: theme.fg,
+        muted: theme.muted,
+        accent: theme.accent,
+        code_bg: theme.code_bg,
+        quote_bg: theme.quote_bg,
+        border: theme.border,
+        body_font: theme.body_font,
+        code_font: theme.code_font,
+    };
+    let source = "联系a.b+tag@host.test，或 <explicit@example.net>。mailto:editor@host.test，xmpp:reader@lab.test/desk@lab.test。\n\n见www.example.net?a=1&lang; 和 https://localhost:8080/?x=y&k=3。\n\n`hidden@site.test` [www.wrapped.test](/go) $math@mail.test$\n\n```\nwww.code.example\n```\n";
+    for autolink in [true, false] {
+        let parse_options = crate::markdown::ParseOptions {
+            autolink,
+            ..Default::default()
+        };
+        let html = render_html(
+            source,
+            "out",
+            &HtmlExportOptions {
+                title: "",
+                source_dir: None,
+                workspace_root: None,
+                inline_assets: false,
+                preserve_line_breaks: false,
+                parse_options,
+                theme: sample_theme(),
+            },
+        )
+        .html;
+        let (plain, rich) =
+            super::rich_html::render_rich_html_with_options(source, &style, parse_options);
+        assert!(plain.contains("a.b+tag@host.test"));
+        for out in [&html, &rich] {
+            for target in [
+                "mailto:a.b+tag@host.test",
+                "mailto:editor@host.test",
+                "http://www.example.net?a=1",
+                "https://localhost:8080/?x=y&amp;k=3",
+            ] {
+                assert_eq!(
+                    out.matches(&format!("href=\"{target}\"")).count(),
+                    usize::from(autolink),
+                    "{target} {autolink}"
+                );
+            }
+            assert!(out.contains("xmpp:reader@lab.test/desk@lab.test"));
+            for target in ["/go", "mailto:explicit@example.net"] {
+                assert_eq!(
+                    out.matches(&format!("href=\"{target}\"")).count(),
+                    1,
+                    "{target}"
+                );
+            }
+            for bad in [
+                "http://www.code.example",
+                "http://www.wrapped.test",
+                "mailto:hidden",
+                "mailto:math",
+                "mailto:mailto:",
+                "href=\"xmpp:",
+                "mailto:reader@",
+                "mailto:desk@",
+            ] {
+                assert!(!out.contains(bad), "{bad}");
+            }
+        }
+    }
+}
+
+#[test]
+fn autolink_respects_existing_markup_and_literal_angle_pairs() {
+    let input = r#"<test\+word@domain.test> < https://abc.example > <a href="/note">www.nested.example</a> <https://ok.test> outside@example.test"#;
+    let mut out = String::new();
+    pulldown_cmark::html::push_html(
+        &mut out,
+        super::html::document_events(input, Default::default()).1,
+    );
+    assert_eq!(out.matches("href=").count(), 3, "{out}");
+    assert!(out.contains("href=\"/note\">www.nested.example</a>"));
+    assert!(out.contains("mailto:outside@example.test"));
+    assert!(out.contains("href=\"https://ok.test\""));
 }

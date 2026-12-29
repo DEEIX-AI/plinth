@@ -471,6 +471,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
                 ),
                 b(
+                    "markdownInputTrace",
+                    false,
+                    "Show recent Markdown actions in desktop developer mode. 桌面开发者模式下显示最近的 Markdown 操作。",
+                ),
+                b(
                     "markdownLayoutGuides",
                     false,
                     "Show Markdown layout guides in desktop developer mode. 桌面开发者模式下显示 Markdown 排版标尺。",

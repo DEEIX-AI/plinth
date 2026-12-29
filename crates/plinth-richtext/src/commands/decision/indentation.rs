@@ -6,18 +6,131 @@ use plinth_markdown::list_syntax::{parse_list_line, parse_quote_prefix};
 pub(super) const PROSE_INDENT: char = '\u{3000}';
 
 impl KeyContext<'_> {
+    // 跨行选区按原文起点判断归属，保留真实选区方向。只有整个选区都在同一个
+    // 非正文块里，才交给表格步进、围栏缩进等块内命令。
+    pub(super) fn multiline_indent(
+        &self,
+        reverse: bool,
+        indent: &str,
+        tab_width: usize,
+    ) -> Option<KeyPlan> {
+        let sel = self.selection;
+        if sel.is_empty() || self.rope.char_to_line(sel.from()) == self.rope.char_to_line(sel.to())
+        {
+            return None;
+        }
+        let from = self.rope.char_to_byte(sel.from());
+        let to = self.rope.char_to_byte(sel.to());
+        let block = self
+            .leaf
+            .as_ref()
+            .filter(|l| !l.kind.is_prose() && l.leaf.start <= from && to <= l.leaf.end);
+        let current = self.source.as_ref().filter(|s| s.is_fresh());
+        if block.is_some() && current.is_some() {
+            return None;
+        }
+        let window = if current.is_none() {
+            let (a, b, _) = writing::selected_lines(self.rope, sel);
+            let Some(window) = self.indent_window(a, b) else {
+                // 长围栏仍可从原文核对开栏。其余选区缺少依据时不改原文。
+                if block.and_then(|l| l.fenced(self.rope)).is_some() {
+                    return None;
+                }
+                return Some(KeyPlan::Consume);
+            };
+            Some(window)
+        } else {
+            None
+        };
+        // 局部坐标只回答归属，事务始终使用整篇原文的坐标。
+        let local = window
+            .as_ref()
+            .map(|(_, rope, parsed)| SourceBridge::current(rope, parsed));
+        let source = local.as_ref().or(current);
+        let base = window.as_ref().map_or(0, |(start, _, _)| *start);
+        // 截断的表格没有表头，看起来像正文。旧范围只能提示缺少上文，
+        // 不能用它直接执行单元格步进。
+        if base > 0
+            && self
+                .source
+                .as_ref()
+                .and_then(|s| s.leaf_at(from))
+                .is_some_and(|l| !l.kind.is_prose() && l.leaf.start < base)
+        {
+            return Some(KeyPlan::Consume);
+        }
+        let first = source.and_then(|s| s.leaf_at(from - base));
+        // 旧表格范围可能把刚在上方输入的正文也圈进来。用当前原文验证
+        // 块的起点和整个选区，不能仅凭光标这一端交给块内命令。
+        if let (Some(old), Some(now)) = (block, &first)
+            && old.kind == now.kind
+            && old.leaf.start == base + now.leaf.start
+            && to <= base + now.leaf.end
+        {
+            return None;
+        }
+        if let Some(list) = list_shift(self.rope, sel, first.as_ref(), reverse, self.ending) {
+            return Some(list.map_or(KeyPlan::Consume, |shift| KeyPlan::Edit(shift.plan)));
+        }
+        Some(
+            self.indent_rows(reverse, indent, tab_width, source, base)
+                .unwrap_or(KeyPlan::Consume),
+        )
+    }
+
+    // 只对选区及完整的上文做一次局部解析。仅在末行可能是表头时多看一行。
+    fn indent_window(&self, first: usize, last: usize) -> Option<(usize, Rope, Markdown)> {
+        let mut end = self.rope.line_to_byte(last + 1);
+        let start = context_start_line(self.rope, first, end);
+        if start > first {
+            return None;
+        }
+        // 如果窗口从围栏中间开始，局部解析会把闭栏错当成开栏。
+        if start > 0 && crate::context::block_context(self.rope, start - 1).is_some() {
+            return None;
+        }
+        let start = self.rope.line_to_byte(start);
+        if last + 1 < self.rope.len_lines() && self.rope.line(last).chars().any(|c| c == '|') {
+            end = self.rope.line_to_byte(last + 2);
+            if end - start > CONTEXT_BYTES {
+                return None;
+            }
+        }
+        let slice = self.rope.byte_slice(start..end);
+        let options = self
+            .source
+            .as_ref()
+            .map(|s| s.parsed.parse_options)
+            .unwrap_or_default();
+        let parsed = plinth_markdown::parse_with_options(&Cow::<str>::from(slice), options);
+        Some((start, Rope::from(slice), parsed))
+    }
+
     pub(super) fn prose_indent(
         &self,
         reverse: bool,
         indent: &str,
         tab_width: usize,
     ) -> Option<KeyPlan> {
-        let (first, last, caret) = writing::selected_lines(self.rope, self.selection);
-        if (first == last && self.leaf.as_ref().is_some_and(|l| !l.prose))
-            || (self.leaf.is_none() && crate::context::block_context(self.rope, first).is_some())
+        let line = self.rope.char_to_line(self.selection.from());
+        if self.leaf.as_ref().is_some_and(|l| !l.kind.is_prose())
+            || crate::context::block_at(self.rope, line, self.leaf.as_ref()).is_some()
         {
             return None;
         }
+        let current = self.source.as_ref().filter(|s| s.is_fresh());
+        self.indent_rows(reverse, indent, tab_width, current, 0)
+    }
+
+    fn indent_rows(
+        &self,
+        reverse: bool,
+        indent: &str,
+        tab_width: usize,
+        source: Option<&SourceBridge<'_>>,
+        base: usize,
+    ) -> Option<KeyPlan> {
+        let (first, last, caret) = writing::selected_lines(self.rope, self.selection);
         let mut changes = Vec::new();
         let mut delta = 0isize;
         let width = if indent == "\t" {
@@ -28,10 +141,18 @@ impl KeyContext<'_> {
         .max(1);
         for line in first..=last {
             let text = line_text(self.rope, line);
-            if caret.is_none() && text.trim().is_empty() {
+            let quote = parse_quote_prefix(&text).0.len();
+            if caret.is_none() && text[quote..].trim().is_empty() {
                 continue;
             }
-            let quote = parse_quote_prefix(&text).0.len();
+            let row = self.rope.line_to_byte(line) - base;
+            if first != last
+                && source
+                    .and_then(|s| s.leaf_at(row + text.len()))
+                    .is_some_and(|leaf| !leaf.kind.is_prose())
+            {
+                continue;
+            }
             let list = parse_list_line(&text);
             if caret.is_some() && list.is_some_and(|l| l.rest.trim().is_empty()) {
                 return None;
@@ -40,10 +161,26 @@ impl KeyContext<'_> {
             let marker = if let Some(list) = list {
                 list.editing_start()
             } else if text[quote..].starts_with([' ', '\t']) {
-                self.source
-                    .as_ref()
-                    .and_then(|s| s.list_continuation_bytes(self.rope.line_to_byte(line), &text))
-                    .unwrap_or(quote)
+                let (bytes, truncated) = match source {
+                    Some(src) => (src.list_continuation_bytes(row, &text), base > 0),
+                    // 单行 Tab 可以复用回车的局部查询，不能把旧树当作当前父项。
+                    None => {
+                        let end = enter::indent(&text);
+                        match item_path_in_line(self.rope, line, &text[..end]) {
+                            Ok(path) if path.part == enter::ItemPart::IndentedCode => return None,
+                            Ok(path) => (path.prose_margin(), false),
+                            Err(enter::ItemBoundary::Outside) => (None, false),
+                            Err(enter::ItemBoundary::Unknown | enter::ItemBoundary::Protected) => {
+                                (None, true)
+                            }
+                        }
+                    }
+                };
+                // 父项可能在窗口之外，不能把结构空格猜成可增删的正文。
+                if truncated && bytes.is_none() {
+                    return Some(KeyPlan::Consume);
+                }
+                bytes.unwrap_or(quote)
             } else {
                 quote
             };
@@ -65,16 +202,12 @@ impl KeyContext<'_> {
             {
                 continue;
             }
-            if first != last
-                && self.source.as_ref().is_some_and(|s| {
-                    s.leaf_at(self.rope.line_to_byte(line) + text.len())
-                        .is_some_and(|l| !l.prose)
-                })
-            {
-                continue;
-            }
             let (pos, removed, inserted) = if reverse {
                 let Some(range) = outdent_range(&text, start..end, at, width) else {
+                    // 续段已经退到内容列，不能交还普通编辑器继续删列表前缀。
+                    if caret.is_some() && list.is_none() && marker > quote {
+                        return Some(KeyPlan::Consume);
+                    }
                     continue;
                 };
                 (range.start, text[range].to_owned(), String::new())

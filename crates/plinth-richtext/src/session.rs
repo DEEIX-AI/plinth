@@ -3,6 +3,10 @@
 //! 本模块不依赖窗口系统或宿主应用，负责维护光标交互状态（[`LiveState`]）以及基于
 //! 排版几何（[`Laid`]）的纯导航查询（跳过隐藏标记、折行归属、行首/行尾与上下行定位）。
 
+mod boundary;
+mod line;
+pub use boundary::GeneratedBoundary;
+
 use std::ops::Range;
 
 use plinth_core::Selection;
@@ -94,9 +98,9 @@ pub struct LiveState<D> {
     editing_docs: Vec<D>,
     /// 上一帧跟踪的文档、光标原文位置与版本号。
     followed: Option<DocCursor<D>>,
-    /// 最近一次用于单光标排版的位置，拖选和键盘扩选时继续使用。
+    /// 屏幕上最后一次实际显示的标记位置，仅供指针按下时读取。
     layout_caret: Option<DocCursor<D>>,
-    gesture_reveal_lock: Option<(D, u64, Option<ByteOffset>)>,
+    selection_reveal_lock: Option<(D, u64, Option<ByteOffset>)>,
     gesture_selection: Option<(D, u64, Selection, CharRange)>,
     /// 导航与点击瞬态记忆。
     nav: NavMemory,
@@ -104,6 +108,8 @@ pub struct LiveState<D> {
     last_click: Option<LastClick<D>>,
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
     transient: EditTransient<D>,
+    /// 只记自动产生的边界种类和范围。撤销版本之间不复制原文或逆操作。
+    boundaries: crate::lifecycle::HistoryMarks<D, boundary::Recorded>,
 }
 
 impl<D> Default for LiveState<D> {
@@ -113,11 +119,12 @@ impl<D> Default for LiveState<D> {
             editing_docs: Vec::new(),
             followed: None,
             layout_caret: None,
-            gesture_reveal_lock: None,
+            selection_reveal_lock: None,
             gesture_selection: None,
             nav: NavMemory::default(),
             last_click: None,
             transient: EditTransient::None,
+            boundaries: Default::default(),
         }
     }
 }
@@ -125,8 +132,9 @@ impl<D> Default for LiveState<D> {
 impl<D: Copy + Eq> LiveState<D> {
     /// 切换文档时清除仅对当前文档有效的全部瞬态（跨文档零残留）。
     pub fn reset_doc(&mut self) {
+        self.boundaries.clear();
         self.layout_caret = None;
-        self.gesture_reveal_lock = None;
+        self.selection_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
         self.last_click = None;
@@ -163,6 +171,18 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 清除已关闭文档的编辑态记忆。
     pub fn forget_doc(&mut self, doc: D) {
+        self.boundaries.forget(doc);
+        match &self.transient {
+            EditTransient::EmptyParagraph { document, .. }
+            | EditTransient::NestedEmpty { document, .. }
+            | EditTransient::TableEdit { document, .. }
+            | EditTransient::VirtualTail { document, .. }
+                if *document == doc =>
+            {
+                self.transient = EditTransient::None
+            }
+            _ => {}
+        }
         self.editing_docs.retain(|d| *d != doc);
         if self.editing == Some(doc) {
             self.editing = None;
@@ -335,7 +355,7 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 若单光标排版锚点仍属于当前文档与版本，返回其原文字节偏移。
     pub fn layout_caret_for(&self, id: D, revision: u64) -> Option<usize> {
-        if let Some((doc, rev, at)) = self.gesture_reveal_lock
+        if let Some((doc, rev, at)) = self.selection_reveal_lock
             && doc == id
             && rev == revision
         {
@@ -346,17 +366,30 @@ impl<D: Copy + Eq> LiveState<D> {
             .map(|c| c.source.0)
     }
 
-    /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
-    pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
-        self.gesture_reveal_lock = None;
+    /// 键盘选取从刚才的插入点开始，即使它还来不及显示。
+    /// 屏幕上最后一次绘制的位置单独留给指针命中。
+    pub fn begin_key_selection(&mut self, doc: D, revision: u64, at: Option<ByteOffset>) {
         self.gesture_selection = None;
-        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
-        self.gesture_reveal_lock = Some((doc, revision, at));
+        self.selection_reveal_lock = Some((doc, revision, at));
     }
 
-    /// 指针抬起或手势中断后释放显隐快照。
+    /// 组字即将覆盖已有选区。沿用起选时的显隐判断和拖选范围，
+    /// 含当前没有展开标记的情况。新的指针手势仍从最新画面开始。
+    pub fn preserve_selection_reveal(&mut self, doc: D, revision: u64) {
+        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
+        self.selection_reveal_lock = Some((doc, revision, at));
+    }
+
+    /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
+    pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
+        self.selection_reveal_lock = None;
+        self.gesture_selection = None;
+        self.preserve_selection_reveal(doc, revision);
+    }
+
+    /// 指针抬起或键盘选区收回后释放显隐快照。
     pub fn end_reveal_gesture(&mut self) {
-        self.gesture_reveal_lock = None;
+        self.selection_reveal_lock = None;
     }
 
     /// 保存按下时显隐快照计算出的操作范围，保留屏幕上的拖选端点。
@@ -420,13 +453,12 @@ impl<D: Copy + Eq> LiveState<D> {
         if clicked == Some(ByteOffset(caret)) && !keyed {
             return false;
         }
-        if !source_changed {
-            return true;
-        }
+        // 同一份原文也会因移动光标而重排。只有上次跟随的原文位置仍然相同，
+        // 才能用旧几何抵消高度变化。真正移动时由新画面的可见性决定是否滚动。
         let Some((id, revision)) = doc else {
             return false;
         };
-        !self.is_table_edit(id, revision)
+        !(source_changed && self.is_table_edit(id, revision))
             && self.followed
                 == Some(DocCursor {
                     document: id,
@@ -464,7 +496,17 @@ impl<D: Copy + Eq> LiveState<D> {
         self.remember_editing_doc(doc);
     }
 
-    /// 排版前同步编辑态：若光标或文档版本相对上一帧发生变化，则自动进入实时编辑态。
+    /// 真实输入已经发生。提交可能刚创建空段、目标列或表格记录，不能
+    /// 再按一次“重新进入文档”清空它们。导航测量和绘制均不应调用。
+    pub fn note_input(&mut self, id: D) {
+        if self.editing != Some(id) {
+            self.editing = Some(id);
+            self.remember_editing_doc(Some(id));
+        }
+    }
+
+    /// 供只上报位置变更的宿主显式同步。Plinth 桌面端按输入事件调用
+    /// [`Self::note_input`]，排版过程中只查询 [`Self::caret_shown_for`]。
     pub fn sync_editing(&mut self, id: D, source: usize, revision: u64) -> bool {
         let now = DocCursor {
             document: id,
@@ -474,8 +516,7 @@ impl<D: Copy + Eq> LiveState<D> {
         if self.editing_docs.contains(&id)
             || self.followed.is_some_and(|f| f.document == id && f != now)
         {
-            self.editing = Some(id);
-            self.remember_editing_doc(Some(id));
+            self.note_input(id);
         }
         self.editing == Some(id)
     }
@@ -495,7 +536,7 @@ impl<D: Copy + Eq> LiveState<D> {
             .followed
             .is_some_and(|f| f.document == document && f != now);
         self.followed = Some(now);
-        moved && self.editing == Some(document)
+        moved && self.caret_shown_for(Some(document))
     }
 
     /// 编程改写源码（任务框勾选、图片缩放）后保持原有编辑态并同步光标跟踪。
@@ -744,6 +785,15 @@ pub fn visible_position(
         rope,
         pos.max(body_start).min(rope.len_chars()),
     );
+    // 段间分隔和空续段前缀可能都在列表叶子内部，不一定进入解析器的空行表。
+    if let Some(gap) = crate::commands::list_paragraph_gap(bridge, rope.char_to_byte(pos)) {
+        return if forward {
+            rope.byte_to_char(gap.end)
+        } else {
+            let above = rope.byte_to_line(gap.start).saturating_sub(1);
+            line_end(rope, above).max(body_start)
+        };
+    }
     if !bridge.is_fresh() {
         if let Some(leaf) = bridge.leaf_at(rope.char_to_byte(pos))
             && !laid.and_then(|l| l.block_at(leaf.block)).is_some_and(|b| {
@@ -804,8 +854,8 @@ pub fn visible_position(
             return rope.byte_to_char(if forward { image.end } else { image.start });
         }
         // 单独成块的 <img> 也有可编辑的右边界，不应被下方的 HTML 跳过逻辑吞掉。
-        if !leaf.prose
-            && !leaf.table
+        if !leaf.kind.is_prose()
+            && !leaf.kind.is_table()
             && byte > 0
             && rope.get_byte(byte - 1) == Some(b'>')
             && bridge
@@ -815,8 +865,8 @@ pub fn visible_position(
             return pos;
         }
         // 换行处没有字形，不能据此判定普通代码行被隐藏。只有闭合的嵌入块需要跨越。
-        if !leaf.prose
-            && !leaf.table
+        if !leaf.kind.is_prose()
+            && !leaf.kind.is_table()
             && let (Some(laid), Some(block)) = (laid, block)
             && (block.source_targets().iter().any(|target| {
                 use plinth_typeset::SourceBlockKind;
@@ -841,7 +891,7 @@ pub fn visible_position(
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
     let line = rope.char_to_line(pos);
     if let Some(leaf) = leaf
-        && leaf.table
+        && leaf.kind.is_table()
         && line == rope.byte_to_line(leaf.leaf.start) + 1
     {
         let clamp_to_header_end = || {
@@ -1007,40 +1057,44 @@ pub fn vertical_move_target(
     }
 }
 
-/// 只在从内容向外跨越已配对的标记时跳过定界符。显露的链接地址仍可逐字编辑。
+/// 从显示文字向外走一步，越过完整的定界符。反向进入、扩选、
+/// 在链接地址里移动仍然逐字进行。只在可能紧邻标记时核对当前语法。
 fn inline_exit(bridge: &SourceBridge<'_>, head: usize, right: bool) -> Option<usize> {
     let rope = bridge.rope;
-    let adjacent = if right { head } else { head.checked_sub(1)? };
+    let marker = if right { head } else { head.checked_sub(1)? };
     if !matches!(
-        rope.get_char(adjacent)?,
-        '*' | '_' | '`' | '[' | ']' | '~' | '='
+        rope.get_char(marker)?,
+        '*' | '_' | '`' | '~' | '=' | '[' | ']'
     ) {
         return None;
     }
-    let byte = rope.char_to_byte(head);
-    let leaf = bridge.leaf_at(byte)?;
-    if !leaf.prose || leaf.table || !leaf.leaf.contains(&byte) {
-        return None;
+    if right && let Some(exit) = bridge.reference_exit(head) {
+        return Some(exit);
     }
-    let start = leaf.leaf.start;
-    let text = std::borrow::Cow::<str>::from(rope.get_byte_slice(leaf.leaf)?);
-    let syntax = plinth_markdown::syntax::inspect_inline_syntax(&text, leaf.parse_options);
-    let at = byte - start;
+    let at = rope.char_to_byte(head);
+    let range = bridge.inline_range(at)?;
+    let start = range.start;
+    let text = std::borrow::Cow::<str>::from(rope.get_byte_slice(range)?);
+    let syntax = plinth_markdown::syntax::inspect_inline_syntax(&text, bridge.parsed.parse_options);
+    let edge = |inner: &Range<usize>, outer: &Range<usize>| {
+        let (from, to) = if right {
+            (inner.end, outer.end)
+        } else {
+            (inner.start, outer.start)
+        };
+        (from == at - start && from != to).then_some(to)
+    };
     let target = syntax
         .marks
         .iter()
-        .map(|m| (&m.visible, &m.full))
-        .chain(syntax.links.iter().map(|l| (&l.text, &l.full)))
-        .find_map(|(inner, outer)| {
-            if right && at == inner.end && at < outer.end {
-                Some(outer.end)
-            } else if !right && at == inner.start && at > outer.start {
-                Some(outer.start)
-            } else {
-                None
-            }
+        .find_map(|m| edge(&m.visible, &m.full))
+        .or_else(|| {
+            syntax
+                .links
+                .iter()
+                .find_map(|link| edge(&link.text, &link.full))
         })?;
-    Some(rope.byte_to_char(start + target))
+    rope.try_byte_to_char(start + target).ok()
 }
 
 /// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
@@ -1059,10 +1113,10 @@ pub fn horizontal_move_target(
     if !selection.is_empty() && !extend {
         return None;
     }
-    let rope = bridge.rope;
-    if !extend && let Some(target) = inline_exit(bridge, selection.head, right) {
-        return Some(target.max(body_start));
+    if !extend && let Some(exit) = inline_exit(bridge, selection.head, right) {
+        return Some(exit.max(body_start));
     }
+    let rope = bridge.rope;
     let next = if right {
         plinth_core::movement::next_grapheme(rope, selection.head)
     } else {
@@ -1117,128 +1171,6 @@ pub fn settle_caret_target(
         selection.anchor
     };
     Some(Selection::new(anchor, head))
-}
-
-/// 排版可能省略行尾空格及紧邻它的闭合标记。只补到当前物理行末，
-/// 不跨过折行、表格单元格或仍然可单独命中的空格。
-fn trailing_target(
-    line: &str,
-    at: usize,
-    opts: plinth_markdown::ParseOptions,
-    visible: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    if at >= line.len() {
-        return None;
-    }
-    let body = line.trim_end_matches([' ', '\t']);
-    if body.is_empty() {
-        return None;
-    }
-    if at < body.len() {
-        crate::seamless::trailing_closing_syntax_end(body, at, opts)?;
-    }
-    if visible(at) {
-        return None;
-    }
-    if at < body.len() && body.len() < line.len() && visible(body.len()) {
-        return Some(body.len());
-    }
-    Some(line.len())
-}
-
-/// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
-#[allow(
-    clippy::too_many_arguments,
-    reason = "legacy signature with many parameters; group semantically or convert to a method later"
-)]
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-pub fn line_edge_target(
-    rope: &Rope,
-    laid: &Laid,
-    area_y: f32,
-    area_w: f32,
-    scroll: f32,
-    source: usize,
-    upstream: bool,
-    end: bool,
-    parse_options: plinth_markdown::ParseOptions,
-) -> Option<(usize, bool)> {
-    let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
-    let mid = y + h / 2.0;
-    let cell = laid.cell_line_range(source, mid);
-    let mut found = if let Some(range) = &cell {
-        if end { range.end } else { range.start }
-    } else {
-        let (col_left, col_right) = laid.column_bounds();
-        let x = if end {
-            col_right + area_w
-        } else {
-            col_left - area_w
-        };
-        laid.source_at(area_y, scroll, x, area_y - scroll + mid)?
-    };
-    let wrapped = end && row_affinity(laid, found, mid);
-    if end && !wrapped && cell.is_none() {
-        let clamped = found.min(rope.len_bytes());
-        let line = rope.byte_to_line(clamped);
-        let line_start = rope.line_to_byte(line);
-        let line_str = crate::line_text(rope, line);
-        let rel = (clamped - line_start).min(line_str.len());
-        if let Some(tail_end) = trailing_target(&line_str, rel, parse_options, |_| false) {
-            found = line_start + tail_end;
-        }
-    }
-    let pos = plinth_core::movement::snap_rope_to_grapheme(
-        rope,
-        rope.byte_to_char(found.min(rope.len_bytes())),
-    );
-    Some((pos, wrapped))
-}
-
-/// 若原文字节位置 `source` 之后直到行尾只剩省略的空格或折叠不可见（未占用正向显示字形）的闭合行内语法定界符
-/// （如 `` `status: Done` `` 的右反引号），返回行尾字节偏移；已展开可见时保持原位。
-pub fn snap_folded_trailing_syntax(
-    rope: &Rope,
-    laid: &Laid,
-    source: usize,
-    parse_options: plinth_markdown::ParseOptions,
-) -> usize {
-    let source = source.min(rope.len_bytes());
-    let line = rope.byte_to_line(source);
-    let line_start = rope.line_to_byte(line);
-    let line_str = crate::line_text(rope, line);
-    let rel = (source - line_start).min(line_str.len());
-    trailing_target(&line_str, rel, parse_options, |at| {
-        laid.shows_source(line_start + at)
-    })
-    .map_or(source, |end| line_start + end)
-}
-
-/// 判断区间是否恰好只覆盖行尾省略的空白和折叠的闭合标记。
-pub fn is_folded_trailing_syntax_range(
-    rope: &Rope,
-    laid: &Laid,
-    from_byte: usize,
-    to_byte: usize,
-    parse_options: plinth_markdown::ParseOptions,
-) -> bool {
-    if from_byte >= to_byte || to_byte > rope.len_bytes() {
-        return false;
-    }
-    let line = rope.byte_to_line(from_byte);
-    if line != rope.byte_to_line(to_byte) {
-        return false;
-    }
-    let line_start = rope.line_to_byte(line);
-    let line_str = crate::line_text(rope, line);
-    let from_rel = (from_byte - line_start).min(line_str.len());
-    let to_rel = (to_byte - line_start).min(line_str.len());
-    trailing_target(&line_str, from_rel, parse_options, |at| {
-        laid.shows_source(line_start + at)
-    }) == Some(to_rel)
 }
 
 /// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。
@@ -1330,10 +1262,49 @@ pub struct DocumentSession<D> {
 /// 宿主可重放的会话输入。
 pub enum SessionInput<'a> {
     /// 对最新原文进行一次结算，变更范围表示整个用户操作。
+    ///
+    /// 下例在句首插入一个汉字。旧的字节范围仍可读取，已指向别的内容。
+    /// 要保留搜索高亮，请提供这次替换前后的范围，若命中词本身被修改还须重新搜索。
+    /// 该输入没有宿主修订号，不能把结果当作已校验的异步快照。
+    ///
+    /// ```rust
+    /// use plinth_render::Color;
+    /// use plinth_richtext::{
+    ///     ByteOffset, Decoration, DecorationId, DecorationLayer, DocumentSession,
+    ///     MarkStyle, SessionInput,
+    /// };
+    /// use ropey::Rope;
+    ///
+    /// let mut doc = Rope::from_str("春天 **读书**");
+    /// let mut session = DocumentSession::<u64>::default();
+    /// session.reset(Some(1));
+    /// session.dispatch(SessionInput::Settle { rope: &doc, edit: None });
+    ///
+    /// let start = doc.to_string().find("读书").unwrap();
+    /// let old = start..start + "读书".len();
+    /// assert_eq!(old, 9..15);
+    /// let id = DecorationId(1);
+    /// session.decorations.upsert(Decoration::mark(
+    ///     id, DecorationLayer::Search, ByteOffset::range(old.clone()),
+    ///     MarkStyle::Background(Color::hex(0xffe58f)),
+    /// ));
+    ///
+    /// doc.insert(0, "新");
+    /// session.dispatch(SessionInput::Settle {
+    ///     rope: &doc,
+    ///     edit: Some((ByteOffset::range(0..0), ByteOffset::range(0.."新".len()))),
+    /// });
+    /// let mark = session.decorations.get(id).unwrap();
+    /// let mapped = ByteOffset::raw_range(&mark.range);
+    /// assert_eq!(mapped, 12..18);
+    /// assert_eq!(doc.byte_slice(old), " **读");
+    /// assert_eq!(doc.byte_slice(mapped), "读书");
+    /// assert_eq!(session.checked_revision, None);
+    /// ```
     Settle {
         /// 原文的最新状态。
         rope: &'a Rope,
-        /// 前后 UTF-8 替换范围，缺少可靠映射时可省略。
+        /// 同一起点的前后 UTF-8 替换范围。省略时只校正装饰边界，不推断词的位置。
         edit: Option<(crate::ByteRange, crate::ByteRange)>,
     },
     /// 编辑器正文触发的会话取消。

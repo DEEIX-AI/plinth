@@ -3,8 +3,8 @@
 //! 纯状态与导航算法位于 `plinth_richtext::session`，本模块负责对接活动文档与滚动视图。
 
 use plinth_richtext::{
-    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
-    settle_caret_target, snap_folded_trailing_syntax, vertical_move_target,
+    horizontal_move_target, resolve_vertical_position, row_affinity, settle_caret_target,
+    vertical_move_target,
 };
 
 use crate::app::{App, ScrollTarget};
@@ -21,7 +21,7 @@ impl App {
         &mut self,
         old: Option<&super::laid::Laid>,
         source: usize,
-        live: Option<&super::laid::LiveKey>,
+        live: Option<&super::laid::LayoutLiveKey>,
         caret: usize,
     ) -> Option<(usize, f32)> {
         let source_changed = old.is_some_and(|laid| laid.source != source);
@@ -33,34 +33,32 @@ impl App {
             doc,
         );
         let old = old?;
-        if !allow {
+        // 未核对原文的帧可能省略整批空行。用它的高度做锚会把省略的
+        // 高度全部补到滚动位置上，即便光标本来就在屏幕内。
+        // 收起选区可能显露另一片原文，即使活动端的字节位置没变。
+        // 这次高度变化来自用户操作，不能当作前文重排来补偿。
+        if !allow || !old.has_source_rows() || (!source_changed && !old.matches_live(live)) {
             return None;
         }
-        let (_, y, h) = old.caret_point(caret)?;
-        if source_changed {
-            // A background parse can replace an approximate layout for the same
-            // edit. Anchor only its unchanged, visible caret; never chase one the
-            // user left offscreen by scrolling or moved since the last frame.
-            let scroll = self.preview.markdown.scroll();
-            if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
-                return None;
-            }
-        } else if old.live_revision() != live.map(|k| k.2)
-            || old.live_preedit() != live.map(|k| k.4.as_str())
-        {
+        // 折行处一个字节位置对应上下两行。总是比较同一侧，避免依赖
+        // 上一次按键之后是否已经把新归属画到了屏幕上。
+        let (_, y, h) =
+            old.caret_point_with_affinity(caret, self.live_upstream() == Some(caret))?;
+        // 只保持原先可见的光标。主动滚离后，同一版的布局变化也不能追回旧段落。
+        let scroll = self.preview.markdown.scroll();
+        if y + h <= scroll || y >= scroll + self.preview.markdown.area.h {
             return None;
         }
         Some((caret, old.content_y(y)))
     }
 
-    /// 重排后光标所在的那一行在屏幕上不动：光标换了叶子块时，上面的块从原文换回排版（或反过来），
-    /// 高度变了，内容整体上下错开；按光标的新旧高度之差滚动。
+    /// 光标未移动，前文重排时，按同一落点的新旧高度之差补偿滚动。
     pub(crate) fn keep_markdown_caret_still(
         &mut self,
         still: Option<(usize, f32)>,
         laid: &super::laid::Laid,
     ) {
-        if self.is_pane_gliding(ScrollTarget::Markdown) {
+        if !laid.has_source_rows() || self.is_pane_gliding(ScrollTarget::Markdown) {
             return;
         }
         let Some((source, before)) = still else {
@@ -171,6 +169,7 @@ impl App {
     /// ←→ 略过不显示的块标记和块间分隔行。普通文字和可编辑的空行交给编辑区处理。
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.session.live.set_line_end(false, 0, 0);
+        self.prepare_navigation_layout();
         if self.in_visible_prefix(right) {
             return false;
         }
@@ -254,48 +253,97 @@ impl App {
         ) else {
             return;
         };
-        if md.session.doc_id != Some(doc.id)
-            || (laid.source == md.session.parse_serial
-                && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision)))
-        {
+        if md.session.doc_id != Some(doc.id) {
             return;
         }
         let fonts = renderer.font_system();
+        if laid.source == md.session.parse_serial
+            && laid.has_source_rows() == md.is_checked(doc)
+            && (md.is_checked(doc) || laid.live_revision() == Some(doc.revision))
+        {
+            // 即使原文没变，上一键也可能跨到另一个叶子，改变语法显露和行高。
+            let leaf = self.live_layout_leaf();
+            let key = leaf
+                .as_ref()
+                .map(|l| l.key(self.preedit_at(crate::app::Focus::Editor)));
+            if laid.matches_live(key.as_ref()) {
+                self.follow_navigation_origin();
+                return;
+            }
+        }
         self.layout_markdown_for_navigation(&fonts);
+        self.follow_navigation_origin();
+    }
+
+    /// 撤销或退回前只补上尚未显示的那一笔跟随。普通连续输入不在这里排版。
+    pub(super) fn prepare_return_origin(&mut self) {
+        let md = &self.preview.markdown;
+        let Some(pending) = &md.preview_follow else {
+            return;
+        };
+        if !self.markdown_live()
+            || self.focus != crate::app::Focus::Editor
+            || self.markdown_typewriter()
+            || self.caret_in_source_drawer()
+            || !self.editor.active().is_some_and(|d| pending.matches(d))
+        {
+            return;
+        }
+        if self.editor.active().is_some_and(|doc| md.is_checked(doc)) {
+            self.prepare_navigation_layout();
+        }
+    }
+
+    /// 菜单、输入法与连续编辑也可能覆盖上一笔落点。只核对能在命令预算
+    /// 内取得的结构，不等待后台任务，不将未核对的估高写入滚动位置。
+    pub(in crate::app) fn prepare_previous_follow(&mut self) {
+        let md = &self.preview.markdown;
+        let Some(pending) = &md.preview_follow else {
+            return;
+        };
+        let Some(doc) = self.editor.active().filter(|d| pending.matches(d)) else {
+            return;
+        };
+        if !md.is_checked(doc) {
+            self.prepare_markdown_command();
+        }
+        self.prepare_return_origin();
+    }
+
+    /// 上一笔输入可能刚越过屏幕下沿，下一键已要求从那里往回走。先用经核对的
+    /// 导航排版完成上次跟随，随后只需判断新落点是否可见。不要把估高写进阅读进度。
+    fn follow_navigation_origin(&mut self) {
+        let md = &self.preview.markdown;
+        if md.suppress_caret_scroll_once
+            || self.markdown_typewriter()
+            || self.is_pane_gliding(ScrollTarget::Markdown)
+            || !self.editor.active().is_some_and(|doc| md.is_checked(doc))
+            || !md.session.layout.as_ref().is_some_and(|laid| {
+                laid.source == md.session.parse_serial && laid.has_source_rows() && !laid.pending()
+            })
+        {
+            return;
+        }
+        self.follow_live_caret(false);
     }
 
     /// 将光标移到所在显示行的开头或末尾（`end`），按住 ⇧ 时扩展选区。
-    pub(super) fn live_line_edge(&mut self, end: bool) -> bool {
-        if self.live_leaf().is_none_or(|l| !l.prose && !l.table) {
-            return false;
-        }
+    pub(super) fn live_line_edge(&mut self, edge: plinth_richtext::LineEdge) -> bool {
         self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
             return false;
         };
         let upstream = self.live_upstream() == Some(source);
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        let Some(rope) = doc.text().rope() else {
+        let Some(bridge) = self.live_source() else {
             return false;
         };
         let md = &self.preview.markdown;
         let Some(laid) = md.session.layout.as_ref() else {
             return false;
         };
-        let Some((pos, wrapped)) = line_edge_target(
-            rope,
-            laid,
-            md.area.y,
-            md.area.w,
-            md.scroll(),
-            source,
-            upstream,
-            end,
-            self.markdown_parse_options(),
-        ) else {
+        let Some((pos, wrapped)) = bridge.line_edge_target(laid, md.area.w, source, upstream, edge)
+        else {
             return false;
         };
         let Some(doc) = self.editor.active_mut() else {
@@ -341,6 +389,9 @@ impl App {
     /// 将光标向下（`down`）或向上移动一个显示行，或 `by` 逻辑像素；移出第一行、最后一行时
     /// 移到文档的开头、末尾。
     pub(super) fn live_vertical(&mut self, down: bool, by: Option<f32>) {
+        if by.is_none() && self.pointer.modifiers.is_empty() {
+            self.prepare_rule_navigation();
+        }
         self.prepare_navigation_layout();
         let extend = self.pointer.modifiers.shift_key();
         let Some(source) = self.live_caret_source() else {
@@ -385,7 +436,6 @@ impl App {
             .editor
             .active()
             .is_some_and(|doc| self.preview.markdown.is_checked(doc));
-        let parse_options = self.markdown_parse_options();
         let (pos, upstream) = {
             let Some(doc) = self.editor.active() else {
                 return;
@@ -396,7 +446,9 @@ impl App {
             let laid = self.preview.markdown.session.layout.as_ref();
             let moved = match (moved, laid) {
                 (Some((target_source, false)), Some(laid)) => Some((
-                    snap_folded_trailing_syntax(rope, laid, target_source, parse_options),
+                    self.live_source().map_or(target_source, |bridge| {
+                        bridge.snap_folded_trailing_syntax(laid, target_source)
+                    }),
                     false,
                 )),
                 (other, _) => other,
@@ -411,12 +463,23 @@ impl App {
                 body_start,
             )
         };
+        let rule = if by.is_none() && self.pointer.modifiers.is_empty() {
+            self.rule_move(pos, down)
+        } else {
+            None
+        };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = doc.selection.moved_to(pos, extend);
+        let (pos, upstream) = if let Some(selection) = rule {
+            doc.selection = selection;
+            (selection.head, false)
+        } else {
+            (pos, upstream)
+        };
         let (doc_id, revision) = (doc.id, doc.revision);
         self.preview.markdown.session.live.finish_vertical_move(
             Some(doc_id),
@@ -430,19 +493,9 @@ impl App {
         self.request_redraw();
     }
 
-    /// 可编辑的预览在本帧是否将光标所在的块显示为原文。
-    pub(crate) fn live_editing(&mut self) -> bool {
-        if !self.markdown_live() {
-            return false;
-        }
-        let (Some(source), Some(doc)) = (self.live_caret_source(), self.editor.active()) else {
-            return false;
-        };
-        self.preview
-            .markdown
-            .session
-            .live
-            .sync_editing(doc.id, source, doc.revision)
+    /// 根据已完成的操作决定标记显隐。读取或测量布局不能进入编辑态。
+    pub(crate) fn live_editing(&self) -> bool {
+        self.markdown_live() && self.live_caret_shown()
     }
 
     /// 可编辑的预览中是否显示文字光标。
@@ -464,11 +517,17 @@ impl App {
     }
 
     /// 光标未动的事务只更新跟随记录，避免新版本触发滚动或唤醒阅读中的光标。
-    pub(in crate::app) fn sync_unchanged_markdown_caret(&mut self, previous: u64) {
+    pub(super) fn sync_unchanged_markdown_caret(&mut self, previous: u64) {
         let (Some(doc), Some(source)) = (self.editor.active(), self.live_caret_source()) else {
             return;
         };
         let md = &mut self.preview.markdown;
+        md.editing.revisit.keep_selection(doc, previous);
+        if let Some((id, rev, _)) = &mut md.editing.typed_rule
+            && (*id, *rev) == (doc.id, previous)
+        {
+            *rev = doc.revision;
+        }
         let live = &mut md.session.live;
         if live.is_virtual_tail(doc.id, previous) {
             live.enter_virtual_tail(doc.id, doc.revision);
@@ -481,6 +540,24 @@ impl App {
         live.advance_followed(Some((doc.id, source, doc.revision)));
     }
 
+    /// 跟随正在编辑的对象。返回相对预览顶部（含上留白）的纵坐标和高度。
+    fn follow_bounds(&self, laid: &super::laid::Laid, source: usize) -> Option<(f32, f32)> {
+        if self.virtual_tail_active() {
+            let (_, y, h) = Self::virtual_tail_caret_point(laid);
+            return Some((y, h));
+        }
+        if self.preedit_at(crate::app::Focus::Editor).is_empty()
+            && let Some(center) = self.selected_rule_y(laid)
+        {
+            // 导航可能为找邻行临时量出原文。仍跟随高亮，与可见帧一致。
+            let h = laid.body_line_height();
+            return Some((center - h * 0.5, h));
+        }
+        let (_, y, h) =
+            laid.caret_point_with_affinity(source, self.live_upstream() == Some(source))?;
+        Some((y, h))
+    }
+
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
     /// 一行的距离；光标未移动、仅滚动时不处理。
     pub(crate) fn follow_live_caret(&mut self, drawer_changed: bool) {
@@ -491,7 +568,13 @@ impl App {
         let current = source
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
-        let moved = self.preview.markdown.session.live.advance_followed(current);
+        let md = &mut self.preview.markdown;
+        let pending = md
+            .preview_follow
+            .take()
+            .filter(|p| source.is_some() && self.editor.active().is_some_and(|doc| p.matches(doc)));
+        let moved = md.session.live.advance_followed(current)
+            || pending.as_ref().is_some_and(|p| p.provisional.is_some());
         let below = self.editing_below_preview();
         // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
         if (drawer_changed && !below) || (!drawer_changed && !moved) {
@@ -505,25 +588,42 @@ impl App {
         if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
-        let virtual_tail = self.virtual_tail_active();
-        let upstream = self.live_upstream() == Some(source);
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
-        let Some((_, y, h)) = (if virtual_tail {
-            Some(Self::virtual_tail_caret_point(laid))
-        } else {
-            laid.caret_point_with_affinity(source, upstream)
-        }) else {
+        let from = pending.map_or_else(|| super::FollowFrom::input(self.scroll.keyed), |p| p.from);
+        let keyed = from != super::FollowFrom::Other && !below;
+        let action = self.follow_bounds(laid, source).and_then(|(y, h)| {
+            plinth_richtext::follow_caret_scroll(
+                y,
+                h,
+                self.preview.markdown.scroll(),
+                self.preview.markdown.area.h,
+                self.markdown_typewriter(),
+                keyed,
+            )
+        });
+        if !laid.has_source_rows() || laid.pending() {
+            // 估高时可能找不到刚刚出现的选区末端。即使暂时没有文字光标或
+            // 无需滚动，也要等本次排版完成后再跟随一次，不写入阅读进度。
+            let md = &mut self.preview.markdown;
+            let offset = match action {
+                Some(
+                    plinth_richtext::ScrollFollow::Glide(to)
+                    | plinth_richtext::ScrollFollow::Jump(to),
+                ) => to,
+                None => md.scroll(),
+            };
+            md.preview_follow = Some(super::PreviewFollow {
+                document: doc.id,
+                revision: doc.revision,
+                head: plinth_richtext::CharOffset(doc.selection.head),
+                from,
+                provisional: Some(offset.clamp(0.0, md.max_scroll())),
+            });
             return;
-        };
-        let keyed = self.scroll.keyed && !below;
-        let typewriter = self.markdown_typewriter();
-        let md = &mut self.preview.markdown;
-        let (scroll, view) = (md.scroll(), md.area.h);
-        let Some(action) =
-            plinth_richtext::follow_caret_scroll(y, h, scroll, view, typewriter, keyed)
-        else {
+        }
+        let Some(action) = action else {
             return;
         };
         match action {

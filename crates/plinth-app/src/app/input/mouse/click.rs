@@ -24,7 +24,10 @@ impl App {
             None
         };
         self.motion.caret_glide = None;
+        let observation = self.trace_click(button, native_click_count);
         self.dispatch_mouse_down(button, native_click_count);
+        self.discard_displaced_composition();
+        self.trace_result(observation);
         // 关闭标签或取消置顶在松开时执行，按下与松开之间仍要跟随同一文档。
         if self.pointer.close_pressed.is_none()
             && !matches!(

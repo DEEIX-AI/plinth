@@ -19,16 +19,48 @@ pub fn is_markdown(path: &Path) -> bool {
     })
 }
 
+/// 叶子承载的内容。一个引用或列表内可以同时有正文、代码和分隔线。
+/// 只描述这次解析的结果，不记录用户是手写、粘贴还是重新进入。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeafKind {
+    /// 段落、标题和空列表项。
+    Prose,
+    /// 缩进或围栏代码。
+    Code,
+    /// 块级公式。
+    Math,
+    /// 分隔线。
+    Rule,
+    /// 表格。
+    Table,
+    /// 原生 HTML 块。
+    Html,
+}
+
+impl LeafKind {
+    /// 正文允许结构化回车和列表续写。
+    pub fn is_prose(self) -> bool {
+        self == Self::Prose
+    }
+
+    /// 表格按单元格处理光标与选择。
+    pub fn is_table(self) -> bool {
+        self == Self::Table
+    }
+
+    /// 正文和单元格按文字位置排版，其余按整块或块边缘排版。
+    pub fn uses_text_position(self) -> bool {
+        matches!(self, Self::Prose | Self::Table)
+    }
+}
+
 /// 一个叶子块（见 [`Markdown::leaves`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeafRange {
     /// 在原文中的字节范围。
     pub range: Range<usize>,
-    /// 是否为正文（段落、标题）：正文中回车另起一段、列表续一项；代码块、公式、表格、HTML 块中
-    /// 回车只是换行。
-    pub prose: bool,
-    /// 是否为表格：可编辑的预览中按单元格编辑。
-    pub table: bool,
+    /// 叶子在所属容器内的语法类型。
+    pub kind: LeafKind,
 }
 
 fn collect_inline_links<'a>(
@@ -202,15 +234,43 @@ pub struct Markdown {
     pub parse_options: crate::ParseOptions,
     /// 当前编辑位置有临时拆分的块。下一次解析不能直接复用旧窗口之外的结构。
     pub has_transient_blocks: bool,
+    /// HTML 样式、锚点或图片在顶层块之间传递，需要保留完整上下文。
+    pub(crate) has_cross_block_html: bool,
     /// 原文是否包含非脚注的链接引用定义（`[id]: url`），用于决定是否可安全局部增量重解析。
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。
     pub link_def_ranges: Vec<Range<usize>>,
+    /// 定义表与引用展开的保守上界。无定义或超出缓存预算时不建索引。
+    pub(crate) reference_index: Option<crate::references::Index>,
     /// 原文是否包含已展开的 `[TOC]` 目录块，标题变化时需整篇重解析以刷新目录。
     pub has_toc: bool,
+    /// 每行第一个双美元号的原文字节位置。未闭合的标记也会影响实时编辑。
+    pub(crate) double_dollars: Vec<usize>,
+}
+
+// 只用于排除肯定没有公式围栏的前缀。一个超长的美元符号串只占一个位置。
+pub(crate) fn double_dollars(source: &str) -> Vec<usize> {
+    let mut positions = Vec::new();
+    let mut start = 0;
+    while let Some(next) = memchr::memmem::find(&source.as_bytes()[start..], b"$$") {
+        let at = start + next;
+        positions.push(at);
+        let Some(end) = memchr::memchr2(b'\r', b'\n', &source.as_bytes()[at..]) else {
+            break;
+        };
+        start = at + end + 1;
+    }
+    positions
 }
 
 impl Markdown {
+    /// 编辑前缀内是否出现过 `$$`。候选可能在行内或代码里，命中时仍由原文判断。
+    pub fn may_have_math_fence_before(&self, end: usize) -> bool {
+        self.double_dollars
+            .first()
+            .is_some_and(|start| *start < end)
+    }
+
     /// A single separator that only occupies block spacing in the editable view.
     pub fn collapsed_separator_before(&self, block: usize) -> Option<Range<usize>> {
         self.blocks.get(block.checked_sub(1)?)?;
@@ -438,13 +498,14 @@ pub struct ListItemMeta {
     pub range: Range<usize>,
     /// 项原文的哈希，包含列表标记和内部换行。
     pub hash: u64,
-    pub(super) plain_line: bool,
+    /// 单行普通项的正文相对于标记的字节偏移。显示额外空格时，排版叶子可以早于正文。
+    pub(super) plain_content_start: Option<u8>,
 }
 
 impl ListItemMeta {
     /// 此项只有一行普通文本，其原文哈希足以标识排版内容。
     pub fn is_plain_line(&self) -> bool {
-        self.plain_line
+        self.plain_content_start.is_some()
     }
 }
 

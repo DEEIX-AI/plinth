@@ -548,6 +548,7 @@ impl App {
 
     /// 勾选只替换标记中的一个字符。事务的前后选区都属于用户，不能让撤销选中标记。
     fn apply_task_changes(&mut self, changes: Vec<Change>) {
+        let before = self.before_markdown_in_place(None);
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
@@ -559,12 +560,11 @@ impl App {
             return;
         }
         let selection = doc.selection;
-        let revision = doc.revision;
         let mut edit = Transaction::new(changes, selection, selection, EditKind::InPlace);
         edit.extra_before = doc.extra_selections().to_vec();
         edit.extra_after.clone_from(&edit.extra_before);
         doc.apply(edit);
-        self.sync_unchanged_markdown_caret(revision);
+        self.after_markdown_commit(before);
         self.request_redraw();
     }
 

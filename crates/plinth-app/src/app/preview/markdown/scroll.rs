@@ -68,6 +68,9 @@ impl MarkdownPreview {
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。
     pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<VisualOffset> {
+        if let Some(hits) = self.presented.as_ref().and_then(|f| f.saved.as_deref()) {
+            return hits.offset_at(x, y);
+        }
         self.session.layout.as_ref()?.offset_at(
             self.drawn.clip().y,
             self.drawn.visual_offset(),
@@ -78,6 +81,9 @@ impl MarkdownPreview {
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。
     pub(crate) fn source_at(&self, x: f32, y: f32) -> Option<usize> {
+        if let Some(hits) = self.presented.as_ref().and_then(|f| f.saved.as_deref()) {
+            return hits.source_at(x, y);
+        }
         self.session.layout.as_ref()?.source_at(
             self.drawn.clip().y,
             self.drawn.visual_offset(),
@@ -88,6 +94,7 @@ impl MarkdownPreview {
 
     /// 把窗口坐标 `(x, y)` 处可横向滚动的表格横向滚动 `dx`，返回是否滚动了。
     pub(crate) fn scroll_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
+        self.preserve_source_frame();
         let (area_y, scroll) = (self.drawn.clip().y, self.drawn.visual_offset());
         let Some(key) = self
             .session
@@ -274,11 +281,13 @@ impl App {
             .rope()
             .map(|r| r.char_to_byte(end.min(r.len_chars())));
 
+        let before = self.markdown_point();
         self.track_navigation();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = plinth_core::Selection::new(start, end);
             doc.goal_cell = None;
         }
+        self.finish_document_navigation(before);
         let was_live_editing = self.live_editing();
         self.preview.markdown.session.live.leave_mode();
         let _ = self
@@ -340,6 +349,7 @@ impl App {
         };
         let max = bar.content - bar.track.w;
         let to = crate::layout::scroll_for_thumb(bar.track.x, bar.track.w, thumb.w, x, grab, max);
+        self.preview.markdown.preserve_source_frame();
         if let Some(laid) = self.preview.markdown.session.layout.as_mut() {
             laid.set_hscroll(bar.key, to.clamp(0.0, max));
             self.preview.markdown.link_hover = None;
@@ -398,6 +408,43 @@ impl App {
             ScrollTarget::Markdown,
             top - self.preview.markdown.area.h / 3.0,
         );
+    }
+
+    /// 先跟随编辑光标，再处理明确的阅读跳转，最后固定绘制与命中共用的视口。
+    pub(crate) fn position_markdown_frame(
+        &mut self,
+        laid: super::laid::Laid,
+        still: Option<(usize, f32)>,
+        split: bool,
+    ) -> super::laid::Laid {
+        let suppress_scroll = std::mem::take(&mut self.preview.markdown.suppress_caret_scroll_once);
+        if !suppress_scroll {
+            self.keep_markdown_caret_still(still, &laid);
+        }
+        self.preview.markdown.session.mount_view(laid);
+        self.follow_live_caret(suppress_scroll);
+        // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
+        if split {
+            self.sync_markdown_scroll();
+        } else {
+            self.align_markdown_once();
+        }
+        self.scroll_to_pending_anchor();
+        self.scroll_to_pending_source_jump();
+        self.hold_book_place();
+        // `layout` 刚在上面放进去，取出时一定存在。
+        let laid = self
+            .preview
+            .markdown
+            .session
+            .unmount_view()
+            .expect("刚放进去");
+
+        // 临时帧可以裁到可见范围，但不能用尚未计入空行的高度截短阅读位置。
+        self.prepare_markdown_viewport(
+            laid.pending() || (self.markdown_live() && !laid.has_source_rows()),
+        );
+        laid
     }
 
     /// 固定本帧的绘制与命中坐标。补排或跳转尚未完成时保留逻辑目标。
@@ -473,6 +520,18 @@ impl App {
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         let before = self.preview.markdown.scroll();
+        // 用户在提交到首帧之间滚开时，也要消费这一笔移动。只清掉临时偏移的话，
+        // 下一帧仍会把刚才的输入当成新落点，抢回阅读位置。
+        if let Some(pending) = self.preview.markdown.preview_follow.as_ref()
+            && let Some(doc) = self.editor.active().filter(|doc| pending.matches(doc))
+            && let Some(source) = self.live_caret_source()
+        {
+            self.preview.markdown.session.live.advance_followed(Some((
+                doc.id,
+                source,
+                doc.revision,
+            )));
+        }
         self.preview.markdown.scroll_to(y);
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
             self.preview.markdown.code_hover = None;
@@ -568,10 +627,14 @@ impl App {
     pub(in crate::app) fn leave_markdown_mode(&mut self, mode: PreviewMode) -> Option<f32> {
         let doc = self.editor.active()?;
         let old = doc.preview_mode();
-        self.preview.markdown.session.live.leave_doc_mode(doc.id);
         if old == mode || doc.preview_kind() != Some(PreviewKind::Markdown) {
             return None;
         }
+        self.preview.markdown.session.live.leave_doc_mode(doc.id);
+        self.preview.markdown.editing.leave();
+        self.cancel_document_composition();
+        let doc = self.editor.active_mut()?;
+        doc.history.seal();
         if mode == PreviewMode::Preview {
             self.preview.markdown.align = Some(doc.id);
             return None;

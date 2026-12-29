@@ -89,7 +89,7 @@ pub fn plan_table_step_from(
     step: TableStep,
     missing_col: Option<usize>,
 ) -> Option<TableStepPlan> {
-    if !leaf.table || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
+    if !leaf.kind.is_table() || !(leaf.leaf.start..=leaf.leaf.end).contains(&caret_byte) {
         return None;
     }
     let table = rope.get_byte_slice(leaf.leaf.clone())?;
@@ -154,7 +154,7 @@ impl MissingCell {
         self.insert_at(rope, text, text.len())
     }
 
-    /// Materialize the cell with a caret inside the supplied text (UTF-8 byte offset).
+    /// 输入时才补齐缺格。模板光标只计算到指定位置，避开补齐的末尾分隔符。
     pub fn insert_at(self, rope: &Rope, text: &str, cursor_byte: usize) -> EditPlan {
         let at = rope.byte_to_char(self.anchor);
         let mut insert = self.padding;

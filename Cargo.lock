@@ -2472,6 +2472,7 @@ dependencies = [
  "proptest",
  "pulldown-cmark",
  "serde_yaml",
+ "unicase",
 ]
 
 [[package]]

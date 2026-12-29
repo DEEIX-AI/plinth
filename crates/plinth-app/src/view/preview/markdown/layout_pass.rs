@@ -18,6 +18,7 @@ const TALL_MIN: f32 = 320.0;
 
 pub(super) struct LayoutOutcome {
     pub(super) laid: Laid,
+    pub(super) reveal: Option<usize>,
     pub(super) still: Option<(usize, f32)>,
     pub(super) before: Option<(Before, bool)>,
     pub(super) key: Key,
@@ -166,17 +167,41 @@ fn request_wanted_images(app: &mut App, wanted_images: Vec<(PathBuf, String)>) {
     }
 }
 
-/// 组字只覆盖同一正文叶子或单元格内的选区。确认前保留文档的选区方向和历史。
-fn preedit_selection(app: &App, leaf: &LiveLeaf, block_selected: bool) -> Option<(usize, usize)> {
-    let (from, to) = super::active_live_selection(app, block_selected)?;
+/// 组字只替换本帧的显示范围，保留原文选区和撤销记录。
+fn layout_leaf(app: &App, block_selected: bool) -> Option<LiveLeaf> {
+    if block_selected {
+        return None;
+    }
+    let mut leaf = app.live_layout_leaf()?;
+    if !app.preedit_at(Focus::Editor).is_empty()
+        && let Some((from, to)) = preedit_selection(app, &leaf)
+    {
+        leaf.at = from;
+        leaf.preedit_end = Some(to);
+    }
+    Some(leaf)
+}
+
+/// 正文、单元格或整条分隔线上的组字只替换显示。确认前保留文档的选区方向和历史。
+fn preedit_selection(app: &App, leaf: &LiveLeaf) -> Option<(usize, usize)> {
+    let (from, to) = super::active_live_selection(app)?;
+    // 只有经导航或点击选中的对象才会整行替换。顶层分隔线前的缩进
+    // 属于原文选择，但解析器将它留在叶子外，排版时从首个符号开始。
+    if leaf.kind == plinth_richtext::LeafKind::Rule
+        && app.selected_rule() == Some(from..to)
+        && (from..to).contains(&leaf.leaf.start)
+        && to <= leaf.leaf.end
+    {
+        return Some((leaf.leaf.start, to));
+    }
     if from < leaf.leaf.start || to > leaf.leaf.end {
         return None;
     }
-    let replaceable = if leaf.table {
+    let replaceable = if leaf.kind.is_table() {
         let doc = app.editor.active()?;
         plinth_richtext::commands::selection_in_table_cell(doc.text().rope()?, leaf, doc.selection)
     } else {
-        leaf.prose
+        leaf.kind.is_prose()
     };
     replaceable.then_some((from, to))
 }
@@ -200,14 +225,7 @@ pub(super) fn resolve_layout(
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
     let source = app.preview.markdown.session.parse_serial;
-    let mut live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
-    if !app.preedit_at(Focus::Editor).is_empty()
-        && let Some(leaf) = live.as_mut()
-        && let Some((from, to)) = preedit_selection(app, leaf, block_selected)
-    {
-        leaf.at = from;
-        leaf.preedit_end = Some(to);
-    }
+    let live = layout_leaf(app, block_selected);
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let active_doc_path = app.editor.active().and_then(|d| d.path.clone());
@@ -468,8 +486,13 @@ pub(super) fn resolve_layout(
     if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled, old_toggle, prev_scroll) {
         (still, before) = (None, None);
     }
+    let reveal = live
+        .as_ref()
+        .filter(|l| laid.live_revision() == Some(l.revision))
+        .map(|l| l.at);
     Some(LayoutOutcome {
         laid,
+        reveal,
         still,
         before,
         key,
@@ -600,6 +623,7 @@ fn compute_height_with_overscroll(app: &App, laid: &Laid, area_h: f32, pad: f32)
 #[derive(Clone, Copy)]
 struct FrameMatch<'a> {
     key: Key,
+    source_rows: bool,
     source: usize,
     live_key: Option<&'a plinth_richtext::LayoutLiveKey>,
     widgets_hash: u64,
@@ -608,27 +632,29 @@ struct FrameMatch<'a> {
 }
 
 fn laid_matches_frame(laid: &Laid, m: FrameMatch<'_>, near: &Near, area_h: f32) -> bool {
-    laid.matches_frame(
-        m.key,
-        m.source,
-        m.live_key,
-        m.widgets_hash,
-        m.table_widths_rev,
-        m.hidden_blocks_rev,
-        near,
-        area_h,
-    )
+    laid.has_source_rows() == m.source_rows
+        && laid.matches_frame(
+            m.key,
+            m.source,
+            m.live_key,
+            m.widgets_hash,
+            m.table_widths_rev,
+            m.hidden_blocks_rev,
+            near,
+            area_h,
+        )
 }
 
 fn laid_can_resume(laid: &Laid, m: FrameMatch<'_>) -> bool {
-    laid.can_resume(
-        m.key,
-        m.source,
-        m.live_key,
-        m.widgets_hash,
-        m.table_widths_rev,
-        m.hidden_blocks_rev,
-    )
+    laid.has_source_rows() == m.source_rows
+        && laid.can_resume(
+            m.key,
+            m.source,
+            m.live_key,
+            m.widgets_hash,
+            m.table_widths_rev,
+            m.hidden_blocks_rev,
+        )
 }
 
 fn markdown_properties_panel(
@@ -673,6 +699,11 @@ fn build_frame_match<'a>(
 ) -> FrameMatch<'a> {
     FrameMatch {
         key,
+        source_rows: app.markdown_live()
+            && app
+                .editor
+                .active()
+                .is_some_and(|doc| app.preview.markdown.is_checked(doc)),
         source,
         live_key,
         widgets_hash: app

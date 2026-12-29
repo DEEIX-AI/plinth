@@ -65,7 +65,7 @@ fn renumber_from<S: AsRef<str>>(
                     .marker
                     .as_ref()
                     .and_then(Marker::number)
-                    .is_some_and(|n| n + 1 == number)
+                    .is_some_and(|n| crate::list_syntax::next_marker(n) == number)
             {
                 &original[old.quote.len()..]
             } else {
@@ -108,7 +108,7 @@ fn renumber_from<S: AsRef<str>>(
                     }
                 } else if blank
                     || !prefix.quote.is_empty()
-                    || super::parse_fence_line(body).is_some()
+                    || crate::list_syntax::ListFence::open(body).is_some()
                 {
                     break;
                 }

@@ -158,6 +158,30 @@ settings-markdown-layout-guides-desc = Replaces the performance panel. Hover or 
     [macos] Option
    *[other] Alt
 } to inspect spacing, padding and baselines.
+settings-markdown-input-trace = Markdown input trace
+settings-markdown-input-trace-desc = Show the last four actions and their results at the bottom right. Excludes text and clipboard content. Clears on document switch.
+markdown-trace-recent = Recent input
+markdown-trace-source = Text
+markdown-trace-parser = Parse
+markdown-trace-type = Type
+markdown-trace-command = Shortcut
+markdown-trace-click = Click
+markdown-trace-double = Double click
+markdown-trace-triple = Multi-click
+markdown-trace-compose = Compose
+markdown-trace-clear = End preedit
+markdown-trace-commit = Commit
+markdown-trace-changed = Edited
+markdown-trace-line = Left line
+markdown-trace-position = Moved
+markdown-trace-no-change = Unchanged
+markdown-trace-heading = Draft heading
+markdown-trace-rule = Rule selected
+markdown-trace-writing = Possible rule
+markdown-trace-task = Task pending
+markdown-trace-span = Selection
+markdown-trace-caret = Caret
+markdown-trace-tail = End row
 markdown-guide-detail = Details
 markdown-guide-list-gap = List gap
 markdown-guide-line = Line height

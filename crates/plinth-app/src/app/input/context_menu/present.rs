@@ -82,6 +82,26 @@ impl App {
         }
     }
 
+    pub(in crate::app::input) fn keyboard_editor_menu(&mut self) -> Option<MenuTarget> {
+        let doc = self.editor.active()?;
+        if doc.diff.is_some() {
+            return Some(MenuTarget::Diff(doc.id, true));
+        }
+        if doc.preview_kind() == Some(PreviewKind::Markdown)
+            && doc.preview_mode() == PreviewMode::Preview
+        {
+            // 键盘沿用当前选区，不应再提供上次右击的链接、图片或拼写操作。
+            self.clear_markdown_menu_hit();
+            return self.markdown_selection_menu();
+        }
+        Some(MenuTarget::Editor(doc.id))
+    }
+
+    fn markdown_selection_menu(&self) -> Option<MenuTarget> {
+        let target = self.markdown_menu_target()?;
+        Some(MenuTarget::Markdown(Box::new(target)))
+    }
+
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
@@ -213,7 +233,17 @@ impl App {
         } else if self.property_context_menu_at(x, y) {
             return;
         } else if self.markdown_context_target(x, y) {
-            MenuTarget::Markdown
+            let Some(target) = self.markdown_selection_menu() else {
+                return;
+            };
+            target
+        } else if self
+            .markdown_shown_area()
+            .is_some_and(|area| area.contains(x, y))
+        {
+            // 旧帧中已失效的位置不能交给源码编辑区重新命中。
+            self.request_redraw();
+            return;
         } else if !cfg!(target_arch = "wasm32")
             && self
                 .shown_picture()
@@ -308,7 +338,10 @@ impl App {
     /// 右键点在 YAML 属性行或嵌套节点上时直接打开属性类型/操作菜单。
     fn property_context_menu_at(&mut self, x: f32, y: f32) -> bool {
         use plinth_richtext::overlay::PropertyControl;
-        if !self.note_properties_available() || !self.preview.markdown.area.contains(x, y) {
+        if !self.note_properties_available()
+            || !self.markdown_hits_current()
+            || !self.preview.markdown.area.contains(x, y)
+        {
             return false;
         }
         let target =
@@ -722,7 +755,7 @@ impl App {
                     entries
                 }
             }
-            MenuTarget::Markdown => self.build_markdown_menu_entries(),
+            MenuTarget::Markdown(_) => self.build_markdown_menu_entries(),
             MenuTarget::TableHandle {
                 version,
                 block,
@@ -907,7 +940,7 @@ impl App {
             MenuTarget::Tree(_) => Context::Tree,
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
-            | MenuTarget::Markdown
+            | MenuTarget::Markdown(_)
             | MenuTarget::DocumentMore
             | MenuTarget::TableHandle { .. }
             | MenuTarget::CalloutKind { .. } => Context::Editor,

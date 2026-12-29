@@ -172,6 +172,7 @@ impl App {
         if self.markdown_hide_syntax() {
             self.close_source_drawer();
         }
+        self.cancel_popover_composition();
         self.preview.markdown.seamless.clear();
         self.preview.markdown.link_hover = None;
         self.preview.markdown.link_popover = None;
@@ -197,6 +198,7 @@ impl App {
     pub(in crate::app) fn close_seamless_popovers(&mut self) {
         let had = self.has_seamless_popover() || self.preview.markdown.link_hover.is_some();
         if had {
+            self.cancel_popover_composition();
             self.preview.markdown.link_hover = None;
             self.preview.markdown.link_popover = None;
             self.preview.markdown.math_popover = None;
@@ -276,7 +278,7 @@ impl App {
         let opts = self.markdown_parse_options();
         self.preview.markdown.set_parse_options(opts);
         if let Some(byte) = source_byte
-            && let Some(leaf) = self.live_leaf_at(byte).filter(|l| l.prose)
+            && let Some(leaf) = self.live_leaf_at(byte).filter(|l| l.kind.is_prose())
             && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
         {
             let end = leaf.leaf.end.min(rope.len_bytes());
@@ -588,7 +590,7 @@ impl App {
         let from_byte = rope.char_to_byte(sel.from());
         let to_byte = rope.char_to_byte(sel.to());
 
-        if let Some(leaf) = leaf.as_ref().filter(|l| l.prose) {
+        if let Some(leaf) = leaf.as_ref().filter(|l| l.kind.is_prose()) {
             let end = leaf.leaf.end.min(rope.len_bytes());
             let start = leaf.leaf.start.min(end);
             if from_byte >= start && to_byte <= end {
@@ -689,7 +691,7 @@ impl App {
             self.close_seamless_popovers();
             return;
         };
-        let Some(leaf) = leaf.filter(|l| l.prose) else {
+        let Some(leaf) = leaf.filter(|l| l.kind.is_prose()) else {
             self.close_seamless_popovers();
             return;
         };
@@ -851,6 +853,8 @@ impl App {
 
     /// 浮层或链接悬停条打开时处理鼠标左键按下：卡片内处理输入框聚焦与按钮点击，卡片外自动关闭并放行下层点击。
     pub(in crate::app) fn seamless_popover_mouse_down(&mut self, x: f32, y: f32) -> bool {
+        // 浮层内重新定位、确认、关闭，或点到正文。旧预编辑不能跟随本次点击。
+        self.cancel_popover_composition();
         if let Some(mut pop) = self.preview.markdown.link_popover.take() {
             if pop.card.contains(x, y) {
                 if let Some(&(_, action)) = pop.buttons.iter().find(|(r, _)| r.contains(x, y)) {

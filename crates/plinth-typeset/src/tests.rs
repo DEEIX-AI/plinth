@@ -835,6 +835,42 @@ fn mermaid_preview_matrix_renders_all_examples() {
 }
 
 #[test]
+fn markdown_interaction_diagrams_render_at_two_widths() {
+    use plinth_markdown::mermaid::{self, Diagram};
+    let source = include_str!("../../../docs/zh-CN/markdown-interactions.md").replace("\r\n", "\n");
+    let mut count = 0;
+    for block in source.split("```mermaid\n").skip(1) {
+        let body = block.split_once("```").unwrap().0;
+        let Some(Diagram::Flow(flow)) = mermaid::parse(body) else {
+            panic!("Unrecognized interaction diagram\n{body}");
+        };
+        assert_eq!(flow.edges.len(), body.matches("-->").count(), "{body}");
+        assert!(flow.nodes.len() >= 2 && !flow.edges.is_empty(), "{body}");
+        for width in [420., 720.] {
+            let laid = lay(&format!("```mermaid\n{body}```\n"), width);
+            let (out, h) = &laid[0];
+            assert!(h.is_finite() && *h > 0., "{body}");
+            assert!(
+                out.source_targets
+                    .iter()
+                    .any(|t| t.kind == SourceBlockKind::Mermaid),
+                "{body}"
+            );
+            let labels: String = text_rects(&out.items).iter().map(|(s, _)| *s).collect();
+            for node in &flow.nodes {
+                assert!(
+                    labels.contains(&node.label),
+                    "missing {} at {width} in {body}\n{labels}",
+                    node.label
+                );
+            }
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+}
+
+#[test]
 fn mermaid_edges_to_subgraphs_never_produce_duplicate_nodes() {
     let source = "```mermaid\nflowchart LR\nStart --> Cache\nsubgraph Cache[缓存]\ndirection TB\nA --> B\nend\nB --> End\n```\n";
     let laid = lay(source, 800.);
@@ -1042,7 +1078,7 @@ fn unsupported_mermaid_preserves_the_editable_and_copyable_source() {
     ] {
         let source = format!("```mermaid\n{code}\n```");
         let parsed = plinth_markdown::parse(&source);
-        let leaf = parsed.leaves.iter().find(|l| !l.prose).unwrap();
+        let leaf = parsed.leaves.iter().find(|l| !l.kind.is_prose()).unwrap();
         let raw = Raw::new(
             source.clone().into(),
             leaf.range.clone(),
@@ -3331,5 +3367,79 @@ fn mixed_script_gap_is_smaller_than_a_space_and_disappears_at_wrap() {
         let (wrapped, _, rows) = first_row("中A", han + 0.1);
         assert_eq!(rows, 2);
         assert!((wrapped - han).abs() < 0.01);
+    });
+}
+
+#[test]
+fn leading_quote_blanks_are_not_counted_again_as_trailing_rows() {
+    for eol in ["\n", "\r\n"] {
+        for prefix in [">", "> ", "> > "] {
+            let start = 2 + eol.len();
+            let text = format!("> {eol}{prefix}{eol}> 正文");
+            let caret = start + prefix.len();
+            for hide in [false, true] {
+                let raw = Raw::new(
+                    text.as_str().into(),
+                    0..text.len(),
+                    text.len(),
+                    caret,
+                    true,
+                    None,
+                )
+                .with_hide_syntax(hide);
+                let shown = raw::reveal(&raw);
+                assert_eq!(shown.leading_blanks, [0, start]);
+                assert_eq!(shown.trailing, None);
+                let [Block::Paragraph(line)] = shown.blocks.as_slice() else {
+                    panic!("missing quote body for {text:?}");
+                };
+                assert!(line.text.ends_with("正文"));
+                assert_eq!(
+                    line.char_source_of(line.text.find('正').unwrap()),
+                    text.find('正')
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn reusing_a_paragraph_distinguishes_composition_from_identical_literal_text() {
+    let draft = plinth_markdown::reveal::draft_heading(
+        "# 标题测~~rust",
+        Some("# 标题测".len()),
+        Some("z"),
+        Default::default(),
+    )
+    .unwrap();
+    let committed = plinth_markdown::reveal::draft_heading(
+        "# 标题测z~~rust",
+        Some("# 标题测z".len()),
+        None,
+        Default::default(),
+    )
+    .unwrap();
+    let rule = plinth_markdown::reveal::reveal("", Some(0), Some("zhong"), false);
+    let plain = plinth_markdown::reveal::reveal("zhong", Some(5), None, false);
+    draw_typeset(&(), 0., &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for (marked, literal, shown) in [
+            (&draft, &committed, "# 标题测z~~rust"),
+            (&rule, &plain, "zhong"),
+        ] {
+            for preedit in [true, false, true, true, false] {
+                let block = if preedit { marked } else { literal };
+                let laid = cx.layout_block(block, 600., env, None);
+                assert_eq!(laid.text().trim_end(), shown);
+                let visible = laid.items().iter().any(
+                    |item| matches!(item, Item::Text { span: Some(span), .. } if span.preedit),
+                );
+                assert_eq!(visible, preedit, "{shown}");
+                assert_eq!(
+                    laid.has_preedit(),
+                    visible,
+                    "{shown} 的组字标记必须跟随字形"
+                );
+            }
+        }
     });
 }

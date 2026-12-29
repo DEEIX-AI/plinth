@@ -262,20 +262,52 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn clear_markdown_menu_hit(&mut self) {
+        let md = &mut self.preview.markdown;
+        md.menu_link = None;
+        md.menu_picture = None;
+        md.menu_image = None;
+        md.menu_spell = None;
+    }
+
     /// 处理预览上不在链接上的右键点击，返回是否点在预览上。
     ///
     /// 预览获得焦点，点击位置在选区外时取消选区。可编辑的预览中改为将文档的光标移到该处
     /// （点在文档的选区内时不移动）。
     pub(in crate::app) fn markdown_context_target(&mut self, x: f32, y: f32) -> bool {
-        let pictures = &self.hits.markdown_pictures;
-        let picture = (pictures.iter().rev()).find(|(r, _)| r.contains(x, y));
+        self.clear_markdown_menu_hit();
+        let md = &mut self.preview.markdown;
+        if !md.area.contains(x, y) {
+            return false;
+        }
+        let live = self.markdown_live();
+        let current = self.markdown_hits_current();
+        let picture = self
+            .hits
+            .markdown_pictures
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y));
+        let link = self.markdown_link_at(x, y);
+        // 链接文字即使没动，目标地址也可能已改。控件和图片同样需要
+        // 当前帧。普通文字可以通过旧帧追踪没有被触及的那一个原文点。
+        if !current
+            && (!live || link.is_some() || picture.is_some() || self.image_at(x, y).is_some())
+        {
+            return false;
+        }
+        let source = if live {
+            let Some(hit) = self.frame_hit(x, y) else {
+                return false;
+            };
+            hit.source.and_then(|at| self.live_click_source(Some(at)))
+        } else {
+            self.preview.markdown.source_at(x, y)
+        };
         self.preview.markdown.menu_picture = picture.map(|(_, path)| path.clone());
-        let link = self
-            .markdown_link_at(x, y)
-            .filter(|&index| !self.markdown_link_is_control(index));
+        let link = link.filter(|&index| !self.markdown_link_is_control(index));
         self.preview.markdown.menu_link = link.and_then(|index| {
             let target = self.hits.link_target(index)?.clone();
-            let source = self.preview.markdown.source_at(x, y);
             let text = source
                 .and_then(|source| {
                     let parsed = self.preview.markdown.session.parsed.as_ref()?;
@@ -290,15 +322,13 @@ impl App {
                 .unwrap_or_default();
             Some((target, text))
         });
-        self.preview.markdown.menu_spell = None;
-        if !self.preview.markdown.area.contains(x, y) {
-            return false;
-        }
         self.focus = crate::app::Focus::Editor;
-        if self.markdown_live() {
+        if live {
+            let before = self.markdown_point();
             self.preview.markdown.menu_image = self.image_at(x, y);
-            if let Some(source) = self.preview.markdown.source_at(x, y) {
-                if self.spell_ready()
+            if let Some(source) = source {
+                if current
+                    && self.spell_ready()
                     && let Some(issue) = self
                         .source_spell
                         .issues
@@ -313,11 +343,14 @@ impl App {
                 {
                     let pos = rope.byte_to_char(source.min(rope.len_bytes()));
                     if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
+                        doc.collapse_selections();
                         doc.selection = plinth_core::Selection::point(pos);
                         doc.goal_cell = None;
+                        self.clear_rule_target();
                     }
                 }
             }
+            self.finish_document_navigation(before);
             self.request_redraw();
             return true;
         }

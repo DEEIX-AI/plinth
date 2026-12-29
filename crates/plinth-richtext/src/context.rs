@@ -32,6 +32,10 @@ pub enum CursorContext {
     FencedCode,
     /// 块级数学公式 `$$...$$`。
     DisplayMath,
+    /// 已核对的非正文块。例如列表中的分隔线或缩进代码。
+    Block(crate::LeafKind),
+    /// 旧画面中的块尚未确认。暂不触发智能输入，也不把它认作围栏。
+    UnverifiedBlock,
     /// 行内代码（按 `CommonMark` 连续反引号串长度配对）。
     InlineCode,
     /// 行内数学公式（按 Pandoc 规则配对 `$...$` 或 `$$...$$`）。
@@ -546,27 +550,28 @@ pub(crate) fn find_inline_math_close(bytes: &[u8], open: usize) -> Option<(usize
     None
 }
 
-/// 已解析的正文可排除围栏代码。属性头与未配对的双美元符仍可能被解析为正文，
-/// 按 Rope 分块检查这些例外，避免普通长文逐行重扫。
-fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, byte: usize, line: usize) -> bool {
-    if !leaf.fresh
-        || leaf.at != byte
-        || !leaf.prose
-        || matches!(rope_line_trimmed(rope, 0).as_ref(), "---" | "+++")
-    {
-        return false;
+/// 已解析的正文可排除围栏代码。属性头或潜在的未闭合公式仍须核对原文。
+fn parsed_prose(rope: &Rope, leaf: &LiveLeaf, line: usize) -> bool {
+    leaf.fresh
+        && leaf.kind.is_prose()
+        && leaf.at <= rope.len_bytes()
+        && rope.byte_to_line(leaf.at) == line
+        && !leaf.may_have_math_fence
+        && !(rope.line(0).len_bytes() <= 5
+            && matches!(rope_line_trimmed(rope, 0).as_ref(), "---" | "+++"))
+}
+
+/// 结构命令先核对当前原文。只有同一行的有效正文快照能够排除保护块。
+/// 过期叶子即使仍有合法的字节范围，也不能替新输入的围栏作决定。
+pub(crate) fn block_at(
+    rope: &Rope,
+    line: usize,
+    leaf: Option<&LiveLeaf>,
+) -> Option<(CursorContext, bool)> {
+    if leaf.is_some_and(|l| parsed_prose(rope, l, line)) {
+        return None;
     }
-    let end = rope.line_to_byte(line + 1);
-    let mut trailing_dollar = false;
-    for chunk in rope.byte_slice(..end).chunks() {
-        if (trailing_dollar && chunk.starts_with('$'))
-            || (chunk.contains('$') && chunk.contains("$$"))
-        {
-            return false;
-        }
-        trailing_dollar = chunk.ends_with('$');
-    }
-    true
+    block_context_with_open(rope, line)
 }
 
 /// 统一判定光标上下文。解析未追平时仍同步检查块级保护。
@@ -578,13 +583,15 @@ pub(crate) fn cursor_context(
     let caret_char = caret_char.min(rope.len_chars());
     let caret_byte = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret_byte);
-    if !leaf.is_some_and(|l| parsed_prose(rope, l, caret_byte, line))
-        && let Some(ctx) = block_context(rope, line)
-    {
+    if let Some((ctx, _)) = block_at(rope, line, leaf.filter(|l| l.at == caret_byte)) {
         return ctx;
     }
-    if leaf.is_some_and(|l| !l.prose && !l.table) {
-        return CursorContext::FencedCode;
+    if let Some(leaf) = leaf.filter(|l| !l.kind.uses_text_position()) {
+        return if leaf.fresh && leaf.at == caret_byte {
+            CursorContext::Block(leaf.kind)
+        } else {
+            CursorContext::UnverifiedBlock
+        };
     }
     let text = rope_line_trimmed(rope, line);
     let at = (caret_byte - rope.line_to_byte(line)).min(text.len());
@@ -596,6 +603,22 @@ mod tests {
     use super::*;
     use crate::mapping::SourceBridge;
     use plinth_markdown as markdown;
+
+    #[test]
+    fn resolved_prose_does_not_rescan_the_entire_prefix_for_a_structural_key() {
+        use crate::commands::{DeleteOptions, KeyContext};
+        use plinth_core::{LineEnding, Selection};
+        let text = "普通段落与价格 $3\n\n".repeat(8000) + "- 末项";
+        let rope = Rope::from_str(&text);
+        let md = markdown::parse(&text);
+        let src = SourceBridge::current(&rope, &md);
+        let ctx = KeyContext::new(src, Selection::point(rope.len_chars()), LineEnding::Lf);
+        PREFIX_SCANS.set(0);
+        assert!(ctx.enter(false, None).is_some());
+        let _ = ctx.delete(false, DeleteOptions::default());
+        assert_eq!(ctx.item_path().unwrap().item.line, 16000);
+        assert_eq!(PREFIX_SCANS.get(), 0);
+    }
 
     #[test]
     fn ordinary_typing_without_parse_skips_prefix_scans() {
@@ -629,6 +652,33 @@ mod tests {
     }
 
     #[test]
+    fn non_text_leaves_do_not_masquerade_as_code_fences() {
+        use crate::LeafKind;
+        for (marked, kind) in [
+            ("> │---", LeafKind::Rule),
+            ("    │---", LeafKind::Code),
+            ("<div>\n│---\n</div>", LeafKind::Html),
+        ] {
+            let context = ctx_at(marked, "│", true);
+            assert_eq!(context, CursorContext::Block(kind), "{marked:?}");
+            assert!(!context.is_prose());
+        }
+        let text = "前文\n\n---";
+        let rope = Rope::from_str(text);
+        let md = markdown::parse(text);
+        let stale = SourceBridge::new(&rope, &md, 2, Some(1)).leaf_at(text.len());
+        let at = rope.len_chars();
+        assert_eq!(
+            cursor_context(&rope, at, stale.as_ref()),
+            CursorContext::UnverifiedBlock
+        );
+        assert_eq!(
+            ctx_at("~~~\n│---\n~~~", "│", true),
+            CursorContext::FencedCode
+        );
+    }
+
+    #[test]
     fn m8_1_single_dollar_prices_and_vars_stay_prose() {
         assert_eq!(ctx_at("价格 $100，折扣|", "|", false), CursorContext::Prose);
         assert_eq!(
@@ -648,6 +698,27 @@ mod tests {
         assert_eq!(ctx_at("$x|$ 与 $y$", "|", false), CursorContext::InlineMath);
         assert_eq!(ctx_at("$x$ 与 |$y$", "|", false), CursorContext::Prose);
         assert_eq!(ctx_at("$x$ 与 $y|$", "|", false), CursorContext::InlineMath);
+    }
+
+    #[test]
+    fn prefix_candidates_still_protect_unclosed_math_and_headers() {
+        for (source, expected) in [
+            ("价格 $3\n\n|正文\n\n$$", CursorContext::Prose),
+            ("> $$\n> 还没写完 |", CursorContext::DisplayMath),
+            ("$$\n- |标记\n$$", CursorContext::DisplayMath),
+            ("---\r\n标题 |字\r\n---", CursorContext::Frontmatter),
+            ("+++\n|正文\n+++", CursorContext::Frontmatter),
+            ("段内 $$a$$\n\n- |文字", CursorContext::Prose),
+            ("```\n$$\n```\n\n- |文字", CursorContext::Prose),
+        ] {
+            for parsed in [false, true] {
+                assert_eq!(
+                    ctx_at(source, "|", parsed),
+                    expected,
+                    "{source:?}, parsed={parsed}"
+                );
+            }
+        }
     }
 
     #[test]

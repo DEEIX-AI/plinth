@@ -122,7 +122,7 @@ pub fn plan_horizontal_move(
         return None;
     }
     if let Some(leaf) = &leaf
-        && leaf.prose
+        && leaf.kind.is_prose()
         && let Some(target_char) = step_within_leaf(rope, leaf, selection.head, right, opts)
     {
         return Some(selection.moved_to(target_char, extend));
@@ -139,7 +139,7 @@ pub fn plan_horizontal_move(
             parsed,
             rope.char_to_byte(settled.min(rope.len_chars())),
         )
-        && target_leaf.prose
+        && target_leaf.kind.is_prose()
     {
         snap_in_leaf(rope, target_leaf.range.clone(), settled, right, opts)
     } else {
@@ -165,12 +165,12 @@ pub fn plan_settle_caret(
         .unwrap_or(selection);
     let head_byte = rope.char_to_byte(base.head.min(rope.len_chars()));
     let active_range = leaf
-        .filter(|l| l.prose && l.leaf.start <= head_byte && head_byte <= l.leaf.end)
+        .filter(|l| l.kind.is_prose() && l.leaf.start <= head_byte && head_byte <= l.leaf.end)
         .map(|l| l.leaf)
         .or_else(|| {
             parsed
                 .and_then(|p| crate::mapping::leaf_at_or_before(p, head_byte))
-                .filter(|l| l.prose)
+                .filter(|l| l.kind.is_prose())
                 .map(|l| l.range.clone())
         });
     let final_head = if let Some(range) = active_range {

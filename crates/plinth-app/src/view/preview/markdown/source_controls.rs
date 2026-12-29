@@ -202,7 +202,7 @@ pub(super) fn collect_source_targets(
             // 仅将解析为非正文、非表格叶子的真正 HTML 块视为 Html，排除以 `<kbd>`/`<u>`/`<https://...>` 开头的普通段落。
             let html_start = br.start + (text.len() - trimmed.len());
             if !plinth_richtext::leaf_at_or_before(parsed, html_start)
-                .is_some_and(|l| !l.prose && !l.table && l.range.contains(&html_start))
+                .is_some_and(|l| !l.kind.uses_text_position() && l.range.contains(&html_start))
             {
                 continue;
             }

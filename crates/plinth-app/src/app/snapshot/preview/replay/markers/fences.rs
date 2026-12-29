@@ -1,11 +1,6 @@
 //! 围栏尚未完成时切走，再在后文编辑。
 use super::*;
 
-fn setup(app: &mut App) {
-    app.config.ui_animations = Some(false);
-    app.window.focused = true;
-}
-
 fn click_end(app: &mut App) {
     let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let (x, y, h) = layout.caret_point(doc_text(app).len()).unwrap();
@@ -21,9 +16,9 @@ fn click_end(app: &mut App) {
 fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
     for mark in ["`", "~"] {
         for taps in 1..=4 {
-            for eol in ["\n", "\r\n"] {
+            for eol in ENDINGS {
                 let rest = format!("{eol}{eol}后文");
-                let (mut app, dir) = live_editing_doc("md-fence-focus", &rest, "", setup);
+                let (mut app, _dir) = open_case("md-fence-focus", &rest, "", focused_editor);
                 for _ in 0..taps.min(3) {
                     Character(mark, KeyCode::Backquote).apply(&mut app);
                     settle(&mut app);
@@ -52,7 +47,7 @@ fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
                 Type("7").apply(&mut app);
                 settle(&mut app);
                 assert_eq!(with_caret(&app), format!("{source}7|"));
-                assert!(app.live_leaf().is_some_and(|l| l.prose));
+                assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
                 assert!(
                     app.preview
                         .markdown
@@ -65,7 +60,6 @@ fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
                 );
                 Undo.apply(&mut app);
                 assert_eq!(doc_text(&app), source);
-                std::fs::remove_dir_all(dir).unwrap();
             }
         }
     }
@@ -74,7 +68,7 @@ fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
 #[test]
 fn pasted_opener_then_enter_closes_before_existing_prose() {
     for opener in ["```j", "~~~j", "```", "~~~"] {
-        let (mut app, dir) = live_editing_doc("md-fence-paste", "\n\n后文", "", setup);
+        let (mut app, _dir) = open_case("md-fence-paste", "\n\n后文", "", focused_editor);
         Clipboard(opener).apply(&mut app);
         settle(&mut app);
         Key(NamedKey::Enter).apply(&mut app);
@@ -85,8 +79,7 @@ fn pasted_opener_then_enter_closes_before_existing_prose() {
         Type("7").apply(&mut app);
         settle(&mut app);
         assert_eq!(with_caret(&app), format!("{opener}\n\n{close}\n\n后文7|"));
-        assert!(app.live_leaf().is_some_and(|l| l.prose));
-        std::fs::remove_dir_all(dir).unwrap();
+        assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
     }
 }
 
@@ -98,9 +91,9 @@ fn paste_then_click_away_keeps_following_text_outside_code() {
         ("````中文", "````"),
         ("~~~", "~~~"),
     ] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let rest = format!("{eol}{eol}后文");
-            let (mut app, dir) = live_editing_doc("md-pasted-fence-focus", &rest, "", setup);
+            let (mut app, dir) = open_case("md-pasted-fence-focus", &rest, "", focused_editor);
             Clipboard(open).apply(&mut app);
             settle(&mut app);
             let paired = format!("{open}{eol}{close}{rest}");
@@ -111,10 +104,10 @@ fn paste_then_click_away_keeps_following_text_outside_code() {
             Type("7").apply(&mut app);
             settle(&mut app);
             assert_eq!(with_caret(&app), format!("{paired}7|"));
-            assert!(app.live_leaf().is_some_and(|l| l.prose));
+            assert!(app.live_leaf().is_some_and(|l| l.kind.is_prose()));
             app.save_active();
             app.wait_for_saves();
-            let path = dir.join("LIVE.md");
+            let path = dir.file("LIVE.md");
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
                 format!("{paired}7")
@@ -123,8 +116,7 @@ fn paste_then_click_away_keeps_following_text_outside_code() {
             reopened.set_preview_mode(PreviewMode::Preview);
             settle(&mut reopened);
             click_end(&mut reopened);
-            assert!(reopened.live_leaf().is_some_and(|l| l.prose));
-            std::fs::remove_dir_all(dir).unwrap();
+            assert!(reopened.live_leaf().is_some_and(|l| l.kind.is_prose()));
         }
     }
 }
@@ -145,7 +137,7 @@ fn paste_leaves_existing_fences_tables_and_literal_text_alone() {
         ("", "", "```j"),
         ("| a | b |\n| --- | --- |\n| 1 | 2 |\n\n后文", "| a", "```j"),
     ] {
-        let (mut app, dir) = live_editing_doc("md-fence-literal", source, anchor, setup);
+        let (mut app, _dir) = open_case("md-fence-literal", source, anchor, focused_editor);
         Clipboard(insert).apply(&mut app);
         settle(&mut app);
         assert_eq!(
@@ -153,30 +145,28 @@ fn paste_leaves_existing_fences_tables_and_literal_text_alone() {
             format!("{anchor}{insert}{}", &source[anchor.len()..]),
             "{source:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn source_mode_pastes_an_opener_literally() {
-    let (mut app, dir) = live_editing_doc("md-fence-source", "\n\n后文", "", setup);
+    let (mut app, _dir) = open_case("md-fence-source", "\n\n后文", "", focused_editor);
     app.set_preview_mode(PreviewMode::Source);
     settle(&mut app);
     Clipboard("```j").apply(&mut app);
     assert_eq!(doc_text(&app), "```j\n\n后文");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn paired_paste_in_the_middle_undoes_in_one_step() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");
         let rest = format!("{eol}{eol}后文");
-        let (mut app, dir) = live_editing_doc(
+        let (mut app, _dir) = open_case(
             "md-pasted-fence-undo",
             &format!("{prefix}{rest}"),
             &prefix,
-            setup,
+            focused_editor,
         );
         Clipboard("~~~js").apply(&mut app);
         settle(&mut app);
@@ -190,6 +180,5 @@ fn paired_paste_in_the_middle_undoes_in_one_step() {
         assert_eq!(with_caret(&app), paired);
         Type("x").apply(&mut app);
         assert_eq!(with_caret(&app), format!("{prefix}~~~jsx|{eol}~~~{rest}"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

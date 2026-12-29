@@ -1,5 +1,8 @@
 //! Keep Markdown block and table syntax from splitting recognized mathematics or inline code.
 
+mod fence_tabs;
+
+use super::references::{Capture, Scope};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -171,7 +174,7 @@ fn mask_table_pipes(
     let mut masked: Option<String> = None;
     let mut candidates = Vec::new();
     let mut start = 0;
-    for line in latex.split_inclusive('\n') {
+    for line in crate::source_map::lines_inclusive(latex) {
         for span in line_table_spans(line, options, single_dollar) {
             let range = start + span.start..start + span.end;
             let out = masked.get_or_insert_with(|| latex.to_owned());
@@ -226,8 +229,8 @@ pub(super) fn has_code_dollar_candidate(source: &str) -> bool {
     let mut seen_tick = false;
     let mut seen_dollar_after_tick = false;
 
-    for raw_line in source.split('\n') {
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    for raw_line in crate::source_map::lines_inclusive(source) {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
         let bytes = line.as_bytes();
         let lead = bytes.iter().take_while(|&&b| b == b' ').count();
 
@@ -358,10 +361,14 @@ fn protected_latex(
 }
 
 fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Option<Protected> {
-    let (latex, has_latex_delims, swapped) =
-        protected_latex(source, options, syntax.math_latex_delimiters);
+    let fences = fence_tabs::normalized(source, options);
+    let (latex, has_latex_delims, swapped) = protected_latex(
+        fences.as_deref().unwrap_or(source),
+        options,
+        syntax.math_latex_delimiters,
+    );
     let (table_masked, table_spans) = mask_table_pipes(&latex, options, syntax.math_single_dollar);
-    if !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
+    if fences.is_none() && !has_latex_delims && swapped.is_empty() && table_masked.is_none() {
         return None;
     }
     let latex_owned = latex.into_owned();
@@ -375,20 +382,36 @@ fn protect(source: &str, options: Options, syntax: super::ParseOptions) -> Optio
     })
 }
 
+struct Definitions<'a> {
+    base: usize,
+    capture: &'a mut Capture,
+}
+
 // 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
 struct OffsetEvents<'a, const REWRITE: bool> {
-    events: pulldown_cmark::OffsetIter<'a>,
+    events: pulldown_cmark::OffsetIter<'a, Scope>,
     source: &'a str,
     options: Options,
+    collapsed: Vec<Range<usize>>,
     codes: Option<std::collections::BTreeMap<usize, pulldown_cmark::CowStr<'static>>>,
 }
 
 impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
-    fn new(source: &'a str, options: Options) -> Self {
+    fn new(source: &'a str, options: Options, defs: Option<Definitions<'_>>) -> Self {
+        let inherited = defs
+            .as_ref()
+            .and_then(|defs| defs.capture.inherited.clone());
+        let events =
+            Parser::new_with_broken_link_callback(source, options, inherited).into_offset_iter();
+        if let Some(defs) = defs {
+            defs.capture
+                .collect(defs.base, source, events.reference_definitions());
+        }
         Self {
-            events: Parser::new_ext(source, options).into_offset_iter(),
+            events,
             source,
             options,
+            collapsed: Vec::new(),
             codes: None,
         }
     }
@@ -431,6 +454,24 @@ impl<'a, const REWRITE: bool> Iterator for OffsetEvents<'a, REWRITE> {
                 .remove(&range.start)
         {
             *value = code;
+        }
+        // pulldown-cmark 0.13 消费了 `[茶][]` 的空标签，事件范围却只覆盖
+        // `[茶]`。在统一的偏移层补齐起止事件，紧凑列表没有段落事件可兜底。
+        // 只认解析器确认的空标签，不吞掉行内链接或普通文字后的 `[]`。
+        match &event {
+            Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. })
+                if matches!(link_type, LinkType::Collapsed | LinkType::CollapsedUnknown)
+                    && self.source[range.end..].starts_with("[]")
+                    && !self.source[range.clone()].ends_with("][]") =>
+            {
+                self.collapsed.push(range.clone());
+                range.end += 2;
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) if self.collapsed.last() == Some(&range) => {
+                self.collapsed.pop();
+                range.end += 2;
+            }
+            _ => {}
         }
         if REWRITE
             && let Event::Start(Tag::Link { link_type, id, .. } | Tag::Image { link_type, id, .. }) =
@@ -480,7 +521,7 @@ pub(crate) fn source_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<false>(text, options, super::ParseOptions::default())
+    source_events_inner::<false>(text, options, super::ParseOptions::default(), None)
 }
 
 /// 仅用于路径改写，链接和图片的起始事件返回包含目标地址的源码范围。
@@ -488,7 +529,7 @@ pub(super) fn rewrite_events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    source_events_inner::<true>(text, options, super::ParseOptions::default())
+    source_events_inner::<true>(text, options, super::ParseOptions::default(), None)
 }
 
 /// 按 [`ParseOptions`](crate::ParseOptions) 生成带原文字节范围的 Markdown 事件流。
@@ -497,44 +538,82 @@ pub fn source_events_with(
     text: &str,
     opts: super::ParseOptions,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    configured_events(text, opts, None)
+    configured_events(text, opts, None, None)
 }
 
-pub(super) fn configured_events(
-    text: &str,
+// 被正在输入的开围栏暂时截断的两侧，仍共享同一篇笔记的链接定义。
+// 首次解析得到正确的容器、代码和定义范围，确有跨段定义时再补齐引用。
+fn chunk_events<'a>(
+    text: &'a str,
+    options: Options,
+    eff: super::ParseOptions,
+    chunks: &[super::transient::Chunk],
+    capture: &mut Capture,
+) -> Vec<(Event<'a>, Range<usize>)> {
+    let mut events = Vec::new();
+    for chunk in chunks.iter().cloned() {
+        match chunk {
+            super::transient::Chunk::Parse(range) => {
+                let base = range.start;
+                let mut local = options;
+                if base != 0 {
+                    local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
+                }
+                events.extend(
+                    source_events_inner::<false>(
+                        &text[range],
+                        local,
+                        eff,
+                        Some(Definitions { base, capture }),
+                    )
+                    .map(|(event, r)| (event, base + r.start..base + r.end)),
+                );
+            }
+            super::transient::Chunk::Literal(range) => {
+                events.push((Event::Start(Tag::Paragraph), range.clone()));
+                events.push((Event::Text(text[range.clone()].into()), range.clone()));
+                events.push((Event::End(TagEnd::Paragraph), range));
+            }
+        }
+    }
+    events
+}
+
+pub(super) fn configured_events<'a>(
+    text: &'a str,
     opts: super::ParseOptions,
     chunks: Option<Vec<super::transient::Chunk>>,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    definitions: Option<&mut Capture>,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     let eff = opts.effective();
     let options = eff.cmark_options();
     let (buffered, direct) = if let Some(chunks) = chunks {
-        let mut events = Vec::new();
-        for chunk in chunks {
-            match chunk {
-                super::transient::Chunk::Parse(range) => {
-                    let base = range.start;
-                    let slice = &text[range];
-                    let mut local = options;
-                    if base != 0 {
-                        local.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
-                    }
-                    events.extend(
-                        source_events_inner::<false>(slice, local, eff)
-                            .map(|(event, r)| (event, base + r.start..base + r.end)),
-                    );
-                }
-                super::transient::Chunk::Literal(range) => {
-                    events.push((Event::Start(Tag::Paragraph), range.clone()));
-                    events.push((Event::Text(text[range.clone()].into()), range.clone()));
-                    events.push((Event::End(TagEnd::Paragraph), range));
-                }
-            }
+        let mut capture = Capture::fragments();
+        let mut events = chunk_events(text, options, eff, &chunks, &mut capture);
+        if chunks
+            .iter()
+            .filter(|c| matches!(c, super::transient::Chunk::Parse(_)))
+            .count()
+            > 1
+            && let Some(scope) = capture.take_scope()
+        {
+            let mut inherited = Capture::new(Some(scope.clone()));
+            events = chunk_events(text, options, eff, &chunks, &mut inherited);
+            scope.reconcile_chunks(text, &mut events);
+        }
+        if let Some(output) = definitions {
+            output.ranges = capture.ranges;
         }
         (events, None)
     } else {
         (
             Vec::new(),
-            Some(source_events_inner::<false>(text, options, eff)),
+            Some(source_events_inner::<false>(
+                text,
+                options,
+                eff,
+                definitions.map(|capture| Definitions { base: 0, capture }),
+            )),
         )
     };
     let events = buffered.into_iter().chain(direct.into_iter().flatten());
@@ -550,7 +629,7 @@ pub fn body_events_with(
     let options = eff.cmark_options() - Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
     super::scripts::expand(
         text,
-        body_events::<false>(text, options, eff),
+        body_events::<false>(text, options, eff, None),
         eff.super_sub,
     )
 }
@@ -587,39 +666,34 @@ where
         .chain(body.map(move |(event, range)| (event, base + range.start..base + range.end)))
 }
 
-/// 仅需块边界的调用方与预览共用属性范围，不做公式和表格预处理。
-pub(super) fn block_events(
-    text: &str,
-    options: Options,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    scoped_events(text, options, |body, opts| {
-        Parser::new_ext(body, opts).into_offset_iter()
-    })
-}
-
-fn source_events_inner<const REWRITE: bool>(
-    text: &str,
+fn source_events_inner<'a, const REWRITE: bool>(
+    text: &'a str,
     options: Options,
     syntax: super::ParseOptions,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    mut defs: Option<Definitions<'_>>,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     scoped_events(text, options, move |body, opts| {
-        body_events::<REWRITE>(body, opts, syntax)
+        if let Some(defs) = &mut defs {
+            defs.base += text.len() - body.len();
+        }
+        body_events::<REWRITE>(body, opts, syntax, defs)
     })
 }
 
-fn body_events<const REWRITE: bool>(
-    text: &str,
+fn body_events<'a, const REWRITE: bool>(
+    text: &'a str,
     options: Options,
     syntax: super::ParseOptions,
-) -> SourceEvents<'_, REWRITE> {
+    defs: Option<Definitions<'_>>,
+) -> SourceEvents<'a, REWRITE> {
     let single_dollar = syntax.math_single_dollar;
     if let Some(protected) = protect(text, options, syntax) {
         return SourceEvents::Buffered(
-            protected_events::<REWRITE>(text, options, single_dollar, &protected).into_iter(),
+            protected_events::<REWRITE>(text, options, single_dollar, &protected, defs).into_iter(),
         );
     }
     SourceEvents::Direct {
-        iter: Box::new(OffsetEvents::<REWRITE>::new(text, options)),
+        iter: Box::new(OffsetEvents::<REWRITE>::new(text, options, defs)),
         text,
         single_dollar,
     }
@@ -630,8 +704,9 @@ fn protected_events<'a, const REWRITE: bool>(
     options: Options,
     single_dollar: bool,
     protected: &Protected,
+    defs: Option<Definitions<'_>>,
 ) -> Vec<(Event<'a>, Range<usize>)> {
-    OffsetEvents::<REWRITE>::new(&protected.text, options)
+    OffsetEvents::<REWRITE>::new(&protected.text, options, defs)
         .map(|(event, range)| {
             let event = protected.restore(event, &range, &text[range.clone()]);
             (filter_math_event(event, &range, text, single_dollar), range)
@@ -643,6 +718,46 @@ fn protected_events<'a, const REWRITE: bool>(
 mod event_tests {
     use super::*;
     use crate::ParseOptions;
+
+    #[test]
+    fn collapsed_references_and_images_own_exactly_one_empty_label() {
+        for eol in ["\n", "\r\n"] {
+            for (spelling, rest) in [
+                ("[茶][]", ""),
+                ("[茶][]", "[]"),
+                ("![茶][]", "[]"),
+                ("[茶](x)", "[]"),
+                ("![茶](x)", "[]"),
+                ("[茶][茶]", "[]"),
+                ("[茶]", " []"),
+            ] {
+                let text = format!("- 先 {spelling}{rest}{eol}{eol}[茶]: /hot{eol}");
+                let ranges: Vec<_> = source_events_with(&text, ParseOptions::default())
+                    .filter(|(event, _)| {
+                        matches!(
+                            event,
+                            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+                                | Event::End(TagEnd::Link | TagEnd::Image)
+                        )
+                    })
+                    .map(|(_, span)| &text[span])
+                    .collect();
+                assert_eq!(ranges, [spelling, spelling], "{text:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tight_items_keep_collapsed_reference_suffixes_in_their_prose() {
+        for eol in ["\n", "\r\n"] {
+            for margin in ["- ", "1. ", "> - ", "- [ ] "] {
+                let text = format!("{margin}看 [茶][]  {eol}{eol}[茶]: /hot{eol}");
+                let doc = crate::parse(&text);
+                let span = doc.leaves.iter().find(|leaf| leaf.kind.is_prose()).unwrap();
+                assert_eq!(&text[span.range.clone()], "看 [茶][]  ", "{text:?}");
+            }
+        }
+    }
 
     #[test]
     fn multiline_code_uses_one_space_per_crlf_and_preserves_offsets() {

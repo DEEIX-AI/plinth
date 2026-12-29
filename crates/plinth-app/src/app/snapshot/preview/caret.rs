@@ -724,7 +724,7 @@ fn editor_caret_is_drawn_at_its_target_on_the_first_frame() {
         app.set_preview_mode(mode);
         settle(&mut app);
         for pos in [3, 11, 1] {
-            app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(pos);
+            app.select(pos, pos);
             app.blink.visible = true;
             paint_once(&mut app);
 
@@ -750,7 +750,7 @@ fn click_glides_only_the_visible_caret_and_typing_interrupts_it() {
     app.config.ui_motion.set(Motion::CaretGlide, Some(true));
     app.window.focused = true;
     app.focus = Focus::Editor;
-    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(1);
+    app.select(1, 1);
     paint_once(&mut app);
     let from = app.ime.cursor.unwrap();
     let point = super::point_of(&app, 12);
@@ -775,8 +775,9 @@ fn the_caret_paragraph_keeps_its_look() {
         "第一段 **粗** 和 [链接](https://a.dev)。\n\n第二段\n",
     );
     let laid = app.preview.markdown.full_text().unwrap();
-    // 光标未接触标记时保持排版后的外观，不显示原文。
-    put_caret(&mut app, "第一段", true);
+    // 明确移动光标以进入编辑态。未接触标记时保持排版后的外观。
+    app.select(3, 3);
+    settle(&mut app);
     assert_eq!(app.preview.markdown.full_text().unwrap(), laid);
     // 只显示光标所接触元素的标记。
     put_caret(&mut app, "粗", false);

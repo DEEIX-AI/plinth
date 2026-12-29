@@ -3,7 +3,8 @@
 //! 当用户在正文或列表上方刚输入开围栏或 `$$` 尚未闭合时，防止解析器临时将后文全部吞成代码块
 //! 或数学块导致视口跳变与样式丢失；输入闭合定界符后立即无缝恢复完整解析。
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Tag};
+use crate::source_map::lines_inclusive;
+use pulldown_cmark::{CodeBlockKind, Event, Tag};
 use std::ops::Range;
 
 /// 正在拆分的解析片段类型。
@@ -66,8 +67,7 @@ fn line_content_end(text: &str, start: usize, end: usize) -> usize {
 /// 校验一段切片是否构成完整闭合的围栏代码块（首行为合法开围栏，末个非空行为匹配闭围栏，
 /// 且两者不是同一行）。用于增量重解析验证闭围栏未被打散。
 pub(super) fn is_closed_fence_block(slice: &str) -> bool {
-    let mut lines = slice
-        .split_inclusive('\n')
+    let mut lines = lines_inclusive(slice)
         .scan(0usize, |offset, line| {
             let start = *offset;
             *offset += line.len();
@@ -92,7 +92,7 @@ pub(super) fn is_closed_math_block(slice: &str) -> bool {
     if is_closed_fence_block(slice) {
         return true;
     }
-    let mut lines: Vec<&str> = slice.split_inclusive('\n').collect();
+    let mut lines: Vec<&str> = lines_inclusive(slice).collect();
     while lines.last().is_some_and(|line| is_blank(line)) {
         lines.pop();
     }
@@ -127,7 +127,7 @@ struct Cut {
 
 // 只在空行之后还有正文时隔离。尚无代码时显示字面开围栏，否则保留已经输入的代码。
 fn fence_cut(text: &str, range: Range<usize>) -> Option<Cut> {
-    let mut lines = text[range.clone()].split_inclusive('\n');
+    let mut lines = lines_inclusive(&text[range.clone()]);
     let opening = lines.next()?;
     let mut pos = range.start + opening.len();
     let mut body_end = None;
@@ -154,12 +154,20 @@ fn fence_cut(text: &str, range: Range<usize>) -> Option<Cut> {
 /// 扫描源码中的未闭合顶层代码围栏与跨空行未配对 `$$`，若无需隔离则返回 `None`。
 pub(super) fn split_transient_chunks(
     text: &str,
-    options: Options,
+    options: crate::ParseOptions,
     at: usize,
 ) -> Option<Vec<Chunk>> {
-    let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
-    let active = text[start..].lines().next()?;
-    let math = options.contains(Options::ENABLE_MATH) && is_standalone_dollar(active);
+    let prefix = text.get(..at)?;
+    let prefix = if text[at..].starts_with('\n') {
+        prefix.strip_suffix('\r').unwrap_or(prefix)
+    } else {
+        prefix
+    };
+    let start = prefix.rfind(['\r', '\n']).map_or(0, |i| i + 1);
+    let active = lines_inclusive(&text[start..])
+        .next()?
+        .trim_end_matches(['\r', '\n']);
+    let math = options.math_enabled && is_standalone_dollar(active);
     if !math && parse_fence_open(active).is_none() {
         return None;
     }
@@ -169,7 +177,7 @@ pub(super) fn split_transient_chunks(
     let mut depth = 0usize;
     let mut protected = Vec::new();
     let mut cut = None;
-    for (event, range) in crate::math_source::block_events(text, options) {
+    for (event, range) in crate::source_events_with(text, options) {
         match event {
             Event::Start(tag) => {
                 if depth == 0 && !matches!(tag, Tag::Paragraph) {
@@ -215,7 +223,7 @@ fn dollar_cut(text: &str, active: usize, protected: &[Range<usize>]) -> Option<C
     let mut ranges = protected.iter().peekable();
     let mut pending = None;
     let mut pos = 0;
-    for line in text.split_inclusive('\n') {
+    for line in lines_inclusive(text) {
         let start = pos;
         pos += line.len();
         if !is_standalone_dollar(line) {
@@ -230,10 +238,11 @@ fn dollar_cut(text: &str, active: usize, protected: &[Range<usize>]) -> Option<C
         }
         if let Some((open, end)) = pending.take() {
             let between: &str = &text[end..start];
-            if between.lines().any(is_blank) && between.lines().any(|l| !is_blank(l)) {
+            if lines_inclusive(between).any(is_blank)
+                && lines_inclusive(between).any(|l| !is_blank(l))
+            {
                 if open == active {
-                    let skipped = between
-                        .split_inclusive('\n')
+                    let skipped = lines_inclusive(between)
                         .take_while(|l| is_blank(l))
                         .map(str::len)
                         .sum::<usize>();
@@ -257,6 +266,48 @@ mod tests {
     use super::super::{Block, parse_for_editing};
 
     #[test]
+    fn short_setext_underlines_depend_on_the_edit_not_on_a_following_newline() {
+        for eol in ["\n", "\r\n", "\r"] {
+            for marker in ["-", "--", "=", "==", "---", "==="] {
+                let title = format!("标题{eol}{marker}");
+                let at = title.len();
+                for tail in ["", "\n", "\n正文", "\n\n正文"] {
+                    let source = format!("{title}{}", tail.replace('\n', eol));
+                    let fresh = crate::parse(&source);
+                    let editing = parse_for_editing(&source, Default::default(), at);
+                    let level = if marker.starts_with('-') { 2 } else { 1 };
+                    assert!(matches!(&fresh.blocks[0], Block::Heading(l,_) if *l==level));
+                    if marker.len() < 3 {
+                        assert!(
+                            matches!(&editing.blocks[0], Block::Paragraph(p) if p.text=="标题"),
+                            "{source:?}"
+                        );
+                        assert!(
+                            matches!(&editing.blocks[1], Block::Paragraph(p) if p.text==marker)
+                        );
+                        assert_eq!(editing.leaves[0].range, 0.."标题".len());
+                        assert_eq!(editing.leaves[1].range, at - marker.len()..at);
+                        if tail.contains("正文") {
+                            assert!(
+                                matches!(&editing.blocks[2],Block::Paragraph(p) if p.text=="正文")
+                            );
+                        }
+                    } else {
+                        assert_eq!(editing, fresh);
+                    }
+                    // 编辑下一行首时，不再把前一行视为正在输入的下划线。
+                    if !tail.is_empty() {
+                        assert_eq!(
+                            parse_for_editing(&source, Default::default(), at + eol.len()),
+                            fresh
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unclosed_fence_with_body_lines_truncates_at_blank_line() {
         let doc = "```rust\nlet x = 1;\n\n后文内容。\n";
         let md = parse_for_editing(doc, crate::ParseOptions::default(), 3);
@@ -274,7 +325,7 @@ mod tests {
     #[test]
     fn valid_closed_fences_and_empty_dollar_blocks_stay_untouched() {
         let split_transient_chunks =
-            |text| super::split_transient_chunks(text, crate::options(), 0);
+            |text| super::split_transient_chunks(text, Default::default(), 0);
         assert!(split_transient_chunks("普通\n\n$$\n\n$$").is_none());
         assert!(split_transient_chunks("```rust\nlet x = 1;\n\nlet y = 2;\n```").is_none());
         assert!(split_transient_chunks("```rust\ncode").is_none());
@@ -285,6 +336,36 @@ mod tests {
 mod structure_tests {
     use crate::{Block, ParseOptions, parse, source_events_with};
     use pulldown_cmark::{Event, Tag};
+
+    #[test]
+    fn a_fence_token_inside_display_math_cannot_claim_the_next_paragraph() {
+        for marker in ["```", "~~~"] {
+            let text = format!("$$\n{marker}\n$$\n\n后文");
+            let at = text.find(marker).unwrap();
+            let full = parse(&text);
+            assert!(matches!(
+                full.blocks.as_slice(),
+                [Block::Math(..), Block::Paragraph(_)]
+            ));
+            assert_eq!(
+                crate::parse_for_editing(&text, ParseOptions::default(), at + 3),
+                full
+            );
+            assert_eq!(crate::code_fences(&text).count(), 0);
+            let raw = ParseOptions {
+                math_enabled: false,
+                ..Default::default()
+            };
+            let literal = crate::parse_for_editing(&text, raw, at + 3);
+            assert!(literal.has_transient_blocks);
+            assert!(
+                literal
+                    .blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::Code { .. }))
+            );
+        }
+    }
 
     #[test]
     fn nested_closers_cannot_split_an_item() {

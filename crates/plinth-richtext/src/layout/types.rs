@@ -335,11 +335,12 @@ pub(super) fn build_live_raw(
     let leaf =
         snap(live.leaf.start).saturating_sub(start)..snap(live.leaf.end).saturating_sub(start);
     let caret = snap(live.at).saturating_sub(start);
-    let preedit = ((live.prose || live.table) && !preedit.is_empty()).then(|| Arc::from(preedit));
+    let preedit =
+        (live.kind.uses_text_position() && !preedit.is_empty()).then(|| Arc::from(preedit));
     let parsed_end = live.parsed_end.saturating_sub(start);
     Some((
         live.block,
-        Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
+        Raw::new(text, leaf, parsed_end, caret, live.kind.is_prose(), preedit)
             .with_preedit_end(live.preedit_end.map(|end| snap(end).saturating_sub(start)))
             .with_source_delta(rope.len_bytes() as isize - parsed.len as isize)
             .with_parse_options(parsed.parse_options)
@@ -374,12 +375,12 @@ fn nested_heading(
 
 /// 只覆盖排版，保持共享解析结果、导出及目录不变。
 #[derive(Default)]
-pub(super) struct DraftHeading {
+pub(super) struct DraftBlock {
     replacement: Option<(usize, plinth_markdown::Block, u64)>,
     active: bool,
 }
 
-impl DraftHeading {
+impl DraftBlock {
     pub(super) fn new(
         key: Key,
         input: &LayoutInput<'_>,
@@ -387,12 +388,30 @@ impl DraftHeading {
         live: Option<&LiveLeaf>,
     ) -> Self {
         use plinth_markdown::Block;
+        // 整条横线选中后进行组字。这里替换排版块而不只换字形，段前段后
+        // 也要使用正文边距，否则上屏后下面的段落会再移动一次。
+        if let Some(leaf) = live.filter(|l| l.replacing_rule())
+            && !input.preedit.is_empty()
+            && matches!(parsed.blocks.get(leaf.block), Some(Block::Rule(_)))
+        {
+            let block = plinth_markdown::reveal::reveal("", Some(0), Some(input.preedit), false);
+            let hash = plinth_typeset::memo_key(|h| {
+                std::hash::Hash::hash(&("rule_preedit", parsed.hashes[leaf.block], &block), h)
+            });
+            return Self {
+                replacement: Some((leaf.block, block, hash)),
+                active: true,
+            };
+        }
         // 重开文件、从「#字」删回「#」时没有手写草稿。此时活动行的原文
         // 已按正文显示，也要让外层块使用正文间距。既有「# 」仍是标题。
         let Some(start) = key.draft_heading.or_else(|| {
             let leaf = live?;
-            (!key.hide_syntax && leaf.prose && !leaf.blank && leaf.leaf.len() <= "######\r\n".len())
-                .then_some(leaf.leaf.start)
+            (!key.hide_syntax
+                && leaf.kind.is_prose()
+                && !leaf.blank
+                && leaf.leaf.len() <= "######\r\n".len())
+            .then_some(leaf.leaf.start)
         }) else {
             return Self::default();
         };
@@ -456,7 +475,12 @@ impl DraftHeading {
             block = container;
         }
         let hash = plinth_typeset::memo_key(|h| {
-            std::hash::Hash::hash(&("draft_heading", start - origin, &block), h)
+            // 草稿先用当前行覆盖旧标题。其余子段的 Inline 哈希不含段首位置，
+            // 仍取自当时的容器。标题增删字符后，必须随容器原文一起换键。
+            std::hash::Hash::hash(
+                &("draft_heading", parsed.hashes[i], start - origin, &block),
+                h,
+            )
         });
         Self {
             replacement: Some((i, block, hash)),

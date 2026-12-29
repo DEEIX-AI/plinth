@@ -973,6 +973,35 @@ pub enum TableMenuKind {
     },
 }
 
+/// 右键菜单与操作之间可能已经切换文档、改字或开始另一次选取。
+/// 正文、额外光标、块和表格选区都可能改变粘贴或剪切的目标。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkdownMenuTarget {
+    doc: DocumentId,
+    revision: u64,
+    point: Option<plinth_richtext::lifecycle::EditPoint<DocumentId>>,
+    extra: Vec<plinth_core::Selection>,
+    table: Option<plinth_richtext::TableSelection<DocumentId>>,
+    blocks: Option<plinth_richtext::BlockSelection<DocumentId>>,
+    reading: Option<(usize, usize)>,
+}
+
+impl App {
+    fn markdown_menu_target(&self) -> Option<MarkdownMenuTarget> {
+        let doc = self.editor.active()?;
+        self.markdown_shown_area()?;
+        Some(MarkdownMenuTarget {
+            doc: doc.id,
+            revision: doc.revision,
+            point: self.markdown_point(),
+            extra: doc.extra_selections().to_vec(),
+            table: self.active_table_selection(),
+            blocks: self.active_block_selection(),
+            reading: self.preview.markdown.selected_offsets(),
+        })
+    }
+}
+
 /// 切换器的显示信息与命令目标共用同一个下标。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotebookWorkspace {
@@ -1001,7 +1030,7 @@ pub enum MenuTarget {
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
-    Markdown,
+    Markdown(Box<MarkdownMenuTarget>),
     /// An image opened in its own tab.
     Picture(PathBuf),
     /// 实时表格边缘控件弹出的菜单，绑定打开时的文档与版本号。

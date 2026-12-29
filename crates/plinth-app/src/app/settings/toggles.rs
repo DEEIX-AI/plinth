@@ -469,7 +469,9 @@ impl App {
             | Setting::FilesCustomFormats => {
                 self.config.files_visibility != Some(plinth_config::FileTreeVisibility::Custom)
             }
-            Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
+            Setting::MarkdownLayoutGuides | Setting::MarkdownInputTrace => {
+                self.config.ui_developer_mode != Some(true)
+            }
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
@@ -501,6 +503,7 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
+            Setting::MarkdownInputTrace => self.config.ui_markdown_input_trace == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::ImageHost(_) => self.host_summary().2,
             s if s.is_image_upload_switch() => self.config.markdown_image_upload == Some(true),
@@ -667,7 +670,21 @@ impl App {
                     return;
                 }
                 Setting::RestoreWindow => self.config.restore_window = Some(on),
-                Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
+                Setting::DeveloperMode => {
+                    self.config.ui_developer_mode = Some(on);
+                    if !on {
+                        self.clear_input_trace();
+                    }
+                }
+                Setting::MarkdownInputTrace => {
+                    if self.setting_dimmed(setting) {
+                        return;
+                    }
+                    self.config.ui_markdown_input_trace = Some(on);
+                    if !on {
+                        self.clear_input_trace();
+                    }
+                }
                 Setting::MarkdownLayoutGuides => {
                     if self.setting_dimmed(setting) {
                         return;

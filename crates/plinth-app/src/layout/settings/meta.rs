@@ -24,6 +24,7 @@ impl Setting {
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::DeveloperMode => t!("settings-developer-mode"),
             Setting::MarkdownLayoutGuides => t!("settings-markdown-layout-guides"),
+            Setting::MarkdownInputTrace => t!("settings-markdown-input-trace"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
@@ -470,6 +471,7 @@ impl Setting {
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
             Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
+            Setting::MarkdownInputTrace => Some(t!("settings-markdown-input-trace-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
@@ -647,6 +649,7 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::DeveloperMode
             | Setting::MarkdownLayoutGuides
+            | Setting::MarkdownInputTrace
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton

@@ -132,6 +132,45 @@ fn html_blocks_may_start_with_chinese_text() {
 }
 
 #[test]
+fn empty_footnote_definitions_have_one_writable_position_after_the_marker() {
+    for eol in ["\n", "\r\n", "\r"] {
+        for (prefix, suffix) in [
+            ("", ""),
+            ("甲[^茶]", ""),
+            ("甲[^茶]", "后文"),
+            ("正文", "其他段落"),
+        ] {
+            let marker = "[^茶]:  ";
+            let head = format!("{prefix}{eol}{eol}{marker}");
+            let text = if suffix.is_empty() {
+                head.clone()
+            } else {
+                format!("{head}{eol}{eol}{suffix}")
+            };
+            let doc = parse(&text);
+            let at = head.len();
+            let empty = doc
+                .leaves
+                .iter()
+                .filter(|leaf| leaf.range == (at..at) && leaf.kind.is_prose())
+                .count();
+            assert_eq!(empty, 1, "{text:?} leaves={:?}", doc.leaves);
+            let Block::Footnote(_, blocks) = doc.blocks.last().unwrap() else {
+                panic!("missing footnote {text:?}");
+            };
+            assert_eq!(blocks.len(), 1);
+            let Block::Paragraph(note) = &blocks[0] else {
+                panic!("missing paragraph")
+            };
+            let first = doc.ranges.last().unwrap().start + note.source;
+            assert_eq!(first, at);
+            assert_eq!(note.map.source(0), Some(0));
+            assert_eq!(note.text, if prefix.contains("[^") { "↩" } else { "" });
+        }
+    }
+}
+
+#[test]
 fn footnotes_link_both_ways() {
     let doc = parse("正文[^a]。\n\n[^a]: 说明\n");
     let body = paragraph(&doc.blocks[0]);
@@ -147,6 +186,54 @@ fn footnotes_link_both_ways() {
     // 悬停在编号上时提示的文字：不带跳回正文的 ↩。
     assert_eq!(doc.footnote_text("1").as_deref(), Some("说明"));
     assert_eq!(doc.footnote_text("2"), None);
+}
+
+#[test]
+fn raw_html_cannot_pop_or_escape_its_markdown_item() {
+    for middle in [
+        "<table>乙",
+        "<table>乙</table>",
+        "<blockquote>乙",
+        "<ul><li>乙",
+        "<details>乙",
+        "</li>乙",
+        "</ul>乙",
+    ] {
+        let source = format!("- 甲\n\n- {middle}\n\n- 丙\n\n# 尾");
+        let doc = parse(&source);
+        let [Block::List(None, items), Block::Heading(1, tail)] = doc.blocks.as_slice() else {
+            panic!("{source:?} {:?}", doc.ranges);
+        };
+        assert_eq!(items.len(), 3, "{middle}");
+        assert_eq!(paragraph(&items[0].blocks[0]).text, "甲");
+        assert_eq!(paragraph(&items[2].blocks[0]).text, "丙");
+        assert_eq!(tail.text, "尾");
+        let mut shown = String::new();
+        for block in &items[1].blocks {
+            block.visit_inlines(&mut |inline| shown.push_str(&inline.text));
+        }
+        assert!(shown.contains('乙'), "{middle} {shown:?}");
+        assert_eq!(doc.ranges[1].start, source.find('#').unwrap());
+    }
+}
+
+#[test]
+fn unfinished_html_cell_ends_at_its_markdown_parent() {
+    let doc = parse("> <table><tr><th>甲\n\n正文\n\n# 尾");
+    let [
+        Block::Quote(_, quote),
+        Block::Paragraph(p),
+        Block::Heading(1, _),
+    ] = doc.blocks.as_slice()
+    else {
+        panic!("{:?}", doc.ranges);
+    };
+    let [Block::Table(_, rows, true)] = quote.as_slice() else {
+        panic!("{quote:?}")
+    };
+    assert_eq!(rows[0][0].text.trim(), "甲");
+    assert_eq!(p.text, "正文");
+    assert!(!p.runs[0].style.has(Style::STRONG));
 }
 
 #[test]
@@ -317,4 +404,156 @@ fn image_source_window_excludes_following_prose() {
         Some(0..image.len())
     );
     assert_eq!(block.image_source_window(image.len(), text.len()), None);
+}
+
+#[test]
+fn autolink_email_boundaries_are_mapped_to_the_original_bytes() {
+    let raw =
+        "联系甲：a.b-c_d+e@sub.example.test。例 no@x+y.test m@host m@a.b- n@a.b_ via x@y.test.";
+    let doc = parse(raw);
+    let expected = ["a.b-c_d+e@sub.example.test", "x@y.test"].map(|address| {
+        let start = raw.find(address).unwrap();
+        (
+            start..start + address.len(),
+            LinkTarget::External(format!("mailto:{address}")),
+            address,
+        )
+    });
+    assert_eq!(doc.links_with_text(), expected);
+    let literal = parse_with_options(
+        raw,
+        ParseOptions {
+            autolink: false,
+            ..ParseOptions::default()
+        },
+    );
+    assert!(literal.links_with_text().is_empty());
+}
+
+#[test]
+fn autolink_protocols_keep_the_address_resource_and_source_span() {
+    let raw = "邮件mailto:a+b@domain.test/ 或 xmpp:dev@chat.test/lab@b.test/more；(XMPP:you@chat.test) xmpp:bad@chat.test-";
+    let expected = [
+        "mailto:a+b@domain.test",
+        "xmpp:dev@chat.test/lab@b.test",
+        "XMPP:you@chat.test",
+    ]
+    .map(|address| {
+        let start = raw.find(address).unwrap();
+        (
+            start..start + address.len(),
+            LinkTarget::External(address.into()),
+            address,
+        )
+    });
+    assert_eq!(parse(raw).links_with_text(), expected);
+    let off = ParseOptions {
+        autolink: false,
+        ..Default::default()
+    };
+    assert!(parse_with_options(raw, off).links_with_text().is_empty());
+}
+
+#[test]
+fn autolink_url_suffix_is_distinct_from_a_query_parameter() {
+    let raw = "见www.a.test/x?i=1&lang; 与 www.a.test/x?i=1&lang=zh 以及 www.a.test/a;b";
+    let doc = parse(raw);
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        [
+            "http://www.a.test/x?i=1",
+            "http://www.a.test/x?i=1&lang=zh",
+            "http://www.a.test/a;b"
+        ]
+    );
+    for (r, _, s) in doc.links_with_text() {
+        assert_eq!(&raw[r], s);
+    }
+}
+
+#[test]
+fn autolink_never_overrides_explicit_targets_code_or_math() {
+    let doc = parse("`first@ex.test` [second@ex.test](/actual) <third@ex.test> $fourth@ex.test$");
+    let links: Vec<_> = doc
+        .links_with_text()
+        .into_iter()
+        .map(|(_, dest, _)| dest)
+        .collect();
+    assert_eq!(
+        links,
+        [
+            LinkTarget::LocalPath("/actual".into()),
+            LinkTarget::External("mailto:third@ex.test".into())
+        ]
+    );
+}
+
+#[test]
+fn autolink_domains_keep_local_http_but_reject_invalid_public_hosts() {
+    let doc = parse(
+        "www.x_y.test www.local www.a..t www.a_b.x.test https://localhost:8080/a ftp://example.test",
+    );
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        ["http://www.a_b.x.test", "https://localhost:8080/a"]
+    );
+}
+
+#[test]
+fn email_candidates_do_not_restart_a_url_or_rebind_at_the_link_limit() {
+    let raw = "www.a.test?to=x@y.z https://example.com/a@b.c ";
+    let doc = parse(raw);
+    assert_eq!(
+        paragraph(&doc.blocks[0]).links,
+        ["http://www.a.test?to=x@y.z", "https://example.com/a@b.c"]
+    );
+    let email = "a@b.c ";
+    let text = email.repeat(usize::from(u16::MAX) + 1);
+    let mut inline = Inline::default();
+    inline.push(&text, Style::default());
+    autolink::autolink(&mut inline, &text);
+    assert_eq!(inline.links.len(), usize::from(u16::MAX));
+    let (range, style) = inline.runs().last().unwrap();
+    assert!(inline.text[range].ends_with(email));
+    assert_eq!(style.link, 0);
+}
+
+#[test]
+fn autolink_a_literal_pair_of_angles_stays_literal() {
+    for src in ["< https://abc.example >", r"<dev\+qa@email.test>"] {
+        assert!(parse(src).links_with_text().is_empty(), "{src}");
+    }
+    let doc = parse("<https://abc.example> <dev+qa@email.test>");
+    assert_eq!(doc.links_with_text().len(), 2);
+}
+
+// 同一串符号可以是分隔线、表格的一部分或保护区里的字面量。
+// 编辑器从所属叶子读取结构，不能只看光标所在行是否像 `---`。
+#[test]
+fn a_rule_and_literal_dashes_keep_distinct_leaf_kinds() {
+    use LeafKind::{Code, Html, Math, Prose, Rule, Table};
+    for eol in ["\n", "\r\n"] {
+        for (fragment, at, want) in [
+            ("# 标题", "标题", Prose),
+            ("- 甲", "甲", Prose),
+            ("> ---", "---", Rule),
+            ("- 甲\n\n  * * *", "* * *", Rule),
+            ("~~~\n---\n~~~", "---", Code),
+            ("- 甲\n\n      ---", "---", Code),
+            ("$$\n---\n$$", "---", Math),
+            ("| 甲 | 乙 |\n| --- | --- |\n| 丙 | 丁 |", "---", Table),
+            ("<div>\n---\n</div>", "---", Html),
+        ] {
+            let body = format!("前文\n\n{fragment}\n\n后文").replace('\n', eol);
+            let doc = parse(&body);
+            let pos = body.find(at).unwrap();
+            let leaves: Vec<_> = doc
+                .leaves
+                .iter()
+                .filter(|leaf| leaf.range.contains(&pos))
+                .map(|leaf| leaf.kind)
+                .collect();
+            assert_eq!(leaves, [want], "{body:?}");
+        }
+    }
 }
