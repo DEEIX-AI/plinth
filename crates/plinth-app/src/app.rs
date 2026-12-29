@@ -242,6 +242,8 @@ pub enum BackgroundJob {
     TreeScanned,
     /// Notebook search index scan produced a page or finished.
     NotebookSearchScanned,
+    /// Quick-open modification times checked.
+    QuickFilesSearched,
     /// Quick-open body search produced a batch or finished.
     QuickBodySearched,
     /// Quick-open passage location finished.
@@ -760,6 +762,7 @@ impl App {
             #[cfg(target_os = "macos")]
             BackgroundJob::CloudRows => self.poll_cloud_rows(),
             BackgroundJob::NotebookSearchScanned => self.poll_notebook_search(),
+            BackgroundJob::QuickFilesSearched => self.poll_quick_files(),
             BackgroundJob::QuickBodySearched => self.poll_quick_body(),
             BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
             BackgroundJob::NoteLinksScanned => self.poll_note_links(),

@@ -725,3 +725,79 @@ fn quick_search_empty_badge_keeps_the_icon_legible_in_light_and_dark() {
         );
     }
 }
+
+fn old_search_file(path: &std::path::Path, content: &str) {
+    use std::time::{Duration, SystemTime};
+    std::fs::write(path, content).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(40 * 86400))
+        .unwrap();
+}
+
+#[test]
+fn quick_modified_filters_before_limiting_attachment_results() {
+    use crate::app::workspace::picker::{ModifiedFilter, SearchGroup};
+    let root = empty_folder("quick-modified-limit");
+    for i in 0..plinth_editor::PICKER_MAX_RESULTS {
+        old_search_file(&root.join(format!("report-{i:04}.pdf")), "");
+    }
+    std::fs::write(root.join("report-last.pdf"), b"").unwrap();
+    let mut app = ranked_garden(&root);
+    let picker = &mut app.overlays.picker;
+    picker.search_field = SearchField::Name;
+    picker.search_type = Some(SearchGroup::Attachments);
+    picker.input.set_text("report");
+    app.picker_refresh();
+    assert_eq!(
+        app.overlays.picker.hits.len(),
+        plinth_editor::PICKER_MAX_RESULTS
+    );
+    app.overlays.picker.modified_filter = Some(ModifiedFilter::Days7);
+    assert_eq!(first_file(&mut app, "report"), Some("report-last.pdf"));
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+}
+
+#[test]
+fn quick_modified_rechecks_reused_indices_after_a_rebuild() {
+    use crate::app::workspace::picker::ModifiedFilter;
+    use std::time::{Duration, Instant};
+    let root = empty_folder("quick-modified-rebuild");
+    old_search_file(&root.join("bravo.md"), "");
+    let mut app = ranked_garden(&root);
+    let picker = &mut app.overlays.picker;
+    picker.search_field = SearchField::Name;
+    picker.modified_filter = Some(ModifiedFilter::Days7);
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.index.file(0).unwrap().name, "bravo.md");
+    assert!(app.overlays.picker.hits.is_empty());
+    std::fs::write(root.join("alpha.md"), b"").unwrap();
+    app.overlays.picker.index.refresh();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.overlays.picker.index.is_ready() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+        app.picker_indexed();
+    }
+    let picker = &app.overlays.picker;
+    assert_eq!(picker.index.file(0).unwrap().name, "alpha.md");
+    assert_eq!(picker.hits.len(), 1);
+    assert_eq!(picker.quick_file(0), Some(0));
+}
+
+#[test]
+fn quick_modified_applies_to_headings_aliases_and_body() {
+    use crate::app::workspace::picker::ModifiedFilter;
+    let root = empty_folder("quick-modified-notes");
+    let content = "---\naliases: [Orchard]\n---\n# Meadow\nWaterfall";
+    old_search_file(&root.join("old.md"), content);
+    std::fs::write(root.join("new.md"), content).unwrap();
+    let mut app = ranked_garden(&root);
+    app.overlays.picker.modified_filter = Some(ModifiedFilter::Days7);
+    for query in ["Orchard", "Meadow", "Waterfall"] {
+        assert_eq!(first_file(&mut app, query), Some("new.md"), "{query}");
+        assert_eq!(app.overlays.picker.hits.len(), 1, "{query}");
+    }
+}

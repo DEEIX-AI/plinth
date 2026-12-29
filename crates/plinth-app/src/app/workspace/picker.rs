@@ -368,7 +368,8 @@ impl App {
         picker.preview_cache = None;
         picker.preview_copied = None;
         picker.indexing_delay = IndexingDelay::Idle;
-        picker.mtime_cache.borrow_mut().clear();
+        picker.pending_files = None;
+        picker.modified = None;
     }
 
     pub(in crate::app) fn enter_picker(&mut self, mode: PickerMode) {
@@ -787,6 +788,7 @@ impl App {
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.quick.clear();
         self.overlays.picker.quick_pin = pin;
+        self.overlays.picker.pending_files = None;
         self.overlays.picker.body_search = None;
         self.overlays.picker.waiting_for_index = None;
         self.overlays.picker.sections.clear();
@@ -908,6 +910,7 @@ impl App {
         self.overlays.picker.open
             && self.overlays.picker.hits.is_empty()
             && (self.picker_indexing()
+                || self.overlays.picker.pending_files.is_some()
                 || (self.overlays.picker.notebook_cache.response.is_some()
                     && self.quick_uses_notes()))
     }
@@ -996,6 +999,7 @@ impl App {
             return;
         }
 
+        self.overlays.picker.modified = None;
         let files = self.overlays.picker.property.is_none()
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
@@ -1321,6 +1325,7 @@ impl App {
     ///
     /// 已有旧表时保留旧表，新表建好之前面板仍可使用，不会变空。测试中没有事件循环，同步建立。
     fn build_index(&mut self, root: &Path) {
+        self.overlays.picker.modified = None;
         let extra = self.extra_folders();
         let Some(proxy) = self.link.proxy.clone() else {
             self.overlays.picker.index = FileIndex::collect_now_with(root, &extra);
@@ -1470,7 +1475,7 @@ impl Picker {
     }
 
     pub(crate) fn body_search_pending(&self) -> bool {
-        self.body_due.is_some() || self.body_search.is_some()
+        self.pending_files.is_some() || self.body_due.is_some() || self.body_search.is_some()
     }
 
     pub(crate) fn has_open_popover(&self) -> bool {
@@ -1661,7 +1666,9 @@ pub struct Picker {
     pub(crate) preview_copied: Option<(String, Instant)>,
     /// 产品化搜索对话框：索引超过宽限期后再展示轻骨架占位，避免快库闪屏。
     pub(crate) indexing_delay: IndexingDelay,
-    mtime_cache: std::cell::RefCell<std::collections::HashMap<usize, Option<u64>>>,
+    // File IDs are valid only until the current index is replaced.
+    modified: Option<quick::Modified>,
+    pending_files: Option<quick::PendingFiles>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。命令被移除时用列表长度表示未选中。
     pub(crate) selected: usize,
     pub(crate) default: Option<usize>,
@@ -1738,7 +1745,8 @@ impl Default for Picker {
             preview_cache: None,
             preview_copied: None,
             indexing_delay: IndexingDelay::Idle,
-            mtime_cache: Default::default(),
+            modified: None,
+            pending_files: None,
             selected: 0,
             default: None,
             recent: 0,
