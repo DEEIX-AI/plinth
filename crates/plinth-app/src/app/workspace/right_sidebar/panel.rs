@@ -90,6 +90,17 @@ impl App {
     }
 
     pub(in crate::app) fn click_plugin_panel(&mut self, hit: PanelHit) {
+        if matches!(
+            hit,
+            PanelHit::Tool(_)
+                | PanelHit::Item(_)
+                | PanelHit::Fold(_)
+                | PanelHit::Sort
+                | PanelHit::Tree
+        ) {
+            self.click_sidebar_tool(hit);
+            return;
+        }
         if !self.can_open_plugin_panel()
             || !self.plugin_panel_interactive()
             || !self.ime.preedit.is_empty()

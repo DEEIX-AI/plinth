@@ -787,3 +787,15 @@ workspace-tip-link-unlink = Unlink
 workspace-tip-viewer-prev = Previous Image
 workspace-tip-viewer-next = Next Image
 workspace-tip-viewer-fit = Fit to Window
+
+sidebar-tools-incoming = Backlinks
+sidebar-tools-outgoing = Outgoing links
+sidebar-tools-tags = Tags
+sidebar-tools-keys = All properties
+sidebar-tools-properties = Note properties
+sidebar-tools-plugins = Plugins
+sidebar-tools-empty = No items
+sidebar-tools-add = ＋ Add property
+sidebar-tools-unsupported = View properties in source
+sidebar-tools-folder = Open a folder to get started
+sidebar-tools-loading = Reading notes…

@@ -57,7 +57,7 @@ impl App {
     }
 
     fn right_panel_target_at(&self, x: f32, y: f32) -> Target {
-        if self.plugin_panel_interactive() {
+        if self.right_sidebar_open() || self.panels.right_sidebar.peek {
             self.hits
                 .panel
                 .at(x, y)
@@ -218,7 +218,10 @@ impl App {
             return Target::RightSplitter;
         }
         if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
+            if y < TOP_BAR_END
+                && !self.panels.right_sidebar.peek
+                && self.hits.panel.at(x, y).is_none()
+            {
                 return Target::TitleBar;
             }
             return self.right_panel_target_at(x, y);

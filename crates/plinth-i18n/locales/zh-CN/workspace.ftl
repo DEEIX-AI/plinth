@@ -667,3 +667,15 @@ workspace-tip-link-unlink = 取消链接
 workspace-tip-viewer-prev = 上一张
 workspace-tip-viewer-next = 下一张
 workspace-tip-viewer-fit = 适应窗口
+
+sidebar-tools-incoming = 反向链接
+sidebar-tools-outgoing = 当前笔记的链接
+sidebar-tools-tags = 标签
+sidebar-tools-keys = 全部属性
+sidebar-tools-properties = 笔记属性
+sidebar-tools-plugins = 插件
+sidebar-tools-empty = 暂无内容
+sidebar-tools-add = ＋ 添加笔记属性
+sidebar-tools-unsupported = 请在源码中查看属性
+sidebar-tools-folder = 打开文件夹后可用
+sidebar-tools-loading = 正在读取笔记…

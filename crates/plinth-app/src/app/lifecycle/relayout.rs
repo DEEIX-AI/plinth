@@ -222,6 +222,27 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        // 以当前文档顶栏为准，避免停靠侧栏时按钮上下跳动。
+        if !self.window.controls {
+            let inset = if self.layout.card.w > 0.0
+                && self.tab_strip_shown()
+                && self.effective_tab_style() == plinth_config::TabStyle::Joined
+            {
+                JOINED_TAB_INSET
+            } else {
+                0.0
+            };
+            let l = &mut self.layout;
+            let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
+            l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
+            l.app_menu_button.y = center - l.app_menu_button.h * 0.5;
+            #[cfg(target_os = "macos")]
+            if let Some(lights) = &self.link.traffic_lights
+                && lights.set_bar_height(f64::from(2.0 * center))
+            {
+                self.place_traffic_lights();
+            }
+        }
         self.place_right_sidebar_button();
         self.place_terminal_button();
         self.place_panes();
@@ -630,12 +651,10 @@ impl App {
         }
         let ctrl_gap = if writing { 12.0 } else { TAB_GAP };
         let in_card = l.card.w > 0.0 && l.top_bar.y >= l.card.y;
-        let closed_y = if l.controls.w > 0.0 {
+        let y = if l.controls.w > 0.0 {
             l.controls.y
-        } else if l.top_bar.h > 0.0 {
-            l.top_bar.y + (l.top_bar.h - BUTTON) / 2.0
         } else {
-            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+            l.sidebar_button.y
         };
         let closed_right = if l.controls.w > 0.0 {
             l.controls.x - ctrl_gap
@@ -651,11 +670,6 @@ impl App {
         };
         let closed_x = closed_right - BUTTON;
 
-        let open_y = if l.controls.w > 0.0 {
-            l.controls.y
-        } else {
-            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
-        };
         let open_right = if l.controls.w > 0.0 {
             l.controls.x - ctrl_gap
         } else {
@@ -664,7 +678,6 @@ impl App {
         let open_x = open_right - BUTTON;
 
         let x = (closed_x + (open_x - closed_x) * right_shown).round();
-        let y = (closed_y + (open_y - closed_y) * right_shown).round();
         l.right_sidebar_button = Rect::new(x, y, BUTTON, BUTTON);
         if x < l.top_bar.right() && l.tabs.right() > x - TAB_GAP {
             l.tabs.w = (x - TAB_GAP - l.tabs.x).max(0.0);

@@ -526,17 +526,14 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let area = app.layout.tabs;
     let card = app.layout.card.w > 0.0;
     let style = tab_style(app);
-    let outer_card = card && style == plinth_config::TabStyle::Joined;
     let top_bar_inside_card = card
         && app.layout.top_bar.y >= app.layout.card.y
         && app.layout.top_bar.bottom() <= app.layout.card.bottom();
     let inside_card = top_bar_inside_card && style == plinth_config::TabStyle::Pill;
     let (top, tab_h) = match style {
         plinth_config::TabStyle::Joined => {
-            let inset = if outer_card {
-                4.0
-            } else if card {
-                6.0
+            let inset = if card {
+                JOINED_TAB_INSET
             } else {
                 TAB_TOP_INSET
             };
@@ -548,11 +545,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             (y, h)
         }
     };
-    let button_y = if outer_card {
-        6.0
-    } else {
-        top + (tab_h - BUTTON) / 2.0
-    };
+    let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.step_tab_slides();
     app.note_opened_tabs();

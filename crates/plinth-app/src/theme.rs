@@ -563,6 +563,8 @@ pub const TERMINAL_GAP: f32 = 1.0;
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
+/// 连体标签贴住卡片上沿，顶部空隙不计入标签的可见高度。
+pub const JOINED_TAB_INSET: f32 = 4.0;
 /// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
 pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 写作顶栏中侧栏开关与标签栏之间的间距，随开关一起展开。
@@ -596,7 +598,7 @@ pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 264.0;
 /// 右侧边栏宽度上限。
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 560.0;
 /// 窗口宽度窄于该阈值时优先自动收起右侧停靠边栏，并在写作工作区中转为浮动圆角 Sheet 模式。
-pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 960.0;
+pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 900.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。

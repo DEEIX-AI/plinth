@@ -146,7 +146,7 @@ fn option_text(options: &[String]) -> String {
 }
 
 impl App {
-    fn property_prefix(&self) -> Option<String> {
+    pub(in crate::app) fn property_prefix(&self) -> Option<String> {
         let rope = self.editor.active()?.text().rope()?;
         let end = rope.char_to_byte(rope.byte_to_char(rope.len_bytes().min(properties::LIMIT + 1)));
         Some(rope.byte_slice(..end).to_string())

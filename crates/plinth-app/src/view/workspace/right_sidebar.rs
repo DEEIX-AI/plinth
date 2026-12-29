@@ -1,4 +1,5 @@
 //! 右侧边栏的顶栏开关、背景与原生插件面板。
+pub(in crate::view) mod tools;
 use super::*;
 use crate::app::{
     Focus,
@@ -116,9 +117,10 @@ fn draw_contents(
     if body.w < 80. || body.h <= 40. {
         return None;
     }
+    let body = tools::tabs(app, frame, body, hits);
     match app.active_right_panel() {
         Some(RightPanel::Plugin { .. }) => draw_plugin_panel(app, frame, body, hits),
-        Some(RightPanel::Outline) | None => None,
+        _ => tools::list(app, frame, body, hits),
     }
 }
 

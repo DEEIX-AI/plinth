@@ -208,7 +208,7 @@ fn right_sidebar_auto_hides_before_left_and_supports_narrow_peek_sheet() {
     settle_sidebars(&mut app);
     assert!(app.sidebar_open() && app.right_sidebar_open());
 
-    // Shrink below RIGHT_SIDEBAR_AUTO_HIDE_WIDTH (960) but above SIDEBAR_AUTO_HIDE_WIDTH (720).
+    // Shrink below RIGHT_SIDEBAR_AUTO_HIDE_WIDTH but above SIDEBAR_AUTO_HIDE_WIDTH (720).
     let mid_w = (RIGHT_SIDEBAR_AUTO_HIDE_WIDTH + SIDEBAR_AUTO_HIDE_WIDTH) * 0.5;
     app.frame.renderer = Some(
         plinth_render::Renderer::offscreen(mid_w, 800.0, 1.0, app.palette.editor_bg, None, None)
@@ -331,7 +331,7 @@ fn right_sidebar_respects_focus_mode_layout_preset() {
 
 #[test]
 fn right_sidebar_button_aligns_across_tab_modes() {
-    use crate::theme::{BUTTON, OUTER_TAB_BAR_END, TOP_BAR};
+    use crate::theme::{BUTTON, JOINED_TAB_INSET, OUTER_TAB_BAR_END};
     use plinth_config::{TabBarMode, TabStyle};
 
     let (mut app, root) = wide_notebook_app("right-sidebar-align");
@@ -348,7 +348,7 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     app.config.ui_tab_style = Some(TabStyle::Joined);
     settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
-    assert_eq!(btn.y, (OUTER_TAB_BAR_END - BUTTON) * 0.5);
+    assert_eq!(btn.y, (OUTER_TAB_BAR_END + JOINED_TAB_INSET - BUTTON) * 0.5);
     assert_eq!(btn.right(), app.layout.card.right());
     assert!(app.caption_controls().contains(&btn));
 
@@ -360,6 +360,28 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     assert!(btn.right() <= app.layout.card.right());
     let top_center_y = app.layout.top_bar.y + app.layout.top_bar.h * 0.5;
     assert!((btn.y + btn.h * 0.5 - top_center_y).abs() <= 0.5);
+
+    // All docked tool icons share the actual tab center, even at minimum width.
+    app.panels.right_sidebar.width = MIN_RIGHT_PANEL_WIDTH;
+    app.panels.right_sidebar.visible = true;
+    for style in [TabStyle::Joined, TabStyle::Pill] {
+        app.config.ui_tab_style = Some(style);
+        settle_sidebars(&mut app);
+        let y = rect_center(app.hits.tabs[0].tab).1;
+        assert_eq!(rect_center(app.layout.sidebar_button).1, y);
+        assert_eq!(rect_center(app.layout.right_sidebar_button).1, y);
+        let mut count = 0;
+        for (r, hit) in app.hits.panel.rows.entries() {
+            if matches!(hit, crate::app::hits::PanelHit::Tool(_)) {
+                assert_eq!(rect_center(r).1, y);
+                assert!(r.right() < app.layout.right_sidebar_button.x);
+                count += 1;
+            }
+        }
+        assert!(count >= 6);
+    }
+    shoot(&mut app, "sidebar-tabs");
+    app.panels.right_sidebar.visible = false;
 
     // Single-document mode (closed, left sidebar open): inside card, same baseline as `⋯`.
     while app.editor.tabs().len() > 1 {
@@ -380,7 +402,8 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
     let more = app.layout.doc_actions;
-    assert_eq!(btn.y, (TOP_BAR - BUTTON) * 0.5);
+    assert_eq!(btn.y, more.y);
+    assert_eq!(rect_center(btn).1, rect_center(app.layout.sidebar_button).1);
     assert!(btn.x >= app.layout.right_sidebar.x);
     assert!(more.right() <= app.layout.card.right());
     assert!(app.caption_controls().contains(&btn));
@@ -418,5 +441,195 @@ fn right_sidebar_host_can_open_outline_without_extensions() {
     app.close_right_sidebar_sheet();
     settle_sidebars(&mut app);
     assert_eq!(app.focus, Focus::Editor);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_tools_follow_the_document_without_extensions() {
+    use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
+    let (mut app, root) = wide_notebook_app("sidebar-tools");
+    app.set_experimental_extensions(false);
+    let file = root.join("Recipes/茶.md");
+    app.open_path(&file);
+    app.wait_for_markdown();
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
+    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 3);
+    shoot(&mut app, "sidebar-outline");
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900., 800., 1.);
+    settle_sidebars(&mut app);
+    assert!(app.right_sidebar_open());
+    let toggle = app.layout.right_sidebar_button;
+    let center = rect_center(toggle).1;
+    assert_eq!(center, rect_center(app.layout.sidebar_button).1);
+    assert_eq!(center, rect_center(app.layout.tabs).1);
+    for (r, hit) in app.hits.panel.rows.entries() {
+        if matches!(hit, PanelHit::Tool(_)) {
+            assert_eq!(rect_center(r).1, center);
+            assert!(r.right() < toggle.x && r.w >= 20.);
+            assert!(app.caption_controls().contains(&r));
+        }
+    }
+    shoot(&mut app, "sidebar-half");
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.visible, vec![0]);
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.visible, vec![0, 1, 2]);
+    assert!(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Tool(Tool::Plugins))
+            .is_none()
+    );
+    for tool in [
+        Tool::Incoming,
+        Tool::Outgoing,
+        Tool::Tags,
+        Tool::Keys,
+        Tool::Properties,
+        Tool::Outline,
+    ] {
+        let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap());
+        click_at(&mut app, x, y);
+        settle_sidebars(&mut app);
+        assert_eq!(app.sidebar_tool(), tool);
+    }
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].name, "薄荷");
+    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 1);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_index_navigation_and_property_target() {
+    use crate::app::{
+        hits::PanelHit,
+        workspace::right_sidebar::{RightPanel, tools::Tool},
+    };
+    let (mut app, root) = wide_notebook_app("sidebar-index");
+    let path = root.join("Guide.md");
+    let target = root.join("Notes.md");
+    std::fs::write(&path,"---\ntags: [reading/books, reading/papers]\nproject: Library\n---\n# Guide\n\n[Notes](Notes.md)\n").unwrap();
+    std::fs::write(&target, "# Notes\n\n[[Guide]]").unwrap();
+    app.open_path(&path);
+    app.wait_for_markdown();
+    app.open_status_menu(crate::app::StatusItem::Backlinks);
+    settle_sidebars(&mut app);
+    app.note_links_changed(true, &[]);
+    for _ in 0..200 {
+        app.poll_note_links();
+        if app.active_backlink_count() == Some(1) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Incoming);
+    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 1);
+    app.open_right_panel(RightPanel::Tool(Tool::Outgoing));
+    settle_sidebars(&mut app);
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Notes")
+    );
+    app.open_right_panel(RightPanel::Tool(Tool::Tags));
+    settle_sidebars(&mut app);
+    app.click_plugin_panel(PanelHit::Tree);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].name, "reading");
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].detail, "1");
+    assert_eq!(app.panels.right_sidebar.tools.rows[1].depth, 1);
+    shoot(&mut app, "sidebar-tags");
+    app.click_plugin_panel(PanelHit::Item(1));
+    assert_eq!(app.panels.global.query.text(), "reading/books");
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.open_right_panel(RightPanel::Tool(Tool::Properties));
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[1].name, "project");
+    shoot(&mut app, "sidebar-properties");
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap());
+    click_at(&mut app, x, y);
+    assert!(app.overlays.picker.property.is_some());
+    assert_eq!(app.overlays.picker.input.text(), "Library");
+    app.close_picker();
+    settle_sidebars(&mut app);
+    app.open_path(&target);
+    app.click_plugin_panel(PanelHit::Item(1));
+    assert!(!app.overlays.picker.open);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_tools_narrow_sheet_keeps_all_six_tabs() {
+    use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
+    // Locale is process-wide. Keep bilingual renders out of concurrent input tests.
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some()
+        && std::env::var_os("PLINTH_TEST_SIDEBAR_LOCALE").is_none()
+    {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("right_sidebar_tools_narrow_sheet_keeps_all_six_tabs")
+            .env("PLINTH_TEST_SIDEBAR_LOCALE", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let (mut app, root) = wide_notebook_app("tools-narrow");
+    app.open_path(&root.join("Recipes/茶.md"));
+    app.wait_for_markdown();
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760., 540., 1.);
+    settle_sidebars(&mut app);
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.peek);
+    let mut last = 0.;
+    for tool in [
+        Tool::Outline,
+        Tool::Incoming,
+        Tool::Outgoing,
+        Tool::Tags,
+        Tool::Keys,
+        Tool::Properties,
+    ] {
+        let r = app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap();
+        assert!(r.w >= 20. && r.x >= last && r.right() <= app.layout.window.right());
+        last = r.right();
+    }
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        let previous = plinth_i18n::locale();
+        for (lang, name) in [
+            (plinth_i18n::Locale::ZhCn, "sidebar-zh-narrow"),
+            (plinth_i18n::Locale::EnUs, "sidebar-en-narrow"),
+        ] {
+            plinth_i18n::set_locale(lang);
+            shoot(&mut app, name);
+        }
+        plinth_i18n::set_locale(previous);
+    }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

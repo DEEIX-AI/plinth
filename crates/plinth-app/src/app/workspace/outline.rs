@@ -64,8 +64,9 @@ pub struct OutlineState {
     pub items: Vec<Symbol>,
     /// 最近一次开始提取的文档及版本号。
     source: Option<(DocumentId, u64)>,
+    pub(super) generation: u64,
     /// 当前列表所属文档。
-    shown: Option<DocumentId>,
+    pub(super) shown: Option<DocumentId>,
     /// 后台提取通道（大文件时使用）。
     pending: Option<Receiver<(DocumentId, u64, Vec<Symbol>)>>,
     /// 最近一次观测到的文档及版本号（用于防抖）。
@@ -114,6 +115,7 @@ impl Default for OutlineState {
         Self {
             items: Vec::new(),
             source: None,
+            generation: 0,
             shown: None,
             pending: None,
             seen: None,
@@ -561,7 +563,11 @@ impl App {
 
     /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden {
+        // 隐藏正文旁的缩略大纲时，右栏仍需要当前文档的标题。
+        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden
+            && !(self.right_sidebar_present()
+                && self.sidebar_tool() == super::right_sidebar::tools::Tool::Outline)
+        {
             return None;
         }
         if !self.markdown_outline_eligible() {
@@ -596,6 +602,7 @@ impl App {
 
     fn clear_outline_state(&mut self) {
         let o = &mut self.panels.outline;
+        o.generation = o.generation.wrapping_add(1);
         o.items.clear();
         o.source = None;
         o.shown = None;
@@ -683,6 +690,7 @@ impl App {
         let min_heading = items.iter().map(|s| s.heading.max(1)).min().unwrap_or(1);
         let o = &mut self.panels.outline;
         let switched = o.shown != id;
+        o.generation = o.generation.wrapping_add(1);
         o.items = items;
         o.min_heading = min_heading;
         o.shown = id;

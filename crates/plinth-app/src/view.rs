@@ -517,6 +517,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             draw_sidebar(app, frame);
         }
     }
+    app.prepare_sidebar_tools();
     let mut panel_hits = std::mem::take(&mut app.hits.panel);
     let mut panel_scroll = None;
     if !app.panels.right_sidebar.peek {

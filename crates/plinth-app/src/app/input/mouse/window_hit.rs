@@ -82,6 +82,9 @@ impl App {
         }
         if self.right_sidebar_button_shown() && l.right_sidebar_button.w > 0.5 {
             client.push(l.right_sidebar_button);
+            if self.right_sidebar_open() {
+                client.extend(self.hits.panel.rows.rects().filter(|r| r.y < TOP_BAR_END));
+            }
         }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
