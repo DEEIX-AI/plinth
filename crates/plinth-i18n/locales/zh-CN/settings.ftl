@@ -2,7 +2,6 @@
 
 settings-title = 设置
 settings-search-placeholder = 搜索设置
-settings-theme-search-placeholder = 搜索主题…
 settings-font-picker-search-placeholder = 搜索字体…
 settings-font-manage-library = 高级设置…
 settings-font-picker-more = 查看更多 (+{ $count })
@@ -303,6 +302,8 @@ settings-ui-animations = 界面动效
 settings-sidebar-transparency = 毛玻璃透明度
 settings-sidebar-vibrancy = 毛玻璃效果
 settings-sidebar-vibrancy-desc = 用于工作区侧栏、窗口外缘和设置侧栏。全屏或开启「降低透明度」时停用。
+settings-native-menus = 原生菜单
+settings-native-menus-desc = 右键菜单与下拉选项使用 macOS 系统菜单；关闭后改用跟随主题的应用内菜单
 settings-word-count-words = 字词数
 settings-word-count-chars = 字符数（不含空格）
 settings-word-count-chars-spaces = 总字符数（含空格）

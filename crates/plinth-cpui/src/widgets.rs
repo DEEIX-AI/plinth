@@ -54,7 +54,7 @@ pub use list_item::ListItem;
 pub use overlay::{Dialog, Popover};
 pub use search::{SearchBox, SearchChromeState, paint_search_chrome, search_box};
 pub use segmented::{Segmented, paint_segment_track, paint_segmented, segmented};
-pub use select::{Select, SelectState, paint_select, select};
+pub use select::{SELECT_TEXT_INSET, Select, SelectState, paint_select, select};
 pub use stepper::{Stepper, StepperParts, StepperState, paint_stepper_chrome, stepper};
 pub use surface::{
     Badge, BadgeTone, Card, Keycap, badge, card_surface, chip, paint_badge, paint_card_surface,

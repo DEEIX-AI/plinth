@@ -766,6 +766,7 @@ fn quick_font_picker_lists_recommendations_filters_and_opens_subpage() {
         .expect("footer action hit rect");
     app.pointer.mouse = (footer.x + 8.0, footer.y + 8.0);
     app.popup_mouse_down(winit::event::MouseButton::Left);
+    app.popup_mouse_up(winit::event::MouseButton::Left);
     assert!(app.popup().is_none());
     assert!(
         app.settings

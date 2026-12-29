@@ -225,6 +225,16 @@ pub(crate) enum PopupHit {
     TextWidth(plinth_config::TextWidth),
 }
 
+impl PopupHit {
+    /// 点击后会关闭菜单或打开确认弹窗的局部控件，统一延后至 `MouseUp` 触发以支持移出取消。
+    fn defers_to_mouse_up(self) -> bool {
+        !matches!(
+            self,
+            Self::RemoveWorkspace(_) | Self::ClearSearch | Self::TextWidth(_)
+        )
+    }
+}
+
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PopupLevel {
@@ -267,11 +277,13 @@ pub(crate) struct PopupMenu {
     pub min_width: f32,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
-    /// 键入的筛选文字；没有筛选时为空。
+    /// 键入的筛选输入框；支持光标移动、选区、复制/粘贴、全选和撤销。
     ///
     /// 只在第一级各行全是命令（没有子菜单、目录项）时筛选：按名称不区分大小写地匹配，名称以
     /// 键入的文字开头的排在前面，其余保持原来的顺序。
-    pub query: String,
+    pub query_field: crate::field::TextField,
+    /// 正在搜索框内拖拽选字。
+    pub(crate) dragging_query: bool,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
     /// 带有 `MoreToggle` 占位符的原始行模板（未展开时保留折叠位置）。
@@ -292,9 +304,17 @@ pub(crate) struct PopupMenu {
     pub preedit: String,
     /// 当前展开级联子菜单时在父行上最后停留的锚点（用于构造 [`plinth_cpui::headless::SafePolygon`]）。
     submenu_origin: Option<(f32, f32)>,
-    /// 若菜单由指针按下打开，记录起按坐标以支持「按住-滑选-松开执行」双模式。
-    pub(in crate::app) opened_at_mouse: Option<(f32, f32)>,
+    /// 打开本次菜单的那一次按下位置；松开前若拖移超过统一拖动阈值并落在可选项上则直接触发（macOS press-drag-release）。
+    pub(crate) opened_on_press: Option<(f32, f32)>,
+    /// 菜单已打开后在某个会关闭菜单的条目上按下，待松开时仍在该条目上才提交。
+    pub(crate) tracking_press: bool,
+    /// `picker_style` 菜单首次绘制时若因下方空间不足向上翻转，则记住触发控件高度，避免过滤变矮后漂移脱钩。
+    pub(crate) flipped_above_trigger_h: Option<f32>,
+    /// 悬停在子菜单触发行上的延迟展开目标（防止纵向滑过时闪开子菜单）。
+    pub(crate) pending_submenu: Option<(usize, usize, web_time::Instant)>,
 }
+
+const SUBMENU_HOVER_DELAY: web_time::Duration = web_time::Duration::from_millis(130);
 
 impl PopupMenu {
     /// 由第一级菜单的各行 `rows` 创建。
@@ -311,7 +331,8 @@ impl PopupMenu {
             right_aligned: flags.1,
             min_width: 0.0,
             current: None,
-            query: String::new(),
+            query_field: crate::field::TextField::default(),
+            dragging_query: false,
             all: None,
             base_rows: None,
             more_groups: Vec::new(),
@@ -322,13 +343,16 @@ impl PopupMenu {
             reveal_initial_hover: false,
             preedit: String::new(),
             submenu_origin: None,
-            opened_at_mouse: None,
+            opened_on_press: None,
+            tracking_press: false,
+            flipped_above_trigger_h: None,
+            pending_submenu: None,
         }
     }
 
     /// 是否可以键入文字筛选：带顶部搜索框的桌面主菜单始终支持筛选，其它菜单只在没有子菜单或
     /// 目录项时筛选。
-    fn filterable(&self) -> bool {
+    pub(in crate::app) fn filterable(&self) -> bool {
         if self.search_placeholder.is_some() {
             return true;
         }
@@ -353,13 +377,18 @@ impl PopupMenu {
         self.more_groups = groups;
     }
 
+    /// 当前搜索框内的筛选文字。
+    pub(crate) fn query(&self) -> &str {
+        self.query_field.text()
+    }
+
     /// 切换第 `id` 个「查看更多」分组的展开/收起状态，不关闭菜单。
     pub(crate) fn toggle_more(&mut self, id: usize) {
         let Some(group) = self.more_groups.get_mut(id) else {
             return;
         };
         group.expanded = !group.expanded;
-        if self.query.is_empty()
+        if self.query().is_empty()
             && let Some(template) = self.base_rows.as_deref()
         {
             let rows = materialize_more_rows(template, &self.more_groups);
@@ -373,18 +402,21 @@ impl PopupMenu {
         }
     }
 
-    /// 把筛选文字换成 `query`，按它重新列出第一级的各行，停在第一个能选的行上。
-    ///
-    /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
-    pub(crate) fn set_query(&mut self, query: String) {
+    /// 按当前 [`Self::query_field`] 的文字重新筛选第一级各行，同时保留输入框的光标、选区与撤销栈。
+    pub(crate) fn sync_query(&mut self) {
+        let query = self.query_field.text().to_owned();
         self.levels.truncate(1);
         self.submenu_origin = None;
         self.preedit.clear();
         if self.all.is_none() {
             let rect = self.levels[0].rect;
             if rect.w > 0.0 {
-                (self.at, self.min_width) = ((rect.x, rect.y), rect.w);
-                (self.right_aligned, self.at_checked) = (false, false);
+                if self.picker_style {
+                    self.min_width = self.min_width.max(rect.w);
+                } else {
+                    (self.at, self.min_width) = ((rect.x, rect.y), rect.w);
+                    (self.right_aligned, self.at_checked) = (false, false);
+                }
             }
             self.all = Some(self.levels[0].rows.clone());
         }
@@ -413,7 +445,6 @@ impl PopupMenu {
         } else {
             filtered(self.all.as_deref().unwrap_or_default(), &query)
         };
-        self.query = query;
         let level = &mut self.levels[0];
         level.rows = rows;
         level.scroll = 0.0;
@@ -423,11 +454,24 @@ impl PopupMenu {
                 .iter()
                 .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
                 .or_else(|| level.rows.iter().position(PopupRow::selectable))
-        } else if recursive && self.query.is_empty() {
+        } else if recursive && query.is_empty() {
             None
         } else {
             level.rows.iter().position(PopupRow::selectable)
         };
+    }
+
+    /// 把筛选文字换成 `query`，按它重新列出第一级的各行，停在第一个能选的行上。
+    ///
+    /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
+    pub(crate) fn set_query(&mut self, query: String) {
+        self.query_field.set_text(&query);
+        if query.is_empty() {
+            self.query_field.set_caret(0, false);
+        } else {
+            self.query_field.set_caret(query.len(), false);
+        }
+        self.sync_query();
     }
 }
 
@@ -649,6 +693,52 @@ impl PopupMenu {
         }
     }
 
+    /// 在最深一级菜单中跳到第一项或最后一项可选项（不绕回）。
+    pub(in crate::app) fn jump_edge(&mut self, last: bool) {
+        let level = self.levels.len() - 1;
+        let rows = &self.levels[level].rows;
+        let target = if last {
+            rows.iter().rposition(PopupRow::selectable)
+        } else {
+            rows.iter().position(PopupRow::selectable)
+        };
+        if let Some(next) = target {
+            self.levels[level].hover = Some(next);
+            self.reveal(level, next);
+        }
+    }
+
+    /// 在最深一级菜单中按可视行数翻页（至少 5 个可选项），到达首尾时停住。
+    fn step_page(&mut self, down: bool) {
+        let level = self.levels.len() - 1;
+        let viewport = if self.levels[level].scroll_viewport_h > 0.0 {
+            self.levels[level].scroll_viewport_h
+        } else {
+            self.levels[level].rect.h
+        };
+        let step = ((viewport / 25.0).floor() as usize).max(5);
+        let selectable: Vec<usize> = self.levels[level]
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| r.selectable().then_some(i))
+            .collect();
+        if selectable.is_empty() {
+            return;
+        }
+        let next = match self.levels[level]
+            .hover
+            .and_then(|cur| selectable.iter().position(|&i| i == cur))
+        {
+            Some(pos) if down => selectable[(pos + step).min(selectable.len() - 1)],
+            Some(pos) => selectable[pos.saturating_sub(step)],
+            None if down => selectable[step.min(selectable.len() - 1)],
+            None => selectable[selectable.len() - 1],
+        };
+        self.levels[level].hover = Some(next);
+        self.reveal(level, next);
+    }
+
     /// 滚动第 `level` 级菜单，使第 `row` 行完整露出来。
     fn reveal(&mut self, level: usize, row: usize) {
         let picker = self.picker_style && level == 0;
@@ -685,8 +775,8 @@ impl PopupMenu {
 
 /// 菜单上下的内边距（逻辑像素，经验值）：菜单外框与第一行、最后一行之间各留出的空隙。
 pub(crate) const POPUP_PAD: f32 = 5.0;
-/// 左边打勾那一列的宽度（逻辑像素）：勾选标记宽 9、中心距列首 13，其余是与菜单外框的空隙。
-pub(crate) const CHECK_COLUMN: f32 = 24.0;
+/// 左边打勾那一列的宽度（逻辑像素）：勾选标记宽 9.5、中心距列首 14.5，其余是与菜单外框的空隙。
+pub(crate) const CHECK_COLUMN: f32 = 26.0;
 /// 有图标的菜单中图标那一列的宽度（逻辑像素）：最宽的图标位 16，加上到文字的间距。
 pub(crate) const ICON_COLUMN: f32 = 22.0;
 /// 有图标的菜单中文字离菜单左边的距离（逻辑像素）。
@@ -743,6 +833,68 @@ impl App {
         self.popup_rows_with_more(entries, context, anchor_mode, numbered, &mut unused_more)
     }
 
+    fn popup_item_row(
+        &mut self,
+        command: MenuCommand,
+        enabled: bool,
+        context: Context,
+        anchor_mode: PopupAnchorMode,
+        tag: isize,
+    ) -> PopupRow {
+        let mut key = command
+            .shortcut(context)
+            .map(|s| s.label(keymap::Os::CURRENT))
+            .unwrap_or_default();
+        if key.is_empty()
+            && matches!(command, MenuCommand::DesktopAction(Action::Quit))
+            && cfg!(target_os = "windows")
+        {
+            key = "Alt+F4".to_owned();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let force_download = matches!(
+            command,
+            MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
+        );
+        #[cfg(target_arch = "wasm32")]
+        let force_download = false;
+        let icon = if force_download {
+            Some(MenuIcon::Anchor(
+                crate::app::desktop_menu::spec::MenuAnchorIcon::Download.icon(),
+            ))
+        } else {
+            self.menu_icon_kind(command).or_else(|| {
+                (anchor_mode != PopupAnchorMode::None)
+                    .then(|| match command {
+                        MenuCommand::CalloutKind(alert) => Some(MenuIcon::Callout(alert)),
+                        _ => super::anchors::command_anchor_icon(command)
+                            .map(|a| MenuIcon::Anchor(a.icon())),
+                    })
+                    .flatten()
+            })
+        };
+        PopupRow::Item {
+            label: self.menu_label(command),
+            icon,
+            key,
+            enabled,
+            checked: self.menu_checked(command),
+            tag,
+            destructive: matches!(
+                command,
+                MenuCommand::Delete
+                    | MenuCommand::PropertyNestedDelete
+                    | MenuCommand::BaseDeleteView
+                    | MenuCommand::DesktopAction(Action::Quit | Action::DeleteFile)
+            ),
+            preview_font: match command {
+                MenuCommand::Font(idx) => Some(idx),
+                MenuCommand::QuickFont(family, _) => plinth_render::find_installed_family(family),
+                _ => None,
+            },
+        }
+    }
+
     pub(in crate::app) fn popup_rows_with_more(
         &mut self,
         entries: &[MenuEntry],
@@ -756,65 +908,30 @@ impl App {
             match entry {
                 MenuEntry::Item(command, enabled) => {
                     *numbered += 1;
-                    let mut key = command
-                        .shortcut(context)
-                        .map(|s| s.label(keymap::Os::CURRENT))
-                        .unwrap_or_default();
-                    if key.is_empty()
-                        && matches!(command, MenuCommand::DesktopAction(Action::Quit))
-                        && cfg!(target_os = "windows")
-                    {
-                        key = "Alt+F4".to_owned();
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let force_download = matches!(
-                        command,
-                        MenuCommand::Desktop(DesktopMenuCommand::InstallCatalogLanguage(_))
-                    );
-                    #[cfg(target_arch = "wasm32")]
-                    let force_download = false;
-                    let icon = if force_download {
-                        Some(MenuIcon::Anchor(
-                            crate::app::desktop_menu::spec::MenuAnchorIcon::Download.icon(),
-                        ))
-                    } else {
-                        self.menu_icon_kind(*command).or_else(|| {
-                            (anchor_mode != PopupAnchorMode::None)
-                                .then(|| match *command {
-                                    MenuCommand::CalloutKind(alert) => {
-                                        Some(MenuIcon::Callout(alert))
-                                    }
-                                    _ => super::anchors::command_anchor_icon(*command)
-                                        .map(|a| MenuIcon::Anchor(a.icon())),
-                                })
-                                .flatten()
-                        })
-                    };
-                    rows.push(PopupRow::Item {
-                        label: self.menu_label(*command),
-                        icon,
-                        key,
-                        enabled: *enabled,
-                        checked: self.menu_checked(*command),
-                        tag: *numbered,
-                        destructive: matches!(
-                            command,
-                            MenuCommand::Delete
-                                | MenuCommand::PropertyNestedDelete
-                                | MenuCommand::BaseDeleteView
-                                | MenuCommand::DesktopAction(Action::Quit | Action::DeleteFile)
-                        ),
-                        preview_font: match command {
-                            MenuCommand::Font(idx) => Some(*idx),
-                            MenuCommand::QuickFont(family, _) => {
-                                plinth_render::find_installed_family(family)
-                            }
-                            _ => None,
-                        },
-                    });
+                    rows.push(self.popup_item_row(
+                        *command,
+                        *enabled,
+                        context,
+                        anchor_mode,
+                        *numbered,
+                    ));
                 }
-                // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
-                MenuEntry::Alternate(..) => *numbered += 1,
+                // macOS 按住 `⌥` 时用备选项替换前一项（对齐 AppKit `isAlternate`），其余时候只占编号。
+                MenuEntry::Alternate(command, enabled) => {
+                    *numbered += 1;
+                    if cfg!(target_os = "macos")
+                        && self.pointer.modifiers.alt_key()
+                        && let Some(prev @ PopupRow::Item { .. }) = rows.last_mut()
+                    {
+                        *prev = self.popup_item_row(
+                            *command,
+                            *enabled,
+                            context,
+                            anchor_mode,
+                            *numbered,
+                        );
+                    }
+                }
                 MenuEntry::Submenu(title, submenu_icon, items) => {
                     let child_mode = match anchor_mode {
                         PopupAnchorMode::AppMenuRoot => PopupAnchorMode::TopLevelOnly,
@@ -897,8 +1014,23 @@ impl App {
         self.overlays.context_menu.as_ref()?.popup.as_ref()
     }
 
-    fn popup_mut(&mut self) -> Option<&mut PopupMenu> {
+    pub(in crate::app) fn popup_mut(&mut self) -> Option<&mut PopupMenu> {
         self.overlays.context_menu.as_mut()?.popup.as_mut()
+    }
+
+    /// 当前弹出菜单是否带有激活的搜索输入框（字体选择器、主菜单，或已开始键入筛选的菜单）。
+    pub(crate) fn has_popup_search_field(&self) -> bool {
+        self.popup().is_some_and(|p| {
+            p.filterable()
+                && (p.picker_style || p.search_placeholder.is_some() || !p.query().is_empty())
+        })
+    }
+
+    /// 返回当前可筛选弹出菜单的搜索输入框。
+    pub(crate) fn popup_search_field_mut(&mut self) -> Option<&mut crate::field::TextField> {
+        self.popup_mut()
+            .filter(|p| p.filterable())
+            .map(|p| &mut p.query_field)
     }
 
     /// 关掉窗口内的菜单，不执行任何命令。
@@ -906,6 +1038,8 @@ impl App {
         if self.popup().is_some() {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
+            self.ime.preedit_cursor = None;
+            self.ime.field_preedit.clear();
             self.refresh_pointer_hover();
             self.request_redraw();
         }
@@ -932,9 +1066,17 @@ impl App {
 
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
+        let delay_submenu = self.window.handle.is_some() && self.animations_on();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        if popup.dragging_query {
+            let pos = popup.query_field.view.position_at_point(x, y);
+            popup.query_field.set_caret(pos, true);
+            self.reset_blink();
+            self.request_overlay_redraw();
+            return true;
+        }
         let before_len = popup.levels.len();
         let before_hover: Vec<(Option<usize>, Option<usize>)> =
             popup.levels.iter().map(|l| (l.parent, l.hover)).collect();
@@ -956,6 +1098,7 @@ impl App {
                     && row.is_some();
                 // 停在已经展开的子菜单的那一行上：子菜单不动，刷新三角安全走廊起点。
                 if same {
+                    popup.pending_submenu = None;
                     popup.submenu_origin = Some((x, y));
                 } else {
                     let in_corridor = popup.levels.len() > level + 1
@@ -965,15 +1108,39 @@ impl App {
                                 .contains((x, y))
                         });
                     if !in_corridor {
-                        popup.hover(level, row);
-                        if popup.levels.len() > level + 1 {
-                            popup.submenu_origin = Some((x, y));
+                        let expands = row
+                            .and_then(|r| popup.levels[level].rows.get(r))
+                            .is_some_and(PopupRow::expands);
+                        if delay_submenu
+                            && expands
+                            && let Some(r) = row
+                        {
+                            let already_pending = popup
+                                .pending_submenu
+                                .is_some_and(|(pl, pr, _)| pl == level && pr == r);
+                            popup.levels.truncate(level + 1);
+                            popup.submenu_origin = None;
+                            popup.levels[level].hover = Some(r);
+                            if !already_pending {
+                                popup.pending_submenu = Some((
+                                    level,
+                                    r,
+                                    web_time::Instant::now() + SUBMENU_HOVER_DELAY,
+                                ));
+                            }
+                        } else {
+                            popup.pending_submenu = None;
+                            popup.hover(level, row);
+                            if popup.levels.len() > level + 1 {
+                                popup.submenu_origin = Some((x, y));
+                            }
                         }
                     }
                 }
             }
         } else if !picker && let Some(last) = popup.levels.last_mut() {
             // 移出菜单：最深一级的停留取消，已经展开的子菜单留着。
+            popup.pending_submenu = None;
             last.hover = None;
             popup.submenu_origin = None;
         }
@@ -999,11 +1166,92 @@ impl App {
         true
     }
 
+    /// 到达子菜单悬停延迟阈值时展开待展开的子菜单。
+    pub(in crate::app) fn popup_submenu_tick(
+        &mut self,
+        now: web_time::Instant,
+    ) -> Option<web_time::Instant> {
+        let (level, row, due) = self.popup()?.pending_submenu?;
+        if now < due {
+            return Some(due);
+        }
+        let mouse = self.pointer.mouse;
+        if let Some(popup) = self.popup_mut() {
+            popup.pending_submenu = None;
+            let still_valid = popup
+                .levels
+                .get(level)
+                .and_then(|l| l.rows.get(row))
+                .is_some_and(PopupRow::expands);
+            if still_valid {
+                popup.hover(level, Some(row));
+                if popup.levels.len() > level + 1 {
+                    popup.submenu_origin = Some(mouse);
+                }
+                self.request_overlay_redraw();
+            }
+        }
+        None
+    }
+
+    /// 当 macOS `⌥` 修饰键变化时，就地切换包含 [`MenuEntry::Alternate`] 的自绘菜单项。
+    pub(in crate::app) fn sync_popup_alternate_modifiers(&mut self) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        fn has_alternate(entries: &[MenuEntry]) -> bool {
+            entries.iter().any(|e| match e {
+                MenuEntry::Alternate(..) => true,
+                MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
+                    has_alternate(items)
+                }
+                _ => false,
+            })
+        }
+        let Some((target, entries)) = self.overlays.context_menu.as_ref().and_then(|m| {
+            let popup = m.popup.as_ref()?;
+            if popup.picker_style || !popup.query().is_empty() || !has_alternate(&m.entries) {
+                return None;
+            }
+            Some((m.target.clone(), m.entries.clone()))
+        }) else {
+            return;
+        };
+        let context = self.menu_key_context(&target);
+        let anchor_mode = if matches!(target, MenuTarget::AppMenu) {
+            PopupAnchorMode::AppMenuRoot
+        } else if super::anchors::target_uses_anchor_icons(&target) {
+            PopupAnchorMode::TopLevelOnly
+        } else {
+            PopupAnchorMode::None
+        };
+        let mut more_groups = Vec::new();
+        let rows =
+            self.popup_rows_with_more(&entries, context, anchor_mode, &mut 0, &mut more_groups);
+        if let Some(popup) = self.popup_mut() {
+            popup.levels.truncate(1);
+            popup.pending_submenu = None;
+            popup.more_groups = more_groups;
+            popup.base_rows = None;
+            if let Some(level) = popup.levels.first_mut() {
+                let prev_hover = level.hover;
+                level.rows = rows;
+                level.row_rects.clear();
+                level.hover =
+                    prev_hover.filter(|&i| level.rows.get(i).is_some_and(PopupRow::selectable));
+            }
+        }
+        self.request_overlay_redraw();
+    }
+
     /// 按下鼠标按键 `button`；这次按下由菜单处理时返回 `true`。
     ///
     /// 点在可用的命令上执行它，点在子菜单上展开它；左键点在菜单外面关掉菜单，这次按下不再
     /// 交给下面；右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
+        if self.popup().is_none() {
+            return false;
+        }
         let (x, y) = self.pointer.mouse;
         let is_workspace_menu = matches!(
             self.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -1049,10 +1297,24 @@ impl App {
             }
             return true;
         }
+        let click_count = if button == MouseButton::Left
+            && self.popup().is_some_and(|p| {
+                p.hit(x, y).is_some_and(|(lvl, row)| {
+                    p.levels[lvl].hits.at(x, y).is_none()
+                        && row.is_some_and(|r| {
+                            matches!(p.levels[lvl].rows.get(r), Some(PopupRow::Query(_)))
+                        })
+                })
+            }) {
+            self.click_count(x, y)
+        } else {
+            1
+        };
+        let shift = self.pointer.modifiers.shift_key();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        popup.opened_at_mouse = None;
+        popup.opened_on_press = None;
         if button == MouseButton::Right && popup.hit(x, y).is_none() {
             self.dismiss_popup();
             return false;
@@ -1063,21 +1325,38 @@ impl App {
                 if button == MouseButton::Left
                     && let Some(&hit) = popup.levels[level].hits.at(x, y)
                 {
-                    Outcome::Action(hit)
+                    if hit.defers_to_mouse_up() {
+                        popup.tracking_press = true;
+                        Outcome::Redraw
+                    } else {
+                        Outcome::Action(hit)
+                    }
                 } else if let Some(row) = row {
                     match &popup.levels[level].rows[row] {
                         PopupRow::Query(_) => {
+                            if button == MouseButton::Left {
+                                let pos = popup.query_field.view.position_at_point(x, y);
+                                match click_count {
+                                    2 => popup.query_field.select_word_at(pos),
+                                    3 => popup.query_field.select_all(),
+                                    _ => {
+                                        popup.query_field.set_caret(pos, shift);
+                                        popup.dragging_query = true;
+                                    }
+                                }
+                            }
                             clicked_query = true;
                             Outcome::Redraw
                         }
-                        PopupRow::Item {
-                            enabled: true, tag, ..
-                        } => Outcome::Choose(*tag),
+                        PopupRow::Item { enabled: true, .. }
+                        | PopupRow::Entry { dir: false, .. } => {
+                            popup.tracking_press = true;
+                            popup.levels[level].hover = Some(row);
+                            Outcome::Redraw
+                        }
                         PopupRow::MoreToggle { id, .. } => Outcome::ToggleMore(*id),
-                        PopupRow::Entry {
-                            path, dir: false, ..
-                        } => Outcome::Open(path.clone()),
                         r if r.expands() => {
+                            popup.pending_submenu = None;
                             popup.hover(level, Some(row));
                             Outcome::Redraw
                         }
@@ -1098,54 +1377,58 @@ impl App {
         true
     }
 
-    /// 鼠标松开时处理菜单双模式：原位轻点保持打开，按下后滑移超过阈值则松开即执行目标项。
+    /// 松开鼠标按键 `button`：遵循 macOS 菜单交互——按下后移出菜单松开即取消；
+    /// 按下弹出菜单并拖至可选项上松开（press-drag-release）即一步触发。
     pub(in crate::app) fn popup_mouse_up(&mut self, button: MouseButton) -> bool {
-        if self.popup().is_none() {
-            return false;
-        }
-        let origin = self.popup_mut().and_then(|p| p.opened_at_mouse.take());
-        let Some((ox, oy)) = origin else {
-            return false;
-        };
         if !matches!(button, MouseButton::Left | MouseButton::Right) {
-            return true;
+            return false;
         }
         let (x, y) = self.pointer.mouse;
-        if !super::mouse::drag_session::exceeded_drag_threshold((ox, oy), (x, y)) {
+        let Some(popup) = self.popup_mut() else {
+            return false;
+        };
+        let dragging_query = std::mem::take(&mut popup.dragging_query);
+        let tracking = std::mem::take(&mut popup.tracking_press);
+        let drag_release = popup.opened_on_press.take().is_some_and(|(ox, oy)| {
+            super::mouse::drag_session::exceeded_drag_threshold((ox, oy), (x, y))
+                && popup.levels[0].rect.w > 0.0
+        });
+        if dragging_query && !tracking && !drag_release {
+            self.request_overlay_redraw();
             return true;
         }
-        let outcome = {
-            let Some(popup) = self.popup() else {
-                return true;
-            };
-            match popup.hit(x, y) {
-                Some((level, row)) => {
-                    if button == MouseButton::Left
-                        && let Some(&hit) = popup.levels[level].hits.at(x, y)
-                    {
-                        Some(Outcome::Action(hit))
-                    } else if let Some(row) = row {
-                        match &popup.levels[level].rows[row] {
-                            PopupRow::Item {
-                                enabled: true, tag, ..
-                            } => Some(Outcome::Choose(*tag)),
-                            PopupRow::MoreToggle { id, .. } => Some(Outcome::ToggleMore(*id)),
-                            PopupRow::Entry {
-                                path, dir: false, ..
-                            } => Some(Outcome::Open(path.clone())),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    }
-                }
-                None => None,
-            }
-        };
-        if let Some(outcome) = outcome {
-            self.popup_outcome(outcome);
-            self.update_cursor_icon();
+        if !tracking && !drag_release {
+            return true;
         }
+        let outcome = match popup.hit(x, y) {
+            Some((level, row)) => {
+                if button == MouseButton::Left
+                    && let Some(&hit) = popup.levels[level].hits.at(x, y)
+                {
+                    if hit.defers_to_mouse_up() {
+                        Outcome::Action(hit)
+                    } else {
+                        Outcome::Redraw
+                    }
+                } else if let Some(row) = row {
+                    match &popup.levels[level].rows[row] {
+                        PopupRow::Item {
+                            enabled: true, tag, ..
+                        } => Outcome::Choose(*tag),
+                        PopupRow::MoreToggle { id, .. } => Outcome::ToggleMore(*id),
+                        PopupRow::Entry {
+                            path, dir: false, ..
+                        } => Outcome::Open(path.clone()),
+                        _ => Outcome::Redraw,
+                    }
+                } else {
+                    Outcome::Redraw
+                }
+            }
+            None => Outcome::Redraw,
+        };
+        self.popup_outcome(outcome);
+        self.update_cursor_icon();
         true
     }
 
@@ -1292,60 +1575,175 @@ impl App {
 
     /// 按键：窗口内的菜单打开时返回 `true`，菜单之外的快捷键都不处理。
     ///
-    /// `↑` `↓` 移动，`→` 展开子菜单，`←` 收起，`↩` 或空格选中，`Esc` 先收起子菜单、
-    /// 再关掉菜单。只有命令的菜单中键入文字筛选（见 [`PopupMenu::query`]）：筛选时空格是文字，
-    /// `⌫` 删去最后一个字，`Esc` 先清空筛选。
+    /// `↑` `↓` 移动，`→` 展开子菜单，`←` 收起，`Home`/`End`/`PageUp`/`PageDown` 首尾跳转与翻页，
+    /// `↩` 或空格选中，`Esc` 先收起子菜单、再关掉菜单。可筛选菜单的搜索框复用 [`crate::field::TextField`]，
+    /// 支持全选、复制、剪切、粘贴、撤销重做、光标移动和选区编辑。
     pub(in crate::app) fn popup_key(
         &mut self,
         event: &crate::app::input::keyboard::KeyPress,
+        base: &str,
+        cmd: bool,
     ) -> bool {
-        self.popup_logical_key(&event.logical_key)
-    }
-
-    /// 同 [`App::popup_key`]，给的是按键的逻辑键。
-    pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
+        if self.popup().is_none() {
+            return false;
+        }
         let mods = self.pointer.modifiers;
+        let shift = mods.shift_key();
+        let mac = cfg!(target_os = "macos");
         let current_width_idx = self.segmented_index(crate::layout::Setting::ContentWidth);
-        let cmd = if cfg!(target_os = "macos") {
-            mods.super_key()
+        let shortcut = mods.control_key() || mods.super_key() || (!mac && mods.alt_key());
+        let has_field = self.has_popup_search_field();
+        let filterable = self.popup().is_some_and(PopupMenu::filterable);
+        if cmd
+            && let Some(action) =
+                crate::keymap::field_edit_action(base, shift, crate::keymap::Os::CURRENT)
+        {
+            if action == crate::keymap::Action::Paste && filterable {
+                self.paste();
+                return true;
+            }
+            if has_field && self.run_field_edit_action(action) {
+                return true;
+            }
+        }
+        let unit = if mac && cmd {
+            crate::field::Unit::Line
+        } else if (mac && mods.alt_key()) || (!mac && cmd) {
+            crate::field::Unit::Word
         } else {
-            mods.control_key()
+            crate::field::Unit::Char
         };
-        let shortcut = mods.control_key()
-            || mods.super_key()
-            || (!cfg!(target_os = "macos") && mods.alt_key());
+        if has_field && mac && !cmd && mods.control_key() {
+            use crate::field::{Direction, Unit};
+            match base {
+                "a" => {
+                    self.edit_field(|f| {
+                        f.move_caret(Unit::Paragraph, Direction::Backward, shift);
+                        false
+                    });
+                    return true;
+                }
+                "e" => {
+                    self.edit_field(|f| {
+                        f.move_caret(Unit::Paragraph, Direction::Forward, shift);
+                        false
+                    });
+                    return true;
+                }
+                "f" => {
+                    self.edit_field(|f| {
+                        f.move_caret(Unit::Char, Direction::Forward, shift);
+                        false
+                    });
+                    return true;
+                }
+                "b" => {
+                    self.edit_field(|f| {
+                        f.move_caret(Unit::Char, Direction::Backward, shift);
+                        false
+                    });
+                    return true;
+                }
+                "d" => {
+                    self.edit_field(|f| f.delete(Unit::Char, true));
+                    return true;
+                }
+                "h" => {
+                    self.edit_field(|f| f.delete(Unit::Char, false));
+                    return true;
+                }
+                "k" => {
+                    self.edit_field(|f| f.delete(Unit::Paragraph, true));
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        if matches!(key, Key::Named(NamedKey::Escape)) && !popup.preedit.is_empty() {
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && !popup.preedit.is_empty() {
             popup.preedit.clear();
+            self.ime.field_preedit.clear();
+            self.ime.preedit_cursor = None;
             self.update_ime_area();
             self.request_overlay_redraw();
             return true;
         }
         let picker = popup.picker_style;
-        let typed = match key {
-            Key::Character(text) if !shortcut && popup.filterable() => {
-                Some(format!("{}{text}", popup.query))
+        let query_non_empty = !popup.query().is_empty();
+        if has_field && (picker || query_non_empty) {
+            use crate::field::Direction;
+            match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => {
+                    self.edit_field(|f| f.delete(unit, false));
+                    return true;
+                }
+                Key::Named(NamedKey::Delete) => {
+                    self.edit_field(|f| f.delete(unit, true));
+                    return true;
+                }
+                Key::Named(NamedKey::ArrowLeft) if picker || query_non_empty => {
+                    let level = popup.levels.len() - 1;
+                    if level == 0 {
+                        self.edit_field(|f| {
+                            f.move_caret(unit, Direction::Backward, shift);
+                            false
+                        });
+                        return true;
+                    }
+                }
+                Key::Named(NamedKey::ArrowRight) if picker || query_non_empty => {
+                    let level = popup.levels.len() - 1;
+                    let expands = popup.levels[level]
+                        .hover
+                        .and_then(|r| popup.levels[level].rows.get(r))
+                        .is_some_and(PopupRow::expands);
+                    if level == 0 && !expands {
+                        self.edit_field(|f| {
+                            f.move_caret(unit, Direction::Forward, shift);
+                            false
+                        });
+                        return true;
+                    }
+                }
+                Key::Named(NamedKey::Home) if !mac && query_non_empty && !cmd => {
+                    self.edit_field(|f| {
+                        f.move_to_edge(Direction::Backward, shift);
+                        false
+                    });
+                    return true;
+                }
+                Key::Named(NamedKey::End) if !mac && query_non_empty && !cmd => {
+                    self.edit_field(|f| {
+                        f.move_to_edge(Direction::Forward, shift);
+                        false
+                    });
+                    return true;
+                }
+                _ => {}
             }
-            Key::Named(NamedKey::Space) if (picker && !shortcut) || !popup.query.is_empty() => {
-                Some(format!("{} ", popup.query))
-            }
-            Key::Named(NamedKey::Backspace) if cmd && !popup.query.is_empty() => {
-                Some(String::new())
-            }
-            Key::Named(NamedKey::Backspace) if !popup.query.is_empty() => {
-                let mut query = popup.query.clone();
-                query.pop();
-                Some(query)
-            }
-            Key::Named(NamedKey::Escape) if !picker && !popup.query.is_empty() => {
-                Some(String::new())
-            }
+        }
+        let Some(popup) = self.popup_mut() else {
+            return false;
+        };
+        let typed = match &event.logical_key {
+            Key::Character(text) if !shortcut && filterable => Some(text.as_str()),
+            Key::Named(NamedKey::Space) if (picker && !shortcut) || query_non_empty => Some(" "),
             _ => None,
         };
-        if let Some(query) = typed.filter(|q| !q.chars().any(char::is_control)) {
-            popup.set_query(query);
+        if let Some(text) = typed.filter(|s| !s.chars().any(char::is_control)) {
+            if popup.query_field.insert(text) {
+                popup.sync_query();
+            }
+            self.reset_blink();
+            self.update_ime_area();
+            self.request_overlay_redraw();
+            return true;
+        }
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape)) && !picker && query_non_empty {
+            popup.set_query(String::new());
+            self.reset_blink();
             self.update_ime_area();
             self.request_overlay_redraw();
             return true;
@@ -1354,7 +1752,7 @@ impl App {
         let hovered = popup.levels[level].hover;
         let row = hovered.map(|r| &popup.levels[level].rows[r]);
         if !picker && matches!(row, Some(PopupRow::TextWidth(true))) {
-            let outcome = match key {
+            let outcome = match &event.logical_key {
                 Key::Named(NamedKey::ArrowLeft) => {
                     let prev = current_width_idx.saturating_sub(1);
                     Some(Outcome::Action(PopupHit::TextWidth(
@@ -1375,7 +1773,31 @@ impl App {
                 return true;
             }
         }
-        let outcome = match key {
+        let outcome = match &event.logical_key {
+            Key::Named(NamedKey::ArrowUp) if mac && cmd => {
+                popup.jump_edge(false);
+                Outcome::Redraw
+            }
+            Key::Named(NamedKey::ArrowDown) if mac && cmd => {
+                popup.jump_edge(true);
+                Outcome::Redraw
+            }
+            Key::Named(NamedKey::Home) => {
+                popup.jump_edge(false);
+                Outcome::Redraw
+            }
+            Key::Named(NamedKey::End) => {
+                popup.jump_edge(true);
+                Outcome::Redraw
+            }
+            Key::Named(NamedKey::PageUp) => {
+                popup.step_page(false);
+                Outcome::Redraw
+            }
+            Key::Named(NamedKey::PageDown) => {
+                popup.step_page(true);
+                Outcome::Redraw
+            }
             Key::Named(NamedKey::ArrowDown) => {
                 popup.step(true);
                 Outcome::Redraw
@@ -1392,7 +1814,7 @@ impl App {
                 Outcome::Redraw
             }
             Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space)
-                if !picker || matches!(key, Key::Named(NamedKey::Enter)) =>
+                if !picker || matches!(event.logical_key, Key::Named(NamedKey::Enter)) =>
             {
                 match row {
                     Some(PopupRow::Item {
@@ -1416,33 +1838,83 @@ impl App {
         true
     }
 
+    /// 同 [`App::popup_key`]，给的是按键的逻辑键（供测试直接调用）。
+    #[cfg(test)]
+    pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
+        let mods = self.pointer.modifiers;
+        let cmd = if cfg!(target_os = "macos") {
+            mods.super_key()
+        } else {
+            mods.control_key()
+        };
+        let base = match key {
+            Key::Character(s) => s.to_lowercase(),
+            _ => String::new(),
+        };
+        let press = crate::app::input::keyboard::KeyPress {
+            state: winit::event::ElementState::Pressed,
+            logical_key: key.clone(),
+            physical_key: winit::keyboard::PhysicalKey::Unidentified(
+                winit::keyboard::NativeKeyCode::Unidentified,
+            ),
+            location: winit::keyboard::KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        };
+        self.popup_key(&press, &base, cmd)
+    }
+
     /// 窗口内可筛选的菜单打开时接管输入法事件，把组字与提交文字写入搜索框。
     pub(in crate::app) fn popup_ime(&mut self, ime: &winit::event::Ime) -> bool {
-        let Some(popup) = self.popup_mut().filter(|p| p.filterable()) else {
+        let Some(popup) = self
+            .overlays
+            .context_menu
+            .as_mut()
+            .and_then(|menu| menu.popup.as_mut())
+            .filter(|p| p.filterable())
+        else {
             return false;
         };
+        let mut need_ime_area = false;
+        let mut need_blink = false;
+        let mut need_redraw = false;
         match ime {
-            winit::event::Ime::Preedit(text, _) => {
+            winit::event::Ime::Preedit(text, range) => {
+                self.ime.preedit_cursor = range.map(|(s, _)| s);
+                self.ime.field_preedit.clone_from(text);
                 popup.preedit.clone_from(text);
-                self.reset_blink();
-                self.request_overlay_redraw();
+                need_blink = true;
+                need_redraw = true;
             }
             winit::event::Ime::Commit(text) => {
+                self.ime.preedit_cursor = None;
+                self.ime.field_preedit.clear();
                 popup.preedit.clear();
-                if !text.chars().any(char::is_control) {
-                    let query = format!("{}{text}", popup.query);
-                    popup.set_query(query);
+                if !text.chars().any(char::is_control) && popup.query_field.insert(text) {
+                    popup.sync_query();
+                    need_ime_area = true;
                 }
-                self.reset_blink();
-                self.request_overlay_redraw();
+                need_blink = true;
+                need_redraw = true;
             }
             winit::event::Ime::Disabled => {
+                self.ime.preedit_cursor = None;
+                self.ime.field_preedit.clear();
                 if !popup.preedit.is_empty() {
                     popup.preedit.clear();
-                    self.request_overlay_redraw();
+                    need_redraw = true;
                 }
             }
             winit::event::Ime::Enabled => {}
+        }
+        if need_ime_area {
+            self.update_ime_area();
+        }
+        if need_blink {
+            self.reset_blink();
+        }
+        if need_redraw {
+            self.request_overlay_redraw();
         }
         true
     }

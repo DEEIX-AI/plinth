@@ -33,6 +33,9 @@ impl App {
 
     /// 返回当前持有焦点的输入框；焦点不在输入框上时返回 `None`。
     pub(super) fn focused_field(&mut self) -> Option<&mut TextField> {
+        if self.has_popup_search_field() {
+            return self.popup_search_field_mut();
+        }
         match self.focus {
             Focus::Search => Some(&mut self.bars.find.input),
             Focus::Replace => Some(&mut self.bars.find.replace_input),
@@ -84,6 +87,18 @@ impl App {
 
     /// 修改当前输入框；`edit` 返回文字是否发生变化，变化时同步依赖该文字的状态。
     pub(super) fn edit_field(&mut self, edit: impl FnOnce(&mut TextField) -> bool) {
+        if self.has_popup_search_field() {
+            let changed = self.popup_search_field_mut().is_some_and(edit);
+            if changed {
+                if let Some(popup) = self.popup_mut() {
+                    popup.sync_query();
+                }
+                self.update_ime_area();
+            }
+            self.reset_blink();
+            self.request_overlay_redraw();
+            return;
+        }
         let sample_height = if self.focus == Focus::FontSample {
             self.settings
                 .font_subpage()

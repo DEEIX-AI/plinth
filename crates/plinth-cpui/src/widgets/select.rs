@@ -9,7 +9,7 @@ use super::Theme;
 use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, custom};
-use crate::wrap::truncate_middle;
+use crate::wrap::truncate_end;
 
 /// 声明式下拉选择器 / 子页面触发器 Builder（零 `hovered: bool` 参数）。
 pub struct Select<'a, A> {
@@ -136,7 +136,7 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
                     x = dot.right() + 7.0;
                 }
                 let room = Rect::new(x, rect.y, (right - ARROW_ROOM - x).max(0.0), rect.h);
-                let shown = truncate_middle(label.as_ref(), room.w, |s| {
+                let shown = truncate_end(label.as_ref(), room.w, |s| {
                     frame.measure(FontKind::Ui, font_size, s)
                 });
                 let baseline = basis.baseline(room, font_size);
@@ -166,6 +166,8 @@ impl<'a, A> Widget<'a, A> for Select<'a, A> {
 
 const CHEVRON_STROKE: f32 = 1.2;
 const SELECT_INSET: f32 = 10.0;
+/// 下拉选择器文字起点相对控件左边缘的内边距（逻辑像素）。
+pub const SELECT_TEXT_INSET: f32 = SELECT_INSET;
 const GLYPH_PAD: f32 = 8.0;
 const ARROW_ROOM: f32 = 16.0;
 
@@ -208,16 +210,25 @@ fn draw_chevron_glyph(
     color: Color,
     clip: Rect,
 ) {
-    let angle = if right { 0.0 } else { FRAC_PI_2 };
-    let (a, b) = (size / 2.0, size / 4.0);
-    let (sin, cos) = angle.sin_cos();
-    let turn = |(x, y): (f32, f32)| (cx + x * cos - y * sin, cy + x * sin + y * cos);
-    let [p0, p1, p2] = [(-b, -a), (b, 0.0), (-b, a)].map(turn);
-    let lines = [
-        Stroke::Line(p0.0, p0.1, p1.0, p1.1),
-        Stroke::Line(p1.0, p1.1, p2.0, p2.1),
-    ];
-    frame.stroke(&lines, CHEVRON_STROKE, color, clip);
+    let mut draw_one = |(ox, oy): (f32, f32), span: f32, angle: f32| {
+        let (a, b) = (span / 2.0, span / 4.0);
+        let (sin, cos) = angle.sin_cos();
+        let turn = |(x, y): (f32, f32)| (ox + x * cos - y * sin, oy + x * sin + y * cos);
+        let [p0, p1, p2] = [(-b, -a), (b, 0.0), (-b, a)].map(turn);
+        let lines = [
+            Stroke::Line(p0.0, p0.1, p1.0, p1.1),
+            Stroke::Line(p1.0, p1.1, p2.0, p2.1),
+        ];
+        frame.stroke(&lines, CHEVRON_STROKE, color, clip);
+    };
+    if right {
+        draw_one((cx, cy), size, 0.0);
+    } else if cfg!(target_os = "macos") {
+        draw_one((cx, cy - 2.6), 5.0, -FRAC_PI_2);
+        draw_one((cx, cy + 2.6), 5.0, FRAC_PI_2);
+    } else {
+        draw_one((cx, cy + 0.5), size, FRAC_PI_2);
+    }
 }
 
 /// 在 `rect` 内绘制带可选颜色圆点与方向箭头的下拉选择/子页面触发器。
@@ -276,7 +287,7 @@ pub fn paint_select(
         x = dot.right() + 7.0;
     }
     let room = Rect::new(x, rect.y, (right - ARROW_ROOM - x).max(0.0), rect.h);
-    let text = truncate_middle(state.label, room.w, |s| {
+    let text = truncate_end(state.label, room.w, |s| {
         frame.measure(FontKind::Ui, font_size, s)
     });
     let color = colors.foreground;
