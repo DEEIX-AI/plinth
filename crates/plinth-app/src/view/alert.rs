@@ -81,7 +81,18 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
-        let frame_input: ui::FrameInput<'_, AlertPart> = app.ui_input();
+        let (mx, my) = app.mouse();
+        let pressed_part = match (app.pointer.armed_press, app.overlays.alert.as_ref()) {
+            (Some(crate::app::input::ArmedPress::AlertButton(i)), Some(alert))
+                if app.pointer.cursor_inside
+                    && alert.part_at(mx, my) == Some(AlertPart::Button(i)) =>
+            {
+                Some(AlertPart::Button(i))
+            }
+            _ => None,
+        };
+        let frame_input: ui::FrameInput<'_, AlertPart> =
+            app.ui_input().with_pressed(pressed_part.as_ref());
         if let Some(alert) = app.overlays.alert.as_mut()
             && let Some((_, laid)) = alert.layout_cache.as_mut()
         {

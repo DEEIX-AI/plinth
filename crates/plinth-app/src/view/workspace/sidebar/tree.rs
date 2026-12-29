@@ -353,7 +353,7 @@ fn draw_tree_entry(
     let background = if retracting {
         retracting_color(p, RowFocus { selected, focused }, view.progress)
     } else if notebook {
-        if active_file && !focused_selected {
+        if active_file {
             None
         } else if focused_selected {
             Some(p.sidebar_selected_focused())

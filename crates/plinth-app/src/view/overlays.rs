@@ -9,8 +9,8 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::workspace::picker::QuickHit;
 use crate::app::{
-    ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
+    ChromeHover, ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind,
+    PICKER_ICON_X, PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -1158,7 +1158,21 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
+    let pressed = match app.pointer.armed_press {
+        Some(crate::app::input::ArmedPress::ConflictAction(a))
+            if app.pointer.hover == Hover::Chrome(ChromeHover::ConflictButton(a)) =>
+        {
+            Some(ConflictHit::Action(a))
+        }
+        _ => None,
+    };
+    ui::render_with_input(
+        frame,
+        basis,
+        card,
+        tree,
+        app.shell_ui_input().with_pressed(pressed.as_ref()),
+    )
 }
 
 /// 绘制当前文档「已从磁盘删除」的提示卡片：靠在右上角（无冲突卡片时显示），
@@ -1244,7 +1258,21 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    ui::render_with_input(frame, basis, card, tree, app.shell_ui_input())
+    let pressed = match app.pointer.armed_press {
+        Some(crate::app::input::ArmedPress::DeletedAction(a))
+            if app.pointer.hover == Hover::Chrome(ChromeHover::DeletedButton(a)) =>
+        {
+            Some(DeletedHit::Action(a))
+        }
+        _ => None,
+    };
+    ui::render_with_input(
+        frame,
+        basis,
+        card,
+        tree,
+        app.shell_ui_input().with_pressed(pressed.as_ref()),
+    )
 }
 
 /// 绘制到期后正在原地淡出的提示条。
@@ -1353,5 +1381,14 @@ fn draw_notice(
             .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input())
+    let pressed = (app.pointer.armed_press == Some(crate::app::input::ArmedPress::NoticeButton)
+        && app.pointer.hover == Hover::Chrome(ChromeHover::NoticeButton))
+    .then_some(NoticeHit::Button);
+    ui::render_with_input(
+        frame,
+        basis,
+        rect,
+        tree,
+        app.shell_ui_input().with_pressed(pressed.as_ref()),
+    )
 }

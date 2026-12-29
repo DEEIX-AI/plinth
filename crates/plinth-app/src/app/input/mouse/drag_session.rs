@@ -140,6 +140,11 @@ impl App {
             self.end_file_hover();
             return true;
         }
+        if self.pointer.armed_press.take().is_some() {
+            self.request_overlay_redraw();
+            self.request_redraw();
+            return true;
+        }
         false
     }
 
@@ -245,6 +250,7 @@ impl App {
         self.pointer.drag = Drag::None;
         self.pointer.close_pressed = None;
         self.pointer.control_pressed = None;
+        self.pointer.armed_press = None;
     }
 }
 

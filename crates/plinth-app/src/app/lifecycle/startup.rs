@@ -191,6 +191,7 @@ impl App {
                 hover_tools: None,
                 close_pressed: None,
                 control_pressed: None,
+                armed_press: None,
                 cursor_icon: CursorIcon::Default,
                 cursor_icon_dirty: false,
                 drag_scrolled_at: None,

@@ -16,7 +16,7 @@ pub(crate) mod image_hosts;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod image_upload;
 pub(crate) mod import;
-mod input;
+pub(crate) mod input;
 mod lifecycle;
 #[cfg(not(target_arch = "wasm32"))]
 mod plugins;

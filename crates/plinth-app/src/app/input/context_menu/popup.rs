@@ -292,6 +292,8 @@ pub(crate) struct PopupMenu {
     pub preedit: String,
     /// 当前展开级联子菜单时在父行上最后停留的锚点（用于构造 [`plinth_cpui::headless::SafePolygon`]）。
     submenu_origin: Option<(f32, f32)>,
+    /// 若菜单由指针按下打开，记录起按坐标以支持「按住-滑选-松开执行」双模式。
+    pub(in crate::app) opened_at_mouse: Option<(f32, f32)>,
 }
 
 impl PopupMenu {
@@ -320,6 +322,7 @@ impl PopupMenu {
             reveal_initial_hover: false,
             preedit: String::new(),
             submenu_origin: None,
+            opened_at_mouse: None,
         }
     }
 
@@ -1049,6 +1052,7 @@ impl App {
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        popup.opened_at_mouse = None;
         if button == MouseButton::Right && popup.hit(x, y).is_none() {
             self.dismiss_popup();
             return false;
@@ -1091,6 +1095,57 @@ impl App {
             self.update_ime_area();
         }
         self.update_cursor_icon();
+        true
+    }
+
+    /// 鼠标松开时处理菜单双模式：原位轻点保持打开，按下后滑移超过阈值则松开即执行目标项。
+    pub(in crate::app) fn popup_mouse_up(&mut self, button: MouseButton) -> bool {
+        if self.popup().is_none() {
+            return false;
+        }
+        let origin = self.popup_mut().and_then(|p| p.opened_at_mouse.take());
+        let Some((ox, oy)) = origin else {
+            return false;
+        };
+        if !matches!(button, MouseButton::Left | MouseButton::Right) {
+            return true;
+        }
+        let (x, y) = self.pointer.mouse;
+        if !super::mouse::drag_session::exceeded_drag_threshold((ox, oy), (x, y)) {
+            return true;
+        }
+        let outcome = {
+            let Some(popup) = self.popup() else {
+                return true;
+            };
+            match popup.hit(x, y) {
+                Some((level, row)) => {
+                    if button == MouseButton::Left
+                        && let Some(&hit) = popup.levels[level].hits.at(x, y)
+                    {
+                        Some(Outcome::Action(hit))
+                    } else if let Some(row) = row {
+                        match &popup.levels[level].rows[row] {
+                            PopupRow::Item {
+                                enabled: true, tag, ..
+                            } => Some(Outcome::Choose(*tag)),
+                            PopupRow::MoreToggle { id, .. } => Some(Outcome::ToggleMore(*id)),
+                            PopupRow::Entry {
+                                path, dir: false, ..
+                            } => Some(Outcome::Open(path.clone())),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            }
+        };
+        if let Some(outcome) = outcome {
+            self.popup_outcome(outcome);
+            self.update_cursor_icon();
+        }
         true
     }
 

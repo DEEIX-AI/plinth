@@ -148,6 +148,7 @@ impl App {
             self.tabs.marked.clear();
             self.tabs.anchor = Some(id);
         }
+        let initial_active = self.editor.active().map(|d| d.id);
         self.activate_tab(index);
         let Some(hit) = self.hits.tabs.iter().find(|h| h.index == index) else {
             return;
@@ -157,7 +158,7 @@ impl App {
         self.tabs.slides.retain(|s| s.id != id);
         self.begin_exclusive_drag(crate::app::input::mouse::drag_session::ActiveDragKind::Tab);
         self.tabs.drag_initial_order = self.editor.documents.iter().map(|d| d.id).collect();
-        self.tabs.drag_initial_active = self.editor.active().map(|d| d.id);
+        self.tabs.drag_initial_active = initial_active;
         self.tabs.drag = Some(TabDrag {
             id,
             grab,

@@ -1286,3 +1286,185 @@ fn inline_naming_handles_collapsed_docs_search_scroll_sheet_and_right_click() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn desktop_interaction_primitives_regression() {
+    use crate::app::input::context_menu::{MenuTarget, PopupRow};
+    use crate::app::input::keyboard::KeyPress;
+    use crate::app::{AlertButton, AlertPart};
+    use winit::event::ElementState;
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+    use winit::window::CursorIcon;
+
+    let dir = search_folder("interaction-primitives-regression");
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    std::fs::write(&first, "See [Plinth](https://example.com) here.\n").unwrap();
+    std::fs::write(&second, "# Second\n").unwrap();
+
+    let mut app = app_with(&first, false);
+    app.open_path(&second);
+    assert_eq!(app.editor.documents.len(), 2);
+    paint(&mut app);
+
+    // (a) InAppAlert: press + drag-off cancels; press + release inside commits.
+    let chosen = std::rc::Rc::new(std::cell::Cell::new(None));
+    let chosen_cb = chosen.clone();
+    assert!(app.present_alert(
+        "Confirm",
+        "Proceed?",
+        vec![AlertButton::new("Apply"), AlertButton::cancel("Cancel")],
+        None,
+        move |i, _| {
+            chosen_cb.set(Some(i));
+            None
+        },
+    ));
+    paint(&mut app);
+    let btn0 = app
+        .overlays
+        .alert
+        .as_ref()
+        .unwrap()
+        .hits
+        .rect_of(&AlertPart::Button(0))
+        .unwrap();
+    app.on_mouse_move(btn0.x + btn0.w * 0.5, btn0.y + btn0.h * 0.5);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.overlays.alert.is_some());
+    app.on_mouse_move(btn0.x + btn0.w + 80.0, btn0.y + btn0.h + 80.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(
+        app.overlays.alert.is_some(),
+        "drag-off must cancel alert press"
+    );
+    assert_eq!(chosen.get(), None);
+    app.on_mouse_move(btn0.x + btn0.w * 0.5, btn0.y + btn0.h * 0.5);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(chosen.get(), Some(0));
+
+    // (b) FormDialog: first Esc clears IME preedit without closing; second Esc closes.
+    let mut field = crate::app::TextField::default();
+    field.insert("group");
+    app.show_form_dialog(
+        crate::app::dialog::FormKind::RenameGroup,
+        field,
+        crate::layout::DialogPart::Branch,
+    );
+    app.ime.field_preedit = "zhong".to_owned();
+    let esc = KeyPress {
+        state: ElementState::Pressed,
+        logical_key: Key::Named(NamedKey::Escape),
+        physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+        location: winit::keyboard::KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&esc, "", None);
+    assert!(app.ime.field_preedit.is_empty());
+    assert!(app.overlays.form_dialog.is_some());
+    app.on_key_press(&esc, "", None);
+    assert!(app.overlays.form_dialog.is_none());
+
+    // (c) TabDrag reorder + Esc restores initial tab order and active tab.
+    let initial_ids: Vec<_> = app.editor.documents.iter().map(|d| d.id).collect();
+    let initial_active = app.editor.active.map(|i| app.editor.documents[i].id);
+    paint(&mut app);
+    let tab0 = app.hits.tabs[0].tab;
+    let tab1 = app.hits.tabs[1].tab;
+    let start = (tab0.x + tab0.w * 0.5, tab0.y + tab0.h * 0.5);
+    app.on_mouse_move(start.0, start.1);
+    app.press_tab(0, start);
+    app.drag_tab((tab1.right() - 4.0, tab1.y + tab1.h * 0.5));
+    assert!(app.cancel_active_drag_session());
+    let restored_ids: Vec<_> = app.editor.documents.iter().map(|d| d.id).collect();
+    assert_eq!(restored_ids, initial_ids);
+    assert_eq!(
+        app.editor.active.map(|i| app.editor.documents[i].id),
+        initial_active
+    );
+
+    // (d) Live preview link cursor refreshes on modifier change with 0px movement.
+    let live = dir.join("live.md");
+    std::fs::write(&live, "See [Plinth](https://example.com) here.\n").unwrap();
+    app.config.markdown_default_view = Some(plinth_config::MarkdownDefaultView::Rich);
+    App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
+    app.open_path(&live);
+    app.parse_markdown_inline();
+    paint(&mut app);
+    if !app.markdown_live() {
+        app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+        app.parse_markdown_inline();
+        paint(&mut app);
+    }
+    assert!(app.markdown_live());
+    let (rect, _) = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, hit)| matches!(hit, crate::app::hits::MarkdownHit::Link(_)))
+        .cloned()
+        .expect("live preview should render the markdown link hit");
+    let (lx, ly) = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    app.on_mouse_move(lx, ly);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+    app.pointer.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    };
+    app.refresh_pointer_hover();
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Pointer);
+    app.pointer.modifiers = ModifiersState::empty();
+    app.refresh_pointer_hover();
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+
+    // (e) Inactive window focus flips window_active().
+    assert!(app.window_active());
+    app.set_window_focused(false);
+    assert!(!app.window_active());
+    app.set_window_focused(true);
+    assert!(app.window_active());
+
+    // (f) PopupMenu dual mode: stationary release keeps open; slide >= 4px executes target item.
+    let origin = (120.0, 120.0);
+    app.on_mouse_move(origin.0, origin.1);
+    app.open_context_menu(MenuTarget::Tab(initial_ids[0]), origin);
+    paint(&mut app);
+    assert!(app.popup().is_some());
+    app.on_mouse_up(MouseButton::Right);
+    assert!(
+        app.popup().is_some(),
+        "stationary click must keep popup open"
+    );
+    app.dismiss_popup();
+
+    app.on_mouse_move(origin.0, origin.1);
+    app.open_context_menu(MenuTarget::Tab(initial_ids[0]), origin);
+    paint(&mut app);
+    let target_rect = {
+        let popup = app.popup().unwrap();
+        let level = &popup.levels[0];
+        let idx = level
+            .rows
+            .iter()
+            .position(|r| matches!(r, PopupRow::Item { enabled: true, .. }))
+            .unwrap();
+        level.row_rects[idx]
+    };
+    app.on_mouse_move(
+        target_rect.x + target_rect.w * 0.5,
+        target_rect.y + target_rect.h * 0.5,
+    );
+    app.on_mouse_up(MouseButton::Right);
+    assert!(
+        app.popup().is_none(),
+        "slide-release must execute popup item"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

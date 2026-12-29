@@ -339,6 +339,17 @@ impl App {
         self.preview_colorway(None);
         self.settings.hover = None;
         self.clear_writing_preview();
+        if self.settings.font_subpage().is_some_and(|s| s.show_filters)
+            && let Some(panel) = layout
+                .font_subpage_layout
+                .as_ref()
+                .and_then(|s| s.panel.as_ref())
+            && let Some(state) = self.settings.font_subpage_mut()
+        {
+            state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
+            self.request_redraw();
+            return;
+        }
         let (_, max) = self.settings_scroll_area_in(layout);
         // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
         self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);
@@ -366,13 +377,8 @@ impl App {
                 .font_subpage_layout
                 .as_ref()
                 .and_then(|s| s.panel.as_ref())
+            && !panel.rect.contains(x, y)
         {
-            if panel.rect.contains(x, y)
-                && let Some(state) = self.settings.font_subpage_mut()
-            {
-                state.panel_scroll = (panel.offset - dy).clamp(0., panel.max_scroll);
-                self.request_redraw();
-            }
             return;
         }
         self.settings_scroll_by_in(layout, dy);
