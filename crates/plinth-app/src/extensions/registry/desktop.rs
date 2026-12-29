@@ -57,10 +57,10 @@ impl ExtensionRegistry {
         if manifest.id != command.plugin_id
             || manifest.version != command.version
             || panel_action.is_some_and(|(id, row)| {
-                !manifest
-                    .panels
-                    .iter()
-                    .any(|p| p.id == id && p.actions.get(row) == Some(&command.id))
+                !manifest.panels.iter().any(|p| {
+                    p.id == id
+                        && p.effective_actions().get(row).copied() == Some(command.id.as_str())
+                })
             })
             || !manifest.templates.iter().any(|item| {
                 item.id == command.id && item.path == command.path && item.title == command.title

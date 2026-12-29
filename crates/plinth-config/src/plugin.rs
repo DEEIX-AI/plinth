@@ -23,6 +23,8 @@ pub use locales::{
 pub use platforms::{Platform, Platforms};
 
 const MAX_TEMPLATES: usize = 256;
+/// Maximum number of action groups a panel may declare.
+pub const MAX_PANEL_GROUPS: usize = 32;
 const MAX_TITLE: usize = 80;
 const MAX_PANEL_DESCRIPTION: usize = 240;
 
@@ -37,6 +39,17 @@ pub struct Template {
     pub path: PathBuf,
 }
 
+/// A named group of template actions inside a native sidebar panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelGroup {
+    /// Localizable group header.
+    pub title: String,
+    /// Optional whitelisted built-in Plinth UI icon slug.
+    pub icon: Option<String>,
+    /// Local template IDs in display order.
+    pub actions: Vec<String>,
+}
+
 /// A native sidebar panel backed by this extension's insertion commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panel {
@@ -48,6 +61,36 @@ pub struct Panel {
     pub description: String,
     /// Local template IDs in display order.
     pub actions: Vec<String>,
+    /// Optional named groups organizing this panel's template actions.
+    pub groups: Vec<PanelGroup>,
+}
+
+impl Panel {
+    /// 返回未归入任何分组的顶层模板 ID，保持声明顺序。
+    pub fn ungrouped_actions(&self) -> Vec<&str> {
+        if self.groups.is_empty() {
+            return self.actions.iter().map(String::as_str).collect();
+        }
+        let grouped: BTreeSet<&str> = self
+            .groups
+            .iter()
+            .flat_map(|g| g.actions.iter().map(String::as_str))
+            .collect();
+        self.actions
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !grouped.contains(id))
+            .collect()
+    }
+
+    /// 返回面板实际渲染与磁盘复核共用的有序模板 ID（先未分组，后各分组）。
+    pub fn effective_actions(&self) -> Vec<&str> {
+        let mut out = self.ungrouped_actions();
+        for group in &self.groups {
+            out.extend(group.actions.iter().map(String::as_str));
+        }
+        out
+    }
 }
 
 /// 文件图标主题。资源清单相对于包根目录，标识仅在当前包内唯一。
@@ -314,9 +357,10 @@ fn panels(contributes: &Json, templates: &[Template], report: &mut Report) -> Ve
         return Vec::new();
     }
     items(contributes, "panels", report, |item, _| {
-        if let Some(issue) = unknown_keys(item, &["id", "title", "description", "actions"])
-            .into_iter()
-            .next()
+        if let Some(issue) =
+            unknown_keys(item, &["id", "title", "description", "actions", "groups"])
+                .into_iter()
+                .next()
         {
             return Err(issue);
         }
@@ -329,14 +373,91 @@ fn panels(contributes: &Json, templates: &[Template], report: &mut Report) -> Ve
         if !valid_label(&description, MAX_PANEL_DESCRIPTION) {
             return Err(Issue::from(Reason::PanelDescription).at("description"));
         }
-        let actions = panel_actions(item, templates).map_err(|issue| issue.at("actions"))?;
-        Ok(Panel {
+        let has_actions = item.get("actions").is_some();
+        let has_groups = item.get("groups").is_some();
+        if !has_actions && !has_groups {
+            return Err(Issue::from(Reason::PanelActions).at("actions"));
+        }
+        let groups = if has_groups {
+            panel_groups(item, templates).map_err(|issue| issue.at("groups"))?
+        } else {
+            Vec::new()
+        };
+        let actions = if has_actions {
+            panel_actions(item, templates).map_err(|issue| issue.at("actions"))?
+        } else {
+            groups
+                .iter()
+                .flat_map(|g| g.actions.iter().cloned())
+                .collect()
+        };
+        let panel = Panel {
             id,
             title,
             description,
             actions,
-        })
+            groups,
+        };
+        if panel.effective_actions().len() > MAX_TEMPLATES {
+            return Err(Issue::from(Reason::PanelActions).at("actions"));
+        }
+        Ok(panel)
     })
+}
+
+fn panel_groups(item: &Json, templates: &[Template]) -> Result<Vec<PanelGroup>, Issue> {
+    let entries = item
+        .get("groups")
+        .and_then(Json::as_array)
+        .filter(|items| (1..=MAX_PANEL_GROUPS).contains(&items.len()))
+        .ok_or(Reason::PanelGroupCount)?;
+    let mut seen_across = BTreeSet::new();
+    let mut groups = Vec::with_capacity(entries.len());
+    for (g_idx, entry) in entries.iter().enumerate() {
+        if entry.as_object().is_none() {
+            return Err(Issue::from(Reason::Type(Expected::Object)).index(g_idx));
+        }
+        if let Some(issue) = unknown_keys(entry, &["title", "icon", "actions"])
+            .into_iter()
+            .next()
+        {
+            return Err(issue.index(g_idx));
+        }
+        let title = text_field(entry, "title").map_err(|issue| issue.index(g_idx))?;
+        if !valid_label(&title, MAX_TITLE) {
+            return Err(Issue::from(Reason::PanelGroupTitle)
+                .at("title")
+                .index(g_idx));
+        }
+        let icon = match entry.get("icon") {
+            None => None,
+            Some(value) => {
+                let raw = issue::string(value).map_err(|issue| issue.at("icon").index(g_idx))?;
+                if !keys::PANEL_GROUP_ICONS.contains(&raw.as_str()) {
+                    return Err(Issue::from(Reason::NotOneOf(raw, keys::PANEL_GROUP_ICONS))
+                        .at("icon")
+                        .index(g_idx));
+                }
+                Some(raw)
+            }
+        };
+        let actions =
+            panel_actions(entry, templates).map_err(|issue| issue.at("actions").index(g_idx))?;
+        for (a_idx, id) in actions.iter().enumerate() {
+            if !seen_across.insert(id.clone()) {
+                return Err(Issue::from(Reason::Duplicate(id.clone()))
+                    .index(a_idx)
+                    .at("actions")
+                    .index(g_idx));
+            }
+        }
+        groups.push(PanelGroup {
+            title,
+            icon,
+            actions,
+        });
+    }
+    Ok(groups)
 }
 
 fn panel_actions(item: &Json, templates: &[Template]) -> Result<Vec<String>, Issue> {

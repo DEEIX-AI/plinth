@@ -34,6 +34,14 @@ impl PluginTemplate {
     }
 }
 
+/// 面板内的一个具名模板动作分组（`range` 指向 `PluginPanel::actions` 中的连续切片）。
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct PluginPanelGroup {
+    pub(crate) title: String,
+    pub(crate) icon: Option<crate::icons::UiIcon>,
+    pub(crate) range: std::ops::Range<usize>,
+}
+
 /// A native panel lists only templates owned by the same extension.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginPanel {
@@ -42,6 +50,8 @@ pub(crate) struct PluginPanel {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) description: String,
+    pub(crate) ungrouped_len: usize,
+    pub(crate) groups: Vec<PluginPanelGroup>,
     pub(crate) actions: Vec<PluginTemplate>,
 }
 

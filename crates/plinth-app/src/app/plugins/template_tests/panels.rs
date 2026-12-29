@@ -604,3 +604,110 @@ fn right_sidebar_outline_survives_plugin_reload_and_blocks_stale_actions() {
     key(&mut app, NamedKey::Escape);
     assert_eq!(app.focus, Focus::Editor);
 }
+
+#[test]
+fn right_sidebar_groups_render_headers_icons_and_recheck_actions() {
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path();
+    fs::create_dir_all(src.join("locales")).unwrap();
+    fs::write(
+        src.join("locales/zh-CN.json"),
+        r#"{"panel":"写作工具","cycle":"周期记录","capture":"灵感速记"}"#,
+    )
+    .unwrap();
+    fs::write(
+        src.join("plugin.json"),
+        r#"{
+            "id": "example.writing-kit",
+            "name": "Writing Kit",
+            "version": "1.0.0",
+            "contributes": {
+                "templates": [
+                    { "id": "quick", "title": "快速备注", "path": "quick.md" },
+                    { "id": "daily", "title": "今日记录", "path": "daily.md" },
+                    { "id": "weekly", "title": "周报框架", "path": "weekly.md" },
+                    { "id": "inbox", "title": "灵感一条", "path": "inbox.md" }
+                ],
+                "panels": [{
+                    "id": "main",
+                    "title": "%panel%",
+                    "description": "常用写作模板分组。",
+                    "actions": ["quick", "daily", "weekly", "inbox"],
+                    "groups": [
+                        { "title": "%cycle%", "icon": "calendar", "actions": ["daily", "weekly"] },
+                        { "title": "%capture%", "icon": "list-tree", "actions": ["inbox"] }
+                    ]
+                }]
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(src.join("quick.md"), "QUICK\n").unwrap();
+    fs::write(src.join("daily.md"), "DAILY\n").unwrap();
+    fs::write(src.join("weekly.md"), "WEEKLY\n").unwrap();
+    fs::write(src.join("inbox.md"), "INBOX\n").unwrap();
+
+    let (mut app, root) = window("grouped-tools");
+    app.config.language = Some(LocaleChoice::Fixed(Locale::ZhCn));
+    plinth_i18n::set_locale(Locale::ZhCn);
+    install(&mut app, &root, src);
+    let original = text(&app);
+
+    app.open_plugin_panel("example.writing-kit", "main");
+    settle(&mut app);
+    let panel = app.active_plugin_panel().unwrap();
+    assert_eq!(panel.ungrouped_len, 1);
+    assert_eq!(panel.groups.len(), 2);
+    assert_eq!(panel.groups[0].title, "周期记录");
+    assert_eq!(panel.groups[0].icon, Some(crate::icons::UiIcon::Calendar));
+    assert_eq!(panel.groups[1].title, "灵感速记");
+    assert_eq!(panel.groups[1].icon, Some(crate::icons::UiIcon::ListTree));
+    shoot(&mut app, "panel-groups-light");
+
+    // Clicking a group header gap between Action(0) and Action(1) must not insert anything.
+    let r0 = app.hits.panel.rows.rect_of(&PanelHit::Action(0)).unwrap();
+    let r1 = app.hits.panel.rows.rect_of(&PanelHit::Action(1)).unwrap();
+    let header_mid = (r0.x + r0.w * 0.5, (r0.bottom() + r1.y) * 0.5);
+    assert!(app.hits.panel.at(header_mid.0, header_mid.1).is_none());
+    click(&mut app, header_mid);
+    assert_eq!(text(&app), original);
+
+    // Keyboard navigation walks ungrouped then grouped actions in order.
+    app.focus = Focus::RightSidebar;
+    key(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.panels.right_sidebar.plugin.selected, 1);
+    paint(&mut app);
+    key(&mut app, NamedKey::Enter);
+    assert!(text(&app).ends_with("DAILY\n"));
+    assert!(app.run_action(Action::Undo));
+    assert_eq!(text(&app), original);
+
+    // Dark theme visual snapshot.
+    app.select_theme(true);
+    settle(&mut app);
+    shoot(&mut app, "panel-groups-dark");
+
+    // Mutate manifest on disk so effective_actions() changes -> stale recheck blocks insertion.
+    let manifest_path = root.join("example.writing-kit/plugin.json");
+    let swapped = fs::read_to_string(&manifest_path)
+        .unwrap()
+        .replace(r#"["daily", "weekly"]"#, r#"["weekly", "daily"]"#);
+    fs::write(&manifest_path, swapped).unwrap();
+    press(&mut app, PanelHit::Action(1));
+    assert_eq!(text(&app), original);
+
+    // Disabling extension clears the grouped panel and commands cleanly.
+    let idx = app
+        .extensions
+        .entries
+        .iter()
+        .position(|e| e.id == "example.writing-kit")
+        .unwrap();
+    app.toggle_extension(idx);
+    settle(&mut app);
+    assert!(app.active_plugin_panel().is_none());
+    assert!(app.plugin_templates().is_empty());
+}

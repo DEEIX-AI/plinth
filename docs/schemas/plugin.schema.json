@@ -153,7 +153,8 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "title", "actions"],
+            "required": ["id", "title"],
+            "anyOf": [{ "required": ["actions"] }, { "required": ["groups"] }],
             "properties": {
               "id": { "$ref": "#/$defs/localIdentifier" },
               "title": { "$ref": "#/$defs/actionTitle" },
@@ -165,6 +166,79 @@
                 "maxItems": 256,
                 "uniqueItems": true,
                 "items": { "$ref": "#/$defs/localIdentifier" }
+              },
+              "groups": {
+                "description": "Optional named groups organizing this panel's template actions with optional built-in icons.",
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["title", "actions"],
+                  "properties": {
+                    "title": { "$ref": "#/$defs/actionTitle" },
+                    "icon": {
+                      "description": "Whitelisted built-in Plinth UI icon slug.",
+                      "enum": [
+                        "align-left",
+                        "bookmark",
+                        "box",
+                        "braces",
+                        "calendar",
+                        "check-circle",
+                        "clipboard",
+                        "code",
+                        "compose-new",
+                        "database",
+                        "file-code",
+                        "file-plus",
+                        "file-spreadsheet",
+                        "file-text",
+                        "files",
+                        "folder",
+                        "git-branch",
+                        "globe",
+                        "hash",
+                        "heading-1",
+                        "highlighter",
+                        "history",
+                        "image",
+                        "info",
+                        "link",
+                        "list",
+                        "list-ordered",
+                        "list-tree",
+                        "markdown",
+                        "notebook",
+                        "package",
+                        "palette",
+                        "paperclip",
+                        "pencil",
+                        "pin",
+                        "plus",
+                        "puzzle",
+                        "quote",
+                        "search",
+                        "sigma",
+                        "sliders",
+                        "square-check",
+                        "table",
+                        "teacup",
+                        "terminal",
+                        "workflow"
+                      ]
+                    },
+                    "actions": {
+                      "description": "Template IDs from contributes.templates, unique within and across groups.",
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 256,
+                      "uniqueItems": true,
+                      "items": { "$ref": "#/$defs/localIdentifier" }
+                    }
+                  }
+                }
               }
             }
           }

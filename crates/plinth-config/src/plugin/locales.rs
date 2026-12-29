@@ -279,5 +279,8 @@ pub(super) fn apply(plugin: &mut Plugin, locales: &LocaleTables, locale: &str) {
             MAX_PANEL_DESCRIPTION,
             Reason::PanelDescription,
         );
+        for group in &mut panel.groups {
+            label(&mut group.title, true, MAX_TITLE, Reason::PanelGroupTitle);
+        }
     }
 }

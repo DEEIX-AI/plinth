@@ -188,6 +188,15 @@ macro_rules! icon_table {
             #[cfg(test)]
             const ALL: &'static [Self] = &[ $(Self::$variant),* ];
 
+            /// 按内置 SVG 文件名（不含 `.svg`）解析图标枚举；未知名称返回 `None`。
+            #[cfg(any(test, feature = "resource-extensions"))]
+            pub fn from_slug(slug: &str) -> Option<Self> {
+                match slug {
+                    $( $file => Some(Self::$variant), )*
+                    _ => None,
+                }
+            }
+
             fn parsed(self, filled: bool) -> &'static SvgIcon {
                 match self {
                     $(
@@ -455,5 +464,16 @@ mod tests {
             }
         }
         set_style(IconStyle::Smart);
+    }
+
+    #[test]
+    fn panel_group_icon_whitelist_resolves_to_bundled_icons() {
+        for &slug in plinth_config::plugin::keys::PANEL_GROUP_ICONS {
+            assert!(
+                UiIcon::from_slug(slug).is_some(),
+                "PANEL_GROUP_ICONS entry {slug:?} has no matching UiIcon"
+            );
+        }
+        assert!(UiIcon::from_slug("does-not-exist").is_none());
     }
 }
