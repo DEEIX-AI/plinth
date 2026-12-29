@@ -25,7 +25,7 @@ location is `~/Library/Application Support/Plinth` on macOS, `%APPDATA%\Plinth` 
 
 ## Finder previews on macOS
 
-Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description, discarding other HTML.
+Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description. For simple HTML containers, it keeps readable text, line breaks and basic emphasis, stripping the original attributes. It renders supported formulas and diagrams locally.
 
 The preview supports embedded PNG, JPEG, GIF and WebP images. A relative path must stay within the note’s folder, without symlinks. Finder may grant access only to the note. When a local image is unavailable, the preview shows its description or filename. Open the note in Plinth to view the original. To share a self-contained copy, enable **Settings → Export → Inline HTML Assets** and export to HTML.
 

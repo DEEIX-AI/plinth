@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use plinth_config::{FrontMatterExport, PdfPageSize};
 use plinth_editor::{Document, DocumentId};
 use plinth_i18n::t;
-use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_html_export};
+use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_with_diagrams};
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
 use plinth_theme::Rgba;
 
@@ -115,11 +115,22 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) math_left_align: bool,
     pub(super) hide_front_matter: bool,
     pub(super) remote_images: bool,
+    document: std::sync::OnceLock<plinth_preview::markdown::Markdown>,
     pub(super) base_resolver: Option<crate::app::preview::base::MarkdownBaseEmbedResolver>,
     pub(super) body_font_stack: String,
     pub(super) heading_font_stack: String,
     pub(super) code_font_stack: String,
     pub(super) math_font_stack: String,
+}
+
+impl ExportSnapshot {
+    // The source and options are fixed for this job. Base lookup, printing and
+    // offline layout must all read the same document, without live editor state.
+    fn document(&self) -> &plinth_preview::markdown::Markdown {
+        self.document.get_or_init(|| {
+            plinth_preview::markdown::parse_with_options(&self.source, self.parse_options)
+        })
+    }
 }
 
 /// 返回 PDF 导出保存面板或前置确认框使用的光栅渲染提示；其他导出格式返回 `None`。
@@ -386,12 +397,8 @@ impl App {
             target.clone(),
         );
         if matches!(format, ExportFormat::Pdf | ExportFormat::Png) {
-            let parsed = plinth_preview::markdown::parse_with_options(
-                &snapshot.source,
-                snapshot.parse_options,
-            );
             snapshot.base_resolver =
-                self.prepare_markdown_base_resolver(doc_path.as_deref(), &parsed);
+                self.prepare_markdown_base_resolver(doc_path.as_deref(), snapshot.document());
         }
 
         if let Some(proxy) = self.link.proxy.clone() {
@@ -463,6 +470,7 @@ impl App {
             hide_front_matter: self.markdown_front_matter_view()
                 == plinth_config::FrontMatterView::Hidden,
             remote_images: self.config.remote_images_enabled(),
+            document: Default::default(),
             base_resolver: None,
             body_font_stack: self.export_body_font_stack(),
             heading_font_stack: self.export_heading_font_stack(),
@@ -532,9 +540,8 @@ impl App {
             default_title,
             target,
         );
-        let parsed =
-            plinth_preview::markdown::parse_with_options(&snapshot.source, snapshot.parse_options);
-        snapshot.base_resolver = self.prepare_markdown_base_resolver(doc_path.as_deref(), &parsed);
+        snapshot.base_resolver =
+            self.prepare_markdown_base_resolver(doc_path.as_deref(), snapshot.document());
         if let Some(proxy) = self.link.proxy.clone() {
             self.tasks.exporting = true;
             self.flash(t!("print-preparing"));
@@ -632,7 +639,14 @@ fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<usiz
             ),
         },
     };
-    let images = write_html_export(&snapshot.source, output, &html_options)?;
+    let mut diagrams = plinth_typeset::DiagramRenderer::default();
+    let images = write_with_diagrams(&snapshot.source, output, &html_options, &mut |source| {
+        if snapshot.mermaid_enabled {
+            diagrams.render(source)
+        } else {
+            None
+        }
+    })?;
     Ok(if html_options.inline_assets {
         0
     } else {
