@@ -869,6 +869,42 @@ const SIX_NODE_FONT_FLOW: &str = concat!(
 );
 
 #[test]
+fn mermaid_zoom_scales_cached_glyph_positions_with_text() {
+    let laid = lay(
+        "~~~mermaid\nflowchart TD\nA[计划 2026] --> B[Schedule 17]\n~~~\n",
+        500.0,
+    );
+    let mut has_offset = false;
+    for item in &laid[0].0.items {
+        let Item::Text {
+            span: Some(base), ..
+        } = item
+        else {
+            continue;
+        };
+        let Some(run) = &base.shaped else { continue };
+        for factor in [2.0, 1.25, 0.75, 1.0] {
+            let Item::Text {
+                span: Some(span), ..
+            } = item.scaled(factor)
+            else {
+                panic!("lost text span")
+            };
+            let scaled = span.shaped.unwrap();
+            assert_eq!(scaled.revision, run.revision);
+            assert_eq!(scaled.glyphs.len(), run.glyphs.len());
+            for (g, original) in scaled.glyphs.iter().zip(run.glyphs.iter()) {
+                assert_eq!(g.char_index, original.char_index);
+                assert_eq!(g.x, original.x * factor, "zoom {factor}");
+                assert_eq!(g.y, original.y * factor);
+                has_offset |= original.x > 0.0;
+            }
+        }
+    }
+    assert!(has_offset, "expected a shaped label with multiple glyphs");
+}
+
+#[test]
 fn mermaid_zoom_keeps_text_wrapping_and_relative_layout_invariant() {
     let raw_src = SIX_NODE_FONT_FLOW
         .strip_prefix("```mermaid\n")
