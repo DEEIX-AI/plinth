@@ -56,6 +56,35 @@ macro_rules! log { () => {} }
 }
 
 #[test]
+fn outline_keeps_headings_between_matching_fences() {
+    for eol in ["\n", "\r\n"] {
+        for example in ["```", "~~~", "````rust", "```` trailing"] {
+            let text = [
+                "# Guide",
+                "````markdown",
+                example,
+                "# Example",
+                "`````  ",
+                "### Setup",
+                "```powershell",
+                "# Comment",
+                "```",
+                "## Next",
+            ]
+            .join(eol);
+            assert_eq!(names("md", &text), ["Guide", "Setup", "Next"], "{text:?}");
+        }
+    }
+    assert_eq!(
+        names(
+            "md",
+            "```inline```\n### Title\n~~~sh\n# hidden\n```\n# still hidden"
+        ),
+        ["Title"]
+    );
+}
+
+#[test]
 fn headings_sections_and_others() {
     let md = "# Title\n\n```sh\n# not a heading\n```\n## Install ##\n### Mac\n## Usage\n";
     assert_eq!(
