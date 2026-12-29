@@ -126,13 +126,16 @@ impl App {
             event.logical_key,
             Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
         );
-        if !modifier && self.pointer.modality != crate::ui::InputModality::Keyboard {
-            self.pointer.modality = crate::ui::InputModality::Keyboard;
-            if self.overlays.alert.is_some()
-                || self.overlays.form_dialog.is_some()
-                || self.overlays.picker.open
-            {
-                self.request_overlay_redraw();
+        if !modifier {
+            self.dismiss_tooltip();
+            if self.pointer.modality != crate::ui::InputModality::Keyboard {
+                self.pointer.modality = crate::ui::InputModality::Keyboard;
+                if self.overlays.alert.is_some()
+                    || self.overlays.form_dialog.is_some()
+                    || self.overlays.picker.open
+                {
+                    self.request_overlay_redraw();
+                }
             }
         }
         let stroke = self.stroke_of(&event.logical_key, base, event.physical_key, event.location);

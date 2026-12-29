@@ -201,6 +201,7 @@ pub(crate) fn draw_area_field(
     placeholder: &str,
     focused: bool,
 ) -> Option<Rect> {
+    let focused = focused && app.window_active();
     let p = &app.palette;
     let AreaWrap {
         font,
@@ -418,6 +419,7 @@ pub(super) fn draw_bar_field_styled(
     focused: bool,
     style: BarFieldStyle<'_>,
 ) -> Option<Rect> {
+    let focused = focused && app.window_active();
     let BarFieldStyle {
         palette: p,
         font,

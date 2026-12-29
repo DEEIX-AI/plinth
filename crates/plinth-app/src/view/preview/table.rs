@@ -160,10 +160,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
             ..selected
         })
     });
+    let active_sel = app.focus == crate::app::Focus::Editor && app.window_active();
+    let sel_fill = if active_sel {
+        p.selection
+    } else {
+        p.selected_inactive
+    };
     if let Some(rect) = selected_rect
         && selected != current
     {
-        frame.rect_clipped(rect, p.selection, 0.0, body);
+        frame.rect_clipped(rect, sel_fill, 0.0, body);
         frame.rect_clipped(area_rect(&current), p.editor_bg, 0.0, body);
     }
 
@@ -200,7 +206,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
         let rect = area_rect(merge);
         let inner = Rect::new(rect.x, rect.y, rect.w - 1.0, rect.h - 1.0);
         let picked = selected != current && *merge != current && selected.overlaps(merge);
-        let fill = if picked { p.selection } else { p.editor_bg };
+        let fill = if picked { sel_fill } else { p.editor_bg };
         frame.rect_clipped(inner, fill, 0.0, body);
         let text = sheet.cell(merge.top, merge.left);
         if !text.is_empty() {
@@ -211,13 +217,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
     // 选中的区域外面一圈边框。
     if let Some(rect) = selected_rect {
         let edge = 2.0;
+        let sel_border = if active_sel { p.accent } else { p.border };
         for side in [
             Rect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 1.0, edge),
             Rect::new(rect.x - 1.0, rect.bottom() - 1.0, rect.w + 1.0, edge),
             Rect::new(rect.x - 1.0, rect.y - 1.0, edge, rect.h + 1.0),
             Rect::new(rect.right() - 1.0, rect.y - 1.0, edge, rect.h + 2.0),
         ] {
-            frame.rect_clipped(side, p.accent, 0.0, body);
+            frame.rect_clipped(side, sel_border, 0.0, body);
         }
     }
 

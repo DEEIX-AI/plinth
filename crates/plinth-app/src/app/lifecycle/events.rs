@@ -365,10 +365,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::Focused(focused) => {
-                self.window.focused = focused;
+                self.set_window_focused(focused);
                 self.update_foreground(focused);
                 // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
                 if !focused {
+                    self.dismiss_tooltip();
                     if self.settings.open {
                         self.preview_colorway(None);
                         self.settings.hover = None;
@@ -409,13 +410,17 @@ impl ApplicationHandler<UserEvent> for App {
             // 重新可见时立即重绘一帧。测量时窗口透明，系统将其视为不可见，此时仍然绘制。
             WindowEvent::Occluded(occluded) => {
                 if occluded {
+                    self.dismiss_tooltip();
                     self.cancel_touch();
                 }
                 self.update_foreground(!occluded && self.window.focused);
                 self.set_occluded(occluded);
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                let alt_changed = self.pointer.modifiers.alt_key() != modifiers.state().alt_key();
+                let prev = self.pointer.modifiers;
+                let alt_changed = prev.alt_key() != modifiers.state().alt_key();
+                let cmd_changed = prev.super_key() != modifiers.state().super_key()
+                    || prev.control_key() != modifiers.state().control_key();
                 if alt_changed && self.markdown_layout_guides() {
                     self.request_redraw();
                 }
@@ -435,6 +440,20 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.tree_dragging().is_some() {
                     let (x, y) = self.pointer.mouse;
                     self.drag_tree_item(x, y);
+                    self.update_cursor_icon();
+                } else if alt_changed && self.tab_dragging() {
+                    let (x, y) = self.pointer.mouse;
+                    self.drag_tab((x, y));
+                    self.update_cursor_icon();
+                } else if (cmd_changed || alt_changed) && self.pointer.cursor_inside {
+                    if !self.settings.open
+                        && self.overlays.form_dialog.is_none()
+                        && self.overlays.alert.is_none()
+                        && self.popup().is_none()
+                    {
+                        self.refresh_pointer_hover();
+                    }
+                    self.update_cursor_icon();
                 }
                 if !self.panels.file_hover_paths.is_empty() {
                     self.update_file_hover();

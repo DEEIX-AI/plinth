@@ -177,7 +177,7 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let radii = [0.0, RADIUS_ROW, RADIUS_ROW, 0.0];
     let rows = app.panels.global.rows();
     let selected = app.panels.global.selected_row().map(|i| rows[i]) == Some(ResultRow::File(f));
-    let focused = app.focus == Focus::Results;
+    let focused = app.focus == Focus::Results && app.window_active();
     // 先垫一层侧栏底色，再叠半透明的悬停色，与列表里那一行的底色相同。
     frame.rect_corners(band, crate::view::workspace_sidebar_bg(app), radii, band);
     if let Some(color) = row_color(
@@ -220,7 +220,7 @@ pub(in crate::view) fn draw_result_overflow_closing(app: &App, frame: &mut Frame
     let area = app.panel_parts().results;
     let open = global.overflow.map(|o| o.index);
     let window = app.layout.window.right() - 8.0;
-    let focused = app.focus == Focus::Results;
+    let focused = app.focus == Focus::Results && app.window_active();
     let selected = global.selected_row().map(|i| rows[i]);
     for (path, view) in global.names.moving_rows() {
         let found = rows.iter().enumerate().find_map(|(i, &r)| match r {

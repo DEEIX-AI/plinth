@@ -68,7 +68,7 @@ fn draw_panel(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &app.palette.clone();
-    let focused = app.focus == Focus::Terminal;
+    let focused = app.focus == Focus::Terminal && app.window_active();
     frame.rect(card, p.editor_bg);
     app.note_terminal_tabs();
     draw_header(app, frame, card);

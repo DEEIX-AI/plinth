@@ -115,7 +115,11 @@ fn draw_question(
         DialogPart::Close | DialogPart::Cancel | DialogPart::Confirm => header_hits.rect_of(&focus),
         _ => None,
     };
-    if let Some(rect) = ring {
+    if let Some(rect) = ring
+        && app.pointer.modality == crate::ui::InputModality::Keyboard
+        && app.focus == crate::app::Focus::Dialog
+        && app.window_active()
+    {
         focus_outline(
             frame,
             rect.inset(-2.0, -2.0),

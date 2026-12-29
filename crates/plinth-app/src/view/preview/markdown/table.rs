@@ -164,11 +164,17 @@ pub(super) fn draw_table_controls(
         ) {
             let hl = Rect::new(x0, y0, x1 - x0, y1 - y0).intersect(hit.visible);
             if hl.w > 0.0 && hl.h > 0.0 {
-                frame.rect_clipped(hl, p.accent.alpha(0.14), 3.0, area);
+                let active_sel = app.focus == Focus::Editor && app.window_active();
+                let (fill, border) = if active_sel {
+                    (p.accent.alpha(0.14), p.accent.alpha(0.8))
+                } else {
+                    (p.selected_inactive, p.border)
+                };
+                frame.rect_clipped(hl, fill, 3.0, area);
                 frame.stroke(
                     &rounded_outline(hl.x, hl.y, hl.w, hl.h, 3.0),
                     1.5,
-                    p.accent.alpha(0.8),
+                    border,
                     area,
                 );
             }

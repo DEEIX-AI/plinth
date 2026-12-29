@@ -83,7 +83,11 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
                 2.5,
                 14.0,
             ),
-            p.accent,
+            if app.window_active() {
+                p.accent
+            } else {
+                p.text_dim.alpha(0.45)
+            },
             1.25,
             tree,
         );
@@ -100,7 +104,10 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         let hovered = hovered_index == Some(i);
         let card = card_at(i);
         if selected {
-            if app.focus == crate::app::Focus::Tree {
+            if app.focus == crate::app::Focus::Tree
+                && app.window_active()
+                && app.pointer.modality == crate::ui::InputModality::Keyboard
+            {
                 let ring = card.inset(0.625, 0.625);
                 let outline = icons::rounded_outline(
                     ring.x,

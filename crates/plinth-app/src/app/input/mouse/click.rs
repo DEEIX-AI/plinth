@@ -39,6 +39,21 @@ impl App {
 
     fn dispatch_mouse_down(&mut self, button: MouseButton, native_click_count: Option<u8>) {
         let (x, y) = self.pointer.mouse;
+        if self.pointer.modality != crate::ui::InputModality::Mouse {
+            self.pointer.modality = crate::ui::InputModality::Mouse;
+            if self.overlays.alert.is_some()
+                || self.overlays.form_dialog.is_some()
+                || self.overlays.picker.open
+            {
+                self.request_overlay_redraw();
+            }
+        }
+        let on_link_tooltip = self
+            .link_tooltip_at(x, y)
+            .is_some_and(|card| card.contains(x, y));
+        if !on_link_tooltip {
+            self.dismiss_tooltip();
+        }
         if self.overlays.context_menu.is_none()
             && (!self.overlays.picker.open
                 || (!self.layout.picker.contains(x, y) && !self.property_input_at(x, y)))

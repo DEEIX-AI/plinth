@@ -53,7 +53,7 @@ pub(crate) struct Pointer {
     /// 鼠标是否在窗口内：移进来时置位，离开窗口时清除。
     pub(in crate::app) cursor_inside: bool,
     /// 最近一次输入设备的交互模态。
-    pub(in crate::app) modality: crate::ui::InputModality,
+    pub(crate) modality: crate::ui::InputModality,
 }
 
 #[derive(Clone, Copy)]

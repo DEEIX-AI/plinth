@@ -88,6 +88,8 @@ pub enum MarkdownHover {
     RemoteImage(usize),
     Suggest(usize),
     SelectionTool(crate::app::preview::markdown::toolbar::Tool),
+    LinkHover(crate::app::preview::markdown::seamless::LinkHoverAction),
+    DiagramTool(crate::app::preview::markdown::DiagramTool),
     SourceButton(crate::app::hits::SourceButtonKind),
     Image,
     TableColResize(usize, usize),
@@ -136,6 +138,7 @@ impl ChromeHover {
                 | Self::RightSidebarButton
                 | Self::WorkspaceHistory(_)
                 | Self::TabList
+                | Self::Tab(_, true)
                 | Self::NewTab
                 | Self::Preview(_)
                 | Self::Browser
@@ -159,9 +162,13 @@ impl SidebarHover {
                         | workspace::notebook::SidebarTarget::Search
                         | workspace::notebook::SidebarTarget::NewNote
                         | workspace::notebook::SidebarTarget::NewFolder
+                        | workspace::notebook::SidebarTarget::NewMenu
+                        | workspace::notebook::SidebarTarget::FolderMenu
+                        | workspace::notebook::SidebarTarget::ForgetRecent(_)
                         | workspace::notebook::SidebarTarget::CollapseAll
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
+                        | workspace::notebook::SidebarTarget::FlatRow(_)
                         | workspace::notebook::SidebarTarget::MoreFolders
                         | workspace::notebook::SidebarTarget::OpenFolder
                         | workspace::notebook::SidebarTarget::Update(_)
@@ -199,7 +206,12 @@ impl MarkdownHover {
     pub fn has_tooltip(self) -> bool {
         matches!(
             self,
-            Self::Link(_) | Self::LinkText(_) | Self::RemoteImage(_) | Self::SourceButton(_)
+            Self::Link(_)
+                | Self::LinkText(_)
+                | Self::SelectionTool(_)
+                | Self::LinkHover(_)
+                | Self::DiagramTool(_)
+                | Self::SourceButton(_)
         )
     }
 }
@@ -208,18 +220,19 @@ impl PreviewHover {
     pub fn has_tooltip(self) -> bool {
         matches!(
             self,
-            Self::Diff(
-                DiffTarget::Previous
-                    | DiffTarget::Next
-                    | DiffTarget::Layout
-                    | DiffTarget::Collapse
-                    | DiffTarget::Resolve(
-                        _,
-                        ConflictAction::TakeDisk
-                            | ConflictAction::KeepBoth
-                            | ConflictAction::KeepMine
-                    )
-            )
+            Self::PdfTool(_)
+                | Self::Json(
+                    preview::json::Target::Fit
+                        | preview::json::Target::ZoomIn
+                        | preview::json::Target::ZoomOut
+                )
+                | Self::Base(preview::base::Target::AddView)
+                | Self::Diff(
+                    DiffTarget::Previous
+                        | DiffTarget::Next
+                        | DiffTarget::Layout
+                        | DiffTarget::Collapse
+                )
         )
     }
 }
@@ -229,7 +242,10 @@ impl TerminalHover {
         matches!(
             self,
             Self::Header(
-                terminal::HeaderHit::Position
+                terminal::HeaderHit::New
+                    | terminal::HeaderHit::Close(_)
+                    | terminal::HeaderHit::Restart
+                    | terminal::HeaderHit::Position
                     | terminal::HeaderHit::Maximize
                     | terminal::HeaderHit::ShellMenu
                     | terminal::HeaderHit::Find(_)
@@ -241,7 +257,21 @@ impl TerminalHover {
 
 impl OverlayHover {
     pub fn has_tooltip(self) -> bool {
-        matches!(self, Self::Start(StartAction::Update(_)))
+        matches!(
+            self,
+            Self::Start(StartAction::Update(_))
+                | Self::PickerPart(
+                    PickerPart::ToggleFilterBar
+                        | PickerPart::ToggleQuickPreview
+                        | PickerPart::ClearSearchInput
+                        | PickerPart::ClearFolderScope
+                        | PickerPart::ClearSearchType
+                        | PickerPart::ClearModifiedFilter
+                        | PickerPart::ForgetFolder(_)
+                        | PickerPart::PreviewCopyPath
+                        | PickerPart::PreviewOpen
+                )
+        )
     }
 }
 
@@ -249,14 +279,18 @@ impl StatusHover {
     pub fn has_tooltip(self) -> bool {
         matches!(
             self,
-            Self::Item(
-                StatusItem::Settings
-                    | StatusItem::ReadOnly
-                    | StatusItem::Update
-                    | StatusItem::Words
-                    | StatusItem::Zoom
-                    | StatusItem::Backlinks,
-            )
+            Self::Crumb(_)
+                | Self::Item(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Update
+                        | StatusItem::Words
+                        | StatusItem::Zoom
+                        | StatusItem::Backlinks
+                        | StatusItem::SaveState
+                        | StatusItem::FocusMode
+                        | StatusItem::TypewriterMode,
+                )
         )
     }
 }
