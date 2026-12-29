@@ -699,7 +699,18 @@ fn single_section_detail_subpages_omit_duplicate_heading_and_keep_header_resets(
         app.settings_show_page(page);
         app.open_detail_subpage(entry);
         let layout = app.settings_layout();
-        assert!(layout.subpage_back.is_some(), "{entry:?}");
+        let back = layout.subpage_back.expect("subpage back rect");
+        let bold_w = app.frame.renderer.as_ref().unwrap().measure_faux(
+            plinth_render::FontKind::Ui,
+            crate::layout::settings::BOLD,
+            (app.fonts.ui + 2.0).round(),
+            entry.label(),
+        );
+        assert!(
+            back.right() - (back.x + 22.0 + bold_w) >= 9.5,
+            "subpage back pill {back:?} clips bold title {:?} ({bold_w}px)",
+            entry.label()
+        );
         assert!(
             layout.headings.is_empty(),
             "single-section subpage {entry:?} must not duplicate its title as a heading: {:?}",
@@ -725,8 +736,21 @@ fn single_section_detail_subpages_omit_duplicate_heading_and_keep_header_resets(
         app.close_settings_subpage();
     }
 
-    // Multi-section subpages keep their distinct section headings.
+    // Multi-section subpages keep their distinct section headings and full back-pill padding.
     app.settings_show_page(SettingsPage::Images);
     app.open_detail_subpage(Setting::ImageDetails);
-    assert!(!app.settings_layout().headings.is_empty());
+    let image_layout = app.settings_layout();
+    assert!(!image_layout.headings.is_empty());
+    let back = image_layout.subpage_back.expect("image subpage back rect");
+    let bold_w = app.frame.renderer.as_ref().unwrap().measure_faux(
+        plinth_render::FontKind::Ui,
+        crate::layout::settings::BOLD,
+        (app.fonts.ui + 2.0).round(),
+        Setting::ImageDetails.label(),
+    );
+    assert!(
+        back.right() - (back.x + 22.0 + bold_w) >= 9.5,
+        "subpage back pill {back:?} clips bold title {:?} ({bold_w}px)",
+        Setting::ImageDetails.label()
+    );
 }

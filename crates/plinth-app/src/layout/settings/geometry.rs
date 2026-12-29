@@ -365,6 +365,7 @@ pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
     Title(&'a str),
+    SubpageTitle(&'a str),
     Popup(Setting),
     Button(Setting),
 }
@@ -557,7 +558,7 @@ impl SettingsLayout {
                 let title = subpage_title
                     .as_deref()
                     .unwrap_or_else(|| sub_setting.label());
-                let back_w = measure(SettingsMeasure::UiText(title)) + 30.0;
+                let back_w = measure(SettingsMeasure::SubpageTitle(title)).ceil() + 32.0;
                 let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
                 Rect::new(
                     header.x + SETTINGS_PAD - 6.0,

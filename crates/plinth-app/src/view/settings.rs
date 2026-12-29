@@ -400,7 +400,14 @@ fn draw_header(
             header,
         );
         if layout.header_is_beta() {
-            draw_beta_badge(app, p, frame, end + 10.0, back, header);
+            draw_beta_badge(
+                app,
+                p,
+                frame,
+                (back.right() + 6.0).max(end + 10.0),
+                back,
+                header,
+            );
         }
         if let Some(reset) = layout.status_bar_reset {
             widgets::reset_link(

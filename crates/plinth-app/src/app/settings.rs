@@ -823,6 +823,11 @@ impl App {
             SettingsMeasure::Title(text) => {
                 measure(crate::layout::settings::MEDIUM, self.fonts.ui, text)
             }
+            SettingsMeasure::SubpageTitle(text) => measure(
+                crate::layout::settings::BOLD,
+                (self.fonts.ui + 2.0).round(),
+                text,
+            ),
             SettingsMeasure::Popup(setting) => measure(
                 Default::default(),
                 self.fonts.ui,
