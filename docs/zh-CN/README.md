@@ -86,6 +86,12 @@ plinth mv --dry-run old.md new.md      # 预演移动并检查双链改写
 plinth --help                          # 查看完整命令说明
 ```
 
+## 扩展
+
+在 **设置 → 扩展** 中管理主题、文件图标和语言包。Plinth 0.1.3 读取[官方目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。0.1.4 预览新增写作模板。按 **F1** 可搜索模板命令，作者也可以把这些命令放在原生右侧栏。
+
+[用户指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包与试装](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md) · [提交社区扩展](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
+
 ## 参与贡献
 
 欢迎提交 [Issue](https://github.com/DEEIX-AI/plinth/issues/new/choose) 和 Pull Request，详见[协作指南](CONTRIBUTING.md)；安全漏洞请通过[私密渠道](../../.github/SECURITY.md)报告。

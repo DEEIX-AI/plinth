@@ -92,6 +92,8 @@ Check that the runner actually selected the test. Then cover related paths.
 | Web editor | Build the browser target after changing a shared crate or embedded sample. | `rustup target add wasm32-unknown-unknown` then `cargo check --locked -p plinth-web --target wasm32-unknown-unknown` |
 | Performance | Record the input, hardware, display refresh rate and build profile. Compare on the same machine. | `cargo xtask bench` · [measurement protocol](../release/README.md#writing-performance) |
 
+For writing templates, follow the [author guide](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md). Test a local ZIP on a compatible desktop build. Check insertion and undo from F1 and, if provided, the right sidebar. Confirm that switching notes cancels a stale insertion and that disabling the package removes its commands without changing previous edits. Keep example IDs, test folders and nested ZIPs out of published packages.
+
 On macOS and Linux, `cargo xtask test` finds changed crates relative to HEAD and their dependents. After committing, use `cargo xtask test --base HEAD^` for the most recent commit. Use a short temporary path on Unix so socket tests have room for file names.
 
 <details>
