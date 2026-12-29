@@ -39,15 +39,25 @@ common-trash-workspace-confirm-items = { $count ->
        *[other] Move these { $count } items to workspace .trash/?
     }
 common-trash-workspace-confirm-detail = Items will be kept inside this workspace’s .trash/ directory.
-common-trash-mixed = Select items inside and outside .trash/ separately. Permanent deletion requires confirmation.
+common-trash-mixed = Select items inside and outside .trash/ separately. Items in .trash/ are permanently deleted after confirmation.
 common-trash-workspace-changed = The workspace changed. Select the items to delete again.
-common-trash-unsaved = Save the unsaved documents in this location before deleting it.
+common-trash-unsaved = This location has unsaved changes in open tabs. Save, save a copy elsewhere, or close them before deleting.
 common-trash-item-changed = The item changed. Confirm deletion again.
-common-trash-workspace-moved = Moved { $count } to workspace .trash/
+common-trash-workspace-moved = { $count ->
+        [one] Moved 1 item to workspace .trash/
+       *[other] Moved { $count } items to workspace .trash/
+    }
 common-trash-workspace-move = Move to .trash/
 workspace-links-confirm-title = Update links to “{ $name }”?
-workspace-links-confirm-detail = Found { $links } link(s) across { $files } note(s) referencing the previous path.
+workspace-links-confirm-detail = { $links ->
+        [one] Found 1 link
+       *[other] Found { $links } links
+    } in { $files ->
+        [one] 1 note
+       *[other] { $files } notes
+    } to the previous path. Closed notes are saved to disk with a Local Version History snapshot; skipping keeps the new location with links unchanged.
 workspace-links-confirm-button = Update Links
+workspace-links-skip-button = Skip
 common-trash-moved-item = Moved to { common-trash }: { $name }
 common-trash-moved-items = { $count ->
         [one] Moved { $count } item to the { common-trash }
@@ -55,18 +65,24 @@ common-trash-moved-items = { $count ->
     }
 common-delete-confirm-folder = Permanently delete the folder “{ $name }” and its contents?
 common-delete-confirm-item = Permanently delete “{ $name }”?
-common-delete-confirm-items = Permanently delete these { $count } items?
+common-delete-confirm-items = { $count ->
+        [one] Permanently delete this item?
+       *[other] Permanently delete these { $count } items?
+    }
 common-delete-confirm-detail = This skips the { common-trash } and can’t be undone.
 common-delete-button = Delete Permanently
 common-deleted-item = Deleted: { $name }
-common-deleted-items = Deleted { $count } items
+common-deleted-items = { $count ->
+        [one] Deleted 1 item
+       *[other] Deleted { $count } items
+    }
 common-trash-delete-failed = Couldn’t delete “{ $name }”: { $error }
 common-trash-invalid-path = Invalid path
 common-trash-no-file-manager = The system file service is unavailable
 common-trash-failed = Couldn’t move to the { common-trash }
 common-trash-failed-code = Couldn’t move to the { common-trash } (error { $code })
 common-trash-cancelled = Cancelled; nothing was moved to the { common-trash }
-common-trash-unsupported = Moving to the Recycle Bin isn’t supported on this platform
+common-trash-unsupported = Moving to the { common-trash } isn’t supported on this platform
 common-trash-in-progress = Deletion is already in progress
 
 ## Opening links (terminal, Markdown preview)
@@ -77,8 +93,8 @@ common-link-scheme-not-allowed = Only http, https, and mailto links are supporte
 ## Move to the Applications folder
 
 app-move-title = Move Plinth to the Applications folder?
-app-move-detail = Plinth is running directly from “{ $folder }” and can’t update itself. After it moves to the Applications folder, the original is moved to the Trash and only this copy of Plinth stays on your Mac.
-app-move-detail-image = Plinth is running from a disk image and can’t update itself. After it moves to the Applications folder, the disk image is ejected and only this copy of Plinth stays on your Mac.
+app-move-detail = Plinth can’t update itself while running from “{ $folder }”. Moving it copies Plinth to Applications (moving any existing copy there and the original to the Trash) and restarts Plinth.
+app-move-detail-image = Plinth can’t update itself while running from a disk image. Moving it copies Plinth to Applications (moving any existing copy there to the Trash), ejects the disk image, and restarts Plinth.
 app-move-button = Move to Applications Folder
 app-move-stay = Don’t Move
 app-move-failed = Couldn’t move to the Applications folder: { $error }

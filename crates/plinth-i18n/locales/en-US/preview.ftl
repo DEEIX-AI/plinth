@@ -2,7 +2,7 @@
 
 ## Preview mode
 
-preview-mode-unsupported = Only SVG, JSON, Markdown, CSV, and TSV files can be previewed
+preview-mode-unsupported = Preview is only available for Markdown, HTML, SVG, Mermaid, JSON, Base, CSV, and TSV files
 preview-markdown-large-source = Switched to source mode because this document is too large or complex to preview.
 preview-markdown-layout-loading = Laying out Markdown… { $percent }%
 preview-json-loading = Building JSON graph…
@@ -71,7 +71,10 @@ preview-markdown-diagram-collapse = Show Less
 preview-markdown-code-plain = Plain text
 preview-markdown-link-hint = { $key }-click the link, or click here to open
 preview-markdown-heading-not-found = This heading isn’t in the document
-preview-markdown-section-badge = H{ $level } · { $count } blocks
+preview-markdown-section-badge = H{ $level } · { $count ->
+        [one] 1 block
+       *[other] { $count } blocks
+    }
 preview-markdown-link-file-not-found = The linked file wasn’t found
 preview-markdown-link-ambiguous = More than one note has this name. Include the folder in the link.
 preview-markdown-link-open-failed = Couldn’t open the link: { $error }
@@ -89,11 +92,11 @@ preview-code-copied = Code copied
 
 ## Markdown table toolbar
 
-preview-table-insert-row = Insert Row
-preview-table-insert-column = Insert Column
+preview-table-insert-row = Insert row
+preview-table-insert-column = Insert column
 preview-table-delete-row = Delete row
 preview-table-delete-column = Delete column
-preview-table-delete = Remove table
+preview-table-delete = Delete table
 preview-table-copied = Copied table
 preview-table-row-copied = Copied row
 preview-table-column-copied = Copied column
@@ -157,8 +160,8 @@ preview-slash-heading-3 = Heading 3
 preview-slash-bullet = Bulleted list
 preview-slash-ordered = Numbered list
 preview-slash-task = Checklist
-preview-slash-image = Insert media…
-preview-slash-file = Attach files…
+preview-slash-image = Insert image…
+preview-slash-file = Link file…
 preview-slash-quote = Blockquote
 preview-slash-callout = Callout
 preview-slash-details = Collapsible section
@@ -166,7 +169,7 @@ preview-slash-code = Code block
 preview-slash-table = Table
 preview-slash-divider = Divider
 preview-slash-date = Date
-preview-slash-diagram = Diagram
+preview-slash-diagram = Mermaid diagram
 preview-slash-math = LaTeX math block
 
 ## Selection toolbar
@@ -211,7 +214,10 @@ base-summary-median = Median
 base-summary-range = Range
 base-summary-checked = Checked
 base-summary-unchecked = Unchecked
-base-item-count = { $count } items
+base-item-count = { $count ->
+        [one] 1 item
+       *[other] { $count } items
+    }
 base-empty = No matching notes
 base-parse-error = Cannot parse Base file
 base-untitled = Untitled
@@ -222,7 +228,7 @@ base-filter-match = Match
 base-filter-add = + Add filter
 base-filter-clear = Clear
 base-filter-value-placeholder = Value…
-base-filter-empty = No view filters — add one below
+base-filter-empty = No filters in this view
 base-op-is = is
 base-op-is-not = is not
 base-op-contains = contains
@@ -248,7 +254,10 @@ base-embed-no-workspace = No workspace open
 base-embed-open-workspace = Open workspace
 base-embed-view-missing = View “{ $view }” not found
 base-embed-not-found = Referenced Base file was not found
-base-embed-more = +{ $count } more notes
+base-embed-more = { $count ->
+        [one] +1 more note
+       *[other] +{ $count } more notes
+    }
 
 ## Syntax-hidden writing mode & popovers
 

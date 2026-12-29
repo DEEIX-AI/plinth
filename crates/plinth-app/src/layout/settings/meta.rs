@@ -294,9 +294,6 @@ impl Setting {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(desktop) => desktop::description(desktop),
-            Setting::Language if cfg!(target_os = "macos") => {
-                Some(t!("settings-language-menu-desc"))
-            }
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::MarkdownHideSyntax => Some(t!("settings-markdown-hide-syntax-desc")),
@@ -473,7 +470,6 @@ impl Setting {
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
-            Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::ClearRecentFiles => Some(t!("settings-clear-recent-desc")),
             Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
             Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
@@ -488,7 +484,6 @@ impl Setting {
             Setting::ExportImageScale => Some(t!("settings-export-image-scale-desc")),
             Setting::ExportMarkdownWikilinks => Some(t!("settings-export-markdown-wikilinks-desc")),
             Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
-            Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
             Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
             Setting::StatusBarReadTime => Some(t!("settings-status-bar-read-time-desc")),

@@ -331,6 +331,12 @@ impl App {
                 "\n\n{}",
                 plinth_i18n::trusted!("plugin-resource-hint")
             ));
+            if p.from.is_some() {
+                detail.push_str(&format!(
+                    "\n{}",
+                    plinth_i18n::trusted!("plugin-disabled-stay-hint")
+                ));
+            }
             if !p.templates.is_empty() {
                 let count = p.templates.len();
                 let mut labels = p
@@ -391,6 +397,8 @@ impl App {
         let installed = change.installation().filter(|copy| !copy.is_update());
         let message = if preview.to.is_none() {
             t!("plugin-removed", id = preview.id.as_str())
+        } else if preview.from.is_some() {
+            t!("plugin-updated", id = preview.id.as_str())
         } else {
             t!("plugin-installed", id = preview.id.as_str())
         };

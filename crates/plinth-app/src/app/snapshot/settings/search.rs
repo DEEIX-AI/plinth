@@ -126,8 +126,8 @@ fn search_finds_settings_on_every_page() {
     search(&mut app, "自动存储");
     assert_eq!(app.settings.selected, Setting::AutoSave);
 
-    // 说明也参与匹配，不区分大小写：「目录」出现在「默认打开方式」的说明中。
-    search(&mut app, "目录");
+    // 说明也参与匹配，不区分大小写：「文件夹」出现在「默认打开方式」的说明中。
+    search(&mut app, "文件夹");
     assert!(listed(&app).0.contains(&Setting::ExternalFileOpen));
 
     // 有标题的组保留原标题：主题项仍在「主题」分组之下。

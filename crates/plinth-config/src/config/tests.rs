@@ -52,7 +52,7 @@ fn project_configs_apply_format_and_ignore_legacy_attribution() {
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     assert_eq!(
         problems,
-        ["项目设置仅支持 format 和部分 markdown 附件设置，已忽略 editor"]
+        ["工作区设置仅支持 format 和部分 markdown 附件设置，已忽略 editor。"]
     );
     assert!(!Config::parse_project("[]").1.is_empty());
 
