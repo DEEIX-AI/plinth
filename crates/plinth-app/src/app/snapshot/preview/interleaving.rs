@@ -508,6 +508,37 @@ fn structural_keys_defer_to_multiple_cursors() {
 }
 
 #[test]
+fn alternating_cjk_quotes_after_keyboard_exit() {
+    for (exit, open, close, gap) in [
+        (NamedKey::Tab, "“", "”", ""),
+        (NamedKey::ArrowRight, "‘", "’", "又说"),
+    ] {
+        let (mut app, dir) = live_doc("md-cjk-exit", "说");
+        put_caret(&mut app, "说", true);
+        app.on_ime(Ime::Commit(open.into()));
+        app.on_ime(Ime::Preedit("jia".into(), Some((3, 3))));
+        app.on_ime(Ime::Commit("甲".into()));
+        assert_eq!(with_caret(&app), format!("说{open}甲|{close}"));
+        named_key(&mut app, exit);
+        assert_eq!(with_caret(&app), format!("说{open}甲{close}|"));
+        if !gap.is_empty() {
+            app.on_ime(Ime::Commit(gap.into()));
+        }
+        app.on_ime(Ime::Commit(close.into()));
+        assert_eq!(
+            with_caret(&app),
+            format!("说{open}甲{close}{gap}{open}|{close}")
+        );
+        app.on_ime(Ime::Commit(close.into()));
+        assert_eq!(
+            with_caret(&app),
+            format!("说{open}甲{close}{gap}{open}{close}|")
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn structural_keys_leave_the_source_intact_until_ime_commit() {
     let source = "前文\n\n```rust\n\n后文\n";
     let (mut app, dir) = live_doc("ime-fence-enter", source);

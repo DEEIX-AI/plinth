@@ -339,7 +339,15 @@ pub fn plan_cjk_insert_rule(
 
     let caret_char = selection.head.min(rope.len_chars());
     // 普通键入无需扫描光标前的文档。仅在规则确实会改写文本时检查保护区。
-    let (transformed, caret_after) = cjk_replacement(rope, caret_char, text, opts)?;
+    let replacement = cjk_replacement(rope, caret_char, text, opts);
+    let alternating_quote = match text {
+        "”" if opts.auto_pair_cjk => Some('“'),
+        "’" if opts.auto_pair_cjk => Some('‘'),
+        _ => None,
+    };
+    if replacement.is_none() && alternating_quote.is_none() {
+        return None;
+    }
     if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
         return None;
     }
@@ -354,6 +362,18 @@ pub fn plan_cjk_insert_rule(
     if in_protected_ranges(&line_protected, at_line_byte) {
         return None;
     }
+
+    let (transformed, caret_after) = if let Some(open) = alternating_quote
+        && let Some(pair) = next_quote_pair(
+            &line_str[..at_line_byte],
+            &line_protected,
+            open,
+            opts.corner_quotes,
+        ) {
+        (pair, caret_char + 1)
+    } else {
+        replacement?
+    };
 
     let text_chars = text.chars().count();
     let after_raw = caret_char + text_chars;
@@ -379,6 +399,36 @@ pub fn plan_cjk_insert_rule(
         EditKind::Other,
     );
     Some(InputRulePlan { raw, transform })
+}
+
+// Tab 或方向键跳出自动补全的引号后，输入法仍可能交替提交右引号。
+// 只在本行正文已有同类完整配对、且没有待闭合的左引号时开始下一对。
+fn next_quote_pair(
+    before: &str,
+    protected: &[Range<usize>],
+    open: char,
+    corner_quotes: bool,
+) -> Option<String> {
+    // 英文单词中的撇号与中文右单引号使用同一码位。
+    if open == '‘' && before.ends_with(|ch: char| ch.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let open = normalize_cjk_quote_char(open, corner_quotes);
+    let close = cjk_close_for(open)?;
+    let mut depth = 0;
+    let mut paired = false;
+    for (at, ch) in before.char_indices() {
+        if (ch != open && ch != close) || in_protected_ranges(protected, at) {
+            continue;
+        }
+        if ch == open {
+            depth += 1;
+        } else if depth > 0 {
+            depth -= 1;
+            paired = true;
+        }
+    }
+    (paired && depth == 0).then(|| format!("{open}{close}"))
 }
 
 fn cjk_replacement(
@@ -651,6 +701,73 @@ mod tests {
         assert_eq!(got, expected);
         // 幂等性：再次整理返回 None。
         assert_eq!(format_cjk_spacing(&got), None);
+    }
+
+    #[test]
+    fn alternating_cjk_quotes_start_another_pair_after_exit() {
+        for (prefix, commit, pair, corner_quotes) in [
+            ("“甲”", "”", "“”", false),
+            ("‘甲’又说", "’", "‘’", false),
+            ("「甲」", "”", "「」", true),
+            ("『甲』又说", "’", "『』", true),
+        ] {
+            let mut rope = Rope::from_str(prefix);
+            let caret = rope.len_chars();
+            let opts = CjkInsertOptions {
+                auto_pair_cjk: true,
+                corner_quotes,
+                ..Default::default()
+            };
+            let plan = plan_cjk_insert_rule(&rope, Selection::point(caret), None, commit, opts)
+                .expect("the IME may alternate quotes after the caret leaves a pair");
+            let mut history = History::default();
+            plan.raw.apply(&mut rope);
+            history.push(plan.raw);
+            plan.transform.apply(&mut rope);
+            assert_eq!(plan.transform.after, Selection::point(caret + 1));
+            history.push(plan.transform);
+            assert_eq!(rope.to_string(), format!("{prefix}{pair}"));
+            history.undo(&mut rope).unwrap();
+            assert_eq!(rope.to_string(), format!("{prefix}{commit}"));
+            history.undo(&mut rope).unwrap();
+            assert_eq!(rope.to_string(), prefix);
+        }
+    }
+
+    #[test]
+    fn alternating_cjk_quotes_preserve_literal_closers() {
+        for (prefix, commit) in [
+            ("正文", "”"),
+            ("“甲”又说“乙", "”"),
+            ("“外“内”", "”"),
+            ("‘甲’ don", "’"),
+            ("`“甲”`正文", "”"),
+            ("“甲”`代码", "”"),
+            ("“甲”", "”乙"),
+            ("（甲）", "）"),
+        ] {
+            let rope = Rope::from_str(prefix);
+            let opts = CjkInsertOptions {
+                auto_pair_cjk: true,
+                ..Default::default()
+            };
+            assert!(
+                plan_cjk_insert_rule(
+                    &rope,
+                    Selection::point(rope.len_chars()),
+                    None,
+                    commit,
+                    opts
+                )
+                .is_none(),
+                "{prefix}{commit}"
+            );
+        }
+        let rope = Rope::from_str("“甲”");
+        assert!(
+            plan_cjk_insert_rule(&rope, Selection::point(3), None, "”", Default::default())
+                .is_none()
+        );
     }
 
     #[test]
