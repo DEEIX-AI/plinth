@@ -51,21 +51,26 @@ fn symbol(out: &mut String, text: &str, class: Class, font: Font) -> fmt::Result
     )
 }
 
+enum ScriptPlacement {
+    Side,
+    AboveBelow,
+}
+
 fn scripts(
     out: &mut String,
     base: &Node,
     low: Option<&Node>,
     high: Option<&Node>,
-    limits: bool,
+    placement: ScriptPlacement,
     display: bool,
 ) -> fmt::Result {
-    let tag = match (low.is_some(), high.is_some(), limits) {
-        (true, true, true) => "munderover",
-        (true, false, true) => "munder",
-        (false, true, true) => "mover",
-        (true, true, false) => "msubsup",
-        (true, false, false) => "msub",
-        (false, true, false) => "msup",
+    let tag = match (low.is_some(), high.is_some(), placement) {
+        (true, true, ScriptPlacement::AboveBelow) => "munderover",
+        (true, false, ScriptPlacement::AboveBelow) => "munder",
+        (false, true, ScriptPlacement::AboveBelow) => "mover",
+        (true, true, ScriptPlacement::Side) => "msubsup",
+        (true, false, ScriptPlacement::Side) => "msub",
+        (false, true, ScriptPlacement::Side) => "msup",
         _ => return write_node(out, base, display),
     };
     write!(out, "<{tag}>")?;
@@ -126,9 +131,21 @@ fn write_node(out: &mut String, node: &Node, display: bool) -> fmt::Result {
             write!(out, "</{tag}>")?;
         }
         Node::Scripts(base, high, low) | Node::Stack(base, high, low) => {
-            let limits = matches!(node, Node::Stack(..))
-                || matches!(base.as_ref(),Node::Op(_,_,rule) if rule.unwrap_or(display));
-            scripts(out, base, low.as_deref(), high.as_deref(), limits, display)?;
+            let placement = if matches!(node, Node::Stack(..))
+                || matches!(base.as_ref(), Node::Op(_, _, rule) if rule.unwrap_or(display))
+            {
+                ScriptPlacement::AboveBelow
+            } else {
+                ScriptPlacement::Side
+            };
+            scripts(
+                out,
+                base,
+                low.as_deref(),
+                high.as_deref(),
+                placement,
+                display,
+            )?;
         }
         Node::Fenced(left, body, right) => {
             out.push_str("<mrow>");
@@ -214,7 +231,14 @@ fn write_node(out: &mut String, node: &Node, display: bool) -> fmt::Result {
                 Arrow::Equal => "=",
             };
             let base = Node::Sym(glyph.to_owned(), Class::Rel, Font::Roman);
-            scripts(out, &base, under.as_deref(), Some(over), true, display)?;
+            scripts(
+                out,
+                &base,
+                under.as_deref(),
+                Some(over),
+                ScriptPlacement::AboveBelow,
+                display,
+            )?;
         }
         Node::Error(_) => return Err(fmt::Error),
     }
