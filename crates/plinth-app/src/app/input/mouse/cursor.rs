@@ -262,10 +262,22 @@ impl App {
 
     fn place_cursor_icon(&mut self, settings_cursor: Option<CursorIcon>) {
         let (x, y) = self.pointer.mouse;
-        // 新建工作树对话框打开时只判断对话框自身：
-        // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
+        // 应用内确认框打开时位于最上层，统一显示默认箭头，避免底层文本或链接光标残留。
+        if self.overlays.alert.is_some() {
+            self.set_cursor_icon(CursorIcon::Default);
+            return;
+        }
+        // 表单对话框打开时只判断对话框自身：
+        // 输入框上显示文本光标（I 形），其余位置显示箭头。
         if self.overlays.form_dialog.is_some() {
-            let icon = if self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch) {
+            let icon = if matches!(
+                self.dialog_part_at(x, y),
+                Some(
+                    crate::layout::DialogPart::Branch
+                        | crate::layout::DialogPart::Second
+                        | crate::layout::DialogPart::Third
+                )
+            ) {
                 CursorIcon::Text
             } else {
                 CursorIcon::Default
@@ -334,34 +346,34 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
+        let target = self.target_at(x, y);
         let in_capsule = self.hits.status.at(x, y).is_some();
         let in_text = !in_capsule
-            && (self.editor.active.is_some()
+            && matches!(target, Target::Editor)
+            && x < self.layout.editor.right() - SCROLLBAR_HIT
+            && ((self.editor.active.is_some()
                 && self.active_shows_text()
-                && !matches!(
-                    self.pointer.hover,
-                    Hover::Sidebar(SidebarHover::TreeRow(_))
-                        | Hover::Editor(EditorHover::Sticky(_))
-                        | Hover::Editor(EditorHover::Folded(_))
-                        | Hover::Editor(EditorHover::LongLine(_))
-                        | Hover::Editor(EditorHover::SourceTableAction(_))
-                        | Hover::Editor(EditorHover::SourceFenceAction(_))
-                        | Hover::Editor(EditorHover::SourceTask(_))
-                )
-                && self.layout.text.contains(x, y)
-                && !self.layout.search.contains(x, y)
-                && !(self.overlays.picker.open && self.layout.picker.contains(x, y))
-                && !self.over_corner_card(x, y)
-                && x < self.layout.editor.right() - SCROLLBAR_HIT
-                || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT);
-        let in_field = self.field_at(x, y).is_some()
+                && self.layout.text.contains(x, y))
+                || self.over_diff_text(x, y));
+        let over_non_field_overlay = (self.overlays.picker.open
+            && self.layout.picker.contains(x, y))
+            || matches!(
+                target,
+                Target::Blocked
+                    | Target::Suggest(_)
+                    | Target::SelectionTool(_)
+                    | Target::NoticeButton
+                    | Target::Conflict(_)
+                    | Target::Deleted(_)
+            );
+        let in_field = (!over_non_field_overlay && self.field_at(x, y).is_some())
             || matches!(self.pointer.drag, Drag::Markdown(MarkdownDrag::Text))
             || (!in_capsule
+                && matches!(target, Target::MarkdownText(_))
                 && self.preview.markdown.area.contains(x, y)
                 && self.preview.markdown.in_content_at(x, y)
                 && !self.layout.outline.contains(x, y)
-                && !self.layout.outline_rail.contains(x, y)
-                && !matches!(self.pointer.hover, Hover::Markdown(MarkdownHover::Link(_))));
+                && !self.layout.outline_rail.contains(x, y));
         let in_property_field = self.focus == Focus::Picker
             && self.overlays.picker.property.is_some()
             && self.overlays.picker.input.view.area.contains(x, y);
@@ -511,7 +523,7 @@ impl App {
             Drag::Preview(PreviewDrag::Picture { .. })
         ) {
             CursorIcon::Grabbing
-        } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
+        } else if self.picture_pannable() && matches!(target, Target::Picture) {
             // 图片超出预览区域时可以按住拖动。
             CursorIcon::Grab
         } else if in_text || in_field {

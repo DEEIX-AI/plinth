@@ -973,4 +973,20 @@ fn native_cursor_conventions_reserve_pointer_for_links() {
     assert!(app.layout.tree.contains(note_x + 12.0, note_y));
     assert_eq!(app.pointer.cursor_icon, CursorIcon::NotAllowed);
     app.cancel_tree_drag();
+
+    // 4. Alert resets underlying Text cursor to Default; picker over live preview does not leak Text.
+    app.on_mouse_move(link_pt.0, link_pt.1);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+    assert!(app.show_confirm("Confirm", "Detail", "OK", |_| None));
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    app.overlays.alert = None;
+    app.update_cursor_icon();
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Text);
+
+    app.open_picker();
+    paint(&mut app);
+    let picker = app.layout.picker;
+    app.on_mouse_move(picker.x + picker.w * 0.5, picker.bottom() - 24.0);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
+    app.close_picker();
 }
