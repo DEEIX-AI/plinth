@@ -122,9 +122,11 @@ impl InAppAlert {
     /// 按键 `key`（`command` 为按着 ⌘，其他平台是 Ctrl）对应的按钮。
     fn button_for(&self, key: &Key, command: bool) -> Option<usize> {
         match key {
-            Key::Named(NamedKey::Enter) => {
-                self.buttons.first().filter(|b| b.key.is_none()).map(|_| 0)
-            }
+            Key::Named(NamedKey::Enter) => self
+                .buttons
+                .first()
+                .filter(|b| b.key.is_none() || self.buttons.len() == 1)
+                .map(|_| 0),
             Key::Named(NamedKey::Escape) => self
                 .buttons
                 .iter()

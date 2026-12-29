@@ -177,21 +177,29 @@ fn build_card(
             .when_some(checkbox, |col, box_node| col.child(box_node))
             .child(stacked_buttons)
     } else if stacked {
-        let buttons = ui::hstack_rev()
-            .w_full()
-            .gap(BUTTON_GAP)
-            .children(button_nodes);
+        let buttons = if cfg!(target_os = "windows") {
+            ui::hstack()
+        } else {
+            ui::hstack_rev()
+        }
+        .w_full()
+        .gap(BUTTON_GAP)
+        .children(button_nodes);
         ui::vstack()
             .w_full()
             .gap(BUTTON_GAP)
             .when_some(checkbox, |col, box_node| col.child(box_node))
             .child(buttons)
     } else {
-        // 按钮顺序：第一个在最右边，其余依次向左（`hstack_rev`）。
-        let buttons = ui::hstack_rev()
-            .gap(BUTTON_GAP)
-            .flex_shrink(0.0)
-            .children(button_nodes);
+        // macOS/Linux 默认按钮在最右边（`hstack_rev`），Windows 默认按钮在左边（`hstack`）。
+        let buttons = if cfg!(target_os = "windows") {
+            ui::hstack()
+        } else {
+            ui::hstack_rev()
+        }
+        .gap(BUTTON_GAP)
+        .flex_shrink(0.0)
+        .children(button_nodes);
         ui::hstack()
             .w_full()
             .items_center()

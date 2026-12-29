@@ -1262,6 +1262,12 @@ impl App {
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        if matches!(key, Key::Named(NamedKey::Escape)) && !popup.preedit.is_empty() {
+            popup.preedit.clear();
+            self.update_ime_area();
+            self.request_overlay_redraw();
+            return true;
+        }
         let picker = popup.picker_style;
         let typed = match key {
             Key::Character(text) if !shortcut && popup.filterable() => {

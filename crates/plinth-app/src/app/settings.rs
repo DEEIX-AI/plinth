@@ -1222,7 +1222,7 @@ impl App {
         if !self.present_alert(
             title,
             &detail,
-            vec![AlertButton::new(t!("common-close"))],
+            vec![AlertButton::cancel(t!("common-close"))],
             None,
             |_, _| None,
         ) {
