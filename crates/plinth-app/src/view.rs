@@ -18,7 +18,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::SidebarHover;
 use crate::app::animation::{Card, dialog_curve, reveal};
-use crate::app::file_icons::{FileIcon, IconTarget};
+use crate::app::file_icons::IconTarget;
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
     App, BackdropLayer, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
@@ -437,7 +437,7 @@ fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
 /// 快速打开卡片、提示条等浮层；设置浮层打开时覆盖整个窗口并直接返回，其余情况最后绘制悬停提示。
 pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    icons::set_style(app.effective_icon_style());
+    let _icons = app.enter_icon_theme();
     let (dialog_open, alert_open, popup_open, modal_is_static) = modal_flags(app);
     if app.settings.standalone {
         let clear = Color::hex(0).alpha(0.0);
@@ -1688,7 +1688,8 @@ fn draw_drag_card(
     } else {
         name
     };
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, &name) + 40.0;
+    let icon_space = if app.show_file_icons() { 18.0 } else { 0.0 };
+    let w = frame.measure(FontKind::Ui, app.fonts.ui, &name) + 22.0 + icon_space;
     let card = Rect::new(
         (x + 14.0).min(window.right() - w - 4.0),
         (y + 10.0).min(window.bottom() - TREE_ROW - 4.0),
@@ -1698,6 +1699,6 @@ fn draw_drag_card(
     draw_card(frame, p, card, RADIUS_ROW, p.popup_bg);
     let cy = icon_center_y(app, card, app.fonts.ui);
     let icon_x = card.x + 12.0;
-    ui_text(frame, app, icon_x + 18.0, card, &name, p.text, card);
+    ui_text(frame, app, icon_x + icon_space, card, &name, p.text, card);
     (card, icon_x, cy)
 }

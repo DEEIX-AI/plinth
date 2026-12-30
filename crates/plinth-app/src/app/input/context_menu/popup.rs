@@ -2269,7 +2269,9 @@ impl App {
     /// 其他命令没有图标。
     pub(in crate::app) fn menu_icon_kind(&self, command: MenuCommand) -> Option<MenuIcon> {
         match command {
-            MenuCommand::OpenRecent(i) | MenuCommand::OpenRecentInNewWindow(i) => {
+            MenuCommand::OpenRecent(i) | MenuCommand::OpenRecentInNewWindow(i)
+                if self.show_file_icons() =>
+            {
                 let group = (self.state.recent.get(i))
                     .is_some_and(|folder| self.recent_group(folder).is_some());
                 Some(if group {
@@ -2278,8 +2280,8 @@ impl App {
                     MenuIcon::Folder
                 })
             }
-            MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
-            MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
+            MenuCommand::OpenGroup(_) if self.show_file_icons() => Some(MenuIcon::Folders),
+            MenuCommand::GroupFolder(..) if self.show_file_icons() => Some(MenuIcon::Folder),
             MenuCommand::SwitchNotebookWorkspace(i) => {
                 let MenuTarget::NotebookWorkspaces { items } =
                     &self.overlays.context_menu.as_ref()?.target
@@ -2292,7 +2294,9 @@ impl App {
                     pinned: item.pinned,
                 })
             }
-            MenuCommand::ShowTab(i) => self.editor.documents.get(i).map(|_| MenuIcon::Tab(i)),
+            MenuCommand::ShowTab(i) if self.show_file_icons() => {
+                self.editor.documents.get(i).map(|_| MenuIcon::Tab(i))
+            }
             _ => None,
         }
     }

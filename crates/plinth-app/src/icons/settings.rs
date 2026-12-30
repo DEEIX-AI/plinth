@@ -2,12 +2,12 @@
 
 use super::*;
 
-/// 绘制锁图标（MingCute `lock`）。
+/// 绘制锁图标。
 pub fn lock(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Lock, center, 13.5, color, clip);
 }
 
-/// 绘制状态栏的锁图标（MingCute `lock` / `unlock`）。
+/// 绘制状态栏的锁图标。
 pub fn status_lock(
     frame: &mut Frame<'_>,
     center: (f32, f32),
@@ -19,22 +19,22 @@ pub fn status_lock(
     ui(frame, icon, center, 13.5, color, clip);
 }
 
-/// 按比例 `k` 缩放绘制编辑器代码图标（MingCute `brackets_angle`）。
+/// 按比例 `k` 缩放绘制编辑器代码图标。
 pub fn code_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::CodeXml, center, 15.0 * k, color, clip);
 }
 
-/// 按比例 `k` 缩放绘制「预览」眼睛图标（MingCute `eye`）。
+/// 按比例 `k` 缩放绘制「预览」眼睛图标。
 pub fn eye(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Eye, center, 15.0 * k, color, clip);
 }
 
-/// 按比例 `k` 缩放绘制地球图标（MingCute `earth_2`）。
+/// 按比例 `k` 缩放绘制地球图标。
 pub fn globe(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Globe, center, 14.0 * k, color, clip);
 }
 
-/// 绘制「快捷键」图标（MingCute `keyboard`）。
+/// 绘制「快捷键」图标。
 pub fn keyboard(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Keyboard, center, 15.5, color, clip);
 }

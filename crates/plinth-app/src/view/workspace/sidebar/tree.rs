@@ -588,20 +588,10 @@ fn draw_tree_entry_icons(
         );
     }
     if let Some(x) = columns.icon_x {
-        if flags.notebook && !app.file_icons().prefers_icons() && entry.kind == EntryKind::File {
-            let (glyph, _) = p.file_icon(&entry.name);
-            let color = if flags.active_file {
-                app.theme_variant().tree_selected_text.unwrap_or(p.accent)
-            } else {
-                p.folder
-            };
-            icons::file(frame, (x + 1.5, cy - 7.5), glyph, color, clip);
-        } else {
-            icons::with_emphasized(flags.selected, || {
-                let target = IconTarget::entry(entry.kind, &entry.name, entry.expanded);
-                draw_tree_icon(frame, app, (x, cy), target, clip);
-            });
-        }
+        let target = IconTarget::entry(entry.kind, &entry.name, entry.expanded);
+        icons::with_emphasized(flags.selected, || {
+            draw_tree_icon(frame, app, (x, cy), target, clip);
+        });
     }
     if entry.symlink {
         let bg = background.map_or(side_bg, |c| over(side_bg, c));

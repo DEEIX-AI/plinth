@@ -80,19 +80,14 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         } else if !on && hovered {
             frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, track_clip);
         }
-        let color = if on {
-            plinth_theme::ColorPair::on(track_bg, raised, p.text).foreground
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
+        // 选中态由底片区分，避免同一组里的图标深浅跳变。
+        let color = if hovered { p.text } else { p.text_muted };
+        let (icon, size) = match mode {
+            crate::app::workspace::SidebarFileMode::Tree => (icons::UiIcon::FolderTree, 18.0),
+            crate::app::workspace::SidebarFileMode::FlatList => (icons::UiIcon::FlatList, 17.0),
+            crate::app::workspace::SidebarFileMode::Outline => (icons::UiIcon::Outline, 18.0),
         };
-        let icon = match mode {
-            crate::app::workspace::SidebarFileMode::Tree => icons::UiIcon::FolderTree,
-            crate::app::workspace::SidebarFileMode::FlatList => icons::UiIcon::FlatList,
-            crate::app::workspace::SidebarFileMode::Outline => icons::UiIcon::Outline,
-        };
-        icons::ui(frame, icon, center(rect), 16.0, color, track_clip);
+        icons::ui(frame, icon, center(rect), size, color, track_clip);
     }
 }
 
@@ -484,7 +479,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if app.file_icons().prefers_icons() {
+            let text_x = if app.show_tree_icons() {
                 let kind = if *is_dir {
                     EntryKind::Dir
                 } else {
@@ -497,35 +492,15 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                     IconTarget::entry(kind, raw, false),
                     *row,
                 );
-            } else if *is_dir {
-                icons::with_emphasized(true, || {
-                    icons::ui(
-                        frame,
-                        icons::UiIcon::Folder,
-                        (row.x + 13.0, cy),
-                        13.5,
-                        p.accent,
-                        *row,
-                    );
-                });
+                row.x + 25.0
             } else {
-                let icon_color = if active { p.accent } else { p.text_muted };
-                icons::with_emphasized(active, || {
-                    icons::file(
-                        frame,
-                        (row.x + 13.0 - icons::FILE_WIDTH * 0.5, (cy - 7.5).round()),
-                        crate::icons::FileGlyph::Text,
-                        icon_color,
-                        *row,
-                    );
-                });
-            }
+                row.x + 9.0
+            };
             let label_cow = if *is_dir {
                 plinth_editor::display_name(path)
             } else {
                 std::borrow::Cow::Borrowed(app.note_display_name(raw))
             };
-            let text_x = row.x + 25.0;
             let text_w = (row.right() - 8.0 - text_x).max(0.0);
             let shown = ellipsize(frame, label_cow.as_ref(), app.fonts.ui, text_w);
             if active {
@@ -786,7 +761,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         );
         let name = doc.name();
         draw_file_icon(frame, app, (row.x + 9.0, center(row).1), &name, row);
-        let x = row.x + 32.0;
+        let x = row.x + if app.show_file_icons() { 32.0 } else { 9.0 };
         let room = (row.right() - x - 9.0).max(0.0);
         let label = Rect::new(x, row.y, room, row.h);
         let parent = doc.path.as_deref().and_then(std::path::Path::parent);

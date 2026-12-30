@@ -18,7 +18,7 @@ mod resources;
 /// 资源扩展状态文件（`extensions-state.json`）读写。
 pub mod state;
 mod themes;
-pub use icons::{IconPack, read_icon};
+pub use icons::{IconPack, UiIcons, read_icon};
 pub use install::{
     Backup, Change, Installation, Preview, backups, inspect_archive, install, install_language,
     installed_language_version, pack, remove, update,

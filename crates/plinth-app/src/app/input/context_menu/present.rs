@@ -970,7 +970,7 @@ impl App {
                 Some(Setting::ImageHost(crate::app::image_hosts::Field::Profile))
             }
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
+            MenuTarget::FileIconThemes => Some(Setting::FileIcons),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
@@ -1430,11 +1430,11 @@ impl App {
                 let Some(doc) = self.editor.documents.get(i) else {
                     return;
                 };
-                let (glyph, color) = self
-                    .palette
-                    .file_icon(&crate::app::workspace::tab_names::tab_icon_name(doc));
-                // 文件图标 12 × 15。
-                icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
+                let name = crate::app::workspace::tab_names::tab_icon_name(doc);
+                let icon = self
+                    .file_icons()
+                    .resolve(crate::app::file_icons::IconTarget::File(&name));
+                icons::draw_resolved_icon(frame, (x + 8.0, y + 8.0), icon, clip);
             }
             MenuIcon::Anchor(icon) => {
                 icons::ui(

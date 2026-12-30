@@ -1,4 +1,4 @@
-//! 界面图标：主体采用双变体矢量图标（`MingCute`、`Lucide` 与 Plinth 自绘图标），少数随动画
+//! 界面图标：采用 CPUI 线性图标，少数随动画
 //! 连续旋转或按像素对齐绘制的微小几何记号（折叠箭头、进度环、缩放按钮、行号书签）保留
 //! 运行时 `frame.stroke` 绘制。
 //!
@@ -6,22 +6,31 @@
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
+mod native;
 mod registry;
 mod search;
 mod settings;
-mod svg;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod theme;
 mod writing;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod theme {
+    use super::*;
+
+    pub fn draw(_: &mut Frame<'_>, _: &str, _: (f32, f32), _: f32, _: Color, _: Rect) -> bool {
+        false
+    }
+}
 
 pub use files::*;
 pub use registry::{
-    UiIcon, draw as ui, draw_semantic as ui_semantic, draw_variant as ui_variant, set_style,
-    with_emphasized,
+    UiIcon, draw as ui, draw_semantic as ui_semantic, draw_variant as ui_variant, with_emphasized,
 };
 pub use search::*;
 pub use settings::*;
 pub use writing::*;
 
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use plinth_render::{Color, Frame, Rect, Stroke};
 
@@ -138,37 +147,37 @@ pub fn collapse(
     frame.stroke(&edge, CHEVRON_STROKE, color, clip);
 }
 
-/// 绘制弹出菜单按钮右端上下排列的一对小箭头（MingCute `chevrons_up_down`）。
+/// 绘制弹出菜单按钮右端上下排列的一对小箭头。
 pub fn up_down(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::ChevronsUpDown, center, 13.0, color, clip);
+    ui(frame, UiIcon::ChevronUpDown, center, 13.0, color, clip);
 }
 
-/// 绘制外链箭头（MingCute `external_link`），表示在浏览器中打开。
+/// 绘制外链箭头，表示在浏览器中打开。
 pub fn external(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ExternalLink, center, 13.5, color, clip);
 }
 
-/// 绘制提醒图标（MingCute `warning`）。
+/// 绘制提醒图标。
 pub fn warning(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui_semantic(frame, UiIcon::Warning, center, 14.0, color, clip);
 }
 
-/// 绘制信息图标（MingCute `information`），与 [`warning`] 同列使用。
+/// 绘制信息图标，与 [`warning`] 同列使用。
 pub fn info(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Info, center, 13.5, color, clip);
 }
 
-/// 绘制完成图标（MingCute `check_circle`）。
+/// 绘制完成图标。
 pub fn done(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui_semantic(frame, UiIcon::CheckCircle, center, 13.5, color, clip);
 }
 
-/// 绘制出错图标（MingCute `close_circle`）。
+/// 绘制出错图标。
 pub fn error(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui_semantic(frame, UiIcon::CloseCircle, center, 13.5, color, clip);
 }
 
-/// 绘制关闭图标（MingCute `close`），`size` 是叉的边长。
+/// 绘制关闭图标，`size` 是叉的边长。
 pub fn close(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::X, (cx, cy), size * 1.3, color, clip);
 }
@@ -214,12 +223,12 @@ pub fn maximize(
     frame.stroke_snapped(&back, STROKE, color, clip);
 }
 
-/// 绘制加号，`size` 是边长（MingCute `add`）。
+/// 绘制加号，`size` 是边长。
 pub fn plus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Plus, (cx, cy), size * 1.4, color, clip);
 }
 
-/// 绘制减号（MingCute `minimize`），尺寸按与 [`plus`] 对称的方式缩放。
+/// 绘制减号，尺寸按与 [`plus`] 对称的方式缩放。
 pub fn minus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Minus, (cx, cy), size * 1.4, color, clip);
 }
@@ -269,20 +278,22 @@ pub fn add_folder(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     ui(frame, UiIcon::FolderPlus, center, 15.0, color, clip);
 }
 
-/// 绘制「刷新」图标（MingCute `refresh_2`）。
+const REFRESH_SIZE: f32 = 16.0;
+
+/// 绘制「刷新」图标。
 pub fn refresh(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::RefreshCw, center, 14.0, color, clip);
+    ui(frame, UiIcon::RefreshCw, center, REFRESH_SIZE, color, clip);
 }
 
 /// 回车图标的宽度（逻辑像素）。
 pub const RETURN_KEY_WIDTH: f32 = 10.0;
 
-/// 绘制回车键（↩）图标（MingCute `corner_down_left`）。
+/// 绘制回车键（↩）图标。
 pub fn return_key(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::CornerDownLeft, center, 13.5, color, clip);
 }
 
-/// 绘制「下载」图标（MingCute `download_2`）。
+/// 绘制「下载」图标。
 pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Download, center, 13.5, color, clip);
 }
@@ -324,58 +335,43 @@ pub fn spin_turn() -> f32 {
 /// 绘制按 `turn`（圈数，可为任意实数）顺时针旋转后的「刷新」图标，表示操作正在进行。
 pub fn refresh_turned(
     frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
+    center: (f32, f32),
     turn: f32,
     color: Color,
     clip: Rect,
 ) {
-    let r = RING;
-    // 起点映射到 -π 至 π 之间：渲染圆弧时按起止角的 `atan2` 结果加或减一圈来确定角度范围，
-    // 起点落在该区间才能保证终点不超过 3π；终点超过 3π 时圆弧末段不绘制。
-    let mut angle = turn.rem_euclid(1.0) * 2.0 * PI;
-    if angle >= PI {
-        angle -= 2.0 * PI;
-    }
-    let (sin, cos) = angle.sin_cos();
-    let at = |x: f32, y: f32| (cx + x * cos - y * sin, cy + x * sin + y * cos);
-    // 屏幕坐标的 `y` 轴向下，角度增大即顺时针方向：圆弧从 3 点钟转到 1 点半。
-    let (ex, ey) = at(r * FRAC_1_SQRT_2, -r * FRAC_1_SQRT_2);
-    // 箭头尖位于 3 点钟方向稍上方，圆弧末端沿切线方向斜向连接箭头尖，两臂分别朝上和朝左。
-    let (tip_x, tip_y) = (r, -r * 0.45);
-    let arm = 3.0;
-    let (tx, ty) = at(tip_x, tip_y);
-    let (ux, uy) = at(tip_x, tip_y - arm);
-    let (lx, ly) = at(tip_x - arm, tip_y);
-    let shapes = [
-        Stroke::Arc(cx, cy, r, angle, angle + 1.75 * PI),
-        Stroke::Line(ex, ey, tx, ty),
-        Stroke::Line(tx, ty, ux, uy),
-        Stroke::Line(tx, ty, lx, ly),
-    ];
-    frame.stroke_snapped(&shapes, RING_STROKE, color, clip);
+    native::draw_turned(
+        frame,
+        (cpui_icons::IconName::Refresh, turn.rem_euclid(1.0) * 360.0),
+        center,
+        REFRESH_SIZE,
+        STROKE,
+        color,
+        clip,
+    );
 }
 
-/// 绘制「全部折叠」图标（MingCute `chevrons_down_up`）。
+/// 绘制「全部折叠」图标。
 pub fn collapse_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ChevronsDownUp, center, 14.5, color, clip);
 }
 
-/// 绘制「定位当前文件」图标（MingCute `aiming_2`）。
+/// 绘制「定位当前文件」图标。
 pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Crosshair, center, 14.5, color, clip);
+    ui(frame, UiIcon::Crosshair, center, 16.5, color, clip);
 }
 
-/// 绘制「更多操作」图标（MingCute `more_1`）。
+/// 绘制「更多操作」图标。
 pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Ellipsis, center, 15.0, color, clip);
 }
 
-/// 绘制侧栏「文件」视图图标（MingCute `documents`），`scale` 是相对原大小的缩放倍数。
+/// 绘制侧栏「文件」视图图标，`scale` 是相对原大小的缩放倍数。
 pub fn files(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Files, center, 15.0 * scale, color, clip);
 }
 
-/// 绘制放大镜图标（MingCute `search`）。
+/// 绘制放大镜图标。
 pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
     ui(frame, UiIcon::Search, center, 15.0 * scale, color, clip);
 }
@@ -390,18 +386,20 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     frame.stroke(&lines, STROKE, color, clip);
 }
 
-/// 绘制侧栏开关图标（MingCute `layout_left`：侧栏展开时左栏实底填充，收起时线框镂空）。
+// CPUI 窗框占网格的 18/24，左右侧栏的开关都保持 14.5 像素的框宽。
+const PANEL_ICON_SIZE: f32 = 14.5 * cpui_icons::GRID / 18.0;
+
+/// 展开时分栏线贯通，收起时只保留中间的一段。
 pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
     let icon = if open {
         UiIcon::SidebarClose
     } else {
         UiIcon::SidebarOpen
     };
-    let tint = if open { color } else { color.alpha(0.88) };
-    ui(frame, icon, center, 16.0, tint, clip);
+    ui(frame, icon, center, PANEL_ICON_SIZE, color, clip);
 }
 
-/// 绘制右侧边栏开关图标（MingCute `layout_right`：展开时实底变体，收起时线框变体）。
+/// 绘制右侧边栏开关图标。
 pub fn right_sidebar(
     frame: &mut Frame<'_>,
     center: (f32, f32),
@@ -409,11 +407,15 @@ pub fn right_sidebar(
     color: Color,
     clip: Rect,
 ) {
-    let tint = if open { color } else { color.alpha(0.88) };
-    ui_variant(frame, UiIcon::LayoutRight, center, 16.0, open, tint, clip);
+    let icon = if open {
+        UiIcon::SidebarRightClose
+    } else {
+        UiIcon::SidebarRightOpen
+    };
+    ui(frame, icon, center, PANEL_ICON_SIZE, color, clip);
 }
 
-/// 绘制终端面板位置按钮的图标（MingCute `layout_right` / `layout_bottom`）。
+/// 绘制终端面板位置按钮的图标。
 ///
 /// 调用方传入的是切换后的位置，图标表示按下后终端面板将放置的位置。
 pub fn panel(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Color, clip: Rect) {
@@ -425,14 +427,14 @@ pub fn panel(frame: &mut Frame<'_>, center: (f32, f32), right: bool, color: Colo
     ui(frame, icon, center, 15.5, color, clip);
 }
 
-/// 绘制「分栏」图标（MingCute `columns_2`）。
+/// 绘制「分栏」图标。
 pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Columns2, center, 15.0, color, clip);
 }
 
-/// 绘制「单栏」图标（MingCute `rows_2`）。
+/// 绘制「单栏」图标。
 pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Rows2, center, 15.0, color, clip);
+    ui(frame, UiIcon::SingleColumn, center, 15.0, color, clip);
 }
 
 /// 按缩放倍数 `k` 绘制 `split` 图标，用于出现与消失的动画。
@@ -445,7 +447,7 @@ pub fn split_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Co
     ui(frame, UiIcon::Columns2, center, 15.0 * k, color, clip);
 }
 
-/// 绘制终端图标（MingCute `terminal_box`）。
+/// 绘制终端图标。
 pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::SquareTerminal, center, 15.5, color, clip);
 }
@@ -472,7 +474,7 @@ pub fn bookmark(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
     );
 }
 
-/// 绘制「全屏」图标（MingCute `fullscreen_2`）。
+/// 绘制「全屏」图标。
 pub fn expand(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Fullscreen, center, 14.0, color, clip);
 }
@@ -495,27 +497,27 @@ pub fn diagonal_expand(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color
     frame.stroke(&shapes, 1.3, color, clip);
 }
 
-/// 绘制「退出全屏」图标（MingCute `fullscreen_exit_2`）。
+/// 绘制「退出全屏」图标。
 pub fn shrink(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::FullscreenExit, center, 14.0, color, clip);
 }
 
-/// 绘制「复制」图标（MingCute `copy_2`）。
+/// 绘制「复制」图标。
 pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Copy, center, 13.5, color, clip);
 }
 
-/// 绘制「编辑」铅笔图标（MingCute `pencil`）。
+/// 绘制「编辑」铅笔图标。
 pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Pencil, center, 14.0, color, clip);
 }
 
-/// 绘制「删除」垃圾桶图标（MingCute `delete_2`）。
+/// 绘制「删除」垃圾桶图标。
 pub fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Trash2, center, 14.0, color, clip);
 }
 
-/// 绘制「主菜单」图标（MingCute `menu`）。
+/// 绘制「主菜单」图标。
 pub fn menu(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Menu, center, 15.0, color, clip);
 }

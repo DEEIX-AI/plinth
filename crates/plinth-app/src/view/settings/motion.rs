@@ -16,7 +16,6 @@ fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
 
 /// 绘制设置浮层：遮罩、卡片、分类栏、标题和当前页的内容。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
-    icons::set_style(app.effective_icon_style());
     let layout = layout(app, frame);
     if app.settings.motion.is_some() {
         // 动画开头：底下的窗口已绘制完成，保存为快照；再绘制一张原大、不透明的卡片并保存，
@@ -50,7 +49,6 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 ///
 /// 没有快照，或窗口尺寸、缩放比例已变化时返回 `false`，由调用方完整绘制并重新保存快照。
 pub(crate) fn draw_scrolling(app: &mut App, frame: &mut Frame<'_>) -> bool {
-    icons::set_style(app.effective_icon_style());
     if !app.settings_reuses_base(frame.bounds(), frame.scale()) {
         return false;
     }
@@ -107,7 +105,6 @@ fn draw_motion(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
 /// Draw the same settings controls directly into their native window.
 pub(in crate::view) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
-    icons::set_style(app.effective_icon_style());
     let layout = layout(app, frame);
     draw_dialog(app, frame, &layout);
 }

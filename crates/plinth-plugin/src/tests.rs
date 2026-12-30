@@ -67,6 +67,60 @@ fn icon_priority_and_locales() {
 }
 
 #[test]
+fn ui_icons_share_assets_and_resolve_by_appearance() {
+    let root = scratch("ui-icons");
+    example(&root);
+    assert!(
+        plugin::inspect(&root).unwrap().icons[0]
+            .ui_icons(false)
+            .is_none()
+    );
+    fs::write(
+        root.join("icons/line.svg"),
+        r#"<svg width="16" height="16"><path d="M1 1L15 15" stroke="currentColor"/></svg>"#,
+    )
+    .unwrap();
+    let mapping = root.join("icons/theme.json");
+    fs::write(
+        &mapping,
+        r#"{
+        "defaults":{"file":"a.svg","uiIcons":{"search":"line.svg","bold":"a.svg"}},
+        "dark":{"uiIcons":{"search":"b.svg"}}
+    }"#,
+    )
+    .unwrap();
+    let pkg = plugin::inspect(&root).unwrap();
+    let pack = &pkg.icons[0];
+    let light = pack.ui_icons(false).unwrap();
+    let dark = pack.ui_icons(true).unwrap();
+    let green = [0, 170, 64];
+    let mask = light.get("search", green).unwrap();
+    assert!(
+        mask.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] != 0 && px[..3] == green)
+    );
+    assert!(Rc::ptr_eq(&mask, &light.get("search", green).unwrap()));
+    assert_ne!(mask, light.get("search", [100; 3]).unwrap());
+    assert_eq!(dark.get("search", green).unwrap().rgba[..3], [0, 0, 255]);
+    assert!(Rc::ptr_eq(
+        &dark.get("bold", green).unwrap(),
+        &pack.file("note.md", false).unwrap()
+    ));
+    assert!(dark.get("settings", green).is_none());
+    for invalid in [r#"{"search":"../outside.svg"}"#, r#"{"bad key":"a.svg"}"#] {
+        fs::write(
+            &mapping,
+            format!(r#"{{"defaults":{{"uiIcons":{invalid}}}}}"#),
+        )
+        .unwrap();
+        assert!(plugin::inspect(&root).is_err());
+    }
+}
+
+#[test]
 fn packages_install_once_and_failed_installs_leave_no_visible_entries() {
     let root = scratch("package-install");
     let source = root.join("source");

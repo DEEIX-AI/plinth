@@ -276,7 +276,7 @@ fn draw_recent(
             let name = app.workspace_name(path);
             let at = (x + 12.0, center(row).1);
             draw_file_icon(frame, app, at, &name, editor);
-            let text_x = x + 36.0;
+            let text_x = x + if app.show_file_icons() { 36.0 } else { 12.0 };
             let room = (row.right() - 12.0 - text_x).max(0.0);
             let label = Rect::new(text_x, y, room, row.h);
             draw_location_label(app, frame, label, &name, path.parent(), editor);

@@ -1227,7 +1227,7 @@ fn draw_level(
                     submenu,
                     tag,
                 ) = {
-                    let parts = resolve_level_item(row, workspace);
+                    let parts = resolve_level_item(app, row, workspace);
                     (
                         parts.title,
                         parts.detail,
@@ -1638,7 +1638,7 @@ struct LevelRowParts<'a> {
     tag: Option<isize>,
 }
 
-fn resolve_level_item<'a>(row: &'a PopupRow, workspace: bool) -> LevelRowParts<'a> {
+fn resolve_level_item<'a>(app: &App, row: &'a PopupRow, workspace: bool) -> LevelRowParts<'a> {
     match row {
         PopupRow::Item {
             label,
@@ -1681,17 +1681,19 @@ fn resolve_level_item<'a>(row: &'a PopupRow, workspace: bool) -> LevelRowParts<'
         PopupRow::Entry {
             name, dir, checked, ..
         } => {
-            let icon = if *dir {
-                MenuIcon::Folder
-            } else {
-                let (glyph, colors) = crate::theme::file_kind(name);
-                MenuIcon::File(glyph, colors)
-            };
+            let icon = app.show_file_icons().then(|| {
+                if *dir {
+                    MenuIcon::Folder
+                } else {
+                    let (glyph, colors) = crate::theme::file_kind(name);
+                    MenuIcon::File(glyph, colors)
+                }
+            });
             LevelRowParts {
                 title: name.as_str(),
                 detail: None,
                 subtitle: None,
-                icon: Some(icon),
+                icon,
                 checked: *checked,
                 enabled: true,
                 destructive: false,

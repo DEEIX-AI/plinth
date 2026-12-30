@@ -174,12 +174,10 @@ pub enum Setting {
     EditorSurface,
     /// 标签页样式。
     TabStyle,
-    /// 界面图标风格（智能 / 线性 / 填充）。
-    IconStyle,
-    /// 文件和文件夹的图标来源。
+    /// 界面和文件图标主题。
     FileIcons,
-    /// 已加载图标包时，同一偏好改用下拉菜单。
-    FileIconThemes,
+    /// 显示文件和文件夹图标。
+    ShowFileIcons,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
@@ -990,7 +988,6 @@ impl Setting {
             pages
         });
         let key = match self {
-            Setting::FileIconThemes => Setting::FileIcons,
             Setting::UiFont => Setting::QuickFont(QuickFont::UiLatin),
             Setting::BodyFont | Setting::HeadingFont => Setting::QuickFont(QuickFont::BodyLatin),
             Setting::CodeFont => Setting::QuickFont(QuickFont::CodeLatin),
@@ -1243,17 +1240,6 @@ const LINE_NUMBERS_LABELS: [Label; 3] = [
     || t!("settings-line-numbers-off"),
 ];
 
-const FILE_ICON_LABELS: [Label; 2] = [
-    || t!("settings-file-icons-plinth"),
-    || t!("settings-file-icons-system"),
-];
-
-const ICON_STYLE_LABELS: [Label; 3] = [
-    || t!("settings-icon-style-smart"),
-    || t!("settings-icon-style-regular"),
-    || t!("settings-icon-style-filled"),
-];
-
 const CONTENT_WIDTH_LABELS: [Label; 4] = [
     || t!("settings-text-width-narrow"),
     || t!("settings-text-width-standard"),
@@ -1282,8 +1268,6 @@ impl Setting {
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::SidebarSurface | Setting::EditorSurface => Some(&SURFACE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
-            Setting::IconStyle => Some(&ICON_STYLE_LABELS),
-            Setting::FileIcons => Some(&FILE_ICON_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::TreeDoubleClick => Some(&TREE_DOUBLE_CLICK_LABELS),
             Setting::FilesVisibility => Some(&FILE_VISIBILITY_LABELS),

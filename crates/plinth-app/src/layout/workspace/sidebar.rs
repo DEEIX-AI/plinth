@@ -28,7 +28,7 @@ impl TreeColumns {
     pub(crate) fn new(left: f32, depth: usize, style: TreeColumnStyle) -> Self {
         let TreeColumnStyle { notebook, icons } = style;
         let start = left + Self::LEADING + depth as f32 * TREE_INDENT;
-        let icon_x = (!notebook || icons).then_some(start + Self::DISCLOSURE_WIDTH);
+        let icon_x = icons.then_some(start + Self::DISCLOSURE_WIDTH);
         Self {
             disclosure_x: start + if notebook { 5.0 } else { 4.0 },
             disclosure_size: if notebook { 4.8 } else { 6.0 },

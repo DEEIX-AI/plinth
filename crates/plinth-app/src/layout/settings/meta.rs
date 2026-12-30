@@ -36,8 +36,8 @@ impl Setting {
             Setting::EditorSurface => t!("settings-editor-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
-            Setting::IconStyle => t!("settings-icon-style"),
-            Setting::FileIcons | Setting::FileIconThemes => t!("settings-file-icons"),
+            Setting::ShowFileIcons => t!("settings-show-file-icons"),
+            Setting::FileIcons => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::TreeDoubleClick => t!("settings-tree-double-click"),
@@ -345,8 +345,7 @@ impl Setting {
             }),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
-            Setting::IconStyle => Some(t!("settings-icon-style-desc")),
-            Setting::FileIcons | Setting::FileIconThemes => Some(t!("settings-file-icons-desc")),
+            Setting::FileIcons => Some(t!("settings-file-icons-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::TreeDoubleClick => Some(t!("settings-tree-double-click-desc")),
@@ -599,8 +598,6 @@ impl Setting {
             | Setting::EditorSurface
             | Setting::TabStyle
             | Setting::TabBarMode
-            | Setting::IconStyle
-            | Setting::FileIcons
             | Setting::FilesVisibility
             | Setting::FilesFilterMode
             | Setting::TreeMenuStyle
@@ -670,6 +667,7 @@ impl Setting {
             | Setting::CompactFolders
             | Setting::WordWrap
             | Setting::DiffInline
+            | Setting::ShowFileIcons
             | Setting::UiAnimations
             | Setting::Motion(_)
             | Setting::SidebarVibrancy
@@ -759,7 +757,7 @@ impl Setting {
             | Setting::TemplateSettings
             | Setting::DefaultFileLocation
             | Setting::MarkdownDropFileAction
-            | Setting::FileIconThemes
+            | Setting::FileIcons
             | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
             | Setting::Language
@@ -898,16 +896,6 @@ pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
     match choice {
         MultiOnly => t!("settings-tab-bar-mode-multi-only"),
         Always => t!("settings-tab-bar-mode-always"),
-    }
-}
-
-/// 返回「图标风格」选项 `choice` 的显示文字。
-pub fn icon_style_label(choice: plinth_config::IconStyle) -> &'static str {
-    use plinth_config::IconStyle::{Filled, Regular, Smart};
-    match choice {
-        Smart => t!("settings-icon-style-smart"),
-        Regular => t!("settings-icon-style-regular"),
-        Filled => t!("settings-icon-style-filled"),
     }
 }
 

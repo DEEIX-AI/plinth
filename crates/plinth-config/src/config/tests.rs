@@ -135,6 +135,7 @@ fn round_trips_through_json() {
         ui_tab_style: Some(TabStyle::Pill),
         ui_icon_style: Some(IconStyle::Filled),
         ui_file_icons: Some(FileIcons::System),
+        ui_show_file_icons: Some(false),
         ui_file_icon_theme: Some("acme.icons:ink".into()),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),

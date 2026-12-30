@@ -81,36 +81,9 @@ Windows builds include conpty.dll and OpenConsole.exe from Windows Terminal
 
 Copyright (c) Microsoft Corporation. All rights reserved.
 
-Bundled UI icons include icons from or derived from MingCute Icons (v1.60)
-(https://github.com/mingcute-design/mingcute-icons), used under the Apache
-License, Version 2.0:
-
-Copyright (c) MingCute Design
-
-Bundled sidebar icons include artwork from or derived from Lucide Icons
-(v1.97.0, https://lucide.dev), including icons derived from Feather.
-
-ISC License
-
-Copyright (c) 2026 Lucide Icons and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
----
-
-The Lucide link icon is derived from Feather.
-
-Copyright (c) 2013-present Cole Bemis. Used under the MIT License below.
+Built-in interface and file icons use cpui-icons (https://github.com/DEEIX-AI/cpui),
+Copyright 2026 Chenyme and DEEIX AI, licensed under the Apache License,
+Version 2.0, reproduced below.
 
 Third-Party License Texts
 

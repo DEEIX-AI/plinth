@@ -1401,8 +1401,7 @@ impl App {
             depth,
             crate::layout::TreeColumnStyle {
                 notebook: self.writing_tree(),
-                icons: self.file_icons().prefers_icons()
-                    || self.theme.active.layout.tree_icons.unwrap_or_default(),
+                icons: self.show_tree_icons(),
             },
         )
     }

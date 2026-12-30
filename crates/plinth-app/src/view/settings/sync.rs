@@ -113,7 +113,7 @@ pub(super) fn draw(
                     IconAction {
                         icon: icons::UiIcon::Pencil,
                         size: 14.0,
-                        filled: false,
+                        emphasized: false,
                         tone: ActionTone::Neutral,
                         enabled: true,
                         pointer,
@@ -134,7 +134,7 @@ pub(super) fn draw(
                     IconAction {
                         icon: icons::UiIcon::Pin,
                         size: 14.5,
-                        filled: item.pinned,
+                        emphasized: item.pinned,
                         tone: if item.pinned {
                             ActionTone::AccentActive
                         } else {
@@ -159,7 +159,7 @@ pub(super) fn draw(
                     IconAction {
                         icon: icons::UiIcon::X,
                         size: 14.0,
-                        filled: false,
+                        emphasized: false,
                         tone: ActionTone::Danger,
                         enabled: !item.active,
                         pointer,
@@ -190,7 +190,7 @@ enum ActionTone {
 struct IconAction {
     icon: icons::UiIcon,
     size: f32,
-    filled: bool,
+    emphasized: bool,
     tone: ActionTone,
     enabled: bool,
     pointer: Option<(f32, f32)>,
@@ -255,7 +255,7 @@ fn draw_icon_action(
         spec.icon,
         center(rect),
         spec.size,
-        spec.filled,
+        spec.emphasized,
         fg,
         clip,
     );

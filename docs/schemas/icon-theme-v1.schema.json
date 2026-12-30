@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plinth:icon-theme-v1.schema.json",
-  "title": "Plinth file icon theme v1",
-  "description": "Mapping file referenced by contributes.iconThemes[].path in plugin.json. Limits enforced by plinth-plugin: up to 32 icon themes per extension, 8192 total mappings, 512 unique icon files, 256 KiB per icon, and 1024 px max PNG/SVG dimension.",
+  "title": "Plinth icon theme v1",
+  "description": "Mapping file referenced by contributes.iconThemes[].path in plugin.json. Limits enforced by plinth-plugin: up to 32 icon themes per extension, 8192 total mappings, 512 unique icon files, 256 KiB per icon, and 1024 px max PNG dimension.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -25,7 +25,7 @@
   },
   "$defs": {
     "iconPath": {
-      "description": "Path to a PNG or SVG icon relative to the extension folder.",
+      "description": "Path to a PNG or SVG icon relative to this mapping file.",
       "type": "string",
       "minLength": 1
     },
@@ -37,6 +37,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "uiIcons": {
+          "description": "UI and editor icons by semantic name. SVG fill or stroke set to currentColor makes the entire icon a foreground mask.",
+          "propertyNames": { "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 64 },
+          "$ref": "#/$defs/iconTable"
+        },
         "fileNames": {
           "description": "Exact filename matches (highest priority).",
           "$ref": "#/$defs/iconTable"

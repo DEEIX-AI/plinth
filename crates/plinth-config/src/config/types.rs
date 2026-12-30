@@ -643,7 +643,7 @@ impl TabStyle {
     }
 }
 
-/// 界面图标风格。
+/// 兼容旧配置的界面图标风格。新版本统一使用线性图标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum IconStyle {
     /// 智能混合：常态使用线性图标，激活态、置顶及状态指示自动切换为填充图标。
@@ -656,7 +656,7 @@ pub enum IconStyle {
 }
 
 impl IconStyle {
-    /// 全部选项，顺序与设置中分段控件的顺序一致。
+    /// 旧版本可读写的选项。
     pub const ALL: [Self; 3] = [Self::Smart, Self::Regular, Self::Filled];
 
     /// 返回该变体在配置文件里的写法。
@@ -669,25 +669,31 @@ impl IconStyle {
     }
 }
 
-/// 文件和文件夹的图标来源。独立于操作按钮的 [`IconStyle`]。
+/// 文件和文件夹的图标偏好。只有跟随主题时才读取主题的图标设置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FileIcons {
-    /// 沿用当前布局的内置文件图标和显示方式。
-    Plinth,
-    /// 按文件类型使用桌面系统的图标。
+    /// 跟随主题，未指定时使用内置图标。
     #[default]
+    Theme,
+    /// 使用内置图标，或由 `fileIconTheme` 指定图标包。
+    Plinth,
+    /// 使用 macOS 系统图标。
     System,
+    /// 隐藏文件和文件夹图标，保留展开箭头与状态标记。
+    Hidden,
 }
 
 impl FileIcons {
-    /// 外观设置分段控件的选项顺序。
-    pub const ALL: [Self; 2] = [Self::Plinth, Self::System];
+    /// 选项顺序与 macOS 菜单一致。
+    pub const ALL: [Self; 4] = [Self::Theme, Self::Plinth, Self::System, Self::Hidden];
 
-    /// 配置文件中的名称。
-    pub fn name(self) -> &'static str {
+    /// 返回配置文件中的取值。
+    pub const fn name(self) -> &'static str {
         match self {
+            Self::Theme => "theme",
             Self::Plinth => "plinth",
             Self::System => "system",
+            Self::Hidden => "none",
         }
     }
 }

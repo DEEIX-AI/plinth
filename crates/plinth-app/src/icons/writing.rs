@@ -1,4 +1,4 @@
-//! Markdown 写作命令与导航按钮的 `MingCute` 图标：格式工具栏、`/` 命令列表与导航栏使用，
+//! Markdown 写作命令与导航按钮的 CPUI 图标：格式工具栏、`/` 命令列表与导航栏使用，
 //! 以中心点定位。
 
 use super::*;
@@ -64,13 +64,13 @@ pub(crate) fn writing_sized(
         WritingGlyph::Ordered => UiIcon::ListOrdered,
         WritingGlyph::Task => UiIcon::SquareCheck,
         WritingGlyph::Quote => UiIcon::Quote,
-        WritingGlyph::Callout => UiIcon::Info,
+        WritingGlyph::Callout => UiIcon::Callout,
         WritingGlyph::Details => UiIcon::SquareChevronRight,
         WritingGlyph::CodeBlock => UiIcon::CodeXml,
         WritingGlyph::Math => UiIcon::Sigma,
         WritingGlyph::Diagram => UiIcon::Workflow,
         WritingGlyph::Table => UiIcon::Table,
-        WritingGlyph::Divider => UiIcon::Minus,
+        WritingGlyph::Divider => UiIcon::Divider,
         WritingGlyph::Image => UiIcon::Image,
         WritingGlyph::AttachFile => UiIcon::Paperclip,
         WritingGlyph::Date => UiIcon::Calendar,

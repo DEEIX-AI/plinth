@@ -20,6 +20,7 @@ struct SuggestCardArgs {
     hovered: Option<usize>,
     card: Rect,
     commands: bool,
+    show_icons: bool,
 }
 
 /// 列表的最小、最大宽度（逻辑像素）。
@@ -79,7 +80,8 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         Some(Hit::Heading(..) | Hit::WikiNote { .. })
     );
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
-    let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
+    let show_icons = commands || app.show_file_icons();
+    let text_x = ROW_INSET + PAD + if show_icons { ICON + ICON_GAP } else { 0.0 };
     // 语言菜单固定宽度，滚动时仅格式化、测量可见行。
     let language = matches!(suggest.hits.first(), Some(Hit::Language { .. }));
     let widest = if language {
@@ -171,6 +173,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             hovered,
             card,
             commands,
+            show_icons,
         },
         window,
         build_row,
@@ -209,6 +212,7 @@ fn build_card(
         hovered,
         card,
         commands,
+        show_icons,
     } = args;
     let band_h = LIST_ROW - 2.0 * BAND_INSET;
     let optical = (basis.x_height + basis.cap_height) / 4.0;
@@ -307,9 +311,11 @@ fn build_card(
             .h_full()
             .px(PAD)
             .items_center()
-            .gap(ICON_GAP)
-            .child(icon_slot)
-            .child(labels);
+            .gap(ICON_GAP);
+        if show_icons {
+            band = band.child(icon_slot);
+        }
+        band = band.child(labels);
         if is_selected {
             band = band
                 .bg(p.popup_ui.controls.primary.normal.background)
