@@ -48,14 +48,13 @@ pub struct ResolvedPalette {
     pub(crate) card_border_explicit: bool,
     pub(crate) card_border_color: Option<Color>,
     pub(crate) surface_border_style: plinth_theme::BorderStyle,
-    pub(crate) sidebar_border_width: f32,
+    pub(crate) sidebar_border_width: Option<f32>,
     pub(crate) sidebar_shadow: Option<plinth_theme::CardShadow>,
     pub(crate) pane_divider_width: f32,
     pub(crate) window_frame: plinth_theme::WindowFrame,
     pub(crate) window_controls: plinth_theme::WindowControlsStyle,
     pub(crate) scrollbar_radius: Option<f32>,
     pub(crate) scrollbar_width: Option<f32>,
-    pub(crate) outline_minimap: plinth_theme::OutlineMinimap,
     pub(crate) surface_pattern: plinth_theme::SurfacePattern,
     pub(crate) surface_pattern_color: Color,
     pub(crate) surface_pattern_opacity: f32,
@@ -175,14 +174,13 @@ impl Palette {
                     .then_some(base.border)
             }),
             surface_border_style: layout.surface_border_style.unwrap_or_default(),
-            sidebar_border_width: layout.sidebar_border_width.unwrap_or(0.0),
+            sidebar_border_width: layout.sidebar_border_width,
             sidebar_shadow: layout.sidebar_shadow,
             pane_divider_width: layout.pane_divider_width.unwrap_or(1.0),
             window_frame: layout.window_frame.unwrap_or_default(),
             window_controls: layout.window_controls.unwrap_or_default(),
             scrollbar_radius: layout.scrollbar_radius.map(f32::from),
             scrollbar_width: layout.scrollbar_width.map(f32::from),
-            outline_minimap: layout.outline_minimap.unwrap_or_default(),
             surface_pattern: layout.surface_pattern.unwrap_or_default(),
             surface_pattern_color: variant.surface_pattern_color.unwrap_or(base.text),
             surface_pattern_opacity: layout.surface_pattern_opacity.unwrap_or(if base.dark {
@@ -584,6 +582,10 @@ pub const TERMINAL_GAP: f32 = 1.0;
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
+/// 连体标签贴住卡片上沿，顶部空隙不计入标签的可见高度。
+pub const JOINED_TAB_INSET: f32 = 4.0;
+/// 书签底边的反圆角。平铺时两侧都要留出完整的弧线。
+pub(crate) const TAB_FLARE_RADIUS: f32 = 7.0;
 /// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
 pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 写作顶栏中侧栏开关与标签栏之间的间距，随开关一起展开。
@@ -617,7 +619,7 @@ pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 264.0;
 /// 右侧边栏宽度上限。
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 560.0;
 /// 窗口宽度窄于该阈值时优先自动收起右侧停靠边栏，并在写作工作区中转为浮动圆角 Sheet 模式。
-pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 960.0;
+pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 900.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。

@@ -17,7 +17,7 @@ pub(crate) const MOTION_INSTANT: Duration = Duration::from_millis(70);
 pub(crate) const MOTION_FAST: Duration = Duration::from_millis(100);
 /// 轻快过渡（小浮窗淡出、详情淡入）。
 pub(crate) const MOTION_SNAPPY: Duration = Duration::from_millis(120);
-/// 标准微交互（标签让位、开关滑动、小浮窗出现、对话框退场、大纲浮出）。
+/// 标准微交互（标签让位、开关滑动、小浮窗出现、对话框退场）。
 pub(crate) const MOTION_BASE: Duration = Duration::from_millis(150);
 /// 柔和展开（目录折叠、代码折叠、工具栏收起、`⌘P` 高度变化、预览重排）。
 pub(crate) const MOTION_SMOOTH: Duration = Duration::from_millis(160);
@@ -32,8 +32,6 @@ pub(super) const SIDEBAR_ANIMATION: Duration = MOTION_SLOW;
 pub(super) const TREE_ANIMATION: Duration = MOTION_SMOOTH;
 /// 文件树工具栏按钮滑进 / 滑出「⋯」的动画时长。
 pub(crate) const TOOL_FOLD: Duration = MOTION_SMOOTH;
-/// Markdown 左侧大纲悬停卡片浮出 / 收起的动画时长。
-pub(crate) const OUTLINE_POPOVER: Duration = MOTION_BASE;
 /// 编辑区跳转式滚动（翻页、跳到行、查找跳转）的平滑滚动时长。
 ///
 /// 取自调参：该时长足以看清滚动方向，连续翻页时也不会明显滞后于按键。
@@ -420,7 +418,6 @@ impl App {
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
-        settle(&mut self.panels.outline.popover_motion, |m| m.1);
         self.preview.markdown.settle_animations();
         settle(&mut self.panels.global.field_motion, |m| m.2);
         settle(&mut self.panels.global.motion, |m| m.clock);
@@ -454,6 +451,7 @@ impl App {
             self.motion.caret_glide = None;
         }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
+        settle(&mut self.panels.sidebar.file_mode_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
         settle(&mut self.settings.motion, |m| m.1);
         self.overlays.picker.card.settle();
@@ -572,7 +570,6 @@ impl App {
             || self.panels.tree.motion.is_some()
             || self.panels.tree.labels.moving()
             || self.panels.global.names.moving()
-            || self.panels.outline.popover_motion.is_some()
             || self.preview.markdown.animating()
             || self.panels.global.field_motion.is_some()
             || self.panels.global.motion.is_some()
@@ -604,6 +601,7 @@ impl App {
             || self.diff.pulse.is_some()
             || self.motion.jump_pulse.is_some()
             || self.panels.sidebar.view_slide.is_some()
+            || self.panels.sidebar.file_mode_slide.is_some()
             || self.settings.motion.is_some()
             || self.settings.preview_hover.fade.is_some()
             || self
@@ -642,6 +640,22 @@ pub(crate) mod caret;
 mod presence;
 pub use presence::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TooltipGroup {
+    SidebarModes,
+    SidebarHeader,
+    SidebarFooter,
+    Document,
+    PanelHeader,
+    Status,
+    Find,
+    PanelTools,
+    Terminal,
+    Selection,
+    LinkActions,
+    Diagram,
+}
+
 /// 工具栏按钮悬停提示的计时状态。
 #[derive(Default)]
 pub struct Tooltip {
@@ -655,8 +669,8 @@ pub struct Tooltip {
     pub(crate) link: std::cell::RefCell<Option<LinkTooltip>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
     pub(crate) leaving: Option<(Rect, String, bool, Clock)>,
-    /// 已显示提示后移出按钮时保留热切换状态的截止时刻。
-    pub(crate) warm_until: Option<Instant>,
+    /// 仅在同组按钮间穿过留白时延续提示。
+    pub(crate) warm: Option<(TooltipGroup, Instant)>,
 }
 
 /// A visible link tooltip and the gap the pointer crosses to reach it.
@@ -731,7 +745,7 @@ impl App {
         self.overlays.tooltip.leaving = None;
         self.overlays.tooltip.since = None;
         self.overlays.tooltip.shown = false;
-        self.overlays.tooltip.warm_until = None;
+        self.overlays.tooltip.warm = None;
     }
 }
 

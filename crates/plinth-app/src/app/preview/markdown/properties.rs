@@ -185,7 +185,7 @@ fn read_body_boundary(rope: &ropey::Rope, options: markdown::ParseOptions) -> Op
 }
 
 impl App {
-    fn property_prefix(&self) -> Option<String> {
+    pub(in crate::app) fn property_prefix(&self) -> Option<String> {
         let rope = self.editor.active()?.text().rope()?;
         Some(property_window(rope, properties::LIMIT + 1))
     }
@@ -371,7 +371,7 @@ impl App {
         )
     }
 
-    fn property_kind(&self, field: &Field) -> Kind {
+    pub(in crate::app) fn property_kind(&self, field: &Field) -> Kind {
         self.configured_property_kind(&field.name)
             .or_else(|| {
                 Self::imported_property_kind(self.imported_property_types().as_deref(), &field.name)

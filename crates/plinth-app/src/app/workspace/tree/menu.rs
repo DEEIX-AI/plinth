@@ -17,7 +17,10 @@ impl App {
     }
 
     fn raw_tree_menu_entries(&mut self, path: Option<&Path>) -> Vec<MenuEntry> {
-        if path.is_some() && self.sidebar_tree().is_some_and(|w| w.multi_selected()) {
+        if self.tree_rows_visible()
+            && path.is_some()
+            && self.sidebar_tree().is_some_and(|w| w.multi_selected())
+        {
             let mut menu = tree_selection_menu(self.tree_selected_files().len());
             if !cfg!(target_arch = "wasm32") && self.tree_selected_markdown_files().len() >= 2 {
                 let insert_at = menu
@@ -144,7 +147,10 @@ impl App {
         let target = path.clone().unwrap_or_else(|| root.clone());
 
         // 选中了多项时（菜单只有这几项）作用于选中的各项。
-        if path.is_some() && self.sidebar_tree().is_some_and(|w| w.multi_selected()) {
+        if self.tree_rows_visible()
+            && path.is_some()
+            && self.sidebar_tree().is_some_and(|w| w.multi_selected())
+        {
             let selection = self.sidebar_tree().map(|w| w.selection());
             let selection = selection.unwrap_or_default();
             match command {

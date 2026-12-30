@@ -1,4 +1,4 @@
-//! 界面图标：主体采用双变体矢量图标（`MingCute` v1.60 与 Plinth 自绘图标），少数随动画
+//! 界面图标：主体采用双变体矢量图标（`MingCute`、`Lucide` 与 Plinth 自绘图标），少数随动画
 //! 连续旋转或按像素对齐绘制的微小几何记号（折叠箭头、进度环、缩放按钮、行号书签）保留
 //! 运行时 `frame.stroke` 绘制。
 //!
@@ -411,11 +411,6 @@ pub fn right_sidebar(
 ) {
     let tint = if open { color } else { color.alpha(0.88) };
     ui_variant(frame, UiIcon::LayoutRight, center, 16.0, open, tint, clip);
-}
-
-/// 绘制「编辑与写作」和新建菜单使用的纸笔图标。
-pub fn compose_new(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::ComposeNew, center, 15.0, color, clip);
 }
 
 /// 绘制终端面板位置按钮的图标（MingCute `layout_right` / `layout_bottom`）。

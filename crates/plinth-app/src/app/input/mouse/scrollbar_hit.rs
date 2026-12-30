@@ -39,15 +39,6 @@ impl App {
                 return vertical_grab(view, Scrollbar::Panel, y);
             }
         }
-        // 大纲的符号列表。
-        if self.outline_shown() {
-            let view = self.outline_viewport(self.layout.outline);
-            let list = view.clip();
-            if list.contains(x, y) && x >= list.right() - SCROLLBAR_HIT {
-                return vertical_grab(view, Scrollbar::Outline, y);
-            }
-        }
-
         let tree = self.layout.tree;
         if (self.panels.sidebar.visible || self.panels.sidebar.peek) && tree.contains(x, y) {
             if x < tree.right() - SCROLLBAR_HIT {

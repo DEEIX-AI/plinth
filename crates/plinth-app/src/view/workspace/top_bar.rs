@@ -252,23 +252,25 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     #[cfg(target_arch = "wasm32")]
     {
+        let cy = center(app.layout.sidebar_button).1;
+        let left = app.layout.title_inset + TRAFFIC_LIGHT_LEFT;
         match p.window_controls {
             plinth_theme::WindowControlsStyle::Hidden => {}
             plinth_theme::WindowControlsStyle::Macos => {
                 let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
-                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                let y = cy - 6.;
                 for (i, color) in lights.into_iter().enumerate() {
-                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let x = left + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
                     let circle = Rect::new(x, y, 12.0, 12.0);
                     frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
                 }
             }
             plinth_theme::WindowControlsStyle::Monochrome => {
-                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                let y = cy - 6.;
                 let fill = p.text_muted.alpha(0.32);
                 let edge = p.text_muted.alpha(0.55);
                 for i in 0..3 {
-                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let x = left + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
                     let circle = Rect::new(x, y, 12.0, 12.0);
                     frame.rect_clipped(circle, fill, 6.0, circle);
                     let outline = icons::rounded_outline(x + 0.5, y + 0.5, 11.0, 11.0, 5.5);
@@ -281,7 +283,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
                 let gap = 3.0;
                 let total_w = size * 3.0 + gap * 2.0;
                 let right = app.layout.window.right() - 10.0;
-                let y = ISLAND_MARGIN + (TOP_BAR - size) * 0.5;
+                let y = cy - size * 0.5;
                 let start_x = (right - total_w).max(8.0);
                 let fill = p.sidebar_bg;
                 for (i, kind) in [
@@ -427,9 +429,6 @@ const TAB_DIVIDER: f32 = 15.0;
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
 const TAB_TOP_INSET: f32 = 5.0;
 
-/// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
-pub(in crate::view) const TAB_FLARE_RADIUS: f32 = 7.0;
-
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
 /// 宽度贴合文本，介于 [`TAB_WIDTH_MIN`] 和 [`TAB_WIDTH_MAX`] 之间，取整到整像素，文本更长时
@@ -525,18 +524,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = app.layout.tabs;
     let card = app.layout.card.w > 0.0;
-    let style = tab_style(app);
-    let outer_card = card && style == plinth_config::TabStyle::Joined;
+    let style = if app.writing_workspace() {
+        app.effective_tab_style()
+    } else {
+        plinth_config::TabStyle::Joined
+    };
     let top_bar_inside_card = card
         && app.layout.top_bar.y >= app.layout.card.y
         && app.layout.top_bar.bottom() <= app.layout.card.bottom();
     let inside_card = top_bar_inside_card && style == plinth_config::TabStyle::Pill;
     let (top, tab_h) = match style {
         plinth_config::TabStyle::Joined => {
-            let inset = if outer_card {
-                4.0
-            } else if card {
-                6.0
+            let inset = if card {
+                JOINED_TAB_INSET
             } else {
                 TAB_TOP_INSET
             };
@@ -548,11 +548,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             (y, h)
         }
     };
-    let button_y = if outer_card {
-        6.0
-    } else {
-        top + (tab_h - BUTTON) / 2.0
-    };
+    let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.step_tab_slides();
     app.note_opened_tabs();
@@ -851,7 +847,12 @@ fn draw_closing_tab_ghosts(
                         );
                     }
                     plinth_config::TabStyle::Pill => {
-                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
+                        frame.rect_clipped(
+                            tab,
+                            strip.colors.selected.background,
+                            p.pill_tab_radius,
+                            clip,
+                        );
                     }
                 }
             }
@@ -1210,10 +1211,11 @@ fn draw_tab(
                 );
             }
             plinth_config::TabStyle::Pill => {
+                let selected = strip.colors.selected.background;
                 let fill = if behind {
-                    p.tab_fill.alpha(p.tab_fill.a * 0.65)
+                    selected.alpha(selected.a * 0.65)
                 } else {
-                    p.tab_fill
+                    selected
                 };
                 let fill = if lifted {
                     plinth_cpui::widgets::Theme::over(strip.bg, fill)
@@ -1224,7 +1226,8 @@ fn draw_tab(
             }
         }
     } else if marked {
-        let fill = p.tab_fill.alpha(p.tab_fill.a * 0.65);
+        let selected = strip.colors.selected.background;
+        let fill = selected.alpha(selected.a * 0.65);
         let fill = if lifted {
             plinth_cpui::widgets::Theme::over(strip.bg, fill)
         } else {
@@ -1392,15 +1395,6 @@ fn draw_tab(
 
 /// 胶囊样式中每个标签的高度（逻辑像素），在 `38 px` 卡片内顶栏中形成对称的 `6 px` 上下左右留白。
 const PILL_TAB_H: f32 = TAB_HEIGHT;
-
-/// 当前实际生效的标签样式：只有浮起卡片布局才按设置切换，贴边布局（分屏、传统模式）始终为连体。
-fn tab_style(app: &App) -> plinth_config::TabStyle {
-    if app.layout.card.w > 0.0 {
-        app.effective_tab_style()
-    } else {
-        plinth_config::TabStyle::Joined
-    }
-}
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
 /// 并沿外沿纸面外侧绘制极淡 `1 px` 轮廓线，保持内部底色纯净无侵入。

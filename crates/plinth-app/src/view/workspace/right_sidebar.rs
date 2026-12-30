@@ -1,4 +1,5 @@
 //! 右侧边栏的顶栏开关、背景与原生插件面板。
+pub(in crate::view) mod tools;
 use super::*;
 use crate::app::{
     Focus,
@@ -52,7 +53,7 @@ pub(in crate::view) fn draw_right_sidebar(
         return None;
     }
     if !app.panels.right_sidebar.peek {
-        let scroll = if sidebar_backdrop_translucent(app) {
+        let scroll = if workspace_glass(app) {
             frame.with_translucent(|frame| draw_contents(app, frame, hits, false))
         } else {
             draw_contents(app, frame, hits, false)
@@ -91,7 +92,7 @@ fn draw_contents(
     let sidebar = app.layout.right_sidebar;
     let p = &app.palette;
     let side_bg = workspace_sidebar_bg(app);
-    let translucent = sidebar_backdrop_translucent(app);
+    let translucent = workspace_glass(app) && !floating;
     if !floating && !translucent && app.layout.card.w <= 0.0 {
         frame.rect(sidebar, side_bg);
     }
@@ -104,7 +105,8 @@ fn draw_contents(
     let top = if floating {
         sidebar.y + 8.
     } else {
-        TOP_BAR_END.max(app.layout.right_sidebar_button.bottom() + 4.)
+        (app.sidebar_heading_center() - tools::HEADING_HEIGHT * 0.5)
+            .max(app.layout.right_sidebar_button.bottom() + 4.)
     };
     // 展开动画沿用完整宽度，防止文字逐帧重新换行。停靠后让出正文所需的最小宽度。
     let width = if app.layout.right_splitter.w > 0. {
@@ -116,9 +118,10 @@ fn draw_contents(
     if body.w < 80. || body.h <= 40. {
         return None;
     }
+    let body = tools::tabs(app, frame, body, hits);
     match app.active_right_panel() {
         Some(RightPanel::Plugin { .. }) => draw_plugin_panel(app, frame, body, hits),
-        Some(RightPanel::Outline) | None => None,
+        _ => tools::list(app, frame, body, hits),
     }
 }
 

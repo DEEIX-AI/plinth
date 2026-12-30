@@ -417,7 +417,7 @@ const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "顶部栏底色 · top_bar_bg",
         "主窗口顶部标签栏与工具栏整条底色",
     ),
-    ("侧栏底色 · sidebar_bg", "左侧工作区文件树与大纲侧栏背景"),
+    ("侧栏底色 · sidebar_bg", "工作区侧栏背景"),
     (
         "编辑器背景覆写 · editor_bg",
         "单独覆写编辑器区域底色（默认跟随 card）",
@@ -568,10 +568,7 @@ const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "Top Bar Bg · top_bar_bg",
         "Background strip of window title and tab bar",
     ),
-    (
-        "Sidebar Bg · sidebar_bg",
-        "Left file tree and outline sidebar fill",
-    ),
+    ("Sidebar Bg · sidebar_bg", "Workspace sidebar background"),
     (
         "Editor Bg · editor_bg",
         "Override editor canvas separately from card",

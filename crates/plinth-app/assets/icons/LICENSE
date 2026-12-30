@@ -1,7 +1,7 @@
 Icon Assets License
 
-The bundled UI icons under `regular/` and `filled/`, except for the original
-Plinth designs listed below, are from or derived from MingCute Icons (v1.60).
+The bundled UI icons under `regular/` and `filled/`, except for the Lucide and
+original Plinth designs listed below, are from or derived from MingCute Icons (v1.60).
 
   https://github.com/mingcute-design/mingcute-icons
   Copyright (c) MingCute Design
@@ -24,6 +24,21 @@ assets created for Plinth and licensed under the same terms as the Plinth
 repository.
 
   collapse-rows, compose-new, contrast, expand-rows, file-plus, file-sliders,
-  flat-list, folder-plus, grip-vertical, history, notebook, palette, regex,
+  folder-plus, grip-vertical, history, notebook, palette, regex,
   replace, replace-all, save, settings, share-export, sliders, sort-lines,
   workspace-grid, workspace-plus
+
+---
+
+The following pairs use or adapt Lucide icons (lucide-static v1.97.0).
+Regular and filled variants share the same source.
+
+  flat-list — layout-list
+  list-filter — list-filter
+  outline — list
+  table-properties — table-properties
+  tags — tags
+  nested-list — list-tree
+  related — link
+
+See the Lucide and Feather licenses in the repository NOTICE.

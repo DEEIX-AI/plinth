@@ -7,6 +7,9 @@ pub const CONTROL_CONTRAST: f32 = 4.5;
 /// 悬停前后背景区分度的经验下限，和文字对比度是两个不同的指标。
 const HOVER_DELTA: f32 = 1.08;
 
+// 胶囊比悬停层更醒目。这里只比较两块底色，文字仍由 ColorPair 单独校正。
+const TAB_DELTA: f32 = 1.16;
+
 /// 仅覆盖特例，其余状态随主题基础色重新推导。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InteractionOverrides {
@@ -308,12 +311,24 @@ impl Palette {
 
     /// 标签条可放在编辑卡片内、窗口底板或侧栏上。
     pub fn tab_colors(&self, surface: Rgba) -> ItemColors {
-        self.items(
-            surface,
-            self.interaction.tab_hover,
-            self.tab_fill,
-            self.text,
-        )
+        let fill = self.tab_fill.over(surface);
+        let selected = if fill.contrast(surface) >= TAB_DELTA {
+            self.tab_fill
+        } else {
+            // 尽量保留主题的色相和明暗方向。相同底色或向外调到黑白仍不够时，改用中性涂层。
+            let limit = if fill.luminance() > surface.luminance() {
+                WHITE
+            } else {
+                BLACK
+            };
+            let seed = if fill == surface || limit.contrast(surface) < TAB_DELTA {
+                self.neutral_tint(surface, 0.08).over(surface)
+            } else {
+                fill
+            };
+            seed.readable(surface, TAB_DELTA)
+        };
+        self.items(surface, self.interaction.tab_hover, selected, self.text)
     }
 
     /// 侧栏行与视图切换按钮按各自底板计算。选中条保留主题指定的背景和文字。
@@ -601,7 +616,11 @@ mod tests {
                     let nav = v.workspace_colors(&theme.layout, p);
                     check_items(nav.row, side);
                     check_control(nav.search, side);
-                    check_items(p.tab_colors(side), side);
+                    for strip in [side, p.editor_surface()] {
+                        let tabs = p.tab_colors(strip);
+                        check_items(tabs, strip);
+                        assert!(tabs.selected.background.over(strip).contrast(strip) >= TAB_DELTA);
+                    }
                     for surface in [p.editor_surface(), p.popup_bg.over(p.editor_surface())] {
                         let ui = p.control_colors(surface);
                         check_items(ui.tab, surface);

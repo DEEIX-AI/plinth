@@ -20,7 +20,7 @@ impl Track {
     fn new(app: &App, target: ScrollTarget) -> Option<Self> {
         // 目录动画每帧改变可见高度。此时直接消费位移，避免不断重建原生视图并丢弃其回调。
         if target == ScrollTarget::Tree
-            && !app.sidebar_flat_list()
+            && app.tree_rows_visible()
             && app.panels.tree.motion.is_some()
         {
             return None;

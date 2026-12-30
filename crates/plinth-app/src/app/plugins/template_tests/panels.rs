@@ -500,7 +500,10 @@ fn right_sidebar_two_windows_keep_distinct_panels_and_drop_obsolete_hits() {
     app.set_experimental_extensions(false);
     settle(&mut app);
     assert!(app.active_plugin_panel().is_none());
-    assert!(app.hits.panel.rows.entries().next().is_none());
+    assert!(app.hits.panel.rows.entries().all(|(_, hit)| matches!(
+        hit,
+        PanelHit::Tool(_) | PanelHit::Item(_) | PanelHit::Fold(_)
+    )));
     assert_eq!(app.scroll_target_at(old.0, old.1), ScrollTarget::Blocked);
     assert!(other.active_plugin_panel().is_some());
 }
@@ -584,7 +587,10 @@ fn right_sidebar_outline_survives_plugin_reload_and_blocks_stale_actions() {
         assert_eq!(app.active_right_panel(), Some(&RightPanel::Outline));
         assert_eq!(app.focus, Focus::RightSidebar);
         assert!(app.active_plugin_panel().is_none());
-        assert!(app.hits.panel.rows.entries().next().is_none());
+        assert!(app.hits.panel.rows.entries().all(|(_, hit)| matches!(
+            hit,
+            PanelHit::Tool(_) | PanelHit::Item(_) | PanelHit::Fold(_)
+        )));
         assert_eq!(app.scroll_target_at(old.0, old.1), ScrollTarget::Blocked);
         click(&mut app, old);
         key(&mut app, NamedKey::Enter);

@@ -379,9 +379,7 @@ impl App {
             || (!in_capsule
                 && matches!(target, Target::MarkdownText(_))
                 && self.preview.markdown.area.contains(x, y)
-                && self.preview.markdown.in_content_at(x, y)
-                && !self.layout.outline.contains(x, y)
-                && !self.layout.outline_rail.contains(x, y));
+                && self.preview.markdown.in_content_at(x, y));
         let in_property_field = self.focus == Focus::Picker
             && self.overlays.picker.property.is_some()
             && self.overlays.picker.input.view.area.contains(x, y);

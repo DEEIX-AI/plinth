@@ -103,7 +103,10 @@ fn sidebar_has_custom_surface(app: &App) -> bool {
     app.sidebar_card().is_some() || app.theme_variant().backdrop.is_some()
 }
 
-/// 固定侧栏当前是否正绘制在原生毛玻璃底衬之上（浮出的抽屉仍保持不透明）。
+fn workspace_glass(app: &App) -> bool {
+    app.sidebar_vibrancy_active() && app.theme_variant().backdrop.is_none()
+}
+
 pub(crate) fn sidebar_backdrop_translucent(app: &App) -> bool {
     app.sidebar_vibrancy_active() && !app.panels.sidebar.peek && !sidebar_has_custom_surface(app)
 }
@@ -394,6 +397,41 @@ fn modal_flags(app: &App) -> (bool, bool, bool, bool) {
     (dialog_open, alert_open, popup_open, is_static)
 }
 
+fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
+    let side = app.layout.sidebar;
+    if side.right() <= 0.0 {
+        return;
+    }
+    if app.panels.sidebar.peek {
+        if app.writing_workspace() {
+            draw_writing_peek_surface(app, frame, side);
+            frame.within(side, |frame| draw_sidebar(app, frame));
+            draw_writing_peek_border(app, frame, side);
+        } else {
+            draw_peek_backdrop(app, frame, side);
+            draw_sidebar(app, frame);
+            draw_peek_frame(app, frame, side);
+        }
+        return;
+    }
+
+    let card = app.sidebar_card();
+    if let Some((bounds, radius)) = card {
+        draw_sidebar_card_surface(app, frame, bounds, radius);
+    }
+    if sidebar_backdrop_translucent(app) {
+        frame.with_translucent(|frame| draw_sidebar(app, frame));
+    } else {
+        draw_sidebar(app, frame);
+    }
+    if app.writing_workspace() && card.is_none() && app.layout.card_radius <= 0.25 {
+        frame.rect(
+            Rect::new(side.right() - 1., side.y, 1., side.h),
+            app.palette.chrome_border(),
+        );
+    }
+}
+
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
 ///
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
@@ -510,14 +548,10 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.begin_scrollbars();
 
-    if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-        draw_sidebar_card_surface(app, frame, layout);
-        if sidebar_backdrop_translucent(app) {
-            frame.with_translucent(|frame| draw_sidebar(app, frame));
-        } else {
-            draw_sidebar(app, frame);
-        }
+    if !app.panels.sidebar.peek {
+        draw_left_sidebar(app, frame);
     }
+    app.prepare_sidebar_tools();
     let mut panel_hits = std::mem::take(&mut app.hits.panel);
     let mut panel_scroll = None;
     if !app.panels.right_sidebar.peek {
@@ -543,7 +577,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {
         workspace::doc_chrome::draw_doc_actions(app, frame);
     }
-    workspace::outline::draw_outline(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();
@@ -562,19 +595,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     performance::draw(app, frame);
     input_trace::draw(app, frame);
     draw_island_corners(app, frame, !covered);
-    if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
-        let s = app.layout.sidebar;
-        if app.writing_workspace() {
-            draw_writing_peek_surface(app, frame, s);
-            frame.within(s, |frame| {
-                draw_sidebar(app, frame);
-            });
-            draw_writing_peek_border(app, frame, s);
-        } else {
-            draw_peek_backdrop(app, frame, s);
-            draw_sidebar(app, frame);
-            draw_peek_frame(app, frame, s);
-        }
+    // 临时展开的侧栏覆盖编辑区，需在窗格和窗口控件之后绘制。
+    if app.panels.sidebar.peek && !app.sidebar_open() {
+        draw_left_sidebar(app, frame);
     }
     if app.panels.right_sidebar.peek {
         panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
@@ -792,89 +815,60 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
     }
 }
 
-fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
+fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radius: f32) {
     let p = &app.palette;
-    if let Some((side, radius)) = app.sidebar_card() {
-        let has_backdrop =
-            app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
-        let shell_bg = workspace_sidebar_bg(app);
-        let use_editor_outer = app.config.ui_sidebar_surface
-            == Some(plinth_config::SurfaceStyle::Card)
-            || (app.layout.card_radius <= 0.25
-                && app.layout.card.x <= app.layout.sidebar.right() + 0.5
-                && p.sidebar_border_width <= 0.0
-                && p.sidebar_shadow.is_none());
-        let outer_bg = if use_editor_outer {
-            p.editor_bg
+    let layout = app.layout;
+    let theme = &app.theme.active.layout;
+    let variant = app.theme_variant();
+    let bg = if layout.card_radius <= 0.25
+        && variant.backdrop.is_none()
+        && variant.backdrop_image.is_none()
+    {
+        // 平铺正文延伸至左栏外缘，避免卡片四周再套一层侧栏底色。
+        frame.rect(layout.sidebar, p.editor_bg);
+        p.editor_bg
+    } else if app.sidebar_vibrancy_active() {
+        sidebar_vibrancy_tint(app)
+    } else {
+        workspace_sidebar_bg(app)
+    };
+    // 有独立侧栏设计的主题保留自己的投影和边线，其余复用主区域卡片。
+    let themed = theme.sidebar_inset.unwrap_or(0) > 0;
+    let shadow = p.sidebar_shadow.unwrap_or(if themed {
+        plinth_theme::CardShadow::None
+    } else {
+        p.card_shadow
+    });
+    let border_width = p.sidebar_border_width.unwrap_or_else(|| {
+        if !themed {
+            return p.card_border_width;
+        }
+        // 主题原本靠底色区分侧栏。换成内嵌主区域后，两层可能同色。
+        // 仅在缺少其他轮廓时补细边，显式指定的零宽边框仍然有效。
+        if shadow == plinth_theme::CardShadow::None && p.sidebar_bg.over(bg).contrast(bg) < 1.035 {
+            1.
         } else {
-            shell_bg
-        };
-        if !has_backdrop && outer_bg != shell_bg {
-            frame.rect(layout.sidebar, outer_bg);
+            0.
         }
-        let shadow_preset = p.sidebar_shadow.or_else(|| {
-            (app.config.ui_sidebar_surface == Some(plinth_config::SurfaceStyle::Card))
-                .then_some(plinth_theme::CardShadow::Subtle)
-        });
-        match shadow_preset {
-            Some(preset @ plinth_theme::CardShadow::Custom(_)) => {
-                let shadows = floating_card_shadows(p.dark, 1.0, preset);
-                frame.rounded(side, p.sidebar_bg, radius);
-                frame.within(layout.window, |f| {
-                    if let Some(gradient) = app.theme_variant().backdrop {
-                        let win = app.layout.window;
-                        let mid_x = (win.w * 0.5).floor();
-                        let mid_y = (win.h * 0.5).floor();
-                        for (x, w, cx) in
-                            [(0.0, mid_x, side.x), (mid_x, win.w - mid_x, side.right())]
-                        {
-                            for (y, h, cy) in
-                                [(0.0, mid_y, side.y), (mid_y, win.h - mid_y, side.bottom())]
-                            {
-                                let color = backdrop::corner(gradient, win, cx, cy);
-                                f.within(Rect::new(x, y, w, h), |qf| {
-                                    qf.finish_card(side, radius, color, None, &shadows);
-                                });
-                            }
-                        }
-                    } else {
-                        f.finish_card(side, radius, outer_bg, None, &shadows);
-                    }
-                });
-            }
-            Some(plinth_theme::CardShadow::Subtle) => {
-                let covered = frame.covered(side, radius);
-                let mut spec = p.shadow_spec(ShadowLevel::Edge);
-                spec.offset_y = 1.0;
-                spec.color = p.shadow.alpha(0.10);
-                paint_shadow(frame, side, radius, spec, Some(covered));
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
-            Some(plinth_theme::CardShadow::Elevated) => {
-                let covered = frame.covered(side, radius);
-                frame.shadow(side, radius, 12.0, 2.0, p.shadow.alpha(0.18), Some(covered));
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
-            Some(plinth_theme::CardShadow::None) | None => {
-                frame.rounded(side, p.sidebar_bg, radius);
-            }
-        }
-        if p.sidebar_border_width > 0.0 {
-            draw_styled_rect_outline(
-                frame,
-                layout.window,
-                side,
-                radius,
-                RectOutlineStyle {
-                    border: p.floating_card_border(),
-                    stroke_w: p.sidebar_border_width,
-                    style: p.surface_border_style,
-                    bevel_light: p.bevel_light,
-                    bevel_dark: p.bevel_dark,
-                },
-            );
-        }
+    });
+    if shadow == plinth_theme::CardShadow::None && border_width <= 0. {
+        frame.rounded(side, p.sidebar_bg, radius);
+        return;
     }
+    frame.rect(side, p.sidebar_bg);
+    finish_workspace_card(
+        app,
+        frame,
+        side,
+        radius,
+        None,
+        CardFinish {
+            bg,
+            border: p.floating_card_border(),
+            border_width,
+            shadows: floating_card_shadows(p.dark, 1., shadow),
+        },
+    );
 }
 
 fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
@@ -1139,6 +1133,53 @@ fn draw_styled_rect_outline(
     }
 }
 
+/// 书签底线止于主区域两端，不能穿过左侧栏。
+fn draw_strip_divider(app: &App, frame: &mut Frame<'_>, card: Rect, joined: bool) {
+    let p = &app.palette;
+    let thickness = p.pane_divider_width.max(1.);
+    let color = p.card_border_color.unwrap_or_else(|| p.chrome_border());
+    let left = card.x;
+    let right = card.right();
+    let mut line = |x: f32, end: f32| {
+        if end > x {
+            frame.rect(
+                Rect::new(x, (card.y - thickness).max(0.), end - x, thickness),
+                color,
+            );
+        }
+    };
+    if joined
+        && let Some(tab) = app
+            .editor
+            .active
+            .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+            .map(|h| h.tab)
+    {
+        let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
+        line(left, (tab.x - r).clamp(card.x, card.right()));
+        line((tab.right() + r).clamp(card.x, card.right()), right);
+    } else {
+        line(left, right);
+    }
+
+    // 内嵌侧栏旁没有竖向分隔线。顶栏和底线在前导留白里过渡到纸面色，
+    // 避开书签的外翻圆角。渐变和图片主题已有连续背景。
+    if app.sidebar_card().is_some() {
+        let bar = app.layout.top_bar;
+        let flare = if joined { TAB_FLARE_RADIUS } else { 0. };
+        let gap = (app.layout.tabs.x - bar.x - flare).min(CARD_MARGIN);
+        let variant = app.theme_variant();
+        if gap > 0. && variant.backdrop.is_none() && variant.backdrop_image.is_none() {
+            fade(
+                frame,
+                Rect::new(bar.x, bar.y, gap, bar.h),
+                p.editor_bg,
+                true,
+            );
+        }
+    }
+}
+
 /// 修整写作工作区主卡片：四角修成圆角（支持直角卡片绘制显式边框与硬阴影）、外侧投影，
 /// 以及连体标签与停靠/经典窗框的分隔线。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
@@ -1148,7 +1189,16 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     let joined_tabs =
         tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
     let has_custom_shadow = matches!(p.card_shadow, plinth_theme::CardShadow::Custom(_));
-    let left_edge = app.layout.sidebar.right().max(0.0);
+    let left_edge = if app.panels.sidebar.peek {
+        0.
+    } else {
+        app.layout.sidebar.right().max(0.)
+    };
+    let right_edge = if app.panels.right_sidebar.peek {
+        app.layout.window.right()
+    } else {
+        app.layout.right_sidebar.x
+    };
     let top_edge = if app.layout.top_bar.bottom() <= card.y {
         app.layout.top_bar.bottom()
     } else {
@@ -1161,7 +1211,7 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     };
     let has_outer_gutter = card.x > left_edge + 0.5
         || card.y > top_edge + 0.5
-        || card.right() < app.layout.window.right() - 0.5
+        || card.right() < right_edge - 0.5
         || card.bottom() < bottom_edge - 0.5;
     let docked_flush = p.window_frame == plinth_theme::WindowFrame::Docked
         && !has_outer_gutter
@@ -1176,47 +1226,8 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             || p.surface_border_style != plinth_theme::BorderStyle::Solid);
 
     if radius <= 0.25 && !square_needs_frame {
-        let div_w = p.pane_divider_width.max(1.0);
-        if joined_tabs {
-            let top_y = (card.y - div_w).max(0.0);
-            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
-            let active_tab = app
-                .editor
-                .active
-                .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
-                .map(|h| h.tab);
-            if let Some(tab) = active_tab {
-                let r = workspace::top_bar::TAB_FLARE_RADIUS
-                    .min(tab.h * 0.5)
-                    .min(tab.w * 0.5);
-                let gap_left = (tab.x - r).clamp(card.x, card.right());
-                let gap_right = (tab.right() + r).clamp(card.x, card.right());
-                if gap_left > card.x {
-                    frame.rect(Rect::new(card.x, top_y, gap_left - card.x, div_w), border);
-                }
-                if card.right() > gap_right {
-                    frame.rect(
-                        Rect::new(gap_right, top_y, card.right() - gap_right, div_w),
-                        border,
-                    );
-                }
-            } else if card.w > 0.0 {
-                frame.rect(Rect::new(card.x, top_y, card.w, div_w), border);
-            }
-        } else if card.w > 0.0 && app.layout.top_bar.bottom() <= card.y {
-            let top_y = (card.y - div_w).max(0.0);
-            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
-            frame.rect(Rect::new(card.x, top_y, card.w, div_w), border);
-        }
-        if app.layout.sidebar.w > 0.0
-            && p.window_frame != plinth_theme::WindowFrame::Islands
-            && p.pane_divider_width > 0.0
-        {
-            let border = p.card_border_color.unwrap_or_else(|| p.chrome_border());
-            frame.rect(
-                Rect::new((card.x - div_w).max(0.0), card.y, div_w, card.h),
-                border,
-            );
+        if app.layout.top_bar.bottom() <= card.y {
+            draw_strip_divider(app, frame, card, joined_tabs);
         }
         return;
     }
@@ -1240,7 +1251,7 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             (x1 - x0 > 4.0).then(|| plinth_render::JoinedTab {
                 rect: Rect::new(x0, hit.tab.y, x1 - x0, (card.y - hit.tab.y).max(hit.tab.h)),
                 top_radius: p.tab_radius,
-                flare_radius: workspace::top_bar::TAB_FLARE_RADIUS,
+                flare_radius: TAB_FLARE_RADIUS,
             })
         })
     } else {
@@ -1253,12 +1264,48 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         let base = p.floating_card_border();
         base.alpha(base.a * share)
     };
-    let border_width = p.card_border_width;
+    finish_workspace_card(
+        app,
+        frame,
+        card,
+        radius,
+        joined,
+        CardFinish {
+            bg,
+            border,
+            border_width: p.card_border_width,
+            shadows,
+        },
+    );
+}
+
+struct CardFinish {
+    bg: Color,
+    border: Color,
+    border_width: f32,
+    shadows: [plinth_render::ShadowLayer; 2],
+}
+
+fn finish_workspace_card(
+    app: &App,
+    frame: &mut Frame<'_>,
+    card: Rect,
+    radius: f32,
+    joined: Option<plinth_render::JoinedTab>,
+    finish: CardFinish,
+) {
+    let p = &app.palette;
+    let CardFinish {
+        bg,
+        border,
+        border_width,
+        shadows,
+    } = finish;
     frame.within(app.layout.window, |frame| {
         if let Some(gradient) = app.theme_variant().backdrop {
             let win = app.layout.window;
-            let mid_x = (win.w * 0.5).floor();
-            let mid_y = (win.h * 0.5).floor();
+            let mid_x = (card.x + card.w * 0.5).floor().clamp(0., win.w);
+            let mid_y = (card.y + card.h * 0.5).floor().clamp(0., win.h);
             for (x, w, cx) in [(0.0, mid_x, card.x), (mid_x, win.w - mid_x, card.right())] {
                 for (y, h, cy) in [(0.0, mid_y, card.y), (mid_y, win.h - mid_y, card.bottom())] {
                     let color = backdrop::corner(gradient, win, cx, cy);

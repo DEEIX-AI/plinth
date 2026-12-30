@@ -136,7 +136,7 @@ impl App {
             return;
         }
 
-        let on_tree = !self.sidebar_flat_list()
+        let on_tree = self.tree_rows_visible()
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y));
 

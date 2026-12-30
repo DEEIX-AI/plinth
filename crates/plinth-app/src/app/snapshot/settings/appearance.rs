@@ -328,21 +328,29 @@ fn settings_vibrancy_only_affects_the_navigation_column() {
 #[cfg(target_os = "macos")]
 #[test]
 fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
-    use plinth_config::SurfaceStyle::{Card, Flat};
+    use plinth_config::{SurfaceStyle, TabStyle};
     let (mut plinth, main, key, path) = interface_windows("settings-surfaces");
     let settings = plinth.app(key);
     let layout = settings.settings_layout();
     settings.settings.scroll =
-        (layout.row(Setting::EditorSurface).unwrap().row.y - layout.body.y - 72.0)
+        (layout.row(Setting::SidebarSurface).unwrap().row.y - layout.body.y - 42.0)
             .clamp(0.0, layout.max_scroll());
     paint_once(settings);
-    click_part(settings, SettingsPart::Segment(Setting::EditorSurface, 1));
+    let before = (
+        settings.config.ui_layout_preset,
+        settings.config.ui_tab_bar_mode,
+    );
     click_part(settings, SettingsPart::Segment(Setting::SidebarSurface, 2));
+    click_part(settings, SettingsPart::Segment(Setting::EditorSurface, 2));
+    click_part(settings, SettingsPart::Segment(Setting::TabStyle, 1));
     shoot(settings, "settings-surfaces");
     plinth.settle_for_test();
     for config in [&plinth.app(main).config, &Config::load_from(&path).0] {
-        assert_eq!(config.ui_editor_surface, Some(Flat));
-        assert_eq!(config.ui_sidebar_surface, Some(Card));
+        assert_eq!(config.ui_sidebar_surface, Some(SurfaceStyle::Card));
+        assert_eq!(config.ui_right_sidebar_surface, None);
+        assert_eq!(config.ui_editor_surface, Some(SurfaceStyle::Card));
+        assert_eq!(config.ui_tab_style, Some(TabStyle::Pill));
+        assert_eq!((config.ui_layout_preset, config.ui_tab_bar_mode), before);
     }
 }
 

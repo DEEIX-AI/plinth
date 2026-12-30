@@ -49,10 +49,6 @@ pub struct Layout {
     pub right_splitter: Rect,
     /// 顶栏右上角的右侧边栏开关按钮。
     pub right_sidebar_button: Rect,
-    /// Markdown in-document outline card or docked list bounds (empty when collapsed to ticks or hidden).
-    pub outline: Rect,
-    /// Collapsed Markdown outline tick rail / left-edge hover trigger bounds.
-    pub outline_rail: Rect,
     /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
     pub card: Rect,
     /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
@@ -61,7 +57,9 @@ pub struct Layout {
     pub splitter: Rect,
     /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
     pub app_menu_button: Rect,
-    /// 侧栏开关按钮：固定在红绿灯右侧，侧栏展开、收起时都不动。
+    /// 侧栏内嵌在顶栏占用的留白，供原生与自绘窗口按钮共用。
+    pub title_inset: f32,
+    /// 侧栏开关按钮，位于红绿灯右侧。
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
     pub top_bar: Rect,
@@ -121,6 +119,8 @@ pub struct LayoutInputs {
     pub height: f32,
     /// 侧栏完全展开时的宽度。
     pub panel_width: f32,
+    /// 侧栏完全展开时的卡片边距，平铺时为零。
+    pub sidebar_inset: f32,
     /// 侧栏露出的比例，0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub shown: f32,
     /// 右侧边栏完全展开时的宽度。
@@ -138,12 +138,20 @@ pub struct LayoutInputs {
 }
 
 impl Layout {
+    /// 顶栏空白处可拖动窗口。分屏时，当前窗格的标签行可能在窗口中部。
+    pub(crate) fn caption_bottom(&self) -> f32 {
+        self.top_bar
+            .bottom()
+            .clamp(TOP_BAR_END, TOP_BAR_END + self.title_inset)
+    }
+
     /// 根据窗口大小和界面状态计算各区域的位置。
     pub fn compute(inputs: LayoutInputs) -> Layout {
         let LayoutInputs {
             width,
             height,
             panel_width,
+            sidebar_inset,
             shown,
             right_panel_width,
             right_shown,
@@ -159,12 +167,14 @@ impl Layout {
         let full_w = panel_width
             .min((width - 320.0).max(MIN_PANEL_WIDTH))
             .round();
-        let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
+        let shown = shown.clamp(0., 1.);
+        let visible_w = (full_w * shown).round();
         let side_x = visible_w - full_w;
-        let m = ISLAND_MARGIN;
+        let title_inset = (sidebar_inset * shown).round();
+        let bar_top = ISLAND_MARGIN + title_inset;
         // 贴边布局：侧栏贴紧左边缘并从顶通到底，状态栏仅归属右侧编辑区一栏。
         let sidebar = Rect::new(side_x, 0.0, full_w, height);
-        let sidebar_header = Rect::new(sidebar.x, TOP_BAR_END, sidebar.w, SIDEBAR_HEADER);
+        let sidebar_header = Rect::new(sidebar.x, bar_top + TOP_BAR, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
@@ -195,12 +205,12 @@ impl Layout {
         let main_w = (width - main_x - right_visible_w).max(0.0);
         let status = Rect::new(main_x, height - status_height, main_w, status_height);
         let body_h = status.y.max(0.0);
-        let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
+        let top_bar = Rect::new(main_x, bar_top, main_w, TOP_BAR);
 
-        // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
+        // 侧栏开关紧跟红绿灯。
         // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
-        let button_y = m + (TOP_BAR - BUTTON) / 2.0;
+        let button_y = bar_top + (TOP_BAR - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
             first_button_x(icons::SIDEBAR_WIDTH),
             button_y,
@@ -211,12 +221,17 @@ impl Layout {
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,
-            m,
+            bar_top,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),
             TOP_BAR,
         );
 
-        let editor = Rect::new(main_x, TOP_BAR_END, main_w, (body_h - TOP_BAR_END).max(0.0));
+        let editor = Rect::new(
+            main_x,
+            top_bar.bottom(),
+            main_w,
+            (body_h - top_bar.bottom()).max(0.0),
+        );
         let gutter = Rect::new(editor.x, editor.y, gutter_width, editor.h);
         let text = Rect::new(
             gutter.right(),
@@ -255,13 +270,12 @@ impl Layout {
             right_sidebar,
             right_splitter,
             right_sidebar_button: Rect::default(),
-            outline: Rect::default(),
-            outline_rail: Rect::default(),
             card: Rect::default(),
             card_radius: 0.0,
             splitter,
             app_menu_button: Rect::default(),
             sidebar_button,
+            title_inset,
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
@@ -547,8 +561,6 @@ pub enum Scrollbar {
     Panel,
     /// Quick-open results.
     Picker,
-    /// 文件视图底部大纲符号列表的竖直滚动条。
-    Outline,
     /// 终端面板的竖直滚动条（回滚缓冲）。
     Terminal,
     /// Markdown 预览的竖直滚动条。

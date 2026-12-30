@@ -124,8 +124,6 @@ impl App {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
             || !self.preview.markdown.blocks.handle_hover_ready()
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
         {
             return None;
         }
@@ -152,8 +150,6 @@ impl App {
     pub(crate) fn update_block_hover(&mut self, x: f32, y: f32) {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
             || self.hits.suggest_card().is_some_and(|c| c.contains(x, y))
@@ -859,11 +855,7 @@ impl App {
             return false;
         };
         let area = self.preview.markdown.area;
-        if !area.contains(x, y)
-            || (x >= body_left - 6.0 && x <= body_right + 2.0)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
-        {
+        if !area.contains(x, y) || (x >= body_left - 6.0 && x <= body_right + 2.0) {
             return false;
         }
         if let Some(first) = self.preview.markdown.blocks.hits.first()

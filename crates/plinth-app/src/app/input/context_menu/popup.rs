@@ -1922,6 +1922,9 @@ impl App {
     /// 状态栏缩进、行尾、编码菜单中当前使用的那一项打勾；「排除的语言」菜单中已被排除的语言打勾；
     /// 格式化工具菜单中当前使用的那一项打勾。
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
+        if let MenuCommand::EditSidebar(SidebarEdit::Toggle(tool)) = command {
+            return self.configured_tools().contains(&tool);
+        }
         if let MenuCommand::NotebookNameOrder(reverse) = command {
             return !self.panels.sidebar.sort_by_modified
                 && !self.panels.sidebar.sort_by_created

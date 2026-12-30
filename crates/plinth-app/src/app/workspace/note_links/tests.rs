@@ -392,3 +392,24 @@ fn attachment_changes_skip_relinking_but_directory_replacements_are_indexed() {
     assert!(!third.has_note(&note));
     assert!(third.backlinks(&note).is_none());
 }
+
+#[test]
+fn right_sidebar_counts_distinct_notes_and_refreshes_metadata_only_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("notes.md");
+    fs::write(&path,"---\ntags: [topic, 中文/子项]\nproject: Alpha\n---\n# Title\n\n#topic #中文/子项 #123 `#ignored`\n\n```\n#ignored\n```\n").unwrap();
+    fs::write(root.join("second.md"), "#topic\n").unwrap();
+    let first = update(root, None, Changes::All);
+    assert_eq!(
+        first.tags,
+        BTreeMap::from([("topic".into(), 2), ("中文/子项".into(), 1)])
+    );
+    assert_eq!(first.keys["project"], 1);
+    fs::write(&path, "---\nstatus: Done\n---\n#new").unwrap();
+    let next = update(root, Some(&first), Changes::Paths([path].into()));
+    assert_eq!(next.tags["topic"], 1);
+    assert_eq!(next.tags["new"], 1);
+    assert!(!next.keys.contains_key("project"));
+    assert_eq!(next.keys["status"], 1);
+}

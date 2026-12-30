@@ -624,17 +624,12 @@ fn collapsible_headings_keep_drag_handle_unshifted_at_narrow_width_and_reveal_on
     let title_hit = find_hit(&app, source, "# Title").clone();
     let intro_hit = find_hit(&app, source, "Intro paragraph").clone();
     let section_hit = find_hit(&app, source, "## Section").clone();
-    let rail = app.layout.outline_rail;
 
-    // Heading drag handles stay aligned with paragraph handles and never shift into outline_rail.
+    // Heading drag handles stay aligned with paragraph handles.
     assert!((title_hit.handle.x - intro_hit.handle.x).abs() < 0.01);
     assert!((title_hit.handle.w - intro_hit.handle.w).abs() < 0.01);
     assert!((section_hit.handle.x - intro_hit.handle.x).abs() < 0.01);
     assert!((section_hit.handle.w - intro_hit.handle.w).abs() < 0.01);
-    if rail.w > 0.0 {
-        assert!(title_hit.handle.intersect(rail).w <= 0.0);
-        assert!(section_hit.handle.intersect(rail).w <= 0.0);
-    }
 
     // Trailing fold toggle sits to the right of the heading text.
     let sec_fold = app

@@ -162,7 +162,6 @@ impl App {
                         }
                     } else if let Some(target) = match bar {
                         Scrollbar::Tree => Some(crate::app::ScrollTarget::Tree),
-                        Scrollbar::Outline => Some(crate::app::ScrollTarget::Outline),
                         Scrollbar::Panel => Some(crate::app::ScrollTarget::Results),
                         Scrollbar::Markdown => Some(crate::app::ScrollTarget::Markdown),
                         Scrollbar::Picker => Some(crate::app::ScrollTarget::Picker),

@@ -140,7 +140,7 @@ impl App {
             return DropZone::Terminal;
         }
         let on_tree = self.panels.sidebar.view == SidebarView::Files
-            && !self.sidebar_flat_list()
+            && self.tree_rows_visible()
             && self.layout.sidebar.right() > 0.0;
         match on_tree.then(|| self.tree_dir_at(x, y)).flatten() {
             Some(dir) => DropZone::Tree(dir),
@@ -317,7 +317,7 @@ impl App {
         let in_sidebar = self.layout.sidebar.right() > 0.0
             && (self.layout.sidebar.contains(x, y) || self.in_tree_overflow(x, y));
         let on_tree = self.panels.sidebar.view == SidebarView::Files
-            && !self.sidebar_flat_list()
+            && self.tree_rows_visible()
             && self.layout.sidebar.right() > 0.0;
         if on_tree && let Some(dir) = self.tree_dir_at(x, y) {
             let valid_dir = if origin == DropOrigin::InternalTree {

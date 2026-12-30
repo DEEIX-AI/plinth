@@ -178,9 +178,6 @@ impl App {
         self.editor.install_workspace(workspace);
         self.apply_compact_folders();
         self.folder_opened();
-        if self.state.sidebar_outline {
-            self.restore_sidebar_view();
-        }
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
             SidebarView::Search => Focus::GlobalQuery,
@@ -267,9 +264,6 @@ impl App {
         self.ensure_default_home_tab();
         self.register_opened_workspace(&root);
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
-        if self.markdown_outline_eligible() {
-            self.sync_outline(Instant::now());
-        }
 
         self.relayout();
         self.ensure_caret_visible();

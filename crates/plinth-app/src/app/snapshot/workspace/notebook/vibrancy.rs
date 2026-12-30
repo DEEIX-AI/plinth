@@ -93,7 +93,7 @@ fn vibrancy_follows_exposed_frame_and_keeps_tab_tint_in_focus_mode() {
         crate::app::workspace::OpenTabOptions::NEW_TAB,
     );
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.config.ui_sidebar_vibrancy = Some(true);
     app.window.vibrancy = SidebarVibrancy::Simulated;
     app.pointer.mouse = (600.0, 300.0);
@@ -108,7 +108,7 @@ fn vibrancy_follows_exposed_frame_and_keeps_tab_tint_in_focus_mode() {
     assert!(app.focus_chrome_dimmed());
     assert_eq!(pixel(&app, 850.0, 2.0), normal);
 
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.relayout();
     assert!(!app.wants_sidebar_vibrancy());
 }

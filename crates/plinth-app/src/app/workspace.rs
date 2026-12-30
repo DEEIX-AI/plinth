@@ -118,12 +118,17 @@ impl App {
     }
 }
 
-/// 侧栏文件区域的展示模式：层级目录树或按时间排序的平铺笔记列表。
+/// 侧栏文件区域的展示模式：层级目录树、平铺笔记卡片或文档大纲。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SidebarFileMode {
     #[default]
     Tree,
     FlatList,
+    Outline,
+}
+
+impl SidebarFileMode {
+    pub(crate) const ALL: [Self; 3] = [Self::Tree, Self::FlatList, Self::Outline];
 }
 
 /// 侧栏的界面状态：宽度、是否显示、当前视图，以及显示隐藏和切换视图的过渡。
@@ -140,8 +145,14 @@ pub struct Sidebar {
     pub(in crate::app) motion: Option<SidebarMotion>,
     /// 侧栏当前显示文件树还是全局搜索。
     pub(crate) view: SidebarView,
-    /// 写作侧栏文件区域当前显示文件树还是平铺笔记列表。
+    /// 写作侧栏文件区域当前显示文件树、平铺笔记列表还是文档大纲。
     pub(crate) file_mode: SidebarFileMode,
+    /// 切换写作侧栏 3-Tab（目录树 / 平铺 / 大纲）时滑动凸起滑块的动画状态。
+    pub(crate) file_mode_slide: Option<(SidebarFileMode, crate::app::animation::Clock)>,
+    /// 左栏大纲的滚动偏移（逻辑像素）。
+    pub(crate) left_outline_scroll: f32,
+    /// 左栏大纲已折叠的标题行下标。
+    pub(crate) left_outline_folded: std::collections::BTreeSet<usize>,
     /// 切换侧栏视图时，视图切换器中选中的一段从上一个视图滑入：记录上一个视图和动画时钟。
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
     /// 单文件窗口中按需浏览的目录。与 Editor.workspace 分离，不能注册、加载项目配置或接管保存。
@@ -153,8 +164,8 @@ pub struct Sidebar {
     pub(in crate::app) sort_by_created: bool,
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
-    /// 写作侧栏「置顶 / 文档」两个分组各自是否折叠。
-    pub(crate) collapsed_sections: [bool; 2],
+    /// 是否折叠置顶分组。
+    pub(crate) pinned_collapsed: bool,
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
     pub(in crate::app) legacy_chrome: bool,
@@ -171,6 +182,9 @@ impl Default for Sidebar {
             motion: None,
             view: SidebarView::Files,
             file_mode: SidebarFileMode::Tree,
+            file_mode_slide: None,
+            left_outline_scroll: 0.0,
+            left_outline_folded: std::collections::BTreeSet::new(),
             view_slide: None,
             parent_tree: None,
             navigation: notebook::Navigation::default(),
@@ -180,7 +194,7 @@ impl Default for Sidebar {
             sort_by_created: false,
             manual_sort: false,
             manual_orders: HashMap::new(),
-            collapsed_sections: [false; 2],
+            pinned_collapsed: false,
             #[cfg(test)]
             legacy_chrome: false,
         }
@@ -310,7 +324,7 @@ pub(crate) struct Panels {
     pub(crate) project_markdown: ProjectMarkdownOverrides,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
-    /// 文件视图底部大纲的状态。
+    /// 右侧栏文档大纲的标题索引。
     pub outline: OutlineState,
     /// 窗口级右侧边栏的状态。
     pub right_sidebar: workspace::right_sidebar::RightSidebar,

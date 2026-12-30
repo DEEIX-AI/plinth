@@ -377,7 +377,7 @@ impl App {
                         .document(drag.id)
                         .is_some_and(|doc| doc.path.is_none() && doc.holds_file_text())
                     && self.panels.sidebar.view == super::SidebarView::Files
-                    && !self.sidebar_flat_list()
+                    && self.tree_rows_visible()
                     && let Some(dir) = self.tree_dir_at(x, y)
                 {
                     self.pick_in_directory(crate::app::Pick::SaveAs(drag.id), Some(dir));

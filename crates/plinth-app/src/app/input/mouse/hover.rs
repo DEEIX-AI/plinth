@@ -1,9 +1,8 @@
 //! Mouse hover target grouped by UI domain.
 
 use crate::app::{
-    ConflictAction, DeletedAction, DiffTarget, HistoryStep, OutlineTarget, PickerPart,
-    PlaceholderAction, StartAction, StatusItem, TreeRowAction, WindowControl, preview, terminal,
-    workspace,
+    ConflictAction, DeletedAction, DiffTarget, HistoryStep, PickerPart, PlaceholderAction,
+    StartAction, StatusItem, TreeRowAction, WindowControl, preview, terminal, workspace,
 };
 use crate::layout::{PanelButton, RowAction, Scrollbar, SearchButton, SidebarView, TreeTool};
 
@@ -53,7 +52,6 @@ pub enum SidebarHover {
     TreeRowAction(usize, TreeRowAction),
     CloudBadge(usize),
     NotebookNav(workspace::notebook::SidebarTarget),
-    Outline(OutlineTarget),
     Panel(PanelButton),
     PluginPanel(crate::app::hits::PanelHit),
     Result(usize),
@@ -158,23 +156,21 @@ impl SidebarHover {
                 | Self::CloudBadge(_)
                 | Self::ViewTab(_)
                 | Self::NotebookNav(
-                    workspace::notebook::SidebarTarget::FilesTab
+                    workspace::notebook::SidebarTarget::ModeTab(_)
                         | workspace::notebook::SidebarTarget::Search
                         | workspace::notebook::SidebarTarget::NewNote
-                        | workspace::notebook::SidebarTarget::NewFolder
                         | workspace::notebook::SidebarTarget::NewMenu
+                        | workspace::notebook::SidebarTarget::Locate
                         | workspace::notebook::SidebarTarget::FolderMenu
                         | workspace::notebook::SidebarTarget::ForgetRecent(_)
-                        | workspace::notebook::SidebarTarget::CollapseAll
                         | workspace::notebook::SidebarTarget::TreeMenu
-                        | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::FlatRow(_)
+                        | workspace::notebook::SidebarTarget::OutlineItem(_)
                         | workspace::notebook::SidebarTarget::MoreFolders
                         | workspace::notebook::SidebarTarget::OpenFolder
                         | workspace::notebook::SidebarTarget::Update(_)
                         | workspace::notebook::SidebarTarget::Settings
                 )
-                | Self::Outline(OutlineTarget::Pin)
                 | Self::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details
@@ -184,6 +180,14 @@ impl SidebarHover {
                         | PanelButton::Word
                         | PanelButton::Regex
                         | PanelButton::ReplaceAll
+                )
+                | Self::PluginPanel(
+                    crate::app::hits::PanelHit::Tool(_)
+                        | crate::app::hits::PanelHit::More
+                        | crate::app::hits::PanelHit::FoldAll
+                        | crate::app::hits::PanelHit::Tree
+                        | crate::app::hits::PanelHit::Sort
+                        | crate::app::hits::PanelHit::Item(_)
                 )
                 | Self::RowAction(..)
         )

@@ -396,21 +396,13 @@ fn dragging_tree_file_across_editor_suppresses_ambient_hover_and_hands_off_on_ri
     app.on_mouse_move(sx, sy);
     app.on_mouse_down(MouseButton::Left);
 
-    // Move across the editor and over the right-side outline rail.
+    // Move across the editor.
     let editor = app.layout.editor;
     let mid_x = editor.x + editor.w * 0.5;
     let mid_y = editor.y + editor.h * 0.5;
     app.on_mouse_move(mid_x, mid_y);
     assert!(app.dragging());
-    assert!(!app.panels.outline.popover_open);
     assert!(app.preview.markdown.blocks.hover_unit.is_none());
-
-    let rail = app.layout.outline_rail;
-    if rail.w > 0.0 && rail.h > 0.0 {
-        app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
-        assert!(app.dragging());
-        assert!(!app.panels.outline.popover_open);
-    }
 
     // Move past the right edge of the window: should hand off to OS drag-out.
     app.on_mouse_move(app.layout.window.right() + 10.0, mid_y);
