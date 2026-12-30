@@ -87,6 +87,7 @@ fn sample() -> State {
                     PathBuf::from("/a/项目"),
                     vec!["lib.rs".into(), "main.rs".into()],
                 )],
+                expanded_folders: vec![PathBuf::from("/a/项目")],
                 pinned_notes: vec![PathBuf::from("/a/项目/README.md")],
                 pinned_tabs: vec![0, 2],
                 window: Some(WindowFrame {
@@ -136,6 +137,7 @@ fn sample() -> State {
                 right_sidebar_open: false,
                 manual_sort: false,
                 manual_orders: Vec::new(),
+                expanded_folders: Vec::new(),
                 pinned_notes: Vec::new(),
                 pinned_tabs: Vec::new(),
                 window: None,

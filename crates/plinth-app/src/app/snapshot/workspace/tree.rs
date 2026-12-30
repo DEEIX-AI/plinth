@@ -252,3 +252,32 @@ fn polish_active_file_has_a_distinct_tree_focus_ring() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn expanded_folders_survive_reopening_without_tabs() {
+    let dir = sample_folder("tree-session");
+    for name in ["first", "second", "closed", "removed"] {
+        std::fs::create_dir(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("note.md"), "# Note").unwrap();
+    }
+    let mut app = blank_app(false);
+    app.open_folder_now(&dir);
+    for name in ["first", "second", "closed", "closed", "removed"] {
+        let index = row_of(&app, name);
+        app.editor.workspace.as_mut().unwrap().toggle(index);
+    }
+    app.remember_session();
+    let state = plinth_config::State::parse(&app.state.to_json());
+    drop(app);
+    std::fs::remove_dir_all(dir.join("removed")).unwrap();
+
+    let mut next = blank_app(false);
+    next.state = state;
+    next.open_folder_now(&dir);
+    let tree = next.editor.workspace.as_ref().unwrap();
+    assert!(tree.rows()[row_of(&next, "first")].expanded);
+    assert!(tree.rows()[row_of(&next, "second")].expanded);
+    assert!(!tree.rows()[row_of(&next, "closed")].expanded);
+    assert_eq!(tree.expanded_folders().len(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
