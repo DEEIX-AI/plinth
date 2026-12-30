@@ -556,7 +556,15 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     if let Some(about) = &layout.about_layout
         && !layout.searching
     {
+        let body = layout.body;
         about::draw(app, frame, about);
+        if let Some((heading, row)) = &about.privacy {
+            widgets::section_heading(app, frame, *heading, t!("settings-section-privacy"), body);
+            widgets::card_surface(frame, &app.palette, row.row, body);
+            let mut hits = plinth_cpui::HitMap::new();
+            draw_row(app, frame, layout, row, body, &mut None, &mut hits);
+            app.hits.settings_parts.merge(hits);
+        }
         return None;
     }
 
@@ -1209,7 +1217,6 @@ fn draw_field(
         Setting::MarkdownFontSize
         | Setting::LineHeight
         | Setting::LetterSpacing
-        | Setting::ContentWidth
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),

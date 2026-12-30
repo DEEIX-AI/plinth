@@ -8,7 +8,7 @@ use plinth_config::PdfPageSize;
 use plinth_editor::paste::encode_png;
 use plinth_preview::export::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
 use plinth_preview::image::{self, Picture};
-use plinth_preview::markdown::{self, Block, Markdown};
+use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::{FontKind, Frame, Rect, Renderer};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
 use plinth_typeset::{Colors, ImageStatus, LaidBlock, Memo};
@@ -24,8 +24,8 @@ const PDF_MARGIN_MM: f32 = 18.0;
 const PDF_LAYOUT_WIDTH: f32 = 640.0;
 const ORPHAN_HEADING_THRESHOLD: f32 = 42.0;
 
-struct OffscreenDoc {
-    parsed: Markdown,
+struct OffscreenDoc<'a> {
+    parsed: &'a Markdown,
     blocks: Vec<(u64, Arc<LaidBlock>)>,
     tops: Vec<f32>,
     height: f32,
@@ -198,8 +198,8 @@ fn image_to_rgb8(image: &plinth_render::Image) -> Vec<u8> {
     rgb
 }
 
-fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {
-    let parsed = markdown::parse_with_options(&snapshot.source, snapshot.parse_options);
+fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc<'_>, String> {
+    let parsed = snapshot.document();
     let p = snapshot.palette.clone();
     let variant = &snapshot.theme_variant;
     let style = variant.style;
@@ -249,8 +249,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
     };
 
-    // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
-    let wanted = {
+    let mut layout = |images: &HashMap<PathBuf, ImageStatus>, version: u64| {
         let mut measurer = fonts.measurer();
         let image_path = |url: &str| {
             crate::app::preview::markdown::image_path(
@@ -272,7 +271,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             dark: p.dark,
             token: &token,
             token_style: Some(&token_style),
-            images: &images,
+            images,
             image_path: &image_path,
             memo: &mut memo,
             toggled: &toggled,
@@ -291,20 +290,21 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             hidden_blocks: &[],
             hidden_blocks_rev: 0,
         };
-        let (_, need) = Laid::build(
+        Laid::build(
             input,
             &mut measurer,
-            &parsed,
-            key(0),
-            1,
+            parsed,
+            key(version),
+            if version == 0 { 1 } else { 2 },
             None,
             Vec::new(),
             None,
             None,
-        );
-        need
+        )
     };
 
+    // Only a change in image status can invalidate this complete static layout.
+    let (mut laid, wanted) = layout(&images, 0);
     for (path, _) in wanted {
         if images.contains_key(&path) {
             continue;
@@ -328,61 +328,10 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         }
     }
 
-    // Pass 2: final full-document layout with accurate image dimensions and shared glyphs.
-    let laid = {
-        let mut measurer = fonts.measurer();
-        let image_path = |url: &str| {
-            crate::app::preview::markdown::image_path(
-                doc_path_owned.as_deref(),
-                url,
-                snapshot.remote_images,
-            )
-        };
-        let token = |kind| p.token(kind);
-        let token_style = |kind| p.token_style(kind);
-        let input = LayoutInput {
-            paragraph_starts: &[],
-            rope: None,
-            preedit: "",
-            surface: p.editor_bg,
-            accent: p.accent,
-            colors,
-            style: &style,
-            dark: p.dark,
-            token: &token,
-            token_style: Some(&token_style),
-            images: &images,
-            image_path: &image_path,
-            memo: &mut memo,
-            toggled: &toggled,
-            editable: false,
-            checked: false,
-            properties: None,
-            decorations: None,
-            table_widths: None,
-            table_widths_rev: 0,
-            base_embeds: snapshot
-                .base_resolver
-                .as_ref()
-                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
-            base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
-            source_drawer: None,
-            hidden_blocks: &[],
-            hidden_blocks_rev: 0,
-        };
-        let (laid, _) = Laid::build(
-            input,
-            &mut measurer,
-            &parsed,
-            key(1),
-            2,
-            None,
-            Vec::new(),
-            None,
-            None,
-        );
-        laid
-    };
+    if !images.is_empty() {
+        drop(laid);
+        laid = layout(&images, 1).0;
+    }
     let tops = laid.tops().to_vec();
     let height = laid.height;
     let blocks = laid.into_blocks();
@@ -470,7 +419,7 @@ fn paginate_blocks(
 }
 
 fn extract_outlines(
-    doc: &OffscreenDoc,
+    doc: &OffscreenDoc<'_>,
     bands: &[PageBand],
     margin_logical: f32,
     page_logical_h: f32,
@@ -512,7 +461,7 @@ struct SliceViewport {
     clip: Rect,
 }
 
-fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc, p: &Palette, view: SliceViewport) {
+fn draw_slice(frame: &mut Frame<'_>, doc: &OffscreenDoc<'_>, p: &Palette, view: SliceViewport) {
     let SliceViewport {
         left,
         origin_y,

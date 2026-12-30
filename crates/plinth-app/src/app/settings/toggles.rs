@@ -356,6 +356,11 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回「图床自动上传成功后保留本地副本」开关状态（默认保留）。
+    pub(crate) fn keep_uploaded_image_local(&self) -> bool {
+        self.config.markdown_image_upload_keep_local != Some(false)
+    }
+
     /// 返回当前生效的「导出 PDF 书签目录大纲」开关状态。
     pub(crate) fn export_pdf_outline_on(&self) -> bool {
         self.config
@@ -469,7 +474,9 @@ impl App {
             | Setting::FilesCustomFormats => {
                 self.config.files_visibility != Some(plinth_config::FileTreeVisibility::Custom)
             }
-            Setting::MarkdownLayoutGuides => self.config.ui_developer_mode != Some(true),
+            Setting::MarkdownLayoutGuides | Setting::MarkdownInputTrace => {
+                self.config.ui_developer_mode != Some(true)
+            }
             Setting::Motion(_) => !self.animations_on(),
             Setting::SidebarTransparency => !self.sidebar_vibrancy_on(),
             Setting::MarkdownExtHighlight
@@ -501,9 +508,11 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::DeveloperMode => self.config.ui_developer_mode == Some(true),
             Setting::MarkdownLayoutGuides => self.config.ui_markdown_layout_guides == Some(true),
+            Setting::MarkdownInputTrace => self.config.ui_markdown_input_trace == Some(true),
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::ImageHost(_) => self.host_summary().2,
             s if s.is_image_upload_switch() => self.config.markdown_image_upload == Some(true),
+            s if s.is_image_upload_keep_local() => self.keep_uploaded_image_local(),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -518,6 +527,7 @@ impl App {
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
+            Setting::NativeMenus => self.config.ui_native_menus != Some(false),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::MarkdownHideSyntax => self.markdown_hide_syntax(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
@@ -587,6 +597,7 @@ impl App {
             Setting::MarkdownTableHorizontalScroll => self.markdown_table_horizontal_scroll_on(),
             Setting::MarkdownMermaidEnabled => self.markdown_mermaid_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => self.markdown_diagram_collapse_tall_on(),
+            Setting::Telemetry => self.config.telemetry_enabled != Some(false),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
@@ -665,7 +676,21 @@ impl App {
                     return;
                 }
                 Setting::RestoreWindow => self.config.restore_window = Some(on),
-                Setting::DeveloperMode => self.config.ui_developer_mode = Some(on),
+                Setting::DeveloperMode => {
+                    self.config.ui_developer_mode = Some(on);
+                    if !on {
+                        self.clear_input_trace();
+                    }
+                }
+                Setting::MarkdownInputTrace => {
+                    if self.setting_dimmed(setting) {
+                        return;
+                    }
+                    self.config.ui_markdown_input_trace = Some(on);
+                    if !on {
+                        self.clear_input_trace();
+                    }
+                }
                 Setting::MarkdownLayoutGuides => {
                     if self.setting_dimmed(setting) {
                         return;
@@ -679,6 +704,9 @@ impl App {
                 s if s.is_image_upload_switch() => {
                     self.settings.host_expanded = false;
                     self.config.markdown_image_upload = Some(on);
+                }
+                s if s.is_image_upload_keep_local() => {
+                    self.config.markdown_image_upload_keep_local = Some(on);
                 }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);
@@ -734,6 +762,7 @@ impl App {
                         self.settings.selected = Setting::SidebarVibrancy;
                     }
                 }
+                Setting::NativeMenus => self.config.ui_native_menus = Some(on),
                 Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
                 Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
                 Setting::MarkdownHideSyntax => {
@@ -777,6 +806,10 @@ impl App {
                 Setting::DiffInline => self.config.diff_inline = Some(on),
                 Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
                 Setting::CompactFolders => self.config.compact_folders = Some(on),
+                Setting::Telemetry => {
+                    self.config.telemetry_enabled = Some(on);
+                    crate::usage::configure(on);
+                }
                 Setting::CheckUpdates => {
                     self.config.update_auto_check = Some(on);
                     self.sync_update_settings();

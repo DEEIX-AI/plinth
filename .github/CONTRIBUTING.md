@@ -83,6 +83,12 @@ cargo test --locked -p plinth-richtext --lib m1_11_repeated_enter_and_backspace_
 
 Check that the runner actually selected the test. Then cover related paths.
 
+If an existing test reproduces the bug, rerun it after the fix. Otherwise, try adding the failing input to a nearby test. Use a second layer when it catches a different failure. For example, a [parser test](../crates/plinth-markdown/src/from_html/tests.rs) can check which clipboard text to keep. An [editor test](../crates/plinth-app/src/app/snapshot/preview/paste.rs) can check that one Undo restores the original text and selection.
+
+Keep cases that protect data, document identity and editing across delayed frames. Check cosmetic changes in the app. Test geometry when it affects what a click selects or whether the caret stays visible. Leave temporary diagnostics out of the patch.
+
+While iterating on Markdown, use `cargo xtask markdown --topics` to find a group and `cargo xtask markdown --topic HR HRKEY` to run the divider cases. For a generated failure, save the [replay command](../docs/zh-CN/markdown-editing-regressions.md) and rerun that sequence after the fix. Run the relevant checks below before submitting.
+
 | Area | Things to verify | Where to start |
 | --- | --- | --- |
 | Markdown and input | Text, caret, selection and undo with LF and CRLF. For IME, check composition, commit and cancellation. | `cargo xtask markdown --quick` in Bash · [kernel tests](../crates/plinth-richtext/tests/coverage_matrix) · [key replay](../crates/plinth-app/src/app/snapshot/preview/replay.rs) |

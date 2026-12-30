@@ -9,6 +9,18 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        if old.markdown_default_view != self.config.markdown_default_view {
+            // 只更新后续加载的文档，保留已打开标签各自的视图。
+            Self::apply_markdown_default_view(&mut self.editor, &self.config, &self.state);
+        }
+        if self.config.ui_developer_mode != Some(true)
+            || self.config.ui_markdown_input_trace != Some(true)
+        {
+            self.clear_input_trace();
+        }
+        if old.telemetry_enabled != self.config.telemetry_enabled {
+            crate::usage::configure(self.config.telemetry_enabled != Some(false));
+        }
         self.check_image_upload_permission();
         let new = &self.config;
         if old.auto_save != new.auto_save || old.save_on_switch != new.save_on_switch {
@@ -46,6 +58,10 @@ impl App {
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)
             .flatten();
+        let markdown_indent = (old.markdown_indent_size != new.markdown_indent_size).then(|| {
+            new.markdown_indent_size
+                .map(plinth_config::MarkdownIndentSize::spaces)
+        });
         let terminal = old.terminal_minimum_contrast != new.terminal_minimum_contrast
             || old.terminal_bold_is_bright != new.terminal_bold_is_bright;
         let (wrap, sticky) = (
@@ -57,7 +73,8 @@ impl App {
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar
-            || old.ui_menu_button != new.ui_menu_button;
+            || old.ui_menu_button != new.ui_menu_button
+            || old.ui_native_menus != new.ui_native_menus;
         let stop_preview_tabs =
             old.preview_on_click != new.preview_on_click && new.preview_on_click == Some(false);
         let compact = old.compact_folders != new.compact_folders;
@@ -120,6 +137,10 @@ impl App {
         }
         if let Some(width) = tab_width {
             self.editor.tab_width = width;
+            self.ensure_caret_visible();
+        }
+        if let Some(spaces) = markdown_indent {
+            self.editor.set_markdown_indent(spaces);
             self.ensure_caret_visible();
         }
         if theme {

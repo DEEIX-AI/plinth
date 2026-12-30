@@ -816,11 +816,27 @@
           "description": "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
           "type": "boolean"
         },
+        "imageUploadKeepLocal": {
+          "default": true,
+          "description": "Keep the local attachment copy created during paste or drop after automatic image upload succeeds. 图床自动上传成功后仍保留粘贴或拖入生成的本地附件副本。",
+          "type": "boolean"
+        },
         "imageUploadPort": {
           "default": 36677,
           "description": "Local PicGo or PicList HTTP port. 本机图片上传服务的 HTTP 端口。",
           "maximum": 65535,
           "minimum": 1,
+          "type": "integer"
+        },
+        "indentSize": {
+          "default": 2,
+          "description": "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+          "enum": [
+            2,
+            4
+          ],
+          "maximum": 4,
+          "minimum": 2,
           "type": "integer"
         },
         "latinFont": {
@@ -1129,6 +1145,18 @@
       },
       "type": "object"
     },
+    "telemetry": {
+      "additionalProperties": false,
+      "description": "Desktop usage statistics. 桌面使用统计。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Send daily usage reports. 每日发送使用统计。",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "terminal": {
       "additionalProperties": false,
       "description": "Integrated terminal and external terminal launcher settings. 内置终端与外部终端设置。",
@@ -1390,6 +1418,11 @@
           ],
           "type": "string"
         },
+        "markdownInputTrace": {
+          "default": false,
+          "description": "Show recent Markdown actions in desktop developer mode. 桌面开发者模式下显示最近的 Markdown 操作。",
+          "type": "boolean"
+        },
         "markdownLayoutGuides": {
           "default": false,
           "description": "Show Markdown layout guides in desktop developer mode. 桌面开发者模式下显示 Markdown 排版标尺。",
@@ -1398,6 +1431,11 @@
         "menuButton": {
           "default": true,
           "description": "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",
+          "type": "boolean"
+        },
+        "nativeMenus": {
+          "default": true,
+          "description": "Use native macOS menus for context menus and single-choice pop-ups. Disable to use themed in-window menus. 在 macOS 上使用系统原生右键与下拉菜单，关闭后使用跟随主题的窗口内菜单。",
           "type": "boolean"
         },
         "outlineSide": {

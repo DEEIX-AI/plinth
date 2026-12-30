@@ -36,7 +36,7 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回分段控件 `setting` 当前选中段的下标（从 0 起）。
+    /// 返回选中项下标。正文宽度滑杆和文档菜单共用同一档位。
     pub(crate) fn segmented_index(&self, setting: Setting) -> usize {
         match setting {
             Setting::Theme => THEME_CHOICES
@@ -159,6 +159,12 @@ impl App {
                 plinth_config::BulletMarker::Asterisk => 1,
                 plinth_config::BulletMarker::Plus => 2,
             },
+            Setting::MarkdownIndentSize => {
+                match self.config.markdown_indent_size.unwrap_or_default() {
+                    plinth_config::MarkdownIndentSize::Two => 0,
+                    plinth_config::MarkdownIndentSize::Four => 1,
+                }
+            }
             Setting::MarkdownMathAlign => match self.markdown_math_align() {
                 plinth_config::MathAlign::Center => 0,
                 plinth_config::MathAlign::Left => 1,
@@ -270,11 +276,6 @@ impl App {
                 self.save_config();
                 self.request_redraw();
             }
-            Setting::ContentWidth => {
-                if let Some(&width) = plinth_config::TextWidth::ALL.get(index) {
-                    self.set_markdown_text_width(width);
-                }
-            }
             Setting::LayoutPreset => {
                 let presets = [
                     plinth_config::LayoutPreset::Minimal,
@@ -384,6 +385,15 @@ impl App {
             Setting::MarkdownBulletMarker => {
                 if let Some(&choice) = plinth_config::BulletMarker::ALL.get(index) {
                     self.set_markdown_bullet_marker(choice);
+                }
+            }
+            Setting::MarkdownIndentSize => {
+                if let Some(&choice) = plinth_config::MarkdownIndentSize::ALL.get(index) {
+                    self.config.markdown_indent_size = Some(choice);
+                    self.editor.set_markdown_indent(Some(choice.spaces()));
+                    self.save_config();
+                    self.relayout();
+                    self.request_redraw();
                 }
             }
             Setting::MarkdownMathAlign => {

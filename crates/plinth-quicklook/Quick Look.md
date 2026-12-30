@@ -15,3 +15,14 @@ Press Space in Finder. When Plinth supplies the preview, **Plinth** appears abov
 ~~~
 Hello, Plinth!
 ~~~
+
+==Formula== $x^2$ and a fraction
+
+$$
+\frac{1}{2}
+$$
+
+~~~mermaid
+graph LR
+  A --> B
+~~~

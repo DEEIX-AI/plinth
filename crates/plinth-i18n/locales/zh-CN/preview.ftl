@@ -2,14 +2,14 @@
 
 ## 预览模式
 
-preview-mode-unsupported = 仅支持预览 SVG、JSON、Markdown、CSV 和 TSV 文件
+preview-mode-unsupported = 仅支持预览 Markdown、HTML、SVG、Mermaid、JSON、Base、CSV 和 TSV 文件
 preview-markdown-large-source = 文档过大或结构过于复杂，已切换到源码模式。
 preview-markdown-layout-loading = 正在排版 Markdown… { $percent }%
 preview-json-loading = 正在生成 JSON 结构图…
 preview-json-syntax = JSON 格式有误：第 { $line } 行，第 { $column } 列
-preview-json-limit = 此 JSON 超出结构图的预览上限，请在源代码视图中查看
+preview-json-limit = 此 JSON 超出结构图的预览上限，请切换到源码视图查看
 preview-json-fit = 适应窗口
-preview-mode-source = 代码
+preview-mode-source = 源码
 preview-mode-split = 分栏
 preview-mode-preview = 预览
 
@@ -63,7 +63,7 @@ preview-svg-missing-text-path = 沿路径排列的文字
 
 preview-markdown-embed-loading = 查找笔记中
 preview-markdown-embed-missing = 找不到笔记
-preview-markdown-embed-choose = 同名笔记，点击选择
+preview-markdown-embed-choose = 选择同名笔记
 preview-markdown-embed-root = 工作区根目录
 preview-markdown-image-alt = 图片
 preview-markdown-diagram-expand = 展开全部
@@ -73,9 +73,9 @@ preview-markdown-link-hint = 按住 { $key } 单击链接，或单击此卡片�
 preview-markdown-heading-not-found = 未在文档中找到此标题
 preview-markdown-section-badge = H{ $level } · { $count } 块
 preview-markdown-link-file-not-found = 未找到链接指向的文件
-preview-markdown-link-ambiguous = 有多篇同名笔记，请在链接里加上目录
+preview-markdown-link-ambiguous = 有多篇同名笔记，请在链接里加上文件夹
 preview-markdown-link-open-failed = 无法打开链接：{ $error }
-preview-markdown-cache-folder-invalid = 缓存目录无效
+preview-markdown-cache-folder-invalid = 缓存文件夹无效
 preview-markdown-download-failed = 下载失败
 preview-image-preview = 预览图片
 preview-mermaid-preview = 预览图表
@@ -158,7 +158,7 @@ preview-slash-bullet = 无序列表
 preview-slash-ordered = 有序列表
 preview-slash-task = 待办列表
 preview-slash-image = 插入图片…
-preview-slash-file = 插入文件…
+preview-slash-file = 插入文件链接…
 preview-slash-quote = 引用
 preview-slash-callout = 提示块
 preview-slash-details = 折叠块
@@ -166,7 +166,7 @@ preview-slash-code = 代码块
 preview-slash-table = 表格
 preview-slash-divider = 分隔线
 preview-slash-date = 日期
-preview-slash-diagram = 流程图
+preview-slash-diagram = Mermaid 图表
 preview-slash-math = LaTeX 公式块
 
 ## 选中文字后的格式工具栏
@@ -222,7 +222,7 @@ base-filter-match = 满足
 base-filter-add = + 添加筛选
 base-filter-clear = 清空
 base-filter-value-placeholder = 输入值…
-base-filter-empty = 当前视图暂无筛选条件，点击下方添加
+base-filter-empty = 当前视图暂无筛选条件
 base-op-is = 等于
 base-op-is-not = 不等于
 base-op-contains = 包含
@@ -233,7 +233,7 @@ base-op-gt = >
 base-op-gte = ≥
 base-op-lt = <
 base-op-lte = ≤
-base-op-in-folder = 属于目录
+base-op-in-folder = 属于文件夹
 base-properties = 属性列
 base-col-hide = 隐藏此列
 base-col-move-left = 向左移动一列
@@ -246,7 +246,7 @@ base-view-delete = 删除此视图
 base-embed-open = 打开
 base-embed-no-workspace = 尚未打开工作区
 base-embed-open-workspace = 打开工作区
-base-embed-view-missing = 找不到视图“{ $view }”
+base-embed-view-missing = 找不到视图「{ $view }」
 base-embed-not-found = 找不到引用的数据库文件
 base-embed-more = 其余 { $count } 项未展开
 

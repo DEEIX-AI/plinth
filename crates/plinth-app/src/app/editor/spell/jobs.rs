@@ -1,5 +1,5 @@
 //! One running scan and one replaceable deadline per window, shared across views.
-use super::{App, DocumentId, Selection, SourceSpellIssue, english, scan::Scan};
+use super::{App, DocumentId, SourceSpellIssue, english, scan::Scan};
 use crate::app::BackgroundJob;
 use plinth_i18n::t;
 use std::sync::{
@@ -205,6 +205,11 @@ impl App {
             if count == 0 {
                 self.flash(t!("spell-check-clean"));
             } else {
+                let message = if state.truncated {
+                    t!("spell-check-truncated").to_owned()
+                } else {
+                    t!("spell-check-found", count = count)
+                };
                 if let Some(doc) = self.editor.active_mut()
                     && let Some(issue) = state
                         .issues
@@ -213,15 +218,9 @@ impl App {
                         .or_else(|| state.issues.first())
                 {
                     doc.collapse_selections();
-                    doc.goal_cell = None;
-                    doc.selection = Selection::point(issue.start_char);
+                    let at = issue.start_char;
+                    self.select(at, at);
                 }
-                let message = if state.truncated {
-                    t!("spell-check-truncated").to_owned()
-                } else {
-                    t!("spell-check-found", count = count)
-                };
-                self.ensure_caret_visible();
                 self.flash(message);
             }
         }

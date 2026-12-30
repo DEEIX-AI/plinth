@@ -653,7 +653,7 @@ fn right_sidebar_groups_render_headers_icons_and_recheck_actions() {
     .unwrap();
     fs::write(src.join("quick.md"), "QUICK\n").unwrap();
     fs::write(src.join("daily.md"), "DAILY\n").unwrap();
-    fs::write(src.join("weekly.md"), "WEEKLY\n").unwrap();
+    fs::write(src.join("weekly.md"), "---\ndraft: true\n---\n\n{{cursor}}").unwrap();
     fs::write(src.join("inbox.md"), "INBOX\n").unwrap();
 
     let (mut app, root) = window("grouped-tools");
@@ -690,6 +690,41 @@ fn right_sidebar_groups_render_headers_icons_and_recheck_actions() {
     assert!(text(&app).ends_with("DAILY\n"));
     assert!(app.run_action(Action::Undo));
     assert_eq!(text(&app), original);
+
+    // A template that only edits front matter must still return typing to the note.
+    for keyboard in [true, false] {
+        app.focus = Focus::RightSidebar;
+        if keyboard {
+            key(&mut app, NamedKey::ArrowDown);
+            assert_eq!(app.panels.right_sidebar.plugin.selected, 2);
+            key(&mut app, NamedKey::Enter);
+        } else {
+            press(&mut app, PanelHit::Action(2));
+        }
+        let inserted = text(&app);
+        assert!(
+            inserted.contains("draft: true") && inserted.ends_with(&original),
+            "{inserted:?}"
+        );
+        app.on_key_press(
+            &KeyPress {
+                state: ElementState::Pressed,
+                logical_key: Key::Character("7".into()),
+                physical_key: PhysicalKey::Code(KeyCode::Digit7),
+                location: KeyLocation::Standard,
+                text: Some("7".into()),
+                repeat: false,
+            },
+            "7",
+            None,
+        );
+        assert_eq!(text(&app), format!("{inserted}7"), "{:?}", app.focus);
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(text(&app), inserted);
+        assert!(app.run_action(Action::Undo));
+        assert_eq!(text(&app), original);
+        settle(&mut app);
+    }
 
     // Dark theme visual snapshot.
     app.select_theme(true);

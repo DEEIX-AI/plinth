@@ -106,6 +106,9 @@ impl<'a> WidgetBuckets<'a> {
         mut y: f32,
         out: &mut Vec<LaidWidget>,
     ) -> f32 {
+        if self.hash == 0 {
+            return y;
+        }
         let (block, list) = match position {
             WidgetPosition::Before(block) => (Some(block), self.before.get(&block)),
             WidgetPosition::After(block) => (Some(block), self.after.get(&block)),

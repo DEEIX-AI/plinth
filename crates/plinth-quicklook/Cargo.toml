@@ -17,6 +17,7 @@ plinth-core.workspace = true
 plinth-i18n.workspace = true
 plinth-preview.workspace = true
 plinth-search.workspace = true
+plinth-typeset.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 rustix.workspace = true
 base64ct = { version = "1.8", features = ["alloc"] }

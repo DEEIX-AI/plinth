@@ -58,6 +58,25 @@ fn pasting_urls_and_spreadsheet_cells_rewrites_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn truncated_html_paste_keeps_the_full_clipboard_text() {
+    let (mut app, dir) = live_doc("md-paste-prefix", "前文\n");
+    for (html, expected) in [
+        ("<strong>一二三</strong>", "一二三四五六"),
+        ("<strong>一二三", "一二三四五六"),
+        ("<strong>一二三</strong>四五六", "**一二三**四五六"),
+    ] {
+        put_caret(&mut app, "前文", true);
+        app.clipboard.copied = Some("一二三四五六".into());
+        app.clipboard.copied_html = Some(html.into());
+        app.paste();
+        assert_eq!(doc_text(&app), format!("前文{expected}\n"));
+        app.run(plinth_editor::Command::Undo);
+        assert_eq!(doc_text(&app), "前文\n");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 剪贴板中带结构的 HTML 粘贴为 Markdown；没有结构的 HTML 和「粘贴为纯文本」粘贴文字。
 #[test]
 fn pasting_web_content_writes_markdown() {
@@ -115,7 +134,7 @@ fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
     assert_eq!(doc_text(&app), expected);
     paint(&mut app); // Draw without waiting for background parsing.
     assert!(app.live_caret_shown());
-    assert!(app.live_leaf().is_none_or(|leaf| !leaf.table));
+    assert!(app.live_leaf().is_none_or(|leaf| !leaf.kind.is_table()));
     assert!(caret_screen_y(&app).is_finite());
     assert!(
         !app.preview
@@ -130,7 +149,7 @@ fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
     app.run(Command::Redo);
     assert_eq!(doc_text(&app), expected);
     settle(&mut app);
-    assert!(app.live_leaf().is_none_or(|leaf| !leaf.table));
+    assert!(app.live_leaf().is_none_or(|leaf| !leaf.kind.is_table()));
     assert!(caret_screen_y(&app).is_finite());
     app.run(Command::Insert("下文".into()));
     assert_eq!(doc_text(&app), format!("{expected}下文"));

@@ -81,8 +81,11 @@ impl App {
             return true;
         }
         if button == MouseButton::Left
-            && let Some(armed) = self.pointer.armed_press.take()
+            && let Some(armed) = self.pointer.armed_press
         {
+            // 侧栏动画结束后，取消置顶仍靠按下时的文档确认目标。先取命中再清除按压。
+            let header = self.header_target();
+            self.pointer.armed_press = None;
             let (x, y) = self.pointer.mouse;
             match armed {
                 crate::app::input::ArmedPress::Notebook(target) => {
@@ -113,7 +116,7 @@ impl App {
                     }
                 }
                 crate::app::input::ArmedPress::UnpinTab(id) => {
-                    let released = match self.header_target() {
+                    let released = match header {
                         Some((
                             super::HeaderAction::Tab {
                                 index, close: true, ..

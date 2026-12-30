@@ -87,7 +87,11 @@ impl App {
     /// 进行中的平滑滚动继续滚向新的目标。
     pub(in crate::app) fn set_active_scroll(&mut self, row: f64) {
         if let Some(doc) = self.editor.active_mut() {
+            let before = doc.scroll_line;
             set_scroll_line(doc, row);
+            if doc.scroll_line != before {
+                self.cancel_pending_text_jump();
+            }
         }
     }
 
@@ -98,6 +102,7 @@ impl App {
         let Some(doc) = self.editor.active_mut().filter(|d| d.id == id) else {
             return;
         };
+        let before = (doc.scroll_line, doc.scroll_x);
         set_scroll_line(doc, doc.scroll_line - f64::from(dy / lh));
         // 展开的超长行可达数千万像素宽，`f32` 在该处的间隔大于一次滚动的距离：没有体现在滚动
         // 位置上的部分留到下一次，不丢弃。
@@ -107,13 +112,14 @@ impl App {
         let wanted = doc.scroll_x;
 
         self.clamp_scroll();
-        // 到达两端后不再累计。
-        if self
-            .editor
-            .active()
-            .is_some_and(|doc| doc.scroll_x != wanted)
-        {
-            self.scroll.carry_x = 0.0;
+        if let Some(doc) = self.editor.active() {
+            // 到达两端后不再累计。
+            if doc.scroll_x != wanted {
+                self.scroll.carry_x = 0.0;
+            }
+            if (doc.scroll_line, doc.scroll_x) != before {
+                self.cancel_pending_text_jump();
+            }
         }
     }
 

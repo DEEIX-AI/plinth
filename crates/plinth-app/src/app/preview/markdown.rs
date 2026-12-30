@@ -32,14 +32,17 @@ mod decorations;
 mod heading_draft;
 pub(crate) mod heading_folds;
 mod images;
+mod lifecycle;
 pub(crate) mod table_drag_fx;
 mod task_draft;
+mod template;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 pub(crate) use images::{ImageTarget, image_path};
 mod interaction;
 pub(crate) mod laid;
 pub(crate) mod links;
+mod source_heading;
 use links::local_target;
 pub(crate) use links::percent_decode;
 mod live;
@@ -51,6 +54,9 @@ mod live_structure;
 mod live_table;
 mod paste;
 mod pipeline;
+mod presented;
+mod rule_revisit;
+pub(crate) mod trace;
 use pipeline::Done;
 pub(crate) mod properties;
 pub(crate) mod resize;
@@ -93,21 +99,53 @@ pub(crate) struct MarkdownVersion {
     parse_serial: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FollowFrom {
+    /// 原选区为空的行内输入。连续输入可以合并跟随。
+    Typing,
+    /// 跨行、选取、替换、历史等需保留键盘边距的操作。
+    Command,
+    Other,
+}
+
+impl FollowFrom {
+    fn input(keyed: bool) -> Self {
+        if keyed { Self::Command } else { Self::Other }
+    }
+}
+
+/// 最近一次尚未完成的光标跟随。提交时记下输入方式，不能用下一键推断
+/// 上一笔输入该留的边距。只有已显示估算帧才带有临时位置。
+struct PreviewFollow {
+    document: DocumentId,
+    revision: u64,
+    head: plinth_richtext::CharOffset,
+    from: FollowFrom,
+    provisional: Option<f32>,
+}
+
+impl PreviewFollow {
+    fn matches(&self, doc: &plinth_editor::Document) -> bool {
+        self.document == doc.id
+            && self.revision == doc.revision
+            && self.head.0 == doc.selection.head
+    }
+}
+
 /// 当前标签的 Markdown 预览。
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
     pub area: plinth_render::Rect,
     /// 上次绘制正文时的视口。命中测试跟随已显示的内容，不能混入下一帧的位置。
     pub(crate) drawn: crate::ui::ScrollViewport,
+    /// 上次绘制实际使用的原文版本，实时行有时已领先于语法树。
+    presented: Option<presented::FrameSource>,
     /// 当前预览文档对应的路径（用于写作模式切回同一笔记时恢复滚动、属性折叠与排版缓存）。
     doc_path: Option<PathBuf>,
     /// 无窗口的解析、排版及交互状态。
     pub(crate) session: DocumentSession<DocumentId>,
-    heading_draft: Option<heading_draft::HeadingDraft>,
-    task_draft: Option<task_draft::TaskDraft>,
-    quote_gap: Option<live_edit::QuoteGap>,
-    /// 刚输入分隔符后的版本与光标，用来区分连续键入与进入已有横线。
-    pub(in crate::app) typed_rule: Option<(DocumentId, u64, usize)>,
+    /// 仅用户操作和实际文档切换能推进的编辑状态。保留在界面侧，独立于排版缓存。
+    pub(in crate::app) editing: lifecycle::Editing,
     /// 正在后台解析的版本号（`revision`）。
     pub(crate) pending: Option<u64>,
     /// 大文档预检和解析的有效期。切换标签、视图或解析选项时丢弃。
@@ -131,6 +169,8 @@ pub(crate) struct MarkdownPreview {
     pub(crate) cost: Option<std::time::Duration>,
     /// 各文档预览的滚动位置（逻辑像素），切换到其他标签再切回时保持不变。
     scrolls: HashMap<DocumentId, f32>,
+    /// 等待解析时不要把估高写入阅读位置。主动滚动显式取消，切换文档时清空。
+    preview_follow: Option<PreviewFollow>,
     /// 按路径保留的滚动位置，供写作模式关闭并重新打开同一笔记时恢复。
     path_scrolls: HashMap<PathBuf, f32>,
     pub(crate) property_layout_dirty: bool,
@@ -161,6 +201,7 @@ pub(crate) struct MarkdownPreview {
     pub toggled_now: Option<u64>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
+    source_heading: Option<source_heading::SourceHeading>,
     /// 大纲、符号面板或外部链接跳转到全文预览文档时的待定位目标（文档 ID、原文字符节偏移、原文行号、是否脉冲高亮）：
     /// 退出实时语法编辑展开或首次排版完成后执行平滑滚动。
     pub(crate) pending_source_jump: Option<(DocumentId, Option<usize>, usize, bool)>,
@@ -335,10 +376,7 @@ impl Default for MarkdownPreview {
         let (sender, receiver) = mpsc::channel();
         Self {
             session: DocumentSession::default(),
-            heading_draft: None,
-            task_draft: None,
-            quote_gap: None,
-            typed_rule: None,
+            editing: lifecycle::Editing::default(),
             doc_path: None,
             pending: None,
             large_parse: None,
@@ -350,6 +388,7 @@ impl Default for MarkdownPreview {
             auto_focus_seen: None,
             cost: None,
             scrolls: HashMap::new(),
+            preview_follow: None,
             path_scrolls: HashMap::new(),
             property_layout_dirty: false,
             property_focus: None,
@@ -369,6 +408,7 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            source_heading: None,
             pending_source_jump: None,
             link_sources: HashMap::new(),
             standalone_diagram: None,
@@ -387,6 +427,7 @@ impl Default for MarkdownPreview {
             blocks: block_ops::BlockUiState::default(),
             area: plinth_render::Rect::default(),
             drawn: Default::default(),
+            presented: None,
             height: 0.0,
             selection: None,
             focused: false,
@@ -444,7 +485,9 @@ impl MarkdownPreview {
 
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
+        self.pending_anchor.take_if(|(doc, _)| *doc == id);
         self.session.live.forget_doc(id);
+        self.editing.revisit.forget(id);
         self.pending_source_jump
             .take_if(|(doc, _, _, _)| *doc == id);
         self.link_sources
@@ -511,6 +554,10 @@ impl MarkdownPreview {
     /// 整篇替换或重新载入磁盘版本后，重置文档 `id` 的块级排版缓存与瞬时交互状态。
     pub(crate) fn reset_doc_transients(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);
+        self.editing.revisit.forget(id);
+        if self.session.doc_id == Some(id) {
+            self.editing.leave();
+        }
         if self.table_col_widths.remove(&id).is_some() {
             self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
         }
@@ -555,6 +602,9 @@ impl MarkdownPreview {
 
     /// 返回当前文档预览的滚动位置（逻辑像素）。
     pub fn scroll(&self) -> f32 {
+        if let Some(offset) = self.preview_follow.as_ref().and_then(|p| p.provisional) {
+            return offset;
+        }
         self.session
             .doc_id
             .and_then(|id| self.scrolls.get(&id))
@@ -576,6 +626,7 @@ impl MarkdownPreview {
     ///
     /// 供绘制前后换入、恢复过渡中的位置使用；其他情况用 [`Self::scroll_to`]。
     pub(crate) fn set_scroll(&mut self, y: f32) {
+        self.preview_follow = None;
         if let Some(id) = self.session.doc_id {
             self.scrolls.insert(id, y);
         }
@@ -699,7 +750,9 @@ impl MarkdownPreview {
         } else {
             self.memo = Default::default();
         }
+        self.preview_follow = None;
         self.drawn = Default::default();
+        self.presented = None;
         if self
             .pending_source_jump
             .is_some_and(|(id, _, _, _)| Some(id) != doc)
@@ -725,10 +778,7 @@ impl MarkdownPreview {
             }
         }
         self.take_source_drawer();
-        self.heading_draft = None;
-        self.task_draft = None;
-        self.quote_gap = None;
-        self.typed_rule = None;
+        self.editing.leave();
         self.session.reset(doc);
         self.large_budget = None;
         self.building = None;
@@ -874,5 +924,7 @@ impl App {
     }
 }
 
+#[cfg(test)]
+pub(in crate::app) mod test_evidence;
 #[cfg(test)]
 mod tests;

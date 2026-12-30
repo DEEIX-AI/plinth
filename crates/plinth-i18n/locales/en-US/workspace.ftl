@@ -50,7 +50,7 @@ workspace-tree-move-confirm-many = { $count ->
     }
 workspace-tree-move = Move
 workspace-tree-dont-ask = Don’t ask again
-workspace-tree-copy-retained = Copy published at { $path }. Could not finish moving the original to trash. Check both locations. { $error }
+workspace-tree-copy-retained = Copied to { $path }, but couldn’t move the original to the { common-trash }. Both copies remain—check both before removing either. { $error }
 workspace-tree-move-failed = Couldn’t move “{ $name }”: { $error }
 workspace-tree-drag-items = { $count ->
         [one] { $count } item
@@ -121,13 +121,13 @@ properties-tab-fields = Fields
 properties-tab-yaml = YAML
 properties-empty-value = Empty
 properties-invalid-yaml = Enter valid YAML properties before leaving the editor.
-properties-cannot-edit = This change cannot be safely applied to the existing YAML.
+properties-cannot-edit = Couldn’t update this property safely. The existing YAML wasn’t changed—edit it in the YAML tab instead.
 properties-move-up = Move up
 properties-move-down = Move down
 properties-toggle-list-style = Switch list style (inline / block)
 properties-list-to-block = Switch to block list
 properties-list-to-inline = Switch to inline list
-properties-reset-warning = Current value cannot be converted losslessly and will be reset on apply.
+properties-reset-warning = The current value can’t be kept for this type and will be cleared when you click Apply.
 
 workspace-note-links-loading = Loading note links…
 workspace-note-link-choose = Choose a note for this link…
@@ -178,7 +178,7 @@ workspace-search-summary-searching = { $total ->
     }, searching…
 workspace-search-no-results = No results found
 workspace-search-no-results-hint = Try different keywords, or adjust the match options and filters
-workspace-search-no-results-hint-ignored = Try other keywords or match options. Ignored files aren’t searched; turn them on next to Exclude.
+workspace-search-no-results-hint-ignored = Try other keywords or match options. Ignored files are skipped; expand Filter files to turn them on next to Exclude.
 workspace-search-not-utf8 = Not UTF-8 encoded; can’t replace
 workspace-search-tool-refresh = Search again
 workspace-search-tool-clear = Clear search results
@@ -191,6 +191,7 @@ workspace-search-regex-error = Invalid regular expression: { $error }
 workspace-search-include-error = Invalid include pattern: { $error }
 workspace-search-exclude-error = Invalid exclude pattern: { $error }
 workspace-search-line-copied = Line copied
+workspace-search-copy-stale = Could not copy this line. Search again.
 
 ## Global replace
 
@@ -212,8 +213,10 @@ workspace-replace-all-confirm = Replace { $total ->
         [one] { $files } file
        *[other] { $files } files
     } with “{ $replacement }”?
-workspace-replace-all-button = Replace
-workspace-replace-all-warning = Files that aren’t open will be modified directly. This can’t be undone.
+workspace-replace-all-button = Replace All
+workspace-replace-all-delete-button = Delete Matches
+workspace-replace-all-warning = Open files stay unsaved and can be undone. Closed files are updated on disk after saving a Local Version History snapshot.
+workspace-replace-all-warning-open = Open files stay unsaved and can be undone.
 workspace-replace-all-changed = The search results have changed; run Replace All again
 workspace-replace-all-done = Replaced { $count ->
         [one] { $count } occurrence
@@ -309,7 +312,7 @@ workspace-search-run = Run
 workspace-search-workspace = Workspace
 workspace-search-open-document = Open document
 workspace-picker-group-files = Document
-workspace-picker-confirm-enter = Press ↩ again to confirm
+workspace-picker-confirm-enter = Press { common-key-enter } again to confirm
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
 workspace-picker-goto-line = Go to line { $line }
@@ -503,15 +506,15 @@ workspace-group-count = { $name } +{ $count }
 workspace-drop-folder-ask = Add “{ $name }” as a folder, or open it?
 workspace-drop-folder-ask-copy = Add “{ $name }” as a folder, or copy it into “{ $folder }”?
 workspace-drop-folder-ask-detail = An added folder is listed beside the current one; opening replaces the current folder.
-workspace-drop-folder-add = Add
-workspace-drop-folder-open = Open
-workspace-drop-folder-copy = Copy
-workspace-drop-folder-copy-detail = An added folder is listed beside the current one, and nothing on disk changes.
+workspace-drop-folder-add = Add to Workspace
+workspace-drop-folder-open = Open Folder
+workspace-drop-folder-copy = Copy Here
+workspace-drop-folder-copy-detail = Adding lists the folder beside the current one without changing files on disk. Copying duplicates its contents into the target folder.
 workspace-terminal-app-fallback = Terminal
 workspace-open-app-failed = Couldn’t open “{ $app }”: { $error }
 workspace-deleted-on-disk-key = “{ $name }” was deleted from disk and wasn’t auto-saved; press { $key } to recreate it
 workspace-watch-limit = “{ $name }” has too many folders to watch live and updates when you return to the window; raise fs.inotify.max_user_watches in the distribution
-workspace-deleted-on-disk = “{ $name }” was deleted from disk and wasn’t auto-saved; save it to recreate it
+workspace-deleted-on-disk = “{ $name }” was deleted from disk and wasn’t auto-saved. Save it to recreate the file.
 workspace-deleted-banner = “{ $name }” was deleted on disk
 workspace-deleted-recreate = Recreate
 workspace-deleted-close = Close Tab
@@ -535,14 +538,23 @@ workspace-folder-missing = Couldn’t find “{ $path }”
 workspace-jump-list-recent = Recent Folders
 workspace-jump-list-recent-files = Recent Files
 workspace-reloaded = Reloaded { $names }
-workspace-links-skipped = Skipped { $files } notes that changed or could not be written safely. Check their links.
-workspace-links-updated = Updated { $links } links in { $files } notes
+workspace-links-skipped = { $files ->
+        [one] Skipped 1 note that changed or could not be written safely. Check its links.
+       *[other] Skipped { $files } notes that changed or could not be written safely. Check their links.
+    }
+workspace-links-updated = { $links ->
+        [one] Updated 1 link
+       *[other] Updated { $links } links
+    } in { $files ->
+        [one] 1 note
+       *[other] { $files } notes
+    }
 workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved changes; switch to each tab to choose which version to keep
 
 ## Closing
 
 workspace-close-save-one = Do you want to save the changes you made to “{ $name }”?
-workspace-close-save-recoverable = “Don’t Save” leaves the original files unchanged. Nonempty text drafts are kept for 30 days in Settings → Recover Drafts.
+workspace-close-save-recoverable = “Don’t Save” leaves the original files unchanged. Nonempty text drafts are kept for 30 days in Settings → Files → Recover Drafts.
 workspace-close-save-detail = Your changes will be lost if you don’t save them.
 workspace-close-save = Save
 workspace-close-more-files = { $count ->
@@ -602,9 +614,15 @@ properties-copy-yaml = Copy as YAML code block
 properties-paste-yaml = Paste YAML code block
 properties-conversion-resets = Requires resetting the value
 
-workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
+workspace-reload-all-detail = { $count ->
+        [one] 1 open file has unsaved changes. Reloading will discard those changes.
+       *[other] { $count } open files have unsaved changes. Reloading will discard those changes.
+    }
 workspace-reload-all-discard = Discard Changes and Reload
-workspace-save-all-conflicts = Skipped { $count } files because they changed or are missing on disk. Review them before saving.
+workspace-save-all-conflicts = { $count ->
+        [one] Skipped 1 file because it changed or is missing on disk. Review it before saving.
+       *[other] Skipped { $count } files because they changed or are missing on disk. Review them before saving.
+    }
 
 workspace-picker-path-not-found = The file does not exist at that path
 
@@ -618,8 +636,14 @@ menu-copy-image-failed = Could not copy the image
 
 menu-copy-folder-prompt = Copy Folder Contents as Markdown
 workspace-prompt-no-files = This folder has no eligible text files
-workspace-prompt-copied = Copied { $count } text files
-workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
+workspace-prompt-copied = { $count ->
+        [one] Copied 1 text file
+       *[other] Copied { $count } text files
+    }
+workspace-prompt-copied-limited = { $count ->
+        [one] Copied 1 text file and reached the clipboard export limit
+       *[other] Copied { $count } text files and reached the clipboard export limit
+    }
 
 workspace-tree-modified-order = Modified Time (Newest First)
 workspace-new-tab = New tab
@@ -634,12 +658,27 @@ workspace-links-incomplete = Link scan incomplete. Some references may still nee
 workspace-base-incomplete = The table only shows notes that could be read.
 workspace-backlinks-incomplete = Backlink scan incomplete. Reference counts are unavailable.
 workspace-scan-limit = Only the first { $limit } notes were scanned.
-workspace-scan-large = { $count } notes exceeded the size limit, including { $path }.
-workspace-scan-cloud = { $count } notes need downloading, including { $path }.
-workspace-scan-decode = { $count } notes could not be decoded without loss, including { $path }.
-workspace-scan-permission = Access denied for { $count } entries, including { $path }.
+workspace-scan-large = { $count ->
+        [one] 1 note exceeded the size limit: { $path }.
+       *[other] { $count } notes exceeded the size limit, including { $path }.
+    }
+workspace-scan-cloud = { $count ->
+        [one] 1 note needs downloading: { $path }.
+       *[other] { $count } notes need downloading, including { $path }.
+    }
+workspace-scan-decode = { $count ->
+        [one] 1 note could not be decoded without loss: { $path }.
+       *[other] { $count } notes could not be decoded without loss, including { $path }.
+    }
+workspace-scan-permission = { $count ->
+        [one] Access denied for 1 entry: { $path }.
+       *[other] Access denied for { $count } entries, including { $path }.
+    }
 workspace-search-incomplete = Some folders or files could not be searched. Check permissions, file sizes and offline files, then search again.
-workspace-scan-read = { $count } entries could not be read, including { $path }.
+workspace-scan-read = { $count ->
+        [one] 1 entry could not be read: { $path }.
+       *[other] { $count } entries could not be read, including { $path }.
+    }
 workspace-local-history-move-failed = The item moved, but some version history could not be moved. Check the file before restoring a version. { $error }
 workspace-local-history-no-file = Save the document before viewing local version history
 workspace-local-history-restored = Restored local snapshot from { $time }
@@ -706,10 +745,10 @@ workspace-search-dialog-preview-open-tab = Open in Tab
 workspace-search-dialog-preview-start-writing = Start Writing
 workspace-search-dialog-preview-blank-title = Empty Note
 workspace-search-dialog-preview-blank-hint = This note has no content yet. Open it to start writing.
-workspace-search-dialog-preview-run-hint = Press Enter to run this command
-workspace-search-dialog-preview-setting-hint = Press Enter to jump to this setting
-workspace-search-dialog-preview-open-hint = Press Enter to open this item
-workspace-search-dialog-goto-hint = Press Enter to jump to this position in the current file
+workspace-search-dialog-preview-run-hint = { common-key-enter } Run command
+workspace-search-dialog-preview-setting-hint = { common-key-enter } Open setting
+workspace-search-dialog-preview-open-hint = { common-key-enter } Open
+workspace-search-dialog-goto-hint = { common-key-enter } Go to position
 workspace-search-dialog-no-results-hint = Try a shorter query or widen your filters and folder scope
 workspace-search-dialog-indexing = Indexing content…
 workspace-search-dialog-partial = Partial content index
@@ -723,7 +762,7 @@ workspace-search-dialog-copied-path = Copied path: { $path }
 workspace-search-dialog-footer-select = Select
 workspace-search-dialog-footer-open = Open
 workspace-search-dialog-footer-new-tab = New tab
-workspace-search-dialog-title-only = Titles only
+workspace-search-dialog-title-only = File names only
 workspace-search-dialog-add-filter = Filter
 workspace-search-dialog-scope-all-workspaces = All workspaces
 workspace-search-dialog-filter-type = File type
@@ -748,6 +787,8 @@ workspace-template-scan-failed = Could not read templates folder: { $error }
 workspace-template-read-failed = Could not read template: { $error }
 workspace-template-merge-failed = Could not merge the YAML properties. Check the note and template. Nothing was inserted.
 workspace-template-no-change = The template has no text or new properties to insert. The note is unchanged.
+workspace-paste-table-pending = The table is still updating. Nothing was pasted. Try again in a moment.
+workspace-paste-table-boundary = Pasting here would change the table. Try another position inside the cell.
 workspace-template-invalid-position = Place the cursor in the note body or a single table cell before inserting a template.
 workspace-template-create-failed = Could not create note from template: { $error }
 workspace-template-saved = Saved template to { $path }
@@ -808,3 +849,15 @@ sidebar-tools-add = Add property
 sidebar-tools-unsupported = View properties in source
 sidebar-tools-folder = Open a folder to get started
 sidebar-tools-loading = Reading notes…
+workspace-setup-next = Continue
+workspace-setup-back = Back
+workspace-setup-skip = Skip setup
+workspace-setup-sample = Morning walk
+workspace-setup-body = A heron stood still at the water’s edge.
+workspace-setup-where = Where would you like to start?
+workspace-setup-personal = Create a personal workspace
+workspace-setup-folder = Open an existing folder
+workspace-setup-write = Start with a blank document
+workspace-setup-create-error = Couldn’t create a personal workspace. Try another folder.
+workspace-setup-appearance-step = 1 / 2   Appearance and type
+workspace-setup-workspace-step = 2 / 2   Workspace

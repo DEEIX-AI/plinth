@@ -11,11 +11,10 @@ use crate::icons::Direction;
 use crate::ui::{self, HitMap, Node, Sizable, Widget};
 
 /// 一行的高度（逻辑像素）。
-pub(super) const ROW: f32 = 24.0;
+pub(super) const ROW: f32 = 25.0;
 /// 标题下面还有一行小字时，一行的高度（逻辑像素）。
 const ROW_TALL: f32 = 40.0;
 const WORKSPACE_ROW: f32 = 28.0;
-const WORKSPACE_INSET: f32 = 14.0;
 const WORKSPACE_PAD_X: f32 = 10.0;
 /// 分隔线那一行的高度（逻辑像素）。
 const SEPARATOR: f32 = 9.0;
@@ -30,11 +29,90 @@ const WIDTH: (f32, f32) = (160.0, 420.0);
 /// 菜单离窗口边缘至少留出的距离（逻辑像素）。
 pub(super) const MARGIN: f32 = 8.0;
 /// 行底色左右缩进的距离（逻辑像素）。
-pub(super) const ROW_INSET: f32 = 4.0;
+pub(super) const ROW_INSET: f32 = 5.0;
+/// 选择器面板（字体、主题）左侧统一的勾选列宽与文字起始偏移（逻辑像素）。
+const PICKER_LEAD_X: f32 = 26.0;
+/// 选择器与常规菜单中左侧勾选标记中心 X 偏移（相对行左缘，逻辑像素）。
+const CHECK_CENTER_X: f32 = 15.5;
+/// 选择器与常规菜单中左侧勾选标记尺寸（逻辑像素）。
+const CHECK_SIZE: f32 = 8.5;
 /// 选中底色上的文字颜色和次要文字颜色。
 pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
     let ink = p.popup_ui.controls.primary.normal.foreground;
     (ink, ink)
+}
+
+#[derive(Clone, Copy)]
+struct MenuRowColors {
+    bg: Option<Color>,
+    ink: Color,
+    secondary: Color,
+    check: Color,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuRowRole {
+    Normal,
+    Destructive,
+}
+
+#[derive(Clone, Copy)]
+struct MenuRowState {
+    enabled: bool,
+    hovered: bool,
+    role: MenuRowRole,
+}
+
+/// 遵循 macOS 菜单 HIG：悬停/聚焦行使用强调色（危险操作使用错误色）实心高亮并反白文字与勾选；
+/// 常态勾选与正文保持同色，避免蓝色勾选抢占焦点。
+fn menu_row_colors(p: &Palette, state: MenuRowState) -> MenuRowColors {
+    if !state.enabled {
+        return MenuRowColors {
+            bg: None,
+            ink: p.text_dim,
+            secondary: p.text_dim,
+            check: p.text_dim,
+        };
+    }
+    let destructive = state.role == MenuRowRole::Destructive;
+    if state.hovered {
+        if destructive {
+            let fg = plinth_theme::ColorPair::on(
+                p.error,
+                Color::hex(0).alpha(0.0),
+                Color::hex(0xFFFFFF),
+            )
+            .foreground;
+            MenuRowColors {
+                bg: Some(p.error),
+                ink: fg,
+                secondary: fg.alpha(0.86),
+                check: fg,
+            }
+        } else {
+            let fg = p.popup_ui.controls.primary.normal.foreground;
+            MenuRowColors {
+                bg: Some(p.accent),
+                ink: fg,
+                secondary: fg.alpha(0.84),
+                check: fg,
+            }
+        }
+    } else if destructive {
+        MenuRowColors {
+            bg: None,
+            ink: p.error,
+            secondary: p.text_muted,
+            check: p.error,
+        }
+    } else {
+        MenuRowColors {
+            bg: None,
+            ink: p.text,
+            secondary: p.text_muted,
+            check: p.text,
+        }
+    }
 }
 
 /// 绘制窗口内的菜单（打开着时），并把各级菜单的位置记回菜单。
@@ -47,8 +125,9 @@ pub(super) fn draw(
         app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::FolderMenu);
     let target = app.overlays.context_menu.as_ref().map(|m| &m.target);
     let lang_menu = matches!(target, Some(crate::app::MenuTarget::SettingsLanguage));
-    let row_base = WORKSPACE_ROW;
+    let row_base = if workspace { WORKSPACE_ROW } else { ROW };
     let window = app.layout.window;
+    let avail_h = (window.h - MARGIN * 2.0).max(64.0);
 
     if popup.picker_style {
         let mut pill = app.motion.popup_pill.get();
@@ -62,6 +141,7 @@ pub(super) fn draw(
     }
 
     let level_count = popup.levels.len();
+    let mut query_caret = None;
     for l in 0..level_count {
         let search = (l == 0)
             .then_some((
@@ -82,9 +162,12 @@ pub(super) fn draw(
         );
         let w = if l == 0 { w.max(popup.min_width) } else { w };
         let card_h = if l == 0 {
-            popup.max_height.map_or(content, |max| content.min(max))
+            popup
+                .max_height
+                .map_or(content, |max| content.min(max))
+                .min(avail_h)
         } else {
-            content
+            content.min(avail_h)
         };
         let rect = if l == 0 {
             let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
@@ -92,7 +175,7 @@ pub(super) fn draw(
             let sidebar_new =
                 app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::NewMenu);
             let anchor_y_offset = if popup.at_checked {
-                checked_offset(&popup.levels[0].rows).unwrap_or(0.0)
+                checked_offset(&popup.levels[0].rows, row_base).unwrap_or(0.0)
             } else if (sidebar_new && popup.at.1 > window.h * 0.5)
                 || (workspace && popup.at.1 > window.h * 0.5)
                 || (card_h > below_space && above_space > below_space)
@@ -165,11 +248,44 @@ pub(super) fn draw(
             },
         );
         level.hits = hits;
+        if l == 0
+            && matches!(popup.levels[0].rows.first(), Some(PopupRow::Query(_)))
+            && let Some(row_rect) = popup.levels[0].row_rects.first().copied()
+        {
+            let check_col = if workspace {
+                WORKSPACE_PAD_X
+            } else {
+                check_column(&popup.levels[0].rows)
+            };
+            let icons = if lang_menu {
+                0.0
+            } else {
+                icon_column(&popup.levels[0].rows)
+            };
+            let lead_w = check_col + icons;
+            let text_x = row_rect.x + lead_w;
+            let text_rect = Rect::new(
+                text_x,
+                row_rect.y,
+                (row_rect.right() - RIGHT_PAD - text_x).max(0.0),
+                ROW.min(row_rect.h - 1.0).max(0.0),
+            );
+            let placeholder = popup.search_placeholder.as_deref().unwrap_or("");
+            query_caret = super::fields::draw_bar_field_sized(
+                app,
+                frame,
+                text_rect,
+                &mut popup.query_field,
+                placeholder,
+                app.window.focused,
+                app.fonts.ui,
+            );
+        }
     }
-    None
+    query_caret
 }
 
-/// 带固定搜索框的无动画下拉面板：遵循当前主题配色、无框搜索栏、单一高亮。
+/// 顶部带 macOS Spotlight / `NSSearchField` 风格搜索栏的下拉面板（字体、主题选择器）。
 fn draw_picker(
     app: &App,
     frame: &mut Frame<'_>,
@@ -178,10 +294,9 @@ fn draw_picker(
 ) -> (HitMap<PopupHit>, Option<Rect>) {
     const HEADER_H: f32 = 34.0;
     const GROUP_H: f32 = 22.0;
-    const ROW_H: f32 = 28.0;
+    const ROW_H: f32 = 26.0;
     const LIST_PAD_Y: f32 = 4.0;
-    const ROW_PAD_X: f32 = 4.0;
-    const TEXT_X: f32 = 10.0;
+    const ROW_PAD_X: f32 = ROW_INSET;
     const SEP_H: f32 = 9.0;
     const FOOTER_H: f32 = 32.0;
 
@@ -202,28 +317,25 @@ fn draw_picker(
     let mut rows_h = 0.0_f32;
     let mut row_heights = Vec::with_capacity(level.rows.len());
     let mut w = if font_picker {
-        popup.min_width.max(228.0).clamp(WIDTH.0, 276.0)
+        popup.min_width.max(248.0)
     } else {
-        popup.min_width.max(168.0)
+        popup.min_width.max(180.0)
     };
     for (i, row) in level.rows.iter().enumerate() {
         match row {
             PopupRow::Query(q) if i == 0 => {
                 row_heights.push(HEADER_H);
-                if !font_picker {
-                    let text = if q.is_empty() && preedit.is_empty() {
-                        placeholder
-                    } else {
-                        q.as_str()
-                    };
-                    let pre_w = if preedit.is_empty() {
-                        0.0
-                    } else {
-                        frame.measure(FontKind::Ui, size, preedit)
-                    };
-                    w = w
-                        .max(TEXT_X * 2.0 + frame.measure(FontKind::Ui, size, text) + pre_w + 22.0);
-                }
+                let text = if q.is_empty() && preedit.is_empty() {
+                    placeholder
+                } else {
+                    q.as_str()
+                };
+                let pre_w = if preedit.is_empty() {
+                    0.0
+                } else {
+                    frame.measure(FontKind::Ui, size, preedit)
+                };
+                w = w.max(PICKER_LEAD_X + frame.measure(FontKind::Ui, size, text) + pre_w + 28.0);
             }
             PopupRow::Heading(_) => {
                 row_heights.push(GROUP_H);
@@ -236,14 +348,29 @@ fn draw_picker(
             PopupRow::Item { label, .. } => {
                 row_heights.push(ROW_H);
                 rows_h += ROW_H;
-                if !font_picker {
+                if font_picker {
+                    let detail_w = label
+                        .detail
+                        .as_deref()
+                        .filter(|d| !d.is_empty() && *d != label.title)
+                        .map_or(0.0, |d| frame.measure(FontKind::Ui, small, d) + 12.0);
+                    w = w.max(
+                        PICKER_LEAD_X
+                            + frame.measure(FontKind::Ui, size, &label.title)
+                            + detail_w
+                            + 20.0,
+                    );
+                } else {
                     let tail = if theme_delete_hit(app, row).is_some() {
                         26.0
                     } else {
                         0.0
                     };
                     w = w.max(
-                        TEXT_X * 2.0 + frame.measure(FontKind::Ui, size, &label.title) + tail + 8.0,
+                        PICKER_LEAD_X
+                            + frame.measure(FontKind::Ui, size, &label.title)
+                            + tail
+                            + 16.0,
                     );
                 }
             }
@@ -253,12 +380,14 @@ fn draw_picker(
             }
         }
     }
-    if !font_picker {
-        if let Some(footer) = footer_label.as_deref() {
-            w = w.max(TEXT_X * 2.0 + frame.measure(FontKind::Ui, small, footer) + 8.0);
-        }
-        w = w.clamp(168.0, 236.0);
+    if let Some(footer) = footer_label.as_deref() {
+        w = w.max(PICKER_LEAD_X + frame.measure(FontKind::Ui, small, footer) + 26.0);
     }
+    w = if font_picker {
+        w.clamp(popup.min_width.clamp(248.0, 320.0), 320.0)
+    } else {
+        w.clamp(180.0, 260.0)
+    };
 
     let items_h = LIST_PAD_Y * 2.0 + rows_h;
     let footer_h = if footer_label.is_some() {
@@ -266,14 +395,28 @@ fn draw_picker(
     } else {
         0.0
     };
+    let avail_h = (window.h - MARGIN * 2.0).max(96.0);
     let total_h = HEADER_H + items_h + footer_h;
-    let card_h = popup.max_height.map_or(total_h, |max| total_h.min(max));
+    let card_h = popup
+        .max_height
+        .map_or(total_h, |max| total_h.min(max))
+        .min(avail_h);
     let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
     let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
-    let anchor_y_offset = if card_h > below_space && above_space > below_space {
-        card_h
-    } else {
-        0.0
+    let trigger_h = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .and_then(|m| App::menu_setting_anchor(&m.target))
+        .and_then(|s| app.settings_layout().row(s).map(|r| r.control.h))
+        .unwrap_or(0.0);
+    if popup.flipped_above_trigger_h.is_none() && card_h > below_space && above_space > below_space
+    {
+        popup.flipped_above_trigger_h = Some(trigger_h);
+    }
+    let anchor_y_offset = match popup.flipped_above_trigger_h {
+        Some(th) => card_h + th + 8.0,
+        None => 0.0,
     };
     let rect = crate::ui::place_at_point(
         window,
@@ -291,19 +434,20 @@ fn draw_picker(
     let list_clip = Rect::new(rect.x, list_y, rect.w, (list_bottom - list_y).max(0.0));
     let max_scroll = (items_h - list_clip.h).max(0.0);
 
-    let Some(level) = popup.levels.get_mut(0) else {
-        return (HitMap::default(), None);
+    let reveal_initial_hover = popup.reveal_initial_hover;
+    popup.reveal_initial_hover = false;
+    let level = match popup.levels.get_mut(0) {
+        Some(level) => level,
+        None => return (HitMap::default(), None),
     };
-    if popup.reveal_initial_hover {
-        popup.reveal_initial_hover = false;
-        if let Some(target_idx) = level.hover.filter(|&i| i > 0) {
-            let mut offset = LIST_PAD_Y;
-            for &h in row_heights.iter().take(target_idx).skip(1) {
-                offset += h;
-            }
-            let target_h = row_heights.get(target_idx).copied().unwrap_or(ROW_H);
-            level.scroll = (offset + target_h * 0.5 - list_clip.h * 0.5).clamp(0.0, max_scroll);
+    let query_field = &mut popup.query_field;
+    if reveal_initial_hover && let Some(target_idx) = level.hover.filter(|&i| i > 0) {
+        let mut offset = LIST_PAD_Y;
+        for &h in row_heights.iter().take(target_idx).skip(1) {
+            offset += h;
         }
+        let target_h = row_heights.get(target_idx).copied().unwrap_or(ROW_H);
+        level.scroll = (offset + target_h * 0.5 - list_clip.h * 0.5).clamp(0.0, max_scroll);
     }
     level.rect = rect;
     level.content = items_h;
@@ -326,93 +470,20 @@ fn draw_picker(
         .collect();
 
     let p = &app.palette;
-    let highlight_bg = p.popup_ui.controls.ghost.hover.background;
     let mut hits = HitMap::default();
-    draw_card(frame, p, rect, RADIUS_POPUP, p.popup_bg);
+    let card_radius = p.nested_radius(p.popup_ui.row_radius, ROW_PAD_X);
+    draw_card(frame, p, rect, card_radius, p.popup_bg);
 
-    // 顶部无框搜索栏（无内框、无放大镜，仅文字与光标）。
-    let query = match level.rows.first() {
-        Some(PopupRow::Query(q)) => q.as_str(),
-        _ => "",
-    };
-    let clear_rect = (!query.is_empty()).then(|| {
-        Rect::new(
-            search_rect.right() - 24.0,
-            search_rect.y + (search_rect.h - 18.0) * 0.5,
-            18.0,
-            18.0,
-        )
-    });
-    if let Some(clear) = clear_rect {
-        let hovered = level.hovered_hit == Some(PopupHit::ClearSearch);
-        if hovered {
-            frame.rect_clipped(
-                clear,
-                p.tint_neutral(TintTier::Soft),
-                p.selection_radius,
-                rect,
-            );
-        }
-        let icon_color = if hovered { p.text } else { p.text_muted };
-        icons::close(frame, center(clear), 7.0, icon_color, rect);
-        hits.push(clear, PopupHit::ClearSearch);
-    }
-
-    let search_text_x = search_rect.x + TEXT_X;
-    let search_right = clear_rect.map_or(search_rect.right() - TEXT_X, |r| r.x - 4.0);
-    let search_clip = Rect::new(
-        search_text_x,
-        search_rect.y,
-        (search_right - search_text_x).max(0.0),
-        search_rect.h,
+    let caret_rect = draw_picker_search_header(
+        app,
+        frame,
+        (rect, search_rect),
+        level,
+        query_field,
+        (placeholder, size),
+        &mut hits,
     );
-    let caret_x = if query.is_empty() && preedit.is_empty() {
-        ui_text(
-            frame,
-            app,
-            search_text_x,
-            search_rect,
-            placeholder,
-            p.text_dim,
-            search_clip,
-        );
-        search_text_x
-    } else {
-        let end = ui_text(
-            frame,
-            app,
-            search_text_x,
-            search_rect,
-            query,
-            p.text,
-            search_clip,
-        );
-        if preedit.is_empty() {
-            end
-        } else {
-            ui_text(
-                frame,
-                app,
-                end,
-                search_rect,
-                preedit,
-                p.text_muted,
-                search_clip,
-            )
-        }
-    };
-    let caret_h = (size + 2.0).min(search_rect.h - 12.0).max(12.0);
-    let caret_rect = Rect::new(
-        caret_x.min(search_right),
-        search_rect.y + (search_rect.h - caret_h) / 2.0,
-        1.5,
-        caret_h,
-    );
-    if app.window.focused && (app.blink.visible || !preedit.is_empty()) {
-        frame.rect_clipped(caret_rect, p.accent, 0.75, search_rect);
-    }
 
-    let p = &app.palette;
     frame.rect_clipped(
         Rect::new(rect.x, (list_y - 1.0).round(), rect.w, 1.0),
         p.separator,
@@ -420,7 +491,7 @@ fn draw_picker(
         rect,
     );
 
-    // 列表区域（仅绘制可见行，字体选择器零 measure_family，单一中性高亮）。
+    // 列表区域（仅绘制可见行，字体选择器零 measure_family，统一左侧勾选列与强调色高亮）。
     let row_right_inset = ROW_PAD_X + if max_scroll > 0.0 { 4.0 } else { 0.0 };
     let list_ctx = PickerListCtx {
         rect,
@@ -431,11 +502,10 @@ fn draw_picker(
         row_right_inset,
         font_picker,
         installed_fonts: installed_fonts.as_deref(),
-        highlight_bg,
     };
     draw_picker_rows(app, frame, level, &list_ctx, &mut hits);
 
-    // 底部极简无框操作行（例如「字体库与降级链…」）。
+    // 底部操作行（例如「高级设置…」），右侧附 `›` 指示跳转二级设置页。
     if let Some(footer_text) = footer_label.as_deref() {
         let hovered = level.hovered_hit == Some(PopupHit::FooterAction);
         draw_picker_footer(
@@ -446,12 +516,8 @@ fn draw_picker(
             PickerFooterStyle {
                 height: FOOTER_H,
                 row_pad_x: ROW_PAD_X,
-                text_x: TEXT_X,
-                radius: app
-                    .palette
-                    .selection_radius
-                    .min(app.palette.popup_ui.row_radius),
-                highlight_bg,
+                text_x: PICKER_LEAD_X,
+                radius: p.popup_ui.row_radius,
                 hovered,
             },
             &mut hits,
@@ -459,6 +525,74 @@ fn draw_picker(
     }
 
     (hits, Some(caret_rect))
+}
+
+/// 绘制 Picker 顶部 macOS Spotlight / `NSSearchField` 风格搜索栏（前置放大镜、实心小圆叉清除按钮）。
+fn draw_picker_search_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (rect, search_rect): (Rect, Rect),
+    level: &PopupLevel,
+    query_field: &mut TextField,
+    (placeholder, size): (&str, f32),
+    hits: &mut HitMap<PopupHit>,
+) -> Rect {
+    let p = &app.palette;
+    icons::search(
+        frame,
+        (search_rect.x + 15.0, center(search_rect).1),
+        0.78,
+        p.text_muted,
+        rect,
+    );
+    let clear_rect = (!query_field.text().is_empty()).then(|| {
+        Rect::new(
+            search_rect.right() - 26.0,
+            search_rect.y + (search_rect.h - 20.0) * 0.5,
+            20.0,
+            20.0,
+        )
+    });
+    if let Some(clear) = clear_rect {
+        let hovered = level.hovered_hit == Some(PopupHit::ClearSearch);
+        let disc = Rect::new(clear.x + 3.0, clear.y + 3.0, 14.0, 14.0);
+        frame.rect_clipped(
+            disc,
+            p.text_muted.alpha(if hovered { 0.34 } else { 0.20 }),
+            7.0,
+            rect,
+        );
+        let icon_color = if hovered { p.text } else { p.popup_bg };
+        icons::close(frame, center(disc), 6.0, icon_color, rect);
+        hits.push(clear, PopupHit::ClearSearch);
+    }
+
+    let search_text_x = search_rect.x + PICKER_LEAD_X;
+    let search_right = clear_rect.map_or(search_rect.right() - 10.0, |r| r.x - 4.0);
+    let search_clip = Rect::new(
+        search_text_x,
+        search_rect.y,
+        (search_right - search_text_x).max(0.0),
+        search_rect.h,
+    );
+    let caret = super::fields::draw_bar_field_sized(
+        app,
+        frame,
+        search_clip,
+        query_field,
+        placeholder,
+        app.window.focused,
+        size,
+    );
+    caret.unwrap_or_else(|| {
+        let caret_h = (size + 2.0).min(search_rect.h - 12.0).max(12.0);
+        Rect::new(
+            search_text_x,
+            search_rect.y + (search_rect.h - caret_h) / 2.0,
+            1.5,
+            caret_h,
+        )
+    })
 }
 
 struct PickerListCtx<'a> {
@@ -470,7 +604,6 @@ struct PickerListCtx<'a> {
     row_right_inset: f32,
     font_picker: bool,
     installed_fonts: Option<&'a [plinth_render::FontFamily]>,
-    highlight_bg: Color,
 }
 
 fn draw_picker_rows(
@@ -480,14 +613,15 @@ fn draw_picker_rows(
     ctx: &PickerListCtx<'_>,
     hits: &mut HitMap<PopupHit>,
 ) {
-    const ROW_PAD_X: f32 = 4.0;
-    const TEXT_X: f32 = 10.0;
+    const ROW_PAD_X: f32 = ROW_INSET;
     let p = &app.palette;
-    let row_radius = p.selection_radius.min(p.popup_ui.row_radius);
+    let row_radius = p.popup_ui.row_radius;
     let list_clip = ctx.list_clip;
     let size = ctx.size;
     let small = ctx.small;
     let text_metrics = frame.metrics(FontKind::Ui, size);
+    let heading_color =
+        plinth_theme::ColorPair::on(p.popup_bg, Color::hex(0).alpha(0.0), p.text_muted).foreground;
     let visible_deletes: Vec<(usize, PopupHit)> = if ctx.font_picker {
         Vec::new()
     } else {
@@ -510,22 +644,28 @@ fn draw_picker_rows(
             }
             match &level.rows[i] {
                 PopupRow::Heading(label) => {
-                    let text_x = row_rect.x + TEXT_X;
-                    let room = (row_rect.w - TEXT_X * 2.0).max(0.0);
+                    let text_x = row_rect.x + PICKER_LEAD_X;
+                    let room = (row_rect.w - PICKER_LEAD_X - 12.0).max(0.0);
                     let clip = Rect::new(text_x, row_rect.y, room, row_rect.h).intersect(list_clip);
-                    let shown = ellipsize(frame, label, small, room);
+                    let shown = truncate_end(frame, label, small, room);
                     let shifted = Rect::new(
                         row_rect.x,
                         row_rect.y + 3.0,
                         row_rect.w,
                         (row_rect.h - 3.0).max(0.0),
                     );
-                    ui_text_small(frame, app, text_x, shifted, &shown, p.text_dim, clip);
+                    ui_text_small(frame, app, text_x, shifted, &shown, heading_color, clip);
                 }
                 PopupRow::Separator => {
                     let line_y = (row_rect.y + row_rect.h * 0.5).round();
+                    let pad = ROW_PAD_X + 7.0;
                     frame.rect_clipped(
-                        Rect::new(row_rect.x + 8.0, line_y, (row_rect.w - 16.0).max(0.0), 1.0),
+                        Rect::new(
+                            row_rect.x + pad,
+                            line_y,
+                            (row_rect.w - pad * 2.0).max(0.0),
+                            1.0,
+                        ),
                         p.separator,
                         0.0,
                         list_clip,
@@ -536,6 +676,7 @@ fn draw_picker_rows(
                     enabled,
                     checked,
                     preview_font,
+                    destructive,
                     ..
                 } => {
                     let pill = Rect::new(
@@ -545,11 +686,31 @@ fn draw_picker_rows(
                         (row_rect.h - 2.0).max(0.0),
                     );
                     let hovered = level.hover == Some(i);
-                    if hovered {
-                        frame.rect_clipped(pill, ctx.highlight_bg, row_radius, list_clip);
+                    let colors = menu_row_colors(
+                        p,
+                        MenuRowState {
+                            enabled: *enabled,
+                            hovered,
+                            role: if *destructive {
+                                MenuRowRole::Destructive
+                            } else {
+                                MenuRowRole::Normal
+                            },
+                        },
+                    );
+                    if let Some(bg) = colors.bg {
+                        frame.rect_clipped(pill, bg, row_radius, list_clip);
+                    }
+                    if *checked {
+                        icons::check(
+                            frame,
+                            (row_rect.x + CHECK_CENTER_X, center(row_rect).1),
+                            CHECK_SIZE,
+                            colors.check,
+                            list_clip,
+                        );
                     }
 
-                    let color = if *enabled { p.text } else { p.text_dim };
                     let mut right_edge = pill.right() - 8.0;
 
                     if let Some(&(_, hit)) = visible_deletes.iter().find(|(idx, _)| *idx == i) {
@@ -560,17 +721,15 @@ fn draw_picker_rows(
                             22.0,
                         );
                         let hot = level.hovered_hit == Some(hit);
-                        let icon_color = if hot {
-                            p.text
-                        } else if hovered {
-                            p.text_muted
+                        let icon_color = if hot || hovered {
+                            colors.ink
                         } else {
-                            p.text_muted.alpha(0.45)
+                            p.text_muted.alpha(0.55)
                         };
                         if hot {
                             frame.rect_clipped(
                                 slot.inset(1.0, 1.0),
-                                p.text.alpha(0.10),
+                                colors.ink.alpha(0.18),
                                 4.0,
                                 list_clip,
                             );
@@ -578,40 +737,30 @@ fn draw_picker_rows(
                         icons::trash(frame, center(slot), icon_color, list_clip);
                         hits.push(slot, hit);
                         right_edge = slot.x - 4.0;
-                    } else if ctx.font_picker {
-                        if *checked {
-                            let mark = Rect::new(
-                                right_edge - 14.0,
-                                row_rect.y + (row_rect.h - 14.0) * 0.5,
-                                14.0,
-                                14.0,
-                            );
-                            icons::check(frame, center(mark), 10.0, p.accent, list_clip);
-                            right_edge = mark.x - 6.0;
-                        }
-                        if let Some(detail) = label
+                    } else if ctx.font_picker
+                        && let Some(detail) = label
                             .detail
                             .as_deref()
                             .filter(|d| !d.is_empty() && *d != label.title)
-                        {
-                            let detail_max = 84.0_f32.min((row_rect.w * 0.34).max(32.0));
-                            let detail_shown = truncate_end(frame, detail, small, detail_max);
-                            let detail_w = frame.measure(FontKind::Ui, small, &detail_shown);
-                            let detail_x = (right_edge - detail_w).max(row_rect.x + TEXT_X + 72.0);
-                            ui_text_small(
-                                frame,
-                                app,
-                                detail_x,
-                                row_rect,
-                                &detail_shown,
-                                p.text_dim,
-                                list_clip,
-                            );
-                            right_edge = detail_x - 8.0;
-                        }
+                    {
+                        let detail_max = 88.0_f32.min((row_rect.w * 0.34).max(32.0));
+                        let detail_shown = truncate_end(frame, detail, small, detail_max);
+                        let detail_w = frame.measure(FontKind::Ui, small, &detail_shown);
+                        let detail_x =
+                            (right_edge - detail_w).max(row_rect.x + PICKER_LEAD_X + 72.0);
+                        ui_text_small(
+                            frame,
+                            app,
+                            detail_x,
+                            row_rect,
+                            &detail_shown,
+                            colors.secondary,
+                            list_clip,
+                        );
+                        right_edge = detail_x - 8.0;
                     }
 
-                    let title_x = row_rect.x + TEXT_X;
+                    let title_x = row_rect.x + PICKER_LEAD_X;
                     let room = (right_edge - title_x).max(0.0);
                     let text_clip =
                         Rect::new(title_x, row_rect.y, room, row_rect.h).intersect(list_clip);
@@ -621,6 +770,7 @@ fn draw_picker_rows(
                         .flatten()
                         .and_then(|idx| ctx.installed_fonts.and_then(|list| list.get(idx)))
                     {
+                        let shown = truncate_end(frame, &label.title, size, room);
                         let baseline =
                             baseline_in(row_rect, text_metrics.ascent, text_metrics.descent);
                         frame.text_family(
@@ -628,13 +778,13 @@ fn draw_picker_rows(
                             size,
                             title_x,
                             baseline,
-                            &label.title,
-                            color,
+                            &shown,
+                            colors.ink,
                             text_clip,
                         );
                     } else {
-                        let shown = ellipsize(frame, &label.title, size, room);
-                        ui_text(frame, app, title_x, row_rect, &shown, color, text_clip);
+                        let shown = truncate_end(frame, &label.title, size, room);
+                        ui_text(frame, app, title_x, row_rect, &shown, colors.ink, text_clip);
                     }
                 }
                 PopupRow::MoreToggle {
@@ -647,15 +797,23 @@ fn draw_picker_rows(
                         (row_rect.h - 2.0).max(0.0),
                     );
                     let hovered = level.hover == Some(i);
-                    if hovered {
-                        frame.rect_clipped(pill, ctx.highlight_bg, row_radius, list_clip);
+                    let colors = menu_row_colors(
+                        p,
+                        MenuRowState {
+                            enabled: true,
+                            hovered,
+                            role: MenuRowRole::Normal,
+                        },
+                    );
+                    if let Some(bg) = colors.bg {
+                        frame.rect_clipped(pill, bg, row_radius, list_clip);
                     }
-                    let color = if hovered { p.text } else { p.text_muted };
-                    let text_x = row_rect.x + TEXT_X;
+                    let color = if hovered { colors.ink } else { p.text_muted };
+                    let text_x = row_rect.x + PICKER_LEAD_X;
                     let room = (pill.right() - 26.0 - text_x).max(0.0);
                     let text_clip =
                         Rect::new(text_x, row_rect.y, room, row_rect.h).intersect(list_clip);
-                    let shown = ellipsize(frame, label, small, room);
+                    let shown = truncate_end(frame, label, small, room);
                     ui_text_small(frame, app, text_x, row_rect, &shown, color, text_clip);
                     let chevron = Rect::new(
                         pill.right() - 20.0,
@@ -666,7 +824,7 @@ fn draw_picker_rows(
                     icons::chevron(
                         frame,
                         center(chevron),
-                        8.0,
+                        7.0,
                         if *expanded {
                             Direction::Up
                         } else {
@@ -694,7 +852,6 @@ struct PickerFooterStyle {
     row_pad_x: f32,
     text_x: f32,
     radius: f32,
-    highlight_bg: Color,
     hovered: bool,
 }
 
@@ -720,18 +877,45 @@ fn draw_picker_footer(
         (rect.w - style.row_pad_x * 2.0).max(0.0),
         style.height - 6.0,
     );
-    if style.hovered {
-        frame.rect_clipped(footer_rect, style.highlight_bg, style.radius, rect);
+    let colors = menu_row_colors(
+        p,
+        MenuRowState {
+            enabled: true,
+            hovered: style.hovered,
+            role: MenuRowRole::Normal,
+        },
+    );
+    if let Some(bg) = colors.bg {
+        frame.rect_clipped(footer_rect, bg, style.radius, rect);
     }
-    let label_color = if style.hovered { p.text } else { p.text_muted };
+    let label_color = if style.hovered {
+        colors.ink
+    } else {
+        p.text_muted
+    };
+    let room = (footer_rect.right() - 20.0 - (rect.x + style.text_x)).max(0.0);
+    let clip = Rect::new(rect.x + style.text_x, footer_rect.y, room, footer_rect.h);
+    let shown = truncate_end(frame, footer_text, app.fonts.ui_small, room);
     ui_text_small(
         frame,
         app,
         rect.x + style.text_x,
         footer_rect,
-        footer_text,
+        &shown,
         label_color,
-        footer_rect,
+        clip,
+    );
+    icons::chevron(
+        frame,
+        (footer_rect.right() - 10.0, center(footer_rect).1),
+        6.0,
+        Direction::Right,
+        if style.hovered {
+            colors.ink
+        } else {
+            p.text_dim
+        },
+        rect,
     );
     hits.push(footer_rect, PopupHit::FooterAction);
 }
@@ -916,7 +1100,7 @@ fn check_column(rows: &[PopupRow]) -> f32 {
                 | PopupRow::Entry { checked: true, .. }
         )
     });
-    if any { CHECK_COLUMN } else { 10.0 }
+    if any { CHECK_COLUMN } else { 12.0 }
 }
 
 /// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。
@@ -945,16 +1129,16 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
 }
 
 /// 打勾的那一行的中线离菜单顶边的距离；没有打勾的行时为 `None`。
-fn checked_offset(rows: &[PopupRow]) -> Option<f32> {
+fn checked_offset(rows: &[PopupRow], row_base: f32) -> Option<f32> {
     let mut top = POPUP_PAD;
     for row in rows {
         if matches!(
             row,
             PopupRow::Item { checked: true, .. } | PopupRow::Entry { checked: true, .. }
         ) {
-            return Some(top + row_height(row, WORKSPACE_ROW) / 2.0);
+            return Some(top + row_height(row, row_base) / 2.0);
         }
-        top += row_height(row, WORKSPACE_ROW);
+        top += row_height(row, row_base);
     }
     None
 }
@@ -1069,21 +1253,20 @@ fn draw_level(
                 };
 
                 let hovered = level.hover == Some(i);
-                let (ink, dim) = if hovered && enabled {
-                    let ink = if destructive {
-                        p.error
-                    } else {
-                        p.popup_ui.controls.ghost.hover.foreground
-                    };
-                    (ink, p.text_muted)
-                } else if enabled && destructive {
-                    (p.error, p.text_muted)
-                } else if enabled {
-                    (p.text, p.text_muted)
-                } else {
-                    (p.text_dim, p.text_dim)
-                };
-                let title_h = WORKSPACE_ROW;
+                let colors = menu_row_colors(
+                    p,
+                    MenuRowState {
+                        enabled,
+                        hovered,
+                        role: if destructive {
+                            MenuRowRole::Destructive
+                        } else {
+                            MenuRowRole::Normal
+                        },
+                    },
+                );
+                let (ink, dim, check_color) = (colors.ink, colors.secondary, colors.check);
+                let title_h = if workspace { WORKSPACE_ROW } else { ROW };
                 let tail_download = lang_menu
                     && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
                 let leading_icon = if tail_download { None } else { icon };
@@ -1111,13 +1294,9 @@ fn draw_level(
                 } else if workspace_pinned {
                     room -= 18.0;
                 }
-                let shown_title = if workspace {
-                    truncate_end(frame, title, size, room.max(0.0)).into_owned()
-                } else {
-                    ellipsize(frame, title, size, room.max(0.0)).into_owned()
-                };
+                let shown_title = truncate_end(frame, title, size, room.max(0.0)).into_owned();
                 let shown_subtitle =
-                    subtitle.map(|sub| ellipsize(frame, sub, small, room.max(0.0)).into_owned());
+                    subtitle.map(|sub| truncate_end(frame, sub, small, room.max(0.0)).into_owned());
 
                 let band_title_h = (title_h - 2.0).max(0.0);
                 let lead_slot = build_level_lead_slot(
@@ -1134,6 +1313,7 @@ fn draw_level(
                         enabled,
                         destructive,
                         ink,
+                        check_color,
                         leading_icon,
                     },
                 );
@@ -1161,8 +1341,8 @@ fn draw_level(
                     .rounded(p.popup_ui.row_radius)
                     .child(lead_slot)
                     .child(text_col);
-                if hovered && enabled {
-                    band = band.bg(p.popup_ui.controls.ghost.hover.background);
+                if let Some(bg) = colors.bg {
+                    band = band.bg(bg);
                 } else if workspace_check {
                     band = band.bg(p.text.alpha(0.045));
                 }
@@ -1176,11 +1356,7 @@ fn draw_level(
                     );
                 }
                 if submenu {
-                    let chev_color = if hovered && enabled {
-                        p.text_muted
-                    } else {
-                        p.text_dim
-                    };
+                    let chev_color = if hovered && enabled { ink } else { p.text_dim };
                     band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
                         let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
                         let cy = icon_center_y(app, row_ref, size);
@@ -1211,6 +1387,7 @@ fn draw_level(
                         size,
                         ink,
                         dim,
+                        check_color,
                     },
                 );
 
@@ -1287,7 +1464,7 @@ fn build_special_level_row<'a>(
                 .w_full()
                 .h(spec.row_h)
                 .flex_shrink(0.0)
-                .pl(WORKSPACE_INSET)
+                .pl(spec.lead_w.max(12.0))
                 .items_center()
                 .child(
                     ui::text(label.as_str())
@@ -1306,7 +1483,7 @@ fn build_special_level_row<'a>(
                 .w_full()
                 .h(spec.row_h)
                 .flex_shrink(0.0)
-                .px(ROW_INSET + 6.0)
+                .px(ROW_INSET + 7.0)
                 .justify_center()
                 .child(ui::divider(p.separator)),
         ),
@@ -1529,13 +1706,12 @@ fn resolve_level_item<'a>(row: &'a PopupRow, workspace: bool) -> LevelRowParts<'
 
 fn build_level_query_row<'a>(
     app: &'a App,
-    query: &'a str,
-    search: Option<(&'a str, &'a str)>,
+    _query: &'a str,
+    _search: Option<(&'a str, &'a str)>,
     (lead_w, row_h, size): (f32, f32, f32),
 ) -> Node<'a, PopupHit> {
     let p = &app.palette;
-    let (placeholder, preedit) = search.unwrap_or(("", ""));
-    // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
+    // 键入的文字：搜索图标放在打勾的一列，输入框由 draw_bar_field_sized 覆盖绘制，下面一条分隔线。
     let search_slot = ui::custom(
         (lead_w, ROW.min(row_h - 1.0).max(0.0)),
         move |frame, slot, clip| {
@@ -1543,34 +1719,11 @@ fn build_level_query_row<'a>(
             icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
         },
     );
-    let mut input_row = ui::hstack()
+    let input_row = ui::hstack()
         .w_full()
         .flex_1()
         .items_center()
         .child(search_slot);
-    if query.is_empty() && preedit.is_empty() {
-        input_row = input_row.child(
-            ui::text(placeholder)
-                .text_size(size)
-                .color(p.text_muted)
-                .flex_shrink(0.0),
-        );
-    } else {
-        input_row = input_row.child(
-            ui::text(query)
-                .text_size(size)
-                .color(p.text)
-                .flex_shrink(0.0),
-        );
-        if !preedit.is_empty() {
-            input_row = input_row.child(
-                ui::text(preedit)
-                    .text_size(size)
-                    .color(p.text_muted)
-                    .flex_shrink(0.0),
-            );
-        }
-    }
     ui::vstack()
         .w_full()
         .h(row_h)
@@ -1598,6 +1751,7 @@ struct LevelLeadSpec {
     enabled: bool,
     destructive: bool,
     ink: Color,
+    check_color: Color,
     leading_icon: Option<MenuIcon>,
 }
 
@@ -1610,7 +1764,13 @@ fn build_level_lead_slot<'a>(app: &'a App, spec: LevelLeadSpec) -> Node<'a, Popu
             let row_ref = Rect::new(slot.x - ROW_INSET, slot.y - 1.0, slot.w, spec.title_h);
             let cy = icon_center_y(app, row_ref, spec.size);
             if spec.left_check {
-                icons::check(frame, (row_ref.x + 13.0, cy), 9.0, p.accent, clip);
+                icons::check(
+                    frame,
+                    (row_ref.x + CHECK_CENTER_X, cy),
+                    CHECK_SIZE,
+                    spec.check_color,
+                    clip,
+                );
             }
             if let Some(icon) = spec.leading_icon {
                 let (w, h) = icon.size();
@@ -1670,6 +1830,7 @@ struct LevelTrailingSpec<'a> {
     size: f32,
     ink: Color,
     dim: Color,
+    check_color: Color,
 }
 
 struct LevelTextColSpec<'a> {
@@ -1713,9 +1874,9 @@ fn build_level_text_col<'a>(
     } else if let Some(detail) = spec.detail {
         let left_w = (spec.detail_col + DETAIL_GAP).min(spec.room.max(0.0));
         let title_text =
-            ellipsize(frame, spec.title, spec.size, (left_w - DETAIL_GAP).max(0.0)).into_owned();
+            truncate_end(frame, spec.title, spec.size, (left_w - DETAIL_GAP).max(0.0)).into_owned();
         let detail_text =
-            ellipsize(frame, detail, spec.size, (spec.room - left_w).max(0.0)).into_owned();
+            truncate_end(frame, detail, spec.size, (spec.room - left_w).max(0.0)).into_owned();
         ui::hstack()
             .flex_1()
             .h_full()
@@ -1837,7 +1998,13 @@ fn append_level_trailing<'a>(
             move |frame, slot, clip| {
                 let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
                 let cy = icon_center_y(app, row_ref, spec.size);
-                icons::check(frame, (slot.right() - 8.0, cy), 9.5, p.accent, clip);
+                icons::check(
+                    frame,
+                    (slot.right() - 8.0, cy),
+                    CHECK_SIZE,
+                    spec.check_color,
+                    clip,
+                );
             },
         ));
     } else if spec.workspace_pinned {

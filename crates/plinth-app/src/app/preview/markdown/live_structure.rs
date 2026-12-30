@@ -49,7 +49,7 @@ impl App {
         let mut leaf = self.live_source()?.leaf_at(caret)?;
         if let Some(marker) = self.pending_task()
             && marker.contains(&caret)
-            && leaf.prose
+            && leaf.kind.is_prose()
             && leaf.leaf.start == *marker.end()
         {
             leaf.leaf.start = *marker.start();

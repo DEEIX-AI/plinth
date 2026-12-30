@@ -1468,3 +1468,502 @@ fn desktop_interaction_primitives_regression() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn native_menus_setting_routes_popups_and_keeps_search_pickers_custom() {
+    use crate::app::PopupRow;
+    use crate::layout::{QuickFont, Setting, SettingsPage};
+
+    let mut app = blank_app(false);
+    assert_eq!(app.native_menus_enabled(), cfg!(target_os = "macos"));
+    assert!(App::menu_uses_custom_popover(&MenuTarget::AppMenu));
+    assert!(!App::menu_uses_custom_popover(&MenuTarget::LightTheme));
+    assert!(!App::menu_uses_custom_popover(&MenuTarget::DarkTheme));
+    assert!(App::menu_uses_custom_popover(&MenuTarget::Font(
+        Setting::QuickFont(QuickFont::BodyLatin)
+    )));
+    assert!(App::menu_uses_custom_popover(
+        &MenuTarget::NotebookWorkspaces { items: Vec::new() }
+    ));
+    assert!(!App::menu_uses_custom_popover(
+        &MenuTarget::SettingsLanguage
+    ));
+    assert!(!App::menu_uses_custom_popover(
+        &MenuTarget::ExternalFileOpen
+    ));
+    assert!(!App::menu_uses_custom_popover(&MenuTarget::SidebarNew));
+
+    assert!(App::menu_is_popup_select(&MenuTarget::SettingsLanguage));
+    assert!(App::menu_is_popup_select(&MenuTarget::ExternalFileOpen));
+    assert!(App::menu_is_popup_select(&MenuTarget::FileIconThemes));
+    assert!(App::menu_is_popup_select(&MenuTarget::LightTheme));
+    assert!(App::menu_is_popup_select(&MenuTarget::DarkTheme));
+    assert!(!App::menu_is_popup_select(&MenuTarget::Font(
+        Setting::QuickFont(QuickFont::BodyLatin)
+    )));
+    assert!(!App::menu_is_popup_select(&MenuTarget::SidebarNew));
+
+    // Theme dropdown no longer shows a permanent search header.
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+    app.settings_open_menu(Setting::LightTheme);
+    paint(&mut app);
+    {
+        let popup = app.popup().expect("light theme popup open");
+        assert!(!popup.picker_style);
+        assert!(popup.at_checked);
+        assert!(!matches!(
+            popup.levels[0].rows.first(),
+            Some(PopupRow::Query(_))
+        ));
+    }
+    app.dismiss_popup();
+
+    // Toggle off NativeMenus in Appearance settings and verify search hits it.
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+    app.settings_toggle(Setting::NativeMenus);
+    assert_eq!(app.config.ui_native_menus, Some(false));
+    assert!(!app.native_menus_enabled());
+    assert!(!app.should_use_native_popup_menu(&MenuTarget::SettingsLanguage));
+    app.settings_toggle(Setting::NativeMenus);
+    assert_eq!(app.config.ui_native_menus, Some(true));
+    assert_eq!(app.native_menus_enabled(), cfg!(target_os = "macos"));
+
+    // Setting::NativeMenus is searchable in both Chinese and English.
+    let set_search = |app: &mut App, query: &str| {
+        app.focus_settings_search();
+        app.edit_field(|f| {
+            f.set_text(query);
+            true
+        });
+    };
+    set_search(&mut app, "原生菜单");
+    assert_eq!(
+        app.settings_layout()
+            .rows
+            .iter()
+            .any(|r| r.setting == Setting::NativeMenus),
+        cfg!(target_os = "macos")
+    );
+    set_search(&mut app, "native menus");
+    assert_eq!(
+        app.settings_layout()
+            .rows
+            .iter()
+            .any(|r| r.setting == Setting::NativeMenus),
+        cfg!(target_os = "macos")
+    );
+    set_search(&mut app, "");
+
+    // Single-choice pop-up selects overlay the checked row's center onto the trigger control.
+    app.settings_show_page(SettingsPage::General);
+    paint(&mut app);
+    let ctrl = app
+        .settings_layout()
+        .row(Setting::ExternalFileOpen)
+        .expect("ExternalFileOpen row")
+        .control;
+    app.settings_open_menu(Setting::ExternalFileOpen);
+    paint(&mut app);
+    let (checked_rect, hover_pt) = {
+        let popup = app.popup().expect("custom popup open in headless test");
+        assert!(popup.at_checked);
+        let level0 = &popup.levels[0];
+        let checked_idx = level0
+            .rows
+            .iter()
+            .position(|r| matches!(r, PopupRow::Item { checked: true, .. }))
+            .expect("checked row");
+        let unchecked_idx = level0
+            .rows
+            .iter()
+            .position(|r| {
+                matches!(
+                    r,
+                    PopupRow::Item {
+                        checked: false,
+                        enabled: true,
+                        ..
+                    }
+                )
+            })
+            .expect("unchecked row");
+        let r = level0.row_rects[unchecked_idx];
+        (
+            level0.row_rects[checked_idx],
+            (r.x + r.w * 0.5, r.y + r.h * 0.5),
+        )
+    };
+    let checked_cy = checked_rect.y + checked_rect.h * 0.5;
+    let ctrl_cy = ctrl.y + ctrl.h * 0.5;
+    assert!(
+        (checked_cy - ctrl_cy).abs() <= 2.0,
+        "checked row center {checked_cy} must align over trigger center {ctrl_cy}"
+    );
+    let checked_text_x = checked_rect.x + crate::app::CHECK_COLUMN;
+    let ctrl_text_x = ctrl.x + plinth_cpui::widgets::SELECT_TEXT_INSET;
+    assert!(
+        (checked_text_x - ctrl_text_x).abs() <= 0.5,
+        "checked row text x {checked_text_x} must match trigger text x {ctrl_text_x}"
+    );
+    app.on_mouse_move(hover_pt.0, hover_pt.1);
+    paint(&mut app);
+    shoot(&mut app, "popup-hig-select-light");
+
+    // Capture the same hovered pop-up select in dark mode.
+    app.select_theme(true);
+    paint(&mut app);
+    shoot(&mut app, "popup-hig-select-dark");
+    app.dismiss_popup();
+}
+
+#[test]
+fn custom_popup_menu_supports_press_drag_release_drag_cancel_alternate_and_submenu_delay() {
+    use crate::app::PopupRow;
+    use crate::layout::{Setting, SettingsPage};
+    use plinth_config::ExternalFileOpen;
+    use winit::keyboard::ModifiersState;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::General);
+    paint(&mut app);
+
+    // 1. One-gesture press-drag-release selects the item under MouseUp.
+    let initial = app.config.external_file_open.unwrap_or_default();
+    let ctrl = app
+        .settings_layout()
+        .row(Setting::ExternalFileOpen)
+        .expect("ExternalFileOpen row")
+        .control;
+    app.pointer.mouse = (ctrl.x + ctrl.w * 0.5, ctrl.y + ctrl.h * 0.5);
+    app.settings_open_menu(Setting::ExternalFileOpen);
+    paint(&mut app);
+    let target_pt = {
+        let level0 = &app.popup().expect("popup open").levels[0];
+        let idx = level0
+            .rows
+            .iter()
+            .position(|r| {
+                matches!(
+                    r,
+                    PopupRow::Item {
+                        checked: false,
+                        enabled: true,
+                        ..
+                    }
+                )
+            })
+            .expect("unchecked item");
+        let r = level0.row_rects[idx];
+        (r.x + r.w * 0.5, r.y + r.h * 0.5)
+    };
+    app.on_mouse_move(target_pt.0, target_pt.1);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.popup().is_none());
+    let after_drag: ExternalFileOpen = app.config.external_file_open.unwrap_or_default();
+    assert_ne!(
+        after_drag, initial,
+        "press-drag-release must commit hovered item"
+    );
+
+    // 2. After menu is open, pressing on an item and dragging outside cancels without committing.
+    app.settings_open_menu(Setting::ExternalFileOpen);
+    paint(&mut app);
+    let (item_pt, outside_pt) = {
+        let level0 = &app.popup().expect("popup open").levels[0];
+        let idx = level0
+            .rows
+            .iter()
+            .position(|r| {
+                matches!(
+                    r,
+                    PopupRow::Item {
+                        checked: false,
+                        enabled: true,
+                        ..
+                    }
+                )
+            })
+            .expect("unchecked item");
+        let r = level0.row_rects[idx];
+        (
+            (r.x + r.w * 0.5, r.y + r.h * 0.5),
+            (level0.rect.x - 40.0, level0.rect.y - 40.0),
+        )
+    };
+    app.on_mouse_move(item_pt.0, item_pt.1);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(
+        app.popup().is_some(),
+        "closing menu item must wait until MouseUp before committing"
+    );
+    app.on_mouse_move(outside_pt.0, outside_pt.1);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(
+        app.config.external_file_open.unwrap_or_default(),
+        after_drag,
+        "releasing outside menu must cancel without executing item"
+    );
+    app.dismiss_popup();
+
+    // 3. Submenu hover debounce waits until due instant before expanding.
+    let now = web_time::Instant::now();
+    app.open_context_menu(MenuTarget::AppMenu, (40.0, 40.0));
+    paint(&mut app);
+    let sub_idx = app.popup().expect("app menu open").levels[0]
+        .rows
+        .iter()
+        .position(|r| matches!(r, PopupRow::Submenu { .. }))
+        .expect("submenu row");
+    if let Some(popup) = app
+        .overlays
+        .context_menu
+        .as_mut()
+        .and_then(|m| m.popup.as_mut())
+    {
+        popup.pending_submenu = Some((0, sub_idx, now + web_time::Duration::from_millis(130)));
+    }
+    assert!(
+        app.popup_submenu_tick(now + web_time::Duration::from_millis(50))
+            .is_some()
+    );
+    assert_eq!(app.popup().unwrap().levels.len(), 1);
+    assert!(
+        app.popup_submenu_tick(now + web_time::Duration::from_millis(130))
+            .is_none()
+    );
+    assert_eq!(app.popup().unwrap().levels.len(), 2);
+    app.dismiss_popup();
+
+    // 4. Holding Option (macOS) swaps MenuEntry::Alternate over the preceding primary item.
+    #[cfg(target_os = "macos")]
+    {
+        use crate::app::input::context_menu::{ContextMenu, MenuCommand, MenuEntry, PopupMenu};
+        let entries = vec![
+            MenuEntry::Item(MenuCommand::OpenFolder, true),
+            MenuEntry::Alternate(MenuCommand::OpenInNewWindow, true),
+        ];
+        app.overlays.context_menu = Some(ContextMenu {
+            target: MenuTarget::Project,
+            entries,
+            popup: Some(PopupMenu::new(Vec::new(), (20.0, 20.0), (false, false))),
+        });
+        app.pointer.modifiers = ModifiersState::empty();
+        app.sync_popup_alternate_modifiers();
+        let normal_tag = match &app.popup().unwrap().levels[0].rows[0] {
+            PopupRow::Item { tag, .. } => *tag,
+            other => panic!("expected item row, got {other:?}"),
+        };
+        assert_eq!(normal_tag, 1);
+
+        app.pointer.modifiers = ModifiersState::ALT;
+        app.sync_popup_alternate_modifiers();
+        let alt_tag = match &app.popup().unwrap().levels[0].rows[0] {
+            PopupRow::Item { tag, .. } => *tag,
+            other => panic!("expected alternate item row, got {other:?}"),
+        };
+        assert_eq!(alt_tag, 2);
+        app.pointer.modifiers = ModifiersState::empty();
+        app.dismiss_popup();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = ModifiersState::empty();
+}
+
+#[test]
+fn popup_search_field_supports_select_all_copy_cut_paste_undo_and_ime() {
+    use crate::app::PopupRow;
+    use crate::keymap::Action;
+    use crate::layout::{QuickFont, Setting, SettingsPage};
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    let setting = Setting::QuickFont(QuickFont::BodyLatin);
+    app.open_context_menu(MenuTarget::Font(setting), (420.0, 260.0));
+    paint(&mut app);
+    assert!(app.has_popup_search_field());
+    assert!(app.desktop_menu_state(Action::SelectAll).enabled);
+    assert!(app.desktop_menu_state(Action::Copy).enabled);
+    assert!(app.desktop_menu_state(Action::Paste).enabled);
+
+    // Type into font picker search field.
+    assert!(app.popup_logical_key(&Key::Character("Inter".into())));
+    assert_eq!(app.popup().unwrap().query(), "Inter");
+    assert!(matches!(
+        app.popup().unwrap().levels[0].rows.first(),
+        Some(PopupRow::Query(q)) if q == "Inter"
+    ));
+
+    // Select All + Copy + Cut + Undo + Redo.
+    assert!(app.run_field_edit_action(Action::SelectAll));
+    assert_eq!(app.popup().unwrap().query_field.selected_text(), "Inter");
+    assert!(app.run_field_edit_action(Action::Copy));
+    assert_eq!(app.clipboard_text().as_deref(), Some("Inter"));
+    assert!(app.run_field_edit_action(Action::Cut));
+    assert_eq!(app.popup().unwrap().query(), "");
+    assert!(app.run_field_edit_action(Action::Undo));
+    assert_eq!(app.popup().unwrap().query(), "Inter");
+    assert!(app.run_field_edit_action(Action::Redo));
+    assert_eq!(app.popup().unwrap().query(), "");
+
+    // Paste restores clipboard text and filters again.
+    assert!(app.run_field_edit_action(Action::Paste));
+    assert_eq!(app.popup().unwrap().query(), "Inter");
+
+    // ArrowLeft + mid-string insert keeps caret inside the TextField.
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowLeft)));
+    assert!(app.popup_logical_key(&Key::Character("X".into())));
+    assert_eq!(app.popup().unwrap().query(), "InteXr");
+
+    // SelectAll + IME Preedit/Commit replaces selection.
+    assert!(app.run_field_edit_action(Action::SelectAll));
+    assert!(app.popup_ime(&Ime::Preedit("字体".into(), Some((0, 6)))));
+    assert_eq!(app.ime.field_preedit, "字体");
+    assert!(app.popup_ime(&Ime::Commit("霞鹜".into())));
+    assert_eq!(app.popup().unwrap().query(), "霞鹜");
+    assert!(app.ime.field_preedit.is_empty());
+
+    // Upward-flipped FontPicker stays docked above its trigger button while filtering.
+    app.dismiss_popup();
+    app.open_context_menu(MenuTarget::Font(setting), (720.0, 740.0));
+    paint(&mut app);
+    assert!(app.popup().unwrap().flipped_above_trigger_h.is_some());
+    let bottom_before = app.popup().unwrap().levels[0].rect.bottom();
+    assert!(app.popup_logical_key(&Key::Character("Inter".into())));
+    paint(&mut app);
+    let bottom_after = app.popup().unwrap().levels[0].rect.bottom();
+    assert!(
+        (bottom_after - bottom_before).abs() <= 1.0,
+        "flipped FontPicker must stay docked above trigger (before={bottom_before}, after={bottom_after})"
+    );
+    app.dismiss_popup();
+
+    // AppMenu search also uses the same TextField pipeline, supports double-click word
+    // selection, and dismissing via outside click does not pollute click_count.
+    app.dismiss_popup();
+    app.close_settings();
+    let dir = empty_folder("popup-click-count");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "hello world\n").unwrap();
+    app.open_path(&note);
+    app.open_context_menu(MenuTarget::AppMenu, (40.0, 40.0));
+    paint(&mut app);
+    assert!(app.has_popup_search_field());
+    assert!(app.popup_logical_key(&Key::Character("save".into())));
+    assert!(app.run_field_edit_action(Action::SelectAll));
+    assert_eq!(app.popup().unwrap().query_field.selected_text(), "save");
+
+    // Clear selection, then double-click inside PopupRow::Query to select the word.
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowLeft)));
+    assert_eq!(app.popup().unwrap().query_field.selected_text(), "");
+    paint(&mut app);
+    let query_rect = app.popup().unwrap().levels[0].row_rects[0];
+    let qx = query_rect.x + 36.0;
+    let qy = query_rect.y + query_rect.h * 0.5;
+    app.pointer.last_click = None;
+    app.on_mouse_move(qx, qy);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.popup().unwrap().query_field.selected_text(), "save");
+
+    // Clicking outside on the editor dismisses the popup without advancing last_click;
+    // a subsequent single left-click at the same position must stay count == 1.
+    let menu_rect = app.popup().unwrap().levels[0].rect;
+    let outside = (
+        (menu_rect.right() + 40.0).max(app.layout.editor.x + 40.0),
+        app.layout.editor.y + 40.0,
+    );
+    app.pointer.last_click = None;
+    app.on_mouse_move(outside.0, outside.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.popup().is_none());
+    assert_eq!(app.pointer.last_click.map(|c| c.count), None);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(app.pointer.last_click.map(|c| c.count), Some(1));
+}
+
+#[test]
+fn popup_menu_paging_and_keyboard_context_menu_trigger() {
+    use crate::app::PopupRow;
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = blank_app(true);
+    let dir = empty_folder("ctx-menu-kbd");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nBody text\n").unwrap();
+    app.open_path(&note);
+    let doc_id = app.editor.active().unwrap().id;
+    app.focus = Focus::Editor;
+    paint(&mut app);
+
+    // ContextMenu key opens editor context menu with first actionable item highlighted.
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            state: winit::event::ElementState::Pressed,
+            logical_key: Key::Named(NamedKey::ContextMenu),
+            physical_key: winit::keyboard::PhysicalKey::Unidentified(
+                winit::keyboard::NativeKeyCode::Unidentified,
+            ),
+            location: winit::keyboard::KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "",
+        false_cmd(),
+    );
+    let target = app.overlays.context_menu.as_ref().map(|m| m.target.clone());
+    assert_eq!(target, Some(MenuTarget::Editor(doc_id)));
+    let hover = app.popup().and_then(|p| p.levels[0].hover);
+    assert!(hover.is_some());
+    app.dismiss_popup();
+
+    // Home / End / PageDown / PageUp navigate selectable rows without wrapping.
+    app.open_context_menu(MenuTarget::Editor(doc_id), (120.0, 120.0));
+    paint(&mut app);
+    let selectable: Vec<usize> = app.popup().unwrap().levels[0]
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| r.selectable().then_some(i))
+        .collect();
+    assert!(selectable.len() >= 3);
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::End)));
+    assert_eq!(
+        app.popup().unwrap().levels[0].hover,
+        selectable.last().copied()
+    );
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::Home)));
+    assert_eq!(
+        app.popup().unwrap().levels[0].hover,
+        selectable.first().copied()
+    );
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::PageDown)));
+    assert!(app.popup().unwrap().levels[0].hover.is_some());
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::PageUp)));
+    assert_eq!(
+        app.popup().unwrap().levels[0].hover,
+        selectable.first().copied()
+    );
+    assert!(matches!(
+        app.popup().unwrap().levels[0].rows[selectable[0]],
+        PopupRow::Item { .. }
+    ));
+    app.dismiss_popup();
+}
+
+fn false_cmd() -> Option<&'static winit::event::KeyEvent> {
+    None
+}

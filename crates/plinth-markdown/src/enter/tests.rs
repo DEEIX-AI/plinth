@@ -23,11 +23,9 @@ fn press(text: &str) -> String {
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     let next = match text.get(end + 1..).and_then(|t| t.split('\n').next()) {
         Some(line) if !line.trim().is_empty() => {
-            if super::super::parse(&text)
-                .leaves
-                .iter()
-                .any(|leaf| leaf.prose && leaf.range.contains(&at) && leaf.range.end > end + 1)
-            {
+            if super::super::parse(&text).leaves.iter().any(|leaf| {
+                leaf.kind.is_prose() && leaf.range.contains(&at) && leaf.range.end > end + 1
+            }) {
                 NextLine::Continuation
             } else {
                 NextLine::Block
@@ -300,5 +298,97 @@ fn continuation_and_child_indent_follow_commonmark_content_column() {
     assert_eq!(
         press("Outside paragraph\n> - |\n> - b"),
         "Outside paragraph\n> |\n>\n> - b"
+    );
+}
+
+#[test]
+fn list_indent_uses_the_nearest_owner_and_excludes_extra_spaces() {
+    for (above, prefix, expected) in [
+        ("- [x] 工具\n", "   ", Some(2)),
+        ("> 9. 准备\n>    - 工具\n>", ">       ", Some(7)),
+        ("> > 10. 准备\n> >", "> >     ", Some(8)),
+        ("10. 工具\n", "\t ", Some(1)),
+        ("- 工具\n", " ", None),
+        ("> - 工具\n>", "  ", None),
+        ("- 工具\n\n  ```rs\n  - 假项", "  ", None),
+        ("- 工具\n", "      ", None),
+        ("普通段落\n", "  ", None),
+    ] {
+        assert_eq!(
+            item_continuation_bytes(prefix, above.split('\n').rev()),
+            expected,
+            "{above:?} {prefix:?}"
+        );
+    }
+    let far = std::iter::repeat_n("  续行", LOOKBACK).chain(["- 远处"]);
+    assert_eq!(item_continuation_bytes("  ", far), None);
+}
+
+#[test]
+fn generated_markers_stay_valid_at_the_nine_digit_limit() {
+    assert_eq!(press("999999998. 九|"), "999999998. 九\n999999999. |");
+    assert_eq!(press("999999999. 九|"), "999999999. 九\n999999999. |");
+    assert_eq!(
+        press("> 999999999) [x] 好|"),
+        "> 999999999) [x] 好\n> 999999999) [ ] |"
+    );
+    assert_eq!(
+        tab("999999999. 父\n           1. 子", true).as_deref(),
+        Some("999999999. 父\n999999999. 子")
+    );
+    assert_eq!(
+        tab("1. 父\n   999999999. 子\n2. 新", false).as_deref(),
+        Some("1. 父\n   999999999. 子\n   999999999. 新")
+    );
+    assert!(parse("1000000000. 手写").marker.is_none());
+    assert_eq!(press("1000000000. 手写|"), "1000000000. 手写\n\n|");
+}
+
+#[test]
+fn shift_with_four_spaces_respects_commonmark_bounds_and_sibling_alignment() {
+    let shift4 = |text: &str, outdent: bool| {
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        let last = lines.pop()?;
+        let (range, repl) = shift_with(last, lines.iter().copied().rev(), outdent, 4)?;
+        let mut out = last.to_owned();
+        out.replace_range(range, &repl);
+        lines.push(&out);
+        Some(lines.join("\n"))
+    };
+    // Bullet, task, and ordered lists nest at 4 spaces per level (0 -> 4 -> 8).
+    assert_eq!(
+        shift4("- 父\n- 子", false).as_deref(),
+        Some("- 父\n    - 子")
+    );
+    assert_eq!(
+        shift4("- 父\n    - 子\n    - 孙", false).as_deref(),
+        Some("- 父\n    - 子\n        - 孙")
+    );
+    assert_eq!(
+        shift4("- [ ] 父\n- [ ] 子", false).as_deref(),
+        Some("- [ ] 父\n    - [ ] 子")
+    );
+    assert_eq!(
+        shift4("1. 父\n2. 子", false).as_deref(),
+        Some("1. 父\n    1. 子")
+    );
+    assert_eq!(
+        shift4("10. 父\n11. 子", false).as_deref(),
+        Some("10. 父\n    1. 子")
+    );
+    // 100. has marker width 5, so 4 would fail to nest — keep 5 spaces.
+    assert_eq!(
+        shift4("100. 父\n101. 子", false).as_deref(),
+        Some("100. 父\n     1. 子")
+    );
+    // Existing valid 2-space direct child aligns the new sibling instead of nesting deeper.
+    assert_eq!(
+        shift4("- 父\n  - 子1\n- 子2", false).as_deref(),
+        Some("- 父\n  - 子1\n  - 子2")
+    );
+    // Outdenting from 4 spaces returns cleanly to parent level.
+    assert_eq!(
+        shift4("- 父\n    - 子", true).as_deref(),
+        Some("- 父\n- 子")
     );
 }

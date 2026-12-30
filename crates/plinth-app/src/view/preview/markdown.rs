@@ -89,6 +89,7 @@ impl App {
         };
         let area = md.area;
         let scroll = md.scroll().min(md.max_scroll());
+        self.preview.markdown.preserve_source_frame();
         let mut measurer = fonts.measurer();
         self.sync_markdown_decorations();
         let Some(layout_pass::LayoutOutcome { laid, still, .. }) = layout_pass::resolve_layout(
@@ -108,12 +109,9 @@ impl App {
     }
 }
 
-/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
-/// 是整个编辑区。
-///
-/// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
-fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usize)> {
-    (app.markdown_live() && !block_selected)
+/// 将当前文字选区转成原文的字节范围。整块选中时另画标记。
+fn active_live_selection(app: &App) -> Option<(usize, usize)> {
+    app.markdown_live()
         .then(|| {
             let doc = app.editor.active()?;
             let rope = doc.text().rope()?;
@@ -125,6 +123,10 @@ fn active_live_selection(app: &App, block_selected: bool) -> Option<(usize, usiz
         .filter(|(a, b)| a < b)
 }
 
+/// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
+/// 是整个编辑区。
+///
+/// 排版结果和光标位置写回 `app.preview.markdown`，可点击范围记入 `app.hits`；需要读取的图片记进请求，下一帧再画。
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette.clone();
     super::background(app, frame, area);
@@ -146,9 +148,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(parsed) = app.preview.markdown.session.parsed.clone() else {
         return;
     };
-    let block_selected = app.active_block_selection().is_some();
+    // A composition needs an editable leaf and a candidate-window anchor.
+    // Retain the object identity until commit or cancellation.
+    let rule = app
+        .preedit_at(Focus::Editor)
+        .is_empty()
+        .then(|| app.selected_rule())
+        .flatten();
+    let block_selected = app.active_block_selection().is_some() || rule.is_some();
     let Some(layout_pass::LayoutOutcome {
         laid,
+        reveal,
         still,
         before,
         key,
@@ -164,50 +174,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         block_selected,
     )
     else {
-        if let Some(building) = &app.preview.markdown.building {
-            let percent = (building.completed_blocks() * 100 / parsed.blocks.len().max(1)) as u32;
-            let text = t!("preview-markdown-layout-loading", percent = percent);
-            let size = app.fonts.ui_small;
-            let w = frame.measure(FontKind::Ui, size, &text);
-            frame.text(
-                FontKind::Ui,
-                size,
-                area.x + (area.w - w) * 0.5,
-                area.y + (area.h + size * 0.62) * 0.5,
-                &text,
-                p.text_muted,
-                area,
-            );
-        }
+        draw_layout_progress(app, frame, area, parsed.blocks.len());
         return;
     };
 
-    let suppress_scroll = std::mem::take(&mut app.preview.markdown.suppress_caret_scroll_once);
-    if !suppress_scroll {
-        app.keep_markdown_caret_still(still, &laid);
-    }
-    app.preview.markdown.session.mount_view(laid);
-    app.follow_live_caret(suppress_scroll);
-    // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
-    if split {
-        app.sync_markdown_scroll();
-    } else {
-        app.align_markdown_once();
-    }
-    app.scroll_to_pending_anchor();
-    app.scroll_to_pending_source_jump();
-    app.hold_book_place();
-    // `layout` 刚在上面放进去，取出时一定存在。
-    let mut laid = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .take()
-        .expect("刚放进去");
-
-    app.prepare_markdown_viewport(laid.pending());
+    let mut laid = app.position_markdown_frame(laid, still, split);
     let scroll = app.preview.markdown.drawn.visual_offset();
     let origin_y = laid.origin_y(area.y, scroll);
     if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
@@ -241,7 +213,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
-    let live_selection = active_live_selection(app, block_selected);
+    let live_selection = (!block_selected)
+        .then(|| active_live_selection(app))
+        .flatten();
     let drag_paint = block_handles::prepare(
         app,
         frame,
@@ -267,7 +241,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
     let preedit = app.preedit_at(Focus::Editor);
-    let preedit_cursor = app.ime.prefix(preedit).chars().count();
+    let preedit_cursor = (!preedit.is_empty()).then(|| app.ime.prefix(preedit).chars().count());
     let focused = live_caret
         .filter(|&source| {
             focus && !virtual_tail && !focus_blank_line && laid.blank_point(source).is_none()
@@ -313,6 +287,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         (key.base, pad, blank, virtual_tail),
         preedit_cursor,
     );
+    app.publish_source_frame(&laid, reveal);
     let drawn = {
         let md = &app.preview.markdown;
         let selection = md.selected_offsets().filter(|(a, b)| a < b);
@@ -379,6 +354,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         drawn
     };
 
+    if rule.is_some()
+        && let Some(center) = app.selected_rule_y(&laid)
+    {
+        let y = area.y - scroll + center;
+        frame.rect_clipped(
+            Rect::new(left, y - 1.5, laid.width(), 4.),
+            p.accent,
+            2.,
+            area,
+        );
+    }
     let prefetch_targets = collect_image_targets_in_band(
         &laid,
         origin_y,
@@ -400,8 +386,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .preview
         .markdown
         .session
-        .layout
-        .take()
+        .unmount_view()
         .expect("刚放进去");
     let motion = app.preview.markdown.motion.take();
     post_pass::draw_post_overlays(
@@ -422,6 +407,24 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             bars: &drawn.bars,
         },
     );
+}
+
+fn draw_layout_progress(app: &App, frame: &mut Frame<'_>, area: Rect, blocks: usize) {
+    if let Some(building) = &app.preview.markdown.building {
+        let percent = (building.completed_blocks() * 100 / blocks.max(1)) as u32;
+        let text = t!("preview-markdown-layout-loading", percent = percent);
+        let size = app.fonts.ui_small;
+        let w = frame.measure(FontKind::Ui, size, &text);
+        frame.text(
+            FontKind::Ui,
+            size,
+            area.x + (area.w - w) * 0.5,
+            area.y + (area.h + size * 0.62) * 0.5,
+            &text,
+            app.palette.text_muted,
+            area,
+        );
+    }
 }
 
 fn collect_image_targets_in_band(

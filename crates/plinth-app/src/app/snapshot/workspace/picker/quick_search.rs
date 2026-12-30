@@ -45,9 +45,10 @@ fn quick_search_combines_files_settings_commands_and_workspaces_without_crossing
             "{text}: {:?}",
             app.overlays.picker.quick_hits().collect::<Vec<_>>()
         );
-        app.press_picker_part(PickerPart::SearchField(SearchField::Name));
+        app.press_picker_part(PickerPart::ToggleTitleOnly);
         assert!(app.overlays.picker.hits.is_empty());
-        app.press_picker_part(PickerPart::SearchField(SearchField::All));
+        app.press_picker_part(PickerPart::ToggleTitleOnly);
+        assert_eq!(app.quick_open_selection(), Some(expected), "{text}");
     }
     app.overlays.picker.input.set_text("自动保存");
     app.picker_refresh();
@@ -345,7 +346,8 @@ fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_secti
     assert_eq!(picker_parts(&app, app.layout.picker).list.h, parts.list.h);
     app.press_picker_part(PickerPart::SearchType(Some(SearchGroup::Attachments)));
     assert_eq!(app.overlays.picker.quick_hits().len(), 30);
-    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    app.overlays.picker.search_field = SearchField::Body;
+    app.picker_refresh();
     assert_eq!(app.overlays.picker.quick_hits().len(), 2);
     app.overlays.picker.input.set_text("图标");
     app.picker_refresh();
@@ -360,7 +362,6 @@ fn writing_search_merges_translated_headings_and_keeps_assets_in_their_own_secti
 
 #[test]
 fn body_results_jump_to_visible_markdown_in_both_open_modes() {
-    use crate::app::PickerPart;
     let root = sample_folder("quick-search-passage");
     let source = "# Report\n\n![](needle.png)\n\nA **needle** in a paragraph.\n";
     std::fs::write(root.join("Report.md"), source).unwrap();
@@ -377,7 +378,8 @@ fn body_results_jump_to_visible_markdown_in_both_open_modes() {
         let index = crate::app::workspace::note_search::index_notes(&root, &[]);
         app.overlays.picker.notebook_cache.index = Some(std::sync::Arc::new(index));
         app.overlays.picker.input.set_text("needle");
-        app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+        app.overlays.picker.search_field = SearchField::Body;
+        app.picker_refresh();
         let p = &app.overlays.picker;
         assert!(!app.state.quick_search_preview);
         assert_eq!(

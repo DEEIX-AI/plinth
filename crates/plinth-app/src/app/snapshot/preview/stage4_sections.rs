@@ -46,6 +46,17 @@ fn drag_handle_to(app: &mut App, from: (f32, f32), to_y: f32, mods: ModifiersSta
     settle(app);
 }
 
+fn drag_alpha_below_beta(app: &mut App, source: &str, mods: ModifiersState) {
+    let alpha = find_hit(app, source, "## Alpha");
+    let beta_body = find_hit(app, source, "Beta body");
+    let from = (
+        alpha.handle.x + alpha.handle.w * 0.5,
+        alpha.handle.y + alpha.handle.h * 0.5,
+    );
+    let to_y = beta_body.rect.bottom() + 4.0;
+    drag_handle_to(app, from, to_y, mods);
+}
+
 #[test]
 fn default_drag_heading_moves_whole_section_and_alt_reverts_to_single_block() {
     let source = concat!(
@@ -63,18 +74,7 @@ fn default_drag_heading_moves_whole_section_and_alt_reverts_to_single_block() {
     assert!(app.markdown_collapsible_headings_on());
 
     // Default drag (no Alt) moves the entire H2 section (including H3, list, and paragraph) verbatim.
-    let alpha = find_hit(&app, source, "## Alpha").clone();
-    let beta_body = find_hit(&app, source, "Beta body").clone();
-    let from = (
-        alpha.handle.x + alpha.handle.w * 0.5,
-        alpha.handle.y + alpha.handle.h * 0.5,
-    );
-    drag_handle_to(
-        &mut app,
-        from,
-        beta_body.rect.bottom() + 4.0,
-        ModifiersState::empty(),
-    );
+    drag_alpha_below_beta(&mut app, source, ModifiersState::empty());
     let after = doc_text(&app);
     assert!(after.find("## Beta").unwrap() < after.find("## Alpha").unwrap());
     assert!(after.contains("## Alpha\n\nAlpha body\n\n### Sub A\n\n- item 1\n- item 2"));
@@ -84,18 +84,7 @@ fn default_drag_heading_moves_whole_section_and_alt_reverts_to_single_block() {
     assert_eq!(doc_text(&app), source);
 
     // Holding Alt temporarily reverts to single-block heading move.
-    let alpha = find_hit(&app, source, "## Alpha").clone();
-    let beta_body = find_hit(&app, source, "Beta body").clone();
-    let from = (
-        alpha.handle.x + alpha.handle.w * 0.5,
-        alpha.handle.y + alpha.handle.h * 0.5,
-    );
-    drag_handle_to(
-        &mut app,
-        from,
-        beta_body.rect.bottom() + 4.0,
-        ModifiersState::ALT,
-    );
+    drag_alpha_below_beta(&mut app, source, ModifiersState::ALT);
     let single = doc_text(&app);
     assert!(single.find("Alpha body").unwrap() < single.find("## Alpha").unwrap());
 
@@ -121,18 +110,7 @@ fn setting_drag_heading_section_off_moves_single_block_and_alt_moves_section() {
     assert!(!app.drag_heading_section_active());
 
     // With setting OFF, default drag moves only the heading block.
-    let alpha = find_hit(&app, source, "## Alpha").clone();
-    let beta_body = find_hit(&app, source, "Beta body").clone();
-    let from = (
-        alpha.handle.x + alpha.handle.w * 0.5,
-        alpha.handle.y + alpha.handle.h * 0.5,
-    );
-    drag_handle_to(
-        &mut app,
-        from,
-        beta_body.rect.bottom() + 4.0,
-        ModifiersState::empty(),
-    );
+    drag_alpha_below_beta(&mut app, source, ModifiersState::empty());
     let single = doc_text(&app);
     assert!(single.find("Alpha body").unwrap() < single.find("## Alpha").unwrap());
 
@@ -141,18 +119,7 @@ fn setting_drag_heading_section_off_moves_single_block_and_alt_moves_section() {
     assert_eq!(doc_text(&app), source);
 
     // Holding Alt moves the entire section.
-    let alpha = find_hit(&app, source, "## Alpha").clone();
-    let beta_body = find_hit(&app, source, "Beta body").clone();
-    let from = (
-        alpha.handle.x + alpha.handle.w * 0.5,
-        alpha.handle.y + alpha.handle.h * 0.5,
-    );
-    drag_handle_to(
-        &mut app,
-        from,
-        beta_body.rect.bottom() + 4.0,
-        ModifiersState::ALT,
-    );
+    drag_alpha_below_beta(&mut app, source, ModifiersState::ALT);
     let after = doc_text(&app);
     assert!(after.find("## Beta").unwrap() < after.find("## Alpha").unwrap());
     assert!(after.contains("## Alpha\n\nAlpha body"));
@@ -607,17 +574,7 @@ fn dragging_collapsed_heading_moves_hidden_section_and_preserves_fold_state() {
     );
 
     // Drag collapsed ## Alpha WITHOUT Alt and with dragHeadingSection OFF -> still moves full hidden section!
-    let alpha = find_hit(&app, source, "## Alpha").clone();
-    let beta_body = find_hit(&app, source, "Beta body").clone();
-    drag_handle_to(
-        &mut app,
-        (
-            alpha.handle.x + alpha.handle.w * 0.5,
-            alpha.handle.y + alpha.handle.h * 0.5,
-        ),
-        beta_body.rect.bottom() + 4.0,
-        ModifiersState::empty(),
-    );
+    drag_alpha_below_beta(&mut app, source, ModifiersState::empty());
 
     let after = doc_text(&app);
     assert!(after.find("## Beta").unwrap() < after.find("## Alpha").unwrap());

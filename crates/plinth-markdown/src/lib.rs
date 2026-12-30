@@ -34,13 +34,14 @@ pub mod note_links;
 pub use note_links::LinkTarget;
 mod parse_options;
 pub use parse_options::ParseOptions;
+mod references;
 mod search_text;
 pub use search_text::{SearchPassage, SearchText, search_source_line, search_text};
 mod types;
 use types::backlink;
 pub use types::{
-    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, ListItemMeta,
-    Markdown, RenderIndex, Run, Style, is_markdown,
+    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafKind, LeafRange, Length,
+    ListItemMeta, Markdown, RenderIndex, Run, Style, is_markdown,
 };
 
 /// 容器块的最大嵌套层数（层）：引用、列表和列表项、脚注、`<details>` 各算一层。
@@ -54,13 +55,21 @@ impl ListItemMeta {
     /// 从原文计算列表项的范围与内容哈希。临时空项也使用真实的标记位置。
     pub fn from_source(source: &str, range: Range<usize>) -> Option<Self> {
         let start = range.start;
-        let raw = source.get(range)?.trim_end_matches(['\r', '\n']);
+        // 解析器在切片末尾会把分隔空行也算进最后一项。只保留到
+        // 最后一行内容的行末，正文行的尾空格和项内换行仍属于写作者。
+        let raw = source.get(range)?;
+        let content_end = raw.trim_end_matches([' ', '\t', '\r', '\n']).len();
+        let raw = match raw[content_end..].find(['\r', '\n']) {
+            Some(offset) => &raw[..content_end + offset],
+            None => raw,
+        };
         let mut hash = DefaultHasher::new();
         raw.hash(&mut hash);
         Some(Self {
             range: start..start + raw.len(),
             hash: hash.finish(),
-            plain_line: incremental::plain_list_content(raw).is_some(),
+            plain_content_start: incremental::plain_list_content(raw)
+                .and_then(|n| u8::try_from(n).ok()),
         })
     }
 }
@@ -114,10 +123,19 @@ impl ParseMode {
 }
 
 fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
+    parse_with_scope(text, options, mode, None)
+}
+
+fn parse_with_scope(
+    text: &str,
+    options: ParseOptions,
+    mode: ParseMode,
+    scope: Option<references::Scope>,
+) -> Markdown {
     let eff = options.effective();
     let chunks = mode
         .at()
-        .and_then(|at| transient::split_transient_chunks(text, eff.cmark_options(), at));
+        .and_then(|at| transient::split_transient_chunks(text, eff, at));
     let mut builder = Builder {
         mode,
         has_transient_blocks: chunks.is_some(),
@@ -125,11 +143,12 @@ fn parse_in(text: &str, options: ParseOptions, mode: ParseMode) -> Markdown {
         source: text,
         ..Builder::default()
     };
-    let events = math_source::configured_events(text, eff, chunks);
+    let mut capture = references::Capture::new(scope);
+    let events = math_source::configured_events(text, eff, chunks, Some(&mut capture));
     for (event, range) in note_links::events_stream(events, text, eff.wiki_links) {
         builder.step(event, range);
     }
-    builder.finish(text)
+    builder.finish(text, capture)
 }
 
 /// Return the source byte and state of each real Markdown task checkbox.
@@ -141,7 +160,9 @@ pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
 }
 
 pub(crate) use math_source::source_events;
-pub use math_source::{body_events_with, source_events_with};
+pub use math_source::source_events_with;
+mod reading;
+pub use reading::{body_events_with, reading_fragment};
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -156,7 +177,7 @@ pub struct CodeFence<'a> {
 /// Find fenced code using the same block syntax as the preview.
 pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
     let mut fence: Option<CodeFence<'_>> = None;
-    math_source::block_events(text, options()).filter_map(move |(event, range)| match event {
+    source_events(text, options()).filter_map(move |(event, range)| match event {
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
             fence = Some(CodeFence {
                 source: range,
@@ -208,6 +229,7 @@ enum Container {
 struct Builder<'s> {
     mode: ParseMode,
     has_transient_blocks: bool,
+    has_cross_block_html: bool,
     options: ParseOptions,
     /// 原文。
     source: &'s str,
@@ -221,6 +243,8 @@ struct Builder<'s> {
     code_map: SourceMap,
     root: Vec<Block>,
     stack: Vec<Container>,
+    /// HTML 容器在栈中的深度。只有 HTML 自己打开的容器才能被结束标签关闭。
+    html_containers: Vec<usize>,
     inline: Option<(Leaf, Inline)>,
     /// 行内样式的栈：强调、链接等开始时压入，结束时弹出。
     styles: Vec<Style>,
@@ -267,12 +291,25 @@ struct Builder<'s> {
 }
 
 impl Builder<'_> {
+    // 原生 Markdown 块边界上的样式栈应当已配平。HTML 可以让样式、
+    // 图片来源或待绑定的锚点跨到下一个块，单独解析该块无法重建。
+    fn carries_html(&self) -> bool {
+        !self.styles.is_empty()
+            || self.aligns.last().is_some_and(|&a| a != Align::None)
+            || !self.ids.is_empty()
+            || self.sources.0.is_some()
+            || self.sources.1.is_some()
+            || self.cell_style
+    }
+
     fn step(&mut self, event: Event<'_>, range: Range<usize>) {
         // 顶层段落开头的 1–3 个空格在 CommonMark 中会被略过；保留到行首，使段首输入空格时
         // 仍归属该段落且能实时展示与定位。
         let block_start = if matches!(event, Event::Start(Tag::Paragraph)) && self.stack.is_empty()
         {
-            let line_start = self.source[..range.start].rfind('\n').map_or(0, |n| n + 1);
+            let line_start = self.source[..range.start]
+                .rfind(['\r', '\n'])
+                .map_or(0, |n| n + 1);
             if line_start < range.start
                 && self.source[line_start..range.start]
                     .bytes()
@@ -293,6 +330,7 @@ impl Builder<'_> {
             && self.code.is_none()
             && self.html.is_none()
         {
+            self.has_cross_block_html |= self.carries_html();
             self.start_at = block_start;
         }
         (self.start, self.cursor, self.end) = (range.start, range.start, range.end);
@@ -432,7 +470,7 @@ impl Builder<'_> {
         let first_line = self
             .source
             .get(item_start..)
-            .and_then(|s| s.split('\n').next())
+            .and_then(|s| s.split(['\r', '\n']).next())
             .unwrap_or_default();
         let Some(at) = first_line.find('[') else {
             return;
@@ -455,7 +493,7 @@ impl Builder<'_> {
             return;
         }
         let lead = &self.source[item_start..self.start];
-        let Some(nl) = lead.find('\n') else {
+        let Some(nl) = lead.find(['\r', '\n']) else {
             return;
         };
         let first = lead[..nl].trim_end_matches('\r');
@@ -476,7 +514,7 @@ impl Builder<'_> {
         }
         let task = task.is_some();
         let item = &self.source[self.start..self.end.max(self.start)];
-        let line = item.find('\n').unwrap_or(item.len());
+        let line = item.find(['\r', '\n']).unwrap_or(item.len());
         let text = item[..line].trim_end_matches('\r');
         let at = self.start + text.len();
         let marker = text.trim_start();
@@ -504,7 +542,7 @@ impl Builder<'_> {
     /// 当前块的原文第一行是否只由标记字符 `mark` 组成（后面没有空格）；是则返回这些字符的范围。
     fn bare_marks(&self, mark: u8) -> Option<Range<usize>> {
         let block = &self.source[self.start..self.end.max(self.start)];
-        let line = block.lines().next().unwrap_or_default();
+        let line = block.split(['\r', '\n']).next().unwrap_or_default();
         let marks = line.trim_start();
         let end = self.start + line.len();
         (self.mode.revealing(self.start..end)
@@ -536,7 +574,7 @@ impl Builder<'_> {
 
     /// 仅补回首行被标记或缩进语法吃掉的空格。后续段落、独立代码块和续行
     /// 仍由原解析器决定缩进。这里的映射尚未转成相对顶层块的偏移。
-    fn show_marker_spaces(&self, block: &mut Block, range: &mut Range<usize>) -> bool {
+    fn show_marker_spaces(&mut self, block: &mut Block, range: &mut Range<usize>) -> bool {
         if let Block::Heading(_, inline) = block {
             let raw = &self.source[range.clone()];
             if let Some(prefix) = enter::atx_heading_prefix_len(raw) {
@@ -554,7 +592,9 @@ impl Builder<'_> {
             && self.stack.iter().all(|c| matches!(c, Container::Quote(..)))
             && range.start < range.end
         {
-            let row = self.source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let row = self.source[..range.start]
+                .rfind(['\r', '\n'])
+                .map_or(0, |i| i + 1);
             let raw = &self.source[row..range.end];
             let at = row + list_syntax::parse_quote_prefix(raw).0.len();
             let body = &self.source[at..range.end];
@@ -566,6 +606,11 @@ impl Builder<'_> {
             {
                 Self::prepend_spaces(inline, at, &body[..spaces]);
                 range.start = at;
+                // 显露缩进的裸井号时，解析器报告的标题起点在这些空格之后。
+                // 顶层块也要覆盖补回的字节，否则转成块内坐标时会把缩进再加一次。
+                if self.stack.is_empty() {
+                    self.start_at = self.start_at.min(at);
+                }
             }
             return true;
         }
@@ -575,7 +620,10 @@ impl Builder<'_> {
         if !blocks.is_empty() {
             return false;
         }
-        let line = self.source[*start..].lines().next().unwrap_or_default();
+        let line = self.source[*start..]
+            .split(['\r', '\n'])
+            .next()
+            .unwrap_or_default();
         let Some(list) = list_syntax::parse_list_line(line) else {
             return false;
         };
@@ -619,23 +667,21 @@ impl Builder<'_> {
     }
 
     fn push_block(&mut self, mut block: Block) {
-        let table = matches!(block, Block::Table(..));
         let leaf = match block {
-            Block::Paragraph(_) | Block::Heading(..) => self.leaf.clone().map(|r| (r, true)),
-            Block::Code { .. } | Block::Math(..) | Block::Rule(_) | Block::Table(..) => {
-                Some((self.start..self.end, false))
+            Block::Paragraph(_) | Block::Heading(..) => {
+                self.leaf.clone().map(|r| (r, LeafKind::Prose))
             }
+            Block::Code { .. } => Some((self.start..self.end, LeafKind::Code)),
+            Block::Math(..) => Some((self.start..self.end, LeafKind::Math)),
+            Block::Rule(_) => Some((self.start..self.end, LeafKind::Rule)),
+            Block::Table(..) => Some((self.start..self.end, LeafKind::Table)),
             _ => None,
         };
-        if let Some((mut range, prose)) = leaf.filter(|_| !self.in_html) {
-            let prose = (self.options.show_marker_spaces
-                && self.show_marker_spaces(&mut block, &mut range))
-                || prose;
-            self.leaves.push(LeafRange {
-                range,
-                prose,
-                table,
-            });
+        if let Some((mut range, mut kind)) = leaf.filter(|_| !self.in_html) {
+            if self.options.show_marker_spaces && self.show_marker_spaces(&mut block, &mut range) {
+                kind = LeafKind::Prose;
+            }
+            self.leaves.push(LeafRange { range, kind });
         }
         self.place(block);
     }
@@ -656,14 +702,17 @@ impl Builder<'_> {
         if raw.trim_start_matches([' ', '\t']).starts_with('#') {
             return false;
         }
-        let Some(last_nl) = raw.rfind('\n') else {
+        // 解析器的标题范围可能包括下划线末尾的行尾符。取末行正文，
+        // 既要允许光标在最后一个标记之后，也不能把下一行首算进来。
+        let raw = raw.trim_end_matches(['\r', '\n']);
+        let Some(last_nl) = raw.rfind(['\r', '\n']) else {
             return false;
         };
-        if !self.mode.editing(range.start + last_nl + 1..range.end) {
+        let split = range.start + last_nl;
+        if !self.mode.editing(split + 1..range.start + raw.len()) {
             return false;
         }
-        let tail_line = &raw[last_nl + 1..];
-        let tail_clean = tail_line.trim_end_matches('\r');
+        let tail_clean = &raw[last_nl + 1..];
         let trimmed = tail_clean.trim_start_matches([' ', '\t', '>']);
         let underline = trimmed.trim_end_matches([' ', '\t']);
         if underline.is_empty() || !underline.chars().all(|c| c == expected_ch) {
@@ -674,7 +723,6 @@ impl Builder<'_> {
             return false;
         }
         self.has_transient_blocks = true;
-        let split = range.start + last_nl;
         let para_end = if raw[..last_nl].ends_with('\r') {
             split - 1
         } else {
@@ -701,8 +749,7 @@ impl Builder<'_> {
             if !self.in_html {
                 self.leaves.push(LeafRange {
                     range: at..at,
-                    prose: true,
-                    table: false,
+                    kind: LeafKind::Prose,
                 });
             }
             self.leaf = None;
@@ -727,21 +774,30 @@ impl Builder<'_> {
         true
     }
 
-    /// 把块放进最内层的容器；没有打开的容器时作为顶层块。
+    fn pop_container(&mut self) -> Option<Container> {
+        if self.html_top().is_some() {
+            self.html_containers.pop();
+        }
+        self.stack.pop()
+    }
+
+    /// 未写完的 HTML 列表或表格可能直接含有文字。把它交给最近
+    /// 能容纳段落的父级，避免越过外层 Markdown 项或引用跑到文首。
     fn place(&mut self, block: Block) {
-        match self.stack.last_mut() {
-            Some(
+        for parent in self.stack.iter_mut().rev() {
+            match parent {
                 Container::Quote(_, blocks)
                 | Container::Item(_, _, blocks)
                 | Container::Footnote(_, blocks)
-                | Container::Details(_, _, blocks),
-            ) => blocks.push(block),
-            // 列表和表格里直接只会有项和行，不会走到这里。
-            Some(Container::List(..) | Container::Table(..)) | None => {
-                self.root.push(block);
-                self.ranges.push(self.start_at..self.end.max(self.start_at));
+                | Container::Details(_, _, blocks) => {
+                    blocks.push(block);
+                    return;
+                }
+                Container::List(..) | Container::Table(..) => {}
             }
         }
+        self.root.push(block);
+        self.ranges.push(self.start_at..self.end.max(self.start_at));
     }
 
     fn finish_inline(&mut self) {
@@ -753,7 +809,7 @@ impl Builder<'_> {
             emoji::shortcodes(&mut inline);
         }
         if self.options.autolink {
-            autolink::autolink(&mut inline);
+            autolink::autolink(&mut inline, self.source);
         }
         if self.options.highlight {
             mark::apply(&mut inline, self.source);
@@ -844,7 +900,19 @@ impl Builder<'_> {
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => self.start(tag),
-            Event::End(tag) => self.end(tag),
+            Event::End(tag) => {
+                if matches!(
+                    tag,
+                    TagEnd::BlockQuote(_)
+                        | TagEnd::List(_)
+                        | TagEnd::Item
+                        | TagEnd::FootnoteDefinition
+                        | TagEnd::Table
+                ) {
+                    self.finish_nested_html();
+                }
+                self.end(tag);
+            }
             Event::Text(text) => self.text(&text, 0),
             Event::Code(text) => self.text(&text, Style::CODE),
             Event::InlineMath(text) => self.text(&text, Style::MATH),
@@ -998,6 +1066,7 @@ impl Builder<'_> {
                 pulldown_cmark::LinkType::WikiLink { .. } => {
                     format!("{}{dest_url}", crate::note_links::WIKI_TARGET)
                 }
+                pulldown_cmark::LinkType::Email => format!("mailto:{dest_url}"),
                 _ => dest_url.into_string(),
             }),
             Tag::Image {
@@ -1044,7 +1113,7 @@ impl Builder<'_> {
                 if let Some(rel) = rel {
                     self.anchor(self.start + rel);
                 }
-                if let Some(Container::Quote(kind, blocks)) = self.stack.pop() {
+                if let Some(Container::Quote(kind, blocks)) = self.pop_container() {
                     match bare {
                         Some(range) if kind.is_none() && blocks.is_empty() => self.literal(range),
                         _ => self.push_container(Block::Quote(kind, blocks)),
@@ -1089,13 +1158,12 @@ impl Builder<'_> {
                 self.in_html = false;
                 self.leaves.push(LeafRange {
                     range: self.start..self.end,
-                    prose: false,
-                    table: false,
+                    kind: LeafKind::Html,
                 });
             }
             TagEnd::List(_) => {
                 self.finish_inline();
-                if let Some(Container::List(start, items)) = self.stack.pop() {
+                if let Some(Container::List(start, items)) = self.pop_container() {
                     self.push_container(Block::List(start, items));
                 }
             }
@@ -1103,7 +1171,7 @@ impl Builder<'_> {
                 self.finish_inline();
                 self.bare_task();
                 let bare = self.empty_item();
-                if let Some(Container::Item(item_start, task, blocks)) = self.stack.pop()
+                if let Some(Container::Item(item_start, task, blocks)) = self.pop_container()
                     && let Some(Container::List(_, items)) = self.stack.last_mut()
                 {
                     let range = item_start..self.end;
@@ -1133,13 +1201,23 @@ impl Builder<'_> {
             }
             TagEnd::FootnoteDefinition => {
                 self.finish_inline();
-                if let Some(Container::Footnote(label, blocks)) = self.stack.pop() {
+                // 和空列表项一样，空脚注也有可写的起点。返回正文的箭头只有
+                // 显示文字，没有对应的原文。让空段先占住定义行末尾的位置。
+                if !self.in_html
+                    && matches!(self.stack.last(), Some(Container::Footnote(_, blocks)) if blocks.is_empty())
+                    && let Some(raw) = self.source.get(self.start..self.end)
+                    && let Some(line) = raw.split(['\n', '\r']).next()
+                    && line.trim_end_matches([' ', '\t']).ends_with("]:")
+                {
+                    self.anchor(self.start + line.len());
+                }
+                if let Some(Container::Footnote(label, blocks)) = self.pop_container() {
                     self.footnotes.push((label, blocks, self.start..self.end));
                 }
             }
             TagEnd::Table => {
                 self.finish_inline();
-                if let Some(Container::Table(aligns, rows, _, head)) = self.stack.pop() {
+                if let Some(Container::Table(aligns, rows, _, head)) = self.pop_container() {
                     self.push_block(Block::Table(aligns, rows, head));
                 }
             }
@@ -1191,12 +1269,14 @@ impl Builder<'_> {
         inline.push(IMAGE_MARK.encode_utf8(&mut [0; 4]), style);
     }
 
-    fn finish(mut self, source: &str) -> Markdown {
+    fn finish(mut self, source: &str, mut capture: references::Capture) -> Markdown {
         self.finish_inline();
-        // 没关上的容器（不会出现，pulldown-cmark 总是成对给出）按顺序收下。
+        // 文末可能还有未结束的 HTML 标签。
+        self.finish_nested_html();
         while !self.stack.is_empty() {
             self.end_any();
         }
+        self.has_cross_block_html |= self.carries_html();
         let main = self.root.len();
         if !self.footnotes.is_empty() {
             self.root.push(Block::Rule(None));
@@ -1239,7 +1319,7 @@ impl Builder<'_> {
                 source.len()
             };
             let at = at.max(counted);
-            line += memchr::memchr_iter(b'\n', &source.as_bytes()[counted..at]).count();
+            line += source_map::line_breaks(&source.as_bytes()[counted..at]);
             counted = at;
             lines.push(line);
         }
@@ -1279,7 +1359,6 @@ impl Builder<'_> {
             }
             _ => None,
         };
-        let link_def_ranges = link_ref_def_ranges(source);
         Markdown {
             render_index: RenderIndex::build(&self.root),
             blocks: self.root,
@@ -1292,9 +1371,12 @@ impl Builder<'_> {
             len: source.len(),
             parse_options: self.options,
             has_transient_blocks: self.has_transient_blocks,
-            has_link_defs: !link_def_ranges.is_empty(),
-            link_def_ranges,
+            has_cross_block_html: self.has_cross_block_html,
+            has_link_defs: !capture.ranges.is_empty(),
+            reference_index: capture.finish(source),
+            link_def_ranges: capture.ranges,
             has_toc,
+            double_dollars: types::double_dollars(source),
         }
     }
 
@@ -1344,7 +1426,7 @@ fn contents(blocks: &mut [Block]) -> bool {
 }
 
 /// 把按先后排列的（级别，标题）排成嵌套的列表项：级别比前一项高的标题排在前一项下面。
-fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
+pub fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
     let mut items = Vec::new();
     let mut i = 0;
     while i < headings.len() {
@@ -1573,6 +1655,7 @@ fn align(align: Alignment) -> Align {
 }
 
 mod autolink;
+pub use autolink::linked_body_events;
 mod source_map;
 pub use source_map::{BlankRows, SourceMap, slug};
 use source_map::{blank_rows, locate};
@@ -1596,23 +1679,6 @@ pub mod line_prefix {
 }
 mod front;
 mod html;
-/// 粗判并定位原文中非脚注的链接引用定义（`[id]: url`）所在行的字节范围。
-fn link_ref_def_ranges(source: &str) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut start = 0;
-    for line in source.split_inclusive('\n') {
-        let end = start + line.len();
-        let trimmed = line
-            .trim_end_matches(['\r', '\n'])
-            .trim_start_matches([' ', '\t']);
-        if trimmed.starts_with('[') && !trimmed.starts_with("[^") && trimmed.contains("]:") {
-            ranges.push(start..end);
-        }
-        start = end;
-    }
-    ranges
-}
-
 mod incremental;
 pub use incremental::{
     reparse_for_editing, reparse_local, reparse_local_bounded, reparse_local_in_place,
@@ -1627,6 +1693,8 @@ pub use html::{named_entity, single_html_image};
 mod corpus;
 pub mod math;
 pub mod mermaid;
+#[cfg(test)]
+mod reference_tests;
 pub mod resize;
 pub mod reveal;
 mod sections;

@@ -24,6 +24,7 @@ impl Setting {
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::DeveloperMode => t!("settings-developer-mode"),
             Setting::MarkdownLayoutGuides => t!("settings-markdown-layout-guides"),
+            Setting::MarkdownInputTrace => t!("settings-markdown-input-trace"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
@@ -147,6 +148,7 @@ impl Setting {
             Setting::MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
+            Setting::Telemetry => t!("settings-telemetry"),
             Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
@@ -187,6 +189,7 @@ impl Setting {
             },
             Setting::SidebarVibrancy => t!("settings-sidebar-vibrancy"),
             Setting::SidebarTransparency => t!("settings-sidebar-transparency"),
+            Setting::NativeMenus => t!("settings-native-menus"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
             Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
             Setting::CornerQuotes => t!("settings-corner-quotes"),
@@ -203,6 +206,7 @@ impl Setting {
             Setting::SpellCheckDictionary => t!("settings-spell-dict"),
             Setting::MarkdownStrictMode => t!("settings-markdown-strict-mode"),
             Setting::MarkdownBulletMarker => t!("settings-markdown-bullet-marker"),
+            Setting::MarkdownIndentSize => t!("settings-markdown-indent-size"),
             Setting::MarkdownFrontMatterView => t!("settings-markdown-front-matter-view"),
             Setting::MarkdownHideEmptyFrontMatter => {
                 t!("settings-markdown-hide-empty-front-matter")
@@ -292,9 +296,6 @@ impl Setting {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(desktop) => desktop::description(desktop),
-            Setting::Language if cfg!(target_os = "macos") => {
-                Some(t!("settings-language-menu-desc"))
-            }
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::MarkdownHideSyntax => Some(t!("settings-markdown-hide-syntax-desc")),
@@ -384,6 +385,10 @@ impl Setting {
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
+            Setting::Telemetry if !crate::usage::allowed() => {
+                Some(t!("settings-telemetry-blocked"))
+            }
+            Setting::Telemetry => Some(t!("settings-telemetry-desc")),
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
             Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
@@ -425,6 +430,7 @@ impl Setting {
             Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
             Setting::MarkdownStrictMode => Some(t!("settings-markdown-strict-mode-desc")),
             Setting::MarkdownBulletMarker => Some(t!("settings-markdown-bullet-marker-desc")),
+            Setting::MarkdownIndentSize => Some(t!("settings-markdown-indent-size-desc")),
             Setting::MarkdownFrontMatterView => {
                 Some(t!("settings-markdown-front-matter-view-desc"))
             }
@@ -460,13 +466,14 @@ impl Setting {
                 Some(t!("settings-markdown-diagram-collapse-tall-desc"))
             }
             Setting::SidebarVibrancy => Some(t!("settings-sidebar-vibrancy-desc")),
+            Setting::NativeMenus => Some(t!("settings-native-menus-desc")),
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
             Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
+            Setting::MarkdownInputTrace => Some(t!("settings-markdown-input-trace-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
-            Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::ClearRecentFiles => Some(t!("settings-clear-recent-desc")),
             Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
             Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
@@ -481,7 +488,6 @@ impl Setting {
             Setting::ExportImageScale => Some(t!("settings-export-image-scale-desc")),
             Setting::ExportMarkdownWikilinks => Some(t!("settings-export-markdown-wikilinks-desc")),
             Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
-            Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
             Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
             Setting::StatusBarReadTime => Some(t!("settings-status-bar-read-time-desc")),
@@ -542,7 +548,7 @@ impl Setting {
         )
     }
 
-    /// 该步进器控件是否支持点击中间数值区域直接键入编辑。
+    /// 滑杆或步进器是否允许直接编辑显示的数值。
     pub fn stepper_editable(self) -> bool {
         matches!(
             self,
@@ -605,6 +611,7 @@ impl Setting {
             | Setting::MarkdownDefaultView
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
+            | Setting::MarkdownIndentSize
             | Setting::MarkdownMathAlign
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
@@ -640,6 +647,7 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::DeveloperMode
             | Setting::MarkdownLayoutGuides
+            | Setting::MarkdownInputTrace
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
@@ -665,6 +673,7 @@ impl Setting {
             | Setting::UiAnimations
             | Setting::Motion(_)
             | Setting::SidebarVibrancy
+            | Setting::NativeMenus
             | Setting::ExperimentalExtensions
             | Setting::QuitOnLastWindowClose
             | Setting::MarkdownLineNumbers
@@ -707,6 +716,7 @@ impl Setting {
             | Setting::MarkdownPasteHtmlAsMarkdown
             | Setting::SpellCheck
             | Setting::SpellAutoCorrect
+            | Setting::Telemetry
             | Setting::CheckUpdates
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
@@ -790,17 +800,6 @@ impl Setting {
             | Setting::SyncFormRemove
             | Setting::ThemeStudio => SettingControl::Button,
         }
-    }
-}
-
-/// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
-pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Narrow, Standard, Wide};
-    match choice {
-        Narrow => t!("settings-text-width-narrow"),
-        Standard => t!("settings-text-width-standard"),
-        Wide => t!("settings-text-width-wide"),
-        Full => t!("settings-text-width-full"),
     }
 }
 

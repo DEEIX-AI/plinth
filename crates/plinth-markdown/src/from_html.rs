@@ -21,6 +21,17 @@ pub fn from_html(html: &str) -> Converted {
     from_html_with_images(html, |_| true)
 }
 
+/// 剪贴板 HTML 的文字若只是纯文本的开头一段，返回 `None`，让粘贴保留完整原文。
+pub fn from_clipboard_html(html: &str, plain: &str) -> Option<Converted> {
+    let writer = convert(
+        html,
+        |src| usable_url(src).then(|| src.to_owned()),
+        false,
+        plain,
+    );
+    (!writer.truncated).then(|| writer.finish())
+}
+
 /// Convert HTML and retain only images whose source is accepted by the caller.
 pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) -> Converted {
     let mut allow_image = allow_image;
@@ -28,6 +39,7 @@ pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) 
         html,
         |src| (usable_url(src) && allow_image(src)).then(|| src.to_owned()),
         false,
+        "",
     )
     .finish()
 }
@@ -38,18 +50,23 @@ pub fn from_html_resolving_images(
     html: &str,
     resolve: impl FnMut(&str) -> Option<String>,
 ) -> Converted {
-    convert(html, resolve, false).finish()
+    convert(html, resolve, false, "").finish()
 }
 
 fn convert(
     html: &str,
     mut resolve: impl FnMut(&str) -> Option<String>,
     collect_tables: bool,
+    plain: &str,
 ) -> Writer {
     let mut w = Writer {
         collect_tables,
         ..Writer::default()
     };
+    // 边解析边比对可见文字，忽略标签间的空白，不构造第二份剪贴板内容。
+    let mut remaining = plain.chars().filter(|c| !c.is_whitespace());
+    let mut comparable = !plain.is_empty();
+    let mut matched = false;
     let mut tokens = Tokens(html);
     while let Some(token) = tokens.next() {
         match token {
@@ -57,15 +74,39 @@ fn convert(
                 if w.skip == 0
                     && let Some((tex, display)) = math::read(&mut tokens, &name, attrs)
                 {
+                    comparable = false;
                     w.math(&tex, display);
                 } else {
+                    // 图片和公式可能在纯文本里有额外描述，不能据此推断截断。
+                    if name == "img" && w.skip == 0 {
+                        comparable = false;
+                    }
                     w.open(&name, attrs, &mut resolve);
                 }
             }
-            Token::Tex(tex, display) => w.math(tex, display),
+            Token::Tex(tex, display) => {
+                comparable = false;
+                w.math(tex, display);
+            }
             Token::Close(name) => w.close(&name),
-            Token::Text(text) => w.text(&super::html::decode_entities(text)),
+            Token::Text(text) => {
+                let decoded = super::html::decode_entities(text);
+                if comparable && w.skip == 0 {
+                    for c in decoded.chars().filter(|c| !c.is_whitespace()) {
+                        if remaining.next() != Some(c) {
+                            comparable = false;
+                            break;
+                        }
+                        matched = true;
+                    }
+                }
+                w.text(&decoded);
+            }
         }
+    }
+    w.truncated = comparable && matched && remaining.next().is_some();
+    if w.table.is_some() {
+        w.finish_table();
     }
     w
 }
@@ -73,7 +114,7 @@ fn convert(
 /// 从剪贴板 HTML 中提取结构化表格并序列化为制表符分隔文本（TSV）；
 /// 仅当存在至少两行或两列的 `<table>` 时返回 `Some`，供表格框选粘贴优先保持单元格结构。
 pub fn html_table_tsv(html: &str) -> Option<String> {
-    let w = convert(html, |src| Some(src.to_owned()), true);
+    let w = convert(html, |src| Some(src.to_owned()), true, "");
     let rows = w.tables.into_iter().find(|rows| {
         let non_empty: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
         let cols = non_empty.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -212,7 +253,7 @@ fn attr(attrs: &str, key: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Frame {
     Quote,
-    List { ordered: bool, next: u32 },
+    List { ordered: bool, next: u64 },
     Item { indent: usize },
 }
 
@@ -221,7 +262,7 @@ enum Frame {
 enum Span {
     /// 强调：结束标签名和标记（`**`、`*`、`~~`）。
     Mark(String, &'static str),
-    Code,
+    Code(String),
     Link(String),
     /// 不改变样式的标签（如 `<b style="font-weight:normal">`），仅用于配对。
     Plain(String),
@@ -229,6 +270,7 @@ enum Span {
 
 #[derive(Default)]
 struct Writer {
+    truncated: bool,
     out: String,
     rich: bool,
     stack: Vec<Frame>,
@@ -241,6 +283,7 @@ struct Writer {
     /// 尚未写出的行内文字。
     inline: String,
     spans: Vec<(Span, usize)>,
+    in_code: bool,
     heading: Option<usize>,
     /// 预排版文字的内容和语言。
     pre: Option<(String, String)>,
@@ -254,8 +297,9 @@ struct Writer {
 #[derive(Default)]
 struct Table {
     rows: Vec<Vec<String>>,
-    /// 当前单元格的内容在行内缓冲中的开始位置。
-    cell: Option<usize>,
+    row: Vec<String>,
+    /// 行内缓冲是否属于当前单元格。
+    in_cell: bool,
     /// 嵌套表格的层数：嵌套的表格只保留文字。
     nested: usize,
 }
@@ -280,11 +324,18 @@ impl Writer {
         }
         if let Some(table) = self.table.as_mut() {
             match name {
-                "table" => table.nested += 1,
+                "table" => {
+                    table.nested += 1;
+                    return;
+                }
+                "tr" | "thead" | "tbody" | "tfoot" if table.nested == 0 => {
+                    self.finish_row();
+                    return;
+                }
                 "td" | "th" if table.nested == 0 => {
-                    let at = self.inline.len();
-                    if let Some(table) = self.table.as_mut() {
-                        table.cell = Some(at);
+                    self.finish_cell();
+                    if let Some(table) = &mut self.table {
+                        table.in_cell = true;
                     }
                     return;
                 }
@@ -316,7 +367,7 @@ impl Writer {
                 // 有序列表的序号最多 9 位。
                 let next = attr(attrs, "start")
                     .and_then(|s| s.trim().parse().ok())
-                    .filter(|&n| n <= 999_999_999)
+                    .filter(|&n| n <= crate::list_syntax::MAX_ORDERED_MARKER)
                     .unwrap_or(1);
                 let ordered = name == "ol";
                 self.stack.push(Frame::List { ordered, next });
@@ -331,7 +382,7 @@ impl Writer {
                 let marker = match list {
                     Some((true, next)) => {
                         let number = *next;
-                        *next = (number + 1).min(999_999_999);
+                        *next = crate::list_syntax::next_marker(number);
                         format!("{number}. ")
                     }
                     _ => "- ".to_owned(),
@@ -371,13 +422,9 @@ impl Writer {
             }
             "a" => {
                 let href = attr(attrs, "href").unwrap_or_default();
-                let at = self.inline.len();
-                self.spans.push((Span::Link(href), at));
+                self.open_span(Span::Link(href));
             }
-            "code" | "kbd" | "samp" | "tt" => {
-                let at = self.inline.len();
-                self.spans.push((Span::Code, at));
-            }
+            "code" | "kbd" | "samp" | "tt" => self.open_span(Span::Code(name.to_owned())),
             "strong" | "b" | "em" | "i" | "del" | "s" | "strike" | "span" => {
                 let style = attr(attrs, "style")
                     .unwrap_or_default()
@@ -395,15 +442,11 @@ impl Writer {
                     _ if style.contains("font-style:italic") => Some("*"),
                     _ => None,
                 };
-                let at = self.inline.len();
                 let span = match mark {
                     Some(mark) => Span::Mark(name.to_owned(), mark),
                     None => Span::Plain(name.to_owned()),
                 };
-                self.spans.push((span, at));
-                if let Some(mark) = mark {
-                    self.inline.push_str(mark);
-                }
+                self.open_span(span);
             }
             _ => {}
         }
@@ -432,28 +475,15 @@ impl Writer {
             match name {
                 "table" if table.nested > 0 => table.nested -= 1,
                 "td" | "th" if table.nested == 0 => {
-                    self.close_spans(0);
-                    let Some(table) = self.table.as_mut() else {
-                        return;
-                    };
-                    if let Some(at) = table.cell.take() {
-                        let cell = self.inline.split_off(at.min(self.inline.len()));
-                        let cell = cell.trim().replace('|', "\\|").replace("\\\n", "<br>");
-                        match table.rows.last_mut() {
-                            Some(row) => row.push(cell),
-                            None => table.rows.push(vec![cell]),
-                        }
-                    }
+                    self.finish_cell();
                     return;
                 }
-                "tr" if table.nested == 0 => {
-                    table.rows.push(Vec::new());
+                "tr" | "thead" | "tbody" | "tfoot" if table.nested == 0 => {
+                    self.finish_row();
                     return;
                 }
                 "table" => {
-                    let table = self.table.take().unwrap_or_default();
-                    self.inline.clear();
-                    self.write_table(table.rows);
+                    self.finish_table();
                     return;
                 }
                 _ if is_block(name) => return,
@@ -514,7 +544,6 @@ impl Writer {
             pre.push_str(text);
             return;
         }
-        let code = self.spans.iter().any(|(s, _)| *s == Span::Code);
         let mut collapsed = String::with_capacity(text.len());
         let mut space = self.inline.is_empty() || self.inline.ends_with([' ', '\n']);
         for c in text.chars() {
@@ -528,11 +557,26 @@ impl Writer {
                 space = false;
             }
         }
-        if code {
+        if self.in_code {
             self.inline.push_str(&collapsed);
         } else {
             self.inline.push_str(&escape(&collapsed));
         }
+    }
+
+    fn open_span(&mut self, span: Span) {
+        let at = self.inline.len();
+        // 代码内的标签只参与配对，不能生成格式标记或提前关闭代码外的同名标签。
+        if self.in_code {
+            self.spans
+                .push((Span::Plain(span_name(&span).to_owned()), at));
+            return;
+        }
+        self.in_code = matches!(span, Span::Code(_));
+        if let Span::Mark(_, mark) = &span {
+            self.inline.push_str(mark);
+        }
+        self.spans.push((span, at));
     }
 
     /// 关闭第 `from` 层及更内层的行内样式。
@@ -549,18 +593,21 @@ impl Writer {
                     let inner = inner.strip_prefix(mark).unwrap_or(&inner);
                     self.wrap(inner, mark, mark);
                 }
-                Span::Code => {
-                    let ticks = "`".repeat(longest_run(&inner, '`') + 1);
-                    let pad = if inner.starts_with('`') || inner.ends_with('`') {
+                Span::Code(_) => {
+                    self.in_code = false;
+                    let body = inner.trim();
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let ticks = "`".repeat(longest_run(body, '`') + 1);
+                    let pad = if body.starts_with('`') || body.ends_with('`') {
                         " "
                     } else {
                         ""
                     };
-                    let inner = format!("{pad}{}{pad}", inner.trim());
-                    if inner.trim().is_empty() {
-                        continue;
-                    }
-                    self.wrap(&inner, &ticks, &ticks);
+                    self.inline
+                        .push_str(&format!("{ticks}{pad}{body}{pad}{ticks}"));
+                    self.rich = true;
                 }
                 Span::Link(href) => {
                     let usable = usable_url(&href);
@@ -678,6 +725,39 @@ impl Writer {
         self.last_prefix = rest;
     }
 
+    // HTML 允许省略单元格和行的结束标签。遇到下一格、下一行或表尾时逐层收尾。
+    fn finish_cell(&mut self) {
+        self.close_spans(0);
+        if let Some(table) = &mut self.table
+            && table.in_cell
+        {
+            let cell = self
+                .inline
+                .trim()
+                .replace('|', "\\|")
+                .replace("\\\n", "<br>");
+            table.row.push(cell);
+            table.in_cell = false;
+        }
+        self.inline.clear();
+    }
+
+    fn finish_row(&mut self) {
+        self.finish_cell();
+        if let Some(table) = &mut self.table
+            && !table.row.is_empty()
+        {
+            table.rows.push(std::mem::take(&mut table.row));
+        }
+    }
+
+    fn finish_table(&mut self) {
+        self.finish_row();
+        if let Some(table) = self.table.take() {
+            self.write_table(table.rows);
+        }
+    }
+
     fn write_table(&mut self, rows: Vec<Vec<String>>) {
         let rows: Vec<Vec<String>> = rows.into_iter().filter(|r| !r.is_empty()).collect();
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -712,9 +792,6 @@ impl Writer {
     fn finish(mut self) -> Converted {
         if self.pre.is_some() {
             self.close("pre");
-        }
-        if let Some(table) = self.table.take() {
-            self.write_table(table.rows);
         }
         self.flush();
         let mut text = self.out;
@@ -782,8 +859,7 @@ fn usable_url(url: &str) -> bool {
 
 fn span_name(span: &Span) -> &str {
     match span {
-        Span::Mark(name, _) | Span::Plain(name) => name,
-        Span::Code => "code",
+        Span::Mark(name, _) | Span::Plain(name) | Span::Code(name) => name,
         Span::Link(_) => "a",
     }
 }

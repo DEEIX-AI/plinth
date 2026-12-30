@@ -266,8 +266,8 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
         .expect("body keyword match should include setup.md");
     assert!(picker.quick_snippet(setup_row).is_some());
 
-    // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
-    app.press_picker_part(PickerPart::SearchField(SearchField::Name));
+    // 2. 仅搜索标题时，正文和目录名都不参与匹配。
+    app.press_picker_part(PickerPart::ToggleTitleOnly);
     assert_eq!(app.overlays.picker.search_field, SearchField::Name);
     assert!(app.overlays.picker.hits.is_empty());
 
@@ -275,8 +275,8 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     app.picker_refresh();
     assert!(app.overlays.picker.hits.is_empty());
 
-    app.press_picker_part(PickerPart::SearchField(SearchField::All));
-    app.picker_refresh();
+    app.press_picker_part(PickerPart::ToggleTitleOnly);
+    assert_eq!(app.overlays.picker.search_field, SearchField::All);
     assert!(!app.overlays.picker.hits.is_empty());
 
     // 3. Opening searchable folder popover, filtering/selecting `guides`, scopes results to guides/.

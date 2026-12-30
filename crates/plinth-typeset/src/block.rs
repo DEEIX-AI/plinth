@@ -505,7 +505,7 @@ impl Cx<'_, '_> {
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
         let previous_state = self.raw.as_mut().map(|raw| {
-            let previous = (raw.blank_quote, raw.in_callout);
+            let previous = (raw.blank_origin, raw.in_callout);
             raw.quote_depth += 1;
             if alert.is_some() {
                 raw.in_callout = true;
@@ -513,7 +513,7 @@ impl Cx<'_, '_> {
             if let Some((_, prefix, depth)) = raw.active_quote_blank()
                 && depth == raw.quote_depth
             {
-                raw.blank_quote = Some((prefix, inner));
+                raw.blank_origin = Some((prefix, inner));
             }
             previous
         });
@@ -522,7 +522,7 @@ impl Cx<'_, '_> {
             (previous_state, self.raw.as_mut())
         {
             raw.quote_depth -= 1;
-            raw.blank_quote = previous_blank;
+            raw.blank_origin = previous_blank;
             raw.in_callout = previous_callout;
         }
         let height = top + flow.height + pad_y - y;

@@ -508,6 +508,11 @@ impl App {
         self.config.ui_menu_button != Some(false)
     }
 
+    /// macOS 上是否对右键菜单和单选下拉框使用系统原生 `NSMenu`（`ui.nativeMenus`，默认开启）。
+    pub(crate) fn native_menus_enabled(&self) -> bool {
+        cfg!(target_os = "macos") && self.config.ui_native_menus != Some(false)
+    }
+
     /// 返回从本窗口打开的新窗口的位置（外框左上角，物理像素）和本窗口的缩放比例：比本窗口往
     /// 右下错开，形成层叠。
     ///

@@ -13,6 +13,7 @@ pub(super) fn parse(dir: Dir, inline: &str, lines: &[&str]) -> Result<Flow, Pars
     let mut b = FlowBuilder::new(dir);
     let mut lines = std::iter::once(inline).chain(lines.iter().copied());
     let mut joined = String::new();
+    let mut pending = None;
     while let Some(mut line) = lines.next() {
         joined.clear();
         loop {
@@ -32,8 +33,12 @@ pub(super) fn parse(dir: Dir, inline: &str, lines: &[&str]) -> Result<Flow, Pars
             joined.push_str(line);
             &joined
         };
-        for statement in flow_statements(line) {
-            b.statement(statement.trim());
+        for (i, statement) in flow_statements(line).enumerate() {
+            // A semicolon ends a chain even if one side of it is empty.
+            if i > 0 {
+                pending = None;
+            }
+            b.statement(statement.trim(), &mut pending);
         }
     }
     b.finish()
@@ -141,6 +146,13 @@ fn flow_statements(line: &str) -> impl Iterator<Item = &str> {
         }
         false
     })
+}
+
+// Only carry parsed nodes and a plain arrow across a newline. Never concatenate
+// arbitrary source lines: an open label must not consume the next statement.
+struct Continuation {
+    nodes: Vec<usize>,
+    arrow: Option<Edge>,
 }
 
 pub(super) struct FlowBuilder {
@@ -317,7 +329,8 @@ impl FlowBuilder {
         i
     }
 
-    fn statement(&mut self, s: &str) {
+    fn statement(&mut self, s: &str, pending: &mut Option<Continuation>) {
+        let previous = pending.take();
         if s.is_empty()
             || self.limit_exceeded
             || self.flow.edges.len() > MAX_EDGES
@@ -376,14 +389,27 @@ impl FlowBuilder {
             _ => {}
         }
         // 一串：节点组 (连线 节点组)*。
-        let mut rest = s;
-        let Some((mut prev, after)) = self.nodes(rest) else {
-            return;
+        let (mut prev, mut rest, mut arrow) = match previous {
+            Some(chain) if chain.arrow.is_some() || s.starts_with("-->") => {
+                (chain.nodes, s, chain.arrow)
+            }
+            _ => {
+                let Some((nodes, rest)) = self.nodes(s) else {
+                    return;
+                };
+                (nodes, rest, None)
+            }
         };
-        rest = after;
-        while let Some((spec, after)) = edge(rest) {
+        while let Some((spec, after)) = arrow.take().map(|e| (e, rest)).or_else(|| edge(rest)) {
+            if after.is_empty() && rest.trim() == "-->" {
+                *pending = Some(Continuation {
+                    nodes: prev,
+                    arrow: Some(spec),
+                });
+                return;
+            }
             let Some((next, after)) = self.nodes(after) else {
-                break;
+                return;
             };
             for &from in &prev {
                 for &to in &next {
@@ -401,6 +427,12 @@ impl FlowBuilder {
             }
             prev = next;
             rest = after;
+        }
+        if rest.trim().is_empty() {
+            *pending = Some(Continuation {
+                nodes: prev,
+                arrow: None,
+            });
         }
     }
 

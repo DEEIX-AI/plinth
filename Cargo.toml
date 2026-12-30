@@ -42,6 +42,7 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 # 只把 LF、CR、CRLF 当换行。默认的 `unicode_lines` 还认 VT、FF、U+0085、U+2028、U+2029，
 # 行号会和编译器、git、grep 报的对不上（C 和 Python 源码里常见分页符 FF）。
 ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+unicase = "2"
 unicode-segmentation = "1"
 unicode-bidi = "0.3"
 unicode-normalization = "0.1"
@@ -77,7 +78,7 @@ vte = { version = "0.15", default-features = false, features = ["std"] }
 notify = { version = "8.2.1", default-features = false, features = ["macos_fsevent"] }
 # 不是 UTF-8 的文件（GBK、Big5、Shift JIS、UTF-16……）的编解码和按内容猜编码。
 encoding_rs = "0.8"
-chardetng = "0.1"
+chardetng = "1.0"
 # 图片预览：PNG、JPEG、GIF、WebP 的解码，纯 Rust，各平台一样
 # （BMP、ICO 自己解，SVG 用 zeno 画）。
 # macOS 上要缩小的 JPEG 例外，交给系统的 ImageIO 按目标大小解码

@@ -296,6 +296,9 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                 );
             }
+            if self.setup_page().is_some() {
+                self.motion.setup_intro = self.clock(std::time::Duration::from_millis(420));
+            }
             self.finish_resumed_window(
                 event_loop,
                 window,
@@ -432,6 +435,7 @@ impl ApplicationHandler<UserEvent> for App {
                 );
                 if alt_changed {
                     self.sync_block_drag_modifiers();
+                    self.sync_popup_alternate_modifiers();
                 }
                 if self.terminal.open {
                     self.update_terminal_link();
@@ -794,6 +798,7 @@ impl App {
             }
         }
         earliest(&mut wake, self.hover_tools_tick(now));
+        earliest(&mut wake, self.popup_submenu_tick(now));
         earliest(&mut wake, self.block_handle_hover_tick(now));
 
         // 后台线程唤醒界面的事件经过节流，被丢弃的最后一批结果要等到下一个有匹配的文件或搜索

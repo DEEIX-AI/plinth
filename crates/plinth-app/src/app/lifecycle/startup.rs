@@ -171,6 +171,7 @@ impl App {
             plugin_runs: Default::default(),
             fonts,
             font_rev: 0,
+            font_external_locale: plinth_i18n::external_locale(),
             metrics: crate::app::lifecycle::TextMetrics {
                 ui: placeholder,
                 mono: placeholder,
@@ -235,6 +236,7 @@ impl App {
                 split_share: None,
             },
             motion: crate::app::animation::Motions {
+                setup_intro: None,
                 tool_fold: ToolFold::default(),
                 bar_card: Default::default(),
                 dialog_card: Default::default(),
@@ -254,6 +256,7 @@ impl App {
                 source_hover_pos: None,
                 focus_hover_line: None,
             },
+            setup: None,
             release_notes: Default::default(),
             key_path: Default::default(),
             panels: initial_panels(panel_visible),

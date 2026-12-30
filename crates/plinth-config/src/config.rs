@@ -65,6 +65,10 @@ pub struct Config {
     ///
     /// 隐藏后仍可单按 `Alt` 键临时呼出主菜单。
     pub ui_menu_button: Option<bool>,
+    /// macOS 上右键菜单与单选下拉框是否使用系统原生菜单（默认启用）。
+    ///
+    /// 设为 `false` 时改用跟随当前主题配色的窗口内自绘菜单；不影响非 macOS 平台与带搜索的选择器。
+    pub ui_native_menus: Option<bool>,
     /// 是否播放界面的过渡动画（面板、弹出层、列表的变化）。
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
@@ -119,6 +123,8 @@ pub struct Config {
     pub ui_developer_mode: Option<bool>,
     /// 开发者模式下，在 Markdown 预览中显示实际排版尺寸。
     pub ui_markdown_layout_guides: Option<bool>,
+    /// 桌面开发者模式下在编辑区显示最近几次操作的类别和结果。默认关闭。
+    pub ui_markdown_input_trace: Option<bool>,
     /// 状态栏是否显示字数统计，默认为是。
     pub status_bar_show_words: Option<bool>,
     /// 状态栏是否显示行数，默认为否。
@@ -294,6 +300,8 @@ pub struct Config {
     pub markdown_hide_empty_front_matter: Option<bool>,
     /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
     pub markdown_bullet_marker: Option<BulletMarker>,
+    /// Markdown 缩进空格数（2 或 4），默认为 2。
+    pub markdown_indent_size: Option<MarkdownIndentSize>,
     /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
     pub markdown_ext_highlight: Option<bool>,
     /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。
@@ -377,6 +385,9 @@ pub struct Config {
     pub markdown_image_localize_remote: Option<bool>,
     /// Permit explicit image uploads via PicGo/PicList on this machine. User configuration only.
     pub markdown_image_upload: Option<bool>,
+    /// Keep newly created paste/drop attachment copies after automatic image upload succeeds.
+    /// Defaults to `true`. User configuration only.
+    pub markdown_image_upload_keep_local: Option<bool>,
     /// Loopback upload service port. Defaults to 36677.
     pub markdown_image_upload_port: Option<u16>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
@@ -385,6 +396,8 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// Daily desktop usage reports. Only user settings may change this.
+    pub telemetry_enabled: Option<bool>,
     /// 更新检查订阅的发布通道；未设置时按当前构建版本（正式版 / Beta 预发布版）推断。
     pub update_channel: Option<UpdateChannel>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。

@@ -1,12 +1,12 @@
 ## 读取配置文件时发现的问题。
 
-config-read-failed = 无法读取配置文件（{ $error }），已使用默认设置
-config-invalid-json = 配置文件不是有效的 JSON，已使用默认设置
-config-root-not-object = 配置文件的顶层应为对象，已使用默认设置
+config-read-failed = 无法读取配置文件（{ $error }），已改用默认设置，原文件未改动。
+config-invalid-json = 配置文件不是有效的 JSON，已改用默认设置，原文件未改动。
+config-root-not-object = 配置文件的顶层应为对象，已改用默认设置，原文件未改动。
 config-unknown-key = 无法识别 { $key }，已忽略
-config-project-read-failed = 无法读取（{ $error }），已忽略
-config-project-invalid-json = 不是有效的 JSON 对象，已忽略
-config-project-unsupported-key = 项目设置仅支持 format 和部分 markdown 附件设置，已忽略 { $key }
+config-project-read-failed = 无法读取工作区设置（{ $error }），已忽略。
+config-project-invalid-json = 工作区设置不是有效的 JSON 对象，已忽略。
+config-project-unsupported-key = 工作区设置仅支持 format 和部分 markdown 附件设置，已忽略 { $key }。
 
 ## 各项设置的值不符合要求时。
 
@@ -56,7 +56,7 @@ config-label-first-line-indent = 段落首行缩进
 config-label-font-weight = 正文字重
 
 config-label-letter-spacing = 字间距
-config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"
+config-drop-file-action-invalid = { $name } 的值只能是 "open"、"insertLink" 或 "ask"，已忽略
 config-layout-preset-invalid = { $name } 的值只能是 "minimal"、"document" 或 "workbench"，已忽略
 config-tab-bar-mode-invalid = { $name } 的值只能是 "multi-only" 或 "always"，已忽略
 config-tree-double-click-invalid = { $name } 的值只能是 "standalone-window" 或 "current-window"，已忽略
@@ -72,6 +72,7 @@ config-focus-mode-invalid = { $name } 的值只能是 "off"、"sentence"、"para
 config-link-click-invalid = { $name } 的值只能是 "edit" 或 "open"，已忽略
 config-front-matter-view-invalid = { $name } 的值只能是 "properties"、"source" 或 "hidden"，已忽略
 config-bullet-marker-invalid = { $name } 的值只能是 "-"、"*" 或 "+"，已忽略
+config-markdown-indent-size-invalid = { $name } 的值只能是 2 或 4，已忽略
 config-math-align-invalid = { $name } 的值只能是 "center" 或 "left"，已忽略
 config-trash-destination-invalid = { $name } 的值只能是 "system-trash"、"workspace-trash" 或 "permanent"，已忽略
 config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" 或 "txt"，已忽略

@@ -78,7 +78,7 @@ impl ScanReport {
 }
 
 /// 反向链接和移动改写共用同一组笔记名消歧。能否读取或改写正文由各自的策略决定。
-pub(super) fn visible_note_paths(root: &Path, report: &mut ScanReport) -> Vec<PathBuf> {
+pub(in crate::app) fn visible_note_paths(root: &Path, report: &mut ScanReport) -> Vec<PathBuf> {
     markdown_paths(
         root,
         None,

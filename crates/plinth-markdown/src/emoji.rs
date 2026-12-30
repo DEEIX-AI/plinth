@@ -72,7 +72,12 @@ pub(super) fn shortcodes(inline: &mut Inline) {
 
 /// 把 `text`（原来从第 `base` 个字节起）里的短码替换后接到 `out` 后面，并把换掉的范围（按原来
 /// 的位置）和 emoji 的字节数记到 `edits`。
-fn replace(text: &str, base: usize, out: &mut String, edits: &mut Vec<(Range<usize>, usize)>) {
+pub(super) fn replace(
+    text: &str,
+    base: usize,
+    out: &mut String,
+    edits: &mut Vec<(Range<usize>, usize)>,
+) {
     let mut rest = text;
     while let Some(open) = rest.find(':') {
         let after = &rest[open + 1..];

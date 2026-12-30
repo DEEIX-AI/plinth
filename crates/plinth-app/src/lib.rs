@@ -54,6 +54,8 @@ mod update_feed;
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::{WebApp, WebKeyDown};
+#[cfg_attr(target_arch = "wasm32", path = "usage/browser.rs")]
+mod usage;
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
@@ -84,6 +86,7 @@ use plinth::{Envelope, Plinth};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 plinth、参数有误）直接返回或退出进程。
 pub fn run() {
+    let started = web_time::Instant::now();
     shell_command::enter_real_path();
     crash::install();
     #[cfg(windows)]
@@ -172,6 +175,10 @@ pub fn run() {
     }
 
     let silent = bench.silent();
+    if !silent && !args.one_off() && problems.is_empty() {
+        usage::begin(started);
+        usage::configure(config.telemetry_enabled != Some(false));
+    }
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；
@@ -275,6 +282,11 @@ fn open_initial_window(
     // 在创建窗口之前读入文件，使第一帧即可显示内容。
     let mut editor = Editor::default();
     editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+    editor.set_markdown_indent(
+        config
+            .markdown_indent_size
+            .map(plinth_config::MarkdownIndentSize::spaces),
+    );
 
     App::apply_preview_state(&mut editor, &state);
     App::apply_markdown_default_view(&mut editor, &config, &state);
@@ -325,13 +337,7 @@ fn open_initial_window(
         app.adopt_restored(restored);
         // 测量时没有状态文件，不记录版本。
         if app.store.state_path.is_some() {
-            app.note_version();
-        }
-        // 若用户首次启动且尚未打开或登记过任何工作区，则自动初始化默认托管「个人工作区」并打开示例 Welcome.md。
-        if args.targets.is_empty()
-            && app.config.effective_startup_behavior() != plinth_config::StartupBehavior::StartPage
-        {
-            app.maybe_bootstrap_personal_workspace();
+            app.note_version(args.targets.is_empty());
         }
         // 从命令行打开的目录同样记入「最近打开」。
         app.remember_workspace();

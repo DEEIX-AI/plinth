@@ -10,8 +10,8 @@ use std::fmt::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use plinth_preview::export::{escape_html_text, html::document_events};
-use plinth_preview::markdown::{ParseOptions, single_html_image};
+use plinth_preview::export::{escape_html_text, reading};
+use plinth_preview::markdown::{ParseOptions, reading_fragment, single_html_image};
 use pulldown_cmark::{Event, Tag, TagEnd, html};
 
 // Bound the *expanded* output as well as input (e.g. references repeated thousands of times).
@@ -64,22 +64,30 @@ fn render(path: &Path) -> Option<String> {
     let (bytes, version) = files::document(path)?;
     let decoded = plinth_search::text::decode(&bytes);
     let mut images = files::Images::new(path, &version);
-    let mut page = Page(include_str!("header.html").to_owned());
-    let (title, mut events) = document_events(&decoded.text, ParseOptions::default());
+    let mut page = Page(include_str!("header.html").replace("/*reading*/", reading::CSS));
+    let (title, mut events) = reading::document(&decoded.text, ParseOptions::default());
     if let Some(title) = title {
         write!(page, "<div class=title>{}</div>", escape_html_text(&title)).ok()?;
     }
     // Keep the export parser but never use the exporter’s file resolution, active
     // links or raw HTML. No directory access is needed for a text-only preview.
+    let mut container = false;
     let safe = std::iter::from_fn(|| {
         loop {
             let event = events.next()?;
             return Some(match event {
+                Event::End(TagEnd::HtmlBlock) => {
+                    container = false;
+                    event
+                }
                 Event::Html(raw) | Event::InlineHtml(raw) => {
-                    let Some((src, alt)) = single_html_image(&raw) else {
+                    if let Some((src, alt)) = single_html_image(&raw) {
+                        image_markup(&mut images, &src, &alt)
+                    } else if let Some(visible) = reading_fragment(&raw, &mut container) {
+                        Event::InlineHtml(visible.into())
+                    } else {
                         continue;
-                    };
-                    image_markup(&mut images, &src, &alt)
+                    }
                 }
                 Event::Start(Tag::Link { .. }) => Event::InlineHtml("<span class=link>".into()),
                 Event::End(TagEnd::Link) => Event::InlineHtml("</span>".into()),
@@ -101,7 +109,14 @@ fn render(path: &Path) -> Option<String> {
             });
         }
     });
-    html::write_html_fmt(&mut page, safe).ok()?;
+    let mut diagrams = plinth_typeset::DiagramRenderer::default();
+    html::write_html_fmt(
+        &mut page,
+        reading::present(safe, ParseOptions::default(), &mut |source| {
+            diagrams.render(source)
+        }),
+    )
+    .ok()?;
     if images.missing_local {
         let hint = plinth_i18n::trusted!("preview-quick-look-missing-images");
         write!(page, "<aside>{}</aside>", escape_html_text(hint)).ok()?;

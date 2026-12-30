@@ -1,12 +1,12 @@
 ## Problems found while reading the configuration file.
 
-config-read-failed = Couldn’t read the configuration file ({ $error }); using default settings
-config-invalid-json = The configuration file isn’t valid JSON; using default settings
-config-root-not-object = The top level of the configuration file should be an object; using default settings
+config-read-failed = Couldn’t read the configuration file ({ $error }). Using default settings; your file wasn’t changed.
+config-invalid-json = The configuration file isn’t valid JSON. Using default settings; your file wasn’t changed.
+config-root-not-object = The top level of the configuration file must be an object. Using default settings; your file wasn’t changed.
 config-unknown-key = Unknown setting { $key }; ignored
-config-project-read-failed = Couldn’t read ({ $error }); ignored
-config-project-invalid-json = Not a valid JSON object; ignored
-config-project-unsupported-key = Ignored { $key }. Project settings support format and selected markdown attachment options.
+config-project-read-failed = Couldn’t read workspace settings ({ $error }); ignored.
+config-project-invalid-json = Workspace settings aren’t a valid JSON object; ignored.
+config-project-unsupported-key = Ignored { $key }. Workspace settings support only format and selected markdown attachment options.
 
 ## Problems with setting values.
 
@@ -56,13 +56,13 @@ config-label-first-line-indent = first-line indent
 config-label-font-weight = body font weight
 
 config-label-letter-spacing = letter spacing
-config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"
+config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"; ignored
 config-layout-preset-invalid = { $name } must be "minimal", "document", or "workbench"; ignored
 config-tab-bar-mode-invalid = { $name } must be "multi-only" or "always"; ignored
 config-tree-double-click-invalid = { $name } must be "standalone-window" or "current-window"; ignored
-config-surface-invalid = Expected "theme", "flat", or "card" for { $name }. Ignored this value.
+config-surface-invalid = { $name } must be "theme", "flat", or "card"; ignored
 config-tab-style-invalid = { $name } must be "joined" or "pill"; ignored
-config-file-icons-invalid = { $name } must be "plinth" or "system" and was ignored
+config-file-icons-invalid = { $name } must be "plinth" or "system"; ignored
 config-icon-style-invalid = { $name } must be "smart", "regular", or "filled"; ignored
 config-tree-menu-style-invalid = { $name } must be "note-first" or "file-explorer"; ignored
 config-accent-color-invalid = { $name } must be a #RRGGBB hex color; ignored
@@ -72,6 +72,7 @@ config-focus-mode-invalid = { $name } must be "off", "sentence", "paragraph", or
 config-link-click-invalid = { $name } must be "edit" or "open"; ignored
 config-front-matter-view-invalid = { $name } must be "properties", "source", or "hidden"; ignored
 config-bullet-marker-invalid = { $name } must be "-", "*", or "+"; ignored
+config-markdown-indent-size-invalid = { $name } must be 2 or 4; ignored
 config-math-align-invalid = { $name } must be "center" or "left"; ignored
 config-trash-destination-invalid = { $name } must be "system-trash", "workspace-trash", or "permanent"; ignored
 config-default-extension-invalid = { $name } must be "md", "markdown", or "txt"; ignored

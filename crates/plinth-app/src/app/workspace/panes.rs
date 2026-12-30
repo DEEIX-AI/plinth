@@ -300,6 +300,11 @@ impl App {
         self.panes.parked.iter().map(|p| &p.preview)
     }
 
+    /// 更新后台窗格的预览状态，不切换文档或焦点。
+    pub(in crate::app) fn parked_previews_mut(&mut self) -> impl Iterator<Item = &mut PanePreview> {
+        self.panes.parked.iter_mut().map(|p| &mut p.preview)
+    }
+
     /// 丢掉已经合并掉的窗格收着的标签栏、滚动条和预览。
     pub(in crate::app) fn forget_closed_panes(&mut self) {
         let alive = self.editor.panes.tree.panes();
@@ -670,6 +675,7 @@ impl App {
             return;
         };
         let source = self.editor.panes.focused;
+        let previous_document = self.editor.active().map(|doc| doc.id);
         let previous = self.active_save_target().map(|doc| doc.id);
         self.settle_editor_glide();
         self.tabs.marked.clear();
@@ -714,6 +720,7 @@ impl App {
         if let Some(index) = self.editor.index_of(shown) {
             self.activate_tab(index);
         }
+        self.finish_document_switch(previous_document);
         self.save_after_pane_change(previous);
         self.focus = Focus::Editor;
         self.relayout();

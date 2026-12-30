@@ -488,6 +488,31 @@ pub(super) fn locate(
     }
 }
 
+/// Keep the original byte width of LF, CRLF and bare CR in scoped source slices.
+pub(super) fn lines_inclusive(mut source: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if source.is_empty() {
+            return None;
+        }
+        let bytes = source.as_bytes();
+        let end = memchr::memchr2(b'\r', b'\n', bytes).map_or(bytes.len(), |i| {
+            i + 1 + usize::from(bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n'))
+        });
+        let (line, rest) = source.split_at(end);
+        source = rest;
+        Some(line)
+    })
+}
+
+/// Ropey 的 `cr_lines` 模式把 CR、LF、CRLF 都算作一次换行。
+/// 调用者传入块或整行范围，不能把一对 CRLF 从中间切开。
+pub(super) fn line_breaks(bytes: &[u8]) -> usize {
+    memchr::memchr_iter(b'\n', bytes).count()
+        + memchr::memchr_iter(b'\r', bytes)
+            .filter(|&i| bytes.get(i + 1) != Some(&b'\n'))
+            .count()
+}
+
 /// Count blank lines strictly between the end of content in `prev_start..next_start` and `next_start`.
 pub(super) fn count_blank_lines_between(
     source: &str,
@@ -507,9 +532,7 @@ pub(super) fn count_blank_lines_between(
     if content_end == 0 {
         return 0;
     }
-    memchr::memchr_iter(b'\n', &prefix[content_end..])
-        .count()
-        .saturating_sub(1)
+    line_breaks(&prefix[content_end..]).saturating_sub(1)
 }
 
 /// Recover intentional blank rows without treating hidden definitions or generated blocks as spacing.
@@ -523,7 +546,7 @@ pub(super) fn blank_rows(
     let mut offsets = Vec::new();
     let is_white = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
     let source = source.as_bytes();
-    let count = |bytes: &[u8]| memchr::memchr_iter(b'\n', bytes).count();
+    let count = line_breaks;
     let end_of_content = |bytes: &[u8]| {
         bytes
             .iter()

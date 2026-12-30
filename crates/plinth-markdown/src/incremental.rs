@@ -32,7 +32,7 @@ fn has_global_or_fence_syntax(text: &str) -> bool {
             .any(|w| w.eq_ignore_ascii_case(b"[toc]"))
 }
 
-/// `bytes` 是否包含未配对 LF 的裸 `\r`（会让按 `\n` 计数与按 `\r|\n` 切行的空行边界不一致）。
+/// 局部窗口仍以 LF 划定前后边界，含单独的 CR 时交给全文解析。
 fn has_bare_cr(bytes: &[u8]) -> bool {
     bytes
         .iter()
@@ -113,14 +113,17 @@ fn block_has_footnote_ref(block: &Block) -> bool {
     found
 }
 
-fn continues_or_merges_list(window: &str, prev_ordered: bool) -> bool {
-    for line in window.split('\n') {
-        let content = line.trim_end_matches('\r');
-        if content.trim().is_empty() {
+fn changes_previous_list(window: &str, prev_ordered: bool, old_gap: usize) -> bool {
+    let mut gap = 0;
+    for line in window.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        if content.trim_matches([' ', '\t']).is_empty() {
+            gap += line.len();
             continue;
         }
-        let bytes = content.as_bytes();
-        if matches!(bytes.first(), Some(b' ' | b'\t')) {
+        // 顶层列表的范围还包括分隔空行。即使下一段仍然是同一个标题，
+        // 空行的字节数变化也会使左侧缓存失效。
+        if gap != old_gap || content.starts_with([' ', '\t']) {
             return true;
         }
         return crate::list_syntax::strip_list_prefix_allow_bare(content, Some(prev_ordered))
@@ -140,6 +143,7 @@ struct LocalPlan {
     start_line: usize,
     prefix_leaves: usize,
     suffix_leaves: usize,
+    opening_updates: Vec<usize>,
     local: Markdown,
 }
 
@@ -223,7 +227,9 @@ fn plan_local(
         }
         b0 -= 1;
     }
-    if b0 == 0 && doc.properties.is_some() {
+    // 只剩属性头和空白时，正文起点恰等于 main，那里没有旧块也没有
+    // 旧叶子可分割。插入首段交给完整解析，不能借用文末脚注的范围。
+    if b0 >= main || (b0 == 0 && doc.properties.is_some()) {
         return None;
     }
     let after_front_matter = b0 == 1 && doc.properties.is_some();
@@ -326,7 +332,13 @@ fn plan_local(
     }
     if b0 > 0
         && let Block::List(prev_start, _) = &doc.blocks[b0 - 1]
-        && continues_or_merges_list(&window_text, prev_start.is_some())
+        // 自动目录只借用列表显示。它的原文仍是一段 [TOC]，不占用段间空行。
+        && !(doc.has_toc && is_toc_block(&doc.blocks[b0 - 1]))
+        && changes_previous_list(
+            &window_text,
+            prev_start.is_some(),
+            doc.ranges[b0 - 1].end.saturating_sub(old_start),
+        )
     {
         return None;
     }
@@ -340,23 +352,34 @@ fn plan_local(
     if !editing_closed_block && has_global_or_fence_syntax(&window_text) {
         return None;
     }
-    if doc.has_link_defs
-        && ((!editing_closed_block && window_text.contains('['))
-            || doc
-                .link_def_ranges
-                .iter()
-                .any(|r| r.start < old_end && r.end > old_start))
-    {
-        return None;
+    let mut opening_updates = Vec::new();
+    let mut scope = None;
+    if doc.has_link_defs {
+        let index = doc.reference_index.as_ref()?;
+        // 改动覆盖定义本身或其容器时，文档里任何一处引用都可能换目标。
+        let first = doc.link_def_ranges.partition_point(|r| r.end <= old_start);
+        if doc
+            .link_def_ranges
+            .get(first)
+            .is_some_and(|r| r.start < old_end)
+        {
+            return None;
+        }
+        opening_updates = index.plan(old_start..old_end, &window_text)?;
+        if !opening_updates.is_empty() {
+            scope = Some(index.scope.clone());
+        }
     }
 
-    let local = if window.editing {
-        super::parse_for_editing(&window_text, doc.parse_options, new_edit.end - old_start)
+    let mode = if window.editing {
+        super::ParseMode::Editing(new_edit.end - old_start)
     } else {
-        super::parse_with_options(&window_text, doc.parse_options)
+        super::ParseMode::Document
     };
+    let local = super::parse_with_scope(&window_text, doc.parse_options, mode, scope);
     if local.blocks.is_empty()
         || local.properties.is_some()
+        || local.has_cross_block_html
         || local.has_link_defs
         || local.has_toc
         || local.blank_rows.before_len() != local.blocks.len()
@@ -505,6 +528,7 @@ fn plan_local(
         start_line,
         prefix_leaves,
         suffix_leaves,
+        opening_updates,
         local,
     })
 }
@@ -561,7 +585,11 @@ fn shift_item(item: &mut super::Item, delta: isize) {
 
 fn shift_block(block: &mut Block, delta: isize) {
     let inline = |inline: &mut super::Inline| {
-        inline.source = shift_byte(inline.source, delta);
+        // 此处只移动被编辑项之后的内容，不可能有实际文字仍在整个列表的原点。
+        // 自动补出的 Details 摘要没有原文，保留空映射与零偏移。
+        if inline.source != 0 || inline.map.first().is_some() {
+            inline.source = shift_byte(inline.source, delta);
+        }
     };
     match block {
         Block::Paragraph(text) | Block::Heading(_, text) => inline(text),
@@ -626,8 +654,17 @@ pub fn reparse_list_items_local(
         }
         let ranges = &doc.ranges[..doc.blank_rows.before_len()];
         let block_index = ranges.partition_point(|r| r.end <= old.start);
-        let base = ranges.get(block_index)?.start;
-        if old.start <= base || old.end >= ranges[block_index].end {
+        let current = ranges.get(block_index)?;
+        let base = current.start;
+        // 未完成的 HTML 表格等可能将多个顶层块映射到同一段原文。
+        // 只替换其中一项会把其余块的起点和内容哈希留在旧版本。
+        if old.start <= base
+            || old.end >= current.end
+            || block_index > 0 && ranges[block_index - 1].end > base
+            || ranges
+                .get(block_index + 1)
+                .is_some_and(|next| next.start < current.end)
+        {
             return None;
         }
         let Block::List(_, items) = &doc.blocks[block_index] else {
@@ -651,9 +688,10 @@ pub fn reparse_list_items_local(
         let end = base + meta.range.end;
         let read_end = end.max(previous.range.end);
         let new_end = end.checked_add_signed(delta)?;
-        // 项间分隔也会定位到下一项。只有旧编辑完全在项内，项首才仍是新文本的字节边界。
-        if !meta.plain_line
-            || old.start < start
+        // 编辑必须同时落在新旧正文内。删去标记后的空格会让原有的同级项
+        // 成为子项。开启标记空格显示时，叶子的起点不一定随语法内容列移动。
+        let old_content = start + usize::from(meta.plain_content_start?);
+        if old.start < old_content
             || old.end > end
             || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
         {
@@ -695,8 +733,7 @@ pub fn reparse_list_items_local(
         }
         let leaf = LeafRange {
             range: start + leaf.range.start..start + leaf.range.end,
-            prose: leaf.prose,
-            table: leaf.table,
+            kind: leaf.kind,
         };
         Some((block_index, index, item, leaf, leaf_index, delta))
     }
@@ -712,6 +749,11 @@ pub fn reparse_list_items_local(
     // 两侧都通过 plain_list_content，不能增删图像、围栏和折叠块。
     items[index] = item;
     if delta != 0 {
+        // 简单列表行只含普通文字，本行不会新增或移除公式候选。
+        let start = doc.double_dollars.partition_point(|&i| i < old_edit.end);
+        for offset in &mut doc.double_dollars[start..] {
+            *offset = shift_byte(*offset, delta);
+        }
         doc.render_index.shift_list_links(
             block_index,
             old_edit.end - doc.ranges[block_index].start,
@@ -790,6 +832,80 @@ pub fn reparse_for_editing(
     )
 }
 
+impl Markdown {
+    /// Verify an untouched rule across one edit without cloning or publishing
+    /// the shared tree. A byte map alone cannot prove ownership. Removing a
+    /// blank line can turn a rule into a Setext heading.
+    pub fn retained_rule(
+        &self,
+        block: usize,
+        old_edit: Range<usize>,
+        new_edit: Range<usize>,
+        line_of_byte: impl Fn(usize) -> usize,
+        slice: impl Fn(Range<usize>) -> String,
+        limit: usize,
+    ) -> Option<Range<usize>> {
+        if self.has_transient_blocks
+            || self.has_cross_block_html
+            || block >= self.blank_rows.before_len()
+            || !matches!(self.blocks.get(block), Some(Block::Rule(Some(_))))
+            || old_edit.start > old_edit.end
+            || new_edit.start > new_edit.end
+            || old_edit.start != new_edit.start
+            || old_edit.end > self.len
+        {
+            return None;
+        }
+        let len = self
+            .len
+            .checked_sub(old_edit.len())?
+            .checked_add(new_edit.len())?;
+        let original = &self.ranges[block];
+        let mapped = if original.end <= old_edit.start {
+            original.clone()
+        } else if old_edit.end <= original.start {
+            shift_range(original, new_edit.end as isize - old_edit.end as isize)
+        } else {
+            return None;
+        };
+        let plan = |a, b| {
+            plan_local(
+                self,
+                a,
+                b,
+                len,
+                &line_of_byte,
+                &slice,
+                Window {
+                    limit,
+                    editing: true,
+                },
+            )
+        };
+        let proof = plan(old_edit.clone(), new_edit.clone()).or_else(|| {
+            // An indented rule just beyond the window would leave trailing
+            // indentation after the last newline. Include the marker in the
+            // proof instead, under the same bound and boundary checks.
+            if original.start <= old_edit.end
+                || original.start - old_edit.start > limit
+                || mapped.start - new_edit.start > limit
+                || slice(mapped.start - 1..mapped.start) != " "
+            {
+                return None;
+            }
+            plan(old_edit.start..original.start, new_edit.start..mapped.start)
+        })?;
+        if !(proof.b0..proof.b1).contains(&block) {
+            return Some(mapped);
+        }
+        let local = &proof.local;
+        let at = mapped.start.checked_sub(proof.old_start)?;
+        let i = local.ranges.partition_point(|r| r.start < at);
+        (local.ranges.get(i)?.start == at && matches!(local.blocks.get(i)?, Block::Rule(Some(_))))
+            .then(|| shift_range(&local.ranges[i], proof.old_start as isize))
+    }
+}
+
 fn reparse_window(
     doc: &mut Markdown,
     old_edit: Range<usize>,
@@ -800,7 +916,7 @@ fn reparse_window(
     window: Window,
 ) -> bool {
     // 临时拆开的围栏可能一直延伸到文末，不能只替换新光标附近的块。
-    if doc.has_transient_blocks {
+    if doc.has_transient_blocks || doc.has_cross_block_html {
         return false;
     }
     if reparse_list_items_local(
@@ -835,10 +951,29 @@ fn reparse_window(
         start_line,
         prefix_leaves,
         suffix_leaves,
+        opening_updates,
         local,
     } = plan;
     let local_len = local.blocks.len();
     doc.has_transient_blocks = local.has_transient_blocks;
+    if let Some(index) = &mut doc.reference_index {
+        index.update(old_start..old_end, opening_updates, byte_delta);
+    }
+
+    // 同一窗口一次性替换，保留首尾未受影响的候选。所有可能失败的检查均已完成。
+    if !doc.double_dollars.is_empty() || !local.double_dollars.is_empty() {
+        let from = doc.double_dollars.partition_point(|&i| i < old_start);
+        let to = doc.double_dollars.partition_point(|&i| i < old_end);
+        if byte_delta != 0 {
+            for offset in &mut doc.double_dollars[to..] {
+                *offset = shift_byte(*offset, byte_delta);
+            }
+        }
+        doc.double_dollars.splice(
+            from..to,
+            local.double_dollars.into_iter().map(|i| i + old_start),
+        );
+    }
 
     doc.render_index
         .replace(b0, &doc.blocks[b0..b1], local_len, local.render_index);
@@ -865,10 +1000,9 @@ fn reparse_window(
                 *range = shift_range(range, byte_delta);
             }
         }
-        for range in &mut doc.link_def_ranges {
-            if range.start >= old_end {
-                *range = shift_range(range, byte_delta);
-            }
+        let first = doc.link_def_ranges.partition_point(|r| r.start < old_end);
+        for range in &mut doc.link_def_ranges[first..] {
+            *range = shift_range(range, byte_delta);
         }
     }
     let local_ranges = local
@@ -906,8 +1040,7 @@ fn reparse_window(
     }
     let local_leaves = local.leaves.into_iter().map(|l| LeafRange {
         range: (l.range.start + old_start)..(l.range.end + old_start),
-        prose: l.prose,
-        table: l.table,
+        kind: l.kind,
     });
     if local_leaves.len() == suffix_leaves - prefix_leaves {
         for (dst, src) in doc.leaves[prefix_leaves..suffix_leaves]
@@ -962,6 +1095,65 @@ pub fn reparse_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_after_closing_fence_cannot_take_the_following_heading() {
+        for eol in ["\n", "\r\n"] {
+            for fence in ["```", "~~~"] {
+                let before = format!("{fence}txt{eol}内容{eol}  {fence} {eol}{eol}# 后文");
+                let at = before.rfind(fence).unwrap() + fence.len() + 1;
+                let mut after = before.clone();
+                after.insert(at, '\t');
+                let expected = parse(&after);
+                assert!(
+                    matches!(expected.blocks.as_slice(),
+                        [Block::Code {text, ..}, Block::Heading(1, ..)] if text == "内容"
+                    ),
+                    "{after:?}"
+                );
+                let range = crate::code_fences(&after).next().unwrap();
+                assert_eq!(range.source.end, at + 1);
+                assert_eq!(range.info.as_ref(), "txt");
+                let mut html = String::new();
+                pulldown_cmark::html::push_html(
+                    &mut html,
+                    crate::source_events_with(&after, Default::default()).map(|(event, _)| event),
+                );
+                assert!(html.contains("</code></pre>\n<h1>后文</h1>"), "{html:?}");
+                assert_eq!(
+                    crate::parse_for_editing(&after, Default::default(), 2),
+                    expected
+                );
+                apply_and_check(&before, at..at, "\t", true);
+                apply_and_check(&after, at..at + 1, "", true);
+            }
+        }
+    }
+
+    #[test]
+    fn only_tabs_on_actual_closing_fences_are_ignored() {
+        let source = "````text\n```\t\n内文````\t\n    ````\t\n````\t \n\n> ~~~\n> 代码\n> ~~~\t\n> 后文\n\n- ```\n  代码\n  ```\t\n  后文";
+        let fences: Vec<_> = crate::code_fences(source).collect();
+        assert_eq!(fences.len(), 3);
+        assert_eq!(
+            &source[fences[0].content.clone().unwrap()],
+            "```\t\n内文````\t\n    ````\t\n"
+        );
+        for fence in &fences {
+            assert!(!source[fence.source.clone()].contains("后文"));
+        }
+        let doc = parse(source);
+        assert!(matches!(&doc.blocks[0], Block::Code {text,..}
+            if text == "```\t\n内文````\t\n    ````\t"));
+        // 文件末尾没有真正闭合时，守住代码里的制表符。
+        for raw in ["````\n```\t", "```\n内文```\t", "~~~\n    ~~~\t"] {
+            let doc = parse(raw);
+            assert!(
+                matches!(&doc.blocks[0], Block::Code {text,..} if text.ends_with('\t')),
+                "{raw:?}"
+            );
+        }
+    }
 
     #[test]
     fn editing_another_block_clears_the_previous_transient_fence() {
@@ -1074,6 +1266,124 @@ mod tests {
     }
 
     #[test]
+    fn editing_a_list_does_not_move_synthetic_text_or_ignore_overlapping_html() {
+        for source in [
+            "-\n- b\n- <details>",
+            "- 前\n- b\n- <details>内容</details>",
+        ] {
+            let at = source.find('b').unwrap();
+            apply_and_check(source, at..at + 1, "🐵", true);
+        }
+        let old = "<table>\n\n-\n- c\n-";
+        let at = old.find('c').unwrap() + 1;
+        let mut new = old.to_owned();
+        new.insert(at, '中');
+        let doc = parse(old);
+        if let Some(updated) = reparse_local(
+            &doc,
+            at..at,
+            at..at + 3,
+            new.len(),
+            |pos| new[..pos].matches('\n').count(),
+            |r| new[r].to_owned(),
+        ) {
+            assert_eq!(updated, parse(&new));
+        }
+    }
+
+    #[test]
+    fn removing_or_editing_inside_cross_block_html_does_not_keep_stale_styles() {
+        for open in ["<i>", "<div align=\"center\">", "<a id=\"target\">"] {
+            let old = format!("前文\n\n{open}\n\n甲\n\n乙\n\n- a\n- b\n- c");
+            for (at, n, insert) in [
+                (old.find('<').unwrap(), 1, ""),
+                (old.find('乙').unwrap(), 0, "新"),
+                (old.rfind('b').unwrap(), 0, "新"),
+            ] {
+                let mut source = old.clone();
+                source.replace_range(at..at + n, insert);
+                if let Some(local) = reparse_local(
+                    &parse(&old),
+                    at..at + n,
+                    at..at + insert.len(),
+                    source.len(),
+                    |pos| source[..pos].matches('\n').count(),
+                    |r| source[r].to_owned(),
+                ) {
+                    assert_eq!(local, parse(&source), "{open} {at}");
+                }
+            }
+        }
+        for old in [
+            "<i>第一段</i>\n\n第二段\n\n第三段",
+            "<div>\n第一段\n\n第二段\n\n第三段",
+        ] {
+            let at = old.find("第三").unwrap();
+            apply_and_check(old, at..at, "新", true);
+        }
+    }
+
+    #[test]
+    fn shrinking_a_list_prefix_can_adopt_the_following_sibling() {
+        use crate::{ParseOptions, parse_for_editing};
+        for eol in ["\n", "\r\n"] {
+            for (marked, remove) in [
+                ("- 一\n- | 二\n  - 子\n- 三", 1),
+                ("- 一\n- |  二\n  - 子\n- 三", 2),
+                ("1. 一\n2. | 二\n   1. 子\n3. 三", 1),
+                ("- 一\n- | [x] 二\n  - 子\n- 三", 1),
+                ("- 一\n-|\t 二\n  - 子\n- 三", 1),
+            ] {
+                let marked = marked.replace('\n', eol);
+                let start = marked.find('|').unwrap();
+                let old = marked.replace('|', "");
+                let range = start..start + remove;
+                let mut text = old.clone();
+                text.replace_range(range.clone(), "");
+                for show_marker_spaces in [true, false] {
+                    let opts = ParseOptions {
+                        show_marker_spaces,
+                        ..Default::default()
+                    };
+                    let mut doc = parse_for_editing(&old, opts, range.end);
+                    let slice = |r: Range<usize>| text[r].to_owned();
+                    assert!(
+                        !reparse_list_items_local(
+                            &mut doc,
+                            range.clone(),
+                            start..start,
+                            text.len(),
+                            slice,
+                            64
+                        ),
+                        "{marked:?} {show_marker_spaces}"
+                    );
+                    assert_eq!(doc, parse_for_editing(&old, opts, range.end));
+                    // 只重算一个列表项不够，但整个列表仍能在预算内重算。
+                    assert!(reparse_for_editing(
+                        &mut doc,
+                        range.clone(),
+                        start..start,
+                        text.len(),
+                        |pos| text[..pos].matches('\n').count(),
+                        slice,
+                        1024
+                    ));
+                    assert_eq!(doc, parse_for_editing(&text, opts, start));
+                    let Block::List(_, items) = &doc.blocks[0] else {
+                        panic!("{text:?}")
+                    };
+                    assert_eq!(items.len(), 3, "{text:?}");
+                    assert!(
+                        matches!(items[1].blocks.last(), Some(Block::List(_, children)) if children.len() == 1),
+                        "{text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn item_fast_path_rejects_structure_and_scope_changes() {
         let old = "- first\n- second\n- third\n";
         let mut doc = parse(old);
@@ -1089,6 +1399,24 @@ mod tests {
             64,
         ));
         assert_eq!(doc, parse(old));
+    }
+
+    #[test]
+    fn editing_prose_after_a_generated_toc_stays_local() {
+        for eol in ["\n", "\r\n"] {
+            for mark in ["[TOC]", "[[toc]]"] {
+                let doc =
+                    format!("# 目录\n\n{mark}\n\n第一段\n\n- 甲\n\n# 后文").replace('\n', eol);
+                let at = doc.find("第一段").unwrap() + "第一段".len();
+                let prev = parse(&doc);
+                assert!(prev.has_toc && matches!(prev.blocks[1], Block::List(None, _)));
+                apply_and_check(&doc, at..at, " 新", true);
+                // The ordinary list after the generated one still owns its
+                // trailing blank. A change to that gap must invalidate it.
+                let gap = doc.rfind("# 后文").unwrap() - eol.len();
+                apply_and_check(&doc, gap..gap, " ", false);
+            }
+        }
     }
 
     fn apply_and_check(doc: &str, old_range: Range<usize>, insert: &str, expect_incremental: bool) {
@@ -1114,6 +1442,7 @@ mod tests {
                 inc.blank_rows, full.blank_rows,
                 "blank_rows mismatch for {next:?}"
             );
+            assert_eq!(inc.double_dollars, full.double_dollars);
             assert_eq!(inc.properties, full.properties);
             assert_eq!(inc.len, full.len);
             let mut found = Vec::new();
@@ -1128,6 +1457,59 @@ mod tests {
                 inc.is_none(),
                 "expected fallback to full parse for {next:?}"
             );
+        }
+    }
+
+    #[test]
+    fn item_ranges_include_their_own_trailing_spaces_but_not_blank_rows() {
+        for eol in ["\n", "\r\n"] {
+            for line in ["-", "- ", "- 甲  ", "*  ", "1. ", "1. 甲\t", "- [ ] "] {
+                let fragment = format!("{line}{eol} \t{eol}{eol}");
+                let after = format!("{fragment}# 后文");
+                let meta = |source: &str| {
+                    let doc = parse(source);
+                    let Block::List(_, items) = &doc.blocks[0] else {
+                        panic!("{source:?}")
+                    };
+                    items[0].meta.clone().unwrap()
+                };
+                assert_eq!(meta(&fragment).range, 0..line.len(), "{fragment:?}");
+                assert_eq!(meta(&fragment), meta(&after), "{after:?}");
+            }
+            let old = format!("- 乙{eol}{eol}# 后文");
+            apply_and_check(&old, 2..5, &format!("{eol}  "), true);
+        }
+    }
+
+    #[test]
+    fn changes_to_the_gap_after_a_list_cannot_leave_a_stale_block_end() {
+        for eol in ["\n", "\r\n"] {
+            for first in ["-", "- 甲", "* ", "2. "] {
+                let old = format!("{first}{eol}{eol} # 后文");
+                let at = old.find('#').unwrap();
+                let mut new = old.clone();
+                new.insert_str(at, eol);
+                for editing in [false, true] {
+                    let mut doc = parse(&old);
+                    let done = reparse_window(
+                        &mut doc,
+                        at..at,
+                        at..at + eol.len(),
+                        new.len(),
+                        |pos| new[..pos].matches('\n').count(),
+                        |r| new[r].to_owned(),
+                        Window {
+                            limit: 4096,
+                            editing,
+                        },
+                    );
+                    assert_eq!(
+                        doc,
+                        parse(if done { &new } else { &old }),
+                        "{old:?} editing={editing}"
+                    );
+                }
+            }
         }
     }
 
@@ -1157,6 +1539,131 @@ mod tests {
                 ));
                 assert_eq!(doc, parse(&source));
             }
+        }
+    }
+
+    #[test]
+    fn math_candidates_move_with_edits_and_stay_bounded_by_line_count() {
+        let source = "价格 $3\n\n- 开始\n- 中间\n- 结束\n\n段落\n\n$$\n公式\n$$\n\n正文";
+        let at = source.find("中间").unwrap();
+        let math = source.find("$$").unwrap();
+        let parsed = parse(source);
+        assert!(!parsed.may_have_math_fence_before(math));
+        assert!(parsed.may_have_math_fence_before(math + 2));
+        apply_and_check(source, at..at, "甲", true);
+        apply_and_check(source, 0..0, "甲", true);
+        let money = format!("{}\r\n{}", "$".repeat(100_000), "两次 $$ 后面 $$");
+        assert_eq!(
+            super::super::types::double_dollars(&money),
+            vec![0, 100002 + "两次 ".len()]
+        );
+    }
+
+    #[test]
+    fn quoted_reference_survives_edits_outside_the_definition() {
+        for eol in ["\n", "\r\n"] {
+            let old = "[foo]\n\n> [foo]: /url\n".replace('\n', eol);
+            for at in [0, 5] {
+                let mut new = old.clone();
+                new.insert(at, '中');
+                let end = at + '中'.len_utf8();
+                for editing in [false, true] {
+                    let full = |text: &str, caret| {
+                        if editing {
+                            crate::parse_for_editing(text, Default::default(), caret)
+                        } else {
+                            parse(text)
+                        }
+                    };
+                    let mut doc = full(&old, at);
+                    let expected = full(&new, end);
+                    let url = crate::LinkTarget::LocalPath("/url".into());
+                    let label = if at == 0 { 4..7 } else { 1..4 };
+                    assert_eq!(expected.links_with_text(), [(label, url, "foo")]);
+                    let updated = reparse_window(
+                        &mut doc,
+                        at..at,
+                        at..end,
+                        new.len(),
+                        |b| new[..b].matches('\n').count(),
+                        |r| new[r].to_owned(),
+                        Window {
+                            limit: 65536,
+                            editing,
+                        },
+                    );
+                    if updated {
+                        assert_eq!(doc.links_with_text(), expected.links_with_text());
+                        assert_eq!(doc, expected);
+                    } else {
+                        assert_eq!(doc, full(&old, at));
+                    }
+                }
+            }
+            // 同一篇文档里无引用的段落仍可局部更新，定义行的位置随之平移。
+            let plain = format!("text{eol}{eol}{old}");
+            apply_and_check(&plain, 0..0, "中", true);
+        }
+    }
+
+    #[test]
+    fn quoted_reference_definitions_inside_lists_guard_local_updates() {
+        for eol in ["\n", "\r\n"] {
+            for prefix in [
+                "> - ",
+                "- ",
+                "- > ",
+                "> 10. ",
+                "> > ",
+                ">>",
+                ">\t",
+                "> 1) > + ",
+            ] {
+                let body = format!("[foo]{eol}{eol}");
+                let source = format!("{body}{prefix}[foo]: /url{eol}");
+                let doc = parse(&source);
+                assert_eq!(
+                    doc.links_with_text(),
+                    [(1..4, crate::LinkTarget::LocalPath("/url".into()), "foo")],
+                    "{source:?}"
+                );
+                assert_eq!(doc.link_def_ranges.len(), 1, "{source:?}");
+                assert_eq!(
+                    doc.link_def_ranges[0],
+                    body.len()..source.len(),
+                    "{source:?}"
+                );
+                // 正文窗口能从原解析取得已知定义。命中定义本身时仍须全文解析。
+                apply_and_check(&source, 0..0, "中", true);
+                apply_and_check(&source, 5..5, "中", true);
+                apply_and_check(&source, body.len()..source.len(), "text", false);
+            }
+            let inline = format!("[foo](/url){eol}{eol}> - [bar](/other){eol}");
+            apply_and_check(&inline, 0..0, "中", true);
+        }
+    }
+
+    #[test]
+    fn quoted_reference_ranges_follow_the_parser_across_metadata_math_and_code() {
+        for eol in ["\n", "\r\n"] {
+            let prefix = "---\ntitle: 笔记\n---\n\n[foo] [bar] \\(x\\)\n\n".replace('\n', eol);
+            let first = "> [foo]:\n>   /url\n".replace('\n', eol);
+            let second = "- > [bar]: /other\n".replace('\n', eol);
+            let before = format!("{prefix}{first}{eol}");
+            let source = format!("{before}{second}{eol}后文");
+            let doc = parse(&source);
+            assert_eq!(doc.links_with_text().len(), 2);
+            assert_eq!(
+                doc.link_def_ranges,
+                [
+                    prefix.len()..prefix.len() + first.len(),
+                    before.len()..before.len() + second.len(),
+                ]
+            );
+
+            let code = "[foo](/url)\n\n```\n[id]: /literal\n```\n".replace('\n', eol);
+            assert!(!parse(&code).has_link_defs);
+            apply_and_check(&code, 0..0, "中", true);
         }
     }
 
@@ -1343,6 +1850,40 @@ mod tests {
                 current = crate::parse_for_editing(&changed, Default::default(), edit.start);
             }
             assert_eq!(current, parse(&changed));
+        }
+    }
+
+    #[test]
+    fn first_body_after_properties_does_not_require_an_old_body_range() {
+        for nl in ["\n", "\r\n"] {
+            for gap in [" ", "\n ", "\n\n", "\n\t"] {
+                let text = format!("---\nname: 笔记\n---\n{gap}").replace('\n', nl);
+                let at = text.len();
+                let before = parse(&text);
+                assert!(before.properties.is_some());
+                assert_eq!(before.blank_rows.before_len(), 1);
+                for insert in ["[]", "甲", "# 标题", "---"] {
+                    let next = format!("{text}{insert}");
+                    let mut changed = before.clone();
+                    let accepted = reparse_for_editing(
+                        &mut changed,
+                        at..at,
+                        at..next.len(),
+                        next.len(),
+                        |n| next[..n].matches('\n').count(),
+                        |range| next[range].to_owned(),
+                        16384,
+                    );
+                    if accepted {
+                        assert_eq!(
+                            changed,
+                            crate::parse_for_editing(&next, Default::default(), next.len())
+                        );
+                    } else {
+                        assert_eq!(changed, before);
+                    }
+                }
+            }
         }
     }
 

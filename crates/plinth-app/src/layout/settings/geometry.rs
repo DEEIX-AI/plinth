@@ -594,7 +594,7 @@ impl SettingsLayout {
             && page == SettingsPage::About
             && font_subpage_layout.is_none()
             && theme_studio_layout.is_none())
-        .then(|| super::AboutLayout::compute(body, scroll, about_update_label, measure));
+        .then(|| super::AboutLayout::compute(body, scroll, about_update_label, view, measure));
 
         let sections = if font_subpage_layout.is_some()
             || theme_studio_layout.is_some()
@@ -1363,6 +1363,31 @@ fn compute_sections_body(
         sync_folders,
         y_end: y,
     }
+}
+
+/// Reuse regular setting measurements inside the custom About page.
+pub(super) fn about_switch(
+    row: Rect,
+    view: &SettingsView<'_>,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> SettingRow {
+    let mut rows = Vec::new();
+    let mut out = RowOut {
+        rows: &mut rows,
+        segments: &mut Vec::new(),
+        colorways: &mut [None; 2],
+    };
+    layout_section_row(
+        Setting::Telemetry,
+        Rect {
+            h: SETTINGS_ROW,
+            ..row
+        },
+        view,
+        &mut out,
+        measure,
+    );
+    rows[0]
 }
 
 struct RowOut<'a> {

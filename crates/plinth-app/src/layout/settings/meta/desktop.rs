@@ -18,6 +18,7 @@ pub(super) fn label(setting: DesktopSetting) -> &'static str {
         DesktopSetting::CleanRecoveryCopies => t!("settings-clean-recovery"),
         DesktopSetting::ExportPresetsFile => t!("settings-export-presets-file"),
         DesktopSetting::ImageUpload => t!("settings-image-upload"),
+        DesktopSetting::ImageUploadKeepLocal => t!("settings-image-upload-keep-local"),
         DesktopSetting::ImageUploadPort => t!("settings-image-upload-port"),
         DesktopSetting::TestImageUpload => t!("settings-image-upload-test"),
         DesktopSetting::ExportPandocPath => t!("settings-export-pandoc-path"),
@@ -40,6 +41,7 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
         DesktopSetting::SyncProfilesFile => Some(t!("settings-sync-profiles-file-desc")),
         DesktopSetting::ExportPresetsFile => Some(t!("settings-export-presets-file-desc")),
         DesktopSetting::ImageUpload => Some(t!("settings-image-upload-desc")),
+        DesktopSetting::ImageUploadKeepLocal => Some(t!("settings-image-upload-keep-local-desc")),
         DesktopSetting::ImageUploadPort => Some(t!("settings-image-upload-port-desc")),
         DesktopSetting::TestImageUpload => Some(t!("settings-image-upload-test-desc")),
         DesktopSetting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
@@ -60,7 +62,9 @@ pub(super) fn description(setting: DesktopSetting) -> Option<&'static str> {
 
 pub(super) fn control(setting: DesktopSetting) -> SettingControl {
     match setting {
-        DesktopSetting::ImageUpload => SettingControl::Switch,
+        DesktopSetting::ImageUpload | DesktopSetting::ImageUploadKeepLocal => {
+            SettingControl::Switch
+        }
         DesktopSetting::RecoveryCopies | DesktopSetting::ThemeFiles => SettingControl::Choice,
         DesktopSetting::ImageUploadPort => SettingControl::Text,
         DesktopSetting::TestImageUpload => SettingControl::Button,
@@ -89,6 +93,7 @@ pub(super) fn detail_parent(setting: Setting) -> Option<Setting> {
         Setting::TerminalModule
         | Setting::DeveloperMode
         | Setting::MarkdownLayoutGuides
+        | Setting::MarkdownInputTrace
         | Setting::OpenLogsDirectory => Some(Setting::AdvancedSettings),
         Setting::Desktop(
             DesktopSetting::FileRecoveryFolder

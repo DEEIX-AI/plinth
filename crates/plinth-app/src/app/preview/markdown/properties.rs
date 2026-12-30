@@ -145,11 +145,49 @@ fn option_text(options: &[String]) -> String {
     }
 }
 
+fn property_window(rope: &ropey::Rope, bytes: usize) -> String {
+    let end = rope.byte_to_char(rope.len_bytes().min(bytes));
+    rope.slice(..end).to_string()
+}
+
+fn body_boundary(parsed: &Markdown) -> Option<usize> {
+    let (end, _) = parsed.properties.as_ref()?;
+    Some(
+        parsed
+            .collapsed_separator_at(*end)
+            .map_or(*end, |gap| gap.end),
+    )
+}
+
+/// 属性可以刚刚插入或移除。先排除普通段落、列表和独立横线，
+/// 避免在解析尚未返回时随每个按键复制长文。
+fn read_body_boundary(rope: &ropey::Rope, options: markdown::ParseOptions) -> Option<usize> {
+    if !matches!(rope.get_char(0), Some('-' | '\u{feff}')) {
+        return None;
+    }
+    let mut lines = rope.lines();
+    let first = lines.next()?;
+    if !["---\n", "---\r\n", "\u{feff}---\n", "\u{feff}---\r\n"]
+        .into_iter()
+        .any(|line| first == line)
+        || matches!(lines.next()?.get_char(0), None | Some('\n' | '\r'))
+    {
+        return None;
+    }
+    // 属性本身仍受 LIMIT 约束。即使结束标记恰好占满预算，也要让解析器
+    // 看到下一段，才能判断这行空白属于隐藏的分隔行还是可编辑的正文。
+    const BODY_BYTES: usize = 4096;
+    let mut prefix = property_window(rope, properties::LIMIT + BODY_BYTES);
+    let close = properties::source_range(&prefix)?.end;
+    let end = (close + BODY_BYTES).min(prefix.len());
+    prefix.truncate(rope.char_to_byte(rope.byte_to_char(end)));
+    body_boundary(&markdown::parse_with_options(&prefix, options))
+}
+
 impl App {
     pub(in crate::app) fn property_prefix(&self) -> Option<String> {
         let rope = self.editor.active()?.text().rope()?;
-        let end = rope.char_to_byte(rope.byte_to_char(rope.len_bytes().min(properties::LIMIT + 1)));
-        Some(rope.byte_slice(..end).to_string())
+        Some(property_window(rope, properties::LIMIT + 1))
     }
 
     fn property_field(&self, index: usize) -> Option<Field> {
@@ -172,13 +210,73 @@ impl App {
         }
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
-        let parsed = md.session.parsed.as_ref().filter(|_| md.is_checked(doc))?;
-        let (end, _) = parsed.properties.as_ref()?;
         let rope = doc.text().rope()?;
-        let start = parsed
-            .collapsed_separator_at(*end)
-            .map_or(*end, |gap| gap.end);
-        Some(rope.byte_to_char(start.min(rope.len_bytes())))
+        let previous = md.parsed_for(doc.id).and_then(body_boundary);
+        let start = if md.is_checked(doc) {
+            previous?
+        } else if let Some(start) = previous
+            && md
+                .checked_revision_for(doc.id)
+                .and_then(|rev| doc.byte_edit_since(rev))
+                .is_some_and(|(old, _)| {
+                    // 只有分隔行之后还留着未改过的正文才可复用。首段变成
+                    // 空行或多行空白删回一行时，折叠边界也会变。
+                    old.start > start
+                        && rope.get_byte_slice(start..old.start).is_some_and(|span| {
+                            span.bytes().take(128).any(|b| !b.is_ascii_whitespace())
+                        })
+                })
+        {
+            start
+        } else {
+            read_body_boundary(rope, self.markdown_parse_options())?
+        };
+        // 末尾只有一行分隔空白时还没有下一块，空行表中也就没有
+        // “下一块之前”的记录。把这一行留在文件头后，额外空行仍可选。
+        if rope.len_bytes().checked_sub(start)? <= 2
+            && matches!(
+                rope.get_byte_slice(start..)?.to_string().as_str(),
+                "\n" | "\r\n"
+            )
+        {
+            return Some(rope.len_chars());
+        }
+        rope.try_byte_to_char(start).ok()
+    }
+
+    /// 切换视图可能留下位于 YAML 中的源码光标。正文的按键和文本事务在
+    /// 规划前约束选区，避免配对、组字或粘贴先改写隐藏的字段。
+    pub(in crate::app) fn prepare_body_input(&mut self) -> Option<usize> {
+        if self.focus != Focus::Editor {
+            return None;
+        }
+        let start = self.property_body_start()?;
+        let doc = self.editor.active_mut()?;
+        let clamp = |s: plinth_core::Selection| {
+            plinth_core::Selection::new(s.anchor.max(start), s.head.max(start))
+        };
+        if doc.has_cursors() {
+            if doc.selection.from() < start
+                || doc.extra_selections().iter().any(|s| s.from() < start)
+            {
+                // 合并被挡在同一处的光标，一次输入不能写出多个副本。
+                let (selections, primary) = doc.selections();
+                doc.set_selections(selections.into_iter().map(clamp).collect(), primary);
+            }
+        } else if doc.selection.from() < start {
+            doc.selection = clamp(doc.selection);
+            doc.goal_cell = None;
+        }
+        // 属性头后还没有实际正文行。复用文末虚拟段落，让第一次输入
+        // 连同缺少的换行一起提交，单纯落下光标不会改写原文。
+        if !doc.has_cursors()
+            && doc.selection.is_empty()
+            && doc.text().rope().is_some_and(|r| r.len_chars() == start)
+            && !self.virtual_tail_active()
+        {
+            self.open_paragraph_below_body();
+        }
+        Some(start)
     }
 
     pub(crate) fn note_properties_available(&self) -> bool {
@@ -1128,14 +1226,21 @@ impl App {
     }
 
     /// 面板编辑只迁移正文选区，不把光标或视口带到 YAML 区域。
-    fn apply_property_patch(&mut self, span: std::ops::Range<usize>, replacement: String) -> bool {
-        let Some(doc) = self.editor.active_mut() else {
+    pub(in crate::app) fn apply_property_patch(
+        &mut self,
+        span: std::ops::Range<usize>,
+        replacement: String,
+    ) -> bool {
+        let Some(doc) = self.editor.active() else {
             return false;
         };
         let Some(rope) = doc.text().rope() else {
             return false;
         };
         if !span.is_empty() || !replacement.is_empty() {
+            if rope.get_byte_slice(span.clone()).is_none() {
+                return false;
+            }
             let range = rope.byte_to_char(span.start)..rope.byte_to_char(span.end);
             let lines = rope.len_lines();
             let Ok(mut tx) = doc.literal_replacement(range.clone(), &replacement) else {
@@ -1150,11 +1255,25 @@ impl App {
                     end + pos.saturating_sub(range.end)
                 }
             };
-            tx.after = plinth_core::Selection::new(map(tx.before.anchor), map(tx.before.head));
+            let selection =
+                |s: plinth_core::Selection| plinth_core::Selection::new(map(s.anchor), map(s.head));
+            tx.kind = plinth_core::EditKind::Prefix;
+            tx.after = selection(tx.before);
+            tx.extra_before = doc.extra_selections().to_vec();
+            tx.extra_after = tx.extra_before.iter().copied().map(selection).collect();
+            let before = tx
+                .changes
+                .first()
+                .and_then(|change| self.before_property_patch(change));
+            let Some(doc) = self.editor.active_mut() else {
+                return false;
+            };
             if doc.apply_planned_edit([tx], []).is_err() {
                 return false;
             }
-            if doc.text().rope().is_some_and(|r| r.len_lines() != lines) {
+            let relayout = doc.text().rope().is_some_and(|r| r.len_lines() != lines);
+            self.after_markdown_commit(before);
+            if relayout {
                 self.relayout();
             }
             self.reset_blink();

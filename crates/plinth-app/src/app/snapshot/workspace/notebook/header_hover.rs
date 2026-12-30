@@ -182,7 +182,10 @@ fn overflowing_tabs(style: TabStyle) -> App {
 }
 
 fn clipped_tab(style: TabStyle) -> App {
-    let mut app = overflowing_tabs(style);
+    scroll_to_close(overflowing_tabs(style))
+}
+
+fn scroll_to_close(mut app: App) -> App {
     app.activate_tab(0);
     paint_once(&mut app);
     // 横向滚动到第二个标签只剩下关闭按钮及其左侧一小段。
@@ -475,8 +478,8 @@ fn preview_segment_edges_keep_terminal_expanded_when_followed() {
     }
 }
 
-fn left_close(style: TabStyle) -> App {
-    let mut app = clipped_tab(style);
+fn left_close(app: App) -> App {
+    let mut app = scroll_to_close(app);
     app.tabs.scroll += 10.0;
     paint_once(&mut app);
     app
@@ -489,7 +492,7 @@ fn close_rect(app: &App) -> Rect {
 #[test]
 fn clipped_close_right_edge_stays_reachable() {
     for style in [TabStyle::Pill, TabStyle::Joined] {
-        let mut app = left_close(style);
+        let mut app = left_close(overflowing_tabs(style));
         let id = app.editor.documents[1].id;
         let (x, y) = center(close_rect(&app));
         hover(&mut app, x, y);
@@ -509,33 +512,50 @@ fn clipped_close_right_edge_stays_reachable() {
 #[test]
 fn close_press_survives_sidebar_reveal_until_release() {
     for style in [TabStyle::Pill, TabStyle::Joined] {
-        let mut app = left_close(style);
+        let mut app = left_close(overflowing_tabs(style));
         let id = app.editor.documents[1].id;
-        let rect = close_rect(&app);
-        let pt = mid_transition(
-            &mut app,
-            rect,
-            Hover::Chrome(ChromeHover::Tab(1, true)),
-            103,
-        );
-        assert!(app.layout.sidebar_button.contains(pt.0, pt.1));
-        assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Tab(1, true)));
-        app.on_mouse_down(MouseButton::Left);
-        // 按下时仍在动画中，松开时已完成让位。
-        app.motion.module_fx.test_elapsed = None;
-        app.motion.module_fx.closed_header_tools = Default::default();
-        app.track_modules();
-        paint_once(&mut app);
-        assert!(!app.motion.module_fx.closed_header_tools.moving());
-        app.on_mouse_up(MouseButton::Left);
-        assert!(!app.sidebar_open());
+        press_through_sidebar_reveal(&mut app);
         assert!(app.editor.document(id).is_none());
     }
 }
 
 #[test]
+fn unpin_press_survives_sidebar_reveal_until_release() {
+    for style in [TabStyle::Pill, TabStyle::Joined] {
+        let mut app = overflowing_tabs(style);
+        let first = app.editor.documents[0].id;
+        let second = app.editor.documents[1].id;
+        app.set_tab_pinned(first, true);
+        app.set_tab_pinned(second, true);
+        let mut app = left_close(app);
+        press_through_sidebar_reveal(&mut app);
+        assert!(app.editor.document(first).unwrap().is_pinned());
+        assert!(!app.editor.document(second).unwrap().is_pinned());
+    }
+}
+
+fn press_through_sidebar_reveal(app: &mut App) {
+    let rect = close_rect(app);
+    let pt = mid_transition(app, rect, Hover::Chrome(ChromeHover::Tab(1, true)), 103);
+    assert!(app.layout.sidebar_button.contains(pt.0, pt.1));
+    assert_eq!(app.pointer.hover, Hover::Chrome(ChromeHover::Tab(1, true)));
+    let id = app.editor.documents[1].id;
+    let pinned = app.editor.documents[1].is_pinned();
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.editor.document(id).unwrap().is_pinned(), pinned);
+    // 按下时仍在动画中，松开时已完成让位。
+    app.motion.module_fx.test_elapsed = None;
+    app.motion.module_fx.closed_header_tools = Default::default();
+    app.track_modules();
+    paint_once(app);
+    assert!(!app.motion.module_fx.closed_header_tools.moving());
+    app.on_mouse_up(MouseButton::Left);
+    assert!(!app.sidebar_open());
+}
+
+#[test]
 fn moving_away_after_pressing_close_cancels_the_click() {
-    let mut app = left_close(TabStyle::Pill);
+    let mut app = left_close(overflowing_tabs(TabStyle::Pill));
     let id = app.editor.documents[1].id;
     let rect = close_rect(&app);
     mid_transition(

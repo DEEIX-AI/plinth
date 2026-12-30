@@ -24,6 +24,8 @@ mod plugins;
 pub(crate) use plugins::catalog::{CatalogView, SharedCatalog};
 pub(crate) mod preview;
 mod release_notes;
+mod setup;
+pub use setup::{SetupAction, SetupPage};
 pub(crate) mod scroll;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -247,6 +249,8 @@ pub enum BackgroundJob {
     QuickBodySearched,
     /// Quick-open passage location finished.
     QuickPassageLocated,
+    /// The source line of a linked Markdown heading is ready.
+    SourceHeadingLocated,
     /// Note link index updated in the background.
     NoteLinksScanned,
     /// Bases workspace note index scan finished.
@@ -570,6 +574,8 @@ pub struct App {
     pub fonts: ViewFonts,
     /// 字体重载版本号，切换正文或代码字体时递增以失效排版缓存。
     pub(crate) font_rev: u64,
+    /// 本窗口上次成功加载字体时的外部语言。别的窗口可能先更新进程共享的语言。
+    font_external_locale: Option<String>,
     /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。
     pub(crate) metrics: lifecycle::TextMetrics,
 
@@ -607,6 +613,7 @@ pub struct App {
     /// 界面各处出现、消失与折叠的过渡动画。
     pub(crate) motion: animation::Motions,
     /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
+    pub(crate) setup: Option<SetupPage>,
     pub(crate) release_notes: release_notes::ReleaseNotes,
     /// 状态栏键路径的缓存与扫描记录。
     pub key_path: status::breadcrumb::KeyPath,
@@ -763,6 +770,7 @@ impl App {
             BackgroundJob::QuickFilesSearched => self.poll_quick_files(),
             BackgroundJob::QuickBodySearched => self.poll_quick_body(),
             BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
+            BackgroundJob::SourceHeadingLocated => self.poll_source_heading(),
             BackgroundJob::NoteLinksScanned => self.poll_note_links(),
             BackgroundJob::BaseScanned => self.poll_base_scans(),
             BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),

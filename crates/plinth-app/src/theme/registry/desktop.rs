@@ -22,12 +22,6 @@ impl ThemeRegistry {
         }
     }
 
-    pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
-        self.custom
-            .get(index)
-            .is_some_and(|(_, theme)| theme.is_some())
-    }
-
     pub(crate) fn user_theme_toml_path(&self, id: &str) -> Option<std::path::PathBuf> {
         if !self
             .custom

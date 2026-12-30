@@ -18,7 +18,7 @@ impl App {
         use Action::*;
 
         let doc = self.editor.active();
-        let field = self.focus.is_field();
+        let field = self.focus.is_field() || self.has_popup_search_field();
         let accepts_copy = field
             || self.focus.in_terminal()
             || self.focus == Focus::Tree && self.editor.workspace.is_some()
@@ -47,7 +47,7 @@ impl App {
                 | MarkdownTableDelete => {
                     self.focus == Focus::Editor
                         && self.markdown_live()
-                        && self.live_leaf().is_some_and(|l| l.table)
+                        && self.live_leaf().is_some_and(|l| l.kind.is_table())
                 }
                 MarkdownOpenLink | MarkdownCopyLinkAddress => {
                     self.focus == Focus::Editor
@@ -229,7 +229,9 @@ impl App {
         if !self.desktop_menu_state(action).enabled {
             return;
         }
-        if self.focus.is_field() && self.run_field_edit_action(action) {
+        if (self.focus.is_field() || self.has_popup_search_field())
+            && self.run_field_edit_action(action)
+        {
             return;
         }
         if self.focus.in_terminal() {
@@ -240,7 +242,11 @@ impl App {
                 _ => {}
             }
         }
-        self.run_action(action);
+        let observation = self.trace_menu_edit(action);
+        if self.run_action(action) {
+            self.discard_displaced_composition();
+            self.trace_result(observation);
+        }
     }
 
     /// 打开或收起非 macOS 桌面端左上角主菜单（`☰` / 单按 `Alt`）。

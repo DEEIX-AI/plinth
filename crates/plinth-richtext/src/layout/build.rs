@@ -12,8 +12,8 @@ use crate::mapping::LiveLeaf;
 
 use super::blanks::{BlankGaps, Continuations, FirstLine, GapOwner, ParagraphRows};
 use super::types::{
-    Key, Later, LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_live_raw,
-    prepare_memo,
+    Key, Later, LayoutInput, Near, SHED_BLOCKS, ToggleOrder, build_cx, build_live_raw,
+    prepare_memo, toggle_layout_hash,
 };
 use super::widgets::{WidgetBuckets, WidgetPosition, WidgetSlots};
 use super::{Laid, LaidWidget, block_layout_hash};
@@ -43,7 +43,7 @@ struct BuildKey {
     key: Key,
     source: usize,
     revision: u64,
-    live: Option<crate::mapping::LiveKey>,
+    live: Option<crate::mapping::LayoutLiveKey>,
     near: Option<Near>,
     drawer: Option<plinth_typeset::ActiveSourceDrawer>,
     widgets: u64,
@@ -63,7 +63,7 @@ struct Prefix {
     ordered_ranges: usize,
     widgets: Vec<LaidWidget>,
     blanks: BlankGaps,
-    repeats: HashMap<u64, u32>,
+    order: ToggleOrder,
     has_open_drawer: bool,
     y: f32,
     below: Option<f32>,
@@ -153,7 +153,7 @@ pub(super) fn drawer_input_for_block(
 pub(super) fn mix_live_and_drawer_hash(
     hash: u64,
     has_raw: bool,
-    live_key: Option<&crate::mapping::LiveKey>,
+    live_key: Option<&crate::mapping::LayoutLiveKey>,
     drawer: Option<&plinth_typeset::SourceDrawerInput>,
 ) -> u64 {
     let hash = match (has_raw, live_key) {
@@ -264,7 +264,7 @@ impl Laid {
             && (live_on_blank_gap(parsed, live)
                 || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
-        let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(key, &input, parsed, live);
         let raw = build_live_raw(
             rope,
             preedit,
@@ -324,9 +324,22 @@ impl Laid {
             .and_then(|b| b.building.take())
             .map(|b| *b.0);
         let blank = &parsed.blank_rows;
+        // 拆开或合上一个标题时，编辑处两侧通常还和原来的首尾对齐。
+        // 分帧和延迟重排仍按键查表，继续使用原来的过期块规则。
+        let mut reuse = reuse;
+        let mut aligned = if budget.is_none()
+            && later.is_none()
+            && count > SHED_BLOCKS
+            && count.abs_diff(reuse.len()) == 1
+            && live.is_some()
+        {
+            std::mem::take(&mut reuse)
+        } else {
+            Vec::new()
+        };
         let Prefix {
             stamp,
-            reuse,
+            mut reuse,
             mut blocks,
             mut tops,
             mut starts,
@@ -334,7 +347,7 @@ impl Laid {
             ordered_ranges,
             mut widgets,
             mut blanks,
-            mut repeats,
+            mut order,
             mut has_open_drawer,
             mut y,
             mut below,
@@ -346,7 +359,11 @@ impl Laid {
                 let mut ranges = empty
                     .as_ref()
                     .map_or_else(|| parsed.ranges.clone(), |range| vec![range.clone()]);
-                shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                // 已按原文索引排好的空行有独立的命中位置。光标在这些行之间移动时，
+                // 不能让上一段的范围跟着光标改变，否则复用和全量重建会得到两套坐标。
+                if !on_gap || raw.is_some() {
+                    shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
+                }
                 let ordered_ranges = Self::ordered_prefix(&ranges);
                 // 编辑后重新定位各块，仅沿用同一排版条件下内容哈希仍匹配的结果。
                 let mut reuse: HashMap<_, _> = reuse.into_iter().collect();
@@ -369,7 +386,7 @@ impl Laid {
                         Arc::clone(blank.in_offsets()),
                         space_width,
                     ),
-                    repeats: HashMap::new(),
+                    order: ToggleOrder::default(),
                     has_open_drawer: false,
                     y: 0.0,
                     below: None,
@@ -475,7 +492,7 @@ impl Laid {
                     ordered_ranges,
                     widgets,
                     blanks,
-                    repeats,
+                    order,
                     has_open_drawer,
                     y,
                     below,
@@ -484,6 +501,7 @@ impl Laid {
                 })));
                 return (None, std::mem::take(&mut cx.wanted));
             }
+            let repeat = order.visit(parsed, i);
             if key.hide_front_matter && i == 0 && parsed.properties.is_some() {
                 starts.push(chars);
                 tops.push(0.0);
@@ -514,15 +532,7 @@ impl Laid {
             } else {
                 (block, block_layout_hash(hash, custom_widths, continued))
             };
-            let repeat = if block_has_toggle(block) {
-                *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
-            } else {
-                0
-            };
-            let hash = match repeat {
-                0 => hash,
-                n => plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, n), h)),
-            };
+            let hash = toggle_layout_hash(hash, repeat);
             cx.repeat = repeat;
             cx.toggles.clear();
             let raw = raw
@@ -543,6 +553,16 @@ impl Laid {
                 live_key_for_hash.as_ref(),
                 drawer_i.as_ref(),
             );
+            // 后台解析期间，实时叶子使用旧树的末端与原文长度差，还会代画新增
+            // 的空段。解析追平时，纵使正文、选区和修订号都未变，也不能沿用它。
+            // 只隔离这一块，其余数千个普通块仍可按内容复用。
+            let hash = if raw.is_some() && !checked {
+                plinth_typeset::memo_key(|h| {
+                    std::hash::Hash::hash(&("pending-live", source, hash), h)
+                })
+            } else {
+                hash
+            };
             let (slots, projected) =
                 block_rows(i, parsed.ranges.get(i).map_or(0, |range| range.start));
             let hash = plinth_typeset::BlockGap::layout_key(hash, &slots);
@@ -567,26 +587,15 @@ impl Laid {
             } else {
                 below.map_or(0.0, |prev: f32| prev.max(margin))
             };
-            // 同一行既可能是普通分隔符，也可能是清空结构前缀后保留的段首。
-            let starts_row = offsets.len() > 1
-                && (i == 0
-                    || paragraphs
-                        .binary_search(&blank.offsets()[offsets.start])
-                        .is_ok());
-            let space = if !editable
-                || !checked
-                || offsets.len() <= 1
-                || (!starts_row && offsets.len() == 2)
-            {
-                collapsed
-            } else {
-                let first = FirstLine::for_gap(
+            let space = if editable
+                && checked
+                && let Some(first) = FirstLine::before_block(
                     parsed,
-                    GapOwner::BeforeBlock(i),
+                    i,
                     rope,
                     &blank.offsets()[offsets.clone()],
-                    starts_row,
-                );
+                    paragraphs,
+                ) {
                 let gap = paragraph_gap(below.unwrap_or_default(), margin);
                 blanks.place(
                     rows.measure(
@@ -598,6 +607,8 @@ impl Laid {
                     ),
                     y,
                 )
+            } else {
+                collapsed
             };
             let top = widget_buckets.place(
                 WidgetPosition::Before(i),
@@ -605,13 +616,34 @@ impl Laid {
                 y + space,
                 &mut widgets,
             );
-            let wanted = |laid: &LaidBlock| {
-                let needed = near
-                    .as_ref()
-                    .is_none_or(|near| near.holds(i, top, laid.height));
-                !(needed && laid.is_shed())
+            let far = |laid: &LaidBlock| {
+                near.as_ref()
+                    .is_some_and(|near| !near.holds(i, top, laid.height))
             };
-            let reused = reuse.get(&hash).filter(|laid| wanted(laid)).cloned();
+            let wanted = |laid: &LaidBlock| !laid.is_shed() || far(laid);
+            let mut reused = None;
+            if !aligned.is_empty() {
+                // 位置只是查找提示。完整的排版键仍须相同，可见区不能复用已卸载的副本。
+                let at = |j: usize| {
+                    aligned
+                        .get(j)
+                        .filter(|(key, laid)| *key == hash && wanted(laid))
+                        .map(|(_, laid)| Arc::clone(laid))
+                };
+                reused = aligned
+                    .len()
+                    .checked_sub(count - i)
+                    .and_then(at)
+                    .or_else(|| at(i));
+                // 改动超出光标所在段和相邻段，退回按键查找，避免搬移大段时逐块重排。
+                if reused.is_none()
+                    && !(live.is_some_and(|l| l.block.abs_diff(i) <= 1)
+                        && matches!(block, Block::Paragraph(_) | Block::Heading(..)))
+                {
+                    reuse = std::mem::take(&mut aligned).into_iter().collect();
+                }
+            }
+            let reused = reused.or_else(|| reuse.get(&hash).filter(|laid| wanted(laid)).cloned());
             let kept = kept.filter(|laid| wanted(laid));
             let laid = reused.or(kept).unwrap_or_else(|| {
                 if let Some(duration) = duration {
@@ -637,10 +669,7 @@ impl Laid {
                 laid
             });
             // 不在需要保留的范围内的块释放要画的项；显示原文或打开抽屉的块总是保留。
-            let far = near
-                .as_ref()
-                .is_some_and(|near| !near.holds(i, top, laid.height));
-            let laid = if far && raw.is_none() && drawer_i.is_none() && !laid.is_shed() {
+            let laid = if !laid.is_shed() && raw.is_none() && drawer_i.is_none() && far(&laid) {
                 Arc::new(laid.shed())
             } else {
                 laid
@@ -728,6 +757,7 @@ impl Laid {
         let laid = Laid {
             key,
             source,
+            source_rows: checked,
             blocks,
             tops,
             starts,
@@ -751,6 +781,7 @@ impl Laid {
             bleed_left: 0.0,
             bleed_right: key.width,
             hscroll: HashMap::new(),
+            toggle_repeats: order.repeats,
             followed: None,
             stale,
             near,

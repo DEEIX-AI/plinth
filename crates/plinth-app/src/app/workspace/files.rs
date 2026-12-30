@@ -833,6 +833,7 @@ impl App {
 
     /// 从文件树、窗格或标签栏切回的已加载文件可能错过通知。首次加载由 `poll_loads` 复核。
     pub(super) fn load_or_recheck_active(&mut self, previous: Option<DocumentId>) {
+        self.finish_document_switch(previous);
         if let Some(doc) = self.editor.active()
             && !doc.is_pending()
             && previous != Some(doc.id)
@@ -958,7 +959,9 @@ impl App {
             .then(|| self.replaceable_active_tab())
             .flatten();
         let count = self.editor.tab_count();
+        let previous = self.editor.active().map(|doc| doc.id);
         let index = self.editor.new_untitled_note();
+        self.finish_document_switch(previous);
         let preferred = self.preferred_markdown_mode();
         if preferred != plinth_editor::PreviewMode::Preview {
             self.editor.documents[index].set_preview_mode(preferred);
@@ -994,7 +997,9 @@ impl App {
             .then(|| self.replaceable_active_tab())
             .flatten();
         let count = self.editor.tab_count();
+        let previous = self.editor.active().map(|doc| doc.id);
         let index = self.editor.new_untitled_note();
+        self.finish_document_switch(previous);
         let preferred = self.preferred_markdown_mode();
         if preferred != plinth_editor::PreviewMode::Preview {
             self.editor.documents[index].set_preview_mode(preferred);
@@ -1111,7 +1116,9 @@ impl App {
         {
             return;
         }
+        let previous = self.editor.active().map(|doc| doc.id);
         self.editor.new_empty_tab(t!("workspace-new-tab"));
+        self.finish_document_switch(previous);
         if self.focus == Focus::Tree {
             self.focus = Focus::Editor;
         }
@@ -1151,7 +1158,9 @@ impl App {
     /// 打开一个新的空标签页（不新建磁盘文件，由编辑区显示快捷入口）。
     pub(in crate::app) fn new_tab(&mut self) {
         self.auto_save_active();
+        let previous = self.editor.active().map(|doc| doc.id);
         self.editor.new_empty_tab(t!("workspace-new-tab"));
+        self.finish_document_switch(previous);
         self.focus = Focus::Editor;
         self.relayout();
         self.prepare_previews_after_switch(None);
@@ -1619,12 +1628,14 @@ impl App {
         };
         // 覆盖只允许写出刚刚确认的稿件，不能在确认后另起格式化编辑。
         if !doc.overwrite_approved() {
-            doc.tidy_for_save_with_formatting(
-                to.as_deref(),
-                quiet,
-                self.config.insert_final_newline,
-                self.config.trim_trailing_whitespace,
-            );
+            self.ime.tidy_with_composition(doc, |doc| {
+                doc.tidy_for_save_with_formatting(
+                    to.as_deref(),
+                    quiet,
+                    self.config.insert_final_newline,
+                    self.config.trim_trailing_whitespace,
+                )
+            });
         }
         let Some(doc) = self.editor.document_mut(id) else {
             return false;

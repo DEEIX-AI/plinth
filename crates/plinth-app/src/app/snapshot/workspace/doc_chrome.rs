@@ -336,90 +336,69 @@ fn reopening_a_closed_workspace_window_restores_sidebar_without_animation() {
 }
 
 #[test]
-fn doc_more_text_width_submenu_matches_settings_content_width_segments() {
-    use crate::app::input::context_menu::{MenuEntry, MenuTarget};
-    use crate::layout::Setting;
+fn doc_more_text_width_follows_slider_and_saves_menu_changes() {
+    use crate::app::input::context_menu::MenuEntry;
+    use crate::layout::TickSliderParts;
     use plinth_config::TextWidth;
+    use winit::keyboard::{Key, NamedKey};
 
     let mut app = blank_app(false);
-    paint(&mut app);
-
-    // Without an active Markdown document, TextWidth is present but disabled.
+    app.panels.sidebar.legacy_chrome = false;
+    let width = Setting::ContentWidth;
+    assert_eq!(app.slider_value(width), 1.0);
+    assert_eq!(
+        app.slider_label(width),
+        plinth_i18n::t!("settings-text-width-standard")
+    );
     assert!(
         app.doc_more_menu_entries()
             .iter()
             .any(|entry| matches!(entry, MenuEntry::TextWidth(false)))
     );
 
-    let dir =
-        plinth_config::files::canonicalize(sample_folder("doc-more-text-width-submenu")).unwrap();
+    let dir = empty_folder("doc-more-width-slider");
     let note = dir.join("note.md");
     std::fs::write(&note, "# Note\n").unwrap();
+    app.open_path(&dir);
     app.open_path(&note);
+    let path = dir.join("config.json");
+    app.store.config_path = Some(path.clone());
+    app.config.markdown_content_width = Some(800);
+    app.save_config();
+    let saved = || Config::load_from(&path).0;
+
+    // 自定义宽度落在标准刻度上，按下时不能把实际宽度改成标准值。
+    app.open_settings_page(Some(SettingsPage::Appearance));
+    app.settings_scroll_setting_into_view(width);
+    paint(&mut app);
+    let track = TickSliderParts::new(app.settings_layout().row(width).unwrap().control).track;
+    let y = track.y + track.h * 0.5;
+    app.on_mouse_move(track.x + track.w / 3.0, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert_eq!(app.slider_label(width), "800 px");
+    assert_eq!(app.markdown_content_width(), 800.0);
+
+    app.on_mouse_move(track.x, y);
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Narrow));
+    assert_eq!(saved().markdown_content_width, Some(800));
+    app.on_mouse_up(MouseButton::Left);
+    let narrow = saved();
+    assert_eq!(narrow.markdown_content_width, None);
+    assert_eq!(narrow.markdown_text_width, Some(TextWidth::Narrow));
+    app.close_settings();
     paint(&mut app);
 
-    let entries = app.doc_more_menu_entries();
-    assert!(
-        entries
-            .iter()
-            .any(|entry| matches!(entry, MenuEntry::TextWidth(true)))
-    );
-    let submenu = crate::app::input::context_menu::text_width_menu();
-    let commands: Vec<MenuCommand> = submenu
-        .iter()
-        .map(|entry| match entry {
-            MenuEntry::Item(cmd, enabled) => {
-                assert!(*enabled);
-                *cmd
-            }
-            other => panic!("unexpected text-width submenu entry: {other:?}"),
-        })
-        .collect();
+    // 从刚选的窄档向右一步，菜单和滑杆都应回到标准。
+    app.open_doc_more_menu();
+    paint(&mut app);
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowDown)));
+    assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.slider_value(width), 1.0);
+    assert_eq!(app.markdown_content_width(), plinth_richtext::MAX_WIDTH);
+    assert_eq!(saved().markdown_text_width, Some(TextWidth::Standard));
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "# Note\n");
 
-    assert_eq!(
-        commands,
-        [
-            MenuCommand::TextWidth(TextWidth::Narrow),
-            MenuCommand::TextWidth(TextWidth::Standard),
-            MenuCommand::TextWidth(TextWidth::Wide),
-            MenuCommand::TextWidth(TextWidth::Full),
-        ]
-    );
-
-    let setting_labels: Vec<&str> = Setting::ContentWidth
-        .segmented_labels()
-        .expect("ContentWidth should be segmented")
-        .iter()
-        .map(|label| label())
-        .collect();
-    let menu_labels: Vec<&str> = commands.iter().map(|cmd| cmd.label()).collect();
-    assert_eq!(menu_labels, setting_labels);
-
-    // 默认（标准）状态下勾选与设置页分段一致。
-    assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
-    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
-    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
-    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
-    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
-
-    // 通过设置页切换到「窄」时，⋯ 菜单勾选同步更新。
-    app.set_segmented_choice(Setting::ContentWidth, 0);
-    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Narrow)));
-    assert!(!app.menu_checked(MenuCommand::TextWidth(TextWidth::Standard)));
-
-    // 通过 ⋯ 菜单切换到「宽」时，设置页分段与实际内容宽度同步更新。
-    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
-    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Wide));
-    assert_eq!(app.segmented_index(Setting::ContentWidth), 2);
-    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Wide)));
-    assert_eq!(app.markdown_content_width(), plinth_richtext::WIDE_WIDTH);
-
-    // 通过 ⋯ 菜单切换到「全宽」时，设置页分段切至第 4 项。
-    app.open_context_menu(MenuTarget::DocumentMore, (100.0, 40.0));
-    app.run_menu_command(MenuCommand::TextWidth(TextWidth::Full));
-    assert_eq!(app.segmented_index(Setting::ContentWidth), 3);
-    assert!(app.menu_checked(MenuCommand::TextWidth(TextWidth::Full)));
-    assert_eq!(app.markdown_content_width(), f32::MAX);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1531,14 +1510,19 @@ fn doc_more_menu_embeds_live_inline_text_width_capsule() {
         .hits
         .rect_of(&PopupHit::TextWidth(TextWidth::Wide))
         .expect("Wide segment hit rect");
-    for choice in TextWidth::ALL {
-        assert!(
-            popup.levels[0]
-                .hits
-                .rect_of(&PopupHit::TextWidth(choice))
-                .is_some(),
-            "missing hit rect for {choice:?}"
-        );
+    let mut right = 0.0;
+    for choice in [
+        TextWidth::Narrow,
+        TextWidth::Standard,
+        TextWidth::Wide,
+        TextWidth::Full,
+    ] {
+        let rect = popup.levels[0]
+            .hits
+            .rect_of(&PopupHit::TextWidth(choice))
+            .unwrap();
+        assert!(rect.x >= right, "out of order: {choice:?}");
+        right = rect.right();
     }
 
     // Clicking Wide updates config in place without dismissing the menu.
@@ -1548,6 +1532,8 @@ fn doc_more_menu_embeds_live_inline_text_width_capsule() {
     );
     assert!(app.popup_mouse_down(winit::event::MouseButton::Left));
     assert_eq!(app.config.markdown_text_width, Some(TextWidth::Wide));
+    assert_eq!(app.slider_value(Setting::ContentWidth), 2.0);
+    assert_eq!(app.markdown_content_width(), plinth_richtext::WIDE_WIDTH);
     assert!(app.overlays.context_menu.is_some());
 
     // Keyboard ArrowDown selects row 0; ArrowRight steps Wide -> Full live; Enter dismisses.
@@ -1562,6 +1548,8 @@ fn doc_more_menu_embeds_live_inline_text_width_capsule() {
     );
     assert!(app.popup_logical_key(&Key::Named(NamedKey::ArrowRight)));
     assert_eq!(app.config.markdown_text_width, Some(TextWidth::Full));
+    assert_eq!(app.slider_value(Setting::ContentWidth), 3.0);
+    assert_eq!(app.markdown_content_width(), f32::MAX);
     assert!(app.overlays.context_menu.is_some());
     assert!(app.popup_logical_key(&Key::Named(NamedKey::Enter)));
     assert!(app.overlays.context_menu.is_none());
@@ -1772,7 +1760,6 @@ fn semantic_menu_anchor_icons_use_distinct_standard_glyphs() {
 #[test]
 fn macos_doc_more_prepare_menu_embeds_segmented_text_width_and_keeps_command_tags_aligned() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-    use crate::layout::Setting;
     use plinth_config::TextWidth;
 
     let dir =
@@ -1788,12 +1775,12 @@ fn macos_doc_more_prepare_menu_embeds_segmented_text_width_and_keeps_command_tag
     let entries = app.doc_more_menu_entries();
     let prepared = app.prepare_menu(&entries, crate::keymap::Context::Editor, true, &mut 0);
 
-    let expected_labels: Vec<&'static str> = Setting::ContentWidth
-        .segmented_labels()
-        .expect("ContentWidth segmented labels")
-        .iter()
-        .map(|f| f())
-        .collect();
+    let expected_labels = vec![
+        plinth_i18n::t!("settings-text-width-narrow"),
+        plinth_i18n::t!("settings-text-width-standard"),
+        plinth_i18n::t!("settings-text-width-wide"),
+        plinth_i18n::t!("settings-text-width-full"),
+    ];
     let first = prepared[0].as_ref().expect("TextWidth row");
     assert_eq!(first.segmented.as_ref(), Some(&(expected_labels, 2)));
     assert_eq!(first.tag, 0);

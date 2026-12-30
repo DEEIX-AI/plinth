@@ -17,16 +17,36 @@ use ropey::Rope;
 use crate::{ByteOffset, ByteRange, CharOffset, CharRange, mapping::LiveLeaf};
 
 mod decision;
+mod definitions;
 mod fenced;
+mod footnotes;
+mod list_shift;
+use list_shift::{ListShift, list_shift};
+pub use list_shift::{plan_list_shift, plan_list_shift_in, plan_list_shift_in_with};
+mod structure;
+use crate::mapping::CONTEXT_BYTES;
+pub(crate) use structure::lines_above;
+use structure::{context_start_line, item_path_in_line, outer_level_known};
+pub use structure::{
+    has_rule_marker, heading_input_start, heading_input_start_with_leaf, item_path_at,
+    rule_input_candidate,
+};
+mod list_boundary;
+pub(crate) use list_boundary::list_paragraph_gap;
 mod stage3;
 mod table_navigation;
+mod table_text;
+mod template;
 mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use decision::{DeleteDecision, DeleteOptions, KeyContext, KeyPlan};
 pub use fenced::*;
+pub use footnotes::{plan_insert_footnote, plan_live_footnote};
 pub use stage3::*;
 pub use table_navigation::*;
+pub use table_text::*;
+pub use template::{TemplatePlacement, plan_template_placement};
 pub use trigger::*;
 pub use writing::*;
 
@@ -78,14 +98,20 @@ pub struct LiveKeyModifiers {
     pub macos: bool,
 }
 
+/// 当前显示行中的目的地，与折行处光标属于上一行还是下一行无关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineEdge {
+    /// 行首。
+    Start,
+    /// 行尾。
+    End,
+}
+
 /// 内核对实时编辑按键的语义路由结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveKeyAction {
     /// 移到当前显示行的开头或末尾。
-    LineEdge {
-        /// 为真时移到行尾，为假时移到行首。
-        end: bool,
-    },
+    LineEdge(LineEdge),
     /// 在已闭合的围栏代码块或公式块之后另起一段。
     LeaveFenced,
     /// 在表格之后另起一段（⌘⇧↩ 退出表格）。
@@ -134,8 +160,8 @@ pub fn route_live_key(
 ) -> Option<LiveKeyAction> {
     if mods.macos && mods.cmd && !mods.alt {
         match key {
-            LiveKey::ArrowLeft => return Some(LiveKeyAction::LineEdge { end: false }),
-            LiveKey::ArrowRight => return Some(LiveKeyAction::LineEdge { end: true }),
+            LiveKey::ArrowLeft => return Some(LiveKeyAction::LineEdge(LineEdge::Start)),
+            LiveKey::ArrowRight => return Some(LiveKeyAction::LineEdge(LineEdge::End)),
             _ => {}
         }
     }
@@ -167,8 +193,8 @@ pub fn route_live_key(
         LiveKey::Enter => Some(LiveKeyAction::Enter { shift: mods.shift }),
         LiveKey::Backspace => Some(LiveKeyAction::Backspace),
         LiveKey::Delete => Some(LiveKeyAction::Delete),
-        LiveKey::Home => Some(LiveKeyAction::LineEdge { end: false }),
-        LiveKey::End => Some(LiveKeyAction::LineEdge { end: true }),
+        LiveKey::Home => Some(LiveKeyAction::LineEdge(LineEdge::Start)),
+        LiveKey::End => Some(LiveKeyAction::LineEdge(LineEdge::End)),
         LiveKey::ArrowLeft => Some(LiveKeyAction::Horizontal { right: false }),
         LiveKey::ArrowRight => Some(LiveKeyAction::Horizontal { right: true }),
         LiveKey::Space | LiveKey::Char(' ') if !mods.shift => Some(LiveKeyAction::SpaceRule),
@@ -218,6 +244,27 @@ pub struct ParagraphRetraction {
     pub restore: Selection,
 }
 
+impl ParagraphRetraction {
+    /// 只认同一插入点刚写出的「换行、可选引用前缀、换行、内容列」。
+    /// 末尾另补了换行、曾替换原文或光标另有落点时，沿用普通空行的规则。
+    fn item_gap(&self, rope: &Rope, selection: Selection, line: usize) -> Option<Range<usize>> {
+        let range = CharOffset::raw_range(&self.inserted);
+        if selection != Selection::point(range.end)
+            || self.restore != Selection::point(range.start)
+            || range.end != line_end(rope, line)
+            || range.start >= range.end
+            || rope.char_to_line(range.start) + 2 != line
+            || !rope
+                .slice(range.clone())
+                .chars()
+                .all(|c| matches!(c, '\r' | '\n' | ' ' | '\t' | '>'))
+        {
+            return None;
+        }
+        Some(range)
+    }
+}
+
 /// 正文回车的编辑规划结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnterPlan {
@@ -245,14 +292,15 @@ fn generated_text(text: String, crlf: bool) -> String {
 }
 
 impl EnterPlan {
-    /// 退出表格、围栏或从文末非正文块下移时使用同一种段落事务。
-    fn after_block(end: usize, crlf: bool) -> Self {
-        Self::insert_paragraph(end, enter::Plan::paragraph().edit.text, crlf)
+    /// 在块的原文末尾新建独立段落。同步记录可写行首和可收回的换行，
+    /// 供退出表格、围栏、选中的分隔线或文末非正文块时复用。
+    pub fn after_block(end: CharOffset, crlf: bool) -> Self {
+        Self::insert_paragraph(end.0, enter::Plan::paragraph().edit.text, crlf)
     }
 
     fn after_container(end: usize, margin: &str, crlf: bool) -> Self {
         if margin.is_empty() {
-            return Self::after_block(end, crlf);
+            return Self::after_block(CharOffset(end), crlf);
         }
         let text = format!("\n{}\n{margin}", margin.trim_end());
         let mut plan = Self::insert_paragraph(end, text, crlf);
@@ -335,14 +383,14 @@ pub fn plan_leave_fenced(rope: &Rope, fenced: &Fenced, crlf: bool) -> Option<Ent
     // Explicit exit leaves a standalone quote. Preserve list continuation
     // indentation, including the quote enclosing a list.
     if enter::margins(&margin).0 == margin.len() {
-        return Some(EnterPlan::after_block(end, crlf));
+        return Some(EnterPlan::after_block(CharOffset(end), crlf));
     }
     Some(EnterPlan::after_container(end, &margin, crlf))
 }
 
 /// 规划在表格之后另起一段（⌘⇧↩ 退出表格）。
 pub fn plan_leave_table(rope: &Rope, leaf: &LiveLeaf, crlf: bool) -> Option<EnterPlan> {
-    if !leaf.table {
+    if !leaf.kind.is_table() {
         return None;
     }
     let end_byte = leaf.leaf.end.min(rope.len_bytes());
@@ -372,7 +420,7 @@ pub fn plan_append_paragraph(
     if chars == 0 || rope.char(chars - 1) == '\n' || end_prose != Some(false) || open_fence {
         return None;
     }
-    Some(EnterPlan::after_block(chars, crlf))
+    Some(EnterPlan::after_block(CharOffset(chars), crlf))
 }
 
 /// 在文末虚拟行上按回车。原有的虚拟段和新行一次写入、一起撤销。
@@ -492,7 +540,7 @@ pub fn plan_table_tool(
     caret_byte: usize,
     op: &str,
 ) -> Option<EditPlan> {
-    if !leaf.table {
+    if !leaf.kind.is_table() {
         return None;
     }
     let range = leaf.leaf.start..leaf.leaf.end.min(rope.len_bytes());
@@ -553,164 +601,6 @@ pub fn plan_clear_cells(
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
 }
 
-/// 规划表格单元格内 ⇧↩ 插入 `<br>` 软换行（仅限单个非分隔单元格内部）。
-pub fn plan_table_line_break(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-) -> Option<EditPlan> {
-    table_edit_context(rope, leaf, selection)?;
-    let from = selection.from();
-    Some(EditPlan {
-        replace: selection.range(),
-        insert: "<br>".to_owned(),
-        selection: Selection::point(from + 4),
-        paste: false,
-        slide: false,
-    })
-}
-
-/// Encode ordinary text pasted into a single table cell without changing its row or columns.
-pub fn plan_table_paste(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-    content: &str,
-) -> Option<String> {
-    plan_table_paste_at(rope, leaf, selection, content, content.len()).map(|(text, _)| text)
-}
-
-/// Like a single-cell paste, preserving a template's byte offset through pipe and line escaping.
-/// Returns the encoded text and a byte offset within it, before any protective trailing space.
-pub fn plan_table_paste_at(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-    content: &str,
-    cursor_byte: usize,
-) -> Option<(String, usize)> {
-    let (line, from, to) = table_edit_context(rope, leaf, selection)?;
-    let escaped = line[..from]
-        .bytes()
-        .rev()
-        .take_while(|&b| b == b'\\')
-        .count()
-        % 2
-        != 0;
-    let (mut encoded, trailing_escape, cursor) =
-        encode_table_text_at(content, escaped, cursor_byte);
-    if trailing_escape && line[to..].starts_with('|') {
-        // Keep an unescaped trailing backslash from escaping the existing cell separator.
-        encoded.push(' ');
-    }
-    Some((encoded, cursor))
-}
-
-fn encode_table_text(content: &str, escaped: bool) -> (String, bool) {
-    let (text, trailing, _) = encode_table_text_at(content, escaped, content.len());
-    (text, trailing)
-}
-
-fn encode_table_text_at(
-    content: &str,
-    mut escaped: bool,
-    cursor_byte: usize,
-) -> (String, bool, usize) {
-    let mut encoded = String::with_capacity(content.len());
-    let mut cursor = 0;
-    let mut chars = content.char_indices().peekable();
-    while let Some((offset, ch)) = chars.next() {
-        match ch {
-            '\r' => {
-                chars.next_if(|&(_, next)| next == '\n');
-                encoded.push_str("<br>");
-            }
-            '\n' => encoded.push_str("<br>"),
-            '|' if !escaped => encoded.push_str("\\|"),
-            _ => encoded.push(ch),
-        }
-        if offset < cursor_byte {
-            cursor = encoded.len();
-        }
-        escaped = ch == '\\' && !escaped;
-    }
-    (encoded, escaped, cursor)
-}
-
-/// 单元格内的选区可原位替换。跨列、跨行及分隔行都不属于单个可编辑区域。
-pub fn selection_in_table_cell(rope: &Rope, leaf: &LiveLeaf, selection: Selection) -> bool {
-    table_edit_context(rope, Some(leaf), selection).is_some()
-}
-
-fn table_edit_context(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-) -> Option<(String, usize, usize)> {
-    let leaf = leaf.filter(|l| l.table)?;
-    let (from, to) = (selection.from(), selection.to());
-    if to > rope.len_chars() {
-        return None;
-    }
-    let line = rope.char_to_line(from);
-    if rope.char_to_line(to) != line {
-        return None;
-    }
-    let start = rope.line_to_byte(line);
-    let end_byte = rope.char_to_byte(line_end(rope, line));
-    if end_byte < leaf.leaf.start || start > leaf.leaf.end {
-        return None;
-    }
-    let text = line_text(rope, line);
-    let a = (rope.char_to_byte(from) - start).min(text.len());
-    let b = (rope.char_to_byte(to) - start).min(text.len());
-    table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, &text)
-        .into_iter()
-        .find(|c| c.segment.start <= a && b <= c.segment.end)?;
-    Some((text, a, b))
-}
-
-pub(crate) fn lines_above(rope: &Rope, line: usize) -> Vec<String> {
-    // 对超长行也限制同步工作量。只取完整的行，避免从截断的行中猜列表标记。
-    const WINDOW_BYTES: usize = 64 * 1024;
-    let first_byte = rope.line_to_byte(line).saturating_sub(WINDOW_BYTES);
-    (line.saturating_sub(enter::LOOKBACK)..line)
-        .rev()
-        .take_while(|&row| rope.line_to_byte(row) >= first_byte)
-        .map(|row| line_text(rope, row))
-        .collect()
-}
-
-/// 返回手写标题第一个井号的原文字节位置。只在可能的列表前缀上回看上文，
-/// 不依赖输入时可能尚未更新的排版或解析快照。
-pub fn heading_input_start(rope: &Rope, at: usize) -> Option<usize> {
-    let line = rope.try_byte_to_line(at).ok()?;
-    let row = rope.line_to_byte(line);
-    if at == row {
-        return Some(row);
-    }
-    let before = Cow::<str>::from(rope.get_byte_slice(row..at)?);
-    let prefix = before.trim_end_matches('#');
-    if before.len() - prefix.len() > 6 {
-        return None;
-    }
-    let quote = enter::quote_prefix_bytes(prefix, usize::MAX);
-    if prefix.len() != quote {
-        let indent = prefix[quote..].bytes().all(|b| matches!(b, b' ' | b'\t'));
-        if !indent
-            && !plinth_markdown::list_syntax::parse_list_line(prefix)
-                .is_some_and(|list| list.task.is_none() && list.rest.is_empty())
-        {
-            return None;
-        }
-        let above = lines_above(rope, line);
-        if !enter::item_heading_prefix(prefix, above.iter().map(String::as_str)) {
-            return None;
-        }
-    }
-    Some(row + prefix.len())
-}
-
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。
 pub fn plan_enter(
     rope: &Rope,
@@ -720,6 +610,48 @@ pub fn plan_enter(
     shift: bool,
     line_ending: LineEnding,
 ) -> Option<EnterPlan> {
+    plan_enter_after(
+        EnterContext {
+            rope,
+            leaf,
+            source: None,
+        },
+        selection,
+        operation_range,
+        shift,
+        line_ending,
+        None,
+    )
+}
+
+struct EnterContext<'a> {
+    rope: &'a Rope,
+    leaf: Option<&'a LiveLeaf>,
+    source: Option<&'a crate::mapping::SourceBridge<'a>>,
+}
+
+impl EnterContext<'_> {
+    /// 反选时光标端未必包含选区末尾。是否需要额外空行取决于被替换
+    /// 区间右侧的原文。同段续行已带换行，不能按另一个块重复补间距。
+    fn continues(&self, end: usize, next: usize, replacing_end: bool) -> bool {
+        let next_byte = self.rope.line_to_byte(next);
+        if replacing_end && let Some(source) = self.source {
+            return source.prose_range(end).is_some_and(|r| next_byte < r.end);
+        }
+        self.leaf
+            .is_some_and(|leaf| leaf.leaf.contains(&end) && next_byte < leaf.leaf.end)
+    }
+}
+
+fn plan_enter_after(
+    context: EnterContext<'_>,
+    selection: Selection,
+    operation_range: Option<Range<usize>>,
+    shift: bool,
+    line_ending: LineEnding,
+    previous: Option<&ParagraphRetraction>,
+) -> Option<EnterPlan> {
+    let (rope, leaf) = (context.rope, context.leaf);
     let chars = rope.len_chars();
     let op_range = operation_range.unwrap_or_else(|| selection.range());
     let (from, to) = (op_range.start.min(chars), op_range.end.min(chars));
@@ -753,35 +685,31 @@ pub fn plan_enter(
             line_ending == LineEnding::CrLf,
         ));
     }
-    if leaf.is_some_and(|l| !l.prose) {
+    if leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
-    if leaf.is_none() {
-        if from_line == to_line {
-            if let Some((ctx, still_open)) =
-                crate::context::block_context_with_open(rope, from_line)
-            {
-                let closing_fence_end = ctx != crate::context::CursorContext::Frontmatter
-                    && !still_open
-                    && !shift
-                    && from == to
-                    && after.is_empty();
-                if !closing_fence_end {
-                    return None;
-                }
+    if from_line == to_line {
+        if let Some((ctx, still_open)) = crate::context::block_at(rope, from_line, leaf) {
+            let closing_fence_end = ctx != crate::context::CursorContext::Frontmatter
+                && !still_open
+                && !shift
+                && from == to
+                && after.is_empty();
+            if !closing_fence_end {
+                return None;
             }
-        } else {
-            let body_start = match crate::context::frontmatter_end_line(rope) {
-                Some(end) if from_line <= end => return None,
-                Some(end) => end + 1,
-                None => 0,
-            };
-            let mut scanner = crate::context::BlockScanner::default();
-            for row_idx in body_start..=to_line.min(rope.len_lines().saturating_sub(1)) {
-                let text = line_text(rope, row_idx);
-                if scanner.scan(&text).is_some() && row_idx >= from_line {
-                    return None;
-                }
+        }
+    } else if leaf.is_none_or(|l| !l.fresh || !l.leaf.contains(&from)) {
+        let body_start = match crate::context::frontmatter_end_line(rope) {
+            Some(end) if from_line <= end => return None,
+            Some(end) => end + 1,
+            None => 0,
+        };
+        let mut scanner = crate::context::BlockScanner::default();
+        for row_idx in body_start..=to_line.min(rope.len_lines().saturating_sub(1)) {
+            let text = line_text(rope, row_idx);
+            if scanner.scan(&text).is_some() && row_idx >= from_line {
+                return None;
             }
         }
     }
@@ -815,15 +743,31 @@ pub fn plan_enter(
             NextLine::BlankOrEnd
         } else if enter::list_prefix(&line_text(rope, next_line)).is_some() {
             NextLine::Block
-        } else if leaf.is_some_and(|leaf| {
-            leaf.leaf.contains(&to) && rope.line_to_byte(next_line) < leaf.leaf.end
-        }) {
+        } else if context.continues(to, next_line, from != to && after.is_empty()) {
             NextLine::Continuation
         } else {
             NextLine::Block
         };
         let above = lines_above(rope, from_line);
-        enter::plan(&before, &after, next, above.iter().map(String::as_str))
+        let rows = || above.iter().map(String::as_str);
+        let plan = enter::plan(&before, &after, next, rows());
+        if plan.action == Action::Outdent
+            && enter::parse(&plan.edit.text).indent.is_empty()
+            && let Some(item) = plinth_markdown::list_syntax::parse_list_line(&before)
+            && !outer_level_known(from_line, item.quote_depth, rows())
+        {
+            // 允许正常换行并保留当前容器的原始空白，不能猜出一个顶层项。
+            enter::Plan::new(
+                enter::Edit {
+                    before: 0,
+                    after: 0,
+                    text: format!("\n{}{}", item.quote, item.indent),
+                },
+                Action::LineBreak,
+            )
+        } else {
+            plan
+        }
     };
 
     // Only an empty insertion point can move. Keep all following children
@@ -847,8 +791,17 @@ pub fn plan_enter(
             0
         };
     let insert_line = to_line + outdent;
-    let remove_before =
-        (outdent > 0).then(|| rope.byte_to_char(start)..rope.line_to_char(to_line + 1));
+    let remove_before = (outdent > 0).then(|| {
+        // 在「甲│¶¶  乙」连按两次回车。第二次把新项移到乙后，收回第一次
+        // 插入的整个分隔。只删当前行会把甲和乙之间原有的两个换行变成三个。
+        if action == Action::ListItem
+            && let Some(previous) = previous
+            && let Some(range) = previous.item_gap(rope, selection, to_line)
+        {
+            return range;
+        }
+        rope.byte_to_char(start)..rope.line_to_char(to_line + 1)
+    });
     let (from, to) = if insert_line > to_line {
         let end = rope.char_to_byte(line_end(rope, insert_line));
         (end, end)
@@ -921,608 +874,6 @@ pub fn plan_enter(
         paragraph_starts: paragraph_start.into_iter().collect(),
         retract,
     })
-}
-
-/// 规划 Tab / ⇧Tab 调整列表项缩进（连同子项与续行一起缩进，支持单行及多行列表选区）。
-///
-/// - `None`：当前选区不是列表项（或位于代码块/公式/属性头内），交由普通缩进处理；
-/// - `Some(None)`：已经是目标缩进，消费按键即可；
-/// - `Some(Some(plan))`：应用替换方案（`insert` 始终为纯 LF，`selection` 按 `crlf` 换算）。
-pub fn plan_list_shift(
-    rope: &Rope,
-    selection: Selection,
-    leaf: Option<&LiveLeaf>,
-    outdent: bool,
-) -> Option<Option<EditPlan>> {
-    plan_list_shift_in(rope, selection, leaf, outdent, LineEnding::detect(rope))
-}
-
-/// [`plan_list_shift`] 的显式行尾版本。
-pub fn plan_list_shift_in(
-    rope: &Rope,
-    selection: Selection,
-    leaf: Option<&LiveLeaf>,
-    outdent: bool,
-    line_ending: LineEnding,
-) -> Option<Option<EditPlan>> {
-    list_shift(rope, selection, leaf, outdent, line_ending).map(|shift| shift.map(|s| s.plan))
-}
-
-struct ListShift {
-    plan: EditPlan,
-    restore: Option<EditPlan>,
-}
-
-fn list_shift(
-    rope: &Rope,
-    selection: Selection,
-    leaf: Option<&LiveLeaf>,
-    outdent: bool,
-    line_ending: LineEnding,
-) -> Option<Option<ListShift>> {
-    let crlf = line_ending == LineEnding::CrLf;
-    if leaf.is_some_and(|l| !l.prose) {
-        return None;
-    }
-    let (first, last_sel, _) = writing::selected_lines(rope, selection);
-    if leaf.is_none() && crate::context::block_context(rope, first).is_some() {
-        return None;
-    }
-
-    // 校验选中范围：单行必须是列表项；多行首个非空行必须是列表项，其余非空行必须是列表项或缩进续行（含围栏与嵌套引用）。
-    let mut active_stack: Vec<(usize, usize)> = Vec::new();
-    let mut in_val_fence: Option<(u8, usize, usize, usize)> = None;
-    let mut saw_list_item = false;
-    for l in first..=last_sel {
-        let text = line_text(rope, l);
-        if text.trim().is_empty() {
-            continue;
-        }
-        let (q_str, q_depth) = plinth_markdown::list_syntax::parse_quote_prefix(&text);
-        if saw_list_item && q_depth > 0 && text[q_str.len()..].trim().is_empty() {
-            active_stack.retain(|&(eq, _)| eq <= q_depth);
-            if let Some(&(_, _, fq, _)) = in_val_fence.as_ref()
-                && fq > q_depth
-            {
-                in_val_fence = None;
-            }
-            continue;
-        }
-        if let Some((open_ch, open_len, fq, fcol)) = in_val_fence {
-            if let Some(after_fq) = plinth_markdown::list_syntax::strip_n_quotes(&text, fq) {
-                let fq_cols = plinth_markdown::list_syntax::indent_columns(
-                    &text[..text.len() - after_fq.len()],
-                );
-                let trimmed = after_fq.trim_start_matches([' ', '\t']);
-                let cols = plinth_markdown::list_syntax::advance_columns(
-                    fq_cols,
-                    &after_fq[..after_fq.len() - trimmed.len()],
-                )
-                .saturating_sub(fq_cols);
-                if cols >= fcol {
-                    if cols.saturating_sub(fcol) <= 3
-                        && let Some((ch, len, has_info)) = parse_list_shift_fence(trimmed)
-                        && ch == open_ch
-                        && len >= open_len
-                        && !has_info
-                    {
-                        in_val_fence = None;
-                    }
-                    continue;
-                }
-            }
-            in_val_fence = None;
-        }
-        while let Some(&(top_q, top_col)) = active_stack.last() {
-            let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(&text, top_q) else {
-                active_stack.pop();
-                continue;
-            };
-            let tq_cols =
-                plinth_markdown::list_syntax::indent_columns(&text[..text.len() - after_top.len()]);
-            let trimmed = after_top.trim_start_matches([' ', '\t']);
-            let cols = plinth_markdown::list_syntax::advance_columns(
-                tq_cols,
-                &after_top[..after_top.len() - trimmed.len()],
-            )
-            .saturating_sub(tq_cols);
-            if cols < top_col {
-                active_stack.pop();
-            } else {
-                break;
-            }
-        }
-        if let Some(pl) = plinth_markdown::list_syntax::parse_list_line(&text) {
-            saw_list_item = true;
-            let c_col = pl.content_col();
-            active_stack.push((pl.quote_depth, c_col));
-            if pl.task.is_none() {
-                let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
-                let rest_cols = plinth_markdown::list_syntax::indent_columns(
-                    &pl.rest[..pl.rest.len() - rest_trimmed.len()],
-                );
-                if rest_cols <= 3
-                    && let Some((ch, len, _)) = parse_list_shift_fence(rest_trimmed)
-                {
-                    in_val_fence = Some((ch, len, pl.quote_depth, c_col));
-                }
-            }
-            continue;
-        }
-        if !saw_list_item {
-            return None;
-        }
-        if let Some(&(top_q, top_col)) = active_stack.last()
-            && let Some(after_top) = plinth_markdown::list_syntax::strip_n_quotes(&text, top_q)
-        {
-            let tq_cols =
-                plinth_markdown::list_syntax::indent_columns(&text[..text.len() - after_top.len()]);
-            let trimmed = after_top.trim_start_matches([' ', '\t']);
-            let cols = plinth_markdown::list_syntax::advance_columns(
-                tq_cols,
-                &after_top[..after_top.len() - trimmed.len()],
-            )
-            .saturating_sub(tq_cols);
-            if trimmed.starts_with('>') {
-                continue;
-            }
-            if cols.saturating_sub(top_col) <= 3
-                && let Some((ch, len, _)) = parse_list_shift_fence(trimmed)
-            {
-                in_val_fence = Some((ch, len, top_q, top_col));
-            }
-            continue;
-        }
-        return None;
-    }
-    if !saw_list_item {
-        return None;
-    }
-
-    struct LineMap {
-        line: usize,
-        insert_start_byte: usize,
-        old_prefix_end_byte: usize,
-        new_prefix_end_byte: usize,
-        old_line_len_bytes: usize,
-        new_line_len_bytes: usize,
-    }
-
-    let mut above_buf: Vec<String> = (first.saturating_sub(200)..first)
-        .map(|l| line_text(rope, l))
-        .collect();
-    let mut out_lines: Vec<String> = Vec::new();
-    let mut line_maps: Vec<LineMap> = Vec::new();
-    let mut removed_anchors: std::collections::BTreeMap<(usize, usize, u8), (usize, String)> =
-        std::collections::BTreeMap::new();
-    let mut inserted_anchors: std::collections::BTreeMap<(usize, usize, u8), (usize, String)> =
-        std::collections::BTreeMap::new();
-    let mut insert_bytes = 0usize;
-    let mut any_changed = false;
-    let mut single_no_children_edit: Option<(Range<usize>, String)> = None;
-
-    let mut push_line = |line_idx: usize,
-                         old_len: usize,
-                         new_text: String,
-                         old_prefix_end: usize,
-                         new_prefix_end: usize,
-                         above: &mut Vec<String>| {
-        if !out_lines.is_empty() {
-            insert_bytes += 1;
-        }
-        line_maps.push(LineMap {
-            line: line_idx,
-            insert_start_byte: insert_bytes,
-            old_prefix_end_byte: old_prefix_end,
-            new_prefix_end_byte: new_prefix_end,
-            old_line_len_bytes: old_len,
-            new_line_len_bytes: new_text.len(),
-        });
-        insert_bytes += new_text.len();
-        above.push(new_text.clone());
-        out_lines.push(new_text);
-    };
-
-    let mut last = last_sel;
-    let mut cur = first;
-    while cur <= last_sel {
-        let text = line_text(rope, cur);
-        if text.trim().is_empty() {
-            let len = text.len();
-            push_line(cur, len, text, len, len, &mut above_buf);
-            cur += 1;
-            continue;
-        }
-        let Some(shift_res) =
-            enter::shift(&text, above_buf.iter().rev().map(String::as_str), outdent)
-        else {
-            let len = text.len();
-            push_line(cur, len, text, len, len, &mut above_buf);
-            cur += 1;
-            continue;
-        };
-        let (range, indent) = if text[shift_res.0.clone()] == shift_res.1 {
-            if let Some(renum) = renumber_unchanged_ordered_line(&text, &above_buf) {
-                renum
-            } else {
-                if let Some(pl) = plinth_markdown::list_syntax::parse_list_line(&text) {
-                    let qd = pl.quote_depth;
-                    let cols = pl.indent_cols;
-                    let delim = pl.delimiter_byte();
-                    removed_anchors.retain(|k, _| k.0 < qd || (k.0 == qd && k.1 <= cols));
-                    inserted_anchors.retain(|k, _| k.0 < qd || (k.0 == qd && k.1 <= cols));
-                    removed_anchors.retain(|k, _| !(k.0 == qd && k.1 == cols && k.2 != delim));
-                    inserted_anchors.retain(|k, _| !(k.0 == qd && k.1 == cols && k.2 != delim));
-                    if pl.is_ordered() {
-                        removed_anchors.remove(&(qd, cols, delim));
-                        inserted_anchors.insert((qd, cols, delim), (cur, text.clone()));
-                    }
-                }
-                let len = text.len();
-                push_line(cur, len, text, len, len, &mut above_buf);
-                cur += 1;
-                continue;
-            }
-        } else {
-            shift_res
-        };
-        any_changed = true;
-        let new_line = format!("{}{indent}{}", &text[..range.start], &text[range.end..]);
-        let old_parsed = plinth_markdown::list_syntax::parse_list_line(&text);
-        let new_parsed = plinth_markdown::list_syntax::parse_list_line(&new_line);
-        let (quote_depth, old_cols, old_content_col, old_delim, old_ordered) = old_parsed
-            .map_or_else(
-                || {
-                    let (_, cols) = enter::margin_columns(&text);
-                    (0, cols, cols + 2, 0u8, false)
-                },
-                |pl| {
-                    (
-                        pl.quote_depth,
-                        pl.indent_cols,
-                        pl.content_col(),
-                        pl.delimiter_byte(),
-                        pl.is_ordered(),
-                    )
-                },
-            );
-        let (new_cols, new_content_col, new_delim, new_ordered) = new_parsed.map_or_else(
-            || {
-                let (_, cols) = enter::margin_columns(&new_line);
-                (cols, cols + 2, old_delim, old_ordered)
-            },
-            |pl| {
-                (
-                    pl.indent_cols,
-                    pl.content_col(),
-                    pl.delimiter_byte(),
-                    pl.is_ordered(),
-                )
-            },
-        );
-        if old_ordered && new_cols != old_cols {
-            removed_anchors
-                .entry((quote_depth, old_cols, old_delim))
-                .or_insert_with(|| (cur, text.clone()));
-        }
-        removed_anchors.retain(|k, _| k.0 < quote_depth || (k.0 == quote_depth && k.1 <= new_cols));
-        inserted_anchors
-            .retain(|k, _| k.0 < quote_depth || (k.0 == quote_depth && k.1 <= new_cols));
-        removed_anchors.retain(|k, _| !(k.0 == quote_depth && k.1 == new_cols && k.2 != new_delim));
-        inserted_anchors
-            .retain(|k, _| !(k.0 == quote_depth && k.1 == new_cols && k.2 != new_delim));
-        if new_ordered {
-            removed_anchors.remove(&(quote_depth, new_cols, new_delim));
-            inserted_anchors.insert((quote_depth, new_cols, new_delim), (cur, new_line.clone()));
-        }
-
-        if first == last_sel && cur == first {
-            // Directly after paragraph text, an indented lone "-" is a
-            // Setext underline. Separate a generated empty child at the source
-            // so reopening it needs no cursor state or parser exception.
-            let quote = &text[..range.start];
-            let empty_dash = !outdent
-                && selection.is_empty()
-                && text[range.end..].trim_end() == "-"
-                && above_buf
-                    .last()
-                    .is_some_and(|prev| enter::is_child_item(prev, &new_line));
-            single_no_children_edit = Some(if empty_dash {
-                (
-                    0..range.end,
-                    format!("{}\n{quote}{indent}", quote.trim_end()),
-                )
-            } else {
-                (range.clone(), indent.clone())
-            });
-        }
-        push_line(
-            cur,
-            text.len(),
-            new_line,
-            range.end,
-            range.start + indent.len(),
-            &mut above_buf,
-        );
-
-        // Tab on a just-created empty peer changes only that marker.
-        // Its apparent children are the preceding item's original subtree.
-        if !outdent
-            && first == last_sel
-            && selection.is_empty()
-            && enter::parse(&text).rest.trim().is_empty()
-        {
-            cur += 1;
-            continue;
-        }
-        let mut last_consumed = cur;
-        let mut blanks = 0usize;
-        let mut in_fence: Option<(u8, usize)> = None;
-        for c in cur + 1..rope.len_lines() {
-            let child = line_text(rope, c);
-            let Some(tail) = plinth_markdown::list_syntax::strip_n_quotes(&child, quote_depth)
-            else {
-                break;
-            };
-            let q_bytes = child.len() - tail.len();
-            let head = &child[..q_bytes];
-            if in_fence.is_none() && tail.trim().is_empty() {
-                blanks += 1;
-                continue;
-            }
-            let q_cols = plinth_markdown::list_syntax::indent_columns(head);
-            let tail_trimmed = tail.trim_start_matches([' ', '\t']);
-            let tail_ws = &tail[..tail.len() - tail_trimmed.len()];
-            let child_cols = plinth_markdown::list_syntax::advance_columns(q_cols, tail_ws)
-                .saturating_sub(q_cols);
-            if !tail_trimmed.is_empty() && child_cols < old_content_col {
-                break;
-            }
-            if let Some((open_ch, open_len)) = in_fence {
-                if child_cols.saturating_sub(old_content_col) <= 3
-                    && let Some((ch, len, has_info)) = parse_list_shift_fence(tail_trimmed)
-                    && ch == open_ch
-                    && len >= open_len
-                    && !has_info
-                {
-                    in_fence = None;
-                }
-            } else if child_cols.saturating_sub(old_content_col) <= 3
-                && let Some((ch, len, _)) = parse_list_shift_fence(tail_trimmed)
-            {
-                in_fence = Some((ch, len));
-            }
-            if blanks > 0 {
-                for b_idx in c - blanks..c {
-                    let b_text = line_text(rope, b_idx);
-                    let b_len = b_text.len();
-                    push_line(b_idx, b_len, b_text, b_len, b_len, &mut above_buf);
-                }
-                blanks = 0;
-            }
-            let (shifted, old_pre, new_pre) = if tail.trim().is_empty() {
-                let len = child.len();
-                (child.clone(), len, len)
-            } else if tail_ws.contains('\t') || new_content_col < old_content_col {
-                let delta = new_content_col as isize - old_content_col as isize;
-                let target_cols = (child_cols as isize + delta).max(0) as usize;
-                let new_ws = " ".repeat(target_cols);
-                let old_pre = q_bytes + tail_ws.len();
-                let new_pre = q_bytes + new_ws.len();
-                (format!("{head}{new_ws}{tail_trimmed}"), old_pre, new_pre)
-            } else {
-                let pad = " ".repeat(new_content_col - old_content_col);
-                let old_pre = q_bytes;
-                let new_pre = q_bytes + pad.len();
-                (format!("{head}{pad}{tail}"), old_pre, new_pre)
-            };
-            push_line(c, child.len(), shifted, old_pre, new_pre, &mut above_buf);
-            last_consumed = c;
-        }
-        if last_consumed > cur {
-            single_no_children_edit = None;
-        }
-        last = last.max(last_consumed);
-        cur = last_consumed + 1;
-    }
-
-    if !any_changed {
-        return Some(None);
-    }
-
-    let below: Vec<String> = (last + 1..rope.len_lines())
-        .map(|l| line_text(rope, l))
-        .collect();
-    let mut changes = Vec::new();
-    for (_, removed_line) in removed_anchors.into_values() {
-        changes.extend(enter::renumber_after_removal(
-            &removed_line,
-            below.iter().map(String::as_str),
-        ));
-    }
-    for (_, inserted_line) in inserted_anchors.into_values() {
-        changes.extend(enter::renumber(
-            &inserted_line,
-            below.iter().map(String::as_str),
-        ));
-    }
-    changes.sort_by_key(|(i, range, _)| (*i, range.start));
-
-    let start = rope.line_to_char(first);
-    let end = line_end(rope, last);
-    let mut restore = None;
-    let (mut replace, mut insert, after) = if let Some((range, indent)) = single_no_children_edit
-        && changes.is_empty()
-    {
-        let text = line_text(rope, first);
-        let range_start_chars = text[..range.start].chars().count();
-        let range_end_chars = text[..range.end].chars().count();
-        let range_len_chars = range_end_chars - range_start_chars;
-        let indent_chars = writing::chars_in(&indent, indent.len(), crlf);
-        let (a, b) = (start + range_start_chars, start + range_end_chars);
-        // 只有为避免 Setext 歧义而新加的缩进前缀才含换行。
-        // 保存被替换的精确前缀，不推测已有空行是否可以删除。
-        if indent.contains('\n') {
-            restore = Some(EditPlan {
-                replace: a..a + indent_chars,
-                insert: text[range].to_owned(),
-                selection,
-                paste: false,
-                slide: false,
-            });
-        }
-        let moved = |c: usize| {
-            if c >= b {
-                (c + indent_chars).saturating_sub(range_len_chars)
-            } else {
-                c.min(a + indent_chars)
-            }
-        };
-        (
-            a..b,
-            indent,
-            Selection::new(moved(selection.anchor), moved(selection.head)),
-        )
-    } else {
-        let insert = out_lines.join("\n");
-        let new_span_chars = writing::chars_in(&insert, insert.len(), crlf);
-        let map_pos = |c: usize| {
-            let c = c.min(rope.len_chars());
-            if c >= end {
-                return start + new_span_chars + (c - end);
-            }
-            if c <= start {
-                return c;
-            }
-            let l = rope.char_to_line(c);
-            let Some(m) = line_maps.iter().find(|m| m.line == l) else {
-                return start + new_span_chars;
-            };
-            let local_byte =
-                (rope.char_to_byte(c) - rope.line_to_byte(l)).min(m.old_line_len_bytes);
-            let new_local_byte = if local_byte == 0 && l > last_sel {
-                0
-            } else if local_byte >= m.old_prefix_end_byte {
-                (local_byte - m.old_prefix_end_byte + m.new_prefix_end_byte)
-                    .min(m.new_line_len_bytes)
-            } else {
-                local_byte.min(m.new_prefix_end_byte)
-            };
-            start + writing::chars_in(&insert, m.insert_start_byte + new_local_byte, crlf)
-        };
-        let after = Selection::new(map_pos(selection.anchor), map_pos(selection.head));
-        (start..end, insert, after)
-    };
-
-    if !changes.is_empty() {
-        let mut end_byte = rope.char_to_byte(replace.end);
-        for (i, range, replacement) in changes {
-            let line_start = rope.line_to_byte(last + 1 + i);
-            let from = line_start + range.start;
-            let to = line_start + range.end;
-            if from < end_byte {
-                continue;
-            }
-            for chunk in rope.byte_slice(end_byte..from).chunks() {
-                if chunk.contains('\r') {
-                    for ch in chunk.chars() {
-                        if ch != '\r' {
-                            insert.push(ch);
-                        }
-                    }
-                } else {
-                    insert.push_str(chunk);
-                }
-            }
-            insert.push_str(&replacement);
-            end_byte = to;
-        }
-        replace.end = rope.byte_to_char(end_byte);
-    }
-    Some(Some(ListShift {
-        plan: EditPlan {
-            replace,
-            insert,
-            selection: after,
-            paste: false,
-            slide: false,
-        },
-        restore,
-    }))
-}
-
-fn renumber_unchanged_ordered_line(text: &str, above: &[String]) -> Option<(Range<usize>, String)> {
-    let cur = plinth_markdown::list_syntax::parse_list_line(text)?;
-    let plinth_markdown::list_syntax::ListMarkerKind::Ordered {
-        number: cur_num,
-        delimiter: cur_delim,
-    } = cur.kind
-    else {
-        return None;
-    };
-    let mut prev_num = None;
-    for line in above.iter().rev() {
-        let Some(after_q) = plinth_markdown::list_syntax::strip_n_quotes(line, cur.quote_depth)
-        else {
-            break;
-        };
-        if after_q.trim().is_empty() {
-            continue;
-        }
-        let q_cols =
-            plinth_markdown::list_syntax::indent_columns(&line[..line.len() - after_q.len()]);
-        let trimmed = after_q.trim_start_matches([' ', '\t']);
-        let cols = plinth_markdown::list_syntax::advance_columns(
-            q_cols,
-            &after_q[..after_q.len() - trimmed.len()],
-        )
-        .saturating_sub(q_cols);
-        if cols < cur.indent_cols {
-            break;
-        }
-        if let Some(prev) = plinth_markdown::list_syntax::parse_list_line(line)
-            && prev.quote_depth == cur.quote_depth
-            && prev.indent_cols == cur.indent_cols
-        {
-            if let plinth_markdown::list_syntax::ListMarkerKind::Ordered {
-                number, delimiter, ..
-            } = prev.kind
-                && delimiter == cur_delim
-            {
-                prev_num = Some(number);
-            }
-            break;
-        }
-        if cols == cur.indent_cols {
-            break;
-        }
-    }
-    let target = prev_num?.checked_add(1)?;
-    if target == cur_num || target > 999_999_999 {
-        return None;
-    }
-    let digits = cur.bullet.len() - 1;
-    let start = cur.quote.len();
-    Some((
-        start..start + cur.indent.len() + digits,
-        format!("{}{target}", cur.indent),
-    ))
-}
-
-fn parse_list_shift_fence(trimmed: &str) -> Option<(u8, usize, bool)> {
-    let ch = *trimmed.as_bytes().first()?;
-    if !matches!(ch, b'`' | b'~') {
-        return None;
-    }
-    let len = trimmed.bytes().take_while(|&b| b == ch).count();
-    if len < 3 {
-        return None;
-    }
-    let rest = &trimmed[len..];
-    if ch == b'`' && rest.contains('`') {
-        return None;
-    }
-    Some((ch, len, !rest.trim().is_empty()))
 }
 
 /// 规划围栏代码块或公式块中的退格键保护与拆块逻辑。
@@ -1676,10 +1027,10 @@ pub fn plan_backspace(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<BackspaceAction> {
-    if let Some(leaf) = leaf.filter(|l| l.table) {
+    if let Some(leaf) = leaf.filter(|l| l.kind.is_table()) {
         return plan_table_backspace(leaf, rope, caret_char);
     }
-    if leaf.is_some_and(|l| !l.prose) {
+    if leaf.is_some_and(|l| !l.kind.is_prose()) {
         return None;
     }
     if let Some(action) = stage3::plan_callout_backspace(rope, caret_char) {
@@ -1687,7 +1038,7 @@ pub fn plan_backspace(
     }
     let caret = rope.char_to_byte(caret_char.min(rope.len_chars()));
     let line = rope.byte_to_line(caret);
-    if leaf.is_none() && crate::context::block_context(rope, line).is_some() {
+    if crate::context::block_at(rope, line, leaf).is_some() {
         return None;
     }
     let start = rope.line_to_byte(line);
@@ -1727,11 +1078,21 @@ pub fn plan_backspace(
         let mut stripped = before[..before.len() - edit.before].to_owned();
         stripped.push_str(&edit.text);
         if enter::list_prefix(before).is_some() && enter::list_prefix(&stripped).is_none() {
+            let above = lines_above(rope, line);
+            let rows = || above.iter().map(String::as_str);
             let paragraph = if after.is_empty() {
-                enter::item_paragraph(before, lines_above(rope, line).iter().map(String::as_str))
+                enter::item_paragraph(before, rows())
             } else {
                 None
             };
+            if paragraph.is_none()
+                && let Some(item) = plinth_markdown::list_syntax::parse_list_line(before)
+                && item.indent_cols > 0
+                && !outer_level_known(line, item.quote_depth, rows())
+            {
+                // 无法确认宿主时退一个字符，不整段剥除缩进。
+                return None;
+            }
             let delete_start = if paragraph.is_some() {
                 rope.line_to_char(line)
             } else if !after.trim().is_empty()
@@ -1879,7 +1240,7 @@ fn prev_line_in_same_list(
             return false;
         };
         let at = rope.line_to_byte(line) + before.len();
-        if !above.prose
+        if !above.kind.is_prose()
             || bridge
                 .leaf_at(at)
                 .is_none_or(|current| current.block != above.block)
@@ -2030,16 +1391,19 @@ pub fn plan_delete(
     revision: u64,
     checked: Option<u64>,
 ) -> Option<DeleteAction> {
-    if let Some(leaf) = leaf.filter(|l| l.table) {
+    if let Some(leaf) = leaf.filter(|l| l.kind.is_table()) {
         return plan_table_delete(leaf, rope, caret_char);
     }
-    if leaf.is_none_or(|l| !l.prose) {
+    if leaf.is_none_or(|l| !l.kind.is_prose()) {
         return None;
     }
     let head = caret_char.min(rope.len_chars());
     let line = rope.char_to_line(head);
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if head != line_end(rope, line) || line + 1 >= rope.len_lines() || !blank(line + 1) {
+        return None;
+    }
+    if crate::context::block_at(rope, line, leaf).is_some() {
         return None;
     }
     let next_byte = rope.line_to_byte(line + 1);
@@ -2104,7 +1468,7 @@ fn gap_edge(
     let byte = rope.char_to_byte(pos);
     let prose = bridge.prose_at(byte)?;
     if !prose && let Some(leaf) = leaf_at_or_before(parsed, byte) {
-        if leaf.table {
+        if leaf.kind.is_table() {
             let row = if above && line == rope.byte_to_line(leaf.range.start) + 1 {
                 line.saturating_sub(1)
             } else {
@@ -2148,11 +1512,8 @@ pub fn plan_select_all(
     body_start_char: usize,
 ) -> Selection {
     let doc_end = rope.len_chars();
-    let doc_start = if body_start_char < doc_end {
-        body_start_char
-    } else {
-        0
-    };
+    // 属性头可能占满整篇。此时全选正文只把光标放到末尾。
+    let doc_start = body_start_char.min(doc_end);
     let doc_range = doc_start..doc_end;
     let sel_range = selection.range();
     let local = select_all_local(rope, leaf, selection, doc_start, doc_end);
@@ -2176,7 +1537,7 @@ fn select_all_local(
     doc_end: usize,
 ) -> Option<std::ops::Range<usize>> {
     let leaf = leaf?;
-    if leaf.table {
+    if leaf.kind.is_table() {
         let caret_byte = rope.char_to_byte(selection.head.min(doc_end));
         let line = rope.byte_to_line(caret_byte);
         let line_start = rope.line_to_byte(line);
@@ -2193,14 +1554,11 @@ fn select_all_local(
         let s = rope.byte_to_char(line_start + cell.content.start);
         let e = rope.byte_to_char(line_start + cell.content.end);
         (s < e && s >= doc_start).then_some(s..e)
-    } else if !leaf.prose {
+    } else if !leaf.kind.is_prose() {
         let fenced = fenced_lines(rope, leaf.leaf.clone())?;
-        if fenced.content.is_empty() {
-            return None;
-        }
-        let s = rope.line_to_char(fenced.content.start);
-        let e = line_end(rope, fenced.content.end - 1);
-        (s < e && s >= doc_start).then_some(s..e)
+        fenced
+            .body_chars(rope)
+            .filter(|body| body.start >= doc_start)
     } else {
         let len = rope.len_bytes();
         let mut start = leaf.leaf.start.min(len);

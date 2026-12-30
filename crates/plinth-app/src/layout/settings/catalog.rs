@@ -34,230 +34,6 @@ pub(crate) fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static s
     }
 }
 
-/// 主题与排版页「字体大小」的可选预设值（Tailwind v3 档位，逻辑像素）。
-pub const FONT_SIZE_OPTIONS: [f32; 6] = [12.0, 14.0, 16.0, 18.0, 20.0, 24.0];
-/// 主题与排版页「行高」的可选预设值（Tailwind v3 `leading-*` 档位倍数）。
-pub const LINE_HEIGHT_OPTIONS: [f32; 6] = [1.0, 1.25, 1.375, 1.5, 1.625, 2.0];
-/// Markdown 正文的附加字间距（Tailwind v3 `tracking-*` 档位，em）。
-pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0.1];
-/// 主题与排版页「内容宽度」的可选预设值（Tailwind v3 `container` 档位，逻辑像素）。
-pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
-/// 主题与排版页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
-pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
-/// 主题与排版页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭，`2` 表示 2 字符）。
-pub const FIRST_LINE_INDENT_OPTIONS: [u8; 2] = [0, 2];
-
-const FONT_SIZE_TIER_LABELS: [Label; 6] = [
-    || t!("settings-font-size-xs"),
-    || t!("settings-font-size-sm"),
-    || t!("settings-font-size-base"),
-    || t!("settings-font-size-lg"),
-    || t!("settings-font-size-xl"),
-    || t!("settings-font-size-2xl"),
-];
-const LINE_HEIGHT_TIER_LABELS: [Label; 6] = [
-    || t!("settings-line-height-none"),
-    || t!("settings-line-height-tight"),
-    || t!("settings-line-height-snug"),
-    || t!("settings-line-height-normal"),
-    || t!("settings-line-height-relaxed"),
-    || t!("settings-line-height-loose"),
-];
-const LETTER_SPACING_TIER_LABELS: [Label; 6] = [
-    || t!("settings-letter-spacing-tighter"),
-    || t!("settings-letter-spacing-tight"),
-    || t!("settings-letter-spacing-normal"),
-    || t!("settings-letter-spacing-wide"),
-    || t!("settings-letter-spacing-wider"),
-    || t!("settings-letter-spacing-widest"),
-];
-const CONTENT_WIDTH_TIER_LABELS: [Label; 5] = [
-    || t!("settings-content-width-sm"),
-    || t!("settings-content-width-md"),
-    || t!("settings-content-width-lg"),
-    || t!("settings-content-width-xl"),
-    || t!("settings-content-width-2xl"),
-];
-const PARAGRAPH_SPACING_TIER_LABELS: [Label; 6] = [
-    || t!("settings-paragraph-spacing-none"),
-    || t!("settings-paragraph-spacing-tight"),
-    || t!("settings-paragraph-spacing-snug"),
-    || t!("settings-paragraph-spacing-normal"),
-    || t!("settings-paragraph-spacing-relaxed"),
-    || t!("settings-paragraph-spacing-loose"),
-];
-
-fn match_f32_preset(options: &[f32], value: f32, eps: f32) -> Option<usize> {
-    options.iter().position(|&opt| (opt - value).abs() < eps)
-}
-
-fn format_font_size_value(px: f32) -> String {
-    format!("{} px", format_number(px))
-}
-
-fn format_letter_spacing_value(value: f32) -> String {
-    if value.abs() < 0.0005 {
-        "0 em".to_owned()
-    } else {
-        let sign = if value > 0.0 { "+" } else { "" };
-        format!("{sign}{} em", format_number(value))
-    }
-}
-
-fn format_content_width_value(px: u16) -> String {
-    format!("{px} px")
-}
-
-fn format_paragraph_spacing_value(em: f32) -> String {
-    format!("{} em", format_number(em))
-}
-
-/// 返回「字体大小」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn font_size_option_parts(index: usize) -> Option<(&'static str, String)> {
-    let &px = FONT_SIZE_OPTIONS.get(index)?;
-    Some((FONT_SIZE_TIER_LABELS[index](), format_font_size_value(px)))
-}
-
-/// 返回「行高」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn line_height_option_parts(index: usize) -> Option<(&'static str, String)> {
-    let &v = LINE_HEIGHT_OPTIONS.get(index)?;
-    Some((LINE_HEIGHT_TIER_LABELS[index](), format_number(v)))
-}
-
-/// 返回「字间距」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn letter_spacing_option_parts(index: usize) -> Option<(&'static str, String)> {
-    let &value = LETTER_SPACING_OPTIONS.get(index)?;
-    Some((
-        LETTER_SPACING_TIER_LABELS[index](),
-        format_letter_spacing_value(value),
-    ))
-}
-
-/// 返回「内容宽度」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn content_width_option_parts(index: usize) -> Option<(&'static str, String)> {
-    let &px = CONTENT_WIDTH_OPTIONS.get(index)?;
-    Some((
-        CONTENT_WIDTH_TIER_LABELS[index](),
-        format_content_width_value(px),
-    ))
-}
-
-/// 返回「内容宽度」全宽档位的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn content_width_full_parts() -> (&'static str, String) {
-    (t!("settings-content-width-full"), "100%".to_owned())
-}
-
-/// 返回「段落间距」第 `index` 档预设的（档位名, 数值）文本对，用于菜单对齐分列显示。
-pub fn paragraph_spacing_option_parts(index: usize) -> Option<(&'static str, String)> {
-    let &em = PARAGRAPH_SPACING_OPTIONS.get(index)?;
-    Some((
-        PARAGRAPH_SPACING_TIER_LABELS[index](),
-        format_paragraph_spacing_value(em),
-    ))
-}
-
-/// 格式化字体大小选项的显示文本。
-pub fn font_size_label(value: Option<f32>) -> String {
-    match value {
-        None => t!("settings-follow-theme").to_owned(),
-        Some(px) => {
-            let formatted = format_font_size_value(px);
-            match match_f32_preset(&FONT_SIZE_OPTIONS, px, 0.05) {
-                Some(i) => format!("{} ({formatted})", FONT_SIZE_TIER_LABELS[i]()),
-                None => formatted,
-            }
-        }
-    }
-}
-
-/// 格式化字间距选项的显示文本。
-pub fn letter_spacing_label(value: Option<f32>) -> String {
-    match value {
-        None => t!("settings-follow-theme").to_owned(),
-        Some(value) => {
-            let formatted = format_letter_spacing_value(value);
-            match match_f32_preset(&LETTER_SPACING_OPTIONS, value, 0.0005) {
-                Some(i) => format!("{} ({formatted})", LETTER_SPACING_TIER_LABELS[i]()),
-                None => formatted,
-            }
-        }
-    }
-}
-
-/// 格式化行高选项的显示文本。
-pub fn line_height_label(value: Option<f32>) -> String {
-    match value {
-        None => t!("settings-follow-theme").to_owned(),
-        Some(v) => {
-            let formatted = format_number(v);
-            match match_f32_preset(&LINE_HEIGHT_OPTIONS, v, 0.0005) {
-                Some(i) => format!("{} ({formatted})", LINE_HEIGHT_TIER_LABELS[i]()),
-                None => formatted,
-            }
-        }
-    }
-}
-
-/// 返回「内容宽度」全宽档位的显示文本。
-pub fn content_width_full_label() -> String {
-    let (tier, value) = content_width_full_parts();
-    format!("{tier} ({value})")
-}
-
-/// 格式化内容宽度选项的显示文本。
-pub fn content_width_label(
-    px: Option<u16>,
-    text_width: Option<plinth_config::TextWidth>,
-) -> String {
-    match px {
-        Some(px) => {
-            let formatted = format_content_width_value(px);
-            match CONTENT_WIDTH_OPTIONS.iter().position(|&opt| opt == px) {
-                Some(i) => format!("{} ({formatted})", CONTENT_WIDTH_TIER_LABELS[i]()),
-                None => formatted,
-            }
-        }
-        None => match text_width {
-            Some(plinth_config::TextWidth::Full) => content_width_full_label(),
-            Some(choice) => text_width_label(choice).to_owned(),
-            None => t!("settings-follow-theme").to_owned(),
-        },
-    }
-}
-
-/// 格式化段落间距选项的显示文本。
-pub fn paragraph_spacing_label(value: Option<f32>) -> String {
-    match value {
-        None => t!("settings-follow-theme").to_owned(),
-        Some(em) => {
-            let formatted = format_paragraph_spacing_value(em);
-            match match_f32_preset(&PARAGRAPH_SPACING_OPTIONS, em, 0.0005) {
-                Some(i) => format!("{} ({formatted})", PARAGRAPH_SPACING_TIER_LABELS[i]()),
-                None => formatted,
-            }
-        }
-    }
-}
-
-/// 格式化段落首行缩进选项的显示文本。
-pub fn first_line_indent_label(chars: u8) -> String {
-    if chars == 0 {
-        t!("settings-first-line-indent-off").to_owned()
-    } else {
-        t!("settings-first-line-indent-chars", count = chars)
-    }
-}
-
-fn format_number(value: f32) -> String {
-    let text = format!("{value:.3}");
-    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
-    if trimmed == "-0" {
-        "0".to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
 /// 通用字体选择器按排版用途和书写系统区分。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QuickFont {
@@ -321,6 +97,8 @@ pub enum DesktopSetting {
     ExportPresetsFile,
     /// Explicit, local `PicGo` / `PicList` integration.
     ImageUpload,
+    /// Keep newly created paste/drop attachment copies after automatic upload succeeds.
+    ImageUploadKeepLocal,
     /// Local upload server port.
     ImageUploadPort,
     /// Upload the built-in test image.
@@ -375,6 +153,7 @@ pub enum Setting {
     RestoreWindow,
     DeveloperMode,
     MarkdownLayoutGuides,
+    MarkdownInputTrace,
     RemoteImages,
     UiZoom,
     /// 界面与动效 → 状态栏：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
@@ -575,6 +354,8 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
+    /// Daily desktop activity, independent of the updater.
+    Telemetry,
     /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
     UpdateChannel,
     /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
@@ -641,6 +422,8 @@ pub enum Setting {
     SidebarVibrancy,
     /// 界面与动效页（macOS）：透过主题底色显示的原生毛玻璃比例。
     SidebarTransparency,
+    /// 外观页（macOS）：右键菜单与单选下拉框是否使用系统原生菜单（默认启用）。
+    NativeMenus,
     /// 编辑与写作页：中文与英文数字间自动加空格。
     AutoSpaceCjk,
     /// 编辑与写作页：中文全角括号、书名号、直角引号自动配对。
@@ -673,6 +456,8 @@ pub enum Setting {
     MarkdownStrictMode,
     /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
     MarkdownBulletMarker,
+    /// Markdown 缩进空格数（2 或 4）。
+    MarkdownIndentSize,
     /// Markdown 页：YAML Front Matter 默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     MarkdownFrontMatterView,
     /// Markdown 页：文档没有 YAML 属性时隐藏空属性头面板。
@@ -859,6 +644,15 @@ impl Setting {
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
             Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::MarkdownIndentSize => &[
+                "缩进",
+                "空格数",
+                "列表缩进",
+                "markdown indent",
+                "indent size",
+                "2 spaces",
+                "4 spaces",
+            ],
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
@@ -873,6 +667,17 @@ impl Setting {
             Self::SidebarVibrancy | Self::SidebarDensity | Self::TreeMenuStyle => {
                 &["侧边栏", "侧栏", "sidebar"]
             }
+            Self::NativeMenus => &[
+                "原生菜单",
+                "系统菜单",
+                "自绘菜单",
+                "右键菜单",
+                "菜单样式",
+                "native menus",
+                "system menus",
+                "custom menus",
+                "context menu",
+            ],
             Self::TreeDoubleClick => &[
                 "双击",
                 "独立窗口",
@@ -961,7 +766,11 @@ impl Setting {
             Self::ImageUploads => &[
                 "图床",
                 "自动上传",
+                "保留本地副本",
+                "本地副本",
                 "上传图片",
+                "keep local copy",
+                "local copy",
                 "上传插件",
                 "图片上传",
                 "测试上传",
@@ -1351,6 +1160,11 @@ const BULLET_MARKER_LABELS: [Label; 3] = [
     || t!("settings-markdown-bullet-plus"),
 ];
 
+const MARKDOWN_INDENT_SIZE_LABELS: [Label; 2] = [
+    || t!("settings-markdown-indent-two"),
+    || t!("settings-markdown-indent-four"),
+];
+
 const MATH_ALIGN_LABELS: [Label; 2] = [
     || t!("settings-markdown-math-align-center"),
     || t!("settings-markdown-math-align-left"),
@@ -1453,12 +1267,12 @@ const FIRST_LINE_INDENT_LABELS: [Label; 2] = [
 ];
 
 impl Setting {
-    /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
+    /// 按显示顺序返回选项标签。正文宽度滑杆和文档菜单共用这组标签。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
         self.segmented_labels_for(true)
     }
 
-    /// 返回分段控件各段标签；保留签名供调用方按需查询。
+    /// 按显示顺序返回选项标签。
     pub fn segmented_labels_for(self, _body_supports_light: bool) -> Option<&'static [Label]> {
         match self {
             Setting::Theme => Some(&THEME_SEGMENT_LABELS),
@@ -1490,6 +1304,7 @@ impl Setting {
             Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::MarkdownIndentSize => Some(&MARKDOWN_INDENT_SIZE_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {
                 Some(&EXPORT_PDF_PAGE_SIZE_LABELS)

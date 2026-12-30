@@ -221,6 +221,10 @@ pub(super) const RETIRED_MESSAGES: &[&str] = &[
     "workspace-search-dialog-hide-preview",
     "workspace-search-dialog-preview",
     "workspace-search-dialog-preview-select",
+    "settings-language-menu-desc",
+    "settings-tree-sort-order-desc",
+    "settings-export-subpage-preset-desc",
+    "catalog-reveal",
 ];
 
 fn english() -> &'static Messages {

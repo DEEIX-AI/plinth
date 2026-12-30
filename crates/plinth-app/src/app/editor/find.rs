@@ -27,13 +27,18 @@ impl App {
         if !snapshot && !preview && !self.editor.active().is_some_and(|d| d.edits_text()) {
             return;
         }
+        let mut start = None;
         self.finish_name_input();
 
-        if let Some(seed) = self.search_seed() {
+        if let Some(seed) = self.search_seed(self.bars.search.status().options.regex) {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
             self.bars.search.set_query(seed);
+            // 只在首次预填时从词首查起。之后编辑查询仍从当前选区开始。
+            if !preview {
+                start = self.find_seed_start();
+            }
         } else {
             // 全选已有的查找内容，后续键入会直接替换该内容。
             self.bars.find.input.select_all();
@@ -48,8 +53,18 @@ impl App {
             Focus::Search
         };
         self.relayout();
-        self.search_changed();
+        self.search_changed_from(start);
         self.reset_blink();
+    }
+
+    /// 仅转义自动预填的文字，手动输入和历史记录沿用原有查询语法。
+    pub(in crate::app) fn search_seed(&self, regex: bool) -> Option<String> {
+        let text = self.search_seed_text()?;
+        Some(if regex {
+            plinth_editor::TextSearch::escape_literal(&text)
+        } else {
+            text
+        })
     }
 
     /// 返回打开查找时预填的内容：选区的文字，没有选区时取光标所在的词；不适合预填时返回 `None`。
@@ -57,7 +72,7 @@ impl App {
     /// 选区只在单行、少于 200 个字符时采用；没有选区时，词必须只由字母、数字和下划线组成。
     /// 范围达到 1024 个字符及以上时直接放弃。两个上限取自调参：更长的文字不适合显示在
     /// 单行输入框中，通常也不是要查找的内容。
-    pub(in crate::app) fn search_seed(&self) -> Option<String> {
+    fn search_seed_text(&self) -> Option<String> {
         if self.markdown_focused() {
             let text = self.markdown_selected_text()?;
             return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
@@ -76,6 +91,16 @@ impl App {
         let selection = doc.selection;
         let range = seed_range(doc.text(), selection);
         usable_seed(range, selection, |from, to| doc.text_range(from, to))
+    }
+
+    fn find_seed_start(&self) -> Option<usize> {
+        if let Some(view) = self.readonly_diff() {
+            let selected = view.read_selection?;
+            let (a, b) = selected.range;
+            return Some(seed_range(&view.side(selected.side).text, Selection::new(a, b)).0);
+        }
+        let doc = self.editor.active()?;
+        Some(seed_range(doc.text(), doc.selection).0)
     }
 
     /// 固定或取消光标下的词；查找条、选区和滚动位置保持原样。
@@ -130,7 +155,7 @@ impl App {
             return;
         }
         if !self.bars.search.has_query()
-            && let Some(seed) = self.search_seed()
+            && let Some(seed) = self.search_seed(self.bars.search.status().options.regex)
         {
             self.bars.find.input.set_text(&seed);
             self.bars.search.set_query(seed);
@@ -367,8 +392,12 @@ impl App {
 
     /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
     pub(in crate::app) fn search_changed(&mut self) {
+        self.search_changed_from(None);
+    }
+
+    fn search_changed_from(&mut self, start: Option<usize>) {
         if let Some((_, selection)) = self.update_diff_find(plinth_editor::SearchPass::Input) {
-            self.jump_to_match(selection.from(), false);
+            self.jump_to_match(start.unwrap_or(selection.from()), false);
             self.request_redraw();
             return;
         }
@@ -399,7 +428,7 @@ impl App {
         self.bars
             .search
             .update_for(doc, plinth_editor::SearchPass::Input);
-        self.jump_to_match(doc.selection.from(), false);
+        self.jump_to_match(start.unwrap_or(doc.selection.from()), false);
         self.request_redraw();
     }
 
@@ -444,15 +473,11 @@ impl App {
         if let Some(line) = hidden {
             self.show_whole_line(line);
         }
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
         let before = doc.scroll_line;
-        doc.selection = Selection::new(start, end);
-        doc.goal_cell = None;
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
+        self.select(start, end);
 
         let visible = self.visible_lines() as f64;
         let (bar, text, lh) = (

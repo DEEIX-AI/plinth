@@ -11,6 +11,7 @@ fn only_web_and_mail_links_go_to_the_system() {
     for url in [
         "file:///Applications/Calculator.app",
         "smb://host/share",
+        "xmpp:user@chat.test/resource",
         "-a/Applications/Calculator.app",
         "/tmp/x.command",
         "x-man-page://ls",

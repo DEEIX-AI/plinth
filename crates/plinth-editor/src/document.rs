@@ -476,6 +476,8 @@ pub struct Document {
     pub encoding: Encoding,
     /// 从文件内容检测出的缩进；无法检测（新文件、没有缩进）时为 `None`，此时使用语言的默认值。
     pub detected_indent: Option<Indent>,
+    /// Preferred indentation width in spaces for Markdown documents when explicitly configured (2 or 4).
+    pub(crate) markdown_indent: Option<u8>,
     /// `.editorconfig` 对该文件的设置，优先于检测出的缩进。
     pub editorconfig: FileConfig,
     /// 在状态栏为该文件选择的缩进，优先于 `.editorconfig` 和检测出的缩进。
@@ -647,6 +649,7 @@ impl Document {
             line_ending: LineEnding::default(),
             encoding: Encoding::Utf8,
             detected_indent: None,
+            markdown_indent: None,
             editorconfig: FileConfig::default(),
             indent_override: None,
             tab_width_override: None,
@@ -1319,6 +1322,43 @@ impl Document {
         if !extra.is_empty() {
             self.restore_extra(extra);
         }
+    }
+
+    /// Apply `transaction` to the buffer while folding its changes into the
+    /// retained `origin_version` undo unit instead of pushing a new undo step.
+    ///
+    /// Returns `false` without changing the document or history if the buffer
+    /// is read-only/locked or `origin_version` cannot be amended safely.
+    pub fn amend_since(&mut self, origin_version: u64, transaction: Transaction) -> bool {
+        if self.readonly || self.locked || self.all_locked || transaction.changes.is_empty() {
+            return false;
+        }
+        if !self
+            .history
+            .amend_inserted(origin_version, &transaction.changes)
+        {
+            return false;
+        }
+        let mut byte_steps = Vec::new();
+        transaction.apply(&mut Tracked {
+            text: &mut self.text,
+            folds: &mut self.folds,
+            bookmarks: &mut self.bookmarks,
+            whole: &mut self.whole,
+            marks: &mut self.marks,
+            parked: &mut self.parked,
+            snippet: &mut self.snippet_edits,
+            byte_steps: &mut byte_steps,
+        });
+        self.selection = transaction.after.clamped(self.text.end_pos());
+        let extra = transaction.extra_after.clone();
+        let first = transaction.first_offset();
+        self.after_change(first);
+        self.record_byte_steps(byte_steps);
+        if !extra.is_empty() {
+            self.restore_extra(extra);
+        }
+        true
     }
 
     /// 返回从版本 `revision` 到当前版本之间的单一连续字节改动包络 `(old_bytes, new_bytes)`；

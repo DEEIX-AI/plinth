@@ -134,9 +134,6 @@ impl App {
                 let next = ((current + delta) * 1000.0).round() / 1000.0;
                 self.config.markdown_letter_spacing = Some(next.clamp(-0.03, 0.06));
             }
-            Setting::FirstLineIndent => {
-                self.config.markdown_first_line_indent = up.then_some(2);
-            }
             Setting::ContentWidth => {
                 let current = self.segmented_index(Setting::ContentWidth);
                 let next = if up {
@@ -178,7 +175,6 @@ impl App {
             Setting::BodyFontWeight => self.markdown_body_weight().unwrap_or(400) as f32,
             Setting::LineHeight => self.markdown_line_height(),
             Setting::ParagraphSpacing => self.markdown_paragraph_gap(),
-            Setting::FirstLineIndent => self.markdown_first_line_indent() as f32,
             Setting::LetterSpacing => self.markdown_letter_spacing(),
             Setting::ContentWidth => self.segmented_index(Setting::ContentWidth) as f32,
             _ => 0.0,
@@ -186,9 +182,7 @@ impl App {
     }
 
     pub(crate) fn slider_label(&self, setting: Setting) -> String {
-        if setting == Setting::FirstLineIndent {
-            crate::layout::first_line_indent_label(self.markdown_first_line_indent())
-        } else if setting == Setting::ContentWidth {
+        if setting == Setting::ContentWidth {
             if let Some(px) = self.config.markdown_content_width {
                 format!("{px} px")
             } else {
@@ -220,10 +214,6 @@ impl App {
             }
             Setting::LineHeight => self.config.markdown_line_height = Some(value),
             Setting::ParagraphSpacing => self.config.markdown_paragraph_spacing = Some(value),
-            Setting::FirstLineIndent => {
-                let chars = value.round().clamp(0.0, 4.0) as u8;
-                self.config.markdown_first_line_indent = (chars > 0).then_some(chars);
-            }
             Setting::LetterSpacing => self.config.markdown_letter_spacing = Some(value),
             Setting::ContentWidth => {
                 let idx = value.round().clamp(0.0, 3.0) as usize;

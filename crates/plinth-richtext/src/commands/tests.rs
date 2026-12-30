@@ -645,6 +645,22 @@ fn at_caret(text: &str, check: impl Fn(&KeyContext<'_>)) {
 }
 
 #[test]
+fn backspace_keeps_math_on_the_opening_line() {
+    at_caret("$$α+1\n¦$$", |ctx| {
+        assert!(matches!(
+            ctx.delete(false, DeleteOptions::default()).plan,
+            Some(KeyPlan::Move(at)) if at == Selection::point("$$α+1".chars().count())
+        ));
+    });
+    at_caret("$$\n¦$$", |ctx| {
+        assert!(matches!(
+            ctx.delete(false, DeleteOptions::default()).plan,
+            Some(KeyPlan::Replace { insert, .. }) if insert.is_empty()
+        ));
+    });
+}
+
+#[test]
 fn key_decision_distinguishes_fence_boundaries_and_literal_content() {
     at_caret("```rust¦\ncode\n```", |ctx| {
         assert!(ctx.enter(false, None).is_none())
@@ -1619,6 +1635,559 @@ fn check_item_enter_and_paste(prefix: &str, tail: &str, margin: &str, ending: Li
                 input.replace('\n', &format!("\n{margin}"))
             };
             assert_eq!(pasted, expected, "{prior:?} {head:?} {input:?}");
+        }
+    }
+}
+
+#[test]
+fn list_indent_keeps_its_owner_between_large_unselected_rows() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let intro = "文".repeat(24_000);
+        let parts = |pad: &str| {
+            format!("{intro}\n\n> 10. 工具\n>\n>     {pad}说明一\n>\n>     {pad}说明二\n> 11. 邻项{intro}")
+                .replace('\n', ending.as_str())
+        };
+        let source = parts("");
+        let want = parts("　");
+        let rope = Rope::from_str(&source);
+        let a = rope.byte_to_char(source.find("说明一").unwrap());
+        let b = rope.byte_to_char(source.find("说明二").unwrap()) + 3;
+        let current = markdown::parse(&source);
+        let stale = markdown::parse(&source.replace("10. 工具", "9. 工具"));
+        for sel in [Selection::new(a, b), Selection::new(b, a)] {
+            for ctx in [
+                KeyContext::new(SourceBridge::current(&rope, &current), sel, ending),
+                KeyContext::new(SourceBridge::new(&rope, &stale, 2, Some(1)), sel, ending),
+                KeyContext::unparsed(&rope, sel, ending),
+            ] {
+                let Some(KeyPlan::Indent(tx)) = ctx.tab(false, "  ", 2, false) else {
+                    panic!("missing indent {sel:?} {ending:?}")
+                };
+                let mut edited = rope.clone();
+                tx.apply(&mut edited);
+                assert!(
+                    edited == want,
+                    "unexpected paragraph indentation {sel:?} {ending:?}"
+                );
+                assert_eq!(tx.before, sel);
+                assert_eq!(tx.after.anchor > tx.after.head, sel.anchor > sel.head);
+            }
+        }
+    }
+}
+
+#[test]
+fn list_indent_stale_table_does_not_capture_prose_above_its_header() {
+    let source = "> 9. 工具\n>\n>    甲\n>\n>    | 乙 |\n>    | --- |\n>    | 格 |\n> 10. 邻项";
+    let rope = Rope::from_str(source);
+    let current = markdown::parse(source);
+    let stale = markdown::parse(&source.replace('甲', ""));
+    let a = rope.byte_to_char(source.find('甲').unwrap());
+    let b = rope.byte_to_char(source.find('乙').unwrap()) + 1;
+    for sel in [Selection::new(a, b), Selection::new(b, a)] {
+        for bridge in [
+            SourceBridge::current(&rope, &current),
+            SourceBridge::new(&rope, &stale, 2, Some(1)),
+        ] {
+            let ctx = KeyContext::new(bridge, sel, LineEnding::Lf);
+            let plan = ctx.tab(false, "  ", 2, false);
+            let Some(KeyPlan::Indent(tx)) = plan else {
+                panic!("expected a prose indent, got {plan:?} at {sel:?}");
+            };
+            let mut result = rope.clone();
+            tx.apply(&mut result);
+            assert_eq!(result.to_string(), source.replace('甲', "　甲"));
+            assert_eq!(tx.before, sel);
+            assert_eq!(tx.after.anchor > tx.after.head, sel.anchor > sel.head);
+        }
+    }
+}
+
+#[test]
+fn list_indent_stale_table_outside_the_window_does_not_become_prose() {
+    let source = format!(
+        "| 列 |\n| --- |\n{}| 甲 |\n| 乙 |",
+        "| 旧行 |\n".repeat(enter::LOOKBACK + 1)
+    );
+    let rope = Rope::from_str(&source);
+    let stale = markdown::parse(&source.replace('甲', ""));
+    let a = rope.byte_to_char(source.find('甲').unwrap());
+    let b = rope.byte_to_char(source.find('乙').unwrap()) + 1;
+    for sel in [Selection::new(a, b), Selection::new(b, a)] {
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &stale, 2, Some(1)),
+            sel,
+            LineEnding::Lf,
+        );
+        let plan = ctx.tab(false, "  ", 2, false);
+        assert!(matches!(plan, Some(KeyPlan::Consume)), "{plan:?}");
+    }
+}
+
+#[test]
+fn list_indent_truncated_window_protects_code_and_unseen_owners() {
+    for text in [
+        format!(
+            "```rs\n{}甲\n```\n\n乙",
+            "一行\n".repeat(enter::LOOKBACK + 1)
+        ),
+        format!(
+            "> - 工具\n{}>\n>   甲\n>\n>   乙",
+            ">   一行\n".repeat(enter::LOOKBACK + 1)
+        ),
+    ] {
+        let rope = Rope::from_str(&text);
+        let stale = markdown::parse(&text.replace('甲', ""));
+        let a = rope.byte_to_char(text.find('甲').unwrap());
+        let b = rope.len_chars();
+        for sel in [Selection::new(a, b), Selection::new(b, a)] {
+            for ctx in [
+                KeyContext::new(
+                    SourceBridge::new(&rope, &stale, 2, Some(1)),
+                    sel,
+                    LineEnding::Lf,
+                ),
+                KeyContext::unparsed(&rope, sel, LineEnding::Lf),
+            ] {
+                for reverse in [false, true] {
+                    let plan = ctx.tab(reverse, "  ", 2, false);
+                    assert!(matches!(plan, Some(KeyPlan::Consume)), "{sel:?} {plan:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn outdenting_a_root_must_not_promote_its_literal_or_real_children_alone() {
+    for end in [LineEnding::Lf, LineEnding::CrLf] {
+        let eol = if end == LineEnding::Lf { "\n" } else { "\r\n" };
+        for source in [
+            "- 开头\n  ```\n  - 代码\n  ```\n- 尾项",
+            "- 开头\n  ~~~text\n  1. 代码\n  ~~~~~\n- 尾项",
+            "> - 开头\n>   - 子项\n>     - 孙项\n> - 尾项",
+            "- 开头\n  - 子项\n    ```text\n    - 代码\n    ```\n- 尾项",
+        ] {
+            let source = source.replace('\n', eol);
+            let rope = Rope::from_str(&source);
+            let to = rope.len_chars();
+            for selection in [Selection::new(0, to), Selection::new(to, 0)] {
+                let got = plan_list_shift_in(&rope, selection, None, true, end);
+                assert!(
+                    matches!(got, Some(None)),
+                    "root outdent changed {source:?} {got:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn outdent_does_not_guess_a_hidden_parent_or_skip_a_level() {
+    for middle in [
+        "     说明\n".repeat(enter::LOOKBACK + 1),
+        format!("     {}\n", "甲".repeat(24000)),
+    ] {
+        let doc = format!("1. 祖项\n   - 父项\n{middle}     - 子项\n2. 下一项");
+        let rope = Rope::from_str(&doc);
+        let at = rope.byte_to_char(doc.find("子项").unwrap());
+        let current = markdown::parse(&doc);
+        let stale = markdown::parse(&doc.replace("子项", ""));
+        let caret = Selection::point(at);
+        for ctx in [
+            KeyContext::unparsed(&rope, caret, LineEnding::Lf),
+            KeyContext::new(
+                SourceBridge::new(&rope, &stale, 5, Some(4)),
+                caret,
+                LineEnding::Lf,
+            ),
+            KeyContext::new(
+                SourceBridge::current(&rope, &current),
+                caret,
+                LineEnding::Lf,
+            ),
+        ] {
+            let outcome = ctx.tab(true, "  ", 2, false);
+            assert!(matches!(outcome, Some(KeyPlan::Consume)), "{outcome:?}");
+        }
+        let doc = format!("{middle}1. 祖项\n   - 父项\n     - 子项\n2. 下一项");
+        let rope = Rope::from_str(&doc);
+        let at = rope.byte_to_char(doc.find("子项").unwrap());
+        let ctx = KeyContext::unparsed(&rope, Selection::point(at), LineEnding::Lf);
+        assert!(matches!(
+            ctx.tab(true, "  ", 2, false),
+            Some(KeyPlan::Edit(_))
+        ));
+    }
+}
+
+#[test]
+fn unknown_item_owner_limits_enter_and_backspace_to_plain_input() {
+    let text = format!(
+        "1. 祖项\n   - 父项\n{}     - ",
+        "     说明\n".repeat(enter::LOOKBACK + 2)
+    );
+    let rope = Rope::from_str(&text);
+    let caret = Selection::point(rope.len_chars());
+    let md = markdown::parse(&text);
+    for ctx in [
+        KeyContext::unparsed(&rope, caret, LineEnding::Lf),
+        KeyContext::new(SourceBridge::current(&rope, &md), caret, LineEnding::Lf),
+    ] {
+        let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+            panic!("expected a literal break")
+        };
+        let mut result = rope.clone();
+        plan.into_transaction(&rope, caret).apply(&mut result);
+        assert_eq!(result.to_string().strip_prefix(&text), Some("\n     "));
+    }
+    assert!(plan_backspace(&rope, None, None, caret.head, 2, None).is_none());
+}
+
+#[test]
+fn stale_prose_cannot_create_a_list_item_inside_a_new_protected_block() {
+    let old = markdown::parse("abc\n- 甲\nxyz");
+    for (head, tail) in [("```", "```"), ("~~~", "~~~"), ("---", "---"), ("$$", "$$")] {
+        let text = format!("{head}\n- 甲\n{tail}");
+        let rope = Rope::from_str(&text);
+        let at = rope.line_to_char(1) + 3;
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 2, Some(1)),
+            Selection::point(at),
+            LineEnding::Lf,
+        );
+        let action = ctx.enter(false, None);
+        assert!(action.is_none(), "{head} {action:?}");
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 2, Some(1)),
+            Selection::point(at - 1),
+            LineEnding::Lf,
+        );
+        let action = ctx.delete(false, DeleteOptions::default());
+        assert!(action.plan.is_none(), "{head} {:?}", action.plan);
+    }
+}
+
+#[test]
+fn a_heading_draft_never_starts_inside_a_protected_block() {
+    for text in [
+        "```\n#\n```",
+        "~~~\n#\n~~~",
+        "---\n#\n---",
+        "$$\n#\n$$",
+        "> ```\n> #\n> ```",
+    ] {
+        let rope = Rope::from_str(text);
+        let at = text.find('#').unwrap() + 1;
+        assert_eq!(heading_input_start(&rope, at), None, "{text:?}");
+    }
+}
+
+#[test]
+fn a_list_path_uses_the_pre_edit_source_for_all_parse_timings() {
+    for (eol, ending) in [("\n", LineEnding::Lf), ("\r\n", LineEnding::CrLf)] {
+        let text="> 9. 准备\n>    - 工具\n>    - 资料\n>\n>      # 标题\n>\n>      说明\n> 10. 验收\n>     - 原有".replace('\n',eol);
+        let rope = Rope::from_str(&text);
+        let md = markdown::parse(&text);
+        let stale = markdown::parse(&text.replace("资料", "旧").replace("说明", ""));
+        for (anchor, part) in [
+            ("标题", enter::ItemPart::Heading),
+            ("说明", enter::ItemPart::Body),
+        ] {
+            let at = text.find(anchor).unwrap() + anchor.len();
+            let s = Selection::point(rope.byte_to_char(at));
+            for ctx in [
+                KeyContext::unparsed(&rope, s, ending),
+                KeyContext::new(SourceBridge::new(&rope, &stale, 7, Some(6)), s, ending),
+                KeyContext::new(SourceBridge::current(&rope, &md), s, ending),
+            ] {
+                let path = ctx.item_path().unwrap();
+                assert_eq!(path.part, part);
+                assert_eq!(path.item.line, 2);
+                assert_eq!(path.item.content_col, 5);
+                assert_eq!(path.parent.unwrap().line, 0);
+                assert_eq!(path.previous_sibling.unwrap().line, 1);
+                assert_eq!(path.prose_margin(), Some(7));
+                let Some(KeyPlan::Enter(plan)) = ctx.enter(false, None) else {
+                    panic!("{path:?}")
+                };
+                let tx = plan.into_transaction(&rope, s);
+                let mut edited = rope.clone();
+                tx.apply(&mut edited);
+                let expected = format!("{}{eol}>{eol}>      {}", &text[..at], &text[at..]);
+                assert_eq!(edited.to_string(), expected);
+                assert_eq!(tx.after, Selection::point(s.head + eol.len() * 2 + 8));
+            }
+        }
+        assert_eq!(
+            item_path_at(&rope, text.find("工具").unwrap() + 1, None),
+            Err(enter::ItemBoundary::Unknown)
+        );
+    }
+}
+
+#[test]
+fn task_like_text_keeps_its_block_protection_without_a_current_parse() {
+    let old = markdown::parse("abc\n- [ ]\nxyz");
+    for head in ["```", "~~~", "---", "$$"] {
+        let text = format!("{head}\n- [ ]\n{head}");
+        let rope = Rope::from_str(&text);
+        let caret = Selection::point(rope.line_to_char(1) + 5);
+        let ctx = KeyContext::new(
+            SourceBridge::new(&rope, &old, 3, Some(2)),
+            caret,
+            LineEnding::Lf,
+        );
+        assert_eq!(ctx.item_path(), Err(enter::ItemBoundary::Protected));
+    }
+}
+
+#[test]
+fn a_container_prefix_can_use_the_next_leaf_for_display_but_not_protection() {
+    for eol in ["\n", "\r\n"] {
+        for long in [false, true] {
+            let lead = if long {
+                format!("{}{}", "序".repeat(6_000), eol.repeat(2))
+            } else {
+                String::new()
+            };
+            for after in [">     - 原有", ">     原有", "> ---"] {
+                let prefix = format!("{lead}> 10. 验收  {eol}>     ");
+                let at = prefix.len();
+                let text = format!("{prefix}{after}");
+                let rope = Rope::from_str(&text);
+                let parsed = markdown::parse(&text);
+                let current = SourceBridge::current(&rope, &parsed);
+                let stale = SourceBridge::new(&rope, &parsed, 2, Some(1));
+                let owner = item_path_at(&rope, at, None).unwrap();
+                assert_eq!(owner.item.line, if long { 2 } else { 0 });
+                assert_eq!(owner.item.content_col, 4);
+                for leaf in [current.command_leaf_at(at), stale.command_leaf_at(at), None] {
+                    assert_eq!(
+                        heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                        Some(at),
+                        "{after} {leaf:?}"
+                    );
+                    assert_eq!(
+                        item_path_at(&rope, at, leaf.as_ref()),
+                        Ok(owner),
+                        "{after} {leaf:?}"
+                    );
+                }
+            }
+        }
+        for raw in [
+            "> 10. 验收  \n>     >     │原有",
+            "> 10. 验收  \n>     │> ~~~\n>     > 代码\n>     > ~~~",
+            "> 10. 验收  \n>     ~~~\n>     │>     原有\n>     ~~~",
+        ] {
+            let raw = raw.replace('\n', eol);
+            let at = raw.find('│').unwrap();
+            let text = raw.replace('│', "");
+            let rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let current = SourceBridge::current(&rope, &parsed);
+            for leaf in [current.command_leaf_at(at), None] {
+                assert_eq!(
+                    heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                    None,
+                    "{raw:?}"
+                );
+                assert_eq!(
+                    item_path_at(&rope, at, leaf.as_ref()),
+                    Err(enter::ItemBoundary::Protected),
+                    "{raw:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn rule_beginning_is_an_insertion_point_unless_the_container_protects_it() {
+    for eol in ["\n", "\r\n"] {
+        for (marked, prefix) in [
+            ("│---\n\n后文", true),
+            ("上文\n\n│* * *\n\n下文", true),
+            (">│___", true),
+            ("> 1. 一\n>    > │---", true),
+            ("- 一\n  │---\n- 三", true),
+            ("---\n│---", false),
+            ("~~~\n│---\n~~~", false),
+            ("$$\n│***\n$$", false),
+            ("    │---", false),
+            (">     │---", false),
+            ("1. 一\n\n       │---", false),
+            ("> 1. 一\n>    ~~~\n>    │---\n>    ~~~", false),
+        ] {
+            let marked = marked.replace('\n', eol);
+            let at = marked.find('│').unwrap();
+            let text = marked.replace('│', "");
+            let rope = Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let current = SourceBridge::current(&rope, &parsed);
+            let old = markdown::parse("旧段落\n");
+            let stale = SourceBridge::new(&rope, &old, 2, Some(1));
+            for leaf in [current.command_leaf_at(at), stale.command_leaf_at(at), None] {
+                assert_eq!(
+                    heading_input_start_with_leaf(&rope, at, leaf.as_ref()),
+                    prefix.then_some(at),
+                    "{marked:?} {leaf:?}"
+                );
+                if prefix {
+                    assert_eq!(
+                        item_path_at(&rope, at, leaf.as_ref()),
+                        item_path_at(&rope, at, None),
+                        "{marked:?} {leaf:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// 空白本身不足以证明这里可以跨段。已打开的原文、作者留下的间隔、代码块与子项
+/// 各有自己的光标行为，局部解析和完整解析都不能把它们当成系统生成的空续段。
+#[test]
+fn list_navigation_respects_literal_spaces_code_and_other_editable_rows() {
+    for (before, row) in [
+        ("正文\n\n", "  说明"),
+        ("- 甲\n\n", "  "),
+        ("- 甲\n  \n", "  说明"),
+        ("- 甲\n\n", "      代码"),
+        ("- 甲\n\n", "  - 子项"),
+        ("- 甲\n\n  ```text\n\n", "  原文\n  ```"),
+    ] {
+        let note = format!("{before}{row}");
+        let rope = Rope::from_str(&note);
+        let parsed = markdown::parse(&note);
+        for checked in [Some(1), None] {
+            let src = SourceBridge::new(&rope, &parsed, 1, checked);
+            assert_eq!(
+                list_paragraph_gap(&src, before.len()),
+                None,
+                "{note:?} {checked:?}"
+            );
+        }
+    }
+    let note = "- 甲\n\n  \n  ";
+    let rope = Rope::from_str(note);
+    let parsed = markdown::parse(note);
+    let last = note.len() - 2;
+    let starts = [last - 3, last];
+    for checked in [Some(1), None] {
+        let src = SourceBridge::new(&rope, &parsed, 1, checked).with_paragraph_starts(&starts);
+        assert_eq!(list_paragraph_gap(&src, last), Some(last..note.len()));
+        assert_eq!(list_paragraph_gap(&src, last - 1), None);
+    }
+}
+
+#[test]
+fn joining_list_paragraphs_requires_two_prose_edges_with_the_same_owner() {
+    let mut mistakes = Vec::new();
+    for (left, separator, margin, right) in [
+        ("- 父", "", "  ", "- 子"),
+        ("- 父\n  - 子", "", "  ", "回到父项"),
+        ("- 父", " ", "  ", "说明"),
+        ("- 父\n", "", "  ", "说明"),
+        ("- 父", "", "  ", "# 标题"),
+        ("- 父", "", "  ", "---"),
+        ("- 父", "", "  ", "标题\n  ---"),
+        ("- 父", "", "  ", "| 名称 |\n  | --- |\n  | 甲 |"),
+        ("- 父\n\n  标题\n  ---", "", "  ", "说明"),
+        ("- 父\n\n  ```\n  - 甲", "", "    ", "说明\n  ```"),
+        ("- 父\n\n  ---", "", "  ", "说明"),
+        ("- 父\n\n  ```txt\n  字面", "", "  ", "代码\n  ```"),
+        ("- 父\n\n  ```txt\n  ```", "", "  ", "说明"),
+        ("- 父\n\n  | 表 |\n  |---|\n  | 值 |", "", "  ", "说明"),
+        ("- 父", "", "  ", "    代码"),
+        ("> - 父", ">", ">   ", "- 子"),
+    ] {
+        let note = format!("{left}\n{separator}\n{margin}{right}");
+        let rope = Rope::from_str(&note);
+        let parsed = markdown::parse(&note);
+        for checked in [Some(1), None] {
+            let src = SourceBridge::new(&rope, &parsed, 1, checked);
+            let start = left.chars().count();
+            let end = rope.byte_to_char(note.len() - right.len());
+            for (head, forward) in [(start, true), (end, false)] {
+                if let Some(KeyPlan::Replace { range, .. }) =
+                    list_boundary::deletion(&src, head, forward)
+                    && !(left.ends_with('\n') && rope.slice(range.start.0..range.end.0) == "\n")
+                {
+                    mistakes.push(format!("{note:?} {checked:?} {forward}: {range:?}"));
+                }
+            }
+        }
+    }
+    assert!(mistakes.is_empty(), "{mistakes:#?}");
+}
+
+#[test]
+fn replacing_a_line_end_uses_the_current_paragraph_on_both_selection_directions() {
+    for ending in [LineEnding::Lf, LineEnding::CrLf] {
+        let eol = ending.as_str();
+        for (suffix, breaks) in [("末行", 2), ("# 标题", 4)] {
+            let text = format!("甲拼{eol}{suffix}");
+            // 长度相同，旧解析却把末行当作另一段。不能按旧段尾或选区方向猜间距。
+            let old = format!("甲{eol}{eol}{suffix}{}", "a".repeat(3 - eol.len()));
+            assert_eq!(old.len(), text.len());
+            for parsed in [&text, &old] {
+                let tree = markdown::parse(parsed);
+                for sel in [Selection::new(1, 2), Selection::new(2, 1)] {
+                    let mut rope = Rope::from_str(&text);
+                    let current = u64::from(parsed == &text);
+                    let source = SourceBridge::new(&rope, &tree, 1, Some(current));
+                    let Some(KeyPlan::Enter(plan)) =
+                        KeyContext::new(source, sel, ending).enter(false, None)
+                    else {
+                        panic!("行尾反选应能分段")
+                    };
+                    let tx = plan.into_transaction(&rope, sel);
+                    assert_eq!(tx.before, sel);
+                    tx.apply(&mut rope);
+                    assert_eq!(
+                        rope,
+                        format!("甲{}{suffix}", eol.repeat(breaks)),
+                        "{sel:?} current={current}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn display_line_shortcuts_preserve_platform_and_modifier_boundaries() {
+    for (key, shortcut, edge) in [
+        (LiveKey::Home, LiveKey::ArrowLeft, LineEdge::Start),
+        (LiveKey::End, LiveKey::ArrowRight, LineEdge::End),
+    ] {
+        for shift in [false, true] {
+            let normal = LiveKeyModifiers {
+                shift,
+                ..Default::default()
+            };
+            let mac = LiveKeyModifiers {
+                macos: true,
+                cmd: true,
+                ..normal
+            };
+            for in_table in [false, true] {
+                let target = Some(LiveKeyAction::LineEdge(edge));
+                assert_eq!(route_live_key(key, normal, in_table), target);
+                assert_eq!(route_live_key(shortcut, mac, in_table), target);
+                for modifiers in [
+                    LiveKeyModifiers { alt: true, ..mac },
+                    LiveKeyModifiers {
+                        macos: false,
+                        ..mac
+                    },
+                ] {
+                    assert_eq!(route_live_key(shortcut, modifiers, in_table), None);
+                }
+                assert_ne!(route_live_key(shortcut, normal, in_table), target);
+            }
         }
     }
 }

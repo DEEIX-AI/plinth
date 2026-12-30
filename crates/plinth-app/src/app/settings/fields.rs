@@ -51,7 +51,6 @@ impl App {
             Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
-            | Setting::ContentWidth
             | Setting::ParagraphSpacing => self.typography_field_text(setting),
             Setting::EditorSize => Some(format!(
                 "{:.0}",

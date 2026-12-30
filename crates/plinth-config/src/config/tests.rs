@@ -31,13 +31,16 @@ fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
 
 #[test]
 fn manual_image_upload_is_user_only_and_ports_are_strict() {
-    let raw = r#"{"markdown":{"imageUpload":true,"imageUploadPort":36679}}"#;
+    let raw =
+        r#"{"markdown":{"imageUpload":true,"imageUploadKeepLocal":false,"imageUploadPort":36679}}"#;
     let project = Config::parse_project(raw).0;
     assert_eq!(project.markdown_image_upload, None);
+    assert_eq!(project.markdown_image_upload_keep_local, None);
     assert_eq!(project.markdown_image_upload_port, None);
     let (config, errors) = Config::parse(raw);
     assert!(errors.is_empty());
     assert_eq!(config.markdown_image_upload, Some(true));
+    assert_eq!(config.markdown_image_upload_keep_local, Some(false));
     assert_eq!(config.markdown_image_upload_port, Some(36679));
     for input in ["0", "65536", "-5", "3.01", "false"] {
         let (config, problems) = Config::parse(&raw.replace("36679", input));
@@ -63,7 +66,7 @@ fn project_configs_apply_format_and_ignore_legacy_attribution() {
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     assert_eq!(
         problems,
-        ["项目设置仅支持 format 和部分 markdown 附件设置，已忽略 editor"]
+        ["工作区设置仅支持 format 和部分 markdown 附件设置，已忽略 editor。"]
     );
     assert!(!Config::parse_project("[]").1.is_empty());
 
@@ -111,6 +114,7 @@ fn round_trips_through_json() {
         ui_zoom: Some(150),
         ui_native_title_bar: Some(true),
         ui_menu_button: Some(false),
+        ui_native_menus: Some(false),
         ui_animations: Some(false),
         ui_motion: {
             let mut motion = MotionPreferences::default();
@@ -142,6 +146,7 @@ fn round_trips_through_json() {
         ui_word_count_unit: Some(WordCountUnit::Characters),
         ui_developer_mode: Some(true),
         ui_markdown_layout_guides: Some(true),
+        ui_markdown_input_trace: Some(true),
         status_bar_show_words: Some(false),
         status_bar_show_lines: Some(false),
         status_bar_show_read_time: Some(false),
@@ -234,6 +239,7 @@ fn round_trips_through_json() {
         markdown_front_matter_view: Some(FrontMatterView::Source),
         markdown_hide_empty_front_matter: Some(true),
         markdown_bullet_marker: Some(BulletMarker::Asterisk),
+        markdown_indent_size: Some(MarkdownIndentSize::Four),
         markdown_ext_highlight: Some(false),
         markdown_ext_super_sub: Some(true),
         markdown_ext_wiki_links: Some(false),
@@ -271,9 +277,11 @@ fn round_trips_through_json() {
         markdown_escape_image_url: Some(true),
         markdown_image_localize_remote: Some(true),
         markdown_image_upload: Some(true),
+        markdown_image_upload_keep_local: Some(false),
         markdown_image_upload_port: Some(37899),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
+        telemetry_enabled: Some(false),
         update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
@@ -754,6 +762,7 @@ fn legacy_perf_hud_does_not_opt_in_to_developer_mode() {
     let (config, problems) = Config::parse(r#"{"ui":{"perfHud":true}}"#);
     assert!(problems.is_empty());
     assert_eq!(config.ui_developer_mode, None);
+    assert_eq!(config.ui_markdown_input_trace, None);
 }
 
 #[test]
@@ -847,4 +856,52 @@ fn line_numbers_supports_modes_and_legacy_booleans() {
     let (config, problems) = Config::parse(r#"{"editor":{"lineNumbers":"bogus"}}"#);
     assert_eq!(config.line_numbers, None);
     assert_eq!(problems.len(), 1);
+}
+
+#[test]
+fn projects_cannot_enable_usage_reporting() {
+    let text = r#"{"telemetry":{"enabled":true}}"#;
+    assert_eq!(Config::parse_project(text).0.telemetry_enabled, None);
+    assert_eq!(Config::parse(text).0.telemetry_enabled, Some(true));
+}
+
+#[test]
+fn markdown_indent_size_accepts_two_or_four_and_warns_otherwise() {
+    for (raw, want) in [
+        (
+            r#"{"markdown":{"indentSize":2}}"#,
+            Some(MarkdownIndentSize::Two),
+        ),
+        (
+            r#"{"markdown":{"indentSize":4}}"#,
+            Some(MarkdownIndentSize::Four),
+        ),
+    ] {
+        let (cfg, problems) = Config::parse(raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(cfg.markdown_indent_size, want);
+        assert_eq!(Json::parse(&cfg.to_json()), Json::parse(raw));
+    }
+    for bad in ["1", "3", "8", "\"4\"", "true"] {
+        let raw = format!(r#"{{"markdown":{{"indentSize":{bad}}}}}"#);
+        let (cfg, problems) = Config::parse(&raw);
+        assert_eq!(cfg.markdown_indent_size, None, "{bad}");
+        assert!(!problems.is_empty(), "{bad}");
+    }
+    let schema = config_json_schema();
+    let prop = schema
+        .as_object()
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("markdown"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("indentSize"))
+        .and_then(Json::as_object)
+        .expect("markdown.indentSize schema");
+    assert_eq!(
+        prop.get("enum").and_then(Json::as_array),
+        Some([Json::Number(2.0), Json::Number(4.0)].as_slice())
+    );
 }

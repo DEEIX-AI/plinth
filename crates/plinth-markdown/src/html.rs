@@ -6,12 +6,41 @@ use pulldown_cmark::TagEnd;
 use super::{Align, Block, Builder, Container, Image, Inline, Leaf, Length, SourceMap, Style};
 
 impl Builder<'_> {
-    /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
-    pub(super) fn end_details(&mut self) {
-        if !matches!(self.stack.last(), Some(Container::Details(..))) {
+    fn push_html(&mut self, container: Container) {
+        self.stack.push(container);
+        self.html_containers.push(self.stack.len());
+    }
+
+    pub(super) fn html_top(&self) -> Option<&Container> {
+        if self.html_containers.last() == Some(&self.stack.len()) {
+            self.stack.last()
+        } else {
+            None
+        }
+    }
+
+    /// HTML 可以跨多个 Markdown 段落（例如单元格里的粗体）。
+    /// 到达所在项或引用末尾时才收束，不能让未闭合标签吞下同级项。
+    pub(super) fn finish_nested_html(&mut self) {
+        if self.html_top().is_none() {
             return;
         }
-        if let Some(Container::Details(open, summary, blocks)) = self.stack.pop() {
+        let was_html = std::mem::replace(&mut self.in_html, true);
+        while let Some(top) = self.html_top() {
+            if matches!(top, Container::Table(..)) {
+                self.end_html_row();
+            }
+            self.end_any();
+        }
+        self.in_html = was_html;
+    }
+
+    /// `</details>`：最里面未关闭的容器是 `<details>` 时结束它，生成一块。
+    pub(super) fn end_details(&mut self) {
+        if !matches!(self.html_top(), Some(Container::Details(..))) {
+            return;
+        }
+        if let Some(Container::Details(open, summary, blocks)) = self.pop_container() {
             let summary = summary.unwrap_or_else(|| {
                 let mut inline = Inline::default();
                 inline.push("Details", Style::default());
@@ -176,7 +205,7 @@ impl Builder<'_> {
             ("details", false) if block => {
                 self.finish_html_leaf();
                 let open = attribute(tag, "open").is_some() || has_flag(tag, "open");
-                self.stack.push(Container::Details(open, None, Vec::new()));
+                self.push_html(Container::Details(open, None, Vec::new()));
             }
             ("details", true) if block => {
                 self.finish_html_leaf();
@@ -199,12 +228,11 @@ impl Builder<'_> {
             }
             ("table", false) if block => {
                 self.finish_html_leaf();
-                self.stack
-                    .push(Container::Table(Vec::new(), Vec::new(), Vec::new(), false));
+                self.push_html(Container::Table(Vec::new(), Vec::new(), Vec::new(), false));
             }
             ("table", true) if block => {
                 self.end_html_row();
-                if matches!(self.stack.last(), Some(Container::Table(..))) {
+                if matches!(self.html_top(), Some(Container::Table(..))) {
                     self.end(TagEnd::Table);
                 }
             }
@@ -243,29 +271,28 @@ impl Builder<'_> {
                         .and_then(|s| s.trim().parse().ok())
                         .unwrap_or(1)
                 });
-                self.stack.push(Container::List(start, Vec::new()));
+                self.push_html(Container::List(start, Vec::new()));
             }
             ("ul" | "ol", true) if block => {
                 self.end_html_item();
-                if matches!(self.stack.last(), Some(Container::List(..))) {
+                if matches!(self.html_top(), Some(Container::List(..))) {
                     self.end(TagEnd::List(false));
                 }
             }
             ("li", false) if block => {
                 self.end_html_item();
-                if matches!(self.stack.last(), Some(Container::List(..))) {
-                    self.stack
-                        .push(Container::Item(self.start, None, Vec::new()));
+                if matches!(self.html_top(), Some(Container::List(..))) {
+                    self.push_html(Container::Item(self.start, None, Vec::new()));
                 }
             }
             ("li", true) if block => self.end_html_item(),
             ("blockquote", false) if block => {
                 self.finish_html_leaf();
-                self.stack.push(Container::Quote(None, Vec::new()));
+                self.push_html(Container::Quote(None, Vec::new()));
             }
             ("blockquote", true) if block => {
                 self.finish_html_leaf();
-                if matches!(self.stack.last(), Some(Container::Quote(..))) {
+                if matches!(self.html_top(), Some(Container::Quote(..))) {
                     self.end(TagEnd::BlockQuote(None));
                 }
             }
@@ -381,7 +408,7 @@ impl Builder<'_> {
     /// HTML 列表的一项结束（`</li>`，或者没写 `</li>` 就开始了下一项、列表结束）。
     fn end_html_item(&mut self) {
         self.finish_html_leaf();
-        if matches!(self.stack.last(), Some(Container::Item(..))) {
+        if matches!(self.html_top(), Some(Container::Item(..))) {
             self.end(TagEnd::Item);
         }
     }

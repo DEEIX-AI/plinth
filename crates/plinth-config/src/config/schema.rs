@@ -137,6 +137,7 @@ impl Config {
         ("tree", Self::TREE),
         ("files", Self::FILES),
         ("markdown", Self::MARKDOWN),
+        ("telemetry", &[bool_field!("enabled", telemetry_enabled)]),
         ("update", Self::UPDATE),
         ("terminal", Self::TERMINAL),
         ("network", Self::NETWORK),
@@ -527,6 +528,7 @@ impl Config {
             |name| t!("config-tree-double-click-invalid", name = name)
         ),
         bool_field!("menuButton", ui_menu_button),
+        bool_field!("nativeMenus", ui_native_menus),
         bool_field!("sidebarAutoPeek", ui_sidebar_auto_peek),
         enum_field!("sidebarDensity", ui_sidebar_density, UiDensity, |name| t!(
             "config-ui-density-invalid",
@@ -568,6 +570,7 @@ impl Config {
         ),
         bool_field!("developerMode", ui_developer_mode),
         bool_field!("markdownLayoutGuides", ui_markdown_layout_guides),
+        bool_field!("markdownInputTrace", ui_markdown_input_trace),
         bool_field!("statusBarShowWords", status_bar_show_words),
         bool_field!("statusBarShowLines", status_bar_show_lines),
         bool_field!("statusBarShowReadTime", status_bar_show_read_time),
@@ -863,6 +866,24 @@ impl Config {
                     .map(|marker| Json::String(marker.name().into()))
             },
         },
+        Field {
+            key: "indentSize",
+            read: |config, value, name, problems| {
+                config.markdown_indent_size = match value.as_number() {
+                    Some(n) if (n - 2.0).abs() < f64::EPSILON => Some(MarkdownIndentSize::Two),
+                    Some(n) if (n - 4.0).abs() < f64::EPSILON => Some(MarkdownIndentSize::Four),
+                    _ => {
+                        problems.push(t!("config-markdown-indent-size-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_indent_size
+                    .map(|size| Json::Number(f64::from(size.as_u8())))
+            },
+        },
         bool_field!("highlight", markdown_ext_highlight),
         bool_field!("superSub", markdown_ext_super_sub),
         bool_field!("wikiLinks", markdown_ext_wiki_links),
@@ -903,6 +924,7 @@ impl Config {
         ESCAPE_IMAGE_URL_FIELD,
         LOCALIZE_REMOTE_IMAGES_FIELD,
         bool_field!("imageUpload", markdown_image_upload),
+        bool_field!("imageUploadKeepLocal", markdown_image_upload_keep_local),
         Field {
             key: "imageUploadPort",
             read: |config, value, name, problems| {

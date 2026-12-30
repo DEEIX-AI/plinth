@@ -5,6 +5,8 @@
 //! ⇧Tab 的列表缩进与退出；`fence` 在围栏行末尾补全闭围栏。只读光标所在行及其上方若干行，
 //! 不依赖解析结果，因此输入快于后台解析时结果仍正确。
 
+use crate::list_syntax::next_marker;
+
 /// 往上找上一层列表项时最多读取的行数（行，经验值）。
 ///
 /// 列表项之间隔着很多空行时不再向上找，避免每次回车都扫描到文档开头。
@@ -63,7 +65,7 @@ impl Marker<'_> {
     fn next(&self) -> String {
         let bullet = match self.bullet.split_at(self.bullet.len() - 1) {
             (digits, delim) if !digits.is_empty() => match digits.parse::<u64>() {
-                Ok(n) => format!("{}{delim}", n + 1),
+                Ok(n) => format!("{}{delim}", next_marker(n)),
                 Err(_) => self.bullet.to_owned(),
             },
             _ => self.bullet.to_owned(),
@@ -151,29 +153,6 @@ pub enum NextLine {
     Block,
 }
 
-fn parse_fence_line(line: &str) -> Option<(char, usize, bool)> {
-    let body = line.trim_start_matches([' ', '\t']).trim_end();
-    let ch = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let len = body.bytes().take_while(|&b| b == ch as u8).count();
-    if len < 3 {
-        return None;
-    }
-    let rest = &body[len..];
-    if ch == '`' && rest.contains('`') {
-        return None;
-    }
-    Some((ch, len, !rest.trim().is_empty()))
-}
-
-enum AboveLine<'a> {
-    Normal(&'a str),
-    Fence {
-        quote_depth: usize,
-        indent_cols: usize,
-        raw_line: &'a str,
-    },
-}
-
 /// 收集上方至多 `LOOKBACK` 行中位于当前列表结构边界内、围栏代码块之外且引用层数匹配的
 /// 列表前缀（按从近到远排列）。遇到段落、标题、分隔线、同级围栏等块边界时会停止收集。
 fn active_above_items<'a>(
@@ -181,177 +160,41 @@ fn active_above_items<'a>(
     target_quote_depth: usize,
 ) -> Vec<(Prefix<'a>, usize)> {
     let raw: Vec<&str> = above.take(LOOKBACK).collect();
-    let mut fence: Option<(char, usize, usize, usize, usize)> = None;
-    let mut container_stack: Vec<(usize, usize)> = Vec::new();
-    let mut tagged = Vec::with_capacity(raw.len());
-    for &line in raw.iter().rev() {
-        let (q_str, q_depth) = crate::list_syntax::parse_quote_prefix(line);
-        let q_cols = indent_columns(q_str);
-        let after_q = &line[q_str.len()..];
-        let trimmed = after_q.trim_start_matches([' ', '\t']);
-        let f_indent =
-            crate::list_syntax::advance_columns(q_cols, &after_q[..after_q.len() - trimmed.len()])
-                .saturating_sub(q_cols);
-        if let Some((open_ch, open_len, open_q, open_owner_col, open_indent_cols)) = fence {
-            if let Some(after_oq) = crate::list_syntax::strip_n_quotes(line, open_q) {
-                let oq_head = &line[..line.len() - after_oq.len()];
-                let oq_cols = indent_columns(oq_head);
-                let oq_trimmed = after_oq.trim_start_matches([' ', '\t']);
-                let oq_indent = crate::list_syntax::advance_columns(
-                    oq_cols,
-                    &after_oq[..after_oq.len() - oq_trimmed.len()],
-                )
-                .saturating_sub(oq_cols);
-                if oq_trimmed.is_empty() || oq_indent >= open_owner_col {
-                    tagged.push(AboveLine::Fence {
-                        quote_depth: open_q,
-                        indent_cols: open_indent_cols,
-                        raw_line: line,
-                    });
-                    if q_depth == open_q
-                        && oq_indent.saturating_sub(open_owner_col) <= 3
-                        && let Some((c, len, has_info)) = parse_fence_line(oq_trimmed)
-                        && c == open_ch
-                        && len >= open_len
-                        && !has_info
-                    {
-                        fence = None;
-                    }
-                    continue;
-                }
-            }
-            fence = None;
-        }
-        if !trimmed.is_empty() {
-            while let Some(&(top_q, top_col)) = container_stack.last() {
-                let Some(after_top) = crate::list_syntax::strip_n_quotes(line, top_q) else {
-                    container_stack.pop();
-                    continue;
-                };
-                let tq_head = &line[..line.len() - after_top.len()];
-                let tq_cols = indent_columns(tq_head);
-                let top_trimmed = after_top.trim_start_matches([' ', '\t']);
-                let top_indent = crate::list_syntax::advance_columns(
-                    tq_cols,
-                    &after_top[..after_top.len() - top_trimmed.len()],
-                )
-                .saturating_sub(tq_cols);
-                if top_indent < top_col {
-                    container_stack.pop();
-                } else {
-                    break;
-                }
-            }
-        }
-        let active_owner_col = container_stack
-            .last()
-            .filter(|&&(cq, _)| cq == q_depth)
-            .map_or(0, |&(_, cc)| cc);
-        if f_indent.saturating_sub(active_owner_col) <= 3
-            && let Some((c, len, _)) = parse_fence_line(after_q)
-        {
-            fence = Some((c, len, q_depth, active_owner_col, f_indent));
-            tagged.push(AboveLine::Fence {
-                quote_depth: q_depth,
-                indent_cols: f_indent,
-                raw_line: line,
-            });
-            continue;
-        }
-        if let Some(pl) = crate::list_syntax::parse_list_line(line) {
-            let c_col = pl.content_col();
-            container_stack.push((pl.quote_depth, c_col));
-            if pl.task.is_none() {
-                let rest_trimmed = pl.rest.trim_start_matches([' ', '\t']);
-                let rest_cols = indent_columns(&pl.rest[..pl.rest.len() - rest_trimmed.len()]);
-                if rest_cols <= 3
-                    && let Some((c, len, _)) = parse_fence_line(rest_trimmed)
-                {
-                    fence = Some((c, len, pl.quote_depth, c_col, c_col));
-                }
-            }
-        }
-        tagged.push(AboveLine::Normal(line));
-    }
+    let mut scan = crate::list_syntax::ListScan::default();
+    let tagged: Vec<_> = raw
+        .into_iter()
+        .rev()
+        .map(|line| (line, scan.push(line).fence))
+        .collect();
 
     let mut out = Vec::new();
     let mut max_allowed_content_col = usize::MAX;
-    for entry in tagged.into_iter().rev() {
-        match entry {
-            AboveLine::Fence {
-                quote_depth,
-                indent_cols,
-                raw_line,
-            } => {
-                if quote_depth < target_quote_depth {
-                    break;
-                }
-                if quote_depth == target_quote_depth {
-                    max_allowed_content_col = max_allowed_content_col.min(indent_cols);
-                    if max_allowed_content_col < 2 {
-                        break;
-                    }
-                } else {
-                    let Some(after_target) =
-                        crate::list_syntax::strip_n_quotes(raw_line, target_quote_depth)
-                    else {
-                        break;
-                    };
-                    let tq_cols = indent_columns(&raw_line[..raw_line.len() - after_target.len()]);
-                    let trimmed = after_target.trim_start_matches([' ', '\t']);
-                    let cols = crate::list_syntax::advance_columns(
-                        tq_cols,
-                        &after_target[..after_target.len() - trimmed.len()],
-                    )
-                    .saturating_sub(tq_cols);
-                    max_allowed_content_col = max_allowed_content_col.min(cols);
-                    if max_allowed_content_col < 2 {
-                        break;
-                    }
-                }
+    for (line, fence) in tagged.into_iter().rev() {
+        let Some((cols, body)) = crate::list_syntax::after_quotes(line, target_quote_depth) else {
+            break;
+        };
+        if let Some((depth, indent)) = fence {
+            if depth < target_quote_depth {
+                break;
             }
-            AboveLine::Normal(line) => {
-                let Some(after_target) =
-                    crate::list_syntax::strip_n_quotes(line, target_quote_depth)
-                else {
-                    break;
-                };
-                if after_target.trim().is_empty() {
-                    continue;
-                }
-                let tq_cols = indent_columns(&line[..line.len() - after_target.len()]);
-                let trimmed = after_target.trim_start_matches([' ', '\t']);
-                let line_cols = crate::list_syntax::advance_columns(
-                    tq_cols,
-                    &after_target[..after_target.len() - trimmed.len()],
-                )
-                .saturating_sub(tq_cols);
-                if trimmed.starts_with('>') {
-                    max_allowed_content_col = max_allowed_content_col.min(line_cols);
-                    if max_allowed_content_col < 2 {
-                        break;
-                    }
-                    continue;
-                }
-                let q = parse(line);
-                if let Some(m) = &q.marker
-                    && depth(q.quote) == target_quote_depth
-                {
-                    let q_quote_cols = indent_columns(q.quote);
-                    let q_cols = crate::list_syntax::advance_columns(q_quote_cols, q.indent)
-                        .saturating_sub(q_quote_cols);
-                    let q_content_col =
-                        q_cols + m.width_from(q_quote_cols, q_cols, q.rest.trim().is_empty());
-                    if q_content_col <= max_allowed_content_col {
-                        out.push((q, q_cols));
-                    }
-                } else {
-                    max_allowed_content_col = max_allowed_content_col.min(line_cols);
-                    if max_allowed_content_col < 2 {
-                        break;
-                    }
-                }
+            max_allowed_content_col = max_allowed_content_col.min(if depth == target_quote_depth {
+                indent
+            } else {
+                cols
+            });
+        } else if body.is_empty() {
+            continue;
+        } else if let Some(item) = crate::list_syntax::parse_list_line(line)
+            && item.quote_depth == target_quote_depth
+        {
+            if item.content_col() <= max_allowed_content_col {
+                out.push((parse(line), cols));
             }
+        } else {
+            max_allowed_content_col = max_allowed_content_col.min(cols);
+        }
+        if max_allowed_content_col < 2 {
+            break;
         }
     }
     out
@@ -592,10 +435,14 @@ pub fn plan<'a>(
     Plan::new(edit, action)
 }
 
+mod adjacent;
+pub use adjacent::{AdjacentItemBlocks, ItemBlockRelation, adjacent_item_blocks};
+mod position;
+pub use position::{ItemAnchor, ItemBoundary, ItemPart, ItemPath, resolve_item};
 mod continuation;
 pub use continuation::{
-    empty_item_paragraph, indented_item_margin, item_heading_prefix, item_paragraph,
-    item_paste_line,
+    empty_item_paragraph, indented_item_margin, item_continuation_bytes, item_heading_prefix,
+    item_paragraph, item_paste_line,
 };
 mod numbering;
 pub use numbering::{NumberingEdit, renumber, renumber_after_removal, renumber_after_split};
@@ -914,6 +761,19 @@ pub fn shift<'a>(
     above: impl Iterator<Item = &'a str>,
     outdent: bool,
 ) -> Option<(std::ops::Range<usize>, String)> {
+    shift_with(line, above, outdent, 2)
+}
+
+/// Same as [`shift`], preferring `min_indent` spaces when creating a new nested
+/// level (clamped to `CommonMark` §5.2's valid child indent range relative to the
+/// parent marker width). When a valid direct child already exists above this
+/// item under the same parent, align with that sibling instead.
+pub fn shift_with<'a>(
+    line: &str,
+    above: impl Iterator<Item = &'a str>,
+    outdent: bool,
+    min_indent: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
     let p = parse(line);
     let marker = p.marker.as_ref()?;
     let quote_cols = indent_columns(p.quote);
@@ -933,19 +793,34 @@ pub fn shift<'a>(
             }
             Some((q, _)) => (
                 q.indent.to_owned(),
-                q.marker.as_ref().and_then(Marker::number).map(|n| n + 1),
+                q.marker.as_ref().and_then(Marker::number).map(next_marker),
             ),
             None => (String::new(), None),
         }
     } else {
-        // 子项的缩进与上一项的内容对齐：`1. ` 之下缩进 3 个空格，`- ` 之下缩进 2 个空格。
-        match items.iter().find(|(_, cols)| *cols <= p_cols) {
-            Some((q, q_cols)) if *q_cols == p_cols => {
+        // 子项的缩进与上一项的内容对齐：`1. ` 之下至少 3 个空格，`- ` 之下至少 2 个空格。
+        // 若配置要求更宽的缩进（如 4 空格），夹取到父级标记宽度 + 3 以内以保持 CommonMark 嵌套。
+        // 若该父项下已存在合法的直接子项，则沿用其缩进以保持同级对齐。
+        match items
+            .iter()
+            .enumerate()
+            .find(|(_, (_, cols))| *cols <= p_cols)
+        {
+            Some((q_idx, (q, q_cols))) if *q_cols == p_cols => {
                 let m = q.marker.as_ref()?;
-                let m_width =
+                let min_step =
                     m.width_from(indent_columns(q.quote), *q_cols, q.rest.trim().is_empty());
-                let indent = format!("{}{}", q.indent, " ".repeat(m_width));
-                let target_cols = q_cols + m_width;
+                let valid = (*q_cols + min_step)..(*q_cols + min_step + 4);
+                let existing_child = items[..q_idx]
+                    .iter()
+                    .filter(|(_, cols)| valid.contains(cols))
+                    .min_by_key(|(_, cols)| *cols);
+                let (indent, target_cols) = if let Some((child, child_cols)) = existing_child {
+                    (child.indent.to_owned(), *child_cols)
+                } else {
+                    let step = min_step.max(min_indent.min(min_step + 3));
+                    (format!("{}{}", q.indent, " ".repeat(step)), q_cols + step)
+                };
                 // 新的一层里已有的上一项：在上一层的那一项之下、缩进列宽相同的项。
                 let sibling = items
                     .iter()
@@ -954,7 +829,7 @@ pub fn shift<'a>(
                 let number = sibling
                     .and_then(|(r, _)| r.marker.as_ref())
                     .and_then(Marker::number)
-                    .map_or(1, |n| n + 1);
+                    .map_or(1, next_marker);
                 (indent, Some(number))
             }
             _ => (p.indent.to_owned(), None),

@@ -119,6 +119,28 @@ impl App {
             && self.markdown_shown_area().is_some()
     }
 
+    /// 右下角只读操作记录。与性能面板同时开启时给它留出空间。
+    pub(crate) fn input_trace_bounds(&self) -> Option<Rect> {
+        if self.config.ui_markdown_input_trace != Some(true)
+            || !self.developer_mode()
+            || self.frame.bench.silent()
+            || self.settings.standalone
+            || self.settings.open
+            || self.settings.motion.is_some()
+            || !self.markdown_live()
+        {
+            return None;
+        }
+        const WIDTH: f32 = 316.0;
+        const HEIGHT: f32 = 137.0;
+        const PAD: f32 = 12.0;
+        let area = self.layout.editor;
+        let right = area.right() - PAD - SCROLLBAR_HIT;
+        let y = area.bottom() - PAD - HEIGHT;
+        (right - area.x >= WIDTH + PAD && y >= area.y + PAD)
+            .then(|| Rect::new(right - WIDTH, y, WIDTH, HEIGHT))
+    }
+
     /// 绘制、滚动搬移和空闲刷新使用同一外框。避开滚动条，在过小的窗格中隐藏。
     pub(crate) fn performance_bounds(&self) -> Option<Rect> {
         const WIDTH: f32 = 252.0;
@@ -135,7 +157,11 @@ impl App {
         }
         let area = self.layout.editor;
         let margin = PAD + SCROLLBAR_HIT;
-        (area.w >= WIDTH + 2.0 * margin && area.h >= HEIGHT + 2.0 * PAD)
+        // 小窗优先显示用户单独打开的操作记录，避免两层叠在一起。
+        let bottom = self
+            .input_trace_bounds()
+            .map_or(area.bottom(), |trace| trace.y);
+        (area.w >= WIDTH + 2.0 * margin && bottom - area.y >= HEIGHT + 2.0 * PAD)
             .then(|| Rect::new(area.right() - WIDTH - margin, area.y + PAD, WIDTH, HEIGHT))
     }
 
@@ -226,7 +252,10 @@ impl App {
         let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
         let scale = renderer.scale_factor();
         // 标尺读数固定在视口，不能随已绘制的正文像素一起搬移。
-        let cur_scroll = if self.stretched() || self.markdown_layout_guides() {
+        let cur_scroll = if self.stretched()
+            || self.markdown_layout_guides()
+            || self.input_trace_bounds().is_some()
+        {
             None
         } else {
             self.clean_editor_scroll_snapshot(scale)

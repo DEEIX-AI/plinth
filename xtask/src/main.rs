@@ -24,13 +24,14 @@ mod verify_updates;
 
 enum Handler {
     Authoring,
+    Markdown,
     ScriptWithHelp(&'static str),
     Script(&'static str),
     Output(fn(&Path) -> Result<(), String>),
     Builtin(fn(&[String]) -> Result<bool, String>),
 }
 
-use Handler::{Authoring, Builtin, Output, Script, ScriptWithHelp};
+use Handler::{Authoring, Builtin, Markdown, Output, Script, ScriptWithHelp};
 
 // 命令名同时用于分派和帮助。带详细帮助的子命令仍由各自的解析器处理。
 const TASKS: &[(&str, &str, Handler)] = &[
@@ -41,8 +42,8 @@ const TASKS: &[(&str, &str, Handler)] = &[
     ),
     (
         "markdown",
-        "[--quick | --check-groups | --latency]",
-        Script("check-markdown-editor.sh"),
+        "[--quick | --check-groups | --topic ID ... | --case FILE.md | --replay ... | --latency | --standards ... | --help]",
+        Markdown,
     ),
     (
         "check-save-failures",
@@ -153,6 +154,13 @@ fn main() -> ExitCode {
     let help = matches!(args.as_slice(), [arg] if arg == "--help" || arg == "-h");
     let result = match handler {
         Authoring => return commands::run(name, &args),
+        Markdown => {
+            // 语法对照可直接用 Python，其他选项和详细帮助仍由回放脚本解析。
+            return match args.split_first() {
+                Some((flag, rest)) if flag == "--standards" => script("markdown_gate.py", rest),
+                _ => script("check-markdown-editor.sh", &args),
+            };
+        }
         ScriptWithHelp(file) => return script(file, &args),
         _ if help => {
             println!("用法：cargo xtask {name} {syntax}");

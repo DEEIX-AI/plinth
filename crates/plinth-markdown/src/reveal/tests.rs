@@ -326,3 +326,73 @@ fn hand_typed_heading_prefix_has_its_own_style_and_source_positions() {
         assert!(draft_heading(literal, None, None, opts).is_none());
     }
 }
+
+#[test]
+fn indented_bare_heading_keeps_each_source_byte() {
+    let options = crate::ParseOptions {
+        show_marker_spaces: true,
+        ..Default::default()
+    };
+    for spaces in 1..=3 {
+        for marks in 1..=6 {
+            let text = format!("{}{}", " ".repeat(spaces), "#".repeat(marks));
+            for caret in spaces..=text.len() {
+                for reveal in [reveal_blocks_with_options, reveal_blocks_hidden] {
+                    let blocks = reveal(&text, Some(caret), None, false, options);
+                    let [Block::Paragraph(line)] = blocks.as_slice() else {
+                        panic!("expected literal draft {text:?} at {caret} got {blocks:?}");
+                    };
+                    assert_eq!(line.text, text);
+                    for byte in 0..text.len() {
+                        assert_eq!(line.char_source_of(byte), Some(byte), "{text:?} at {caret}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn quoted_setext_lookalikes_preserve_indent_utf8_and_ime_positions() {
+    let opts = crate::ParseOptions {
+        show_marker_spaces: true,
+        preserve_line_breaks: true,
+        ..Default::default()
+    };
+    for eol in ["\n", "\r\n"] {
+        for extra in [" ", "  ", "   "] {
+            let source = format!("> {extra}甲{eol}=");
+            let at = source.find('甲').unwrap();
+            for caret in [0, 1, 2, at, at + "甲".len(), source.len()] {
+                for hide in [true, false] {
+                    let reveal = if hide {
+                        reveal_blocks_hidden
+                    } else {
+                        reveal_blocks_with_options
+                    };
+                    for preedit in [None, Some("拼")] {
+                        let blocks = reveal(&source, Some(caret), preedit, true, opts);
+                        let [Block::Paragraph(line)] = blocks.as_slice() else {
+                            panic!("quote continuation became a heading at {caret} in {source:?}");
+                        };
+                        let prefix = if !hide && caret <= at { "> " } else { "" };
+                        assert_eq!(line.text.replace('拼', ""), format!("{prefix}{extra}甲\n="));
+                        for (ch, offset) in [('甲', at), ('=', source.len() - 1)] {
+                            assert_eq!(
+                                line.char_source_of(line.text.find(ch).unwrap()),
+                                Some(offset)
+                            );
+                        }
+                        if preedit.is_some() {
+                            assert_eq!(line.text.matches('拼').count(), 1);
+                            assert_eq!(line.char_source_of(line.text.find('拼').unwrap()), None);
+                        }
+                    }
+                }
+            }
+        }
+        let heading = format!("> 文{eol}> ===");
+        let blocks = reveal_blocks_with_options(&heading, Some(2), None, true, opts);
+        assert!(matches!(&blocks[..], [Block::Heading(1, _)]));
+    }
+}

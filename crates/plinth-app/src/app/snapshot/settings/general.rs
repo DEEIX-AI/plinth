@@ -343,6 +343,45 @@ fn cancelling_settings_restart_does_not_relaunch_on_a_later_quit() {
 }
 
 #[test]
+fn markdown_default_view_reaches_the_existing_editor_window() {
+    use plinth_editor::PreviewMode::{Preview, Source};
+
+    let dir = empty_folder("default-view-settings");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.store.config_path = Some(dir.join("config.json"));
+    App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
+    let first = dir.join("first.md");
+    std::fs::write(&first, "# First\n").unwrap();
+    app.open_path(&first);
+    paint(&mut app);
+
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(app);
+    let settings = plinth.settings_for_test(main, SettingsPage::Editor);
+    let key = settings.link.key.unwrap();
+    for (index, file, current, expected) in [
+        (1, "source.md", Preview, Source),
+        (0, "rich.md", Source, Preview),
+    ] {
+        plinth
+            .app(key)
+            .set_segmented_choice(Setting::MarkdownDefaultView, index);
+        plinth.settle_for_test();
+        let app = plinth.app(main);
+        assert_eq!(app.preferred_markdown_mode(), expected);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), current);
+
+        // 普通打开按编辑器的默认视图加载，不经过双链打开后的模式校正。
+        let next = dir.join(file);
+        std::fs::write(&next, "# Next\n").unwrap();
+        app.open_path(&next);
+        paint(app);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), expected);
+    }
+}
+
+#[test]
 fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     let dir = sample_folder("developer-mode-toggle");
     let path = dir.join("config.json");
@@ -364,6 +403,9 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     ));
     settings.measure_fonts();
     let item = Setting::DeveloperMode;
+    let trace = Setting::MarkdownInputTrace;
+    assert!(settings.setting_dimmed(trace));
+    assert!(Setting::found("Markdown", settings.settings_modules()).contains(&trace));
     let guides = Setting::MarkdownLayoutGuides;
     assert!(settings.setting_dimmed(guides));
     assert!(Setting::found("Markdown", settings.settings_modules()).contains(&guides));
@@ -377,11 +419,16 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         click_part(settings, SettingsPart::Switch(item));
         assert_eq!(settings.switch_on(item), enabled);
         assert_eq!(settings.setting_dimmed(guides), !enabled);
+        assert_eq!(settings.setting_dimmed(trace), !enabled);
         if enabled {
             settings.settings_scroll_setting_into_view(guides);
             paint(settings);
             click_part(settings, SettingsPart::Switch(guides));
             assert!(settings.switch_on(guides));
+            settings.settings_scroll_setting_into_view(trace);
+            paint(settings);
+            click_part(settings, SettingsPart::Switch(trace));
+            assert!(settings.switch_on(trace));
         }
         assert!(settings.performance_bounds().is_none());
         plinth.settle_for_test();
@@ -389,6 +436,11 @@ fn developer_mode_switch_is_searchable_and_updates_the_editor() {
         editor.redraw();
         assert_eq!(editor.frame.monitor.is_some(), enabled);
         assert_eq!(editor.config.ui_markdown_layout_guides, Some(true));
+        assert_eq!(editor.config.ui_markdown_input_trace, Some(true));
+        assert_eq!(
+            Config::load_from(&path).0.ui_markdown_input_trace,
+            Some(true)
+        );
         assert_eq!(
             Config::load_from(&path).0.ui_markdown_layout_guides,
             Some(true)
@@ -654,26 +706,28 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
         app.overlays.context_menu = None;
     }
 
-    // 主题选择器：搜索栏显示文本光标、可选项与菜单外显示默认箭头且不漏出底层设置控件。
+    // 字体选择器：搜索栏显示文本光标、可选项与菜单外显示默认箭头且不漏出底层设置控件。
     app.open_settings_page(Some(SettingsPage::Appearance));
-    let theme_row = app
+    let font_setting = Setting::QuickFont(crate::layout::QuickFont::BodyLatin);
+    app.settings_scroll_setting_into_view(font_setting);
+    let font_row = app
         .settings_layout()
-        .row(Setting::LightTheme)
+        .row(font_setting)
         .copied()
-        .expect("light theme row");
+        .expect("body latin font row");
     app.open_context_menu(
-        crate::app::MenuTarget::LightTheme,
-        (theme_row.control.right(), theme_row.control.bottom() + 4.0),
+        crate::app::MenuTarget::Font(font_setting),
+        (font_row.control.x, font_row.control.bottom() + 4.0),
     );
     paint(&mut app);
     let (search_pt, item_pt, outside_pt) = {
-        let popup = app.popup().expect("light theme popup");
+        let popup = app.popup().expect("font picker popup");
         let level = &popup.levels[0];
         let search = level.row_rects[0];
         let item = level.row_rects[1];
         let outside = (
             (level.rect.x - 40.0).max(4.0),
-            theme_row.control.y + theme_row.control.h * 0.5,
+            font_row.control.y + font_row.control.h * 0.5,
         );
         (
             (search.x + search.w * 0.5, search.y + search.h * 0.5),
@@ -989,4 +1043,44 @@ fn native_cursor_conventions_reserve_pointer_for_links() {
     app.on_mouse_move(picker.x + picker.w * 0.5, picker.bottom() - 24.0);
     assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
     app.close_picker();
+}
+
+#[test]
+fn daily_usage_notice_can_disable_reporting_without_changing_updates() {
+    let root = sample_folder("usage-settings");
+    let mut app = app_with(&root, false);
+    let path = root.join("config.json");
+    app.store.config_path = Some(path.clone());
+    assert!(app.switch_on(Setting::Telemetry));
+    app.usage_notice();
+    app.run_notice_action();
+    assert!(!app.switch_on(Setting::Telemetry));
+    assert!(app.switch_on(Setting::CheckUpdates));
+    assert_eq!(
+        plinth_config::Config::load_from(&path).0.telemetry_enabled,
+        Some(false)
+    );
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(520.0, 825.0, SCALE);
+    app.open_settings_page(Some(SettingsPage::About));
+    paint(&mut app);
+    let about = app.settings_layout().about_layout.unwrap();
+    let (_, row) = about.privacy.unwrap();
+    assert_eq!(Setting::Telemetry.page(), Some(SettingsPage::About));
+    assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
+    assert!(row.control.right() <= row.row.right());
+    assert!(row.row.bottom() <= about.friend_heading.y);
+    click(
+        &mut app,
+        (
+            row.control.x + row.control.w / 2.,
+            row.control.y + row.control.h / 2.,
+        ),
+    );
+    assert!(app.switch_on(Setting::Telemetry));
+    std::fs::remove_dir_all(&root).unwrap();
 }

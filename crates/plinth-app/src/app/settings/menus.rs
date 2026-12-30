@@ -38,12 +38,6 @@ impl App {
             Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
                 *target == MenuTarget::Font(setting)
             }
-            Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
-            Setting::LineHeight => *target == MenuTarget::LineHeight,
-            Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
-            Setting::ContentWidth => *target == MenuTarget::ContentWidth,
-            Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
-            Setting::FirstLineIndent => *target == MenuTarget::FirstLineIndent,
             Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
@@ -129,11 +123,10 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, default_eol_label, drop_folder_label, external_file_open_label,
-            first_line_indent_label, font_size_label, front_matter_export_label, language_label,
-            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
-            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
-            sync_conflict_policy_label, word_count_unit_label,
+            default_eol_label, drop_folder_label, external_file_open_label,
+            front_matter_export_label, language_label, open_folder_label, option_as_meta_label,
+            pdf_page_size_label, startup_behavior_label, sync_conflict_policy_label,
+            word_count_unit_label,
         };
 
         let label = match setting {
@@ -173,32 +166,6 @@ impl App {
                 };
             }
             Setting::WordCountUnit => word_count_unit_label(self.word_count_unit()),
-            Setting::MarkdownFontSize => {
-                let effective = (self.config.markdown_custom_font_size != Some(false))
-                    .then_some(self.config.markdown_font_size)
-                    .flatten();
-                return Cow::Owned(font_size_label(effective));
-            }
-            Setting::LineHeight => {
-                return Cow::Owned(line_height_label(self.config.markdown_line_height));
-            }
-            Setting::LetterSpacing => {
-                return Cow::Owned(letter_spacing_label(self.config.markdown_letter_spacing));
-            }
-            Setting::ContentWidth => {
-                return Cow::Owned(content_width_label(
-                    self.config.markdown_content_width,
-                    self.config.markdown_text_width,
-                ));
-            }
-            Setting::ParagraphSpacing => {
-                return Cow::Owned(paragraph_spacing_label(
-                    self.config.markdown_paragraph_spacing,
-                ));
-            }
-            Setting::FirstLineIndent => {
-                return Cow::Owned(first_line_indent_label(self.markdown_first_line_indent()));
-            }
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())
             }

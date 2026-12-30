@@ -1427,6 +1427,51 @@ fn details_link_rect(app: &App) -> Option<(plinth_render::Rect, u64)> {
         })
 }
 
+#[test]
+fn scrolling_keeps_open_details_after_a_folded_duplicate() {
+    fn laid(app: &App) -> &plinth_richtext::Laid {
+        app.preview.markdown.session.layout.as_ref().unwrap()
+    }
+    let details = "<details>\n<summary>More</summary>\n\ninside\n\n</details>";
+    let tail = "\n\nbody".repeat(plinth_richtext::SHED_BLOCKS);
+    let text = format!("# A\n\n{details}\n\n# B\n\n{details}{tail}\n\nend");
+    let (mut app, dir) = live_editing_doc("folded-duplicate", &text, "end", |app| {
+        app.config.ui_animations = Some(false);
+    });
+    assert!(app.toggle_heading_fold_by_block(0));
+    settle(&mut app);
+    app.scroll_markdown_to(0.);
+    settle(&mut app);
+    assert!(laid(&app).is_block_hidden(1));
+    let (rect, id) = details_link_rect(&app).unwrap();
+    assert_eq!(laid(&app).details_box(id).unwrap().0, 3);
+    let closed = laid(&app).block_at(3).unwrap().height;
+    super::click(&mut app, center(rect));
+    settle(&mut app);
+    let opened = laid(&app).block_at(3).unwrap().height;
+    let next = laid(&app).top(4);
+    assert!(opened > closed);
+
+    let middle = laid(&app).top(laid(&app).block_count() / 2);
+    app.scroll_markdown_to(middle);
+    settle(&mut app);
+    assert!(laid(&app).block_at(3).unwrap().is_shed());
+    app.scroll_markdown_to(0.);
+    settle(&mut app);
+    assert!(!laid(&app).block_at(3).unwrap().is_shed());
+    assert_eq!(laid(&app).top(4), next, "滚回后，详情下方的正文不应跳动");
+    assert_eq!(details_link_rect(&app).unwrap().1, id);
+
+    // 重新展开第一节，原来藏在标题下的那一份不能继承第二份的开合状态。
+    assert!(app.toggle_heading_fold_by_block(0));
+    settle(&mut app);
+    assert_eq!(laid(&app).details_box(id).unwrap().0, 3);
+    assert_eq!(laid(&app).block_at(1).unwrap().height, closed);
+    assert_eq!(laid(&app).block_at(3).unwrap().height, opened);
+    assert_eq!(doc_text(&app), text);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn diagram_block_texts(app: &App, block: usize) -> Vec<String> {
     app.preview
         .markdown

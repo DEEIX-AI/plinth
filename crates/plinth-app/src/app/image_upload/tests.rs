@@ -547,10 +547,10 @@ fn inserting_a_file_does_not_auto_authorize_other_sources() {
     saved.auto = true;
     plan.scope.profile = Arc::new(saved.clone());
     let only = plan.files[1].path.clone();
-    plan.retain_inserted(&saved, &[only]);
+    plan.retain_inserted(&saved, &[only], &[]);
     assert_eq!(plan.references(), 1);
     saved.auto = false;
-    plan.retain_inserted(&saved, &[]);
+    plan.retain_inserted(&saved, &[], &[]);
     assert_eq!(plan.references(), 0);
 }
 
@@ -589,4 +589,111 @@ fn automatic_file_insertion_uses_the_configured_program_only_for_new_images() {
     app.set_host_auto(false);
     app.paste_files(&[root.join("a.png")]);
     assert!(!text(&app).contains("https://cdn.example.org/new.png"));
+}
+
+#[cfg(unix)]
+#[test]
+fn keep_local_false_removes_only_generated_copies_and_keeps_undo_clean() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut app = sample("image-drop-local-copy", "");
+    let root = app.active_folder().unwrap().to_path_buf();
+    let script = root.join("upload.sh");
+    fs::write(
+        &script,
+        b"#!/bin/sh\n[ -f \"$1\" ] || exit 1\nprintf 'https://cdn.example.org/uploaded.png\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let index = Provider::ALL
+        .iter()
+        .position(|&p| p == Provider::Command)
+        .unwrap();
+    app.choose_host(app.host_menu().1 + index);
+    app.set_host_value(Field::Program, script.to_str().unwrap())
+        .unwrap();
+    app.set_host_auto(true);
+    app.config.markdown_image_folder = Some("assets".into());
+    app.config.markdown_image_upload_keep_local = Some(false);
+
+    // 1. Pasting a clipboard screenshot removes the generated copy and Undo never points to it.
+    let png = plinth_editor::paste::encode_png(1, 1, &[10, 20, 30, 255]).unwrap();
+    app.paste_image(&png);
+    let after_paste = text(&app);
+    assert!(
+        after_paste.contains("https://cdn.example.org/uploaded.png"),
+        "{after_paste}"
+    );
+    assert!(!root.join("assets/image.png").exists());
+    app.run(Edit::Undo);
+    assert_eq!(text(&app), "");
+    app.run(Edit::Redo);
+    assert_eq!(text(&app), after_paste);
+
+    // 2. External image: original outside workspace stays, generated copy in assets/ is deleted.
+    let external_dir = sample_folder("image-drop-external-src");
+    let external_img = external_dir.join("ext.png");
+    fs::write(&external_img, &png).unwrap();
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_files(std::slice::from_ref(&external_img));
+    assert!(external_img.exists(), "external original must stay");
+    assert!(
+        !root.join("assets/ext.png").exists(),
+        "generated attachment copy should be removed"
+    );
+
+    // 3. Existing workspace image with CopyExternal is NEVER removed.
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_files(&[root.join("a.png")]);
+    assert!(
+        root.join("a.png").exists(),
+        "existing workspace image must never be deleted"
+    );
+
+    // 4. Existing attachment already inside assets/ with CopyAlways is NEVER removed.
+    let existing_att = root.join("assets/kept.png");
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::write(&existing_att, &png).unwrap();
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::CopyAlways);
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_files(std::slice::from_ref(&existing_att));
+    assert!(
+        existing_att.exists(),
+        "historical attachment already inside assets/ must never be deleted"
+    );
+
+    // 5. Failed upload keeps the generated copy on disk.
+    fs::write(&script, b"#!/bin/sh\nexit 1\n").unwrap();
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_image(&png);
+    assert!(
+        root.join("assets/image.png").exists(),
+        "failed upload must preserve generated copy"
+    );
+
+    // 6. Another workspace note referencing the copy prevents deletion.
+    fs::write(
+        &script,
+        b"#!/bin/sh\n[ -f \"$1\" ] || exit 1\nprintf 'https://cdn.example.org/uploaded.png\\n'\n",
+    )
+    .unwrap();
+    fs::write(root.join("other.md"), "![shared](assets/image-1.png)\n").unwrap();
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_image(&png);
+    assert!(
+        root.join("assets/image-1.png").exists(),
+        "copy referenced by another note must be kept"
+    );
+
+    // 7. Image upload off + KeepPath + Absolute links directly without copying.
+    app.config.markdown_image_upload = Some(false);
+    app.config.markdown_image_insert_action = Some(plinth_config::ImageInsertAction::KeepPath);
+    app.config.markdown_image_path_style = Some(plinth_config::ImagePathStyle::Absolute);
+    app.run(Edit::Insert("\n\n".into()));
+    let direct = external_dir.join("direct.png");
+    fs::write(&direct, &png).unwrap();
+    app.paste_files(std::slice::from_ref(&direct));
+    assert!(text(&app).contains(&direct.to_string_lossy().to_string()));
+    assert!(!root.join("assets/direct.png").exists());
+
+    let _ = fs::remove_dir_all(&external_dir);
 }

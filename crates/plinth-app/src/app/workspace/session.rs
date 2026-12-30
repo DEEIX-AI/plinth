@@ -6,6 +6,7 @@ use plinth_editor::Workspace;
 /// 开始页上可以点击的项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartAction {
+    Setup(SetupAction),
     /// 打开应用设置（`⌘,`）。
     Settings,
     Update(crate::app::WindowUpdate),
@@ -379,6 +380,7 @@ impl App {
         let notebook = self.notebook_sidebar();
         let remember = self.config.remember_recent_files != Some(false);
         self.update_state(|state| {
+            state.setup_pending = false;
             if remember {
                 state.remember(&root);
             }
@@ -701,6 +703,7 @@ impl App {
     /// 执行开始页上被点击的项 `action`。
     pub(in crate::app) fn run_start_action(&mut self, action: StartAction) {
         match action {
+            StartAction::Setup(choice) => self.run_setup(choice),
             StartAction::Settings => self.open_settings(),
             StartAction::Update(update) => self.activate_window_update(update),
             StartAction::NewFile => self.new_file(),
@@ -780,19 +783,16 @@ impl App {
         self.save_workspaces();
     }
 
-    /// 首次冷启动（无命令行路径且无历史工作区记录）时，在应用配置根目录下建立默认托管工作区与示例文档。
-    pub fn maybe_bootstrap_personal_workspace(&mut self) {
-        if cfg!(test)
-            || self.frame.bench.silent()
-            || self.settings.standalone
-            || self.editor.root().is_some()
-            || !self.registries.workspaces.workspaces.is_empty()
-            || !self.state.sessions.is_empty()
-            || !self.state.recent.is_empty()
-        {
+    /// 用户在首次设置中选择个人工作区后，再创建示例文档。
+    pub(in crate::app) fn create_personal_workspace(&mut self) {
+        if self.frame.bench.silent() || self.settings.standalone || !self.is_start_home() {
             return;
         }
         let Some(root) = plinth_config::managed_workspaces_root() else {
+            self.notify(
+                NoticeKind::Error,
+                plinth_i18n::t!("workspace-setup-create-error").to_owned(),
+            );
             return;
         };
         let name = plinth_i18n::t!("workspace-personal-name").to_owned();
@@ -851,6 +851,10 @@ impl App {
     pub(crate) fn create_managed_workspace_in(&mut self, dir: &Path, name: &str) {
         let zh = plinth_config::locale_is_chinese();
         let Ok(entry) = plinth_config::bootstrap_managed_workspace(dir, name, zh) else {
+            self.notify(
+                NoticeKind::Error,
+                plinth_i18n::t!("workspace-setup-create-error").to_owned(),
+            );
             return;
         };
         self.activate_managed_workspace(entry);

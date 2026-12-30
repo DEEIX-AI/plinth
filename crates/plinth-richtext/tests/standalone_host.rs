@@ -411,6 +411,66 @@ fn blank_navigation_does_not_depend_on_paint_or_parse_timing() {
 }
 
 #[test]
+fn reusing_an_empty_row_must_preserve_the_next_hit_and_source_boundaries() {
+    let near = Near {
+        rows: (0.0, 520.0),
+        blocks: Vec::new(),
+    };
+    for eol in ["\n", "\r\n"] {
+        for block in [
+            "# 标题",
+            "- 子项",
+            "> 引用",
+            "~~~rs\n代码\n~~~",
+            "---",
+            "![](a.png)",
+        ] {
+            let block = block.replace('\n', eol);
+            let doc = format!("{block}{}尾段", eol.repeat(6));
+            let offsets = [2, 4].map(|k| block.len() + k * eol.len());
+            let mut host = Harness::new(&doc);
+            host.paragraph_starts.extend(offsets);
+            host.selection = Selection::point(host.rope.byte_to_char(offsets[0]));
+            host.layout("");
+            let laid = host.session.layout.as_ref().unwrap();
+            let at = offsets[1];
+            host.selection = Selection::point(host.rope.byte_to_char(at));
+            let next = host.live_leaf().map(|leaf| leaf.key(""));
+            let fresh = layout_with_starts(&doc, at, &offsets);
+            let reuse = laid.matches_frame(
+                host.key(),
+                laid.source,
+                next.as_ref(),
+                0,
+                0,
+                0,
+                &near,
+                520.0,
+            );
+            if block.starts_with("![]") {
+                assert!(reuse, "{doc:?}");
+            }
+            if reuse {
+                for i in 0..fresh.block_count() {
+                    assert_eq!(
+                        laid.block_range(i),
+                        fresh.block_range(i),
+                        "{doc:?} block {i}"
+                    );
+                }
+            }
+            assert_eq!(laid.caret_point(at), fresh.caret_point(at), "{doc:?}");
+            let (x, y, h) = laid.caret_point(at).unwrap();
+            assert_eq!(
+                laid.source_at(0.0, 0.0, PAD + x, y + h / 2.),
+                Some(at),
+                "{doc:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
     let doc = "甲\n\n\n\n\n\n乙";
     let mut host = Harness::new(doc);
@@ -431,6 +491,9 @@ fn navigating_a_blank_run_reuses_layout_and_keeps_raw_offsets_for_edits() {
         assert!(frame_matches(&host, ""));
         assert!(!frame_matches(&host, "ni"));
         let at = "甲".len() + k;
+        let fresh = layout_with_starts(doc, at, &host.paragraph_starts);
+        assert_eq!(laid.block_range(0), fresh.block_range(0));
+        assert_eq!(laid.block_range(1), fresh.block_range(1));
         let (x, y, h) = laid.caret_point(at).unwrap();
         assert_eq!(laid.source_at(0.0, 0.0, PAD + x, y + h / 2.0), Some(at));
     }
@@ -901,7 +964,25 @@ fn render_custom(
     hide_front_matter: bool,
     properties: Option<plinth_markdown::Block>,
     source_drawer: Option<DrawerSpec>,
+    previous: Option<Laid>,
+) -> Option<Laid> {
+    render_cached(
+        host,
+        hide_front_matter,
+        properties,
+        source_drawer,
+        previous,
+        None,
+    )
+}
+
+fn render_cached(
+    host: &mut Harness,
+    hide_front_matter: bool,
+    properties: Option<plinth_markdown::Block>,
+    source_drawer: Option<DrawerSpec>,
     mut previous: Option<Laid>,
+    reuse: Option<&Laid>,
 ) -> Option<Laid> {
     host.serial += 1;
     let mut key = host.key();
@@ -969,7 +1050,7 @@ fn render_custom(
             key,
             serial,
             live.as_ref(),
-            Vec::new(),
+            reuse.map_or_else(Vec::new, Laid::fresh),
             None,
             Some(near),
         );
@@ -1271,6 +1352,59 @@ fn patch_edited_shifts_block_widgets_without_full_rebuild() {
 }
 
 #[test]
+fn patch_edited_tells_a_leading_row_from_an_inter_block_separator() {
+    for eol in ["\n", "\r\n"] {
+        let old = format!("alpha{eol}{eol}");
+        for leading in [false, true] {
+            let new = if leading {
+                format!("{eol}bravo{eol}")
+            } else {
+                format!("bravo{eol}{eol}")
+            };
+            let tail = "# next";
+            let mut host = Harness::new(&format!("{old}{tail}"));
+            host.selection = Selection::point(1);
+            let initial = render_custom(&mut host, false, None, None, None).unwrap();
+            assert_eq!(initial.top(0), 0.0);
+            let slots = |h: &Harness| {
+                h.session
+                    .parsed
+                    .as_ref()
+                    .unwrap()
+                    .blank_rows
+                    .offsets()
+                    .len()
+            };
+            let count = slots(&host);
+            let at = new.find('b').unwrap() + 1;
+            host.apply(Transaction::new(
+                vec![Change {
+                    start: 0,
+                    removed: old.clone(),
+                    inserted: new.clone(),
+                }],
+                host.selection,
+                Selection::point(at),
+                EditKind::Typing,
+            ));
+            assert_eq!(slots(&host), count);
+            let patched = render_custom(&mut host, false, None, None, Some(initial));
+            let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+            if leading {
+                assert!(
+                    patched.is_none(),
+                    "the new blank row at byte zero needs its own slot"
+                );
+                assert!(fresh.top(0) > 0.0 && fresh.blank_point(0).is_some());
+            } else {
+                let patched = patched.expect("an ordinary text edit should stay local");
+                assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+            }
+        }
+    }
+}
+
+#[test]
 fn patch_edited_falls_back_when_block_margin_changes() {
     let doc = "First paragraph.\n\n#foo\n\nSecond paragraph.\n";
     let mut host = Harness::new(doc);
@@ -1294,6 +1428,67 @@ fn patch_edited_falls_back_when_block_margin_changes() {
         patched.is_none(),
         "Paragraph -> Heading margin change must fall back to Laid::build"
     );
+}
+
+#[test]
+fn a_heading_split_keeps_the_visible_copy_of_repeated_paragraphs() {
+    let tail = "\n\nrepeat".repeat(plinth_richtext::SHED_BLOCKS + 5);
+    let mut old = None;
+    for (head, shift, marker) in [
+        ("abc## title", 0, "中段"),
+        ("abc\n## title", 1, "乙段"),
+        ("abc## title", 0, "中段"),
+    ] {
+        let source = format!("{head}\n\nrepeat\n\n{marker}{tail}");
+        let mut host = Harness::new(&source);
+        host.selection = Selection::point(3 + shift);
+        let laid = render_cached(&mut host, false, None, None, None, old.as_ref()).unwrap();
+        let visible = laid.block_at(1 + shift).unwrap();
+        assert!(!visible.is_shed());
+        assert!(laid.block_at(laid.block_count() - 1).unwrap().is_shed());
+        if let Some(previous) = old.as_ref() {
+            // A far block has the same text but its drawing items have been shed.
+            assert!(std::ptr::eq(visible, previous.block_at(2 - shift).unwrap()));
+            host.memo = Memo::default();
+            let cold = render_custom(&mut host, false, None, None, None).unwrap();
+            for i in 0..laid.block_count() {
+                assert_eq!(laid.block_range(i), cold.block_range(i));
+                assert_eq!(laid.block_start(i), cold.block_start(i));
+            }
+            assert_laid_equivalent(&laid, &cold, source.len());
+        }
+        old = Some(laid);
+    }
+}
+
+#[test]
+fn patch_edited_rechecks_far_content_when_the_caret_does_not_move() {
+    let prefix = "body\n\n".repeat(plinth_richtext::SHED_BLOCKS + 2);
+    let mut host = Harness::new(&format!("{prefix}tail"));
+    host.selection = Selection::point(1);
+    let old = render_custom(&mut host, false, None, None, None).unwrap();
+    let last = old.block_count() - 1;
+    assert!(old.block_at(last).unwrap().is_shed());
+
+    // 只改远端文字。字符数、字节数、光标、块数与行号都不变。
+    host.apply(Transaction::new(
+        vec![Change {
+            start: prefix.len(),
+            removed: "tail".into(),
+            inserted: "done".into(),
+        }],
+        host.selection,
+        host.selection,
+        EditKind::Other,
+    ));
+    let patched = render_custom(&mut host, false, None, None, Some(old)).unwrap();
+    assert!(patched.block_at(last).unwrap().text().contains("done"));
+    assert!(patched.block_at(last).unwrap().is_shed());
+    host.memo = Memo::default();
+    let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+    assert_eq!(patched.full_text(), fresh.full_text());
+    assert_eq!(patched.tops(), fresh.tops());
+    assert_eq!(patched.caret_point(1), fresh.caret_point(1));
 }
 
 #[test]
@@ -1674,7 +1869,7 @@ fn table_cell_centers_survive_nesting_zoom_and_horizontal_scrolling() {
                         let table = parsed
                             .leaves
                             .iter()
-                            .find(|l| l.table)
+                            .find(|l| l.kind.is_table())
                             .expect("parsed table");
                         let focus = source.find("前 | ").unwrap() + "前 | ".len();
                         for (w, size) in [(232., 18.), (460., 15.), (860., 13.)] {

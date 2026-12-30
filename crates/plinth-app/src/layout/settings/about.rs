@@ -129,6 +129,7 @@ pub struct AboutLayout {
     pub footer_privacy: Rect,
     pub footer_contact: Rect,
     pub separators: Vec<Rect>,
+    pub privacy: Option<(Rect, super::SettingRow)>,
     pub friend_heading: Rect,
     pub friend_card: Rect,
     pub winc_row: Rect,
@@ -140,6 +141,7 @@ impl AboutLayout {
         body: Rect,
         scroll: f32,
         update_label: Option<&str>,
+        view: &super::SettingsView<'_>,
         measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
     ) -> Self {
         let drawn = super::super::drawn_scroll(scroll);
@@ -271,6 +273,15 @@ impl AboutLayout {
 
         let main_card = Rect::new(x, card_y, w, y - card_y);
 
+        let privacy = super::pages::is_desktop().then(|| {
+            y += 16.0;
+            let heading = Rect::new(x + SETTINGS_INSET, y, inner_w, SETTINGS_TITLE);
+            let row =
+                super::geometry::about_switch(Rect::new(x, heading.bottom(), w, 0.), view, measure);
+            y = row.row.bottom();
+            (heading, row)
+        });
+
         // 7. 友情链接（Winc）
         y += 16.0;
         let friend_heading = Rect::new(x + SETTINGS_INSET, y, inner_w, SETTINGS_TITLE);
@@ -296,6 +307,7 @@ impl AboutLayout {
             footer_privacy,
             footer_contact,
             separators,
+            privacy,
             friend_heading,
             friend_card,
             winc_row,
@@ -309,6 +321,11 @@ impl AboutLayout {
 
     #[cfg(test)]
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
+        if let Some((_, row)) = self.privacy
+            && row.control.contains(x, y)
+        {
+            return Some(SettingsPart::Switch(row.setting));
+        }
         if self.icon.contains(x, y) {
             return Some(SettingsPart::About(AboutAction::Logo));
         }

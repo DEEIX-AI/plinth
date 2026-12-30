@@ -5,6 +5,36 @@ use super::*;
 use crate::keymap::Action;
 
 #[test]
+fn regex_search_seed_matches_selected_text_literally() {
+    let path = sample_folder("regex-search-seed").join("sample.txt");
+    std::fs::write(&path, "[ab] a b").unwrap();
+    let mut app = app_with(&path, false);
+    let selected = plinth_core::Selection::new(0, 4);
+    app.editor.active_mut().unwrap().selection = selected;
+    app.bars.search.toggle_regex();
+    app.open_search(false);
+    assert_eq!(app.bars.find.input.text(), r"\[ab\]");
+    assert_eq!(app.bars.search.status().matches, 1);
+
+    app.bars.find.input.select_all();
+    app.edit_field(|field| field.insert("[ab]"));
+    assert_eq!(app.bars.search.status().matches, 4);
+
+    app.close_search();
+    app.bars.search.clear_query();
+    app.editor.active_mut().unwrap().selection = selected;
+    app.find_again(false);
+    assert_eq!(app.bars.search.status().query, r"\[ab\]");
+
+    app.editor.active_mut().unwrap().selection = selected;
+    app.open_global_search(false);
+    assert_eq!(app.panels.global.query.text(), "[ab]");
+    app.panels.global.regex = true;
+    app.open_global_search(true);
+    assert_eq!(app.panels.global.query.text(), r"\[ab\]");
+}
+
+#[test]
 fn grabbing_a_variable_height_search_thumb_keeps_the_visible_result_still() {
     use crate::layout::{Scrollbar, scrollbar_thumb};
     let mut app = blank_app(false);
@@ -518,6 +548,49 @@ fn attached_locked_open_buffer_is_not_edited_by_replace_all() {
         "changed\n"
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "p1needle\n");
+}
+
+#[test]
+fn copy_search_line_preserves_indent_and_rejects_a_refreshed_menu() {
+    use crate::app::input::context_menu::MenuCommand;
+    let dir = empty_folder("copy-result");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "first\r  needle here\nlast").unwrap();
+    let mut app = app_with(&dir, false);
+    app.focus_global_search(false, Some("needle".into()));
+    app.run_global_search();
+    finish_search(&mut app);
+    let row = app.result_row_rect(1);
+    app.context_click(row.x + 30.0, row.y + 8.0);
+    app.run_menu_command(MenuCommand::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("  needle here"));
+
+    app.context_click(row.x + 30.0, row.y + 8.0);
+    std::fs::write(&path, "needle moved").unwrap();
+    app.panels.global.engine.refresh_files([(path, None)]);
+    finish_search(&mut app);
+    assert!(app.overlays.context_menu.is_some());
+    app.run_menu_command(MenuCommand::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("  needle here"));
+}
+
+#[test]
+fn copy_search_line_keeps_the_clipboard_when_the_document_shrinks() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::workspace::global::ResultOpen;
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(plinth_editor::Command::Insert("first\nneedle".into()));
+    app.focus_global_search(false, Some("needle".into()));
+    app.run_global_search();
+    finish_search(&mut app);
+    let path = app.panels.global.engine.results[0].path.clone();
+    app.open_result(1, ResultOpen::FocusEditor);
+    app.run(plinth_editor::Command::SelectAll);
+    app.run(plinth_editor::Command::Insert("short".into()));
+    app.clipboard.copied = Some("previous".into());
+    app.run_search_result_command(MenuCommand::Copy, path, Some(0));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("previous"));
 }
 
 #[test]

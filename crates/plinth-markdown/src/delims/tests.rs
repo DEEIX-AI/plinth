@@ -78,6 +78,27 @@ fn unclosed_openers_only_search_their_paragraph() {
 }
 
 #[test]
+fn unfinished_math_does_not_steal_the_next_quote_or_heading() {
+    for gap in ["", "\n\n$$", "\n\n$$\n1\n$$"] {
+        let input = format!("{}{}", "$$\n> 引用\n# 标题", gap);
+        let doc = parse(&input);
+        assert!(
+            matches!(&doc.blocks[1], Block::Quote(..)),
+            "{input:?} {:?}",
+            doc.blocks
+        );
+        assert!(matches!(&doc.blocks[2], Block::Heading(1, ..)), "{input:?}");
+    }
+    let doc = parse("$$\n> 引用\n# 标题\n$$");
+    assert!(matches!(doc.blocks.as_slice(), [Block::Math(body, _)] if body == "> 引用\n# 标题"));
+    let mixed = "$$\n- 负号\n$$\n\n$$\n- 列表";
+    assert!(matches!(
+        parse(mixed).blocks.as_slice(),
+        [Block::Math(..), Block::Paragraph(_), Block::List(..)]
+    ));
+}
+
+#[test]
 fn lines_inside_display_math_stay_math() {
     let text =
         "before\n$$\na\n=\nb\n- c\n+ d\n* e\n_ f\n# g\n> h\n< i\n` j\n~ k\n1. l\n$$\nafter\n";

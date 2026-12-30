@@ -293,6 +293,9 @@ impl App {
         self.update_cursor_icon();
 
         self.update_active_drag(x, y);
+        if self.has_active_drag() {
+            self.discard_displaced_composition();
+        }
     }
 
     fn on_mouse_move_settings(&mut self, x: f32, y: f32, modality_flipped: bool) {

@@ -2,6 +2,8 @@ plinth-app docs/changelog/en.md
 plinth-app docs/changelog/zh-CN.md
 xtask crates/plinth-app/assets/icon.svg
 xtask crates/plinth-app/assets/plinth.ico
+plinth-app crates/plinth-preview/testdata/reading.md
+plinth-quicklook crates/plinth-preview/testdata/reading.md
 plinth-app crates/plinth-preview/testdata/red-8x8.jpg
 plinth-app crates/plinth-theme/themes/pastel.toml
 plinth-theme docs/schemas/theme-v1.schema.json
@@ -9,6 +11,8 @@ plinth-theme docs/schemas/style-overlay-v1.schema.json
 plinth-app crates/plinth-theme/testdata/plinth.ash/theme.toml
 plinth-app crates/plinth-theme/testdata/plinth.han/theme.toml
 plinth-config docs/schemas/config-v1.schema.json
+plinth-typeset docs/zh-CN/markdown-interactions.md
+plinth-app docs/zh-CN/markdown-editing-regressions.md
 plinth-config docs/schemas/plugin.schema.json
 plinth-plugin docs/schemas/icon-theme-v1.schema.json
 plinth-app crates/plinth-plugin/testdata

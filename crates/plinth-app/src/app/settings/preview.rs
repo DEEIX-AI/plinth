@@ -97,9 +97,9 @@ impl ClipboardSample {
         );
         match payload {
             Some(CopyPayload::Plain(text)) if copy => Some(text),
-            Some(CopyPayload::Formatted { html, .. }) if !copy => {
+            Some(CopyPayload::Formatted { html, plain }) if !copy => {
                 clipboard::prose_spot(&Rope::new(), Selection::point(0), None, false)
-                    .and_then(|spot| clipboard::plan_paste_html(&spot, &html, true, true))
+                    .and_then(|spot| clipboard::plan_paste_html(&spot, &html, &plain, true))
             }
             _ => None,
         }

@@ -26,10 +26,12 @@ const REFERENCE_LIMIT: usize = 1000;
 pub(super) struct Scope {
     pub profile: Arc<Profile>,
     id: DocumentId,
-    path: PathBuf,
+    pub path: PathBuf,
     root: Option<PathBuf>,
     revision: u64,
     excludes: Arc<[String]>,
+    pub origin_version: Option<u64>,
+    pub keep_local: bool,
 }
 
 impl Scope {
@@ -52,10 +54,12 @@ impl Scope {
             root: app.workspace_folder_of(path),
             revision: doc.revision,
             excludes: Arc::from(app.config.files_exclude.as_slice()),
+            origin_version: None,
+            keep_local: true,
         })
     }
 
-    fn boundary(&self) -> Option<&Path> {
+    pub(super) fn boundary(&self) -> Option<&Path> {
         self.root.as_deref().or_else(|| self.path.parent())
     }
 }
@@ -81,7 +85,10 @@ pub(super) struct Image {
     boundary: PathBuf,
     excludes: Arc<[String]>,
     stamp: Metadata,
+    pub occurrences_len: usize,
     occurrences: Vec<Token>,
+    pub ephemeral: bool,
+    pub referenced_elsewhere: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -252,10 +259,14 @@ impl Plan {
                     boundary: boundary.clone(),
                     excludes: scope.excludes.clone(),
                     stamp,
+                    occurrences_len: 0,
                     occurrences: Vec::new(),
+                    ephemeral: false,
+                    referenced_elsewhere: false,
                 });
                 index
             };
+            files[index].occurrences_len += 1;
             files[index].occurrences.push(Token {
                 raw: text[dest.source.clone()].to_owned(),
                 range: dest.source,
@@ -271,7 +282,12 @@ impl Plan {
         })
     }
 
-    pub(super) fn retain_inserted(&mut self, profile: &Profile, targets: &[PathBuf]) {
+    pub(super) fn retain_inserted(
+        &mut self,
+        profile: &Profile,
+        targets: &[PathBuf],
+        created_copies: &[PathBuf],
+    ) {
         if !profile.auto || self.scope.profile.as_ref() != profile || targets.len() > COUNT_LIMIT {
             self.files.clear();
             return;
@@ -280,7 +296,18 @@ impl Plan {
             .iter()
             .filter_map(|p| canonicalize(p).ok())
             .collect::<std::collections::HashSet<_>>();
+        let created = if self.scope.keep_local {
+            std::collections::HashSet::new()
+        } else {
+            created_copies
+                .iter()
+                .filter_map(|p| canonicalize(p).ok())
+                .collect()
+        };
         self.files.retain(|file| allowed.contains(&file.path));
+        for file in &mut self.files {
+            file.ephemeral = !self.scope.keep_local && created.contains(&file.path);
+        }
     }
 
     pub(super) fn size(&self) -> String {
@@ -297,7 +324,9 @@ impl Plan {
         if app.upload_port() != Some(self.port) {
             return Err(Failure::Cancelled);
         }
-        let now = Scope::capture(app).ok_or(Failure::Source)?;
+        let mut now = Scope::capture(app).ok_or(Failure::Source)?;
+        now.origin_version = self.scope.origin_version;
+        now.keep_local = self.scope.keep_local;
         if self.scope.id != now.id
             || self.scope.path != now.path
             || self.scope.root != now.root
@@ -379,9 +408,24 @@ impl Image {
         !self.occurrences.is_empty()
     }
 
-    fn matches_file(&self) -> bool {
+    pub(super) fn matches_file(&self) -> bool {
         fs::symlink_metadata(&self.path).ok() == Some(self.stamp)
             && resolve(&self.path, &self.boundary).as_ref() == Some(&self.path)
+    }
+
+    pub(super) fn allowed_to_remove(&self) -> bool {
+        let mut allowed = allowed_source(&self.boundary, &self.excludes);
+        self.matches_file()
+            && allowed(&self.path)
+            && self.occurrences.iter().any(|t| {
+                t.original == self.path
+                    || (allowed(&t.original)
+                        && resolve(&t.original, &self.boundary).as_ref() == Some(&self.path))
+            })
+    }
+
+    pub(super) fn occurrence_count(&self) -> usize {
+        self.occurrences.len()
     }
 
     pub(super) fn read(&self) -> Result<(Vec<u8>, &'static str), Failure> {
@@ -444,6 +488,148 @@ impl Image {
     }
 }
 
+pub(super) fn text_references_any(
+    text: &str,
+    document: Option<&Path>,
+    boundary: &Path,
+    targets: &std::collections::HashSet<PathBuf>,
+) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    let names: std::collections::HashSet<String> = targets
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    for dest in rewrite_targets(text, RewriteScope::Fragment) {
+        if dest.syntax == DestinationSyntax::Wiki {
+            let candidate = dest.target.split('#').next().unwrap_or_default().trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            if let Some(doc) = document
+                && let Some(resolved) =
+                    local_target(Some(doc), candidate).and_then(|p| canonicalize(&p).ok())
+                && targets.contains(&resolved)
+            {
+                return true;
+            }
+            let by_root = canonicalize(boundary.join(candidate)).ok();
+            if by_root.is_some_and(|p| targets.contains(&p)) {
+                return true;
+            }
+            let file_part = Path::new(candidate)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| candidate.to_owned());
+            if names.contains(&file_part) {
+                return true;
+            }
+            continue;
+        }
+        if let Some(resolved) = local_target(document, &dest.target)
+            && let Ok(canon) = canonicalize(&resolved)
+            && targets.contains(&canon)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn mark_referenced_in_closed_notes(
+    plan: &mut Plan,
+    results: &[Result<String, Failure>],
+) {
+    if plan.scope.keep_local {
+        return;
+    }
+    let candidates: std::collections::HashSet<PathBuf> = plan
+        .files
+        .iter()
+        .zip(results)
+        .filter(|(file, res)| file.ephemeral && res.is_ok())
+        .map(|(file, _)| file.path.clone())
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let Some(boundary) = plan.scope.boundary().and_then(|b| canonicalize(b).ok()) else {
+        for file in &mut plan.files {
+            file.referenced_elsewhere = true;
+        }
+        return;
+    };
+    let active_canon = canonicalize(&plan.scope.path).ok();
+    let mut report = crate::app::workspace::scan::ScanReport::default();
+    let notes = crate::app::workspace::scan::visible_note_paths(&boundary, &mut report);
+    if !report.complete() {
+        for file in &mut plan.files {
+            if candidates.contains(&file.path) {
+                file.referenced_elsewhere = true;
+            }
+        }
+        return;
+    }
+    for note_path in notes {
+        if active_canon
+            .as_ref()
+            .is_some_and(|active| canonicalize(&note_path).ok().as_ref() == Some(active))
+        {
+            continue;
+        }
+        let Ok(loaded) = crate::app::workspace::note_io::read_complete_note(&note_path) else {
+            // Fail closed: an unreadable note might reference the file.
+            for file in &mut plan.files {
+                if candidates.contains(&file.path) {
+                    file.referenced_elsewhere = true;
+                }
+            }
+            return;
+        };
+        let note_canon = canonicalize(&note_path).unwrap_or(note_path);
+        for dest in rewrite_targets(&loaded.text, RewriteScope::Fragment) {
+            if dest.syntax == DestinationSyntax::Wiki {
+                let candidate = dest.target.split('#').next().unwrap_or_default().trim();
+                if candidate.is_empty() {
+                    continue;
+                }
+                let file_part = Path::new(candidate)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| candidate.to_owned());
+                for file in &mut plan.files {
+                    if !candidates.contains(&file.path) {
+                        continue;
+                    }
+                    let matched_name = file
+                        .path
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy() == file_part);
+                    let matched_path = local_target(Some(&note_canon), candidate)
+                        .and_then(|p| canonicalize(&p).ok())
+                        .is_some_and(|p| p == file.path)
+                        || canonicalize(boundary.join(candidate))
+                            .ok()
+                            .is_some_and(|p| p == file.path);
+                    if matched_name || matched_path {
+                        file.referenced_elsewhere = true;
+                    }
+                }
+            } else if let Some(resolved) = local_target(Some(&note_canon), &dest.target)
+                && let Ok(canon) = canonicalize(&resolved)
+                && candidates.contains(&canon)
+            {
+                for file in &mut plan.files {
+                    if file.path == canon {
+                        file.referenced_elsewhere = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn commit(doc: &mut Document, mut changes: Vec<Change>) {
     if changes.is_empty() {
         return;
@@ -458,4 +644,32 @@ pub(super) fn commit(doc: &mut Document, mut changes: Vec<Change>) {
         .map(|&s| shift_selection(s, &tx.changes))
         .collect();
     doc.apply(tx);
+}
+
+/// Amend `origin_version` with `changes` so Undo never reverts to a deleted
+/// local attachment copy. Falls back to `commit` and returns `false` when the
+/// origin transaction cannot be amended safely.
+pub(super) fn commit_amending(
+    doc: &mut Document,
+    mut changes: Vec<Change>,
+    origin_version: u64,
+) -> bool {
+    if changes.is_empty() {
+        return false;
+    }
+    changes.sort_unstable_by_key(|c| std::cmp::Reverse(c.start));
+    let after = shift_selection(doc.selection, &changes);
+    let mut tx = Transaction::new(changes, doc.selection, after, EditKind::Other);
+    tx.extra_before = doc.extra_selections().to_vec();
+    tx.extra_after = tx
+        .extra_before
+        .iter()
+        .map(|&s| shift_selection(s, &tx.changes))
+        .collect();
+    if doc.amend_since(origin_version, tx.clone()) {
+        true
+    } else {
+        doc.apply(tx);
+        false
+    }
 }

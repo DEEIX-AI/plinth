@@ -409,3 +409,373 @@ fn navigation_window_clears_position_bound_state_but_keeps_table_edits() {
         assert!(!live.is_table_edit(1, 2));
     }
 }
+
+#[test]
+fn keyboard_selection_does_not_impersonate_a_painted_pointer_target() {
+    let mut state: LiveState<u64> = LiveState::default();
+    state.set_layout_caret(1, 3, 7);
+    state.begin_key_selection(1, 3, Some(ByteOffset(12)));
+    assert_eq!(state.layout_caret_for(1, 3), Some(12));
+    assert_eq!(state.layout_caret_for(1, 4), None);
+    assert_eq!(state.layout_caret_for(2, 3), None);
+    state.begin_reveal_gesture(1, 3);
+    assert_eq!(state.layout_caret_for(1, 3), Some(7));
+    state.set_layout_caret(1, 3, 23);
+    assert_eq!(state.layout_caret_for(1, 3), Some(7));
+    state.end_reveal_gesture();
+    assert_eq!(state.layout_caret_for(1, 3), Some(23));
+    state.begin_key_selection(1, 3, None);
+    assert_eq!(state.layout_caret_for(1, 3), None);
+    state.reset_doc();
+    assert_eq!(state.layout_caret_for(1, 3), None);
+}
+
+#[test]
+fn composition_protects_the_old_selection_while_a_new_drag_reads_the_latest_frame() {
+    let mut state: LiveState<u64> = LiveState::default();
+    let selected = Selection::new(9, 4);
+    state.set_layout_caret(1, 3, 7);
+    state.remember_gesture_selection(1, 3, selected, 2..11);
+    state.preserve_selection_reveal(1, 3);
+    state.set_layout_caret(1, 3, 5);
+    state.preserve_selection_reveal(1, 3);
+    assert_eq!(state.layout_caret_for(1, 3), Some(7));
+    assert_eq!(state.gesture_selection_for(1, 3, selected), Some(2..11));
+    state.begin_reveal_gesture(1, 3);
+    assert_eq!(state.gesture_selection_for(1, 3, selected), None);
+    assert_eq!(state.layout_caret_for(1, 3), Some(5));
+
+    // 起选时没有可见标记，后来画出的候选也不能反过来改变这一判断。
+    state.begin_key_selection(1, 3, None);
+    state.preserve_selection_reveal(1, 3);
+    state.set_layout_caret(1, 3, 11);
+    assert_eq!(state.layout_caret_for(1, 3), None);
+    state.begin_reveal_gesture(1, 3);
+    assert_eq!(state.layout_caret_for(1, 3), Some(11));
+}
+
+#[test]
+fn a_reflow_anchor_belongs_to_the_same_visible_caret() {
+    let mut state: LiveState<u64> = LiveState::default();
+    state.advance_followed(Some((7, 42, 9)));
+    for reparsed in [false, true] {
+        assert!(state.allow_caret_anchor(42, true, reparsed, Some((7, 9))));
+        // 同一版原文中，方向键可让原来未编辑的块展开并改变前面若干行的高度。
+        // 不能把新落点在旧画面上的位置当成之前的光标。
+        assert!(!state.allow_caret_anchor(43, true, reparsed, Some((7, 9))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, Some((7, 10))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, Some((8, 9))));
+        assert!(!state.allow_caret_anchor(42, true, reparsed, None));
+    }
+}
+
+// 上一帧是粗体，当前一颗星仍能闭合内侧的斜体。新围栏或不配对的字符则不能跳。
+#[test]
+fn paired_exit_needs_the_current_prose_and_a_complete_delimiter() {
+    let tree = markdown::parse("前文\n\n**茶**\n\n后文");
+    for (doc, right, by) in [
+        ("前文\n\n**茶**\n\n后记", true, Some(2)),
+        ("前文\n\n**茶**\n\n后记", false, Some(-2)),
+        ("前文\n\n**茶* \n\n后记", true, Some(1)),
+        ("前文\n\n**茶~~\n\n后记", true, None),
+        ("```md\n**茶**\n```", true, None),
+        ("```md\n**茶**\n```", false, None),
+    ] {
+        let rope = ropey::Rope::from_str(doc);
+        let source = SourceBridge::new(&rope, &tree, 2, Some(1));
+        let start = rope.byte_to_char(doc.find('茶').unwrap());
+        let head = start + usize::from(right);
+        let target = inline_exit(&source, head, right);
+        assert_eq!(
+            target,
+            by.map(|delta| head.checked_add_signed(delta).unwrap()),
+            "{doc} {right}"
+        );
+    }
+}
+
+#[test]
+fn long_prose_keeps_nearby_link_and_mark_boundaries() {
+    let long = "字".repeat(crate::mapping::COMMAND_PARSE_BYTES / 3 + 1);
+    for (left, right) in [
+        ("**", "**"),
+        ("~~", "~~"),
+        ("==", "=="),
+        ("[", "](a(b)c)"),
+        ("[", "][x]"),
+        ("[", "][]"),
+    ] {
+        for (prefix, suffix) in [
+            (format!("{long} "), " 后".to_owned()),
+            ("前 ".to_owned(), format!(" {long}")),
+            ("> 1. 前 ".to_owned(), format!(" 后\r\n>    {long}")),
+            (format!("- {long} "), String::new()),
+        ] {
+            let text = format!("{prefix}{left}茶{right}{suffix}\n\n[x]: /tea\n\n[茶]: /tea");
+            let rope = ropey::Rope::from_str(&text);
+            let parsed = markdown::parse(&text);
+            let bridge = SourceBridge::current(&rope, &parsed);
+            let head = prefix.chars().count() + left.len() + 1;
+            assert_eq!(
+                inline_exit(&bridge, head, true),
+                Some(head + right.len()),
+                "右侧 {left}茶{right}, 前缀 {}，后缀 {}",
+                prefix.len(),
+                suffix.len()
+            );
+            if left.len() > 1 {
+                assert_eq!(
+                    inline_exit(&bridge, head - 1, false),
+                    Some(prefix.chars().count())
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_long_pending_paragraph_only_lends_a_verified_inline_boundary() {
+    let prefix = format!("{} ", "上文".repeat(4_000));
+    let source = format!("{prefix}[茶][x] 后\n\n[x]: /hot");
+    let parsed = markdown::parse(&source);
+    let insert = prefix.len() + "[茶".len();
+    for (extra, allowed) in [
+        ("中7", true),
+        ("，", true),
+        ("🧋", true),
+        ("e\u{301}", true),
+        (" 新版", true),
+        ("**新**", true),
+        ("[", false),
+        ("\n\n```\n", false),
+        ("\\", false),
+    ] {
+        let mut next = source.clone();
+        next.insert_str(insert, extra);
+        let rope = ropey::Rope::from_str(&next);
+        let head = rope.byte_to_char(insert + extra.len());
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            insert,
+            0,
+            extra.len(),
+        )]);
+        assert_eq!(
+            bridge.reference_exit(head),
+            allowed.then_some(head + 4),
+            "{extra:?}"
+        );
+        assert_eq!(
+            SourceBridge::new(&rope, &parsed, 2, None).reference_exit(head),
+            None
+        );
+    }
+    let renamed = source.replace("[x]:", "[y]:");
+    let rope = ropey::Rope::from_str(&renamed);
+    let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+        source.find("[x]:").unwrap() + 1,
+        1,
+        1,
+    )]);
+    assert_eq!(bridge.reference_exit(rope.byte_to_char(insert)), None);
+}
+
+#[test]
+fn the_neighbor_of_a_long_emphasis_still_decides_if_it_closes() {
+    let prefix = "a".repeat(crate::mapping::COMMAND_PARSE_BYTES);
+    for (mark, next, allowed) in [(',', "x", false), (',', " x", true), ('，', "字", true)] {
+        let old = format!("{prefix} **茶**{next}");
+        let parsed = markdown::parse(&old);
+        let at = prefix.len() + " **茶".len();
+        let mut text = old;
+        text.insert(at, mark);
+        let rope = ropey::Rope::from_str(&text);
+        let head = rope.byte_to_char(at + mark.len_utf8());
+        let pending = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            at,
+            0,
+            mark.len_utf8(),
+        )]);
+        let current = markdown::parse(&text);
+        for bridge in [pending, SourceBridge::current(&rope, &current)] {
+            assert_eq!(
+                inline_exit(&bridge, head, true),
+                allowed.then_some(head + 2),
+                "{mark:?} {next:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_single_keystroke_near_the_inline_budget_keeps_the_same_exit() {
+    for eol in ["\n", "\r\n"] {
+        for gap in 0..=6 {
+            let prefix =
+                "a".repeat(crate::mapping::COMMAND_PARSE_BYTES - gap - " [茶][x] 后".len());
+            let source = format!("{prefix} [茶][x] 后{eol}{eol}[x]: /tea");
+            let parsed = markdown::parse(&source);
+            let bytes = source.find("][").unwrap();
+            let next = source.replacen("茶", "茶7", 1);
+            let rope = ropey::Rope::from_str(&next);
+            let head = rope.byte_to_char(bytes + 1);
+            let pending = SourceBridge::new(&rope, &parsed, 2, Some(1))
+                .with_byte_changes(vec![(bytes, 0, 1)]);
+            let current = markdown::parse(&next);
+            for bridge in [pending, SourceBridge::current(&rope, &current)] {
+                assert_eq!(bridge.reference_exit(head), Some(head + 4), "{eol:?} {gap}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_pending_link_cannot_cross_a_code_span_or_a_new_table() {
+    let pad = "字".repeat(5500);
+    for (pre, typed, tail, allowed) in [
+        ("前 ` ", "`", "", false),
+        ("前 ` ", "`新`", "", false),
+        ("前 ", "`", " `", false),
+        ("前 ", "`新`", "", true),
+        ("前 ", "a|b", "", true),
+        ("前 ", "a|b", "\n前后 a-b", true),
+        ("前 ", "a|b", "\n---|---", false),
+        ("前 ", "[x]", "", false),
+        ("前 ", "[b]", "", true),
+        ("前 ", "\\[", "", true),
+    ] {
+        let prefix = format!("{pad} {pre}");
+        let initial = format!("{prefix}[茶][x] 后{tail}\n\n[x]: /tea");
+        let parsed = markdown::parse(&initial);
+        let at = prefix.len() + "[茶".len();
+        let mut next = initial;
+        next.insert_str(at, typed);
+        let rope = ropey::Rope::from_str(&next);
+        let head = rope.byte_to_char(at + typed.len());
+        let pending = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            at,
+            0,
+            typed.len(),
+        )]);
+        let current = markdown::parse(&next);
+        for bridge in [SourceBridge::current(&rope, &current), pending] {
+            assert_eq!(
+                bridge.reference_exit(head),
+                allowed.then_some(head + 4),
+                "{pre:?} {typed:?} {tail:?} fresh={}",
+                bridge.is_fresh()
+            );
+        }
+    }
+}
+
+#[test]
+fn editing_after_a_nested_mark_in_a_long_link_stays_in_the_label() {
+    let prefix = "字".repeat(5500);
+    for text in ["**茶**", "茶 <b>单</b>", "`茶`", "茶~~单~~"] {
+        let initial = format!("{prefix} [{text}][x] 后\n\n[x]: /tea");
+        let parsed = markdown::parse(&initial);
+        let at = initial.find("][").unwrap();
+        let mut next = initial;
+        next.insert(at, '行');
+        let rope = ropey::Rope::from_str(&next);
+        let head = rope.byte_to_char(at + "行".len());
+        let pending = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![(
+            at,
+            0,
+            "行".len(),
+        )]);
+        let current = markdown::parse(&next);
+        for bridge in [SourceBridge::current(&rope, &current), pending] {
+            assert_eq!(
+                bridge.reference_exit(head),
+                Some(head + 4),
+                "{text}, fresh={}",
+                bridge.is_fresh()
+            );
+        }
+    }
+}
+
+#[test]
+fn editing_next_to_a_long_inline_span_keeps_the_current_syntax() {
+    let pad = "字".repeat(5_500);
+    for (left, right) in [
+        (format!("{pad} 前"), "后".to_owned()),
+        ("前".to_owned(), format!("后{pad}")),
+    ] {
+        for (mark, opening, closing) in [
+            ("[茶][x]", "[茶", "][x]"),
+            ("[茶](drink)", "[茶", "](drink)"),
+            ("**茶**", "**茶", "**"),
+            ("~~茶~~", "~~茶", "~~"),
+        ] {
+            for eol in ["\n", "\r\n"] {
+                let doc = |label: &str| format!("{left}{label}{right}{eol}{eol}[x]: /tea");
+                let previous = format!("甲{mark}");
+                for (old, change) in [
+                    (
+                        mark,
+                        vec![(left.len() + mark.len(), 0, "新"), (left.len(), 0, "🧋")],
+                    ),
+                    ("", vec![(left.len(), 0, mark)]),
+                    (previous.as_str(), vec![(left.len(), "甲".len(), "")]),
+                ] {
+                    let mut source = doc(old);
+                    let parsed = markdown::parse(&source);
+                    let mut edits = Vec::new();
+                    for (byte, remove, extra) in change {
+                        source.replace_range(byte..byte + remove, extra);
+                        edits.push((byte, remove, extra.len()));
+                    }
+                    let rope = ropey::Rope::from_str(&source);
+                    let byte = source.find(opening).unwrap() + opening.len();
+                    let head = rope.byte_to_char(byte);
+                    let pending =
+                        SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(edits);
+                    let now = markdown::parse(&source);
+                    for bridge in [pending, SourceBridge::current(&rope, &now)] {
+                        assert_eq!(
+                            inline_exit(&bridge, head, true),
+                            Some(head + closing.len()),
+                            "{old:?} {mark} {eol:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn neighboring_edits_cannot_reuse_a_definition_or_escape_a_protected_block() {
+    let pad = "字".repeat(5_500);
+    for (before, insertion, suffix, expected) in [
+        (" ", "新", "", true),
+        (" ", "\\", "", false),
+        (" `", "新", " `", false),
+        (" ", "`", " `", false),
+        (" ", " | ", "\n---|---", false),
+        (" ", "\n\n```\n", "", false),
+        (" ", "\r\n\r\n    ", "", false),
+    ] {
+        let prefix = format!("{pad}{before}");
+        let mut source = format!("{prefix}[茶][x] 后{suffix}\n\n[x]: /tea");
+        let parsed = markdown::parse(&source);
+        source.insert_str(prefix.len(), insertion);
+        let rope = ropey::Rope::from_str(&source);
+        let head = rope.byte_to_char(source.find("][").unwrap());
+        let change = (prefix.len(), 0, insertion.len());
+        let bridge = SourceBridge::new(&rope, &parsed, 2, Some(1)).with_byte_changes(vec![change]);
+        assert_eq!(
+            bridge.reference_exit(head),
+            expected.then_some(head + 4),
+            "{insertion:?}"
+        );
+
+        let edit_definition = source.rfind("[x]:").unwrap() + 1;
+        let renamed = ropey::Rope::from_str(&source.replace("[x]:", "[y]:"));
+        let edits = vec![change, (edit_definition, 1, 1)];
+        let bridge = SourceBridge::new(&renamed, &parsed, 3, Some(1)).with_byte_changes(edits);
+        assert_eq!(bridge.reference_exit(head), None);
+    }
+}

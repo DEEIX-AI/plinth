@@ -52,7 +52,7 @@ softbuffer = { version = "0.4", optional = true }
 
 # Windows：呈现后调用 `GdiFlush`，等窗口缓冲复制到窗口；字体查找与枚举使用 DirectWrite。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, features = [
+windows = { version = "0.101", default-features = false, features = [
     "std",
     "Win32_Foundation",
     "Win32_Graphics_DirectWrite",

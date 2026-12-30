@@ -17,11 +17,6 @@ pub(super) fn line_end(app: &mut App, extend: bool) {
     app.pointer.modifiers = ModifiersState::empty();
 }
 
-fn setup(app: &mut App) {
-    app.window.focused = true;
-    app.config.ui_animations = Some(false);
-}
-
 #[test]
 fn newly_opened_trailing_space_precedes_typed_bold_and_pasted_code() {
     let star = Character("*", KeyCode::Digit8);
@@ -48,7 +43,7 @@ fn newly_opened_trailing_space_precedes_typed_bold_and_pasted_code() {
             "9 `17`2",
         ),
     ] {
-        let (mut app, dir) = live_editing_doc("md-open-end", "9 ", "", setup);
+        let (mut app, dir) = open_case("md-open-end", "9 ", "", focused_editor);
         line_end(&mut app, false);
         assert_eq!(with_caret(&app), "9 |");
         for key in keys {
@@ -59,17 +54,16 @@ fn newly_opened_trailing_space_precedes_typed_bold_and_pasted_code() {
         app.save_active();
         app.wait_for_saves();
         assert_eq!(
-            std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
+            std::fs::read_to_string(dir.file("LIVE.md")).unwrap(),
             expected
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn keyboard_end_includes_horizontal_whitespace_only_on_the_current_line() {
     let mut errors = vec![];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for row in [
             "前文   ",
             "前文\t",
@@ -89,13 +83,12 @@ fn keyboard_end_includes_horizontal_whitespace_only_on_the_current_line() {
             } else {
                 ""
             };
-            let (mut app, dir) = live_editing_doc("md-end-row", &src, anchor, setup);
+            let (mut app, _dir) = open_case("md-end-row", &src, anchor, focused_editor);
             line_end(&mut app, true);
-            let sel = app.editor.active().unwrap().selection;
+            let sel = app.replay_doc().selection;
             if sel.head != row.chars().count() || sel.anchor != anchor.chars().count() {
                 errors.push(format!("{eol:?} {row:?} {sel:?}, {:?}", frame(&app, 0)));
             }
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
     assert!(errors.is_empty(), "{errors:#?}");
@@ -105,7 +98,7 @@ fn keyboard_end_includes_horizontal_whitespace_only_on_the_current_line() {
 fn click_at_right_edge_of_inactive_row_reaches_its_trailing_space() {
     for row in ["9  ", "前文   ", "文 **强调** ", "文 `代码` ", "- 列表项  "] {
         let src = format!("{row}\n\n末行");
-        let (mut app, dir) = live_editing_doc("md-end-click", &src, "末行", setup);
+        let (mut app, _dir) = open_case("md-end-click", &src, "末行", focused_editor);
         let layout = app.preview.markdown.session.layout.as_ref().unwrap();
         let (_, y, h) = layout.caret_point(row.trim_end().len()).unwrap();
         let point = (
@@ -117,13 +110,12 @@ fn click_at_right_edge_of_inactive_row_reaches_its_trailing_space() {
         assert_eq!(with_caret(&app), format!("{row}|\n\n末行"));
         Type("7").apply(&mut app);
         assert_eq!(doc_text(&app), format!("{row}7\n\n末行"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn active_spaces_keep_distinct_click_positions_before_moving_to_the_end() {
-    let (mut app, dir) = live_editing_doc("md-end-stops", "9   ", "", setup);
+    let (mut app, _dir) = open_case("md-end-stops", "9   ", "", focused_editor);
     let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let mut prev = 0.;
     for at in 1..=4 {
@@ -138,14 +130,13 @@ fn active_spaces_keep_distinct_click_positions_before_moving_to_the_end() {
     );
     click(&mut app, point);
     assert_eq!(with_caret(&app), "9 |  ");
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn end_on_a_wrapped_row_stays_at_the_visual_boundary() {
     let text = "Writing a note in Plinth should keep each word near its neighbours. ".repeat(4);
-    let (mut app, dir) = live_editing_doc("md-end-wrap", &text, "Writing", |app| {
-        setup(app);
+    let (mut app, _dir) = open_case("md-end-wrap", &text, "Writing", |app| {
+        focused_editor(app);
         app.config.markdown_content_width = Some(420);
     });
     let layout = app.preview.markdown.session.layout.as_ref().unwrap();
@@ -155,5 +146,4 @@ fn end_on_a_wrapped_row_stays_at_the_visual_boundary() {
     assert_eq!(app.live_caret_source(), Some(at));
     Type("7").apply(&mut app);
     assert_eq!(doc_text(&app), format!("{}7{}", &text[..at], &text[at..]));
-    std::fs::remove_dir_all(dir).unwrap();
 }

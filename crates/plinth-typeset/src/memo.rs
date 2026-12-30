@@ -85,8 +85,13 @@ impl Memo {
     /// `live` 是当前排版使用的条目（各顶层块的 [`Memo::take_touched`]），多出的都是修改前的旧结果。
     /// 旧结果累积到上限才清理，每次输入无需逐条检查。
     pub fn sweep<'a>(&mut self, live: impl Iterator<Item = &'a [u64]> + Clone) {
+        let len = self.len();
+        // 即使没有块使用缓存，也未超过清理上限，无需遍历整篇文档。
+        if len <= SLACK {
+            return;
+        }
         let count: usize = live.clone().map(<[u64]>::len).sum();
-        if self.len() <= count * 2 + SLACK {
+        if len <= count * 2 + SLACK {
             return;
         }
         self.keep_only(live);
@@ -155,6 +160,8 @@ pub struct Piece {
     pub(super) items: Vec<Item>,
     text: String,
     chars: usize,
+    /// 组字标记和字形一起缓存。只在这段实际加入排版时才影响整块。
+    preedit: bool,
     /// 这段的高度（逻辑像素）。
     pub(crate) height: f32,
     /// 第一行的基线（逻辑像素，从这段的顶部算起）；没有文字时为 `None`。
@@ -201,13 +208,15 @@ impl Cx<'_, '_> {
     /// 单独排一段：`f` 往空的项表、空的块文字里排，坐标从 0 起。
     pub(crate) fn isolated(&mut self, f: impl FnOnce(&mut Self, &mut Vec<Item>) -> Flow) -> Piece {
         let text = std::mem::take(&mut self.text);
-        let chars = std::mem::replace(&mut self.chars, 0);
+        let chars = std::mem::take(&mut self.chars);
+        let preedit = std::mem::take(&mut self.preedit);
         let mut items = Vec::new();
         let flow = f(self, &mut items);
         Piece {
             items,
             text: std::mem::replace(&mut self.text, text),
             chars: std::mem::replace(&mut self.chars, chars),
+            preedit: std::mem::replace(&mut self.preedit, preedit),
             height: flow.height,
             first_baseline: flow.first_baseline,
             first_marker_baseline: flow.first_marker_baseline,
@@ -229,18 +238,14 @@ impl Cx<'_, '_> {
         let ds = i64::from(source) - i64::from(piece.source);
         out.extend(piece.items.iter().map(|item| {
             let mut item = item.moved(x, y, dc);
-            let shifted = |s: u32| u32::try_from(i64::from(s) + ds).unwrap_or(0);
-            match &mut item {
-                Item::Text {
-                    span: Some(span), ..
-                } if ds != 0 => span.source = span.source.map(shifted),
-                Item::Image { at: Some(at), .. } if ds != 0 => at.1 = shifted(at.1),
-                _ => {}
+            if ds != 0 {
+                item.shift_source(ds as isize);
             }
             item
         }));
         self.text.push_str(&piece.text);
         self.chars += piece.chars;
+        self.preedit |= piece.preedit;
     }
 
     /// 排一段行内文字：左上角在 `(x, y)`（逻辑像素），最宽 `width`（逻辑像素）。
@@ -332,6 +337,21 @@ mod tests {
     //! `memo` 的测试：旧条目的清理时机、使用中条目的保留、读取记录的排序与去重。
 
     use super::*;
+
+    #[test]
+    fn sweep_skips_live_blocks_up_to_slack() {
+        let mut memo = Memo::default();
+        for k in 0..SLACK as u64 {
+            memo.measures.insert(k, (0.0, 0.0));
+        }
+        let live = std::iter::once(&[][..]).inspect(|_| panic!("未超限时不应遍历排版块"));
+        memo.sweep(live);
+        assert_eq!(memo.len(), SLACK);
+
+        memo.measures.insert(SLACK as u64, (0.0, 0.0));
+        memo.sweep(std::iter::empty());
+        assert!(memo.is_empty());
+    }
 
     #[test]
     fn sweep_drops_entries_no_block_uses() {

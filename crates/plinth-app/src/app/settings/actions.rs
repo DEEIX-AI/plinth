@@ -290,12 +290,6 @@ impl App {
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,
             Setting::WordCountUnit => MenuTarget::WordCountUnit,
-            Setting::MarkdownFontSize => MenuTarget::MarkdownFontSize,
-            Setting::LineHeight => MenuTarget::LineHeight,
-            Setting::LetterSpacing => MenuTarget::LetterSpacing,
-            Setting::ContentWidth => MenuTarget::ContentWidth,
-            Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
-            Setting::FirstLineIndent => MenuTarget::FirstLineIndent,
             Setting::FileIconThemes => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
@@ -314,7 +308,11 @@ impl App {
             _ => return,
         };
         self.settings.selected = setting;
-        let (_, y) = menu_below(row.control);
+        let y = if Self::menu_is_popup_select(&target) {
+            row.control.y + row.control.h * 0.5
+        } else {
+            menu_below(row.control).1
+        };
         self.open_context_menu(target, (row.control.right(), y));
     }
 

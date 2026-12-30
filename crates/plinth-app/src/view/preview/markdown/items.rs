@@ -428,7 +428,7 @@ pub(super) fn table_range(
 ) -> Option<std::ops::Range<usize>> {
     let anchor = block_start + source as usize;
     plinth_richtext::leaf_at_or_before(md.session.parsed.as_deref()?, anchor)
-        .filter(|leaf| leaf.table && leaf.range.contains(&anchor))
+        .filter(|leaf| leaf.kind.is_table() && leaf.range.contains(&anchor))
         .map(|leaf| leaf.range.clone())
 }
 

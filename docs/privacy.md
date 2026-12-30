@@ -3,15 +3,21 @@
 [简体中文](zh-CN/privacy.md)
 
 Plinth opens your existing folders. Your notes remain ordinary Markdown files on disk. The app also
-keeps settings, recent files, recovery copies and crash logs locally. Plinth includes no built-in telemetry,
-usage analytics, or automatic crash reporting; diagnostic details are only shared when you choose to
-include them in a feedback report.
+keeps settings, recent files, recovery copies and crash logs locally. Plinth does not upload crash logs automatically.
+
+## Daily usage reports
+
+Desktop releases enable usage reports by default. Turn off **Help Improve Plinth** under **Settings → About → Privacy**. You can also set `"telemetry": {"enabled": false}` in user settings before launch, or start Plinth with `DO_NOT_TRACK=1` or `PLINTH_TELEMETRY=0`. Workspace settings cannot enable reports. Turning reports off cancels pending reports and removes the local identifier. Requests already in flight may complete. Turning reports back on creates a new identifier.
+
+After startup, Plinth sends at most one successful report per UTC day to `usage.plinthwrite.com`. If the app remains open overnight, a new day requires interaction. Failed requests may be retried. Reports contain a schema version, random installation ID, Plinth version and channel, OS, CPU architecture, installation type, interface language and startup time range. They exclude notes, paths, editing activity, input and account details.
+
+The service converts the random ID to a stable keyed tag to count active installations and repeat visits. It keeps tagged daily records for 35 days, then removes them in scheduled batches. Aggregate counts may be kept indefinitely. Turning off reports does not erase earlier submissions. Cloudflare processes connection information such as IP addresses and retains recovery copies for a limited time. The statistics database does not store IP addresses or raw installation IDs.
 
 ## When Plinth connects to the network
 
 - Installed builds with an update source check it for releases. Where silent installation is supported, Plinth downloads and verifies updates in the background for installation on quit. Select Update to restart Plinth sooner. System-wide Windows MSI installations require you to start the update. To prevent future automatic checks and downloads, turn off automatic checks in Settings or set `"update": {"autoCheck": false}` in your user configuration. Downloads already in progress and scheduled installations will continue.
 - Desktop image upload is off by default. **Settings → Images and Attachments → Image Upload** lets you choose an image host. Only user settings can authorize uploads. Opening a note never sends images. Each profile can optionally upload newly inserted local images on paste or drop without another prompt. Pasted text cannot trigger this.
-- Hosting providers receive image bytes, including embedded metadata. PicGo, PicList and trusted local commands receive temporary copies. Testing sends a generated image to the selected destination. Check the destination and permissions before sending. Uploading does not enable remote previews or fetch returned links. Original files remain local and undo only restores links.
+- Hosting providers receive image bytes, including embedded metadata. PicGo, PicList and trusted local commands receive temporary copies. Testing sends a generated image to the selected destination. Check the destination and permissions before sending. Uploading does not enable remote previews or fetch returned links. Original files remain local. Newly created paste or drop attachment copies remain local by default unless you turn off **Keep Local Copy** in Image Upload settings; when off, they are removed only after upload succeeds, the remote link is written, undo history is amended cleanly, and no other note references the copy.
 - Plinth saves profiles in the user configuration directory and secrets in the system credential store. A custom program runs with your permissions. Only use programs you trust. Uploads respect file exclusions and ignore rules. **Format → Image → Show Last Image Upload Result** reopens the most recent report in this window. The report stays in memory until replaced or closed.
 - Markdown previews leave remote images off by default. Select the placeholder to open **Load Remote Images** in Settings. Enabling it sends requests to image hosts across all notes. To opt in from your user configuration, set `"markdown": {"remoteImages": true}`.
 - **Settings → Appearance → Customize online** opens the theme builder on plinthwrite.com. The browser sends the interface language with the page request. It reads the current theme from the URL fragment after `#`, which stays out of that request. The builder can download fonts for the preview. Anyone with a full share link can read the theme.
@@ -25,7 +31,7 @@ location is `~/Library/Application Support/Plinth` on macOS, `%APPDATA%\Plinth` 
 
 ## Finder previews on macOS
 
-Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description, discarding other HTML.
+Finder can preview Markdown without starting Plinth. The sandboxed Quick Look extension reads the selected file (up to 2 MiB) without opening a workspace. WebKit requires the network client entitlement to start in the sandbox. The preview disables scripts and navigation and does not fetch network resources. It rebuilds standalone `<img>` tags from the image source and description. For simple HTML containers, it keeps readable text, line breaks and basic emphasis, stripping the original attributes. It renders supported formulas and diagrams locally.
 
 The preview supports embedded PNG, JPEG, GIF and WebP images. A relative path must stay within the note’s folder, without symlinks. Finder may grant access only to the note. When a local image is unavailable, the preview shows its description or filename. Open the note in Plinth to view the original. To share a self-contained copy, enable **Settings → Export → Inline HTML Assets** and export to HTML.
 

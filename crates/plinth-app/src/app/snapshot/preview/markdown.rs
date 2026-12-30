@@ -31,6 +31,60 @@ fn clicking_a_task_box_toggles_it() {
 }
 
 #[test]
+fn cross_file_heading_in_source_follows_the_buffer_once() {
+    for existing in [true, false] {
+        let dir = sample_folder("md-heading-source");
+        let from = dir.join("from.md");
+        let to = dir.join("target.md");
+        std::fs::write(&from, "[跳转](target.md#%E7%94%A8%E6%B3%95-1)\n").unwrap();
+        let before = format!("# 用法\n\n~~~\n## 用法\n~~~\n\n{}\n", "正文\n".repeat(80));
+        let target = format!("{before}## **用法**\n\n结尾\n");
+        let disk = if existing { before.as_str() } else { &target };
+        std::fs::write(&to, disk).unwrap();
+        let mut app = app_with(&from, false);
+        app.config.auto_save = Some(plinth_config::AutoSave::Off);
+        if existing {
+            // 已打开的源码标签，第二个同名标题只在未保存的缓冲区中。
+            app.open_path(&to);
+            app.set_preview_mode(PreviewMode::Source);
+            set_caret(&mut app, &before, true);
+            app.run(plinth_editor::Command::Insert(
+                target[before.len()..].into(),
+            ));
+            app.select(0, 0);
+            app.open_path(&from);
+        } else {
+            app.config.markdown_default_view = Some(plinth_config::MarkdownDefaultView::Source);
+            App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
+        }
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        let rect = app.hits.markdown_links[0].0;
+        command_click(&mut app, (rect.x + 2.0, rect.y + 2.0));
+        settle(&mut app);
+        let doc = app.editor.active().unwrap();
+        assert!(doc.path.as_ref().unwrap().ends_with("target.md"));
+        assert_eq!(doc.preview_mode(), PreviewMode::Source);
+        assert_eq!(doc_text(&app), target);
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), disk);
+        assert_eq!(
+            doc.selection,
+            plinth_core::Selection::point(before.chars().count())
+        );
+        assert!(doc.scroll_line > 0.0);
+        assert!(app.preview.markdown.pending_anchor.is_none());
+
+        // 自己挪到文首后切回预览，不应再消费上一次的标题跳转。
+        app.go_to(0, 0, 0);
+        app.switch_editor_mode(PreviewMode::Preview);
+        settle(&mut app);
+        assert!(app.preview.markdown.anchor_flash.is_none());
+        assert_eq!(app.editor.active().unwrap().selection.head, 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn links_to_headings_in_other_files_open_there() {
     let dir = sample_folder("md-other-file");
     let path = dir.join("README.md");
@@ -41,7 +95,8 @@ fn links_to_headings_in_other_files_open_there() {
     }
     guide.push_str("## 用法\n\n照着做。\n");
     std::fs::create_dir_all(dir.join("docs")).unwrap();
-    std::fs::write(dir.join("docs/guide.md"), guide).unwrap();
+    let target = dir.join("docs/guide.md");
+    std::fs::write(&target, &guide).unwrap();
     let mut app = app_with(&path, false);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
@@ -57,6 +112,24 @@ fn links_to_headings_in_other_files_open_there() {
     assert!(app.preview.markdown.pending_anchor.is_none());
     let max = app.preview.markdown.height - app.preview.markdown.area.h;
     assert_eq!(app.preview.markdown.scroll(), top.min(max));
+
+    // 已经在目标文档里滚动时，下一帧不能把阅读位置拉回标题。
+    app.open_markdown_file(&target, "guide.md#用法");
+    assert!(app.preview.markdown.pending_anchor.is_some());
+    app.scroll_markdown_to(80.0);
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 80.0);
+
+    // 刚从编辑中的段落跳到大纲时，也要等重新排版，适用同样的规则。
+    app.start_live_editing();
+    let line = guide.lines().position(|s| s == "## 用法").unwrap();
+    app.jump_to_markdown_heading(line, 0, 0);
+    assert!(app.preview.markdown.pending_source_jump.is_some());
+    app.scroll_markdown_to(160.0);
+    let selected = app.editor.active().unwrap().selection;
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 160.0);
+    assert_eq!(app.editor.active().unwrap().selection, selected);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -490,6 +563,105 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
     assert_eq!(app.layout.card, app.layout.window);
     assert_eq!(app.editor.active().unwrap().selection, selection);
     assert_eq!(doc_text(&app), sample);
+}
+
+#[test]
+fn successive_notches_keep_elapsed_motion_between_frames() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let first = |at| Clock::stopped(ms(125), ms(at));
+    let (mut app, dir) = live_doc("md-wheel-interval", &"一段正文\n\n".repeat(160));
+    let area = app.preview.markdown.area;
+    app.pointer.mouse = (area.x + area.w / 2., area.y + area.h / 2.);
+    assert!(app.preview.markdown.max_scroll() > 320.);
+    // 上一帧、第二格到达时间、第二格方向与距离、到达时与停止时的位移。
+    for (last_frame, arrival, delta, expected, end) in [
+        (0, 25, -100., 48.8, 200.),
+        (17, 25, -100., 48.8, 200.),
+        (25, 25, -100., 48.8, 200.),
+        (0, 25, 100., 48.8, 0.),
+        (0, 125, -100., 100., 200.),
+    ] {
+        app.preview.markdown.set_scroll(120.);
+        app.start_wheel_glide((0., -100.), first(last_frame));
+        app.advance_wheel_glide();
+        app.scroll.wheel.glide.as_mut().unwrap().clock = first(arrival);
+        app.start_wheel_glide((0., delta), Clock::stopped(ms(50), ms(0)));
+        app.advance_wheel_glide();
+        let offset = app.preview.markdown.scroll();
+        assert!(
+            (offset - 120. - expected).abs() < 0.01,
+            "last_frame={last_frame}, arrival={arrival}, scroll={offset}"
+        );
+        app.scroll.wheel.glide.as_mut().unwrap().clock = Clock::stopped(ms(50), ms(50));
+        app.advance_wheel_glide();
+        assert!((app.preview.markdown.scroll() - 120. - end).abs() < 0.01);
+        assert!(app.scroll.wheel.glide.is_none());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reversing_a_notch_only_carries_motion_that_fits_in_the_document() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let (mut app, dir) = live_doc("md-wheel-edge", &"一段正文\n\n".repeat(160));
+    let area = app.preview.markdown.area;
+    app.pointer.mouse = (area.x + area.w / 2., area.y + area.h / 2.);
+    let bottom = app.preview.markdown.max_scroll();
+    assert!(bottom > 320.);
+    // 向边界滚一格，25 ms 时反向一格。余下的动画不能滚出文档。
+    for (edge, sign) in [(0., 1.), (bottom, -1.)] {
+        for gap in [10., 0., 65., 120.] {
+            app.preview.markdown.set_scroll(edge + sign * gap);
+            app.start_wheel_glide((0., sign * 100.), Clock::stopped(ms(125), ms(25)));
+            app.start_wheel_glide((0., -sign * 100.), Clock::stopped(ms(50), ms(50)));
+            app.advance_wheel_glide();
+            let offset = (app.preview.markdown.scroll() - edge) * sign;
+            assert!(
+                (offset - gap.max(100.)).abs() < 0.01,
+                "edge={edge}, gap={gap}, offset={offset}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn wheel_motion_cannot_follow_another_markdown_tab() {
+    use std::time::Duration;
+    let ms = Duration::from_millis;
+    let content = "一段正文\n\n".repeat(160);
+    let (mut app, dir) = live_doc("md-wheel-owner", &content);
+    let other = dir.join("SECOND.md");
+    std::fs::write(&other, content).unwrap();
+    for (next, paint_first) in [(other, false), (dir.join("LIVE.md"), true)] {
+        let area = app.preview.markdown.area;
+        app.pointer.mouse = (area.x + area.w / 2., area.y + area.h / 2.);
+        app.start_wheel_glide((0., -100.), Clock::stopped(ms(125), ms(0)));
+        let first = app.editor.active().unwrap().id;
+        app.open_path(&next);
+        app.set_preview_mode(PreviewMode::Preview);
+        settle(&mut app);
+        assert_ne!(app.editor.active().unwrap().id, first);
+        assert!(app.preview.markdown.max_scroll() > 200.);
+        assert_eq!(app.preview.markdown.scroll(), 0.);
+        if let Some(glide) = &mut app.scroll.wheel.glide {
+            glide.clock = Clock::stopped(ms(125), ms(125));
+        }
+        if paint_first {
+            app.advance_wheel_glide();
+            assert_eq!(app.preview.markdown.scroll(), 0.);
+        }
+        app.start_wheel_glide((0., -30.), Clock::stopped(ms(50), ms(50)));
+        app.advance_wheel_glide();
+        assert!(
+            (app.preview.markdown.scroll() - 30.).abs() < 0.01,
+            "scroll={}",
+            app.preview.markdown.scroll()
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

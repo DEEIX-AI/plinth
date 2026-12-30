@@ -47,6 +47,12 @@ const INLINE_PARSE_BYTES: usize = 128 * 1024;
 // 超大文档仍先在界面线程尝试小窗口局部重解析，避免单字输入退回 source_delta 旧树平移。
 const LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES: usize = 16 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParseDemand {
+    Preview,
+    Command,
+}
+
 /// HTML is laid out as a read-only document using the existing Markdown blocks.
 /// Only relative image files contained in the document's directory are loaded.
 fn parse_html_preview(text: &str, path: Option<&Path>) -> Markdown {
@@ -111,6 +117,16 @@ impl MarkdownPreview {
             self.motion = None;
             self.diag_deco_key = None;
         }
+    }
+
+    // 待解析的改动可以合并，正在输入的标记只能属于最后一次替换。
+    // 纯导航不会改变这个位置。初次打开和多处同时替换沿用普通文档语义。
+    fn editing_end(&self, doc: &plinth_editor::Document) -> Option<usize> {
+        let previous = doc.revision.checked_sub(1)?;
+        if self.session.checked_revision? > previous {
+            return None;
+        }
+        doc.byte_edit_since(previous).map(|(_, new)| new.end)
     }
 
     /// 大段替换不能映射到旧树，否则预检结束前就可能把整段粘贴内容当成单个块排版。
@@ -479,12 +495,7 @@ impl App {
         let Some(rope) = doc.text().rope().cloned() else {
             return;
         };
-        let edit = md
-            .session
-            .checked_revision
-            .filter(|_| live)
-            .and_then(|previous| doc.byte_edit_since(previous))
-            .map(|(_, new)| new.end);
+        let edit = if live { md.editing_end(doc) } else { None };
         // 阅读标签的原文不在文档的文本中。
         let reading = match &doc.reading {
             Some(plinth_editor::Reading::Ready(text)) => Some(Arc::clone(text)),
@@ -574,6 +585,16 @@ impl App {
     /// 优先同步重解析受影响的小窗口。全文解析也受体积限制，超限交给 `advance_markdown` 调度。
     /// 同步提交新结构时，正在后台解析的旧版本作废。
     pub(crate) fn parse_markdown_inline(&mut self) -> bool {
+        self.parse_markdown_now(ParseDemand::Preview)
+    }
+
+    /// 命令需要当前结构才能决定光标落点或写入内容。已有后台任务时只借用一个
+    /// 小窗口，不等线程、不复制共享树；无法证明时保留原有的原文映射路径。
+    pub(in crate::app) fn prepare_markdown_command(&mut self) {
+        self.parse_markdown_now(ParseDemand::Command);
+    }
+
+    fn parse_markdown_now(&mut self, demand: ParseDemand) -> bool {
         if !self.markdown_live() {
             return false;
         }
@@ -590,14 +611,33 @@ impl App {
         if md.is_checked(doc) {
             return true;
         }
+        let delayed = md.pending.is_some() || md.cost.is_some_and(|cost| cost > INLINE_PARSE);
+        // 时序回放延迟的是预览队列。命令仍按实际慢解析时的窗口限制执行，
+        // 即使在本次编辑与下一次调度之间（如刚撤销）也不可读取旧几何。
         #[cfg(test)]
-        if md.background_only {
-            return false;
-        }
+        let delayed = if md.background_only {
+            if demand == ParseDemand::Preview {
+                return false;
+            }
+            true
+        } else {
+            delayed
+        };
+        let pending_command = demand == ParseDemand::Command && delayed;
         let Some(rope) = doc.text().rope() else {
             return false;
         };
         let bytes = rope.len_bytes();
+        if pending_command
+            && (rope.len_lines() > markdown_budget::MAX_LINES
+                || md.session.parsed.as_ref().is_none_or(|tree| {
+                    Arc::strong_count(tree) != 1
+                        || tree.blocks.len() > markdown_budget::MAX_BLOCKS
+                        || tree.leaves.len() > markdown_budget::MAX_LINES
+                }))
+        {
+            return false;
+        }
         let budget_edit = if markdown_budget::disk_bytes(bytes, doc.encoding) as u64
             > plinth_editor::LARGE_FILE
         {
@@ -608,22 +648,28 @@ impl App {
         } else {
             None
         };
-        let local_window_bytes = if bytes > INLINE_PARSE_BYTES {
+        let local_window_bytes = if pending_command || bytes > INLINE_PARSE_BYTES {
             LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
         } else {
             INLINE_PARSE_BYTES
         };
+        let active = md.editing_end(doc);
         let edit = md
             .session
             .checked_revision
             .and_then(|previous| doc.byte_edit_since(previous));
         let incremental_ok = crate::frame_log::time_parse(|| {
-            if let Some((old_edit, new_edit)) = edit.clone() {
-                let allow_clone = md
-                    .session
-                    .parsed
-                    .as_ref()
-                    .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
+            // 局部解析在改动右端识别临时语法。先写末尾再改前段时，
+            // 这个边界不再代表最后一次输入，改走同一预算内的整篇解析。
+            if let Some((old_edit, new_edit)) = edit
+                && active == Some(new_edit.end)
+            {
+                let allow_clone = !pending_command
+                    && md
+                        .session
+                        .parsed
+                        .as_ref()
+                        .is_some_and(|parsed| parsed.len <= INLINE_PARSE_BYTES);
                 md.session.reparse(
                     rope,
                     plinth_richtext::ByteOffset::range(old_edit),
@@ -666,15 +712,22 @@ impl App {
                     && bytes <= LARGE_DOC_LOCAL_REPARSE_WINDOW_BYTES
             }
         };
-        if bytes > INLINE_PARSE_BYTES || (!first_small && md.cost.is_none_or(|c| c > INLINE_PARSE))
-        {
+        // 跨块语法、多处改动都可能无法作单段增量替换。若整篇仍在命令的
+        // 小窗口内，用当前原文重建，避免下一次导航沿用旧行高或旧块归属。
+        let in_budget = if pending_command {
+            bytes <= local_window_bytes
+        } else {
+            bytes <= INLINE_PARSE_BYTES
+                && (first_small || md.cost.is_some_and(|c| c <= INLINE_PARSE))
+        };
+        if !in_budget {
             return false;
         }
         let started = web_time::Instant::now();
         let parsed = crate::frame_log::time_parse(|| {
             let text = rope.to_string();
-            match edit {
-                Some((_, new)) => markdown::parse_for_editing(&text, opts, new.end),
+            match active {
+                Some(at) => markdown::parse_for_editing(&text, opts, at),
                 None => markdown::parse_with_options(&text, opts),
             }
         });

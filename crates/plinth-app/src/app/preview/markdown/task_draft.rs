@@ -9,35 +9,59 @@ use plinth_richtext::EditPlan;
 use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
-#[derive(Clone, Copy)]
-pub(super) struct TaskDraft {
-    doc: DocumentId,
-    start: usize,
-    // 全角简写本身是普通文字，只有转成 Markdown 后的确认版本。
-    pending: Option<u64>,
-    confirmed: Option<u64>,
+/// One marker per exact history position. Never infer a hand-confirmed
+/// action from an identical line loaded from disk or a discarded branch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
+pub(super) enum TaskDraft {
+    Pending(usize),
+    Confirmed(usize),
+}
+
+impl TaskDraft {
+    pub(super) fn shifted(self, map: &plinth_richtext::ByteChangeMap) -> Option<Self> {
+        let at = |offset| {
+            map.map_suffix(plinth_richtext::ByteOffset(offset))
+                .map(|x| x.0)
+        };
+        Some(match self {
+            Self::Pending(start) => Self::Pending(at(start)?),
+            Self::Confirmed(start) => Self::Confirmed(at(start)?),
+        })
+    }
+
+    /// An explicit click on this checkbox ends its shorthand. Checking
+    /// a different task does not change what Backspace here will do.
+    pub(super) fn unchanged(self, doc: &plinth_editor::Document, previous: u64) -> bool {
+        let (Self::Pending(start) | Self::Confirmed(start)) = self;
+        doc.byte_changes_since(previous).is_some_and(|changes| {
+            changes
+                .iter()
+                .all(|&(at, _, _)| !(start..start + 3).contains(&at))
+        })
+    }
 }
 
 impl App {
-    pub(in crate::app) fn task_input_version(
-        &self,
-        command: &Command,
-    ) -> Option<(DocumentId, u64)> {
+    pub(super) fn may_edit_task(&self, command: &Command) -> bool {
         let (Command::Insert(text) | Command::Paste(text)) = command else {
-            return None;
+            return false;
         };
         if !text.ends_with([']', 'x', 'X', ' '])
             || text.contains(['\n', '\r'])
             || !self.markdown_live()
         {
-            return None;
+            return false;
         }
-        let doc = self.editor.active()?;
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
         if doc.has_cursors() {
-            return None;
+            return false;
         }
-        let version = doc.history.version();
-        let rope = doc.text().rope()?;
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
         // 手打右括号、在自动配对内填字，或给刚写完的括号补分隔空格。
         let before_close = rope.get_byte(rope.char_to_byte(doc.selection.head)) == Some(b']');
         let confirming = text == " "
@@ -45,7 +69,7 @@ impl App {
             && self
                 .pending_task()
                 .is_some_and(|marker| Some(*marker.end()) == self.live_caret_source());
-        (text.ends_with(']') || before_close || confirming).then_some((doc.id, version))
+        text.ends_with(']') || before_close || confirming
     }
 
     pub(in crate::app) fn record_task_input(&mut self, (id, previous): (DocumentId, u64)) {
@@ -70,33 +94,39 @@ impl App {
         let start = rope.line_to_byte(row) + list.marker_end();
         if list.body_start() != line.len()
             || !(start + 2..=start + task.len).contains(&at)
-            || self.live_fenced().is_some()
+            || !plinth_richtext::commands::item_path_at(rope, at, self.live_leaf_at(at).as_ref())
+                .is_ok_and(|path| {
+                    path.item.line == row && path.item.marker_byte == list.marker_start
+                })
         {
             return;
         }
-        let version = doc.history.version();
-        if task.len == 3 {
-            self.preview.markdown.task_draft = Some(TaskDraft {
-                doc: doc.id,
-                start,
-                pending: Some(version),
-                confirmed: None,
-            });
-        } else if let Some(draft) = self.preview.markdown.task_draft.as_mut()
-            && draft.doc == doc.id
-            && draft.start == start
-            && draft.pending == Some(previous)
-            && at == start + 4
-        {
-            draft.confirmed = Some(version);
-        }
+        let tasks = &mut self.preview.markdown.editing.tasks;
+        let draft = if task.len == 3 {
+            TaskDraft::Pending(start)
+        } else if at == start + 4 && tasks.at(id, previous) == Some(&TaskDraft::Pending(start)) {
+            TaskDraft::Confirmed(start)
+        } else {
+            return;
+        };
+        tasks.record(id, previous, doc.history.version(), draft);
+    }
+
+    fn current_task(&self) -> Option<TaskDraft> {
+        let doc = self.editor.active()?;
+        self.preview
+            .markdown
+            .editing
+            .tasks
+            .at(doc.id, doc.history.version())
+            .copied()
     }
 
     pub(super) fn pending_task(&self) -> Option<RangeInclusive<usize>> {
-        let draft = self.preview.markdown.task_draft?;
-        let doc = self.editor.active()?;
-        (draft.doc == doc.id && draft.pending == Some(doc.history.version()))
-            .then_some(draft.start..=draft.start + 3)
+        let TaskDraft::Pending(start) = self.current_task()? else {
+            return None;
+        };
+        Some(start..=start + 3)
     }
 
     pub(super) fn in_visible_prefix(&self, forward: bool) -> bool {
@@ -134,7 +164,7 @@ impl App {
     }
 
     /// 全角简写在外侧空格处经输入规则转换，不经过普通 Insert 的确认分支。
-    pub(super) fn confirm_fullwidth_task(&mut self) {
+    pub(super) fn confirm_fullwidth_task(&mut self, previous: u64) {
         let Some(doc) = self.editor.active() else {
             return;
         };
@@ -148,22 +178,20 @@ impl App {
         {
             return;
         }
-        self.preview.markdown.task_draft = Some(TaskDraft {
-            doc: doc.id,
-            start: rope.char_to_byte(head - 4),
-            pending: None,
-            confirmed: Some(doc.history.version()),
-        });
+        self.preview.markdown.editing.tasks.record(
+            doc.id,
+            previous,
+            doc.history.version(),
+            TaskDraft::Confirmed(rope.char_to_byte(head - 4)),
+        );
     }
 
     pub(super) fn retract_just_confirmed_task(&self) -> Option<EditPlan> {
-        let draft = self.preview.markdown.task_draft?;
+        let TaskDraft::Confirmed(start) = self.current_task()? else {
+            return None;
+        };
         let doc = self.editor.active()?;
-        if draft.doc != doc.id
-            || draft.confirmed != Some(doc.history.version())
-            || doc.has_cursors()
-            || !doc.selection.is_empty()
-            || self.live_caret_source()? != draft.start + 4
+        if doc.has_cursors() || !doc.selection.is_empty() || self.live_caret_source()? != start + 4
         {
             return None;
         }

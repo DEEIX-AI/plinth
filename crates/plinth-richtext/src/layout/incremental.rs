@@ -1,6 +1,5 @@
 //! 排版结果的局部增量更新：视口 `Near` 缓冲刷新（[`Laid::refresh_near`]）与单块快路径修补（[`Laid::patch_edited`]）。
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,8 +14,8 @@ use super::build::{
     drawer_input_for_block, live_on_blank_gap, mix_live_and_drawer_hash, shift_ranges_for_live,
 };
 use super::types::{
-    LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_cx_mut, build_live_raw,
-    line_box, prepare_memo,
+    LayoutInput, Near, SHED_BLOCKS, ToggleOrder, block_has_toggle, build_cx, build_cx_mut,
+    build_live_raw, line_box, prepare_memo, toggle_layout_hash,
 };
 use super::{Laid, block_layout_hash};
 
@@ -109,7 +108,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+            let draft = super::types::DraftBlock::new(key, &input, parsed, live);
             let raw = build_live_raw(
                 input.rope,
                 input.preedit,
@@ -148,12 +147,7 @@ impl Laid {
                         &parsed.blocks[i]
                     };
                     let block = draft.block(i, block);
-                    cx.repeat = if block_has_toggle(block) {
-                        let h = parsed.hashes[i];
-                        parsed.hashes[..i].iter().filter(|&&x| x == h).count() as u32
-                    } else {
-                        0
-                    };
+                    cx.repeat = self.toggle_repeats.at(i);
                     cx.toggles.clear();
                     let raw_i = raw
                         .as_ref()
@@ -281,8 +275,9 @@ impl Laid {
             || self.hidden_blocks_rev != input.hidden_blocks_rev
             || self.hidden.as_slice() != input.hidden_blocks
             || live.is_some_and(|l| l.blank)
-            || (input.editable
-                && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
+            // 临时预览跳过了空行。仅遍历已有槽位无法发现这些缺失的行。
+            || self.source_rows != input.has_current_source(parsed)
+            || (input.editable && (!self.source_rows || live_on_blank_gap(parsed, live)))
             || !self
                 .blanks
                 .matches_continuations(parsed, input.rope, input.paragraph_starts)
@@ -307,7 +302,8 @@ impl Laid {
             return None;
         }
         if (front_matter_hidden || has_properties_panel)
-            && (self.live.as_ref().is_some_and(|k| k.0 == 0) || live.is_some_and(|l| l.block == 0))
+            && (self.live.as_ref().is_some_and(|k| k.block == 0)
+                || live.is_some_and(|l| l.block == 0))
         {
             return None;
         }
@@ -371,7 +367,7 @@ impl Laid {
             }
         }
 
-        let draft = super::types::DraftHeading::new(self.key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(self.key, &input, parsed, live);
         let live_key = live.map(|l| l.key(input.preedit));
         let raw = build_live_raw(
             input.rope,
@@ -382,7 +378,7 @@ impl Laid {
         );
 
         // 找出所有需要重排的顶层块：旧光标块、新光标块、旧/新抽屉块，以及内容哈希发生变化的块。
-        let old_live_block = self.live.as_ref().map(|k| k.0).filter(|&i| i < n);
+        let old_live_block = self.live.as_ref().map(|k| k.block).filter(|&i| i < n);
         let new_live_block = live.map(|l| l.block).filter(|&i| i < n);
         let mut dirty: Vec<usize> = Vec::with_capacity(4);
         let mut push_dirty = |idx: usize| -> bool {
@@ -405,17 +401,19 @@ impl Laid {
         let has_continuations = self.blanks.has_continuations();
         // 属性面板来自本次排版输入，不在解析器的统计中。
         let check_toggles = parsed.render_index.toggles > 0 || input.properties.is_some();
-        let mut repeats: Option<HashMap<u64, u32>> = None;
-        let mut block_repeats: Vec<(usize, u32)> = Vec::new();
+        let plain_keys =
+            !has_table_widths && !has_continuations && !check_toggles && drawer_target.is_none();
+        let mut order = ToggleOrder::default();
         for i in 0..n {
+            let repeat = order.visit(parsed, i);
             if self.is_block_hidden(i) || (front_matter_hidden && i == 0) {
                 continue;
             }
-            let eff_block = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
-                panel
-            } else {
-                &parsed.blocks[i]
-            };
+            // 两个光标块已标为待排。无其他附加条件时，匹配草稿修正后的键即可。
+            // 旧抽屉、旧列宽或空行槽仍可能改变旧键，未命中时保留完整核验。
+            if plain_keys && self.blocks[i].0 == draft.hash(i, parsed.hashes[i]) {
+                continue;
+            }
             let custom_widths = if has_table_widths {
                 input
                     .table_widths
@@ -430,22 +428,7 @@ impl Laid {
             } else {
                 block_layout_hash(draft.hash(i, parsed.hashes[i]), custom_widths, continued)
             };
-            let repeat = if check_toggles && block_has_toggle(eff_block) {
-                *repeats
-                    .get_or_insert_with(HashMap::new)
-                    .entry(base_hash)
-                    .and_modify(|cnt| *cnt += 1)
-                    .or_insert(0)
-            } else {
-                0
-            };
-            if repeat != 0 {
-                block_repeats.push((i, repeat));
-            }
-            let with_repeat = match repeat {
-                0 => base_hash,
-                cnt => plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(base_hash, cnt), h)),
-            };
+            let repeated_hash = toggle_layout_hash(base_hash, repeat);
             let drawer_i = drawer_target
                 .as_ref()
                 .filter(|(idx, _)| *idx == i)
@@ -454,7 +437,7 @@ impl Laid {
                 .as_ref()
                 .is_some_and(|r| r.0 == i && !(i == 0 && has_properties_panel));
             let expected_hash =
-                mix_live_and_drawer_hash(with_repeat, raw_i_present, live_key.as_ref(), drawer_i);
+                mix_live_and_drawer_hash(repeated_hash, raw_i_present, live_key.as_ref(), drawer_i);
             let matches = if self.blocks[i].0 == expected_hash {
                 true
             } else {
@@ -543,14 +526,27 @@ impl Laid {
             let prev_end = prev.map_or(0.0, |p| {
                 self.tops[p] + self.blocks[p].1.height + self.widgets.height_after(p)
             });
-            if long_paragraph_edit && gap.is_none() {
-                // 原有分隔行被标为可编辑段首时，需要初排创建空行槽。
+            if self.source_rows && gap.is_none() {
+                // 旧槽位只能证明已有空行仍在。即使全文空行数没变，也可能有
+                // 一行从普通的块间分隔变成需要排版的文首空行。
                 let rows = &parsed.blank_rows;
-                if let [start, _, ..] = &rows.offsets()[rows.before(k)]
-                    && input.paragraph_starts.binary_search(start).is_ok()
+                let range = self
+                    .blanks
+                    .continuations
+                    .remaining(rows.offsets(), rows.before(k));
+                if FirstLine::before_block(
+                    parsed,
+                    k,
+                    input.rope,
+                    &rows.offsets()[range],
+                    input.paragraph_starts,
+                )
+                .is_some()
                 {
                     return false;
                 }
+            }
+            if long_paragraph_edit && gap.is_none() {
                 // 大坐标相减会丢失段距的小数位。按初排的加法顺序核对顶部，不放宽容差。
                 if self.tops[k] == prev_end + expected {
                     return true;
@@ -580,13 +576,6 @@ impl Laid {
                 }
             }
         }
-
-        let repeat_of = |i: usize| -> u32 {
-            block_repeats
-                .iter()
-                .find(|&&(idx, _)| idx == i)
-                .map_or(0, |&(_, cnt)| cnt)
-        };
 
         let key = self.key;
         prepare_memo(input.memo, key);
@@ -628,7 +617,7 @@ impl Laid {
                 {
                     let old_h = laid_mut.height;
                     let old_chars = laid_mut.chars;
-                    cx.repeat = repeat_of(i);
+                    cx.repeat = order.repeats.at(i);
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
                     let patched =
@@ -655,21 +644,15 @@ impl Laid {
                         ..env
                     };
                     let effective_hash = block_layout_hash(base_hash, custom_widths, continued);
-                    let repeat = repeat_of(i);
-                    let with_repeat = match repeat {
-                        0 => effective_hash,
-                        cnt => plinth_typeset::memo_key(|h| {
-                            use std::hash::Hash;
-                            (effective_hash, cnt).hash(h);
-                        }),
-                    };
+                    let repeat = order.repeats.at(i);
+                    let repeated_hash = toggle_layout_hash(effective_hash, repeat);
                     let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                     let drawer_i = drawer_target
                         .as_ref()
                         .filter(|(idx, _)| *idx == i)
                         .map(|(_, d)| d);
                     let hash = mix_live_and_drawer_hash(
-                        with_repeat,
+                        repeated_hash,
                         raw_i.is_some(),
                         live_key.as_ref(),
                         drawer_i,
@@ -744,6 +727,7 @@ impl Laid {
                 .get(idx)
                 .is_some_and(|(_, b)| b.source_targets().iter().any(|t| t.drawer_open))
         });
+        self.toggle_repeats = order.repeats;
         self.source = source;
         self.live = live_key;
         self.table_widths_rev = input.table_widths_rev;

@@ -1342,12 +1342,14 @@ impl App {
                 .min(rope.len_bytes());
             let char_sel =
                 Selection::new(rope.byte_to_char(first_byte), rope.byte_to_char(last_byte));
-            let Some(Some(plan)) = plinth_richtext::commands::plan_list_shift_in(
+            let min_indent = doc.indent_size(self.editor.active_tab_width()).max(2);
+            let Some(Some(plan)) = plinth_richtext::commands::plan_list_shift_in_with(
                 rope,
                 char_sel,
                 None,
                 outdent,
                 doc.line_ending,
+                min_indent,
             ) else {
                 continue;
             };

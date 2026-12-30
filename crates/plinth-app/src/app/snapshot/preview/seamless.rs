@@ -180,7 +180,7 @@ fn scrolling_dismisses_link_hover_until_the_pointer_moves_again() {
 #[test]
 fn horizontal_table_scroll_dismisses_link_hover() {
     let source = format!(
-        "| [文档](./guide.md) |{}\n| - |{}\n",
+        "| [文档](./guide.md) |{}\n| - |{}\n\n尾声",
         " column |".repeat(24),
         " - |".repeat(24)
     );
@@ -192,9 +192,16 @@ fn horizontal_table_scroll_dismisses_link_hover() {
     app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
         -80.0, 0.0,
     )));
-    assert!(app.markdown_table_scroll(bar.key) > 0.0);
+    let offset = app.markdown_table_scroll(bar.key);
+    assert!(offset > 0.0);
     paint(&mut app);
     assert!(app.preview.markdown.link_hover.is_none());
+    // 正文拆成两段会重建顶层块，第一块宽表格的水平位置仍应保留。
+    set_caret(&mut app, "尾", true);
+    app.run(plinth_editor::Command::Insert("\n\n".into()));
+    settle(&mut app);
+    assert!(doc_text(&app).ends_with("尾\n\n声"));
+    assert_eq!(app.markdown_table_scroll(bar.key), offset);
 }
 
 #[test]
@@ -387,3 +394,5 @@ fn math_popover_keeps_latex_when_single_dollars_are_disabled() {
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+mod ime;

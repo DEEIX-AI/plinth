@@ -112,7 +112,7 @@ editor-encoding-windows-1258 = Vietnamese (Windows 1258)
 editor-encoding-windows-874 = Thai (Windows 874)
 editor-encoding-lossy = Non-UTF-8
 editor-encoding-binary = Binary
-editor-encoding-unencodable = “{ $char }” can’t be saved in { $encoding }; use “Save with Encoding” to save as UTF-8
+editor-encoding-unencodable = “{ $char }” can’t be saved in { $encoding }. The file wasn’t changed; use “Save with Encoding” to save as UTF-8.
 
 ## Reading and writing files.
 
@@ -129,7 +129,7 @@ editor-moved-while-saving = The file was moved while it was being saved
 editor-large-cannot-compare = The file is too large to compare
 editor-large-utf8-only = The file is too large; it can only be opened as UTF-8
 editor-file-read-only = The file is read-only
-editor-in-place-recovery = { $error }. Could not restore the original file. A copy is available at { $path }.
+editor-in-place-recovery = { $error }. Could not restore the original file. A recovery copy is available at { $path }.
 editor-temp-file-failed = Couldn’t create a temporary file
 editor-large-original-truncated = Reading the original file failed or it was truncated; the content is incomplete
 editor-paste-cannot-copy = Can’t copy this item
@@ -214,8 +214,8 @@ editor-disk-review-later = Decide Later
 editor-disk-review-mine = Keep My Changes
 editor-disk-review-use-hint = Replace the draft. You can undo this.
 editor-disk-review-backup-hint = Back up draft, open read-only
-editor-disk-review-both-hint = Keep the original and save the draft separately
-editor-disk-review-mine-hint = Overwrite the version on disk on the next save
+editor-disk-review-both-hint = Keep the version on disk and save your draft as a separate copy
+editor-disk-review-mine-hint = Next save overwrites the disk version (a recovery copy is saved)
 editor-disk-review-stale = File changed on disk
 editor-disk-review-draft-changed = Draft changed
 editor-disk-review-deleted = File deleted from disk. Your draft is still in the original tab.
@@ -240,10 +240,10 @@ editor-disk-conflict-compare-title = Compare: { $name }
 editor-disk-conflict-took-disk-key = “{ $name }” now uses the version on disk. Press { $key } to restore your unsaved changes
 editor-disk-conflict-took-disk = “{ $name }” now uses the version on disk. Undo to restore your unsaved changes
 editor-disk-conflict-reloaded = Reloaded “{ $name }”; unsaved changes were discarded
-editor-disk-conflict-overwrite = Overwrite
+editor-disk-conflict-overwrite = Overwrite Disk Version
 editor-disk-conflict-modified = “{ $name }” was modified by another app
-editor-disk-conflict-modified-detail = Saving will overwrite the version on disk with the contents of this window. Consider comparing the two first.
-editor-disk-conflict-choose-first = “{ $name }” was modified by another app. First choose which version to keep in the conflict notice at the top right
+editor-disk-conflict-modified-detail = Saving replaces the file on disk with your draft. Plinth saves a recovery copy of the overwritten file.
+editor-disk-conflict-choose-first = “{ $name }” was modified by another app. Choose which version to keep before saving.
 editor-merge-review = Review Changes
 editor-merge-undo = Undo Merge
 editor-merge-before = Draft before merge
@@ -266,11 +266,29 @@ source-preview-mermaid = Mermaid Preview
 source-preview-image = Image Preview
 source-preview-link = Link Preview
 source-preview-esc-hint = Esc to dismiss
-source-folded-lines = { $count } lines
-source-fold-tip-heading = Section: { $lines } lines · { $words } words
-source-fold-tip-frontmatter = Frontmatter · { $lines } lines
-source-fold-tip-fence = Code block · { $lines } lines
-source-fold-tip-fence-lang = { $lang } code block · { $lines } lines
+source-folded-lines = { $count ->
+        [one] 1 line
+       *[other] { $count } lines
+    }
+source-fold-tip-heading = Section: { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    } · { $words ->
+        [one] 1 word
+       *[other] { $words } words
+    }
+source-fold-tip-frontmatter = Frontmatter · { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    }
+source-fold-tip-fence = Code block · { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    }
+source-fold-tip-fence-lang = { $lang } code block · { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    }
 
 ## PicGo / PicList
 upload-image-send = Upload
@@ -278,18 +296,42 @@ upload-image-select = Choose individually…
 upload-image-include = Include “{ $name }”?
 upload-image-keep = Include
 upload-image-skip = Skip
+upload-image-cancel-all = Cancel Upload
 upload-image-scan = Checking images in this document…
-upload-image-confirm = Upload { $files } images ({ $size }) and update { $refs } references?
+upload-image-confirm = Upload { $files ->
+        [one] 1 image
+       *[other] { $files } images
+    } ({ $size }) and update { $refs ->
+        [one] 1 reference
+       *[other] { $refs } references
+    }?
 upload-image-policy = { $names }. Send image copies to { $destination }. Originals stay local. Undo restores only the document. { $skipped }
 upload-image-none = No eligible local images. Only inline Markdown and single-source HTML images are supported. { $skipped }
-upload-image-skipped = Skipped { $unavailable } unavailable or out-of-scope references, { $unsupported } unsupported formats and { $oversized } files over 20 MiB.
+upload-image-skipped = Skipped { $unavailable ->
+        [one] 1 unavailable or out-of-scope reference
+       *[other] { $unavailable } unavailable or out-of-scope references
+    }, { $unsupported ->
+        [one] 1 unsupported format
+       *[other] { $unsupported } unsupported formats
+    } and { $oversized ->
+        [one] 1 file over 20 MiB
+       *[other] { $oversized } files over 20 MiB
+    }.
 upload-image-document = Open an editable, locally saved Markdown document up to 8 MiB.
 upload-image-limit = Check the document folder. Each upload supports up to 100 images, 128 MiB in total and 1,000 local references.
 upload-image-stale = The file or reference changed. The link was left untouched.
+upload-image-cleanup-kept = Local copy kept because it is still referenced, history changed, or the file could not be verified.
+upload-image-cleanup-failed = Uploaded, but could not remove the local copy: { $error }
 upload-image-busy = An image upload is in progress…
 upload-image-sending = Uploading { $name } ({ $index }/{ $total })…
 upload-image-cancelled = Stopped queued uploads. Requests already sent may still complete.
-upload-image-summary = Uploaded { $sent }/{ $total } images. Updated { $count }/{ $refs } references.
+upload-image-summary = Uploaded { $sent }/{ $total } { $total ->
+        [one] image
+       *[other] images
+    }. Updated { $count }/{ $refs } { $refs ->
+        [one] reference
+       *[other] references
+    }.
 upload-image-preview-off = Remote image previews are off.
 upload-image-stopped = Upload stopped. No links were changed.
 upload-image-retry = Retry failed

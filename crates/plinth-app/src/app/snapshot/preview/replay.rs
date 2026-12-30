@@ -1,46 +1,107 @@
 //! 同一串真实按键在不同的解析与绘制时序下，原文、选区和主动段首逐步一致，追平后再比较排版。
 use super::*;
+use crate::app::preview::markdown::test_evidence::EditEvidence;
 use winit::event::Ime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
+/// 内建序列使用字面量。文档示例借用反序列化出来的字符串，执行同一套按键。
+pub(super) type Action = ReplayAction<'static>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Action {
+pub(super) enum ReplayAction<'input> {
+    // 间隔和操作一起缩短，避免删去前一步后把停顿错配给另一个按键。
+    After(u32, &'input ReplayAction<'input>),
     Key(NamedKey),
+    Click(pointer::Target),
     ExtendLeft,
+    ExtendRight,
+    ExtendUp,
+    ExtendDown,
+    ExtendHome,
+    ExtendEnd,
+    CancelComposition,
+    Preedit(&'input str),
+    ImeCommit(&'input str),
+    RestartIme,
     HardBreak,
     Outdent,
     Undo,
     Redo,
+    InsertFootnote,
     // KeyPress 先走 Markdown 按键规则。Type 仅用于已经交给文本输入层的内容。
-    Character(&'static str, winit::keyboard::KeyCode),
-    Type(&'static str),
-    Paste(&'static str),
-    Clipboard(&'static str),
-    Commit(&'static str),
+    Character(&'input str, winit::keyboard::KeyCode),
+    Type(&'input str),
+    Paste(&'input str),
+    Clipboard(&'input str),
+    PlainClipboard(&'input str),
+    Commit(&'input str),
 }
 
-use Action::*;
+use ReplayAction::*;
 
-impl Action {
+fn shifted(app: &mut App, key: NamedKey) {
+    let saved = app.pointer.modifiers;
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    named_key(app, key);
+    app.pointer.modifiers = saved;
+}
+
+impl ReplayAction<'_> {
     pub(super) fn apply(self, app: &mut App) {
+        self.try_apply(app).unwrap();
+    }
+
+    fn try_apply(self, app: &mut App) -> Result<(), &'static str> {
         match self {
+            After(millis, action) => {
+                app.editor
+                    .active_mut()
+                    .unwrap()
+                    .history
+                    .advance_replay_time(millis);
+                return action.try_apply(app);
+            }
+            Click(target) => return target.press(app),
             Key(key) => named_key(app, key),
             Undo => app.run(plinth_editor::Command::Undo),
             Redo => app.run(plinth_editor::Command::Redo),
-            Outdent => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::Tab);
-                app.pointer.modifiers = ModifiersState::empty();
+            InsertFootnote => app.markdown_insert_footnote(),
+            Outdent => shifted(app, NamedKey::Tab),
+            HardBreak => shifted(app, NamedKey::Enter),
+            ExtendLeft => shifted(app, NamedKey::ArrowLeft),
+            ExtendRight => shifted(app, NamedKey::ArrowRight),
+            ExtendUp => shifted(app, NamedKey::ArrowUp),
+            ExtendDown => shifted(app, NamedKey::ArrowDown),
+            ExtendHome => shifted(app, NamedKey::Home),
+            ExtendEnd => shifted(app, NamedKey::End),
+            CancelComposition => {
+                Preedit("pin").apply(app);
+                RestartIme.apply(app);
             }
-            HardBreak => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::Enter);
-                app.pointer.modifiers = ModifiersState::empty();
+            Preedit(text) => {
+                let doc = app.replay_doc();
+                let before = (doc.revision, doc.history.version(), doc.selection);
+                let end = (!text.is_empty()).then_some((text.len(), text.len()));
+                app.on_ime(Ime::Preedit(text.into(), end));
+                let doc = app.replay_doc();
+                assert_eq!(
+                    (doc.revision, doc.history.version(), doc.selection),
+                    before,
+                    "更新候选不应改写原文、历史或选区"
+                );
             }
-            ExtendLeft => {
-                app.pointer.modifiers = ModifiersState::SHIFT;
-                named_key(app, NamedKey::ArrowLeft);
-                app.pointer.modifiers = ModifiersState::empty();
+            ImeCommit(text) => app.on_ime(Ime::Commit(text.into())),
+            RestartIme => {
+                let doc = app.replay_doc();
+                let before = (doc.revision, doc.history.version(), doc.selection);
+                app.on_ime(Ime::Disabled);
+                app.on_ime(Ime::Enabled);
+                let doc = app.replay_doc();
+                assert_eq!(
+                    (doc.revision, doc.history.version(), doc.selection),
+                    before,
+                    "重启输入法不应改写原文、历史或选区"
+                );
             }
             Character(text, code) => super::interleaving::character_key(app, text, code, false),
             Type(s) => app.insert_typed_text(s.into()),
@@ -48,18 +109,17 @@ impl Action {
                 app.clipboard.copied = Some(s.into());
                 app.paste();
             }
+            PlainClipboard(s) => {
+                app.clipboard.copied = Some(s.into());
+                app.paste_plain();
+            }
             Paste(s) => app.paste_text(s.into()),
             Commit(s) => {
-                let before = app.editor.active().unwrap().revision;
-                app.on_ime(Ime::Preedit("pin".into(), Some((3, 3))));
-                assert_eq!(
-                    app.editor.active().unwrap().revision,
-                    before,
-                    "组字期间不能改写原文"
-                );
-                app.on_ime(Ime::Commit(s.into()));
+                Preedit("pin").apply(app);
+                ImeCommit(s).apply(app);
             }
         }
+        Ok(())
     }
 }
 
@@ -85,6 +145,44 @@ enum Schedule {
     Frame,
     Burst,
     Background,
+    PendingFrame,
+    Interrupted,
+}
+
+impl Schedule {
+    fn delayed(self) -> bool {
+        matches!(
+            self,
+            Self::Background | Self::PendingFrame | Self::Interrupted
+        )
+    }
+
+    // 只调整真实输入之间的工作，不设置光标或解析结果。停顿按键数
+    // 决定，避免在测试中 sleep 或依赖本机处理后台消息的快慢。
+    fn refresh(self, app: &mut App, step: usize) {
+        match self {
+            Self::Frame => {
+                app.wait_for_markdown();
+                paint_once(app);
+            }
+            Self::Burst => {}
+            Self::Background => app.advance_markdown(),
+            Self::PendingFrame => {
+                app.advance_markdown();
+                paint_once(app);
+            }
+            Self::Interrupted => match step % 4 {
+                0 => Self::PendingFrame.refresh(app, step),
+                1 => (),
+                2 => app.advance_markdown(),
+                _ => {
+                    app.wait_for_markdown();
+                    paint_once(app);
+                    paint_once(app);
+                }
+            },
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +192,7 @@ struct State {
     paragraph_starts: Vec<usize>,
 }
 
+#[track_caller]
 fn check_state(state: &State, expected: &str, name: &str) {
     let (left, right) = expected.split_once('|').unwrap();
     assert_eq!(state.text.to_string(), format!("{left}{right}"), "{name}");
@@ -102,6 +201,36 @@ fn check_state(state: &State, expected: &str, name: &str) {
         plinth_core::Selection::point(left.chars().count()),
         "{name}"
     );
+}
+
+fn caret_column(app: &App) -> f32 {
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    layout
+        .caret_point(app.live_caret_source().unwrap())
+        .unwrap()
+        .0
+}
+
+// 这些样例的目标行只有独立汉字。用按键前画出的字形中点推算唯一落点，
+// 不复用上下键的命中逻辑。各平台的标点和汉字宽度不同。
+fn word_at_column(app: &App, word: &str, goal: f32) -> String {
+    assert!(goal.is_finite());
+    let start = doc_text(app).find(word).unwrap();
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+    let point = |i| layout.caret_point(start + i).unwrap();
+    let (mut left, y, _) = point(0);
+    for (i, ch) in word.char_indices() {
+        let (right, top, _) = point(i + ch.len_utf8());
+        assert!(
+            right > left && top == y,
+            "{word} 的字形应在同一行并从左到右排列"
+        );
+        if goal < left.midpoint(right) {
+            return format!("{}|{}", &word[..i], &word[i..]);
+        }
+        left = right;
+    }
+    format!("{word}|")
 }
 
 fn click_at(app: &mut App, byte: usize) {
@@ -117,201 +246,52 @@ fn click_at(app: &mut App, byte: usize) {
 
 struct Replay {
     states: Vec<State>,
-    tops: Vec<f32>,
-    ime_y: Option<f32>,
+    // 撤销可恢复选区和文字，修订号仍会增长。只有在对比不同调度下
+    // 的同一步时才要求历史位置和当前可用操作也逐项相同。
+    evidence: Vec<EditEvidence>,
+    view: settlement::Observation,
 }
 
 impl Replay {
-    fn assert_layout(&self, other: &Self, name: &str, schedule: Schedule) {
+    #[track_caller]
+    fn expect_at(&self, index: usize, expected: &str, name: &str) {
+        check_state(
+            &self.states[index],
+            expected,
+            &format!("{name} 第 {} 步", index + 1),
+        );
+    }
+
+    #[track_caller]
+    fn expect_final(&self, expected: &str, name: &str) {
+        check_state(
+            self.states.last().unwrap(),
+            expected,
+            &format!("{name} 稳定后"),
+        );
+    }
+
+    // 末尾另有一次稳定后的记录。完整剧本不能因为 zip 取较短的一侧而漏掉按键。
+    #[track_caller]
+    fn expect_steps(&self, expected: &[&str], name: &str) {
         assert_eq!(
-            self.tops.len(),
-            other.tops.len(),
-            "{name} {schedule:?} 块数"
+            self.states.len(),
+            expected.len() + 1,
+            "{name} 操作与预期的步数不符"
         );
-        for (i, (a, b)) in self.tops.iter().zip(&other.tops).enumerate() {
-            assert!(
-                (a - b).abs() < 0.5,
-                "{name} {schedule:?} 块 {i} 顶部 {a} -> {b}"
-            );
-        }
-        match (self.ime_y, other.ime_y) {
-            (Some(a), Some(b)) if (a - b).abs() < 0.5 => {}
-            (None, None) => {}
-            (a, b) => panic!("{name} {schedule:?} 输入法锚点 Y {a:?} -> {b:?}"),
+        for (i, value) in expected.iter().enumerate() {
+            self.expect_at(i, value, name);
         }
     }
 }
 
-// 只在回放结束后重建，避免清空中途的缓存，让真实的连续编辑走完增量路径。
-// 不重开文件，保留同一选区、会话段首、视口和输入法状态。
-fn assert_fresh_layout(app: &mut App, state: &State) {
-    let parsed = assert_parsed_matches_full(app);
-    let ime = app.ime.cursor;
-    let md = &mut app.preview.markdown;
-    let warm = md.session.unmount_view().unwrap();
-    md.memo = Default::default();
-    md.session.parsed = Some(std::sync::Arc::new(parsed));
-    settle(app);
-    let fresh = app.preview.markdown.session.layout.as_ref().unwrap();
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.selection, state.selection);
-    assert_eq!(doc.paragraph_starts(), state.paragraph_starts);
-    assert_eq!(doc.text().rope().unwrap(), &state.text);
-    assert!(!warm.pending() && !fresh.pending());
-    assert_eq!(warm.full_text(), fresh.full_text());
-    assert_eq!(warm.block_count(), fresh.block_count());
-    assert!((warm.height() - fresh.height()).abs() < 0.5);
-    for (i, top, block) in warm.iter_blocks() {
-        assert_eq!(warm.block_range(i), fresh.block_range(i), "块 {i} 原文范围");
-        assert_eq!(warm.block_start(i), fresh.block_start(i), "块 {i} 可见起点");
-        assert!((top - fresh.tops()[i]).abs() < 0.5, "块 {i} 顶部");
-        assert!(
-            (block.height - fresh.block_at(i).unwrap().height).abs() < 0.5,
-            "块 {i} 高度"
-        );
-    }
-    let point = |a: Option<(f32, f32, f32)>, b: Option<(f32, f32, f32)>, at| match (a, b) {
-        (Some((x, y, h)), Some((u, v, k)))
-            if (x - u).abs() < 0.5 && (y - v).abs() < 0.5 && (h - k).abs() < 0.5 => {}
-        (None, None) => (),
-        _ => panic!("原文位置 {at} 增量 {a:?} 全量 {b:?}，原文 {:?}", state.text),
-    };
-    // 遍历合法字符边界，包括被折叠的标记、空行和文末。
-    for c in 0..=state.text.len_chars() {
-        let at = state.text.char_to_byte(c);
-        point(warm.blank_point(at), fresh.blank_point(at), at);
-        for upstream in [false, true] {
-            point(
-                warm.caret_point_with_affinity(at, upstream),
-                fresh.caret_point_with_affinity(at, upstream),
-                at,
-            );
-        }
-    }
-    point(
-        ime.map(|r| (r.x, r.y, r.h)),
-        app.ime.cursor.map(|r| (r.x, r.y, r.h)),
-        state.text.char_to_byte(state.selection.head),
-    );
-}
+mod fixture;
+use fixture::{
+    CaseDir, ENDINGS, focused_editor, manual_save, no_animation, open_case, preview_case, stamp,
+};
 
-fn run(source: &str, anchor: &str, actions: &[Action], schedule: Schedule) -> Replay {
-    let (mut app, dir) = live_editing_doc("md-replay", source, anchor, |app| {
-        app.config.ui_animations = Some(false);
-    });
-    app.preview.markdown.background_only = schedule == Schedule::Background;
-    let mut states = Vec::new();
-    let mut record = |app: &App| {
-        let doc = app.editor.active().unwrap();
-        states.push(State {
-            text: doc.text().rope().unwrap().clone(),
-            selection: doc.selection,
-            paragraph_starts: doc.paragraph_starts().to_vec(),
-        })
-    };
-    for action in actions {
-        action.apply(&mut app);
-        match schedule {
-            Schedule::Frame => {
-                app.wait_for_markdown();
-                paint_once(&mut app);
-            }
-            Schedule::Burst => {}
-            Schedule::Background => app.advance_markdown(),
-        }
-        record(&app);
-    }
-    settle(&mut app);
-    record(&app);
-    // 连按与后台组的按键之间不绘制，先记录真实路径的最终帧。
-    let tops = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .as_ref()
-        .unwrap()
-        .tops()
-        .to_vec();
-    let ime_y = app.ime.cursor.map(|cursor| cursor.y);
-    assert_fresh_layout(&mut app, states.last().unwrap());
-    std::fs::remove_dir_all(dir).unwrap();
-    Replay {
-        states,
-        tops,
-        ime_y,
-    }
-}
-
-/// 先尝试删大段，再逐渐缩小粒度。只有同一种偏差仍能复现时才保留删除。
-fn shrink<T: Copy>(trace: &[T], mut fails: impl FnMut(&[T]) -> bool) -> Vec<T> {
-    let mut kept = trace.to_vec();
-    let mut width = kept.len().div_ceil(2);
-    while width > 0 {
-        let mut start = 0;
-        while start < kept.len() {
-            let mut candidate = kept.clone();
-            candidate.drain(start..(start + width).min(kept.len()));
-            if !candidate.is_empty() && fails(&candidate) {
-                kept = candidate;
-                start = 0;
-            } else {
-                start += width;
-            }
-        }
-        width /= 2;
-    }
-    kept
-}
-
-#[test]
-fn shrinks_a_500_step_repro_to_the_two_required_events() {
-    let mut actions = vec![Type("a"); 500];
-    actions[104] = Commit("中");
-    actions[499] = Key(NamedKey::Delete);
-    let reproduces =
-        |ops: &[Action]| ops.contains(&Commit("中")) && ops.last() == Some(&Key(NamedKey::Delete));
-    assert!(reproduces(&actions));
-    let result = shrink(&actions, reproduces);
-    assert_eq!(result, [Commit("中"), Key(NamedKey::Delete)]);
-}
-
-fn compare(name: &str, source: &str, anchor: &str, actions: &[Action]) -> Replay {
-    let reference = run(source, anchor, actions, Schedule::Frame);
-    for schedule in [Schedule::Burst, Schedule::Background] {
-        let observed = run(source, anchor, actions, schedule);
-        let diff = |a: &[State], b: &[State]| a.iter().zip(b).position(|(x, y)| x != y);
-        if let Some(index) = diff(&reference.states, &observed.states) {
-            let signature = |i: usize, ops: &[Action], a: &[State], b: &[State]| {
-                (
-                    ops.get(i).copied(),
-                    a[i].text != b[i].text,
-                    a[i].selection != b[i].selection,
-                    a[i].paragraph_starts != b[i].paragraph_starts,
-                )
-            };
-            let cause = signature(index, actions, &reference.states, &observed.states);
-            eprintln!("{name} {schedule:?} step={} cause={cause:?}", index + 1);
-            let minimal = shrink(&actions[..(index + 1).min(actions.len())], |ops| {
-                let a = run(source, anchor, ops, Schedule::Frame).states;
-                let b = run(source, anchor, ops, schedule).states;
-                diff(&a, &b).is_some_and(|i| signature(i, ops, &a, &b) == cause)
-            });
-            let a = run(source, anchor, &minimal, Schedule::Frame).states;
-            let b = run(source, anchor, &minimal, schedule).states;
-            let at = diff(&a, &b).expect("缩减结果必须仍可复现");
-            panic!(
-                "{name} {schedule:?} step={} ops={minimal:?} reduced_step={}\nexpected={:?}\nactual={:?}",
-                index + 1,
-                at + 1,
-                a[at],
-                b[at]
-            );
-        }
-        reference.assert_layout(&observed, name, schedule);
-    }
-    reference
-}
+mod checks;
+use checks::{compare, run};
 
 #[test]
 fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
@@ -334,7 +314,7 @@ fn continuations_and_retraction_survive_burst_input_and_late_parsing() {
         let restored = compare("删空", source, "甲", &actions);
         for result in [typed, restored] {
             assert!(
-                (result.ime_y.unwrap() - empty.ime_y.unwrap()).abs() < 0.5,
+                (result.view.ime_y().unwrap() - empty.view.ime_y().unwrap()).abs() < 0.5,
                 "{source:?}"
             );
         }
@@ -364,22 +344,22 @@ fn exiting_a_list_and_typing_keep_the_reserved_row_across_schedules() {
         Undo,
         Redo,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let head = format!("- 甲{eol}- 乙{eol}- 丙");
         let source = format!("{head}{eol}{eol}正文");
         let start = head.len() + 2 * eol.len();
         // 分别回放前缀，给每个检查点保留完整的连按时序。
         let item = compare("续项", &source, &head, &actions[..1]);
-        let y = item.ime_y.unwrap();
-        let top = item.tops.last().unwrap();
+        let y = item.view.ime_y().unwrap();
+        let top = item.view.tops().last().unwrap();
         for end in 2..=actions.len() {
             let trace = compare("退出列表", &source, &head, &actions[..end]);
             let state = &trace.states[end - 1];
             let word = if matches!(end, 3 | 5) { "字" } else { "" };
             assert_eq!(state.text, format!("{head}{eol}{eol}{word}{eol}{eol}正文"));
             assert_eq!(state.paragraph_starts, [start]);
-            let caret = trace.ime_y.unwrap();
-            let next = trace.tops.last().unwrap();
+            let caret = trace.view.ime_y().unwrap();
+            let next = trace.view.tops().last().unwrap();
             assert!((caret - y).abs() < 0.5, "step={end} caret={y} -> {caret}");
             assert!((next - top).abs() < 0.5, "step={end} top={top} -> {next}");
         }
@@ -393,7 +373,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
     let actions = [
         enter, enter, backspace, backspace, Undo, Undo, Undo, Undo, Redo, Redo, Redo, Redo,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         // 保留末尾换行，让编辑器识别原文件的换行格式。
         let source = format!("甲 乙{eol}");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
@@ -414,7 +394,7 @@ fn paragraph_breaks_undo_and_redo_one_keystroke_at_a_time() {
 
 #[test]
 fn undo_restores_the_caret_on_the_original_side_of_a_structural_deletion() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for boundary in [eol.repeat(2), "![图](missing.png)".to_owned()] {
             let source = format!("甲{boundary}乙{eol}");
             for (key, anchor) in [
@@ -448,7 +428,7 @@ fn backspace_on_the_first_child_opens_the_parent_paragraph() {
         enter,
         enter,
     ];
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("- 计划{eol}- 后续");
         let paragraph = format!("- 计划{eol}{eol}  ");
         for schedule in [Schedule::Frame, Schedule::Burst, Schedule::Background] {
@@ -475,7 +455,7 @@ fn backspace_on_the_first_child_opens_the_parent_paragraph() {
 
 #[test]
 fn removing_an_ordered_marker_keeps_the_caret_before_the_renumbered_items() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = format!("1. 甲{eol}2. {eol}3. 乙{eol}");
         let anchor = format!("1. 甲{eol}2. ");
         let states = run(
@@ -661,28 +641,94 @@ fn deleting_across_a_paragraph_separator() {
 
 #[test]
 fn delete_stops_at_a_table_and_backspace_stops_at_code() {
-    compare(
-        "table below",
-        "起点\n\n| 甲 | 乙 |\n| --- | --- |\n| 一 | 二 |\n",
-        "起点",
-        &[Commit("中"), Key(NamedKey::Delete), Type("x")],
-    );
-    compare(
-        "fence above",
-        "~~~md\n正文\n~~~\n\n起点",
-        "~~~\n\n",
-        &[
-            Commit("中"),
-            Key(NamedKey::ArrowLeft),
-            Key(NamedKey::Backspace),
-            Type("x"),
-        ],
-    );
+    use plinth_core::Selection;
+
+    for eol in ENDINGS {
+        let table = format!("| 甲 | 乙 |{eol}| --- | --- |{eol}| 一 | 二 |{eol}");
+        let source = format!("起点{eol}{eol}{table}");
+        let typed = format!("起点中{eol}{eol}{table}");
+        let first = typed.split_once('甲').unwrap().0.chars().count();
+        let result = compare(
+            "table below",
+            &source,
+            "起点",
+            &[Commit("中"), Key(NamedKey::Delete), Type("x"), Undo, Redo],
+        );
+        let states = &result.states;
+        assert_eq!(states[0].selection, Selection::point(3));
+        // The first Delete only enters the cell. It does not remove a pipe, a
+        // separator, or the first glyph. Undoing the next write leaves us there.
+        for i in [0, 1, 3] {
+            assert_eq!(states[i].text, typed.as_str());
+        }
+        for i in [1, 3] {
+            assert_eq!(states[i].selection, Selection::point(first));
+        }
+        for i in [2, 4] {
+            assert_eq!(states[i].text, typed.replace('甲', "x甲").as_str());
+            assert_eq!(states[i].selection, Selection::point(first + 1));
+        }
+        let prefix = format!("~~~md{eol}正文");
+        let suffix = format!("{eol}~~~{eol}{eol}");
+        let source = format!("{prefix}{suffix}起点");
+        let result = compare(
+            "fence above",
+            &source,
+            &format!("~~~{eol}{eol}"),
+            &[
+                Commit("中"),
+                Key(NamedKey::ArrowLeft),
+                Key(NamedKey::Backspace),
+                Type("x"),
+                Undo,
+                Redo,
+            ],
+        );
+        result.expect_steps(
+            &[
+                &format!("{prefix}{suffix}中|起点"),
+                &format!("{prefix}{suffix}|中起点"),
+                &format!("{prefix}|{suffix}中起点"),
+                &format!("{prefix}x|{suffix}中起点"),
+                &format!("{prefix}|{suffix}中起点"),
+                &format!("{prefix}x|{suffix}中起点"),
+            ],
+            "first Backspace moves to the code, never into the fence",
+        );
+    }
+}
+
+#[test]
+fn editing_next_to_an_image_deletes_one_object_and_undo_restores_the_original_edge() {
+    let image = "![图](missing.png)";
+    for eol in ENDINGS {
+        let left = format!("开头{eol}{eol}段落 ");
+        let right = format!(" 结尾{eol}{eol}后文");
+        let source = format!("{left}{image}{right}");
+        for (anchor, key, edge) in [
+            ("段落 ", NamedKey::Delete, format!("|{image}")),
+            ("(missing.png)", NamedKey::Backspace, format!("{image}|")),
+        ] {
+            let result = compare(
+                "image edge",
+                &source,
+                anchor,
+                &[Key(key), Type("x"), Undo, Undo, Redo, Redo],
+            );
+            let deleted = format!("{left}|{right}");
+            let typed = format!("{left}x|{right}");
+            let restored = format!("{left}{edge}{right}");
+            result.expect_steps(
+                &[&deleted, &typed, &deleted, &restored, &deleted, &typed],
+                "image edge",
+            );
+        }
+    }
 }
 
 #[test]
 fn unwrapping_a_fence_keeps_literal_content_and_restores_the_caret() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for content in ["(", "[", "\"", "  x\n    y"] {
             let content = content.replace('\n', eol);
             let source = format!("~~~{eol}{content}{eol}~~~");
@@ -723,7 +769,7 @@ fn selection_inside_a_newly_exposed_list_marker() {
 fn list_middle_ime_and_history_agree_across_schedules() {
     let enter = Key(NamedKey::Enter);
     let erase = Key(NamedKey::Backspace);
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         let source = "- 甲\n- 乙\n- ".replace('\n', eol);
         for actions in [
             [enter, enter, Commit("拼"), erase, Undo, Redo],
@@ -737,7 +783,7 @@ fn list_middle_ime_and_history_agree_across_schedules() {
 
 #[test]
 fn multibyte_edits_preserve_geometry_in_prose_and_structured_blocks() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for body in [
             "正文 **混排** 定位和后文",
             "1. 上层\n   1. 定位\n   2. 末项\n2. 下层",
@@ -779,7 +825,7 @@ fn list_caret(app: &mut App) -> (f32, f32) {
 
 #[test]
 fn replacing_a_selected_list_space_keeps_the_marker_across_schedules() {
-    for eol in ["\n", "\r\n"] {
+    for eol in ENDINGS {
         for marker in ["- ", "1. ", "- [ ] ", "> - "] {
             let source = format!("{marker}{eol}{eol}结尾");
             let actions = [Type(" "), ExtendLeft, Commit("拼"), Undo, Redo];
@@ -804,10 +850,7 @@ fn spaces_after_a_list_marker_advance_before_the_first_character() {
         "> - ",
     ] {
         let initial = if prefix == "1. " { "" } else { prefix };
-        let (mut app, dir) = live_editing_doc("md-list-typed-spaces", initial, initial, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-typed-spaces", initial, initial, focused_editor);
         if initial.is_empty() {
             for key in ["1", ".", " "] {
                 Type(key).apply(&mut app);
@@ -872,7 +915,6 @@ fn spaces_after_a_list_marker_advance_before_the_first_character() {
             assert_eq!(list_caret(&mut app), stops[n]);
             assert_eq!(doc_text(&app), format!("{prefix}{}", " ".repeat(n)));
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -888,10 +930,7 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
         ("> 外层\r\n>\r\n> 1. 甲", "\r\n>\r\n>    ", false),
         ("> 1. 甲\n>    - 乙", "\n>\n>      ", false),
     ] {
-        let (mut app, dir) = live_editing_doc("md-list-paragraph-x", source, source, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-paragraph-x", source, source, focused_editor);
         Key(NamedKey::Enter).apply(&mut app);
         let item = list_caret(&mut app);
         if tab {
@@ -936,7 +975,6 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
             (left - x - (extra.0 - body.0)).abs() < 0.5,
             "{source:?} 空行 {body:?} -> {extra:?}，填字后 {x} -> {left}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -944,10 +982,7 @@ fn backspace_keeps_an_empty_paragraph_in_the_list_text_column() {
 fn a_list_marker_stays_literal_until_its_separator_is_typed() {
     for marker in ["-", "+", "*", "1.", "2)"] {
         let source = "# # biaoti";
-        let (mut app, dir) = live_editing_doc("md-list-separator", source, source, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-list-separator", source, source, focused_editor);
         Key(NamedKey::Enter).apply(&mut app);
         let origin = list_caret(&mut app);
         for i in 0..marker.len() {
@@ -1008,7 +1043,6 @@ fn a_list_marker_stays_literal_until_its_separator_is_typed() {
             shown.trim_end().ends_with("?为什么") && !shown.contains(&format!("{marker}?")),
             "{shown:?}"
         );
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -1024,10 +1058,7 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
     ] {
         let before = format!("{prefix}{marker}");
         let source = format!("{before}{suffix}");
-        let (mut app, dir) = live_editing_doc("md-marker-space", &source, &before, |app| {
-            app.window.focused = true;
-            app.config.ui_animations = Some(false);
-        });
+        let (mut app, _dir) = open_case("md-marker-space", &source, &before, focused_editor);
         for hide in [false, true] {
             if hide {
                 app.run_action(crate::keymap::Action::ToggleHideMarkdownSyntax);
@@ -1052,12 +1083,27 @@ fn the_first_space_turns_a_literal_marker_into_a_list() {
             assert_eq!(doc_text(&app), source);
             assert_eq!(list_caret(&mut app), pos);
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
+mod active_edit;
 mod containers;
+mod examples;
+mod footnotes;
 mod headings;
 mod inline;
+mod input_trace;
+mod lifecycle;
 mod markers;
+mod metadata;
+mod navigation;
+mod paths;
+mod pointer;
+mod prior_hits;
+mod properties;
+mod rule_revisit;
+mod tables;
 mod tabs;
+mod viewport;
+
+mod ownership;

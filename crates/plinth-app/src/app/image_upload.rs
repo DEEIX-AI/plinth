@@ -98,6 +98,16 @@ impl std::fmt::Debug for Report {
     }
 }
 
+use super::editor::paste::InsertedImages;
+
+struct InsertedScan {
+    profile: Profile,
+    targets: Vec<std::path::PathBuf>,
+    created_copies: Vec<std::path::PathBuf>,
+    origin_version: u64,
+    keep_local: bool,
+}
+
 impl App {
     fn upload_port(&self) -> Option<u16> {
         (self.config.markdown_image_upload == Some(true))
@@ -137,8 +147,8 @@ impl App {
 
     // Only files explicitly inserted by the image clipboard / file-drop paths
     // qualify. Never infer consent from pasted Markdown, HTML or another note.
-    pub(super) fn inserted_images(&mut self, range: Range<usize>, targets: &[std::path::PathBuf]) {
-        if self.upload_port().is_none() || targets.is_empty() {
+    pub(super) fn inserted_images(&mut self, inserted: InsertedImages<'_>) {
+        if self.upload_port().is_none() || inserted.targets.is_empty() {
             return;
         }
         let Ok(book) = Book::load() else { return };
@@ -149,17 +159,20 @@ impl App {
             self.notify(NoticeKind::Info, t!("host-insert-busy"));
             return;
         }
+        let keep_local = self.keep_uploaded_image_local();
         self.scan_image_sources(
-            Some(range),
-            Some((book.current().clone(), targets.to_vec())),
+            Some(inserted.range),
+            Some(InsertedScan {
+                profile: book.current().clone(),
+                targets: inserted.targets.to_vec(),
+                created_copies: inserted.created_copies.to_vec(),
+                origin_version: inserted.origin_version,
+                keep_local,
+            }),
         );
     }
 
-    fn scan_image_sources(
-        &mut self,
-        only: Option<Range<usize>>,
-        inserted: Option<(Profile, Vec<std::path::PathBuf>)>,
-    ) {
+    fn scan_image_sources(&mut self, only: Option<Range<usize>>, inserted: Option<InsertedScan>) {
         if self.tasks.uploads.pending.is_some() {
             self.cancel_upload_notice();
             return;
@@ -170,10 +183,14 @@ impl App {
             ));
             return;
         };
-        let Some(scope) = Scope::capture(self) else {
+        let Some(mut scope) = Scope::capture(self) else {
             self.notify(NoticeKind::Warning, t!("upload-image-document"));
             return;
         };
+        if let Some(ref ins) = inserted {
+            scope.origin_version = Some(ins.origin_version);
+            scope.keep_local = ins.keep_local;
+        }
         let Some(rope) = self
             .editor
             .active()
@@ -184,9 +201,9 @@ impl App {
         };
         self.upload_worker(t!("upload-image-scan").to_owned(), move |_| {
             let mut plan = Plan::scan(scope, port, &rope.to_string(), only);
-            if let Some((profile, targets)) = inserted {
+            if let Some(ins) = inserted {
                 if let Some(plan) = &mut plan {
-                    plan.retain_inserted(&profile, &targets);
+                    plan.retain_inserted(&ins.profile, &ins.targets, &ins.created_copies);
                 }
                 Step::Inserted(plan)
             } else {
@@ -295,7 +312,7 @@ impl App {
         let path = file.path.to_string_lossy().into_owned();
         let buttons = vec![
             AlertButton::new(t!("upload-image-keep")),
-            AlertButton::cancel(t!("common-cancel")),
+            AlertButton::cancel(t!("upload-image-cancel-all")),
             AlertButton::new(t!("upload-image-skip")),
         ];
         self.show_alert(&title, &path, buttons, None, move |button, _| {
@@ -518,6 +535,9 @@ impl App {
                 } else {
                     batch.results.push(result);
                 }
+                if batch.results.len() == total {
+                    plan::mark_referenced_in_closed_notes(&mut batch.plan, &batch.results);
+                }
                 Step::Sent(batch)
             });
             return;
@@ -536,6 +556,7 @@ impl App {
         let mut details = vec![];
         let mut retry = vec![];
         let mut sent = 0;
+        let mut cleanup_candidates = vec![];
         let total = plan.files.len();
         for (file, result) in std::mem::take(&mut plan.files).into_iter().zip(results) {
             match result {
@@ -548,6 +569,18 @@ impl App {
                     };
                     if applied == 0 {
                         details.push(format!("{} — {}", file.name(), t!("upload-image-stale")));
+                    } else if valid
+                        && file.ephemeral
+                        && applied == file.occurrence_count()
+                        && !file.referenced_elsewhere
+                    {
+                        cleanup_candidates.push(file);
+                    } else if valid && file.ephemeral && file.referenced_elsewhere {
+                        details.push(format!(
+                            "{} — {}",
+                            file.name(),
+                            t!("upload-image-cleanup-kept")
+                        ));
                     }
                     links.push(url);
                 }
@@ -568,12 +601,75 @@ impl App {
                 }
             }
         }
+        let allow_cleanup = valid
+            && !self.keep_uploaded_image_local()
+            && !plan.scope.keep_local
+            && !cleanup_candidates.is_empty();
         let count = changes.len();
+        let mut history_amended = false;
         if let Some(doc) = self.editor.active_mut()
             && count != 0
         {
-            plan::commit(doc, changes);
+            if allow_cleanup && let Some(origin_version) = plan.scope.origin_version {
+                history_amended = plan::commit_amending(doc, changes, origin_version);
+            } else {
+                plan::commit(doc, changes);
+            }
             self.request_redraw();
+        }
+        if allow_cleanup && history_amended {
+            let mut removed = Vec::new();
+            let candidate_paths: std::collections::HashSet<std::path::PathBuf> =
+                cleanup_candidates.iter().map(|f| f.path.clone()).collect();
+            let still_open = self.open_documents_reference(&candidate_paths, &plan.scope);
+            for file in cleanup_candidates {
+                if still_open.contains(&file.path) {
+                    details.push(format!(
+                        "{} — {}",
+                        file.name(),
+                        t!("upload-image-cleanup-kept")
+                    ));
+                    continue;
+                }
+                let Some(parent) = file.path.parent() else {
+                    continue;
+                };
+                let lock = self.lock_image_folder(parent);
+                if lock.is_err() || !file.allowed_to_remove() {
+                    details.push(format!(
+                        "{} — {}",
+                        file.name(),
+                        t!("upload-image-cleanup-kept")
+                    ));
+                    continue;
+                }
+                match plinth_backend::fs::remove_file(&file.path) {
+                    Ok(()) => removed.push(file.path),
+                    Err(error) => {
+                        details.push(format!(
+                            "{} — {}",
+                            file.name(),
+                            t!("upload-image-cleanup-failed", error = error.to_string())
+                        ));
+                    }
+                }
+            }
+            if !removed.is_empty() {
+                if let Some(ws) = self.editor.workspace.as_mut() {
+                    ws.refresh_paths(&removed);
+                }
+                self.picker_touched(removed);
+                self.files_changed_under_results();
+                self.relayout();
+            }
+        } else if allow_cleanup && !history_amended && count != 0 {
+            for file in cleanup_candidates {
+                details.push(format!(
+                    "{} — {}",
+                    file.name(),
+                    t!("upload-image-cleanup-kept")
+                ));
+            }
         }
         let mut summary = t!(
             "upload-image-summary",
@@ -617,6 +713,39 @@ impl App {
             // A delayed response may be the only remaining copy of the returned link.
             self.notice.until = None;
         }
+    }
+
+    fn open_documents_reference(
+        &self,
+        targets: &std::collections::HashSet<std::path::PathBuf>,
+        scope: &Scope,
+    ) -> std::collections::HashSet<std::path::PathBuf> {
+        let mut kept = std::collections::HashSet::new();
+        let Some(boundary) = scope
+            .boundary()
+            .and_then(|b| plinth_config::files::canonicalize(b).ok())
+        else {
+            return targets.clone();
+        };
+        for target in targets {
+            let single = std::iter::once(target.clone()).collect();
+            for doc in &self.editor.documents {
+                let Some(rope) = doc.text().rope() else {
+                    kept.insert(target.clone());
+                    break;
+                };
+                if plan::text_references_any(
+                    &rope.to_string(),
+                    doc.path.as_deref(),
+                    &boundary,
+                    &single,
+                ) {
+                    kept.insert(target.clone());
+                    break;
+                }
+            }
+        }
+        kept
     }
 
     pub(super) fn has_image_upload_result(&self) -> bool {

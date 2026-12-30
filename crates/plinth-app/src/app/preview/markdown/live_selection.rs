@@ -2,6 +2,7 @@
 
 use plinth_core::Selection;
 use plinth_editor::DocumentId;
+use plinth_richtext::clipboard::SelectionContext;
 use plinth_richtext::selection::{SelectionTarget, SelectionUnit};
 
 use crate::app::MarkdownDrag;
@@ -11,11 +12,8 @@ pub(super) type LiveDrag = plinth_richtext::LiveDrag<DocumentId>;
 
 impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
-    pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
-        // 鼠标、跳转和其他直接设置光标的路径，以最终选区为准。
-        self.confirm_heading_if_left();
+    pub(crate) fn live_layout_leaf(&self) -> Option<super::LiveLeaf> {
         if !self.live_editing() || self.virtual_tail_active() {
-            self.preview.markdown.session.live.clear_layout_caret();
             return None;
         }
         let doc = self.editor.active()?;
@@ -28,6 +26,9 @@ impl App {
                     .live_drag
                     .as_ref()
                     .is_some_and(|drag| drag.matches_doc(doc.id, doc.revision)));
+        // A divider has no text caret in the painted frame. When navigation
+        // measures its source, use the rule itself, not the last text anchor.
+        let selecting = selecting && self.selected_rule().is_none();
         if selecting && !composing {
             let at = preview
                 .session
@@ -36,25 +37,11 @@ impl App {
             return self.live_leaf_at(at);
         }
         let mut leaf = self.live_leaf_at(caret);
-        if let Some(typed) = preview.typed_rule {
-            if !selecting && typed == (doc.id, doc.revision, doc.selection.head) {
-                if let Some(l) = &mut leaf {
-                    l.typing_rule = true;
-                }
-            } else {
-                self.preview.markdown.typed_rule = None;
-            }
-        }
-        if !selecting {
-            if leaf.is_some() {
-                self.preview
-                    .markdown
-                    .session
-                    .live
-                    .set_layout_caret(doc.id, doc.revision, caret);
-            } else {
-                self.preview.markdown.session.live.clear_layout_caret();
-            }
+        if !selecting
+            && preview.editing.typed_rule == Some((doc.id, doc.revision, doc.selection.head))
+            && let Some(l) = &mut leaf
+        {
+            l.typing_rule = true;
         }
         leaf
     }
@@ -71,6 +58,39 @@ impl App {
         native_click_count: Option<u8>,
         allow_margin: bool,
     ) {
+        let before = self.markdown_point();
+        self.resolve_live_click(x, y, native_click_count, allow_margin);
+        self.finish_document_navigation(before);
+    }
+
+    fn resolve_live_click(
+        &mut self,
+        x: f32,
+        y: f32,
+        native_click_count: Option<u8>,
+        allow_margin: bool,
+    ) {
+        let Some(hit) = self.frame_hit(x, y) else {
+            self.request_redraw();
+            return;
+        };
+        let shift = self.pointer.modifiers.shift_key();
+        if shift
+            && let Some(doc) = self.editor.active()
+            && let Some(text) = doc.text().rope()
+            && let Some(byte) = hit.source
+            && !hit.accepts(
+                self,
+                Selection::new(
+                    doc.selection.anchor,
+                    text.byte_to_char(byte.min(text.len_bytes())),
+                ),
+            )
+        {
+            self.request_redraw();
+            return;
+        }
+        self.clear_rule_target();
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
         self.preview.markdown.blocks.clear_selection();
@@ -84,7 +104,6 @@ impl App {
             self.click_count(x, y)
         };
         let clicked_cell = self.table_cell_at(x, y);
-        let shift = self.pointer.modifiers.shift_key();
         // 图片两侧和源码框首尾共享原文位置。点回正文时先收起源码，按原有画面命中。
         if !shift
             && self.hits.markdown_source_targets.iter().any(|t| {
@@ -143,16 +162,7 @@ impl App {
             && image.is_none()
             && clicked_cell.is_none()
             && self.pointer.modifiers.is_empty()
-            && self
-                .preview
-                .markdown
-                .session
-                .layout
-                .as_ref()
-                .is_some_and(|layout| {
-                    let preview = &self.preview.markdown;
-                    y >= preview.drawn.screen_y(layout.body_bottom())
-                });
+            && hit.below_body;
         let (open_mermaid, open_mermaid_rects) = self.open_mermaid_drawer_state();
         if count == 1
             && !shift
@@ -177,7 +187,7 @@ impl App {
                 .and_then(|doc| doc.text().rope())
                 .map(|rope| rope.len_bytes())
         } else {
-            self.live_click_source(x, y)
+            self.live_click_source(hit.source)
         };
         let mut missing = None;
         if let Some((hit, r, c)) = &clicked_cell
@@ -214,7 +224,7 @@ impl App {
             self.start_live_editing();
             return;
         };
-        let source = if count == 1 && !tail && clicked_cell.is_none() {
+        let source = if count == 1 && !tail && clicked_cell.is_none() && !hit.shifted() {
             self.snap_trailing_inline_click(source)
         } else {
             source
@@ -235,7 +245,7 @@ impl App {
         } else {
             source
         };
-        let Some((unit, mut target)) = self.selection_from_click(
+        let Some((mut unit, mut target)) = self.selection_from_click(
             source,
             if missing.is_some() { 1 } else { count },
             image.as_ref(),
@@ -258,7 +268,21 @@ impl App {
             target.selection = clamped;
             target.position = pos;
         }
-        let upstream = image.is_none() && count == 1 && self.live_row_affinity(source, y);
+        if !hit.accepts(self, target.selection) {
+            return;
+        }
+        if self.pointer.modifiers.is_empty()
+            && !tail
+            && clicked_cell.is_none()
+            && image.is_none()
+            && let Some(selection) = self.rule_click(source, count, &hit)
+        {
+            unit = SelectionUnit::Character;
+            target.selection = selection;
+            target.position = selection.head;
+        }
+        let upstream =
+            !hit.shifted() && image.is_none() && count == 1 && self.live_row_affinity(source, y);
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -418,20 +442,20 @@ impl App {
 
     /// 按发起拖动时的单位扩展选区。
     pub(super) fn drag_live(&mut self, x: f32, y: f32) {
+        let before = self.markdown_point();
+        self.extend_live_selection(x, y);
+        self.finish_document_navigation(before);
+    }
+
+    fn extend_live_selection(&mut self, x: f32, y: f32) {
         let Some(doc) = self.editor.active() else {
             return;
         };
         let (doc_id, doc_rev) = (doc.id, doc.revision);
-        let below_body = self
-            .preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .is_some_and(|layout| {
-                let preview = &self.preview.markdown;
-                y >= preview.drawn.screen_y(layout.body_bottom())
-            });
+        let Some(hit) = self.frame_hit(x, y) else {
+            return;
+        };
+        let below_body = hit.below_body;
         if self
             .preview
             .markdown
@@ -484,7 +508,7 @@ impl App {
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
             };
-            let hit_byte = self.preview.markdown.source_at(x, y);
+            let hit_byte = hit.source;
             let Some(source) = plinth_richtext::table::clamp_drag_byte_to_cell(
                 self.markdown_parse_options(),
                 rope,
@@ -513,10 +537,10 @@ impl App {
             self.reset_blink();
             return;
         }
-        let Some(source) = self.preview.markdown.source_at(x, y) else {
+        let Some(source) = hit.source else {
             return;
         };
-        let source = if drag.unit == SelectionUnit::Character {
+        let source = if !hit.shifted() && drag.unit == SelectionUnit::Character {
             self.snap_trailing_inline_click(source)
         } else {
             source
@@ -524,10 +548,15 @@ impl App {
         let Some(target) = self.selection_target(source, drag.unit) else {
             return;
         };
-        let upstream = drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
+        let upstream = !hit.shifted()
+            && drag.unit == SelectionUnit::Character
+            && self.live_row_affinity(source, y);
 
         let next = drag.extend_to(target);
-        let next = if drag.unit == SelectionUnit::Character && !next.is_empty() {
+        if !hit.accepts(self, next) {
+            return;
+        }
+        let next = if !hit.shifted() && drag.unit == SelectionUnit::Character && !next.is_empty() {
             self.collapse_hidden_trailing_syntax_drag(drag.origin, next)
         } else {
             next
@@ -606,6 +635,22 @@ impl App {
 
     /// 编辑和复制时补齐隐藏的语法。已展开的标记可以按实际选区单独编辑。
     pub(in crate::app) fn markdown_operation_range(&self) -> Option<std::ops::Range<usize>> {
+        self.markdown_operation().map(|(_, range)| range)
+    }
+
+    pub(super) fn markdown_selection_context(&self) -> Option<SelectionContext<'_>> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
+        Some(match self.live_source() {
+            Some(source) => SelectionContext::from_source(&source, doc.selection),
+            None => SelectionContext::unparsed(rope, doc.selection),
+        })
+    }
+
+    /// 固定操作前的语法证据，供选区扩展和随后执行的替换或复制共用。
+    pub(super) fn markdown_operation(
+        &self,
+    ) -> Option<(SelectionContext<'_>, std::ops::Range<usize>)> {
         if self.caret_in_source_drawer() {
             return None;
         }
@@ -616,8 +661,9 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
+        let context = self.markdown_selection_context()?;
         if self.single_image_selected() {
-            return Some(selection.range());
+            return Some((context, selection.range()));
         }
         if let Some(range) =
             preview
@@ -625,17 +671,21 @@ impl App {
                 .live
                 .gesture_selection_for(doc.id, doc.revision, selection)
         {
-            return Some(range);
+            return Some((context, range));
         }
         let fresh = preview.is_checked(doc);
+        // 新加的强调标记仍包着格内选区。单行回退若把竖线当成普通
+        // 段落的一部分，下一次写入就会连同两端标记一起替换。
+        if !fresh
+            && rope.len_bytes() > plinth_richtext::mapping::COMMAND_PARSE_BYTES
+            && let Some(leaf) = self.editable_table_leaf()
+            && plinth_richtext::commands::selection_in_table_cell(rope, &leaf, selection)
+        {
+            return Some((context, selection.range()));
+        }
         let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
-        Some(plinth_richtext::clipboard::operation_range(
-            rope,
-            selection,
-            preview.session.parsed.as_deref(),
-            fresh,
-            revealed_at,
-        ))
+        let range = context.operation_range(revealed_at);
+        Some((context, range))
     }
 
     /// 单击或拖选落在折叠行尾闭合语法（如 `` `status: Todo` `` 的右反引号）末字右半侧或右侧空白时，
@@ -644,15 +694,9 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return source;
         };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
-            return source;
-        };
-        plinth_richtext::snap_folded_trailing_syntax(
-            rope,
-            laid,
-            source,
-            self.markdown_parse_options(),
-        )
+        self.live_source().map_or(source, |bridge| {
+            bridge.snap_folded_trailing_syntax(laid, source)
+        })
     }
 
     /// 拖选范围若恰好只覆盖了折叠不可见（零宽）的行尾闭合语法定界符（如右反引号），
@@ -665,33 +709,28 @@ impl App {
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return next;
         };
-        let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
+        let Some(bridge) = self.live_source() else {
             return next;
         };
-        let chars = rope.len_chars();
-        let from_byte = rope.char_to_byte(next.from().min(chars));
-        let to_byte = rope.char_to_byte(next.to().min(chars));
-        if plinth_richtext::is_folded_trailing_syntax_range(
-            rope,
-            laid,
-            from_byte,
-            to_byte,
-            self.markdown_parse_options(),
-        ) {
+        let from_byte = bridge
+            .char_to_byte(plinth_richtext::CharOffset(next.from()))
+            .0;
+        let to_byte = bridge
+            .char_to_byte(plinth_richtext::CharOffset(next.to()))
+            .0;
+        if bridge.is_folded_trailing_syntax_range(laid, from_byte, to_byte) {
             return origin;
         }
         next
     }
 
     /// 点击正文时，选区从属性面板下方的原文开始。
-    fn live_click_source(&self, x: f32, y: f32) -> Option<usize> {
+    pub(super) fn live_click_source(&self, source: Option<usize>) -> Option<usize> {
         let body_start = self.property_body_start().and_then(|at| {
             let rope = self.editor.active()?.text().rope()?;
             Some(rope.char_to_byte(at))
         });
-        self.preview
-            .markdown
-            .source_at(x, y)
+        source
             .map(|source| source.max(body_start.unwrap_or(0)))
             .or(body_start)
     }

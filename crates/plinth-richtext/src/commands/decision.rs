@@ -34,8 +34,8 @@ pub enum KeyPlan {
     NestEmpty {
         /// 插入分隔行并缩进空项。
         plan: EditPlan,
-        /// 在同一位置反缩进时还原的列表前缀与光标。
-        restore: Box<EditPlan>,
+        /// 原文成功写入后，可用撤销单元的前缀与选区还原此范围。
+        separator: CharRange,
     },
     /// 原样替换，禁止再次触发输入规则。
     Replace {
@@ -92,7 +92,7 @@ impl<'a> KeyContext<'a> {
     /// 直接从坐标桥取得当前原文，避免把另一份原文和解析快照拼在一起。
     pub fn new(source: SourceBridge<'a>, selection: Selection, ending: LineEnding) -> Self {
         let mut ctx = Self::unparsed(source.rope, selection, ending);
-        ctx.leaf = source.leaf_at(ctx.caret_byte.0);
+        ctx.leaf = source.command_leaf_at(ctx.caret_byte.0);
         ctx.source = Some(source);
         ctx
     }
@@ -111,13 +111,21 @@ impl<'a> KeyContext<'a> {
         }
     }
 
+    /// 查询本次意图的光标端，原文、选区和叶子均来自同一份操作前快照。
+    ///
+    /// # Errors
+    /// 当前位置在列表外、受块级保护或缺少足够上文时，返回对应的 `ItemBoundary`。
+    pub fn item_path(&self) -> Result<enter::ItemPath, enter::ItemBoundary> {
+        item_path_at(self.rope, self.caret_byte.0, self.leaf.as_ref())
+    }
+
     fn fenced(&self) -> Option<Fenced> {
         self.leaf.as_ref()?.fenced(self.rope)
     }
 
     /// 普通单元格和省略格共用步进规则。空尾行的回车先尝试退表。
     pub fn table_step(&self, step: TableStep, missing_col: Option<usize>) -> Option<KeyPlan> {
-        let leaf = self.leaf.as_ref().filter(|l| l.table)?;
+        let leaf = self.leaf.as_ref().filter(|l| l.kind.is_table())?;
         if step == TableStep::Down
             && let Some(plan) = plan_table_empty_last_row_exit(
                 self.rope,
@@ -140,7 +148,10 @@ impl<'a> KeyContext<'a> {
     /// 只移动本次编辑的插入点，保留真实选区作为撤销落点。
     fn setext_end(&self) -> Option<usize> {
         use plinth_markdown::Block;
-        let leaf = self.leaf.as_ref().filter(|l| l.prose && !l.blank)?;
+        let leaf = self
+            .leaf
+            .as_ref()
+            .filter(|l| l.kind.is_prose() && !l.blank)?;
         let block = self.source.as_ref()?.parsed.blocks.get(leaf.block)?;
         if !matches!(
             block,
@@ -172,6 +183,16 @@ impl<'a> KeyContext<'a> {
 
     /// 回车依次处理表格、围栏、行级输入规则和正文。Shift 只允许显式换行。
     pub fn enter(&self, shift: bool, operation: Option<Range<usize>>) -> Option<KeyPlan> {
+        self.enter_after(shift, operation, None)
+    }
+
+    /// 宿主可提供本次按键前仍有效的自动空段，与退格使用同一个撤回依据。
+    pub fn enter_after(
+        &self,
+        shift: bool,
+        operation: Option<Range<usize>>,
+        previous: Option<&ParagraphRetraction>,
+    ) -> Option<KeyPlan> {
         let (rope, leaf, sel, ending) =
             (self.rope, self.leaf.as_ref(), self.selection, self.ending);
         if !shift
@@ -215,45 +236,24 @@ impl<'a> KeyContext<'a> {
         // 闭围栏末尾已回到正文边界，开围栏和块内仍受非正文保护。
         let after_fence = !shift
             && sel.is_empty()
-            && leaf.is_some_and(|l| !l.prose)
+            && leaf.is_some_and(|l| !l.kind.is_prose())
             && fenced.is_some_and(|f| f.closed && sel.head == line_end(rope, f.last));
-        // 反向选到行尾时，旧叶子可能恰好止于选区起点。用当前原文确认下一行
-        // 是否仍是同一段的续行，避免把已有换行当成块间距再次插入。
-        let mut current;
-        let leaf = if !shift
-            && !sel.is_empty()
-            && let Some(old) = leaf.filter(|l| l.prose)
-            && let Some(source) = &self.source
-            && !source.is_fresh()
-            && let end = operation
-                .as_ref()
-                .map_or(sel.to(), |r| r.end)
-                .min(rope.len_chars())
-            && end == line_end(rope, rope.char_to_line(end))
-            && let Some((base, _, parsed)) = source.navigation_window(old)
-            && let Some(at) = rope.char_to_byte(end).checked_sub(base)
-            && let Some(local) = leaf_at_or_before(&parsed, at)
-            && local.prose
-            && at <= local.range.end
-        {
-            current = old.clone();
-            current.leaf = base + local.range.start..base + local.range.end;
-            Some(&current)
-        } else {
-            leaf
-        };
-        plan_enter(
-            rope,
-            leaf.filter(|_| !after_fence),
+        plan_enter_after(
+            EnterContext {
+                rope,
+                leaf: leaf.filter(|_| !after_fence),
+                source: self.source.as_ref(),
+            },
             sel,
             operation,
             shift,
             ending,
+            previous,
         )
         .map(KeyPlan::Enter)
     }
 
-    /// 表格优先步进，其次缩进围栏或列表。已命中且无可减少的缩进时禁止跳出标记。
+    /// 跨行列表选区整体移动。块内优先步进表格或缩进围栏，再处理列表和正文。
     #[expect(
         clippy::fn_params_excessive_bools,
         reason = "legacy multi-bool signature; replace when refactoring this module"
@@ -265,6 +265,9 @@ impl<'a> KeyContext<'a> {
         tab_width: usize,
         escape: bool,
     ) -> Option<KeyPlan> {
+        if let Some(plan) = self.multiline_indent(reverse, indent, tab_width) {
+            return Some(plan);
+        }
         let step = if reverse {
             TableStep::Previous
         } else {
@@ -299,24 +302,37 @@ impl<'a> KeyContext<'a> {
         {
             return Some(plan);
         }
+        let min_indent = if indent == "\t" {
+            tab_width
+        } else {
+            indent.chars().count().max(2)
+        };
         let list = list_shift(
             self.rope,
             self.selection,
             self.leaf.as_ref(),
             reverse,
             self.ending,
+            min_indent,
         );
-        if let Some(Some(ListShift { plan, restore })) = list {
-            return Some(match restore {
-                Some(restore) => KeyPlan::NestEmpty {
-                    plan,
-                    restore: Box::new(restore),
-                },
+        if let Some(Some(ListShift { plan, separator })) = list {
+            return Some(match separator {
+                Some(separator) => KeyPlan::NestEmpty { plan, separator },
                 None => KeyPlan::Edit(plan),
             });
         }
         if list.is_some() && !self.selection.is_empty() {
             return Some(KeyPlan::Consume);
+        }
+        if escape
+            && !reverse
+            && self.selection.is_empty()
+            && let Some(at) = self
+                .source
+                .as_ref()
+                .and_then(|s| s.reference_exit(self.selection.head))
+        {
+            return Some(KeyPlan::Move(Selection::point(at)));
         }
         if escape
             && self.selection.is_empty()
@@ -459,6 +475,12 @@ impl KeyContext<'_> {
             }
         }
         let source = self.source.as_ref()?;
+        if let Some(plan) = definitions::deletion(source, head, forward) {
+            return Some(plan);
+        }
+        if let Some(plan) = list_boundary::deletion(source, head, forward) {
+            return Some(plan);
+        }
         if !source.paragraph_starts.is_empty()
             && let Some(action) = plan_delete_paragraph_break(source, head, forward)
         {
@@ -491,12 +513,7 @@ impl KeyContext<'_> {
         let parsed = source.map(|s| s.parsed);
         let (revision, checked) = source.map_or((0, None), SourceBridge::revisions);
         if forward {
-            let action = plan_delete(rope, parsed, leaf, sel.head, revision, checked)?;
-            Some(match action {
-                DeleteAction::Consume => KeyPlan::Consume,
-                DeleteAction::MoveCaret(at) => KeyPlan::Move(Selection::point(at)),
-                DeleteAction::Delete(range) => KeyPlan::erase(range),
-            })
+            plan_delete(rope, parsed, leaf, sel.head, revision, checked).map(KeyPlan::from)
         } else {
             let action = plan_backspace(rope, parsed, leaf, sel.head, revision, checked)?;
             let mut plan = KeyPlan::from(action);
@@ -556,6 +573,16 @@ impl KeyContext<'_> {
             return None;
         }
         Some(self.rope.byte_to_char(image.start)..self.rope.byte_to_char(image.end))
+    }
+}
+
+impl From<DeleteAction> for KeyPlan {
+    fn from(action: DeleteAction) -> Self {
+        match action {
+            DeleteAction::Consume => Self::Consume,
+            DeleteAction::MoveCaret(at) => Self::Move(Selection::point(at)),
+            DeleteAction::Delete(range) => Self::erase(range),
+        }
     }
 }
 

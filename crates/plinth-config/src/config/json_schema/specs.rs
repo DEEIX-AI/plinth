@@ -412,6 +412,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",
                 ),
                 b(
+                    "nativeMenus",
+                    true,
+                    "Use native macOS menus for context menus and single-choice pop-ups. Disable to use themed in-window menus. 在 macOS 上使用系统原生右键与下拉菜单，关闭后使用跟随主题的窗口内菜单。",
+                ),
+                b(
                     "sidebarAutoPeek",
                     true,
                     "Legacy sidebar auto-peek setting. Preserved without affecting the sidebar. 旧版侧栏贴边预览设置，仅保留读写兼容性。",
@@ -474,6 +479,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "developerMode",
                     false,
                     "Show the developer performance overlay in the desktop editor. 在桌面编辑器中显示开发者性能面板。",
+                ),
+                b(
+                    "markdownInputTrace",
+                    false,
+                    "Show recent Markdown actions in desktop developer mode. 桌面开发者模式下显示最近的 Markdown 操作。",
                 ),
                 b(
                     "markdownLayoutGuides",
@@ -937,6 +947,16 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&BulletMarker::ALL, BulletMarker::name),
                     "Default unordered bullet list marker: -, *, or +. 默认无序列表符号。",
                 ),
+                Spec {
+                    enum_values: vec!["2", "4"],
+                    ..n(
+                        "indentSize",
+                        ConfigValueKind::Integer,
+                        Some(2.0),
+                        2.0..=4.0,
+                        "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+                    )
+                },
                 b(
                     "highlight",
                     true,
@@ -1125,6 +1145,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
                 ),
+                b(
+                    "imageUploadKeepLocal",
+                    true,
+                    "Keep the local attachment copy created during paste or drop after automatic image upload succeeds. 图床自动上传成功后仍保留粘贴或拖入生成的本地附件副本。",
+                ),
                 n(
                     "imageUploadPort",
                     ConfigValueKind::Integer,
@@ -1151,6 +1176,15 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Default initial view for Markdown notes: rich or source. Markdown 默认写作视图（富文本/源码）。",
                 ),
             ],
+        ),
+        (
+            "telemetry",
+            "Desktop usage statistics. 桌面使用统计。",
+            vec![b(
+                "enabled",
+                true,
+                "Send daily usage reports. 每日发送使用统计。",
+            )],
         ),
         (
             "update",

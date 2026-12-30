@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use web_time::{Duration, Instant};
 
-use plinth_core::text::line_slice;
 use plinth_editor::{Document, ProjectSearch, Query, ReplacePreview, replace_in_document};
 use plinth_i18n::t;
 use plinth_render::Rect;
@@ -602,7 +601,7 @@ impl App {
     /// 有合适的选区（没有选区时为光标所在的词）时，用它作为查找内容。`replace` 为 `true` 时
     /// 同时展开替换行；此时如果已有查找内容，焦点放进替换输入框。没有打开目录时在状态栏提示。
     pub(in crate::app) fn open_global_search(&mut self, replace: bool) {
-        let seed = self.search_seed();
+        let seed = self.search_seed(self.panels.global.regex);
         self.focus_global_search(replace, seed);
     }
 
@@ -1242,39 +1241,19 @@ impl App {
 
     /// 把第 `index` 个结果行（匹配行）所在那一行的文字复制到剪贴板，不带行尾。
     ///
-    /// 预览去掉了行首空白、可能截去两端，所以取原文：文件打开着时取文档里的（可能还没保存），
-    /// 否则读磁盘上的文件；都取不到（超大文件、刚被删掉）时才用预览。
+    /// 原文不可用时保留剪贴板。预览没有缩进，也可能被截断。
     fn copy_result_line(&mut self, index: usize) {
         let Some(&ResultRow::Match(f, m)) = self.panels.global.rows().get(index) else {
             return;
         };
         let file = &self.panels.global.engine.results[f];
-        let found = &file.matches[m];
-        let text = file
-            .open_document
-            .and_then(|id| {
-                let text = self.editor.document(id)?.text().line_content(found.line);
-                Some(text.slice().to_string())
-            })
-            .or_else(|| self.line_text(&file.path, found.line))
-            .unwrap_or_else(|| found.preview.clone());
-        self.set_clipboard(text, false);
-        self.flash(t!("workspace-search-line-copied"));
-    }
-
-    /// 返回文件 `path` 第 `line` 行（从 0 起）的文字，不带行尾；见 [`Self::copy_result_line`]。
-    fn line_text(&self, path: &Path, line: usize) -> Option<String> {
-        let docs = &self.editor.documents;
-        if let Some(doc) = docs
-            .iter()
-            .find(|d| d.path.as_deref() == Some(path) && !d.is_pending())
-        {
-            let rope = doc.text().rope()?;
-            return (line < rope.len_lines()).then(|| line_slice(rope, line).to_string());
+        let Some(text) = file.match_line(m, &self.editor) else {
+            self.flash(t!("workspace-search-copy-stale"));
+            return;
+        };
+        if self.set_clipboard(text, false) {
+            self.flash(t!("workspace-search-line-copied"));
         }
-        let bytes = plinth_backend::fs::read(path).ok()?;
-        let (text, _) = plinth_editor::encoding::decode_unknown(&bytes);
-        text.lines().nth(line).map(str::to_owned)
     }
 
     /// 处理第 `index` 个结果行上悬停时出现的按钮 `action` 的点击。

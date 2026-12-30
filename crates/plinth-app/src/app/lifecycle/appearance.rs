@@ -391,38 +391,10 @@ impl App {
         self.request_redraw();
     }
 
-    /// 设置 Markdown 行高并写回配置；`None` 表示自动（跟随主题）。
-    pub(in crate::app) fn set_markdown_line_height(&mut self, value: Option<f32>) {
-        self.config.markdown_line_height = value;
-        if self.writing_markdown_source() {
-            self.clamp_scroll();
-        }
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 设置 Markdown 字间距并写回配置；`None` 表示自动（跟随主题）。
-    pub(in crate::app) fn set_markdown_letter_spacing(&mut self, value: Option<f32>) {
-        self.config.markdown_letter_spacing = value;
-        self.save_config();
-        self.request_redraw();
-    }
-
     /// 设置 Markdown 正文字体大小并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_font_size(&mut self, value: Option<f32>) {
         self.config.markdown_custom_font_size = None;
         self.config.markdown_font_size = value;
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 设置 Markdown 编辑窗口内容宽度并写回配置；`None` 表示自动（跟随主题）。
-    pub(in crate::app) fn set_markdown_content_width(&mut self, value: Option<u16>) {
-        self.config.markdown_content_width = value;
-        self.config.markdown_text_width = None;
-        if self.writing_markdown_source() {
-            self.relayout();
-        }
         self.save_config();
         self.request_redraw();
     }
@@ -434,25 +406,6 @@ impl App {
         if self.writing_markdown_source() {
             self.relayout();
         }
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 将 Markdown 编辑窗口内容宽度设为全宽（100%）并写回配置。
-    pub(in crate::app) fn set_markdown_content_width_full(&mut self) {
-        self.set_markdown_text_width(plinth_config::TextWidth::Full);
-    }
-
-    /// 设置 Markdown 段落间距并写回配置；`None` 表示自动（跟随主题）。
-    pub(in crate::app) fn set_markdown_paragraph_spacing(&mut self, value: Option<f32>) {
-        self.config.markdown_paragraph_spacing = value;
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 设置 Markdown 顶层纯文本段落首行缩进字符数并写回配置。
-    pub(in crate::app) fn set_markdown_first_line_indent(&mut self, chars: u8) {
-        self.config.markdown_first_line_indent = Some(chars.min(8));
         self.save_config();
         self.request_redraw();
     }
@@ -780,6 +733,7 @@ impl App {
             return Err(plinth_i18n::t!("workspace-font-unusable").to_owned());
         }
 
+        self.font_external_locale = plinth_i18n::external_locale();
         self.font_rev = self.font_rev.wrapping_add(1);
         let _ = self.body_supports_light();
         self.preview.markdown.memo = plinth_typeset::Memo::default();

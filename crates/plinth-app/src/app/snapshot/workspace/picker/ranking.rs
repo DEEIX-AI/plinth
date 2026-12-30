@@ -39,7 +39,6 @@ fn ranked_garden_scores_density_and_multiword_proximity() {
 
 #[test]
 fn ranked_garden_body_respects_literals_and_scope() {
-    use crate::app::PickerPart;
     let root = sample_folder("quick-literal");
     std::fs::create_dir_all(root.join("in")).unwrap();
     for path in ["outside.md", "in/reading.md"] {
@@ -52,7 +51,7 @@ fn ranked_garden_body_respects_literals_and_scope() {
     let mut app = ranked_garden(&root);
     app.overlays.picker.search_scope =
         crate::app::workspace::picker::SearchScope::Folder("in".into());
-    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    app.overlays.picker.search_field = SearchField::Body;
     for q in ["12:30", "C#", "@someone", "> b", ":30"] {
         assert_eq!(first_file(&mut app, q), Some("reading.md"), "{q}");
         assert_eq!(app.overlays.picker.quick_hits().len(), 1);
@@ -93,7 +92,6 @@ fn ranked_garden_prioritizes_explicit_paths_and_surfaces_exact_actions() {
 
 #[test]
 fn broad_queries_keep_late_winners_and_their_passages() {
-    use crate::app::PickerPart;
     let root = sample_folder("quick-broad");
     let filler = "正文".repeat(200);
     for i in 0..=plinth_editor::PICKER_MAX_RESULTS {
@@ -109,7 +107,7 @@ fn broad_queries_keep_late_winners_and_their_passages() {
     )
     .unwrap();
     let mut app = ranked_garden(&root);
-    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    app.overlays.picker.search_field = SearchField::Body;
     assert_eq!(first_file(&mut app, "needle"), Some("winner.md"));
     let p = &app.overlays.picker;
     assert!(p.quick_detail(0).is_some());
@@ -118,7 +116,6 @@ fn broad_queries_keep_late_winners_and_their_passages() {
 
 #[test]
 fn short_queries_and_terms_split_across_name_and_body_work_on_cold_articles() {
-    use crate::app::PickerPart;
     let root = sample_folder("quick-cold-terms");
     std::fs::write(
         root.join("Tahoe.md"),
@@ -136,7 +133,7 @@ fn short_queries_and_terms_split_across_name_and_body_work_on_cold_articles() {
             .text
             .contains("菜单")
     );
-    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    app.overlays.picker.search_field = SearchField::Body;
     assert_eq!(first_file(&mut app, "tahoe 菜单"), None);
     assert_eq!(first_file(&mut app, "ic"), Some("Tahoe.md"));
     assert!(
@@ -153,13 +150,12 @@ fn short_queries_and_terms_split_across_name_and_body_work_on_cold_articles() {
 
 #[test]
 fn quick_search_can_preview_and_open_text_past_the_old_prefix() {
-    use crate::app::PickerPart;
     let root = sample_folder("quick-long-note");
     let mut source = "普通正文 segment.\n".repeat(32_000);
     source.push_str("A **distant** lantern at the end.\n");
     std::fs::write(root.join("long.md"), source).unwrap();
     let mut app = ranked_garden(&root);
-    app.press_picker_part(PickerPart::SearchField(SearchField::Body));
+    app.overlays.picker.search_field = SearchField::Body;
     assert_eq!(first_file(&mut app, "distant lantern"), Some("long.md"));
     let p = &app.overlays.picker;
     assert!(p.quick_snippet(0).unwrap().text.contains("distant lantern"));

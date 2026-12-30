@@ -349,7 +349,7 @@ pub enum TextWidth {
 }
 
 impl TextWidth {
-    /// 全部选项，顺序与设置中分段控件一致。
+    /// 从窄到全宽的顺序，供设置滑杆和文档菜单使用。
     pub const ALL: [TextWidth; 4] = [
         TextWidth::Narrow,
         TextWidth::Standard,
@@ -873,6 +873,34 @@ impl BulletMarker {
             Self::Asterisk => "*",
             Self::Plus => "+",
         }
+    }
+}
+
+/// Markdown indentation width in spaces (2 or 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarkdownIndentSize {
+    /// Two spaces (default).
+    #[default]
+    Two,
+    /// Four spaces.
+    Four,
+}
+
+impl MarkdownIndentSize {
+    /// All supported indentation widths in segmented-control order.
+    pub const ALL: [Self; 2] = [Self::Two, Self::Four];
+
+    /// Width as `u8` (2 or 4).
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Two => 2,
+            Self::Four => 4,
+        }
+    }
+
+    /// Width as `usize` (2 or 4).
+    pub const fn spaces(self) -> usize {
+        self.as_u8() as usize
     }
 }
 
