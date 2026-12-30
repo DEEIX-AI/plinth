@@ -25,10 +25,9 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
     }
 }
 
-#[test]
-fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
+fn sample_rich_style() -> RichStyle<'static> {
     let theme = sample_theme();
-    let style = RichStyle {
+    RichStyle {
         fg: theme.fg,
         muted: theme.muted,
         accent: theme.accent,
@@ -37,28 +36,37 @@ fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
         border: theme.border,
         body_font: theme.body_font,
         code_font: theme.code_font,
-    };
+    }
+}
+
+fn sample_file_html(source: &str, parse_options: crate::markdown::ParseOptions) -> String {
+    render_html(
+        source,
+        "out",
+        &HtmlExportOptions {
+            title: "",
+            source_dir: None,
+            workspace_root: None,
+            inline_assets: false,
+            include_outline: false,
+            preserve_line_breaks: false,
+            parse_options,
+            theme: sample_theme(),
+        },
+    )
+    .html
+}
+
+#[test]
+fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
+    let style = sample_rich_style();
     let source = "x^2^ H~2~O";
     for (strict_mode, expected) in [(false, "x<sup>2</sup> H<sub>2</sub>O"), (true, source)] {
         let parse_options = crate::markdown::ParseOptions {
             strict_mode,
             ..Default::default()
         };
-        let html = render_html(
-            source,
-            "out",
-            &HtmlExportOptions {
-                title: "",
-                source_dir: None,
-                workspace_root: None,
-                inline_assets: false,
-                include_outline: false,
-                preserve_line_breaks: false,
-                parse_options,
-                theme: sample_theme(),
-            },
-        )
-        .html;
+        let html = sample_file_html(source, parse_options);
         let (_, rich) =
             super::rich_html::render_rich_html_with_options(source, &style, parse_options);
         assert!(html.contains(expected), "{html}");
@@ -863,17 +871,7 @@ fn disabled_callouts_preserve_the_marker_in_the_source_and_in_html() {
 
 #[test]
 fn body_rules_after_a_header_are_exported_as_markdown_content() {
-    let theme = sample_theme();
-    let style = RichStyle {
-        fg: theme.fg,
-        muted: theme.muted,
-        accent: theme.accent,
-        code_bg: theme.code_bg,
-        quote_bg: theme.quote_bg,
-        border: theme.border,
-        body_font: theme.body_font,
-        code_font: theme.code_font,
-    };
+    let style = sample_rich_style();
     for prefix in ["", "\n引言\n\n"] {
         let src =
             format!("---\ntitle: 文件属性\n---\n{prefix}---\ntitle: 正文中的键值对\n\n---\n尾声");
@@ -909,38 +907,14 @@ fn body_rules_opened_with_a_blank_line_keep_fields_in_the_body() {
 
 #[test]
 fn portable_and_file_html_agree_on_bare_links_and_email_boundaries() {
-    let theme = sample_theme();
-    let style = RichStyle {
-        fg: theme.fg,
-        muted: theme.muted,
-        accent: theme.accent,
-        code_bg: theme.code_bg,
-        quote_bg: theme.quote_bg,
-        border: theme.border,
-        body_font: theme.body_font,
-        code_font: theme.code_font,
-    };
+    let style = sample_rich_style();
     let source = "联系a.b+tag@host.test，或 <explicit@example.net>。mailto:editor@host.test，xmpp:reader@lab.test/desk@lab.test。\n\n见www.example.net?a=1&lang; 和 https://localhost:8080/?x=y&k=3。\n\n`hidden@site.test` [www.wrapped.test](/go) $math@mail.test$\n\n```\nwww.code.example\n```\n";
     for autolink in [true, false] {
         let parse_options = crate::markdown::ParseOptions {
             autolink,
             ..Default::default()
         };
-        let html = render_html(
-            source,
-            "out",
-            &HtmlExportOptions {
-                title: "",
-                source_dir: None,
-                workspace_root: None,
-                inline_assets: false,
-                include_outline: false,
-                preserve_line_breaks: false,
-                parse_options,
-                theme: sample_theme(),
-            },
-        )
-        .html;
+        let html = sample_file_html(source, parse_options);
         let (plain, rich) =
             super::rich_html::render_rich_html_with_options(source, &style, parse_options);
         assert!(plain.contains("a.b+tag@host.test"));

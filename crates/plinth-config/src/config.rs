@@ -296,6 +296,8 @@ pub struct Config {
     pub markdown_hide_empty_front_matter: Option<bool>,
     /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
     pub markdown_bullet_marker: Option<BulletMarker>,
+    /// Markdown 缩进空格数（2 或 4），默认为 2。
+    pub markdown_indent_size: Option<MarkdownIndentSize>,
     /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
     pub markdown_ext_highlight: Option<bool>,
     /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。
@@ -379,6 +381,9 @@ pub struct Config {
     pub markdown_image_localize_remote: Option<bool>,
     /// Permit explicit image uploads via PicGo/PicList on this machine. User configuration only.
     pub markdown_image_upload: Option<bool>,
+    /// Keep newly created paste/drop attachment copies after automatic image upload succeeds.
+    /// Defaults to `true`. User configuration only.
+    pub markdown_image_upload_keep_local: Option<bool>,
     /// Loopback upload service port. Defaults to 36677.
     pub markdown_image_upload_port: Option<u16>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。

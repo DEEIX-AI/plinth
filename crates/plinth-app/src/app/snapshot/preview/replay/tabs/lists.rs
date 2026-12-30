@@ -182,3 +182,40 @@ fn outdenting_an_empty_child_keeps_following_siblings_with_their_parent() {
         }
     }
 }
+
+#[test]
+fn markdown_four_space_indent_setting_applies_despite_two_space_frontmatter() {
+    let source = "---\ntags:\n  - a\n---\n\n- 父\n- 子\n\n```rust\nlet x = 1;\n```\n";
+    let (mut app, _dir) = open_case("md-indent-four", source, "子", |app| {
+        app.set_segmented_choice(crate::layout::Setting::MarkdownIndentSize, 1);
+    });
+    assert_eq!(
+        app.editor.active().unwrap().indent(),
+        plinth_core::Indent::Spaces(4)
+    );
+    TAB.apply(&mut app);
+    settle(&mut app);
+    assert!(
+        doc_text(&app).contains("- 父\n    - 子\n"),
+        "{}",
+        doc_text(&app)
+    );
+    Undo.apply(&mut app);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // Move caret into fenced code block and verify Tab inserts 4 spaces.
+    let at = doc_text(&app).find("let x").unwrap();
+    let char_at = doc_text(&app)[..at].chars().count();
+    app.editor.active_mut().unwrap().selection = Selection::point(char_at);
+    TAB.apply(&mut app);
+    settle(&mut app);
+    assert!(
+        doc_text(&app).contains("```rust\n    let x = 1;\n```"),
+        "{}",
+        doc_text(&app)
+    );
+    Outdent.apply(&mut app);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+}

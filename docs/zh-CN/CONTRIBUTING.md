@@ -85,6 +85,12 @@ cargo test --locked -p plinth-richtext --lib m1_11_repeated_enter_and_backspace_
 
 先确认输出中确实运行了一项测试，再按改动范围补充检查。
 
+如果已有测试能复现问题，修复后直接重跑。否则，优先把能复现的输入加进相邻用例。跨层测试应当各自验证不同的行为。例如，[解析测试](../../crates/plinth-markdown/src/from_html/tests.rs)可以核对保留哪段剪贴板文字。[编辑器测试](../../crates/plinth-app/src/app/snapshot/preview/paste.rs)可以核对一次撤销能否恢复原文和选区。
+
+保留防止数据丢失、写错文档和绘制延迟导致编辑出错的用例。纯外观调整在应用里查看效果。布局影响点击选中哪个对象或光标是否可见时，验证这些行为。临时排查代码不随修复提交。
+
+调试 Markdown 时，用 `cargo xtask markdown --topics` 查看主题，例如用 `cargo xtask markdown --topic HR HRKEY` 单跑分隔线相关用例。生成的操作序列出错时，保留[回放命令](markdown-editing-regressions.md)，修复后重跑原序列。提交前再按下表完成相关检查。
+
 | 改动 | 重点核对 | 入口 |
 | --- | --- | --- |
 | Markdown 与输入 | 分别用 LF、CRLF 核对文本、光标、选区和撤销。输入法还要覆盖组字、提交和取消。 | 在 Bash 中执行 `cargo xtask markdown --quick` · [内核测试](../../crates/plinth-richtext/tests/coverage_matrix) · [按键回放](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) · [交互图谱](markdown-interactions.md) · [可执行样稿](markdown-editing-regressions.md) |

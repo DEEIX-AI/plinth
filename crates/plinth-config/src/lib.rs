@@ -26,12 +26,12 @@ pub use config::{
     DefaultFileName, DefaultNoteExt, DropFileAction, ExportAfterAction, ExportImageScale,
     ExternalFileOpen, FileFilterMode, FileIcons, FileTreeSortOrder, FileTreeVisibility, FocusMode,
     FolderDrop, FrontMatterExport, FrontMatterView, IconStyle, ImageInsertAction, ImagePathStyle,
-    LayoutPreset, LineNumbers, LinkClickBehavior, LinkUpdatePolicy, MarkdownDefaultView, MathAlign,
-    Motion, MotionPreferences, OptionAsMeta, OutlineSide, PdfPageSize, RenderWhitespace, Saved,
-    StartupBehavior, StatusBarDateFormat, StatusBarMode, SurfaceStyle, SyncConflictPolicy,
-    TabBarMode, TabStyle, TextDirection, TextWidth, ThemeChoice, TrashDestination, TreeDoubleClick,
-    TreeMenuStyle, UiDensity, UpdateChannel, WordCountUnit, config_json_schema, config_path,
-    config_schema_entries,
+    LayoutPreset, LineNumbers, LinkClickBehavior, LinkUpdatePolicy, MarkdownDefaultView,
+    MarkdownIndentSize, MathAlign, Motion, MotionPreferences, OptionAsMeta, OutlineSide,
+    PdfPageSize, RenderWhitespace, Saved, StartupBehavior, StatusBarDateFormat, StatusBarMode,
+    SurfaceStyle, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection, TextWidth, ThemeChoice,
+    TrashDestination, TreeDoubleClick, TreeMenuStyle, UiDensity, UpdateChannel, WordCountUnit,
+    config_json_schema, config_path, config_schema_entries,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};

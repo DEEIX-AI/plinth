@@ -72,6 +72,7 @@ config-focus-mode-invalid = { $name } 的值只能是 "off"、"sentence"、"para
 config-link-click-invalid = { $name } 的值只能是 "edit" 或 "open"，已忽略
 config-front-matter-view-invalid = { $name } 的值只能是 "properties"、"source" 或 "hidden"，已忽略
 config-bullet-marker-invalid = { $name } 的值只能是 "-"、"*" 或 "+"，已忽略
+config-markdown-indent-size-invalid = { $name } 的值只能是 2 或 4，已忽略
 config-math-align-invalid = { $name } 的值只能是 "center" 或 "left"，已忽略
 config-trash-destination-invalid = { $name } 的值只能是 "system-trash"、"workspace-trash" 或 "permanent"，已忽略
 config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" 或 "txt"，已忽略
