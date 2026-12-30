@@ -1153,6 +1153,15 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
             ],
         ),
         (
+            "telemetry",
+            "Desktop usage statistics. 桌面使用统计。",
+            vec![b(
+                "enabled",
+                true,
+                "Send daily usage reports. 每日发送使用统计。",
+            )],
+        ),
+        (
             "update",
             "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
             vec![

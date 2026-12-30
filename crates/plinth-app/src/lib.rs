@@ -54,6 +54,8 @@ mod update_feed;
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::{WebApp, WebKeyDown};
+#[cfg_attr(target_arch = "wasm32", path = "usage/browser.rs")]
+mod usage;
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]
 mod wayland;
@@ -84,6 +86,7 @@ use plinth::{Envelope, Plinth};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 plinth、参数有误）直接返回或退出进程。
 pub fn run() {
+    let started = web_time::Instant::now();
     shell_command::enter_real_path();
     crash::install();
     #[cfg(windows)]
@@ -172,6 +175,10 @@ pub fn run() {
     }
 
     let silent = bench.silent();
+    if !silent && !args.one_off() && problems.is_empty() {
+        usage::begin(started);
+        usage::configure(config.telemetry_enabled != Some(false));
+    }
     let mut builder = EventLoop::<Envelope>::with_user_event();
 
     // 测量时静默运行：`Accessory` 策略下应用不出现在程序坞和 ⌘Tab 中，也不占用菜单栏；

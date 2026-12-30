@@ -18,6 +18,9 @@ impl App {
         {
             self.clear_input_trace();
         }
+        if old.telemetry_enabled != self.config.telemetry_enabled {
+            crate::usage::configure(self.config.telemetry_enabled != Some(false));
+        }
         self.check_image_upload_permission();
         let new = &self.config;
         if old.auto_save != new.auto_save || old.save_on_switch != new.save_on_switch {

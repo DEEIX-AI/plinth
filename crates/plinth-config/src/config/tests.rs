@@ -263,6 +263,7 @@ fn round_trips_through_json() {
         markdown_image_upload_port: Some(37899),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
+        telemetry_enabled: Some(false),
         update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
@@ -837,4 +838,11 @@ fn line_numbers_supports_modes_and_legacy_booleans() {
     let (config, problems) = Config::parse(r#"{"editor":{"lineNumbers":"bogus"}}"#);
     assert_eq!(config.line_numbers, None);
     assert_eq!(problems.len(), 1);
+}
+
+#[test]
+fn projects_cannot_enable_usage_reporting() {
+    let text = r#"{"telemetry":{"enabled":true}}"#;
+    assert_eq!(Config::parse_project(text).0.telemetry_enabled, None);
+    assert_eq!(Config::parse(text).0.telemetry_enabled, Some(true));
 }

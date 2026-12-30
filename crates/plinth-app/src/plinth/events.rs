@@ -272,7 +272,24 @@ impl ApplicationHandler<Envelope> for Plinth {
             }
         }
         if let Some(app) = self.by_key(key) {
+            let redraw = matches!(event, WindowEvent::RedrawRequested);
+            if matches!(
+                event,
+                WindowEvent::KeyboardInput {
+                    is_synthetic: false,
+                    ..
+                } | WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::Touch(_)
+            ) {
+                crate::usage::activity();
+            }
             app.window_event(event_loop, id, event);
+            if redraw && crate::usage::first_frame() {
+                app.usage_notice();
+            }
         }
         self.after_event(event_loop);
     }

@@ -592,6 +592,7 @@ impl App {
             Setting::MarkdownTableHorizontalScroll => self.markdown_table_horizontal_scroll_on(),
             Setting::MarkdownMermaidEnabled => self.markdown_mermaid_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => self.markdown_diagram_collapse_tall_on(),
+            Setting::Telemetry => self.config.telemetry_enabled != Some(false),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
@@ -798,6 +799,10 @@ impl App {
                 Setting::DiffInline => self.config.diff_inline = Some(on),
                 Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
                 Setting::CompactFolders => self.config.compact_folders = Some(on),
+                Setting::Telemetry => {
+                    self.config.telemetry_enabled = Some(on);
+                    crate::usage::configure(on);
+                }
                 Setting::CheckUpdates => {
                     self.config.update_auto_check = Some(on);
                     self.sync_update_settings();

@@ -137,6 +137,7 @@ impl Config {
         ("tree", Self::TREE),
         ("files", Self::FILES),
         ("markdown", Self::MARKDOWN),
+        ("telemetry", &[bool_field!("enabled", telemetry_enabled)]),
         ("update", Self::UPDATE),
         ("terminal", Self::TERMINAL),
         ("network", Self::NETWORK),

@@ -8,6 +8,7 @@ use crate::app::animation::NOTICE_REENTER;
 /// 点击提示条按钮后执行的操作。
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeAction {
+    DisableTelemetry,
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
     #[cfg_attr(
@@ -74,6 +75,7 @@ impl NoticeAction {
         match self {
             Self::CancelCopy | Self::CancelImageUpload => t!("workspace-notice-cancel"),
             Self::ImageUploadDetails => t!("upload-image-details"),
+            Self::DisableTelemetry => t!("settings-telemetry-disable"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
             NoticeAction::RetryDisk(_) => t!("editor-retry"),
@@ -97,6 +99,14 @@ const NOTICE_DONE_DURATION: Duration = Duration::from_millis(2200);
 const NOTICE_ACTION_DURATION: Duration = Duration::from_secs(10);
 
 impl App {
+    pub(crate) fn usage_notice(&mut self) {
+        self.notify_with(
+            NoticeKind::Info,
+            t!("settings-telemetry-notice"),
+            NoticeAction::DisableTelemetry,
+        );
+    }
+
     /// 在状态栏显示一条临时消息，显示时间为 [`FLASH_DURATION`]，用于操作结果和一般提示。
     ///
     /// 隐藏状态栏或正在设置界面中时改用右上角的提示（[`App::notify`]），否则这条消息看不到。
@@ -212,6 +222,12 @@ impl App {
         };
         self.clear_notice();
         match action {
+            NoticeAction::DisableTelemetry => {
+                let setting = crate::layout::Setting::Telemetry;
+                if self.switch_on(setting) {
+                    self.settings_toggle(setting);
+                }
+            }
             NoticeAction::CancelImageUpload => self.cancel_image_upload(),
             NoticeAction::ImageUploadDetails => self.show_last_image_upload(),
             NoticeAction::CancelCopy => self.cancel_copies(),
