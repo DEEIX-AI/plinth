@@ -594,7 +594,7 @@ impl TabBarMode {
     }
 }
 
-/// 编辑区和侧栏各自的表面样式。未指定时遵从主题。
+/// 主区域与两个固定侧栏各自的外观。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurfaceStyle {
     /// 保留主题设计。
@@ -631,7 +631,7 @@ pub enum TabStyle {
 }
 
 impl TabStyle {
-    /// 全部选项，顺序与设置中分段控件的顺序一致。
+    /// 标签页样式。
     pub const ALL: [Self; 2] = [Self::Joined, Self::Pill];
 
     /// 返回该变体在配置文件里的写法。
@@ -873,6 +873,34 @@ impl BulletMarker {
             Self::Asterisk => "*",
             Self::Plus => "+",
         }
+    }
+}
+
+/// Markdown indentation width in spaces (2 or 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarkdownIndentSize {
+    /// Two spaces (default).
+    #[default]
+    Two,
+    /// Four spaces.
+    Four,
+}
+
+impl MarkdownIndentSize {
+    /// All supported indentation widths in segmented-control order.
+    pub const ALL: [Self; 2] = [Self::Two, Self::Four];
+
+    /// Width as `u8` (2 or 4).
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Two => 2,
+            Self::Four => 4,
+        }
+    }
+
+    /// Width as `usize` (2 or 4).
+    pub const fn spaces(self) -> usize {
+        self.as_u8() as usize
     }
 }
 

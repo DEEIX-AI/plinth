@@ -22,7 +22,7 @@ mod fenced;
 mod footnotes;
 mod list_shift;
 use list_shift::{ListShift, list_shift};
-pub use list_shift::{plan_list_shift, plan_list_shift_in};
+pub use list_shift::{plan_list_shift, plan_list_shift_in, plan_list_shift_in_with};
 mod structure;
 use crate::mapping::CONTEXT_BYTES;
 pub(crate) use structure::lines_above;

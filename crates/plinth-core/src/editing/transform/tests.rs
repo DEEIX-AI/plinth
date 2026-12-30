@@ -108,7 +108,7 @@ fn line_endings_change_everywhere() {
 
 #[test]
 fn selection_grows_from_word_to_string_to_brackets_to_line_to_file() {
-    let text = Rope::from_str("x = 1\n    call(\"hello world\", [a, b])\n");
+    let text = Rope::from_str("x = 1\n    call(\"hello world\", [a, b])\nnext\n");
     let grow = |s: Selection| expand_selection(&text, s).unwrap();
     let slice = |s: Selection| text.substring(s.from(), s.to());
 
@@ -161,4 +161,9 @@ fn selection_grows_from_word_to_string_to_brackets_to_line_to_file() {
     assert_eq!(text.substring(sel.from(), sel.to()), "a, b");
     let sel = expand_selection(&text, sel).unwrap();
     assert_eq!(text.substring(sel.from(), sel.to()), "(a, b)");
+
+    // 内层方括号未闭合，仍能选中外层圆括号内的内容。
+    let text = Rope::from_str("call(x + [y)");
+    let sel = expand_selection(&text, Selection::new(10, 11)).unwrap();
+    assert_eq!(text.substring(sel.from(), sel.to()), "x + [y");
 }

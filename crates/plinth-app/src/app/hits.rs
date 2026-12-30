@@ -111,6 +111,16 @@ pub(crate) enum SidebarHeaderHit {
 /// 右栏标题切换器与本帧可见的面板或模板。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PanelHit {
+    More,
+    Tool(workspace::right_sidebar::tools::Tool),
+    Item(usize),
+    Fold(usize),
+    FoldAll,
+    Back,
+    LinksFilter(workspace::right_sidebar::tools::LinksFilter),
+    PropsScope(workspace::right_sidebar::tools::PropsScope),
+    Sort,
+    Tree,
     Selector,
     Panel(usize),
     Action(usize),
@@ -119,6 +129,8 @@ pub(crate) enum PanelHit {
 #[derive(Default)]
 pub(crate) struct PanelHits {
     pub(crate) rows: plinth_cpui::HitMap<PanelHit>,
+    /// 仅记录实际省略了名称或详情的可见行。
+    pub(crate) truncated: Vec<usize>,
     /// Only the fully visible, highlighted row of the last frame can be invoked by keyboard.
     pub(crate) keyboard: Option<PanelHit>,
     pub(crate) max_scroll: f32,
@@ -132,6 +144,7 @@ impl PanelHits {
 
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
+        self.truncated.clear();
         self.keyboard = None;
         self.max_scroll = 0.;
         self.target = None;
@@ -187,8 +200,6 @@ pub struct Hits {
     pub(crate) picker_parts: plinth_cpui::HitMap<PickerPart>,
     /// 各标签的位置，按绘制顺序排列。
     pub(crate) tabs: Vec<TabHit>,
-    /// 绘制时记下的可点击位置。
-    pub(crate) outline: plinth_cpui::HitMap<OutlineTarget>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: plinth_cpui::HitMap<crate::app::terminal::HeaderHit>,
     /// 右上角提示条卡片与按钮的声明式命中表。
@@ -339,7 +350,6 @@ impl Hits {
             cloud_badges,
             picker_parts,
             tabs,
-            outline,
             terminal,
             notice,
             markdown_version,
@@ -392,7 +402,6 @@ impl Hits {
         cloud_badges.clear();
         picker_parts.clear();
         tabs.clear();
-        outline.clear();
         terminal.clear();
         notice.clear();
         *markdown_version = None;

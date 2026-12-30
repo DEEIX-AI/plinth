@@ -124,8 +124,6 @@ impl App {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
             || !self.preview.markdown.blocks.handle_hover_ready()
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
         {
             return None;
         }
@@ -152,8 +150,6 @@ impl App {
     pub(crate) fn update_block_hover(&mut self, x: f32, y: f32) {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
             || self.hits.suggest_card().is_some_and(|c| c.contains(x, y))
@@ -859,11 +855,7 @@ impl App {
             return false;
         };
         let area = self.preview.markdown.area;
-        if !area.contains(x, y)
-            || (x >= body_left - 6.0 && x <= body_right + 2.0)
-            || self.layout.outline.contains(x, y)
-            || self.layout.outline_rail.contains(x, y)
-        {
+        if !area.contains(x, y) || (x >= body_left - 6.0 && x <= body_right + 2.0) {
             return false;
         }
         if let Some(first) = self.preview.markdown.blocks.hits.first()
@@ -1350,12 +1342,14 @@ impl App {
                 .min(rope.len_bytes());
             let char_sel =
                 Selection::new(rope.byte_to_char(first_byte), rope.byte_to_char(last_byte));
-            let Some(Some(plan)) = plinth_richtext::commands::plan_list_shift_in(
+            let min_indent = doc.indent_size(self.editor.active_tab_width()).max(2);
+            let Some(Some(plan)) = plinth_richtext::commands::plan_list_shift_in_with(
                 rope,
                 char_sel,
                 None,
                 outdent,
                 doc.line_ending,
+                min_indent,
             ) else {
                 continue;
             };

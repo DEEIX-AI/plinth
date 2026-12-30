@@ -356,21 +356,22 @@ fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
     assert!(app.extensions_enabled());
     app.config.experimental_extensions = Some(false);
     app.open_settings();
-    for query in ["插件", "扩展文件夹", "重新加载"] {
+    let folder_query = "扩展文件夹";
+    for query in ["插件", folder_query, "重新加载"] {
         search(&mut app, query);
         let (rows, _) = listed(&app);
         assert!(rows.contains(&Setting::ExperimentalExtensions));
         assert!(!rows.contains(&Setting::ExtensionsDirectory));
         assert!(!rows.contains(&Setting::ExtensionsReload));
     }
-    search(&mut app, "扩展文件夹");
+    search(&mut app, folder_query);
     press(&mut app, NamedKey::Enter);
     assert_eq!(app.settings.selected, Setting::ExperimentalExtensions);
     assert!(!app.extensions_enabled());
     press(&mut app, NamedKey::Tab);
     assert_ne!(app.settings_layout().page, SettingsPage::Extensions);
     app.config.experimental_extensions = Some(true);
-    search(&mut app, "扩展文件夹");
+    search(&mut app, folder_query);
     assert_eq!(app.settings.selected, Setting::ExtensionsDirectory);
     assert!(!listed(&app).0.contains(&Setting::ExperimentalExtensions));
     search(&mut app, "插件");
@@ -380,7 +381,7 @@ fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
         Setting::ExperimentalExtensions.description(false)
     );
     shoot(&mut app, "search-extensions-on");
-    search(&mut app, "扩展文件夹");
+    search(&mut app, folder_query);
     press(&mut app, NamedKey::Enter);
     press(&mut app, NamedKey::Tab);
     assert_eq!(app.settings.selected, Setting::ExtensionsReload);
@@ -551,7 +552,7 @@ fn search_aliases_ranking_tree_split_label_and_source_mode_gates() {
     // 3. 侧边栏 / 字距 / 最近打开 / 未启用终端均可搜索，且搜索终端不会自动开启模块。
     assert!(!app.terminal_enabled());
     for (query, expected) in [
-        ("侧边栏", Setting::SidebarSurface),
+        ("侧边栏", Setting::SidebarDensity),
         ("字距", Setting::LetterSpacing),
         (
             "最近打开",
@@ -636,6 +637,8 @@ fn plain_language_copy_keeps_old_terms_searchable() {
         ("保留换行", Setting::MarkdownPreserveLineBreaks),
         ("符号自动替换", Setting::MarkdownTextReplacements),
         ("文本替换", Setting::MarkdownTextReplacements),
+        ("左侧边栏", Setting::SidebarSurface),
+        ("主区域", Setting::EditorSurface),
         ("连体", Setting::TabStyle),
         ("闲时淡化", Setting::StatusBarAutoFade),
         (
@@ -795,6 +798,22 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
     };
     plinth_i18n::set_locale(locale);
 
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        let mut app = blank_app(false);
+        app.settings.standalone = true;
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(625., 618., SCALE);
+        app.relayout();
+        app.open_settings_page(Some(SettingsPage::Interface));
+        let layout = app.settings_layout();
+        app.settings.scroll =
+            (layout.row(Setting::SidebarSurface).unwrap().row.y - layout.body.y - 42.)
+                .clamp(0., layout.max_scroll());
+        shoot(&mut app, &format!("workspace-interface-{ltag}"));
+    }
     let mut violations: Vec<String> = Vec::new();
 
     let check_layout = |app: &App, ctx: &str, out: &mut Vec<String>| {
@@ -1200,6 +1219,7 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
                 &format!("{ltag}-{wtag}-theme-studio"),
                 &mut violations,
             );
+            check_studio_color_fields(&mut app);
             app.close_settings_subpage();
 
             app.settings_show_page(SettingsPage::Appearance);
@@ -1261,4 +1281,51 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
         violations.len(),
         violations.join("\n  - ")
     );
+}
+
+fn check_studio_color_fields(app: &mut App) {
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+    use crate::layout::theme_studio::StudioRow;
+    use plinth_theme::{CHROME_KEYS, SYNTAX_KEYS};
+
+    app.settings.theme_studio_mut().unwrap().expand_ui_editor = true;
+    for (tab, keys) in [
+        (ThemeStudioTab::Interface, &CHROME_KEYS[..]),
+        (ThemeStudioTab::Colors, &SYNTAX_KEYS[..]),
+    ] {
+        app.theme_studio_set_tab(tab);
+        let layout = app.settings_layout();
+        let mut seen = vec![false; keys.len()];
+        for row in &layout.theme_studio_layout.as_ref().unwrap().rows {
+            let StudioRow::ColorField {
+                field,
+                title,
+                row,
+                swatch_rect,
+                field_rect,
+                ..
+            } = row
+            else {
+                continue;
+            };
+            let index = match (tab, field) {
+                (ThemeStudioTab::Interface, ThemeStudioField::Chrome(i))
+                | (ThemeStudioTab::Colors, ThemeStudioField::Syntax(i)) => *i,
+                _ => continue,
+            };
+            assert!(!seen[index], "duplicate {title}");
+            seen[index] = true;
+            assert_eq!(title.rsplit_once(" · ").unwrap().1, keys[index]);
+            assert!(
+                row.x <= swatch_rect.x
+                    && swatch_rect.right() <= field_rect.x
+                    && field_rect.right() <= row.right(),
+                "{title}"
+            );
+        }
+        assert!(
+            seen.iter().all(|present| *present),
+            "missing field in {tab:?}"
+        );
+    }
 }

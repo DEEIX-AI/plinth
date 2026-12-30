@@ -91,17 +91,6 @@ fn partial_commits_failed_commits_and_missing_contents() {
     };
     let dir = crate::test_util::scratch("git-unborn");
     let root = plinth_config::files::canonicalize(&dir).unwrap();
-    let sh = |args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
-    };
     init_repo(&root);
     let cancel = Cancel::default();
 
@@ -153,21 +142,24 @@ fn partial_commits_failed_commits_and_missing_contents() {
     std::fs::write(root.join(".gitattributes"), "*.t filter=x\n").unwrap();
     let t = root.join("a.t");
     std::fs::write(&t, "hi\n").unwrap();
-    sh(&["add", "a.t", ".gitattributes"]);
-    sh(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-q",
-        "-m",
-        "t",
-    ]);
-    sh(&["config", "filter.x.smudge", "false"]);
-    sh(&["config", "filter.x.required", "true"]);
+    run_git(&root, &["add", "a.t", ".gitattributes"]);
+    run_git(
+        &root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "t",
+        ],
+    );
+    run_git(&root, &["config", "filter.x.smudge", "false"]);
+    run_git(&root, &["config", "filter.x.required", "true"]);
     let risks = git.inspect(&root).unwrap();
     git.trust(&root, risks.fingerprint);
     assert!(git.head_content(&root, &t, &cancel).is_err());

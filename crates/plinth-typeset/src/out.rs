@@ -45,14 +45,14 @@ pub struct BlockGap {
 enum GapKind {
     BeforeItem,
     AfterText {
-        end: usize,
+        start: usize,
         next_end: usize,
         join: bool,
     },
 }
 
 impl BlockGap {
-    /// 后项相对顶层块的源码起点。
+    /// 后项或项内下一段相对顶层块的源码起点。
     pub fn before_item(at: usize, height: f32) -> Self {
         Self {
             at,
@@ -70,9 +70,11 @@ impl BlockGap {
         height: f32,
     ) -> Self {
         Self {
-            at: range.start,
+            // 同一段可以同时有段前空段和段末续行。后者按第一条续行的行首排序，
+            // 避免与段前空段共用正文起点，行内标记也不会把续行排到正文前面。
+            at: range.end,
             kind: GapKind::AfterText {
-                end: range.end,
+                start: range.start,
                 next_end,
                 join,
             },
@@ -148,17 +150,16 @@ impl Default for Out {
 }
 
 impl Out {
-    pub(super) fn item_gap(&mut self, item: &ListItem, top: f32) -> Option<f32> {
+    pub(super) fn list_gap(&mut self, at: usize, x: f32, top: f32) -> Option<f32> {
         if self.blank_slots.is_empty() {
             return None;
         }
-        let at = item.meta.as_ref()?.range.start;
         let index = self.blank_slots.binary_search_by_key(&at, |g| g.at).ok()?;
         let slot = &mut self.blank_slots[index];
         if !matches!(slot.kind, GapKind::BeforeItem) {
             return None;
         }
-        slot.origin = Some((0., top));
+        slot.origin = Some((x, top));
         Some(slot.height)
     }
 
@@ -177,18 +178,18 @@ impl Out {
         let i = self
             .blank_slots
             .partition_point(|gap| gap.at <= text.source);
-        let Some(slot) = i.checked_sub(1).map(|i| &mut self.blank_slots[i]) else {
+        let Some(slot) = self.blank_slots.get_mut(i) else {
             return (0., false);
         };
         let GapKind::AfterText {
-            end,
+            start,
             next_end,
             join,
         } = slot.kind
         else {
             return (0., false);
         };
-        if text.source >= end {
+        if text.source < start {
             return (0., false);
         }
         slot.origin = Some((x, top));

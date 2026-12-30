@@ -392,6 +392,15 @@ pub fn parse_list_line(line: &str) -> Option<ParsedListLine<'_>> {
     parse_list_line_inner(line, false)
 }
 
+/// 解析事件可以从列表标记前的可选缩进开始。只接受同一行、同一引用内的缩进，
+/// 返回的标记位置和内容列始终由原文决定。
+pub fn parse_list_item_at(row: &str, event_start: usize) -> Option<ParsedListLine<'_>> {
+    let marker = parse_list_line(row)?;
+    (marker.quote.len()..=marker.marker_start)
+        .contains(&event_start)
+        .then_some(marker)
+}
+
 /// 仅在不含前导引用前缀（`>`）时解析列表标记。
 pub fn parse_list_line_no_quote(line: &str) -> Option<ParsedListLine<'_>> {
     parse_list_line_inner(line, false).filter(|p| p.quote_depth == 0)

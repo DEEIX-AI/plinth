@@ -16,7 +16,7 @@ pub enum SettingsPage {
     Files,
     /// 图像与附件：目录、命名规则与网络图片加载策略。
     Images,
-    /// 工作区管理、文件树、侧栏大纲与同步。
+    /// 工作区管理、文件树、侧栏与同步。
     Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
@@ -419,20 +419,22 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
 }
 
 fn interface_sections(macos: bool) -> Vec<Section> {
-    let mut window = vec![
-        Setting::LayoutPreset,
-        Setting::UiZoom,
-        Setting::EditorSurface,
-        Setting::SidebarSurface,
-    ];
+    let mut window = vec![Setting::LayoutPreset, Setting::UiZoom];
     desktop::extend_interface_window(macos, &mut window);
     vec![
         group(t!("settings-section-interface"), window),
         group(
+            t!("settings-section-surfaces"),
+            vec![
+                Setting::SidebarSurface,
+                Setting::EditorSurface,
+                Setting::TabStyle,
+            ],
+        ),
+        group(
             t!("settings-section-tabs"),
             vec![
                 Setting::TabBarMode,
-                Setting::TabStyle,
                 Setting::StatusBarSettings,
                 Setting::MotionSettings,
             ],
@@ -500,6 +502,7 @@ fn markdown_sections() -> Vec<Section> {
             vec![
                 Setting::MarkdownPreserveLineBreaks,
                 Setting::MarkdownBulletMarker,
+                Setting::MarkdownIndentSize,
                 Setting::MarkdownTaskStrikethrough,
                 Setting::NewDocDefaultH1,
                 Setting::HeadingShortcutsTypora,
@@ -612,14 +615,13 @@ fn workspaces_sections(macos: bool) -> Vec<Section> {
     let mut sections = vec![
         group(t!("settings-section-sync-folders"), folder_items),
         group(
-            t!("settings-section-tree-outline"),
+            t!("settings-section-tree"),
             vec![
                 Setting::CompactFolders,
                 Setting::HideMarkdownExt,
                 Setting::SidebarDensity,
                 Setting::TreeMenuStyle,
                 Setting::TreeDoubleClick,
-                Setting::Outline,
             ],
         ),
         group(
@@ -725,7 +727,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
         Setting::ImageUploads => {
             use crate::app::image_hosts::Field;
             use Setting::ImageHost;
-            let &[switch, port, test] = desktop::UPLOAD_SETTINGS else {
+            let &[switch, keep_local, port, test] = desktop::UPLOAD_SETTINGS else {
                 return Vec::new();
             };
             let mut connection = vec![ImageHost(Field::Edit), ImageHost(Field::Name), port];
@@ -733,7 +735,12 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
             vec![
                 group(
                     None,
-                    vec![switch, ImageHost(Field::Profile), ImageHost(Field::Auto)],
+                    vec![
+                        switch,
+                        ImageHost(Field::Profile),
+                        ImageHost(Field::Auto),
+                        keep_local,
+                    ],
                 ),
                 group(None, connection),
                 group(None, vec![test]),
@@ -1062,6 +1069,7 @@ mod desktop {
 
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
         Setting::Desktop(DesktopSetting::ImageUpload),
+        Setting::Desktop(DesktopSetting::ImageUploadKeepLocal),
         Setting::Desktop(DesktopSetting::ImageUploadPort),
         Setting::Desktop(DesktopSetting::TestImageUpload),
     ];
@@ -1069,6 +1077,10 @@ mod desktop {
     impl Setting {
         pub(crate) fn is_image_upload_switch(self) -> bool {
             self == Setting::Desktop(DesktopSetting::ImageUpload)
+        }
+
+        pub(crate) fn is_image_upload_keep_local(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUploadKeepLocal)
         }
 
         pub(crate) fn is_image_upload_port(self) -> bool {
@@ -1270,6 +1282,9 @@ mod desktop {
 
     impl Setting {
         pub(crate) fn is_image_upload_switch(self) -> bool {
+            false
+        }
+        pub(crate) fn is_image_upload_keep_local(self) -> bool {
             false
         }
         pub(crate) fn is_image_upload_port(self) -> bool {

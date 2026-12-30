@@ -6,7 +6,7 @@ use crate::app::{DocumentId, EntryKind};
 use crate::app::{MarkdownHover, SidebarHover, TerminalHover};
 use web_time::Duration;
 
-/// 允许指针穿过大纲刻度、行末和图片角落。停留时间与是否开启动画无关。
+/// 允许指针穿过行末和图片角落。停留时间与是否开启动画无关。
 const REVEAL_DELAY: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,7 +14,6 @@ enum Owner {
     Folder(usize),
     Terminal(u16),
     Image(DocumentId, usize, usize),
-    Outline(DocumentId),
 }
 
 #[derive(Clone, Copy)]
@@ -38,12 +37,6 @@ impl App {
         self.controls_visible(Owner::Terminal(id))
     }
 
-    pub(in crate::app) fn outline_hover_ready(&self) -> bool {
-        self.editor
-            .active()
-            .is_some_and(|d| self.controls_visible(Owner::Outline(d.id)))
-    }
-
     pub(in crate::app) fn track_hover_tools(&mut self, hover: Hover, x: f32, y: f32) {
         let image = self
             .image_hovered(x, y)
@@ -60,12 +53,6 @@ impl App {
                 if self.terminal_tab_list().is_some() =>
             {
                 self.terminal.tabs.get(i).map(|t| Owner::Terminal(t.id))
-            }
-            _ if self.preview.markdown.diagram.is_none()
-                && self.layout.outline_rail.contains(x, y)
-                && !self.panels.outline.popover_open =>
-            {
-                self.editor.active().map(|d| Owner::Outline(d.id))
             }
             Hover::None
             | Hover::Markdown(MarkdownHover::Image)
@@ -110,10 +97,6 @@ impl App {
         {
             self.pointer.hover_tools = None;
             return None;
-        }
-        let (x, y) = self.pointer.mouse;
-        if self.outline_hover_ready() {
-            self.update_outline_hover(x, y);
         }
         self.refresh_pointer_hover();
         self.request_redraw();

@@ -555,33 +555,61 @@ impl ImageCopyPolicy<'_> {
         files: &[PathBuf],
         name: Option<&str>,
     ) -> Result<Vec<PathBuf>, CopyError> {
-        each_until_error(files, |file| {
-            if is_markdown_image(file) && self.needs_copy(file) {
+        self.bring_named_files_tracked(files, name)
+            .map(|items| items.into_iter().map(|(path, _)| path).collect())
+    }
+
+    /// Resolve a mixed file list and report for each item whether this call
+    /// created a new file copy on disk.
+    /// # Errors
+    /// Keeps the same partial-copy information as [`Self::bring_files`].
+    pub fn bring_named_files_tracked(
+        self,
+        files: &[PathBuf],
+        name: Option<&str>,
+    ) -> Result<Vec<(PathBuf, bool)>, CopyError> {
+        let mut done = Vec::with_capacity(files.len());
+        for file in files {
+            let result = if is_markdown_image(file) && self.needs_copy(file) {
                 if let Some(name) = name {
                     let stem = Path::new(name)
                         .file_stem()
-                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-                    let mut filename = OsString::from(stem);
-                    filename.push(".");
-                    filename.push(
-                        file.extension()
-                            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
-                    );
-                    prepare_image_folder(self.into)?;
-                    copy_one(
-                        file,
-                        self.into,
-                        Naming::Numbered,
-                        &Copying::default(),
-                        Some(&filename),
-                    )
+                        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput));
+                    stem.and_then(|stem| {
+                        let mut filename = OsString::from(stem);
+                        filename.push(".");
+                        filename.push(
+                            file.extension()
+                                .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?,
+                        );
+                        prepare_image_folder(self.into)?;
+                        copy_one(
+                            file,
+                            self.into,
+                            Naming::Numbered,
+                            &Copying::default(),
+                            Some(&filename),
+                        )
+                    })
                 } else {
                     self.copy(file)
                 }
+                .map(|path| (path, true))
             } else {
-                Ok(file.to_path_buf())
+                Ok((file.to_path_buf(), false))
+            };
+            match result {
+                Ok(entry) => done.push(entry),
+                Err(error) => {
+                    return Err(CopyError {
+                        path: file.clone(),
+                        error,
+                        done: done.into_iter().map(|(path, _)| path).collect(),
+                    });
+                }
             }
-        })
+        }
+        Ok(done)
     }
 
     fn copy(self, source: &Path) -> io::Result<PathBuf> {

@@ -97,6 +97,8 @@ pub enum DesktopSetting {
     ExportPresetsFile,
     /// Explicit, local `PicGo` / `PicList` integration.
     ImageUpload,
+    /// Keep newly created paste/drop attachment copies after automatic upload succeeds.
+    ImageUploadKeepLocal,
     /// Local upload server port.
     ImageUploadPort,
     /// Upload the built-in test image.
@@ -162,15 +164,15 @@ pub enum Setting {
     StatusBarAutoFade,
     /// 主题与排版 → 排版：正文段落方向与块级 RTL 镜像。
     TextDirection,
-    /// 主区域的表面样式。
-    EditorSurface,
-    /// 固定侧栏的表面样式。
-    SidebarSurface,
     /// 工作区布局预设。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
-    /// 写作工作区多标签样式（连体 / 胶囊 / 卡片内）。
+    /// 左侧栏外观。
+    SidebarSurface,
+    /// 主区域外观。
+    EditorSurface,
+    /// 标签页样式。
     TabStyle,
     /// 界面图标风格（智能 / 线性 / 填充）。
     IconStyle,
@@ -330,8 +332,6 @@ pub enum Setting {
     OpenTemplatesFolder,
     /// 自动换行。
     WordWrap,
-    /// 文件视图底部的大纲。
-    Outline,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
@@ -456,6 +456,8 @@ pub enum Setting {
     MarkdownStrictMode,
     /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
     MarkdownBulletMarker,
+    /// Markdown 缩进空格数（2 或 4）。
+    MarkdownIndentSize,
     /// Markdown 页：YAML Front Matter 默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     MarkdownFrontMatterView,
     /// Markdown 页：文档没有 YAML 属性时隐藏空属性头面板。
@@ -642,6 +644,15 @@ impl Setting {
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
             Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::MarkdownIndentSize => &[
+                "缩进",
+                "空格数",
+                "列表缩进",
+                "markdown indent",
+                "indent size",
+                "2 spaces",
+                "4 spaces",
+            ],
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
@@ -653,10 +664,9 @@ impl Setting {
                 "rich text",
                 "default view",
             ],
-            Self::SidebarSurface
-            | Self::SidebarVibrancy
-            | Self::SidebarDensity
-            | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::SidebarVibrancy | Self::SidebarDensity | Self::TreeMenuStyle => {
+                &["侧边栏", "侧栏", "sidebar"]
+            }
             Self::NativeMenus => &[
                 "原生菜单",
                 "系统菜单",
@@ -756,7 +766,11 @@ impl Setting {
             Self::ImageUploads => &[
                 "图床",
                 "自动上传",
+                "保留本地副本",
+                "本地副本",
                 "上传图片",
+                "keep local copy",
+                "local copy",
                 "上传插件",
                 "图片上传",
                 "测试上传",
@@ -802,7 +816,6 @@ impl Setting {
             Self::StartupBehavior => &["启动", "启动时", "startup", "on launch"],
             Self::BodyFontWeight => &["字重", "粗细", "font weight"],
             Self::ParagraphSpacing => &["段距", "段落间距", "paragraph spacing"],
-            Self::EditorSurface => &["主区域样式", "背景", "表面", "卡片", "surface"],
             Self::LayoutPreset => &[
                 "极简",
                 "极简沉浸",
@@ -814,8 +827,29 @@ impl Setting {
                 "document",
                 "workbench",
             ],
+            Self::SidebarSurface => &[
+                "左侧边栏",
+                "左栏",
+                "卡片",
+                "平铺",
+                "内嵌",
+                "left sidebar",
+                "inset",
+                "flat",
+            ],
+            Self::EditorSurface => &[
+                "正文",
+                "主区域样式",
+                "编辑区",
+                "卡片",
+                "平铺",
+                "内嵌",
+                "editor",
+                "inset",
+                "flat",
+            ],
+            Self::TabStyle => &["书签", "连体", "胶囊", "joined", "pill", "tab style"],
             Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
-            Self::TabStyle => &["连体", "胶囊", "joined", "pill", "tab style"],
             Self::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 &["阅读节奏", "排版预设", "reading rhythm", "spacing preset"]
             }
@@ -1028,9 +1062,10 @@ const SURFACE_LABELS: [Label; 3] = [
     || t!("settings-surface-card"),
 ];
 
-const TAB_STYLE_LABELS: [Label; 2] = [
-    || t!("settings-tab-style-joined"),
+const TAB_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-surface-theme"),
     || t!("settings-tab-style-pill"),
+    || t!("settings-tab-style-joined"),
 ];
 
 const FILE_VISIBILITY_LABELS: [Label; 3] = [
@@ -1123,6 +1158,11 @@ const BULLET_MARKER_LABELS: [Label; 3] = [
     || t!("settings-markdown-bullet-dash"),
     || t!("settings-markdown-bullet-asterisk"),
     || t!("settings-markdown-bullet-plus"),
+];
+
+const MARKDOWN_INDENT_SIZE_LABELS: [Label; 2] = [
+    || t!("settings-markdown-indent-two"),
+    || t!("settings-markdown-indent-four"),
 ];
 
 const MATH_ALIGN_LABELS: [Label; 2] = [
@@ -1240,7 +1280,7 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
-            Setting::EditorSurface | Setting::SidebarSurface => Some(&SURFACE_LABELS),
+            Setting::SidebarSurface | Setting::EditorSurface => Some(&SURFACE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),
@@ -1264,6 +1304,7 @@ impl Setting {
             Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::MarkdownIndentSize => Some(&MARKDOWN_INDENT_SIZE_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {
                 Some(&EXPORT_PDF_PAGE_SIZE_LABELS)

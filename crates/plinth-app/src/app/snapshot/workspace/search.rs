@@ -551,6 +551,49 @@ fn attached_locked_open_buffer_is_not_edited_by_replace_all() {
 }
 
 #[test]
+fn copy_search_line_preserves_indent_and_rejects_a_refreshed_menu() {
+    use crate::app::input::context_menu::MenuCommand;
+    let dir = empty_folder("copy-result");
+    let path = dir.join("note.md");
+    std::fs::write(&path, "first\r  needle here\nlast").unwrap();
+    let mut app = app_with(&dir, false);
+    app.focus_global_search(false, Some("needle".into()));
+    app.run_global_search();
+    finish_search(&mut app);
+    let row = app.result_row_rect(1);
+    app.context_click(row.x + 30.0, row.y + 8.0);
+    app.run_menu_command(MenuCommand::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("  needle here"));
+
+    app.context_click(row.x + 30.0, row.y + 8.0);
+    std::fs::write(&path, "needle moved").unwrap();
+    app.panels.global.engine.refresh_files([(path, None)]);
+    finish_search(&mut app);
+    assert!(app.overlays.context_menu.is_some());
+    app.run_menu_command(MenuCommand::Copy);
+    assert_eq!(app.clipboard.copied.as_deref(), Some("  needle here"));
+}
+
+#[test]
+fn copy_search_line_keeps_the_clipboard_when_the_document_shrinks() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::workspace::global::ResultOpen;
+    let mut app = blank_app(false);
+    app.new_file();
+    app.run(plinth_editor::Command::Insert("first\nneedle".into()));
+    app.focus_global_search(false, Some("needle".into()));
+    app.run_global_search();
+    finish_search(&mut app);
+    let path = app.panels.global.engine.results[0].path.clone();
+    app.open_result(1, ResultOpen::FocusEditor);
+    app.run(plinth_editor::Command::SelectAll);
+    app.run(plinth_editor::Command::Insert("short".into()));
+    app.clipboard.copied = Some("previous".into());
+    app.run_search_result_command(MenuCommand::Copy, path, Some(0));
+    assert_eq!(app.clipboard.copied.as_deref(), Some("previous"));
+}
+
+#[test]
 fn replace_preview_context_menu_cannot_retarget_the_same_match_index() {
     use crate::app::input::context_menu::{MenuCommand, MenuTarget};
     let (mut app, _, _) = attached_workspace("row-menu");

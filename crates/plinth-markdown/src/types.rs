@@ -420,6 +420,15 @@ pub enum Block {
 }
 
 impl Block {
+    /// 列表项内，前方能放置空段的块及其相对顶层块的原文位置。索引与排版用同一落点。
+    pub fn list_gap_anchor(&self) -> Option<usize> {
+        match self {
+            Self::Paragraph(text) | Self::Heading(_, text) => Some(text.source),
+            Self::List(_, items) => Some(items.first()?.meta.as_ref()?.range.start),
+            _ => None,
+        }
+    }
+
     pub(super) fn visit_inlines<'a>(&'a self, visit: &mut impl FnMut(&'a Inline)) {
         self.visit_parts(&mut |_| {}, visit);
     }

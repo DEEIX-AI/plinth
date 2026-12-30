@@ -7,15 +7,26 @@ use plinth_i18n::t;
 impl Document {
     /// 返回该文件的一级缩进。
     ///
-    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、从文件内容检测出的缩进、语言的默认值。
+    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、用户显式配置的 Markdown `indentSize`、
+    /// 从文件内容检测出的缩进、语言的默认值。
     pub fn indent(&self) -> Indent {
         if let Some(indent) = self.indent_override {
             return indent;
         }
-        let found = self
-            .detected_indent
-            .unwrap_or_else(|| Indent::of_unit(self.highlighter.language().indent_unit));
+        let found = if self.highlighter.language().markdown
+            && let Some(spaces) = self.markdown_indent
+        {
+            Indent::Spaces(usize::from(spaces))
+        } else {
+            self.detected_indent
+                .unwrap_or_else(|| Indent::of_unit(self.highlighter.language().indent_unit))
+        };
         self.editorconfig.indent(found).unwrap_or(found)
+    }
+
+    /// Set the explicit Markdown indentation width in spaces for this document.
+    pub fn set_markdown_indent(&mut self, spaces: Option<usize>) {
+        self.markdown_indent = spaces.map(|n| n.clamp(1, 8) as u8);
     }
 
     /// 返回一个 Tab 的显示宽度（显示列）。
@@ -65,6 +76,9 @@ impl Document {
         self.indent_override = None;
         self.tab_width_override = None;
         self.detected_indent = indent::detect(&self.text);
+        if self.highlighter.language().markdown {
+            self.indent_override = self.detected_indent;
+        }
     }
 
     /// 把已有的缩进全部换成空格（`to_tabs` 为 `true` 时换成制表符），作为一次可撤销的修改。

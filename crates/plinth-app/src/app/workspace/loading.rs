@@ -181,9 +181,6 @@ impl App {
         self.caches.sticky_cache = None;
         self.relayout();
         self.prepare_previews_after_switch(load_since);
-        if self.markdown_outline_eligible() {
-            self.sync_outline(Instant::now());
-        }
         self.announce_readonly();
         self.ensure_caret_visible();
         self.request_redraw();

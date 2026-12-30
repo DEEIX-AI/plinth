@@ -816,11 +816,27 @@
           "description": "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
           "type": "boolean"
         },
+        "imageUploadKeepLocal": {
+          "default": true,
+          "description": "Keep the local attachment copy created during paste or drop after automatic image upload succeeds. 图床自动上传成功后仍保留粘贴或拖入生成的本地附件副本。",
+          "type": "boolean"
+        },
         "imageUploadPort": {
           "default": 36677,
           "description": "Local PicGo or PicList HTTP port. 本机图片上传服务的 HTTP 端口。",
           "maximum": 65535,
           "minimum": 1,
+          "type": "integer"
+        },
+        "indentSize": {
+          "default": 2,
+          "description": "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+          "enum": [
+            2,
+            4
+          ],
+          "maximum": 4,
+          "minimum": 2,
           "type": "integer"
         },
         "latinFont": {
@@ -1446,6 +1462,24 @@
           "description": "Drag to reorder. 拖拽排序。",
           "type": "boolean"
         },
+        "rightSidebarSurface": {
+          "default": "theme",
+          "description": "Legacy setting, ignored. The right sidebar is flat. 旧版兼容项，右侧栏固定平铺。",
+          "enum": [
+            "theme",
+            "flat",
+            "card"
+          ],
+          "type": "string"
+        },
+        "rightSidebarTools": {
+          "default": [],
+          "description": "Visible right sidebar tools in order (outline, links, tags, properties, history, plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "scrollBounce": {
           "default": false,
           "description": "Scroll bounce. 滚动回弹。",
@@ -1472,7 +1506,7 @@
         },
         "sidebarSurface": {
           "default": "theme",
-          "description": "Sidebar surface in the writing workspace. 侧栏外观。",
+          "description": "Docked left sidebar surface. 固定左栏外观。",
           "enum": [
             "theme",
             "flat",
@@ -1548,8 +1582,7 @@
           "type": "string"
         },
         "tabStyle": {
-          "default": "joined",
-          "description": "Tab appearance style: joined or pill. 多标签绘制样式：连体或胶囊。",
+          "description": "Tab shape. Omit to use the theme. 标签页样式，省略时跟随主题。",
           "enum": [
             "joined",
             "pill"

@@ -8,6 +8,7 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     shoot(&mut app, "start-workspace");
     let hit = |app: &App, entry: Entry| app.hits.start.rect_of(&entry).unwrap();
     assert!(app.new_tab_shown());
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
     assert_eq!(app.editor.documents.len(), 1);
     assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
@@ -36,9 +37,21 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     paint(&mut app);
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
+    let locate = app.panels.sidebar.navigation.locate;
+    assert!(locate.w > 0.);
+    app.new_tab();
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
+    app.close_tab(1);
+    paint(&mut app);
+    assert!(app.panels.sidebar.navigation.locate.w > 0.);
     app.close_tab(0);
     paint(&mut app);
     assert!(app.new_tab_shown());
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
+    assert_eq!(
+        app.notebook_sidebar_at(locate.x + locate.w / 2., locate.y + locate.h / 2.),
+        Some(crate::app::workspace::notebook::SidebarTarget::Background)
+    );
     assert!(app.history.start_recent_expanded);
     let recent = hit(&app, Entry::ToggleRecent);
     press(&mut app, recent);
@@ -486,104 +499,11 @@ fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
 }
 
 #[test]
-fn in_document_outline_toggles_and_collapses_overlay_on_outside_click() {
-    use crate::app::{OutlineDisplay, OutlineTarget};
-    use crate::keymap::Action;
-
-    fn settle(app: &mut App) {
-        settle_markdown(app, 8);
-    }
-
-    let (mut app, root) = note_app("in-doc-toc");
-    let doc_path = root.join("toc-demo.md");
-    std::fs::write(
-        &doc_path,
-        "# Top Heading\n\nBody paragraph.\n\n## Sub Section\n",
-    )
-    .unwrap();
-    app.open_path(&doc_path);
-    app.set_sidebar(false);
-    app.panels.sidebar.motion = None;
-    settle(&mut app);
-
-    assert!(app.markdown_outline_eligible());
-    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
-    let rail = app.layout.outline_rail;
-    assert!(rail.w > 0.0 && app.layout.outline.w == 0.0);
-
-    // 1. Wide window: hovering rail opens floating popover, pinning docks cleanly without shifting editor.
-    let editor_before = (app.layout.editor.x, app.layout.editor.w);
-    app.on_mouse_move(rail.x + rail.w * 0.5, rail.y + rail.h * 0.5);
-    settle_hover(&mut app);
-    app.panels.outline.popover_motion = None;
-    paint(&mut app);
-    assert_eq!(app.panels.outline.display, OutlineDisplay::Popover);
-    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
-
-    let hit_rect = |app: &App, target: OutlineTarget| -> Rect {
-        app.hits
-            .outline
-            .rect_of(&target)
-            .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
-    };
-    let pin = hit_rect(&app, OutlineTarget::Pin);
-    assert_eq!(
-        app.hits
-            .outline
-            .at(pin.x + pin.w * 0.5, pin.y + pin.h * 0.5),
-        Some(&OutlineTarget::Pin)
-    );
-    press(&mut app, pin);
-    paint(&mut app);
-    assert!(app.panels.outline.pinned);
-    assert_eq!(app.panels.outline.display, OutlineDisplay::Docked);
-    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_before);
-
-    let row1 = hit_rect(&app, OutlineTarget::Row(1));
-    press(&mut app, row1);
-    settle(&mut app);
-    let doc = app.editor.active().unwrap();
-    assert!(doc.text().pos_to_line_col(doc.selection.head).0 > 0);
-
-    let unpin = hit_rect(&app, OutlineTarget::Pin);
-    press(&mut app, unpin);
-    app.dismiss_outline_popover();
-    app.panels.outline.popover_motion = None;
-    paint(&mut app);
-    assert!(!app.panels.outline.pinned);
-    assert_eq!(app.panels.outline.display, OutlineDisplay::Ticks);
-
-    // 2. Narrow window: ShowOutline opens forced popover and dismisses when clicking outside on the canvas.
-    app.frame.renderer =
-        Some(Renderer::offscreen(800.0, 700.0, SCALE, app.palette.frame_bg, None, None).unwrap());
-    app.relayout();
-    paint(&mut app);
-    let editor_narrow = (app.layout.editor.x, app.layout.editor.w);
-    app.run_action(Action::ShowOutline);
-    app.panels.outline.popover_motion = None;
-    paint(&mut app);
-    assert!(app.panels.outline.popover_open && !app.panels.outline.can_dock);
-    assert_eq!((app.layout.editor.x, app.layout.editor.w), editor_narrow);
-
-    let outside = Rect::new(
-        app.layout.outline.right() + 24.0,
-        app.layout.editor.y + 80.0,
-        20.0,
-        20.0,
-    );
-    press(&mut app, outside);
-    app.panels.outline.popover_motion = None;
-    paint(&mut app);
-    assert!(!app.panels.outline.popover_open && app.layout.outline.w == 0.0);
-
-    let _ = std::fs::remove_dir_all(root.parent().unwrap());
-}
-
-#[test]
 fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
     use crate::app::workspace::notebook::SidebarTarget;
 
     let (mut app, root) = note_app("writing-narrow-sidebar");
+    app.open_path(&root.join("薄荷.md"));
     app.state.panel_width = None;
     app.restore_panel_width();
     paint(&mut app);
@@ -604,21 +524,21 @@ fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
     assert_eq!(app.layout.sidebar.w, 180.0);
     let nav = &app.panels.sidebar.navigation;
     assert!(nav.folder_menu.right() <= nav.search.x);
-    assert!(nav.search.right() <= nav.new_menu.x);
-    assert!(nav.new_menu.right() <= app.layout.sidebar.right());
+    assert!(nav.search.right() <= nav.tree_menu.x);
+    assert!(nav.tree_menu.right() <= app.layout.sidebar.right());
     for (button, target) in [
         (nav.search, SidebarTarget::Search),
+        (nav.tree_menu, SidebarTarget::TreeMenu),
+        (nav.new_note, SidebarTarget::NewNote),
         (nav.new_menu, SidebarTarget::NewMenu),
-        (nav.new_folder, SidebarTarget::NewFolder),
-        (nav.collapse_all, SidebarTarget::CollapseAll),
+        (nav.locate, SidebarTarget::Locate),
+        (nav.settings, SidebarTarget::Settings),
     ] {
         assert_eq!(
             app.notebook_sidebar_at(button.x + button.w / 2.0, button.y + button.h / 2.0),
             Some(target)
         );
     }
-    let bar = nav.explorer_bar;
-    app.on_mouse_move(bar.x + 10.0, bar.y + bar.h / 2.0);
     shoot(&mut app, "writing-narrow-sidebar");
 
     let splitter = (app.layout.sidebar.right(), y);
@@ -662,7 +582,7 @@ fn floating_editor_has_a_continuous_border_on_all_four_sides() {
     for joined in [false, true] {
         if joined {
             app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
-            app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+            app.use_theme_tabs(plinth_config::TabStyle::Joined);
             app.relayout();
         }
         shoot(&mut app, if joined { "card-joined" } else { "card-solo" });
@@ -739,13 +659,14 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     let tea = root.join("Recipes/茶.md");
     paint(&mut app);
 
-    // The picker sits immediately before the new menu in the workspace header.
+    // The picker sits immediately before the filter menu in the workspace header.
     let nav = &app.panels.sidebar.navigation;
-    assert_eq!(nav.files_tab, Rect::default());
-    assert!(nav.folder_menu.w > 0.0 && nav.new_menu.x > nav.folder_menu.right());
+    assert!(nav.folder_menu.w > 0.0 && nav.tree_menu.x > nav.search.right());
     assert_eq!(nav.search.y, nav.folder_menu.y);
-    assert_eq!(nav.search.y, nav.new_menu.y);
-    assert_eq!(nav.explorer_bar.y, nav.search.bottom());
+    assert_eq!(nav.search.y, nav.tree_menu.y);
+    assert!(nav.mode_track.w > 0.0);
+    assert!(nav.new_note.w > 0.0 && nav.new_menu.w > 0.0);
+    assert!(nav.locate.w == 0.0 && nav.settings.w > 0.0);
     let search = nav.search;
     press(&mut app, search);
     assert!(app.overlays.picker.open);
@@ -794,7 +715,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     app.new_tab();
     app.open_path(&tea);
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.track_modules();
     app.relayout();
     paint(&mut app);
@@ -840,7 +761,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.track_modules();
     app.relayout();
     paint(&mut app);
@@ -979,7 +900,6 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 #[test]
 fn writing_sidebar_pins_and_workspace_switcher_management() {
     use crate::app::input::context_menu::{MenuCommand, MenuIcon, MenuTarget, PopupRow};
-    use crate::app::workspace::notebook::SidebarSection;
     use crate::icons::UiIcon;
 
     let (mut app, root) = note_app("writing-sidebar-pins");
@@ -1002,9 +922,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
     paint(&mut app);
 
     // Pinned folder & note click selection / opening and collapsible section headers.
-    let sections = &app.panels.sidebar.navigation.sections;
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].1, SidebarSection::Pinned);
+    assert!(app.panels.sidebar.navigation.pinned_heading.is_some());
     assert_eq!(app.panels.sidebar.navigation.pinned_items.len(), 2);
     let folder_row = app.panels.sidebar.navigation.pinned_items[0].0;
     press(&mut app, folder_row);
@@ -1025,7 +943,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
         Some(&mint)
     );
 
-    let pinned_head = app.panels.sidebar.navigation.sections[0].0;
+    let pinned_head = app.panels.sidebar.navigation.pinned_heading.unwrap();
     press(&mut app, pinned_head);
     paint(&mut app);
     assert!(app.panels.sidebar.navigation.pinned_items.is_empty());
@@ -1054,10 +972,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        icons,
-        [UiIcon::FilePlus, UiIcon::FolderPlus, UiIcon::WorkspacePlus]
-    );
+    assert_eq!(icons, [UiIcon::FolderPlus]);
     app.dismiss_popup();
 
     // Switcher right-click: active row disables Hide from List; pinning inactive sorts first; hiding leaves files intact.
@@ -1175,7 +1090,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
         paint(&mut app);
     }
     assert!(app.tab_strip_shown());
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.card.y, crate::theme::OUTER_TAB_BAR_END);
@@ -1184,7 +1099,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
 
     // Multi-tab Pill mode places pills in the outer top bar on Windows without shifting controls.
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
@@ -1207,7 +1122,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
 }
 
 #[test]
-fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
+fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
     use crate::keymap::Action;
 
     let (mut app, root) = note_app("tab-align-sidebar-edge");
@@ -1217,7 +1132,7 @@ fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
 
@@ -1232,22 +1147,21 @@ fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
     );
     assert!((tab0.x - app.layout.card.x).abs() <= 0.5);
 
-    // 2. 多标签 + Flat 平面模式 + 侧栏展开：首标签左缘仍与侧栏右边线严格对齐。
+    // 2. 多标签平铺时，首个书签左下角的弧线应完整落在主区域内。
     app.new_tab();
     app.open_path(&tea);
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Flat);
+    let original = app.theme.active.clone();
+    std::sync::Arc::make_mut(&mut app.theme.active)
+        .layout
+        .window_frame = Some(plinth_theme::WindowFrame::Docked);
     app.relayout();
     paint(&mut app);
     let flat_tab0 = app.hits.tabs[0].tab;
-    assert!(
-        (flat_tab0.x - app.layout.sidebar.right()).abs() <= 0.5,
-        "Flat multi-tab tab0.x={} should align with sidebar.right={}",
-        flat_tab0.x,
-        app.layout.sidebar.right()
-    );
+    assert!(flat_tab0.x - app.layout.sidebar.right() >= crate::theme::TAB_FLARE_RADIUS);
+    assert_eq!(flat_tab0.bottom(), app.layout.card.y);
 
     // 3. 分屏模式：左侧窗格首标签左缘与侧栏右边线对齐，右侧窗格标签栏左缘与分屏边线对齐。
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Theme);
+    app.theme.active = original;
     app.run_action(Action::SplitRight);
     app.relayout();
     paint(&mut app);

@@ -339,7 +339,6 @@ impl App {
 
     fn run_tree_tools_menu_command(&mut self, command: MenuCommand) {
         match command {
-            MenuCommand::NotebookOutline => self.show_outline(),
             MenuCommand::NotebookShowHidden => {
                 self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
             }
@@ -369,15 +368,11 @@ impl App {
                         self.panels.sidebar.sort_by_modified = true;
                         self.panels.sidebar.sort_by_created = false;
                         self.panels.sidebar.manual_sort = false;
-                        self.panels.sidebar.file_mode =
-                            crate::app::workspace::SidebarFileMode::Tree;
                     }
                     _ => {
                         self.panels.sidebar.sort_by_created = true;
                         self.panels.sidebar.sort_by_modified = false;
                         self.panels.sidebar.manual_sort = false;
-                        self.panels.sidebar.file_mode =
-                            crate::app::workspace::SidebarFileMode::Tree;
                     }
                 }
                 self.refresh_sidebar_entries();
@@ -536,6 +531,10 @@ impl App {
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::SearchResult(path, m, version, replacement) => {
                 let global = &self.panels.global;
+                if command == MenuCommand::Copy && global.engine.version() != version {
+                    self.flash(t!("workspace-search-copy-stale"));
+                    return;
+                }
                 if matches!(command, MenuCommand::ReplaceResult(_))
                     && (global.engine.version() != version || global.replace.text() != replacement)
                 {
@@ -653,6 +652,16 @@ impl App {
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 _ => {}
             },
+            MenuTarget::SidebarToolOptions(tool) => {
+                if let MenuCommand::EditSidebar(edit) = command {
+                    self.edit_sidebar_tools(tool, edit);
+                }
+            }
+            MenuTarget::SidebarTools => {
+                if let MenuCommand::SidebarTool(tool) = command {
+                    self.activate_sidebar_tool(tool);
+                }
+            }
             MenuTarget::TreeTools => self.run_tree_tools_menu_command(command),
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}
@@ -1008,13 +1017,8 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
-        let docs_collapsed = self.notebook_sidebar()
-            && self.panels.sidebar.collapsed_sections
-                [crate::app::workspace::notebook::SidebarSection::Docs.index()];
         if self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Files
-            && !self.sidebar_flat_list()
-            && !docs_collapsed
+            && self.tree_rows_visible()
             && let Some((index, depth)) = row_index.and_then(|i| {
                 self.sidebar_tree()
                     .and_then(|ws| ws.rows().get(i))

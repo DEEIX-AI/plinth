@@ -3,6 +3,19 @@
 use super::*;
 use winit::keyboard::{ModifiersState, NamedKey};
 
+fn preview_app(dark: bool, page: SettingsPage) -> App {
+    let mut app = blank_app(dark);
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(800.0, 618.0, SCALE);
+    app.relayout();
+    app.open_settings_page(Some(page));
+    app
+}
+
 fn show(app: &mut App, setting: Setting) {
     let mut layout = app.settings_layout();
     if (setting.page() == Some(SettingsPage::Images) || setting.detail_parent().is_some())
@@ -37,15 +50,7 @@ fn show(app: &mut App, setting: Setting) {
 
 #[test]
 fn writing_preview_reveals_icons_for_the_group_without_making_rows_clickable() {
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Editor));
+    let mut app = preview_app(false, SettingsPage::Editor);
     let pair = Setting::MarkdownAutoPair;
     let tab = Setting::MarkdownTabEscape;
     app.settings_scroll_setting_into_view(tab);
@@ -210,26 +215,18 @@ fn writing_preview_title_waits_before_opening_and_switches_without_restarting() 
 fn writing_preview_autoplays_every_example_without_editing_settings() {
     let save = std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some_and(|dir| !dir.is_empty());
     for dark in [false, true] {
-        let mut app = blank_app(dark);
-        app.settings.standalone = true;
-        app.frame
-            .renderer
-            .as_mut()
-            .unwrap()
-            .resize_offscreen(800.0, 618.0, SCALE);
-        app.relayout();
-        app.open_settings_page(Some(SettingsPage::Editor));
+        let mut app = preview_app(dark, SettingsPage::Editor);
         let before = app.config.clone();
         let theme = if dark { "dark" } else { "light" };
         for (page, count) in [
             (SettingsPage::Editor, 21),
             (SettingsPage::Markdown, 25),
             (SettingsPage::Files, 1),
-            (SettingsPage::Workspaces, 4),
+            (SettingsPage::Workspaces, 3),
             (SettingsPage::Appearance, 1),
             (
                 SettingsPage::Interface,
-                3 + plinth_config::Motion::ALL.len(),
+                6 + plinth_config::Motion::ALL.len(),
             ),
             (SettingsPage::Images, 7),
         ] {
@@ -253,6 +250,13 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 app.close_settings_subpage();
             }
             if page == SettingsPage::Interface {
+                for setting in [
+                    Setting::SidebarSurface,
+                    Setting::EditorSurface,
+                    Setting::TabStyle,
+                ] {
+                    assert!(examples.contains(&setting), "{setting:?}");
+                }
                 app.settings_open_menu(Setting::MotionSettings);
                 examples.extend(
                     app.settings_layout()
@@ -353,11 +357,13 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
     let before = app.config.clone();
     app.open_settings_page(Some(SettingsPage::Workspaces));
     for (setting, times) in [
-        (Outline, &[370, 1360, 2850, 4120][..]),
-        (FilesExclude, &[840, 2200]),
+        (FilesExclude, &[840, 2200][..]),
         (TreeMenuStyle, &[2670]),
         (CompactFolders, &[360, 2080]),
         (LayoutPreset, &[2100]),
+        (SidebarSurface, &[0]),
+        (EditorSurface, &[0]),
+        (TabStyle, &[0]),
         (TabBarMode, &[500, 2020]),
         (FirstLineIndent, &[500, 2020]),
     ] {
@@ -384,7 +390,7 @@ fn writing_preview_workspace_and_page_samples_are_isolated() {
             }
             _ => {}
         }
-        assert!(app.hits.outline.is_empty() && app.overlays.context_menu.is_none());
+        assert!(app.overlays.context_menu.is_none());
         app.cursor_left();
     }
     assert_eq!(app.config, before);
@@ -414,15 +420,7 @@ fn writing_preview_tables_diagrams_and_properties_use_real_blocks() {
     use crate::app::settings::preview::Scene;
     use Setting::*;
     use plinth_typeset::Item;
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Markdown));
+    let mut app = preview_app(false, SettingsPage::Markdown);
     for setting in [
         MarkdownTableHorizontalScroll,
         MarkdownDiagramCollapseTall,
@@ -470,15 +468,7 @@ fn writing_preview_image_sources_and_unified_diff_stay_in_the_sample() {
 
     for dark in [false, true] {
         let theme = if dark { "dark" } else { "light" };
-        let mut app = blank_app(dark);
-        app.settings.standalone = true;
-        app.frame
-            .renderer
-            .as_mut()
-            .unwrap()
-            .resize_offscreen(800.0, 618.0, SCALE);
-        app.relayout();
-        app.open_settings_page(Some(SettingsPage::Editor));
+        let mut app = preview_app(dark, SettingsPage::Editor);
         show(&mut app, Setting::DiffInline);
         let preview = app.settings.preview.as_ref().unwrap();
         let Scene::Diff(sample) = &preview.scene else {
@@ -640,15 +630,7 @@ fn writing_preview_respects_file_actions_and_property_display() {
     use crate::app::settings::preview::{FileSample, Scene};
     use plinth_config::{DropFileAction, FrontMatterView, LinkUpdatePolicy};
 
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Editor));
+    let mut app = preview_app(false, SettingsPage::Editor);
     let capture = |app: &mut App, setting, ms, name: &str| {
         app.cursor_left();
         show(app, setting);
@@ -718,15 +700,7 @@ fn writing_preview_respects_file_actions_and_property_display() {
 #[test]
 fn writing_preview_link_and_clipboard_gestures_stay_in_the_sample() {
     use Setting::*;
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Editor));
+    let mut app = preview_app(false, SettingsPage::Editor);
     for setting in [
         MarkdownCopyAsMarkdown,
         MarkdownPasteHtmlAsMarkdown,
@@ -755,15 +729,7 @@ fn writing_preview_link_and_clipboard_gestures_stay_in_the_sample() {
 fn writing_preview_footnotes_contents_and_code_use_document_layout() {
     use Setting::*;
     use plinth_typeset::Item;
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Markdown));
+    let mut app = preview_app(false, SettingsPage::Markdown);
     for (setting, numbered) in [
         (MarkdownExtFootnotes, false),
         (MarkdownExtToc, false),
@@ -866,15 +832,7 @@ fn writing_preview_search_keyboard_and_dismissal_do_not_activate_the_row() {
 #[test]
 fn writing_preview_uses_group_order_only_when_both_sides_fit() {
     use Setting::*;
-    let mut app = blank_app(false);
-    app.settings.standalone = true;
-    app.frame
-        .renderer
-        .as_mut()
-        .unwrap()
-        .resize_offscreen(800.0, 618.0, SCALE);
-    app.relayout();
-    app.open_settings_page(Some(SettingsPage::Editor));
+    let mut app = preview_app(false, SettingsPage::Editor);
 
     // 多行分组中，首项和中间项优先向上，末项优先向下。
     let layout = app.settings_layout();
@@ -991,7 +949,6 @@ fn compact_window_keeps_preview_triggers_clear_and_clickable() {
         Setting::MarkdownFrontMatterView,
         Setting::FilesExclude,
         Setting::MarkdownTableHorizontalScroll,
-        Setting::Outline,
     ] {
         app.settings_show_page(setting.page().unwrap());
         let layout = app.settings_layout();

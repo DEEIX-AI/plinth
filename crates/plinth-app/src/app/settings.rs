@@ -1427,10 +1427,7 @@ impl App {
                 self.set_right_sidebar(false);
                 self.panels.right_sidebar.focus_hidden = true;
             }
-            if matches!(
-                self.focus,
-                Focus::Tree | Focus::Outline | Focus::GlobalQuery
-            ) {
+            if matches!(self.focus, Focus::Tree | Focus::GlobalQuery) {
                 self.focus = Focus::Editor;
             }
         } else {

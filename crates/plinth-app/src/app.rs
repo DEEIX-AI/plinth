@@ -24,6 +24,8 @@ mod plugins;
 pub(crate) use plugins::catalog::{CatalogView, SharedCatalog};
 pub(crate) mod preview;
 mod release_notes;
+mod setup;
+pub use setup::{SetupAction, SetupPage};
 pub(crate) mod scroll;
 pub(crate) mod settings;
 #[cfg(test)]
@@ -95,8 +97,7 @@ pub(crate) use workspace::global::{
     CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, ResultOverflow,
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
-pub(crate) use workspace::outline::OUTLINE_ROW_H;
-pub use workspace::outline::{OutlineDisplay, OutlineState, OutlineTarget};
+pub use workspace::outline::OutlineState;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -289,6 +290,8 @@ pub enum BackgroundJob {
     Rediffed,
     /// Background outline symbol extraction finished.
     Outline,
+    /// Background flat notes directory scan or excerpt batch finished.
+    FlatNotesScanned,
     /// File watcher reported external modifications in the workspace.
     FilesChanged,
     /// Background reader received stdin data (`plinth -`).
@@ -430,9 +433,7 @@ pub enum Focus {
     ThemeStudioField,
     /// 外观 → 主题工作室二级页的 TOML 多行源码编辑器。
     ThemeStudioSource,
-    /// 文件视图底部大纲的符号列表。
-    Outline,
-    /// 右侧栏当前面板（独立于左栏的大纲焦点）。
+    /// 右侧栏当前面板。
     RightSidebar,
     /// 表单对话框里的输入框。
     Dialog,
@@ -453,7 +454,6 @@ impl Focus {
                 | Focus::Tree
                 | Focus::Results
                 | Focus::Settings
-                | Focus::Outline
                 | Focus::RightSidebar
                 | Focus::Terminal
         )
@@ -613,6 +613,7 @@ pub struct App {
     /// 界面各处出现、消失与折叠的过渡动画。
     pub(crate) motion: animation::Motions,
     /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
+    pub(crate) setup: Option<SetupPage>,
     pub(crate) release_notes: release_notes::ReleaseNotes,
     /// 状态栏键路径的缓存与扫描记录。
     pub key_path: status::breadcrumb::KeyPath,
@@ -788,6 +789,7 @@ impl App {
             BackgroundJob::ImageReady => self.poll_images(),
             BackgroundJob::Rediffed => self.poll_rediffs(),
             BackgroundJob::Outline => self.poll_outline(),
+            BackgroundJob::FlatNotesScanned => self.poll_flat_notes(),
             BackgroundJob::FilesChanged => self.files_changed(),
             BackgroundJob::StdinRead => self.poll_stdin(),
         }
@@ -818,6 +820,56 @@ impl App {
         }
     }
 
+    /// 返回用于提示「热切换」的同组工具条；正文行、截断项与链接不参与热切换。
+    fn tooltip_strip_group(hover: Hover) -> Option<animation::TooltipGroup> {
+        use crate::app::hits::PanelHit;
+        use crate::app::workspace::notebook::SidebarTarget;
+        use animation::TooltipGroup;
+        match hover {
+            Hover::Chrome(ChromeHover::AppMenuButton | ChromeHover::SidebarButton)
+            | Hover::Sidebar(
+                SidebarHover::ViewTab(_) | SidebarHover::NotebookNav(SidebarTarget::ModeTab(_)),
+            ) => Some(TooltipGroup::SidebarModes),
+            Hover::Sidebar(
+                SidebarHover::NotebookNav(SidebarTarget::Search | SidebarTarget::TreeMenu)
+                | SidebarHover::TreeTool(_)
+                | SidebarHover::TreeMore,
+            ) => Some(TooltipGroup::SidebarHeader),
+            Hover::Sidebar(SidebarHover::NotebookNav(
+                SidebarTarget::NewNote
+                | SidebarTarget::NewMenu
+                | SidebarTarget::Update(_)
+                | SidebarTarget::Locate
+                | SidebarTarget::Settings,
+            )) => Some(TooltipGroup::SidebarFooter),
+            Hover::Chrome(
+                ChromeHover::WorkspaceHistory(_)
+                | ChromeHover::TabList
+                | ChromeHover::Tab(_, true)
+                | ChromeHover::NewTab
+                | ChromeHover::Preview(_)
+                | ChromeHover::Browser
+                | ChromeHover::TerminalButton
+                | ChromeHover::DocAction(_)
+                | ChromeHover::RightSidebarButton,
+            ) => Some(TooltipGroup::Document),
+            Hover::Sidebar(SidebarHover::PluginPanel(PanelHit::Tool(_) | PanelHit::More)) => {
+                Some(TooltipGroup::PanelTools)
+            }
+            Hover::Sidebar(SidebarHover::PluginPanel(
+                PanelHit::FoldAll | PanelHit::Tree | PanelHit::Sort,
+            )) => Some(TooltipGroup::PanelHeader),
+            Hover::Status(StatusHover::Item(_)) => Some(TooltipGroup::Status),
+            Hover::Editor(EditorHover::Search(_)) => Some(TooltipGroup::Find),
+            Hover::Terminal(TerminalHover::Header(_)) => Some(TooltipGroup::Terminal),
+            Hover::Markdown(MarkdownHover::SelectionTool(_)) => Some(TooltipGroup::Selection),
+            Hover::Markdown(MarkdownHover::LinkHover(_)) => Some(TooltipGroup::LinkActions),
+            Hover::Markdown(MarkdownHover::DiagramTool(_)) => Some(TooltipGroup::Diagram),
+            // Content rows, truncation-only items, links, and gutter never participate in warm handoff.
+            _ => None,
+        }
+    }
+
     /// 设置悬停目标。
     ///
     /// 目标是带提示的按钮时记录悬停开始的时刻，悬停足够久后才显示提示。
@@ -831,13 +883,19 @@ impl App {
 
         let now = Instant::now();
         if popup_open {
-            self.overlays.tooltip.warm_until = None;
+            self.overlays.tooltip.warm = None;
         }
-        let was_shown = self.overlays.tooltip.shown
-            || (self.overlays.tooltip.since)
-                .is_some_and(|s| now.saturating_duration_since(s) >= crate::theme::TOOLTIP_DELAY);
-        let is_warm =
-            was_shown || (self.overlays.tooltip.warm_until).is_some_and(|until| now <= until);
+        let prev_group = Self::tooltip_strip_group(self.pointer.hover);
+        let next_group = Self::tooltip_strip_group(hover);
+        let was_shown =
+            self.overlays.tooltip.shown && self.overlays.tooltip.last.borrow().is_some();
+        let warm_from_prev = was_shown && prev_group.is_some() && prev_group == next_group;
+        let warm_from_window = self
+            .overlays
+            .tooltip
+            .warm
+            .is_some_and(|(group, until)| now <= until && Some(group) == next_group);
+        let is_warm = warm_from_prev || warm_from_window;
 
         let picker_only = |h: Hover| {
             matches!(
@@ -869,31 +927,32 @@ impl App {
         }
 
         if hover.has_tooltip() && is_warm {
-            // 已展示或刚离开提示不久时直接切换到新按钮的提示，无需重新等待停留延迟。
+            // 同组工具条内已展示或刚离开提示不久时直接切换，无需重新等待停留延迟。
             self.overlays.tooltip.link.take();
             self.overlays.tooltip.last.take();
             self.overlays.tooltip.leaving = None;
-            self.overlays.tooltip.warm_until = None;
+            self.overlays.tooltip.warm = None;
             let full = crate::theme::TOOLTIP_DELAY + crate::app::animation::TOOLTIP_FADE;
             self.overlays.tooltip.since = Some(now.checked_sub(full).unwrap_or(now));
             self.overlays.tooltip.shown = true;
-        } else if !hover.has_tooltip() && was_shown {
+        } else if !popup_open && !hover.has_tooltip() && was_shown {
             self.leave_tooltip();
-            self.overlays.tooltip.warm_until = Some(now + crate::theme::TOOLTIP_WARM_WINDOW);
+            self.overlays.tooltip.warm =
+                prev_group.map(|group| (group, now + crate::theme::TOOLTIP_WARM_WINDOW));
             self.overlays.tooltip.since = None;
             self.overlays.tooltip.shown = false;
         } else {
             self.leave_tooltip();
             self.overlays.tooltip.since = hover.has_tooltip().then_some(now);
             self.overlays.tooltip.shown = false;
-            if !hover.has_tooltip()
-                && self
+            if hover.has_tooltip()
+                || self
                     .overlays
                     .tooltip
-                    .warm_until
-                    .is_some_and(|until| now > until)
+                    .warm
+                    .is_some_and(|(_, until)| now > until)
             {
-                self.overlays.tooltip.warm_until = None;
+                self.overlays.tooltip.warm = None;
             }
         }
 

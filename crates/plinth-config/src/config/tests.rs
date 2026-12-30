@@ -3,6 +3,17 @@
 use super::*;
 
 #[test]
+fn sidebar_tools_merge_old_ids_in_first_seen_order() {
+    let raw = r#"{"ui":{"rightSidebarTools":["outgoing","tags","incoming","keys","properties","links","history"]}}"#;
+    let (config, problems) = Config::parse(raw);
+    assert!(problems.is_empty());
+    assert_eq!(
+        config.ui_right_sidebar_tools,
+        ["links", "tags", "properties", "history"]
+    );
+}
+
+#[test]
 fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
     for value in [0, 100] {
         let raw = format!(r#"{{"ui":{{"sidebarTransparency":{value}}}}}"#);
@@ -20,13 +31,16 @@ fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
 
 #[test]
 fn manual_image_upload_is_user_only_and_ports_are_strict() {
-    let raw = r#"{"markdown":{"imageUpload":true,"imageUploadPort":36679}}"#;
+    let raw =
+        r#"{"markdown":{"imageUpload":true,"imageUploadKeepLocal":false,"imageUploadPort":36679}}"#;
     let project = Config::parse_project(raw).0;
     assert_eq!(project.markdown_image_upload, None);
+    assert_eq!(project.markdown_image_upload_keep_local, None);
     assert_eq!(project.markdown_image_upload_port, None);
     let (config, errors) = Config::parse(raw);
     assert!(errors.is_empty());
     assert_eq!(config.markdown_image_upload, Some(true));
+    assert_eq!(config.markdown_image_upload_keep_local, Some(false));
     assert_eq!(config.markdown_image_upload_port, Some(36679));
     for input in ["0", "65536", "-5", "3.01", "false"] {
         let (config, problems) = Config::parse(&raw.replace("36679", input));
@@ -114,6 +128,8 @@ fn round_trips_through_json() {
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
         ui_editor_surface: Some(SurfaceStyle::Flat),
+        ui_right_sidebar_surface: Some(SurfaceStyle::Flat),
+        ui_right_sidebar_tools: vec!["tags".into(), "outline".into()],
         ui_sidebar_surface: Some(SurfaceStyle::Card),
         ui_tab_bar_mode: Some(TabBarMode::Always),
         ui_tab_style: Some(TabStyle::Pill),
@@ -223,6 +239,7 @@ fn round_trips_through_json() {
         markdown_front_matter_view: Some(FrontMatterView::Source),
         markdown_hide_empty_front_matter: Some(true),
         markdown_bullet_marker: Some(BulletMarker::Asterisk),
+        markdown_indent_size: Some(MarkdownIndentSize::Four),
         markdown_ext_highlight: Some(false),
         markdown_ext_super_sub: Some(true),
         markdown_ext_wiki_links: Some(false),
@@ -260,6 +277,7 @@ fn round_trips_through_json() {
         markdown_escape_image_url: Some(true),
         markdown_image_localize_remote: Some(true),
         markdown_image_upload: Some(true),
+        markdown_image_upload_keep_local: Some(false),
         markdown_image_upload_port: Some(37899),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
@@ -845,4 +863,45 @@ fn projects_cannot_enable_usage_reporting() {
     let text = r#"{"telemetry":{"enabled":true}}"#;
     assert_eq!(Config::parse_project(text).0.telemetry_enabled, None);
     assert_eq!(Config::parse(text).0.telemetry_enabled, Some(true));
+}
+
+#[test]
+fn markdown_indent_size_accepts_two_or_four_and_warns_otherwise() {
+    for (raw, want) in [
+        (
+            r#"{"markdown":{"indentSize":2}}"#,
+            Some(MarkdownIndentSize::Two),
+        ),
+        (
+            r#"{"markdown":{"indentSize":4}}"#,
+            Some(MarkdownIndentSize::Four),
+        ),
+    ] {
+        let (cfg, problems) = Config::parse(raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(cfg.markdown_indent_size, want);
+        assert_eq!(Json::parse(&cfg.to_json()), Json::parse(raw));
+    }
+    for bad in ["1", "3", "8", "\"4\"", "true"] {
+        let raw = format!(r#"{{"markdown":{{"indentSize":{bad}}}}}"#);
+        let (cfg, problems) = Config::parse(&raw);
+        assert_eq!(cfg.markdown_indent_size, None, "{bad}");
+        assert!(!problems.is_empty(), "{bad}");
+    }
+    let schema = config_json_schema();
+    let prop = schema
+        .as_object()
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("markdown"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("indentSize"))
+        .and_then(Json::as_object)
+        .expect("markdown.indentSize schema");
+    assert_eq!(
+        prop.get("enum").and_then(Json::as_array),
+        Some([Json::Number(2.0), Json::Number(4.0)].as_slice())
+    );
 }

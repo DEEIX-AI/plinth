@@ -5,6 +5,7 @@ use winit::keyboard::{Key, NamedKey};
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RightPanel {
     Outline,
+    Tool(super::tools::Tool),
     Plugin { plugin_id: String, panel_id: String },
 }
 
@@ -32,7 +33,10 @@ impl App {
         if self.overlays.picker.open {
             self.close_picker();
         }
-        self.select_right_panel(panel);
+        // Reopening the outline should preserve folded headings and scroll position.
+        if panel != RightPanel::Outline || self.active_right_panel() != Some(&panel) {
+            self.select_right_panel(panel);
+        }
         if self.right_sidebar_uses_sheet() {
             self.open_right_sidebar_sheet();
         } else {
@@ -44,6 +48,8 @@ impl App {
     pub(super) fn select_right_panel(&mut self, panel: RightPanel) {
         self.hits.panel.clear();
         self.panels.right_sidebar.plugin = Default::default();
+        self.panels.right_sidebar.tools.clear_drill();
+        self.panels.right_sidebar.tools.invalidate();
         self.panels.right_sidebar.active = Some(panel);
         self.request_redraw();
     }
@@ -52,19 +58,29 @@ impl App {
     pub(in crate::app) fn sync_plugin_panel(&mut self) {
         self.hits.panel.clear();
         self.panels.right_sidebar.plugin = Default::default();
-        if self.active_right_panel() == Some(&RightPanel::Outline) {
+        if matches!(
+            self.active_right_panel(),
+            Some(RightPanel::Outline | RightPanel::Tool(_))
+        ) {
             return;
         }
         self.release_right_panel();
         self.panels.right_sidebar.active = self
             .active_plugin_panel()
-            .or_else(|| self.plugin_panels().first())
+            .or_else(|| {
+                // A customized toolbar starts on its first visible tool, even if
+                // an extension loads before the first frame.
+                if self.config.ui_right_sidebar_tools.is_empty() {
+                    self.plugin_panels().first()
+                } else {
+                    None
+                }
+            })
             .map(RightPanel::from);
     }
 
     pub(super) fn focus_right_panel(&mut self) {
-        if self.active_right_panel().is_none()
-            || self.focus.is_field()
+        if self.focus.is_field()
             || !self.ime.preedit.is_empty()
             || !self.ime.field_preedit.is_empty()
         {
@@ -86,7 +102,6 @@ impl App {
             self.focus = match previous {
                 Some(Focus::Terminal) if self.terminal.open => Focus::Terminal,
                 Some(Focus::Tree) if self.panels.sidebar.visible => Focus::Tree,
-                Some(Focus::Outline) if self.outline_shown() => Focus::Outline,
                 _ => Focus::Editor,
             };
             self.request_redraw();
@@ -97,6 +112,9 @@ impl App {
     }
 
     pub(in crate::app) fn right_panel_key(&mut self, key: &Key, repeat: bool) -> bool {
+        if !self.plugin_panel_interactive() && self.sidebar_tool_key(key, repeat) {
+            return true;
+        }
         if self.plugin_panel_interactive() && self.plugin_panel_key(key, repeat) {
             return true;
         }

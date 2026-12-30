@@ -5,7 +5,6 @@ use super::*;
 pub(super) mod doc_chrome;
 pub(super) mod flat_list;
 mod notebook;
-pub(super) mod outline;
 pub(super) mod panel;
 pub(super) mod right_sidebar;
 pub(super) mod sidebar;
@@ -14,6 +13,26 @@ pub(super) mod top_bar;
 
 pub(in crate::view) use super::controls::list::{RowFocus, retracting_color};
 pub(in crate::view) use super::controls::{over, segment_colors};
+
+/// 鼠标选中只保留底色。键盘导航时在行内画焦点边框。
+fn sidebar_focus_ring(
+    app: &App,
+    frame: &mut Frame<'_>,
+    focus: crate::app::Focus,
+    rect: Rect,
+    clip: Rect,
+) {
+    if app.focus != focus
+        || !app.window_active()
+        || app.pointer.modality != crate::ui::InputModality::Keyboard
+    {
+        return;
+    }
+    let ring = rect.inset(0.625, 0.625);
+    let outline =
+        icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, (RADIUS_ROW - 0.625).max(0.));
+    frame.stroke(&outline, 1.25, app.palette.accent, clip);
+}
 
 /// 两行共用同一个左边界和可用宽度，避免长标题把路径挤出列表。
 pub(in crate::view) fn location_lines(row: Rect) -> (Rect, Rect) {
@@ -82,4 +101,18 @@ pub(in crate::view) fn draw_recent_workspace_row(
         draw_cpui_close_button(app, frame, close, 6.5, clip, app.shell_ui_input_in(clip));
     }
     close
+}
+
+const OUTLINE_INDENT: f32 = 16.0;
+
+pub(super) fn outline_text_x(row: Rect, depth: u8) -> f32 {
+    row.x + 25. + f32::from(depth.min(5)) * OUTLINE_INDENT
+}
+
+/// Align each guide with its parent disclosure, including the gap between rows.
+fn draw_indent_guides(frame: &mut Frame<'_>, row: Rect, depth: usize, color: Color, clip: Rect) {
+    for level in 0..depth {
+        let x = row.x + 14.0 + level as f32 * OUTLINE_INDENT;
+        frame.rect_clipped(Rect::new(x, row.y - 1., 1., row.h + 2.), color, 0., clip);
+    }
 }

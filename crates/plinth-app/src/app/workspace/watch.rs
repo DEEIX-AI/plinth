@@ -229,7 +229,14 @@ impl App {
         }
 
         self.note_links_changed(changes.rescan, &changes.paths);
-        self.invalidate_flat_notes();
+        if !changes.rescan
+            && let [path] = changes.paths.as_slice()
+            && super::flat_list::is_flat_note(path)
+        {
+            self.refresh_flat_note(path);
+        } else {
+            self.invalidate_flat_notes();
+        }
         self.property_types_changed(changes.rescan, &changes.paths);
         self.preview
             .base

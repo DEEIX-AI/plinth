@@ -145,11 +145,7 @@ impl App {
         };
         let target = if let Some(doc) = document {
             MenuTarget::Tab(doc.id)
-        } else if self.sidebar_flat_list()
-            && sidebar_shown
-            && self.layout.tree.contains(x, y)
-            && self.editor.workspace.is_some()
-        {
+        } else if self.sidebar_flat_list() && sidebar_shown && self.layout.tree.contains(x, y) {
             self.focus = Focus::Tree;
             let path = self
                 .flat_row_at(y)
@@ -177,6 +173,8 @@ impl App {
             }
             self.focus = Focus::Tree;
             MenuTarget::Tree(None)
+        } else if self.sidebar_left_outline() && sidebar_shown && self.layout.tree.contains(x, y) {
+            return;
         } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
@@ -875,18 +873,29 @@ impl App {
                 },
                 self.panels.global.replace_open,
             ),
+            MenuTarget::SidebarToolOptions(tool) => self.sidebar_tool_menu(*tool),
+            MenuTarget::SidebarTools => self
+                .sidebar_tools()
+                .iter()
+                .copied()
+                .filter(|&tool| {
+                    self.hits
+                        .panel
+                        .rows
+                        .rect_of(&crate::app::hits::PanelHit::Tool(tool))
+                        .is_none()
+                })
+                .map(|tool| MenuEntry::Item(MenuCommand::SidebarTool(tool), true))
+                .collect(),
             MenuTarget::TreeTools => self.tree_tools_menu(),
             MenuTarget::SidebarNew => {
                 let has_workspace = self.sidebar_root().or_else(|| self.editor.root()).is_some();
                 vec![
-                    MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
                     MenuEntry::Item(
                         MenuCommand::DesktopAction(Action::NewFromTemplate),
                         has_workspace,
                     ),
                     MenuEntry::Item(MenuCommand::NewFolder, true),
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
                 ]
             }
             MenuTarget::TabList => self.build_tab_list_menu_entries(),
@@ -1478,11 +1487,7 @@ impl App {
                 Item(NotebookRespectGitignore, true),
                 Item(NotebookHideCodeAndConfig, true),
                 Separator,
-                Item(TreeLocate, true),
                 Item(TreeCollapseAll, true),
-                Item(NotebookOutline, self.outline_view_available()),
-                Separator,
-                Item(NewFolder, true),
                 Item(TreeRefresh, true),
             ];
         }

@@ -5,9 +5,9 @@ use std::path::Path;
 
 #[derive(Debug)]
 pub(crate) enum WorkspaceSample {
-    Outline,
     Menu,
     Tabs,
+    Surfaces,
     Layout,
     Filter {
         visible: [bool; 4],
@@ -21,9 +21,9 @@ impl WorkspaceSample {
 
     pub fn new(setting: Setting, config: &Config) -> Self {
         match setting {
-            Setting::Outline => Self::Outline,
             Setting::TreeMenuStyle => Self::Menu,
             Setting::TabBarMode => Self::Tabs,
+            Setting::SidebarSurface | Setting::EditorSurface | Setting::TabStyle => Self::Surfaces,
             Setting::LayoutPreset => Self::Layout,
             Setting::FilesExclude => {
                 // “全部”暂不应用规则，演示用标明的“自定义”模式展示通配符的作用。
@@ -43,10 +43,10 @@ impl WorkspaceSample {
 
     pub fn stages(&self) -> &'static [u64] {
         match self {
-            Self::Outline => &[0, 720, 1620, 2470, 3200],
             Self::Filter { .. } => &[0, 430, 570, 710, 850, 990, 1530],
             Self::Menu => &[0, 640, 1410, 2040],
             Self::Tabs => &[0, 980, 2450],
+            Self::Surfaces => &[0],
             _ => &[0, 960],
         }
     }

@@ -62,7 +62,20 @@ pub fn plan_list_shift_in(
     outdent: bool,
     line_ending: LineEnding,
 ) -> Option<Option<EditPlan>> {
-    list_shift(rope, selection, leaf, outdent, line_ending).map(|shift| shift.map(|s| s.plan))
+    plan_list_shift_in_with(rope, selection, leaf, outdent, line_ending, 2)
+}
+
+/// [`plan_list_shift_in`] with an explicit preferred list indentation width in spaces.
+pub fn plan_list_shift_in_with(
+    rope: &Rope,
+    selection: Selection,
+    leaf: Option<&LiveLeaf>,
+    outdent: bool,
+    line_ending: LineEnding,
+    min_indent: usize,
+) -> Option<Option<EditPlan>> {
+    list_shift(rope, selection, leaf, outdent, line_ending, min_indent)
+        .map(|shift| shift.map(|s| s.plan))
 }
 
 pub(super) struct ListShift {
@@ -102,6 +115,7 @@ pub(super) fn list_shift(
     leaf: Option<&LiveLeaf>,
     outdent: bool,
     line_ending: LineEnding,
+    min_indent: usize,
 ) -> Option<Option<ListShift>> {
     let crlf = line_ending == LineEnding::CrLf;
     let ListSpan {
@@ -127,7 +141,7 @@ pub(super) fn list_shift(
             cur += 1;
             continue;
         }
-        let Some(shift_res) = enter::shift(&text, output.above(), outdent) else {
+        let Some(shift_res) = enter::shift_with(&text, output.above(), outdent, min_indent) else {
             let len = text.len();
             output.push(cur, len, text, len, len);
             cur += 1;

@@ -85,13 +85,17 @@ pub struct Config {
     pub ui_persistent_tabs: Option<bool>,
     /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
     pub ui_layout_preset: Option<LayoutPreset>,
-    /// 主区域的表面样式。
+    /// 右侧工具显示顺序，空列表使用内置顺序。
+    pub ui_right_sidebar_tools: Vec<String>,
+    /// 主区域外观。
     pub ui_editor_surface: Option<SurfaceStyle>,
-    /// 固定侧栏的表面样式。
+    /// 左侧栏外观。
     pub ui_sidebar_surface: Option<SurfaceStyle>,
+    /// 兼容旧配置的读写。固定右栏始终平铺。
+    pub ui_right_sidebar_surface: Option<SurfaceStyle>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
-    /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。
+    /// 标签页样式。未指定时使用主题样式。
     pub ui_tab_style: Option<TabStyle>,
     /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
     pub ui_icon_style: Option<IconStyle>,
@@ -296,6 +300,8 @@ pub struct Config {
     pub markdown_hide_empty_front_matter: Option<bool>,
     /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
     pub markdown_bullet_marker: Option<BulletMarker>,
+    /// Markdown 缩进空格数（2 或 4），默认为 2。
+    pub markdown_indent_size: Option<MarkdownIndentSize>,
     /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
     pub markdown_ext_highlight: Option<bool>,
     /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。
@@ -379,6 +385,9 @@ pub struct Config {
     pub markdown_image_localize_remote: Option<bool>,
     /// Permit explicit image uploads via PicGo/PicList on this machine. User configuration only.
     pub markdown_image_upload: Option<bool>,
+    /// Keep newly created paste/drop attachment copies after automatic image upload succeeds.
+    /// Defaults to `true`. User configuration only.
+    pub markdown_image_upload_keep_local: Option<bool>,
     /// Loopback upload service port. Defaults to 36677.
     pub markdown_image_upload_port: Option<u16>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。

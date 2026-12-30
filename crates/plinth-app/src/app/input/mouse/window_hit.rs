@@ -27,7 +27,7 @@ impl App {
         // 窗口过程只除以系统 DPI；布局区域需先乘应用缩放，与其输入坐标保持一致。
         let zoom = self.zoom();
         crate::windows::WindowHitTest {
-            caption_height: TOP_BAR_END * zoom,
+            caption_height: self.layout.caption_bottom() * zoom,
             resize_border: if self.window.controls {
                 crate::app::lifecycle::title_bar::RESIZE_EDGE * zoom
             } else {
@@ -63,11 +63,13 @@ impl App {
     /// 检查。
     pub(in crate::app) fn caption_controls(&self) -> Vec<plinth_render::Rect> {
         let l = &self.layout;
+        let bottom = l.caption_bottom();
         let nav = &self.panels.sidebar.navigation;
         let mut client = vec![
-            nav.files_tab,
+            nav.mode_track,
             nav.folder_menu,
             nav.search,
+            nav.tree_menu,
             nav.new_menu,
             self.tabs.new_tab,
             l.terminal_divider,
@@ -82,6 +84,9 @@ impl App {
         }
         if self.right_sidebar_button_shown() && l.right_sidebar_button.w > 0.5 {
             client.push(l.right_sidebar_button);
+            if self.right_sidebar_open() {
+                client.extend(self.hits.panel.rows.rects().filter(|r| r.y < bottom));
+            }
         }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
@@ -123,7 +128,7 @@ impl App {
         if l.doc_actions.w > 0.0 {
             client.push(l.doc_actions);
         }
-        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
+        client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < bottom && r.bottom() > 0.0);
         client
     }
 

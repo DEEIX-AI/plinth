@@ -348,7 +348,17 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "sidebarSurface",
                     Some(SurfaceStyle::Theme.name()),
                     enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
-                    "Sidebar surface in the writing workspace. 侧栏外观。",
+                    "Docked left sidebar surface. 固定左栏外观。",
+                ),
+                e(
+                    "rightSidebarSurface",
+                    Some(SurfaceStyle::Theme.name()),
+                    enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
+                    "Legacy setting, ignored. The right sidebar is flat. 旧版兼容项，右侧栏固定平铺。",
+                ),
+                arr(
+                    "rightSidebarTools",
+                    "Visible right sidebar tools in order (outline, links, tags, properties, history, plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
                 ),
                 e(
                     "tabBarMode",
@@ -358,9 +368,9 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "tabStyle",
-                    Some(TabStyle::Joined.name()),
+                    None,
                     enum_names(&TabStyle::ALL, TabStyle::name),
-                    "Tab appearance style: joined or pill. 多标签绘制样式：连体或胶囊。",
+                    "Tab shape. Omit to use the theme. 标签页样式，省略时跟随主题。",
                 ),
                 e(
                     "iconStyle",
@@ -937,6 +947,16 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&BulletMarker::ALL, BulletMarker::name),
                     "Default unordered bullet list marker: -, *, or +. 默认无序列表符号。",
                 ),
+                Spec {
+                    enum_values: vec!["2", "4"],
+                    ..n(
+                        "indentSize",
+                        ConfigValueKind::Integer,
+                        Some(2.0),
+                        2.0..=4.0,
+                        "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+                    )
+                },
                 b(
                     "highlight",
                     true,
@@ -1124,6 +1144,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "imageUpload",
                     false,
                     "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
+                ),
+                b(
+                    "imageUploadKeepLocal",
+                    true,
+                    "Keep the local attachment copy created during paste or drop after automatic image upload succeeds. 图床自动上传成功后仍保留粘贴或拖入生成的本地附件副本。",
                 ),
                 n(
                     "imageUploadPort",

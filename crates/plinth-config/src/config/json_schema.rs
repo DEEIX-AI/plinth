@@ -77,12 +77,22 @@ impl ConfigFieldMeta {
             pairs.push(("default", default.clone()));
         }
         if !self.enum_values.is_empty() {
+            let numeric = matches!(
+                self.kind,
+                ConfigValueKind::Integer | ConfigValueKind::Number
+            );
             constraints.push((
                 "enum",
                 Json::Array(
                     self.enum_values
                         .iter()
-                        .map(|v| Json::String((*v).to_owned()))
+                        .map(|v| {
+                            if numeric {
+                                Json::Number(v.parse().expect("valid numeric enum"))
+                            } else {
+                                Json::String((*v).to_owned())
+                            }
+                        })
                         .collect(),
                 ),
             ));

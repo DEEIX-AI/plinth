@@ -12,10 +12,9 @@ use crate::app::animation::SCROLL_GLIDE;
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
 /// 只保存一个竖直滚动位置的区域，见 [`App::pane_scroll`]；绘制前逐一对齐。
-const PANES: [ScrollTarget; 7] = [
+const PANES: [ScrollTarget; 6] = [
     ScrollTarget::Picker,
     ScrollTarget::Tabs,
-    ScrollTarget::Outline,
     ScrollTarget::Results,
     ScrollTarget::Tree,
     ScrollTarget::Markdown,

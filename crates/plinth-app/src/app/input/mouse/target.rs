@@ -57,7 +57,7 @@ impl App {
     }
 
     fn right_panel_target_at(&self, x: f32, y: f32) -> Target {
-        if self.plugin_panel_interactive() {
+        if self.right_sidebar_open() || self.panels.right_sidebar.peek {
             self.hits
                 .panel
                 .at(x, y)
@@ -69,6 +69,9 @@ impl App {
 
     // 移出又进入可能发生在下一帧之前，此时上一帧的操作按钮已失效。
     fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
+        if !self.tree_rows_visible() {
+            return None;
+        }
         self.hits
             .tree_row_actions
             .at(x, y)
@@ -179,17 +182,10 @@ impl App {
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::More) {
             return Target::TreeMore;
         }
-        // 大纲滑入和滑出时仍遮盖正文，不能点中移动的标题，也不能点穿到正文。
-        if self.preview.markdown.diagram.is_none()
-            && self.panels.outline.popover_motion.is_some()
-            && self.panels.outline.visual_rect.contains(x, y)
-        {
-            return Target::Blocked;
-        }
         // 搜索结果列表的滚动条位于行的右端，先于行判断。显示全名的那一行覆盖在滚动条
         // 之上：鼠标移到这一行的右端时全名保持显示，按下作用于这一行。
         let over_result_row = self.over_result_overflow_row(y);
-        let side = |bar| matches!(bar, Scrollbar::Panel | Scrollbar::Outline);
+        let side = |bar| matches!(bar, Scrollbar::Panel);
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| side(*bar))
             && !(over_result_row && bar == Scrollbar::Panel)
         {
@@ -218,7 +214,10 @@ impl App {
             return Target::RightSplitter;
         }
         if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if y < TOP_BAR_END && !self.panels.right_sidebar.peek {
+            if y < l.caption_bottom()
+                && !self.panels.right_sidebar.peek
+                && self.hits.panel.at(x, y).is_none()
+            {
                 return Target::TitleBar;
             }
             return self.right_panel_target_at(x, y);
@@ -340,7 +339,7 @@ impl App {
             }
             return Target::TerminalHeader(hit);
         }
-        if y < TOP_BAR_END || l.top_bar.contains(x, y) {
+        if y < l.caption_bottom() || l.top_bar.contains(x, y) {
             return Target::TitleBar;
         }
         if l.terminal.contains(x, y) {
@@ -520,7 +519,7 @@ impl App {
         let over_row = self.over_tree_overflow_row(y);
         let over_result_row = self.over_result_overflow_row(y);
         if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| {
-            matches!(bar, Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Outline)
+            matches!(bar, Scrollbar::Tree | Scrollbar::Panel)
                 && !(over_row && *bar == Scrollbar::Tree)
                 && !(over_result_row && *bar == Scrollbar::Panel)
         }) {
@@ -548,6 +547,9 @@ impl App {
 
     /// 返回文件树（或浮动溢出全名行）处的命中目标。
     fn tree_target_at(&self, x: f32, y: f32) -> Option<Target> {
+        if !self.tree_rows_visible() {
+            return None;
+        }
         let l = &self.layout;
         if !(l.tree.contains(x, y) || self.in_tree_overflow(x, y)) {
             return None;
@@ -567,27 +569,8 @@ impl App {
         Some(Target::Tree(row))
     }
 
-    /// 返回侧栏顶部切换按钮、页内目录与搜索面板中的悬停目标；不在这些位置时返回 `None`。
+    /// 返回侧栏顶部切换按钮、搜索面板中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
-        if self.preview.markdown.diagram.is_none()
-            && self.layout.outline.contains(x, y)
-            && !(self.panels.sidebar.peek
-                && !self.panels.sidebar.visible
-                && self.layout.sidebar.contains(x, y))
-            && !(self.panels.sidebar.visible
-                && self.layout.sidebar.contains(x, y)
-                && self.layout.splitter.contains(x, y))
-            && self.scrollbar_at(x, y).is_none()
-        {
-            return Some(
-                self.hits
-                    .outline
-                    .at(x, y)
-                    .copied()
-                    .map_or(Hover::None, |t| Hover::Sidebar(SidebarHover::Outline(t))),
-            );
-        }
-
         let sidebar = self.layout.sidebar;
 
         let spilled = self.in_result_overflow(x, y);

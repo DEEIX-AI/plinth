@@ -217,25 +217,32 @@ pub(super) fn store_snapshot(
     })
 }
 
+/// 侧栏只需要时间和路径。用户打开历史选择器时才读取正文。
+pub(super) fn snapshot_paths(root: &Path, doc_path: &Path) -> Vec<(u64, PathBuf)> {
+    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
+    collect_snap_files(&dir).unwrap_or_default().snaps
+}
+
 /// 返回 `doc_path` 已保存的全部本地历史快照（最新在前）。
 #[cfg(test)]
 pub(crate) fn list_snapshots(root: &Path, doc_path: &Path) -> Vec<HistorySnapshot> {
-    local_snapshots(root, doc_path, &Default::default())
+    local_snapshots(root, doc_path, &Default::default(), None)
 }
 
 fn local_snapshots(
     root: &Path,
     doc_path: &Path,
     seen_hashes: &std::collections::HashSet<String>,
+    selected: Option<&Path>,
 ) -> Vec<HistorySnapshot> {
-    let dir = plinth_config::local_history::snapshot_dir(root, doc_path);
-    collect_snap_files(&dir)
-        .unwrap_or_default()
-        .snaps
+    snapshot_paths(root, doc_path)
         .into_iter()
         .filter_map(|(timestamp_ms, path)| {
             let bytes = plinth_backend::fs::read(&path).ok()?;
-            if !seen_hashes.is_empty() && seen_hashes.contains(&plinth_config::sha256_hex(&bytes)) {
+            if Some(path.as_path()) != selected
+                && !seen_hashes.is_empty()
+                && seen_hashes.contains(&plinth_config::sha256_hex(&bytes))
+            {
                 return None;
             }
             Some(HistorySnapshot {
@@ -316,11 +323,19 @@ impl App {
             .map_or(0, |d| d.as_millis() as u64);
         if record_snapshot(&root, path, text.as_bytes(), now_ms) {
             recent.insert(path.to_owned(), now);
+            if self.sidebar_tool() == super::right_sidebar::tools::Tool::History {
+                self.panels.right_sidebar.tools.invalidate();
+                self.request_redraw();
+            }
         }
     }
 
     /// 命令「本地版本历史…」：在快速打开面板中列出当前文档的所有本地与工作区历史版本。
     pub(in crate::app) fn open_local_history(&mut self) {
+        self.open_local_history_at(None);
+    }
+
+    pub(super) fn open_local_history_at(&mut self, selected: Option<&Path>) {
         let Some(doc) = self.editor.active() else {
             self.flash(plinth_i18n::t!("workspace-local-history-no-file"));
             return;
@@ -361,12 +376,30 @@ impl App {
         }
 
         if let Some(root) = self.local_history_root() {
-            entries.extend(local_snapshots(&root, &path, &seen_hashes));
+            entries.extend(local_snapshots(&root, &path, &seen_hashes, selected));
         }
         entries.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
 
+        // 列表显示后快照可能已被清理，不能默认选中最新版本。
+        let selection = if let Some(target) = selected {
+            let Some(index) = entries.iter().position(|entry| entry.path == target) else {
+                self.notify(
+                    NoticeKind::Warning,
+                    plinth_i18n::t!("workspace-local-history-read-failed"),
+                );
+                self.panels.right_sidebar.tools.invalidate();
+                return;
+            };
+            Some(index)
+        } else {
+            None
+        };
         self.enter_picker(crate::app::workspace::picker::PickerMode::History(entries));
         self.picker_refresh();
+        if let Some(index) = selection {
+            self.overlays.picker.selected = index;
+            self.picker_reveal();
+        }
         if incomplete {
             self.notify(
                 NoticeKind::Warning,
