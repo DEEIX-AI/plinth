@@ -10,6 +10,4 @@ pub(crate) fn allowed() -> bool {
 
 pub(crate) fn activity() {}
 
-pub(crate) fn first_frame() -> bool {
-    false
-}
+pub(crate) fn first_frame() {}

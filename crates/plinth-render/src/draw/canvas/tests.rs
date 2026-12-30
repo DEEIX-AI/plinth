@@ -1055,3 +1055,24 @@ fn finish_card_renders_hard_offset_shadow_without_touching_interior() {
         outer_bg
     );
 }
+
+#[test]
+fn opaque_glyph_matches_scalar_blend_for_every_tail_and_coverage() {
+    let color = 0xff13_87e9;
+    let mask: Vec<_> = (0..=255u8).cycle().take(37 * 32).collect();
+    let background: Vec<_> = (0..41u32 * 32)
+        .map(|i| i.wrapping_mul(0x9e37_79b9))
+        .collect();
+    for width in 1..=32 {
+        let mut got = background.clone();
+        let mut want = background.clone();
+        for y in 0..32 {
+            for x in 0..width {
+                let pixel = &mut want[1 + y * 41 + x];
+                *pixel = mix(*pixel, color, u32::from(mask[3 + y * 37 + x]));
+            }
+        }
+        wide::coverage_opaque(&mut got[1..], &mask[3..], (41, 37), (width, 32), color);
+        assert_eq!(got, want, "width = {width}");
+    }
+}

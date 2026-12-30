@@ -121,10 +121,12 @@ impl App {
         };
         match item {
             StatusItem::Words => {
+                self.prepare_word_stats();
                 self.open_button_menu(MenuButton::Status(item), MenuTarget::StatusWords, anchor);
                 return;
             }
             StatusItem::HeadingOutline => {
+                self.prepare_heading_menu();
                 self.open_button_menu(
                     MenuButton::Status(item),
                     MenuTarget::StatusHeadingOutline,
