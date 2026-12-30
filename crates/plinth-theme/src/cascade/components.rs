@@ -21,6 +21,36 @@ pub struct FileTreeRadii {
     pub selected: Radius<u8>,
 }
 
+/// 设置窗口的局部声明。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    /// 分类栏，未声明的属性沿用工作区侧栏。
+    pub sidebar: SettingsSidebar,
+}
+
+/// 设置分类栏的逐项覆盖。颜色先按层取值，再由各个明暗变体解析引用。
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SettingsSidebar<C = Option<String>, R = Option<u8>> {
+    /// 分类栏底色。
+    pub bg: C,
+    /// 分类名称。
+    pub text: C,
+    /// 图标及折叠箭头。
+    pub icon: C,
+    /// 悬停底色。
+    pub hover_bg: C,
+    /// 悬停前景。
+    pub hover_text: C,
+    /// 当前项底色。
+    pub selected_bg: C,
+    /// 当前项前景。
+    pub selected_text: C,
+    /// 分类行圆角，逻辑像素。
+    pub radius: R,
+}
+
 /// 工作区卡片共享的边框默认值。
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,6 +111,8 @@ macro_rules! component_radii {
             $(#[doc = stringify!($name)] pub $name: $slot,)*
             /// 文件树与选中行。
             pub file_tree: FileTreeRadii,
+            /// 设置窗口。
+            pub settings: Settings,
         }
 
         /// 加载时生成的有效圆角，缺省项交由宿主决定。
@@ -100,6 +132,7 @@ macro_rules! component_radii {
                     concat!("components.", stringify!($name), ".radius"),
                     <$ty>::default()..=$max,
                 )?;)*
+                bounded(c.settings.sidebar.radius, "components.settings.sidebar.radius", 0..=20)?;
                 bounded(c.file_tree.radius, "components.file_tree.radius", 0..=20)?;
                 bounded(c.file_tree.selected.radius, "components.file_tree.selected.radius", 0..=20)?;
                 Ok(())
@@ -137,8 +170,10 @@ component_radii! {
 }
 
 /// 供工作区和编辑器共用的解析结果。缺省项仍交给宿主决定。
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResolvedStyles {
+    /// 设置分类栏。颜色引用在切换配色时按变体解析。
+    pub settings_sidebar: SettingsSidebar<Option<Resolved<String>>, Option<Resolved<u8>>>,
     /// 组件圆角。
     pub radii: ResolvedRadii,
     /// 工作区统一线型。
@@ -178,8 +213,26 @@ impl Layers<'_, StyleLayer> {
             layer.validate()?;
         }
         let width = self.lookup(Source::Global, |l| l.border.width);
+        let radii = self.resolve_radii(self.lookup(Source::Global, |l| l.shape.radius));
+        let color = |read: fn(&SettingsSidebar) -> &Option<String>| {
+            self.lookup(Source::Component, |l| {
+                read(&l.components.settings.sidebar).clone()
+            })
+        };
         Ok(ResolvedStyles {
-            radii: self.resolve_radii(self.lookup(Source::Global, |l| l.shape.radius)),
+            radii,
+            settings_sidebar: SettingsSidebar {
+                bg: color(|s| &s.bg),
+                text: color(|s| &s.text),
+                icon: color(|s| &s.icon),
+                hover_bg: color(|s| &s.hover_bg),
+                hover_text: color(|s| &s.hover_text),
+                selected_bg: color(|s| &s.selected_bg),
+                selected_text: color(|s| &s.selected_text),
+                radius: self
+                    .lookup(Source::Component, |l| l.components.settings.sidebar.radius)
+                    .or(radii.sidebar),
+            },
             border_style: self.lookup(Source::Global, |l| l.border.style),
             editor_border_width: self.property(width, |l| l.components.editor.border_width, None),
             sidebar_border_width: self.property(width, |l| l.components.sidebar.border_width, None),

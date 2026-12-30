@@ -128,15 +128,6 @@ pub(super) fn title_color(p: &Palette) -> Color {
     p.cpui_theme().title_color()
 }
 
-/// 左侧导航栏底色：浅色温和冷灰，深色沿用窗口底色。
-pub(super) fn sidebar_bg(p: &Palette) -> Color {
-    if p.dark {
-        p.frame_bg
-    } else {
-        over(p.frame_bg, Color::hex(0x000000).alpha(0.010))
-    }
-}
-
 /// 右栏设置页面画布底色：浅色为通透柔和的纸面灰白，深色保持编辑区底色，使纯白卡片轻盈浮起。
 pub(super) fn canvas_bg(p: &Palette) -> Color {
     if p.dark {
@@ -156,22 +147,6 @@ pub(super) fn desc_color(p: &Palette) -> Color {
 pub(super) fn section_heading_color(p: &Palette) -> Color {
     let base = canvas_bg(p);
     plinth_theme::ColorPair::on(base, Color::hex(0).alpha(0.0), p.text_muted).foreground
-}
-
-/// 左侧分类栏未选中项文字颜色。
-pub(super) fn nav_label_color(p: &Palette) -> Color {
-    over(sidebar_bg(p), p.text.alpha(0.86))
-}
-
-/// 左侧分类栏图标颜色。
-pub(super) fn nav_icon_color(p: &Palette, current: bool) -> Color {
-    if current {
-        title_color(p)
-    } else if p.dark {
-        over(sidebar_bg(p), p.text.alpha(0.68))
-    } else {
-        over(sidebar_bg(p), Color::hex(0x000000).alpha(0.54))
-    }
 }
 
 /// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线。
@@ -583,22 +558,10 @@ pub(super) fn badge(
     tone: BadgeTone,
     clip: Rect,
 ) {
-    badge_with_palette(app, &app.palette, frame, rect, label, tone, clip);
-}
-
-pub(super) fn badge_with_palette(
-    app: &App,
-    palette: &Palette,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    tone: BadgeTone,
-    clip: Rect,
-) {
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     paint_badge(
         frame,
-        palette.cpui_theme(),
+        app.palette.cpui_theme(),
         basis,
         rect,
         label,
@@ -1172,7 +1135,7 @@ pub(super) fn search_field(
         clear,
         trailing_limit,
     } = search;
-    let icon_color = nav_icon_color(p, false);
+    let icon_color = p.text_muted;
     let clear_hovered = clear.is_some_and(|r| hovered_rect(app, r, search, None));
     paint_search_chrome(
         frame,

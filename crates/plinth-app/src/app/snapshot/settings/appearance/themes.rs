@@ -27,7 +27,7 @@ fn accent_changes_refresh_control_colors_and_reuse_unchanged_themes() {
 }
 
 #[test]
-fn settings_sidebar_neutral_for_every_adaptive_theme() {
+fn settings_sidebar_follows_each_adaptive_theme() {
     for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
         let mut app = blank_app(mode == "dark");
         app.config.ui_animations = Some(false);
@@ -39,7 +39,6 @@ fn settings_sidebar_neutral_for_every_adaptive_theme() {
             .unwrap()
             .resize_offscreen(side, side, SCALE);
         app.open_settings_page(Some(SettingsPage::Appearance));
-        let mut baseline = None;
         for theme in plinth_theme::builtin_themes() {
             app.config.light_theme = Some(theme.meta.id.clone());
             app.config.dark_theme = app.config.light_theme.clone();
@@ -47,24 +46,23 @@ fn settings_sidebar_neutral_for_every_adaptive_theme() {
             let name = theme.meta.id.trim_start_matches("plinth.");
             shoot(&mut app, &format!("settings-{name}-{mode}"));
             let nav = app.settings_layout().nav;
-            let split = (nav.right() * SCALE).round() as usize;
             let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
-            let pixels: Vec<_> = image
-                .pixels
-                .chunks_exact(image.width as usize)
-                .flat_map(|row| row[..split].iter().copied())
-                .collect();
-            assert!(!pixels.is_empty());
-            let reference = baseline.get_or_insert_with(|| pixels.clone());
-            assert_eq!(pixels.len(), reference.len());
+            // 分类栏左缘的留白不受搜索、行高或选中项影响。
+            let x = ((nav.x + 2.0) * SCALE) as usize;
+            let y = ((nav.y + nav.h / 2.0) * SCALE) as usize;
+            let pixel = image.pixels[y * image.width as usize + x] & 0xffffff;
             assert_eq!(
-                pixels
-                    .iter()
-                    .zip(reference.iter())
-                    .filter(|(a, b)| a != b)
-                    .count(),
-                0,
-                "{name}-{mode}"
+                format!("#{pixel:06X}"),
+                plinth_theme::format_hex_rgb(app.palette.settings_sidebar.background),
+                "{name}-{mode}",
+            );
+            assert_eq!(
+                app.palette.settings_sidebar.selected,
+                app.palette.sidebar.row.selected
+            );
+            assert_eq!(
+                app.palette.settings_sidebar.hover,
+                app.palette.sidebar.row.hover
             );
         }
     }

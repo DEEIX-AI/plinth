@@ -30,28 +30,6 @@ use plinth_i18n::t;
 pub(super) use motion::{draw, draw_window};
 pub(crate) use motion::{draw_cached, draw_scrolling};
 
-/// 设置分类栏只取当前明暗模式的中性配色，右栏仍展示工作区主题。
-struct SettingsNavStyle {
-    palette: &'static Palette,
-    active: Color,
-    hover: Color,
-}
-
-impl SettingsNavStyle {
-    fn for_dark(dark: bool) -> Self {
-        let ink = if dark {
-            Color::hex(0xffffff)
-        } else {
-            Color::hex(0)
-        };
-        Self {
-            palette: Palette::for_dark(dark),
-            active: ink.alpha(if dark { 0.105 } else { 0.068 }),
-            hover: ink.alpha(if dark { 0.055 } else { 0.038 }),
-        }
-    }
-}
-
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // Clear here so direct draw_scrolling calls do not retain stale pre-scroll hit rects.
@@ -60,8 +38,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let canvas = widgets::canvas_bg(p);
 
     // 只有独立设置窗口的分类栏能透出系统模糊。浮层仍使用完整的圆角卡片。
-    let nav = SettingsNavStyle::for_dark(p.dark);
-    let nav_bg = widgets::sidebar_bg(nav.palette);
+    let nav_bg = p.settings_sidebar.background;
     let glass = app.settings.standalone && app.sidebar_vibrancy_active();
     if app.settings.standalone {
         // 设置窗口跳过了整窗预填。即使主题用了半透明编辑器底色，内容区也要完全覆盖旧帧。
@@ -78,14 +55,14 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
     frame.rect(
         Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-        widgets::hairline(nav.palette),
+        widgets::hairline(p),
     );
 
     let mut draw_sidebar = |frame: &mut Frame<'_>| {
         let mut search = std::mem::take(&mut app.settings.search);
-        let caret = draw_search(app, frame, layout, &nav, &mut search);
+        let caret = draw_search(app, frame, layout, &mut search);
         app.settings.search = search;
-        draw_nav(app, frame, layout, &nav);
+        draw_nav(app, frame, layout);
         caret
     };
     let search_caret = if glass {
@@ -123,7 +100,6 @@ fn draw_search(
     app: &App,
     frame: &mut Frame<'_>,
     layout: &SettingsLayout,
-    nav: &SettingsNavStyle,
     field: &mut TextField,
 ) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
@@ -134,7 +110,7 @@ fn draw_search(
         frame,
         field,
         widgets::SearchField {
-            palette: nav.palette,
+            palette: &app.palette,
             rect: layout.search,
             placeholder,
             focused,
@@ -145,10 +121,10 @@ fn draw_search(
 }
 
 /// 绘制分类栏：支持可折叠的子分组、垂直缩进引导线与独立滚动条。
-fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: &SettingsNavStyle) {
+fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let clip = layout.nav_list_clip;
     let active_section = layout.active_nav_section(app.settings.scroll);
-    let guide_color = widgets::hairline(nav.palette);
+    let guide_color = widgets::hairline(&app.palette);
     frame.within(clip, |frame| {
         for &(page, row) in &layout.pages {
             let opacity = match page {
@@ -161,14 +137,7 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
             };
             let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
             frame.with_opacity(opacity, |frame| {
-                draw_nav_row(
-                    app,
-                    frame,
-                    layout,
-                    page,
-                    NavRowRects { row, full, clip },
-                    nav,
-                );
+                draw_nav_row(app, frame, layout, page, NavRowRects { row, full, clip });
             });
         }
         let mut guide: Option<(SettingsPage, f32, f32, f32)> = None;
@@ -187,19 +156,10 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
                 None => guide = Some((page, row.x + 14.0, row.y, row.bottom())),
             }
             let selected = page == layout.page && active_section == Some(idx);
-            let hovered = widgets::hovered_rect(app, row, clip, None);
-            if selected {
-                frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
-            } else if hovered {
-                frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
-            }
+            let color = draw_nav_highlight(app, frame, row, clip, selected)
+                .unwrap_or(app.palette.settings_sidebar.section_text);
             let room = (row.w - 34.0).max(0.0);
             let text = truncate_end(frame, title, app.fonts.ui, room);
-            let color = if selected {
-                widgets::title_color(nav.palette)
-            } else {
-                nav.palette.text_muted
-            };
             super::label(
                 frame,
                 app,
@@ -227,20 +187,38 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout, nav: 
             thumb.map(|_| clip),
         );
         if let Some(thumb) = thumb {
-            let color = look.color(nav.palette.scrollbar, nav.palette.scrollbar_active);
-            frame.rounded(thumb, color, 2.0);
+            let p = &app.palette;
+            let color = look.color(p.scrollbar, p.scrollbar_active);
+            frame.rounded(thumb, color, p.scrollbar_radius.unwrap_or(2.0));
         }
     });
 }
 
-fn draw_beta_badge(
+fn draw_nav_highlight(
     app: &App,
-    palette: &Palette,
     frame: &mut Frame<'_>,
-    x: f32,
     row: Rect,
     clip: Rect,
-) {
+    selected: bool,
+) -> Option<Color> {
+    let nav = &app.palette.settings_sidebar;
+    let pair = if selected {
+        nav.selected
+    } else if widgets::hovered_rect(app, row, clip, None) {
+        nav.hover
+    } else {
+        return None;
+    };
+    frame.rect_clipped(
+        row,
+        pair.background,
+        nav.radius.map_or(RADIUS_ROW, f32::from),
+        clip,
+    );
+    Some(pair.foreground)
+}
+
+fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
     let label = t!("settings-badge-beta");
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let h = 18.0_f32.min((row.h - 4.0).max(14.0));
@@ -249,15 +227,7 @@ fn draw_beta_badge(
     if rect.right() > clip.right() {
         return;
     }
-    widgets::badge_with_palette(
-        app,
-        palette,
-        frame,
-        rect,
-        label,
-        widgets::BadgeTone::Neutral,
-        clip,
-    );
+    widgets::badge(app, frame, rect, label, widgets::BadgeTone::Neutral, clip);
 }
 
 struct NavRowRects {
@@ -273,27 +243,16 @@ fn draw_nav_row(
     layout: &SettingsLayout,
     page: SettingsPage,
     rects: NavRowRects,
-    nav: &SettingsNavStyle,
 ) {
     let NavRowRects { row, full, clip } = rects;
-    let p = nav.palette;
+    let nav = &app.palette.settings_sidebar;
     let collapsible = layout.collapsible_pages.contains(&page);
     let expanded = !layout.searching && app.settings.is_nav_expanded(page) && collapsible;
     let current = page == layout.page
         && !layout.searching
         && (!expanded || !collapsible || layout.subpage_back.is_some());
-    let hovered = widgets::hovered_rect(app, row, clip, None);
-    if current {
-        frame.rect_clipped(row, nav.active, RADIUS_ROW, clip);
-    } else if hovered {
-        frame.rect_clipped(row, nav.hover, RADIUS_ROW, clip);
-    }
-
-    let icon_color = if current {
-        widgets::title_color(p)
-    } else {
-        p.text_muted
-    };
+    let highlight = draw_nav_highlight(app, frame, row, clip, current);
+    let icon_color = highlight.unwrap_or(nav.icon);
     icons::with_emphasized(current, || {
         icons::ui(
             frame,
@@ -313,14 +272,10 @@ fn draw_nav_row(
     let chevron_reserve = if collapsible { 18.0 } else { 0.0 };
     let room = (full.w - 34.0 - beta_reserve - chevron_reserve).max(0.0);
     let title = truncate_end(frame, page.title(), app.fonts.ui, room);
-    let color = if current {
-        widgets::title_color(p)
-    } else {
-        widgets::nav_label_color(p)
-    };
+    let color = highlight.unwrap_or(nav.text);
     let end = ui_text(frame, app, full.x + 28.0, full, &title, color, clip);
     if page.is_beta() {
-        draw_beta_badge(app, nav.palette, frame, end + 6.0, full, clip);
+        draw_beta_badge(app, frame, end + 6.0, full, clip);
     }
 
     if collapsible {
@@ -337,11 +292,7 @@ fn draw_nav_row(
             } else {
                 Direction::Right
             },
-            if toggle_hovered {
-                widgets::title_color(p)
-            } else {
-                p.text_dim
-            },
+            if toggle_hovered { color } else { icon_color },
             clip,
         );
     }
@@ -402,7 +353,6 @@ fn draw_header(
         if layout.header_is_beta() {
             draw_beta_badge(
                 app,
-                p,
                 frame,
                 (back.right() + 6.0).max(end + 10.0),
                 back,
@@ -469,7 +419,7 @@ fn draw_header(
         header,
     );
     if layout.header_is_beta() {
-        draw_beta_badge(app, &app.palette, frame, end + 10.0, header, header);
+        draw_beta_badge(app, frame, end + 10.0, header, header);
     }
     if let Some(rect) = layout.edit_theme {
         hits.merge(widgets::button_sized(
@@ -584,7 +534,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     for heading in &layout.headings {
         let end = widgets::section_heading(app, frame, heading.rect, &heading.title, body);
         if heading.beta {
-            draw_beta_badge(app, p, frame, end + 8.0, heading.rect, body);
+            draw_beta_badge(app, frame, end + 8.0, heading.rect, body);
         }
     }
     if let Some(reset) = layout.typography_reset

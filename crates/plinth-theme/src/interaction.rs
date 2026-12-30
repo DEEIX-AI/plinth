@@ -454,6 +454,25 @@ impl Palette {
     }
 }
 
+/// 设置分类栏只消费已解析的底板和前景色。选中与悬停时图标随文字变色。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsSidebarStyle {
+    /// 侧栏底板。
+    pub background: Rgba,
+    /// 分类文字。
+    pub text: Rgba,
+    /// 次级分类。
+    pub section_text: Rgba,
+    /// 分类图标与折叠箭头。
+    pub icon: Rgba,
+    /// 悬停项。
+    pub hover: ColorPair,
+    /// 当前项。
+    pub selected: ColorPair,
+    /// 分类行圆角，省略时由宿主决定。
+    pub radius: Option<u8>,
+}
+
 impl crate::ThemeVariant {
     /// 旧版仅指定圆角的清单使用通用选中颜色和原有选中条宽度。
     pub fn legacy_tree_selection(&self, layout: &crate::ThemeLayout) -> bool {
@@ -488,22 +507,66 @@ impl crate::ThemeVariant {
         })
     }
 
+    fn sidebar_surface(&self, palette: &Palette, background: Option<Rgba>) -> Rgba {
+        let surface = background.unwrap_or_else(|| {
+            if self.use_sidebar_bg {
+                palette.sidebar_bg
+            } else {
+                palette.writing_shell_bg()
+            }
+        });
+        surface.over(
+            palette
+                .frame_bg
+                .over(if palette.dark { BLACK } else { WHITE }),
+        )
+    }
+
+    /// 设置沿用工作区侧栏的颜色来源。局部替换底板后在新底色上重新计算透明涂层与对比度。
+    pub fn settings_sidebar_style(
+        &self,
+        layout: &crate::ThemeLayout,
+        palette: &Palette,
+    ) -> SettingsSidebarStyle {
+        let local = self.settings_sidebar;
+        let surface = self.sidebar_surface(palette, local.bg);
+        let ink = |color| ColorPair::on(surface, BLACK.alpha(0.0), color).foreground;
+        let hover = local.hover_bg.or(palette.interaction.sidebar_hover);
+        let selected = local
+            .selected_bg
+            .unwrap_or_else(|| self.tree_selection_fill(layout, palette, surface, false));
+        SettingsSidebarStyle {
+            background: surface,
+            text: ink(local.text.unwrap_or(palette.text)),
+            section_text: ink(local.text.unwrap_or(palette.text_muted)),
+            icon: ink(local.icon.unwrap_or(palette.text_muted)),
+            hover: ColorPair::on(
+                surface,
+                palette.hover_layer(surface, hover),
+                local
+                    .hover_text
+                    .or(palette.interaction.hover_text)
+                    .unwrap_or(palette.text),
+            ),
+            selected: ColorPair::on(
+                surface,
+                selected,
+                local
+                    .selected_text
+                    .or(self.tree_selected_text)
+                    .unwrap_or(palette.text),
+            ),
+            radius: local.radius.or(layout.sidebar_radius),
+        }
+    }
+
     /// 根据工作区实际底色计算文件行、选中条和搜索入口。
     pub fn workspace_colors(
         &self,
         layout: &crate::ThemeLayout,
         palette: &Palette,
     ) -> SidebarColors {
-        let surface = if self.use_sidebar_bg {
-            palette.sidebar_bg
-        } else {
-            palette.writing_shell_bg()
-        };
-        let surface = surface.over(
-            palette
-                .frame_bg
-                .over(if palette.dark { BLACK } else { WHITE }),
-        );
+        let surface = self.sidebar_surface(palette, None);
         let selected = self.tree_selection_fill(layout, palette, surface, false);
         palette.sidebar_colors(
             surface,

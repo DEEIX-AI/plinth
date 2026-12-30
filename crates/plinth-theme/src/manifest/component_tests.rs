@@ -99,6 +99,8 @@ color_scheme = "auto"
 radius = 6
 [components.file_tree.selected]
 radius = 0
+[components.settings.sidebar]
+bg = "$card"
 [components.table]
 radius = 2.5
 [layout]
@@ -138,10 +140,78 @@ name = "Alternate"
         for dark in [false, true] {
             let variant = theme.colorway_variant(index, dark).unwrap();
             assert_eq!(variant.declared_styles.as_deref(), Some(r));
+            let nav = variant.settings_sidebar_style(&theme.layout, &variant.palette);
+            assert_eq!(
+                crate::format_hex_rgb(nav.background),
+                crate::format_hex_rgb(variant.palette.editor_bg)
+            );
+            assert_eq!(nav.radius, Some(6));
             let s = variant.style;
             assert_eq!((s.code_radius, s.table_radius), (6.0, 2.5));
         }
     }
+}
+
+#[test]
+fn settings_sidebar_inherits_per_property_without_changing_workspace_rows() {
+    use crate::Rgba;
+    let source = format!(
+        r##"{PAPER}
+[components.sidebar]
+radius = 8
+[chrome]
+sidebar_bg = "#C0C0C0"
+sidebar_hover = "#DFE7F2"
+tree_selected_bg = "#000080"
+tree_selected_text = "#FFFFFF"
+"##
+    );
+    let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
+    let v = theme.variant(false).unwrap();
+    let workspace = v.workspace_colors(&theme.layout, &v.palette);
+    let nav = v.settings_sidebar_style(&theme.layout, &v.palette);
+    assert_eq!(nav.background, Rgba::hex(0xC0C0C0));
+    assert_eq!(nav.radius, Some(8));
+    assert_eq!(nav.hover, workspace.row.hover);
+    assert_eq!(nav.selected, workspace.row.selected);
+
+    let local = format!(
+        r##"{source}
+[components.settings.sidebar]
+bg = "$card"
+text = "#292C26"
+icon = "$accent"
+selected_bg = "$accent"
+radius = 0
+"##
+    );
+    let changed = parse_manifest(&local).and_then(resolve_theme).unwrap();
+    let v = changed.variant(false).unwrap();
+    let nav = v.settings_sidebar_style(&changed.layout, &v.palette);
+    assert_eq!(nav.background, v.palette.editor_bg);
+    assert_eq!(nav.text, v.palette.text);
+    assert_eq!(nav.section_text, v.palette.text);
+    assert_eq!(nav.icon, v.palette.accent);
+    assert_eq!(nav.radius, Some(0));
+    assert_eq!(nav.hover, workspace.row.hover);
+    assert_eq!(nav.selected.background, v.palette.accent);
+    assert_eq!(nav.selected.foreground, crate::WHITE);
+    assert_eq!(theme.layout, changed.layout);
+    assert_eq!(workspace, v.workspace_colors(&changed.layout, &v.palette));
+
+    // 只替换底板时，原本适用于纸面的深色文字也要在新底板上可读。
+    let dark = format!(
+        "{PAPER}\n[components.settings.sidebar]\nbg = '#111111'\nhover_bg = '#444444'\nhover_text = '$card'"
+    );
+    let theme = parse_manifest(&dark).and_then(resolve_theme).unwrap();
+    let v = theme.variant(false).unwrap();
+    let nav = v.settings_sidebar_style(&theme.layout, &v.palette);
+    for ink in [nav.text, nav.icon, nav.section_text] {
+        assert!(ink.contrast(nav.background) >= crate::CONTROL_CONTRAST);
+    }
+    assert_eq!(nav.hover.background, Rgba::hex(0x444444));
+    assert_eq!(nav.hover.foreground, v.palette.editor_bg);
+    assert!(nav.selected.contrast_on(nav.background) >= crate::CONTROL_CONTRAST);
 }
 
 #[test]
@@ -161,6 +231,18 @@ fn reject_ambiguous_or_invalid_paths_before_loading() {
         (
             format!("{old}\n[layout]\ncompact_search = 1"),
             "compact_search",
+        ),
+        (
+            format!("{old}\n[components.settings.sidebar]\nradius = 0"),
+            "components",
+        ),
+        (
+            format!("{PAPER}\n[components.settings.sidebar]\nradius = 21"),
+            "components.settings.sidebar.radius",
+        ),
+        (
+            format!("{PAPER}\n[components.settings.sidebar]\nhover_text = '$missing'"),
+            "components.settings.sidebar.hover_text",
         ),
         (format!("{old}\n[shape]\nradius = 0"), "shape"),
         (format!("{old}\n[components.tab]\nradius = 0"), "components"),

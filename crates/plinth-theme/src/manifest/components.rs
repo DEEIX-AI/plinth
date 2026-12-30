@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use super::{Manifest, Result, invalid};
 use crate::{
-    ThemeLayout, TypesetStyle,
-    cascade::{Layers, ResolvedRadii, ResolvedStyles, StyleLayer, TextRoles},
+    Rgba, ThemeLayout, TypesetStyle,
+    cascade::{Layers, ResolvedRadii, ResolvedStyles, SettingsSidebar, StyleLayer, TextRoles},
 };
 
 impl Manifest {
@@ -132,6 +132,28 @@ fn reject_flat_fields(
 }
 
 impl ResolvedStyles {
+    pub(super) fn resolve_settings_sidebar(
+        &self,
+        resolve: impl Fn(&str, &str) -> Result<Rgba>,
+    ) -> Result<SettingsSidebar<Option<Rgba>>> {
+        let s = &self.settings_sidebar;
+        let color = |raw: &Option<crate::cascade::Resolved<String>>, name: &str| {
+            raw.as_ref()
+                .map(|entry| resolve(&entry.value, &format!("components.settings.sidebar.{name}")))
+                .transpose()
+        };
+        Ok(SettingsSidebar {
+            bg: color(&s.bg, "bg")?,
+            text: color(&s.text, "text")?,
+            icon: color(&s.icon, "icon")?,
+            hover_bg: color(&s.hover_bg, "hover_bg")?,
+            hover_text: color(&s.hover_text, "hover_text")?,
+            selected_bg: color(&s.selected_bg, "selected_bg")?,
+            selected_text: color(&s.selected_text, "selected_text")?,
+            radius: s.radius.map(|r| r.value),
+        })
+    }
+
     pub(super) fn apply(&self, layout: &mut ThemeLayout, style: &mut TypesetStyle) {
         layout.card_border_width = self.editor_border_width.map(|r| r.value);
         layout.sidebar_border_width = self.sidebar_border_width.map(|r| r.value);

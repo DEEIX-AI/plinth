@@ -1057,6 +1057,7 @@ pub struct ThemeVariant {
     pub backdrop_image: Option<crate::BackdropImage>,
     /// 写作侧栏是否使用主题显式指定的侧栏底色。
     pub use_sidebar_bg: bool,
+    pub(crate) settings_sidebar: crate::cascade::SettingsSidebar<Option<Rgba>>,
     /// 当前文件行专用底色，独立于文本选区和通用控件选中色。
     pub tree_selected_bg: Option<Rgba>,
     /// 文件树当前文档的文字颜色，可搭配深色选中底色使用。
@@ -1124,6 +1125,7 @@ impl Default for Theme {
             backdrop: None,
             backdrop_image: None,
             use_sidebar_bg: false,
+            settings_sidebar: Default::default(),
             tree_selected_bg: None,
             tree_selected_text: None,
             selection_toolbar_bg: None,

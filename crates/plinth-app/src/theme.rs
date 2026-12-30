@@ -84,6 +84,7 @@ pub struct ResolvedPalette {
     tab_divider_explicit: bool,
     ui: plinth_cpui::Theme,
     pub(crate) sidebar: plinth_theme::SidebarColors,
+    pub(crate) settings_sidebar: plinth_theme::SettingsSidebarStyle,
     pub(crate) sidebar_tabs: plinth_theme::ItemColors,
     pub(crate) shell_tabs: plinth_theme::ItemColors,
     pub(crate) popup_ui: plinth_cpui::Theme,
@@ -181,6 +182,7 @@ impl Palette {
                 shadow: layout.selection_toolbar_shadow.unwrap_or(true),
             },
             sidebar: variant.workspace_colors(layout, &base),
+            settings_sidebar: variant.settings_sidebar_style(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
             popup_ui: plinth_cpui::Theme {
