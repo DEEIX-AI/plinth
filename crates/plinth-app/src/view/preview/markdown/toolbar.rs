@@ -7,10 +7,8 @@ use crate::app::Hover;
 use crate::app::MarkdownHover;
 use crate::app::preview::markdown::toolbar::Tool;
 use crate::icons;
-use crate::theme::{BUTTON, RADIUS_POPUP};
+use crate::theme::{Palette, ShadowLevel};
 
-/// 按钮之间、按钮与卡片边缘的距离（逻辑像素）。
-const GAP: f32 = 4.0;
 /// 按钮组之间分隔线所占的宽度（逻辑像素）。
 const SEPARATOR: f32 = 1.0;
 /// 工具栏与选区之间的距离（逻辑像素）。
@@ -45,7 +43,7 @@ pub(in crate::view) fn draw_selection_toolbar(
     };
     let top = app.preview.markdown.drawn.screen_y(0.0);
     let left = laid.column_bounds().0;
-    let (w, h) = toolbar_size();
+    let (w, h) = toolbar_size(&app.palette);
     if area.w < w + 16.0 {
         return SelectionToolbarOutput::Hidden;
     }
@@ -87,12 +85,13 @@ pub(in crate::view) fn draw_selection_toolbar(
     SelectionToolbarOutput::Drawn(hits)
 }
 
-pub(in crate::view) fn toolbar_size() -> (f32, f32) {
+pub(in crate::view) fn toolbar_size(p: &Palette) -> (f32, f32) {
+    let s = &p.selection_toolbar;
     let groups = Tool::ALL.iter().filter(|t| t.starts_group()).count() as f32;
     let n = Tool::ALL.len() as f32;
     (
-        n * BUTTON + (n + 1.0) * GAP + groups * (SEPARATOR + GAP),
-        BUTTON + GAP * 2.0,
+        n * s.button + 2.0 * s.padding + (n - 1.0) * s.gap + groups * (SEPARATOR + s.gap),
+        s.button + s.padding * 2.0,
     )
 }
 
@@ -105,33 +104,70 @@ pub(in crate::view) fn draw_strip(
     hovered: Option<Tool>,
     mut register: impl FnMut(Rect, Tool),
 ) {
-    crate::view::draw_text_toolbar(frame, p, card, RADIUS_POPUP);
-    let mut x = card.x + GAP;
+    let s = &p.selection_toolbar;
+    let radius = s.radius.min(card.h / 2.0);
+    let covered = frame.covered(card, radius);
+    if s.shadow {
+        crate::view::draw_shadow(frame, p, card, radius, ShadowLevel::Subtle, Some(covered));
+    }
+    if let Some(border) = s.border {
+        frame.rect_except(card.inset(-1.0, -1.0), border, radius + 1.0, covered);
+    }
+    frame.rounded(
+        card,
+        s.background.unwrap_or_else(|| p.toolbar_bg(false)),
+        radius,
+    );
+    let mut x = card.x + s.padding;
     for tool in Tool::ALL {
         if tool.starts_group() {
-            let line = Rect::new(x + GAP / 2.0 - 0.5, card.y + card.h / 2.0 - 8.0, 1.0, 16.0);
+            let line = Rect::new(
+                x + s.gap / 2.0 - 0.5,
+                card.y + card.h / 2.0 - 8.0,
+                1.0,
+                16.0,
+            );
             frame.rect_clipped(line, p.separator, 0.0, card);
-            x += SEPARATOR + GAP;
+            x += SEPARATOR + s.gap;
         }
-        let button = Rect::new(x, card.y + GAP, BUTTON, BUTTON);
+        let button = Rect::new(x, card.y + s.padding, s.button, s.button);
         let hovered = hovered == Some(tool);
         let on = active.contains(&tool);
-        crate::view::draw_toolbar_button(
-            frame,
-            p,
-            button,
-            card,
-            crate::view::ButtonState {
-                hovered,
-                active: on,
-            },
-        );
-        let color = if on { p.accent } else { p.text_muted };
-        let center = (button.x + BUTTON / 2.0, button.y + BUTTON / 2.0);
+        let color = if on {
+            s.active
+        } else if hovered {
+            s.hover
+        } else {
+            s.icon
+        };
+        if s.background.is_some() {
+            // 自定义底色可能与编辑区明暗相反，让按钮底色跟随工具栏。
+            if on || hovered {
+                let tint = if on { 0.14 } else { 0.08 };
+                frame.rect_clipped(
+                    button,
+                    color.alpha(tint * color.a),
+                    crate::theme::RADIUS_ROW,
+                    card,
+                );
+            }
+        } else {
+            crate::view::draw_toolbar_button(
+                frame,
+                p,
+                button,
+                card,
+                crate::view::ButtonState {
+                    hovered,
+                    active: on,
+                },
+            );
+        }
+        let center = (button.x + s.button / 2.0, button.y + s.button / 2.0);
         icons::with_emphasized(on, || {
-            icons::writing(frame, center, tool.glyph(), color, card);
+            icons::writing_sized(frame, center, tool.glyph(), s.icon_size, color, card);
         });
         register(button, tool);
-        x += BUTTON + GAP;
+        x += s.button + s.gap;
     }
 }

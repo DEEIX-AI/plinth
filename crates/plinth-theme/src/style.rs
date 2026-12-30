@@ -1061,6 +1061,16 @@ pub struct ThemeVariant {
     pub tree_selected_bg: Option<Rgba>,
     /// 文件树当前文档的文字颜色，可搭配深色选中底色使用。
     pub tree_selected_text: Option<Rgba>,
+    /// 选区工具栏背景色。
+    pub selection_toolbar_bg: Option<Rgba>,
+    /// 选区工具栏边框色。
+    pub selection_toolbar_border: Option<Rgba>,
+    /// 选区工具栏图标色。
+    pub selection_toolbar_icon: Option<Rgba>,
+    /// 选区工具栏悬停图标色。
+    pub selection_toolbar_icon_hover: Option<Rgba>,
+    /// 选区工具栏选中图标色。
+    pub selection_toolbar_icon_active: Option<Rgba>,
     /// 主编辑卡片与侧栏卡片显式外框色（未设置时回退到 `[chrome].border` 或默认柔边）。
     pub card_border: Option<Rgba>,
     /// 3D 斜面高光边色（未设置时自动从底色提亮推导）。
@@ -1116,6 +1126,11 @@ impl Default for Theme {
             use_sidebar_bg: false,
             tree_selected_bg: None,
             tree_selected_text: None,
+            selection_toolbar_bg: None,
+            selection_toolbar_border: None,
+            selection_toolbar_icon: None,
+            selection_toolbar_icon_hover: None,
+            selection_toolbar_icon_active: None,
             card_border: None,
             bevel_light: None,
             bevel_dark: None,

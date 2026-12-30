@@ -1070,3 +1070,56 @@ fn apply_snippet_handles_multibyte_utf8_caret_in_block_mode() {
     assert_eq!(caret, "前文\n\n中文".chars().count());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn selection_toolbar_theme_sizes_match_click_targets() {
+    use crate::app::hits::SelectionBarHit;
+    use crate::app::preview::markdown::toolbar::Tool;
+    let (mut app, dir) = live_doc("md-toolbar-theme", "A sample paragraph");
+    select(&mut app, "sample");
+    app.offer_selection_toolbar();
+    shoot(&mut app, "selection-toolbar-default");
+    let default_card = app
+        .hits
+        .selection_bar
+        .rect_of(&SelectionBarHit::Card)
+        .unwrap();
+    assert_eq!(default_card.h, 36.0);
+    let mut variant = app.theme_variant().clone();
+    variant.selection_toolbar_bg = Some(plinth_theme::Rgba::hex(0x203040));
+    variant.selection_toolbar_icon = Some(plinth_theme::Rgba::hex(0xffffff));
+    variant.selection_toolbar_border = Some(plinth_theme::Rgba::hex(0x395877));
+    let layout = plinth_theme::ThemeLayout {
+        selection_toolbar_button_size: Some(32),
+        selection_toolbar_icon_size: Some(18),
+        selection_toolbar_padding: Some(6),
+        selection_toolbar_gap: Some(3),
+        selection_toolbar_shadow: Some(false),
+        ..Default::default()
+    };
+    app.palette = crate::theme::Palette::resolve(app.palette.base, &variant, &layout);
+    shoot(&mut app, "selection-toolbar-custom");
+    let hits = &app.hits.selection_bar;
+    let card = hits.rect_of(&SelectionBarHit::Card).unwrap();
+    let bold = hits.rect_of(&SelectionBarHit::Tool(Tool::Bold)).unwrap();
+    let italic = hits.rect_of(&SelectionBarHit::Tool(Tool::Italic)).unwrap();
+    assert_eq!(card.h, 44.0);
+    assert_eq!((bold.w, bold.h), (32.0, 32.0));
+    assert_eq!(bold.x - card.x, 6.0);
+    assert_eq!(italic.x - bold.right(), 3.0);
+    click(&mut app, (bold.right() - 1.0, bold.y + 16.0));
+    assert_eq!(doc_text(&app), "A **sample** paragraph");
+
+    app.select_theme(true);
+    settle(&mut app);
+    select(&mut app, "sample");
+    app.offer_selection_toolbar();
+    shoot(&mut app, "selection-toolbar-dark-active");
+    let dark_card = app
+        .hits
+        .selection_bar
+        .rect_of(&SelectionBarHit::Card)
+        .unwrap();
+    assert_eq!((dark_card.w, dark_card.h), (default_card.w, default_card.h));
+    let _ = std::fs::remove_dir_all(dir);
+}

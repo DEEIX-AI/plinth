@@ -269,6 +269,34 @@
           "minimum": 0,
           "maximum": 24
         },
+        "selection_toolbar_radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24
+        },
+        "selection_toolbar_padding": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "selection_toolbar_gap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        },
+        "selection_toolbar_button_size": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 40
+        },
+        "selection_toolbar_icon_size": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 28
+        },
+        "selection_toolbar_shadow": {
+          "type": "boolean"
+        },
         "selection_radius": {
           "type": "integer",
           "minimum": 0,
@@ -894,6 +922,21 @@
           "$ref": "#/$defs/color"
         },
         "sidebar_hover": {
+          "$ref": "#/$defs/color"
+        },
+        "selection_toolbar_bg": {
+          "$ref": "#/$defs/color"
+        },
+        "selection_toolbar_border": {
+          "$ref": "#/$defs/color"
+        },
+        "selection_toolbar_icon": {
+          "$ref": "#/$defs/color"
+        },
+        "selection_toolbar_icon_hover": {
+          "$ref": "#/$defs/color"
+        },
+        "selection_toolbar_icon_active": {
           "$ref": "#/$defs/color"
         },
         "tree_selected_bg": {

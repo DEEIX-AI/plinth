@@ -23,7 +23,7 @@ macro_rules! chrome_fields {
         interaction { $($state:ident: $sg:ident => $derived:expr,)* }
     ) => {
         /// 可编辑的界面颜色，顺序与分组索引一致。
-        pub const CHROME_KEYS: [&str; 43] = [
+        pub const CHROME_KEYS: [&str; 48] = [
             $(stringify!($key),)* $(stringify!($extra),)* $(stringify!($state),)*
         ];
 
@@ -86,6 +86,11 @@ chrome_fields! { |v, p, layout|
         bevel_light: Controls => v.bevel_light.unwrap_or_else(|| Rgba::hex(0xffffff).alpha(if p.dark { 0.22 } else { 0.85 })),
         bevel_dark: Controls => v.bevel_dark.unwrap_or_else(|| Rgba::hex(0).alpha(if p.dark { 0.55 } else { 0.35 })),
         surface_pattern_color: Controls => v.surface_pattern_color.unwrap_or(p.text),
+        selection_toolbar_bg: Editor => v.selection_toolbar_bg.unwrap_or_else(|| p.toolbar_bg(false)),
+        selection_toolbar_border: Editor => v.selection_toolbar_border.unwrap_or_else(|| p.popup_border.alpha(0.0)),
+        selection_toolbar_icon: Editor => v.selection_toolbar_icon.unwrap_or(p.text_muted),
+        selection_toolbar_icon_hover: Editor => v.selection_toolbar_icon_hover.unwrap_or_else(|| v.selection_toolbar_icon.unwrap_or(p.text_muted)),
+        selection_toolbar_icon_active: Editor => v.selection_toolbar_icon_active.unwrap_or(p.accent),
         tree_selected_bg: Editor => v.workspace_colors(layout, p).row.selected.background,
         tree_selected_text: Editor => v.workspace_colors(layout, p).row.selected.foreground,
     }
