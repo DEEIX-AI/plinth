@@ -127,14 +127,14 @@ impl App {
         Some(rewritten)
     }
 
-    /// 返回 Markdown 中粘贴剪贴板 HTML 的替换计划；HTML 没有结构时为 `None`。
+    /// 返回 Markdown 中粘贴剪贴板 HTML 的替换计划；优先保留完整的纯文本时为 `None`。
     pub(in crate::app) fn markdown_html_paste_plan(
         &mut self,
-        has_plain: bool,
+        plain: &str,
     ) -> Option<clipboard::PastePlan> {
         let spot = self.prose_spot()?;
         let html = self.clipboard.html()?;
-        clipboard::plan_paste_html_action(&spot, &html, has_plain, self.markdown_live())
+        clipboard::plan_paste_html_action(&spot, &html, plain, self.markdown_live())
     }
 
     /// 编辑可见选区及其完整覆盖的隐藏 Markdown 语法。

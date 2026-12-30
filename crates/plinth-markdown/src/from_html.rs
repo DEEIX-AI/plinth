@@ -21,6 +21,17 @@ pub fn from_html(html: &str) -> Converted {
     from_html_with_images(html, |_| true)
 }
 
+/// 剪贴板 HTML 的文字若只是纯文本的开头一段，返回 `None`，让粘贴保留完整原文。
+pub fn from_clipboard_html(html: &str, plain: &str) -> Option<Converted> {
+    let writer = convert(
+        html,
+        |src| usable_url(src).then(|| src.to_owned()),
+        false,
+        plain,
+    );
+    (!writer.truncated).then(|| writer.finish())
+}
+
 /// Convert HTML and retain only images whose source is accepted by the caller.
 pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) -> Converted {
     let mut allow_image = allow_image;
@@ -28,6 +39,7 @@ pub fn from_html_with_images(html: &str, allow_image: impl FnMut(&str) -> bool) 
         html,
         |src| (usable_url(src) && allow_image(src)).then(|| src.to_owned()),
         false,
+        "",
     )
     .finish()
 }
@@ -38,18 +50,23 @@ pub fn from_html_resolving_images(
     html: &str,
     resolve: impl FnMut(&str) -> Option<String>,
 ) -> Converted {
-    convert(html, resolve, false).finish()
+    convert(html, resolve, false, "").finish()
 }
 
 fn convert(
     html: &str,
     mut resolve: impl FnMut(&str) -> Option<String>,
     collect_tables: bool,
+    plain: &str,
 ) -> Writer {
     let mut w = Writer {
         collect_tables,
         ..Writer::default()
     };
+    // 边解析边比对可见文字，忽略标签间的空白，不构造第二份剪贴板内容。
+    let mut remaining = plain.chars().filter(|c| !c.is_whitespace());
+    let mut comparable = !plain.is_empty();
+    let mut matched = false;
     let mut tokens = Tokens(html);
     while let Some(token) = tokens.next() {
         match token {
@@ -57,16 +74,37 @@ fn convert(
                 if w.skip == 0
                     && let Some((tex, display)) = math::read(&mut tokens, &name, attrs)
                 {
+                    comparable = false;
                     w.math(&tex, display);
                 } else {
+                    // 图片和公式可能在纯文本里有额外描述，不能据此推断截断。
+                    if name == "img" && w.skip == 0 {
+                        comparable = false;
+                    }
                     w.open(&name, attrs, &mut resolve);
                 }
             }
-            Token::Tex(tex, display) => w.math(tex, display),
+            Token::Tex(tex, display) => {
+                comparable = false;
+                w.math(tex, display);
+            }
             Token::Close(name) => w.close(&name),
-            Token::Text(text) => w.text(&super::html::decode_entities(text)),
+            Token::Text(text) => {
+                let decoded = super::html::decode_entities(text);
+                if comparable && w.skip == 0 {
+                    for c in decoded.chars().filter(|c| !c.is_whitespace()) {
+                        if remaining.next() != Some(c) {
+                            comparable = false;
+                            break;
+                        }
+                        matched = true;
+                    }
+                }
+                w.text(&decoded);
+            }
         }
     }
+    w.truncated = comparable && matched && remaining.next().is_some();
     if w.table.is_some() {
         w.finish_table();
     }
@@ -76,7 +114,7 @@ fn convert(
 /// 从剪贴板 HTML 中提取结构化表格并序列化为制表符分隔文本（TSV）；
 /// 仅当存在至少两行或两列的 `<table>` 时返回 `Some`，供表格框选粘贴优先保持单元格结构。
 pub fn html_table_tsv(html: &str) -> Option<String> {
-    let w = convert(html, |src| Some(src.to_owned()), true);
+    let w = convert(html, |src| Some(src.to_owned()), true, "");
     let rows = w.tables.into_iter().find(|rows| {
         let non_empty: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
         let cols = non_empty.iter().map(|r| r.len()).max().unwrap_or(0);
@@ -232,6 +270,7 @@ enum Span {
 
 #[derive(Default)]
 struct Writer {
+    truncated: bool,
     out: String,
     rich: bool,
     stack: Vec<Frame>,

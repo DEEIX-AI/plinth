@@ -7,6 +7,17 @@ fn md(html: &str) -> String {
 }
 
 #[test]
+fn clipboard_html_falls_back_only_for_a_nonempty_text_prefix() {
+    let html = "<style>p { color: red }</style><b>甲 &amp;</b> 乙";
+    assert!(from_clipboard_html(html, "甲& 乙\n丙").is_none());
+    for plain in ["甲&乙", "甲&乙  ", "甲丙丁", "甲", ""] {
+        assert_eq!(from_clipboard_html(html, plain), Some(from_html(html)));
+    }
+    let image = "<b>甲</b><img alt='乙' src='https://example.org/p.png'>";
+    assert_eq!(from_clipboard_html(image, "甲乙"), Some(from_html(image)));
+}
+
+#[test]
 fn blocks_and_inline_styles_follow_the_elements() {
     let html = "<meta charset='utf-8'><!--StartFragment--><h2>安装</h2>\
         <p>先运行 <code>cargo build</code>，再看<a href=\"https://github.com/DEEIX-AI/plinth/docs\">文档</a>。</p>\
