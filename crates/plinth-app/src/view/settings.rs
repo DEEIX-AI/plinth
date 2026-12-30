@@ -1209,7 +1209,6 @@ fn draw_field(
         Setting::MarkdownFontSize
         | Setting::LineHeight
         | Setting::LetterSpacing
-        | Setting::ContentWidth
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),

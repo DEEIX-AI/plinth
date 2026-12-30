@@ -475,9 +475,7 @@ impl App {
         }
     }
 
-    /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 滑杆恢复默认，步进器和主题项向前一步，版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
-    /// 搜索框。
+    /// 回车或空格激活当前控件。可编辑的滑杆进入数值输入，侧栏透明度滑杆恢复默认。
     pub(in crate::app) fn settings_activate(&mut self) {
         self.settings.keyboard = true;
         let setting = self.settings.selected;

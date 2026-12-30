@@ -549,7 +549,7 @@ impl Setting {
         )
     }
 
-    /// 该步进器控件是否支持点击中间数值区域直接键入编辑。
+    /// 滑杆或步进器是否允许直接编辑显示的数值。
     pub fn stepper_editable(self) -> bool {
         matches!(
             self,
@@ -799,17 +799,6 @@ impl Setting {
             | Setting::SyncFormRemove
             | Setting::ThemeStudio => SettingControl::Button,
         }
-    }
-}
-
-/// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
-pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Narrow, Standard, Wide};
-    match choice {
-        Narrow => t!("settings-text-width-narrow"),
-        Standard => t!("settings-text-width-standard"),
-        Wide => t!("settings-text-width-wide"),
-        Full => t!("settings-text-width-full"),
     }
 }
 

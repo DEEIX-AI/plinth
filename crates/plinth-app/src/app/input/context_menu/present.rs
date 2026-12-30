@@ -380,14 +380,6 @@ impl App {
                 .iter()
                 .map(|&pct| MenuEntry::Item(MenuCommand::ZoomPercent(pct), true))
                 .collect(),
-            MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
-            MenuTarget::LineHeight => line_height_menu(),
-            MenuTarget::LetterSpacing => letter_spacing_menu(),
-            MenuTarget::ContentWidth => content_width_menu(),
-            MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
-            MenuTarget::FirstLineIndent => (0..crate::layout::FIRST_LINE_INDENT_OPTIONS.len())
-                .map(|i| MenuEntry::Item(MenuCommand::FirstLineIndent(i), true))
-                .collect(),
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
@@ -927,12 +919,6 @@ impl App {
                 toggle: false,
             }),
             MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
-            MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
-            MenuTarget::LineHeight => Some(Setting::LineHeight),
-            MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
-            MenuTarget::ContentWidth => Some(Setting::ContentWidth),
-            MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
-            MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation { .. } => Some(Setting::DefaultFileLocation),
             MenuTarget::ImageHosts => {
@@ -989,12 +975,6 @@ impl App {
                 | MenuTarget::LightTheme
                 | MenuTarget::DarkTheme
                 | MenuTarget::WordCountUnit
-                | MenuTarget::MarkdownFontSize
-                | MenuTarget::LineHeight
-                | MenuTarget::LetterSpacing
-                | MenuTarget::ContentWidth
-                | MenuTarget::ParagraphSpacing
-                | MenuTarget::FirstLineIndent
                 | MenuTarget::FileIconThemes
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::StartupBehavior

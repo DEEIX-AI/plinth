@@ -62,8 +62,7 @@ impl App {
                 Setting::MarkdownFontSize
                     | Setting::LineHeight
                     | Setting::ParagraphSpacing
-                    | Setting::LetterSpacing
-                    | Setting::ContentWidth,
+                    | Setting::LetterSpacing,
                 _,
             ))
         ) {
@@ -90,14 +89,6 @@ impl App {
             Setting::MarkdownFontSize => Some(format!("{:.0}", self.markdown_base_size())),
             Setting::LineHeight => Some(format_plain_number(self.markdown_line_height())),
             Setting::LetterSpacing => Some(format_plain_number(self.markdown_letter_spacing())),
-            Setting::ContentWidth => self
-                .config
-                .markdown_content_width
-                .map(|w| w.to_string())
-                .or_else(|| {
-                    (self.config.markdown_text_width != Some(plinth_config::TextWidth::Full))
-                        .then(|| format!("{:.0}", self.markdown_content_width()))
-                }),
             Setting::ParagraphSpacing => Some(format_plain_number(self.markdown_paragraph_gap())),
             _ => None,
         }
@@ -145,25 +136,6 @@ impl App {
                     }
                 } else {
                     self.config.markdown_letter_spacing = None;
-                    self.save_config();
-                }
-            }
-            Setting::ContentWidth => {
-                if let Some(text) = value {
-                    if let Some(parsed) = parse_setting_number(text, "px") {
-                        let clamped = parsed
-                            .clamp(
-                                *Config::CONTENT_WIDTH_RANGE.start(),
-                                *Config::CONTENT_WIDTH_RANGE.end(),
-                            )
-                            .round() as u16;
-                        self.config.markdown_content_width = Some(clamped);
-                        self.config.markdown_text_width = None;
-                        self.save_config();
-                    }
-                } else {
-                    self.config.markdown_content_width = None;
-                    self.config.markdown_text_width = None;
                     self.save_config();
                 }
             }

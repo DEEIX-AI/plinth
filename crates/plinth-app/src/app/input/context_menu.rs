@@ -292,35 +292,6 @@ pub enum MenuCommand {
     StatusSpellToggle,
     /// 状态栏文字方向菜单：选择 `TextDirection::ALL[usize]`。
     StatusTextDirection(usize),
-    /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
-    MarkdownFontSize(Option<usize>),
-    /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
-    MarkdownFontSizeCustom,
-    /// 设置外观页中「行高」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
-    LineHeight(Option<usize>),
-    /// 设置外观页中「行高」菜单的「自定义…」，进入输入框。
-    LineHeightCustom,
-    LetterSpacing(Option<usize>),
-    /// 设置外观页中「字间距」菜单的「自定义…」，进入输入框。
-    LetterSpacingCustom,
-    /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
-    ContentWidth(Option<usize>),
-    /// 右上角更多菜单「正文宽度」命令项，与设置页「内容宽度」四档一致（macOS 原生菜单与 CPUI 均改为内联分段控件）。
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "kept for MenuEntry::offers and command tests")
-    )]
-    TextWidth(plinth_config::TextWidth),
-    /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
-    ContentWidthFull,
-    /// 设置外观页中「内容宽度」菜单的「自定义…」，进入输入框。
-    ContentWidthCustom,
-    /// 设置外观页中「段落间距」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
-    ParagraphSpacing(Option<usize>),
-    /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
-    ParagraphSpacingCustom,
-    /// 设置外观页中「段落首行缩进」菜单的一项，参数为 [`FIRST_LINE_INDENT_OPTIONS`] 的序号。
-    FirstLineIndent(usize),
     /// 设置中「Meta 键」菜单的一项，参数为
     /// [`OptionAsMeta::ALL`](plinth_config::OptionAsMeta::ALL) 中的序号（从 0 起）。
     OptionAsMeta(usize),
@@ -749,16 +720,6 @@ impl MenuCommand {
             | MenuCommand::ThemeGroup(..)
             | MenuCommand::ExportPreset(_)
             | MenuCommand::ExportSubpagePreset(_) => "",
-            MenuCommand::MarkdownFontSize(None)
-            | MenuCommand::LineHeight(None)
-            | MenuCommand::LetterSpacing(None)
-            | MenuCommand::ContentWidth(None)
-            | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::MarkdownFontSizeCustom
-            | MenuCommand::LineHeightCustom
-            | MenuCommand::LetterSpacingCustom
-            | MenuCommand::ContentWidthCustom
-            | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
             MenuCommand::WordCountUnit(_)
             | MenuCommand::StatusInfo(_)
             | MenuCommand::StatusJumpHeading(_)
@@ -767,14 +728,7 @@ impl MenuCommand {
             | MenuCommand::StatusSpellJumpFirst
             | MenuCommand::StatusSpellRecheck
             | MenuCommand::StatusSpellToggle
-            | MenuCommand::StatusTextDirection(_)
-            | MenuCommand::MarkdownFontSize(Some(_))
-            | MenuCommand::LineHeight(Some(_))
-            | MenuCommand::LetterSpacing(Some(_))
-            | MenuCommand::ContentWidth(Some(_))
-            | MenuCommand::ContentWidthFull
-            | MenuCommand::ParagraphSpacing(Some(_))
-            | MenuCommand::FirstLineIndent(_) => "",
+            | MenuCommand::StatusTextDirection(_) => "",
             MenuCommand::Font(_) => "",
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
@@ -790,7 +744,6 @@ impl MenuCommand {
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
-            MenuCommand::TextWidth(width) => crate::layout::text_width_label(width),
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeOpenSplitDown => t!("menu-tree-open-split-down"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
@@ -1076,17 +1029,6 @@ pub enum MenuTarget {
     StatusTextDirection,
     /// 状态栏中的界面缩放比例菜单。
     Zoom,
-    /// 设置外观页中的「字体大小」。
-    MarkdownFontSize,
-    /// 设置外观页中的「行高」。
-    LineHeight,
-    LetterSpacing,
-    /// 设置外观页中的「内容宽度」。
-    ContentWidth,
-    /// 设置外观页中的「段落间距」。
-    ParagraphSpacing,
-    /// 设置外观页中的「段落首行缩进」。
-    FirstLineIndent,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
     /// 设置的终端页中的「Meta 键」。
@@ -1207,10 +1149,7 @@ impl MenuEntry {
             MenuEntry::Submenu(_, _, items) | MenuEntry::More { items, .. } => {
                 MenuEntry::offers(items, command)
             }
-            MenuEntry::TextWidth(enabled) => {
-                *enabled && matches!(command, MenuCommand::TextWidth(_))
-            }
-            MenuEntry::Separator | MenuEntry::Heading(_) => false,
+            MenuEntry::Separator | MenuEntry::Heading(_) | MenuEntry::TextWidth(_) => false,
         })
     }
 }
