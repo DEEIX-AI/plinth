@@ -945,3 +945,25 @@ C@{ shape: diam }"#,
     assert_eq!(f.nodes[2].shape, Shape::Diamond);
     assert_eq!(f.nodes[2].label, "C");
 }
+
+#[test]
+fn mermaid_flow_continues_plain_arrows_across_lines() {
+    for input in [
+        "A -->\n B --> C",
+        "A\n --> B --> C",
+        "A -->\n %% note\n B -->\n C",
+    ] {
+        let f = flow(&format!("flowchart TD\n{input}"));
+        let edges: Vec<_> = f
+            .edges
+            .iter()
+            .map(|e| (f.nodes[e.from].id.as_str(), f.nodes[e.to].id.as_str()))
+            .collect();
+        assert_eq!(edges, [("A", "B"), ("B", "C")]);
+    }
+    for stop in [";", "\n;", "\n style A fill:#fff\n", "|label|\n"] {
+        let f = flow(&format!("flowchart TD\n A -->{stop} B --> C"));
+        assert_eq!(f.edges.len(), 1);
+        assert_eq!(f.nodes[f.edges[0].from].id, "B");
+    }
+}
