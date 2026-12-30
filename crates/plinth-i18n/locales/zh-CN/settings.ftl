@@ -1470,6 +1470,4 @@ import-report-empty = 未找到可导入的文档。
 settings-section-privacy = 隐私
 settings-telemetry = 使用体验改进
 settings-telemetry-desc = 发送使用统计，帮助我们改进 Plinth。
-settings-telemetry-notice = 使用体验改进已开启，可在「关于」中关闭。
-settings-telemetry-disable = 关闭统计
 settings-telemetry-blocked = 当前环境已禁用统计，开启此选项也不会发送数据。

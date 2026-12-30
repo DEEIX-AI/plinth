@@ -287,8 +287,8 @@ impl ApplicationHandler<Envelope> for Plinth {
                 crate::usage::activity();
             }
             app.window_event(event_loop, id, event);
-            if redraw && crate::usage::first_frame() {
-                app.usage_notice();
+            if redraw {
+                crate::usage::first_frame();
             }
         }
         self.after_event(event_loop);

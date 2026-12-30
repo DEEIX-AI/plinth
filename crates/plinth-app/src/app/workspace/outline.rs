@@ -74,6 +74,35 @@ impl App {
         self.panels.sidebar.left_outline_scroll = self.left_outline_viewport().metrics().offset;
     }
 
+    /// 即使左右侧栏都没显示大纲，状态栏也可能需要当前位置的章节名。
+    fn needs_status_headings(&self) -> bool {
+        self.writing_workspace()
+            && self.status_bar_shown()
+            && self.status_bar_show_position()
+            && !self.settings.standalone
+            && self.editor.active().is_some_and(|doc| {
+                doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                    && doc.holds_file_text()
+                    && !doc.is_large()
+            })
+    }
+
+    /// 允许状态栏在连续输入期间沿用同一文档的章节名，仅供显示。
+    pub(in crate::app) fn displayed_headings(&self) -> Option<&[Symbol]> {
+        let outline = &self.panels.outline;
+        (outline.shown == Some(self.editor.active()?.id)).then_some(&outline.items)
+    }
+
+    /// source 在派发时即更新。在途任务结束前不能把旧列表当成新版本的标题。
+    pub(in crate::app) fn current_headings(&self) -> Option<&[Symbol]> {
+        let doc = self.editor.active()?;
+        let outline = &self.panels.outline;
+        if outline.source != Some((doc.id, doc.revision)) || outline.pending.is_some() {
+            return None;
+        }
+        self.displayed_headings()
+    }
+
     /// 当前文档是否需要提取标题，与上一次提取到的标题数量无关。
     pub(crate) fn markdown_outline_eligible(&self) -> bool {
         !self.settings.standalone
@@ -99,14 +128,15 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
+    /// 两侧大纲与状态栏共用标题索引。没有使用方时保留折叠状态，暂停提取。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
         let right_outline = self.right_sidebar_present()
             && self.sidebar_tool() == super::right_sidebar::tools::Tool::Outline;
-        if !right_outline && !self.sidebar_left_outline() {
+        let status = self.needs_status_headings();
+        if !right_outline && !self.sidebar_left_outline() && !status {
             return None;
         }
-        if !self.markdown_outline_eligible() {
+        if !status && !self.markdown_outline_eligible() {
             if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
                 self.clear_outline_state();
             }
@@ -131,7 +161,7 @@ impl App {
                 return Some(due);
             }
         }
-        self.refresh_outline();
+        self.refresh_outline(false);
         None
     }
 
@@ -150,7 +180,14 @@ impl App {
         self.panels.sidebar.left_outline_scroll = 0.0;
     }
 
-    fn refresh_outline(&mut self) {
+    /// 原生菜单一旦打开就不能再更换跳转目标。只有在用户主动点开且大纲落后时才立即补齐。
+    pub(in crate::app) fn prepare_heading_menu(&mut self) {
+        if self.needs_status_headings() && self.current_headings().is_none() {
+            self.refresh_outline(true);
+        }
+    }
+
+    fn refresh_outline(&mut self, immediate: bool) {
         let Some(doc) = self.editor.active() else {
             self.clear_outline_state();
             return;
@@ -172,7 +209,7 @@ impl App {
         o.pending = None;
 
         const INLINE_OUTLINE_BYTES: usize = 64 * 1024;
-        if self.link.proxy.is_none() || rope.len_bytes() <= INLINE_OUTLINE_BYTES {
+        if immediate || self.link.proxy.is_none() || rope.len_bytes() <= INLINE_OUTLINE_BYTES {
             let mut items = symbols::symbols(&rope, language);
             items.retain(|s| s.kind == SymbolKind::Heading);
             self.apply_outline(Some(id), items);
@@ -200,7 +237,7 @@ impl App {
             Ok((id, revision, items)) if self.panels.outline.source == Some((id, revision)) => {
                 self.apply_outline(Some(id), items);
             }
-            Ok(_) | Err(TryRecvError::Disconnected) => {}
+            Ok(_) | Err(TryRecvError::Disconnected) => self.panels.outline.source = None,
             Err(TryRecvError::Empty) => self.panels.outline.pending = Some(receiver),
         }
     }

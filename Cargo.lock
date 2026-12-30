@@ -2320,6 +2320,7 @@ dependencies = [
  "arboard",
  "base64ct",
  "block2 0.6.2",
+ "clipboard-win",
  "cpui-icons",
  "ctor",
  "ed25519-dalek",

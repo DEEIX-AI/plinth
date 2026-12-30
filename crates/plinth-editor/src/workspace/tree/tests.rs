@@ -440,3 +440,26 @@ fn visibility_rules_filter_categories_whitelist_custom_and_gitignore() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn restore_compact_chain_skips_stale_and_unrelated_paths() {
+    let root = crate::test_util::scratch("tree-restore-chain");
+    fs::create_dir_all(root.join("a/b")).unwrap();
+    fs::write(root.join("a/b/note.md"), "").unwrap();
+    let mut ws = Workspace::open(&root).unwrap();
+    ws.set_compact(true);
+    ws.toggle(0);
+    let chain = ws.expanded_folders();
+    assert_eq!(chain, [ws.root.join("a"), ws.root.join("a/b")]);
+    ws.collapse_all();
+    ws.restore_expanded_folders(&[
+        ws.root.join("removed"),
+        ws.root.join("../outside"),
+        ws.root.with_file_name("unrelated"),
+    ]);
+    assert!(!ws.has_expanded_subfolders());
+    ws.restore_expanded_folders(&chain);
+    assert_eq!(ws.rows()[1].name, "note.md");
+    assert_eq!(ws.expanded_folders(), chain);
+    let _ = fs::remove_dir_all(root);
+}

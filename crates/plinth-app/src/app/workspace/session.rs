@@ -494,6 +494,12 @@ impl App {
             tabs.push(tab);
         }
         let panes = self.session_panes(&slots);
+        let mut expanded_folders = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(plinth_editor::Workspace::expanded_folders)
+            .unwrap_or_default();
         let pinned_notes = self
             .editor
             .workspace
@@ -510,6 +516,13 @@ impl App {
             && folders.is_empty()
             && let Some(session) = folder.as_deref().and_then(|f| self.state.session_for(f))
         {
+            expanded_folders.extend(
+                session
+                    .expanded_folders
+                    .iter()
+                    .filter(|dir| session.folders.iter().any(|root| dir.starts_with(root)))
+                    .cloned(),
+            );
             folders = session.folders.clone();
             name = session.name.clone();
         }
@@ -600,6 +613,7 @@ impl App {
                 right_sidebar_open,
                 manual_sort,
                 manual_orders,
+                expanded_folders,
                 pinned_notes,
                 pinned_tabs,
                 window,

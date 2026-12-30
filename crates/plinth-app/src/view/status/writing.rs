@@ -487,6 +487,23 @@ fn collect_markdown_right_items(
             },
         );
     }
+    if app.status_bar_show_lines() && doc.holds_file_text() && !doc.is_large() {
+        push_writing_item(
+            right,
+            frame,
+            size,
+            StatusKey::Lines,
+            WritingItem {
+                icon: None,
+                text: t!("workspace-status-lines", count = doc.text().line_count()),
+                item: None,
+                priority: 4,
+                accent: false,
+                error: false,
+                width: 0.0,
+            },
+        );
+    }
     if let Some((total, selected)) = app.word_count() {
         let read_words = app.read_word_count().unwrap_or(total);
         let minutes = crate::app::status::words::reading_minutes(read_words);
@@ -495,23 +512,6 @@ fn collect_markdown_right_items(
         } else {
             0
         };
-        if app.status_bar_show_lines() {
-            push_writing_item(
-                right,
-                frame,
-                size,
-                StatusKey::Lines,
-                WritingItem {
-                    icon: None,
-                    text: t!("workspace-status-lines", count = doc.text().line_count()),
-                    item: None,
-                    priority: 4,
-                    accent: false,
-                    error: false,
-                    width: 0.0,
-                },
-            );
-        }
         if app.status_bar_show_read_time() && doc.selection.is_empty() && minutes > 1 {
             push_writing_item(
                 right,

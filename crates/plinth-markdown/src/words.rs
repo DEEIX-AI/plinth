@@ -34,7 +34,17 @@ pub fn count_unit<'a>(chunks: impl IntoIterator<Item = &'a str>, unit: Unit) -> 
         }
         return counter.finish();
     }
-    let include_spaces = unit == Unit::CharactersWithSpaces;
+    let (plain, spaced) = character_counts(chunks);
+    if unit == Unit::CharactersWithSpaces {
+        spaced
+    } else {
+        plain
+    }
+}
+
+/// 一次遍历同时返回（不含空白的字符数，包含行内空白的字符数）。
+pub fn character_counts<'a>(chunks: impl IntoIterator<Item = &'a str>) -> (usize, usize) {
+    let mut spaces = 0;
     let mut skip = Skip::None;
     let mut prev = '\0';
     let mut pending_bracket_chars = 0usize;
@@ -80,12 +90,9 @@ pub fn count_unit<'a>(chunks: impl IntoIterator<Item = &'a str>, unit: Unit) -> 
                 prev = c;
                 continue;
             }
-            let counted = if c.is_whitespace() {
-                include_spaces
+            if c.is_whitespace() {
+                spaces += 1;
             } else {
-                true
-            };
-            if counted {
                 count += 1;
                 if c == '<' {
                     pending_bracket_chars = 1;
@@ -94,7 +101,7 @@ pub fn count_unit<'a>(chunks: impl IntoIterator<Item = &'a str>, unit: Unit) -> 
             prev = c;
         }
     }
-    count
+    (count, count + spaces)
 }
 
 /// 跳过不算的内容时在等什么。

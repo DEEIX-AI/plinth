@@ -1,7 +1,7 @@
-//! 轻度缩小时使用的可分离 Catmull–Rom 滤波（预乘 Alpha，无透明边缘黑边）。
+//! 轻度缩放时使用的可分离 Catmull–Rom 滤波（预乘 Alpha，无透明边缘黑边）。
 //!
-//! 仅在目标尺寸两轴均不大于原图、非等大且均大于原图一半时启用；大幅缩小与原尺寸继续使用
-//! 现有快速路径。整图 [`downscaled`] 与分区 [`downscaled_region`] 复用同一套全局采样轴，
+//! 在半倍至原尺寸之间缩小、原尺寸至两倍之间放大时启用。原尺寸、两倍及更极端的缩放使用
+//! 现有快速路径。整图 [`filtered`] 与分区 [`filtered_region`] 复用同一套全局采样轴，
 //! 确保相邻分块与整图结果逐字节一致、无接缝。
 
 use std::ops::Range;
@@ -118,15 +118,22 @@ impl Axis {
     }
 }
 
-fn is_mild_downscale(sw: usize, sh: usize, w: usize, h: usize) -> bool {
-    w <= sw && h <= sh && (w, h) != (sw, sh) && w.saturating_mul(2) > sw && h.saturating_mul(2) > sh
+fn needs_filter(sw: usize, sh: usize, w: usize, h: usize) -> bool {
+    if (w, h) == (sw, sh) {
+        return false;
+    }
+    if w <= sw && h <= sh {
+        return w.saturating_mul(2) > sw && h.saturating_mul(2) > sh;
+    }
+    let double = (sw.saturating_mul(2), sh.saturating_mul(2));
+    (sw..=double.0).contains(&w) && (sh..=double.1).contains(&h) && (w, h) != double
 }
 
-/// 轻度缩小时使用 Catmull–Rom 滤波返回整张结果；不符合区间条件时返回 `None`。
-pub(crate) fn downscaled(src: &Pixels, width: u32, height: u32) -> Option<Pixels> {
+/// 轻度缩放时使用 Catmull–Rom 滤波返回整张结果；不符合区间条件时返回 `None`。
+pub(crate) fn filtered(src: &Pixels, width: u32, height: u32) -> Option<Pixels> {
     let (w, h) = (width.max(1) as usize, height.max(1) as usize);
     let (sw, sh) = (src.width as usize, src.height as usize);
-    if !is_mild_downscale(sw, sh, w, h) {
+    if !needs_filter(sw, sh, w, h) {
         return None;
     }
     let (columns, lines) = (Axis::new(sw, w), Axis::new(sh, h));
@@ -157,14 +164,10 @@ pub(crate) fn downscaled(src: &Pixels, width: u32, height: u32) -> Option<Pixels
 }
 
 /// 按全局采样轴渲染目标尺寸 `size` 内的子区域 `region = [x, y, w, h]`，与整图裁剪逐字节一致。
-pub(crate) fn downscaled_region(
-    src: &Pixels,
-    size: (u32, u32),
-    region: [u32; 4],
-) -> Option<Pixels> {
+pub(crate) fn filtered_region(src: &Pixels, size: (u32, u32), region: [u32; 4]) -> Option<Pixels> {
     let (tw, th) = (size.0.max(1) as usize, size.1.max(1) as usize);
     let (sw, sh) = (src.width as usize, src.height as usize);
-    if !is_mild_downscale(sw, sh, tw, th) {
+    if !needs_filter(sw, sh, tw, th) {
         return None;
     }
     let x0 = (region[0] as usize).min(tw);
@@ -274,22 +277,24 @@ mod tests {
     }
 
     #[test]
-    fn downscaled_guards_mild_range_only() {
+    fn filtered_guards_mild_range_only() {
         let src = sample_grid(200, 120);
-        assert!(downscaled(&src, 200, 120).is_none());
-        assert!(downscaled(&src, 220, 132).is_none());
-        assert!(downscaled(&src, 100, 60).is_none());
-        assert!(downscaled(&src, 50, 30).is_none());
-        assert!(downscaled(&src, 180, 108).is_some());
-        assert!(downscaled(&src, 150, 90).is_some());
-        assert!(downscaled(&src, 120, 72).is_some());
+        assert!(filtered(&src, 200, 120).is_none());
+        assert!(filtered(&src, 220, 132).is_some());
+        assert!(filtered(&src, 400, 240).is_none());
+        assert!(filtered(&src, 500, 300).is_none());
+        assert!(filtered(&src, 100, 60).is_none());
+        assert!(filtered(&src, 50, 30).is_none());
+        assert!(filtered(&src, 180, 108).is_some());
+        assert!(filtered(&src, 150, 90).is_some());
+        assert!(filtered(&src, 120, 72).is_some());
     }
 
     #[test]
     fn thin_grid_uniformity_and_transparent_edges_hold() {
         let src = sample_grid(200, 120);
         for (w, h) in [(180, 108), (150, 90), (120, 72)] {
-            let cat = downscaled(&src, w, h).unwrap();
+            let cat = filtered(&src, w, h).unwrap();
             let box_px = resize(&src, w, h);
 
             let line_variance = |img: &Pixels| -> f64 {
@@ -345,19 +350,19 @@ mod tests {
     }
 
     #[test]
-    fn downscaled_region_matches_full_image_byte_for_byte() {
+    fn filtered_region_matches_full_image_byte_for_byte() {
         let src = sample_grid(200, 120);
         let (w, h) = (150, 90);
-        let full = downscaled(&src, w, h).unwrap();
+        let full = filtered(&src, w, h).unwrap();
         let mid = 43;
-        let top = downscaled_region(&src, (w, h), [0, 0, w, mid]).unwrap();
-        let bot = downscaled_region(&src, (w, h), [0, mid, w, h - mid]).unwrap();
+        let top = filtered_region(&src, (w, h), [0, 0, w, mid]).unwrap();
+        let bot = filtered_region(&src, (w, h), [0, mid, w, h - mid]).unwrap();
         let mut joined = Vec::with_capacity(full.rgba.len());
         joined.extend_from_slice(&top.rgba);
         joined.extend_from_slice(&bot.rgba);
         assert_eq!(joined, full.rgba);
 
-        let crop = downscaled_region(&src, (w, h), [37, 19, 61, 47]).unwrap();
+        let crop = filtered_region(&src, (w, h), [37, 19, 61, 47]).unwrap();
         for y in 0..47u32 {
             let src_start = (((19 + y) * w + 37) * 4) as usize;
             let dst_start = (y * 61 * 4) as usize;

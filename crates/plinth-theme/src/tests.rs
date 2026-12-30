@@ -1366,3 +1366,56 @@ fn explicit_syntax_colors_are_audited_without_rejecting_old_overrides() {
             .any(|s| s.contains("syntax.type/editor_bg"))
     );
 }
+
+#[test]
+fn selection_toolbar_survives_theme_export_and_validates_sizes() {
+    let source = format!(
+        r##"{MINIMAL}
+[chrome]
+selection_toolbar_bg = "#203040"
+selection_toolbar_border = "#395877"
+selection_toolbar_icon = "#ffffff"
+selection_toolbar_icon_hover = "#ffeeaa"
+selection_toolbar_icon_active = "#73daef"
+[layout]
+selection_toolbar_radius = 9
+selection_toolbar_padding = 6
+selection_toolbar_button_size = 32
+selection_toolbar_icon_size = 17
+selection_toolbar_gap = 3
+selection_toolbar_shadow = false
+"##
+    );
+    let draft = ThemeDraft::from_toml(&source, false).unwrap();
+    let theme = parse_manifest(&draft.to_toml())
+        .and_then(resolve_theme)
+        .unwrap();
+    let light = theme.variant(false).unwrap();
+    assert_eq!(light.selection_toolbar_bg, Some(Rgba::hex(0x203040)));
+    assert_eq!(light.selection_toolbar_border, Some(Rgba::hex(0x395877)));
+    assert_eq!(light.selection_toolbar_icon, Some(Rgba::hex(0xffffff)));
+    assert_eq!(
+        light.selection_toolbar_icon_hover,
+        Some(Rgba::hex(0xffeeaa))
+    );
+    assert_eq!(
+        light.selection_toolbar_icon_active,
+        Some(Rgba::hex(0x73daef))
+    );
+    assert_eq!(theme.layout.selection_toolbar_shadow, Some(false));
+    assert_eq!(theme.layout.selection_toolbar_button_size, Some(32));
+    assert_eq!(theme.layout, draft.layout);
+    for bad in [
+        "button_size = 0",
+        "gap = 80",
+        "icon_size = 99",
+        "padding = 50",
+        "radius = 32",
+    ] {
+        assert!(
+            parse_manifest(&format!("{MINIMAL}\n[layout]\nselection_toolbar_{bad}"))
+                .and_then(resolve_theme)
+                .is_err()
+        );
+    }
+}

@@ -1016,14 +1016,7 @@ fn tree_export_preserves_dirty_active_note_buffer_and_selection() {
     // 制造未保存修改和非空选区。
     app.run(Command::Insert("DRAFT ".into()));
     let id_a = app.editor.active().unwrap().id;
-    let dirty_a = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let dirty_a = doc_text(&app);
     let sel_a = Selection::new(0, 6);
     app.editor.active_mut().unwrap().selection = sel_a;
     assert!(app.editor.active().unwrap().is_dirty());
@@ -1042,30 +1035,14 @@ fn tree_export_preserves_dirty_active_note_buffer_and_selection() {
 
     assert_eq!(app.editor.active().unwrap().id, id_a);
     assert!(app.editor.active().unwrap().is_dirty());
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        dirty_a
-    );
+    assert_eq!(doc_text(&app), dirty_a);
     assert_eq!(app.editor.active().unwrap().selection, sel_a);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
 
     // 后台打开 b.md 并写入未保存修改，切回 a.md 后导出 b.md 应使用最新缓冲区。
     app.open_path(&b);
     app.run(Command::Insert("UPDATED ".into()));
-    let dirty_b = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let dirty_b = doc_text(&app);
     assert!(app.editor.active().unwrap().is_dirty());
     app.open_path(&a);
     app.editor.active_mut().unwrap().selection = sel_a;
@@ -1110,14 +1087,7 @@ fn encoding_commands_guard_target_document_and_preserve_state_on_cancel() {
     app.run(Command::Insert("UNSAVED ".into()));
     let id_a = app.editor.active().unwrap().id;
     let enc_a = app.editor.active().unwrap().encoding;
-    let dirty_a = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let dirty_a = doc_text(&app);
     let sel_a = Selection::new(0, 7);
     app.editor.active_mut().unwrap().selection = sel_a;
 
@@ -1131,16 +1101,7 @@ fn encoding_commands_guard_target_document_and_preserve_state_on_cancel() {
     assert!(app.overlays.context_menu.is_none());
     assert_eq!(app.editor.active().unwrap().id, id_a);
     assert_eq!(app.editor.active().unwrap().selection, sel_a);
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        dirty_a
-    );
+    assert_eq!(doc_text(&app), dirty_a);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), orig_a);
 
     // 切到 b.md 后向旧 id_a 投递过期编码命令，守卫必须忽略。

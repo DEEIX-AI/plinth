@@ -462,7 +462,7 @@ pub(super) fn selection(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment
             );
         }
         if m.index >= 2 {
-            let (w, h) = editor::toolbar_size();
+            let (w, h) = editor::toolbar_size(p);
             let shown = if m.index == 2 { m.glide() } else { 1.0 };
             let bar = Rect::new(
                 center(card).0 - w / 2.0,

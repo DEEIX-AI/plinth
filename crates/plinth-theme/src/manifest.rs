@@ -881,6 +881,31 @@ pub(crate) fn validate_layout(layout: &crate::ThemeLayout) -> Result<()> {
     ] {
         bounded(value, &format!("layout.{field}"), 0..=max)?;
     }
+    bounded(
+        layout.selection_toolbar_radius,
+        "layout.selection_toolbar_radius",
+        0..=24,
+    )?;
+    bounded(
+        layout.selection_toolbar_padding,
+        "layout.selection_toolbar_padding",
+        0..=12,
+    )?;
+    bounded(
+        layout.selection_toolbar_gap,
+        "layout.selection_toolbar_gap",
+        0..=12,
+    )?;
+    bounded(
+        layout.selection_toolbar_button_size,
+        "layout.selection_toolbar_button_size",
+        20..=40,
+    )?;
+    bounded(
+        layout.selection_toolbar_icon_size,
+        "layout.selection_toolbar_icon_size",
+        10..=28,
+    )?;
     bounded(layout.tree_row_height, "layout.tree_row_height", 24..=48)?;
     bounded(layout.status_height, "layout.status_height", 20..=40)?;
     bounded(layout.scrollbar_radius, "layout.scrollbar_radius", 0..=12)?;
@@ -1198,6 +1223,11 @@ impl Variant {
                 .is_some_and(|c| c.contains_key("sidebar_bg")),
             tree_selected_bg: None,
             tree_selected_text: None,
+            selection_toolbar_bg: None,
+            selection_toolbar_border: None,
+            selection_toolbar_icon: None,
+            selection_toolbar_icon_hover: None,
+            selection_toolbar_icon_active: None,
             card_border: None,
             bevel_light: None,
             bevel_dark: None,

@@ -5,6 +5,9 @@
 
 use std::path::PathBuf;
 
+#[cfg(any(test, windows))]
+mod dib;
+
 /// 剪贴板中的图片。大图编码为 PNG 需要时间，可以留到后台线程上再编码（[`Self::into_png`]）。
 pub(crate) enum ClipImage {
     /// 已经是 PNG。
@@ -338,7 +341,12 @@ impl Clipboard {
         }
         #[cfg(all(not(test), not(target_os = "macos"), not(target_arch = "wasm32")))]
         {
-            let image = self.system()?.get_image().ok()?;
+            let result = self.system()?.get_image();
+            #[cfg(windows)]
+            if matches!(result, Err(arboard::Error::ConversionFailure)) {
+                return dib::read_screenshot();
+            }
+            let image = result.ok()?;
             Some(ClipImage::Rgba {
                 width: image.width,
                 height: image.height,
@@ -365,8 +373,7 @@ impl Clipboard {
         }
         #[cfg(all(not(test), not(target_os = "macos"), not(target_arch = "wasm32")))]
         {
-            self.system()
-                .is_some_and(|system| system.get_image().is_ok())
+            self.image().is_some()
         }
     }
 

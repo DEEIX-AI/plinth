@@ -386,6 +386,10 @@ fn invariant_18_showcase_document_format_coverage_and_stability() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+fn image_pixels(app: &App) -> &[u32] {
+    &app.frame.renderer.as_ref().unwrap().image().unwrap().pixels
+}
+
 #[test]
 fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() {
     use plinth_config::StatusBarMode;
@@ -429,22 +433,8 @@ fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() 
             let mut blitted = setup(&path);
             let mut reference = setup(&path);
             assert_eq!(
-                blitted
-                    .frame
-                    .renderer
-                    .as_ref()
-                    .unwrap()
-                    .image()
-                    .unwrap()
-                    .pixels,
-                reference
-                    .frame
-                    .renderer
-                    .as_ref()
-                    .unwrap()
-                    .image()
-                    .unwrap()
-                    .pixels,
+                image_pixels(&blitted),
+                image_pixels(&reference),
                 "initial frame mismatch for mode {mode:?} scale {scale}"
             );
 
@@ -478,22 +468,8 @@ fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() 
                 reference.redraw();
 
                 assert_eq!(
-                    blitted
-                        .frame
-                        .renderer
-                        .as_ref()
-                        .unwrap()
-                        .image()
-                        .unwrap()
-                        .pixels,
-                    reference
-                        .frame
-                        .renderer
-                        .as_ref()
-                        .unwrap()
-                        .image()
-                        .unwrap()
-                        .pixels,
+                    image_pixels(&blitted),
+                    image_pixels(&reference),
                     "scroll blit mismatch at step {step} delta {delta} ({mode:?}, scale {scale})"
                 );
             }
@@ -609,22 +585,8 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
         "mark decoration change must suppress scroll blit"
     );
     assert_eq!(
-        blitted
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
-        reference
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
+        image_pixels(&blitted),
+        image_pixels(&reference),
         "pixels after mark decoration + scroll must match full redraw"
     );
 
@@ -642,22 +604,8 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
         "layout flag change must suppress scroll blit"
     );
     assert_eq!(
-        blitted
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
-        reference
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
+        image_pixels(&blitted),
+        image_pixels(&reference),
         "pixels after view flag change + scroll must match full redraw"
     );
 
@@ -682,22 +630,8 @@ fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_
         "hovering property row before/after scroll must suppress scroll blit"
     );
     assert_eq!(
-        blitted
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
-        reference
-            .frame
-            .renderer
-            .as_ref()
-            .unwrap()
-            .image()
-            .unwrap()
-            .pixels,
+        image_pixels(&blitted),
+        image_pixels(&reference),
         "pixels after property row hover + scroll must match full redraw"
     );
 
@@ -881,22 +815,8 @@ fn scrolling_across_markdown_images_retains_lru_pixels_and_keeps_scroll_blitting
         reference.redraw();
 
         assert_eq!(
-            blitted
-                .frame
-                .renderer
-                .as_ref()
-                .unwrap()
-                .image()
-                .unwrap()
-                .pixels,
-            reference
-                .frame
-                .renderer
-                .as_ref()
-                .unwrap()
-                .image()
-                .unwrap()
-                .pixels,
+            image_pixels(&blitted),
+            image_pixels(&reference),
             "scroll blit mismatch across images at step {step} delta {delta}"
         );
 
