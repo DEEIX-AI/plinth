@@ -251,6 +251,7 @@ impl App {
             }
         }
         self.place_right_sidebar_button();
+        self.place_top_doc_actions();
         self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
@@ -569,8 +570,50 @@ impl App {
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
-    /// 写作工作区打开文档且处于标签页模式时，在编辑区上方划出 36 px 二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；
-    /// 单文档极简模式下将 `doc_actions` 退回顶栏右端。
+    /// 单文档极简模式下将 `doc_actions`（`⋯`）固定在顶栏右端，使终端按钮在其左侧悬停显现时不造成飘移。
+    fn place_top_doc_actions(&mut self) {
+        use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W};
+
+        let show_doc = !self.settings.standalone
+            && self.writing_workspace()
+            && !self.tab_strip_shown()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
+        let l = &mut self.layout;
+        l.doc_actions = Rect::default();
+        if !show_doc {
+            return;
+        }
+        let right =
+            if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
+                l.right_sidebar_button.x - BUTTON_GAP
+            } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+                l.controls.x - 12.0
+            } else {
+                #[cfg(target_arch = "wasm32")]
+                if self.palette.window_controls == plinth_theme::WindowControlsStyle::Classic {
+                    (l.top_bar.right() - 72.0).max(l.tabs.x)
+                } else {
+                    l.top_bar.right() - 8.0
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    l.top_bar.right() - 8.0
+                }
+            };
+        if right - l.tabs.x >= DOC_ACTIONS_W + BUTTON {
+            let x = right - DOC_ACTIONS_W;
+            let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
+            l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+            if l.tabs.right() > x - BUTTON_GAP {
+                l.tabs.w = (x - BUTTON_GAP - l.tabs.x).max(0.0);
+            }
+        }
+    }
+
+    /// 写作工作区打开文档且处于标签页模式时，在编辑区上方划出 36 px 二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）。
     fn place_view_header(&mut self) {
         use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W, VIEW_HEADER_H};
 
@@ -581,14 +624,16 @@ impl App {
                 .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
         let tabbed = self.tab_strip_shown();
         let show_doc = has_doc && self.writing_workspace();
-        let actions_w = DOC_ACTIONS_W;
         let l = &mut self.layout;
         l.view_header = Rect::default();
-        l.doc_actions = Rect::default();
-        if !show_doc {
+        if !tabbed {
+            if !show_doc {
+                l.doc_actions = Rect::default();
+            }
             return;
         }
-        if show_doc && tabbed && l.editor.h > 120.0 {
+        l.doc_actions = Rect::default();
+        if show_doc && l.editor.h > 120.0 {
             let vh = Rect::new(l.editor.x, l.editor.y, l.editor.w, VIEW_HEADER_H);
             l.view_header = vh;
             l.editor.y += VIEW_HEADER_H;
@@ -600,37 +645,10 @@ impl App {
             if l.search.h > 0.0 {
                 l.search.y = l.editor.y + 8.0;
             }
-            if vh.w >= actions_w + 96.0 {
-                let x = vh.right() - 12.0 - actions_w;
+            if vh.w >= DOC_ACTIONS_W + 96.0 {
+                let x = vh.right() - 12.0 - DOC_ACTIONS_W;
                 let y = vh.y + (vh.h - DOC_ACTIONS_H) * 0.5;
-                l.doc_actions = Rect::new(x, y, actions_w, DOC_ACTIONS_H);
-            }
-            return;
-        }
-        let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
-            l.terminal_button.x - BUTTON_GAP
-        } else if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
-            l.right_sidebar_button.x - BUTTON_GAP
-        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
-            l.controls.x - 12.0
-        } else {
-            #[cfg(target_arch = "wasm32")]
-            if self.palette.window_controls == plinth_theme::WindowControlsStyle::Classic {
-                (l.top_bar.right() - 72.0).max(l.tabs.x)
-            } else {
-                l.top_bar.right() - 8.0
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                l.top_bar.right() - 8.0
-            }
-        };
-        if right - l.tabs.x >= actions_w + BUTTON {
-            let x = right - actions_w;
-            let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
-            l.doc_actions = Rect::new(x, y, actions_w, DOC_ACTIONS_H);
-            if l.tabs.right() > x - BUTTON_GAP {
-                l.tabs.w = (x - BUTTON_GAP - l.tabs.x).max(0.0);
+                l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
             }
         }
     }
