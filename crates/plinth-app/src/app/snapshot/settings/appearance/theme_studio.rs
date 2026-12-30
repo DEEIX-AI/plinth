@@ -25,6 +25,8 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
         "hover_text",
         "tab_hover",
         "sidebar_hover",
+        "tree_selected_bg",
+        "tree_selected_text",
     ] {
         let index = plinth_theme::CHROME_KEYS
             .iter()
@@ -473,10 +475,26 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
     assert!(app.settings.theme_studio().is_some());
     assert!(app.settings.theme_studio().unwrap().color_picker.is_none());
 
-    // 3. 界面 UI 标签 + 半透明 Token (`popup_border` / `Chrome(12)`) + 底部向上翻转弹窗 + 源码标签。
+    // 3. 将半透明浮层边框色滚到视口底部，检查向上翻转的拾色器。
     app.theme_studio_set_tab(ThemeStudioTab::Interface);
-    app.settings.scroll = 460.0;
-    app.theme_studio_toggle_picker(ThemeStudioField::Chrome(12));
+    let layout = app.settings_layout().theme_studio_layout.unwrap();
+    let (field, row) = layout
+        .rows
+        .iter()
+        .find_map(|item| match item {
+            StudioRow::ColorField {
+                field: ThemeStudioField::Chrome(i),
+                row,
+                ..
+            } if plinth_theme::CHROME_KEYS[*i] == "popup_border" => {
+                Some((ThemeStudioField::Chrome(*i), *row))
+            }
+            _ => None,
+        })
+        .unwrap();
+    app.settings.scroll =
+        (row.bottom() - layout.scroll_body.bottom() + 4.0).clamp(0.0, layout.max_scroll());
+    app.theme_studio_toggle_picker(field);
     maybe_shoot(&mut app, "06_interface_picker_bottom");
     assert!(
         app.settings_layout()

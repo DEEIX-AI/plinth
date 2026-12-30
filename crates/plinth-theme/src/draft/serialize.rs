@@ -369,7 +369,7 @@ impl ThemeDraft {
                 self.syntax.keys().map(String::as_str).collect();
             for (idx, name) in crate::SyntaxOverrides::TOKEN_NAMES.iter().enumerate() {
                 let st = self.syntax_styles.style(idx);
-                if st.color.is_some() || st.bold || st.italic {
+                if st.bold || st.italic {
                     keys.insert(name);
                 }
             }
@@ -377,15 +377,11 @@ impl ThemeDraft {
                 let st = crate::SyntaxOverrides::index_of(k)
                     .map(|idx| self.syntax_styles.style(idx))
                     .unwrap_or_default();
-                let color_str = self
-                    .syntax
-                    .get(k)
-                    .cloned()
-                    .or_else(|| st.color.map(super::format_color));
+                let color_str = self.syntax.get(k);
                 if st.bold || st.italic {
                     let mut parts = Vec::new();
                     if let Some(c) = color_str {
-                        parts.push(format!("color = {}", toml_string(&c)));
+                        parts.push(format!("color = {}", toml_string(c)));
                     }
                     if st.bold {
                         parts.push("bold = true".to_owned());
@@ -395,7 +391,7 @@ impl ThemeDraft {
                     }
                     let _ = writeln!(out, "{k} = {{ {} }}", parts.join(", "));
                 } else if let Some(c) = color_str {
-                    let _ = writeln!(out, "{k} = {}", toml_string(&c));
+                    let _ = writeln!(out, "{k} = {}", toml_string(c));
                 }
             }
         }
@@ -458,6 +454,9 @@ impl ThemeDraft {
         let ec = &self.extra_colors;
         let def = crate::TypesetStyle::BUILTIN;
         section("headings", &[("color", &self.headings_color)], &|out| {
+            if let Some(v) = self.headings_letter_spacing {
+                let _ = writeln!(out, "letter_spacing = {v}");
+            }
             if let Some(v) = self.headings_weight {
                 let _ = writeln!(out, "weight = {v}");
             }
@@ -519,8 +518,8 @@ impl ThemeDraft {
                     if eh.font != dh.font {
                         let _ = writeln!(out, "font = {:?}", heading_font_str(eh.font));
                     }
-                    if let Some(v) = eh.letter_spacing {
-                        let _ = writeln!(out, "letter_spacing = {v:.3}");
+                    if let Some(v) = h.letter_spacing {
+                        let _ = writeln!(out, "letter_spacing = {v}");
                     }
                     if let Some(v) = eh.rule_width {
                         let _ = writeln!(out, "rule_width = {v:.2}");

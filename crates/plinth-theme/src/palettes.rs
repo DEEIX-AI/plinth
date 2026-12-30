@@ -15,14 +15,16 @@ pub fn builtin_themes() -> &'static [Arc<Theme>] {
             include_str!("../themes/pastel.toml"),
             include_str!("../themes/ignorance.toml"),
         ];
-        std::iter::once(Theme::default())
-            .chain(packages.map(|source| {
-                parse_manifest(source)
-                    .and_then(resolve_theme)
-                    .expect("valid embedded theme")
-            }))
-            .map(Arc::new)
-            .collect()
+        // 每次只构造一个主题。数组 map 会把所有明暗变体同时放在 WebAssembly 栈上。
+        let mut themes = Vec::with_capacity(packages.len() + 1);
+        themes.push(Arc::new(Theme::default()));
+        for source in packages {
+            let theme = parse_manifest(source)
+                .and_then(resolve_theme)
+                .expect("valid embedded theme");
+            themes.push(Arc::new(theme));
+        }
+        themes
     });
     &THEMES
 }

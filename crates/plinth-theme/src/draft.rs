@@ -13,64 +13,6 @@ use crate::{
     parse_manifest, resolve_theme, style_preset, valid_id,
 };
 
-/// `[chrome]` 可在工作室单独调节的界面颜色字段名。
-pub const CHROME_KEYS: [&str; 41] = [
-    "top_bar_bg",
-    "sidebar_bg",
-    "editor_bg",
-    "status_bar_bg",
-    "tab_fill",
-    "tab_divider",
-    "group_bg",
-    "group_border",
-    "separator",
-    "control_bg",
-    "control_border",
-    "border",
-    "card_border",
-    "bevel_light",
-    "bevel_dark",
-    "surface_pattern_color",
-    "popup_border",
-    "shadow",
-    "scrim",
-    "hover",
-    "selected",
-    "selected_inactive",
-    "selected_unfocused",
-    "switch_off",
-    "switch_knob",
-    "folder",
-    "current_line",
-    "indent_guide",
-    "indent_guide_active",
-    "match_brace",
-    "search_match",
-    "search_current",
-    "caret",
-    "scrollbar",
-    "scrollbar_active",
-    "text_on_accent",
-    "primary_hover",
-    "primary_pressed",
-    "hover_text",
-    "tab_hover",
-    "sidebar_hover",
-];
-
-/// `[syntax]` 支持的全部 9 个语法高亮颜色字段名。
-pub const SYNTAX_KEYS: [&str; 9] = [
-    "text",
-    "keyword",
-    "builtin",
-    "string",
-    "number",
-    "comment",
-    "function",
-    "decorator",
-    "property",
-];
-
 /// `[elements.alerts]` 支持的 5 级提示框字段名。
 pub const ALERT_KEYS: [&str; 5] = ["note", "tip", "important", "warning", "caution"];
 
@@ -81,6 +23,8 @@ pub struct HeadingDraft {
     pub scale: Option<f32>,
     /// 字重（100–900）。
     pub weight: Option<u16>,
+    /// 此级标题显式声明的字距，未指定时沿用共享或内置值。
+    pub letter_spacing: Option<f32>,
     /// 标题行高倍数。
     pub line_height: Option<f32>,
     /// 上外边距（em）。
@@ -362,6 +306,8 @@ pub struct ThemeDraft {
     /// 正文最大宽度（逻辑像素）。
     pub content_width: Option<u16>,
 
+    /// 所有标题共享的字距（em）。
+    pub headings_letter_spacing: Option<f32>,
     /// 所有标题共享的字重。
     pub headings_weight: Option<u16>,
     /// 所有标题共享的行高倍数。
@@ -403,7 +349,7 @@ pub struct ThemeDraft {
     pub alerts: [Option<String>; 5],
     /// 随包分发的字体文件声明。
     pub bundled_fonts: Vec<BundledFontDraft>,
-    /// 扩展语法条目（粗体、斜体及额外 12 个词法类），不干扰工作室基础 9 色表。
+    /// 只保留粗体和斜体。颜色由 syntax 独立管理，支持清除和语义引用。
     syntax_styles: crate::SyntaxOverrides,
     /// M1 新增排版几何参数的无损透传。
     extra_style: TypesetStyle,
@@ -494,6 +440,22 @@ fn opt_color(color: Option<Rgba>) -> Option<String> {
     color.map(format_color)
 }
 
+fn syntax_colors(palette: &Palette, styles: &crate::SyntaxOverrides) -> BTreeMap<String, String> {
+    crate::SYNTAX_KEYS
+        .into_iter()
+        .zip(crate::SyntaxField::ALL)
+        .filter(|(_, field)| field.is_base() || styles.entries[*field as usize].color.is_some())
+        .map(|(key, field)| (key.to_owned(), format_color(field.color(palette, styles))))
+        .collect()
+}
+
+fn font_styles(mut styles: crate::SyntaxOverrides) -> crate::SyntaxOverrides {
+    for entry in &mut styles.entries {
+        entry.color = None;
+    }
+    styles
+}
+
 impl ThemeDraft {
     /// 从已解析主题的指定明暗变体抽取完整可编辑草稿。
     ///
@@ -535,19 +497,16 @@ impl ThemeDraft {
             format!("{} Custom", theme.meta.name)
         };
 
-        let mut syntax = BTreeMap::new();
-        for (key, color) in [
-            ("text", p.syntax_text),
-            ("keyword", p.syntax_keyword),
-            ("builtin", p.syntax_builtin),
-            ("string", p.syntax_string),
-            ("number", p.syntax_number),
-            ("comment", p.syntax_comment),
-            ("function", p.syntax_function),
-            ("decorator", p.syntax_decorator),
-            ("property", p.syntax_property),
-        ] {
-            syntax.insert(key.to_owned(), format_color(color));
+        let mut syntax = syntax_colors(p, &variant.syntax_overrides);
+        // 从已安装主题打开时保留引用。叠加样式可能已改变同一个词法类。
+        if let Some(source) = variant.overrides.as_deref() {
+            for (key, (reference, original)) in &source.syntax_refs {
+                if let Some(i) = crate::SyntaxOverrides::index_of(key)
+                    && variant.syntax_overrides.entries[i].color == Some(*original)
+                {
+                    syntax.insert(key.clone(), reference.clone());
+                }
+            }
         }
 
         let mut headings = std::array::from_fn(|_| HeadingDraft::default());
@@ -555,6 +514,9 @@ impl ThemeDraft {
             headings[i] = HeadingDraft {
                 scale: Some(hs.scale),
                 weight: hs.weight,
+                letter_spacing: hs.letter_spacing.filter(|value| {
+                    Some(*value) != TypesetStyle::BUILTIN.headings[i].letter_spacing
+                }),
                 line_height: Some(hs.line_height),
                 margin_top: hs.margin_top,
                 margin_bottom: hs.margin_bottom,
@@ -570,21 +532,10 @@ impl ThemeDraft {
         let overrides = variant.overrides.as_deref();
         let chrome = overrides.map_or_else(
             || {
-                let mut chrome = BTreeMap::new();
-                if let Some(c) = variant.card_border {
-                    chrome.insert("card_border".to_owned(), format_color(c));
-                }
-                if let Some(c) = variant.bevel_light {
-                    chrome.insert("bevel_light".to_owned(), format_color(c));
-                }
-                if let Some(c) = variant.bevel_dark {
-                    chrome.insert("bevel_dark".to_owned(), format_color(c));
-                }
-                if let Some(c) = variant.surface_pattern_color {
-                    chrome.insert("surface_pattern_color".to_owned(), format_color(c));
-                }
-
-                chrome
+                variant
+                    .optional_chrome()
+                    .map(|(key, color)| (key.to_owned(), format_color(color)))
+                    .collect()
             },
             |source| source.chrome.clone(),
         );
@@ -646,6 +597,7 @@ impl ThemeDraft {
             letter_spacing: Some(s.letter_spacing),
             paragraph_gap: Some(s.paragraph_gap),
             content_width: s.content_width,
+            headings_letter_spacing: None,
             headings_weight: None,
             headings_line_height: None,
             headings_align: None,
@@ -730,7 +682,7 @@ impl ThemeDraft {
             },
             alerts: c.alerts.map(opt_color),
             bundled_fonts: Vec::new(),
-            syntax_styles: variant.syntax_overrides,
+            syntax_styles: font_styles(variant.syntax_overrides),
             extra_style: *s,
             extra_colors: *c,
         }
@@ -765,9 +717,16 @@ impl ThemeDraft {
     ///
     /// # Errors
     ///
-    /// 当清单无效或包含工作室无法保留的配色、节奏选项时返回 [`ManifestError`]。
+    /// 当清单无效或含有工作室无法保留的版本、配色或节奏选项时返回 [`ManifestError`]。
     pub fn from_toml(source: &str, dark: bool) -> Result<Self, ManifestError> {
-        let resolved = resolve_theme(parse_manifest(source)?)?;
+        let manifest = parse_manifest(source)?;
+        let schema_version = manifest.schema_version;
+        let resolved = resolve_theme(manifest)?;
+        if schema_version != 1 {
+            return Err(ManifestError::from_msg(
+                "Install the V2 theme directly. The V1 editor cannot preserve component inheritance.",
+            ));
+        }
         if !resolved.options.is_empty()
             || resolved
                 .light
@@ -785,7 +744,7 @@ impl ThemeDraft {
             if let Some(v) = resolved.variant(draft.dark) {
                 draft.backdrop = v.backdrop;
                 draft.backdrop_image.clone_from(&v.backdrop_image);
-                draft.syntax_styles = v.syntax_overrides;
+                draft.syntax_styles = font_styles(v.syntax_overrides);
                 draft.extra_style = v.style;
                 draft.extra_colors = v.colors;
             }
@@ -904,15 +863,11 @@ impl ThemeDraft {
                     ));
                 }
             };
-        let raw_syntax = syntax.unwrap_or_default();
-        let mut syntax_plain = BTreeMap::new();
-        for (k, entry) in &raw_syntax {
-            if let crate::manifest::RawSyntaxEntry::Color(c) = entry {
-                syntax_plain.insert(k.clone(), c.clone());
-            } else if let crate::manifest::RawSyntaxEntry::Styled { color: Some(c), .. } = entry {
-                syntax_plain.insert(k.clone(), c.clone());
-            }
-        }
+        let syntax_plain = syntax
+            .into_iter()
+            .flatten()
+            .filter_map(|(key, entry)| Some((key, entry.color()?.to_owned())))
+            .collect();
 
         let mut merged_elements = m.elements;
         for (section, table) in variant_elements {
@@ -1009,6 +964,7 @@ impl ThemeDraft {
             letter_spacing: t.letter_spacing,
             paragraph_gap: t.paragraph_gap,
             content_width: t.content_width,
+            headings_letter_spacing: None,
             headings_weight: None,
             headings_line_height: None,
             headings_align: None,
@@ -1081,6 +1037,7 @@ impl ThemeDraft {
                     match k.as_str() {
                         "scale" => h.scale = num(v),
                         "weight" => h.weight = uint(v),
+                        "letter_spacing" => h.letter_spacing = num(v),
                         "line_height" => h.line_height = num(v),
                         "margin_top" => h.margin_top = num(v),
                         "margin_bottom" => h.margin_bottom = num(v),
@@ -1099,6 +1056,7 @@ impl ThemeDraft {
                     for (k, v) in table {
                         match k.as_str() {
                             "weight" => self.headings_weight = uint(v),
+                            "letter_spacing" => self.headings_letter_spacing = num(v),
                             "line_height" => self.headings_line_height = num(v),
                             "align" => self.headings_align = align_val(v),
                             "margin_top" => self.headings_margin_top = num(v),
@@ -1322,20 +1280,7 @@ impl ThemeDraft {
             format_color(palette.git_deleted),
             format_color(palette.git_conflict),
         ]);
-        self.syntax.clear();
-        for (key, color) in [
-            ("text", palette.syntax_text),
-            ("keyword", palette.syntax_keyword),
-            ("builtin", palette.syntax_builtin),
-            ("string", palette.syntax_string),
-            ("number", palette.syntax_number),
-            ("comment", palette.syntax_comment),
-            ("function", palette.syntax_function),
-            ("decorator", palette.syntax_decorator),
-            ("property", palette.syntax_property),
-        ] {
-            self.syntax.insert(key.to_owned(), format_color(color));
-        }
+        self.syntax = syntax_colors(palette, &crate::SyntaxOverrides::default());
         self.ansi = Some(palette.ansi.map(format_color));
     }
 
@@ -1349,6 +1294,7 @@ impl ThemeDraft {
         self.paragraph_gap = Some(s.paragraph_gap);
         self.content_width = s.content_width;
 
+        self.headings_letter_spacing = None;
         self.headings_weight = None;
         self.headings_line_height = None;
         self.headings_align = None;
@@ -1360,6 +1306,9 @@ impl ThemeDraft {
             self.headings[i] = HeadingDraft {
                 scale: Some(hs.scale),
                 weight: hs.weight,
+                letter_spacing: hs.letter_spacing.filter(|value| {
+                    Some(*value) != TypesetStyle::BUILTIN.headings[i].letter_spacing
+                }),
                 line_height: Some(hs.line_height),
                 margin_top: hs.margin_top,
                 margin_bottom: hs.margin_bottom,

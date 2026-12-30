@@ -1,6 +1,8 @@
 //! GUI 无关的 Plinth 主题数据、配色推导与排版样式。
 
+pub mod cascade;
 mod draft;
+mod fields;
 pub mod font_catalog;
 pub mod generator;
 mod interaction;
@@ -14,6 +16,7 @@ mod style_presets;
 mod validate;
 
 pub use draft::*;
+pub use fields::*;
 pub use generator::{
     FontCandidate, FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary,
 };

@@ -3,8 +3,8 @@
 use plinth_i18n::t;
 use plinth_render::Rect;
 use plinth_theme::{
-    CHROME_KEYS, CodeStyle, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, QuoteStyle,
-    STYLE_PRESETS, SYNTAX_KEYS, TableStyle, ThemeDimension,
+    CHROME_KEYS, ChromeGroup, CodeStyle, HeadingAlign, HeadingRule, LinkUnderline, ListBullet,
+    QuoteStyle, STYLE_PRESETS, SYNTAX_KEYS, TableStyle, ThemeDimension,
 };
 
 use super::super::*;
@@ -150,14 +150,14 @@ impl SectionBuilder<'_> {
         self.heading(t!("settings-studio-ui-heading"));
 
         // 1. 窗口框架与区域底色
-        let frame_count = [0usize, 1, 2, 3, 4, 5]
-            .iter()
-            .filter(|&&i| {
-                CHROME_KEYS
-                    .get(i)
-                    .is_some_and(|k| this_has_chrome(self.studio, k))
-            })
-            .count()
+        let custom =
+            |group: ChromeGroup, studio: &crate::app::settings::theme_studio::ThemeStudioState| {
+                group
+                    .indices()
+                    .filter(|&i| studio.draft.chrome.contains_key(CHROME_KEYS[i]))
+                    .count()
+            };
+        let frame_count = custom(ChromeGroup::Frame, self.studio)
             + usize::from(self.studio.draft.tinted_tab.is_some())
             + 1;
         self.card(|this, count| {
@@ -169,7 +169,7 @@ impl SectionBuilder<'_> {
             *count += 1;
             if this.studio.is_section_expanded(ThemeStudioSection::UiFrame) {
                 this.add_color_field(count, ThemeStudioField::PaletteFrame, "#RRGGBB", false);
-                for idx in [0usize, 1, 2, 3, 4, 5] {
+                for idx in ChromeGroup::Frame.indices() {
                     this.add_color_field(count, ThemeStudioField::Chrome(idx), "auto", true);
                 }
                 let tinted = this.studio.draft.tinted_tab.unwrap_or(true);
@@ -187,21 +187,16 @@ impl SectionBuilder<'_> {
         });
 
         // 2. 卡片、按钮控件与弹出层
-        let ctrl_keys = [6usize, 7, 8, 9, 10, 11, 12, 13, 14, 19, 20, 21, 31, 32, 33];
-        let ctrl_custom = ctrl_keys
-            .iter()
-            .filter(|&&i| {
-                CHROME_KEYS
-                    .get(i)
-                    .is_some_and(|k| this_has_chrome(self.studio, k))
-            })
-            .count()
+        let ctrl_custom = custom(ChromeGroup::Controls, self.studio)
             + usize::from(self.studio.draft.popup.is_some());
         self.card(|this, count| {
             this.section_toggle_row(
                 ThemeStudioSection::UiControls,
                 t!("settings-studio-ui-controls"),
-                format!("{ctrl_custom} / {}", ctrl_keys.len() + 1),
+                format!(
+                    "{ctrl_custom} / {}",
+                    ChromeGroup::Controls.indices().count() + 1
+                ),
             );
             *count += 1;
             if this
@@ -209,29 +204,22 @@ impl SectionBuilder<'_> {
                 .is_section_expanded(ThemeStudioSection::UiControls)
             {
                 this.add_color_field(count, ThemeStudioField::PalettePopup, "auto", true);
-                for idx in ctrl_keys {
+                for idx in ChromeGroup::Controls.indices() {
                     this.add_color_field(count, ThemeStudioField::Chrome(idx), "auto", true);
                 }
             }
         });
 
         // 3. 交互状态、行号栏、Git 与编辑区微件
-        let ed_keys = [
-            15usize, 16, 17, 18, 22, 23, 24, 25, 26, 27, 28, 29, 30, 34, 35, 36,
-        ];
-        let ed_custom = ed_keys
-            .iter()
-            .filter(|&&i| {
-                CHROME_KEYS
-                    .get(i)
-                    .is_some_and(|k| this_has_chrome(self.studio, k))
-            })
-            .count();
+        let ed_custom = custom(ChromeGroup::Editor, self.studio);
         self.card(|this, count| {
             this.section_toggle_row(
                 ThemeStudioSection::UiEditor,
                 t!("settings-studio-ui-editor"),
-                format!("{ed_custom} / {}", ed_keys.len() + 7),
+                format!(
+                    "{ed_custom} / {}",
+                    ChromeGroup::Editor.indices().count() + 7
+                ),
             );
             *count += 1;
             if this
@@ -239,7 +227,7 @@ impl SectionBuilder<'_> {
                 .is_section_expanded(ThemeStudioSection::UiEditor)
             {
                 this.add_color_field(count, ThemeStudioField::PaletteSelection, "auto", true);
-                for idx in ed_keys {
+                for idx in ChromeGroup::Editor.indices() {
                     this.add_color_field(count, ThemeStudioField::Chrome(idx), "auto", true);
                 }
                 for field in [
@@ -864,11 +852,4 @@ impl SectionBuilder<'_> {
         });
         *self.y += avail + SETTINGS_GROUP_GAP;
     }
-}
-
-fn this_has_chrome(
-    studio: &crate::app::settings::theme_studio::ThemeStudioState,
-    key: &str,
-) -> bool {
-    studio.draft.chrome.contains_key(key)
 }

@@ -954,3 +954,53 @@ fn theme_builder_link_carries_the_active_theme_and_mode_only_in_the_fragment() {
         }
     }
 }
+
+#[test]
+fn v2_ui_size_follows_preview_and_yields_to_the_user_setting() {
+    let mut app = blank_app(false);
+    let initial = app.fonts;
+    let source = r##"
+schema_version = 2
+id = "test.ui-size"
+name = "UI size"
+version = "1.0.0"
+color_scheme = "light"
+[palette]
+frame = "#ECEEE9"
+card = "#FFFFFF"
+text = "#252725"
+text_muted = "#535950"
+accent = "#29614A"
+[typography.ui]
+size = 16
+[border]
+width = 2
+style = "bevel_sunken"
+[components.sidebar]
+border_width = 0
+"##;
+    let preview = plinth_theme::parse_manifest(source)
+        .and_then(plinth_theme::resolve_theme)
+        .unwrap();
+    app.adopt_theme_preview(Some(std::sync::Arc::new(preview)));
+    assert_eq!(
+        (app.fonts.ui, app.fonts.ui_small, app.fonts.initials),
+        (16.0, 15.0, 13.0)
+    );
+    assert_eq!(app.fonts.code, initial.code);
+    assert_eq!(app.fonts.terminal, initial.terminal);
+    assert_eq!(app.palette.card_border_width, 2.0);
+    assert_eq!(app.theme.active.layout.sidebar_border_width, Some(0.0));
+    assert_eq!(
+        app.palette.surface_border_style,
+        plinth_theme::BorderStyle::BevelSunken
+    );
+    app.config.ui_size = Some(12.5);
+    app.apply_font_sizes();
+    assert_eq!(app.fonts.ui, 12.5);
+    app.config.ui_size = None;
+    app.apply_font_sizes();
+    assert_eq!(app.fonts.ui, 16.0);
+    app.adopt_theme_preview(None);
+    assert_eq!(app.fonts, initial);
+}

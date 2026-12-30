@@ -5,7 +5,7 @@
 
 use plinth_render::{Color, Faux, Rect};
 use plinth_syntax::{LineState, Token, TokenKind};
-use plinth_theme::DocColors;
+use plinth_theme::{DocColors, SyntaxField};
 
 use crate::theme::Palette;
 
@@ -270,9 +270,11 @@ pub(super) fn build_overlay(out: &mut SourceOverlay, input: OverlayInput<'_>) {
             .unwrap_or_else(|| palette.accent.alpha(if palette.dark { 0.50 } else { 0.45 }))
     };
 
-    let heading_ov = palette.syntax_overrides.style(14);
-    let strong_ov = palette.syntax_overrides.style(16);
-    let link_ov = palette.syntax_overrides.style(17);
+    let heading_ov = palette
+        .syntax_overrides
+        .style(SyntaxField::Heading as usize);
+    let strong_ov = palette.syntax_overrides.style(SyntaxField::Strong as usize);
+    let link_ov = palette.syntax_overrides.style(SyntaxField::Link as usize);
 
     let mut is_quote_line = false;
     let mut completed_task_start: Option<usize> = None;
@@ -495,7 +497,9 @@ fn style_emphasis_token(
         );
         out.bg_spans.push((start + 2, end - 2, highlight_bg, 3.0));
     } else if matches!(mark, '*' | '_') && slice.len() > 2 && slice.ends_with(&[mark]) {
-        let emphasis_ov = palette.syntax_overrides.style(15);
+        let emphasis_ov = palette
+            .syntax_overrides
+            .style(SyntaxField::Emphasis as usize);
         fill_cells(&mut out.cells, start, start + 1, marker_style);
         fill_cells(&mut out.cells, end - 1, end, marker_style);
         fill_cells(
@@ -1027,10 +1031,10 @@ mod tests {
         let strong_color = Color::hex(0x7C2D12);
         let em_color = Color::hex(0x0F766E);
         let link_color = Color::hex(0x6D28D9);
-        variant.syntax_overrides.entries[14].color = Some(heading_color);
-        variant.syntax_overrides.entries[15].color = Some(em_color);
-        variant.syntax_overrides.entries[16].color = Some(strong_color);
-        variant.syntax_overrides.entries[17].color = Some(link_color);
+        variant.syntax_overrides.entries[SyntaxField::Heading as usize].color = Some(heading_color);
+        variant.syntax_overrides.entries[SyntaxField::Emphasis as usize].color = Some(em_color);
+        variant.syntax_overrides.entries[SyntaxField::Strong as usize].color = Some(strong_color);
+        variant.syntax_overrides.entries[SyntaxField::Link as usize].color = Some(link_color);
         let palette = Palette::resolve(variant.palette, &variant, &theme.layout);
 
         let colors = DocColors::default();
