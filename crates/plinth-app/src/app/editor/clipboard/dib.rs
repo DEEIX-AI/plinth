@@ -1,5 +1,5 @@
-//! Windows 截图有时只提供带透明通道的 32 位 BI_RGB 位图。arboard 把它改为
-//! BI_BITFIELDS 后，解码器可能跳过头后面的 12 字节，导致像素不足。
+//! Windows 截图有时只提供带透明通道的 32 位 `BI_RGB` 位图。arboard 把它改为
+//! `BI_BITFIELDS` 后，解码器可能跳过头后面的 12 字节，导致像素不足。
 
 use super::ClipImage;
 
@@ -47,7 +47,7 @@ fn screenshot(mut data: Vec<u8>) -> Option<ClipImage> {
             rows.next()?.swap_with_slice(rows.next_back()?);
         }
     }
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(ClipImage::Rgba {
