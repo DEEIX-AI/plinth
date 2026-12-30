@@ -20,6 +20,8 @@ Trace the action from its entry point to the code that handles it. Use the [sour
 
 ## Verify and deliver
 
+Reproduce the bug with an existing test when possible. Add a case only for a failure that existing tests miss. Leave one-off probes out of the patch. Preserve coverage for data loss, wrong targets, undo and timing-sensitive edits. For a purely visual change, inspect the result and describe what you checked.
+
 Reread the change in context. Update affected examples and tests. Keep exact values with their definitions. Use isolated data and locks. Check the bytes, recovery copy and message after a failed write. Run `cargo xtask test` and the [relevant checks](.github/CONTRIBUTING.md#test-the-behavior-you-changed). Report what ran and what remains unverified.
 
 Follow [Contributing](.github/CONTRIBUTING.md) or the [中文协作指南](docs/zh-CN/CONTRIBUTING.md). Branch from the latest `dev` and target it in PRs. Use `type/lowercase-topic` for branches and worktrees. Avoid `codex/`. Write Conventional Commit subjects in imperative English with printable ASCII.
