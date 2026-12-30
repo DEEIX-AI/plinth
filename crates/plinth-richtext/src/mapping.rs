@@ -1394,12 +1394,14 @@ pub fn fenced_lines(rope: &Rope, range: Range<usize>) -> Option<Fenced> {
     let close = text(last);
     let closed = last > first && close.len() >= count && close.bytes().all(|b| b == mark);
     let content = first + 1..if closed { last } else { last + 1 };
+    // 公式可以从开头的 $$ 之后直接开始，代码围栏后的语言名则不算正文。
+    let bare = count == open.len();
     Some(Fenced {
         first,
         last,
         closed,
-        bare: count == open.len(),
-        empty: content.clone().all(|line| text(line).is_empty()),
+        bare,
+        empty: (mark != b'$' || bare) && content.clone().all(|line| text(line).is_empty()),
         content,
     })
 }

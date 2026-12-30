@@ -645,6 +645,22 @@ fn at_caret(text: &str, check: impl Fn(&KeyContext<'_>)) {
 }
 
 #[test]
+fn backspace_keeps_math_on_the_opening_line() {
+    at_caret("$$α+1\n¦$$", |ctx| {
+        assert!(matches!(
+            ctx.delete(false, DeleteOptions::default()).plan,
+            Some(KeyPlan::Move(at)) if at == Selection::point("$$α+1".chars().count())
+        ));
+    });
+    at_caret("$$\n¦$$", |ctx| {
+        assert!(matches!(
+            ctx.delete(false, DeleteOptions::default()).plan,
+            Some(KeyPlan::Replace { insert, .. }) if insert.is_empty()
+        ));
+    });
+}
+
+#[test]
 fn key_decision_distinguishes_fence_boundaries_and_literal_content() {
     at_caret("```rust¦\ncode\n```", |ctx| {
         assert!(ctx.enter(false, None).is_none())
