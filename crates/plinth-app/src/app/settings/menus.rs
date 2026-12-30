@@ -4,8 +4,8 @@ use std::borrow::Cow;
 
 use super::*;
 use crate::layout::{
-    file_tree_sort_order_label, icon_style_label, layout_preset_label, tab_bar_mode_label,
-    tree_menu_style_label, update_channel_label,
+    file_tree_sort_order_label, layout_preset_label, tab_bar_mode_label, tree_menu_style_label,
+    update_channel_label,
 };
 
 impl App {
@@ -38,7 +38,7 @@ impl App {
             Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
                 *target == MenuTarget::Font(setting)
             }
-            Setting::FileIconThemes => *target == MenuTarget::FileIconThemes,
+            Setting::FileIcons => *target == MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => {
@@ -176,14 +176,9 @@ impl App {
                 .and_then(|labels| labels.get(self.segmented_index(setting)))
                 .map_or("", |label| label()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
-            Setting::IconStyle => icon_style_label(self.effective_icon_style()),
-            Setting::FileIconThemes => {
+            Setting::FileIcons => {
                 return Cow::Borrowed(self.file_icon_label(self.file_icon_choice()));
             }
-            Setting::FileIcons => match self.effective_file_icons() {
-                plinth_config::FileIcons::Plinth => t!("settings-file-icons-plinth"),
-                plinth_config::FileIcons::System => t!("settings-file-icons-system"),
-            },
             Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())

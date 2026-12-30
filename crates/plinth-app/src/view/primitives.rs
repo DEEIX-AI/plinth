@@ -216,36 +216,6 @@ pub(in crate::view) fn row_color(p: &Palette, state: RowState) -> Option<Color> 
     }
 }
 
-/// 按逻辑中心绘制。内置图形沿用既有笔画位置，位图起点对齐设备像素。
-fn draw_resolved_icon(frame: &mut Frame<'_>, (cx, cy): (f32, f32), icon: FileIcon, clip: Rect) {
-    match icon {
-        FileIcon::Bitmap(icon) => {
-            let scale = frame.scale();
-            let origin = |center: f32| ((center - 8.0) * scale).round() / scale;
-            let rect = Rect::new(origin(cx), origin(cy), 16.0, 16.0);
-            frame.pixels_scaled(rect, icon.width, icon.height, &icon.rgba, clip);
-        }
-        FileIcon::Folder { expanded, color } => {
-            icons::folder(
-                frame,
-                (cx - icons::FOLDER_WIDTH * 0.5, (cy - 6.0).round()),
-                expanded,
-                color,
-                clip,
-            );
-        }
-        FileIcon::Glyph(glyph, color) => {
-            icons::file(
-                frame,
-                (cx - icons::FILE_WIDTH * 0.5, cy - 7.5),
-                glyph,
-                color,
-                clip,
-            );
-        }
-    }
-}
-
 /// 文件树中的文件与目录共用图标列，折叠箭头的点击区域保持不变。
 pub(in crate::view) fn draw_tree_icon(
     frame: &mut Frame<'_>,
@@ -254,7 +224,10 @@ pub(in crate::view) fn draw_tree_icon(
     target: IconTarget<'_>,
     clip: Rect,
 ) {
-    draw_resolved_icon(
+    if !app.show_file_icons() {
+        return;
+    }
+    icons::draw_resolved_icon(
         frame,
         (x + icons::FOLDER_WIDTH * 0.5, cy),
         app.file_icons().resolve(target),
@@ -290,8 +263,11 @@ pub(in crate::view) fn draw_file_icon(
     file_name: &str,
     clip: Rect,
 ) -> f32 {
+    if !app.show_file_icons() {
+        return x;
+    }
     let icon = app.file_icons().resolve(IconTarget::File(file_name));
-    draw_resolved_icon(frame, (x + icons::FILE_WIDTH * 0.5, cy), icon, clip);
+    icons::draw_resolved_icon(frame, (x + icons::FILE_WIDTH * 0.5, cy), icon, clip);
     x + icons::FILE_WIDTH
 }
 

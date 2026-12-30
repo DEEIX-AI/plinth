@@ -689,10 +689,7 @@ fn settings_nav_reaches_last_section_and_toggles_tree_independently() {
             Setting::ExternalFileOpen,
         ),
         (crate::app::MenuTarget::NetworkProxy, Setting::NetworkProxy),
-        (
-            crate::app::MenuTarget::FileIconThemes,
-            Setting::FileIconThemes,
-        ),
+        (crate::app::MenuTarget::FileIconThemes, Setting::FileIcons),
     ] {
         app.open_context_menu(target, (120.0, 120.0));
         assert!(

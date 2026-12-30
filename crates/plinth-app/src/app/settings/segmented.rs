@@ -81,14 +81,6 @@ impl App {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
-            Setting::FileIcons => plinth_config::FileIcons::ALL
-                .iter()
-                .position(|&choice| choice == self.effective_file_icons())
-                .unwrap_or(0),
-            Setting::IconStyle => plinth_config::IconStyle::ALL
-                .iter()
-                .position(|&s| s == self.effective_icon_style())
-                .unwrap_or(0),
             Setting::FilesVisibility => plinth_config::FileTreeVisibility::ALL
                 .iter()
                 .position(|&mode| mode == self.config.files_visibility.unwrap_or_default())
@@ -296,12 +288,6 @@ impl App {
             Setting::TabBarMode => {
                 if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
                     self.set_tab_bar_mode(choice);
-                }
-            }
-            Setting::FileIcons => self.choose_file_icons(index),
-            Setting::IconStyle => {
-                if let Some(&choice) = plinth_config::IconStyle::ALL.get(index) {
-                    self.set_icon_style(choice);
                 }
             }
             Setting::FilesVisibility => {

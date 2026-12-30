@@ -90,6 +90,8 @@ plinth --help                          # 查看完整命令说明
 
 在 **设置 → 扩展** 中管理主题、文件图标和语言包。Plinth 0.1.3 读取[官方目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。0.1.4 预览新增写作模板。按 **F1** 可搜索模板命令，作者也可以把这些命令放在原生右侧栏。
 
+0.1.4 预览版的 **设置 → 外观 → 文件图标** 默认跟随主题。选「Plinth」可在切换主题时保留内置图标，选「无」可隐藏文件和文件夹图标。也可以选择已安装的图标包，macOS 还支持系统图标。主题作者可以在主题文件顶层用 `file_icon_theme = "example.notes:ink"` 指定已安装的图标包。找不到图标包时使用 Plinth 图标。
+
 [用户指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包与试装](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md) · [提交社区扩展](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
 
 ## 参与贡献

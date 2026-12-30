@@ -1091,7 +1091,6 @@ impl App {
             terminal: self.terminal_enabled(),
             theme_tools: self.theme_tools_enabled(),
             theme_colorways: self.colorway_strips(),
-            icon_packs: self.icon_pack_count() > 0,
             theme_rhythms: has_options(plinth_theme::ThemeOption::Rhythm),
             theme_groups,
             editable_theme: self.theme.preview.is_none()

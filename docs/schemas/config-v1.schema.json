@@ -1362,11 +1362,13 @@
           "type": "string"
         },
         "fileIcons": {
-          "default": "system",
-          "description": "Use Plinth or macOS system icons for files and folders. 在 macOS 上为文件和文件夹使用 Plinth 图标或系统图标。",
+          "default": "theme",
+          "description": "File and folder icons. System icons are available on macOS. 文件和文件夹图标，系统图标仅适用于 macOS。",
           "enum": [
+            "theme",
             "plinth",
-            "system"
+            "system",
+            "none"
           ],
           "type": "string"
         },
@@ -1396,7 +1398,7 @@
         },
         "iconStyle": {
           "default": "smart",
-          "description": "UI icon style: smart, regular, or filled. 界面图标风格：智能、纯线性、纯填充。",
+          "description": "Legacy UI icon style retained for older versions. 仅供旧版本读取的界面图标风格。",
           "enum": [
             "smart",
             "regular",

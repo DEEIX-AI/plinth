@@ -1051,7 +1051,12 @@ fn draw_file_row(
     }
 
     draw_file_icon(frame, app, (row.x + PANEL_LEFT, cy), text.name, clip);
-    let x = row.x + PANEL_TEXT;
+    let x = row.x
+        + if app.show_file_icons() {
+            PANEL_TEXT
+        } else {
+            PANEL_LEFT
+        };
 
     // 右端的匹配数绘制为与按钮同高的胶囊，右边缘与按钮对齐；
     // 文字的右边界按胶囊计算，悬停时保持不变。

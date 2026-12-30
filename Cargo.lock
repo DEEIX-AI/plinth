@@ -587,6 +587,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpui-icons"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d51f0c7bf121307a9761bd66107007fc58ffd8332cd782adc6ea844f892b99c"
+
+[[package]]
 name = "crc32fast"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2314,6 +2320,7 @@ dependencies = [
  "arboard",
  "base64ct",
  "block2 0.6.2",
+ "cpui-icons",
  "ctor",
  "ed25519-dalek",
  "getrandom 0.2.17",

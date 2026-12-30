@@ -376,13 +376,13 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "iconStyle",
                     Some(IconStyle::Smart.name()),
                     enum_names(&IconStyle::ALL, IconStyle::name),
-                    "UI icon style: smart, regular, or filled. 界面图标风格：智能、纯线性、纯填充。",
+                    "Legacy UI icon style retained for older versions. 仅供旧版本读取的界面图标风格。",
                 ),
                 e(
                     "fileIcons",
                     Some(FileIcons::default().name()),
                     enum_names(&FileIcons::ALL, FileIcons::name),
-                    "Use Plinth or macOS system icons for files and folders. 在 macOS 上为文件和文件夹使用 Plinth 图标或系统图标。",
+                    "File and folder icons. System icons are available on macOS. 文件和文件夹图标，系统图标仅适用于 macOS。",
                 ),
                 s(
                     "fileIconTheme",

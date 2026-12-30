@@ -1,6 +1,46 @@
 //! 文件和目录的图标：按扩展名区分的文件图标（有的画成字母）、目录、新建文件、文档。
 
+use std::rc::Rc;
+
+use plinth_preview::image::Pixels;
+
 use super::*;
+
+/// 视图仅处理绘制形式，不需要知道位图来自平台还是图标包。
+pub(crate) enum FileIcon {
+    Glyph(FileGlyph, Color),
+    Folder { expanded: bool, color: Color },
+    Bitmap(Rc<Pixels>),
+}
+
+/// 按逻辑中心绘制。内置图形沿用既有笔画位置，位图起点对齐设备像素。
+pub(crate) fn draw_resolved_icon(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    icon: FileIcon,
+    clip: Rect,
+) {
+    match icon {
+        FileIcon::Bitmap(icon) => {
+            let scale = frame.scale();
+            let origin = |center: f32| ((center - 8.0) * scale).round() / scale;
+            let rect = Rect::new(origin(cx), origin(cy), 16.0, 16.0);
+            frame.pixels_scaled(rect, icon.width, icon.height, &icon.rgba, clip);
+        }
+        FileIcon::Folder { expanded, color } => {
+            folder(
+                frame,
+                (cx - FOLDER_WIDTH * 0.5, (cy - 6.0).round()),
+                expanded,
+                color,
+                clip,
+            );
+        }
+        FileIcon::Glyph(glyph, color) => {
+            file(frame, (cx - FILE_WIDTH * 0.5, cy - 7.5), glyph, color, clip);
+        }
+    }
+}
 
 /// 文件图标纸面上的记号，表示文件的大类；具体语言靠颜色区分。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +71,7 @@ pub enum FileGlyph {
     Json,
     /// 配置（TOML、YAML、INI、.editorconfig、各种 rc）：一个齿轮，按格式配色。
     Config,
-    /// Markdown：带短横线的圆角文档。
+    /// Markdown：井号，呼应标题语法。
     Markdown,
     /// Docker（Dockerfile、compose、.dockerignore）：叠起来的集装箱。
     Docker,
@@ -105,18 +145,18 @@ impl FileGlyph {
     ];
 }
 
-/// 绘制目录图标，15×12 槽位（MingCute `folder` / `folder_open`）。
+/// 绘制目录图标，15×12 槽位。
 pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Color, clip: Rect) {
     let icon = if open {
         UiIcon::FolderOpen
     } else {
         UiIcon::Folder
     };
-    ui_semantic(
+    ui(
         frame,
         icon,
         (x + FOLDER_WIDTH / 2.0, y + 6.0),
-        15.5,
+        18.0,
         color,
         clip,
     );
@@ -126,13 +166,13 @@ pub fn cloud_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
     ui(frame, UiIcon::Cloud, center, 14.0, color, clip);
 }
 
-/// 绘制一组目录的图标（MingCute `folders`），左上角在 `(x, y)`。
+/// 绘制一组目录的图标，左上角在 `(x, y)`。
 pub fn folders(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
-    ui_semantic(
+    ui(
         frame,
         UiIcon::Folders,
         (x + FOLDER_WIDTH / 2.0, y + 6.0),
-        15.5,
+        18.0,
         color,
         clip,
     );
@@ -194,54 +234,43 @@ pub fn document(
     frame.stroke(&outline, STROKE, color, clip);
 }
 
-/// 绘制文件图标，占 12×15 的位置：主流类型采用 `MingCute` 矢量图标，代码语言缩写
+/// 绘制文件图标，占 12×15 的位置：主流类型采用 CPUI 图标，代码语言缩写
 /// （`FileGlyph::Letters`）保留高辨识度线条字形。
 pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: Color, clip: Rect) {
     // 记号居中在 12×15 这块位置里。
     let (cx, cy) = (x + FILE_WIDTH / 2.0, y + 7.5);
-    match glyph {
+    use cpui_icons::IconName;
+    let (icon, side) = match glyph {
         FileGlyph::Letters(text) => {
             frame.stroke(monogram(text, (cx, cy)).as_slice(), STROKE, color, clip);
+            return;
         }
-        FileGlyph::Text | FileGlyph::Plain => {
-            ui(frame, UiIcon::FileText, (cx, cy), 14.5, color, clip);
-        }
-        FileGlyph::Markdown => {
-            ui(frame, UiIcon::Markdown, (cx, cy), 14.5, color, clip);
-        }
-        _ => {
-            let icon = match glyph {
-                FileGlyph::Code => UiIcon::FileCode,
-                FileGlyph::Data => UiIcon::Brackets,
-                FileGlyph::Shell => UiIcon::Terminal,
-                FileGlyph::Image => UiIcon::Image,
-                FileGlyph::Archive => UiIcon::FileZip,
-                FileGlyph::Audio => UiIcon::FileMusic,
-                FileGlyph::Video => UiIcon::FileVideo,
-                FileGlyph::Font => UiIcon::Font,
-                FileGlyph::Binary => UiIcon::Binary,
-                FileGlyph::Lock => UiIcon::Lock,
-                FileGlyph::Json => UiIcon::Braces,
-                FileGlyph::Config => UiIcon::FileSliders,
-                FileGlyph::Docker => UiIcon::Box,
-                FileGlyph::Git => UiIcon::GitBranch,
-                FileGlyph::License => UiIcon::Certificate,
-                FileGlyph::Info => UiIcon::Info,
-                FileGlyph::Key => UiIcon::Key,
-                FileGlyph::Package => UiIcon::Package,
-                FileGlyph::Table => UiIcon::FileSpreadsheet,
-                FileGlyph::Database => UiIcon::Database,
-                FileGlyph::Java => UiIcon::Teacup,
-                FileGlyph::Text
-                | FileGlyph::Markdown
-                | FileGlyph::Plain
-                | FileGlyph::Letters(_) => {
-                    unreachable!()
-                }
-            };
-            ui(frame, icon, (cx, cy), 14.0, color, clip);
-        }
-    }
+        FileGlyph::Code => (IconName::AngleBrackets, 14.5),
+        FileGlyph::Text => (IconName::FileText, 16.0),
+        FileGlyph::Plain => (IconName::File, 16.0),
+        FileGlyph::Markdown => (IconName::Hash, 15.0),
+        FileGlyph::Data => (IconName::KeyValue, 14.5),
+        FileGlyph::Shell => (IconName::Prompt, 14.5),
+        FileGlyph::Image => (IconName::Image, 14.5),
+        FileGlyph::Archive => (IconName::Zipper, 14.5),
+        FileGlyph::Audio => (IconName::MusicNote, 14.5),
+        FileGlyph::Video => (IconName::PlaySquare, 14.5),
+        FileGlyph::Font => (IconName::Font, 14.5),
+        FileGlyph::Binary => (IconName::FileBinary, 16.0),
+        FileGlyph::Lock => (IconName::Lock, 14.0),
+        FileGlyph::Json => (IconName::Braces, 14.5),
+        FileGlyph::Config => (IconName::Gear, 15.0),
+        FileGlyph::Docker => (IconName::Containers, 14.5),
+        FileGlyph::Git => (IconName::GitBranch, 14.0),
+        FileGlyph::License => (IconName::Award, 14.5),
+        FileGlyph::Info => (IconName::InfoLetter, 14.5),
+        FileGlyph::Key => (IconName::Key, 14.5),
+        FileGlyph::Package => (IconName::Cube, 14.5),
+        FileGlyph::Table => (IconName::Table, 14.5),
+        FileGlyph::Database => (IconName::Database, 14.5),
+        FileGlyph::Java => (IconName::Coffee, 14.5),
+    };
+    native::draw(frame, icon, (cx, cy), side, color, clip);
 }
 
 /// 用线条画的编程语言缩写（`FileGlyph::Letters`），整体居中在 `(cx, cy)`。

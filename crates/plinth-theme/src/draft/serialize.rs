@@ -46,6 +46,9 @@ impl ThemeDraft {
         let _ = writeln!(out, "id = {}", toml_string(&self.id));
         let _ = writeln!(out, "name = {}", toml_string(&self.name));
         let _ = writeln!(out, "version = {}", toml_string(&self.version));
+        if let Some(key) = &self.file_icon_theme {
+            let _ = writeln!(out, "file_icon_theme = {}", toml_string(key));
+        }
         if let Some(author) = self.author.as_deref().filter(|s| !s.trim().is_empty()) {
             let _ = writeln!(out, "author = {}", toml_string(author));
         }

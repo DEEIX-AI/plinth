@@ -97,9 +97,9 @@ pub struct Config {
     pub ui_tab_bar_mode: Option<TabBarMode>,
     /// 标签页样式。未指定时使用主题样式。
     pub ui_tab_style: Option<TabStyle>,
-    /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
+    /// 保留旧版界面图标风格，供旧版本回读。
     pub ui_icon_style: Option<IconStyle>,
-    /// 文件与文件夹图标来源，桌面端默认跟随系统，无法获取时使用内置图标。
+    /// 文件与文件夹图标来源，默认跟随主题，找不到图标包时使用内置图标。
     pub ui_file_icons: Option<FileIcons>,
     /// 用户选择的文件图标包，格式为“插件 ID:主题 ID”。
     pub ui_file_icon_theme: Option<String>,

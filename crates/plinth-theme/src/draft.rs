@@ -226,6 +226,8 @@ pub struct ThemeDraft {
     pub version: String,
     /// 作者名称。
     pub author: Option<String>,
+    /// 已安装文件图标包的稳定标识，仅在跟随主题时使用。
+    pub file_icon_theme: Option<String>,
     /// 主题描述。
     pub description: Option<String>,
     /// 是否为深色变体。
@@ -545,6 +547,7 @@ impl ThemeDraft {
             name: editable_name,
             version: theme.meta.version.clone(),
             author: theme.meta.author.clone(),
+            file_icon_theme: theme.meta.file_icon_theme.clone(),
             description: theme.meta.description.clone(),
             dark: actual_dark,
             layout: theme.layout,
@@ -889,6 +892,7 @@ impl ThemeDraft {
             name: m.name,
             version: m.version,
             author: m.author,
+            file_icon_theme: m.file_icon_theme,
             description: m.description,
             dark: actual_dark,
             layout: Default::default(),

@@ -90,6 +90,8 @@ plinth --help                          # Full command reference
 
 Open **Settings → Extensions** to manage themes, file icons and language packs. Plinth 0.1.3 uses the [official catalog](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json). The 0.1.4 preview adds writing templates and an optional native right sidebar panel. A template can be invoked from **F1** even if its author provides no panel.
 
+In the 0.1.4 preview, **Settings → Appearance → File Icons** follows the theme by default. Choose **Plinth** to keep the built-in icons when switching themes, **None** to hide file and folder icons, or an installed icon pack. macOS also offers system icons. Theme authors can set `file_icon_theme = "example.notes:ink"` at the top of the theme file to recommend an installed pack. Missing packs fall back to Plinth.
+
 [User guide](https://docs.plinthwrite.com/docs/customization/extensions) · [Build and test a package](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md) · [Submit a community listing](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
 
 ## Contributing

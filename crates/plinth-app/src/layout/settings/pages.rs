@@ -40,7 +40,6 @@ pub struct Modules {
     pub theme_groups: [Option<bool>; 8],
     pub editable_theme: bool,
     pub sidebar_vibrancy: bool,
-    pub icon_packs: bool,
     pub extensions: bool,
     pub updates: bool,
     pub update_channels: bool,
@@ -183,15 +182,6 @@ impl SettingsPage {
         }
         if matches!(self, Self::Appearance | Self::Interface) {
             for section in &mut sections {
-                if modules.icon_packs || (modules.extensions && desktop::IS_DESKTOP) {
-                    if let Some(setting) =
-                        section.items.iter_mut().find(|s| **s == Setting::FileIcons)
-                    {
-                        *setting = Setting::FileIconThemes;
-                    } else if desktop::IS_DESKTOP && section.items.contains(&Setting::IconStyle) {
-                        section.items.push(Setting::FileIconThemes);
-                    }
-                }
                 section.items.retain(|setting| match setting {
                     Setting::ThemeStudio => modules.theme_tools,
                     Setting::HeadingFont => false,
@@ -375,10 +365,10 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
         Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
         Setting::ThemeStudio,
     ];
-    let mut icons = vec![Setting::IconStyle];
-    desktop::extend_appearance_theme_and_icons(macos, &mut theme, &mut icons);
+    desktop::extend_appearance_theme(macos, &mut theme);
     vec![
         group(t!("settings-section-theme"), theme),
+        group(t!("settings-section-icons"), vec![Setting::FileIcons]),
         group(
             t!("settings-body-font"),
             vec![
@@ -414,7 +404,6 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
                 Setting::QuickFont(QuickFont::UiCjk),
             ],
         ),
-        group(t!("settings-section-icons"), icons),
     ]
 }
 
@@ -985,22 +974,27 @@ mod tests {
     }
 
     #[test]
-    fn file_icons_setting_is_only_shown_on_macos() {
-        let macos_items: Vec<Setting> = SettingsPage::Appearance
-            .sections_for_platform(true)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        let other_items: Vec<Setting> = SettingsPage::Appearance
-            .sections_for_platform(false)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        assert_eq!(
-            macos_items.contains(&Setting::FileIcons),
-            desktop::IS_DESKTOP
-        );
-        assert!(!other_items.contains(&Setting::FileIcons));
+    fn workspace_surfaces_and_file_icons_have_separate_settings_pages() {
+        for macos in [false, true] {
+            let items = |page: SettingsPage| {
+                page.sections_for_platform(macos)
+                    .into_iter()
+                    .flat_map(|section| section.items)
+                    .collect::<Vec<_>>()
+            };
+            let appearance = items(SettingsPage::Appearance);
+            let layout = items(SettingsPage::Interface);
+            assert!(appearance.contains(&Setting::FileIcons));
+            assert!(!layout.contains(&Setting::FileIcons));
+            for setting in [
+                Setting::SidebarSurface,
+                Setting::EditorSurface,
+                Setting::TabStyle,
+            ] {
+                assert!(layout.contains(&setting));
+                assert!(!appearance.contains(&setting));
+            }
+        }
     }
 
     #[test]
@@ -1013,7 +1007,6 @@ mod tests {
             theme_groups: [None; 8],
             editable_theme: false,
             sidebar_vibrancy: false,
-            icon_packs: false,
             extensions: false,
             updates: true,
             update_channels: false,
@@ -1100,18 +1093,13 @@ mod desktop {
         Some(group(t!("settings-section-os"), os))
     }
 
-    pub(super) fn extend_appearance_theme_and_icons(
-        macos: bool,
-        theme: &mut Vec<Setting>,
-        icons: &mut Vec<Setting>,
-    ) {
+    pub(super) fn extend_appearance_theme(macos: bool, theme: &mut Vec<Setting>) {
         if macos {
             theme.extend([
                 Setting::SidebarVibrancy,
                 Setting::SidebarTransparency,
                 Setting::NativeMenus,
             ]);
-            icons.push(Setting::FileIcons);
         }
         theme.push(Setting::Desktop(DesktopSetting::ThemeFiles));
     }
@@ -1296,12 +1284,7 @@ mod desktop {
         None
     }
 
-    pub(super) fn extend_appearance_theme_and_icons(
-        _macos: bool,
-        _theme: &mut Vec<Setting>,
-        _icons: &mut Vec<Setting>,
-    ) {
-    }
+    pub(super) fn extend_appearance_theme(_macos: bool, _theme: &mut Vec<Setting>) {}
 
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
 

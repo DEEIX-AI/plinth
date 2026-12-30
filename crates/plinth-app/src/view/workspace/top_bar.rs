@@ -444,7 +444,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
         *counts.entry(display).or_default() += 1;
     }
 
-    let compact = app.writing_workspace();
+    let compact = app.writing_workspace() || !app.show_file_icons();
     names
         .iter()
         .enumerate()
@@ -857,7 +857,11 @@ fn draw_closing_tab_ghosts(
                 }
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-            let text_x = draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0;
+            let text_x = if app.writing_workspace() || !app.show_file_icons() {
+                tab.x + 12.0
+            } else {
+                draw_file_icon(frame, app, icon, &ghost.icon, clip) + 7.0
+            };
             let color = strip.colors.resolve(ghost.active, false).foreground;
             ui_text(frame, app, text_x, tab, &ghost.name, color, clip);
         });
@@ -1246,9 +1250,8 @@ fn draw_tab(
     }
 
     // 图标按 `tab_icon_name` 取；主页标签与写作工作区中的普通文档标签省略前置图标。
-    let icon_name = tab_icon_name(doc);
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
-    let cx = if app.writing_workspace() {
+    let cx = if app.writing_workspace() || !app.show_file_icons() {
         tab.x + 12.0
     } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
         icons::with_emphasized(active, || {
@@ -1266,7 +1269,7 @@ fn draw_tab(
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         icons::with_emphasized(active, || {
-            draw_file_icon(frame, app, icon, &icon_name, view) + 7.0
+            draw_file_icon(frame, app, icon, &tab_icon_name(doc), view) + 7.0
         })
     };
     let deleted = doc.is_deleted_on_disk();

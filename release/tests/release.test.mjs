@@ -761,7 +761,8 @@ test("repository license is ASCII GPLv3 and NOTICE preserves third-party texts",
   for (const file of ["Cargo.toml", "release/linux/arch/PKGBUILD", "release/linux/rpm/plinth.spec"]) {
     assert.match(readFileSync(join(root, file), "utf8"), /GPL-3.0-or-later/, file);
   }
-  assert.match(notice, /MingCute Icons/);
+  assert.match(notice, /cpui-icons/);
+  assert.match(notice, /Chenyme and DEEIX AI/);
   assert.match(notice, /MIT License/);
   assert.match(notice, /Apache License\s+Version 2\.0, January 2004/);
 });

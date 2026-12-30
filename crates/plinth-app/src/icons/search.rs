@@ -2,27 +2,27 @@
 
 use super::*;
 
-/// 绘制快速打开面板中的放大镜图标（MingCute `search`）。
+/// 绘制快速打开面板中的放大镜图标。
 pub fn magnifier(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Search, center, 15.0, color, clip);
 }
 
-/// 绘制「清除搜索结果」图标（MingCute `list_x`）。
+/// 绘制「清除搜索结果」图标。
 pub fn clear_results(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ListX, center, 14.0, color, clip);
 }
 
-/// 绘制「过滤」图标（MingCute `filter_2`）。
+/// 绘制「过滤」图标。
 pub fn filter(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Funnel, center, 13.5, color, clip);
 }
 
-/// 绘制「被忽略的文件」图标（MingCute `file_forbid`）。
+/// 绘制「被忽略的文件」图标。
 pub fn ignored_files(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::FileX, center, 13.5, color, clip);
 }
 
-/// 绘制「全部展开」图标（MingCute `chevrons_up_down`）。
+/// 绘制「全部展开」图标。
 pub fn expand_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::ChevronsUpDown, center, 14.0, color, clip);
 }

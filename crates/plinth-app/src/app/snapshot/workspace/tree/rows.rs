@@ -12,15 +12,20 @@ fn system_file_icons_align_with_rename_and_keep_disclosure_targets() {
     std::fs::write(&note, "# 周报\n").unwrap();
     let mut app = app_with(&note, false);
     app.panels.sidebar.legacy_chrome = false;
-    app.config.ui_file_icons = Some(FileIcons::Plinth);
+    app.config.ui_file_icons = Some(FileIcons::Hidden);
     app.relayout();
-    paint(&mut app);
+    shoot(&mut app, "workspace-file-icons-none");
     assert!(app.notebook_sidebar());
     let before = app.tree_columns(app.layout.tree.x, 0);
+    assert!(before.icon_x.is_none());
     app.config.ui_file_icons = None;
-    assert_eq!(app.effective_file_icons(), FileIcons::System);
+    shoot(&mut app, "workspace-file-icons-plinth");
+    let defaults = app.tree_columns(app.layout.tree.x, 0);
+    assert!(defaults.icon_x.is_some());
+    app.config.ui_file_icons = Some(FileIcons::System);
     shoot(&mut app, "workspace-file-icons");
     let icons = app.tree_columns(app.layout.tree.x, 0);
+    assert_eq!(defaults.label_x, icons.label_x);
     let x = icons.icon_x.unwrap();
     assert_eq!(icons.disclosure_x, before.disclosure_x);
     assert!(icons.hits_disclosure(icons.disclosure_x));
@@ -39,7 +44,7 @@ fn system_file_icons_align_with_rename_and_keep_disclosure_targets() {
     app.config.ui_file_icons = Some(FileIcons::Plinth);
     assert_eq!(
         app.tree_columns(app.layout.tree.x, 0).label_x,
-        before.label_x
+        defaults.label_x
     );
 }
 

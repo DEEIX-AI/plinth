@@ -92,37 +92,61 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     let layout = settings.settings_layout();
     assert!(Setting::found("文件图标", settings.settings_modules()).contains(&item));
     assert_eq!(settings.config.ui_file_icons, None);
-    assert_eq!(settings.effective_file_icons(), FileIcons::System);
-    assert_eq!(settings.segmented_index(item), 1);
+    assert_eq!(settings.file_icon_choice(), 0);
     let style = settings.config.ui_icon_style;
     settings.settings.scroll =
         (layout.row(item).unwrap().row.y - layout.body.y - 80.0).clamp(0.0, layout.max_scroll());
-    paint_once(settings);
-    for (index, choice) in [(0, FileIcons::Plinth), (1, FileIcons::System)] {
+    for choice in [
+        FileIcons::Plinth,
+        FileIcons::System,
+        FileIcons::Hidden,
+        FileIcons::Theme,
+    ] {
         let settings = plinth.app(key);
-        click_part(settings, SettingsPart::Segment(item, index));
-        assert_eq!(settings.effective_file_icons(), choice);
-        assert_eq!(settings.config.ui_icon_style, style);
+        paint_once(settings);
+        click_part(settings, SettingsPart::Action(item));
+        let index = FileIcons::ALL.iter().position(|&v| v == choice).unwrap();
+        let action = MenuCommand::FileIconTheme(index);
+        assert!(menu_commands(settings).contains(&(action, true)));
         if choice == FileIcons::System {
             shoot(settings, "settings-file-icons");
         }
+        settings.run_menu_command(action);
+        assert_eq!(settings.file_icon_choice(), index);
+        assert_eq!(settings.config.ui_icon_style, style);
         plinth.settle_for_test();
-        assert_eq!(plinth.app(main).effective_file_icons(), choice);
+        assert_eq!(
+            plinth.app(main).show_tree_icons(),
+            choice != FileIcons::Hidden
+        );
         assert_eq!(Config::load_from(&path).0.ui_file_icons, Some(choice));
     }
 }
 
-#[cfg(not(target_os = "macos"))]
 #[test]
-fn settings_file_icons_are_hidden_and_ignored_outside_macos() {
+fn only_theme_choice_inherits_tree_icon_visibility() {
     use plinth_config::FileIcons;
-    let mut settings = blank_app(false);
-    settings.settings_show_page(SettingsPage::Interface);
-    settings.measure_fonts();
-    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
-    assert!(settings.settings_layout().row(Setting::FileIcons).is_none());
-    settings.config.ui_file_icons = Some(FileIcons::System);
-    assert_eq!(settings.effective_file_icons(), FileIcons::Plinth);
+    let mut app = blank_app(false);
+    app.settings_show_page(SettingsPage::Appearance);
+    app.measure_fonts();
+    assert!(app.settings_layout().row(Setting::FileIcons).is_some());
+    assert_eq!(
+        crate::app::file_icons::BUILTIN_FILE_ICONS.contains(&FileIcons::System),
+        cfg!(target_os = "macos")
+    );
+    assert!(app.show_tree_icons());
+    std::sync::Arc::make_mut(&mut app.theme.active)
+        .layout
+        .tree_icons = Some(false);
+    assert!(!app.show_tree_icons());
+    app.config.ui_file_icons = Some(FileIcons::Plinth);
+    assert!(app.show_tree_icons());
+    app.config.ui_file_icons = Some(FileIcons::Hidden);
+    std::sync::Arc::make_mut(&mut app.theme.active)
+        .layout
+        .tree_icons = Some(true);
+    assert!(!app.show_tree_icons());
+    assert!(!app.show_file_icons());
 }
 
 #[cfg(target_os = "macos")]
@@ -357,9 +381,11 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
 #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
 #[test]
 fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
-    use crate::app::file_icons::{FileIcon, IconTarget};
+    use crate::app::file_icons::IconTarget;
+    use crate::icons::FileIcon;
     let (mut plinth, _, key, path) = interface_windows("plugin-file-icons");
     let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
     let root = path.parent().unwrap().join("test-packages");
     let pack = root.join("acme.example");
     std::fs::create_dir_all(&pack).unwrap();
@@ -389,11 +415,25 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
             .iter()
             .any(|e| e.id == "bad" && !e.is_valid())
     );
-    let item = Setting::FileIconThemes;
+    let item = Setting::FileIcons;
     settings.settings.snapshots.invalidate_motion();
     assert!(settings.settings_layout().row(item).is_some());
     settings.settings_scroll_setting_into_view(item);
     paint_once(settings);
+    let note = IconTarget::File("dir/README.md");
+    std::sync::Arc::make_mut(&mut settings.theme.active)
+        .meta
+        .file_icon_theme = Some("acme.example:ink".into());
+    assert_eq!(settings.file_icon_choice(), 0);
+    assert!(matches!(
+        settings.file_icons().resolve(note),
+        FileIcon::Bitmap(_)
+    ));
+    settings.choose_file_icons(1);
+    assert!(matches!(
+        settings.file_icons().resolve(note),
+        FileIcon::Glyph(..)
+    ));
     settings.settings_open_menu(item);
     let index = crate::app::file_icons::BUILTIN_FILE_ICONS.len();
     assert!(menu_commands(settings).contains(&(MenuCommand::FileIconTheme(index), true)));
@@ -403,7 +443,6 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
         Config::load_from(&path).0.ui_file_icon_theme.as_deref(),
         Some("acme.example:ink")
     );
-    let note = IconTarget::File("dir/README.md");
     assert!(matches!(
         settings.file_icons().resolve(note),
         FileIcon::Bitmap(_)

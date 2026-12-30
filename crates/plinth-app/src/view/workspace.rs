@@ -93,7 +93,7 @@ pub(in crate::view) fn draw_recent_workspace_row(
         BUTTON_SMALL,
         BUTTON_SMALL,
     );
-    let text_x = row.x + 36.0;
+    let text_x = row.x + if app.show_file_icons() { 36.0 } else { 12.0 };
     let right = close.x - 6.0;
     let label = Rect::new(text_x, row.y, (right - text_x).max(0.0), row.h);
     draw_location_label(app, frame, label, &item.name, item.path.parent(), clip);

@@ -135,7 +135,8 @@ impl App {
                 };
                 self.config.ui_file_icons = Some(plinth_config::FileIcons::Plinth);
                 self.config.ui_file_icon_theme = Some(key);
-                self.settings.snapshots.invalidate_motion();
+                self.settings.snapshots.invalidate_all();
+                self.relayout();
                 self.save_config();
                 self.flash_done(t!("plugin-icons-applied", name = label));
                 self.request_redraw();

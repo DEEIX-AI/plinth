@@ -145,7 +145,7 @@ impl MenuAnchorIcon {
         }
     }
 
-    /// Matching bundled SVG UI icon for non-macOS menu renderers and unit tests.
+    /// Matching UI icon for non-macOS menu renderers and unit tests.
     pub(crate) const fn icon(self) -> crate::icons::UiIcon {
         use crate::icons::UiIcon;
         match self {

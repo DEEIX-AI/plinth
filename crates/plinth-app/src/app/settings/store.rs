@@ -289,14 +289,6 @@ impl App {
         self.request_redraw();
     }
 
-    pub(in crate::app) fn set_icon_style(&mut self, choice: plinth_config::IconStyle) {
-        self.config.ui_icon_style = Some(choice);
-        crate::icons::set_style(choice);
-        self.settings.snapshots.invalidate_all();
-        self.save_config();
-        self.request_redraw();
-    }
-
     pub(in crate::app) fn set_tree_menu_style(&mut self, choice: plinth_config::TreeMenuStyle) {
         self.config.ui_tree_menu_style = Some(choice);
         self.save_config();

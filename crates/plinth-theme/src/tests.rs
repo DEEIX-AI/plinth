@@ -16,6 +16,19 @@ accent = "#29614a"
 "##;
 
 #[test]
+fn file_icon_recommendation_survives_theme_editing() {
+    let source = format!("file_icon_theme = \"example.notes:ink\"\n{MINIMAL}");
+    let theme = resolve_theme(parse_manifest(&source).unwrap()).unwrap();
+    let draft = ThemeDraft::from_theme(&theme, false);
+    let saved = ThemeDraft::from_toml(&draft.to_toml(), false).unwrap();
+    assert_eq!(saved.file_icon_theme.as_deref(), Some("example.notes:ink"));
+    for invalid in ["ink", "icons:/file", "icons:one:two", "icons:"] {
+        let bad = source.replace("example.notes:ink", invalid);
+        assert!(resolve_theme(parse_manifest(&bad).unwrap()).is_err());
+    }
+}
+
+#[test]
 fn rejects_unknown_fields_tokens_and_variant_geometry() {
     for (suffix, field) in [
         ("\n[chrome]\nunknown = \"#123456\"", "chrome.unknown"),

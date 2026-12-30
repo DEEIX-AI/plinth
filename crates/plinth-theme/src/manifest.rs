@@ -69,6 +69,8 @@ pub struct Manifest {
     pub(crate) name: String,
     pub(crate) version: String,
     pub(crate) author: Option<String>,
+    /// 已安装文件图标包的稳定标识，仅在跟随主题时使用。
+    pub(crate) file_icon_theme: Option<String>,
     pub(crate) description: Option<String>,
     pub(crate) color_scheme: Scheme,
     #[serde(default)]
@@ -498,6 +500,18 @@ pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
         return Err(invalid("id", "expected a lowercase namespaced ID"));
     }
     validate_text(&m.name, "name", MAX_NAME_CHARS, true)?;
+    if let Some(key) = &m.file_icon_theme {
+        let valid = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b);
+        if !key.split_once(':').is_some_and(|(plugin, pack)| {
+            !plugin.is_empty()
+                && !plugin.ends_with('.')
+                && plugin.bytes().all(|b| valid(b) || b == b'.')
+                && !pack.is_empty()
+                && pack.bytes().all(valid)
+        }) {
+            return Err(invalid("file_icon_theme", "expected plugin-id:icon-id"));
+        }
+    }
     if let Some(author) = &m.author {
         validate_text(author, "author", MAX_AUTHOR_CHARS, false)?;
     }
@@ -755,6 +769,7 @@ pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
                 name: m.name,
                 version: m.version,
                 author: m.author,
+                file_icon_theme: m.file_icon_theme,
                 description: m.description,
                 scheme: m.color_scheme,
             },

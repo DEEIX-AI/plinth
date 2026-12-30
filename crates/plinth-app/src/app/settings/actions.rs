@@ -290,7 +290,7 @@ impl App {
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,
             Setting::WordCountUnit => MenuTarget::WordCountUnit,
-            Setting::FileIconThemes => MenuTarget::FileIconThemes,
+            Setting::FileIcons => MenuTarget::FileIconThemes,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => self.default_file_location_menu(),

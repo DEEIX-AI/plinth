@@ -27,6 +27,8 @@ pub struct ThemeMeta {
     pub version: String,
     /// 作者名。
     pub author: Option<String>,
+    /// 已安装文件图标包的稳定标识，仅在跟随主题时使用。
+    pub file_icon_theme: Option<String>,
     /// 主题简介。
     pub description: Option<String>,
     /// 支持的系统外观。
@@ -1134,6 +1136,7 @@ impl Default for Theme {
                 name: "Default".to_owned(),
                 version: "1.0.0".to_owned(),
                 author: Some("Plinth".to_owned()),
+                file_icon_theme: None,
                 description: None,
                 scheme: Scheme::Auto,
             },

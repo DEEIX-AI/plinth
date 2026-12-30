@@ -388,20 +388,6 @@ impl App {
         }
     }
 
-    /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。
-    pub(crate) fn effective_file_icons(&self) -> plinth_config::FileIcons {
-        if cfg!(target_os = "macos") {
-            self.config.ui_file_icons.unwrap_or_default()
-        } else {
-            plinth_config::FileIcons::Plinth
-        }
-    }
-
-    /// 界面图标风格（智能 / 线性 / 填充），默认智能。
-    pub(crate) fn effective_icon_style(&self) -> plinth_config::IconStyle {
-        self.config.ui_icon_style.unwrap_or_default()
-    }
-
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
     ///
     /// 写作工作区收起侧栏且仅余单个未固定文档时，即使设为「始终显示」也收敛为单行极简顶栏。
