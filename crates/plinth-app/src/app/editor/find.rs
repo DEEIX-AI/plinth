@@ -30,7 +30,7 @@ impl App {
         let mut start = None;
         self.finish_name_input();
 
-        if let Some(seed) = self.search_seed() {
+        if let Some(seed) = self.search_seed(self.bars.search.status().options.regex) {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
@@ -57,12 +57,22 @@ impl App {
         self.reset_blink();
     }
 
+    /// 仅转义自动预填的文字，手动输入和历史记录沿用原有查询语法。
+    pub(in crate::app) fn search_seed(&self, regex: bool) -> Option<String> {
+        let text = self.search_seed_text()?;
+        Some(if regex {
+            plinth_editor::TextSearch::escape_literal(&text)
+        } else {
+            text
+        })
+    }
+
     /// 返回打开查找时预填的内容：选区的文字，没有选区时取光标所在的词；不适合预填时返回 `None`。
     ///
     /// 选区只在单行、少于 200 个字符时采用；没有选区时，词必须只由字母、数字和下划线组成。
     /// 范围达到 1024 个字符及以上时直接放弃。两个上限取自调参：更长的文字不适合显示在
     /// 单行输入框中，通常也不是要查找的内容。
-    pub(in crate::app) fn search_seed(&self) -> Option<String> {
+    fn search_seed_text(&self) -> Option<String> {
         if self.markdown_focused() {
             let text = self.markdown_selected_text()?;
             return (text.chars().count() < 200 && !text.contains('\n')).then_some(text);
@@ -145,7 +155,7 @@ impl App {
             return;
         }
         if !self.bars.search.has_query()
-            && let Some(seed) = self.search_seed()
+            && let Some(seed) = self.search_seed(self.bars.search.status().options.regex)
         {
             self.bars.find.input.set_text(&seed);
             self.bars.search.set_query(seed);

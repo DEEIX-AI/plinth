@@ -602,7 +602,7 @@ impl App {
     /// 有合适的选区（没有选区时为光标所在的词）时，用它作为查找内容。`replace` 为 `true` 时
     /// 同时展开替换行；此时如果已有查找内容，焦点放进替换输入框。没有打开目录时在状态栏提示。
     pub(in crate::app) fn open_global_search(&mut self, replace: bool) {
-        let seed = self.search_seed();
+        let seed = self.search_seed(self.panels.global.regex);
         self.focus_global_search(replace, seed);
     }
 
