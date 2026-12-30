@@ -15,6 +15,17 @@ mod identity;
 mod locate;
 mod pathspec;
 
+#[track_caller]
+fn run_git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}");
+}
+
 fn root() -> PathBuf {
     PathBuf::from("/repo")
 }
@@ -176,22 +187,11 @@ fn reading_scopes_one_by_one_finds_the_same_risks() {
     };
     let dir = crate::test_util::scratch("trust-scopes");
     let root = plinth_config::files::canonicalize(&dir).unwrap();
-    let sh = |args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
-    };
     init_repo(&root);
-    sh(&["config", "core.fsmonitor", "sh -c true"]);
-    sh(&["config", "core.hooksPath", "tools/hooks"]);
+    run_git(&root, &["config", "core.fsmonitor", "sh -c true"]);
+    run_git(&root, &["config", "core.hooksPath", "tools/hooks"]);
     std::fs::write(root.join(".git/extra"), "[filter \"x\"]\n\tclean = cat\n").unwrap();
-    sh(&["config", "include.path", "extra"]);
+    run_git(&root, &["config", "include.path", "extra"]);
 
     let mut command = git.at(&root);
     command.args(["config", "--list", "--show-scope", "-z"]);
@@ -313,32 +313,24 @@ fn untrusted_repository_commands_do_not_run() {
     };
     let dir = crate::test_util::scratch("trust");
     let root = plinth_config::files::canonicalize(&dir).unwrap();
-    let sh = |args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
-    };
     init_repo(&root);
     set_identity(&root, "t", "t@t");
     std::fs::write(root.join(".gitattributes"), "*.t filter=x\n").unwrap();
     std::fs::write(root.join("a.t"), "hi\n").unwrap();
-    sh(&["add", "."]);
-    sh(&["commit", "-q", "-m", "a"]);
+    run_git(&root, &["add", "."]);
+    run_git(&root, &["commit", "-q", "-m", "a"]);
     let marker = root.join("ran");
     let touch = format!("touch '{}'; cat", marker.display());
-    sh(&["config", "filter.x.smudge", &touch]);
-    sh(&["config", "filter.x.clean", &touch]);
-    sh(&[
-        "config",
-        "core.fsmonitor",
-        &format!("touch '{}'; false", marker.display()),
-    ]);
+    run_git(&root, &["config", "filter.x.smudge", &touch]);
+    run_git(&root, &["config", "filter.x.clean", &touch]);
+    run_git(
+        &root,
+        &[
+            "config",
+            "core.fsmonitor",
+            &format!("touch '{}'; false", marker.display()),
+        ],
+    );
     std::fs::write(root.join("a.t"), "changed\n").unwrap();
 
     let cancel = Cancel::default();
@@ -454,23 +446,12 @@ fn push_skips_remotes_that_look_like_options() {
     };
     let dir = crate::test_util::scratch("push-remote");
     let root = plinth_config::files::canonicalize(&dir).unwrap();
-    let sh = |args: &[&str]| {
-        let ok = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(args)
-            .output()
-            .unwrap()
-            .status
-            .success();
-        assert!(ok, "git {args:?}");
-    };
     init_repo(&root);
     set_identity(&root, "t", "t@t");
-    sh(&["commit", "-q", "--allow-empty", "-m", "a"]);
+    run_git(&root, &["commit", "-q", "--allow-empty", "-m", "a"]);
     let marker = root.join("ran");
     let remote = format!("--receive-pack=touch '{}';", marker.display());
-    sh(&["config", &format!("remote.{remote}.url"), "."]);
+    run_git(&root, &["config", &format!("remote.{remote}.url"), "."]);
 
     assert!(git.untrusted(&root).is_none());
     assert!(git.push(&root, false).is_err());
