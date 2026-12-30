@@ -10,6 +10,10 @@ color_scheme = "auto"
 surface_inset = 0
 surface_radius = 0
 surface_gap = 0
+sidebar_radius = 0
+tab_radius = 4
+control_radius = 4
+card_shadow = "none"
 tree_radius = 0
 tree_selection_inset = 0
 tree_selection_shadow = false
@@ -124,7 +128,6 @@ color = "$ink.line"
 margin = 1.5
 
 [light.chrome]
-tree_selected_text = "#ffffff"
 sidebar_bg = "$ink.sidebar"
 top_bar_bg = "$card"
 editor_bg = "$card"
@@ -133,6 +136,7 @@ border = "$ink.line"
 folder = "$ink.icon"
 selected = "$ink.selected"
 tree_selected_bg = "$ink.selected"
+tab_fill = "$ink.selected"
 hover = "$ink.hover"
 caret = "$ink.caret"
 
@@ -145,6 +149,7 @@ border = "$ink.line"
 folder = "$ink.icon"
 selected = "$ink.selected"
 tree_selected_bg = "$ink.selected"
+tab_fill = "$ink.selected"
 hover = "$ink.hover"
 caret = "$ink.caret"
 
@@ -162,19 +167,19 @@ tinted_tab = false
 [light.palette.inks]
 heading = "#1f0909"
 link = "#065588"
-block = "#dadada"
-inline = "#dadada"
+block = "#e6e3dc"
+inline = "#e6e3dc"
 edge = "#00000000"
 bar = "#bababa"
 quote = "#656565"
-header = "#dadada"
-surface = "#e8e7e7"
-line = "#c5c5c5"
-rule = "#c5c5c5"
+header = "#e6e3dc"
+surface = "#eceae4"
+line = "#d2cfc6"
+rule = "#d2cfc6"
 sidebar = "#f3f2ee"
-icon = "#999999"
-selected = "#202b33a1"
-hover = "#06558812"
+icon = "#857e73"
+selected = "#06558821"
+hover = "#06558810"
 caret = "#1f0909"
 
 [dark.palette]
@@ -202,6 +207,6 @@ line = "#4a453e"
 rule = "#4a453e"
 sidebar = "#1c1a18"
 icon = "#6e685f"
-selected = "#ebe5da2e"
+selected = "#7fb3dc32"
 hover = "#35312d"
 caret = "#dcd6cc"

@@ -594,7 +594,7 @@ impl TabBarMode {
     }
 }
 
-/// 主区域与两个固定侧栏各自的外观。
+/// 主区域和左侧栏各自的外观。固定右栏始终平铺。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SurfaceStyle {
     /// 保留主题设计。
@@ -602,7 +602,7 @@ pub enum SurfaceStyle {
     Theme,
     /// 铺满区域。
     Flat,
-    /// 内缩的圆角卡片。
+    /// 内嵌卡片，保留主题声明的圆角。
     Card,
 }
 

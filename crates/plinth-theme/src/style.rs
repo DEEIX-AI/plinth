@@ -1160,8 +1160,8 @@ impl Default for Theme {
             light: Some(variant(crate::PLINTH_DAY, Rgba::hex(0x6C6C6C))),
             dark: Some(variant(crate::PLINTH_NIGHT, Rgba::hex(0xB8B8B8))),
             layout: crate::ThemeLayout {
-                surface_inset: Some(0),
-                surface_radius: Some(0),
+                // 默认贴边，手动内嵌时沿用宿主的卡片圆角。
+                window_frame: Some(crate::WindowFrame::Docked),
                 ..Default::default()
             },
             fonts: ThemeFonts::default(),

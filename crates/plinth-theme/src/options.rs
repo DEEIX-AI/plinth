@@ -225,13 +225,13 @@ pub struct BackdropImage {
 pub struct ThemeLayout {
     /// 编辑卡片四周留白。
     pub surface_inset: Option<u8>,
-    /// 编辑卡片圆角。
+    /// 编辑卡片圆角。显式指定零时，手动内嵌仍保留直角。
     pub surface_radius: Option<u8>,
     /// 侧栏和编辑卡片之间的空隙。
     pub surface_gap: Option<u8>,
     /// 固定左侧栏与窗口的距离。
     pub sidebar_inset: Option<u8>,
-    /// 内收的左侧栏圆角。
+    /// 内嵌左侧栏的圆角。用户手动选择内嵌时也生效。
     pub sidebar_radius: Option<u8>,
     /// 文件树当前文档的选中圆角。
     pub tree_radius: Option<u8>,
@@ -243,7 +243,7 @@ pub struct ThemeLayout {
     pub tree_icons: Option<bool>,
     /// 文件树舒适模式的行高，用户选择紧凑模式时优先使用紧凑行高。
     pub tree_row_height: Option<u8>,
-    /// 标签是否放入编辑卡片。主题显式声明的标签样式优先。
+    /// 标签是否放入编辑卡片。未指定标签样式时也用作样式提示。
     pub tabs_inside: Option<bool>,
     /// Markdown 阅读面内边距。窄窗口自动收缩。
     pub page_padding: Option<u8>,
@@ -275,7 +275,7 @@ pub struct ThemeLayout {
     pub card_shadow: Option<CardShadow>,
     /// 浮起编辑卡片描边宽度（`0.0..=6.0`）。
     pub card_border_width: Option<f32>,
-    /// 标签栏样式。未设置时按 `tabs_inside` 选择胶囊或连体标签。
+    /// 用户指定的标签样式优先，其次是主题样式，最后按 `tabs_inside` 选择。
     pub tab_style: Option<ThemeTabStyle>,
     /// 窗口外壳布局形态（孤岛卡片 / 贴边一体 / 经典桌面窗框）。
     pub window_frame: Option<WindowFrame>,

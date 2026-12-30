@@ -17,7 +17,10 @@ fn inset_sidebar_keeps_an_edge_on_a_matching_shell() {
     for mode in [ThemeChoice::Light, ThemeChoice::Dark] {
         app.apply_theme(mode);
         settle_sidebars(&mut app);
-        assert!(app.layout.card_radius > 0.);
+        // Study 的主区域是直角，内嵌后仍应留出窗口底色。
+        assert!(app.layout.card_inset);
+        assert!(app.layout.card.bottom() < app.layout.window.bottom());
+        assert_eq!(app.layout.card_radius, 0.);
         let (card, _) = app.sidebar_card().unwrap();
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
         let start = (card.y + card.h * 0.5) as usize * image.width as usize;
@@ -109,6 +112,71 @@ fn right_sidebar_layout_and_tab_choices_are_independent() {
 }
 
 #[test]
+fn forced_cards_keep_theme_radii_and_explicit_zero_border() {
+    let (mut app, root) = wide_notebook_app("surface-inheritance");
+    app.open_path(&root.join("Recipes/茶.md"));
+    app.wait_for_markdown();
+    app.panels.sidebar.visible = true;
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    app.config.ui_tab_style = Some(TabStyle::Joined);
+    let source = r##"
+schema_version = 2
+id = "test.surfaces"
+name = "Surfaces"
+version = "1.0.0"
+color_scheme = "light"
+[palette]
+frame = "#ECEEE9"
+card = "#FFFFFF"
+text = "#252725"
+text_muted = "#535950"
+accent = "#29614A"
+[layout]
+window_frame = "docked"
+[shape]
+radius = 0
+[border]
+width = 2
+[components.sidebar]
+border_width = 0
+radius = 3
+"##;
+    let preview = plinth_theme::parse_manifest(source)
+        .and_then(plinth_theme::resolve_theme)
+        .unwrap();
+    app.adopt_theme_preview(Some(std::sync::Arc::new(preview)));
+    for mode in [Some(Card), Some(Flat), None] {
+        app.config.ui_sidebar_surface = mode;
+        app.config.ui_editor_surface = mode;
+        settle_sidebars(&mut app);
+        let surface = app.writing_surface(1.);
+        assert_eq!(app.layout.card_inset, mode == Some(Card));
+        if mode == Some(Card) {
+            shoot(&mut app, "forced-cards");
+            let (_, radius) = app.sidebar_card().unwrap();
+            assert_eq!(
+                (radius, surface.radius, app.layout.card_radius),
+                (3., 0., 0.)
+            );
+            assert_eq!(app.palette.sidebar_border_width, Some(0.));
+            assert_eq!(app.palette.card_border_width, 2.);
+            // A square bookmark needs the same top stroke as the writing surface.
+            let tab = app.hits.tabs[0].tab;
+            assert_eq!(app.palette.tab_radius, 0.);
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let x = rect_center(tab).0 as usize;
+            let pixel = |y: usize| image.pixels[y * image.width as usize + x];
+            let top = tab.y as usize;
+            assert!(top > 1);
+            assert_ne!(pixel(top - 1), pixel(top - 2));
+        } else {
+            assert!(app.sidebar_card().is_none());
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn workspace_surfaces_fit_single_and_multiple_tabs() {
     let (mut app, root) = wide_notebook_app("workspace-surfaces");
     app.panels.sidebar.visible = true;
@@ -168,6 +236,7 @@ fn workspace_surfaces_fit_single_and_multiple_tabs() {
                             assert_eq!(rect_center(l.controls).1, y);
                         }
                     }
+                    assert_eq!(l.card_inset, editor == Card);
                     assert_eq!(l.card_radius > 0., editor == Card);
                     assert!(
                         l.editor.x >= l.sidebar.right() && l.editor.right() <= l.right_sidebar.x

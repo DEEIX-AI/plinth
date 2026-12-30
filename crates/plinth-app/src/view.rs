@@ -424,7 +424,7 @@ fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         draw_sidebar(app, frame);
     }
-    if app.writing_workspace() && card.is_none() && app.layout.card_radius <= 0.25 {
+    if app.writing_workspace() && card.is_none() && !app.layout.card_inset {
         frame.rect(
             Rect::new(side.right() - 1., side.y, 1., side.h),
             app.palette.chrome_border(),
@@ -819,23 +819,14 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
     }
 }
 
-fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radius: f32) {
-    let p = &app.palette;
-    let layout = app.layout;
-    let theme = &app.theme.active.layout;
+fn extend_page_under_sidebar(app: &App, editor_inset: bool) -> bool {
     let variant = app.theme_variant();
-    let bg = if layout.card_radius <= 0.25
-        && variant.backdrop.is_none()
-        && variant.backdrop_image.is_none()
-    {
-        // 平铺正文延伸至左栏外缘，避免卡片四周再套一层侧栏底色。
-        frame.rect(layout.sidebar, p.editor_bg);
-        p.editor_bg
-    } else if app.sidebar_vibrancy_active() {
-        sidebar_vibrancy_tint(app)
-    } else {
-        workspace_sidebar_bg(app)
-    };
+    !editor_inset && variant.backdrop.is_none() && variant.backdrop_image.is_none()
+}
+
+fn sidebar_card_style(app: &App, bg: Color) -> (plinth_theme::CardShadow, f32) {
+    let p = &app.palette;
+    let theme = &app.theme.active.layout;
     // 有独立侧栏设计的主题保留自己的投影和边线，其余复用主区域卡片。
     let themed = theme.sidebar_inset.unwrap_or(0) > 0;
     let shadow = p.sidebar_shadow.unwrap_or(if themed {
@@ -855,6 +846,22 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radiu
             0.
         }
     });
+    (shadow, border_width)
+}
+
+fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radius: f32) {
+    let p = &app.palette;
+    let layout = app.layout;
+    let bg = if extend_page_under_sidebar(app, layout.card_inset) {
+        // 平铺正文延伸至左栏外缘，避免卡片四周再套一层侧栏底色。
+        frame.rect(layout.sidebar, p.editor_bg);
+        p.editor_bg
+    } else if app.sidebar_vibrancy_active() {
+        sidebar_vibrancy_tint(app)
+    } else {
+        workspace_sidebar_bg(app)
+    };
+    let (shadow, border_width) = sidebar_card_style(app, bg);
     if shadow == plinth_theme::CardShadow::None && border_width <= 0. {
         frame.rounded(side, p.sidebar_bg, radius);
         return;
@@ -1223,7 +1230,8 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         && p.surface_border_style == plinth_theme::BorderStyle::Solid;
     let square_needs_frame = radius <= 0.25
         && !docked_flush
-        && (has_custom_shadow
+        && (app.layout.card_inset
+            || has_custom_shadow
             || (p.card_border_explicit
                 && p.card_border_width > 0.0
                 && (has_outer_gutter || p.window_frame == plinth_theme::WindowFrame::Classic))
@@ -1425,7 +1433,7 @@ fn draw_card_outline(
                 FRAC_PI_2,
             ));
         }
-        if tab.w > 2.0 * tr && tr > 0.5 {
+        if tab.w > 2.0 * tr {
             left_shapes.push(Stroke::Line(
                 tab.x - 0.5,
                 side_bottom,
@@ -1472,7 +1480,7 @@ fn draw_card_outline(
                 PI,
             ));
         }
-        if tab.w > 2.0 * tr && tr > 0.5 {
+        if tab.w > 2.0 * tr {
             right_shapes.push(Stroke::Line(
                 tab.right() + 0.5,
                 tab.y + tr,
@@ -1489,13 +1497,13 @@ fn draw_card_outline(
     } else {
         tab.right()
     };
-    if tab_right - tab_x > 2.0 * tr && tr > 0.5 {
+    if tab_right - tab_x > 2.0 * tr {
         let tab_top = [
             Stroke::Arc(tab_x + tr, tab.y + tr, tr + 0.5, -PI, -FRAC_PI_2),
             Stroke::Line(tab_x + tr, tab.y - 0.5, tab_right - tr, tab.y - 0.5),
             Stroke::Arc(tab_right - tr, tab.y + tr, tr + 0.5, -FRAC_PI_2, 0.0),
         ];
-        frame.stroke(&tab_top, 1.0, border, clip);
+        frame.stroke(&tab_top, stroke_w, border, clip);
     }
 }
 

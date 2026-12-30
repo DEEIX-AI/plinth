@@ -316,15 +316,43 @@ fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
         assert_eq!(theme.meta.scheme, Scheme::Auto);
         let report = validate(theme);
         assert!(report.passed(), "{}: {:?}", theme.meta.id, report.errors);
-        for dark in [false, true] {
-            let p = &theme.variant(dark).unwrap().palette;
-            assert_eq!(p.dark, dark);
-            let body = contrast(p.text, p.editor_bg);
-            assert!(
-                body >= 7.0,
-                "{} text/editor_bg contrast {body:.2} < 7.0",
-                theme.meta.id
-            );
+        for pair in &report.contrast_ratios {
+            if pair.pair.ends_with("inline_code.color/bg") {
+                assert!(pair.ratio >= 4.5, "{}: {pair:?}", theme.meta.id);
+            }
+        }
+        let variants = std::iter::once(("base", &theme.light, &theme.dark)).chain(
+            theme
+                .options
+                .colorways
+                .iter()
+                .map(|c| (c.label.id.as_str(), &c.light, &c.dark)),
+        );
+        for (id, light, dark) in variants {
+            for (night, variant) in [(false, light), (true, dark)] {
+                let v = variant.as_ref().unwrap();
+                let p = &v.palette;
+                assert_eq!(p.dark, night);
+                let page = p.editor_surface();
+                let quote = v.colors.quote_bg.unwrap_or(page).over(page);
+                for (role, fg, bg, min) in [
+                    ("body", p.text, page, 7.0),
+                    (
+                        "quote",
+                        v.colors.quote_text.unwrap_or(p.text_muted),
+                        quote,
+                        4.5,
+                    ),
+                    ("sidebar", p.text_muted, p.sidebar_bg.over(p.frame_bg), 4.5),
+                ] {
+                    let ratio = fg.over(bg).contrast(bg);
+                    assert!(
+                        ratio >= min,
+                        "{} {id} dark={night} {role}: {ratio:.2} < {min}",
+                        theme.meta.id
+                    );
+                }
+            }
         }
     }
     assert_eq!(STYLE_PRESETS.len(), 6);

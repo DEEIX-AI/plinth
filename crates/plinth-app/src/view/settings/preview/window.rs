@@ -6,10 +6,11 @@ use plinth_config::{LayoutPreset, TabBarMode, TabStyle};
 /// Show the saved geometry even if one or both docks are currently closed.
 pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette;
-    let insets = [
-        app.sidebar_metrics().is_some(),
-        app.writing_surface(1.).is_inset(),
-        false,
+    let surface = app.writing_surface(1.);
+    let radii = [
+        app.sidebar_metrics().map(|(_, radius)| radius),
+        surface.is_inset().then_some(surface.radius),
+        None,
     ];
     let side = (area.w * 0.24).round();
     let joined = app.effective_tab_style() == TabStyle::Joined;
@@ -20,6 +21,7 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
         || p.window_frame == plinth_theme::WindowFrame::Classic;
     let shell = crate::view::workspace_sidebar_bg(app);
     frame.rounded(area, shell, 8.);
+    let extend_page = crate::view::extend_page_under_sidebar(app, surface.is_inset());
     for (i, (x, w)) in [
         (area.x, side),
         (area.x + side, area.w - 2. * side),
@@ -29,14 +31,34 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
     .enumerate()
     {
         let editor = i == 1;
-        let inset = insets[i];
+        let inset = radii[i].is_some();
         let gap = if inset { 4. } else { 0. };
         let top = if editor && outer { 24. } else { gap };
         let panel = Rect::new(x + gap, area.y + top, w - 2. * gap, area.h - top - gap);
         let bg = if editor { p.editor_bg } else { p.sidebar_bg };
-        let radius = if inset { 6. } else { 0. };
-        frame.rect_clipped(panel, p.text.alpha(0.16), radius, area);
-        frame.rect_clipped(panel.inset(1., 1.), bg, (radius - 1.).max(0.), area);
+        let radius = radii[i].unwrap_or(0.).min(6.);
+        let border = if !inset {
+            p.chrome_border()
+        } else {
+            let under = if extend_page { p.editor_bg } else { shell };
+            let width = if editor {
+                p.card_border_width
+            } else {
+                crate::view::sidebar_card_style(app, under).1
+            };
+            if width > 0. {
+                p.floating_card_border()
+            } else {
+                bg.alpha(0.)
+            }
+        };
+        if i == 0 && inset && extend_page {
+            frame.rect(Rect::new(x, area.y, w, area.h), p.editor_bg);
+        }
+        frame.rect_clipped(panel, bg, radius, area);
+        if border.a > 0. {
+            frame.stroke_rounded(panel, radius, StrokeStyle::new(1.), border, area);
+        }
         if editor {
             let tab = Rect::new(
                 panel.x
@@ -54,14 +76,19 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
                     frame,
                     tab,
                     bg,
-                    p.chrome_border(),
+                    border,
                     area,
-                    area,
-                    5.,
+                    Rect::new(panel.x, area.y, panel.w, area.h),
+                    p.tab_radius.min(5.),
                 );
             } else {
                 let strip = if outer { shell } else { bg };
-                frame.rect_clipped(tab, p.tabs_on(strip).selected.background, 7., area);
+                frame.rect_clipped(
+                    tab,
+                    p.tabs_on(strip).selected.background,
+                    p.pill_tab_radius.min(7.),
+                    area,
+                );
             }
             frame.rect_clipped(
                 tab.inset(7., (tab.h - 3.) / 2.),
@@ -85,8 +112,8 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
             if !editor && j == 1 {
                 frame.rect_clipped(
                     Rect::new(panel.x + 4., y - 5., panel.w - 8., 14.),
-                    p.text.alpha(0.1),
-                    3.,
+                    p.sidebar.row.selected.background,
+                    p.control_radius.min(4.),
                     panel,
                 );
             }

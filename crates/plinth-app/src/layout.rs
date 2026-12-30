@@ -49,8 +49,10 @@ pub struct Layout {
     pub right_splitter: Rect,
     /// 顶栏右上角的右侧边栏开关按钮。
     pub right_sidebar_button: Rect,
-    /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
+    /// 写作工作区主区域，平铺和内嵌共用。
     pub card: Rect,
+    /// 主区域是否内嵌。直角卡片同样可以留有外边距。
+    pub card_inset: bool,
     /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
     pub card_radius: f32,
     /// 侧栏和编辑区之间可拖动的分隔条。
@@ -280,6 +282,7 @@ impl Layout {
             right_splitter,
             right_sidebar_button: Rect::default(),
             card: Rect::default(),
+            card_inset: false,
             card_radius: 0.0,
             splitter,
             app_menu_button: Rect::default(),

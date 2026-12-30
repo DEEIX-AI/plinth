@@ -214,20 +214,17 @@ impl App {
     pub(crate) fn sidebar_metrics(&self) -> Option<(f32, f32)> {
         use plinth_config::SurfaceStyle;
         let layout = &self.theme.active.layout;
-        let themed = layout.sidebar_inset.filter(|&v| v > 0).map(|inset| {
-            (
-                f32::from(inset),
-                f32::from(layout.sidebar_radius.unwrap_or(0)),
-            )
-        });
-        match self.config.ui_sidebar_surface.unwrap_or_default() {
-            SurfaceStyle::Theme => themed,
-            SurfaceStyle::Flat => None,
-            SurfaceStyle::Card => themed.or(Some((
-                crate::theme::CARD_MARGIN,
-                crate::theme::RADIUS_ISLAND,
-            ))),
-        }
+        let style = self.config.ui_sidebar_surface.unwrap_or_default();
+        let inset = layout.sidebar_inset.filter(|&v| v > 0);
+        let (margin, default_radius) = match (style, inset) {
+            (SurfaceStyle::Flat, _) | (SurfaceStyle::Theme, None) => return None,
+            (_, Some(value)) => (f32::from(value), 0.),
+            (SurfaceStyle::Card, None) => (crate::theme::CARD_MARGIN, crate::theme::RADIUS_ISLAND),
+        };
+        Some((
+            margin,
+            layout.sidebar_radius.map_or(default_radius, f32::from),
+        ))
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {

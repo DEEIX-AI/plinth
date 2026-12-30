@@ -407,7 +407,12 @@ impl App {
         match self.config.ui_editor_surface.unwrap_or_default() {
             SurfaceStyle::Flat => WritingSurface::at(layout, 0.),
             SurfaceStyle::Card if !WritingSurface::at(layout, 1.).is_inset() => {
-                WritingSurface::at(&Default::default(), shell)
+                // 只补齐内嵌所需的留白，保留主题指定的圆角（包括直角）。
+                let card = plinth_theme::ThemeLayout {
+                    surface_radius: layout.surface_radius,
+                    ..Default::default()
+                };
+                WritingSurface::at(&card, shell)
             }
             _ => WritingSurface::at(layout, shell),
         }
@@ -415,6 +420,7 @@ impl App {
 
     fn place_writing_card(&mut self, left_shown: f32, right_shown: f32) {
         self.layout.card = Rect::default();
+        self.layout.card_inset = false;
         self.layout.card_radius = 0.0;
         if !self.writing_workspace() || self.editor.panes.is_split() {
             return;
@@ -497,6 +503,7 @@ impl App {
         );
         let gutter_w = l.gutter.w;
         l.card = card;
+        l.card_inset = surface.is_inset();
         l.card_radius = surface.radius;
         l.top_bar = top_bar;
         l.editor = editor;

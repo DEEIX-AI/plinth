@@ -13,6 +13,9 @@ default_colorway_name_zh = "薰衣草"
 surface_inset = 8
 surface_radius = 8
 surface_gap = 8
+sidebar_radius = 8
+tab_radius = 8
+control_radius = 8
 tree_radius = 10
 tree_selection_inset = 8
 tree_selection_shadow = true
@@ -102,6 +105,7 @@ folder = "$ink.icon"
 border = "$ink.line"
 selected = "$card"
 tree_selected_bg = "$card"
+tab_fill = "$frame"
 hover = "#FFFFFF55"
 sidebar_bg = "$frame"
 [light.elements.link]
@@ -111,8 +115,9 @@ color = "#526CA7"
 caret = "$ink.caret"
 folder = "$ink.icon"
 border = "$ink.line"
-selected = "$card"
-tree_selected_bg = "$card"
+selected = "$ink.selected"
+tree_selected_bg = "$ink.selected"
+tab_fill = "$ink.selected"
 hover = "#FFFFFF0F"
 sidebar_bg = "$frame"
 [dark.elements.link]
@@ -135,15 +140,15 @@ reach = 0.65
 [light.palette.inks]
 heading = "#34323b"
 marker = "#99919e"
-code = "#a577b3"
+code = "#865990"
 inline = "#f6f0f8"
 block = "#faf8fc"
-quote = "#8c7d94"
+quote = "#796881"
 bar = "#d6bfe2"
 surface = "#f8f4fa"
 line = "#eee8ef"
 caret = "#8e639e"
-icon = "#a99aae"
+icon = "#827088"
 
 [dark.palette]
 frame = "#2f2840"
@@ -171,6 +176,7 @@ surface = "#2a2630"
 line = "#38323e"
 caret = "#c9a3d8"
 icon = "#85788c"
+selected = "#493c55"
 
 [[colorways]]
 id = "mint"
@@ -194,15 +200,15 @@ reach = 0.65
 [colorways.light.inks]
 heading = "#34323b"
 marker = "#8d9a94"
-code = "#5c9680"
+code = "#34765e"
 inline = "#ebf5f0"
 block = "#f7fbf9"
-quote = "#7b8c84"
+quote = "#60736a"
 bar = "#b4d8c9"
 surface = "#f2f8f5"
 line = "#e4eee9"
 caret = "#4d8a73"
-icon = "#94aaa0"
+icon = "#648476"
 
 [colorways.dark]
 frame = "#23362e"
@@ -230,6 +236,7 @@ surface = "#242b28"
 line = "#2f3a35"
 caret = "#8fd0b6"
 icon = "#73867d"
+selected = "#344e43"
 
 [[colorways]]
 id = "sky"
@@ -253,15 +260,15 @@ reach = 0.65
 [colorways.light.inks]
 heading = "#34323b"
 marker = "#8f97a5"
-code = "#688ac0"
+code = "#486ca6"
 inline = "#edf2f9"
 block = "#f8fafd"
-quote = "#7f8a9a"
+quote = "#646f81"
 bar = "#bccfe6"
 surface = "#f3f6fb"
 line = "#e6ebf2"
 caret = "#5a7cae"
-icon = "#99a6b9"
+icon = "#6e7f97"
 
 [colorways.dark]
 frame = "#233046"
@@ -289,6 +296,7 @@ surface = "#252a33"
 line = "#323845"
 caret = "#9dbbe8"
 icon = "#76839a"
+selected = "#344766"
 
 [[colorways]]
 id = "rose"
@@ -312,15 +320,15 @@ reach = 0.65
 [colorways.light.inks]
 heading = "#34323b"
 marker = "#a0919a"
-code = "#b5728c"
+code = "#974e6b"
 inline = "#f9eff2"
 block = "#fdf9fa"
-quote = "#94808a"
+quote = "#816a74"
 bar = "#e6c2cf"
 surface = "#fbf5f7"
 line = "#f1e7ea"
 caret = "#a8627d"
-icon = "#b39ca8"
+icon = "#8e7181"
 
 [colorways.dark]
 frame = "#3a2630"
@@ -348,3 +356,4 @@ surface = "#2d2529"
 line = "#3e3439"
 caret = "#e0a8bd"
 icon = "#8c7782"
+selected = "#543642"

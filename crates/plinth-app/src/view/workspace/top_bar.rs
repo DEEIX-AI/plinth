@@ -1199,7 +1199,7 @@ fn draw_tab(
     if active {
         match style {
             plinth_config::TabStyle::Joined => {
-                let border = if app.layout.card.w > 0.0 && app.layout.card_radius > 0.25 {
+                let border = if app.layout.card_inset {
                     Color::hex(0).alpha(0.0)
                 } else {
                     p.chrome_border()
