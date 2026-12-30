@@ -7,6 +7,8 @@ use super::*;
 use crate::app::OverlayHover;
 use crate::app::StartAction;
 
+mod setup;
+
 const WIDTH: f32 = 404.0;
 const HEADER_H: f32 = 44.0;
 const SECTION_TITLE: f32 = 26.0;
@@ -51,6 +53,10 @@ fn actions() -> [(StartAction, Action, &'static str); 4] {
 
 /// 只预留一行最近项目的高度，展开和折叠时上方按钮不移动。
 pub(in crate::view) fn draw(app: &App, frame: &mut Frame<'_>) -> plinth_cpui::HitMap<StartAction> {
+    if let Some(page) = app.setup_page() {
+        let opacity = app.motion.setup_intro.map_or(1., |clock| clock.progress());
+        return frame.with_opacity(opacity, |frame| setup::draw(app, frame, page));
+    }
     let editor = app.layout.editor;
     let width = (editor.w - 40.0).clamp(0.0, WIDTH);
     if width == 0.0 {
@@ -348,13 +354,19 @@ fn draw_brand_header(app: &App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, c
     );
 
     let sub_row = Rect::new(text_x, y + 25.0, text_w, 18.0);
-    #[cfg(test)]
-    let version_label = plinth_version::VERSION;
-    #[cfg(not(test))]
-    let version_label = plinth_version::display_version();
-    let version = t!("workspace-start-version", version = version_label);
-    let version = ellipsize(frame, &version, app.fonts.ui_small, text_w);
-    ui_text_small(frame, app, text_x, sub_row, &version, p.text_muted, clip);
+    let subtitle = match app.setup_page() {
+        Some(crate::app::SetupPage::Appearance) => t!("workspace-setup-appearance-step").to_owned(),
+        Some(crate::app::SetupPage::Workspace) => t!("workspace-setup-workspace-step").to_owned(),
+        None => {
+            #[cfg(test)]
+            let version_label = plinth_version::VERSION;
+            #[cfg(not(test))]
+            let version_label = plinth_version::display_version();
+            t!("workspace-start-version", version = version_label)
+        }
+    };
+    let subtitle = ellipsize(frame, &subtitle, app.fonts.ui_small, text_w);
+    ui_text_small(frame, app, text_x, sub_row, &subtitle, p.text_muted, clip);
 }
 
 /// 绘制快捷操作按钮左侧的图标。
@@ -367,7 +379,8 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect,
         StartAction::NewFile => icons::new_file(frame, (cx - 6.0, cy - 7.5), color, clip),
         StartAction::QuickOpen => icons::search(frame, (cx, cy), 1.0, color, clip),
         StartAction::OpenFolder => icons::folder(frame, (cx - 7.5, cy - 6.0), true, color, clip),
-        StartAction::Update(_)
+        StartAction::Setup(_)
+        | StartAction::Update(_)
         | StartAction::Recent(_)
         | StartAction::Forget(_)
         | StartAction::RecentFile(_)

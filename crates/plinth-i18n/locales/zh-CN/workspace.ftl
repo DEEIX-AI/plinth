@@ -671,3 +671,16 @@ workspace-tip-link-unlink = 取消链接
 workspace-tip-viewer-prev = 上一张
 workspace-tip-viewer-next = 下一张
 workspace-tip-viewer-fit = 适应窗口
+
+workspace-setup-next = 继续
+workspace-setup-back = 上一步
+workspace-setup-skip = 跳过设置
+workspace-setup-sample = 清晨散步
+workspace-setup-body = 河岸边，一只白鹭静静地站在浅水里。
+workspace-setup-where = 想从哪里开始？
+workspace-setup-personal = 创建个人工作区
+workspace-setup-folder = 打开已有文件夹
+workspace-setup-write = 从空白文稿开始
+workspace-setup-create-error = 无法创建个人工作区，请尝试其他文件夹。
+workspace-setup-appearance-step = 1 / 2   外观与排版
+workspace-setup-workspace-step = 2 / 2   工作区

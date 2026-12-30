@@ -827,3 +827,16 @@ workspace-tip-link-unlink = Unlink
 workspace-tip-viewer-prev = Previous Image
 workspace-tip-viewer-next = Next Image
 workspace-tip-viewer-fit = Fit to Window
+
+workspace-setup-next = Continue
+workspace-setup-back = Back
+workspace-setup-skip = Skip setup
+workspace-setup-sample = Morning walk
+workspace-setup-body = A heron stood still at the water’s edge.
+workspace-setup-where = Where would you like to start?
+workspace-setup-personal = Create a personal workspace
+workspace-setup-folder = Open an existing folder
+workspace-setup-write = Start with a blank document
+workspace-setup-create-error = Couldn’t create a personal workspace. Try another folder.
+workspace-setup-appearance-step = 1 / 2   Appearance and type
+workspace-setup-workspace-step = 2 / 2   Workspace

@@ -296,6 +296,9 @@ impl ApplicationHandler<UserEvent> for App {
                     },
                 );
             }
+            if self.setup_page().is_some() {
+                self.motion.setup_intro = self.clock(std::time::Duration::from_millis(420));
+            }
             self.finish_resumed_window(
                 event_loop,
                 window,
