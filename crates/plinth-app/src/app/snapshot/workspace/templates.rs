@@ -50,14 +50,7 @@ fn new_note_from_template_expands_vars_places_cursor_and_never_overwrites() {
     assert!(content.contains(&format!("date: \"{expected_date}\"")));
 
     // Wait for opened tab and verify caret landed at `{{cursor}}` (right after `- `).
-    let active_text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let active_text = doc_text(&app);
     let caret = app.editor.active().unwrap().selection.head;
     assert_eq!(active_text, content);
     let expected_caret = content.find("\n- ").unwrap() + "\n- ".len();
@@ -107,14 +100,7 @@ fn insert_template_merges_yaml_front_matter_and_undoes_in_one_step() {
     assert_eq!(app.overlays.picker.hits.len(), 1);
     app.template_picker_accept();
 
-    let after = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let after = doc_text(&app);
     assert!(
         after.contains("# Note\ntitle: Sprint Plan # keep"),
         "existing title kept: {after}"
@@ -143,14 +129,7 @@ fn insert_template_merges_yaml_front_matter_and_undoes_in_one_step() {
 
     // Single Undo must revert BOTH front matter merge AND body insertion cleanly.
     assert!(app.run_action(Action::Undo));
-    let undone = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let undone = doc_text(&app);
     assert_eq!(undone, original);
 
     let _ = std::fs::remove_dir_all(dir);
@@ -175,14 +154,7 @@ fn insert_date_time_and_save_as_template_respect_legacy_dot_templates() {
     assert!(app.insert_current_date());
     app.run_source_edit(Command::Insert(" ".to_owned()));
     assert!(app.insert_current_time());
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     let now = crate::system::local_time();
     let d = crate::app::workspace::templates::format_datetime(now, "YYYY-MM-DD");
     assert!(text.starts_with(&format!("Start {d} ")), "got: {text}");
@@ -218,14 +190,7 @@ fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
 
     assert!(app.run_slash(crate::app::preview::markdown::slash::Slash::Template, start));
-    let after = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let after = doc_text(&app);
     assert_eq!(after, "Intro ");
     assert!(app.overlays.picker.open);
     assert!(app.overlays.picker.is_templates());
@@ -235,16 +200,7 @@ fn slash_template_deletes_trigger_and_opens_insert_picker_and_settings_validates
     );
 
     app.template_picker_accept();
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        "Intro Body"
-    );
+    assert_eq!(doc_text(&app), "Intro Body");
 
     // Settings validation rejects parent traversal and accepts valid relative paths.
     use crate::layout::Setting;
@@ -294,14 +250,7 @@ fn insert_lf_template_into_crlf_note_normalizes_eol_cursor_and_undo() {
     app.open_template_picker(TemplatePickerAction::Insert);
     app.template_picker_accept();
 
-    let after = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let after = doc_text(&app);
     assert!(
         !after.replace("\r\n", "").contains('\n'),
         "must stay pure CRLF: {after:?}"
@@ -311,16 +260,7 @@ fn insert_lf_template_into_crlf_note_normalizes_eol_cursor_and_undo() {
     assert_eq!(caret, after[..expected_byte].chars().count());
 
     assert!(app.run_action(Action::Undo));
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        original
-    );
+    assert_eq!(doc_text(&app), original);
 
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -350,16 +290,7 @@ fn template_commands_follow_text_editability_including_live_preview() {
     assert!(app.insert_current_time());
     app.toggle_read_only();
     let path = app.save_active_as_template().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(path).unwrap(),
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string()
-    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), doc_text(&app));
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -401,18 +332,9 @@ fn inserting_a_template_into_an_empty_yaml_map_keeps_one_header() {
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
     app.open_template_picker(TemplatePickerAction::Insert);
     app.template_picker_accept();
-    let text = |app: &App| {
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string()
-    };
-    assert_eq!(text(&app), "---\nauthor: Bob\n---\nNote\nBody\n");
+    assert_eq!(doc_text(&app), "---\nauthor: Bob\n---\nNote\nBody\n");
     assert!(app.run_action(Action::Undo));
-    assert_eq!(text(&app), original);
+    assert_eq!(doc_text(&app), original);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -446,16 +368,7 @@ fn unsafe_template_merge_never_replaces_the_selection_with_yaml() {
     std::fs::write(&template, "Plain").unwrap();
     app.open_template_picker(TemplatePickerAction::Insert);
     app.template_picker_accept();
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        "---\ntags: [broken\n---\nPlain"
-    );
+    assert_eq!(doc_text(&app), "---\ntags: [broken\n---\nPlain");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -478,13 +391,7 @@ fn template_distinguishes_markdown_rules_from_broken_yaml() {
         std::fs::write(&template, snippet).unwrap();
         app.open_template_picker(TemplatePickerAction::Insert);
         app.template_picker_accept();
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string()
+        doc_text(app)
     };
     assert_eq!(
         insert(&mut app, "---\ntags: [broken\n---\nBody\n"),
@@ -503,16 +410,7 @@ fn template_distinguishes_markdown_rules_from_broken_yaml() {
         app.editor.active_mut().unwrap().selection = selection;
         assert_eq!(insert(&mut app, markdown), format!("{header}{markdown}"));
         assert!(app.run_action(Action::Undo));
-        assert_eq!(
-            app.editor
-                .active()
-                .unwrap()
-                .text()
-                .rope()
-                .unwrap()
-                .to_string(),
-            original
-        );
+        assert_eq!(doc_text(&app), original);
     }
     let _ = std::fs::remove_dir_all(dir);
 }

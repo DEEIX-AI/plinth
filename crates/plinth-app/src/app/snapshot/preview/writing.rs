@@ -369,7 +369,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
     let source = "# 工作台脚本\n\n4. 先检查变更，再应用到工作区。\n\n    ```bash\n    python3 工作台/flow_router.py --check\n    python3 工作台/flow_router.py --apply\n    ```\n\n### 处理结果\n\n```python\ndef report(count):\n    if count > 0:\n        print(\"Updated\", count)\n```\n";
     let (mut app, dir) = live_doc("md-code-tools", source);
     let block = app.hits.markdown_codes[0];
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     let code_block_idx = laid
         .iter_blocks()
         .find(|(_, _, b)| b.items().iter().any(|it| matches!(it, Item::Code { .. })))
@@ -384,12 +384,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
             .any(|it| matches!(it, Item::Text { text, span: None, .. } if &**text == "bash"))
     );
     let point = |app: &App| {
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
+        markdown_layout(app)
             .caret_point(source.find("python3").unwrap())
             .unwrap()
     };
@@ -397,13 +392,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
     super::click(&mut app, (block.x + 56.0, block.y + block.h / 2.0));
     settle(&mut app);
     // Focused: opening and closing fences are revealed inside the card without shifting body horizontally.
-    let focused_text = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .as_ref()
-        .unwrap()
+    let focused_text = markdown_layout(&app)
         .block_at(code_block_idx)
         .unwrap()
         .text()
@@ -413,12 +402,7 @@ fn code_tools_keep_the_document_still_and_scroll_by_pixels() {
     assert_eq!(start.0, point(&app).0);
     // Static language label is hidden while focused.
     assert!(
-        !app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
+        !markdown_layout(&app)
             .block_at(code_block_idx)
             .unwrap()
             .items()
@@ -458,13 +442,7 @@ fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
         .position(|(_, hit)| matches!(hit, MarkdownHit::CopyCode { .. }))
         .expect("hovered code block must show copy button");
     let copy_rect = app.hits.markdown_links[copy_idx].0;
-    let label_x = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .as_ref()
-        .unwrap()
+    let label_x = markdown_layout(&app)
         .block_at(0)
         .unwrap()
         .items()
@@ -475,17 +453,7 @@ fn code_block_copy_button_shows_on_hover_and_in_edit_mode() {
                 text,
                 span: None,
                 ..
-            } if &**text == "json" => Some(
-                *x + app
-                    .preview
-                    .markdown
-                    .session
-                    .layout
-                    .as_ref()
-                    .unwrap()
-                    .column_bounds()
-                    .0,
-            ),
+            } if &**text == "json" => Some(*x + markdown_layout(&app).column_bounds().0),
             _ => None,
         })
         .expect("static json label present");
@@ -522,16 +490,7 @@ fn code_language_badge_keeps_attributes_on_an_empty_code_block() {
     let block = app.hits.markdown_codes[0];
     super::click(&mut app, (block.x + 24.0, block.y + block.h / 2.0));
     settle(&mut app);
-    let text = app
-        .preview
-        .markdown
-        .session
-        .layout
-        .as_ref()
-        .unwrap()
-        .block_at(0)
-        .unwrap()
-        .text();
+    let text = markdown_layout(&app).block_at(0).unwrap().text();
     assert!(text.contains("```rust {1}"), "{text}");
     assert_eq!(doc_text(&app), "```rust {1}\n```\n");
 

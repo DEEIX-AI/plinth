@@ -280,56 +280,22 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
             theme: indented_theme,
         },
     );
-    assert!(
-        indented.html.contains("--base-size: 16.0px;"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented
-            .html
-            .contains("margin-top: calc(var(--base-size) * 2);"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented
-            .html
-            .contains("margin-top: calc(var(--base-size) * 1.75);"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented
-            .html
-            .contains("margin-top: calc(var(--base-size) * 1.5);"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented.html.contains("main > p { text-indent: 2em; }"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented.html.contains("<main dir=\"rtl\">"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented
-            .html
-            .contains("border-inline-start: 3px solid var(--accent);"),
-        "{}",
-        indented.html
-    );
-    assert!(
-        indented
-            .html
-            .contains("main > p:has(> img:only-child) { text-indent: 0; }"),
-        "{}",
-        indented.html
-    );
+    for expected in [
+        "--base-size: 16.0px;",
+        "margin-top: calc(var(--base-size) * 2);",
+        "margin-top: calc(var(--base-size) * 1.75);",
+        "margin-top: calc(var(--base-size) * 1.5);",
+        "main > p { text-indent: 2em; }",
+        "<main dir=\"rtl\">",
+        "border-inline-start: 3px solid var(--accent);",
+        "main > p:has(> img:only-child) { text-indent: 0; }",
+    ] {
+        assert!(
+            indented.html.contains(expected),
+            "missing {expected:?} in {}",
+            indented.html
+        );
+    }
 
     let (_, rich) = render_rich_html(
         "# Clean",

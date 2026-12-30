@@ -39,6 +39,15 @@ fn overscroll_moves_visible_rows_and_hits_but_not_the_scrollbar() {
     assert_eq!(bottom.drag_to(spec, clip.bottom(), 0.0), Some(300.0));
 }
 
+fn text_basis(renderer: &Renderer) -> TextBasis {
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    }
+}
+
 fn test_theme() -> Theme {
     Theme::default_light()
 }
@@ -55,12 +64,7 @@ enum Action {
 fn external_consumer_end_to_end_dialog_virtual_list_cache_and_dirty_paint() {
     let mut renderer = Renderer::offscreen(480.0, 320.0, 1.0, Color::hex(0xf5f5f5), None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let theme = test_theme();
 
     // 1. 弹出层与子菜单定位原语。
@@ -221,12 +225,7 @@ fn external_consumer_end_to_end_dialog_virtual_list_cache_and_dirty_paint() {
 fn occlude_blocks_underlying_hover_and_hits() {
     let mut renderer = Renderer::offscreen(240.0, 160.0, 1.0, Color::hex(0xf5f5f5), None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let area = Rect::new(0.0, 0.0, 240.0, 160.0);
 
     // 验证手工构建的 HitMap 遮挡语义：铺在底层动作上方但无 `action` 的 `.occlude()` 会屏蔽底层命中。
@@ -290,12 +289,7 @@ fn occlude_blocks_underlying_hover_and_hits() {
 fn builder_widgets_conformance_with_ui_ctx_and_semantic_theme() {
     let mut renderer = Renderer::offscreen(560.0, 480.0, 1.0, Color::hex(0xf8fafc), None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let light = Theme::default_light();
 
     let area = Rect::new(8.0, 8.0, 544.0, 464.0);
@@ -759,12 +753,7 @@ fn switch_builder_matches_paint_switch_with_translucent_track() {
     for (theme_name, theme) in [("light", light), ("dark", dark)] {
         let mut renderer = Renderer::offscreen(60.0, 40.0, 1.0, theme.surface, None, None)
             .expect("offscreen renderer initializes");
-        let metrics = renderer.metrics(FontKind::Ui, 13.0);
-        let basis = TextBasis {
-            ui_size: 13.0,
-            x_height: metrics.x_height,
-            cap_height: metrics.cap_height,
-        };
+        let basis = text_basis(&renderer);
         let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
 
         for (case_name, on, disabled, hovered, progress) in cases {
@@ -834,12 +823,7 @@ fn stepper_non_editable_suppresses_center_hit_and_hover_while_buttons_remain_act
     let theme = test_theme();
     let mut renderer = Renderer::offscreen(180.0, 60.0, 1.0, theme.surface, None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
     let rect = Rect::new(16.0, 16.0, 136.0, 28.0);
     let build = || {
@@ -907,12 +891,7 @@ fn ghost_button_preserves_custom_accent_text_color_on_hover() {
     let theme = test_theme();
     let mut renderer = Renderer::offscreen(180.0, 60.0, 1.0, theme.surface, None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
     let area = Rect::new(0.0, 0.0, 180.0, 60.0);
 
@@ -973,12 +952,7 @@ fn text_truncate_and_widgets_ellipsize_narrow_labels() {
     let theme = test_theme();
     let mut renderer = Renderer::offscreen(360.0, 220.0, 1.0, theme.surface, None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let ctx = UiCtx::new(&theme, basis, 13.0, 12.0);
     let area = Rect::new(0.0, 0.0, 360.0, 220.0);
 
@@ -1046,12 +1020,7 @@ fn list_item_preserves_custom_semantic_text_color_on_hover() {
     let theme = test_theme();
     let mut renderer = Renderer::offscreen(240.0, 60.0, 1.0, theme.surface, None, None)
         .expect("offscreen renderer initializes");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let ctx = UiCtx::new(&theme, basis, 13.0, 12.0);
     let area = Rect::new(0.0, 0.0, 240.0, 60.0);
 
@@ -1106,12 +1075,7 @@ fn list_item_preserves_custom_semantic_text_color_on_hover() {
 fn search_box_focus_ring_preserves_requested_height() {
     let mut renderer = Renderer::offscreen(260.0, 80.0, 1.0, Color::hex(0x1b1e24), None, None)
         .expect("offscreen renderer");
-    let metrics = renderer.metrics(FontKind::Ui, 13.0);
-    let basis = TextBasis {
-        ui_size: 13.0,
-        x_height: metrics.x_height,
-        cap_height: metrics.cap_height,
-    };
+    let basis = text_basis(&renderer);
     let theme = Theme::default_dark();
     let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
     let area = Rect::new(0.0, 0.0, 260.0, 80.0);

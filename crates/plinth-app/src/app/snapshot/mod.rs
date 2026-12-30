@@ -250,6 +250,18 @@ pub(crate) fn blank_app(dark: bool) -> App {
     app
 }
 
+/// 返回文档当前的文字。
+#[track_caller]
+fn doc_text(app: &App) -> String {
+    app.editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string()
+}
+
 /// 返回文件树中第一个名字以 `prefix` 开头的行的行号（从 0 起）。
 ///
 /// # Panics

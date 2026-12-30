@@ -732,6 +732,12 @@ fn collapsed_header_keeps_new_tab_still_on_hover() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
+fn repaint_modules(app: &mut App) {
+    app.track_modules();
+    app.relayout();
+    paint(app);
+}
+
 #[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
@@ -795,9 +801,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.new_tab();
     app.open_path(&tea);
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert!(app.tab_strip_shown());
     assert!(app.hits.crumbs.is_empty());
     let tab0 = app.hits.tabs[0].tab;
@@ -810,9 +814,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     let collapsed_joined_tab0 = app.hits.tabs[0].tab;
     assert_eq!(app.layout.card.x, 0.0);
     assert_eq!(app.layout.card.w, app.layout.window.w);
@@ -825,25 +827,19 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 
     let sb_x = app.layout.sidebar_button.x;
     app.on_mouse_move(sb_x + 6.0, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     let hovered_joined_tab0 = app.hits.tabs[0].tab;
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
     assert!(hovered_joined_tab0.x >= app.layout.sidebar_button.right() + 5.5);
 
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
 
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     let tab0 = app.hits.tabs[0].tab;
     assert_eq!(app.layout.card.y, crate::theme::CARD_MARGIN);
     assert!(tab0.y >= app.layout.card.y);
@@ -856,9 +852,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     let collapsed_tab0 = app.hits.tabs[0].tab;
     assert_eq!(app.layout.card.y, 0.0);
     assert_eq!(app.layout.card_radius, 0.0);
@@ -867,44 +861,32 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 
     let sb_x = app.layout.sidebar_button.x;
     app.on_mouse_move(sb_x + 6.0, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     let hovered_tab0 = app.hits.tabs[0].tab;
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
     assert!(hovered_tab0.x >= app.layout.sidebar_button.right() + 5.5);
 
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.sidebar_button.w, 0.0);
 
     // Terminal button in Pill and single-doc modes is hidden until hovering the top-right corner or opened.
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, 0.0);
 
     let hot_x = app.layout.top_bar.right() - 16.0;
     app.on_mouse_move(hot_x, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, 0.0);
 
     app.terminal.open = true;
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     // Single-document mode (both MultiOnly and Always when sidebar is closed) uses the 1-row clean header
@@ -917,34 +899,26 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     }
     assert!(!app.tab_strip_shown());
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, 0.0);
 
     let solo_hot_x = app.layout.top_bar.right() - 16.0;
     app.on_mouse_move(solo_hot_x, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
 
     // TabBarMode::Always with 1 unpinned doc shows tabs when sidebar is open, and collapses to 1-row header when closed.
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert!(app.tab_strip_shown());
     assert!(app.layout.view_header.h > 0.0);
 
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
     app.on_mouse_move(420.0, 200.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert!(!app.tab_strip_shown());
     assert_eq!(app.layout.view_header.h, 0.0);
     assert_eq!(app.layout.card.y, 0.0);
@@ -952,9 +926,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 
     let sb_x = app.layout.sidebar_button.x;
     app.on_mouse_move(sb_x + 6.0, 18.0);
-    app.track_modules();
-    app.relayout();
-    paint(&mut app);
+    repaint_modules(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
     let back = app
         .hits

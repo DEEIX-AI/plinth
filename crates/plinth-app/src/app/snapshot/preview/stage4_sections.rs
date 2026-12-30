@@ -316,15 +316,7 @@ fn in_page_anchor_and_live_find_auto_unfold_collapsed_headings() {
         ),
     );
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(target_fold.block_index + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(target_fold.block_index + 1));
 
     // Live Preview reveal_match (used by Cmd+F) auto-unfolds the collapsed heading.
     let needle_start = source[..source.find("Secret needle phrase").unwrap()]
@@ -333,15 +325,7 @@ fn in_page_anchor_and_live_find_auto_unfold_collapsed_headings() {
     let needle_end = needle_start + "Secret needle phrase".chars().count();
     app.reveal_match(needle_start, needle_end);
     settle(&mut app);
-    assert!(
-        !app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(target_fold.block_index + 1)
-    );
+    assert!(!markdown_layout(&app).is_block_hidden(target_fold.block_index + 1));
 
     // Collapse parent again and verify jumping to a hidden nested child anchor unfolds the parent.
     let target_fold = app.preview.markdown.heading_fold_hits[1].clone();
@@ -353,27 +337,11 @@ fn in_page_anchor_and_live_find_auto_unfold_collapsed_headings() {
         ),
     );
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(target_fold.block_index + 2)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(target_fold.block_index + 2));
 
     app.jump_to_anchor("nested-child");
     settle(&mut app);
-    assert!(
-        !app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(target_fold.block_index + 2)
-    );
+    assert!(!markdown_layout(&app).is_block_hidden(target_fold.block_index + 2));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -440,7 +408,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
     );
     super::click(&mut app, child_pt);
     settle(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     assert!(laid.is_block_hidden(child_hit.block_index + 1));
 
     let parent_hit = app.preview.markdown.heading_fold_hits[1].clone();
@@ -450,7 +418,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
     );
     super::click(&mut app, parent_pt);
     settle(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     assert!(laid.is_block_hidden(parent_hit.block_index + 1));
     assert!(laid.is_block_hidden(child_hit.block_index));
 
@@ -460,7 +428,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
         .expect("collapsed heading has pill");
     super::click(&mut app, (pill.x + pill.w * 0.5, pill.y + pill.h * 0.5));
     settle(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     assert!(!laid.is_block_hidden(parent_hit.block_index + 1));
     assert!(!laid.is_block_hidden(child_hit.block_index));
     assert!(laid.is_block_hidden(child_hit.block_index + 1));
@@ -477,7 +445,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
     // FoldLevel(2) collapses H2+ and leaves H1 visible.
     assert!(app.fold_markdown_headings(FoldCommand::FoldLevel(2)));
     settle(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     assert!(!laid.is_block_hidden(0));
     assert!(!laid.is_block_hidden(1));
     assert!(laid.is_block_hidden(parent_hit.block_index + 1));
@@ -486,32 +454,16 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
     let child_body_byte = source.find("Child body").unwrap();
     assert!(app.reveal_markdown_source(child_body_byte));
     settle(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(&app);
     assert!(!laid.is_block_hidden(child_hit.block_index + 1));
 
     // FoldAll & UnfoldAll round-trip cleanly.
     assert!(app.fold_markdown_headings(FoldCommand::FoldAll));
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(1));
     assert!(app.fold_markdown_headings(FoldCommand::UnfoldAll));
     settle(&mut app);
-    assert!(
-        !app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(1)
-    );
+    assert!(!markdown_layout(&app).is_block_hidden(1));
     assert!(!app.state.markdown_folded_headings.contains_key(&doc_path));
 
     // Restore from persisted state onto a fresh doc id.
@@ -523,15 +475,7 @@ fn collapsible_headings_default_on_toggle_nested_commands_and_state_persistence(
     app.preview.markdown.session.folds.remove_doc(doc_id);
     app.restore_doc_heading_folds(doc_id, &doc_path);
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(parent_hit.block_index + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(parent_hit.block_index + 1));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -563,15 +507,7 @@ fn dragging_collapsed_heading_moves_hidden_section_and_preserves_fold_state() {
         ),
     );
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(alpha_fold.block_index + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(alpha_fold.block_index + 1));
 
     // Drag collapsed ## Alpha WITHOUT Alt and with dragHeadingSection OFF -> still moves full hidden section!
     drag_alpha_below_beta(&mut app, source, ModifiersState::empty());
@@ -680,15 +616,7 @@ fn collapsible_headings_keep_drag_handle_unshifted_at_narrow_width_and_reveal_on
         ),
     );
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(sec_fold.block_index + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(sec_fold.block_index + 1));
 
     let edit_byte = source.find("Editable paragraph").unwrap() + "Editable paragraph".len();
     let edit_char = source[..edit_byte].chars().count();
@@ -704,15 +632,7 @@ fn collapsible_headings_keep_drag_handle_unshifted_at_narrow_width_and_reveal_on
     app.on_key_press(&key, "!", None);
     settle(&mut app);
     assert!(doc_text(&app).contains("Editable paragraph!"));
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(sec_fold.block_index + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(sec_fold.block_index + 1));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -770,27 +690,11 @@ fn heading_fold_split_borrow_paths_handle_reveal_caret_selection_and_anchor() {
     // Re-fold ## Section, then jump to ### Nested Target via pending anchor scroll.
     assert!(app.toggle_heading_fold_by_block(section_block));
     settle(&mut app);
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(section_block + 1)
-    );
+    assert!(markdown_layout(&app).is_block_hidden(section_block + 1));
     app.preview.markdown.pending_anchor = Some((doc_id, "nested-target".to_owned()));
     app.scroll_to_pending_anchor();
     settle(&mut app);
-    assert!(
-        !app.preview
-            .markdown
-            .session
-            .layout
-            .as_ref()
-            .unwrap()
-            .is_block_hidden(section_block + 1)
-    );
+    assert!(!markdown_layout(&app).is_block_hidden(section_block + 1));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -808,15 +712,7 @@ fn folding_moves_text_selections_out_of_the_hidden_body_before_typing() {
         app.editor.active_mut().unwrap().selection = selection;
         assert!(app.toggle_heading_fold_by_block(0));
         settle(&mut app);
-        assert!(
-            app.preview
-                .markdown
-                .session
-                .layout
-                .as_ref()
-                .unwrap()
-                .is_block_hidden(1)
-        );
+        assert!(markdown_layout(&app).is_block_hidden(1));
         assert_eq!(
             app.editor.active().unwrap().selection,
             Selection::point(3),
