@@ -39,7 +39,7 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 # Windows：PDF 由系统的 `Windows.Data.Pdf` 渲染、WIC 解码（见 src/pdf/win.rs）。只开用到的 WinRT
 # 命名空间。
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", default-features = false, features = ["std", "Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }
+windows = { version = "0.101", default-features = false, features = ["std", "Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }
 
 [lints]
 workspace = true
