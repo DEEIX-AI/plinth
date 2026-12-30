@@ -674,7 +674,16 @@ impl App {
             return true;
         }
         if let Some(target) = self.notebook_sidebar_at(x, y) {
-            self.press_notebook_sidebar(target);
+            use crate::app::workspace::notebook::SidebarTarget::*;
+            if matches!(
+                target,
+                ModeTab(_) | NewNote | Locate | Search | Settings | Update(_) | PinnedHeading
+            ) {
+                self.pointer.armed_press = Some(crate::app::input::ArmedPress::Notebook(target));
+                self.request_redraw();
+            } else {
+                self.press_notebook_sidebar(target);
+            }
             return true;
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {

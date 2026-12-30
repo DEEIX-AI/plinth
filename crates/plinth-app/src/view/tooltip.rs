@@ -105,6 +105,31 @@ fn editor_and_chrome_tooltip<'a>(
                 t!("sidebar-tools-tooltip", name = tool.title()),
             )
         }
+        Hover::Sidebar(SidebarHover::PluginPanel(
+            hit @ (crate::app::hits::PanelHit::FoldAll
+            | crate::app::hits::PanelHit::Tree
+            | crate::app::hits::PanelHit::Sort),
+        )) => {
+            let rect = app.hits.panel.rows.rect_of(&hit)?;
+            let label = match hit {
+                crate::app::hits::PanelHit::FoldAll => {
+                    if app.panels.right_sidebar.tools.folded.is_empty() {
+                        t!("workspace-tip-collapse-all")
+                    } else {
+                        t!("workspace-tip-expand-all")
+                    }
+                }
+                crate::app::hits::PanelHit::Tree => {
+                    if app.panels.right_sidebar.tools.tree {
+                        t!("workspace-tip-flat")
+                    } else {
+                        t!("workspace-tip-tree")
+                    }
+                }
+                _ => t!("workspace-tip-sort"),
+            };
+            (rect, label.to_owned())
+        }
         Hover::Sidebar(SidebarHover::TreeTool(tool)) => {
             let button = app
                 .hits
@@ -519,7 +544,20 @@ fn notebook_nav_tooltip(
     use crate::app::workspace::notebook::SidebarTarget::*;
     let nav = &app.panels.sidebar.navigation;
     match target {
-        FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
+        ModeTab(mode) => {
+            let rect = nav
+                .mode_tabs
+                .iter()
+                .find(|(_, m)| *m == mode)
+                .map(|(r, _)| *r)?;
+            let label = match mode {
+                crate::app::workspace::SidebarFileMode::Tree => t!("workspace-tip-tree"),
+                crate::app::workspace::SidebarFileMode::FlatList => t!("workspace-tip-flat"),
+                crate::app::workspace::SidebarFileMode::Outline => t!("workspace-outline-title"),
+            };
+            Some((rect, label.to_owned()))
+        }
+        Locate => Some((nav.locate, t!("workspace-tree-tool-locate").to_owned())),
         Search => {
             let label = t!("workspace-tip-search");
             let mut tip = label.to_owned();
@@ -530,37 +568,14 @@ fn notebook_nav_tooltip(
             }
             Some((nav.search, tip))
         }
-        NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
+        NewNote => None,
         NewMenu => Some((nav.new_menu, t!("workspace-tip-new-menu").to_owned())),
-        NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
-        CollapseAll => Some((
-            nav.collapse_all,
-            if app.tree_has_expanded_folders() {
-                t!("workspace-tip-collapse-all")
-            } else {
-                t!("workspace-tip-expand-all")
-            }
-            .to_owned(),
-        )),
         TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
-        ViewModeToggle => {
-            let label = if app.panels.sidebar.file_mode
-                == crate::app::workspace::SidebarFileMode::FlatList
-            {
-                t!("workspace-tip-tree")
-            } else {
-                t!("workspace-tip-flat")
-            };
-            Some((nav.view_mode, label.to_owned()))
-        }
-        FolderMenu => app.editor.root().map(|root| {
-            let tip = match app.cloud_upload_issue() {
-                Some(path) => t!(
-                    "workspace-icloud-upload-issue",
-                    name = plinth_editor::display_name(path).into_owned()
-                ),
-                None => plinth_editor::display_name(root).into_owned(),
-            };
+        FolderMenu => app.cloud_upload_issue().map(|path| {
+            let tip = t!(
+                "workspace-icloud-upload-issue",
+                name = plinth_editor::display_name(path).into_owned()
+            );
             (nav.folder_menu, tip)
         }),
         OpenFolder => Some((
@@ -955,32 +970,64 @@ fn truncated_tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, String)>
     use crate::app::workspace::flat_list::FLAT_ROW;
     use crate::app::workspace::notebook::SidebarTarget;
     match app.pointer.hover {
-        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(i))) => {
-            let item = app.panels.sidebar.flat_notes.items.get(i)?;
-            let tree = app.layout.tree;
-            let text_x = tree.x + 21.0;
-            let text_right = (tree.right() - 16.0).max(text_x);
-            let mut title_w = (text_right - text_x).max(0.0);
-            if app.file_icons().prefers_icons() {
-                title_w = (text_right - (text_x + 20.0)).max(0.0);
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::NewNote)) => {
+            let nav = &app.panels.sidebar.navigation;
+            let full = t!("workspace-tip-new-note");
+            (nav.new_label != Some(full)).then(|| (nav.new_note, full.to_owned()))
+        }
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::OutlineItem(idx))) => {
+            let (row, _, _) = app
+                .panels
+                .sidebar
+                .navigation
+                .outline_rows
+                .iter()
+                .find(|(_, raw, _)| *raw == idx)?;
+            let item = app.panels.outline.items.get(idx)?;
+            let depth = item.heading.saturating_sub(app.panels.outline.min_heading);
+            let text_x = super::workspace::outline_text_x(*row, depth);
+            let max_w = (row.right() - 8.0 - text_x).max(0.0);
+            if frame.measure(FontKind::Ui, app.fonts.ui, &item.name) > max_w + 0.5 {
+                Some((*row, item.name.clone()))
+            } else {
+                None
             }
-            let is_md =
-                item.ext.eq_ignore_ascii_case(".md") || item.ext.eq_ignore_ascii_case(".markdown");
-            let ext_chip = (!item.ext.is_empty() && !(app.hide_markdown_ext() && is_md))
-                .then(|| item.ext.trim_start_matches('.').to_ascii_uppercase())
-                .filter(|ext| !ext.is_empty());
-            let reserve = ext_chip
-                .as_ref()
-                .map_or(0.0, |ext| frame.measure(FontKind::Ui, 9.0, ext) + 16.0);
-            let stem_room = (title_w - reserve).max(20.0);
-            let bold = plinth_render::Faux {
-                bold: true,
+        }
+        Hover::Sidebar(SidebarHover::PluginPanel(hit @ crate::app::hits::PanelHit::Item(i))) => {
+            if !app.hits.panel.truncated.contains(&i) {
+                return None;
+            }
+            let rect = app.hits.panel.rows.rect_of(&hit)?;
+            let item = app.panels.right_sidebar.tools.rows.get(i)?;
+            let text = if item.detail.is_empty() {
+                item.name.clone()
+            } else {
+                format!("{}\n{}", item.name, item.detail)
+            };
+            Some((rect, text))
+        }
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FolderMenu)) => {
+            let root = app.sidebar_root()?;
+            let switcher = app.panels.sidebar.navigation.folder_menu;
+            let raw_name = app.sidebar_workspace_name(root);
+            let name_x = switcher.x + 25.0;
+            let max_w = (switcher.right() - 20.0 - name_x).max(0.0);
+            let semibold = plinth_render::Faux {
+                bold: false,
                 italic: false,
                 weight: Some(600),
             };
-            let full_w = frame.measure_faux(FontKind::Ui, bold, app.fonts.ui, &item.stem);
-            if full_w > stem_room + 0.5 {
-                let card = app.flat_viewport().row(i, FLAT_ROW).inset(8.0, 3.0);
+            if frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui, &raw_name) > max_w + 0.5 {
+                Some((switcher, raw_name))
+            } else {
+                None
+            }
+        }
+        Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(i))) => {
+            let item = app.panels.sidebar.flat_notes.items.get(i)?;
+            let title = super::workspace::flat_list::card_title(app, frame, item);
+            if title.stem != item.stem {
+                let card = app.flat_viewport().row(i, FLAT_ROW).inset(8.0, 2.0);
                 Some((card, item.stem.clone()))
             } else {
                 None

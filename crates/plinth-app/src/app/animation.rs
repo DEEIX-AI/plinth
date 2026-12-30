@@ -450,6 +450,7 @@ impl App {
             self.motion.caret_glide = None;
         }
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
+        settle(&mut self.panels.sidebar.file_mode_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
         settle(&mut self.settings.motion, |m| m.1);
         self.overlays.picker.card.settle();
@@ -598,6 +599,7 @@ impl App {
             || self.diff.pulse.is_some()
             || self.motion.jump_pulse.is_some()
             || self.panels.sidebar.view_slide.is_some()
+            || self.panels.sidebar.file_mode_slide.is_some()
             || self.settings.motion.is_some()
             || self.settings.preview_hover.fade.is_some()
             || self
@@ -636,6 +638,22 @@ pub(crate) mod caret;
 mod presence;
 pub use presence::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TooltipGroup {
+    SidebarModes,
+    SidebarHeader,
+    SidebarFooter,
+    Document,
+    PanelHeader,
+    Status,
+    Find,
+    PanelTools,
+    Terminal,
+    Selection,
+    LinkActions,
+    Diagram,
+}
+
 /// 工具栏按钮悬停提示的计时状态。
 #[derive(Default)]
 pub struct Tooltip {
@@ -649,8 +667,8 @@ pub struct Tooltip {
     pub(crate) link: std::cell::RefCell<Option<LinkTooltip>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
     pub(crate) leaving: Option<(Rect, String, bool, Clock)>,
-    /// 已显示提示后移出按钮时保留热切换状态的截止时刻。
-    pub(crate) warm_until: Option<Instant>,
+    /// 仅在同组按钮间穿过留白时延续提示。
+    pub(crate) warm: Option<(TooltipGroup, Instant)>,
 }
 
 /// A visible link tooltip and the gap the pointer crosses to reach it.
@@ -725,7 +743,7 @@ impl App {
         self.overlays.tooltip.leaving = None;
         self.overlays.tooltip.since = None;
         self.overlays.tooltip.shown = false;
-        self.overlays.tooltip.warm_until = None;
+        self.overlays.tooltip.warm = None;
     }
 }
 

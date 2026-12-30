@@ -396,13 +396,13 @@ fn adaptive_catalog_renders_both_modes_without_changing_the_document() {
             shoot(&mut app, &format!("{name}-{mode}"));
             let nav = &app.panels.sidebar.navigation;
             assert_eq!(nav.search.y, nav.folder_menu.y);
-            assert_eq!(nav.search.y, nav.new_menu.y);
+            assert_eq!(nav.search.y, nav.tree_menu.y);
             assert!(nav.search.x >= nav.folder_menu.right());
-            assert!(nav.search.right() <= nav.new_menu.x);
+            assert!(nav.search.right() <= nav.tree_menu.x);
             for (button, target) in [
                 (nav.folder_menu, SidebarTarget::FolderMenu),
                 (nav.search, SidebarTarget::Search),
-                (nav.new_menu, SidebarTarget::NewMenu),
+                (nav.tree_menu, SidebarTarget::TreeMenu),
             ] {
                 assert_eq!(
                     app.notebook_sidebar_at(button.x + button.w / 2.0, button.y + button.h / 2.0),

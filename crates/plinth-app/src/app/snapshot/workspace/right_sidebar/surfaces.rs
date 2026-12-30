@@ -160,6 +160,13 @@ fn workspace_surfaces_fit_single_and_multiple_tabs() {
                         );
                         let (x, y) = rect_center(l.sidebar_button);
                         assert!(side.contains(x, y));
+                        let nav = &app.panels.sidebar.navigation;
+                        assert!(nav.mode_track.y >= side.y + 5.);
+                        assert_eq!(rect_center(nav.mode_track).1, y);
+                        assert!(nav.mode_track.bottom() < nav.folder_menu.y);
+                        if controls {
+                            assert_eq!(rect_center(l.controls).1, y);
+                        }
                     }
                     assert_eq!(l.card_radius > 0., editor == Card);
                     assert!(
@@ -175,6 +182,9 @@ fn workspace_surfaces_fit_single_and_multiple_tabs() {
                     );
                     if kind != "path" {
                         let first = app.hits.tabs[0].tab;
+                        if left == Card {
+                            assert_eq!(rect_center(first).1, rect_center(l.sidebar_button).1);
+                        }
                         assert_eq!(
                             rect_center(app.panels.sidebar.navigation.folder_menu).1,
                             rect_center(l.view_header).1
@@ -191,5 +201,86 @@ fn workspace_surfaces_fit_single_and_multiple_tabs() {
             }
         }
     }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn narrow_sidebar_modes_keep_hits_and_selection_separate() {
+    use crate::app::workspace::SidebarFileMode;
+
+    let (mut app, root) = wide_notebook_app("narrow-sidebar-modes");
+    app.config.ui_animations = Some(false);
+    app.panels.sidebar.visible = true;
+    app.panels.sidebar.width = 180.;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    for surface in [Flat, Card] {
+        app.config.ui_sidebar_surface = Some(surface);
+        settle_sidebars(&mut app);
+        let nav = &app.panels.sidebar.navigation;
+        assert!(nav.mode_track.x >= app.layout.sidebar_button.right());
+        assert!(nav.new_menu.right() <= nav.locate.x);
+        let [(tree, _), (flat, _), (outline, _)] = nav.mode_tabs;
+        let (x, y) = rect_center(flat);
+        app.on_mouse_move(x, y);
+        app.on_mouse_down(MouseButton::Left);
+        let (ox, oy) = rect_center(outline);
+        app.on_mouse_move(ox, oy);
+        app.on_mouse_up(MouseButton::Left);
+        assert_eq!(app.panels.sidebar.file_mode, SidebarFileMode::Tree);
+        click_at(&mut app, x, y);
+        settle_sidebars(&mut app);
+        assert!(app.sidebar_flat_list() && !app.tree_rows_visible());
+        let index = app
+            .panels
+            .sidebar
+            .flat_notes
+            .items
+            .iter()
+            .position(|item| item.relative == "Recipes/茶.md")
+            .unwrap();
+        let row = app
+            .flat_viewport()
+            .row(index, crate::app::workspace::flat_list::FLAT_ROW);
+        right_click(&mut app, rect_center(row));
+        app.run_menu_command(MenuCommand::CopyRelativePath);
+        assert_eq!(app.clipboard.copied.as_deref(), Some("Recipes/茶.md"));
+        click_at(&mut app, ox, oy);
+        settle_sidebars(&mut app);
+        assert!(app.sidebar_left_outline() && !app.tree_rows_visible());
+        right_click(&mut app, rect_center(row));
+        assert!(app.overlays.context_menu.is_none());
+        press(&mut app, tree);
+        assert!(app.tree_rows_visible());
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn sidebar_tooltip_warmth_stays_with_the_visible_group() {
+    let (mut app, root) = wide_notebook_app("sidebar-tips");
+    app.panels.sidebar.visible = true;
+    settle_sidebars(&mut app);
+    let nav = &app.panels.sidebar.navigation;
+    let [(tree, _), (flat, _), _] = nav.mode_tabs;
+    let search = nav.search;
+    let (x, y) = rect_center(tree);
+    app.on_mouse_move(x, y);
+    assert!(!app.overlays.tooltip.shown);
+    app.overlays.tooltip.shown = true;
+    app.overlays
+        .tooltip
+        .last
+        .replace(Some((tree, "Tree".into(), false)));
+    let (x, y) = rect_center(flat);
+    app.on_mouse_move(x, y);
+    assert!(app.overlays.tooltip.shown);
+    app.overlays
+        .tooltip
+        .last
+        .replace(Some((flat, "List".into(), false)));
+    let (x, y) = rect_center(search);
+    app.on_mouse_move(x, y);
+    assert!(!app.overlays.tooltip.shown);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

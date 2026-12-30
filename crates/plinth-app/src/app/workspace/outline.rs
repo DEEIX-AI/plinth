@@ -10,6 +10,8 @@ use web_time::Instant;
 pub struct OutlineState {
     /// 当前 Markdown 文档提取出的标题列表。
     pub items: Vec<Symbol>,
+    /// 标题或折叠状态变化时重建，绘制和滚动都只查可见行。
+    pub(crate) left_visible: Vec<usize>,
     /// 最近一次开始提取的文档及版本号。
     source: Option<(DocumentId, u64)>,
     pub(super) generation: u64,
@@ -24,7 +26,54 @@ pub struct OutlineState {
     pub min_heading: u8,
 }
 
+/// 下级行在下一个同级或上级标题出现时恢复可见。
+pub(super) fn collect_visible_rows(
+    visible: &mut Vec<usize>,
+    depths: impl Iterator<Item = u8>,
+    folded: &std::collections::BTreeSet<usize>,
+) {
+    visible.clear();
+    let mut hidden = None;
+    for (i, depth) in depths.enumerate() {
+        if hidden.is_some_and(|level| depth > level) {
+            continue;
+        }
+        visible.push(i);
+        hidden = folded.contains(&i).then_some(depth);
+    }
+}
+
 impl App {
+    pub(in crate::app) fn set_left_heading_folded(&mut self, index: usize, folded: bool) {
+        let items = &self.panels.outline.items;
+        if !items
+            .get(index + 1)
+            .is_some_and(|next| next.heading > items[index].heading)
+        {
+            return;
+        }
+        let set = &mut self.panels.sidebar.left_outline_folded;
+        let changed = if folded {
+            set.insert(index)
+        } else {
+            set.remove(&index)
+        };
+        if changed {
+            self.rebuild_left_outline();
+            self.request_redraw();
+        }
+    }
+
+    fn rebuild_left_outline(&mut self) {
+        let o = &mut self.panels.outline;
+        collect_visible_rows(
+            &mut o.left_visible,
+            o.items.iter().map(|row| row.heading),
+            &self.panels.sidebar.left_outline_folded,
+        );
+        self.panels.sidebar.left_outline_scroll = self.left_outline_viewport().metrics().offset;
+    }
+
     /// 当前文档是否需要提取标题，与上一次提取到的标题数量无关。
     pub(crate) fn markdown_outline_eligible(&self) -> bool {
         !self.settings.standalone
@@ -52,9 +101,9 @@ impl App {
 
     /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        if !self.right_sidebar_present()
-            || self.sidebar_tool() != super::right_sidebar::tools::Tool::Outline
-        {
+        let right_outline = self.right_sidebar_present()
+            && self.sidebar_tool() == super::right_sidebar::tools::Tool::Outline;
+        if !right_outline && !self.sidebar_left_outline() {
             return None;
         }
         if !self.markdown_outline_eligible() {
@@ -90,12 +139,15 @@ impl App {
         let o = &mut self.panels.outline;
         o.generation = o.generation.wrapping_add(1);
         o.items.clear();
+        o.left_visible.clear();
         o.source = None;
         o.shown = None;
         o.pending = None;
         o.seen = None;
         o.due = None;
         o.min_heading = 1;
+        self.panels.sidebar.left_outline_folded.clear();
+        self.panels.sidebar.left_outline_scroll = 0.0;
     }
 
     fn refresh_outline(&mut self) {
@@ -155,11 +207,17 @@ impl App {
 
     fn apply_outline(&mut self, id: Option<DocumentId>, items: Vec<Symbol>) {
         let min_heading = items.iter().map(|s| s.heading.max(1)).min().unwrap_or(1);
+        let doc_changed = self.panels.outline.shown != id;
         let o = &mut self.panels.outline;
         o.generation = o.generation.wrapping_add(1);
         o.items = items;
         o.min_heading = min_heading;
         o.shown = id;
+        if doc_changed {
+            self.panels.sidebar.left_outline_folded.clear();
+            self.panels.sidebar.left_outline_scroll = 0.0;
+        }
+        self.rebuild_left_outline();
         self.request_redraw();
     }
 

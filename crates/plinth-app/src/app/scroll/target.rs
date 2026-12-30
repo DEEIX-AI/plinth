@@ -386,6 +386,8 @@ impl App {
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
+            } else if self.sidebar_left_outline() {
+                self.panels.sidebar.left_outline_scroll
             } else {
                 self.panels.tree.scroll
             }),
@@ -443,6 +445,8 @@ impl App {
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {
                     self.panels.sidebar.flat_notes.scroll = scroll;
+                } else if self.sidebar_left_outline() {
+                    self.panels.sidebar.left_outline_scroll = scroll;
                 } else {
                     self.panels.tree.scroll = scroll;
                 }

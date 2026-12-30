@@ -229,7 +229,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
             (SettingsPage::Appearance, 1),
             (
                 SettingsPage::Interface,
-                7 + plinth_config::Motion::ALL.len(),
+                6 + plinth_config::Motion::ALL.len(),
             ),
             (SettingsPage::Images, 7),
         ] {
@@ -253,6 +253,13 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 app.close_settings_subpage();
             }
             if page == SettingsPage::Interface {
+                for setting in [
+                    Setting::SidebarSurface,
+                    Setting::EditorSurface,
+                    Setting::TabStyle,
+                ] {
+                    assert!(examples.contains(&setting), "{setting:?}");
+                }
                 app.settings_open_menu(Setting::MotionSettings);
                 examples.extend(
                     app.settings_layout()

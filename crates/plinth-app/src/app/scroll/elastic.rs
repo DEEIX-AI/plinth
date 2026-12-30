@@ -22,7 +22,9 @@ pub(super) enum ScrollDriver {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Owner {
-    Sidebar { flat: bool },
+    Sidebar {
+        mode: crate::app::workspace::SidebarFileMode,
+    },
     Pane(PaneId, Option<DocumentId>, ScrollTarget),
 }
 
@@ -30,7 +32,7 @@ impl Owner {
     pub(super) fn of(app: &App, target: ScrollTarget) -> Self {
         if target == ScrollTarget::Tree {
             Self::Sidebar {
-                flat: app.sidebar_flat_list(),
+                mode: app.panels.sidebar.file_mode,
             }
         } else {
             Self::Pane(

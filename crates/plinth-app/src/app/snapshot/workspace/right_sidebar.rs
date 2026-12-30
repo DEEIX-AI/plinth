@@ -376,7 +376,7 @@ fn right_sidebar_button_aligns_across_tab_modes() {
                 count += 1;
             }
         }
-        assert!(count >= 6);
+        assert!(count >= 4);
     }
     shoot(&mut app, "sidebar-tabs");
     app.panels.right_sidebar.visible = false;
@@ -493,14 +493,7 @@ fn right_sidebar_tools_follow_the_document_without_extensions() {
             .rect_of(&PanelHit::Tool(Tool::Plugins))
             .is_none()
     );
-    for tool in [
-        Tool::Incoming,
-        Tool::Outgoing,
-        Tool::Tags,
-        Tool::Keys,
-        Tool::Properties,
-        Tool::Outline,
-    ] {
+    for tool in [Tool::Links, Tool::Tags, Tool::Properties, Tool::Outline] {
         let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap());
         click_at(&mut app, x, y);
         settle_sidebars(&mut app);
@@ -538,10 +531,7 @@ fn right_sidebar_index_navigation_and_property_target() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     settle_sidebars(&mut app);
-    assert_eq!(app.sidebar_tool(), Tool::Incoming);
-    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 1);
-    app.open_right_panel(RightPanel::Tool(Tool::Outgoing));
-    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Links);
     assert!(
         app.panels
             .right_sidebar
@@ -559,23 +549,108 @@ fn right_sidebar_index_navigation_and_property_target() {
     assert_eq!(app.panels.right_sidebar.tools.rows[1].depth, 1);
     shoot(&mut app, "sidebar-tags");
     app.panels.global.query.set_text("previous");
-    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_none());
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_some());
     let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap());
     click_at(&mut app, x, y);
     settle_sidebars(&mut app);
     assert!(app.panels.right_sidebar.tools.folded.contains(&0));
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_none());
     assert_eq!(app.panels.global.query.text(), "previous");
+    // In-place tag drill-down lists matching notes without touching the left search query.
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(
+        app.panels.right_sidebar.tools.drill_label(),
+        Some("reading")
+    );
+    assert_eq!(app.panels.global.query.text(), "previous");
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Guide")
+    );
+    assert_eq!(app.focus, crate::app::Focus::RightSidebar);
+    assert!(app.right_panel_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace),
+        false
+    ));
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.drill_label().is_none());
+    assert!(app.panels.right_sidebar.tools.folded.contains(&0));
     app.set_preview_mode(plinth_editor::PreviewMode::Preview);
     app.wait_for_markdown();
     app.open_right_panel(RightPanel::Tool(Tool::Properties));
     settle_sidebars(&mut app);
     assert_eq!(app.panels.right_sidebar.tools.rows[1].name, "project");
+    assert_eq!(
+        app.panels.right_sidebar.tools.rows[1].property_kind,
+        Some(plinth_preview::markdown::properties::Kind::Text)
+    );
     shoot(&mut app, "sidebar-properties");
     let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap());
     click_at(&mut app, x, y);
     assert!(app.overlays.picker.property.is_some());
     assert_eq!(app.overlays.picker.input.text(), "Library");
     app.close_picker();
+    settle_sidebars(&mut app);
+    app.click_plugin_panel(PanelHit::PropsScope(
+        crate::app::workspace::right_sidebar::tools::PropsScope::All,
+    ));
+    settle_sidebars(&mut app);
+    let sort = app.hits.panel.rows.rect_of(&PanelHit::Sort).unwrap();
+    let scope = app
+        .hits
+        .panel
+        .rows
+        .rect_of(&PanelHit::PropsScope(
+            crate::app::workspace::right_sidebar::tools::PropsScope::All,
+        ))
+        .unwrap();
+    assert!(scope.right() <= sort.x);
+    let project_idx = app
+        .panels
+        .right_sidebar
+        .tools
+        .rows
+        .iter()
+        .position(|r| r.name == "project")
+        .unwrap();
+    let (x, y) = rect_center(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Item(project_idx))
+            .unwrap(),
+    );
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(
+        app.panels.right_sidebar.tools.drill_label(),
+        Some("project")
+    );
+    assert_eq!(app.panels.global.query.text(), "previous");
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Guide")
+    );
+    assert_eq!(app.focus, crate::app::Focus::RightSidebar);
+    assert!(app.right_panel_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false
+    ));
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.drill_label().is_none());
+    app.click_plugin_panel(PanelHit::PropsScope(
+        crate::app::workspace::right_sidebar::tools::PropsScope::Note,
+    ));
     settle_sidebars(&mut app);
     app.open_path(&target);
     app.click_plugin_panel(PanelHit::Item(1));
@@ -584,14 +659,14 @@ fn right_sidebar_index_navigation_and_property_target() {
 }
 
 #[test]
-fn right_sidebar_tools_narrow_sheet_keeps_all_six_tabs() {
+fn right_sidebar_tools_narrow_sheet_keeps_default_tabs() {
     use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
     // Locale is process-wide. Keep bilingual renders out of concurrent input tests.
     if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some()
         && std::env::var_os("PLINTH_TEST_SIDEBAR_LOCALE").is_none()
     {
         let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .arg("right_sidebar_tools_narrow_sheet_keeps_all_six_tabs")
+            .arg("right_sidebar_tools_narrow_sheet_keeps_default_tabs")
             .env("PLINTH_TEST_SIDEBAR_LOCALE", "1")
             .output()
             .unwrap();
@@ -616,14 +691,7 @@ fn right_sidebar_tools_narrow_sheet_keeps_all_six_tabs() {
     settle_sidebars(&mut app);
     assert!(app.panels.right_sidebar.peek);
     let mut last = 0.;
-    for tool in [
-        Tool::Outline,
-        Tool::Incoming,
-        Tool::Outgoing,
-        Tool::Tags,
-        Tool::Keys,
-        Tool::Properties,
-    ] {
+    for tool in [Tool::Outline, Tool::Links, Tool::Tags, Tool::Properties] {
         let r = app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap();
         assert!(r.w >= 20. && r.x >= last && r.right() <= app.layout.window.right());
         last = r.right();
@@ -673,11 +741,11 @@ fn right_sidebar_customize_order_and_visibility() {
     assert!(app.menu_checked(MenuCommand::EditSidebar(toggle)));
     shoot(&mut app, "sidebar-customize");
     edit(&mut app, Edit::Right);
-    assert_eq!(&app.sidebar_tools()[..2], &[Tool::Incoming, Tool::Outline]);
+    assert_eq!(&app.sidebar_tools()[..2], &[Tool::Links, Tool::Outline]);
     assert_eq!(app.sidebar_tool(), Tool::Outline);
     open(&mut app, Tool::Outline);
     edit(&mut app, toggle);
-    assert_eq!(app.sidebar_tool(), Tool::Incoming);
+    assert_eq!(app.sidebar_tool(), Tool::Links);
     assert!(!app.sidebar_tools().contains(&Tool::Outline));
     assert!(!app.menu_checked(MenuCommand::EditSidebar(toggle)));
     let (saved, warnings) = plinth_config::Config::load_from(&config);
@@ -688,11 +756,23 @@ fn right_sidebar_customize_order_and_visibility() {
     );
     assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowRight), false));
     settle_sidebars(&mut app);
-    assert_eq!(app.sidebar_tool(), Tool::Outgoing);
-    open(&mut app, Tool::Outgoing);
+    assert_eq!(app.sidebar_tool(), Tool::Tags);
+    open(&mut app, Tool::Tags);
     edit(&mut app, Edit::Reset);
     assert!(app.config.ui_right_sidebar_tools.is_empty());
     assert_eq!(app.sidebar_tools()[0], Tool::Outline);
+
+    // Legacy IDs ("incoming", "outgoing", "keys") migrate cleanly without duplication.
+    app.config.ui_right_sidebar_tools = vec![
+        "incoming".into(),
+        "outgoing".into(),
+        "keys".into(),
+        "properties".into(),
+    ];
+    assert_eq!(&*app.configured_tools(), &[Tool::Links, Tool::Properties]);
+    app.activate_sidebar_tool(Tool::Links);
+    assert_eq!(&*app.sidebar_tools(), &[Tool::Links, Tool::Properties]);
+    app.config.ui_right_sidebar_tools.clear();
 
     // Unavailable extensions and duplicate IDs must not strand the last tool.
     app.window.controls = true;
@@ -759,12 +839,12 @@ fn right_sidebar_custom_title_bar_keeps_tools_on_the_window_row() {
             assert_eq!(app.sidebar_tool(), Tool::Properties);
             assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowLeft), false));
             settle_sidebars(&mut app);
-            assert_eq!(app.sidebar_tool(), Tool::Keys);
+            assert_eq!(app.sidebar_tool(), Tool::Tags);
             assert!(
                 app.hits
                     .panel
                     .rows
-                    .rect_of(&PanelHit::Tool(Tool::Keys))
+                    .rect_of(&PanelHit::Tool(Tool::Tags))
                     .is_some()
             );
             assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowRight), false));

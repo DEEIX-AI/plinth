@@ -783,12 +783,13 @@ fn writing_window_update_entry_works_with_the_status_bar_hidden() {
     app.run(Command::Insert("unsaved".into()));
     paint(app);
     assert!(!app.status_bar_shown());
-    let settings = app.panels.sidebar.navigation.settings;
-    let at = (settings.right() - 16.0, settings.y + settings.h / 2.0);
+    assert_eq!(app.panels.sidebar.navigation.update.w, 0.0);
     *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
     *app.link.shared.update_state.borrow_mut() = UpdateState::Ready("0.1.1".into());
     paint(app);
-    click(app, at);
+    let update = app.panels.sidebar.navigation.update;
+    assert!(update.w > 0.);
+    click(app, (update.x + update.w / 2., update.y + update.h / 2.));
     assert!(!windows.settle_for_test().1);
     assert!(windows.app(key).quit_pending());
     assert!(!windows.restart_after_update());
@@ -833,7 +834,10 @@ fn writing_window_update_moves_to_the_menu_and_clears_when_current() {
     shoot(&mut app, "update-sidebar");
     let button = app.panels.sidebar.navigation.update;
     assert!(button.w > 26.0);
-    assert!(app.panels.sidebar.navigation.settings.right() < button.x);
+    let nav = &app.panels.sidebar.navigation;
+    assert!(nav.new_menu.right() < button.x);
+    assert!(button.right() < nav.locate.x);
+    assert!(nav.locate.right() < nav.settings.x);
     let at = (button.x + button.w * 0.5, button.y + button.h * 0.5);
     app.on_mouse_move(at.0, at.1);
     assert!(app.pointer.hover.has_tooltip());

@@ -96,6 +96,10 @@ impl App {
                 | PanelHit::Tool(_)
                 | PanelHit::Item(_)
                 | PanelHit::Fold(_)
+                | PanelHit::FoldAll
+                | PanelHit::Back
+                | PanelHit::LinksFilter(_)
+                | PanelHit::PropsScope(_)
                 | PanelHit::Sort
                 | PanelHit::Tree
         ) {

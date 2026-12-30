@@ -1,4 +1,4 @@
-//! Minimal vector SVG parser and renderer for bundled UI icons (`MingCute`).
+//! Minimal vector SVG parser and renderer for bundled UI icons (MingCute, Lucide and Plinth).
 //!
 //! Uses `roxmltree` and emits `plinth_render` filled vector [`Path`] primitives and stroke
 //! primitives so both filled and stroked SVG icons scale cleanly at any DPI

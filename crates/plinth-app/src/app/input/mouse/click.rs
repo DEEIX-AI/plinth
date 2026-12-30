@@ -157,7 +157,24 @@ impl App {
                                 );
                             }
                         } else {
-                            self.click_plugin_panel(hit);
+                            self.dismiss_tooltip();
+                            use crate::app::hits::PanelHit;
+                            if matches!(
+                                hit,
+                                PanelHit::Tool(_)
+                                    | PanelHit::LinksFilter(_)
+                                    | PanelHit::PropsScope(_)
+                                    | PanelHit::FoldAll
+                                    | PanelHit::Back
+                                    | PanelHit::Tree
+                                    | PanelHit::Sort
+                            ) {
+                                self.pointer.armed_press =
+                                    Some(crate::app::input::ArmedPress::SidebarTool(hit));
+                                self.request_redraw();
+                            } else {
+                                self.click_plugin_panel(hit);
+                            }
                         }
                     }
                     return;

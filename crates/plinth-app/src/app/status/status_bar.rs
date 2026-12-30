@@ -81,7 +81,9 @@ impl App {
         }
         if item == StatusItem::Backlinks {
             use crate::app::workspace::right_sidebar::{RightPanel, tools::Tool};
-            self.open_right_panel(RightPanel::Tool(Tool::Incoming));
+            self.panels.right_sidebar.tools.links_filter =
+                crate::app::workspace::right_sidebar::tools::LinksFilter::Incoming;
+            self.open_right_panel(RightPanel::Tool(Tool::Links));
             return;
         }
         if item == StatusItem::Position {

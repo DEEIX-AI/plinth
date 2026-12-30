@@ -69,6 +69,9 @@ impl App {
 
     // 移出又进入可能发生在下一帧之前，此时上一帧的操作按钮已失效。
     fn folder_action_at(&self, x: f32, y: f32) -> Option<Target> {
+        if !self.tree_rows_visible() {
+            return None;
+        }
         self.hits
             .tree_row_actions
             .at(x, y)
@@ -211,7 +214,7 @@ impl App {
             return Target::RightSplitter;
         }
         if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if y < TOP_BAR_END
+            if y < l.caption_bottom()
                 && !self.panels.right_sidebar.peek
                 && self.hits.panel.at(x, y).is_none()
             {
@@ -336,7 +339,7 @@ impl App {
             }
             return Target::TerminalHeader(hit);
         }
-        if y < TOP_BAR_END || l.top_bar.contains(x, y) {
+        if y < l.caption_bottom() || l.top_bar.contains(x, y) {
             return Target::TitleBar;
         }
         if l.terminal.contains(x, y) {
@@ -544,6 +547,9 @@ impl App {
 
     /// 返回文件树（或浮动溢出全名行）处的命中目标。
     fn tree_target_at(&self, x: f32, y: f32) -> Option<Target> {
+        if !self.tree_rows_visible() {
+            return None;
+        }
         let l = &self.layout;
         if !(l.tree.contains(x, y) || self.in_tree_overflow(x, y)) {
             return None;

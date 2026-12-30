@@ -133,7 +133,6 @@ pub enum MenuCommand {
     WorkspaceHideFromList,
     SidebarTool(SidebarTool),
     EditSidebar(SidebarEdit),
-    NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
     /// 按创建时间降序排列文件树。
@@ -630,7 +629,6 @@ impl MenuCommand {
                 SidebarEdit::Toggle(tool) => tool.title(),
                 SidebarEdit::Reset => t!("sidebar-tools-reset"),
             },
-            MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),

@@ -3,6 +3,17 @@
 use super::*;
 
 #[test]
+fn sidebar_tools_merge_old_ids_in_first_seen_order() {
+    let raw = r#"{"ui":{"rightSidebarTools":["outgoing","tags","incoming","keys","properties","links","history"]}}"#;
+    let (config, problems) = Config::parse(raw);
+    assert!(problems.is_empty());
+    assert_eq!(
+        config.ui_right_sidebar_tools,
+        ["links", "tags", "properties", "history"]
+    );
+}
+
+#[test]
 fn sidebar_transparency_accepts_percentages_and_rejects_invalid_values() {
     for value in [0, 100] {
         let raw = format!(r#"{{"ui":{{"sidebarTransparency":{value}}}}}"#);

@@ -455,7 +455,14 @@ impl Config {
                         problems.push(t!("config-item-not-string", name = name));
                         return;
                     };
-                    tools.push(id.to_owned());
+                    let id = match id {
+                        "incoming" | "outgoing" => "links",
+                        "keys" => "properties",
+                        other => other,
+                    };
+                    if !tools.iter().any(|saved| saved == id) {
+                        tools.push(id.to_owned());
+                    }
                 }
                 config.ui_right_sidebar_tools = tools;
             },

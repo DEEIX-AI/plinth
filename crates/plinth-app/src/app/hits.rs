@@ -115,6 +115,10 @@ pub(crate) enum PanelHit {
     Tool(workspace::right_sidebar::tools::Tool),
     Item(usize),
     Fold(usize),
+    FoldAll,
+    Back,
+    LinksFilter(workspace::right_sidebar::tools::LinksFilter),
+    PropsScope(workspace::right_sidebar::tools::PropsScope),
     Sort,
     Tree,
     Selector,
@@ -125,6 +129,8 @@ pub(crate) enum PanelHit {
 #[derive(Default)]
 pub(crate) struct PanelHits {
     pub(crate) rows: plinth_cpui::HitMap<PanelHit>,
+    /// 仅记录实际省略了名称或详情的可见行。
+    pub(crate) truncated: Vec<usize>,
     /// Only the fully visible, highlighted row of the last frame can be invoked by keyboard.
     pub(crate) keyboard: Option<PanelHit>,
     pub(crate) max_scroll: f32,
@@ -138,6 +144,7 @@ impl PanelHits {
 
     pub(crate) fn clear(&mut self) {
         self.rows.clear();
+        self.truncated.clear();
         self.keyboard = None;
         self.max_scroll = 0.;
         self.target = None;

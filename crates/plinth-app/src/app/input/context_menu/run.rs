@@ -415,7 +415,6 @@ impl App {
 
     fn run_tree_tools_menu_command(&mut self, command: MenuCommand) {
         match command {
-            MenuCommand::NotebookOutline => self.show_outline(),
             MenuCommand::NotebookShowHidden => {
                 self.settings_toggle(crate::layout::Setting::ShowHiddenFiles);
             }
@@ -445,15 +444,11 @@ impl App {
                         self.panels.sidebar.sort_by_modified = true;
                         self.panels.sidebar.sort_by_created = false;
                         self.panels.sidebar.manual_sort = false;
-                        self.panels.sidebar.file_mode =
-                            crate::app::workspace::SidebarFileMode::Tree;
                     }
                     _ => {
                         self.panels.sidebar.sort_by_created = true;
                         self.panels.sidebar.sort_by_modified = false;
                         self.panels.sidebar.manual_sort = false;
-                        self.panels.sidebar.file_mode =
-                            crate::app::workspace::SidebarFileMode::Tree;
                     }
                 }
                 self.refresh_sidebar_entries();
@@ -1096,13 +1091,8 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
-        let docs_collapsed = self.notebook_sidebar()
-            && self.panels.sidebar.collapsed_sections
-                [crate::app::workspace::notebook::SidebarSection::Docs.index()];
         if self.panels.sidebar.visible
-            && self.panels.sidebar.view == crate::layout::SidebarView::Files
-            && !self.sidebar_flat_list()
-            && !docs_collapsed
+            && self.tree_rows_visible()
             && let Some((index, depth)) = row_index.and_then(|i| {
                 self.sidebar_tree()
                     .and_then(|ws| ws.rows().get(i))

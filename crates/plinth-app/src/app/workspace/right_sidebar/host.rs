@@ -48,6 +48,7 @@ impl App {
     pub(super) fn select_right_panel(&mut self, panel: RightPanel) {
         self.hits.panel.clear();
         self.panels.right_sidebar.plugin = Default::default();
+        self.panels.right_sidebar.tools.clear_drill();
         self.panels.right_sidebar.tools.invalidate();
         self.panels.right_sidebar.active = Some(panel);
         self.request_redraw();

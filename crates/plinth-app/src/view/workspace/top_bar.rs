@@ -252,23 +252,25 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     #[cfg(target_arch = "wasm32")]
     {
+        let cy = center(app.layout.sidebar_button).1;
+        let left = app.layout.title_inset + TRAFFIC_LIGHT_LEFT;
         match p.window_controls {
             plinth_theme::WindowControlsStyle::Hidden => {}
             plinth_theme::WindowControlsStyle::Macos => {
                 let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
-                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                let y = cy - 6.;
                 for (i, color) in lights.into_iter().enumerate() {
-                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let x = left + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
                     let circle = Rect::new(x, y, 12.0, 12.0);
                     frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
                 }
             }
             plinth_theme::WindowControlsStyle::Monochrome => {
-                let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
+                let y = cy - 6.;
                 let fill = p.text_muted.alpha(0.32);
                 let edge = p.text_muted.alpha(0.55);
                 for i in 0..3 {
-                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
+                    let x = left + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
                     let circle = Rect::new(x, y, 12.0, 12.0);
                     frame.rect_clipped(circle, fill, 6.0, circle);
                     let outline = icons::rounded_outline(x + 0.5, y + 0.5, 11.0, 11.0, 5.5);
@@ -281,7 +283,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
                 let gap = 3.0;
                 let total_w = size * 3.0 + gap * 2.0;
                 let right = app.layout.window.right() - 10.0;
-                let y = ISLAND_MARGIN + (TOP_BAR - size) * 0.5;
+                let y = cy - size * 0.5;
                 let start_x = (right - total_w).max(8.0);
                 let fill = p.sidebar_bg;
                 for (i, kind) in [

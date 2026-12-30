@@ -18,12 +18,23 @@ impl Tool {
     fn id(self) -> &'static str {
         match self {
             Self::Outline => "outline",
-            Self::Incoming => "incoming",
-            Self::Outgoing => "outgoing",
+            Self::Links => "links",
             Self::Tags => "tags",
-            Self::Keys => "keys",
             Self::Properties => "properties",
+            Self::History => "history",
             Self::Plugins => "plugins",
+        }
+    }
+
+    fn from_config_id(id: &str) -> Option<Self> {
+        match id {
+            "outline" => Some(Self::Outline),
+            "links" | "incoming" | "outgoing" => Some(Self::Links),
+            "tags" => Some(Self::Tags),
+            "properties" | "keys" => Some(Self::Properties),
+            "history" => Some(Self::History),
+            "plugins" => Some(Self::Plugins),
+            _ => None,
         }
     }
 }
@@ -68,20 +79,21 @@ impl App {
             items: Tool::ALL,
             len: 0,
         };
-        for id in self
-            .config
-            .ui_right_sidebar_tools
-            .iter()
-            .take(Tool::ALL.len())
-        {
-            if let Some(&tool) = available.iter().find(|t| t.id() == id) {
+        for id in self.config.ui_right_sidebar_tools.iter() {
+            if let Some(tool) = Tool::from_config_id(id)
+                && available.contains(&tool)
+            {
                 order.push(tool);
             }
         }
         // Plugin removal and unknown IDs must never leave an empty strip.
+        // Default visible strip keeps the 4 core tools (+ Plugins when installed); History is opt-in.
         if !order.iter().any(|&t| t != Tool::Plugins) {
-            order.items = Tool::ALL;
-            order.len = available.len();
+            for &tool in available {
+                if tool != Tool::History {
+                    order.push(tool);
+                }
+            }
         }
         order
     }

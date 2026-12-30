@@ -53,6 +53,47 @@ impl Index {
         self.incoming.get(path)
     }
 
+    fn matching_notes(
+        &self,
+        root: &Path,
+        matches: impl Fn(&Note) -> bool,
+    ) -> Vec<(PathBuf, String)> {
+        // The index is already ordered by path.
+        self.notes
+            .iter()
+            .filter(|(_, note)| matches(note))
+            .map(|(path, _)| {
+                let folder = path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::parent)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (path.clone(), folder)
+            })
+            .collect()
+    }
+
+    pub(super) fn notes_with_tag(
+        &self,
+        root: &Path,
+        tag: &str,
+        descendants: bool,
+    ) -> Vec<(PathBuf, String)> {
+        self.matching_notes(root, |note| {
+            note.tags.iter().any(|t| {
+                t == tag
+                    || (descendants
+                        && t.strip_prefix(tag)
+                            .is_some_and(|suffix| suffix.starts_with('/')))
+            })
+        })
+    }
+
+    pub(super) fn notes_with_key(&self, root: &Path, key: &str) -> Vec<(PathBuf, String)> {
+        self.matching_notes(root, |note| note.keys.iter().any(|k| k == key))
+    }
+
     pub(crate) fn resolve_embed(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
         self.names.resolve_reference(
             root,

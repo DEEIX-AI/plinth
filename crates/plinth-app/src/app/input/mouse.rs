@@ -85,6 +85,18 @@ impl App {
         {
             let (x, y) = self.pointer.mouse;
             match armed {
+                crate::app::input::ArmedPress::Notebook(target) => {
+                    if matches!(self.target_at(x,y),Target::Panel(Hover::Sidebar(crate::app::SidebarHover::NotebookNav(hit))) if hit == target)
+                    {
+                        self.press_notebook_sidebar(target);
+                    }
+                }
+                crate::app::input::ArmedPress::SidebarTool(hit) => {
+                    if matches!(self.target_at(x,y),Target::PluginPanel(current) if current == hit)
+                    {
+                        self.click_plugin_panel(hit);
+                    }
+                }
                 crate::app::input::ArmedPress::NoticeButton => {
                     if matches!(self.target_at(x, y), Target::NoticeButton) {
                         self.run_notice_action();

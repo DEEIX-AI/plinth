@@ -86,7 +86,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
-        self.overlays.tooltip.warm_until = None;
+        self.overlays.tooltip.warm = None;
         if self.closed_header_tools_present() != prev_header_tools
             || self.terminal_button_present() != prev_terminal_hover
         {

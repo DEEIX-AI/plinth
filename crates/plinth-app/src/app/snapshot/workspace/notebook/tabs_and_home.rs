@@ -8,6 +8,7 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     shoot(&mut app, "start-workspace");
     let hit = |app: &App, entry: Entry| app.hits.start.rect_of(&entry).unwrap();
     assert!(app.new_tab_shown());
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
     assert_eq!(app.editor.documents.len(), 1);
     assert!(app.hits.tabs.is_empty() && app.tabs.new_tab.w > 0.0);
     assert_eq!(
@@ -36,9 +37,21 @@ fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     paint(&mut app);
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
+    let locate = app.panels.sidebar.navigation.locate;
+    assert!(locate.w > 0.);
+    app.new_tab();
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
+    app.close_tab(1);
+    paint(&mut app);
+    assert!(app.panels.sidebar.navigation.locate.w > 0.);
     app.close_tab(0);
     paint(&mut app);
     assert!(app.new_tab_shown());
+    assert_eq!(app.panels.sidebar.navigation.locate.w, 0.);
+    assert_eq!(
+        app.notebook_sidebar_at(locate.x + locate.w / 2., locate.y + locate.h / 2.),
+        Some(crate::app::workspace::notebook::SidebarTarget::Background)
+    );
     assert!(app.history.start_recent_expanded);
     let recent = hit(&app, Entry::ToggleRecent);
     press(&mut app, recent);
@@ -490,6 +503,7 @@ fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
     use crate::app::workspace::notebook::SidebarTarget;
 
     let (mut app, root) = note_app("writing-narrow-sidebar");
+    app.open_path(&root.join("薄荷.md"));
     app.state.panel_width = None;
     app.restore_panel_width();
     paint(&mut app);
@@ -510,21 +524,21 @@ fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
     assert_eq!(app.layout.sidebar.w, 180.0);
     let nav = &app.panels.sidebar.navigation;
     assert!(nav.folder_menu.right() <= nav.search.x);
-    assert!(nav.search.right() <= nav.new_menu.x);
-    assert!(nav.new_menu.right() <= app.layout.sidebar.right());
+    assert!(nav.search.right() <= nav.tree_menu.x);
+    assert!(nav.tree_menu.right() <= app.layout.sidebar.right());
     for (button, target) in [
         (nav.search, SidebarTarget::Search),
+        (nav.tree_menu, SidebarTarget::TreeMenu),
+        (nav.new_note, SidebarTarget::NewNote),
         (nav.new_menu, SidebarTarget::NewMenu),
-        (nav.new_folder, SidebarTarget::NewFolder),
-        (nav.collapse_all, SidebarTarget::CollapseAll),
+        (nav.locate, SidebarTarget::Locate),
+        (nav.settings, SidebarTarget::Settings),
     ] {
         assert_eq!(
             app.notebook_sidebar_at(button.x + button.w / 2.0, button.y + button.h / 2.0),
             Some(target)
         );
     }
-    let bar = nav.explorer_bar;
-    app.on_mouse_move(bar.x + 10.0, bar.y + bar.h / 2.0);
     shoot(&mut app, "writing-narrow-sidebar");
 
     let splitter = (app.layout.sidebar.right(), y);
@@ -645,13 +659,14 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     let tea = root.join("Recipes/茶.md");
     paint(&mut app);
 
-    // The picker sits immediately before the new menu in the workspace header.
+    // The picker sits immediately before the filter menu in the workspace header.
     let nav = &app.panels.sidebar.navigation;
-    assert_eq!(nav.files_tab, Rect::default());
-    assert!(nav.folder_menu.w > 0.0 && nav.new_menu.x > nav.folder_menu.right());
+    assert!(nav.folder_menu.w > 0.0 && nav.tree_menu.x > nav.search.right());
     assert_eq!(nav.search.y, nav.folder_menu.y);
-    assert_eq!(nav.search.y, nav.new_menu.y);
-    assert_eq!(nav.explorer_bar.y, nav.search.bottom());
+    assert_eq!(nav.search.y, nav.tree_menu.y);
+    assert!(nav.mode_track.w > 0.0);
+    assert!(nav.new_note.w > 0.0 && nav.new_menu.w > 0.0);
+    assert!(nav.locate.w == 0.0 && nav.settings.w > 0.0);
     let search = nav.search;
     press(&mut app, search);
     assert!(app.overlays.picker.open);
@@ -885,7 +900,6 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 #[test]
 fn writing_sidebar_pins_and_workspace_switcher_management() {
     use crate::app::input::context_menu::{MenuCommand, MenuIcon, MenuTarget, PopupRow};
-    use crate::app::workspace::notebook::SidebarSection;
     use crate::icons::UiIcon;
 
     let (mut app, root) = note_app("writing-sidebar-pins");
@@ -908,9 +922,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
     paint(&mut app);
 
     // Pinned folder & note click selection / opening and collapsible section headers.
-    let sections = &app.panels.sidebar.navigation.sections;
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].1, SidebarSection::Pinned);
+    assert!(app.panels.sidebar.navigation.pinned_heading.is_some());
     assert_eq!(app.panels.sidebar.navigation.pinned_items.len(), 2);
     let folder_row = app.panels.sidebar.navigation.pinned_items[0].0;
     press(&mut app, folder_row);
@@ -931,7 +943,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
         Some(&mint)
     );
 
-    let pinned_head = app.panels.sidebar.navigation.sections[0].0;
+    let pinned_head = app.panels.sidebar.navigation.pinned_heading.unwrap();
     press(&mut app, pinned_head);
     paint(&mut app);
     assert!(app.panels.sidebar.navigation.pinned_items.is_empty());
@@ -960,10 +972,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        icons,
-        [UiIcon::FilePlus, UiIcon::FolderPlus, UiIcon::WorkspacePlus]
-    );
+    assert_eq!(icons, [UiIcon::FolderPlus]);
     app.dismiss_popup();
 
     // Switcher right-click: active row disables Hide from List; pinning inactive sorts first; hiding leaves files intact.

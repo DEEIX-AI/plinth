@@ -273,7 +273,7 @@ impl App {
         )
     }
 
-    fn property_kind(&self, field: &Field) -> Kind {
+    pub(in crate::app) fn property_kind(&self, field: &Field) -> Kind {
         self.configured_property_kind(&field.name)
             .or_else(|| {
                 Self::imported_property_kind(self.imported_property_types().as_deref(), &field.name)

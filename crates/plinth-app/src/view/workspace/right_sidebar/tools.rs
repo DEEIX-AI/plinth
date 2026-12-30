@@ -1,6 +1,7 @@
 use super::*;
-use crate::app::workspace::right_sidebar::tools::{Action, Tool};
+use crate::app::workspace::right_sidebar::tools::{Action, LinksFilter, PropsScope, Tool};
 use icons::UiIcon;
+use plinth_i18n::t;
 use plinth_theme::ColorPair;
 
 pub(super) const HEADING_HEIGHT: f32 = 26.;
@@ -48,12 +49,11 @@ impl RowColors {
 
 fn icon(tool: Tool) -> UiIcon {
     match tool {
-        Tool::Outline => UiIcon::ListTree,
-        Tool::Incoming => UiIcon::Link,
-        Tool::Outgoing => UiIcon::ExternalLink,
-        Tool::Tags => UiIcon::Hash,
-        Tool::Keys => UiIcon::Database,
-        Tool::Properties => UiIcon::Info,
+        Tool::Outline => UiIcon::Outline,
+        Tool::Links => UiIcon::Related,
+        Tool::Tags => UiIcon::Tags,
+        Tool::Properties => UiIcon::TableProperties,
+        Tool::History => UiIcon::History,
         Tool::Plugins => UiIcon::Puzzle,
     }
 }
@@ -97,19 +97,17 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
             };
             (PanelHit::Tool(tool), icon(tool), tool == current)
         };
+        let hovered = app.shell_hovered(r, clip);
         let state = ButtonState {
-            active,
-            hovered: app.shell_hovered(r, clip),
+            active: active
+                || (hovered
+                    && app.pointer.armed_press
+                        == Some(crate::app::input::ArmedPress::SidebarTool(hit))),
+            hovered,
         };
         draw_button(frame, &app.palette, r, clip, state);
-        icons::ui(
-            frame,
-            glyph,
-            center(r),
-            15.,
-            icon_colors(&app.palette, bg, state).foreground,
-            clip,
-        );
+        let color = icon_colors(&app.palette, bg, state).foreground;
+        icons::ui(frame, glyph, center(r), 16., color, clip);
         hits.rows.push(r.intersect(clip), hit);
     }
     if inline {
@@ -117,6 +115,202 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     } else {
         Rect::new(body.x, body.y + 34., body.w, (body.h - 34.).max(0.))
     }
+}
+
+fn draw_scope<T: Copy + PartialEq, const N: usize>(
+    app: &App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    options: [(T, &str); N],
+    current: T,
+    hit_for: fn(T) -> PanelHit,
+    hits: &mut PanelHits,
+) {
+    let p = &app.palette;
+    let size = app.fonts.ui_small;
+    let widths = options.map(|(_, text)| (frame.measure(FontKind::Ui, size, text) + 16.).max(32.));
+    let natural = widths.iter().sum::<f32>();
+    let total = (natural + 4.).min(area.w);
+    let track = Rect::new(
+        area.x + (area.w - total) * 0.5,
+        center(area).1 - 12.,
+        total,
+        24.,
+    );
+    let track_bg = over(workspace_sidebar_bg(app), p.hover_fill());
+    let (raised, edge) = segment_colors(p, track_bg);
+    frame.rect_clipped(track, p.hover_fill(), 6.0, area);
+    let mut x = track.x + 2.;
+    for ((value, text), width) in options.into_iter().zip(widths) {
+        let hit = hit_for(value);
+        let w = width * (total - 4.) / natural;
+        let r = Rect::new(x, track.y + 2., w, 20.);
+        let active = value == current;
+        let hovered = app.shell_hovered(r, area);
+        if active {
+            frame.rect_clipped(r, edge, 5.5, area);
+            frame.rect_clipped(r.inset(0.5, 0.5), raised, 5.0, area);
+        } else if hovered {
+            let pressed =
+                app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
+            frame.rect_clipped(
+                r,
+                p.controls().ghost.resolve(true, true, pressed).background,
+                5.0,
+                area,
+            );
+        }
+        let color = if active {
+            ColorPair::on(track_bg, raised, p.text).foreground
+        } else if hovered {
+            p.text
+        } else {
+            ColorPair::on(track_bg, Color::hex(0).alpha(0.), p.text_muted).foreground
+        };
+        let text = ellipsize(frame, text, size, (w - 2.).max(0.));
+        let tw = frame.measure(FontKind::Ui, size, &text);
+        label(
+            frame,
+            app,
+            size,
+            (r.x + (r.w - tw) * 0.5, r),
+            &text,
+            color,
+            area,
+        );
+        hits.rows.push(r.intersect(area), hit);
+        x += w;
+    }
+}
+
+fn property_icon(name: &str, kind: plinth_preview::markdown::properties::Kind) -> UiIcon {
+    use plinth_preview::markdown::properties::Kind;
+    if name.eq_ignore_ascii_case("tags") {
+        return UiIcon::Tags;
+    }
+    match kind {
+        Kind::Text => UiIcon::AlignLeft,
+        Kind::Date => UiIcon::Calendar,
+        Kind::Number => UiIcon::Hash,
+        Kind::Checkbox => UiIcon::SquareCheck,
+        Kind::Url | Kind::Link => UiIcon::Related,
+        Kind::List | Kind::MultiSelect => UiIcon::Outline,
+        Kind::Select => UiIcon::Radiobox,
+    }
+}
+
+fn tool_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    hits: &mut PanelHits,
+    area: Rect,
+    hit: PanelHit,
+    glyph: UiIcon,
+    active: bool,
+) {
+    let hovered = app.shell_hovered(area, area);
+    let pressed =
+        hovered && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
+    let state = ButtonState {
+        active: active || pressed,
+        hovered,
+    };
+    draw_button(frame, &app.palette, area, area, state);
+    let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+    icons::ui(
+        frame,
+        glyph,
+        center(area),
+        16.,
+        icon_colors(&app.palette, bg, state).foreground,
+        area,
+    );
+    hits.rows.push(area.intersect(app.layout.window), hit);
+}
+
+/// Keep scope controls in the same place when their trailing sort action appears.
+fn draw_controls(app: &App, frame: &mut Frame<'_>, head: Rect, hits: &mut PanelHits) -> bool {
+    let tool = app.sidebar_tool();
+    let tools = &app.panels.right_sidebar.tools;
+    let sort = (
+        PanelHit::Sort,
+        UiIcon::ArrowUpNarrowWide,
+        tools.alphabetical,
+    );
+    let fold = (
+        PanelHit::FoldAll,
+        if tools.folded.is_empty() {
+            UiIcon::ChevronsDownUp
+        } else {
+            UiIcon::ChevronsUpDown
+        },
+        false,
+    );
+    let mut buttons = [None, None];
+    match tool {
+        Tool::Links => draw_scope(
+            app,
+            frame,
+            head,
+            [
+                (LinksFilter::All, t!("sidebar-links-all")),
+                (LinksFilter::Incoming, t!("sidebar-links-in")),
+                (LinksFilter::Outgoing, t!("sidebar-links-out")),
+            ],
+            tools.links_filter,
+            PanelHit::LinksFilter,
+            hits,
+        ),
+        Tool::Properties => {
+            let slot = 30.;
+            let scope = if head.w >= 140. {
+                head.inset(slot, 0.)
+            } else {
+                Rect::new(head.x, head.y, head.w - slot, head.h)
+            };
+            draw_scope(
+                app,
+                frame,
+                scope,
+                [
+                    (PropsScope::Note, t!("sidebar-props-note")),
+                    (PropsScope::All, t!("sidebar-props-all")),
+                ],
+                tools.props_scope,
+                PanelHit::PropsScope,
+                hits,
+            );
+            if tools.props_scope == PropsScope::All {
+                let (hit, glyph, active) = sort;
+                tool_button(
+                    app,
+                    frame,
+                    hits,
+                    Rect::new(scope.right() + 2., head.y, slot - 2., head.h),
+                    hit,
+                    glyph,
+                    active,
+                );
+            }
+        }
+        Tool::Tags => {
+            buttons[0] = Some((PanelHit::Tree, UiIcon::NestedList, tools.tree));
+            buttons[1] = if tools.tree {
+                tools.has_parents.then_some(fold)
+            } else {
+                Some(sort)
+            };
+        }
+        Tool::Outline if tools.has_parents => buttons[0] = Some(fold),
+        _ => return false,
+    }
+    let count = buttons.iter().flatten().count();
+    let start = center(head).0 - count as f32 * 15.;
+    for (i, (hit, glyph, active)) in buttons.into_iter().flatten().enumerate() {
+        let area = Rect::new(start + i as f32 * 30. + 1., head.y, 28., head.h);
+        tool_button(app, frame, hits, area, hit, glyph, active);
+    }
+    true
 }
 
 pub(super) fn list(
@@ -130,68 +324,101 @@ pub(super) fn list(
     let p = &app.palette;
     let tool = app.sidebar_tool();
     let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
-    let colors = RowColors::on(p, bg);
-    let muted = colors.muted.foreground;
-    let head = Rect::new(body.x + 14., body.y, body.w - 28., HEADING_HEIGHT);
-    let mut name = tool.title().to_owned();
-    if !tools.rows.is_empty() && tool != Tool::Properties {
-        name.push_str(&format!("   {}", tools.rows.len()));
+    let mut colors = RowColors::on(p, bg);
+    if !app.window_active() {
+        colors.highlight = ColorPair::on(bg, p.hover_fill(), p.text_muted);
     }
-    label(
-        frame,
-        app,
-        app.fonts.ui_small,
-        (head.x, head),
-        &name,
-        muted,
-        body,
-    );
-    let mut edge = head.right();
-    for (hit, icon, on, show) in [
-        (
-            PanelHit::Tree,
-            UiIcon::FolderTree,
-            tools.tree,
-            tool == Tool::Tags,
-        ),
-        (
-            PanelHit::Sort,
-            UiIcon::ArrowUpNarrowWide,
-            tools.alphabetical,
-            tool == Tool::Keys || (tool == Tool::Tags && !tools.tree),
-        ),
-    ] {
-        if !show {
-            continue;
-        }
-        edge -= 26.;
-        let r = Rect::new(edge, head.y, 24., 24.);
-        let state = ButtonState {
-            active: on,
-            hovered: app.shell_hovered(r, body),
+    let muted = colors.muted.foreground;
+    let head = Rect::new(body.x + 12., body.y, body.w - 24., HEADING_HEIGHT);
+    let drill = tools.drill_label();
+    if let Some(drill_name) = drill {
+        let edge = head.right();
+        let back_w =
+            frame.measure(FontKind::Ui, app.fonts.ui_small, t!("sidebar-drill-back")) + 28.;
+        let back = Rect::new(head.x - 4.0, head.y + 1.0, back_w, HEADING_HEIGHT - 2.0);
+        let hovered = app.shell_hovered(back, body);
+        draw_button(
+            frame,
+            p,
+            back,
+            body,
+            ButtonState {
+                hovered,
+                active: hovered
+                    && app.pointer.armed_press
+                        == Some(crate::app::input::ArmedPress::SidebarTool(PanelHit::Back)),
+            },
+        );
+        let ink = if hovered {
+            p.text
+        } else {
+            colors.accent.foreground
         };
-        draw_button(frame, p, r, body, state);
         icons::ui(
             frame,
-            icon,
-            center(r),
-            14.,
-            icon_colors(p, bg, state).foreground,
+            UiIcon::ArrowLeft,
+            (back.x + 10., center(back).1),
+            15.,
+            ink,
             body,
         );
-        hits.rows.push(r.intersect(body), hit);
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (back.x + 18.0, back),
+            t!("sidebar-drill-back"),
+            ink,
+            body,
+        );
+        hits.rows.push(back.intersect(body), PanelHit::Back);
+
+        let title_x = back.right() + 6.0;
+        let prefix = if tool == Tool::Tags { "#" } else { "" };
+        let full = format!("{prefix}{drill_name}");
+        let count = tools.rows.len().to_string();
+        let count_x = edge - frame.measure(FontKind::Ui, app.fonts.ui_small, &count);
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (count_x, head),
+            &count,
+            muted,
+            body,
+        );
+        let shown = ellipsize(
+            frame,
+            &full,
+            app.fonts.ui_small,
+            (count_x - title_x - 8.).max(0.0),
+        );
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (title_x, head),
+            &shown,
+            colors.normal.foreground,
+            body,
+        );
     }
+    let top = if drill.is_some() || draw_controls(app, frame, head, hits) {
+        head.bottom() + 6.
+    } else {
+        body.y + 4.
+    };
     let clip = Rect::new(
-        body.x + 7.,
-        head.bottom() + 2.,
-        body.w - 14.,
-        (body.bottom() - head.bottom() - 2.).max(0.),
+        body.x + 8.,
+        top,
+        body.w - 16.,
+        (body.bottom() - top).max(0.),
     )
     .intersect(app.layout.window);
     if clip.h <= 0. {
         return None;
     }
-    let h = (app.fonts.ui + 14.).max(27.);
+    let h = app.sidebar_list_row_height();
     if tools.rows.is_empty() {
         let r = Rect::new(head.x, clip.y, head.w, h);
         let text = ellipsize(frame, &tools.message, app.fonts.ui, head.w);
@@ -225,6 +452,45 @@ pub(super) fn list(
         if hit.h <= 0. {
             continue;
         }
+        if matches!(item.action, Action::SectionHeading) {
+            let gap = if position > 0 { 6. } else { 0. };
+            let heading_r = Rect::new(r.x, r.y + gap, r.w, r.h - gap);
+            let text_x = heading_r.x + 8.;
+            let size = app.fonts.ui_small;
+            let count_w = frame.measure(FontKind::Ui, size, &item.detail);
+            label(
+                frame,
+                app,
+                size,
+                (heading_r.right() - 8. - count_w, heading_r),
+                &item.detail,
+                muted,
+                clip,
+            );
+            let title = ellipsize(
+                frame,
+                &item.name,
+                size,
+                (heading_r.right() - 16. - count_w - text_x).max(0.),
+            );
+            let semibold = plinth_render::Faux {
+                bold: false,
+                italic: false,
+                weight: Some(600),
+            };
+            let baseline = crate::view::text::ui_baseline(app, heading_r, size);
+            frame.text_faux(
+                FontKind::Ui,
+                semibold,
+                size,
+                text_x,
+                baseline,
+                &title,
+                colors.normal.foreground,
+                clip,
+            );
+            continue;
+        }
         let enabled = !matches!(item.action, Action::ReadOnly);
         let action = if enabled {
             Some(PanelHit::Item(i))
@@ -251,16 +517,47 @@ pub(super) fn list(
         } else {
             muted
         };
-        let mut x = r.x + 8. + item.depth.min(5) as f32 * 11.;
-        let disclosure = Rect::new(x - 4., r.y, 17., r.h);
-        if tool == Tool::Outline || (tool == Tool::Tags && tools.tree) {
-            x += 15.;
+        if selected == Some(position) {
+            sidebar_focus_ring(app, frame, Focus::RightSidebar, r.inset(0., 1.), clip);
+        }
+        let depth = usize::from(item.depth.min(5));
+        let mut x = r.x + 8.;
+        let tree_x = outline_text_x(r, item.depth);
+        let disclosure = Rect::new(tree_x - 19., r.y, 16., r.h);
+        let tree = tool == Tool::Outline || (tool == Tool::Tags && drill.is_none() && tools.tree);
+        if tree {
+            draw_indent_guides(frame, r.inset(0., 1.), depth, p.chrome_border(), clip);
+            x = tree_x;
+        } else if item.property_kind.is_some() || matches!(item.action, Action::Add) {
+            let glyph = item
+                .property_kind
+                .map_or(UiIcon::Plus, |kind| property_icon(&item.name, kind));
+            icons::ui(frame, glyph, (x + 7., center(r).1), 14., secondary, clip);
+            x += 21.;
+        } else if tool == Tool::Links && tools.links_filter == LinksFilter::All {
+            x += 16.;
         }
         let right = r.right() - 8.;
         let mut end = right;
-        if !item.detail.is_empty() {
+        let mut truncated = false;
+        if item.property_kind.is_some() {
+            let value_x = x + ((right - x) * 0.43).min(128.);
+            end = value_x - 8.;
+            let value = ellipsize(frame, &item.detail, app.fonts.ui, (right - value_x).max(0.));
+            truncated = value != item.detail;
+            label(
+                frame,
+                app,
+                app.fonts.ui,
+                (value_x, r),
+                &value,
+                color.foreground,
+                clip,
+            );
+        } else if !item.detail.is_empty() {
             let size = app.fonts.ui_small;
             let detail = ellipsize(frame, &item.detail, size, (right - x) * 0.5);
+            truncated = detail != item.detail;
             let w = frame.measure(FontKind::Ui, size, &detail);
             label(frame, app, size, (right - w, r), &detail, secondary, clip);
             end -= w + 10.;
@@ -272,14 +569,17 @@ pub(super) fn list(
             app.fonts.ui,
             (x, r),
             &name,
-            if matches!(item.action, Action::Add) && !current && !hovered {
-                colors.accent.foreground
+            if item.property_kind.is_some() || matches!(item.action, Action::Add) {
+                secondary
             } else {
                 color.foreground
             },
             clip,
         );
         if let Some(action) = action {
+            if truncated || name != item.name {
+                hits.truncated.push(i);
+            }
             hits.rows.push(hit, action);
         }
         if tools.parent(i) {
@@ -288,7 +588,7 @@ pub(super) fn list(
             } else {
                 icons::Direction::Down
             };
-            icons::chevron(frame, center(disclosure), 8., direction, secondary, clip);
+            icons::chevron(frame, center(disclosure), 7.5, direction, secondary, clip);
             if enabled {
                 hits.rows
                     .push(disclosure.intersect(clip), PanelHit::Fold(i));

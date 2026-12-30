@@ -917,7 +917,7 @@ impl App {
                 scroll_to_show(self.panels.tree.scroll, y - above, y + row_height, tree_h).max(0.0)
             }
         };
-        if !self.sidebar_flat_list() {
+        if self.tree_rows_visible() {
             self.glide_pane(ScrollTarget::Tree, before);
         }
     }
@@ -1023,7 +1023,7 @@ impl App {
         let selected = ws.selected;
 
         // 侧栏显示搜索或平铺列表时文件树不在屏幕上，只展开、选中，切回文件树后再滚动。
-        if self.panels.sidebar.view != SidebarView::Files || self.sidebar_flat_list() {
+        if !self.tree_rows_visible() {
             return;
         }
 
@@ -1068,15 +1068,13 @@ impl App {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             return;
         }
-        // 确保内联命名行可见：切回文件树视图、展开笔记本「文档」分组，再按窗宽展开侧栏或浮动 Sheet。
+        // 确保内联命名行可见：切回文件树视图，再按窗宽展开侧栏或浮动 Sheet。
         if self.panels.sidebar.view != crate::layout::SidebarView::Files {
             self.panels.sidebar.view = crate::layout::SidebarView::Files;
         }
-        if self.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList {
+        if self.panels.sidebar.file_mode != crate::app::workspace::SidebarFileMode::Tree {
             self.panels.sidebar.file_mode = crate::app::workspace::SidebarFileMode::Tree;
         }
-        self.panels.sidebar.collapsed_sections[super::notebook::SidebarSection::Docs.index()] =
-            false;
         self.ensure_sidebar_open();
         let notebook = self.notebook_sidebar();
         let default_ext = self.default_file_extension().dot_ext();
@@ -1345,33 +1343,6 @@ impl App {
             crate::app::input::context_menu::MenuTarget::TreeTools,
             crate::app::input::context_menu::menu_below(more),
         );
-    }
-
-    /// 工作区文件树当前是否存在已展开的目录行。
-    pub(crate) fn tree_has_expanded_folders(&self) -> bool {
-        self.sidebar_tree().is_some_and(|ws| {
-            ws.rows()
-                .iter()
-                .any(|e| e.kind == EntryKind::Dir && e.expanded)
-        })
-    }
-
-    /// 切换文件树全部收起/全部展开：有展开目录时全部收起，全部收起时展开各级目录。
-    pub(in crate::app) fn toggle_tree_expand_all(&mut self) {
-        if self.tree_has_expanded_folders() {
-            self.run_tree_tool(TreeTool::CollapseAll);
-            return;
-        }
-        let Some(ws) = self.sidebar_tree_mut() else {
-            return;
-        };
-        let limited = ws.expand_all();
-        self.panels.tree.motion = None;
-        self.clamp_tree_scroll();
-        if limited {
-            self.flash(t!("workspace-tree-expand-limit", count = EXPAND_DIRS));
-        }
-        self.request_redraw();
     }
 
     /// 执行文件树工具栏上的工具 `tool`。

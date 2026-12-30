@@ -167,6 +167,7 @@ impl App {
             width: w,
             height: h,
             panel_width: panel,
+            sidebar_inset: self.sidebar_card_metrics().map_or(0., |(inset, _)| inset),
             shown,
             right_panel_width: right_panel,
             right_shown,
@@ -193,9 +194,13 @@ impl App {
             let fixed_x = if show_app_menu {
                 self.layout.app_menu_button.right() + BUTTON_GAP
             } else if lights > 0.0 {
-                lights + 8.0
+                // 窄栏先收紧红绿灯和开关之间的间隔，给三段切换器留出空间。
+                let spare = (self.layout.sidebar.w - MIN_PANEL_WIDTH).max(0.);
+                lights
+                    + self.layout.title_inset
+                    + (8. - self.layout.title_inset + spare).clamp(0., 8.)
             } else {
-                8.0
+                self.layout.title_inset + 8.0
             };
             // 在查询展开比例之前就固定开关位置，让热区与绘制使用同一坐标。
             self.layout.sidebar_button.x = fixed_x;
@@ -203,7 +208,6 @@ impl App {
             let share = self.closed_header_tools_share();
             let tabs_inset = if self.tab_strip_shown() { 0.0 } else { 8.0 };
             let l = &mut self.layout;
-            l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
             l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
             let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
@@ -222,8 +226,8 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
-        // 以当前文档顶栏为准，避免停靠侧栏时按钮上下跳动。
-        if !self.window.controls {
+        // 原生窗口按钮与自绘窗口按钮共用标签中心。
+        if !self.window.controls || self.layout.title_inset > 0. {
             let inset = if self.layout.card.w > 0.0
                 && self.tab_strip_shown()
                 && self.effective_tab_style() == plinth_config::TabStyle::Joined
@@ -234,11 +238,14 @@ impl App {
             };
             let l = &mut self.layout;
             let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
+            if l.controls.w > 0. {
+                l.controls.y = center - l.controls.h * 0.5;
+            }
             l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
             l.app_menu_button.y = center - l.app_menu_button.h * 0.5;
             #[cfg(target_os = "macos")]
             if let Some(lights) = &self.link.traffic_lights
-                && lights.set_bar_height(f64::from(2.0 * center))
+                && lights.set_bar_geometry(f64::from(2.0 * center), f64::from(l.title_inset))
             {
                 self.place_traffic_lights();
             }
@@ -466,14 +473,19 @@ impl App {
             }
         }
         let (card_top, top_bar) = if outer_chrome {
-            (top_end, Rect::new(x, 0.0, w, top_end))
+            // 保持书签高度，连同下方正文一起移到内嵌侧栏的起点。
+            (
+                l.title_inset + top_end,
+                Rect::new(x, l.title_inset, w, top_end),
+            )
         } else {
             let bar_h = if tabbed {
                 (TOP_BAR - 2.0 * shell).round()
             } else {
                 TOP_BAR
             };
-            (inset_t, Rect::new(x, inset_t, w, bar_h))
+            let bar_top = inset_t.max(l.title_inset);
+            (inset_t, Rect::new(x, bar_top, w, bar_h))
         };
         let card = Rect::new(x, card_top, w, (card_bottom - card_top).max(0.0));
         let editor = Rect::new(
@@ -544,8 +556,8 @@ impl App {
         if !show {
             return;
         }
-        let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-        l.app_menu_button = Rect::new(8.0, y, BUTTON, BUTTON);
+        let y = l.sidebar_button.y;
+        l.app_menu_button = Rect::new(l.title_inset + 8.0, y, BUTTON, BUTTON);
         let left_clear = if show_sidebar {
             l.sidebar_button.x = l.app_menu_button.right() + BUTTON_GAP;
             l.sidebar_button.right() + TAB_GAP

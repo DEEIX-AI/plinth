@@ -18,6 +18,8 @@ pub(super) mod touch;
 pub(crate) enum ArmedPress {
     AlertButton(usize),
     DialogButton(crate::layout::DialogPart),
+    Notebook(workspace::notebook::SidebarTarget),
+    SidebarTool(crate::app::hits::PanelHit),
     NoticeButton,
     ConflictAction(ConflictAction),
     DeletedAction(DeletedAction),
@@ -394,6 +396,23 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if self.focus == Focus::Tree
+            && !self.tree_rows_visible()
+            && matches!(
+                action,
+                Cut | Copy
+                    | Paste
+                    | SelectAll
+                    | RenameFile
+                    | DeleteFile
+                    | DeleteFilePermanently
+                    | FindInFolder
+                    | OpenSelected
+                    | PreviewSelected
+            )
+        {
+            return false;
+        }
         if !self.action_available(action) {
             return false;
         }

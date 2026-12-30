@@ -326,7 +326,8 @@ impl App {
             Focus::Editor => Context::Editor,
             Focus::Search => Context::Find,
             Focus::Replace => Context::Replace,
-            Focus::Tree => Context::Tree,
+            Focus::Tree if self.tree_rows_visible() => Context::Tree,
+            Focus::Tree => Context::Other,
             // 终端的查找框、标签上改名字的输入框也按终端的键位：`⌘W` 关的是终端标签，`⌘F` 回到
             // 终端的查找，不进入编辑区（编辑用的快捷键见 `run_action`，留给输入框）。
             Focus::Terminal | Focus::TerminalFind | Focus::TerminalRename => Context::Terminal,
@@ -1409,6 +1410,75 @@ impl App {
         }
     }
 
+    /// 平铺与大纲使用同一套可见行导航，不改变隐藏的目录树选区。
+    fn on_key_notebook_list(&mut self, key: &Key) {
+        let Key::Named(key) = key else { return };
+        if *key == NamedKey::Escape {
+            if self.editor.active.is_some() {
+                self.focus = Focus::Editor;
+                self.request_redraw();
+            }
+            return;
+        }
+        let flat = self.sidebar_flat_list();
+        let (count, current, row_h) = if flat {
+            let items = &self.panels.sidebar.flat_notes.items;
+            let current = self
+                .editor
+                .active()
+                .and_then(|d| d.path.as_deref())
+                .and_then(|path| items.iter().position(|item| item.path == path));
+            (
+                items.len(),
+                current,
+                crate::app::workspace::flat_list::FLAT_ROW,
+            )
+        } else {
+            let raw = self.outline_current();
+            if let Some(i) = raw
+                && matches!(key, NamedKey::ArrowLeft | NamedKey::ArrowRight)
+            {
+                self.set_left_heading_folded(i, *key == NamedKey::ArrowLeft);
+                return;
+            }
+            let headings = &self.panels.outline.left_visible;
+            let current = raw.and_then(|i| headings.iter().position(|&row| row == i));
+            (headings.len(), current, self.sidebar_list_row_height())
+        };
+        let Some(last) = count.checked_sub(1) else {
+            return;
+        };
+        let page = ((self.layout.tree.h / row_h).floor() as usize)
+            .saturating_sub(1)
+            .max(1);
+        let next = match key {
+            NamedKey::Home => 0,
+            NamedKey::End => last,
+            NamedKey::ArrowDown => current.map_or(0, |i| (i + 1).min(last)),
+            NamedKey::ArrowUp => current.map_or(last, |i| i.saturating_sub(1)),
+            NamedKey::PageDown => current.map_or(0, |i| (i + page).min(last)),
+            NamedKey::PageUp => current.map_or(last, |i| i.saturating_sub(page)),
+            _ => return,
+        };
+        let top = next as f32 * row_h;
+        if flat {
+            if current != Some(next) {
+                let path = self.panels.sidebar.flat_notes.items[next].path.clone();
+                self.open_path(&path);
+            }
+            self.panels.sidebar.flat_notes.scroll =
+                self.flat_viewport().metrics().ensure_visible(top, row_h);
+        } else {
+            self.jump_to_outline(self.panels.outline.left_visible[next]);
+            self.panels.sidebar.left_outline_scroll = self
+                .left_outline_viewport()
+                .metrics()
+                .ensure_visible(top, row_h);
+        }
+        self.focus = Focus::Tree;
+        self.request_redraw();
+    }
+
     /// 处理文件树中的按键。
     ///
     /// `↑` `↓` 移动选中项，`Home` `End` 选中第一行、最后一行，`PageUp` `PageDown` 翻一屏，
@@ -1416,6 +1486,10 @@ impl App {
     /// 开头的行（见 [`TYPE_RESET`]）；`Esc` 先将多选收回为当前行，再次按下时回到编辑区。
     /// 打开、重命名、删除在键位表中定义。
     pub(in crate::app) fn on_key_tree(&mut self, key: &Key) {
+        if self.sidebar_flat_list() || self.sidebar_left_outline() {
+            self.on_key_notebook_list(key);
+            return;
+        }
         let shift = self.pointer.modifiers.shift_key() && self.editor.workspace.is_some();
         let plain = !(self.pointer.modifiers.super_key()
             || self.pointer.modifiers.control_key()
