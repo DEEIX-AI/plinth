@@ -255,6 +255,12 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo run --locked -p xtask -- debt --check
 
+      # Listing the Markdown tests builds a different set of crates and features.
+      # Check the list alongside nextest so the test job can proceed to doc tests.
+      - name: Check Markdown regression groups
+        if: runner.os == 'Linux' && (needs.changes.outputs.test_args == '--workspace' || contains(needs.changes.outputs.test_args, '-p plinth-app'))
+        run: bash xtask/scripts/check-markdown-editor.sh --check-groups
+
       - name: Docs
         if: runner.os == 'Linux'
         run: cargo doc --workspace --no-deps --locked
@@ -363,11 +369,6 @@ jobs:
         env:
           TEST_ARGS: ${{ needs.changes.outputs.test_args }}
         run: cargo nextest run ${TEST_ARGS} --locked --no-fail-fast
-
-      # nextest runs the actual tests. Also catch missing or ignored Markdown regressions.
-      - name: Check Markdown regression groups
-        if: runner.os == 'Linux' && (needs.changes.outputs.test_args == '--workspace' || contains(needs.changes.outputs.test_args, '-p plinth-app'))
-        run: bash xtask/scripts/check-markdown-editor.sh --check-groups
 
       - name: Check Unix save failures
         if: runner.os != 'Windows' && needs.changes.outputs.save_failures == 'true'
