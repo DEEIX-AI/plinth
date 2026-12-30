@@ -68,6 +68,9 @@ def run(repo, cases, injected):
                "-p", "plinth-app", "-p", "plinth-richtext", "-p", "plinth-typeset",
                "--", "--exact", "--format", "pretty", "--color", "never", *cases]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PLINTH_", "GIT_"))}
+    # Cargo can reuse a faulted build in the developer's checkout if either directory is shared.
+    env["CARGO_TARGET_DIR"] = str(repo.parent / "target")
+    env["CARGO_BUILD_BUILD_DIR"] = env["CARGO_TARGET_DIR"]
     env["PLINTH_DATA_ROOT"] = str(repo.parent / "data")
     env.pop("RUST_TEST_NOCAPTURE", None)
     result = subprocess.run(command, cwd=repo, env=env, capture_output=True, text=True)
