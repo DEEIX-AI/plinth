@@ -76,7 +76,6 @@ impl App {
             self.dismiss_hover_preview();
             self.settings.preview_hover = Default::default();
         }
-        self.clear_outline_hover();
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
@@ -87,7 +86,7 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
-        self.overlays.tooltip.warm_until = None;
+        self.overlays.tooltip.warm = None;
         if self.closed_header_tools_present() != prev_header_tools
             || self.terminal_button_present() != prev_terminal_hover
         {
@@ -224,9 +223,6 @@ impl App {
             if let Some(line) = target.line {
                 self.jump_to_with_pulse(line, target.col.unwrap_or(0), 0);
             }
-        }
-        if self.state.sidebar_outline {
-            self.restore_sidebar_view();
         }
         if !opened_file && self.editor.workspace.is_none() && self.panels.sidebar.visible {
             self.set_sidebar(false);
@@ -378,18 +374,18 @@ impl App {
         plinth_config::TabBarMode::MultiOnly
     }
 
-    /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
+    /// Explicit tab shape applies in split views too.
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
-        self.config
-            .ui_tab_style
-            .unwrap_or_else(|| match self.theme.active.layout.tab_style {
-                Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
-                Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
-                None if self.theme.active.layout.tabs_inside == Some(true) => {
-                    plinth_config::TabStyle::Pill
-                }
-                None => plinth_config::TabStyle::default(),
-            })
+        if let Some(style) = self.config.ui_tab_style {
+            return style;
+        }
+        let layout = &self.theme.active.layout;
+        match layout.tab_style {
+            Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
+            Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
+            None if layout.tabs_inside == Some(true) => plinth_config::TabStyle::Pill,
+            None => plinth_config::TabStyle::Joined,
+        }
     }
 
     /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。

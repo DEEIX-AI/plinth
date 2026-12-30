@@ -53,7 +53,7 @@ fn list_middle_exit_accepts_multibyte_input_before_the_next_item() {
 }
 
 /// 用文本标记跟踪同一对相邻内容，列表拆分后块号和项号都会改变。
-fn list_distance(app: &App, first: char, second: char) -> f32 {
+pub(super) fn list_distance(app: &App, first: char, second: char) -> f32 {
     let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let text = doc_text(app);
     let y = |ch| layout.caret_point(text.find(ch).unwrap()).unwrap().1;

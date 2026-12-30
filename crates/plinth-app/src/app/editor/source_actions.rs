@@ -900,8 +900,6 @@ impl App {
         }) else {
             return false;
         };
-        self.panels.outline.dock_hovered = false;
-        self.dismiss_outline_popover();
         self.preview.markdown.diagram = Some(DiagramView::mermaid(doc_id, body.into()));
         self.update_cursor_icon();
         self.request_redraw();

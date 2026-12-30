@@ -19,7 +19,189 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 工作区切换、统一搜索和新建菜单位于侧栏首行。
+/// 标题栏右侧的目录树、平铺和大纲切换器。
+pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
+    if app.panels.sidebar.view != crate::layout::SidebarView::Files {
+        return;
+    }
+    let nav = &app.panels.sidebar.navigation;
+    let track = nav.mode_track;
+    if track.w <= 0.0 || track.h <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let clip = app
+        .sidebar_card()
+        .map_or(app.layout.sidebar, |(rect, _)| rect);
+    let track_clip = clip.intersect(app.layout.window);
+    let track_bg = over(crate::view::workspace_sidebar_bg(app), p.hover_fill());
+    frame.rect_clipped(track, p.hover_fill(), RADIUS_TAB, track_clip);
+    let (raised, edge) = segment_colors(p, track_bg);
+
+    let active = app.panels.sidebar.file_mode;
+    let slot_of = |mode| {
+        nav.mode_tabs
+            .iter()
+            .find(|(_, m)| *m == mode)
+            .map(|(r, _)| *r)
+    };
+    if let Some(to) = slot_of(active) {
+        let slot = match app
+            .panels
+            .sidebar
+            .file_mode_slide
+            .and_then(|(from, clock)| Some((slot_of(from)?, clock)))
+        {
+            Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
+            None => to,
+        };
+        frame.rect_clipped(slot, edge, RADIUS_ROW, track_clip);
+        frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, track_clip);
+    }
+
+    for &(rect, mode) in &nav.mode_tabs {
+        if rect.w <= 0.0 {
+            continue;
+        }
+        let on = mode == active;
+        let hovered = app.shell_hovered(rect, track_clip);
+        let pressed = hovered
+            && app.pointer.armed_press
+                == Some(crate::app::input::ArmedPress::Notebook(
+                    SidebarTarget::ModeTab(mode),
+                ));
+        if pressed {
+            frame.rect_clipped(
+                rect,
+                p.controls().ghost.pressed.background,
+                RADIUS_ROW,
+                track_clip,
+            );
+        } else if !on && hovered {
+            frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, track_clip);
+        }
+        let color = if on {
+            plinth_theme::ColorPair::on(track_bg, raised, p.text).foreground
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let icon = match mode {
+            crate::app::workspace::SidebarFileMode::Tree => icons::UiIcon::FolderTree,
+            crate::app::workspace::SidebarFileMode::FlatList => icons::UiIcon::FlatList,
+            crate::app::workspace::SidebarFileMode::Outline => icons::UiIcon::Outline,
+        };
+        icons::ui(frame, icon, center(rect), 16.0, color, track_clip);
+    }
+}
+
+/// 左栏文档大纲列表（共用 `panels.outline` 增量解析结果）。
+pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
+    app.sync_outline(web_time::Instant::now());
+    let tree = app.layout.tree;
+    app.panels.sidebar.navigation.outline_rows.clear();
+    if tree.h <= 0.0 || tree.w <= 0.0 {
+        return;
+    }
+    let items = &app.panels.outline.items;
+    if items.is_empty() {
+        draw_empty_state(
+            app,
+            frame,
+            (tree, tree),
+            t!("workspace-status-outline-empty"),
+            None,
+        );
+        return;
+    }
+    let p = &app.palette;
+    let row_h = app.sidebar_list_row_height();
+    let visible = &app.panels.outline.left_visible;
+    let view = app.left_outline_viewport();
+    let current = app.outline_current();
+    let folded = &app.panels.sidebar.left_outline_folded;
+    let min_heading = app.panels.outline.min_heading;
+    let clip = tree.intersect(app.layout.window);
+    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let sel_style = TreeSelectionStyle::resolve(
+        &app.theme.active.layout,
+        app.theme_variant(),
+        p,
+        side_bg,
+        crate::view::sidebar_backdrop_translucent(app),
+    );
+    let active_fill = if app.window_active() {
+        sel_style.fill
+    } else {
+        sel_style.fill.mix(side_bg, 0.38)
+    };
+    let selected = plinth_theme::ColorPair::on(
+        side_bg.over(p.frame_bg),
+        active_fill,
+        p.sidebar.row.selected.foreground,
+    );
+
+    let mut recorded = std::mem::take(&mut app.panels.sidebar.navigation.outline_rows);
+    for pos in view.visible_rows(row_h, visible.len()) {
+        let idx = visible[pos];
+        let item = &items[idx];
+        let has_children = items
+            .get(idx + 1)
+            .is_some_and(|next| next.heading > item.heading);
+        let row = view.row(pos, row_h).inset(8., 1.);
+        if row.bottom() <= clip.y || row.y >= clip.bottom() {
+            continue;
+        }
+        let active = current == Some(idx);
+        let hovered = app.shell_hovered(row, clip);
+        if active {
+            frame.rect_clipped(row, active_fill, RADIUS_ROW, clip);
+            sidebar_focus_ring(app, frame, crate::app::Focus::Tree, row, clip);
+        } else if hovered {
+            frame.rect_clipped(row, p.sidebar.row.hover.background, RADIUS_ROW, clip);
+        }
+        let depth = item.heading.saturating_sub(min_heading).min(5);
+        let text_x = outline_text_x(row, depth);
+        draw_indent_guides(frame, row, depth as usize, p.chrome_border(), clip);
+        let disc = has_children.then(|| Rect::new(text_x - 19., row.y, 16., row.h));
+        if let Some(d) = disc {
+            let dir = if folded.contains(&idx) {
+                icons::Direction::Right
+            } else {
+                icons::Direction::Down
+            };
+            icons::chevron(
+                frame,
+                center(d),
+                7.5,
+                dir,
+                if active {
+                    selected.foreground
+                } else {
+                    p.text_muted
+                },
+                clip,
+            );
+        }
+        let max_w = (row.right() - 8.0 - text_x).max(0.0);
+        let label = ellipsize(frame, &item.name, app.fonts.ui, max_w);
+        let color = if active {
+            selected.foreground
+        } else if hovered {
+            p.sidebar.row.hover.foreground
+        } else {
+            p.text
+        };
+        ui_text(frame, app, text_x, row, &label, color, clip);
+        recorded.push((row.intersect(clip), idx, disc.map(|d| d.intersect(clip))));
+    }
+    app.panels.sidebar.navigation.outline_rows = recorded;
+    draw_sidebar_scroll_edges(app, frame, view);
+    draw_viewport_scrollbar(app, frame, crate::app::ScrollArea::Tree, 0, view);
+}
+
+/// 工作区切换、快速搜索和排序筛选菜单位于侧栏第二行。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let Some(root) = app.sidebar_root() else {
         return;
@@ -43,21 +225,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             },
         );
         let workspace = app.registries.workspaces.find_by_path(root);
-        let base_name = workspace
-            .map(|w| w.name.clone())
-            .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
-        let raw_name = match app.sidebar_tree() {
-            Some(ws) if !ws.extra_folders().is_empty() => {
-                ws.alias().map(str::to_owned).unwrap_or_else(|| {
-                    t!(
-                        "workspace-group-count",
-                        name = base_name,
-                        count = ws.extra_folders().len()
-                    )
-                })
-            }
-            _ => base_name,
-        };
+        let raw_name = app.sidebar_workspace_name(root);
         let cy = center(switcher).1;
         let managed = workspace.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
         let kind_icon = match crate::app::WorkspaceMenuIcon::for_path(root, managed) {
@@ -117,34 +285,17 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         );
     }
 
-    let new_menu = nav.new_menu;
-    if new_menu.w > 0.0 && new_menu.h > 0.0 {
-        let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
-        let new_hovered = app.shell_hovered(new_menu, clip);
-        draw_button(
-            frame,
-            p,
-            new_menu,
-            clip,
-            ButtonState {
-                hovered: new_hovered,
-                active: new_open,
-            },
-        );
-        let color = if new_open || new_hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        };
-        icons::with_emphasized(new_open, || {
-            icons::compose_new(frame, center(new_menu), color, new_menu);
-        });
-    }
-
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
-        let colors = p.sidebar.row.resolve(false, hovered);
+        let pressed = app.pointer.armed_press
+            == Some(crate::app::input::ArmedPress::Notebook(
+                SidebarTarget::Search,
+            ));
+        let colors = p
+            .controls()
+            .ghost
+            .resolve(true, hovered, pressed && hovered);
         if hovered {
             frame.rect_clipped(search, colors.background, p.control_radius, clip);
         }
@@ -156,6 +307,37 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             colors.foreground,
             search,
         );
+    }
+
+    let filter = nav.tree_menu;
+    if filter.w > 0.0 && filter.h > 0.0 {
+        let filter_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
+        let filter_hovered = app.shell_hovered(filter, clip);
+        draw_button(
+            frame,
+            p,
+            filter,
+            clip,
+            ButtonState {
+                hovered: filter_hovered,
+                active: filter_open,
+            },
+        );
+        let color = if filter_open || filter_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        };
+        icons::with_emphasized(filter_open, || {
+            icons::ui(
+                frame,
+                icons::UiIcon::ListFilter,
+                center(filter),
+                15.0,
+                color,
+                filter,
+            );
+        });
     }
 }
 
@@ -219,8 +401,9 @@ fn draw_section_heading(
 
 /// 绘制写作侧栏「置顶」可折叠快捷分组及列表行（支持文件夹与笔记）。
 pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
-    use crate::app::workspace::notebook::SidebarSection;
-    if app.panels.sidebar.view != crate::layout::SidebarView::Files {
+    if app.panels.sidebar.view != crate::layout::SidebarView::Files
+        || app.panels.sidebar.file_mode != crate::app::workspace::SidebarFileMode::Tree
+    {
         return;
     }
     let p = &app.palette;
@@ -241,35 +424,26 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
                 .map(|e| e.path.as_path())
         })
         .flatten();
-    let active_fill = if !window_active {
-        if crate::view::sidebar_backdrop_translucent(app) {
-            p.sidebar_selected()
-        } else {
-            over(side_bg, p.sidebar_selected())
-        }
-    } else if crate::view::sidebar_backdrop_translucent(app) {
-        p.tint_accent(TintTier::Hover)
+    let fill = if window_active {
+        p.sidebar.row.selected.background
     } else {
-        over(side_bg, p.tint_accent(TintTier::Soft))
+        p.hover_fill()
     };
-    let active_text = if !window_active {
-        p.text
-    } else if p.dark {
-        over(p.text, p.accent.alpha(0.35))
-    } else {
-        over(p.accent, p.text.alpha(0.28))
-    };
+    let pair = plinth_theme::ColorPair::on(
+        side_bg.over(p.frame_bg),
+        fill,
+        p.sidebar.row.selected.foreground,
+    );
+    let active_fill = pair.background;
+    let active_text = pair.foreground;
     let medium = plinth_render::Faux {
         bold: false,
         italic: false,
         weight: Some(500),
     };
 
-    for &(head, section) in &nav.sections {
-        if head.w <= 0.0 || head.h <= 0.0 || section != SidebarSection::Pinned {
-            continue;
-        }
-        let collapsed = app.panels.sidebar.collapsed_sections[section.index()];
+    if let Some(head) = nav.pinned_heading {
+        let collapsed = app.panels.sidebar.pinned_collapsed;
         draw_section_heading(
             app,
             frame,
@@ -282,7 +456,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             },
         );
         if collapsed {
-            continue;
+            return;
         }
         for (row, path, is_dir) in &nav.pinned_items {
             if row.w <= 0.0 || row.h <= 0.0 {
@@ -385,100 +559,6 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
-    use crate::app::workspace::notebook::SidebarSection;
-    let p = &app.palette;
-    let nav = &app.panels.sidebar.navigation;
-    let clip = app.layout.sidebar;
-    let exp = nav.explorer_bar;
-    if exp.w <= 0.0 || exp.h <= 0.0 {
-        return;
-    }
-    let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
-    let tools_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
-    let pointer = app.shell_pointer_in(clip);
-    let in_exp = pointer.is_some_and(|(mx, my)| exp.contains(mx, my));
-    let show_tools = tools_open
-        || in_exp
-        || [
-            nav.new_folder,
-            nav.tree_menu,
-            nav.view_mode,
-            nav.collapse_all,
-        ]
-        .into_iter()
-        .any(|rect| rect.w > 0.0 && pointer.is_some_and(|(mx, my)| rect.contains(mx, my)));
-    let collapsed = app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()];
-    let max_title_right = if show_tools && nav.new_folder.w > 0.0 {
-        nav.new_folder.x - 4.0
-    } else {
-        exp.right() - 10.0
-    };
-    draw_section_heading(
-        app,
-        frame,
-        exp,
-        t!("workspace-sidebar-documents"),
-        max_title_right,
-        SectionHeadingState {
-            collapsed,
-            hovered: in_exp,
-        },
-    );
-    if !show_tools {
-        return;
-    }
-
-    let items = [
-        (nav.new_folder, false, icons::UiIcon::FolderPlus),
-        (nav.tree_menu, tools_open, icons::UiIcon::SortLines),
-        (
-            nav.view_mode,
-            flat,
-            if flat {
-                icons::UiIcon::FolderTree
-            } else {
-                icons::UiIcon::FlatList
-            },
-        ),
-        (
-            nav.collapse_all,
-            false,
-            if app.tree_has_expanded_folders() {
-                icons::UiIcon::CollapseRows
-            } else {
-                icons::UiIcon::ExpandRows
-            },
-        ),
-    ];
-    for (rect, pressed, icon) in items {
-        if rect.w <= 0.0 {
-            continue;
-        }
-        let hovered = app.shell_hovered(rect, clip);
-        draw_button(
-            frame,
-            p,
-            rect,
-            clip,
-            ButtonState {
-                hovered,
-                active: pressed,
-            },
-        );
-        let color = if pressed {
-            p.accent
-        } else if hovered {
-            p.text
-        } else {
-            p.text_dim
-        };
-        icons::with_emphasized(pressed, || {
-            icons::ui(frame, icon, center(rect), 15.0, color, rect);
-        });
-    }
-}
-
 pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let opacity = app.sidebar_footer_opacity();
     if opacity <= 0.0 || app.editor.root().is_none() {
@@ -508,37 +588,119 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }
     frame.with_opacity(opacity, |frame| {
+        // 左侧安静幽灵拆分按钮：[＋ 新建笔记 | ▾]（平时无框无分割线，悬停或展开时才浮现底色）
+        let new_note = nav.new_note;
+        let new_menu = nav.new_menu;
+        if new_note.w > 0.0 && new_menu.w > 0.0 {
+            let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
+            let note_hover = app.shell_hovered(new_note, clip);
+            let menu_hover = app.shell_hovered(new_menu, clip);
+            draw_button(
+                frame,
+                p,
+                new_note,
+                clip,
+                ButtonState {
+                    hovered: note_hover,
+                    active: note_hover
+                        && app.pointer.armed_press
+                            == Some(crate::app::input::ArmedPress::Notebook(
+                                SidebarTarget::NewNote,
+                            )),
+                },
+            );
+            draw_button(
+                frame,
+                p,
+                new_menu,
+                clip,
+                ButtonState {
+                    hovered: menu_hover,
+                    active: new_open,
+                },
+            );
+            let ink = if note_hover { p.text } else { p.text_muted };
+            if let Some(label) = nav.new_label {
+                icons::plus(
+                    frame,
+                    (new_note.x + 11.0, center(new_note).1),
+                    11.0,
+                    ink,
+                    new_note,
+                );
+                ui_text_small(frame, app, new_note.x + 21., new_note, label, ink, new_note);
+            } else {
+                icons::plus(frame, center(new_note), 11.0, ink, new_note);
+            }
+            let chev_ink = if new_open || menu_hover {
+                p.text
+            } else {
+                p.text_muted
+            };
+            icons::chevron(
+                frame,
+                center(new_menu),
+                5.5,
+                icons::Direction::Down,
+                chev_ink,
+                new_menu,
+            );
+        }
+
         if nav.update.w > 0.0
             && let Some(update) = app.window_update()
         {
             crate::view::status::draw_update_entry(app, frame, nav.update, update);
         }
+
+        let locate = nav.locate;
+        if locate.w > 0.0 && locate.h > 0.0 {
+            let hovered = app.shell_hovered(locate, clip);
+            draw_button(
+                frame,
+                p,
+                locate,
+                clip,
+                ButtonState {
+                    hovered,
+                    active: hovered
+                        && app.pointer.armed_press
+                            == Some(crate::app::input::ArmedPress::Notebook(
+                                SidebarTarget::Locate,
+                            )),
+                },
+            );
+            let color = if hovered { p.text } else { p.chrome_icon() };
+            icons::locate(frame, center(locate), color, locate);
+        }
+
+        // 紧凑设置齿轮按钮
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {
             let hovered = app.shell_hovered(settings, clip);
-            draw_button(frame, p, settings, clip, ButtonState::hover(hovered));
-            let color = if hovered { p.text } else { p.text_muted };
-            icons::with_emphasized(app.settings.open, || {
-                icons::gear(
-                    frame,
-                    (settings.x + 12.0, center(settings).1),
-                    color,
-                    settings,
-                );
-            });
-            let text_x = settings.x + 24.0;
-            let text_w = (settings.right() - 8.0 - text_x).max(0.0);
-            let label = ellipsize(frame, t!("settings-title"), app.fonts.ui, text_w);
-            let base = super::super::text::ui_baseline(app, settings, app.fonts.ui);
-            frame.text(
-                FontKind::Ui,
-                app.fonts.ui,
-                text_x,
-                base,
-                &label,
-                color,
+            draw_button(
+                frame,
+                p,
                 settings,
+                clip,
+                ButtonState {
+                    hovered,
+                    active: app.settings.open
+                        || (hovered
+                            && app.pointer.armed_press
+                                == Some(crate::app::input::ArmedPress::Notebook(
+                                    SidebarTarget::Settings,
+                                ))),
+                },
             );
+            let color = if hovered || app.settings.open {
+                p.text
+            } else {
+                p.chrome_icon()
+            };
+            icons::with_emphasized(app.settings.open, || {
+                icons::gear(frame, center(settings), color, settings);
+            });
         }
     });
 }

@@ -48,14 +48,13 @@ pub struct ResolvedPalette {
     pub(crate) card_border_explicit: bool,
     pub(crate) card_border_color: Option<Color>,
     pub(crate) surface_border_style: plinth_theme::BorderStyle,
-    pub(crate) sidebar_border_width: f32,
+    pub(crate) sidebar_border_width: Option<f32>,
     pub(crate) sidebar_shadow: Option<plinth_theme::CardShadow>,
     pub(crate) pane_divider_width: f32,
     pub(crate) window_frame: plinth_theme::WindowFrame,
     pub(crate) window_controls: plinth_theme::WindowControlsStyle,
     pub(crate) scrollbar_radius: Option<f32>,
     pub(crate) scrollbar_width: Option<f32>,
-    pub(crate) outline_minimap: plinth_theme::OutlineMinimap,
     pub(crate) surface_pattern: plinth_theme::SurfacePattern,
     pub(crate) surface_pattern_color: Color,
     pub(crate) surface_pattern_opacity: f32,
@@ -175,14 +174,13 @@ impl Palette {
                     .then_some(base.border)
             }),
             surface_border_style: layout.surface_border_style.unwrap_or_default(),
-            sidebar_border_width: layout.sidebar_border_width.unwrap_or(0.0),
+            sidebar_border_width: layout.sidebar_border_width,
             sidebar_shadow: layout.sidebar_shadow,
             pane_divider_width: layout.pane_divider_width.unwrap_or(1.0),
             window_frame: layout.window_frame.unwrap_or_default(),
             window_controls: layout.window_controls.unwrap_or_default(),
             scrollbar_radius: layout.scrollbar_radius.map(f32::from),
             scrollbar_width: layout.scrollbar_width.map(f32::from),
-            outline_minimap: layout.outline_minimap.unwrap_or_default(),
             surface_pattern: layout.surface_pattern.unwrap_or_default(),
             surface_pattern_color: variant.surface_pattern_color.unwrap_or(base.text),
             surface_pattern_opacity: layout.surface_pattern_opacity.unwrap_or(if base.dark {
@@ -434,32 +432,33 @@ impl Palette {
 
     /// 返回语法标记 `kind` 对应的颜色和粗斜体样式。
     pub fn token_style(&self, kind: TokenKind) -> (Color, plinth_render::Faux) {
-        let (index, fallback) = match kind {
-            TokenKind::Text => (0, self.syntax_text),
-            TokenKind::Keyword => (1, self.syntax_keyword),
-            TokenKind::Builtin => (2, self.syntax_builtin),
-            TokenKind::Type => (3, self.syntax_builtin),
-            TokenKind::String => (4, self.syntax_string),
-            TokenKind::Escape => (5, self.syntax_number),
-            TokenKind::Number => (6, self.syntax_number),
-            TokenKind::Comment => (7, self.syntax_comment),
-            TokenKind::Function => (8, self.syntax_function),
-            TokenKind::Decorator => (9, self.syntax_decorator),
-            TokenKind::Property => (10, self.syntax_property),
-            TokenKind::Variable => (11, self.syntax_property),
-            TokenKind::Tag => (12, self.syntax_keyword),
-            TokenKind::Attribute => (13, self.syntax_property),
-            TokenKind::Heading => (14, self.syntax_decorator),
-            TokenKind::Emphasis => (15, self.syntax_builtin),
-            TokenKind::Strong => (16, self.syntax_keyword),
-            TokenKind::Link => (17, self.syntax_function),
-            TokenKind::Inserted => (18, self.syntax_string),
-            TokenKind::Deleted => (19, self.error),
-            TokenKind::Warning => (20, self.warning),
+        use plinth_theme::SyntaxField;
+        let field = match kind {
+            TokenKind::Text => SyntaxField::Text,
+            TokenKind::Keyword => SyntaxField::Keyword,
+            TokenKind::Builtin => SyntaxField::Builtin,
+            TokenKind::Type => SyntaxField::Type,
+            TokenKind::String => SyntaxField::String,
+            TokenKind::Escape => SyntaxField::Escape,
+            TokenKind::Number => SyntaxField::Number,
+            TokenKind::Comment => SyntaxField::Comment,
+            TokenKind::Function => SyntaxField::Function,
+            TokenKind::Decorator => SyntaxField::Decorator,
+            TokenKind::Property => SyntaxField::Property,
+            TokenKind::Variable => SyntaxField::Variable,
+            TokenKind::Tag => SyntaxField::Tag,
+            TokenKind::Attribute => SyntaxField::Attribute,
+            TokenKind::Heading => SyntaxField::Heading,
+            TokenKind::Emphasis => SyntaxField::Emphasis,
+            TokenKind::Strong => SyntaxField::Strong,
+            TokenKind::Link => SyntaxField::Link,
+            TokenKind::Inserted => SyntaxField::Inserted,
+            TokenKind::Deleted => SyntaxField::Deleted,
+            TokenKind::Warning => SyntaxField::Warning,
         };
-        let ov = self.syntax_overrides.style(index);
+        let ov = self.syntax_overrides.entries[field as usize];
         (
-            ov.color.unwrap_or(fallback),
+            field.color(&self.base, &self.syntax_overrides),
             plinth_render::Faux {
                 bold: ov.bold,
                 italic: ov.italic,
@@ -541,8 +540,28 @@ impl ViewFonts {
     /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
     /// 字号变化。
     pub fn of(config: &plinth_config::Config) -> ViewFonts {
-        let code = config.editor_size.unwrap_or(CODE_FONT);
-        ViewFonts::new(code, UI_FONT, config.terminal_size.unwrap_or(CODE_FONT))
+        Self::with_ui_default(config, UI_FONT)
+    }
+
+    /// 主题提供界面默认字号。用户设置优先，窗口缩放另行处理。
+    pub(crate) fn for_variant(
+        config: &plinth_config::Config,
+        variant: &plinth_theme::ThemeVariant,
+    ) -> Self {
+        let size = variant
+            .declared_styles
+            .as_ref()
+            .and_then(|s| s.ui_size)
+            .map_or(UI_FONT, |size| f32::from(size.value));
+        Self::with_ui_default(config, size)
+    }
+
+    fn with_ui_default(config: &plinth_config::Config, ui: f32) -> Self {
+        Self::new(
+            config.editor_size.unwrap_or(CODE_FONT),
+            config.ui_size.unwrap_or(ui),
+            config.terminal_size.unwrap_or(CODE_FONT),
+        )
     }
 }
 
@@ -563,6 +582,10 @@ pub const TERMINAL_GAP: f32 = 1.0;
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
+/// 连体标签贴住卡片上沿，顶部空隙不计入标签的可见高度。
+pub const JOINED_TAB_INSET: f32 = 4.0;
+/// 书签底边的反圆角。平铺时两侧都要留出完整的弧线。
+pub(crate) const TAB_FLARE_RADIUS: f32 = 7.0;
 /// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
 pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 写作顶栏中侧栏开关与标签栏之间的间距，随开关一起展开。
@@ -596,7 +619,7 @@ pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 264.0;
 /// 右侧边栏宽度上限。
 pub const MAX_RIGHT_PANEL_WIDTH: f32 = 560.0;
 /// 窗口宽度窄于该阈值时优先自动收起右侧停靠边栏，并在写作工作区中转为浮动圆角 Sheet 模式。
-pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 960.0;
+pub const RIGHT_SIDEBAR_AUTO_HIDE_WIDTH: f32 = 900.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。

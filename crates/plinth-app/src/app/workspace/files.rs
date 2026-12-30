@@ -441,7 +441,6 @@ impl App {
             return true;
         }
 
-        let was_start_home = self.is_start_home();
         let previous = self.editor.active().map(|doc| doc.id);
         let writing = self.writing_workspace();
         let canonical = plinth_editor::canonical_path(path);
@@ -483,9 +482,6 @@ impl App {
             self.make_room_for_editor();
             self.focus = Focus::Editor;
             self.note_recent_file();
-            if was_start_home && self.state.sidebar_outline {
-                self.restore_sidebar_view();
-            }
             self.relayout();
             self.reveal_active();
             self.announce_readonly();
@@ -548,9 +544,6 @@ impl App {
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();
-        if was_start_home && self.state.sidebar_outline {
-            self.restore_sidebar_view();
-        }
         self.relayout();
         self.reveal_active();
         self.announce_readonly();

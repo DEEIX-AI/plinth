@@ -14,15 +14,8 @@ impl App {
         self.has_pending_or_active_drag()
     }
 
-    /// 活跃拖拽期间清理与拖拽无关的悬停浮层与手柄状态，防止扫过编辑区时误弹大纲或工具条。
+    /// 活跃拖拽期间清理与拖拽无关的悬停浮层与手柄状态，防止扫过编辑区时误弹工具条。
     fn suspend_ambient_hover(&mut self) {
-        if self.panels.outline.dock_hovered {
-            self.panels.outline.dock_hovered = false;
-            self.request_redraw();
-        }
-        if self.panels.outline.popover_open && !self.panels.outline.popover_forced {
-            self.dismiss_outline_popover();
-        }
         let block_changed = self.preview.markdown.blocks.hover_unit.take().is_some()
             || self.preview.markdown.blocks.hover_on_handle
             || self.preview.markdown.blocks.hover_shown;
@@ -46,9 +39,6 @@ impl App {
             Scrollbar::Terminal => self.terminal.tab().map(|t| (bar, t.scroll as f64)),
             Scrollbar::Tree => self
                 .pane_scroll(ScrollTarget::Tree)
-                .map(|s| (bar, f64::from(s))),
-            Scrollbar::Outline => self
-                .pane_scroll(ScrollTarget::Outline)
                 .map(|s| (bar, f64::from(s))),
             Scrollbar::Panel => self
                 .pane_scroll(ScrollTarget::Results)
@@ -205,7 +195,6 @@ impl App {
         self.drag_terminal_tab(self.terminal.strip.along((x, y)));
 
         if !self.dragging() {
-            self.update_outline_hover(x, y);
             self.update_heading_fold_hover(x, y);
             self.update_block_hover(x, y);
             self.update_seamless_link_hover(x, y);
@@ -556,18 +545,12 @@ impl App {
                 }
             }
             Drag::Editor(EditorDrag::Scrollbar {
-                bar:
-                    bar
-                    @ (Scrollbar::Tree | Scrollbar::Outline | Scrollbar::Panel | Scrollbar::Markdown),
+                bar: bar @ (Scrollbar::Tree | Scrollbar::Panel | Scrollbar::Markdown),
                 grab,
             }) => {
                 let (target, view) = match bar {
                     Scrollbar::Tree => (ScrollTarget::Tree, self.sidebar_viewport()),
                     Scrollbar::Panel => (ScrollTarget::Results, self.results_viewport()),
-                    Scrollbar::Outline => (
-                        ScrollTarget::Outline,
-                        self.outline_viewport(self.layout.outline),
-                    ),
                     _ => (ScrollTarget::Markdown, self.markdown_viewport()),
                 };
                 if let Some(to) = view.drag_to(APP_SCROLLBAR, y, grab) {

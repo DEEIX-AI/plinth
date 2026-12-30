@@ -137,7 +137,8 @@ impl App {
         {
             match self.target_at(x, y) {
                 Target::PluginPanel(hit) => {
-                    if button == MouseButton::Left {
+                    let context = self.context_button(button);
+                    if button == MouseButton::Left || context {
                         // The first click outside an inline rename belongs to that field.
                         // Submitting it can change the active document or open a dialog.
                         if !self.ime.field_preedit.is_empty() {
@@ -147,8 +148,36 @@ impl App {
                             self.dismiss_or_submit_name_input();
                         } else if self.terminal.rename.is_some() {
                             self.finish_terminal_rename(true);
+                        } else if context {
+                            if let crate::app::hits::PanelHit::Tool(tool) = hit
+                                && self.finish_property_picker()
+                            {
+                                self.open_context_menu(
+                                    crate::app::input::context_menu::MenuTarget::SidebarToolOptions(
+                                        tool,
+                                    ),
+                                    (x, y),
+                                );
+                            }
                         } else {
-                            self.click_plugin_panel(hit);
+                            self.dismiss_tooltip();
+                            use crate::app::hits::PanelHit;
+                            if matches!(
+                                hit,
+                                PanelHit::Tool(_)
+                                    | PanelHit::LinksFilter(_)
+                                    | PanelHit::PropsScope(_)
+                                    | PanelHit::FoldAll
+                                    | PanelHit::Back
+                                    | PanelHit::Tree
+                                    | PanelHit::Sort
+                            ) {
+                                self.pointer.armed_press =
+                                    Some(crate::app::input::ArmedPress::SidebarTool(hit));
+                                self.request_redraw();
+                            } else {
+                                self.click_plugin_panel(hit);
+                            }
                         }
                     }
                     return;
@@ -226,15 +255,6 @@ impl App {
         if self.seamless_popover_mouse_down(x, y) {
             return;
         }
-        if !self.overlays.picker.open
-            && (self.panels.outline.popover_open || self.panels.outline.popover_forced)
-            && self.layout.outline.w > 0.0
-            && !self.layout.outline.contains(x, y)
-            && self.layout.editor.contains(x, y)
-        {
-            self.dismiss_outline_popover();
-        }
-
         // 点在预览以外：预览的选区和焦点不要了（`click_markdown` 再拿回来）。拖预览的滚动条不算。
         let keeps_preview = matches!(
             target,
@@ -294,6 +314,14 @@ impl App {
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
         // 先提交名字。
         self.dispatch_mouse_target(target, x, y, native_click_count);
+    }
+
+    /// macOS 也用 Control 加单击打开上下文菜单。
+    fn context_button(&self, button: MouseButton) -> bool {
+        button == MouseButton::Right
+            || (cfg!(target_os = "macos")
+                && button == MouseButton::Left
+                && self.pointer.modifiers.control_key())
     }
 
     fn dispatch_non_left_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
@@ -386,11 +414,7 @@ impl App {
             return true;
         }
 
-        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
-        if button == MouseButton::Right || control_click {
+        if self.context_button(button) {
             // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
             if self
                 .preview
@@ -475,7 +499,7 @@ impl App {
             }
             _ if self.overlays.picker.open => self.dismiss_picker_or_popover(),
             Target::Blocked | Target::None => {}
-            Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
+            Target::Scrollbar(bar @ Scrollbar::Panel, grab) => {
                 self.grab_scrollbar(bar, grab);
             }
             Target::Panel(_) => {

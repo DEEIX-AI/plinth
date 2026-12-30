@@ -64,8 +64,6 @@ fn double_clicking_file_uses_writing_chrome_with_sidebar_initially_closed() {
     assert_eq!(solo.layout.sidebar.right(), 0.0);
     assert!(solo.tabs.new_tab.w > 0.0);
     assert!(solo.layout.doc_actions.w > 0.0);
-    assert_eq!(solo.panels.outline.items.len(), 1);
-    assert_eq!(solo.layout.outline_rail, Rect::default());
     assert!(solo.run_action(Action::ShowFiles));
     paint(&mut solo);
     assert!(solo.sidebar_open());
@@ -444,9 +442,11 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
     assert!(app.notebook_sidebar());
     assert!(app.panels.sidebar.navigation.folder_menu.w > 0.0);
     assert!(app.panels.sidebar.navigation.search.w > 0.0);
+    assert!(app.panels.sidebar.navigation.tree_menu.w > 0.0);
+    assert!(app.panels.sidebar.navigation.mode_track.w > 0.0);
+    assert!(app.panels.sidebar.navigation.new_note.w > 0.0);
     assert!(app.panels.sidebar.navigation.new_menu.w > 0.0);
-    assert!(app.panels.sidebar.navigation.explorer_bar.h > 0.0);
-    assert!(app.panels.sidebar.navigation.view_mode.w > 0.0);
+    assert!(app.panels.sidebar.navigation.locate.w > 0.0);
     assert!(app.panels.sidebar.navigation.settings.w > 0.0);
     assert_eq!(app.panels.sidebar.navigation.open_folder.w, 0.0);
     assert!(app.layout.tree.h > 0.0);
@@ -512,17 +512,24 @@ fn writing_window_browses_siblings_without_registering_a_workspace() {
             "{disabled:?} should be disabled in standalone sidebar"
         );
     }
-    // 切换平铺列表 / 文件树与默认工作区侧栏一致。
-    let view_mode = app.panels.sidebar.navigation.view_mode;
-    press(&mut app, view_mode);
+    // 通过顶栏 3-Tab 切换平铺列表 / 大纲 / 文件树。
+    let flat_tab = app.panels.sidebar.navigation.mode_tabs[1].0;
+    press(&mut app, flat_tab);
     paint(&mut app);
     assert_eq!(
         app.panels.sidebar.file_mode,
         crate::app::workspace::SidebarFileMode::FlatList
     );
     assert!(!app.panels.sidebar.flat_notes.items.is_empty());
-    let view_mode = app.panels.sidebar.navigation.view_mode;
-    press(&mut app, view_mode);
+    let outline_tab = app.panels.sidebar.navigation.mode_tabs[2].0;
+    press(&mut app, outline_tab);
+    paint(&mut app);
+    assert_eq!(
+        app.panels.sidebar.file_mode,
+        crate::app::workspace::SidebarFileMode::Outline
+    );
+    let tree_tab = app.panels.sidebar.navigation.mode_tabs[0].0;
+    press(&mut app, tree_tab);
     paint(&mut app);
     assert_eq!(
         app.panels.sidebar.file_mode,

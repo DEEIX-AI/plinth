@@ -696,10 +696,7 @@ pub(in crate::view) fn draw_scrollbar(
         if app.writing_workspace() && matches!(area, ScrollArea::Markdown | ScrollArea::Editor) {
             scroll_veil(frame, track, app.palette.editor_bg.alpha(1.0), scroll, true);
         }
-        if matches!(
-            area,
-            ScrollArea::Tree | ScrollArea::Panel | ScrollArea::Outline
-        ) {
+        if matches!(area, ScrollArea::Tree | ScrollArea::Panel) {
             sidebar_thumb(frame, &app.palette, track, thumb, look);
         } else {
             draw_thumb(frame, &app.palette, thumb, look);

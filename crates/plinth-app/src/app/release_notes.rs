@@ -24,14 +24,24 @@ impl App {
     /// [`App::show_update_notice`]）。
     ///
     /// 第一次运行、版本相同或降级时不提示。
-    pub(crate) fn note_version(&mut self) {
+    pub(crate) fn note_version(&mut self, untargeted: bool) {
+        let eligible = untargeted
+            && self.is_start_home()
+            && self.registries.workspaces.workspaces.is_empty()
+            && !self.settings.standalone;
+        let first_run = self.state == State::default();
+        if eligible && (first_run || self.state.setup_pending) {
+            self.setup = Some(SetupPage::Appearance);
+        }
         let current = plinth_version::VERSION;
         let previous = self.state.version.clone();
         if previous.as_deref() == Some(current) {
             return;
         }
-        let first_run = self.state == State::default();
         self.update_state(|state| {
+            if eligible && first_run && *state == State::default() {
+                state.setup_pending = true;
+            }
             state.version = Some(current.to_owned());
         });
         let older = previous

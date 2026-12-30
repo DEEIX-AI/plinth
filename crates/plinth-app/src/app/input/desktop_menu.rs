@@ -175,7 +175,13 @@ impl App {
                 self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
             }
             ToggleHiddenFiles => self.switch_on(crate::layout::Setting::ShowHiddenFiles),
-            ShowOutline => self.panels.outline.pinned && self.outline_view_available(),
+            ShowOutline => {
+                (self.right_sidebar_open() || self.panels.right_sidebar.peek)
+                    && matches!(
+                        self.active_right_panel(),
+                        Some(crate::app::workspace::right_sidebar::RightPanel::Outline)
+                    )
+            }
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.line_numbers_mode().is_shown(),

@@ -252,6 +252,15 @@ fn reference((event, source): (Event<'_>, Range<usize>)) -> Option<(NoteReferenc
 
 /// 按源码顺序提取正文链接，排除图片、代码和文档属性。
 pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
+    extract_with_tags(text, |_| {})
+}
+
+/// Report body tags while parsing links. Code, destinations and metadata are excluded.
+pub fn extract_with_tags<'a>(
+    text: &'a str,
+    mut tag: impl FnMut(&str) + 'a,
+) -> impl Iterator<Item = NoteLink> + 'a {
+    let mut code = false;
     let mut image_depth = 0;
     let mut pending: Option<NoteLink> = None;
     events(text, crate::options()).filter_map(move |(event, source)| match event {
@@ -280,6 +289,36 @@ pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
             None
         }
         Event::End(TagEnd::Link) if image_depth == 0 => pending.take(),
+        Event::Start(Tag::CodeBlock(_)) => {
+            code = true;
+            None
+        }
+        Event::End(TagEnd::CodeBlock) => {
+            code = false;
+            None
+        }
+        Event::Text(value) if !code && image_depth == 0 && pending.is_none() => {
+            if value.contains('#') {
+                for (i, _) in value.match_indices('#') {
+                    if value[..i]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| !c.is_whitespace() && !matches!(c, '(' | '（' | '['))
+                    {
+                        continue;
+                    }
+                    let name = value[i + 1..]
+                        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '/'))
+                        .next()
+                        .unwrap_or_default()
+                        .trim_matches('/');
+                    if name.chars().any(|c| c.is_alphabetic() || c == '_') {
+                        tag(name);
+                    }
+                }
+            }
+            None
+        }
         Event::Text(text) | Event::Code(text) | Event::InlineMath(text) => {
             if let Some(link) = &mut pending {
                 link.label.push_str(&text);

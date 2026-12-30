@@ -22,8 +22,6 @@ pub(crate) enum ScrollTarget {
     Picker,
     /// 编辑区的标签栏。
     Tabs,
-    /// 文件视图底部的大纲列表。
-    Outline,
     PluginPanel,
     /// 全局搜索的结果列表。
     Results,
@@ -146,20 +144,13 @@ impl App {
         }
         let terminal_header = l.terminal.y + crate::app::terminal::header_height(l.terminal);
         if self.right_sidebar_present() && l.right_sidebar.contains(x, y) {
-            if self.plugin_panel_interactive() {
+            if self.right_panel_scrollable() {
                 ScrollTarget::PluginPanel
             } else {
                 ScrollTarget::Blocked
             }
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
-        } else if self.outline_shown()
-            && self.layout.outline.contains(x, y)
-            && !(self.panels.sidebar.peek
-                && !self.panels.sidebar.visible
-                && l.sidebar.contains(x, y))
-        {
-            ScrollTarget::Outline
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
         } else if l.sidebar.contains(x, y) || self.in_tree_overflow(x, y) {
@@ -350,7 +341,7 @@ impl App {
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::PluginPanel => {
                 // 惯性滚动可能晚于面板切换或浮层关闭。
-                if !self.plugin_panel_interactive() {
+                if !self.right_panel_scrollable() {
                     return;
                 }
                 let panel = &mut self.panels.right_sidebar.plugin;
@@ -361,9 +352,7 @@ impl App {
                     self.hits.panel.keyboard = None;
                 }
             }
-            ScrollTarget::Picker | ScrollTarget::Outline | ScrollTarget::Results => {
-                self.scroll_pane_by(target, dy)
-            }
+            ScrollTarget::Picker | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
         self.sync_scrolled_row(target);
         self.request_redraw();
@@ -394,10 +383,11 @@ impl App {
         match target {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
-            ScrollTarget::Outline => Some(self.panels.outline.scroll),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
+            } else if self.sidebar_left_outline() {
+                self.panels.sidebar.left_outline_scroll
             } else {
                 self.panels.tree.scroll
             }),
@@ -422,7 +412,6 @@ impl App {
                 parts.extent(rows) - parts.list.h
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
-            ScrollTarget::Outline => self.outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => self.sidebar_viewport().metrics().max_offset(),
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),
@@ -452,11 +441,12 @@ impl App {
         match target {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
-            ScrollTarget::Outline => self.panels.outline.scroll = scroll,
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {
                     self.panels.sidebar.flat_notes.scroll = scroll;
+                } else if self.sidebar_left_outline() {
+                    self.panels.sidebar.left_outline_scroll = scroll;
                 } else {
                     self.panels.tree.scroll = scroll;
                 }

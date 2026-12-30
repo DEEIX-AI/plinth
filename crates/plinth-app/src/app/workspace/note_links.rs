@@ -7,7 +7,7 @@ use std::sync::{Arc, mpsc};
 use super::note_io::{NoteReadError, read_complete_note};
 use super::scan::{ScanReport, visible_note_paths};
 use plinth_preview::links::{WikiNames, WikiResult, local_target, normalize_path};
-use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract, wiki_target};
+use plinth_preview::note_links::{LinkSyntax, ReferenceKind, Wiki, extract_with_tags, wiki_target};
 
 use super::*;
 
@@ -17,7 +17,6 @@ mod tests;
 /// One parsed note link citation.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Citation {
-    #[cfg_attr(not(test), allow(dead_code, reason = "called only in test builds"))]
     pub(crate) label: String,
     pub(crate) syntax: LinkSyntax,
     pub(crate) target: String,
@@ -28,7 +27,10 @@ pub(crate) type Backlinks = BTreeMap<PathBuf, Vec<Citation>>;
 #[derive(Default)]
 pub(crate) struct Index {
     report: ScanReport,
-    notes: BTreeMap<PathBuf, Arc<Vec<Citation>>>,
+    notes: BTreeMap<PathBuf, Arc<Note>>,
+    pub(super) tags: BTreeMap<String, usize>,
+    pub(super) tree_tags: BTreeMap<String, usize>,
+    pub(super) keys: BTreeMap<String, usize>,
     names: WikiNames,
     incoming: BTreeMap<PathBuf, Backlinks>,
 }
@@ -51,6 +53,47 @@ impl Index {
         self.incoming.get(path)
     }
 
+    fn matching_notes(
+        &self,
+        root: &Path,
+        matches: impl Fn(&Note) -> bool,
+    ) -> Vec<(PathBuf, String)> {
+        // The index is already ordered by path.
+        self.notes
+            .iter()
+            .filter(|(_, note)| matches(note))
+            .map(|(path, _)| {
+                let folder = path
+                    .strip_prefix(root)
+                    .ok()
+                    .and_then(Path::parent)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                (path.clone(), folder)
+            })
+            .collect()
+    }
+
+    pub(super) fn notes_with_tag(
+        &self,
+        root: &Path,
+        tag: &str,
+        descendants: bool,
+    ) -> Vec<(PathBuf, String)> {
+        self.matching_notes(root, |note| {
+            note.tags.iter().any(|t| {
+                t == tag
+                    || (descendants
+                        && t.strip_prefix(tag)
+                            .is_some_and(|suffix| suffix.starts_with('/')))
+            })
+        })
+    }
+
+    pub(super) fn notes_with_key(&self, root: &Path, key: &str) -> Vec<(PathBuf, String)> {
+        self.matching_notes(root, |note| note.keys.iter().any(|k| k == key))
+    }
+
     pub(crate) fn resolve_embed(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
         self.names.resolve_reference(
             root,
@@ -70,8 +113,47 @@ impl Index {
     }
 }
 
-fn citations(text: &str) -> impl Iterator<Item = Citation> + '_ {
-    extract(text).map(|link| {
+#[derive(Default, PartialEq, Eq)]
+struct Note {
+    links: Vec<Citation>,
+    tags: BTreeSet<String>,
+    keys: Vec<String>,
+}
+
+fn read_fields(text: &str) -> Note {
+    use plinth_preview::markdown::properties::{self, Header, YamlNode};
+    let mut note = Note::default();
+    if let Header::Valid { fields, .. } = properties::header(text) {
+        for field in fields {
+            if matches!(field.name.as_str(), "tags" | "tag") {
+                let mut add = |raw: &str| {
+                    for name in raw
+                        .split([',', ' '])
+                        .map(|s| s.trim().trim_start_matches('#'))
+                        .filter(|s| !s.is_empty())
+                    {
+                        note.tags.insert(name.to_owned());
+                    }
+                };
+                match field.value {
+                    YamlNode::Text(v) => add(&v),
+                    YamlNode::Seq { items, .. } => {
+                        for item in items {
+                            if let YamlNode::Text(v) = item {
+                                add(&v)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            note.keys.push(field.name);
+        }
+    }
+    note.links = extract_with_tags(text, |name| {
+        note.tags.insert(name.to_owned());
+    })
+    .map(|link| {
         let label = if link.label.is_empty() {
             &link.target
         } else {
@@ -83,6 +165,8 @@ fn citations(text: &str) -> impl Iterator<Item = Citation> + '_ {
             target: link.target,
         }
     })
+    .collect();
+    note
 }
 
 impl Index {
@@ -93,15 +177,15 @@ impl Index {
     }
 
     fn read_note(&mut self, path: PathBuf) {
-        let links = match read_complete_note(&path) {
-            Ok(note) => citations(&note.text).collect(),
+        let note = match read_complete_note(&path) {
+            Ok(note) => read_fields(&note.text),
             Err(error) => {
                 // 保留名称用于定位文件，引用数在内容读全前不可用。
                 self.report.record(&path, error);
-                Vec::new()
+                Note::default()
             }
         };
-        self.notes.insert(path, Arc::new(links));
+        self.notes.insert(path, Arc::new(note));
     }
 
     // A watcher can describe a moved directory with a single path (even
@@ -198,8 +282,22 @@ fn update(root: &Path, previous: Option<&Arc<Index>>, changes: Changes) -> Arc<I
     for path in index.notes.keys() {
         index.names.insert(path);
     }
-    for (source, links) in &index.notes {
-        for link in links.iter() {
+    for (source, note) in &index.notes {
+        for key in &note.keys {
+            *index.keys.entry(key.clone()).or_default() += 1;
+        }
+        let mut paths = BTreeSet::new();
+        for tag in &note.tags {
+            paths.insert(tag.as_str());
+            for (i, _) in tag.match_indices('/').take(5) {
+                paths.insert(&tag[..i]);
+            }
+            *index.tags.entry(tag.clone()).or_default() += 1;
+        }
+        for path in paths {
+            *index.tree_tags.entry(path.to_owned()).or_default() += 1;
+        }
+        for link in &note.links {
             let target = match link.syntax {
                 LinkSyntax::Markdown => local_target(Some(source), &link.target)
                     .as_deref()
@@ -369,6 +467,17 @@ impl App {
         }
     }
 
+    pub(super) fn sidebar_index(&self) -> Option<&Arc<Index>> {
+        let state = &self.note_links;
+        if state.root.as_deref() != Some(self.active_folder()?)
+            || state.response.is_some()
+            || state.queued.is_some()
+        {
+            return None;
+        }
+        state.index.as_ref()
+    }
+
     fn note_links_target_path(&self) -> Option<(PathBuf, PathBuf)> {
         let root = self.active_folder()?;
         if self.note_links.root.as_deref() != Some(root)
@@ -405,7 +514,6 @@ impl App {
     }
 
     /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.
-    #[allow(dead_code, reason = "retained for cross-platform or future callers")]
     pub(crate) fn active_backlinks(&self) -> Option<Vec<BacklinkEntry>> {
         let (root, target) = self.note_links_target_path()?;
         let index = self.note_links.index.as_ref()?;
@@ -450,11 +558,17 @@ impl App {
 }
 
 /// Summary row for one linking note in the sidebar backlinks list.
-#[allow(dead_code, reason = "retained for cross-platform or future callers")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BacklinkEntry {
     pub(crate) path: PathBuf,
     pub(crate) title: String,
     pub(crate) folder: String,
     pub(crate) count: usize,
+}
+
+impl App {
+    pub(super) fn saved_outlinks(&self) -> Option<&[Citation]> {
+        let (_, path) = self.note_links_target_path()?;
+        Some(&self.sidebar_index()?.notes.get(&path)?.links)
+    }
 }

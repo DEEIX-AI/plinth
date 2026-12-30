@@ -107,7 +107,6 @@ fn right_sidebar_keeps_the_document_untouched_and_restores_per_workspace() {
 #[test]
 fn writing_card_geometry_is_symmetric_across_all_sidebar_states() {
     let (mut app, root) = wide_notebook_app("right-sidebar-card-geom");
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
 
     // (false, false) -> edge-to-edge
     app.panels.sidebar.visible = false;
@@ -208,7 +207,7 @@ fn right_sidebar_auto_hides_before_left_and_supports_narrow_peek_sheet() {
     settle_sidebars(&mut app);
     assert!(app.sidebar_open() && app.right_sidebar_open());
 
-    // Shrink below RIGHT_SIDEBAR_AUTO_HIDE_WIDTH (960) but above SIDEBAR_AUTO_HIDE_WIDTH (720).
+    // Shrink below RIGHT_SIDEBAR_AUTO_HIDE_WIDTH but above SIDEBAR_AUTO_HIDE_WIDTH (720).
     let mid_w = (RIGHT_SIDEBAR_AUTO_HIDE_WIDTH + SIDEBAR_AUTO_HIDE_WIDTH) * 0.5;
     app.frame.renderer = Some(
         plinth_render::Renderer::offscreen(mid_w, 800.0, 1.0, app.palette.editor_bg, None, None)
@@ -331,12 +330,11 @@ fn right_sidebar_respects_focus_mode_layout_preset() {
 
 #[test]
 fn right_sidebar_button_aligns_across_tab_modes() {
-    use crate::theme::{BUTTON, OUTER_TAB_BAR_END, TOP_BAR};
+    use crate::theme::{BUTTON, JOINED_TAB_INSET, OUTER_TAB_BAR_END};
     use plinth_config::{TabBarMode, TabStyle};
 
     let (mut app, root) = wide_notebook_app("right-sidebar-align");
     app.window.controls = false;
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     app.open_path(&root.join("薄荷.md"));
     app.new_tab();
     app.open_path(&root.join("青柠.md"));
@@ -345,21 +343,43 @@ fn right_sidebar_button_aligns_across_tab_modes() {
 
     // Joined tabs (closed): centered in outer 36px tab bar, flush to card right.
     app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
-    app.config.ui_tab_style = Some(TabStyle::Joined);
+    app.use_theme_tabs(TabStyle::Joined);
     settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
-    assert_eq!(btn.y, (OUTER_TAB_BAR_END - BUTTON) * 0.5);
+    assert_eq!(btn.y, (OUTER_TAB_BAR_END + JOINED_TAB_INSET - BUTTON) * 0.5);
     assert_eq!(btn.right(), app.layout.card.right());
     assert!(app.caption_controls().contains(&btn));
 
     // Pill tabs (closed, left sidebar open): completely inside card top bar.
-    app.config.ui_tab_style = Some(TabStyle::Pill);
+    app.use_theme_tabs(TabStyle::Pill);
     settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
     assert!(btn.y >= app.layout.card.y);
     assert!(btn.right() <= app.layout.card.right());
     let top_center_y = app.layout.top_bar.y + app.layout.top_bar.h * 0.5;
     assert!((btn.y + btn.h * 0.5 - top_center_y).abs() <= 0.5);
+
+    // All docked tool icons share the actual tab center, even at minimum width.
+    app.panels.right_sidebar.width = MIN_RIGHT_PANEL_WIDTH;
+    app.panels.right_sidebar.visible = true;
+    for style in [TabStyle::Joined, TabStyle::Pill] {
+        app.use_theme_tabs(style);
+        settle_sidebars(&mut app);
+        let y = rect_center(app.hits.tabs[0].tab).1;
+        assert_eq!(rect_center(app.layout.sidebar_button).1, y);
+        assert_eq!(rect_center(app.layout.right_sidebar_button).1, y);
+        let mut count = 0;
+        for (r, hit) in app.hits.panel.rows.entries() {
+            if matches!(hit, crate::app::hits::PanelHit::Tool(_)) {
+                assert_eq!(rect_center(r).1, y);
+                assert!(r.right() < app.layout.right_sidebar_button.x);
+                count += 1;
+            }
+        }
+        assert!(count >= 4);
+    }
+    shoot(&mut app, "sidebar-tabs");
+    app.panels.right_sidebar.visible = false;
 
     // Single-document mode (closed, left sidebar open): inside card, same baseline as `⋯`.
     while app.editor.tabs().len() > 1 {
@@ -380,7 +400,8 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
     let more = app.layout.doc_actions;
-    assert_eq!(btn.y, (TOP_BAR - BUTTON) * 0.5);
+    assert_eq!(btn.y, more.y);
+    assert_eq!(rect_center(btn).1, rect_center(app.layout.sidebar_button).1);
     assert!(btn.x >= app.layout.right_sidebar.x);
     assert!(more.right() <= app.layout.card.right());
     assert!(app.caption_controls().contains(&btn));
@@ -420,3 +441,559 @@ fn right_sidebar_host_can_open_outline_without_extensions() {
     assert_eq!(app.focus, Focus::Editor);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn right_sidebar_tools_follow_the_document_without_extensions() {
+    use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
+    let (mut app, root) = wide_notebook_app("sidebar-tools");
+    app.set_experimental_extensions(false);
+    let file = root.join("Recipes/茶.md");
+    app.open_path(&file);
+    app.wait_for_markdown();
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
+    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 3);
+    shoot(&mut app, "sidebar-outline");
+    // 旧配置中的内嵌右栏不能改变大纲的可用宽度和点击位置。
+    let fold = app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap();
+    app.config.ui_right_sidebar_surface = Some(plinth_config::SurfaceStyle::Card);
+    settle_sidebars(&mut app);
+    assert_eq!(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)), Some(fold));
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(900., 800., 1.);
+    settle_sidebars(&mut app);
+    assert!(app.right_sidebar_open());
+    let toggle = app.layout.right_sidebar_button;
+    let center = rect_center(toggle).1;
+    assert_eq!(center, rect_center(app.layout.sidebar_button).1);
+    assert_eq!(center, rect_center(app.layout.tabs).1);
+    for (r, hit) in app.hits.panel.rows.entries() {
+        if matches!(hit, PanelHit::Tool(_)) {
+            assert_eq!(rect_center(r).1, center);
+            assert!(r.right() < toggle.x && r.w >= 20.);
+            assert!(app.caption_controls().contains(&r));
+        }
+    }
+    shoot(&mut app, "sidebar-half");
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.visible, vec![0]);
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.visible, vec![0, 1, 2]);
+    assert!(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Tool(Tool::Plugins))
+            .is_none()
+    );
+    for tool in [Tool::Links, Tool::Tags, Tool::Properties, Tool::Outline] {
+        let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap());
+        click_at(&mut app, x, y);
+        settle_sidebars(&mut app);
+        assert_eq!(app.sidebar_tool(), tool);
+    }
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].name, "薄荷");
+    assert_eq!(app.panels.right_sidebar.tools.rows.len(), 1);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_index_navigation_and_property_target() {
+    use crate::app::{
+        hits::PanelHit,
+        workspace::right_sidebar::{RightPanel, tools::Tool},
+    };
+    let (mut app, root) = wide_notebook_app("sidebar-index");
+    let path = root.join("Guide.md");
+    let target = root.join("Notes.md");
+    std::fs::write(&path,"---\ntags: [reading/books, reading/papers]\nproject: Library\n---\n# Guide\n\n[Notes](Notes.md)\n").unwrap();
+    std::fs::write(&target, "# Notes\n\n[[Guide]]").unwrap();
+    app.open_path(&path);
+    app.wait_for_markdown();
+    app.open_status_menu(crate::app::StatusItem::Backlinks);
+    settle_sidebars(&mut app);
+    app.note_links_changed(true, &[]);
+    for _ in 0..200 {
+        app.poll_note_links();
+        if app.active_backlink_count() == Some(1) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Links);
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Notes")
+    );
+    app.open_right_panel(RightPanel::Tool(Tool::Tags));
+    settle_sidebars(&mut app);
+    app.click_plugin_panel(PanelHit::Tree);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].name, "reading");
+    assert_eq!(app.panels.right_sidebar.tools.rows[0].detail, "1");
+    assert_eq!(app.panels.right_sidebar.tools.rows[1].depth, 1);
+    shoot(&mut app, "sidebar-tags");
+    app.panels.global.query.set_text("previous");
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_some());
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Fold(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.folded.contains(&0));
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).is_none());
+    assert_eq!(app.panels.global.query.text(), "previous");
+    // In-place tag drill-down lists matching notes without touching the left search query.
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(0)).unwrap());
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(
+        app.panels.right_sidebar.tools.drill_label(),
+        Some("reading")
+    );
+    assert_eq!(app.panels.global.query.text(), "previous");
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Guide")
+    );
+    assert_eq!(app.focus, crate::app::Focus::RightSidebar);
+    assert!(app.right_panel_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace),
+        false
+    ));
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.drill_label().is_none());
+    assert!(app.panels.right_sidebar.tools.folded.contains(&0));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    app.wait_for_markdown();
+    app.open_right_panel(RightPanel::Tool(Tool::Properties));
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.right_sidebar.tools.rows[1].name, "project");
+    assert_eq!(
+        app.panels.right_sidebar.tools.rows[1].property_kind,
+        Some(plinth_preview::markdown::properties::Kind::Text)
+    );
+    shoot(&mut app, "sidebar-properties");
+    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap());
+    click_at(&mut app, x, y);
+    assert!(app.overlays.picker.property.is_some());
+    assert_eq!(app.overlays.picker.input.text(), "Library");
+    app.close_picker();
+    settle_sidebars(&mut app);
+    app.click_plugin_panel(PanelHit::PropsScope(
+        crate::app::workspace::right_sidebar::tools::PropsScope::All,
+    ));
+    settle_sidebars(&mut app);
+    let sort = app.hits.panel.rows.rect_of(&PanelHit::Sort).unwrap();
+    let scope = app
+        .hits
+        .panel
+        .rows
+        .rect_of(&PanelHit::PropsScope(
+            crate::app::workspace::right_sidebar::tools::PropsScope::All,
+        ))
+        .unwrap();
+    assert!(scope.right() <= sort.x);
+    let project_idx = app
+        .panels
+        .right_sidebar
+        .tools
+        .rows
+        .iter()
+        .position(|r| r.name == "project")
+        .unwrap();
+    let (x, y) = rect_center(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Item(project_idx))
+            .unwrap(),
+    );
+    click_at(&mut app, x, y);
+    settle_sidebars(&mut app);
+    assert_eq!(
+        app.panels.right_sidebar.tools.drill_label(),
+        Some("project")
+    );
+    assert_eq!(app.panels.global.query.text(), "previous");
+    assert!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .any(|r| r.name == "Guide")
+    );
+    assert_eq!(app.focus, crate::app::Focus::RightSidebar);
+    assert!(app.right_panel_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        false
+    ));
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.tools.drill_label().is_none());
+    app.click_plugin_panel(PanelHit::PropsScope(
+        crate::app::workspace::right_sidebar::tools::PropsScope::Note,
+    ));
+    settle_sidebars(&mut app);
+    app.open_path(&target);
+    app.click_plugin_panel(PanelHit::Item(1));
+    assert!(!app.overlays.picker.open);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_tools_narrow_sheet_keeps_default_tabs() {
+    use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
+    // Locale is process-wide. Keep bilingual renders out of concurrent input tests.
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some()
+        && std::env::var_os("PLINTH_TEST_SIDEBAR_LOCALE").is_none()
+    {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("right_sidebar_tools_narrow_sheet_keeps_default_tabs")
+            .env("PLINTH_TEST_SIDEBAR_LOCALE", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+    let (mut app, root) = wide_notebook_app("tools-narrow");
+    app.open_path(&root.join("Recipes/茶.md"));
+    app.wait_for_markdown();
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760., 540., 1.);
+    settle_sidebars(&mut app);
+    app.toggle_right_sidebar();
+    settle_sidebars(&mut app);
+    assert!(app.panels.right_sidebar.peek);
+    let mut last = 0.;
+    for tool in [Tool::Outline, Tool::Links, Tool::Tags, Tool::Properties] {
+        let r = app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap();
+        assert!(r.w >= 20. && r.x >= last && r.right() <= app.layout.window.right());
+        last = r.right();
+    }
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        let previous = plinth_i18n::locale();
+        for (lang, name) in [
+            (plinth_i18n::Locale::ZhCn, "sidebar-zh-narrow"),
+            (plinth_i18n::Locale::EnUs, "sidebar-en-narrow"),
+        ] {
+            plinth_i18n::set_locale(lang);
+            shoot(&mut app, name);
+        }
+        plinth_i18n::set_locale(previous);
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_customize_order_and_visibility() {
+    use crate::app::{
+        hits::PanelHit,
+        input::context_menu::{MenuCommand, MenuTarget},
+        workspace::right_sidebar::{order::Edit, tools::Tool},
+    };
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, root) = wide_notebook_app("sidebar-order");
+    let config = root.parent().unwrap().join("custom-tools.json");
+    app.store.config_path = Some(config.clone());
+    app.open_path(&root.join("薄荷.md"));
+    app.panels.right_sidebar.visible = true;
+    settle_sidebars(&mut app);
+    let open = |app: &mut App, tool| {
+        let rect = app.hits.panel.rows.rect_of(&PanelHit::Tool(tool)).unwrap();
+        right_click(app, rect_center(rect));
+        assert_eq!(
+            app.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(&MenuTarget::SidebarToolOptions(tool))
+        );
+    };
+    let edit = |app: &mut App, action| {
+        app.run_menu_command(MenuCommand::EditSidebar(action));
+        settle_sidebars(app);
+    };
+    let toggle = Edit::Toggle(Tool::Outline);
+    open(&mut app, Tool::Outline);
+    assert!(app.menu_checked(MenuCommand::EditSidebar(toggle)));
+    shoot(&mut app, "sidebar-customize");
+    edit(&mut app, Edit::Right);
+    assert_eq!(&app.sidebar_tools()[..2], &[Tool::Links, Tool::Outline]);
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
+    open(&mut app, Tool::Outline);
+    edit(&mut app, toggle);
+    assert_eq!(app.sidebar_tool(), Tool::Links);
+    assert!(!app.sidebar_tools().contains(&Tool::Outline));
+    assert!(!app.menu_checked(MenuCommand::EditSidebar(toggle)));
+    let (saved, warnings) = plinth_config::Config::load_from(&config);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        saved.ui_right_sidebar_tools,
+        app.config.ui_right_sidebar_tools
+    );
+    assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowRight), false));
+    settle_sidebars(&mut app);
+    assert_eq!(app.sidebar_tool(), Tool::Tags);
+    open(&mut app, Tool::Tags);
+    edit(&mut app, Edit::Reset);
+    assert!(app.config.ui_right_sidebar_tools.is_empty());
+    assert_eq!(app.sidebar_tools()[0], Tool::Outline);
+
+    // Legacy IDs ("incoming", "outgoing", "keys") migrate cleanly without duplication.
+    app.config.ui_right_sidebar_tools = vec![
+        "incoming".into(),
+        "outgoing".into(),
+        "keys".into(),
+        "properties".into(),
+    ];
+    assert_eq!(&*app.configured_tools(), &[Tool::Links, Tool::Properties]);
+    app.activate_sidebar_tool(Tool::Links);
+    assert_eq!(&*app.sidebar_tools(), &[Tool::Links, Tool::Properties]);
+    app.config.ui_right_sidebar_tools.clear();
+
+    // Unavailable extensions and duplicate IDs must not strand the last tool.
+    app.window.controls = true;
+    app.window.app_menu = true;
+    app.panels.right_sidebar.width = MIN_RIGHT_PANEL_WIDTH;
+    app.config.ui_right_sidebar_tools = vec!["tags".into(), "tags".into(), "plugins".into()];
+    app.activate_sidebar_tool(Tool::Tags);
+    settle_sidebars(&mut app);
+    assert_eq!(&*app.sidebar_tools(), &[Tool::Tags]);
+    open(&mut app, Tool::Tags);
+    assert!(
+        menu_commands(&app).contains(&(MenuCommand::EditSidebar(Edit::Toggle(Tool::Tags)), false))
+    );
+    edit(&mut app, toggle);
+    assert_eq!(&*app.sidebar_tools(), &[Tool::Tags, Tool::Outline]);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_custom_title_bar_keeps_tools_on_the_window_row() {
+    use crate::app::{
+        hits::PanelHit,
+        input::context_menu::{MenuCommand, MenuTarget},
+        workspace::right_sidebar::tools::Tool,
+    };
+    let (mut app, root) = wide_notebook_app("sidebar-caption");
+    app.window.controls = true;
+    app.window.app_menu = true;
+    app.open_path(&root.join("薄荷.md"));
+    app.panels.right_sidebar.visible = true;
+    for width in [
+        MIN_RIGHT_PANEL_WIDTH,
+        DEFAULT_RIGHT_PANEL_WIDTH,
+        281.,
+        282.,
+        MAX_RIGHT_PANEL_WIDTH,
+    ] {
+        app.panels.right_sidebar.width = width;
+        settle_sidebars(&mut app);
+        let toggle = app.layout.right_sidebar_button;
+        assert!(app.layout.controls.w > 0. && toggle.right() < app.layout.controls.x);
+        let mut count = 0;
+        for (r, hit) in app.hits.panel.rows.entries() {
+            if matches!(hit, PanelHit::Tool(_) | PanelHit::More) {
+                assert_eq!(rect_center(r).1, rect_center(toggle).1, "{width}");
+                assert!(r.w >= 20. && r.right() < toggle.x);
+                assert!(app.caption_controls().contains(&r));
+                count += 1;
+            }
+        }
+        assert!(count >= 2);
+        if width == MIN_RIGHT_PANEL_WIDTH {
+            let more = app.hits.panel.rows.rect_of(&PanelHit::More).unwrap();
+            let (x, y) = rect_center(more);
+            click_at(&mut app, x, y);
+            assert_eq!(
+                app.overlays.context_menu.as_ref().map(|m| &m.target),
+                Some(&MenuTarget::SidebarTools)
+            );
+            shoot(&mut app, "sidebar-caption-menu");
+            app.run_menu_command(MenuCommand::SidebarTool(Tool::Properties));
+            settle_sidebars(&mut app);
+            use winit::keyboard::{Key, NamedKey};
+            assert_eq!(app.sidebar_tool(), Tool::Properties);
+            assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowLeft), false));
+            settle_sidebars(&mut app);
+            assert_eq!(app.sidebar_tool(), Tool::Tags);
+            assert!(
+                app.hits
+                    .panel
+                    .rows
+                    .rect_of(&PanelHit::Tool(Tool::Tags))
+                    .is_some()
+            );
+            assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowRight), false));
+            settle_sidebars(&mut app);
+            assert_eq!(app.sidebar_tool(), Tool::Properties);
+        }
+        assert!(
+            app.hits
+                .panel
+                .rows
+                .rect_of(&PanelHit::Tool(Tool::Properties))
+                .is_some()
+        );
+    }
+    assert!(app.hits.panel.rows.rect_of(&PanelHit::More).is_none());
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_split_retains_tab_shape_and_left_card() {
+    use plinth_config::{TabBarMode, TabStyle};
+    let (mut app, root) = wide_notebook_app("workspace-split-style");
+    app.open_path(&root.join("薄荷.md"));
+    app.panels.right_sidebar.visible = true;
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    settle_sidebars(&mut app);
+    let radius = app.layout.card_radius;
+    assert!(radius > 0.);
+    std::sync::Arc::make_mut(&mut app.theme.active)
+        .layout
+        .sidebar_inset = Some(8);
+    settle_sidebars(&mut app);
+    assert_eq!(app.layout.card_radius, radius);
+    assert!(app.sidebar_card().is_some());
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Flat);
+    settle_sidebars(&mut app);
+    assert_eq!(app.layout.card_radius, 0.);
+    assert!(app.sidebar_card().is_some());
+    assert!(app.run_action(Action::SplitRight));
+    for style in [TabStyle::Pill, TabStyle::Joined] {
+        app.use_theme_tabs(style);
+        settle_sidebars(&mut app);
+        assert!(app.editor.panes.is_split());
+        assert_eq!(app.layout.card.w, 0.);
+        assert!(app.sidebar_card().is_some());
+        assert!(!app.hits.tabs.is_empty());
+        for tab in &app.hits.tabs {
+            assert_eq!(
+                tab.tab.h == crate::theme::TAB_HEIGHT,
+                style == TabStyle::Pill
+            );
+            assert!(tab.tab.right() <= app.layout.right_sidebar.x);
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_theme_layouts_keep_chrome_aligned() {
+    use crate::app::hits::PanelHit;
+    use plinth_config::TabStyle;
+    let (mut app, root) = wide_notebook_app("workspace-styles");
+    let path = root.join("薄荷.md");
+    std::fs::write(
+        &path,
+        "# 薄荷观察笔记
+
+四月初，把两枝薄荷插在窗边的玻璃杯里。
+
+## 第一周
+
+第一条根出现在靠水面的茎节。
+
+### 换水
+
+每天早上换一次，保留最顶端的两对叶子。
+
+## 第二周
+
+白色细根已经分叉，可以准备移盆了。
+",
+    )
+    .unwrap();
+    app.open_path(&root.join("Recipes/茶.md"));
+    app.new_tab();
+    app.open_path(&path);
+    app.wait_for_markdown();
+    app.panels.sidebar.visible = true;
+    app.panels.right_sidebar.visible = true;
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    let document = |app: &App| {
+        let d = app.editor.active().unwrap();
+        (d.id, d.revision, d.selection)
+    };
+    let initial = document(&app);
+    for theme in plinth_theme::builtin_themes() {
+        app.config.light_theme = Some(theme.meta.id.clone());
+        app.config.dark_theme = app.config.light_theme.clone();
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            assert_eq!(app.theme.active.meta.id, theme.meta.id);
+            for controls in [false, true] {
+                app.window.controls = controls;
+                app.window.app_menu = controls;
+                settle_sidebars(&mut app);
+                let sides = theme.meta.id == "plinth.ignorance";
+                let paper = !matches!(
+                    theme.meta.id.as_str(),
+                    "plinth.ignorance" | "plinth.github" | "plinth.newsprint"
+                );
+                let l = app.layout;
+                assert_eq!(app.sidebar_card().is_some(), sides);
+                assert_eq!(l.card_radius > 0., paper);
+                assert!(l.editor.x >= l.sidebar.right() && l.editor.right() <= l.right_sidebar.x);
+                assert_eq!(app.hits.tabs.len(), 2);
+                for tab in &app.hits.tabs {
+                    assert_eq!(
+                        tab.tab.h == crate::theme::TAB_HEIGHT,
+                        app.effective_tab_style() == TabStyle::Pill
+                    );
+                    assert!(tab.tab.right() <= l.right_sidebar.x);
+                }
+                let current = app
+                    .hits
+                    .panel
+                    .rows
+                    .rect_of(&PanelHit::Tool(app.sidebar_tool()))
+                    .unwrap();
+                assert_eq!(
+                    rect_center(current).1,
+                    rect_center(l.right_sidebar_button).1
+                );
+                let nav = app.panels.sidebar.navigation.folder_menu;
+                assert_eq!(rect_center(nav).1, app.sidebar_heading_center());
+                if l.view_header.h > 0. {
+                    assert_eq!(rect_center(nav).1, rect_center(l.view_header).1);
+                }
+                assert_eq!(document(&app), initial);
+                if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+                    let bar = if controls { "custom" } else { "native" };
+                    shoot(
+                        &mut app,
+                        &format!("workspace-{}-{mode}-{bar}", theme.meta.id),
+                    );
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+mod surfaces;

@@ -167,6 +167,7 @@ impl App {
             width: w,
             height: h,
             panel_width: panel,
+            sidebar_inset: self.sidebar_card_metrics().map_or(0., |(inset, _)| inset),
             shown,
             right_panel_width: right_panel,
             right_shown,
@@ -193,9 +194,13 @@ impl App {
             let fixed_x = if show_app_menu {
                 self.layout.app_menu_button.right() + BUTTON_GAP
             } else if lights > 0.0 {
-                lights + 8.0
+                // 窄栏先收紧红绿灯和开关之间的间隔，给三段切换器留出空间。
+                let spare = (self.layout.sidebar.w - MIN_PANEL_WIDTH).max(0.);
+                lights
+                    + self.layout.title_inset
+                    + (8. - self.layout.title_inset + spare).clamp(0., 8.)
             } else {
-                8.0
+                self.layout.title_inset + 8.0
             };
             // 在查询展开比例之前就固定开关位置，让热区与绘制使用同一坐标。
             self.layout.sidebar_button.x = fixed_x;
@@ -203,7 +208,6 @@ impl App {
             let share = self.closed_header_tools_share();
             let tabs_inset = if self.tab_strip_shown() { 0.0 } else { 8.0 };
             let l = &mut self.layout;
-            l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
             l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
             let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
@@ -222,6 +226,30 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        // 原生窗口按钮与自绘窗口按钮共用标签中心。
+        if !self.window.controls || self.layout.title_inset > 0. {
+            let inset = if self.layout.card.w > 0.0
+                && self.tab_strip_shown()
+                && self.effective_tab_style() == plinth_config::TabStyle::Joined
+            {
+                JOINED_TAB_INSET
+            } else {
+                0.0
+            };
+            let l = &mut self.layout;
+            let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
+            if l.controls.w > 0. {
+                l.controls.y = center - l.controls.h * 0.5;
+            }
+            l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
+            l.app_menu_button.y = center - l.app_menu_button.h * 0.5;
+            #[cfg(target_os = "macos")]
+            if let Some(lights) = &self.link.traffic_lights
+                && lights.set_bar_geometry(f64::from(2.0 * center), f64::from(l.title_inset))
+            {
+                self.place_traffic_lights();
+            }
+        }
         self.place_right_sidebar_button();
         self.place_terminal_button();
         self.place_panes();
@@ -328,7 +356,6 @@ impl App {
     /// 合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
         self.place_view_header();
-        self.place_outline();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();
@@ -373,8 +400,18 @@ impl App {
         l.text = Rect::new(text_x, l.editor.y, text_w, l.editor.h);
     }
 
-    /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：左右任一侧栏展开时保持圆角浮起，
-    /// 连体标签排在卡片上方，胶囊标签与单文档面包屑嵌在卡片第一行；两侧都收起时平滑贴满窗口。
+    pub(crate) fn writing_surface(&self, shell: f32) -> WritingSurface {
+        use plinth_config::SurfaceStyle;
+        let layout = &self.theme.active.layout;
+        match self.config.ui_editor_surface.unwrap_or_default() {
+            SurfaceStyle::Flat => WritingSurface::at(layout, 0.),
+            SurfaceStyle::Card if !WritingSurface::at(layout, 1.).is_inset() => {
+                WritingSurface::at(&Default::default(), shell)
+            }
+            _ => WritingSurface::at(layout, shell),
+        }
+    }
+
     fn place_writing_card(&mut self, left_shown: f32, right_shown: f32) {
         self.layout.card = Rect::default();
         self.layout.card_radius = 0.0;
@@ -389,17 +426,11 @@ impl App {
         let outer_tabs = (tabbed && style == plinth_config::TabStyle::Joined) || force_outer_bar;
         let outer_chrome = outer_tabs || self.window.controls;
         let search_dialog = self.product_search_dialog();
-        let l = &mut self.layout;
         let ls = left_shown.clamp(0.0, 1.0);
         let rs = right_shown.clamp(0.0, 1.0);
         let shell = ls.max(rs);
-        let surface = match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => {
-                WritingSurface::at(&self.theme.active.layout, shell)
-            }
-            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
-            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), shell),
-        };
+        let surface = self.writing_surface(shell);
+        let l = &mut self.layout;
         let [inset_t, inset_r, inset_b, inset_l] = surface.insets;
         let mut x = l.top_bar.x + (surface.gap * ls + inset_l * (1.0 - ls)).round();
         if outer_chrome {
@@ -442,14 +473,19 @@ impl App {
             }
         }
         let (card_top, top_bar) = if outer_chrome {
-            (top_end, Rect::new(x, 0.0, w, top_end))
+            // 保持书签高度，连同下方正文一起移到内嵌侧栏的起点。
+            (
+                l.title_inset + top_end,
+                Rect::new(x, l.title_inset, w, top_end),
+            )
         } else {
             let bar_h = if tabbed {
                 (TOP_BAR - 2.0 * shell).round()
             } else {
                 TOP_BAR
             };
-            (inset_t, Rect::new(x, inset_t, w, bar_h))
+            let bar_top = inset_t.max(l.title_inset);
+            (inset_t, Rect::new(x, bar_top, w, bar_h))
         };
         let card = Rect::new(x, card_top, w, (card_bottom - card_top).max(0.0));
         let editor = Rect::new(
@@ -477,14 +513,16 @@ impl App {
         if l.picker.h > 0.0 && !search_dialog {
             l.picker.y = editor.y + 8.0;
         }
-        let inset = if outer_tabs || (outer_chrome && tabbed) {
-            0.0
-        } else if tabbed {
-            6.0
-        } else {
-            8.0
+        // 内嵌时首个书签沿卡片左边框向下延伸。平铺时没有这条边框，
+        // 给左下圆角和底线留位置，避免竖线在正文上沿突然中断。
+        let (inset, right_inset) = match (tabbed, style) {
+            (false, _) => (8., 8.),
+            (true, plinth_config::TabStyle::Pill) => (6., 6.),
+            (true, plinth_config::TabStyle::Joined) if surface.radius <= 0.25 => {
+                (TAB_FLARE_RADIUS + 5., 8.)
+            }
+            (true, plinth_config::TabStyle::Joined) => (0., 8.),
         };
-        let right_inset = if !outer_tabs && tabbed { 6.0 } else { 8.0 };
         let auto_hide = self.closed_header_tools_auto_hide();
         let share = self.closed_header_tools_share();
         let mut tabs_x = if auto_hide {
@@ -518,8 +556,8 @@ impl App {
         if !show {
             return;
         }
-        let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-        l.app_menu_button = Rect::new(8.0, y, BUTTON, BUTTON);
+        let y = l.sidebar_button.y;
+        l.app_menu_button = Rect::new(l.title_inset + 8.0, y, BUTTON, BUTTON);
         let left_clear = if show_sidebar {
             l.sidebar_button.x = l.app_menu_button.right() + BUTTON_GAP;
             l.sidebar_button.right() + TAB_GAP
@@ -630,12 +668,10 @@ impl App {
         }
         let ctrl_gap = if writing { 12.0 } else { TAB_GAP };
         let in_card = l.card.w > 0.0 && l.top_bar.y >= l.card.y;
-        let closed_y = if l.controls.w > 0.0 {
+        let y = if l.controls.w > 0.0 {
             l.controls.y
-        } else if l.top_bar.h > 0.0 {
-            l.top_bar.y + (l.top_bar.h - BUTTON) / 2.0
         } else {
-            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
+            l.sidebar_button.y
         };
         let closed_right = if l.controls.w > 0.0 {
             l.controls.x - ctrl_gap
@@ -651,11 +687,6 @@ impl App {
         };
         let closed_x = closed_right - BUTTON;
 
-        let open_y = if l.controls.w > 0.0 {
-            l.controls.y
-        } else {
-            ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0
-        };
         let open_right = if l.controls.w > 0.0 {
             l.controls.x - ctrl_gap
         } else {
@@ -664,7 +695,6 @@ impl App {
         let open_x = open_right - BUTTON;
 
         let x = (closed_x + (open_x - closed_x) * right_shown).round();
-        let y = (closed_y + (open_y - closed_y) * right_shown).round();
         l.right_sidebar_button = Rect::new(x, y, BUTTON, BUTTON);
         if x < l.top_bar.right() && l.tabs.right() > x - TAB_GAP {
             l.tabs.w = (x - TAB_GAP - l.tabs.x).max(0.0);

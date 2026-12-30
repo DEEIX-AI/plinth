@@ -1,4 +1,4 @@
-//! 侧栏平铺笔记列表绘制，依次显示目录或时间、加粗标题与后缀、两行正文摘要。
+//! 侧栏平铺笔记列表绘制：三行紧凑卡片（标题与时间、摘要、目录）。
 
 use plinth_i18n::t;
 use plinth_render::Faux;
@@ -6,8 +6,62 @@ use plinth_render::Faux;
 use super::*;
 use crate::app::ScrollArea;
 use crate::app::SidebarHover;
-use crate::app::workspace::flat_list::{FLAT_ROW, format_relative_time};
+use crate::app::workspace::flat_list::{FLAT_ROW, FlatNoteItem, format_relative_time};
 use crate::app::workspace::notebook::SidebarTarget;
+
+const TITLE: Faux = Faux {
+    bold: true,
+    italic: false,
+    weight: Some(600),
+};
+const BADGE_SIZE: f32 = 9.;
+const TEXT_INSET: f32 = 18.;
+
+pub(in crate::view) struct CardTitle<'a> {
+    pub(in crate::view) stem: std::borrow::Cow<'a, str>,
+    x: f32,
+    time: Option<(String, f32)>,
+    badge: Option<(String, f32)>,
+}
+
+/// 标题绘制与悬停提示共用截断结果。窄栏优先保留标题和扩展名。
+pub(in crate::view) fn card_title<'a>(
+    app: &App,
+    frame: &mut Frame<'_>,
+    item: &'a FlatNoteItem,
+) -> CardTitle<'a> {
+    let tree = app.layout.tree;
+    let x = tree.x + TEXT_INSET + if item.pinned { 15. } else { 0. };
+    let mut room = (tree.right() - TEXT_INSET - x).max(0.);
+    let badge = (!item.ext.is_empty()
+        && !(app.hide_markdown_ext() && plinth_preview::markdown::is_markdown(&item.path)))
+    .then(|| {
+        let ext = item.ext.trim_start_matches('.').to_ascii_uppercase();
+        let width = frame.measure(FontKind::Ui, BADGE_SIZE, &ext) + 8.;
+        (ext, width)
+    })
+    .filter(|(_, width)| room >= width + 26.);
+    if let Some((_, width)) = badge {
+        room -= width + 6.;
+    }
+    let text = format_relative_time(item.modified_secs);
+    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &text);
+    let time = if !text.is_empty() && room >= w + 84. {
+        room -= w + 8.;
+        Some((text, tree.right() - TEXT_INSET - w))
+    } else {
+        None
+    };
+    let stem = crate::layout::fit_text(&item.stem, room, false, |t| {
+        frame.measure_faux(FontKind::Ui, TITLE, app.fonts.ui, t)
+    });
+    CardTitle {
+        stem,
+        x,
+        time,
+        badge,
+    }
+}
 
 pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     app.sync_flat_notes();
@@ -15,52 +69,59 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     if tree.h <= 0.0 || tree.w <= 0.0 {
         return;
     }
-    let p = &app.palette;
     let total = app.panels.sidebar.flat_notes.items.len();
     if total == 0 {
-        draw_empty_state(
-            app,
-            frame,
-            (tree, tree),
-            t!("workspace-notebook-flat-empty"),
-            None,
-        );
+        let msg = if app.panels.sidebar.flat_notes.loading() {
+            t!("sidebar-tools-loading")
+        } else {
+            t!("workspace-notebook-flat-empty")
+        };
+        draw_empty_state(app, frame, (tree, tree), msg, None);
         return;
     }
 
     let view = app.flat_viewport();
-    let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 3.0);
+    let visible = view.visible_rows(FLAT_ROW, total);
+    app.request_flat_excerpts(visible.clone());
+
+    let p = &app.palette;
+    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let sel_style = TreeSelectionStyle::resolve(
+        &app.theme.active.layout,
+        app.theme_variant(),
+        p,
+        side_bg,
+        crate::view::sidebar_backdrop_translucent(app),
+    );
+    let active_fill = if app.window_active() {
+        sel_style.fill
+    } else {
+        sel_style.fill.mix(side_bg, 0.38)
+    };
+    let card_at = |i| view.row(i, FLAT_ROW).inset(8.0, 2.0);
     let active_path = app.editor.active().and_then(|d| d.path.as_deref());
     let hovered_index = match app.pointer.hover {
         Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::FlatRow(i))) => Some(i),
         _ => None,
     };
 
-    let bold = Faux {
-        bold: true,
-        italic: false,
-        weight: Some(600),
-    };
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
-    let text_x = tree.x + 21.0;
-    let text_right = (tree.right() - 16.0).max(text_x);
+    let text_x = tree.x + TEXT_INSET;
+    let text_right = (tree.right() - TEXT_INSET).max(text_x);
     let text_w = (text_right - text_x).max(0.0);
 
-    let row_active = |idx: usize| -> bool {
-        let Some(item) = app.panels.sidebar.flat_notes.items.get(idx) else {
-            return false;
-        };
-        active_path.is_some_and(|path| path == item.path.as_path()) || hovered_index == Some(idx)
-    };
-
-    let active_slot = active_path.and_then(|ap| {
-        app.panels
-            .sidebar
-            .flat_notes
-            .items
-            .iter()
-            .position(|item| item.path.as_path() == ap)
+    let selected_colors = plinth_theme::ColorPair::on(
+        side_bg.over(p.frame_bg),
+        active_fill,
+        p.sidebar.row.selected.foreground,
+    );
+    let detail =
+        plinth_theme::ColorPair::on(side_bg.over(p.frame_bg), active_fill, p.text_muted).foreground;
+    let active_slot = active_path.and_then(|path| {
+        visible
+            .clone()
+            .find(|&i| app.panels.sidebar.flat_notes.items[i].path == path)
     });
     if let Some(idx) = active_slot {
         let content_y = idx as f32 * FLAT_ROW;
@@ -75,201 +136,131 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             app.motion_on(plinth_config::Motion::Highlight),
         );
         app.motion.sidebar_pill.set(pill);
-        frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
-        frame.rect_clipped(
-            Rect::new(
-                moving_card.x + 5.0,
-                moving_card.y + (moving_card.h - 14.0) * 0.5,
-                2.5,
-                14.0,
-            ),
-            if app.window_active() {
-                p.accent
-            } else {
-                p.text_dim.alpha(0.45)
-            },
-            1.25,
-            tree,
-        );
+        frame.rect_clipped(moving_card, active_fill, RADIUS_ROW, tree);
     } else {
         let mut pill = app.motion.sidebar_pill.get();
         pill.reset();
         app.motion.sidebar_pill.set(pill);
     }
 
-    for i in view.visible_rows(FLAT_ROW, total) {
+    for i in visible {
         let item = &app.panels.sidebar.flat_notes.items[i];
         let row = view.row(i, FLAT_ROW);
         let selected = active_path.is_some_and(|path| path == item.path.as_path());
         let hovered = hovered_index == Some(i);
         let card = card_at(i);
         if selected {
-            if app.focus == crate::app::Focus::Tree
-                && app.window_active()
-                && app.pointer.modality == crate::ui::InputModality::Keyboard
-            {
-                let ring = card.inset(0.625, 0.625);
-                let outline = icons::rounded_outline(
-                    ring.x,
-                    ring.y,
-                    ring.w,
-                    ring.h,
-                    (RADIUS_TAB - 0.625).max(1.0),
-                );
-                let border = if p.dark {
-                    Color::hex(0xFFFFFF).alpha(0.15)
-                } else {
-                    Color::hex(0x000000).alpha(0.12)
-                };
-                frame.stroke(&outline, 1.25, border, tree);
-            }
+            sidebar_focus_ring(app, frame, crate::app::Focus::Tree, card, tree);
         } else if hovered {
-            frame.rect_clipped(card, p.sidebar.row.hover.background, RADIUS_TAB, tree);
+            frame.rect_clipped(card, p.sidebar.row.hover.background, RADIUS_ROW, tree);
         }
 
-        // 第 1 行：所属子目录与修改时间（置顶笔记在左侧显示图钉徽标）。
-        let meta_row = Rect::new(text_x, row.y + 10.0, text_w, 14.0);
-        let time_text = format_relative_time(item.modified_secs);
-        let time_w = if time_text.is_empty() {
-            0.0
+        let secondary = if selected {
+            detail
+        } else if hovered {
+            p.sidebar.row.hover.foreground
         } else {
-            let w = frame.measure(FontKind::Ui, small, &time_text);
-            ui_text_small(
-                frame,
-                app,
-                text_right - w,
-                meta_row,
-                &time_text,
-                p.text_dim,
-                tree,
-            );
-            w + 8.0
+            p.text_muted
         };
-        let pin_shift = if item.pinned {
+        // 第 1 行：置顶标记 + 加粗标题（及非 Markdown 扩展名徽章）+ 右对齐相对时间。
+        let title_row = Rect::new(text_x, row.y + 8.0, text_w, 18.0);
+        let title = card_title(app, frame, item);
+        if let Some((text, x)) = title.time {
+            ui_text_small(frame, app, x, title_row, &text, secondary, tree);
+        }
+        if item.pinned {
             icons::with_emphasized(true, || {
                 icons::ui(
                     frame,
                     icons::UiIcon::Pin,
-                    (text_x + 5.5, meta_row.y + meta_row.h * 0.5),
+                    (text_x + 5.5, title_row.y + title_row.h * 0.5),
                     11.0,
-                    p.accent.alpha(0.9),
+                    if selected {
+                        selected_colors.foreground
+                    } else {
+                        p.accent
+                    },
                     tree,
                 );
             });
-            15.0
-        } else {
-            0.0
-        };
-        if !item.folder_label.is_empty() {
-            let folder_room = (text_w - time_w - pin_shift).max(0.0);
-            if folder_room > 8.0 {
-                let folder = ellipsize(frame, &item.folder_label, small, folder_room);
-                ui_text_small(
-                    frame,
-                    app,
-                    text_x + pin_shift,
-                    meta_row,
-                    &folder,
-                    p.text_dim,
-                    tree,
-                );
-            }
         }
-
-        // 第 2 行：加粗标题（文件名主干） + 非 Markdown（或开启显示扩展名时）微芯片扩展名徽章。
-        let mut title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
-        if app.file_icons().prefers_icons() {
-            let name = item
-                .path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or_default();
-            draw_tree_icon(
-                frame,
-                app,
-                (text_x, center(title_row).1),
-                IconTarget::File(name),
-                tree,
-            );
-            title_row.x += 20.0;
-            title_row.w = (text_right - title_row.x).max(0.0);
-        }
-        let is_md =
-            item.ext.eq_ignore_ascii_case(".md") || item.ext.eq_ignore_ascii_case(".markdown");
-        let ext_chip = (!item.ext.is_empty() && !(app.hide_markdown_ext() && is_md))
-            .then(|| item.ext.trim_start_matches('.').to_ascii_uppercase())
-            .filter(|ext| !ext.is_empty());
-        let badge_font = 9.0_f32;
-        let badge_pad_x = 4.0_f32;
-        let chip_metrics = ext_chip.as_ref().map(|ext| {
-            let tw = frame.measure(FontKind::Ui, badge_font, ext);
-            (ext.as_str(), tw, tw + badge_pad_x * 2.0)
-        });
-        let reserve = chip_metrics.map_or(0.0, |(_, _, cw)| cw + 8.0);
-        let stem_room = (title_row.w - reserve).max(20.0);
-        let stem = crate::layout::fit_text(&item.stem, stem_room, false, |t| {
-            frame.measure_faux(FontKind::Ui, bold, size, t)
-        });
         let baseline = ui_baseline(app, title_row, size);
         frame.text_faux(
             FontKind::Ui,
-            bold,
+            TITLE,
             size,
-            title_row.x,
+            title.x,
             baseline,
-            &stem,
-            if hovered && !selected {
+            &title.stem,
+            if selected {
+                selected_colors.foreground
+            } else if hovered {
                 p.sidebar.row.hover.foreground
             } else {
                 p.text
             },
             tree,
         );
-        if let Some((ext, tw, chip_w)) = chip_metrics {
-            let stem_w = frame.measure_faux(FontKind::Ui, bold, size, &stem);
-            let chip_x = (title_row.x + stem_w + 6.0).min((text_right - chip_w).max(title_row.x));
-            if chip_x + chip_w <= text_right + 1.0 {
-                let chip_h = 14.0_f32;
-                let chip = Rect::new(
-                    chip_x,
-                    title_row.y + (title_row.h - chip_h) * 0.5,
-                    chip_w,
-                    chip_h,
-                );
-                let chip_bg = p.tint_neutral(TintTier::Subtle);
-                frame.rect_clipped(chip, chip_bg, 3.0, tree);
-                caps_label(
-                    frame,
-                    app,
-                    badge_font,
-                    (chip.x + (chip.w - tw) * 0.5, chip),
-                    ext,
-                    p.text_dim,
-                    tree,
-                );
-            }
-        }
-
-        // 第 3~4 行：两行正文摘要。
-        for (line_idx, line) in item.excerpt.iter().enumerate() {
-            if line.is_empty() {
-                continue;
-            }
-            let excerpt_row =
-                Rect::new(text_x, row.y + 50.0 + line_idx as f32 * 17.0, text_w, 15.0);
-            let text = ellipsize(frame, line, small, text_w);
-            ui_text_small(frame, app, text_x, excerpt_row, &text, p.text_muted, tree);
-        }
-
-        if i + 1 < total && !(selected || hovered || row_active(i + 1)) {
-            let sep = Rect::new(
-                tree.x + 16.0,
-                row.bottom() - 1.0,
-                (tree.w - 32.0).max(0.0),
-                1.0,
+        if let Some((ext, width)) = title.badge {
+            let x = title.x + frame.measure_faux(FontKind::Ui, TITLE, size, &title.stem) + 6.;
+            let chip = Rect::new(x, title_row.y + 2., width, 14.);
+            frame.rect_clipped(chip, p.tint_neutral(TintTier::Subtle), 3., tree);
+            caps_label(
+                frame,
+                app,
+                BADGE_SIZE,
+                (x + 4., chip),
+                &ext,
+                secondary,
+                tree,
             );
-            frame.rect_clipped(sep, p.chrome_border(), 0.0, tree);
         }
+
+        // 第 2~3 行：子目录笔记显示「1 行摘要 + 目录」，根目录笔记显示「最多 2 行摘要」。
+        let (ex0, ex1) = item
+            .excerpt
+            .as_ref()
+            .map_or(("", ""), |ex| (ex[0].as_str(), ex[1].as_str()));
+        let line2_rect = Rect::new(text_x, row.y + 29.0, text_w, 16.0);
+        let line3_rect = Rect::new(text_x, row.y + 46.0, text_w, 16.0);
+        let first = if ex0.is_empty() && item.excerpt.is_some() {
+            t!("workspace-flat-empty-body")
+        } else {
+            ex0
+        };
+        let second = if item.folder_label.is_empty() {
+            ex1
+        } else {
+            &item.folder_label
+        };
+        for (line, bounds, path) in [
+            (first, line2_rect, false),
+            (second, line3_rect, !item.folder_label.is_empty()),
+        ] {
+            if !line.is_empty() {
+                let text = crate::view::text::fit(frame, line, small, text_w, path);
+                ui_text_small(frame, app, text_x, bounds, &text, secondary, tree);
+            }
+        }
+    }
+
+    if app.panels.sidebar.flat_notes.truncated {
+        let foot = Rect::new(tree.x, view.row(total, FLAT_ROW).y + 4.0, tree.w, 24.0);
+        let note = t!(
+            "workspace-flat-truncated",
+            count = crate::app::workspace::flat_list::MAX_ITEMS
+        );
+        let note = ellipsize(frame, &note, small, text_w);
+        let w = frame.measure(FontKind::Ui, small, &note);
+        ui_text_small(
+            frame,
+            app,
+            tree.x + (tree.w - w).max(0.0) * 0.5,
+            foot,
+            &note,
+            p.text_dim,
+            tree,
+        );
     }
 
     draw_sidebar_scroll_edges(app, frame, view);

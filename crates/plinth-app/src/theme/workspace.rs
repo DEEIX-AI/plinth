@@ -11,6 +11,10 @@ pub(crate) struct WritingSurface {
 }
 
 impl WritingSurface {
+    pub(crate) fn is_inset(&self) -> bool {
+        self.radius > 0. || self.gap > 0. || self.insets != [0.; 4]
+    }
+
     pub(crate) fn at(layout: &ThemeLayout, progress: f32) -> Self {
         let frame = layout.window_frame.unwrap_or_default();
         let scale = progress.clamp(0.0, 1.0);

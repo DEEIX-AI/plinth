@@ -443,6 +443,36 @@ impl Config {
             "config-layout-preset-invalid",
             name = name
         )),
+        Field {
+            key: "rightSidebarTools",
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                let mut tools = Vec::new();
+                for item in items {
+                    let Some(id) = item.as_str() else {
+                        problems.push(t!("config-item-not-string", name = name));
+                        return;
+                    };
+                    let id = match id {
+                        "incoming" | "outgoing" => "links",
+                        "keys" => "properties",
+                        other => other,
+                    };
+                    if !tools.iter().any(|saved| saved == id) {
+                        tools.push(id.to_owned());
+                    }
+                }
+                config.ui_right_sidebar_tools = tools;
+            },
+            write: |config| {
+                let ids = &config.ui_right_sidebar_tools;
+                (!ids.is_empty())
+                    .then(|| Json::Array(ids.iter().cloned().map(Json::String).collect()))
+            },
+        },
         enum_field!("editorSurface", ui_editor_surface, SurfaceStyle, |name| t!(
             "config-surface-invalid",
             name = name
@@ -450,6 +480,12 @@ impl Config {
         enum_field!(
             "sidebarSurface",
             ui_sidebar_surface,
+            SurfaceStyle,
+            |name| t!("config-surface-invalid", name = name)
+        ),
+        enum_field!(
+            "rightSidebarSurface",
+            ui_right_sidebar_surface,
             SurfaceStyle,
             |name| t!("config-surface-invalid", name = name)
         ),

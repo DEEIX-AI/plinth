@@ -15,6 +15,9 @@ use plinth_render::Image;
 
 use super::*;
 use crate::app::settings::FontFilter;
+use crate::app::workspace::right_sidebar::{
+    order::Edit as SidebarEdit, tools::Tool as SidebarTool,
+};
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
@@ -96,6 +99,8 @@ pub enum MenuButton {
     AppMenu,
     /// 侧栏顶部的项目名。
     Project,
+    /// 右栏顶行放不下的工具。
+    SidebarMore,
     /// 文件树工具栏收起按钮以后的「⋯」。
     TreeMore,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
@@ -126,7 +131,8 @@ pub enum MenuCommand {
     ManageWorkspaces,
     WorkspacePinToggle,
     WorkspaceHideFromList,
-    NotebookOutline,
+    SidebarTool(SidebarTool),
+    EditSidebar(SidebarEdit),
     NotebookNameOrder(bool),
     TreeModifiedOrder,
     /// 按创建时间降序排列文件树。
@@ -587,7 +593,13 @@ impl MenuCommand {
             MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
             MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
             MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
-            MenuCommand::NotebookOutline => t!("workspace-outline-title"),
+            MenuCommand::SidebarTool(tool) => tool.title(),
+            MenuCommand::EditSidebar(edit) => match edit {
+                SidebarEdit::Left => t!("sidebar-tools-move-left"),
+                SidebarEdit::Right => t!("sidebar-tools-move-right"),
+                SidebarEdit::Toggle(tool) => tool.title(),
+                SidebarEdit::Reset => t!("sidebar-tools-reset"),
+            },
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
@@ -1088,6 +1100,9 @@ pub enum MenuTarget {
     Shortcut(Action),
     /// 状态栏中一个文档的语言。
     Language(DocumentId),
+    /// 右侧栏更多工具菜单。
+    SidebarTools,
+    SidebarToolOptions(SidebarTool),
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
     /// 写作侧栏底部「新建」按钮弹出的菜单。

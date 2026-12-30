@@ -75,6 +75,7 @@ struct Prefix {
 pub(super) fn live_on_blank_gap(
     parsed: &plinth_markdown::Markdown,
     live: Option<&LiveLeaf>,
+    paragraphs: &[usize],
 ) -> bool {
     let blank = &parsed.blank_rows;
     live.is_some_and(|live| {
@@ -85,7 +86,7 @@ pub(super) fn live_on_blank_gap(
         contains(blank.before(live.block))
             || contains(blank.before(live.block + 1))
             || contains(blank.after())
-            || blank.contains_in_block(live.at)
+            || blank.has_list_row(live.at, paragraphs)
     })
 }
 
@@ -261,7 +262,7 @@ impl Laid {
         let source_drawer = input.source_drawer.clone();
         let continuations = Continuations::collect(parsed, rope.filter(|_| checked), paragraphs);
         let on_gap = checked
-            && (live_on_blank_gap(parsed, live)
+            && (live_on_blank_gap(parsed, live, paragraphs)
                 || live.is_some_and(|leaf| continuations.contains(leaf.at)));
         // 已有段间几何时无需为光标复制整段原文。围栏需要先确认末行的归属。
         let draft = super::types::DraftBlock::new(key, &input, parsed, live);

@@ -42,7 +42,7 @@ impl App {
             && self.panels.sidebar.view == crate::layout::SidebarView::Files
             && self.notebook_sidebar()
             && self.editor.root().is_some()
-            && !self.sidebar_flat_list()
+            && self.tree_rows_visible()
     }
 
     /// 只在主动打开云端文件时刷新可见的进度环，窗口失焦时暂停。

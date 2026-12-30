@@ -183,34 +183,12 @@ pub struct SyntaxStyle {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SyntaxOverrides {
     /// 21 个词法类的样式数组，下标见 [`SyntaxOverrides::TOKEN_NAMES`]。
-    pub entries: [SyntaxStyle; 21],
+    pub entries: [SyntaxStyle; crate::SYNTAX_KEYS.len()],
 }
 
 impl SyntaxOverrides {
     /// 21 个词法类在 `theme.toml` 中的键名，顺序与 `entries` 一一对应。
-    pub const TOKEN_NAMES: [&'static str; 21] = [
-        "text",
-        "keyword",
-        "builtin",
-        "type",
-        "string",
-        "escape",
-        "number",
-        "comment",
-        "function",
-        "decorator",
-        "property",
-        "variable",
-        "tag",
-        "attribute",
-        "heading",
-        "emphasis",
-        "strong",
-        "link",
-        "inserted",
-        "deleted",
-        "warning",
-    ];
+    pub const TOKEN_NAMES: [&'static str; crate::SYNTAX_KEYS.len()] = crate::SYNTAX_KEYS;
 
     /// 按键名返回对应下标。
     pub fn index_of(name: &str) -> Option<usize> {
@@ -1068,6 +1046,8 @@ impl Default for TypesetStyle {
 /// 单个明暗变体解析后的颜色与排版参数。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThemeVariant {
+    /// 原清单的组件样式与继承来源。用户覆盖与工作区实际布局可在应用时进一步调整。
+    pub declared_styles: Option<std::sync::Arc<crate::cascade::ResolvedStyles>>,
     pub(crate) has_inks: bool,
     // 工作室新建色盘只继承显式覆盖，派生的悬停和对比色仍随用户编辑更新。
     pub(crate) overrides: Option<std::sync::Arc<crate::manifest::PaletteOverrides>>,
@@ -1128,6 +1108,7 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         let variant = |palette, inline_code_text| ThemeVariant {
+            declared_styles: None,
             has_inks: false,
             overrides: None,
             backdrop: None,

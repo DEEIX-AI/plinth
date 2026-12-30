@@ -1,0 +1,18 @@
+schema_version = 2
+id = "test.shapes"
+name = "Shapes"
+version = "1.0.0"
+color_scheme = "light"
+
+[palette]
+frame = "#E8E4D8"
+card = "#FFFCF3"
+text = "#292C26"
+text_muted = "#606258"
+accent = "#23614F"
+
+[shape]
+radius = 0
+
+[components.scrollbar]
+radius = 2

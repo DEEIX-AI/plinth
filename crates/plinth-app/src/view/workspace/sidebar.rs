@@ -22,7 +22,7 @@ use tree::draw_tree;
 ///   [`panel::draw_view_tabs`]；
 /// - 第二行：左边是项目和分支的上下文栏（[`draw_context_bar`]，三个视图都一样），
 ///   右端是当前视图的工具按钮；
-/// - 下面是当前视图：文件树（底部是可以展开的大纲，见 [`outline::draw_outline`]）、全局搜索
+/// - 下面是当前视图：文件树、全局搜索
 ///   面板或提交视图。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     panel::draw_view_tabs(app, frame);
@@ -55,12 +55,14 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
             return;
         }
         super::notebook::draw_top_tools(app, frame);
+        super::notebook::draw_mode_tabs(app, frame);
         super::notebook::draw_workspace_header(app, frame);
         super::notebook::draw_quick_sections(app, frame);
-        super::notebook::draw_explorer_bar(app, frame);
         if app.layout.tree.h > 0.0 {
             if app.sidebar_flat_list() {
                 super::flat_list::draw_flat_list(app, frame);
+            } else if app.sidebar_left_outline() {
+                super::notebook::draw_left_outline(app, frame);
             } else {
                 draw_tree(app, frame);
             }

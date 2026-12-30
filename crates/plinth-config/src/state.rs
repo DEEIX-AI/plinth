@@ -119,6 +119,8 @@ pub struct State {
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
+    /// First launch was interrupted before choosing where to write.
+    pub setup_pending: bool,
     /// 从磁盘映像等位置运行时不询问是否移到「应用程序」文件夹：用户曾选择不移动并勾选「不再
     /// 询问」。仅在 macOS 上使用。
     pub stay_outside_applications: bool,
@@ -718,6 +720,10 @@ impl State {
             .get("standaloneWindow")
             .and_then(Json::as_object)
             .and_then(window_frame);
+        state.setup_pending = root
+            .get("initialSetupPending")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
         state.version = root
             .get("version")
             .and_then(Json::as_str)
@@ -985,6 +991,9 @@ impl State {
             let modes = self.preview_modes.iter();
             let modes = modes.map(|(kind, mode)| (kind.clone(), Json::String(mode.clone())));
             fields.push(("previewMode", Json::Object(modes.collect())));
+        }
+        if self.setup_pending {
+            fields.push(("initialSetupPending", Json::Bool(true)));
         }
         if let Some(version) = &self.version {
             fields.push(("version", Json::String(version.clone())));

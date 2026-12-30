@@ -1200,7 +1200,7 @@ fn notebook_new_file_respects_default_file_extension() {
 
 #[test]
 fn inline_naming_handles_collapsed_docs_search_scroll_sheet_and_right_click() {
-    use crate::app::workspace::notebook::SidebarSection;
+    use crate::app::workspace::SidebarFileMode;
     use crate::layout::SidebarView;
 
     let dir = sample_folder("inline-naming-review");
@@ -1216,8 +1216,8 @@ fn inline_naming_handles_collapsed_docs_search_scroll_sheet_and_right_click() {
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     let alpha = root.join("alpha.md");
 
-    // 1. 「文档」分组折叠时发起重命名：回退到重命名对话框，避免打开不可见的内联输入框。
-    app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()] = true;
+    // 1. 处于平铺或大纲视图时发起重命名：回退到重命名对话框，避免打开不可见的内联输入框。
+    app.panels.sidebar.file_mode = SidebarFileMode::Outline;
     app.relayout();
     paint(&mut app);
     app.start_rename(&alpha);
@@ -1226,14 +1226,14 @@ fn inline_naming_handles_collapsed_docs_search_scroll_sheet_and_right_click() {
     assert_eq!(app.focus, Focus::Dialog);
     app.close_form_dialog();
 
-    // 2. 停留在搜索视图且「文档」分组折叠时新建文件：自动切回文件树、展开分组、先重排再滚动，输入行落在可视区域内。
+    // 2. 停留在搜索视图且不在文件树模式时新建文件：自动切回文件树并滚动，输入行落在可视区域内。
     app.panels.sidebar.view = SidebarView::Search;
-    app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()] = true;
+    app.panels.sidebar.file_mode = SidebarFileMode::FlatList;
     app.relayout();
     assert_eq!(app.layout.tree.h, 0.0);
     app.start_new_entry(false);
     assert_eq!(app.panels.sidebar.view, SidebarView::Files);
-    assert!(!app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()]);
+    assert_eq!(app.panels.sidebar.file_mode, SidebarFileMode::Tree);
     assert!(app.layout.tree.h > 0.0);
     assert!(
         app.name_input_rect().is_some(),

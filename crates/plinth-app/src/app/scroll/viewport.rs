@@ -22,6 +22,8 @@ impl App {
     pub(in crate::app) fn sidebar_viewport(&self) -> ScrollViewport {
         if self.sidebar_flat_list() {
             self.flat_viewport()
+        } else if self.sidebar_left_outline() {
+            self.left_outline_viewport()
         } else {
             self.tree_rows().view
         }

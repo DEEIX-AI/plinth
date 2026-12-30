@@ -3,6 +3,105 @@ use super::*;
 use crate::icons::UiIcon;
 use plinth_config::{LayoutPreset, TabBarMode, TabStyle};
 
+/// Show the saved geometry even if one or both docks are currently closed.
+pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    let p = &app.palette;
+    let insets = [
+        app.sidebar_metrics().is_some(),
+        app.writing_surface(1.).is_inset(),
+        false,
+    ];
+    let side = (area.w * 0.24).round();
+    let joined = app.effective_tab_style() == TabStyle::Joined;
+    let layout = &app.theme.active.layout;
+    let outer = joined
+        || app.window.controls
+        || layout.tabs_inside == Some(false)
+        || p.window_frame == plinth_theme::WindowFrame::Classic;
+    let shell = crate::view::workspace_sidebar_bg(app);
+    frame.rounded(area, shell, 8.);
+    for (i, (x, w)) in [
+        (area.x, side),
+        (area.x + side, area.w - 2. * side),
+        (area.right() - side, side),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let editor = i == 1;
+        let inset = insets[i];
+        let gap = if inset { 4. } else { 0. };
+        let top = if editor && outer { 24. } else { gap };
+        let panel = Rect::new(x + gap, area.y + top, w - 2. * gap, area.h - top - gap);
+        let bg = if editor { p.editor_bg } else { p.sidebar_bg };
+        let radius = if inset { 6. } else { 0. };
+        frame.rect_clipped(panel, p.text.alpha(0.16), radius, area);
+        frame.rect_clipped(panel.inset(1., 1.), bg, (radius - 1.).max(0.), area);
+        if editor {
+            let tab = Rect::new(
+                panel.x
+                    + if inset {
+                        0.
+                    } else {
+                        crate::theme::TAB_FLARE_RADIUS + 2.
+                    },
+                area.y + 7.,
+                panel.w * 0.44,
+                if joined { 19. } else { 14. },
+            );
+            if joined {
+                crate::view::workspace::top_bar::draw_connected_tab_fill(
+                    frame,
+                    tab,
+                    bg,
+                    p.chrome_border(),
+                    area,
+                    area,
+                    5.,
+                );
+            } else {
+                let strip = if outer { shell } else { bg };
+                frame.rect_clipped(tab, p.tabs_on(strip).selected.background, 7., area);
+            }
+            frame.rect_clipped(
+                tab.inset(7., (tab.h - 3.) / 2.),
+                p.text.alpha(0.64),
+                1.5,
+                area,
+            );
+        } else {
+            for j in 0..3 {
+                frame.rect_clipped(
+                    Rect::new(panel.x + 8. + j as f32 * 11., area.y + 12., 5., 5.),
+                    p.text_muted,
+                    2.,
+                    area,
+                );
+            }
+        }
+        for j in 0..5 {
+            let y = area.y + 36. + j as f32 * 17.;
+            let x = panel.x + 8. + if i == 2 && j > 0 { 6. } else { 0. };
+            if !editor && j == 1 {
+                frame.rect_clipped(
+                    Rect::new(panel.x + 4., y - 5., panel.w - 8., 14.),
+                    p.text.alpha(0.1),
+                    3.,
+                    panel,
+                );
+            }
+            let width = (panel.right() - x - 7.) * [0.75, 0.92, 0.68, 1., 0.5][j];
+            let title = editor && j == 0;
+            frame.rect_clipped(
+                Rect::new(x, y, width, if title { 7. } else { 4. }),
+                p.text.alpha(if title { 0.72 } else { 0.28 }),
+                2.,
+                panel,
+            );
+        }
+    }
+}
+
 pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, area: Rect, m: &Moment) {
     let second = m.slide(1) - m.slide(2);
     let tabs = if app.effective_tab_bar_mode() == TabBarMode::Always {
@@ -129,7 +228,11 @@ pub(super) fn window(
                 frame.with_opacity(if i == 0 { 1.0 } else { second }, |frame| {
                     if active {
                         if pill {
-                            frame.rounded(tab, p.editor_bg, p.control_radius);
+                            frame.rounded(
+                                tab,
+                                p.tabs_on(p.secondary_bg()).selected.background,
+                                p.pill_tab_radius,
+                            );
                         } else {
                             crate::view::workspace::top_bar::draw_connected_tab_fill(
                                 frame,

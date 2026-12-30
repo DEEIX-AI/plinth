@@ -6,7 +6,7 @@ use super::*;
 pub(super) mod panel;
 pub(super) mod sidebar;
 
-/// 排版、滚动复用和大纲停靠共用的正文栏。留白是最小边距，居中后实际边距可能更大。
+/// 排版和滚动复用共用的正文栏。留白是最小边距，居中后实际边距可能更大。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ReadingColumn {
     pub(crate) left: f32,

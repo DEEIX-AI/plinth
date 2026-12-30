@@ -454,10 +454,13 @@ impl ThemeStudioState {
             ThemeStudioField::PaletteGitConflict => format_color(p.git_conflict),
             ThemeStudioField::Chrome(i) => CHROME_KEYS
                 .get(i)
-                .map_or_else(String::new, |k| format_color(chrome_palette_color(p, k))),
-            ThemeStudioField::Syntax(i) => SYNTAX_KEYS
+                .and_then(|k| variant.chrome_color(k, &resolved.layout))
+                .map_or_else(String::new, format_color),
+            ThemeStudioField::Syntax(i) => plinth_theme::SyntaxField::ALL
                 .get(i)
-                .map_or_else(String::new, |k| format_color(syntax_palette_color(p, k))),
+                .map_or_else(String::new, |field| {
+                    format_color(field.color(p, &variant.syntax_overrides))
+                }),
             ThemeStudioField::Alert(i) => c
                 .alerts
                 .get(i)
@@ -531,10 +534,19 @@ impl ThemeStudioState {
         if !field.is_color() {
             return None;
         }
-        let val = self.field_effective(field, resolved);
         let variant = resolved.variant(self.draft.dark)?;
         let p = &variant.palette;
-        Self::resolve_swatch(val.trim(), p)
+        match field {
+            ThemeStudioField::Chrome(i) => {
+                variant.chrome_color(CHROME_KEYS.get(i)?, &resolved.layout)
+            }
+            ThemeStudioField::Syntax(i) => Some(
+                plinth_theme::SyntaxField::ALL
+                    .get(i)?
+                    .color(p, &variant.syntax_overrides),
+            ),
+            _ => Self::resolve_swatch(self.field_effective(field, resolved).trim(), p),
+        }
     }
 
     fn resolve_swatch(value: &str, p: &plinth_theme::Palette) -> Option<Rgba> {
@@ -803,82 +815,4 @@ pub(crate) fn font_slot_labels() -> [&'static str; 9] {
         t!("settings-studio-font-mono-cjk"),
         t!("settings-studio-font-emphasis"),
     ]
-}
-
-fn chrome_palette_color(p: &plinth_theme::Palette, key: &str) -> Rgba {
-    match key {
-        "top_bar_bg" => p.top_bar_bg,
-        "sidebar_bg" => p.sidebar_bg,
-        "editor_bg" => p.editor_bg,
-        "status_bar_bg" => p.status_bar_bg,
-        "tab_fill" => p.tab_fill,
-        "tab_divider" => p.tab_divider,
-        "group_bg" => p.group_bg,
-        "group_border" => p.group_border,
-        "separator" => p.separator,
-        "control_bg" => p.control_bg,
-        "control_border" => p.control_border,
-        "border" => p.border,
-        "popup_border" => p.popup_border,
-        "shadow" => p.shadow,
-        "scrim" => p.scrim,
-        "hover" => p.hover,
-        "selected" => p.selected,
-        "selected_inactive" => p.selected_inactive,
-        "selected_unfocused" => p.selected_unfocused,
-        "switch_off" => p.switch_off,
-        "switch_knob" => p.switch_knob,
-        "folder" => p.folder,
-        "current_line" => p.current_line,
-        "indent_guide" => p.indent_guide,
-        "indent_guide_active" => p.indent_guide_active,
-        "match_brace" => p.match_brace,
-        "search_match" => p.search_match,
-        "search_current" => p.search_current,
-        "caret" => p.caret,
-        "scrollbar" => p.scrollbar,
-        "scrollbar_active" => p.scrollbar_active,
-        "text_on_accent" => {
-            p.control_colors(p.editor_surface())
-                .primary
-                .normal
-                .foreground
-        }
-        "primary_hover" => {
-            p.control_colors(p.editor_surface())
-                .primary
-                .hover
-                .background
-        }
-        "primary_pressed" => {
-            p.control_colors(p.editor_surface())
-                .primary
-                .pressed
-                .background
-        }
-        "hover_text" => p.control_colors(p.editor_surface()).ghost.hover.foreground,
-        "tab_hover" => p.tab_colors(p.top_bar_bg).hover.background,
-        "sidebar_hover" => {
-            p.sidebar_colors(p.sidebar_bg, p.selected, p.text)
-                .row
-                .hover
-                .background
-        }
-        _ => p.editor_bg,
-    }
-}
-
-fn syntax_palette_color(p: &plinth_theme::Palette, key: &str) -> Rgba {
-    match key {
-        "text" => p.syntax_text,
-        "keyword" => p.syntax_keyword,
-        "builtin" => p.syntax_builtin,
-        "string" => p.syntax_string,
-        "number" => p.syntax_number,
-        "comment" => p.syntax_comment,
-        "function" => p.syntax_function,
-        "decorator" => p.syntax_decorator,
-        "property" => p.syntax_property,
-        _ => p.syntax_text,
-    }
 }

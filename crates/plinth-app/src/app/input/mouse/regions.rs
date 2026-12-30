@@ -657,27 +657,6 @@ impl App {
 
     /// 是否已处理对侧栏顶部切换按钮或搜索面板的点击。
     pub(super) fn click_panel(&mut self, x: f32, y: f32) -> bool {
-        if self.preview.markdown.diagram.is_none()
-            && self.layout.outline.contains(x, y)
-            && !(self.panels.sidebar.peek
-                && !self.panels.sidebar.visible
-                && self.layout.sidebar.contains(x, y))
-        {
-            if self.panels.sidebar.visible
-                && self.layout.sidebar.contains(x, y)
-                && self.layout.splitter.contains(x, y)
-            {
-                return false;
-            }
-            if let Some(&target) = self.hits.outline.at(x, y) {
-                self.press_outline(target);
-            } else if self.outline_list().contains(x, y) {
-                self.focus = Focus::Outline;
-            }
-            self.request_redraw();
-            return true;
-        }
-
         let sidebar = self.layout.sidebar;
 
         let spilled = self.in_result_overflow(x, y);
@@ -695,7 +674,16 @@ impl App {
             return true;
         }
         if let Some(target) = self.notebook_sidebar_at(x, y) {
-            self.press_notebook_sidebar(target);
+            use crate::app::workspace::notebook::SidebarTarget::*;
+            if matches!(
+                target,
+                ModeTab(_) | NewNote | Locate | Search | Settings | Update(_) | PinnedHeading
+            ) {
+                self.pointer.armed_press = Some(crate::app::input::ArmedPress::Notebook(target));
+                self.request_redraw();
+            } else {
+                self.press_notebook_sidebar(target);
+            }
             return true;
         }
         if self.hits.sidebar_header.at(x, y) == Some(&crate::app::hits::SidebarHeaderHit::Project) {

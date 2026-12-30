@@ -255,3 +255,141 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn initial_setup_is_resumable_and_uses_start_page_hits() {
+    use crate::app::{SetupAction::*, SetupPage, StartAction::Setup};
+    // Language is process-wide. Exercise the switch away from the default in a child.
+    if std::env::var_os("PLINTH_TEST_SETUP_EN").is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(
+                    module_path!(),
+                    "::initial_setup_is_resumable_and_uses_start_page_hits"
+                )
+                .split_once("::")
+                .unwrap()
+                .1,
+            ])
+            .env("PLINTH_TEST_SETUP_EN", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(
+            result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.state = Default::default();
+    app.note_version(true);
+    assert_eq!(app.setup_page(), Some(SetupPage::Appearance));
+    app.state = plinth_config::State::parse(&app.state.to_json());
+    app.setup = None;
+    app.note_version(false);
+    assert_eq!(app.setup_page(), None);
+    app.note_version(true);
+    app.relayout();
+    if std::env::var_os("PLINTH_TEST_SETUP_EN").is_some() {
+        app.run_setup(Language(plinth_i18n::LocaleChoice::Fixed(
+            plinth_i18n::Locale::EnUs,
+        )));
+        assert_eq!(plinth_i18n::locale(), plinth_i18n::Locale::EnUs);
+        app.run_setup(Theme(plinth_config::ThemeChoice::Dark));
+        assert!(app.palette.dark);
+        shoot(&mut app, "setup-dark");
+    } else {
+        shoot(&mut app, "setup-appearance");
+    }
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(380., 410., SCALE);
+    app.measure_fonts();
+    app.relayout();
+    shoot(
+        &mut app,
+        &format!("setup-small-{}", plinth_i18n::locale().tag()),
+    );
+    assert!(
+        app.hits.start.entries().all(|(r, action)| app
+            .hits
+            .start
+            .at(r.x + r.w / 2., r.y + r.h / 2.)
+            == Some(action))
+    );
+    let press = |app: &mut App, action| {
+        let row = app.hits.start.rect_of(&Setup(action)).unwrap();
+        click(app, (row.x + row.w * 0.5, row.y + row.h * 0.5));
+        paint(app);
+    };
+    press(&mut app, Style(1));
+    assert_eq!(
+        app.theme.active.meta.id,
+        plinth_theme::builtin_themes()[1].meta.id
+    );
+    press(&mut app, Size(Some(18)));
+    assert_eq!(app.markdown_base_size(), 18.);
+    press(&mut app, Size(None));
+    assert_eq!(app.config.markdown_font_size, None);
+    press(&mut app, Next);
+    shoot(
+        &mut app,
+        &format!("setup-workspace-{}", plinth_i18n::locale().tag()),
+    );
+    app.on_picked(Pick::OpenFolder, None);
+    assert_eq!(app.setup_page(), Some(SetupPage::Workspace));
+    press(&mut app, Back);
+    press(&mut app, Next);
+    press(&mut app, Write);
+    assert!(app.editor.active().is_some());
+    assert!(app.editor.root().is_none());
+    assert!(!app.state.setup_pending);
+}
+
+#[test]
+fn initial_setup_only_creates_a_workspace_when_requested() {
+    use crate::app::SetupAction::*;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.state.version = Some("0.0.1".into());
+    app.note_version(true);
+    assert_eq!(app.setup_page(), None);
+    app.state = Default::default();
+    app.note_version(true);
+    app.run_setup(Next);
+    assert!(app.editor.root().is_none());
+    app.run_setup(Personal);
+    assert!(app.editor.root().unwrap().join("Welcome.md").is_file());
+    assert!(!app.state.setup_pending);
+}
+
+#[test]
+fn initial_setup_skip_and_existing_folder_leave_no_sample() {
+    use crate::app::SetupAction::*;
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.state = Default::default();
+    app.note_version(true);
+    app.run_setup(Skip);
+    app.note_version(true);
+    assert!(app.is_start_home());
+    assert_eq!(app.setup_page(), None);
+    app.state = Default::default();
+    app.note_version(true);
+    app.run_setup(Next);
+    let dir = empty_folder("setup-existing");
+    app.on_picked(Pick::OpenFolder, Some(dir.clone()));
+    assert_eq!(
+        app.editor.root(),
+        Some(plinth_config::files::canonicalize(&dir).unwrap().as_path())
+    );
+    assert!(!app.state.setup_pending);
+    assert!(!dir.join("Welcome.md").exists());
+    drop(app);
+    let _ = std::fs::remove_dir_all(dir);
+}

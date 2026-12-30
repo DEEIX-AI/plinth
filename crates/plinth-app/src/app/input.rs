@@ -19,6 +19,8 @@ pub(super) mod touch;
 pub(crate) enum ArmedPress {
     AlertButton(usize),
     DialogButton(crate::layout::DialogPart),
+    Notebook(workspace::notebook::SidebarTarget),
+    SidebarTool(crate::app::hits::PanelHit),
     NoticeButton,
     ConflictAction(ConflictAction),
     DeletedAction(DeletedAction),
@@ -41,7 +43,7 @@ pub(crate) struct Pointer {
     pub(in crate::app) drag: Drag,
     /// 顶栏按钮让位时暂时保留的鼠标落点和操作。
     pub(in crate::app) header_hit: Option<HeaderHit>,
-    /// 当前悬停的行、图片或大纲，以及附加操作的显示时间。
+    /// 当前悬停的行或图片，以及附加操作的显示时间。
     pub(in crate::app) hover_tools: Option<mouse::hover_tools::HoverTools>,
     /// 上一次鼠标按下，用于识别连击。
     pub(in crate::app) last_click: Option<Click>,
@@ -399,6 +401,23 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, action: Action) -> bool {
         use Action::*;
 
+        if self.focus == Focus::Tree
+            && !self.tree_rows_visible()
+            && matches!(
+                action,
+                Cut | Copy
+                    | Paste
+                    | SelectAll
+                    | RenameFile
+                    | DeleteFile
+                    | DeleteFilePermanently
+                    | FindInFolder
+                    | OpenSelected
+                    | PreviewSelected
+            )
+        {
+            return false;
+        }
         if !self.action_available(action) {
             return false;
         }

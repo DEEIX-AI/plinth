@@ -184,9 +184,11 @@ struct Lights {
     /// 窗口的 `NSWindow`，由本结构持有一份引用。
     window: Retained<AnyObject>,
     /// 顶栏的高度（逻辑像素），红绿灯在其中垂直居中。
-    bar_height: f64,
+    bar_height: Cell<f64>,
     /// 第一个按钮距窗口左边缘的距离（逻辑像素）。
     left: f64,
+    /// 当前窗口的侧栏内嵌量。它不属于系统按钮组的固有宽度。
+    sidebar_inset: Cell<f64>,
     /// 界面缩放倍数：逻辑像素乘以该值得到 `AppKit` 的点，按钮本身的大小不随之变化。
     zoom: Cell<f64>,
     /// 第一次摆放之前 `AppKit` 给出的位置：标题栏容器的矩形和三个按钮的原点；全屏时恢复。
@@ -296,8 +298,9 @@ impl TrafficLights {
         };
         let shared = Rc::new(Lights {
             window,
-            bar_height,
+            bar_height: Cell::new(bar_height),
             left,
+            sidebar_inset: Cell::new(0.),
             zoom: Cell::new(1.0),
             native: Cell::new(None),
             mode: Cell::new(if style & STYLE_FULL_SCREEN == 0 {
@@ -327,11 +330,18 @@ impl TrafficLights {
         })
     }
 
-    /// 按当前状态摆放红绿灯，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑像素），布局据此在
+    /// 按当前状态摆放红绿灯，返回最后一个按钮右边缘距顶栏起点的距离（逻辑像素），布局据此在
     /// 红绿灯右侧留出空间；见 [`Lights::place`]。
     pub fn place(&self) -> Option<f64> {
         self.shared.pending.set(false);
         self.shared.place()
+    }
+
+    /// 侧栏样式切换时，顶栏中心和按钮组的左边距可以独立变化。
+    pub fn set_bar_geometry(&self, height: f64, inset: f64) -> bool {
+        let old_height = self.shared.bar_height.replace(height);
+        let old_inset = self.shared.sidebar_inset.replace(inset);
+        height != old_height || inset != old_inset
     }
 
     /// 设置界面缩放倍数 `zoom`，之后的 [`Self::place`] 按缩放后的顶栏摆放。
@@ -417,7 +427,7 @@ impl Lights {
         });
     }
 
-    /// 窗口模式下把红绿灯移入顶栏并垂直居中，返回最后一个按钮右边缘距窗口左边缘的距离（逻辑
+    /// 窗口模式下把红绿灯移入顶栏并垂直居中，返回最后一个按钮右边缘距顶栏起点的距离（逻辑
     /// 像素）；按钮间距由系统决定（macOS 26 为 23，更早的版本为 20）。
     ///
     /// 全屏时不移动按钮，返回 0：系统不在窗口内绘制红绿灯，布局按无红绿灯处理，顶栏左侧不保留
@@ -453,7 +463,9 @@ impl Lights {
             // NSView 默认以左下角为原点：容器的底边放在窗口顶部向下 `bar_height` 处，使其占满
             // 顶栏。`AppKit` 可能忽略设置的高度，但按钮相对容器底边摆放，结果相同。
             let zoom = self.zoom.get();
-            let (bar_height, left) = (self.bar_height * zoom, self.left * zoom);
+            let bar_height = self.bar_height.get() * zoom;
+            let inset = self.sidebar_inset.get();
+            let left = (self.left + inset) * zoom;
             let window_frame: CGRect = msg_send![ns_window, frame];
             let current: CGRect = msg_send![container, frame];
             let mut frame = current;
@@ -481,7 +493,8 @@ impl Lights {
                 end = origin.x + size.size.width;
             }
             self.placing.set(false);
-            Some(end / zoom)
+            // 布局共享系统按钮宽度，侧栏留白由每个窗口单独计算。
+            Some(end / zoom - inset)
         }
     }
 
