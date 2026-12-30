@@ -36,7 +36,6 @@ pub(crate) mod theme_studio;
 pub(crate) mod themes;
 mod toggles;
 mod typography;
-pub(crate) mod workspace_style;
 
 pub use font_subpage::{FontFacet, FontFilter, FontSubpageState, FontTab, missing_count};
 pub(crate) use store::Store;

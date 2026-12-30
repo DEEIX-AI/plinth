@@ -785,6 +785,11 @@ workspace-tip-viewer-prev = Previous Image
 workspace-tip-viewer-next = Next Image
 workspace-tip-viewer-fit = Fit to Window
 
+sidebar-tools-move-left = Move Left
+sidebar-tools-move-right = Move Right
+sidebar-tools-tooltip = { $name } · Right-click to customize
+sidebar-tools-visible = Visible tools
+sidebar-tools-reset = Reset Toolbar
 sidebar-tools-incoming = Backlinks
 sidebar-tools-outgoing = Outgoing links
 sidebar-tools-tags = Tags

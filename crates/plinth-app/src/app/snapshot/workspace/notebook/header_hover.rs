@@ -116,7 +116,7 @@ fn top_bar_history_hitmap_tracks_state_and_visibility() {
 
     // 当顶栏处于收起态且无二级导航条时，命中表应为空
     app.set_sidebar(false);
-    app.config.ui_tab_style = Some(TabStyle::Joined);
+    app.use_theme_tabs(TabStyle::Joined);
     hover(&mut app, 420.0, 200.0);
     if app.layout.view_header.h <= 0.0 && app.closed_header_tools_share() < 0.05 {
         assert!(app.hits.top_bar.is_empty());
@@ -170,7 +170,7 @@ fn split_preview_remains_reachable_after_terminal_reveal() {
 fn overflowing_tabs(style: TabStyle) -> App {
     let mut app = blank_app(false);
     app.panels.sidebar.legacy_chrome = false;
-    app.config.ui_tab_style = Some(style);
+    app.use_theme_tabs(style);
     app.set_sidebar(false);
     for i in 0..12 {
         app.editor
@@ -404,7 +404,7 @@ fn center(r: Rect) -> (f32, f32) {
 
 fn preview_tabs(name: &str) -> App {
     let mut app = preview_source(name);
-    app.config.ui_tab_style = Some(TabStyle::Pill);
+    app.use_theme_tabs(TabStyle::Pill);
     for i in 1..12 {
         app.editor
             .new_empty_tab(&format!("Document-upload-and-review-{i}"));

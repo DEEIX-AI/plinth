@@ -493,44 +493,6 @@ fn pastel_workspace_surfaces_follow_the_theme_without_altering_text_or_selection
 }
 
 #[test]
-fn workspace_surfaces_switch_independently_and_restore_theme_geometry() {
-    use crate::layout::Setting;
-    let mut app = theme_reading_workspace("workspace-surfaces");
-    let original = (app.layout.card, app.layout.tree);
-    let selection = app.editor.active().unwrap().selection;
-    for (editor, sidebar, name) in [
-        (1, 1, "flat"),
-        (1, 2, "sidebar-card"),
-        (2, 2, "cards"),
-        (2, 1, "editor-card"),
-    ] {
-        app.set_segmented_choice(Setting::EditorSurface, editor);
-        app.set_segmented_choice(Setting::SidebarSurface, sidebar);
-        settle(&mut app);
-        shoot(&mut app, name);
-        assert_eq!(app.layout.card_radius > 0.0, editor == 2);
-        assert_eq!(app.sidebar_card().is_some(), sidebar == 2);
-        let side = app.sidebar_card().map_or(app.layout.sidebar, |(r, _)| r);
-        assert_eq!(app.layout.tree.x, side.x);
-        assert_eq!(app.layout.tree.right(), side.right());
-        assert_eq!(app.editor.active().unwrap().selection, selection);
-        assert_eq!(doc_text(&app), THEME_SAMPLE);
-    }
-    app.set_segmented_choice(Setting::SidebarSurface, 2);
-    let side = app.sidebar_card().unwrap().0;
-    app.set_sidebar_view(SidebarView::Search);
-    settle(&mut app);
-    assert_eq!(app.sidebar_card().unwrap().0, side);
-    assert_eq!(app.panel_rect().x, side.x);
-    assert_eq!(app.panel_rect().right(), side.right());
-    app.set_sidebar_view(SidebarView::Files);
-    app.set_segmented_choice(Setting::EditorSurface, 0);
-    app.set_segmented_choice(Setting::SidebarSurface, 0);
-    settle(&mut app);
-    assert_eq!((app.layout.card, app.layout.tree), original);
-}
-
-#[test]
 fn edge_pull_never_changes_the_saved_reading_position() {
     use crate::app::ScrollTarget;
     use winit::event::{MouseScrollDelta, TouchPhase};

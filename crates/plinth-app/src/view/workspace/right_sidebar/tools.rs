@@ -3,19 +3,7 @@ use crate::app::workspace::right_sidebar::tools::{Action, Tool};
 use icons::UiIcon;
 use plinth_theme::ColorPair;
 
-fn surface(app: &App, y: f32) -> Color {
-    let p = &app.palette;
-    let bg = match app.right_sidebar_card() {
-        Some((area, _)) if y < area.y => crate::view::sidebar_outer_bg(
-            app,
-            app.layout.right_sidebar,
-            app.config.ui_right_sidebar_surface,
-        ),
-        Some(_) => p.sidebar_bg,
-        None => workspace_sidebar_bg(app),
-    };
-    bg.over(p.frame_bg)
-}
+pub(super) const HEADING_HEIGHT: f32 = 26.;
 
 fn icon_colors(p: &Palette, bg: Color, state: ButtonState) -> ColorPair {
     let ButtonState { active, hovered } = state;
@@ -76,7 +64,6 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     let current = app.sidebar_tool();
     let toggle = app.layout.right_sidebar_button;
     let dock = app.layout.right_sidebar;
-    // Use the full dock for the caption, independent of the card inset below it.
     let available = toggle.x.min(dock.right()) - dock.x - 16.;
     let inline = !app.panels.right_sidebar.peek && toggle.w > 0. && available >= 2. * MIN_SLOT;
     let (area, y, space) = if inline {
@@ -84,8 +71,8 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     } else {
         (body, body.y, body.w - 16.)
     };
-    let bg = surface(app, y + 14.);
-    let count = ((space / MIN_SLOT) as usize).clamp(2, tabs.len());
+    let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+    let count = ((space / MIN_SLOT) as usize).max(2).min(tabs.len());
     let width = (space / count as f32).min(32.);
     let clip = area.intersect(app.layout.window);
     let more = count < tabs.len();
@@ -142,10 +129,10 @@ pub(super) fn list(
     let tools = &panel.tools;
     let p = &app.palette;
     let tool = app.sidebar_tool();
-    let bg = surface(app, body.y);
+    let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
     let colors = RowColors::on(p, bg);
     let muted = colors.muted.foreground;
-    let head = Rect::new(body.x + 14., body.y, body.w - 28., 26.);
+    let head = Rect::new(body.x + 14., body.y, body.w - 28., HEADING_HEIGHT);
     let mut name = tool.title().to_owned();
     if !tools.rows.is_empty() && tool != Tool::Properties {
         name.push_str(&format!("   {}", tools.rows.len()));

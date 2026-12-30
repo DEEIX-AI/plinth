@@ -81,7 +81,7 @@ pub(crate) struct Navigation {
 
 impl Navigation {
     /// 搜索与新建始终靠右并排，工作区名称使用剩余宽度。
-    fn place_header(&mut self, side: Rect, floating: bool) {
+    fn place_header(&mut self, side: Rect, floating: bool, center_y: f32) {
         const INSET: f32 = 10.0;
         const BUTTON: f32 = 30.0;
         const CREATE_GAP: f32 = 6.0;
@@ -90,7 +90,7 @@ impl Navigation {
         let y = if floating {
             side.y + INSET
         } else {
-            (side.y + INSET).max(TOP_BAR_END + 2.0)
+            side.y.max(center_y - BUTTON * 0.5)
         };
         // 侧栏收起动画期间也保留三个互不重叠的命中区。
         let available = (side.w - INSET * 2.0 - SEARCH_GAP - CREATE_GAP).max(0.0);
@@ -144,6 +144,11 @@ impl App {
         self.writing_workspace() && self.sidebar_tree().is_some()
     }
 
+    pub(crate) fn sidebar_heading_center(&self) -> f32 {
+        // The nav row is placed before view_header, so use their shared dimensions.
+        self.layout.top_bar.bottom() + super::doc_chrome::VIEW_HEADER_H * 0.5
+    }
+
     pub(crate) fn sidebar_card(&self) -> Option<(Rect, f32)> {
         if !self.notebook_sidebar()
             || self.panels.sidebar.peek
@@ -154,55 +159,29 @@ impl App {
         {
             return None;
         }
-        self.docked_card(self.layout.sidebar, self.config.ui_sidebar_surface)
+        let (inset, radius) = self.sidebar_metrics()?;
+        let side = self.layout.sidebar;
+        (side.w > 2. * inset && side.h > 2. * inset).then(|| (side.inset(inset, inset), radius))
     }
 
-    pub(crate) fn right_sidebar_card(&self) -> Option<(Rect, f32)> {
-        if !self.writing_workspace() || self.panels.right_sidebar.peek {
-            return None;
-        }
-        self.docked_card(
-            self.layout.right_sidebar,
-            self.config.ui_right_sidebar_surface,
-        )
-    }
-
-    pub(crate) fn sidebar_metrics(
-        &self,
-        style: Option<plinth_config::SurfaceStyle>,
-    ) -> Option<(f32, f32)> {
+    /// 左侧栏连同窗口按钮整块内嵌，与主区域的标签栏位置无关。
+    pub(crate) fn sidebar_metrics(&self) -> Option<(f32, f32)> {
+        use plinth_config::SurfaceStyle;
         let layout = &self.theme.active.layout;
-        Some(match style.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Flat => return None,
-            plinth_config::SurfaceStyle::Card => {
-                (crate::theme::CARD_MARGIN, crate::theme::RADIUS_ISLAND)
-            }
-            plinth_config::SurfaceStyle::Theme => (
-                f32::from(layout.sidebar_inset?),
+        let themed = layout.sidebar_inset.filter(|&v| v > 0).map(|inset| {
+            (
+                f32::from(inset),
                 f32::from(layout.sidebar_radius.unwrap_or(0)),
-            ),
-        })
-    }
-
-    /// A separate title bar stays outside all three cards. Splitters keep the full dock bounds.
-    fn docked_card(
-        &self,
-        side: Rect,
-        style: Option<plinth_config::SurfaceStyle>,
-    ) -> Option<(Rect, f32)> {
-        let (inset, radius) = self.sidebar_metrics(style)?;
-        let top = if self.window.controls || self.layout.card.y >= self.layout.top_bar.bottom() {
-            self.layout.top_bar.bottom().max(side.y + inset)
-        } else {
-            side.y + inset
-        };
-        let area = Rect::new(
-            side.x + inset,
-            top,
-            side.w - 2. * inset,
-            side.bottom() - inset - top,
-        );
-        (area.w > 0. && area.h > 0.).then_some((area, radius))
+            )
+        });
+        match self.config.ui_sidebar_surface.unwrap_or_default() {
+            SurfaceStyle::Theme => themed,
+            SurfaceStyle::Flat => None,
+            SurfaceStyle::Card => themed.or(Some((
+                crate::theme::CARD_MARGIN,
+                crate::theme::RADIUS_ISLAND,
+            ))),
+        }
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
@@ -269,11 +248,12 @@ impl App {
                     + 34.0
             })
         });
+        let center_y = self.sidebar_heading_center();
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                nav.place_header(side, self.layout.sidebar.y > 0.5);
+                nav.place_header(side, self.layout.sidebar.y > 0.5, center_y);
 
                 let footer = Rect::new(
                     side.x,
@@ -898,7 +878,7 @@ fn header_keeps_search_between_workspace_and_create_at_every_width() {
         for width in [250.0, 155.0, 100.0, 80.0] {
             let side = Rect::new(8.0, 8.0, width, 600.0);
             let mut nav = Navigation::default();
-            nav.place_header(side, floating);
+            nav.place_header(side, floating, TOP_BAR_END + 17.);
             assert!(nav.folder_menu.w > 0.0);
             assert_eq!(nav.folder_menu.y, nav.search.y);
             assert_eq!(nav.search.y, nav.new_menu.y);

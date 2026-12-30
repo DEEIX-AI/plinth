@@ -423,10 +423,8 @@ fn interface_sections(macos: bool) -> Vec<Section> {
         group(
             t!("settings-section-surfaces"),
             vec![
-                Setting::WorkspaceStyle,
                 Setting::SidebarSurface,
                 Setting::EditorSurface,
-                Setting::RightSidebarSurface,
                 Setting::TabStyle,
             ],
         ),

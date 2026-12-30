@@ -374,18 +374,18 @@ impl App {
         plinth_config::TabBarMode::MultiOnly
     }
 
-    /// 标签形状独立于编辑区是否有圆角，分屏时也保留写作工作区的选择。
+    /// Explicit tab shape applies in split views too.
     pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
-        self.config
-            .ui_tab_style
-            .unwrap_or_else(|| match self.theme.active.layout.tab_style {
-                Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
-                Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
-                None if self.theme.active.layout.tabs_inside == Some(true) => {
-                    plinth_config::TabStyle::Pill
-                }
-                None => plinth_config::TabStyle::default(),
-            })
+        if let Some(style) = self.config.ui_tab_style {
+            return style;
+        }
+        let layout = &self.theme.active.layout;
+        match layout.tab_style {
+            Some(plinth_theme::ThemeTabStyle::Joined) => plinth_config::TabStyle::Joined,
+            Some(plinth_theme::ThemeTabStyle::Pill) => plinth_config::TabStyle::Pill,
+            None if layout.tabs_inside == Some(true) => plinth_config::TabStyle::Pill,
+            None => plinth_config::TabStyle::Joined,
+        }
     }
 
     /// 仅在 macOS 采用用户的文件图标选择；其余平台固定使用 Plinth 内置图标（或已启用的图标包）。

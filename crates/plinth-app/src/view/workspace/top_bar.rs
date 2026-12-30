@@ -427,9 +427,6 @@ const TAB_DIVIDER: f32 = 15.0;
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
 const TAB_TOP_INSET: f32 = 5.0;
 
-/// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
-pub(in crate::view) const TAB_FLARE_RADIUS: f32 = 7.0;
-
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
 /// 宽度贴合文本，介于 [`TAB_WIDTH_MIN`] 和 [`TAB_WIDTH_MAX`] 之间，取整到整像素，文本更长时
@@ -848,7 +845,12 @@ fn draw_closing_tab_ghosts(
                         );
                     }
                     plinth_config::TabStyle::Pill => {
-                        frame.rect_clipped(tab, p.tab_fill, p.pill_tab_radius, clip);
+                        frame.rect_clipped(
+                            tab,
+                            strip.colors.selected.background,
+                            p.pill_tab_radius,
+                            clip,
+                        );
                     }
                 }
             }
@@ -1207,10 +1209,11 @@ fn draw_tab(
                 );
             }
             plinth_config::TabStyle::Pill => {
+                let selected = strip.colors.selected.background;
                 let fill = if behind {
-                    p.tab_fill.alpha(p.tab_fill.a * 0.65)
+                    selected.alpha(selected.a * 0.65)
                 } else {
-                    p.tab_fill
+                    selected
                 };
                 let fill = if lifted {
                     plinth_cpui::widgets::Theme::over(strip.bg, fill)
@@ -1221,7 +1224,8 @@ fn draw_tab(
             }
         }
     } else if marked {
-        let fill = p.tab_fill.alpha(p.tab_fill.a * 0.65);
+        let selected = strip.colors.selected.background;
+        let fill = selected.alpha(selected.a * 0.65);
         let fill = if lifted {
             plinth_cpui::widgets::Theme::over(strip.bg, fill)
         } else {

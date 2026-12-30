@@ -568,7 +568,7 @@ fn floating_editor_has_a_continuous_border_on_all_four_sides() {
     for joined in [false, true] {
         if joined {
             app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
-            app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+            app.use_theme_tabs(plinth_config::TabStyle::Joined);
             app.relayout();
         }
         shoot(&mut app, if joined { "card-joined" } else { "card-solo" });
@@ -700,7 +700,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     app.new_tab();
     app.open_path(&tea);
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.track_modules();
     app.relayout();
     paint(&mut app);
@@ -746,7 +746,7 @@ fn writing_workspace_card_tabs_and_header_behavior() {
 
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.track_modules();
     app.relayout();
     paint(&mut app);
@@ -1081,7 +1081,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
         paint(&mut app);
     }
     assert!(app.tab_strip_shown());
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.card.y, crate::theme::OUTER_TAB_BAR_END);
@@ -1090,7 +1090,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
 
     // Multi-tab Pill mode places pills in the outer top bar on Windows without shifting controls.
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
+    app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
@@ -1113,7 +1113,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
 }
 
 #[test]
-fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
+fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
     use crate::keymap::Action;
 
     let (mut app, root) = note_app("tab-align-sidebar-edge");
@@ -1123,7 +1123,7 @@ fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
-    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
 
@@ -1138,22 +1138,21 @@ fn first_tab_left_edge_aligns_with_sidebar_and_pane_dividers() {
     );
     assert!((tab0.x - app.layout.card.x).abs() <= 0.5);
 
-    // 2. 多标签 + Flat 平面模式 + 侧栏展开：首标签左缘仍与侧栏右边线严格对齐。
+    // 2. 多标签平铺时，首个书签左下角的弧线应完整落在主区域内。
     app.new_tab();
     app.open_path(&tea);
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Flat);
+    let original = app.theme.active.clone();
+    std::sync::Arc::make_mut(&mut app.theme.active)
+        .layout
+        .window_frame = Some(plinth_theme::WindowFrame::Docked);
     app.relayout();
     paint(&mut app);
     let flat_tab0 = app.hits.tabs[0].tab;
-    assert!(
-        (flat_tab0.x - app.layout.sidebar.right()).abs() <= 0.5,
-        "Flat multi-tab tab0.x={} should align with sidebar.right={}",
-        flat_tab0.x,
-        app.layout.sidebar.right()
-    );
+    assert!(flat_tab0.x - app.layout.sidebar.right() >= crate::theme::TAB_FLARE_RADIUS);
+    assert_eq!(flat_tab0.bottom(), app.layout.card.y);
 
     // 3. 分屏模式：左侧窗格首标签左缘与侧栏右边线对齐，右侧窗格标签栏左缘与分屏边线对齐。
-    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Theme);
+    app.theme.active = original;
     app.run_action(Action::SplitRight);
     app.relayout();
     paint(&mut app);

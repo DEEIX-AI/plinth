@@ -394,17 +394,17 @@ impl App {
     }
 
     pub(crate) fn writing_surface(&self, shell: f32) -> WritingSurface {
+        use plinth_config::SurfaceStyle;
+        let layout = &self.theme.active.layout;
         match self.config.ui_editor_surface.unwrap_or_default() {
-            plinth_config::SurfaceStyle::Theme => {
-                WritingSurface::at(&self.theme.active.layout, shell)
+            SurfaceStyle::Flat => WritingSurface::at(layout, 0.),
+            SurfaceStyle::Card if !WritingSurface::at(layout, 1.).is_inset() => {
+                WritingSurface::at(&Default::default(), shell)
             }
-            plinth_config::SurfaceStyle::Flat => WritingSurface::at(&self.theme.active.layout, 0.0),
-            plinth_config::SurfaceStyle::Card => WritingSurface::at(&Default::default(), shell),
+            _ => WritingSurface::at(layout, shell),
         }
     }
 
-    /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：左右任一侧栏展开时保持圆角浮起，
-    /// 连体标签排在卡片上方，胶囊标签与单文档面包屑嵌在卡片第一行；两侧都收起时平滑贴满窗口。
     fn place_writing_card(&mut self, left_shown: f32, right_shown: f32) {
         self.layout.card = Rect::default();
         self.layout.card_radius = 0.0;
@@ -501,14 +501,16 @@ impl App {
         if l.picker.h > 0.0 && !search_dialog {
             l.picker.y = editor.y + 8.0;
         }
-        let inset = if outer_tabs || (outer_chrome && tabbed) {
-            0.0
-        } else if tabbed {
-            6.0
-        } else {
-            8.0
+        // 内嵌时首个书签沿卡片左边框向下延伸。平铺时没有这条边框，
+        // 给左下圆角和底线留位置，避免竖线在正文上沿突然中断。
+        let (inset, right_inset) = match (tabbed, style) {
+            (false, _) => (8., 8.),
+            (true, plinth_config::TabStyle::Pill) => (6., 6.),
+            (true, plinth_config::TabStyle::Joined) if surface.radius <= 0.25 => {
+                (TAB_FLARE_RADIUS + 5., 8.)
+            }
+            (true, plinth_config::TabStyle::Joined) => (0., 8.),
         };
-        let right_inset = if !outer_tabs && tabbed { 6.0 } else { 8.0 };
         let auto_hide = self.closed_header_tools_auto_hide();
         let share = self.closed_header_tools_share();
         let mut tabs_x = if auto_hide {

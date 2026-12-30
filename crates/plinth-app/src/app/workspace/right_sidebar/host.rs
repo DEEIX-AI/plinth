@@ -66,7 +66,15 @@ impl App {
         self.release_right_panel();
         self.panels.right_sidebar.active = self
             .active_plugin_panel()
-            .or_else(|| self.plugin_panels().first())
+            .or_else(|| {
+                // A customized toolbar starts on its first visible tool, even if
+                // an extension loads before the first frame.
+                if self.config.ui_right_sidebar_tools.is_empty() {
+                    self.plugin_panels().first()
+                } else {
+                    None
+                }
+            })
             .map(RightPanel::from);
     }
 

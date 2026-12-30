@@ -551,7 +551,7 @@ fn search_aliases_ranking_tree_split_label_and_source_mode_gates() {
     // 3. 侧边栏 / 字距 / 最近打开 / 未启用终端均可搜索，且搜索终端不会自动开启模块。
     assert!(!app.terminal_enabled());
     for (query, expected) in [
-        ("侧边栏", Setting::SidebarSurface),
+        ("侧边栏", Setting::SidebarDensity),
         ("字距", Setting::LetterSpacing),
         (
             "最近打开",
@@ -636,6 +636,8 @@ fn plain_language_copy_keeps_old_terms_searchable() {
         ("保留换行", Setting::MarkdownPreserveLineBreaks),
         ("符号自动替换", Setting::MarkdownTextReplacements),
         ("文本替换", Setting::MarkdownTextReplacements),
+        ("左侧边栏", Setting::SidebarSurface),
+        ("主区域", Setting::EditorSurface),
         ("连体", Setting::TabStyle),
         ("闲时淡化", Setting::StatusBarAutoFade),
         (
@@ -805,12 +807,11 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
             .resize_offscreen(625., 618., SCALE);
         app.relayout();
         app.open_settings_page(Some(SettingsPage::Interface));
-        app.set_workspace_style(5);
         let layout = app.settings_layout();
         app.settings.scroll =
-            (layout.row(Setting::WorkspaceStyle).unwrap().row.y - layout.body.y - 42.)
+            (layout.row(Setting::SidebarSurface).unwrap().row.y - layout.body.y - 42.)
                 .clamp(0., layout.max_scroll());
-        shoot(&mut app, &format!("workspace-styles-{ltag}"));
+        shoot(&mut app, &format!("workspace-interface-{ltag}"));
     }
     let mut violations: Vec<String> = Vec::new();
 

@@ -3,6 +3,7 @@ use super::*;
 use crate::app::animation::{Clock, SIDEBAR_ANIMATION};
 
 mod host;
+pub(crate) mod order;
 mod panel;
 pub(crate) mod tools;
 

@@ -48,7 +48,7 @@ pub struct ResolvedPalette {
     pub(crate) card_border_explicit: bool,
     pub(crate) card_border_color: Option<Color>,
     pub(crate) surface_border_style: plinth_theme::BorderStyle,
-    pub(crate) sidebar_border_width: f32,
+    pub(crate) sidebar_border_width: Option<f32>,
     pub(crate) sidebar_shadow: Option<plinth_theme::CardShadow>,
     pub(crate) pane_divider_width: f32,
     pub(crate) window_frame: plinth_theme::WindowFrame,
@@ -174,7 +174,7 @@ impl Palette {
                     .then_some(base.border)
             }),
             surface_border_style: layout.surface_border_style.unwrap_or_default(),
-            sidebar_border_width: layout.sidebar_border_width.unwrap_or(0.0),
+            sidebar_border_width: layout.sidebar_border_width,
             sidebar_shadow: layout.sidebar_shadow,
             pane_divider_width: layout.pane_divider_width.unwrap_or(1.0),
             window_frame: layout.window_frame.unwrap_or_default(),
@@ -563,6 +563,8 @@ pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
 /// 连体标签贴住卡片上沿，顶部空隙不计入标签的可见高度。
 pub const JOINED_TAB_INSET: f32 = 4.0;
+/// 书签底边的反圆角。平铺时两侧都要留出完整的弧线。
+pub(crate) const TAB_FLARE_RADIUS: f32 = 7.0;
 /// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
 pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 写作顶栏中侧栏开关与标签栏之间的间距，随开关一起展开。

@@ -6,7 +6,11 @@ use plinth_config::{LayoutPreset, TabBarMode, TabStyle};
 /// Show the saved geometry even if one or both docks are currently closed.
 pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
     let p = &app.palette;
-    let cfg = &app.config;
+    let insets = [
+        app.sidebar_metrics().is_some(),
+        app.writing_surface(1.).is_inset(),
+        false,
+    ];
     let side = (area.w * 0.24).round();
     let joined = app.effective_tab_style() == TabStyle::Joined;
     let layout = &app.theme.active.layout;
@@ -14,8 +18,8 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
         || app.window.controls
         || layout.tabs_inside == Some(false)
         || p.window_frame == plinth_theme::WindowFrame::Classic;
-    let paper = app.writing_surface(1.);
-    frame.rounded(area, p.secondary_bg(), 8.);
+    let shell = crate::view::workspace_sidebar_bg(app);
+    frame.rounded(area, shell, 8.);
     for (i, (x, w)) in [
         (area.x, side),
         (area.x + side, area.w - 2. * side),
@@ -25,18 +29,9 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
     .enumerate()
     {
         let editor = i == 1;
-        let style = if i == 0 {
-            cfg.ui_sidebar_surface
-        } else {
-            cfg.ui_right_sidebar_surface
-        };
-        let inset = if editor {
-            paper.radius > 0. || paper.insets.iter().any(|&v| v > 0.)
-        } else {
-            app.sidebar_metrics(style).is_some()
-        };
+        let inset = insets[i];
         let gap = if inset { 4. } else { 0. };
-        let top = if outer { 24. } else { gap };
+        let top = if editor && outer { 24. } else { gap };
         let panel = Rect::new(x + gap, area.y + top, w - 2. * gap, area.h - top - gap);
         let bg = if editor { p.editor_bg } else { p.sidebar_bg };
         let radius = if inset { 6. } else { 0. };
@@ -44,7 +39,12 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
         frame.rect_clipped(panel.inset(1., 1.), bg, (radius - 1.).max(0.), area);
         if editor {
             let tab = Rect::new(
-                panel.x + 6.,
+                panel.x
+                    + if inset {
+                        0.
+                    } else {
+                        crate::theme::TAB_FLARE_RADIUS + 2.
+                    },
                 area.y + 7.,
                 panel.w * 0.44,
                 if joined { 19. } else { 14. },
@@ -60,7 +60,8 @@ pub(super) fn surfaces(app: &App, frame: &mut Frame<'_>, area: Rect) {
                     5.,
                 );
             } else {
-                frame.rect_clipped(tab, p.text.alpha(0.12), 7., area);
+                let strip = if outer { shell } else { bg };
+                frame.rect_clipped(tab, p.tabs_on(strip).selected.background, 7., area);
             }
             frame.rect_clipped(
                 tab.inset(7., (tab.h - 3.) / 2.),
@@ -227,7 +228,11 @@ pub(super) fn window(
                 frame.with_opacity(if i == 0 { 1.0 } else { second }, |frame| {
                     if active {
                         if pill {
-                            frame.rounded(tab, p.editor_bg, p.control_radius);
+                            frame.rounded(
+                                tab,
+                                p.tabs_on(p.secondary_bg()).selected.background,
+                                p.pill_tab_radius,
+                            );
                         } else {
                             crate::view::workspace::top_bar::draw_connected_tab_fill(
                                 frame,

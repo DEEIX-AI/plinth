@@ -299,13 +299,6 @@ impl App {
         self.request_redraw();
     }
 
-    pub(in crate::app) fn set_tab_style(&mut self, choice: plinth_config::TabStyle) {
-        self.config.ui_tab_style = Some(choice);
-        self.save_config();
-        self.relayout();
-        self.request_redraw();
-    }
-
     pub(in crate::app) fn set_icon_style(&mut self, choice: plinth_config::IconStyle) {
         self.config.ui_icon_style = Some(choice);
         crate::icons::set_style(choice);

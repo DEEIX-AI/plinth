@@ -385,19 +385,15 @@ pub enum Setting {
     StatusBarAutoFade,
     /// 主题与排版 → 排版：正文段落方向与块级 RTL 镜像。
     TextDirection,
-    /// 主区域的表面样式。
-    EditorSurface,
-    /// 固定左栏的表面样式。
-    SidebarSurface,
-    /// 固定右栏的表面样式。
-    RightSidebarSurface,
-    /// 仅设置三区外观和标签形状，保留面板显隐。
-    WorkspaceStyle,
     /// 工作区布局预设。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
-    /// 写作工作区多标签样式（连体 / 胶囊 / 卡片内）。
+    /// 左侧栏外观。
+    SidebarSurface,
+    /// 主区域外观。
+    EditorSurface,
+    /// 标签页样式。
     TabStyle,
     /// 界面图标风格（智能 / 线性 / 填充）。
     IconStyle,
@@ -874,11 +870,9 @@ impl Setting {
                 "rich text",
                 "default view",
             ],
-            Self::RightSidebarSurface => &["右侧边栏", "右侧栏", "right sidebar"],
-            Self::SidebarSurface
-            | Self::SidebarVibrancy
-            | Self::SidebarDensity
-            | Self::TreeMenuStyle => &["侧边栏", "侧栏", "sidebar"],
+            Self::SidebarVibrancy | Self::SidebarDensity | Self::TreeMenuStyle => {
+                &["侧边栏", "侧栏", "sidebar"]
+            }
             Self::TreeDoubleClick => &[
                 "双击",
                 "独立窗口",
@@ -1013,7 +1007,6 @@ impl Setting {
             Self::StartupBehavior => &["启动", "启动时", "startup", "on launch"],
             Self::BodyFontWeight => &["字重", "粗细", "font weight"],
             Self::ParagraphSpacing => &["段距", "段落间距", "paragraph spacing"],
-            Self::EditorSurface => &["主区域样式", "背景", "表面", "卡片", "surface"],
             Self::LayoutPreset => &[
                 "极简",
                 "极简沉浸",
@@ -1025,16 +1018,29 @@ impl Setting {
                 "document",
                 "workbench",
             ],
-            Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
-            Self::TabStyle => &[
-                "书签",
-                "经典",
-                "连体",
-                "胶囊",
-                "joined",
-                "pill",
-                "tab style",
+            Self::SidebarSurface => &[
+                "左侧边栏",
+                "左栏",
+                "卡片",
+                "平铺",
+                "内嵌",
+                "left sidebar",
+                "inset",
+                "flat",
             ],
+            Self::EditorSurface => &[
+                "正文",
+                "主区域样式",
+                "编辑区",
+                "卡片",
+                "平铺",
+                "内嵌",
+                "editor",
+                "inset",
+                "flat",
+            ],
+            Self::TabStyle => &["书签", "连体", "胶囊", "joined", "pill", "tab style"],
+            Self::TabBarMode => &["标签栏", "多标签", "tab bar"],
             Self::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 &["阅读节奏", "排版预设", "reading rhythm", "spacing preset"]
             }
@@ -1247,9 +1253,10 @@ const SURFACE_LABELS: [Label; 3] = [
     || t!("settings-surface-card"),
 ];
 
-const TAB_STYLE_LABELS: [Label; 2] = [
-    || t!("settings-tab-style-joined"),
+const TAB_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-surface-theme"),
     || t!("settings-tab-style-pill"),
+    || t!("settings-tab-style-joined"),
 ];
 
 const FILE_VISIBILITY_LABELS: [Label; 3] = [
@@ -1459,9 +1466,7 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
-            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
-                Some(&SURFACE_LABELS)
-            }
+            Setting::SidebarSurface | Setting::EditorSurface => Some(&SURFACE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::IconStyle => Some(&ICON_STYLE_LABELS),
             Setting::FileIcons => Some(&FILE_ICON_LABELS),

@@ -15,6 +15,9 @@ use plinth_render::Image;
 
 use super::*;
 use crate::app::settings::FontFilter;
+use crate::app::workspace::right_sidebar::{
+    order::Edit as SidebarEdit, tools::Tool as SidebarTool,
+};
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
@@ -128,7 +131,8 @@ pub enum MenuCommand {
     ManageWorkspaces,
     WorkspacePinToggle,
     WorkspaceHideFromList,
-    SidebarTool(crate::app::workspace::right_sidebar::tools::Tool),
+    SidebarTool(SidebarTool),
+    EditSidebar(SidebarEdit),
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
@@ -241,7 +245,6 @@ pub enum MenuCommand {
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     ImageHost(usize),
     MarkdownDropFileAction(usize),
-    WorkspaceStyle(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
     FileTreeSortOrder(usize),
@@ -621,6 +624,12 @@ impl MenuCommand {
             MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
             MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
             MenuCommand::SidebarTool(tool) => tool.title(),
+            MenuCommand::EditSidebar(edit) => match edit {
+                SidebarEdit::Left => t!("sidebar-tools-move-left"),
+                SidebarEdit::Right => t!("sidebar-tools-move-right"),
+                SidebarEdit::Toggle(tool) => tool.title(),
+                SidebarEdit::Reset => t!("sidebar-tools-reset"),
+            },
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
@@ -735,7 +744,6 @@ impl MenuCommand {
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
-            MenuCommand::WorkspaceStyle(i) => crate::app::settings::workspace_style::label(i),
             MenuCommand::FileTreeSortOrder(i) => plinth_config::FileTreeSortOrder::ALL
                 .get(i)
                 .map_or("", |&choice| {
@@ -1040,7 +1048,6 @@ pub enum MenuTarget {
     /// 设置的工作区页中的「向正文拖入文件」。
     ImageHosts,
     MarkdownDropFileAction,
-    WorkspaceStyle,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,
     /// 文件图标来源。
@@ -1126,6 +1133,7 @@ pub enum MenuTarget {
     Language(DocumentId),
     /// 右侧栏更多工具菜单。
     SidebarTools,
+    SidebarToolOptions(SidebarTool),
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
     /// 写作侧栏底部「新建」按钮弹出的菜单。

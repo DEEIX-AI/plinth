@@ -1,8 +1,41 @@
 //! 设置页分段控件的状态读取与切换分发。
 
 use super::*;
+use plinth_config::{SurfaceStyle, TabStyle};
+
+const TAB_STYLES: [Option<TabStyle>; 3] = [None, Some(TabStyle::Pill), Some(TabStyle::Joined)];
+
+fn surface_index(value: Option<SurfaceStyle>) -> usize {
+    SurfaceStyle::ALL
+        .iter()
+        .position(|&style| style == value.unwrap_or_default())
+        .unwrap_or(0)
+}
 
 impl App {
+    fn set_surface(
+        &mut self,
+        index: usize,
+        field: fn(&mut plinth_config::Config) -> &mut Option<SurfaceStyle>,
+    ) {
+        if let Some(&style) = SurfaceStyle::ALL.get(index) {
+            self.set_workspace_appearance((style != SurfaceStyle::Theme).then_some(style), field);
+        }
+    }
+
+    fn set_workspace_appearance<T: Copy>(
+        &mut self,
+        value: Option<T>,
+        field: fn(&mut plinth_config::Config) -> &mut Option<T>,
+    ) {
+        let previous = std::mem::replace(field(&mut self.config), value);
+        if !self.try_save_config() {
+            *field(&mut self.config) = previous;
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 返回分段控件 `setting` 当前选中段的下标（从 0 起）。
     pub(crate) fn segmented_index(&self, setting: Setting) -> usize {
         match setting {
@@ -38,25 +71,16 @@ impl App {
                 plinth_config::LayoutPreset::Document => 1,
                 plinth_config::LayoutPreset::Workbench => 2,
             },
+            Setting::SidebarSurface => surface_index(self.config.ui_sidebar_surface),
+            Setting::EditorSurface => surface_index(self.config.ui_editor_surface),
+            Setting::TabStyle => TAB_STYLES
+                .iter()
+                .position(|v| *v == self.config.ui_tab_style)
+                .unwrap_or(0),
             Setting::TabBarMode => match self.effective_tab_bar_mode() {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
-            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
-                let value = match setting {
-                    Setting::EditorSurface => self.config.ui_editor_surface,
-                    Setting::RightSidebarSurface => self.config.ui_right_sidebar_surface,
-                    _ => self.config.ui_sidebar_surface,
-                };
-                plinth_config::SurfaceStyle::ALL
-                    .iter()
-                    .position(|&s| s == value.unwrap_or_default())
-                    .unwrap_or(0)
-            }
-            Setting::TabStyle => plinth_config::TabStyle::ALL
-                .iter()
-                .position(|&s| s == self.effective_tab_style())
-                .unwrap_or(0),
             Setting::FileIcons => plinth_config::FileIcons::ALL
                 .iter()
                 .position(|&choice| choice == self.effective_file_icons())
@@ -261,29 +285,16 @@ impl App {
                     self.apply_layout_preset(preset);
                 }
             }
+            Setting::SidebarSurface => self.set_surface(index, |c| &mut c.ui_sidebar_surface),
+            Setting::EditorSurface => self.set_surface(index, |c| &mut c.ui_editor_surface),
+            Setting::TabStyle => {
+                if let Some(&style) = TAB_STYLES.get(index) {
+                    self.set_workspace_appearance(style, |c| &mut c.ui_tab_style);
+                }
+            }
             Setting::TabBarMode => {
                 if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
                     self.set_tab_bar_mode(choice);
-                }
-            }
-            Setting::EditorSurface | Setting::SidebarSurface | Setting::RightSidebarSurface => {
-                if let Some(&style) = plinth_config::SurfaceStyle::ALL.get(index) {
-                    let value = (style != plinth_config::SurfaceStyle::Theme).then_some(style);
-                    match setting {
-                        Setting::EditorSurface => self.config.ui_editor_surface = value,
-                        Setting::RightSidebarSurface => {
-                            self.config.ui_right_sidebar_surface = value
-                        }
-                        _ => self.config.ui_sidebar_surface = value,
-                    }
-                    self.save_config();
-                    self.relayout();
-                    self.request_redraw();
-                }
-            }
-            Setting::TabStyle => {
-                if let Some(&choice) = plinth_config::TabStyle::ALL.get(index) {
-                    self.set_tab_style(choice);
                 }
             }
             Setting::FileIcons => self.choose_file_icons(index),

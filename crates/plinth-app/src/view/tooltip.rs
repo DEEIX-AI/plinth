@@ -100,7 +100,10 @@ fn editor_and_chrome_tooltip<'a>(
             t!("workspace-tip-more").to_owned(),
         ),
         Hover::Sidebar(SidebarHover::PluginPanel(hit @ crate::app::hits::PanelHit::Tool(tool))) => {
-            (app.hits.panel.rows.rect_of(&hit)?, tool.title().to_owned())
+            (
+                app.hits.panel.rows.rect_of(&hit)?,
+                t!("sidebar-tools-tooltip", name = tool.title()),
+            )
         }
         Hover::Sidebar(SidebarHover::TreeTool(tool)) => {
             let button = app

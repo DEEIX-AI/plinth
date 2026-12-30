@@ -53,17 +53,7 @@ pub(in crate::view) fn draw_right_sidebar(
         return None;
     }
     if !app.panels.right_sidebar.peek {
-        let scroll = if let Some((side, radius)) = app.right_sidebar_card() {
-            crate::view::draw_sidebar_card_surface(
-                app,
-                frame,
-                s,
-                side,
-                radius,
-                app.config.ui_right_sidebar_surface,
-            );
-            draw_contents(app, frame, hits, false)
-        } else if sidebar_backdrop_translucent(app) {
+        let scroll = if workspace_glass(app) {
             frame.with_translucent(|frame| draw_contents(app, frame, hits, false))
         } else {
             draw_contents(app, frame, hits, false)
@@ -101,13 +91,12 @@ fn draw_contents(
 ) -> Option<f32> {
     let sidebar = app.layout.right_sidebar;
     let p = &app.palette;
-    let card = app.right_sidebar_card();
     let side_bg = workspace_sidebar_bg(app);
-    let translucent = sidebar_backdrop_translucent(app);
-    if card.is_none() && !floating && !translucent && app.layout.card.w <= 0.0 {
+    let translucent = workspace_glass(app) && !floating;
+    if !floating && !translucent && app.layout.card.w <= 0.0 {
         frame.rect(sidebar, side_bg);
     }
-    if card.is_none() && !floating && (app.layout.card.w <= 0.0 || app.layout.card_radius <= 0.25) {
+    if !floating && (app.layout.card.w <= 0.0 || app.layout.card_radius <= 0.25) {
         frame.rect(
             Rect::new(sidebar.x, sidebar.y, 1.0, sidebar.h),
             p.chrome_border(),
@@ -116,7 +105,8 @@ fn draw_contents(
     let top = if floating {
         sidebar.y + 8.
     } else {
-        TOP_BAR_END.max(app.layout.right_sidebar_button.bottom() + 4.)
+        (app.sidebar_heading_center() - tools::HEADING_HEIGHT * 0.5)
+            .max(app.layout.right_sidebar_button.bottom() + 4.)
     };
     // 展开动画沿用完整宽度，防止文字逐帧重新换行。停靠后让出正文所需的最小宽度。
     let width = if app.layout.right_splitter.w > 0. {
@@ -124,12 +114,7 @@ fn draw_contents(
     } else {
         sidebar.w
     };
-    let body = if let Some((area, _)) = card {
-        let y = top.max(area.y + 8.);
-        Rect::new(area.x, y, area.w, area.bottom() - y - 8.)
-    } else {
-        Rect::new(sidebar.x, top, width, sidebar.bottom() - top - 8.)
-    };
+    let body = Rect::new(sidebar.x, top, width, sidebar.bottom() - top - 8.);
     if body.w < 80. || body.h <= 40. {
         return None;
     }

@@ -1426,13 +1426,21 @@
         },
         "rightSidebarSurface": {
           "default": "theme",
-          "description": "Docked right sidebar surface. 固定右栏外观。",
+          "description": "Legacy setting, ignored. The right sidebar is flat. 旧版兼容项，右侧栏固定平铺。",
           "enum": [
             "theme",
             "flat",
             "card"
           ],
           "type": "string"
+        },
+        "rightSidebarTools": {
+          "default": [],
+          "description": "Visible right sidebar tools in order (outline, incoming, outgoing, tags, keys, properties, plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "scrollBounce": {
           "default": false,
@@ -1536,8 +1544,7 @@
           "type": "string"
         },
         "tabStyle": {
-          "default": "joined",
-          "description": "Tab appearance style: joined or pill. 多标签绘制样式：连体或胶囊。",
+          "description": "Tab shape. Omit to use the theme. 标签页样式，省略时跟随主题。",
           "enum": [
             "joined",
             "pill"

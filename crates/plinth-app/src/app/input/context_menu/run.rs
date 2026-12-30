@@ -188,11 +188,6 @@ impl App {
                     self.choose_file_icons(i);
                 }
             }
-            MenuTarget::WorkspaceStyle => {
-                if let MenuCommand::WorkspaceStyle(i) = command {
-                    self.set_workspace_style(i);
-                }
-            }
             MenuTarget::FileTreeSortOrder => {
                 if let MenuCommand::FileTreeSortOrder(i) = command
                     && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
@@ -736,6 +731,11 @@ impl App {
                 MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
                 _ => {}
             },
+            MenuTarget::SidebarToolOptions(tool) => {
+                if let MenuCommand::EditSidebar(edit) = command {
+                    self.edit_sidebar_tools(tool, edit);
+                }
+            }
             MenuTarget::SidebarTools => {
                 if let MenuCommand::SidebarTool(tool) = command {
                     self.activate_sidebar_tool(tool);

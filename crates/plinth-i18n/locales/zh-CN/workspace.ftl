@@ -665,6 +665,11 @@ workspace-tip-viewer-prev = 上一张
 workspace-tip-viewer-next = 下一张
 workspace-tip-viewer-fit = 适应窗口
 
+sidebar-tools-move-left = 向左移动
+sidebar-tools-move-right = 向右移动
+sidebar-tools-tooltip = { $name } · 右键调整工具栏
+sidebar-tools-visible = 显示的工具
+sidebar-tools-reset = 恢复默认工具栏
 sidebar-tools-incoming = 反向链接
 sidebar-tools-outgoing = 当前笔记的链接
 sidebar-tools-tags = 标签

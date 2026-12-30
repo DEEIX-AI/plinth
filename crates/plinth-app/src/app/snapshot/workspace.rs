@@ -3,6 +3,16 @@
 
 use super::*;
 
+impl App {
+    fn use_theme_tabs(&mut self, style: plinth_config::TabStyle) {
+        let theme = std::sync::Arc::make_mut(&mut self.theme.active);
+        theme.layout.tab_style = Some(match style {
+            plinth_config::TabStyle::Pill => plinth_theme::ThemeTabStyle::Pill,
+            plinth_config::TabStyle::Joined => plinth_theme::ThemeTabStyle::Joined,
+        });
+    }
+}
+
 pub(super) mod doc_chrome;
 mod external_changes;
 mod failure_recovery;

@@ -425,9 +425,6 @@ impl App {
                 self.extend_file_icon_theme_desktop(&mut entries);
                 entries
             }
-            MenuTarget::WorkspaceStyle => crate::app::settings::workspace_style::indices()
-                .map(|i| MenuEntry::Item(MenuCommand::WorkspaceStyle(i), true))
-                .collect(),
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
                 .collect(),
@@ -848,6 +845,7 @@ impl App {
                 },
                 self.panels.global.replace_open,
             ),
+            MenuTarget::SidebarToolOptions(tool) => self.sidebar_tool_menu(*tool),
             MenuTarget::SidebarTools => self
                 .sidebar_tools()
                 .iter()
@@ -954,7 +952,6 @@ impl App {
             }
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::FileIconThemes => Some(Setting::FileIconThemes),
-            MenuTarget::WorkspaceStyle => Some(Setting::WorkspaceStyle),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
@@ -1022,7 +1019,6 @@ impl App {
                 | MenuTarget::ImageHosts
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::FileIconThemes
-                | MenuTarget::WorkspaceStyle
                 | MenuTarget::FileTreeSortOrder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode

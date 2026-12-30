@@ -81,15 +81,17 @@ pub struct Config {
     pub ui_persistent_tabs: Option<bool>,
     /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
     pub ui_layout_preset: Option<LayoutPreset>,
-    /// 主区域的表面样式。
+    /// 右侧工具显示顺序，空列表使用内置顺序。
+    pub ui_right_sidebar_tools: Vec<String>,
+    /// 主区域外观。
     pub ui_editor_surface: Option<SurfaceStyle>,
-    /// 固定左栏的表面样式。保留原有 sidebarSurface 键。
+    /// 左侧栏外观。
     pub ui_sidebar_surface: Option<SurfaceStyle>,
-    /// 固定右栏的表面样式。临时浮层不读取此项。
+    /// 兼容旧配置的读写。固定右栏始终平铺。
     pub ui_right_sidebar_surface: Option<SurfaceStyle>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
-    /// 写作工作区的标签样式。书签与编辑区相连，胶囊彼此独立。
+    /// 标签页样式。未指定时使用主题样式。
     pub ui_tab_style: Option<TabStyle>,
     /// 界面图标风格：智能（常态线性、激活/状态填充）、纯线性或纯填充。
     pub ui_icon_style: Option<IconStyle>,

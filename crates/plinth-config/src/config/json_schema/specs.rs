@@ -354,7 +354,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "rightSidebarSurface",
                     Some(SurfaceStyle::Theme.name()),
                     enum_names(&SurfaceStyle::ALL, SurfaceStyle::name),
-                    "Docked right sidebar surface. 固定右栏外观。",
+                    "Legacy setting, ignored. The right sidebar is flat. 旧版兼容项，右侧栏固定平铺。",
+                ),
+                arr(
+                    "rightSidebarTools",
+                    "Visible right sidebar tools in order (outline, incoming, outgoing, tags, keys, properties, plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
                 ),
                 e(
                     "tabBarMode",
@@ -364,9 +368,9 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 e(
                     "tabStyle",
-                    Some(TabStyle::Joined.name()),
+                    None,
                     enum_names(&TabStyle::ALL, TabStyle::name),
-                    "Tab appearance style: joined or pill. 多标签绘制样式：连体或胶囊。",
+                    "Tab shape. Omit to use the theme. 标签页样式，省略时跟随主题。",
                 ),
                 e(
                     "iconStyle",

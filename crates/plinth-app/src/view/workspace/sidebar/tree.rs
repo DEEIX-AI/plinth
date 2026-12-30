@@ -945,7 +945,13 @@ fn draw_active_row(app: &App, frame: &mut Frame<'_>, row: Rect, clip: Rect) {
         crate::view::workspace_sidebar_bg(app),
         crate::view::sidebar_backdrop_translucent(app),
     );
-    let rect = row.inset(style.inset, 0.0);
+    // 通栏选中行在内嵌侧栏里沿用悬停行的留白，保留主题的直角和填色。
+    let inset = if style.inset == 0. && app.sidebar_card().is_some() {
+        TreeSelectionStyle::ROW_INSET
+    } else {
+        style.inset
+    };
+    let rect = row.inset(inset, 0.0);
     if let Some(shadow) = style.shadow {
         frame.within(clip, |frame| {
             let covered = frame.covered(rect, style.radius);

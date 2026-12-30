@@ -25,7 +25,7 @@ pub(crate) enum Tool {
 }
 
 impl Tool {
-    const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Outline,
         Self::Incoming,
         Self::Outgoing,
@@ -130,11 +130,6 @@ impl Tools {
 }
 
 impl App {
-    pub(crate) fn sidebar_tools(&self) -> &'static [Tool] {
-        let count = Tool::ALL.len() - usize::from(self.plugin_panels().is_empty());
-        &Tool::ALL[..count]
-    }
-
     pub(in crate::app) fn activate_sidebar_tool(&mut self, tool: Tool) {
         if !(self.right_sidebar_open() || self.panels.right_sidebar.peek)
             || self.settings.open
@@ -163,7 +158,8 @@ impl App {
         match self.active_right_panel() {
             Some(RightPanel::Plugin { .. }) => Tool::Plugins,
             Some(RightPanel::Tool(t)) => *t,
-            _ => Tool::Outline,
+            Some(RightPanel::Outline) => Tool::Outline,
+            None => self.configured_tools()[0],
         }
     }
 
@@ -226,7 +222,11 @@ impl App {
         }
         let tool = self.sidebar_tool();
         if self.active_right_panel().is_none() {
-            self.panels.right_sidebar.active = Some(RightPanel::Outline);
+            self.panels.right_sidebar.active = match tool {
+                Tool::Outline => Some(RightPanel::Outline),
+                Tool::Plugins => self.plugin_panels().first().map(RightPanel::from),
+                _ => Some(RightPanel::Tool(tool)),
+            };
         }
         if tool == Tool::Plugins {
             return;

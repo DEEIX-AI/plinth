@@ -134,7 +134,8 @@ impl App {
         {
             match self.target_at(x, y) {
                 Target::PluginPanel(hit) => {
-                    if button == MouseButton::Left {
+                    let context = self.context_button(button);
+                    if button == MouseButton::Left || context {
                         // The first click outside an inline rename belongs to that field.
                         // Submitting it can change the active document or open a dialog.
                         if !self.ime.field_preedit.is_empty() {
@@ -144,6 +145,17 @@ impl App {
                             self.dismiss_or_submit_name_input();
                         } else if self.terminal.rename.is_some() {
                             self.finish_terminal_rename(true);
+                        } else if context {
+                            if let crate::app::hits::PanelHit::Tool(tool) = hit
+                                && self.finish_property_picker()
+                            {
+                                self.open_context_menu(
+                                    crate::app::input::context_menu::MenuTarget::SidebarToolOptions(
+                                        tool,
+                                    ),
+                                    (x, y),
+                                );
+                            }
                         } else {
                             self.click_plugin_panel(hit);
                         }
@@ -284,6 +296,14 @@ impl App {
         self.dispatch_mouse_target(target, x, y, native_click_count);
     }
 
+    /// macOS 也用 Control 加单击打开上下文菜单。
+    fn context_button(&self, button: MouseButton) -> bool {
+        button == MouseButton::Right
+            || (cfg!(target_os = "macos")
+                && button == MouseButton::Left
+                && self.pointer.modifiers.control_key())
+    }
+
     fn dispatch_non_left_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
         let l = self.layout;
         if matches!(button, MouseButton::Back | MouseButton::Forward) {
@@ -374,11 +394,7 @@ impl App {
             return true;
         }
 
-        // 右键菜单。macOS 上 `⌃` 加单击也弹出这个菜单，这是系统约定。
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
-        if button == MouseButton::Right || control_click {
+        if self.context_button(button) {
             // 全屏查看的图上不提供右键菜单，被遮住的预览也不响应。
             if self
                 .preview
