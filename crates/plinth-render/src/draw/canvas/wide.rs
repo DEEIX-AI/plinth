@@ -1,7 +1,7 @@
 //! 画布上按整段像素混合的循环。
 //!
 //! 这些循环没有分支，可以被向量化。x86-64 的基线指令集没有 32 位向量乘法，向量化的收益有限，
-//! 因此同一份循环再按 AVX2 编译一份，运行时检测到 CPU 支持时使用；AArch64 的不透明字形另用 NEON。
+//! 因此同一份循环再按 AVX2 编译一份，运行时检测到 CPU 支持时使用；AArch64 上较宽的不透明字形另用 NEON。
 
 #![allow(
     unsafe_code,
@@ -97,7 +97,7 @@ wide! {
 
 /// 不透明字色按蒙版覆盖率混合。NEON 一次处理 8 个像素，四个通道分别在 16 位内计算。
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-pub(super) fn coverage_opaque(
+fn coverage_neon(
     dst: &mut [u32],
     mask: &[u8],
     (dst_stride, mask_stride): (usize, usize),
@@ -140,7 +140,6 @@ pub(super) fn coverage_opaque(
     }
 }
 
-#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 wide! {
     /// 把不透明颜色 `color` 按 8 位覆盖率蒙版 `mask` 叠到 `dst`（`dims = (cols, rows)`）。
     ///
@@ -153,6 +152,12 @@ wide! {
         dims: (usize, usize),
         color: u32,
     ) {
+        // 窄字形（如 1× 的正文）上，分离通道与处理行尾的开销会抵消并行收益。
+        // 每行至少有三个完整的八像素块时才切换。
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if dims.0 >= 24 {
+            return coverage_neon(dst, mask, strides, dims, color);
+        }
         let (dst_stride, mask_stride) = strides;
         let (cols, rows) = dims;
         let src_rb = color & 0x00ff_00ff;
