@@ -1181,6 +1181,7 @@ impl Variant {
                 .chrome
                 .as_ref()
                 .is_some_and(|c| c.contains_key("sidebar_bg")),
+            settings_sidebar: Default::default(),
             tree_selected_bg: None,
             tree_selected_text: None,
             card_border: None,
@@ -1195,6 +1196,10 @@ impl Variant {
             style,
         };
         let derived_border = variant.palette.border;
+        if let Some(styles) = variant.declared_styles.as_deref() {
+            variant.settings_sidebar = styles
+                .resolve_settings_sidebar(|value, field| resolve(value, field, derived_border))?;
+        }
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
             let color = resolve(value, &field, derived_border)?;
