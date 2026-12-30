@@ -38,6 +38,18 @@ pub fn writing(
     color: Color,
     clip: Rect,
 ) {
+    writing_sized(frame, center, glyph, 14.0, color, clip);
+}
+
+/// 在指定的逻辑像素尺寸内绘制写作图标。
+pub(crate) fn writing_sized(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    glyph: WritingGlyph,
+    size: f32,
+    color: Color,
+    clip: Rect,
+) {
     let icon = match glyph {
         WritingGlyph::Bold => UiIcon::Bold,
         WritingGlyph::Italic => UiIcon::Italic,
@@ -63,7 +75,7 @@ pub fn writing(
         WritingGlyph::AttachFile => UiIcon::Paperclip,
         WritingGlyph::Date => UiIcon::Calendar,
     };
-    ui(frame, icon, center, 14.0, color, clip);
+    ui(frame, icon, center, size, color, clip);
 }
 
 /// 前进 / 后退导航箭头（`forward == false` 为 `←`，`true` 为 `→`）。

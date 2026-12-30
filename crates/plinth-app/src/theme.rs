@@ -30,8 +30,24 @@ use crate::icons::FileGlyph;
 #[derive(Clone)]
 pub struct Palette(Arc<ResolvedPalette>);
 
+/// 选区工具栏在设置预览与正文中共用同一套尺寸和颜色。
+pub(crate) struct SelectionToolbarStyle {
+    pub background: Option<Color>,
+    pub border: Option<Color>,
+    pub icon: Color,
+    pub hover: Color,
+    pub active: Color,
+    pub radius: f32,
+    pub padding: f32,
+    pub gap: f32,
+    pub button: f32,
+    pub icon_size: f32,
+    pub shadow: bool,
+}
+
 /// 依赖当前主题、用户强调色和承载表面的配色缓存。
 pub struct ResolvedPalette {
+    pub(crate) selection_toolbar: SelectionToolbarStyle,
     pub(crate) base: plinth_theme::Palette,
     pub(crate) syntax_overrides: plinth_theme::SyntaxOverrides,
     pub(crate) checkbox_style: plinth_theme::CheckboxStyle,
@@ -141,7 +157,29 @@ impl Palette {
             .has_chrome_override("control_border")
             .then_some(base.control_border);
         let tab_divider_explicit = variant.has_chrome_override("tab_divider");
+        let button = layout
+            .selection_toolbar_button_size
+            .map_or(BUTTON, f32::from);
+        let icon = variant.selection_toolbar_icon.unwrap_or(base.text_muted);
         Self(Arc::new(ResolvedPalette {
+            selection_toolbar: SelectionToolbarStyle {
+                background: variant.selection_toolbar_bg,
+                border: variant.selection_toolbar_border,
+                icon,
+                hover: variant.selection_toolbar_icon_hover.unwrap_or(icon),
+                active: variant.selection_toolbar_icon_active.unwrap_or(base.accent),
+                radius: layout
+                    .selection_toolbar_radius
+                    .map_or(RADIUS_POPUP, f32::from),
+                padding: layout.selection_toolbar_padding.map_or(4.0, f32::from),
+                gap: layout.selection_toolbar_gap.map_or(4.0, f32::from),
+                button,
+                icon_size: layout
+                    .selection_toolbar_icon_size
+                    .map_or(14.0, f32::from)
+                    .min(button),
+                shadow: layout.selection_toolbar_shadow.unwrap_or(true),
+            },
             sidebar: variant.workspace_colors(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
@@ -257,17 +295,6 @@ impl Palette {
 
     pub(crate) fn controls(&self) -> &plinth_theme::ControlColors {
         &self.ui.controls
-    }
-
-    /// 正文悬停按钮与编辑、预览工具栏共用的底色。
-    pub(crate) fn toolbar_bg(&self, hovered: bool) -> Color {
-        // 悬停只加深底色。深色主题的正文是浅色，混入的比例相应减小。
-        let tint = match (self.dark, hovered) {
-            (true, true) => 0.05,
-            (false, false) => 0.055,
-            _ => 0.10,
-        };
-        self.text.mix(self.editor_bg, tint)
     }
 
     /// 只需要绘制背景的装饰层也复用可见性校正后的悬停色。

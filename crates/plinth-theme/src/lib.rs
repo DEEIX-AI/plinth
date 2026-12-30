@@ -469,6 +469,17 @@ const fn shade(mark: Rgba, card: Rgba, dark: bool) -> DiffShade {
 }
 
 impl Palette {
+    /// 正文悬停按钮与编辑、预览工具栏共用的底色。
+    pub fn toolbar_bg(&self, hovered: bool) -> Rgba {
+        // 悬停只加深底色。深色主题的正文是浅色，混入的比例相应减小。
+        let tint = match (self.dark, hovered) {
+            (true, true) => 0.05,
+            (false, false) => 0.055,
+            _ => 0.10,
+        };
+        self.text.mix(self.editor_bg, tint)
+    }
+
     /// 按基本颜色 `t` 算出整套配色。
     ///
     /// 深色主题在卡片上叠白、浅色主题叠黑，得到悬停、选中、边线、当前行这些层次；两边的浓度

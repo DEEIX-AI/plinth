@@ -255,6 +255,18 @@ pub struct ThemeLayout {
     pub popup_radius: Option<u8>,
     /// 文本选区圆角（`0..=10`）。
     pub selection_radius: Option<u8>,
+    /// 选区工具栏圆角。
+    pub selection_toolbar_radius: Option<u8>,
+    /// 选区工具栏内边距。
+    pub selection_toolbar_padding: Option<u8>,
+    /// 选区工具栏按钮间距。
+    pub selection_toolbar_gap: Option<u8>,
+    /// 选区工具栏按钮边长。
+    pub selection_toolbar_button_size: Option<u8>,
+    /// 选区工具栏图标尺寸。
+    pub selection_toolbar_icon_size: Option<u8>,
+    /// 选区工具栏是否显示浅阴影。
+    pub selection_toolbar_shadow: Option<bool>,
     /// 界面控件与文件树密度预设。
     pub density: Option<ChromeDensity>,
     /// 底部状态栏高度（`20..=40`）。
@@ -458,6 +470,11 @@ impl Theme {
                     || v.backdrop_image.is_some()
                     || v.tree_selected_bg.is_some()
                     || v.tree_selected_text.is_some()
+                    || v.selection_toolbar_bg.is_some()
+                    || v.selection_toolbar_border.is_some()
+                    || v.selection_toolbar_icon.is_some()
+                    || v.selection_toolbar_icon_hover.is_some()
+                    || v.selection_toolbar_icon_active.is_some()
                     || v.card_border.is_some()
                     || v.bevel_light.is_some()
                     || v.bevel_dark.is_some()

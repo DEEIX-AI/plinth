@@ -540,6 +540,26 @@ const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "编辑纸面点阵、网格、扫描线或纸纹的基础色",
     ),
     (
+        "选区工具栏背景 · selection_toolbar_bg",
+        "Markdown 选中文字时显示的格式工具栏",
+    ),
+    (
+        "选区工具栏边框 · selection_toolbar_border",
+        "Markdown 选中文字时显示的格式工具栏",
+    ),
+    (
+        "选区工具栏图标 · selection_toolbar_icon",
+        "Markdown 选中文字时显示的格式工具栏",
+    ),
+    (
+        "选区工具栏悬停图标 · selection_toolbar_icon_hover",
+        "Markdown 选中文字时显示的格式工具栏",
+    ),
+    (
+        "选区工具栏选中图标 · selection_toolbar_icon_active",
+        "Markdown 选中文字时显示的格式工具栏",
+    ),
+    (
         "当前文件底色 · tree_selected_bg",
         "文件树中当前文档所在行的背景",
     ),
@@ -701,6 +721,26 @@ const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
     (
         "Surface Pattern · surface_pattern_color",
         "Tint color for paper dots, grid, grain, or scanlines",
+    ),
+    (
+        "Selection toolbar background · selection_toolbar_bg",
+        "Markdown selection toolbar",
+    ),
+    (
+        "Selection toolbar border · selection_toolbar_border",
+        "Markdown selection toolbar",
+    ),
+    (
+        "Selection toolbar icon · selection_toolbar_icon",
+        "Markdown selection toolbar",
+    ),
+    (
+        "Selection toolbar hovered icon · selection_toolbar_icon_hover",
+        "Markdown selection toolbar",
+    ),
+    (
+        "Selection toolbar active icon · selection_toolbar_icon_active",
+        "Markdown selection toolbar",
     ),
     (
         "Current file fill · tree_selected_bg",

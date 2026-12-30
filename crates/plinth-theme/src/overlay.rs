@@ -205,6 +205,12 @@ fn merge_layout(target: &mut crate::ThemeLayout, overlay: &crate::ThemeLayout) {
     override_opt!(tab_radius);
     override_opt!(popup_radius);
     override_opt!(selection_radius);
+    override_opt!(selection_toolbar_radius);
+    override_opt!(selection_toolbar_padding);
+    override_opt!(selection_toolbar_gap);
+    override_opt!(selection_toolbar_button_size);
+    override_opt!(selection_toolbar_icon_size);
+    override_opt!(selection_toolbar_shadow);
     override_opt!(density);
     override_opt!(status_height);
     override_opt!(card_shadow);
@@ -303,6 +309,11 @@ pub(crate) fn build_style_overlay(raw: RawStyleOverlay) -> Result<StyleOverlay, 
             use_sidebar_bg: false,
             tree_selected_bg: None,
             tree_selected_text: None,
+            selection_toolbar_bg: None,
+            selection_toolbar_border: None,
+            selection_toolbar_icon: None,
+            selection_toolbar_icon_hover: None,
+            selection_toolbar_icon_active: None,
             card_border: None,
             bevel_light: None,
             bevel_dark: None,
