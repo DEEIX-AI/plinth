@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use pulldown_cmark::{Event, Tag, html};
 
 use super::{
-    MAX_INLINE_ASSET_BYTES, escape_html_attr, resolve_local_asset, sanitize_css_color,
-    sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url, sanitize_link_url,
-    split_front_matter,
+    MAX_INLINE_ASSET_BYTES, escape_html_attr, escape_html_text, resolve_local_asset,
+    sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size, sanitize_image_url,
+    sanitize_link_url, split_front_matter,
 };
 
 /// 标题装饰线样式。
@@ -461,6 +461,8 @@ pub struct HtmlExportOptions<'a> {
     /// 为 `true` 时将本地图片转为 Base64 `data:` URI 内联进单个 HTML 文件；为 `false` 时
     /// 收集到 `assets` 并改写为相对路径。
     pub inline_assets: bool,
+    /// Include a fixed left table-of-contents sidebar and heading anchors when the document has headings.
+    pub include_outline: bool,
     /// Render ordinary single newlines as visible `<br>` line breaks.
     pub preserve_line_breaks: bool,
     /// Markdown syntax parsing options.
@@ -604,10 +606,21 @@ fn render_with_diagrams(
     });
 
     let mut body_html = String::new();
-    html::push_html(
-        &mut body_html,
-        super::reading::present(events, parse_options, diagram),
-    );
+    let headings = if options.include_outline {
+        let mut collected: Vec<Event<'_>> = events.collect();
+        let headings = super::reading::contents::assign_headings(&mut collected);
+        html::push_html(
+            &mut body_html,
+            super::reading::present(collected.into_iter(), parse_options, diagram),
+        );
+        headings
+    } else {
+        html::push_html(
+            &mut body_html,
+            super::reading::present(events, parse_options, diagram),
+        );
+        Vec::new()
+    };
 
     let theme = &options.theme;
     let page_size = sanitize_css_page_size(theme.page_size_css);
@@ -737,9 +750,128 @@ th, td {{
 th {{ background: var(--code-bg); font-weight: 600; }}
 hr {{ border: none; border-top: 1px solid var(--border); margin: 1.8em 0; }}
 img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }}{custom_css}
+h1[id], h2[id], h3[id], h4[id], h5[id], h6[id] {{ scroll-margin-top: 24px; }}
+.page-layout {{
+  display: grid;
+  grid-template-columns: 240px minmax(0, {content_width:.0}px);
+  gap: 40px;
+  justify-content: center;
+  align-items: start;
+}}
+.page-layout > main {{
+  margin: 0;
+  max-width: none;
+  min-width: 0;
+}}
+.toc {{
+  position: sticky;
+  top: 32px;
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
+  padding-inline-end: 16px;
+  border-inline-end: 1px solid var(--border);
+  font-size: 0.875em;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}}
+.toc-toggle {{ display: none; }}
+.toc-title {{
+  display: block;
+  margin: 0 0 0.6em;
+  font-weight: 600;
+  color: var(--fg);
+  pointer-events: none;
+}}
+.toc ul {{
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}}
+.toc ul ul {{ padding-inline-start: 1em; }}
+.toc li {{
+  margin: 0;
+  line-height: 1.4;
+}}
+.toc a {{
+  display: block;
+  padding: 0.25em 0.5em;
+  border-radius: 5px;
+  color: var(--muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}}
+.toc li.toc-h1 > a {{
+  color: var(--fg);
+  font-weight: 600;
+}}
+.toc a:hover, .toc a:focus-visible {{
+  color: var(--accent);
+  background: var(--code-bg);
+  text-decoration: none;
+}}
+@media (max-width: 900px) {{
+  body.has-toc {{ padding: 24px 16px 48px; }}
+  .page-layout {{
+    display: block;
+    max-width: {content_width:.0}px;
+    margin: 0 auto;
+  }}
+  .toc {{
+    position: static;
+    max-height: none;
+    overflow: visible;
+    margin-bottom: 24px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--code-bg);
+  }}
+  .toc-toggle {{
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }}
+  .toc-title {{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 14px;
+    pointer-events: auto;
+    cursor: default;
+    user-select: none;
+  }}
+  .toc-title::before {{
+    content: "▸";
+    display: inline-block;
+    font-size: 0.85em;
+    color: var(--muted);
+    transition: transform 0.15s ease;
+  }}
+  .toc-toggle:checked + .toc-title::before {{ transform: rotate(90deg); }}
+  .toc-toggle:focus-visible + .toc-title {{
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: 8px;
+  }}
+  .toc-list {{
+    display: none;
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 8px 10px 12px;
+    border-top: 1px solid var(--border);
+  }}
+  .toc-toggle:checked ~ .toc-list {{ display: block; }}
+}}
 @media print {{
-  body {{ padding: 0; background: #ffffff; }}
-  main {{ max-width: none; }}
+  body, body.has-toc {{ padding: 0; background: #ffffff; }}
+  .page-layout {{ display: block; max-width: none; }}
+  .toc {{ display: none !important; }}
+  main, .page-layout > main {{ max-width: none; }}
 }}"#,
     );
 
@@ -749,12 +881,30 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
         "rtl" => "rtl",
         _ => "auto",
     };
-    let mut html = String::with_capacity(css.len() + body_html.len() + 256);
+    let toc_html = if options.include_outline && !headings.is_empty() {
+        let label = plinth_i18n::trusted!("menu-toc");
+        let list = super::reading::contents::render_toc_list(&headings);
+        Some((escape_html_text(label), escape_html_attr(label), list))
+    } else {
+        None
+    };
+    let mut html = String::with_capacity(css.len() + body_html.len() + 512);
     let _ = write!(
         html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main dir=\"{dir}\">\n{body_html}\n</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n",
         escape_html_attr(title)
     );
+    if let Some((label_text, label_attr, list)) = toc_html {
+        let _ = write!(
+            html,
+            "<body class=\"has-toc\">\n<div class=\"page-layout\">\n<nav class=\"toc\" dir=\"{dir}\" aria-label=\"{label_attr}\">\n<input type=\"checkbox\" id=\"plinth-toc-toggle\" class=\"toc-toggle\">\n<label for=\"plinth-toc-toggle\" class=\"toc-title\">{label_text}</label>\n<div class=\"toc-list\">\n{list}</div>\n</nav>\n<main dir=\"{dir}\">\n{body_html}\n</main>\n</div>\n</body>\n</html>\n"
+        );
+    } else {
+        let _ = write!(
+            html,
+            "<body>\n<main dir=\"{dir}\">\n{body_html}\n</main>\n</body>\n</html>\n"
+        );
+    }
 
     HtmlExportOutput {
         blocked_metadata,

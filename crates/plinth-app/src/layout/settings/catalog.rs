@@ -227,6 +227,8 @@ pub enum Setting {
     ExportPdfPageSize,
     /// 导出 HTML 时内联样式与图片。
     ExportHtmlInlineAssets,
+    /// 导出 HTML 时在左侧生成标题目录。
+    ExportHtmlOutline,
     /// 导出标准 Markdown 时对 YAML Front Matter 的处理。
     ExportMarkdownFrontMatter,
     /// 外观（自动、浅色、深色）。
@@ -566,6 +568,8 @@ pub enum Setting {
     ExportSubpageImageScale,
     /// 导入与导出二级页：预设 HTML 内联资源。
     ExportSubpageHtmlInlineAssets,
+    /// 导入与导出二级页：预设 HTML 侧边目录。
+    ExportSubpageHtmlOutline,
     /// 导入与导出二级页：预设 Markdown Front Matter 策略。
     ExportSubpageMarkdownFrontMatter,
     /// 导入与导出二级页：预设 Markdown 双链转相对链接。
@@ -882,6 +886,9 @@ impl Setting {
                 "export preset",
             ],
             Self::ExportPdfPageSize => &["a4", "letter", "纸张", "pdf"],
+            Self::ExportPdfOutline | Self::ExportHtmlOutline => {
+                &["目录", "大纲", "toc", "table of contents", "outline"]
+            }
             Self::ExportPdfHeaderFooter => &["页码", "页眉", "页脚", "header", "footer"],
             Self::ExportImageScale => &["长图", "png", "导出图片", "image scale"],
             Self::TemplateSettings => &["模板", "日期格式", "时间格式", "templates"],

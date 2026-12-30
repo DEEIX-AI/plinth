@@ -83,6 +83,7 @@ impl Setting {
             Setting::ExportPreset => t!("settings-export-preset"),
             Setting::ExportPdfPageSize => t!("settings-export-pdf-page-size"),
             Setting::ExportHtmlInlineAssets => t!("settings-export-html-inline-assets"),
+            Setting::ExportHtmlOutline => t!("settings-export-html-outline"),
             Setting::ExportMarkdownFrontMatter => t!("settings-export-markdown-front-matter"),
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
@@ -272,6 +273,7 @@ impl Setting {
             Setting::ExportSubpagePdfHeaderFooter => t!("settings-export-pdf-header-footer"),
             Setting::ExportSubpageImageScale => t!("settings-export-image-scale"),
             Setting::ExportSubpageHtmlInlineAssets => t!("settings-export-html-inline-assets"),
+            Setting::ExportSubpageHtmlOutline => t!("settings-export-html-outline"),
             Setting::ExportSubpageMarkdownFrontMatter => {
                 t!("settings-export-markdown-front-matter")
             }
@@ -328,6 +330,7 @@ impl Setting {
             Setting::ExportPreset => Some(t!("settings-export-preset-desc")),
             Setting::ExportPdfPageSize => Some(t!("settings-export-pdf-page-size-desc")),
             Setting::ExportHtmlInlineAssets => Some(t!("settings-export-html-inline-assets-desc")),
+            Setting::ExportHtmlOutline => Some(t!("settings-export-html-outline-desc")),
             Setting::ExportMarkdownFrontMatter => {
                 Some(t!("settings-export-markdown-front-matter-desc"))
             }
@@ -733,12 +736,14 @@ impl Setting {
             | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets
+            | Setting::ExportHtmlOutline
             | Setting::ExportPdfOutline
             | Setting::ExportPdfHeaderFooter
             | Setting::ExportMarkdownWikilinks
             | Setting::ExportSubpagePdfOutline
             | Setting::ExportSubpagePdfHeaderFooter
             | Setting::ExportSubpageHtmlInlineAssets
+            | Setting::ExportSubpageHtmlOutline
             | Setting::ExportSubpageMarkdownWikilinks
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,

@@ -83,6 +83,7 @@ impl App {
             preset.image_scale,
         ));
         self.config.export_html_inline_assets = Some(preset.html_inline_assets);
+        self.config.export_html_include_outline = Some(preset.html_include_outline);
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
         self.config.export_markdown_wikilinks_to_relative =
             Some(preset.markdown_wikilinks_to_relative);

@@ -317,6 +317,7 @@ impl SettingsPage {
                 t!("settings-section-export-html-md"),
                 vec![
                     Setting::ExportHtmlInlineAssets,
+                    Setting::ExportHtmlOutline,
                     Setting::ExportMarkdownFrontMatter,
                     Setting::ExportMarkdownWikilinks,
                 ],
@@ -779,6 +780,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 t!("settings-section-export-html-md"),
                 vec![
                     Setting::ExportSubpageHtmlInlineAssets,
+                    Setting::ExportSubpageHtmlOutline,
                     Setting::ExportSubpageMarkdownFrontMatter,
                     Setting::ExportSubpageMarkdownWikilinks,
                 ],

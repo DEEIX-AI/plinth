@@ -117,10 +117,28 @@ fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
                     "tok-kw",
                     "<mark>Visible</mark>",
                     "class=\"diagram\"",
+                    "class=\"toc\"",
+                    "href=\"#static-reading\"",
+                    "href=\"#results\"",
                 ] {
                     assert!(html.contains(needle), "missing {needle}");
                 }
                 assert!(!html.contains("draft-only") && !html.contains("unread.png"));
+
+                let no_toc_out = dir.join("out-no-toc.html");
+                app.config.export_html_include_outline = Some(false);
+                let no_toc_snapshot = app.export_snapshot(
+                    ExportFormat::Html,
+                    source.clone(),
+                    Some(note.clone()),
+                    "thread".into(),
+                    no_toc_out.clone(),
+                );
+                let no_toc = run_export_job(no_toc_snapshot);
+                assert!(no_toc.result.is_ok(), "{:?}", no_toc.result);
+                let no_toc_html = std::fs::read_to_string(no_toc_out).unwrap();
+                assert!(!no_toc_html.contains("class=\"toc\""));
+                app.config.export_html_include_outline = None;
             }
             ExportFormat::Pdf => {
                 let outline = plinth_preview::pdf::read_outline(&out);

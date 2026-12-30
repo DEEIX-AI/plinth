@@ -26,6 +26,8 @@ pub struct ExportPreset {
     pub pdf_header_footer: bool,
     /// 导出 HTML 时是否将样式与本地图片内联。
     pub html_inline_assets: bool,
+    /// 导出 HTML 时是否在左侧生成可跳转的标题目录。
+    pub html_include_outline: bool,
     /// 导出长图时的像素缩放倍率（1.0–3.0）。
     pub image_scale: f32,
     /// 导出标准 Markdown 时对 YAML Front Matter 的处理方式。
@@ -62,6 +64,7 @@ impl ExportPresets {
                     pdf_include_outline: true,
                     pdf_header_footer: true,
                     html_inline_assets: true,
+                    html_include_outline: true,
                     image_scale: 2.0,
                     markdown_front_matter: FrontMatterExport::Keep,
                     markdown_wikilinks_to_relative: true,
@@ -73,6 +76,7 @@ impl ExportPresets {
                     pdf_include_outline: true,
                     pdf_header_footer: false,
                     html_inline_assets: true,
+                    html_include_outline: true,
                     image_scale: 2.0,
                     markdown_front_matter: FrontMatterExport::Strip,
                     markdown_wikilinks_to_relative: true,
@@ -84,6 +88,7 @@ impl ExportPresets {
                     pdf_include_outline: true,
                     pdf_header_footer: true,
                     html_inline_assets: true,
+                    html_include_outline: true,
                     image_scale: 2.0,
                     markdown_front_matter: FrontMatterExport::Strip,
                     markdown_wikilinks_to_relative: true,
@@ -247,6 +252,10 @@ fn parse_preset(value: &Json) -> Option<ExportPreset> {
         .get("htmlInlineAssets")
         .and_then(Json::as_bool)
         .unwrap_or(true);
+    let html_include_outline = obj
+        .get("htmlIncludeOutline")
+        .and_then(Json::as_bool)
+        .unwrap_or(true);
     let image_scale = obj
         .get("imageScale")
         .and_then(Json::as_number)
@@ -266,6 +275,7 @@ fn parse_preset(value: &Json) -> Option<ExportPreset> {
         pdf_include_outline,
         pdf_header_footer,
         html_inline_assets,
+        html_include_outline,
         image_scale,
         markdown_front_matter,
         markdown_wikilinks_to_relative,
@@ -283,6 +293,10 @@ fn preset_to_json(preset: &ExportPreset) -> Json {
         ("pdfIncludeOutline", Json::Bool(preset.pdf_include_outline)),
         ("pdfHeaderFooter", Json::Bool(preset.pdf_header_footer)),
         ("htmlInlineAssets", Json::Bool(preset.html_inline_assets)),
+        (
+            "htmlIncludeOutline",
+            Json::Bool(preset.html_include_outline),
+        ),
         ("imageScale", Json::Number(f64::from(preset.image_scale))),
         (
             "markdownFrontMatter",
@@ -318,6 +332,7 @@ mod tests {
             pdf_include_outline: false,
             pdf_header_footer: false,
             html_inline_assets: false,
+            html_include_outline: false,
             image_scale: 5.0,
             markdown_front_matter: FrontMatterExport::Strip,
             markdown_wikilinks_to_relative: true,
@@ -334,6 +349,11 @@ mod tests {
         assert_eq!(restored.active_id, "share");
         assert_eq!(restored.presets.len(), 4);
         assert_eq!(restored.presets[3].pdf_page_size, PdfPageSize::Letter);
+        assert!(!restored.presets[3].html_include_outline);
+
+        let legacy =
+            ExportPresets::parse(r#"{"activeId":"old","presets":[{"id":"old","name":"Old"}]}"#);
+        assert!(legacy.active().html_include_outline);
 
         assert!(presets.remove("share"));
         assert_eq!(presets.active_id, "default");

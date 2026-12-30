@@ -198,6 +198,11 @@ impl App {
         self.mutate_selected_export_preset(|preset| preset.html_inline_assets = on);
     }
 
+    /// 更新当前编辑预设的 HTML 侧边目录开关。
+    pub(crate) fn set_export_subpage_html_outline(&mut self, on: bool) {
+        self.mutate_selected_export_preset(|preset| preset.html_include_outline = on);
+    }
+
     /// 更新当前编辑预设的 Markdown Front Matter 处理策略。
     pub(crate) fn set_export_subpage_markdown_front_matter(&mut self, mode: FrontMatterExport) {
         self.mutate_selected_export_preset(|preset| preset.markdown_front_matter = mode);
@@ -229,6 +234,7 @@ impl App {
         self.config.export_pdf_header_footer = Some(preset.pdf_header_footer);
         self.config.export_image_scale = Some(ExportImageScale::from_f32(preset.image_scale));
         self.config.export_html_inline_assets = Some(preset.html_inline_assets);
+        self.config.export_html_include_outline = Some(preset.html_include_outline);
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
         self.config.export_markdown_wikilinks_to_relative =
             Some(preset.markdown_wikilinks_to_relative);

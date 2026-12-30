@@ -1,6 +1,6 @@
 //! Presentation shared by standalone HTML and Finder. Run after the caller's
 //! resource and raw HTML policy. Never interpret text from a document as markup.
-mod contents;
+pub(super) mod contents;
 mod mathml;
 
 use super::{escape_html_attr, escape_html_text};
