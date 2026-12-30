@@ -1282,7 +1282,19 @@ impl Cx<'_, '_> {
                 self.style,
             );
             if let Some(prev) = below {
-                top += prev.max(before);
+                let gap = if has_rows && env.in_list {
+                    block.list_gap_anchor().and_then(|at| {
+                        // 空段已经含有前后正文段距。标题与子列表各自只补超出正文的部分。
+                        let body = self.base * self.paragraph_gap;
+                        let above = (prev - body).max(0.);
+                        let below = (before - body).max(0.);
+                        out.list_gap(at, x, top + above)
+                            .map(|height| above + height + below)
+                    })
+                } else {
+                    None
+                };
+                top += gap.unwrap_or_else(|| prev.max(before));
             }
             let laid = match (mode, block) {
                 (
@@ -1861,7 +1873,11 @@ impl Cx<'_, '_> {
         let mut first_marker_baseline = None;
         for (i, item) in items.iter().enumerate() {
             if i > 0 {
-                top += out.item_gap(item, top).unwrap_or(base * list_gap);
+                top += item
+                    .meta
+                    .as_ref()
+                    .and_then(|m| out.list_gap(m.range.start, 0., top))
+                    .unwrap_or(base * list_gap);
             }
             let item_top = top;
             let item_start = out.items.len() as u32;

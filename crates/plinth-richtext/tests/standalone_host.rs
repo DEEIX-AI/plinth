@@ -1105,6 +1105,29 @@ fn assert_laid_equivalent(patched: &Laid, fresh: &Laid, byte_len: usize) {
 }
 
 #[test]
+fn typing_in_a_list_paragraph_without_active_rows_stays_incremental() {
+    let doc = "- Parent\n  - Child\n\n    ## Heading\n\n    Body\n\nTail";
+    let at = doc.find("Body").unwrap();
+    let mut host = Harness::new(doc);
+    host.selection = Selection::point(at);
+    let old = host.render("", None);
+    host.apply(Transaction::new(
+        vec![Change {
+            start: at,
+            removed: String::new(),
+            inserted: "x".to_owned(),
+        }],
+        Selection::point(at),
+        Selection::point(at + 1),
+        EditKind::Typing,
+    ));
+    let patched = host.render("", Some(old));
+    host.memo = Memo::default();
+    let fresh = host.render("", None);
+    assert_laid_equivalent(&patched, &fresh, host.rope.len_bytes());
+}
+
+#[test]
 fn patch_edited_supports_front_matter_panel_and_hidden_mode() {
     let doc = "---\ntitle: Demo\n---\n\n# Heading\n\nAlpha beta gamma.\n\nTail.\n";
     for hide in [false, true] {

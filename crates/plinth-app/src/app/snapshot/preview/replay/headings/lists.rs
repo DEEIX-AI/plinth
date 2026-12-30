@@ -655,3 +655,88 @@ fn entering_a_list_continuation_has_the_same_stops_after_filling_and_reopening()
         }
     }
 }
+
+#[test]
+fn leaving_a_new_paragraph_inside_a_list_keeps_it_reachable() {
+    let up = Key(NamedKey::ArrowUp);
+    let down = Key(NamedKey::ArrowDown);
+    let end = Key(NamedKey::End);
+    for (before, indent, following) in [
+        ("- 父\n  - 子\n\n    ## 甲", "    ", "\n\n    乙"),
+        ("- 父\n    - 子\n\n      ## 甲", "      ", "\n\n      乙"),
+        ("1. 父\n   1. 子\n\n      ## 甲", "      ", "\n\n      乙"),
+        ("- 子\n\n  甲", "  ", "\n\n  ### 乙"),
+        ("- 子\n\n  ## 甲", "  ", "\n  - 乙"),
+        (
+            "> 1. 父\n>    - 子\n>\n>      甲",
+            ">      ",
+            "\n>\n>      乙",
+        ),
+    ] {
+        for eol in ENDINGS {
+            let gap = format!("{eol}{}{eol}{indent}", indent.trim_end());
+            let head = before.replace('\n', eol);
+            let tail = following.replace('\n', eol);
+            let source = format!("{head}{tail}");
+            let actions = [ENTER, up, end, ENTER, up, down, down, Type("x"), Undo, Redo];
+            let replay = compare("重访项内空段", &source, "甲", &actions);
+            replay.expect_at(5, &format!("{head}{gap}|{gap}{tail}"), "第一空段");
+            let second = format!("{head}{gap}{gap}|{tail}");
+            replay.expect_at(6, &second, "第二空段");
+            replay.expect_at(8, &second, "撤销填字");
+            replay.expect_final(&format!("{head}{gap}{gap}x|{tail}"), "填字后重做");
+
+            // 各种时序可能一起折叠空段。另查正文位置，以及返回空段后实际交给输入法的光标。
+            let (mut app, _dir) = item(&source, "甲");
+            let distance = |app: &App| list_geometry::list_distance(app, '甲', '乙');
+            let start = distance(&app);
+            steps(&mut app, &[ENTER]);
+            let after = distance(&app);
+            let origin = list_caret(&mut app);
+            assert!(after > start, "{source:?}");
+            steps(&mut app, &[up]);
+            let away = distance(&app);
+            assert!((away - after).abs() < 0.5, "{source:?} {after} -> {away}");
+            steps(&mut app, &[down]);
+            let returned = list_caret(&mut app);
+            assert!(
+                (returned.0 - origin.0).abs() < 0.5 && (returned.1 - origin.1).abs() < 0.5,
+                "{source:?} {origin:?} -> {returned:?}"
+            );
+            steps(&mut app, &[Type("x")]);
+            let written = list_caret(&mut app);
+            assert!(
+                (written.1 - returned.1).abs() < 0.5,
+                "{source:?} {returned:?} -> {written:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_list_paragraph_can_have_a_blank_before_and_a_hard_break_after() {
+    for eol in ENDINGS {
+        let source = "- 父\n  - 子\n\n    ## 甲\n\n    乙".replace('\n', eol);
+        let up = Key(NamedKey::ArrowUp);
+        let result = compare(
+            "项内段前空段与段末续行",
+            &source,
+            "甲",
+            &[
+                ENTER,
+                Key(NamedKey::ArrowDown),
+                Key(NamedKey::End),
+                HardBreak,
+                up,
+                up,
+                Type("x"),
+                Undo,
+                Redo,
+            ],
+        );
+        let row = "- 父\n  - 子\n\n    ## 甲\n\n    |\n\n    乙  \n    ".replace('\n', eol);
+        result.expect_at(5, &row, "两次上移回到空段");
+        result.expect_at(7, &row, "撤销后保留续行");
+        result.expect_final(&row.replace('|', "x|"), "填字后重做");
+    }
+}

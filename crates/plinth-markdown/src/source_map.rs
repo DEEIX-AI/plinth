@@ -11,10 +11,20 @@ use std::sync::Arc;
 /// 每次查找都扫到块尾。
 const REACH: usize = 4096;
 
+#[derive(Clone, Copy)]
+pub(super) enum ListGap {
+    /// 已在解析时统计的项间空行数。
+    BeforeItem(usize),
+    /// 同一项内上一段或标题的原文起点。
+    AfterProse(usize),
+}
+
 /// Blank row offsets strictly inside a single top-level container block (e.g. between list items).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BlockBlankGap {
-    /// 下一项记号相对所在行首的字节数。嵌套项的记号不一定在行首。
+    /// 项内的正文间隔不能触发相邻列表项的合并规则。
+    within_item: bool,
+    /// 下一项记号或正文起点相对所在行首的字节数。
     prefix: usize,
     /// Index of the owning top-level block in [`Markdown::blocks`].
     pub block: usize,
@@ -90,7 +100,7 @@ impl BlankRows {
             .map(|g| g.offsets.clone())
     }
 
-    /// 按原文顺序给出顶层块号、后项记号的绝对字节位置和项间空白的偏移索引。
+    /// 按原文顺序给出顶层块号、后项记号或正文的绝对字节位置和空白的偏移索引。
     pub fn list_gaps(&self) -> impl Iterator<Item = (usize, usize, Range<usize>)> + '_ {
         self.in_block.iter().map(|g| {
             (
@@ -108,11 +118,28 @@ impl BlankRows {
 
     /// 包含该字节的项间空白行首，最后一个偏移是下一项所在行的起点。
     pub fn in_block_at(&self, source: usize) -> Option<&[usize]> {
+        let (gap, offsets) = self.list_gap_at(source)?;
+        (!gap.within_item).then_some(offsets)
+    }
+
+    /// 项内空段只有在本次编辑创建过段首时才接管实时光标。
+    pub fn has_list_row(&self, source: usize, paragraphs: &[usize]) -> bool {
+        let Some((gap, offsets)) = self.list_gap_at(source) else {
+            return false;
+        };
+        !gap.within_item
+            || paragraphs
+                .get(paragraphs.partition_point(|&p| p < offsets[0]))
+                .is_some_and(|&at| at < offsets[offsets.len() - 1])
+    }
+
+    fn list_gap_at(&self, source: usize) -> Option<(&BlockBlankGap, &[usize])> {
         let idx = self
             .in_block
             .partition_point(|g| self.in_offsets[g.offsets.end - 1] <= source);
-        let offsets = &self.in_offsets[self.in_block.get(idx)?.offsets.clone()];
-        (offsets[0] <= source).then_some(offsets)
+        let gap = self.in_block.get(idx)?;
+        let offsets = &self.in_offsets[gap.offsets.clone()];
+        (offsets[0] <= source).then_some((gap, offsets))
     }
 
     pub(super) fn shift_after(&mut self, after: usize, delta: isize) {
@@ -147,23 +174,23 @@ impl BlankRows {
     ) {
         let shift_byte = |pos: usize| (pos as isize + byte_delta) as usize;
         let new_main = main - (b1 - b0) + local_len;
-        let can_patch = self.in_block.is_empty()
-            && local.in_block.is_empty()
-            && local_len == b1 - b0
-            && b1 < main
-            && {
-                let old_span_start = self.before(b0).start;
-                let old_span_end = self.before(b1).end;
-                let mut new_local_count = 0usize;
-                for i in 0..local_len {
-                    new_local_count += local.before(i).len();
-                }
-                let after_slice = &local.offsets[local.after.clone()];
-                if after_slice.len() >= 3 {
-                    new_local_count += after_slice.len() - 1;
-                }
-                old_span_end - old_span_start == new_local_count
-            };
+        // 列表内部的行和顶层段距分表保存。前者有变化时，后者仍可就地更新。
+        if !self.in_block.is_empty() || !local.in_block.is_empty() {
+            self.splice_list_gaps(local, b0..b1, local_len, old_start, byte_delta);
+        }
+        let can_patch = local_len == b1 - b0 && b1 < main && {
+            let old_span_start = self.before(b0).start;
+            let old_span_end = self.before(b1).end;
+            let mut new_local_count = 0usize;
+            for i in 0..local_len {
+                new_local_count += local.before(i).len();
+            }
+            let after_slice = &local.offsets[local.after.clone()];
+            if after_slice.len() >= 3 {
+                new_local_count += after_slice.len() - 1;
+            }
+            old_span_end - old_span_start == new_local_count
+        };
         if can_patch {
             let old_span_start = self.before(b0).start;
             let old_span_end = self.before(b1).end;
@@ -238,7 +265,18 @@ impl BlankRows {
         self.offsets = offsets.into();
         self.before = before;
         self.after = after_start..self.offsets.len();
+    }
 
+    fn splice_list_gaps(
+        &mut self,
+        local: &BlankRows,
+        window: Range<usize>,
+        local_len: usize,
+        old_start: usize,
+        byte_delta: isize,
+    ) {
+        let (b0, b1) = (window.start, window.end);
+        let shift_byte = |pos: usize| (pos as isize + byte_delta) as usize;
         let mut in_offsets = Vec::with_capacity(self.in_offsets.len() + local.in_offsets.len());
         let mut in_block = Vec::with_capacity(self.in_block.len() + local.in_block.len());
         for gap in self.in_block.iter().filter(|g| g.block < b0) {
@@ -247,7 +285,7 @@ impl BlankRows {
             in_block.push(BlockBlankGap {
                 block: gap.block,
                 offsets: s..in_offsets.len(),
-                prefix: gap.prefix,
+                ..gap.clone()
             });
         }
         for gap in &local.in_block {
@@ -260,10 +298,10 @@ impl BlankRows {
             in_block.push(BlockBlankGap {
                 block: b0 + gap.block,
                 offsets: s..in_offsets.len(),
-                prefix: gap.prefix,
+                ..gap.clone()
             });
         }
-        if b1 < main {
+        if b1 < self.before_len() {
             let block_delta = local_len as isize - (b1 - b0) as isize;
             for gap in self.in_block.iter().filter(|g| g.block >= b1) {
                 let s = in_offsets.len();
@@ -275,7 +313,7 @@ impl BlankRows {
                 in_block.push(BlockBlankGap {
                     block: gap.block.saturating_add_signed(block_delta),
                     offsets: s..in_offsets.len(),
-                    prefix: gap.prefix,
+                    ..gap.clone()
                 });
             }
         }
@@ -537,15 +575,15 @@ pub(super) fn count_blank_lines_between(
 
 /// Recover intentional blank rows without treating hidden definitions or generated blocks as spacing.
 pub(super) fn blank_rows(
-    source: &str,
+    text: &str,
     ranges: &[Range<usize>],
     main: usize,
-    intra_gaps: &[(usize, usize, usize)],
+    intra_gaps: &[(usize, usize, ListGap)],
 ) -> BlankRows {
     let mut before = vec![0..0; main];
     let mut offsets = Vec::new();
     let is_white = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
-    let source = source.as_bytes();
+    let source = text.as_bytes();
     let count = line_breaks;
     let end_of_content = |bytes: &[u8]| {
         bytes
@@ -621,16 +659,43 @@ pub(super) fn blank_rows(
     let after = push(after, source.len(), true);
     let mut in_offsets = Vec::new();
     let mut in_block = Vec::with_capacity(intra_gaps.len());
-    for &(block, at, rows) in intra_gaps {
-        if rows == 0 || at > source.len() {
+    for &(block, at, gap) in intra_gaps {
+        if at > source.len() {
             continue;
         }
         let s = in_offsets.len();
         let mut line = line_start(at);
         let prefix = at - line;
-        for _ in 0..rows {
-            in_offsets.push(line);
-            line = previous_line(line);
+        match gap {
+            ListGap::BeforeItem(rows) => {
+                for _ in 0..rows {
+                    in_offsets.push(line);
+                    line = previous_line(line);
+                }
+            }
+            ListGap::AfterProse(start) => {
+                // 引用中的空行也带 >。只取紧邻下一块且引用层数相同的空行。
+                let Some(head) = text.get(line..at) else {
+                    continue;
+                };
+                let depth = crate::list_syntax::parse_quote_prefix(head).1;
+                while line > start {
+                    let prev = previous_line(line);
+                    if prev <= start {
+                        break;
+                    }
+                    let raw = &text[prev..line];
+                    let (quote, levels) = crate::list_syntax::parse_quote_prefix(raw);
+                    if levels != depth || !raw.as_bytes()[quote.len()..].iter().all(is_white) {
+                        break;
+                    }
+                    in_offsets.push(line);
+                    line = prev;
+                }
+            }
+        }
+        if s == in_offsets.len() {
+            continue;
         }
         in_offsets.push(line);
         in_offsets[s..].reverse();
@@ -638,6 +703,7 @@ pub(super) fn blank_rows(
             block,
             offsets: s..in_offsets.len(),
             prefix,
+            within_item: matches!(gap, ListGap::AfterProse(_)),
         });
     }
     BlankRows {

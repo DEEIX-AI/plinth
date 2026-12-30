@@ -102,10 +102,8 @@ pub(crate) fn list_continuation_at(
         let at = base + meta.range.start;
         let marker_line = rope.byte_to_line(at);
         let marker = Cow::<str>::from(rope.line(marker_line));
-        let Some(parsed) = list_syntax::parse_list_line(&marker) else {
-            break;
-        };
-        if rope.line_to_byte(marker_line) + parsed.marker_start != at {
+        let offset = at - rope.line_to_byte(marker_line);
+        let Some(parsed) = list_syntax::parse_list_item_at(&marker, offset) else {
             break;
         };
         let Some(prefix) = parsed.continuation_bytes(line) else {

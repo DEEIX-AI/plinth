@@ -225,6 +225,8 @@ flowchart TD
 | 标题后还有说明，回车写 7，连按回车再写 8 | 7 在说明前，8 新开同级项。原稿在两处已有的分隔、子项与编号都保留 | `starting_a_sibling_after_existing_body_removes_only_the_generated_gap` |
 | 相同的空段，分别来自刚回车、撤销、离开后回来和重开 | 只在仍可收回时取走编辑器补出的分隔，手写的空白不追删 | `moving_a_paragraph_uses_its_history_not_the_shape_of_the_blank_line` |
 | 在项内标题或正文和原有说明之间回车，再输入、撤销一个字 | 空段、首字和撤销后都对齐本项的说明，点空段能回到缩进之后 | `an_empty_continuation_before_existing_text_starts_where_its_first_character_will_go` |
+| 在列表项内的标题或正文后回车，按 ↑ 再到行末，重复一次。也试外层有引用的列表 | 后面的说明、标题或子列表保持下移。按 ↑ 再按两次 ↓ 应逐个回到两个空段。填字、撤销和重做保留后文 | `leaving_a_new_paragraph_inside_a_list_keeps_it_reachable` |
+| 在列表项内的标题后建空段，移到下一段末尾按 Shift+Enter，再按两次 ↑ | 第一次回到正文，第二次回到段前空段。在空段填字、撤销和重做，正文末尾的硬换行始终保留 | `a_list_paragraph_can_have_a_blank_before_and_a_hard_break_after` |
 | 在新段里多敲一至三个空格，逐个点回 | 每个手打空格都有宽度。解析追平前后，光标不应横跳 | `continuation_spaces_stay_visible_and_clickable_while_parsing` |
 
 ## COLUMN 列表里空格有几个，光标能停几次
