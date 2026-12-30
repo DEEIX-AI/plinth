@@ -356,21 +356,21 @@ fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
     assert!(app.extensions_enabled());
     app.config.experimental_extensions = Some(false);
     app.open_settings();
-    for query in ["插件", "扩展目录", "重新加载"] {
+    for query in ["插件", "扩展文件夹", "重新加载"] {
         search(&mut app, query);
         let (rows, _) = listed(&app);
         assert!(rows.contains(&Setting::ExperimentalExtensions));
         assert!(!rows.contains(&Setting::ExtensionsDirectory));
         assert!(!rows.contains(&Setting::ExtensionsReload));
     }
-    search(&mut app, "扩展目录");
+    search(&mut app, "扩展文件夹");
     press(&mut app, NamedKey::Enter);
     assert_eq!(app.settings.selected, Setting::ExperimentalExtensions);
     assert!(!app.extensions_enabled());
     press(&mut app, NamedKey::Tab);
     assert_ne!(app.settings_layout().page, SettingsPage::Extensions);
     app.config.experimental_extensions = Some(true);
-    search(&mut app, "扩展目录");
+    search(&mut app, "扩展文件夹");
     assert_eq!(app.settings.selected, Setting::ExtensionsDirectory);
     assert!(!listed(&app).0.contains(&Setting::ExperimentalExtensions));
     search(&mut app, "插件");
@@ -380,7 +380,7 @@ fn disabled_extensions_route_search_to_the_switch_and_skip_hidden_actions() {
         Setting::ExperimentalExtensions.description(false)
     );
     shoot(&mut app, "search-extensions-on");
-    search(&mut app, "扩展目录");
+    search(&mut app, "扩展文件夹");
     press(&mut app, NamedKey::Enter);
     press(&mut app, NamedKey::Tab);
     assert_eq!(app.settings.selected, Setting::ExtensionsReload);
