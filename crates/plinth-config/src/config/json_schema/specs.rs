@@ -1125,6 +1125,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     false,
                     "Allow uploads to the selected image host. Per-profile automatic upload is off by default. 允许向选定图床上传图片，各图床默认关闭自动上传。",
                 ),
+                b(
+                    "imageUploadKeepLocal",
+                    true,
+                    "Keep the local attachment copy created during paste or drop after automatic image upload succeeds. 图床自动上传成功后仍保留粘贴或拖入生成的本地附件副本。",
+                ),
                 n(
                     "imageUploadPort",
                     ConfigValueKind::Integer,

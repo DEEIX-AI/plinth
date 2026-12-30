@@ -356,6 +356,11 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回「图床自动上传成功后保留本地副本」开关状态（默认保留）。
+    pub(crate) fn keep_uploaded_image_local(&self) -> bool {
+        self.config.markdown_image_upload_keep_local != Some(false)
+    }
+
     /// 返回当前生效的「导出 PDF 书签目录大纲」开关状态。
     pub(crate) fn export_pdf_outline_on(&self) -> bool {
         self.config
@@ -507,6 +512,7 @@ impl App {
             Setting::ImageAskName => self.config.markdown_ask_image_name == Some(true),
             Setting::ImageHost(_) => self.host_summary().2,
             s if s.is_image_upload_switch() => self.config.markdown_image_upload == Some(true),
+            s if s.is_image_upload_keep_local() => self.keep_uploaded_image_local(),
             Setting::RemoteImages => self.config.remote_images_enabled(),
             Setting::ImageLocalizeRemote => self.effective_image_localize_remote(),
             Setting::StatusBarReadTime => self.status_bar_show_read_time(),
@@ -699,6 +705,9 @@ impl App {
                 s if s.is_image_upload_switch() => {
                     self.settings.host_expanded = false;
                     self.config.markdown_image_upload = Some(on);
+                }
+                s if s.is_image_upload_keep_local() => {
+                    self.config.markdown_image_upload_keep_local = Some(on);
                 }
                 Setting::RemoteImages => {
                     self.config.markdown_remote_images = Some(on);

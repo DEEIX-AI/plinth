@@ -870,6 +870,7 @@ impl Config {
         ESCAPE_IMAGE_URL_FIELD,
         LOCALIZE_REMOTE_IMAGES_FIELD,
         bool_field!("imageUpload", markdown_image_upload),
+        bool_field!("imageUploadKeepLocal", markdown_image_upload_keep_local),
         Field {
             key: "imageUploadPort",
             read: |config, value, name, problems| {

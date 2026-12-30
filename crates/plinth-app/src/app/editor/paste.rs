@@ -20,6 +20,15 @@ use crate::app::workspace::note_io;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use localize::PasteLocalizeResult;
 
+/// Newly inserted image references from clipboard paste or file drop.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(in crate::app) struct InsertedImages<'a> {
+    pub range: std::ops::Range<usize>,
+    pub targets: &'a [PathBuf],
+    pub created_copies: &'a [PathBuf],
+    pub origin_version: u64,
+}
+
 impl App {
     /// 返回剪贴板中的文件（从系统文件管理器或文件树中复制的）；没有时为空。
     pub(in crate::app) fn clipboard_files(&mut self) -> Vec<PathBuf> {
@@ -391,7 +400,7 @@ impl App {
                     .iter()
                     .any(|p| paste::is_markdown_image(p) && policy.needs_copy(p))
             });
-        let targets = match policy {
+        let (targets, created_copies) = match policy {
             Some(policy) => {
                 let folder = policy.into;
                 let _lock = match self.lock_image_folder(folder) {
@@ -408,8 +417,18 @@ impl App {
                         let doc = self.editor.active()?.path.as_deref()?;
                         Some(paste::image_name(doc, Some(n), local_stamp))
                     });
-                match policy.bring_named_files(files, name.as_deref()) {
-                    Ok(targets) => targets,
+                match policy.bring_named_files_tracked(files, name.as_deref()) {
+                    Ok(entries) => {
+                        let mut targets = Vec::with_capacity(entries.len());
+                        let mut created_copies = Vec::new();
+                        for (path, copied) in entries {
+                            if copied {
+                                created_copies.push(path.clone());
+                            }
+                            targets.push(path);
+                        }
+                        (targets, created_copies)
+                    }
                     Err(CopyError { path, error, done }) => {
                         self.notify(
                             NoticeKind::Error,
@@ -427,13 +446,9 @@ impl App {
                     }
                 }
             }
-            _ => files.to_vec(),
+            _ => (files.to_vec(), Vec::new()),
         };
-        let mut copied: Vec<PathBuf> = targets
-            .iter()
-            .filter(|t| !files.contains(t))
-            .cloned()
-            .collect();
+        let mut copied = created_copies.clone();
         // 图片目录可能是新建的，一并刷新。
         copied.extend(folder.filter(|f| !copied.is_empty() && doc_dir.as_ref() != Some(f)));
         if let Some(sel) = rectangle {
@@ -447,7 +462,7 @@ impl App {
             &targets,
             self.image_link_options(),
         );
-        self.insert_snippet(snippet, &targets);
+        self.insert_snippet(snippet, &targets, &created_copies);
         self.files_created(copied);
     }
 
@@ -596,7 +611,11 @@ impl App {
                     std::slice::from_ref(&path),
                     self.image_link_options(),
                 );
-                self.insert_snippet(snippet, std::slice::from_ref(&path));
+                self.insert_snippet(
+                    snippet,
+                    std::slice::from_ref(&path),
+                    std::slice::from_ref(&path),
+                );
                 let mut created = vec![path];
                 created.extend((folder != dir).then_some(folder));
                 self.files_created(created);
@@ -641,7 +660,7 @@ impl App {
         paste::image_folder_allowed(self.image_boundary(), folder)
     }
 
-    fn lock_image_folder(
+    pub(in crate::app) fn lock_image_folder(
         &self,
         folder: &Path,
     ) -> Result<Option<plinth_config::WorkspaceLock>, String> {
@@ -668,7 +687,12 @@ impl App {
     }
 
     /// 在光标处插入 `snippet`，并选中其中的占位文字（有时）。
-    fn insert_snippet(&mut self, snippet: Snippet, targets: &[PathBuf]) {
+    fn insert_snippet(
+        &mut self,
+        snippet: Snippet,
+        targets: &[PathBuf],
+        created_copies: &[PathBuf],
+    ) {
         let length = snippet.text.chars().count();
         let before = (self.config.markdown_image_upload == Some(true))
             .then(|| {
@@ -689,10 +713,13 @@ impl App {
                 .get_slice(start..doc.selection.head)
                 .is_some_and(|s| s == raw.as_str())
         {
-            self.inserted_images(
-                rope.char_to_byte(start)..rope.char_to_byte(doc.selection.head),
+            let inserted = InsertedImages {
+                range: rope.char_to_byte(start)..rope.char_to_byte(doc.selection.head),
                 targets,
-            );
+                created_copies,
+                origin_version: doc.history.version(),
+            };
+            self.inserted_images(inserted);
         }
         if let (Some(range), Some(doc)) = (snippet.placeholder, self.editor.active()) {
             let start = doc.selection.head.saturating_sub(length);

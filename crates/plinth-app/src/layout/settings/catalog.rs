@@ -97,6 +97,8 @@ pub enum DesktopSetting {
     ExportPresetsFile,
     /// Explicit, local `PicGo` / `PicList` integration.
     ImageUpload,
+    /// Keep newly created paste/drop attachment copies after automatic upload succeeds.
+    ImageUploadKeepLocal,
     /// Local upload server port.
     ImageUploadPort,
     /// Upload the built-in test image.
@@ -756,7 +758,11 @@ impl Setting {
             Self::ImageUploads => &[
                 "图床",
                 "自动上传",
+                "保留本地副本",
+                "本地副本",
                 "上传图片",
+                "keep local copy",
+                "local copy",
                 "上传插件",
                 "图片上传",
                 "测试上传",
