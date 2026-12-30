@@ -316,7 +316,9 @@ fn fractional_screenshot_strokes() {
         assert!(
             frame
                 .rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|px| px[0] > 0 && px[0] < 255)
         );
     }
