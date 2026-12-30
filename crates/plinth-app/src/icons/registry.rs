@@ -115,7 +115,7 @@ icon_table! {
     Folder => "folder" = Folder,
     FolderOpen => "folder-open" = FolderOpen,
     FolderPlus => "folder-plus" = FolderPlus,
-    FolderTree => "folder-tree" = ListTree,
+    FolderTree => "folder-tree" = Folder,
     Folders => "folders" = Folders,
     Font => "font" = Font,
     Fullscreen => "fullscreen" = Expand,

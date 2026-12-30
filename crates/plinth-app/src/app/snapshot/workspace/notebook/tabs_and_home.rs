@@ -822,11 +822,15 @@ fn writing_workspace_card_tabs_and_header_behavior() {
     app.on_mouse_move(420.0, 200.0);
     repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, 0.0);
+    let idle_doc_actions = app.layout.doc_actions;
+    assert!(idle_doc_actions.w > 0.0);
 
     let solo_hot_x = app.layout.top_bar.right() - 16.0;
     app.on_mouse_move(solo_hot_x, 18.0);
     repaint_modules(&mut app);
     assert_eq!(app.layout.terminal_button.w, crate::theme::BUTTON);
+    assert_eq!(app.layout.doc_actions, idle_doc_actions);
+    assert!(app.layout.terminal_button.right() <= app.layout.doc_actions.x);
 
     // TabBarMode::Always with 1 unpinned doc shows tabs when sidebar is open, and collapses to 1-row header when closed.
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
