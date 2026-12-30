@@ -456,6 +456,8 @@ pub enum Setting {
     MarkdownStrictMode,
     /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
     MarkdownBulletMarker,
+    /// Markdown 缩进空格数（2 或 4）。
+    MarkdownIndentSize,
     /// Markdown 页：YAML Front Matter 默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     MarkdownFrontMatterView,
     /// Markdown 页：文档没有 YAML 属性时隐藏空属性头面板。
@@ -642,6 +644,15 @@ impl Setting {
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
             Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::MarkdownIndentSize => &[
+                "缩进",
+                "空格数",
+                "列表缩进",
+                "markdown indent",
+                "indent size",
+                "2 spaces",
+                "4 spaces",
+            ],
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
@@ -1125,6 +1136,11 @@ const BULLET_MARKER_LABELS: [Label; 3] = [
     || t!("settings-markdown-bullet-plus"),
 ];
 
+const MARKDOWN_INDENT_SIZE_LABELS: [Label; 2] = [
+    || t!("settings-markdown-indent-two"),
+    || t!("settings-markdown-indent-four"),
+];
+
 const MATH_ALIGN_LABELS: [Label; 2] = [
     || t!("settings-markdown-math-align-center"),
     || t!("settings-markdown-math-align-left"),
@@ -1264,6 +1280,7 @@ impl Setting {
             Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::MarkdownIndentSize => Some(&MARKDOWN_INDENT_SIZE_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {
                 Some(&EXPORT_PDF_PAGE_SIZE_LABELS)

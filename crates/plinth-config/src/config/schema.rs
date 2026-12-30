@@ -830,6 +830,24 @@ impl Config {
                     .map(|marker| Json::String(marker.name().into()))
             },
         },
+        Field {
+            key: "indentSize",
+            read: |config, value, name, problems| {
+                config.markdown_indent_size = match value.as_number() {
+                    Some(n) if (n - 2.0).abs() < f64::EPSILON => Some(MarkdownIndentSize::Two),
+                    Some(n) if (n - 4.0).abs() < f64::EPSILON => Some(MarkdownIndentSize::Four),
+                    _ => {
+                        problems.push(t!("config-markdown-indent-size-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_indent_size
+                    .map(|size| Json::Number(f64::from(size.as_u8())))
+            },
+        },
         bool_field!("highlight", markdown_ext_highlight),
         bool_field!("superSub", markdown_ext_super_sub),
         bool_field!("wikiLinks", markdown_ext_wiki_links),

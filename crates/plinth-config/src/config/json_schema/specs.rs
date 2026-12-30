@@ -937,6 +937,16 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     enum_names(&BulletMarker::ALL, BulletMarker::name),
                     "Default unordered bullet list marker: -, *, or +. 默认无序列表符号。",
                 ),
+                Spec {
+                    enum_values: vec!["2", "4"],
+                    ..n(
+                        "indentSize",
+                        ConfigValueKind::Integer,
+                        Some(2.0),
+                        2.0..=4.0,
+                        "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+                    )
+                },
                 b(
                     "highlight",
                     true,

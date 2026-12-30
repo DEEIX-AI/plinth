@@ -147,6 +147,7 @@ impl Plinth {
         let (config, cascade, glyphs) = from.unwrap_or_default();
         let mut editor = Editor::default();
         editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+        editor.set_markdown_indent(config.markdown_indent_size.unwrap_or_default().spaces());
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config);
         if let Some(t) = &template {

@@ -69,7 +69,19 @@ impl KeyContext<'_> {
         {
             return None;
         }
-        if let Some(list) = list_shift(self.rope, sel, first.as_ref(), reverse, self.ending) {
+        let min_indent = if indent == "\t" {
+            tab_width
+        } else {
+            indent.chars().count().max(2)
+        };
+        if let Some(list) = list_shift(
+            self.rope,
+            sel,
+            first.as_ref(),
+            reverse,
+            self.ending,
+            min_indent,
+        ) {
             return Some(list.map_or(KeyPlan::Consume, |shift| KeyPlan::Edit(shift.plan)));
         }
         Some(

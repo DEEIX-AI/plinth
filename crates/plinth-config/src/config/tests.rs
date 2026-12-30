@@ -223,6 +223,7 @@ fn round_trips_through_json() {
         markdown_front_matter_view: Some(FrontMatterView::Source),
         markdown_hide_empty_front_matter: Some(true),
         markdown_bullet_marker: Some(BulletMarker::Asterisk),
+        markdown_indent_size: Some(MarkdownIndentSize::Four),
         markdown_ext_highlight: Some(false),
         markdown_ext_super_sub: Some(true),
         markdown_ext_wiki_links: Some(false),
@@ -845,4 +846,45 @@ fn projects_cannot_enable_usage_reporting() {
     let text = r#"{"telemetry":{"enabled":true}}"#;
     assert_eq!(Config::parse_project(text).0.telemetry_enabled, None);
     assert_eq!(Config::parse(text).0.telemetry_enabled, Some(true));
+}
+
+#[test]
+fn markdown_indent_size_accepts_two_or_four_and_warns_otherwise() {
+    for (raw, want) in [
+        (
+            r#"{"markdown":{"indentSize":2}}"#,
+            Some(MarkdownIndentSize::Two),
+        ),
+        (
+            r#"{"markdown":{"indentSize":4}}"#,
+            Some(MarkdownIndentSize::Four),
+        ),
+    ] {
+        let (cfg, problems) = Config::parse(raw);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(cfg.markdown_indent_size, want);
+        assert_eq!(Json::parse(&cfg.to_json()), Json::parse(raw));
+    }
+    for bad in ["1", "3", "8", "\"4\"", "true"] {
+        let raw = format!(r#"{{"markdown":{{"indentSize":{bad}}}}}"#);
+        let (cfg, problems) = Config::parse(&raw);
+        assert_eq!(cfg.markdown_indent_size, None, "{bad}");
+        assert!(!problems.is_empty(), "{bad}");
+    }
+    let schema = config_json_schema();
+    let prop = schema
+        .as_object()
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("markdown"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("properties"))
+        .and_then(Json::as_object)
+        .and_then(|o| o.get("indentSize"))
+        .and_then(Json::as_object)
+        .expect("markdown.indentSize schema");
+    assert_eq!(
+        prop.get("enum").and_then(Json::as_array),
+        Some([Json::Number(2.0), Json::Number(4.0)].as_slice())
+    );
 }

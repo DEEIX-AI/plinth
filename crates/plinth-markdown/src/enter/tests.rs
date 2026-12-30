@@ -343,3 +343,52 @@ fn generated_markers_stay_valid_at_the_nine_digit_limit() {
     assert!(parse("1000000000. 手写").marker.is_none());
     assert_eq!(press("1000000000. 手写|"), "1000000000. 手写\n\n|");
 }
+
+#[test]
+fn shift_with_four_spaces_respects_commonmark_bounds_and_sibling_alignment() {
+    let shift4 = |text: &str, outdent: bool| {
+        let mut lines: Vec<&str> = text.split('\n').collect();
+        let last = lines.pop()?;
+        let (range, repl) = shift_with(last, lines.iter().copied().rev(), outdent, 4)?;
+        let mut out = last.to_owned();
+        out.replace_range(range, &repl);
+        lines.push(&out);
+        Some(lines.join("\n"))
+    };
+    // Bullet, task, and ordered lists nest at 4 spaces per level (0 -> 4 -> 8).
+    assert_eq!(
+        shift4("- 父\n- 子", false).as_deref(),
+        Some("- 父\n    - 子")
+    );
+    assert_eq!(
+        shift4("- 父\n    - 子\n    - 孙", false).as_deref(),
+        Some("- 父\n    - 子\n        - 孙")
+    );
+    assert_eq!(
+        shift4("- [ ] 父\n- [ ] 子", false).as_deref(),
+        Some("- [ ] 父\n    - [ ] 子")
+    );
+    assert_eq!(
+        shift4("1. 父\n2. 子", false).as_deref(),
+        Some("1. 父\n    1. 子")
+    );
+    assert_eq!(
+        shift4("10. 父\n11. 子", false).as_deref(),
+        Some("10. 父\n    1. 子")
+    );
+    // 100. has marker width 5, so 4 would fail to nest — keep 5 spaces.
+    assert_eq!(
+        shift4("100. 父\n101. 子", false).as_deref(),
+        Some("100. 父\n     1. 子")
+    );
+    // Existing valid 2-space direct child aligns the new sibling instead of nesting deeper.
+    assert_eq!(
+        shift4("- 父\n  - 子1\n- 子2", false).as_deref(),
+        Some("- 父\n  - 子1\n  - 子2")
+    );
+    // Outdenting from 4 spaces returns cleanly to parent level.
+    assert_eq!(
+        shift4("- 父\n    - 子", true).as_deref(),
+        Some("- 父\n- 子")
+    );
+}

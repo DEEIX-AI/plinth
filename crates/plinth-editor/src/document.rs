@@ -476,6 +476,8 @@ pub struct Document {
     pub encoding: Encoding,
     /// 从文件内容检测出的缩进；无法检测（新文件、没有缩进）时为 `None`，此时使用语言的默认值。
     pub detected_indent: Option<Indent>,
+    /// Preferred indentation width in spaces for Markdown documents (2 or 4).
+    pub(crate) markdown_indent: u8,
     /// `.editorconfig` 对该文件的设置，优先于检测出的缩进。
     pub editorconfig: FileConfig,
     /// 在状态栏为该文件选择的缩进，优先于 `.editorconfig` 和检测出的缩进。
@@ -647,6 +649,7 @@ impl Document {
             line_ending: LineEnding::default(),
             encoding: Encoding::Utf8,
             detected_indent: None,
+            markdown_indent: 2,
             editorconfig: FileConfig::default(),
             indent_override: None,
             tab_width_override: None,

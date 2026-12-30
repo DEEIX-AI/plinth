@@ -296,6 +296,8 @@ pub struct Config {
     pub markdown_hide_empty_front_matter: Option<bool>,
     /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
     pub markdown_bullet_marker: Option<BulletMarker>,
+    /// Markdown 缩进空格数（2 或 4），默认为 2。
+    pub markdown_indent_size: Option<MarkdownIndentSize>,
     /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
     pub markdown_ext_highlight: Option<bool>,
     /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。

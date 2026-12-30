@@ -823,6 +823,17 @@
           "minimum": 1,
           "type": "integer"
         },
+        "indentSize": {
+          "default": 2,
+          "description": "Number of spaces per Markdown indentation level (2 or 4). Markdown 缩进空格数（2 或 4）。",
+          "enum": [
+            2,
+            4
+          ],
+          "maximum": 4,
+          "minimum": 2,
+          "type": "integer"
+        },
         "latinFont": {
           "description": "General mode font for Latin, Greek and Cyrillic in Markdown text and headings. 通用模式的正文与标题西文字体。",
           "type": "string"
