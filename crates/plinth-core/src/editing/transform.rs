@@ -554,29 +554,27 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
     // 查找。各层共用 `SCAN_LIMIT` 个字符的预算，按两个括号之间的距离扣除。
     let mut at = from;
     let mut budget = SCAN_LIMIT;
-    while let Some(open) = enclosing_open(text, at) {
-        let Some((first, close)) = movement::matching_bracket(text, open + 1, budget) else {
-            break;
-        };
-        if first != open {
-            // `open` 未配对时 `matching_bracket` 已向前扫描到文末或预算耗尽，扣除实际开销防止 O(N^2)。
-            let scanned = text.end_pos().saturating_sub(open + 1).min(budget);
-            budget = budget.saturating_sub(scanned.max(close.abs_diff(first)));
-            if budget == 0 {
+    while budget > 0
+        && let Some(open) = enclosing_open(text, at)
+    {
+        let pair = movement::matching_bracket(text, open + 1, budget);
+        if let Some((first, close)) = pair
+            && first == open
+        {
+            if close >= to {
+                candidates.push((open + 1, close));
+                candidates.push((open, close + 1));
                 break;
             }
-            at = open;
-            continue;
-        }
-        budget = budget.saturating_sub(close.abs_diff(first));
-        if close >= to {
-            candidates.push((open + 1, close));
-            candidates.push((open, close + 1));
-            break;
+            budget = budget.saturating_sub(close - open);
+        } else {
+            // 未闭合的内层括号不应挡住外层。即使只匹配到相邻括号，也要扣除向文末扫描的开销。
+            let scanned = text.end_pos().saturating_sub(open);
+            budget = budget.saturating_sub(scanned.max(pair.map_or(0, |(a, b)| b - a)));
         }
         at = open;
     }
-    let (first, last) = (text.line_of(from), text.line_of(to));
+    let (first, last) = selected_lines(text, selection);
     let indent = crate::text::leading_whitespace(text.line_content(first).slice());
     candidates.push((text.line_start(first) + indent, text.line_end(last)));
     candidates.push((text.line_start(first), text.line_end(last)));
