@@ -42,6 +42,12 @@ macro_rules! icon_table {
                 }
             }
 
+            fn slug(self) -> &'static str {
+                match self {
+                    $( Self::$variant => $slug, )*
+                }
+            }
+
             fn glyph(self) -> IconName {
                 match self {
                     $( Self::$variant => IconName::$native, )*
@@ -107,7 +113,7 @@ icon_table! {
     Folder => "folder" = Folder,
     FolderOpen => "folder-open" = FolderOpen,
     FolderPlus => "folder-plus" = FolderPlus,
-    FolderTree => "folder-tree" = ListTree,
+    FolderTree => "folder-tree" = Folder,
     Folders => "folders" = Folders,
     Font => "font" = Font,
     Fullscreen => "fullscreen" = Expand,
@@ -169,6 +175,10 @@ icon_table! {
     Search => "search" = Search,
     Settings => "settings" = Gear,
     ShareExport => "share-export" = Share,
+    SidebarRightClose => "sidebar-right-close" = PanelRight,
+    SidebarRightOpen => "sidebar-right-open" = PanelRightCollapsed,
+    SingleColumn => "single-column" = SingleColumn,
+    ChevronUpDown => "chevron-up-down" = ChevronUpDown,
     SidebarClose => "sidebar-close" = Sidebar,
     SidebarOpen => "sidebar-open" = SidebarCollapsed,
     Sigma => "sigma" = Sigma,
@@ -225,6 +235,9 @@ pub fn draw_variant(
     color: Color,
     clip: Rect,
 ) {
+    if super::theme::draw(frame, icon.slug(), center, size, color, clip) {
+        return;
+    }
     // CPUI 提供左右分栏和底部面板，复用同一字形表示上下分栏和顶部面板。
     let degrees = match icon {
         UiIcon::Rows2 => 90.0,

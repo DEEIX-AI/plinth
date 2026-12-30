@@ -83,7 +83,7 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         // 选中态由底片区分，避免同一组里的图标深浅跳变。
         let color = if hovered { p.text } else { p.text_muted };
         let (icon, size) = match mode {
-            crate::app::workspace::SidebarFileMode::Tree => (icons::UiIcon::Folder, 18.0),
+            crate::app::workspace::SidebarFileMode::Tree => (icons::UiIcon::FolderTree, 18.0),
             crate::app::workspace::SidebarFileMode::FlatList => (icons::UiIcon::FlatList, 17.0),
             crate::app::workspace::SidebarFileMode::Outline => (icons::UiIcon::Outline, 18.0),
         };

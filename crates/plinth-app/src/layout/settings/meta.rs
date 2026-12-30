@@ -36,6 +36,7 @@ impl Setting {
             Setting::EditorSurface => t!("settings-editor-surface"),
             Setting::TabStyle => t!("settings-tab-style"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::ShowFileIcons => t!("settings-show-file-icons"),
             Setting::FileIcons => t!("settings-file-icons"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
@@ -666,6 +667,7 @@ impl Setting {
             | Setting::CompactFolders
             | Setting::WordWrap
             | Setting::DiffInline
+            | Setting::ShowFileIcons
             | Setting::UiAnimations
             | Setting::Motion(_)
             | Setting::SidebarVibrancy

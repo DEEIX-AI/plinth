@@ -20,9 +20,9 @@ pub(crate) use system::unpremultiply;
 
 /// 当前平台可选的内置文件图标来源（仅 macOS 开放系统图标）。
 pub(crate) const BUILTIN_FILE_ICONS: &[FileIcons] = if cfg!(target_os = "macos") {
-    &FileIcons::ALL
+    &[FileIcons::Theme, FileIcons::Plinth, FileIcons::System]
 } else {
-    &[FileIcons::Theme, FileIcons::Plinth, FileIcons::Hidden]
+    &[FileIcons::Theme, FileIcons::Plinth]
 };
 
 /// 原始文件名保留大小写与扩展名，不受侧栏隐藏 Markdown 后缀影响。
@@ -75,25 +75,24 @@ impl App {
     }
 
     pub(crate) fn show_file_icons(&self) -> bool {
-        self.file_icon_preference() != FileIcons::Hidden
+        self.config
+            .ui_show_file_icons
+            .unwrap_or_else(|| self.file_icon_preference() != FileIcons::Hidden)
     }
 
     pub(crate) fn show_tree_icons(&self) -> bool {
-        match self.file_icon_preference() {
-            FileIcons::Hidden => false,
-            FileIcons::Theme => self.theme.active.layout.tree_icons.unwrap_or(true),
-            _ => true,
-        }
+        self.config
+            .ui_show_file_icons
+            .unwrap_or_else(|| match self.file_icon_preference() {
+                FileIcons::Hidden => false,
+                FileIcons::Theme => self.theme.active.layout.tree_icons.unwrap_or(true),
+                _ => true,
+            })
     }
 
     pub(crate) fn file_icons(&self) -> Resolver<'_> {
         let provider: Option<&dyn Provider> = match self.file_icon_preference() {
-            FileIcons::Theme => {
-                self.desktop_icon_provider(self.theme.active.meta.file_icon_theme.as_deref())
-            }
-            FileIcons::Plinth => {
-                self.desktop_icon_provider(self.config.ui_file_icon_theme.as_deref())
-            }
+            FileIcons::Theme | FileIcons::Plinth => self.desktop_icon_provider(),
             #[cfg(target_os = "macos")]
             FileIcons::System => Some(&self.frame.system_icons),
             #[cfg(not(target_os = "macos"))]
@@ -133,9 +132,13 @@ impl App {
     /// 内置和系统图标沿用原设置值，扩展选择用稳定的包与主题 ID 跨重启保存。
     pub(crate) fn file_icon_choice(&self) -> usize {
         self.desktop_file_icon_choice().unwrap_or_else(|| {
+            let choice = match self.file_icon_preference() {
+                FileIcons::Hidden => FileIcons::Plinth,
+                other => other,
+            };
             BUILTIN_FILE_ICONS
                 .iter()
-                .position(|v| *v == self.file_icon_preference())
+                .position(|v| *v == choice)
                 .unwrap_or_default()
         })
     }
@@ -144,17 +147,24 @@ impl App {
         use plinth_i18n::t;
         match BUILTIN_FILE_ICONS.get(index) {
             Some(FileIcons::Theme) => t!("settings-surface-theme"),
-            Some(FileIcons::Hidden) => t!("settings-file-icons-none"),
-            Some(FileIcons::Plinth) => t!("settings-file-icons-plinth"),
+            Some(FileIcons::Plinth | FileIcons::Hidden) => t!("settings-file-icons-plinth"),
             Some(FileIcons::System) => t!("settings-file-icons-system"),
             None => self.desktop_file_icon_label(index),
         }
     }
 
+    pub(super) fn set_icon_theme(&mut self, source: FileIcons, key: Option<String>) {
+        // 旧版把隐藏文件图标存成一种来源，切换图标包时保留其可见性。
+        if self.file_icon_preference() == FileIcons::Hidden {
+            self.config.ui_show_file_icons.get_or_insert(false);
+        }
+        self.config.ui_file_icons = Some(source);
+        self.config.ui_file_icon_theme = key;
+    }
+
     pub(crate) fn choose_file_icons(&mut self, index: usize) {
         if let Some(&builtin) = BUILTIN_FILE_ICONS.get(index) {
-            self.config.ui_file_icons = Some(builtin);
-            self.config.ui_file_icon_theme = None;
+            self.set_icon_theme(builtin, None);
         } else if !self.choose_desktop_file_icons(index) {
             return;
         }
@@ -179,14 +189,24 @@ mod desktop {
     }
 
     impl App {
-        pub(super) fn desktop_icon_provider(&self, key: Option<&str>) -> Option<&dyn Provider> {
-            if self.extensions_enabled()
-                && let Some(key) = key
-                && let Some(pack) = self.extensions.icon_packs.iter().find(|p| p.key == key)
-            {
-                return Some(pack);
+        fn icon_pack(&self) -> Option<&plinth_plugin::IconPack> {
+            if !self.extensions_enabled() {
+                return None;
             }
-            None
+            let key = match self.file_icon_preference() {
+                FileIcons::Theme => self.theme.active.meta.file_icon_theme.as_ref()?,
+                FileIcons::Plinth => self.config.ui_file_icon_theme.as_ref()?,
+                _ => return None,
+            };
+            self.extensions.icon_packs.iter().find(|p| &p.key == key)
+        }
+
+        pub(super) fn desktop_icon_provider(&self) -> Option<&dyn Provider> {
+            self.icon_pack().map(|p| p as &dyn Provider)
+        }
+
+        pub(crate) fn enter_icon_theme(&self) -> impl Drop + use<> {
+            crate::icons::theme::enter(self.icon_pack().and_then(|p| p.ui_icons(self.palette.dark)))
         }
 
         pub(crate) fn icon_pack_count(&self) -> usize {
@@ -229,8 +249,7 @@ mod desktop {
             else {
                 return false;
             };
-            self.config.ui_file_icons = Some(FileIcons::Plinth);
-            self.config.ui_file_icon_theme = Some(pack.key.clone());
+            self.set_icon_theme(FileIcons::Plinth, Some(pack.key.clone()));
             true
         }
     }
@@ -238,7 +257,11 @@ mod desktop {
 
 #[cfg(target_arch = "wasm32")]
 impl App {
-    fn desktop_icon_provider(&self, _key: Option<&str>) -> Option<&dyn Provider> {
+    pub(crate) fn enter_icon_theme(&self) -> Option<std::convert::Infallible> {
+        None
+    }
+
+    fn desktop_icon_provider(&self) -> Option<&dyn Provider> {
         None
     }
 

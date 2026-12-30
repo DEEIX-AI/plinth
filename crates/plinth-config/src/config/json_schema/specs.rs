@@ -382,12 +382,17 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "fileIcons",
                     Some(FileIcons::default().name()),
                     enum_names(&FileIcons::ALL, FileIcons::name),
-                    "File and folder icons. System icons are available on macOS. 文件和文件夹图标，系统图标仅适用于 macOS。",
+                    "Icon source. System file icons are available on macOS. 图标来源，系统文件图标仅适用于 macOS。",
                 ),
                 s(
                     "fileIconTheme",
                     None,
-                    "Installed file icon theme (plugin:theme). 已安装的文件图标主题。",
+                    "Installed icon theme (plugin:theme). 已安装的图标主题。",
+                ),
+                b(
+                    "showFileIcons",
+                    true,
+                    "Show file and folder icons without changing the icon theme. 显示文件和文件夹图标，不影响界面图标。",
                 ),
                 b(
                     "hideMarkdownExtension",

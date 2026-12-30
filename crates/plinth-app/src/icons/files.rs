@@ -148,11 +148,11 @@ impl FileGlyph {
 /// 绘制目录图标，15×12 槽位。
 pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Color, clip: Rect) {
     let icon = if open {
-        UiIcon::FolderOpen
+        cpui_icons::IconName::FolderOpen
     } else {
-        UiIcon::Folder
+        cpui_icons::IconName::Folder
     };
-    ui(
+    native::draw(
         frame,
         icon,
         (x + FOLDER_WIDTH / 2.0, y + 6.0),

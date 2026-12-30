@@ -10,7 +10,17 @@ mod native;
 mod registry;
 mod search;
 mod settings;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod theme;
 mod writing;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod theme {
+    use super::*;
+
+    pub fn draw(_: &mut Frame<'_>, _: &str, _: (f32, f32), _: f32, _: Color, _: Rect) -> bool {
+        false
+    }
+}
 
 pub use files::*;
 pub use registry::{
@@ -139,14 +149,7 @@ pub fn collapse(
 
 /// 绘制弹出菜单按钮右端上下排列的一对小箭头。
 pub fn up_down(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    native::draw(
-        frame,
-        cpui_icons::IconName::ChevronUpDown,
-        center,
-        13.0,
-        color,
-        clip,
-    );
+    ui(frame, UiIcon::ChevronUpDown, center, 13.0, color, clip);
 }
 
 /// 绘制外链箭头，表示在浏览器中打开。
@@ -405,11 +408,11 @@ pub fn right_sidebar(
     clip: Rect,
 ) {
     let icon = if open {
-        cpui_icons::IconName::PanelRight
+        UiIcon::SidebarRightClose
     } else {
-        cpui_icons::IconName::PanelRightCollapsed
+        UiIcon::SidebarRightOpen
     };
-    native::draw(frame, icon, center, PANEL_ICON_SIZE, color, clip);
+    ui(frame, icon, center, PANEL_ICON_SIZE, color, clip);
 }
 
 /// 绘制终端面板位置按钮的图标。
@@ -431,14 +434,7 @@ pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect
 
 /// 绘制「单栏」图标。
 pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    native::draw(
-        frame,
-        cpui_icons::IconName::SingleColumn,
-        center,
-        15.0,
-        color,
-        clip,
-    );
+    ui(frame, UiIcon::SingleColumn, center, 15.0, color, clip);
 }
 
 /// 按缩放倍数 `k` 绘制 `split` 图标，用于出现与消失的动画。

@@ -174,8 +174,10 @@ pub enum Setting {
     EditorSurface,
     /// 标签页样式。
     TabStyle,
-    /// 文件和文件夹的图标来源。
+    /// 界面和文件图标主题。
     FileIcons,
+    /// 显示文件和文件夹图标。
+    ShowFileIcons,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。

@@ -524,6 +524,7 @@ impl App {
             Setting::FilesShowAttachments => self.config.files_show_attachments != Some(false),
             Setting::FilesShowConfig => self.config.files_show_config != Some(false),
             Setting::FilesShowCode => self.config.files_show_code != Some(false),
+            Setting::ShowFileIcons => self.show_tree_icons(),
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
             Setting::SidebarVibrancy => self.sidebar_vibrancy_on(),
@@ -745,6 +746,14 @@ impl App {
                 Setting::FilesShowCode => {
                     self.config.files_show_code = Some(on);
                     self.apply_file_filters();
+                }
+                Setting::ShowFileIcons => {
+                    if self.config.ui_file_icons == Some(plinth_config::FileIcons::Hidden) {
+                        self.config.ui_file_icons = Some(plinth_config::FileIcons::Plinth);
+                    }
+                    self.config.ui_show_file_icons = Some(on);
+                    self.settings.snapshots.invalidate_all();
+                    self.relayout();
                 }
                 Setting::UiAnimations => self.config.ui_animations = Some(on),
                 Setting::Motion(effect) => {

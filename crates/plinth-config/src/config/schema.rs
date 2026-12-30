@@ -514,6 +514,7 @@ impl Config {
             name = name
         )),
         string_field!("fileIconTheme", ui_file_icon_theme),
+        bool_field!("showFileIcons", ui_show_file_icons),
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
         enum_field!(
             "treeMenuStyle",

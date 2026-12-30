@@ -90,22 +90,23 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
     settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::FileIcons;
     let layout = settings.settings_layout();
-    assert!(Setting::found("文件图标", settings.settings_modules()).contains(&item));
+    assert!(Setting::found("图标主题", settings.settings_modules()).contains(&item));
+    assert!(
+        Setting::found("文件图标", settings.settings_modules()).contains(&Setting::ShowFileIcons)
+    );
     assert_eq!(settings.config.ui_file_icons, None);
     assert_eq!(settings.file_icon_choice(), 0);
     let style = settings.config.ui_icon_style;
     settings.settings.scroll =
         (layout.row(item).unwrap().row.y - layout.body.y - 80.0).clamp(0.0, layout.max_scroll());
-    for choice in [
-        FileIcons::Plinth,
-        FileIcons::System,
-        FileIcons::Hidden,
-        FileIcons::Theme,
-    ] {
+    for choice in [FileIcons::Plinth, FileIcons::System, FileIcons::Theme] {
         let settings = plinth.app(key);
         paint_once(settings);
         click_part(settings, SettingsPart::Action(item));
-        let index = FileIcons::ALL.iter().position(|&v| v == choice).unwrap();
+        let index = crate::app::file_icons::BUILTIN_FILE_ICONS
+            .iter()
+            .position(|&v| v == choice)
+            .unwrap();
         let action = MenuCommand::FileIconTheme(index);
         assert!(menu_commands(settings).contains(&(action, true)));
         if choice == FileIcons::System {
@@ -115,12 +116,15 @@ fn settings_file_icons_are_searchable_persistent_and_synced() {
         assert_eq!(settings.file_icon_choice(), index);
         assert_eq!(settings.config.ui_icon_style, style);
         plinth.settle_for_test();
-        assert_eq!(
-            plinth.app(main).show_tree_icons(),
-            choice != FileIcons::Hidden
-        );
+        assert!(plinth.app(main).show_tree_icons());
         assert_eq!(Config::load_from(&path).0.ui_file_icons, Some(choice));
     }
+    plinth.app(key).settings_toggle(Setting::ShowFileIcons);
+    plinth.settle_for_test();
+    assert!(!plinth.app(main).show_file_icons());
+    let saved = Config::load_from(&path).0;
+    assert_eq!(saved.ui_show_file_icons, Some(false));
+    assert_eq!(saved.ui_file_icons, Some(FileIcons::Theme));
 }
 
 #[test]
@@ -147,6 +151,14 @@ fn only_theme_choice_inherits_tree_icon_visibility() {
         .tree_icons = Some(true);
     assert!(!app.show_tree_icons());
     assert!(!app.show_file_icons());
+    app.set_icon_theme(FileIcons::Plinth, Some("demo:sample".into()));
+    assert!(!app.show_file_icons());
+    app.settings_toggle(Setting::ShowFileIcons);
+    assert!(app.show_tree_icons());
+    assert_eq!(
+        app.config.ui_file_icon_theme.as_deref(),
+        Some("demo:sample")
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -378,7 +390,7 @@ fn workspace_surface_choices_sync_between_settings_and_the_writing_window() {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "experimental-modules"))]
+#[cfg(all(target_os = "macos", feature = "resource-extensions"))]
 #[test]
 fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
     use crate::app::file_icons::IconTarget;
@@ -392,12 +404,17 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
     std::fs::write(pack.join("plugin.json"),r#"{"id":"acme.example","name":"Example","version":"1.0.0","winc":">=0.3.0","contributes":{"iconThemes":[{"id":"ink","label":"Ink","path":"theme.json"}]}}"#).unwrap();
     std::fs::write(
         pack.join("theme.json"),
-        r#"{"defaults":{"fileExtensions":{"md":"note.svg"}}}"#,
+        r#"{"defaults":{"fileExtensions":{"md":"note.svg"},"uiIcons":{"search":"mask.svg","bold":"note.svg"}}}"#,
     )
     .unwrap();
     std::fs::write(
         pack.join("note.svg"),
         r#"<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("mask.svg"),
+        r#"<svg width="16" height="16"><rect width="16" height="16" fill="currentColor"/></svg>"#,
     )
     .unwrap();
     let bad = root.join("bad");
@@ -420,6 +437,23 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
     assert!(settings.settings_layout().row(item).is_some());
     settings.settings_scroll_setting_into_view(item);
     paint_once(settings);
+    let pixel = |icon| {
+        use plinth_render::Color;
+        let mut renderer = Renderer::offscreen(16., 16., 1., Color::hex(0), None, None).unwrap();
+        renderer.draw(|frame| {
+            crate::icons::ui(
+                frame,
+                icon,
+                (8., 8.),
+                16.,
+                Color::hex(0x228844),
+                frame.bounds(),
+            );
+        });
+        renderer.image().unwrap().pixels[8 * 16 + 8] & 0xffffff
+    };
+    use crate::icons::UiIcon;
+    let builtin = pixel(UiIcon::Search);
     let note = IconTarget::File("dir/README.md");
     std::sync::Arc::make_mut(&mut settings.theme.active)
         .meta
@@ -429,6 +463,12 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
         settings.file_icons().resolve(note),
         FileIcon::Bitmap(_)
     ));
+    {
+        let _icons = settings.enter_icon_theme();
+        assert_eq!(pixel(UiIcon::Search), 0x228844);
+        assert_eq!(pixel(UiIcon::Bold), 0xff0000);
+    }
+    assert_eq!(pixel(UiIcon::Search), builtin);
     settings.choose_file_icons(1);
     assert!(matches!(
         settings.file_icons().resolve(note),
@@ -451,9 +491,19 @@ fn plugin_file_icons_are_selected_persisted_and_fall_back_when_disabled() {
         settings.file_icons().resolve(IconTarget::File("note.rs")),
         FileIcon::Glyph(..)
     ));
+    settings.settings_toggle(Setting::ShowFileIcons);
+    assert!(!settings.show_file_icons());
+    {
+        let _icons = settings.enter_icon_theme();
+        assert_eq!(pixel(UiIcon::Search), 0x228844);
+    }
     settings.extensions.state.set_enabled("acme.example", false);
     settings.extensions.scan_dir(&root);
     assert_eq!(settings.icon_pack_count(), 0);
+    {
+        let _icons = settings.enter_icon_theme();
+        assert_eq!(pixel(UiIcon::Search), builtin);
+    }
     assert!(matches!(
         settings.file_icons().resolve(note),
         FileIcon::Glyph(..)

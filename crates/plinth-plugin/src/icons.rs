@@ -3,15 +3,54 @@ use plinth_config::plugin::Plugin;
 use plinth_ext::{MANIFEST_MAX_BYTES, validate::resolve_safe_file};
 use plinth_preview::image::{self, Pixels};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs::File, io::Read, path::Path, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, fs::File, io::Read, path::Path, rc::Rc};
 
 const ASSET_MAX: u64 = 256 * 1024;
 const ICON_MAX: usize = 512;
-type Images = BTreeMap<String, Rc<Pixels>>;
+type Images = BTreeMap<String, Rc<Asset>>;
+
+#[derive(Debug)]
+struct Asset {
+    pixels: Rc<Pixels>,
+    tint: Option<RefCell<Tint>>,
+}
+
+#[derive(Debug)]
+struct Tint {
+    rgb: Option<[u8; 3]>,
+    pixels: Rc<Pixels>,
+}
+
+/// 当前窗口外观的界面图标。图像由扩展加载器持有，切换窗口无需复制像素。
+#[derive(Clone, Debug)]
+pub struct UiIcons {
+    variant: Rc<Images>,
+    defaults: Rc<Images>,
+}
+
+impl UiIcons {
+    /// 按语义名称查找像素。单色图标用宿主前景色，保留透明度和抗锯齿。
+    pub fn get(&self, slug: &str, rgb: [u8; 3]) -> Option<Rc<Pixels>> {
+        let asset = self.variant.get(slug).or_else(|| self.defaults.get(slug))?;
+        let Some(tint) = &asset.tint else {
+            return Some(asset.pixels.clone());
+        };
+        // 每个资源只保留最近一种前景色。悬停和主题切换不累积缓存，文件映射仍用原图。
+        let mut tint = tint.borrow_mut();
+        if tint.rgb != Some(rgb) {
+            for px in Rc::make_mut(&mut tint.pixels).rgba.as_chunks_mut::<4>().0 {
+                px[..3].copy_from_slice(&rgb);
+            }
+            tint.rgb = Some(rgb);
+        }
+        Some(tint.pixels.clone())
+    }
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct Map {
+    ui_icons: BTreeMap<String, String>,
     file_names: BTreeMap<String, String>,
     file_extensions: BTreeMap<String, String>,
     folder_names: BTreeMap<String, String>,
@@ -35,16 +74,17 @@ struct Theme {
 
 #[derive(Debug, Default)]
 struct Palette {
+    ui: Rc<Images>,
     names: Images,
     extensions: Images,
     folders: Images,
     opened: Images,
-    file: Option<Rc<Pixels>>,
-    folder: Option<Rc<Pixels>>,
-    expanded: Option<Rc<Pixels>>,
+    file: Option<Rc<Asset>>,
+    folder: Option<Rc<Asset>>,
+    expanded: Option<Rc<Asset>>,
 }
 
-/// 已校验的单个文件图标主题。
+/// 已校验的单个图标主题。
 #[derive(Debug)]
 pub struct IconPack {
     /// 用于持久化选择的“包 ID:主题 ID”。
@@ -57,6 +97,16 @@ pub struct IconPack {
 }
 
 impl IconPack {
+    /// 无界面映射的文件图标包沿用内置界面图标。
+    pub fn ui_icons(&self, dark: bool) -> Option<UiIcons> {
+        let variant = if dark { &self.dark.ui } else { &self.light.ui };
+        let defaults = &self.defaults.ui;
+        (!variant.is_empty() || !defaults.is_empty()).then(|| UiIcons {
+            variant: variant.clone(),
+            defaults: defaults.clone(),
+        })
+    }
+
     /// 精确文件名优先，再按不区分 ASCII 大小写的后缀和默认图标回退。
     pub fn file(&self, name: &str, dark: bool) -> Option<Rc<Pixels>> {
         let p = if dark { &self.dark } else { &self.light };
@@ -71,7 +121,7 @@ impl IconPack {
             })
             .or(p.file.as_ref())
             .or(base.file.as_ref())
-            .cloned()
+            .map(|icon| icon.pixels.clone())
     }
 
     /// 展开的目录优先使用专属图标，缺失时回到普通目录图标。
@@ -83,15 +133,18 @@ impl IconPack {
         let p = if dark { &self.dark } else { &self.light };
         let base = &self.defaults;
         if expanded && let Some(icon) = p.opened.get(name).or_else(|| base.opened.get(name)) {
-            return Some(icon.clone());
+            return Some(icon.pixels.clone());
         }
         if let Some(icon) = p.folders.get(name).or_else(|| base.folders.get(name)) {
-            return Some(icon.clone());
+            return Some(icon.pixels.clone());
         }
         if expanded && let Some(icon) = p.expanded.as_ref().or(base.expanded.as_ref()) {
-            return Some(icon.clone());
+            return Some(icon.pixels.clone());
         }
-        p.folder.as_ref().or(base.folder.as_ref()).cloned()
+        p.folder
+            .as_ref()
+            .or(base.folder.as_ref())
+            .map(|icon| icon.pixels.clone())
     }
 }
 
@@ -100,6 +153,10 @@ impl IconPack {
 /// # Errors
 /// 文件越界、内容损坏或超出图标限制时拒绝加载。
 pub fn read_icon(root: &Path, path: &str) -> Result<Pixels, String> {
+    decode(root, path).map(|(pixels, _)| pixels)
+}
+
+fn decode(root: &Path, path: &str) -> Result<(Pixels, bool), String> {
     let full = resolve_safe_file(root, path)?;
     let mut bytes = Vec::new();
     File::open(&full)
@@ -122,7 +179,13 @@ pub fn read_icon(root: &Path, path: &str) -> Result<Pixels, String> {
         {
             return Err(format!("{path}: expected a standalone SVG icon"));
         }
-        return image::load_svg(svg, None, None).map(|pic| pic.render(48, 48));
+        let monochrome = doc.descendants().any(|node| {
+            node.attributes().any(|a| {
+                matches!(a.name(), "stroke" | "fill")
+                    && a.value().trim().eq_ignore_ascii_case("currentColor")
+            })
+        });
+        return image::load_svg(svg, None, None).map(|pic| (pic.render(48, 48), monochrome));
     }
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(format!("{path}: expected PNG or SVG"));
@@ -131,7 +194,7 @@ pub fn read_icon(root: &Path, path: &str) -> Result<Pixels, String> {
     if size.width > 1024 || size.height > 1024 {
         return Err(format!("{path}: icon exceeds 1024 px"));
     }
-    image::decode_thumbnail(&full, &bytes, 48)
+    image::decode_thumbnail(&full, &bytes, 48).map(|pixels| (pixels, false))
 }
 
 pub(super) fn load(root: &Path, plugin: &Plugin) -> Result<Vec<IconPack>, String> {
@@ -147,7 +210,7 @@ pub(super) fn load(root: &Path, plugin: &Plugin) -> Result<Vec<IconPack>, String
         let theme_map: Theme = serde_json::from_str(&source).map_err(|e| format!("{path}: {e}"))?;
         let parent = path.rsplit_once('/').map(|(dir, _)| dir);
         let before = mapped;
-        let mut icon = |rel: String| -> Result<Rc<Pixels>, String> {
+        let mut icon = |rel: String| -> Result<Rc<Asset>, String> {
             plinth_config::plugin::relative_path(&rel)
                 .ok_or_else(|| format!("invalid icon path {rel}"))?;
             mapped += 1;
@@ -165,7 +228,17 @@ pub(super) fn load(root: &Path, plugin: &Plugin) -> Result<Vec<IconPack>, String
             if cache.len() >= ICON_MAX {
                 return Err("too many icons".into());
             }
-            let p = Rc::new(read_icon(root, &asset)?);
+            let (pixels, monochrome) = decode(root, &asset)?;
+            let pixels = Rc::new(pixels);
+            let p = Rc::new(Asset {
+                tint: monochrome.then(|| {
+                    RefCell::new(Tint {
+                        rgb: None,
+                        pixels: pixels.clone(),
+                    })
+                }),
+                pixels,
+            });
             cache.insert(asset, p.clone());
             Ok(p)
         };
@@ -186,7 +259,19 @@ pub(super) fn load(root: &Path, plugin: &Plugin) -> Result<Vec<IconPack>, String
                     }
                     Ok(images)
                 };
+            if map.ui_icons.keys().any(|key| {
+                key.len() > 64
+                    || key.split('-').any(|part| {
+                        part.is_empty()
+                            || !part
+                                .bytes()
+                                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                    })
+            }) {
+                return Err("invalid UI icon name".into());
+            }
             Ok(Palette {
+                ui: Rc::new(group(map.ui_icons, false)?),
                 names: group(map.file_names, false)?,
                 extensions: group(map.file_extensions, true)?,
                 folders: group(map.folder_names, false)?,

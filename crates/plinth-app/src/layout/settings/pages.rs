@@ -368,7 +368,10 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
     desktop::extend_appearance_theme(macos, &mut theme);
     vec![
         group(t!("settings-section-theme"), theme),
-        group(t!("settings-section-icons"), vec![Setting::FileIcons]),
+        group(
+            t!("settings-section-icons"),
+            vec![Setting::FileIcons, Setting::ShowFileIcons],
+        ),
         group(
             t!("settings-body-font"),
             vec![
