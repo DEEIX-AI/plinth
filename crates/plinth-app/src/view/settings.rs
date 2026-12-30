@@ -156,10 +156,8 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 None => guide = Some((page, row.x + 14.0, row.y, row.bottom())),
             }
             let selected = page == layout.page && active_section == Some(idx);
-            let hovered = widgets::hovered_rect(app, row, clip, None);
-            let nav = &app.palette.settings_sidebar;
-            let color = draw_nav_highlight(frame, nav, row, clip, selected, hovered)
-                .unwrap_or(nav.section_text);
+            let color = draw_nav_highlight(app, frame, row, clip, selected)
+                .unwrap_or(app.palette.settings_sidebar.section_text);
             let room = (row.w - 34.0).max(0.0);
             let text = truncate_end(frame, title, app.fonts.ui, room);
             super::label(
@@ -197,16 +195,16 @@ fn draw_nav(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 }
 
 fn draw_nav_highlight(
+    app: &App,
     frame: &mut Frame<'_>,
-    nav: &plinth_theme::SettingsSidebarStyle,
     row: Rect,
     clip: Rect,
     selected: bool,
-    hovered: bool,
 ) -> Option<Color> {
+    let nav = &app.palette.settings_sidebar;
     let pair = if selected {
         nav.selected
-    } else if hovered {
+    } else if widgets::hovered_rect(app, row, clip, None) {
         nav.hover
     } else {
         return None;
@@ -253,8 +251,7 @@ fn draw_nav_row(
     let current = page == layout.page
         && !layout.searching
         && (!expanded || !collapsible || layout.subpage_back.is_some());
-    let hovered = widgets::hovered_rect(app, row, clip, None);
-    let highlight = draw_nav_highlight(frame, nav, row, clip, current, hovered);
+    let highlight = draw_nav_highlight(app, frame, row, clip, current);
     let icon_color = highlight.unwrap_or(nav.icon);
     icons::with_emphasized(current, || {
         icons::ui(
