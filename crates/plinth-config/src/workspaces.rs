@@ -117,8 +117,7 @@ pub fn welcome_markdown(zh: bool) -> &'static str {
 fn hello_plinth() {\n\
     println!(\"Fast, calm, plain-text Markdown.\");\n\
 }\n\
-```\n\n\
-桌面版默认发送使用统计，包括随机安装标识、版本、系统信息和启动耗时区间，不含笔记正文。可在「设置 → 关于 → 隐私」关闭「使用体验改进」。\n"
+```\n"
     } else {
         "# Welcome to Plinth\n\n\
 This is your default **Personal Workspace** in Plinth. Every note lives as a clean local `.md` plain-text file with zero vendor lock-in.\n\n\
@@ -141,8 +140,7 @@ This is your default **Personal Workspace** in Plinth. Every note lives as a cle
 fn hello_plinth() {\n\
     println!(\"Fast, calm, plain-text Markdown.\");\n\
 }\n\
-```\n\n\
-By default, the desktop app sends usage reports with a random installation ID, version, system details and startup time range. Reports exclude note content. Turn off **Help Improve Plinth** in **Settings → About → Privacy**.\n"
+```\n"
     }
 }
 
@@ -591,14 +589,12 @@ mod tests {
         assert_eq!(entry.kind, WorkspaceKind::Managed);
         let welcome = std::fs::read_to_string(personal.join("Welcome.md")).unwrap();
         assert!(welcome.contains("欢迎来到 Plinth"));
-        assert!(welcome.contains("设置 → 关于 → 隐私"));
         assert!(!personal.join(".plinth").exists());
 
         let en_dir = root.join("personal-en");
         let _ = bootstrap_managed_workspace(&en_dir, "Personal", false).unwrap();
         let welcome_en = std::fs::read_to_string(en_dir.join("Welcome.md")).unwrap();
         assert!(welcome_en.contains("Welcome to Plinth"));
-        assert!(welcome_en.contains("Settings → About → Privacy"));
 
         let slug = sanitize_workspace_dir_name("读书笔记 / Reading:01");
         assert_eq!(slug, "读书笔记 - Reading-01");
