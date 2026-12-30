@@ -59,6 +59,11 @@ pub struct SearchStatus<'a> {
 pub struct TextSearch(Matcher);
 
 impl TextSearch {
+    /// 将一段原文转成只匹配该文字的正则表达式。
+    pub fn escape_literal(text: &str) -> String {
+        regex::escape(text)
+    }
+
     /// 编译查询，各条件含义同 [`SearchOptions`]。
     ///
     /// # Errors
