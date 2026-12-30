@@ -1563,6 +1563,35 @@ fn huge_task_list_live_edit_and_patch_keep_checkbox_and_marker_sources_aligned()
 }
 
 #[test]
+fn cached_inline_math_tracks_edits_in_earlier_list_items() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for prefix in ["first", "first 加长", "a"] {
+            let source = format!("- {prefix}\n- result: $a_1+b_1$");
+            let doc = plinth_markdown::parse(&source);
+            let block = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+            let (_, _, (_, at)) = block.source_spots().next().unwrap();
+            assert_eq!(at as usize, source.find("a_1").unwrap(), "{source}");
+        }
+    });
+}
+
+#[test]
+fn repeated_inline_math_keeps_distinct_hit_targets() {
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        for source in ["| value |\n| --- |\n| $x$ |\n| $x$ |", "- $x$\n- $x$"] {
+            let doc = plinth_markdown::parse(source);
+            let block = cx.layout_block(&doc.blocks[0], 400.0, env, None);
+            let hits: Vec<_> = block
+                .source_spots()
+                .map(|(_, _, (_, at))| at as usize)
+                .collect();
+            let expected: Vec<_> = source.match_indices('x').map(|(at, _)| at).collect();
+            assert_eq!(hits, expected, "{source}");
+        }
+    });
+}
+
+#[test]
 fn list_bullets_and_ordered_markers_carry_source_ownership() {
     let bullet_md = plinth_markdown::parse("- a\n  - b\n    - c\n");
     let ordered_md = plinth_markdown::parse("1. a\n2. b\n");
