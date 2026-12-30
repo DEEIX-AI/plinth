@@ -8,7 +8,6 @@ use crate::app::animation::NOTICE_REENTER;
 /// 点击提示条按钮后执行的操作。
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeAction {
-    #[cfg(not(target_arch = "wasm32"))]
     DisableTelemetry,
     /// 「取消」：取消文件树里正在进行的复制。
     CancelCopy,
@@ -76,7 +75,6 @@ impl NoticeAction {
         match self {
             Self::CancelCopy | Self::CancelImageUpload => t!("workspace-notice-cancel"),
             Self::ImageUploadDetails => t!("upload-image-details"),
-            #[cfg(not(target_arch = "wasm32"))]
             Self::DisableTelemetry => t!("settings-telemetry-disable"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
@@ -101,7 +99,6 @@ const NOTICE_DONE_DURATION: Duration = Duration::from_millis(2200);
 const NOTICE_ACTION_DURATION: Duration = Duration::from_secs(10);
 
 impl App {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn usage_notice(&mut self) {
         self.notify_with(
             NoticeKind::Info,
@@ -225,7 +222,6 @@ impl App {
         };
         self.clear_notice();
         match action {
-            #[cfg(not(target_arch = "wasm32"))]
             NoticeAction::DisableTelemetry => {
                 let setting = crate::layout::Setting::Telemetry;
                 if self.switch_on(setting) {

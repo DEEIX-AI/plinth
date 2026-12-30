@@ -801,7 +801,6 @@ impl App {
                 Setting::CompactFolders => self.config.compact_folders = Some(on),
                 Setting::Telemetry => {
                     self.config.telemetry_enabled = Some(on);
-                    #[cfg(not(target_arch = "wasm32"))]
                     crate::usage::configure(on);
                 }
                 Setting::CheckUpdates => {

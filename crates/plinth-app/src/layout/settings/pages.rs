@@ -274,17 +274,18 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Keys => Vec::new(),
-            SettingsPage::About => vec![group(
-                None,
-                vec![
+            SettingsPage::About => {
+                let mut items = vec![
                     Setting::Version,
                     Setting::ReleaseNotes,
                     Setting::Website,
                     Setting::Documentation,
-                    #[cfg(not(target_arch = "wasm32"))]
-                    Setting::Telemetry,
-                ],
-            )],
+                ];
+                if is_desktop() {
+                    items.push(Setting::Telemetry);
+                }
+                vec![group(None, items)]
+            }
         }
     }
 

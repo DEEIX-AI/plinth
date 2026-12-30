@@ -14,7 +14,6 @@ impl App {
         {
             self.clear_input_trace();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if old.telemetry_enabled != self.config.telemetry_enabled {
             crate::usage::configure(self.config.telemetry_enabled != Some(false));
         }

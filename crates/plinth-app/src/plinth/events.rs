@@ -272,9 +272,7 @@ impl ApplicationHandler<Envelope> for Plinth {
             }
         }
         if let Some(app) = self.by_key(key) {
-            #[cfg(not(target_arch = "wasm32"))]
             let redraw = matches!(event, WindowEvent::RedrawRequested);
-            #[cfg(not(target_arch = "wasm32"))]
             if matches!(
                 event,
                 WindowEvent::KeyboardInput {
@@ -289,7 +287,6 @@ impl ApplicationHandler<Envelope> for Plinth {
                 crate::usage::activity();
             }
             app.window_event(event_loop, id, event);
-            #[cfg(not(target_arch = "wasm32"))]
             if redraw && crate::usage::first_frame() {
                 app.usage_notice();
             }

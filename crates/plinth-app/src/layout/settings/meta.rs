@@ -389,7 +389,6 @@ impl Setting {
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
-            #[cfg(not(target_arch = "wasm32"))]
             Setting::Telemetry if !crate::usage::allowed() => {
                 Some(t!("settings-telemetry-blocked"))
             }

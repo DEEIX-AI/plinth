@@ -54,7 +54,7 @@ mod update_feed;
 mod updates;
 #[cfg(target_arch = "wasm32")]
 pub use app::wasm_host::{WebApp, WebKeyDown};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", path = "usage/browser.rs")]
 mod usage;
 mod view;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -86,8 +86,7 @@ use plinth::{Envelope, Plinth};
 ///
 /// 无需窗口的情形（输出用法或版本、把目标交给已在运行的 plinth、参数有误）直接返回或退出进程。
 pub fn run() {
-    #[cfg(not(target_arch = "wasm32"))]
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     shell_command::enter_real_path();
     crash::install();
     #[cfg(windows)]
@@ -176,7 +175,6 @@ pub fn run() {
     }
 
     let silent = bench.silent();
-    #[cfg(not(target_arch = "wasm32"))]
     if !silent && !args.one_off() && problems.is_empty() {
         usage::begin(started);
         usage::configure(config.telemetry_enabled != Some(false));

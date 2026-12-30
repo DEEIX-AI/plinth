@@ -273,7 +273,7 @@ impl AboutLayout {
 
         let main_card = Rect::new(x, card_y, w, y - card_y);
 
-        let privacy = (!cfg!(target_arch = "wasm32")).then(|| {
+        let privacy = super::pages::is_desktop().then(|| {
             y += 16.0;
             let heading = Rect::new(x + SETTINGS_INSET, y, inner_w, SETTINGS_TITLE);
             let row =
