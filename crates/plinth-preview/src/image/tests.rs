@@ -299,3 +299,25 @@ fn indexed_screenshot_rows_match_streaming_even_at_the_bottom() {
         }
     }
 }
+
+#[test]
+fn fractional_screenshot_strokes() {
+    let samples: Vec<u8> = (0..80 * 16)
+        .map(|i| if i % 5 == 2 { 0 } else { 255 })
+        .collect();
+    let picture = decoded(
+        "lines.png",
+        &png(80, 16, png::ColorType::Grayscale, &samples),
+    )
+    .unwrap();
+    for (w, h) in [(100, 20), (120, 24)] {
+        let frame = picture.render(w, h);
+        assert!(picture.render_region((w, h), [0, 0, w, h]) == frame);
+        assert!(
+            frame
+                .rgba
+                .chunks_exact(4)
+                .any(|px| px[0] > 0 && px[0] < 255)
+        );
+    }
+}
