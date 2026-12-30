@@ -1,7 +1,7 @@
 //! 画布上按整段像素混合的循环。
 //!
 //! 这些循环没有分支，可以被向量化。x86-64 的基线指令集没有 32 位向量乘法，向量化的收益有限，
-//! 因此同一份循环再按 AVX2 编译一份，运行时检测到 CPU 支持时使用；其他架构只有一份。
+//! 因此同一份循环再按 AVX2 编译一份，运行时检测到 CPU 支持时使用；AArch64 的不透明字形另用 NEON。
 
 #![allow(
     unsafe_code,
@@ -95,10 +95,56 @@ wide! {
     }
 }
 
+/// 不透明字色按蒙版覆盖率混合。NEON 一次处理 8 个像素，四个通道分别在 16 位内计算。
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+pub(super) fn coverage_opaque(
+    dst: &mut [u32],
+    mask: &[u8],
+    (dst_stride, mask_stride): (usize, usize),
+    (cols, rows): (usize, usize),
+    color: u32,
+) {
+    use core::arch::aarch64::*;
+
+    // SAFETY: 本函数仅在目标支持 NEON 时编译。按内存中的通道顺序广播字色。
+    let ink = color.to_ne_bytes().map(|c| unsafe { vdup_n_u8(c) });
+    for y in 0..rows {
+        let dst_row = &mut dst[y * dst_stride..][..cols];
+        let mask_row = &mask[y * mask_stride..][..cols];
+        let (pixels, tail) = dst_row.as_chunks_mut::<8>();
+        let (weights, rest) = mask_row.as_chunks::<8>();
+        for (out, coverage) in pixels.iter_mut().zip(weights) {
+            // SAFETY: 两个定长块分别提供 8 个 u32 的独占读写和 8 个 u8 的只读访问。
+            // vld4/vst4 只访问当前块的 32 字节，不跨越裁剪边界，也不要求向量对齐。
+            unsafe {
+                let a = vld1_u8(coverage.as_ptr());
+                let inv = vmvn_u8(a);
+                let bg = vld4_u8(out.as_ptr().cast());
+                let blend = |d, s| {
+                    let x = vmlal_u8(vmull_u8(d, inv), s, a);
+                    // x <= 255²。两次舍入等价于 div255 的 (x + 128 + ((x + 128) >> 8)) >> 8。
+                    vraddhn_u16(x, vrshrq_n_u16::<8>(x))
+                };
+                let result = uint8x8x4_t(
+                    blend(bg.0, ink[0]),
+                    blend(bg.1, ink[1]),
+                    blend(bg.2, ink[2]),
+                    blend(bg.3, ink[3]),
+                );
+                vst4_u8(out.as_mut_ptr().cast(), result);
+            }
+        }
+        for (pixel, &a) in tail.iter_mut().zip(rest) {
+            *pixel = mix(*pixel, color, u32::from(a));
+        }
+    }
+}
+
+#[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
 wide! {
     /// 把不透明颜色 `color` 按 8 位覆盖率蒙版 `mask` 叠到 `dst`（`dims = (cols, rows)`）。
     ///
-    /// 内循环无分支、无查表，在 x86-64 上按 AVX2 向量化、在 ARM64 上按 NEON 自动向量化，
+    /// 内循环无分支、无查表，在 x86-64 上按 AVX2 向量化、在其他架构上自动向量化，
     /// 显著降低宽幅 CJK 字形等大面积覆盖率蒙版的逐像素混色开销。
     fn coverage_opaque(
         dst: &mut [u32],
