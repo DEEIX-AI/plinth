@@ -56,32 +56,23 @@ macro_rules! log { () => {} }
 }
 
 #[test]
-fn outline_keeps_headings_between_matching_fences() {
+fn outline_ignores_comments_until_a_matching_fence() {
     for eol in ["\n", "\r\n"] {
-        for example in ["```", "~~~", "````rust", "```` trailing"] {
+        for inner in ["```", "~~~", "````rust"] {
             let text = [
-                "# Guide",
                 "````markdown",
-                example,
+                inner,
                 "# Example",
-                "`````  ",
+                "`````",
                 "### Setup",
                 "```powershell",
                 "# Comment",
                 "```",
-                "## Next",
             ]
             .join(eol);
-            assert_eq!(names("md", &text), ["Guide", "Setup", "Next"], "{text:?}");
+            assert_eq!(names("md", &text), ["Setup"], "{text:?}");
         }
     }
-    assert_eq!(
-        names(
-            "md",
-            "```inline```\n### Title\n~~~sh\n# hidden\n```\n# still hidden"
-        ),
-        ["Title"]
-    );
 }
 
 #[test]

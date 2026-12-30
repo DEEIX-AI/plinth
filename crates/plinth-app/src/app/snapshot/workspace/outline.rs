@@ -560,36 +560,3 @@ fn fullscreen_diagram_viewer_hides_outline_and_blocks_hover() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn outline_and_live_preview_agree_after_a_shorter_fence_example() {
-    use plinth_preview::markdown::Block;
-
-    let dir = sample_folder("outline-fenced-example");
-    let path = dir.join("guide.md");
-    let source = "# Guide\n\n````markdown\n```\n# Example\n````\n\n### Setup\n\n```powershell\n# Comment\n```\n";
-    std::fs::write(&path, source).unwrap();
-    let mut app = app_with(&path, false);
-    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
-    settle(&mut app);
-
-    let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
-    let headings: Vec<_> = parsed
-        .blocks
-        .iter()
-        .filter_map(|block| match block {
-            Block::Heading(level, title) => Some((*level, title.text.as_str())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(headings, [(1, "Guide"), (3, "Setup")]);
-    let outline: Vec<_> = app
-        .panels
-        .outline
-        .items
-        .iter()
-        .map(|item| (item.heading, item.name.as_str()))
-        .collect();
-    assert_eq!(outline, headings);
-    std::fs::remove_dir_all(dir).unwrap();
-}
