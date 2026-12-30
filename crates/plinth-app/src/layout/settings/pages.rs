@@ -726,7 +726,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
         Setting::ImageUploads => {
             use crate::app::image_hosts::Field;
             use Setting::ImageHost;
-            let &[switch, port, test] = desktop::UPLOAD_SETTINGS else {
+            let &[switch, keep_local, port, test] = desktop::UPLOAD_SETTINGS else {
                 return Vec::new();
             };
             let mut connection = vec![ImageHost(Field::Edit), ImageHost(Field::Name), port];
@@ -734,7 +734,12 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
             vec![
                 group(
                     None,
-                    vec![switch, ImageHost(Field::Profile), ImageHost(Field::Auto)],
+                    vec![
+                        switch,
+                        ImageHost(Field::Profile),
+                        ImageHost(Field::Auto),
+                        keep_local,
+                    ],
                 ),
                 group(None, connection),
                 group(None, vec![test]),
@@ -1063,6 +1068,7 @@ mod desktop {
 
     pub(super) const UPLOAD_SETTINGS: &[Setting] = &[
         Setting::Desktop(DesktopSetting::ImageUpload),
+        Setting::Desktop(DesktopSetting::ImageUploadKeepLocal),
         Setting::Desktop(DesktopSetting::ImageUploadPort),
         Setting::Desktop(DesktopSetting::TestImageUpload),
     ];
@@ -1070,6 +1076,10 @@ mod desktop {
     impl Setting {
         pub(crate) fn is_image_upload_switch(self) -> bool {
             self == Setting::Desktop(DesktopSetting::ImageUpload)
+        }
+
+        pub(crate) fn is_image_upload_keep_local(self) -> bool {
+            self == Setting::Desktop(DesktopSetting::ImageUploadKeepLocal)
         }
 
         pub(crate) fn is_image_upload_port(self) -> bool {
@@ -1271,6 +1281,9 @@ mod desktop {
 
     impl Setting {
         pub(crate) fn is_image_upload_switch(self) -> bool {
+            false
+        }
+        pub(crate) fn is_image_upload_keep_local(self) -> bool {
             false
         }
         pub(crate) fn is_image_upload_port(self) -> bool {

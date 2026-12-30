@@ -381,6 +381,9 @@ pub struct Config {
     pub markdown_image_localize_remote: Option<bool>,
     /// Permit explicit image uploads via PicGo/PicList on this machine. User configuration only.
     pub markdown_image_upload: Option<bool>,
+    /// Keep newly created paste/drop attachment copies after automatic image upload succeeds.
+    /// Defaults to `true`. User configuration only.
+    pub markdown_image_upload_keep_local: Option<bool>,
     /// Loopback upload service port. Defaults to 36677.
     pub markdown_image_upload_port: Option<u16>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。

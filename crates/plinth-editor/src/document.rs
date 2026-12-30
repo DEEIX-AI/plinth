@@ -1324,6 +1324,43 @@ impl Document {
         }
     }
 
+    /// Apply `transaction` to the buffer while folding its changes into the
+    /// retained `origin_version` undo unit instead of pushing a new undo step.
+    ///
+    /// Returns `false` without changing the document or history if the buffer
+    /// is read-only/locked or `origin_version` cannot be amended safely.
+    pub fn amend_since(&mut self, origin_version: u64, transaction: Transaction) -> bool {
+        if self.readonly || self.locked || self.all_locked || transaction.changes.is_empty() {
+            return false;
+        }
+        if !self
+            .history
+            .amend_inserted(origin_version, &transaction.changes)
+        {
+            return false;
+        }
+        let mut byte_steps = Vec::new();
+        transaction.apply(&mut Tracked {
+            text: &mut self.text,
+            folds: &mut self.folds,
+            bookmarks: &mut self.bookmarks,
+            whole: &mut self.whole,
+            marks: &mut self.marks,
+            parked: &mut self.parked,
+            snippet: &mut self.snippet_edits,
+            byte_steps: &mut byte_steps,
+        });
+        self.selection = transaction.after.clamped(self.text.end_pos());
+        let extra = transaction.extra_after.clone();
+        let first = transaction.first_offset();
+        self.after_change(first);
+        self.record_byte_steps(byte_steps);
+        if !extra.is_empty() {
+            self.restore_extra(extra);
+        }
+        true
+    }
+
     /// 返回从版本 `revision` 到当前版本之间的单一连续字节改动包络 `(old_bytes, new_bytes)`；
     /// 每版限一次替换（含撤销与重做），多处修改、重新加载或记录不足则返回 `None`。
     pub fn byte_edit_since(

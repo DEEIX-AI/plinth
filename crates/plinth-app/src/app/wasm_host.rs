@@ -671,7 +671,7 @@ impl App {
         Ok(())
     }
     pub(super) fn set_host_auto(&mut self, _: bool) {}
-    pub(super) fn inserted_images(&mut self, _: std::ops::Range<usize>, _: &[std::path::PathBuf]) {}
+    pub(super) fn inserted_images(&mut self, _: super::editor::paste::InsertedImages<'_>) {}
 }
 
 impl App {

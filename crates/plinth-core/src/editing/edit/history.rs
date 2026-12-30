@@ -357,6 +357,167 @@ impl History {
         self.sealed = true;
         Some(result)
     }
+
+    /// Fold non-overlapping post-edit `replacements` (sorted in descending `start`
+    /// char offset) directly into the retained `origin_version` transaction so
+    /// undo/redo never restores a removed temporary local link.
+    ///
+    /// Returns `false` without mutating history when `origin_version` is missing
+    /// or any intervening change overlaps a replacement range.
+    pub fn amend_inserted(&mut self, origin_version: u64, replacements: &[Change]) -> bool {
+        if replacements.is_empty() {
+            return false;
+        }
+        let Ok(origin_idx) = self
+            .undo
+            .binary_search_by_key(&origin_version, |tx| tx.version)
+        else {
+            return false;
+        };
+        // Enforce descending, non-overlapping order before shifting earlier transactions.
+        for pair in replacements.windows(2) {
+            let right = &pair[0];
+            let left = &pair[1];
+            if left.start.saturating_add(left.removed.chars().count()) > right.start {
+                return false;
+            }
+        }
+        let mut slice = self.undo[origin_idx..].to_vec();
+        for rep in replacements {
+            let mut at = rep.start;
+            let old_len = rep.removed.chars().count();
+            let new_len = rep.inserted.chars().count();
+            let delta = new_len as isize - old_len as isize;
+            for rel_idx in (0..slice.len()).rev() {
+                let tx = &mut slice[rel_idx];
+                if !shift_selection_checked(&mut tx.after, at, old_len, delta)
+                    || !shift_selections_checked(&mut tx.extra_after, at, old_len, delta)
+                {
+                    return false;
+                }
+                if rel_idx > 0 {
+                    for c in tx.changes.iter_mut().rev() {
+                        let ins_len = c.inserted.chars().count();
+                        let rem_len = c.removed.chars().count();
+                        if c.start >= at + old_len {
+                            let Some(shifted) = shift_pos_checked(c.start, at, old_len, delta)
+                            else {
+                                return false;
+                            };
+                            c.start = shifted;
+                        } else if c.start + ins_len <= at {
+                            at = at - ins_len + rem_len;
+                        } else {
+                            return false;
+                        }
+                    }
+                    if !shift_selection_checked(&mut tx.before, at, old_len, delta)
+                        || !shift_selections_checked(&mut tx.extra_before, at, old_len, delta)
+                    {
+                        return false;
+                    }
+                } else {
+                    let mut amended = false;
+                    for c in tx.changes.iter_mut().rev() {
+                        let ins_len = c.inserted.chars().count();
+                        let rem_len = c.removed.chars().count();
+                        if c.start >= at + old_len {
+                            let Some(shifted) = shift_pos_checked(c.start, at, old_len, delta)
+                            else {
+                                return false;
+                            };
+                            c.start = shifted;
+                        } else if c.start + ins_len <= at {
+                            at = at - ins_len + rem_len;
+                        } else if at >= c.start && at + old_len <= c.start + ins_len {
+                            let byte_range =
+                                char_range_to_bytes(&c.inserted, at - c.start, old_len);
+                            let Some(range) = byte_range else {
+                                return false;
+                            };
+                            if c.inserted.get(range.clone()) != Some(rep.removed.as_str()) {
+                                return false;
+                            }
+                            c.inserted.replace_range(range, &rep.inserted);
+                            amended = true;
+                            break;
+                        } else {
+                            return false;
+                        }
+                    }
+                    if !amended {
+                        return false;
+                    }
+                    tx.bytes = changes_size(&tx.changes);
+                }
+            }
+        }
+        let old_bytes: usize = self.undo[origin_idx..].iter().map(|tx| tx.bytes).sum();
+        let new_bytes: usize = slice.iter().map(|tx| tx.bytes).sum();
+        self.undo_bytes = self.undo_bytes.saturating_sub(old_bytes) + new_bytes;
+        self.undo.splice(origin_idx.., slice);
+        if self.saved_version >= origin_version && self.saved_version != u64::MAX {
+            self.saved_version = u64::MAX;
+        }
+        for tx in &mut self.undo[origin_idx..] {
+            self.next_version += 1;
+            tx.version = self.next_version;
+        }
+        self.redo.clear();
+        self.sealed = true;
+        self.trim(MAX_UNDO_BYTES);
+        true
+    }
+}
+
+fn char_range_to_bytes(
+    text: &str,
+    start_char: usize,
+    len_chars: usize,
+) -> Option<std::ops::Range<usize>> {
+    let mut indices = text
+        .char_indices()
+        .map(|(byte, _)| byte)
+        .chain(std::iter::once(text.len()));
+    let start = indices.nth(start_char)?;
+    let end = if len_chars == 0 {
+        start
+    } else {
+        indices.nth(len_chars - 1)?
+    };
+    Some(start..end)
+}
+
+fn shift_pos_checked(pos: usize, at: usize, old_len: usize, delta: isize) -> Option<usize> {
+    if pos < at {
+        Some(pos)
+    } else if pos >= at + old_len {
+        usize::try_from(pos as isize + delta).ok()
+    } else {
+        usize::try_from((at + old_len) as isize + delta).ok()
+    }
+}
+
+fn shift_selection_checked(sel: &mut Selection, at: usize, old_len: usize, delta: isize) -> bool {
+    let (Some(anchor), Some(head)) = (
+        shift_pos_checked(sel.anchor, at, old_len, delta),
+        shift_pos_checked(sel.head, at, old_len, delta),
+    ) else {
+        return false;
+    };
+    sel.anchor = anchor;
+    sel.head = head;
+    true
+}
+
+fn shift_selections_checked(
+    sels: &mut [Selection],
+    at: usize,
+    old_len: usize,
+    delta: isize,
+) -> bool {
+    sels.iter_mut()
+        .all(|sel| shift_selection_checked(sel, at, old_len, delta))
 }
 
 /// 估算一组修改在撤销栈中占用的内存（字节）：每处修改本身的大小，加上删除和插入的文本占用的
@@ -672,5 +833,133 @@ mod identity_tests {
         assert_eq!(history.undo.len(), 2);
         assert_eq!(history.undo[0].changes[0].inserted, "a");
         assert_eq!(history.undo[1].changes[0].inserted, "b");
+    }
+
+    #[test]
+    fn amend_inserted_folds_url_into_origin_across_intervening_edits() {
+        use ropey::Rope;
+
+        let mut buf = Rope::from_str("");
+        let mut history = History::default();
+        // 1. Paste: "![alt](assets/img.png)" (chars 0..22; URL is 7..21)
+        let paste_text = "![alt](assets/img.png)";
+        let tx_paste = Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: paste_text.into(),
+            }],
+            Selection::point(0),
+            Selection::point(paste_text.chars().count()),
+            EditKind::Other,
+        );
+        tx_paste.apply(&mut buf);
+        history.push(tx_paste);
+        let origin = history.version();
+
+        // 2. Intervening edit LEFT of URL: "alt" -> "pic1" (grows by +1)
+        let tx_left = Transaction::new(
+            vec![Change {
+                start: 2,
+                removed: "alt".into(),
+                inserted: "pic1".into(),
+            }],
+            Selection::new(2, 5),
+            Selection::point(6),
+            EditKind::Other,
+        );
+        tx_left.apply(&mut buf);
+        history.push(tx_left);
+
+        // 3. Intervening edit RIGHT of URL: append " note"
+        let end = buf.len_chars();
+        let tx_right = Transaction::new(
+            vec![Change {
+                start: end,
+                removed: String::new(),
+                inserted: " note".into(),
+            }],
+            Selection::point(end),
+            Selection::point(end + 5),
+            EditKind::Other,
+        );
+        tx_right.apply(&mut buf);
+        history.push(tx_right);
+
+        // Mark saved AFTER paste so amend invalidates saved_version.
+        history.mark_saved();
+
+        // URL now sits at char 8..22 ("assets/img.png"). Replace with longer HTTPS URL.
+        let url_start = buf.to_string().find("assets/img.png").unwrap();
+        let new_url = "https://cdn.example.org/pic1.png";
+        let rep = Change {
+            start: url_start,
+            removed: "assets/img.png".into(),
+            inserted: new_url.into(),
+        };
+        assert!(history.amend_inserted(origin, std::slice::from_ref(&rep)));
+        rep.apply(&mut buf);
+        assert_eq!(buf.to_string(), format!("![pic1]({new_url}) note"));
+        assert!(history.is_dirty());
+
+        // Versions stay strictly increasing for applied_transaction binary search.
+        let versions: Vec<u64> = history.undo.iter().map(|t| t.version).collect();
+        assert!(versions.windows(2).all(|w| w[0] < w[1]), "{versions:?}");
+        for v in versions {
+            assert!(history.applied_transaction(v).is_some());
+        }
+
+        // Undo step 1: removes " note"
+        history.undo(&mut buf);
+        assert_eq!(buf.to_string(), format!("![pic1]({new_url})"));
+        // Undo step 2: reverts "pic1" -> "alt", keeping remote URL!
+        history.undo(&mut buf);
+        assert_eq!(buf.to_string(), format!("![alt]({new_url})"));
+        // Undo step 3: removes entire paste cleanly (NO broken local link!)
+        history.undo(&mut buf);
+        assert_eq!(buf.to_string(), "");
+
+        // Redo all steps cleanly.
+        history.redo(&mut buf);
+        assert_eq!(buf.to_string(), format!("![alt]({new_url})"));
+        history.redo(&mut buf);
+        assert_eq!(buf.to_string(), format!("![pic1]({new_url})"));
+        history.redo(&mut buf);
+        assert_eq!(buf.to_string(), format!("![pic1]({new_url}) note"));
+    }
+
+    #[test]
+    fn amend_inserted_rejects_overlapping_intervening_edit_without_mutating() {
+        let mut history = History::default();
+        history.push(Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "![a](assets/x.png)".into(),
+            }],
+            Selection::point(0),
+            Selection::point(18),
+            EditKind::Other,
+        ));
+        let origin = history.version();
+        history.push(Transaction::new(
+            vec![Change {
+                start: 12,
+                removed: "x".into(),
+                inserted: "y".into(),
+            }],
+            Selection::new(12, 13),
+            Selection::point(13),
+            EditKind::Other,
+        ));
+        let before_ver = history.version();
+        let rep = Change {
+            start: 5,
+            removed: "assets/y.png".into(),
+            inserted: "https://cdn.example.org/y.png".into(),
+        };
+        assert!(!history.amend_inserted(origin, &[rep]));
+        assert_eq!(history.version(), before_ver);
+        assert_eq!(history.undo[0].changes[0].inserted, "![a](assets/x.png)");
     }
 }
