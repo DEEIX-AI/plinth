@@ -413,7 +413,7 @@ pub(super) fn resolve_layout(
                 let mut kept = same.map(Laid::clone_blocks);
                 // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
                 // 重排；其余块沿用上次的结果。
-                let mut reuse = reuse_unchanged_blocks(old.as_ref(), key, &loaded, toggled);
+                let mut reuse = reuse_unchanged_blocks(&mut old, key, &loaded, toggled);
                 let deadline = app.preview.markdown.catch_up_deadline();
                 // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
                 if has_base_embeds && base_resolver.is_none() {
@@ -755,19 +755,26 @@ fn relayout_anchor(same: Option<&Laid>, width: f32, top: f32, area_h: f32) -> Re
 }
 
 fn reuse_unchanged_blocks(
-    old: Option<&Laid>,
+    old: &mut Option<Laid>,
     key: Key,
     loaded: &[PathBuf],
     toggled: Option<u64>,
 ) -> Option<Vec<(u64, std::sync::Arc<plinth_typeset::LaidBlock>)>> {
-    old.filter(|l| l.key == key).map(|l| {
-        l.fresh()
-            .into_iter()
-            .filter(|(_, block)| {
-                !block.uses_any(loaded) && toggled.is_none_or(|id| !block.has_details(id))
-            })
-            .collect()
-    })
+    // 保留锚点和分帧所需的块后，完整的旧布局只剩横向滚动位置需要交接。
+    // 没有这些状态时，直接转交块列表，省去每一块的引用计数增减。
+    let invalidated = !loaded.is_empty() || toggled.is_some();
+    if !invalidated
+        && let Some(laid) = old.take_if(|l| l.key == key && !l.pending() && !l.has_hscroll())
+    {
+        return Some(laid.into_blocks());
+    }
+    let mut blocks = old.as_ref().filter(|l| l.key == key)?.fresh();
+    if invalidated {
+        blocks.retain(|(_, block)| {
+            !block.uses_any(loaded) && toggled.is_none_or(|id| !block.has_details(id))
+        });
+    }
+    Some(blocks)
 }
 
 fn visible_blocks_after_build(

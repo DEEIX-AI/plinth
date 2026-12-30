@@ -780,6 +780,7 @@ impl App {
             return Err(plinth_i18n::t!("workspace-font-unusable").to_owned());
         }
 
+        self.font_external_locale = plinth_i18n::external_locale();
         self.font_rev = self.font_rev.wrapping_add(1);
         let _ = self.body_supports_light();
         self.preview.markdown.memo = plinth_typeset::Memo::default();

@@ -62,6 +62,9 @@ impl App {
 
     pub(in crate::app) fn clear_input_trace(&mut self) {
         self.preview.markdown.editing.trace.clear();
+        for pane in self.parked_previews_mut() {
+            pane.markdown.editing.trace.clear();
+        }
     }
 
     // Check the switch first. Disabled tracing performs no document lookup,

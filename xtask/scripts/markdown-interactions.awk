@@ -6,7 +6,7 @@ BEGIN {
     requested = split(toupper(topics), names_by_id, " ")
     for (i = 1; i <= requested; i++) want[names_by_id[i]] = 1
 
-    minimum["HR"] = 9
+    minimum["HR"] = 10
     minimum["HRKEY"] = 9
     minimum["TASK"] = 9
     minimum["CHECK"] = 8
@@ -21,31 +21,31 @@ BEGIN {
     minimum["SPACE"] = 5
     minimum["PARA"] = 10
     minimum["INLINE"] = 13
-    minimum["LINK"] = 35
+    minimum["LINK"] = 42
     minimum["NOTE"] = 22
     minimum["FENCE"] = 11
     minimum["MATH"] = 4
-    minimum["TABLE"] = 12
+    minimum["TABLE"] = 13
     minimum["GRID"] = 4
     minimum["IMAGE"] = 6
     minimum["DRAWER"] = 4
     minimum["META"] = 10
     minimum["BODY"] = 9
-    minimum["TEMPLATE"] = 11
+    minimum["TEMPLATE"] = 19
     minimum["FIELD"] = 9
     minimum["SELECT"] = 6
     minimum["COPY"] = 9
-    minimum["IME"] = 30
+    minimum["IME"] = 33
     minimum["POPOVER"] = 7
     minimum["NAV"] = 15
     minimum["FRAME"] = 14
-    minimum["MENU"] = 5
+    minimum["MENU"] = 8
     minimum["UNDO"] = 8
-    minimum["MODE"] = 9
-    minimum["VIEW"] = 12
+    minimum["MODE"] = 10
+    minimum["VIEW"] = 17
     minimum["FOLLOW"] = 11
     minimum["LONG"] = 10
-    minimum["TRACE"] = 9
+    minimum["TRACE"] = 10
 }
 function fail(reason) {
     print FILENAME ":" FNR " [" id "] " reason > "/dev/stderr"

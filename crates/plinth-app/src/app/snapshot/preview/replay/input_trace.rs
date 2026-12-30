@@ -179,6 +179,37 @@ fn input_trace_does_not_follow_a_switch_or_record_a_field() {
 }
 
 #[test]
+fn disabling_input_trace_clears_other_panes_of_the_same_note() {
+    let (mut app, _dir) = open_case("trace-panes", "甲乙", "甲", focused_editor);
+    app.config.ui_developer_mode = Some(true);
+    app.config.ui_markdown_input_trace = Some(true);
+    let doc = app.replay_doc().id;
+    let original = app.editor.panes.focused;
+    Key(NamedKey::ArrowLeft).apply(&mut app);
+    assert_eq!(app.recent_markdown_input().len(), 1);
+
+    app.run_action(crate::keymap::Action::SplitDown);
+    settle(&mut app);
+    assert_ne!(app.editor.panes.focused, original);
+    assert_eq!(app.replay_doc().id, doc);
+    let enabled = app.config.clone();
+    let mut disabled = enabled.clone();
+    disabled.ui_markdown_input_trace = Some(false);
+    app.adopt_config(disabled);
+    app.adopt_config(enabled);
+
+    // 同一篇文档切回原窗格不会触发换文档时的清理。
+    app.focus_pane(original);
+    settle(&mut app);
+    assert_eq!(app.editor.panes.focused, original);
+    assert_eq!(app.replay_doc().id, doc);
+    assert!(app.input_trace_bounds().is_some());
+    assert_eq!(app.recent_markdown_input().len(), 0);
+    Key(NamedKey::ArrowRight).apply(&mut app);
+    assert_eq!(app.recent_markdown_input().len(), 1);
+}
+
+#[test]
 fn input_trace_uses_source_bytes_for_a_task_after_chinese_prose() {
     let prefix = "> - [x] 中文旧项\n> - ";
     let (mut app, _dir) = open_case("trace-task", prefix, prefix, focused_editor);

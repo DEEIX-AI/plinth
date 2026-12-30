@@ -1,6 +1,6 @@
 //! 状态栏交互弹窗的菜单构建、勾选判定、动态文案与命令执行。
 
-use plinth_core::{LineEnding, Selection};
+use plinth_core::LineEnding;
 use plinth_editor::encoding::CHOICES;
 use plinth_editor::symbols::{self, Symbol, SymbolKind};
 use plinth_i18n::t;
@@ -418,10 +418,7 @@ impl App {
         self.track_navigation();
         if let Some(doc) = self.editor.active_mut() {
             doc.collapse_selections();
-            doc.goal_cell = None;
-            doc.selection = Selection::new(start, end);
+            self.select(start, end);
         }
-        self.ensure_caret_visible();
-        self.request_redraw();
     }
 }

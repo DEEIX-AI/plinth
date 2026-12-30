@@ -57,9 +57,23 @@ impl Editing {
 }
 
 impl App {
+    /// 后台定位和首帧定位都应让位给当前窗格里更新的操作。开始组字、
+    /// 滚动、回到相同落点时，文档版本和主选区可能完全没变。
+    pub(in crate::app) fn cancel_pending_text_jump(&mut self) {
+        self.overlays
+            .picker
+            .cancel_passage_jump(self.editor.panes.focused);
+        let md = &mut self.preview.markdown;
+        md.cancel_source_heading();
+        md.pending_anchor = None;
+        md.pending_source_jump = None;
+    }
+
     /// Notify only after an actual document change. A parked pane can be
     /// visited temporarily by layout. Never call this from a paint callback.
     pub(in crate::app) fn finish_document_switch(&mut self, previous: Option<DocumentId>) {
+        // 同一篇笔记也可能刚从另一个窗格切回。临时绘制其他窗格不走这里。
+        self.cancel_pending_text_jump();
         let Some(previous) = previous else { return };
         if self.editor.active().is_some_and(|doc| doc.id == previous) {
             return;
@@ -150,6 +164,8 @@ impl App {
     /// 查找和目录定位也能直接改变选区。源码视图没有 Markdown 起点，
     /// 但同样必须让离开的候选失效。键盘路径则等外层落点确定后统一处理。
     pub(in crate::app) fn finish_document_navigation(&mut self, before: Option<Point>) {
+        // 主动跳转到原位置也取代尚未完成的跳转。
+        self.cancel_pending_text_jump();
         if self.preview.markdown.editing.key_origin.is_some() {
             return;
         }

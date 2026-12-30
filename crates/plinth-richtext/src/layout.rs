@@ -87,6 +87,8 @@ pub struct Laid {
     /// 比正文宽的表格的横向滚动位置（逻辑像素）：键为（顶层块序号，块中表格的序号，见
     /// [`LaidBlock::scrollers`]）。重排后按序号沿用。
     hscroll: HashMap<(usize, usize), f32>,
+    /// 远端块恢复绘制内容时，沿用排版时的开关序号。
+    toggle_repeats: types::ToggleRepeats,
     /// 上一次横向滚动使其可见的光标位置（原文字节偏移），见 [`Laid::follow_caret`]。
     followed: Option<usize>,
     /// 各顶层块是否仍沿用旧条件下的排版结果（见 [`Later`]）；全部按当前条件排好时为空。
@@ -507,6 +509,9 @@ impl Laid {
 
     /// 返回已按当前条件排好的块。
     pub fn fresh(&self) -> Vec<(u64, Arc<LaidBlock>)> {
+        if !self.pending() {
+            return self.blocks.clone();
+        }
         let fresh = |i: &usize| !self.stale.get(*i).copied().unwrap_or(false);
         let blocks = (0..self.blocks.len()).filter(fresh);
         blocks.map(|i| self.blocks[i].clone()).collect()

@@ -9,6 +9,10 @@ impl App {
     /// 字号、Tab 宽度、主题和各开关，效果与在本窗口的设置页中修改相同，只是不再写文件。
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
+        if old.markdown_default_view != self.config.markdown_default_view {
+            // 只更新后续加载的文档，保留已打开标签各自的视图。
+            Self::apply_markdown_default_view(&mut self.editor, &self.config, &self.state);
+        }
         if self.config.ui_developer_mode != Some(true)
             || self.config.ui_markdown_input_trace != Some(true)
         {

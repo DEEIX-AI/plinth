@@ -40,10 +40,13 @@ fn validate(case: &Example) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn parse(source: &str) -> Result<Vec<Example>, String> {
+pub(super) fn parse(source: impl AsRef<[u8]>) -> Result<Vec<Example>, String> {
+    let source = source.as_ref();
     if source.len() > MAX_BYTES {
         return Err("示例文件不能超过 64 KiB".into());
     }
+    let source =
+        std::str::from_utf8(source).map_err(|e| format!("读取 UTF-8 示例文件失败，{e}"))?;
     if source.replace("\r\n", "").contains('\r') {
         return Err("示例文件请使用 LF 或 CRLF 行尾".into());
     }

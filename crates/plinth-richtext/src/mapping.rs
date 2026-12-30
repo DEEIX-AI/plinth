@@ -6,6 +6,9 @@
 //! - 提供叶子块、围栏块、行边界与段落边界的无状态查询。
 
 mod inline;
+mod table;
+
+pub use table::PendingTable;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -1004,6 +1007,11 @@ impl<'a> SourceBridge<'a> {
         let block = self.parsed.ranges.get(leaf.block)?;
         let first = rope.try_byte_to_line(block.start).ok()?;
         let start = rope.line_to_byte(first);
+        let last = rope.byte_to_line(leaf.range.end);
+        let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
+        if end.checked_sub(start)? > COMMAND_PARSE_BYTES {
+            return self.confirmed_table_edit(leaf);
+        }
         let blank_before = first == 0 || blank_separator(rope, first - 1);
         if !blank_before
             || self
@@ -1013,11 +1021,6 @@ impl<'a> SourceBridge<'a> {
                 .iter()
                 .any(|s| s.start.0 < start)
         {
-            return None;
-        }
-        let last = rope.byte_to_line(leaf.range.end);
-        let end = rope.line_to_byte((last + 1).min(rope.len_lines()));
-        if end.checked_sub(start)? > COMMAND_PARSE_BYTES {
             return None;
         }
         let slice = rope.get_byte_slice(start..end)?;

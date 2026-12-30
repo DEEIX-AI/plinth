@@ -13,7 +13,7 @@ use plinth_editor::{EntryKind, PreviewKind};
 use plinth_i18n::t;
 
 use super::picker::PickerMode;
-use crate::app::{App, NoticeKind};
+use crate::app::{App, Focus, NoticeKind};
 
 mod plugin;
 pub(crate) use plugin::PluginTemplateTarget;
@@ -1154,9 +1154,9 @@ impl App {
             }
         }
 
-        // A properties-only template is a panel edit. It never consumes the
-        // note's selection, even if expansion left just a cursor or whitespace.
-        if expanded
+        // Only a body edit can consume the selection. Both successful paths
+        // hand the next key back to the note, even from a docked plugin panel.
+        let changed = if expanded
             .text
             .trim_start_matches('\u{feff}')
             .trim()
@@ -1166,13 +1166,14 @@ impl App {
                 self.flash(t!("workspace-template-no-change"));
                 return false;
             };
-            if !self.apply_property_patch(span, replacement) {
-                return false;
-            }
-            self.focus = crate::app::Focus::Editor;
-            return true;
+            self.apply_property_patch(span, replacement)
+        } else {
+            self.insert_template_body(header, expanded.text, expanded.cursor_byte)
+        };
+        if changed {
+            self.focus = Focus::Editor;
         }
-        self.insert_template_body(header, expanded.text, expanded.cursor_byte)
+        changed
     }
 
     /// Insert the current local date using `files.templateDateFormat`.

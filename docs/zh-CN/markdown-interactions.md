@@ -37,6 +37,7 @@ stateDiagram-v2
 | 在第一条后粘贴两个换行和另一条横线 | 后一条不继承手写状态，离开再进入时只选第二条 | `a_second_pasted_divider_does_not_inherit_the_first_lines_handwriting` |
 | 重开后从下一段按 ↑，或单击横线 | 一次进入就有反馈，双击回符号末尾 | `saved_divider_is_visible_on_first_arrow_or_click_and_reopens_for_editing` |
 | 一边连打、一边让解析落后，再 ↓ ↑ | 可证明是独立行时，横线两端都显示选中 | `handwritten_variants_can_return_even_with_a_busy_parser` |
+| 手写横线后重新检查拼写，或从状态栏跳到首个错词 | 光标离开横线，手写阶段结束，原文与撤销位置不变 | `spell_navigation_leaves_a_handwritten_rule_without_an_edit` |
 | 把符号放到缩进代码、引用或标题下方 | 避免把别人的内容当独立横线选中 | `rule_revisit_rejects_indented_code_nested_rules_and_setext` |
 | 在列表、表格、代码、公式和 HTML 里找相同的横线 | 每段原文都有明确的内容类型。表格分隔行和代码里的横线不变成整线对象 | `a_rule_and_literal_dashes_keep_distinct_leaf_kinds` |
 | 手写第三个短横线，故意要求第一帧已看不到符号 | 原文和光标都正确，回放仍应指出第一帧看得见三个短横线 | `an_incorrect_first_frame_fails_even_when_the_source_is_right` |
@@ -562,6 +563,15 @@ flowchart TD
     F -->|更改定义| G[更新实际跳转目标]
     F -->|在两段之间写开围栏| H[临时分段仍共用定义]
     F -->|超出局部预算| I[交回全文重算]
+    G -->|点击跨文件标题链接| Q{目标使用哪个视图}
+    Q -->|源码| R[在当前原文定位标题]
+    Q -->|预览| T[等待标题排版]
+    T -->|未继续操作| At[滚到目标标题]
+    T -->|已经滚动| U
+    V[从快捷搜索打开正文结果] --> W[等待定位段落]
+    W -->|仍在原处| X[跳到匹配的正文]
+    W -->|开始组字、滚动或另行定位| U[取消旧跳转]
+    R -->|等候时已操作其他位置| U
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -601,6 +611,13 @@ flowchart TD
 | 输入的反引号和前文配对，或竖线让下一行形成表格 | 避开刚形成的行内代码和表格，不再按旧链接移动 | `a_pending_link_cannot_cross_a_code_span_or_a_new_table` |
 | 在链接内的粗体、行内代码或 HTML 样式之后添一个字 | 内层标记结束时仍在链接文字内。接着右移越过整条标签 | `editing_after_a_nested_mark_in_a_long_link_stays_in_the_label` |
 | 在长段落里先改链接两旁的正文，或贴入整个链接，再左移回去按 → | 越过末尾的标签，新字落在外面。撤销和重做保持这一侧 | `returning_to_inline_markup_after_a_neighbor_edit_keeps_the_next_character_outside` |
+| 点向另一篇笔记第二个同名标题的链接，目标使用源码视图 | 在目标笔记当前原文中定位，包含未保存的改动。切回预览时不再重复跳转 | `cross_file_heading_in_source_follows_the_buffer_once` |
+| 等候源码标题定位时滚动、切窗格、撤销或另行跳转 | 抛弃旧定位结果。旧通知先到时，新请求仍然有效 | `late_source_heading_cannot_override_a_newer_navigation` |
+| 选中文字，再选中其他相同的词，此时旧的标题定位完成 | 保留主选区和所有新增选区 | `source_heading_preserves_new_secondary_selections` |
+| 从快捷搜索打开正文，定位完成前先滚动 | 源码与预览均停在新阅读位置，光标不被拉走 | `quick_passage_respects_manual_scroll_in_both_markdown_views` |
+| 点击跨文件标题链接或从编辑中的段落跳到大纲，排版完成前主动滚动 | 没有新操作时跳到目标。有新滚动时保留阅读位置和选区 | `links_to_headings_in_other_files_open_there` |
+| 等候正文定位时再次跳到原处、选中多个词、切换文档、窗格或视图 | 旧结果作废。绘制别的窗格不取消本次搜索，先到的旧通知不消耗新结果 | `quick_passage_respects_newer_navigation_even_at_the_same_position` |
+| 链接目标为 a.b，前面还有一个标题 ab | 完整锚点优先。没有完整匹配时，再按标题生成的名称查找 | `source_heading_prefers_an_exact_anchor_to_a_normalized_match` |
 
 ## NOTE 脚注的引用和定义
 
@@ -724,6 +741,11 @@ flowchart TD
     A -->|Shift 加回车| G[在格内换行]
     A -->|移动至缺省格| H[暂不补管线字符]
     H -->|开始写| I[按实际需要补格]
+    A -->|单格粘贴普通文字| M{能确认当前单元格吗}
+    M -->|解析还没跟上| N[保留原文，提示稍后重试]
+    M -->|能| J{会拆列或让整行离开表格吗}
+    J -->|是| K[保留原文和选区，提示换位置]
+    J -->|否| L[转义后写入同一格]
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -736,6 +758,7 @@ flowchart TD
 | 从表格离开 | 有无现成空行都能到达表外段落 | `table_exit_reserves_the_same_paragraph_with_or_without_empty_row` |
 | 在表头第一根竖线前加字使表格失效，立即粘贴两行 | 保留笔记行尾，撤销只收回粘贴 | `a_former_table_header_cannot_rewrite_an_ordinary_paste` |
 | 旧表格正在被借用，分别在失效表头和有效格中粘贴两行 | 前者保留换行，后者用 `<br>`，均可一次撤回 | `shared_parse_must_verify_the_current_table_before_escaping_a_paste` |
+| 粘贴会拆开转义的竖线，或让没有外框的一行变成标题 | 原文、选区和历史不变。提示另选位置，不回退到普通粘贴 | `a_cell_paste_cannot_change_the_neighbor_or_detach_its_row` |
 | 修改分隔行或在远处加开围栏，旧表格范围仍覆盖光标 | 原文已不能证明这里是格子，停止自动改表 | `only_a_verified_table_can_own_an_edit_while_parsing_is_behind` |
 | 选中格中的「左」，加 `*` 或 `~` 再写 `7` | 两端符号仍在，撤销回到标记内原选区，重做只替换格内文字 | `replacing_a_selected_word_just_wrapped_in_a_cell_keeps_the_markers` |
 | 在表头前打字后退格，再把首根竖线换成 `#` 并按 ↑ | 表头恢复期间不产生标题草稿，上键回到「前」字之前，下一字写在这里 | `heading_replacing_a_table_header_moves_up_from_its_first_column` |
@@ -878,12 +901,17 @@ flowchart TD
     A[记住原文与选区方向] --> B{模板展开后有什么}
     B -->|只有占位符或空白| C[原文和历史不变]
     B -->|只有新属性| D[改属性并移动原选区]
-    B -->|有正文| E{在什么位置插入}
+    D --> Next[下一键回到正文]
+    B -->|有正文| Start[确定原文中受保护的文件头范围]
+    Start -->|即使属性内容完全相同| E{正文插入点属于哪里}
     E -->|普通文字或整条分隔线| F[确定正文范围和光标]
     E -->|同一格或缺格| G[转义竖线和换行并计算光标]
-    E -->|跨格或无法安全合并| C
-    G --> F
+    E -->|跨格、无法核验或合并不安全| C
+    G --> Verify{保留整行和分隔位置吗}
+    Verify -->|是| F
+    Verify -->|否或无法确认| C
     F --> H[一次写入属性和正文]
+    H --> Next
     H -->|撤销| I[恢复原文和原选区]
     D -->|撤销| I
     I -->|重做正文插入| H
@@ -893,15 +921,23 @@ flowchart TD
 | --- | --- | --- |
 | 选中字后插入只有光标占位符的模板 | 不删字，选区、修订和历史不变 | `empty_template_preserves_revision_history_and_selection` |
 | 反选后只补作者字段 | 选中的字和方向不变，撤销只还原文首 | `template_with_only_properties_preserves_selected_prose` |
+| 从侧栏插入只有属性的模板，再插入完全相同的补丁 | 有修改时选区方向不变，下一键回到正文。没有修改时保留侧栏焦点，不增加撤销步骤 | `plugin_template_properties_only_preserve_selected_text_and_direction` |
 | 反选两字后插入带光标的中文正文 | 光标停在两字之间，撤销恢复整个反向选区 | `template_with_text_undo_restores_a_reverse_selection` |
 | 用模板替换整条分隔线 | 一次收尾，撤销后仍是可操作的一整条线 | `template_replaces_a_selected_rule_once_and_undo_recovers_the_kind` |
 | 光标从源码留在已折叠字段里 | 内容写在正文开头，字段不变 | `template_never_pastes_a_body_into_folded_yaml` |
 | 在只有属性的笔记里插入正文 | 补齐必要换行，撤销回到原来的行尾 | `a_template_in_a_properties_only_note_starts_a_real_body` |
 | 单元格内插入竖线、换行和中文 | 列数不变，光标按转义后的文字定位 | `template_in_a_table_encodes_the_cell_and_relocates_the_unicode_cursor` |
+| 在转义竖线中间插入，或反选反斜杠再插入 | 不拆列，也不先写属性。换到格内普通文字处再插入，撤销和重做各一步 | `a_template_keeps_an_escaped_pipe_and_its_neighbor_in_their_cells` |
+| 无外框的首格开头插入标题 | 不把整行变成标题，邻格仍在原处 | `a_template_cannot_turn_an_unframed_cell_into_a_heading` |
+| 模板里的反引号可能和表头配成跨行代码 | 保护公式里的竖线，拒绝可能使整张表失效的插入 | `a_template_cannot_close_code_that_changes_a_table_header` |
+| 在没有外框的第一格前或最后一格后补上空格和文字 | 只要真实的分隔位置没有变化，保留首尾空格和模板指定的光标 | `a_template_allows_outer_spacing_in_a_table_without_borders` |
 | 补齐一格并插入属性与文字 | 只补一次，撤销同时还原原行和属性 | `a_template_in_a_missing_cell_fills_once_and_undo_restores_the_row` |
 | 跨两个单元格插入带作者的模板 | 整笔拒绝，两格与作者字段均不改 | `template_cannot_overwrite_two_cells_and_change_the_header_on_failure` |
 | 有两个独立选区，插入只能放一个光标的模板 | 不丢第二个选区，属性也不改 | `a_template_with_one_cursor_must_not_drop_another_selection` |
 | 删掉表头分隔行上的错字，未重画就插入带竖线的模板 | 在刚生效的表格内转义竖线。光标仍在模板指定的字后 | `a_template_checks_the_current_table_even_without_a_painted_table` |
+| 长表格末行刚打字就插入带竖线和换行的模板 | 解析追平前后都留在原单元格，撤销只去掉模板，重做恢复光标 | `a_template_after_typing_in_a_long_table_keeps_the_same_cell_while_parsing` |
+| 长表格中连续改两格，立即插入模板或粘贴文字 | 无法确认单元格时不改属性和正文。解析完成后重试，两种操作均可一次撤销 | `a_template_leaves_both_yaml_and_cells_alone_when_table_ownership_is_unknown` |
+| 源码模式反选文件头，插入属性相同、带有正文的模板 | 保留文件头，只替换正文部分。仅插入相同属性不会消耗重做机会 | `plugin_template_preserves_unchanged_yaml_across_a_source_selection` |
 
 ## FIELD 改完作者名再接着写
 
@@ -1004,18 +1040,20 @@ stateDiagram-v2
     state "显示已清，等待提交" as Cleared
     state "提交一次" as Written
     state "旧候选失效" as Next
-    Base --> Compose : 开始组字
+    Base --> Compose : 开始组字并取消等待中的标题或搜索定位
     Compose --> Compose : 修改候选
-    Compose --> Cleared : 收到空预编辑
+    Compose --> Cleared : 收到空预编辑或在正文按 Esc
     Cleared --> Cleared : 按键没有挪动落点
     Compose --> Compose : 保存整理安全映射全部选区
     Cleared --> Base : 重启输入法
     Cleared --> Written : 一直留在原处且收到上屏
     Compose --> Written : 直接上屏
     Compose --> Next : 主副选区任一处改换目标
+    Compose --> Next : 属性框有候选时按 Esc
     Cleared --> Next : 上屏前改换目标
     Next --> Next : 回到原位仍失效
     Next --> Base : 丢弃一次迟到提交或重启
+    Next --> Base : 直接键入新的可打印字符
     Next --> Compose : 发起新组字
 ```
 
@@ -1034,6 +1072,9 @@ stateDiagram-v2
 | 正文与查找框互换焦点 | 候选不串入另一处 | `a_candidate_cannot_move_between_the_find_field_and_a_note` |
 | 清空候选后粘贴再撤销到相同文字 | 旧提交不能凭相同文字和光标复活 | `returning_to_the_same_text_after_a_replacement_does_not_reuse_a_candidate` |
 | 原地清空候选显示再上屏 | 写入一次，随后切文档也不吞掉下个字 | `clearing_a_candidate_alone_is_not_a_document_switch` |
+| 在属性值中组字，按 Esc 后又收到刚才的上屏事件 | 字段仍是原值，下一次组字可以正常确认。再按 Esc 依次关闭输入框和属性面板 | `polish_property_escape_cancels_composition_then_field_then_panel` |
+| 源码视图等候标题跳转时已经开始拼音输入 | 即使系统先清空候选显示再提交，文字也只写到开始组字的位置。撤销一次恢复原文 | `source_heading_yields_to_a_pending_ime_commit` |
+| 快捷搜索跳到笔记，刚开始拼音输入时才找到目标段落 | 源码和预览都在原位写入一次，清空候选后再提交也一样。一次撤销恢复 | `quick_passage_yields_to_markdown_ime_before_commit` |
 | 保存给末行补换行 | 候选随光标留在换行之前，上屏后再保存，文件字节正确 | `save_tidy_keeps_live_typing_on_the_same_line_during_ime_composition` |
 | 在有大量引用定义的稿件和嵌套列表中组字 | 对照首次绘制和追平后的落点，引用文字与目标仍逐一对应 | `ime_keeps_the_same_target_among_references_and_nested_items` |
 | 比较输入法定位和稳定帧 | 候选锚点与排版位置一致 | `ime_caret_matches_the_settled_frame` |
@@ -1186,6 +1227,9 @@ flowchart TD
     G -->|用户选择命令| H{版本和操作目标还一致吗}
     H -->|是| I[执行一次命令]
     H -->|否| X
+    B -->|确认命中分栏左侧| J[清除右栏选区并回到源码]
+    J --> C
+    Key[在编辑区用键盘打开菜单] -->|取当前选区，忽略旧链接| G
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -1193,9 +1237,11 @@ flowchart TD
 | 在前面插入中文和表情，立即右键后文再输入 | 旧画面上的落点随前文移动，文字插在原先指向的字之前 | `a_context_click_on_a_prior_row_maps_the_next_edit_to_the_visible_character` |
 | 替换整段后立即右键原来的位置 | 不移动选区，不打开源码菜单，下一字仍在更新后的位置 | `a_context_click_on_replaced_text_never_falls_through_to_source_commands` |
 | 链接文字不变，只改地址，再右键旧画面 | 不拿旧地址生成菜单。更新画面后再点能取得新地址 | `a_stale_link_cannot_supply_a_context_menu_for_its_old_address` |
+| 在错词前插入汉字和表情，拼写检查先于画面完成，再右键旧位置 | 按原画面定位，不给旧画面附上新建议。重绘后右键错词才提供当前建议 | `a_fresh_spell_scan_cannot_offer_a_correction_on_a_prior_frame` |
 | 反向选字并在选区内右键粘贴 | 保留完整范围，撤销恢复原来的选取方向 | `a_context_click_preserves_a_reversed_selection_in_reading_order` |
 | 右击链接后移到正文，再用键盘打开菜单 | 不沿用刚才的链接。菜单打开后若移动了光标，旧菜单不能往新位置粘贴。重新打开后可以粘贴并撤销 | `keyboard_menu_uses_the_live_selection_and_forgets_old_link_hits` |
 | 弹出菜单后换选区、增加光标、改字、撤销或切模式 | 即使原文已撤回，旧菜单也不再代替用户粘贴。目标不变时照常执行 | `an_open_menu_cannot_paste_at_a_different_selection_or_revision` |
+| 右栏选文字，在左栏已有选区内右键全选、复制或剪切 | 作用于左栏 Markdown。复制保留符号，撤销剪切恢复反向选区，只读时可复制不可剪切 | `a_split_source_context_menu_takes_selection_back_from_the_preview` |
 
 ## UNDO 离开再回来，撤销该撤多少
 
@@ -1241,6 +1287,8 @@ flowchart TD
     C -->|回来| F[按有效的原文位置继续]
     D -->|回来| F
     B -->|收到外部修改| G[按冲突处理路径保护未提交内容]
+    F -->|修改默认写作视图| H[当前标签保持原视图]
+    H -->|新开一篇| I[按新默认值显示]
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -1254,6 +1302,7 @@ flowchart TD
 | 首次键入、粘贴或右移，先不画下一帧 | 本次动作结束就已进入编辑态，补画不会再次改变文档或选区 | `first_direct_edit_activates_the_caret_before_any_paint` |
 | 宿主恢复阅读位置，量行高、重绘后再按左键 | 前两步仍然阅读，移动时才进入编辑态 | `restoring_a_source_position_while_reading_does_not_start_typing_on_repaint` |
 | 通过查找选中一段，立即输入中文并撤销 | 查找本身不写历史，撤销恢复选中的原文 | `revealing_a_search_match_is_an_explicit_selection_before_paint` |
+| 在独立设置窗口改默认写作视图，再打开另一篇笔记 | 已打开的标签保持原视图。普通打开采用新默认值，两种方向都生效 | `markdown_default_view_reaches_the_existing_editor_window` |
 
 ## VIEW 长文里继续写，还是滚回去读
 
@@ -1278,12 +1327,35 @@ stateDiagram-v2
     Visible --> Reading : 主动滚离
     Visible --> Visible : 同一落点可见时抵消前文重排
     Visible --> Check : 移到另一行只检查是否需要滚动
+
+    state "滚轮还有余量" as Moving
+    state "按当前时刻补足上一格" as Advance
+    Reading --> Moving : 鼠标滚一格
+    Moving --> Moving : 绘制，更新位置
+    Moving --> Advance : 滚动中又滚一格
+    Advance --> Moving : 同向保留余量，反向先扣掉越界距离
+    Moving --> Reading : 到时停稳，切篇则丢弃余量
+    state "详情离开保留区" as Far
+    Reading --> Far : 滚远，释放绘制内容
+    Far --> Reading : 滚回，沿用原来的开关编号和高度
+    state "宽表格停在右侧列" as Scrolled
+    Reading --> Scrolled : 横向滚动，清除旧的链接提示
+    Scrolled --> Scrolled : 拆分表格下方正文，仍显示原来那一列
 ```
+
+**两块内容一样，滚回来还认得哪一块吗？** 在两节中各放一份完全相同的详情。折起第一节的标题，打开第二节的详情。滚远再返回，第二份应保持展开。再展开第一节，第一份仍是关闭的。隐藏标题下的内容只改变可见范围，不能给后面的开关重新编号。
+
+**连续滚动时，上一格还剩多少？** 图中的滚轮指鼠标在正文里的竖直滚动。已经到达文首，反向滚一格应该完整返回一格。切到另一篇笔记时，上一页的滚动不能跟过来。触控板另有处理。
 
 | 操作 | 观察点 | 回归用例 |
 | --- | --- | --- |
 | 末尾输入后，连续显示两次未完成的排版 | 两次都看到输入，解析追平后按真实行高跟随 | `a_provisional_view_follows_typing_without_saving_estimated_height` |
 | 输入后立刻滚回上文 | 解析追平不再追赶光标，原文、历史和选区不变 | `scrolling_away_cancels_a_provisional_caret_follow` |
+| 连滚两格，在第二格到来前分别插入一帧或不绘制 | 到达同一时刻时走过的距离一致，反向滚动也保留已完成的位移 | `successive_notches_keep_elapsed_motion_between_frames` |
+| 折起含相同详情的第一节，打开第二份，滚远再回来 | 详情下方的正文不跳动，再展开第一节也不会串用开合状态 | `scrolling_keeps_open_details_after_a_folded_duplicate` |
+| 悬停宽表格里的链接，横向滚动，再把表格后的正文拆成两段 | 链接提示消失，表格保留横向滚动位置 | `horizontal_table_scroll_dismisses_link_hover` |
+| 靠近文首或文末时向外滚一格，再立即反向一格 | 旧动画只能滚到边界，越界余量不会抵消返回的那一格 | `reversing_a_notch_only_carries_motion_that_fits_in_the_document` |
+| 第一篇还没滚完就切到第二篇，先绘制或直接继续滚动 | 上一篇未走完的距离不会带进新标签 | `wheel_motion_cannot_follow_another_markdown_tab` |
 | 先显示估算画面，按方向键扩选，再继续输入 | 多出来的临时画面不能把估高差累加进滚动位置 | `mixed_keys` |
 | 从段间空白输入、退格并撤销 | 重新排版后每个原文空行都能定位，即使多个位置共用同一高度 | `a_preview_drawn_before_parsing_does_not_lose_blank_rows_after_undo` |
 | 在嵌套项里右移到续段或回车新起一段，再打字和粘贴 | 两种落点逐步检查，第二行都对齐原项。新落点可见时不挪页首，覆盖短文和十段后文 | `moving_onto_a_new_row_does_not_anchor_it_to_the_old_frame` |
@@ -1376,6 +1448,7 @@ flowchart TD
     F --> G[保留最近四步类别与结果]
     G -->|仅重绘| G
     G -->|切换文档或关闭记录| H[清空]
+    H -->|关闭后重开| I[各窗格从空记录开始]
 ```
 
 | 操作 | 观察点 | 回归用例 |
@@ -1389,6 +1462,7 @@ flowchart TD
 | 让长文、跨行选取和组合字符经历五种时序 | 用 view 和 unicode 两套样本复现。复现命令保留场景名，旧编号含义不变 | `generated_view_and_unicode_paths` |
 | 打断组字，停在候选显示或清空后 | 用 `--replay ime` 比较上屏归属、选择、可见标记和最后的输入位置 | `generated_composition_paths` |
 | 在系统菜单里依次撤销、重做、再次重做、全选 | 每次派发只记一行。第二次重做没有改字，全选后显示选区，不把菜单操作伪装成快捷键 | `desktop_menu_history_updates_the_trace_once_without_inventing_a_keystroke` |
+| 同一笔记分成上下两窗格，关闭再开启操作记录，切回原窗格 | 旧记录全部清空，新按键从第一条开始 | `disabling_input_trace_clears_other_panes_of_the_same_note` |
 
 ### 怎样改这份图谱
 

@@ -268,6 +268,7 @@ fn script_commands_find_the_checkout_and_preserve_arguments_and_status() {
     let standards = run(&["markdown", "--standards", "--help"]);
     assert!(standards.status.success(), "{standards:?}");
     assert!(String::from_utf8_lossy(&standards.stdout).contains("--check-drift"));
+    assert!(String::from_utf8_lossy(&standards.stdout).contains("--sources"));
     assert_eq!(run(&["markdown", "--unknown"]).status.code(), Some(2));
 }
 

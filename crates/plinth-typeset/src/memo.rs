@@ -85,8 +85,13 @@ impl Memo {
     /// `live` 是当前排版使用的条目（各顶层块的 [`Memo::take_touched`]），多出的都是修改前的旧结果。
     /// 旧结果累积到上限才清理，每次输入无需逐条检查。
     pub fn sweep<'a>(&mut self, live: impl Iterator<Item = &'a [u64]> + Clone) {
+        let len = self.len();
+        // 即使没有块使用缓存，也未超过清理上限，无需遍历整篇文档。
+        if len <= SLACK {
+            return;
+        }
         let count: usize = live.clone().map(<[u64]>::len).sum();
-        if self.len() <= count * 2 + SLACK {
+        if len <= count * 2 + SLACK {
             return;
         }
         self.keep_only(live);
@@ -337,6 +342,21 @@ mod tests {
     //! `memo` 的测试：旧条目的清理时机、使用中条目的保留、读取记录的排序与去重。
 
     use super::*;
+
+    #[test]
+    fn sweep_skips_live_blocks_up_to_slack() {
+        let mut memo = Memo::default();
+        for k in 0..SLACK as u64 {
+            memo.measures.insert(k, (0.0, 0.0));
+        }
+        let live = std::iter::once(&[][..]).inspect(|_| panic!("未超限时不应遍历排版块"));
+        memo.sweep(live);
+        assert_eq!(memo.len(), SLACK);
+
+        memo.measures.insert(SLACK as u64, (0.0, 0.0));
+        memo.sweep(std::iter::empty());
+        assert!(memo.is_empty());
+    }
 
     #[test]
     fn sweep_drops_entries_no_block_uses() {

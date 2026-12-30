@@ -303,6 +303,7 @@ fn deleting_intro_before_spaced_thematic_breaks_does_not_duplicate_properties_or
 #[test]
 fn polish_property_escape_cancels_composition_then_field_then_panel() {
     use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    use winit::event::Ime;
     use winit::keyboard::NamedKey;
     let source = "---\ntitle: Walk\ntags: [notes]\n---\n\n# Walk\n";
     let (mut app, dir) = live_doc("property-escape", source);
@@ -314,11 +315,35 @@ fn polish_property_escape_cancels_composition_then_field_then_panel() {
         .unwrap();
     app.open_markdown_link(index);
     assert!(app.overlays.picker.open);
-    app.on_ime(winit::event::Ime::Preedit("ni".into(), Some((2, 2))));
-    named_key(&mut app, NamedKey::Escape);
+    let initial = app.overlays.picker.input.text().to_owned();
+    assert_eq!(initial, "Walk");
+    let revision = app.editor.active().unwrap().revision;
+    for clear_first in [false, true] {
+        app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+        named_key(&mut app, NamedKey::Escape);
+        assert!(app.overlays.picker.open);
+        assert!(app.ime.field_preedit.is_empty());
+        if clear_first {
+            app.on_ime(Ime::Preedit(String::new(), None));
+        }
+        app.on_ime(Ime::Commit("临时".into()));
+        assert_eq!(app.overlays.picker.input.text(), initial);
+    }
+    // 立即确认属性也不能把已经取消的候选写回原文。
+    named_key(&mut app, NamedKey::Enter);
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.editor.active().unwrap().revision, revision);
+    assert_eq!(doc_text(&app), source);
+    settle(&mut app);
+    app.open_markdown_link(index);
     assert!(app.overlays.picker.open);
-    assert!(app.ime.field_preedit.is_empty());
-    app.on_ime(winit::event::Ime::Commit("临时".into()));
+    // 取消后没有旧提交，新一轮组字也能在原字段里正常确认。
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    named_key(&mut app, NamedKey::Escape);
+    app.on_ime(Ime::Preedit("hao".into(), Some((3, 3))));
+    app.on_ime(Ime::Preedit(String::new(), None));
+    app.on_ime(Ime::Commit("好".into()));
+    assert_eq!(app.overlays.picker.input.text().matches('好').count(), 1);
     named_key(&mut app, NamedKey::Escape);
     assert!(!app.overlays.picker.open);
     assert!(app.preview.markdown.property_expanded.contains(&id));

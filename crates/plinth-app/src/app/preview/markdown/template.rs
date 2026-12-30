@@ -2,7 +2,6 @@
 //! 模板光标在展开时用字节计数，表格转义、行尾与属性都处理完才换成字符位置。
 
 use super::App;
-use crate::app::Focus;
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_i18n::t;
 use plinth_richtext::commands;
@@ -31,7 +30,6 @@ impl App {
                 self.clear_table_selection_overlay();
             }
         }
-        self.focus = Focus::Editor;
         true
     }
 
@@ -126,19 +124,17 @@ impl App {
             let plan = cell.insert_at(rope, &text, cursor);
             return Some((plan.insert, plan.selection.head - plan.replace.start, true));
         }
-        if let Some(source) = self.live_source() {
-            for at in [selection.head, selection.anchor] {
-                let caret = rope.char_to_byte(at);
-                if let Some(leaf) = source.command_leaf_at(caret).filter(|l| l.kind.is_table()) {
-                    let (encoded, end) =
-                        commands::plan_table_paste_at(rope, Some(&leaf), selection, &text, cursor)?;
-                    let chars = encoded[..end].chars().count();
-                    return Some((encoded, chars, true));
-                }
-                if selection.is_empty() {
-                    break;
-                }
-            }
+        if let commands::TemplatePlacement::Cell { text, cursor_byte } =
+            commands::plan_template_placement(
+                rope,
+                self.live_source().as_ref(),
+                selection,
+                &text,
+                cursor,
+            )?
+        {
+            let chars = text[..cursor_byte].chars().count();
+            return Some((text, chars, true));
         }
         overlay.is_none().then_some((text, offset, false))
     }

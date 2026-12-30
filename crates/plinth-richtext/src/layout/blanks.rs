@@ -263,6 +263,9 @@ impl ParagraphRows<'_> {
         .peekable();
         let mut runs = continuations.runs.iter().peekable();
         move |block, start| {
+            if marked.peek().is_none() && runs.peek().is_none() {
+                return (Vec::new(), Vec::new());
+            }
             let mut groups = Vec::new();
             while let Some((i, at, range)) = marked.next_if(|&(i, _, _)| i <= block) {
                 if i == block {

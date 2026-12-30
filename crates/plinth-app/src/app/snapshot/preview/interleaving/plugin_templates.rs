@@ -161,3 +161,38 @@ fn plugin_template_keeps_identical_yaml_across_a_reverse_source_selection() {
         assert_eq!(app.editor.active().unwrap().history.version(), version);
     }
 }
+
+#[test]
+fn plugin_template_preserves_unchanged_yaml_across_a_source_selection() {
+    for eol in ["\n", "\r\n"] {
+        let header = format!("---{eol}title: 笔记{eol}---{eol}");
+        let original = format!("{header}正文");
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("note.md");
+        std::fs::write(&path, &original).unwrap();
+        let body = header.chars().count();
+        for (anchor, rest) in [(3, "正文"), (body + 1, "文")] {
+            let mut app = blank_app(false);
+            app.open_path(&path);
+            app.set_preview_mode(PreviewMode::Source);
+            let selection = Selection::new(anchor, 0);
+            app.editor.active_mut().unwrap().selection = selection;
+            app.insert_plugin_template("---\ntitle: 笔记\n---\n\n甲🙂{{cursor}}乙");
+            let expected = format!("{header}甲🙂乙{rest}");
+            let caret = Selection::point(body + 2);
+            assert_eq!(doc_text(&app), expected);
+            assert_eq!(app.editor.active().unwrap().selection, caret);
+
+            assert!(app.run_action(Action::Undo));
+            assert_eq!(doc_text(&app), original);
+            assert_eq!(app.editor.active().unwrap().selection, selection);
+            let before = app.plugin_template_target().unwrap();
+            app.insert_plugin_template("---\ntitle: 笔记\n---\n\n{{cursor}}");
+            assert_eq!(app.plugin_template_target().unwrap(), before);
+            assert_eq!(doc_text(&app), original);
+            assert!(app.run_action(Action::Redo));
+            assert_eq!(doc_text(&app), expected);
+            assert_eq!(app.editor.active().unwrap().selection, caret);
+        }
+    }
+}

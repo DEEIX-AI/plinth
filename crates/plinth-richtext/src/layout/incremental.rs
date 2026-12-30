@@ -1,6 +1,5 @@
 //! 排版结果的局部增量更新：视口 `Near` 缓冲刷新（[`Laid::refresh_near`]）与单块快路径修补（[`Laid::patch_edited`]）。
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,8 +14,8 @@ use super::build::{
     drawer_input_for_block, live_on_blank_gap, mix_live_and_drawer_hash, shift_ranges_for_live,
 };
 use super::types::{
-    LayoutInput, Near, SHED_BLOCKS, block_has_toggle, build_cx, build_cx_mut, build_live_raw,
-    line_box, prepare_memo,
+    LayoutInput, Near, SHED_BLOCKS, ToggleOrder, block_has_toggle, build_cx, build_cx_mut,
+    build_live_raw, line_box, prepare_memo, toggle_layout_hash,
 };
 use super::{Laid, block_layout_hash};
 
@@ -148,12 +147,7 @@ impl Laid {
                         &parsed.blocks[i]
                     };
                     let block = draft.block(i, block);
-                    cx.repeat = if block_has_toggle(block) {
-                        let h = parsed.hashes[i];
-                        parsed.hashes[..i].iter().filter(|&&x| x == h).count() as u32
-                    } else {
-                        0
-                    };
+                    cx.repeat = self.toggle_repeats.at(i);
                     cx.toggles.clear();
                     let raw_i = raw
                         .as_ref()
@@ -407,17 +401,19 @@ impl Laid {
         let has_continuations = self.blanks.has_continuations();
         // 属性面板来自本次排版输入，不在解析器的统计中。
         let check_toggles = parsed.render_index.toggles > 0 || input.properties.is_some();
-        let mut repeats: Option<HashMap<u64, u32>> = None;
-        let mut block_repeats: Vec<(usize, u32)> = Vec::new();
+        let plain_keys =
+            !has_table_widths && !has_continuations && !check_toggles && drawer_target.is_none();
+        let mut order = ToggleOrder::default();
         for i in 0..n {
+            let repeat = order.visit(parsed, i);
             if self.is_block_hidden(i) || (front_matter_hidden && i == 0) {
                 continue;
             }
-            let eff_block = if let (0, Some(panel)) = (i, input.properties.as_ref()) {
-                panel
-            } else {
-                &parsed.blocks[i]
-            };
+            // 两个光标块已标为待排。无其他附加条件时，匹配草稿修正后的键即可。
+            // 旧抽屉、旧列宽或空行槽仍可能改变旧键，未命中时保留完整核验。
+            if plain_keys && self.blocks[i].0 == draft.hash(i, parsed.hashes[i]) {
+                continue;
+            }
             let custom_widths = if has_table_widths {
                 input
                     .table_widths
@@ -432,22 +428,7 @@ impl Laid {
             } else {
                 block_layout_hash(draft.hash(i, parsed.hashes[i]), custom_widths, continued)
             };
-            let repeat = if check_toggles && block_has_toggle(eff_block) {
-                *repeats
-                    .get_or_insert_with(HashMap::new)
-                    .entry(base_hash)
-                    .and_modify(|cnt| *cnt += 1)
-                    .or_insert(0)
-            } else {
-                0
-            };
-            if repeat != 0 {
-                block_repeats.push((i, repeat));
-            }
-            let with_repeat = match repeat {
-                0 => base_hash,
-                cnt => plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(base_hash, cnt), h)),
-            };
+            let repeated_hash = toggle_layout_hash(base_hash, repeat);
             let drawer_i = drawer_target
                 .as_ref()
                 .filter(|(idx, _)| *idx == i)
@@ -456,7 +437,7 @@ impl Laid {
                 .as_ref()
                 .is_some_and(|r| r.0 == i && !(i == 0 && has_properties_panel));
             let expected_hash =
-                mix_live_and_drawer_hash(with_repeat, raw_i_present, live_key.as_ref(), drawer_i);
+                mix_live_and_drawer_hash(repeated_hash, raw_i_present, live_key.as_ref(), drawer_i);
             let matches = if self.blocks[i].0 == expected_hash {
                 true
             } else {
@@ -596,13 +577,6 @@ impl Laid {
             }
         }
 
-        let repeat_of = |i: usize| -> u32 {
-            block_repeats
-                .iter()
-                .find(|&&(idx, _)| idx == i)
-                .map_or(0, |&(_, cnt)| cnt)
-        };
-
         let key = self.key;
         prepare_memo(input.memo, key);
 
@@ -643,7 +617,7 @@ impl Laid {
                 {
                     let old_h = laid_mut.height;
                     let old_chars = laid_mut.chars;
-                    cx.repeat = repeat_of(i);
+                    cx.repeat = order.repeats.at(i);
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
                     let patched =
@@ -670,21 +644,15 @@ impl Laid {
                         ..env
                     };
                     let effective_hash = block_layout_hash(base_hash, custom_widths, continued);
-                    let repeat = repeat_of(i);
-                    let with_repeat = match repeat {
-                        0 => effective_hash,
-                        cnt => plinth_typeset::memo_key(|h| {
-                            use std::hash::Hash;
-                            (effective_hash, cnt).hash(h);
-                        }),
-                    };
+                    let repeat = order.repeats.at(i);
+                    let repeated_hash = toggle_layout_hash(effective_hash, repeat);
                     let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                     let drawer_i = drawer_target
                         .as_ref()
                         .filter(|(idx, _)| *idx == i)
                         .map(|(_, d)| d);
                     let hash = mix_live_and_drawer_hash(
-                        with_repeat,
+                        repeated_hash,
                         raw_i.is_some(),
                         live_key.as_ref(),
                         drawer_i,
@@ -759,6 +727,7 @@ impl Laid {
                 .get(idx)
                 .is_some_and(|(_, b)| b.source_targets().iter().any(|t| t.drawer_open))
         });
+        self.toggle_repeats = order.repeats;
         self.source = source;
         self.live = live_key;
         self.table_widths_rev = input.table_widths_rev;

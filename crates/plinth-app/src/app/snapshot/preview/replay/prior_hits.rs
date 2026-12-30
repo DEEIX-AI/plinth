@@ -418,6 +418,29 @@ fn a_context_click_on_replaced_text_never_falls_through_to_source_commands() {
 }
 
 #[test]
+fn a_fresh_spell_scan_cannot_offer_a_correction_on_a_prior_frame() {
+    let source = "首\n\nHello wrld.";
+    let (mut app, _dir) = open_case("prior-spell", source, "首", setup);
+    app.config.markdown_spell_check = Some(true);
+    let at = source.find("wrld").unwrap() + 1;
+    let old = pixel(&app, at);
+    Commit("中😀").apply(&mut app);
+    old_frame(&mut app, false);
+    app.refresh_source_spell_issues(false);
+    assert_eq!(app.active_spell_issue_count(), 1);
+    let shifted = at + "中😀".len();
+    assert!(app.markdown_context_target(old.0, old.1));
+    assert_eq!(app.live_caret_source(), Some(shifted));
+    assert!(app.preview.markdown.menu_spell.is_none());
+    settle(&mut app);
+    let current = pixel(&app, shifted);
+    assert!(app.markdown_context_target(current.0, current.1));
+    let menu = app.preview.markdown.menu_spell.as_ref().unwrap();
+    assert_eq!(menu.word, "wrld");
+    assert!(app.valid_spell_menu(menu));
+}
+
+#[test]
 fn a_stale_link_cannot_supply_a_context_menu_for_its_old_address() {
     let source = "首\n\n正文 [甲乙丙](old.md)\n\n尾";
     let (mut app, _dir) = open_case("prior-context-link", source, "首", setup);
@@ -519,6 +542,57 @@ fn an_open_menu_cannot_paste_at_a_different_selection_or_revision() {
             assert_eq!(doc_text(&app), text, "{change}");
             assert_eq!(stamp(&app), prior, "{change}");
         }
+    }
+}
+
+#[test]
+fn a_split_source_context_menu_takes_selection_back_from_the_preview() {
+    use crate::app::input::context_menu::MenuCommand::{Copy, Cut, SelectAll};
+    use plinth_core::Selection;
+    let source = "**甲**乙";
+    let (mut app, _dir) = preview_case("split-context", source);
+    app.set_preview_mode(PreviewMode::Split);
+    for (command, locked) in [
+        (SelectAll, false),
+        (Copy, false),
+        (Cut, false),
+        (Copy, true),
+    ] {
+        app.editor.active_mut().unwrap().set_locked(locked);
+        app.select(5, 0);
+        settle(&mut app);
+        let area = app.preview.markdown.area;
+        right_click(&mut app, (area.x + area.w * 0.5, area.y + 32.0));
+        app.run_menu_command(SelectAll);
+        assert!(app.markdown_focused());
+        assert!(app.markdown_selected_text().is_some());
+        assert_eq!(app.replay_doc().selection, Selection::new(5, 0));
+
+        let left = app.layout.text;
+        let point = (
+            left.x + 3.0 * app.metrics.cell,
+            left.y + app.fonts.line_height * 0.5,
+        );
+        right_click(&mut app, point);
+        assert!(menu_commands(&app).contains(&(Cut, !locked)));
+        assert_eq!(app.replay_doc().selection, Selection::new(5, 0));
+        app.run_menu_command(command);
+        if command == SelectAll {
+            assert_eq!(
+                app.replay_doc().selection.range(),
+                0..source.chars().count()
+            );
+        } else {
+            assert_eq!(app.clipboard.copied.as_deref(), Some("**甲**"));
+            if command == Cut {
+                assert_eq!(doc_text(&app), "乙");
+                Undo.apply(&mut app);
+            }
+            assert_eq!(app.replay_doc().selection, Selection::new(5, 0));
+        }
+        assert_eq!(doc_text(&app), source);
+        assert!(!app.markdown_focused());
+        assert!(app.preview.markdown.selection.is_none());
     }
 }
 

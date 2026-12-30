@@ -248,6 +248,8 @@ pub enum BackgroundJob {
     QuickBodySearched,
     /// Quick-open passage location finished.
     QuickPassageLocated,
+    /// The source line of a linked Markdown heading is ready.
+    SourceHeadingLocated,
     /// Note link index updated in the background.
     NoteLinksScanned,
     /// Bases workspace note index scan finished.
@@ -572,6 +574,8 @@ pub struct App {
     pub fonts: ViewFonts,
     /// 字体重载版本号，切换正文或代码字体时递增以失效排版缓存。
     pub(crate) font_rev: u64,
+    /// 本窗口上次成功加载字体时的外部语言。别的窗口可能先更新进程共享的语言。
+    font_external_locale: Option<String>,
     /// 各字体的行高、基线等尺寸和字符格的宽度（逻辑像素），随字体设置和缩放比例更新。
     pub(crate) metrics: lifecycle::TextMetrics,
 
@@ -765,6 +769,7 @@ impl App {
             BackgroundJob::QuickFilesSearched => self.poll_quick_files(),
             BackgroundJob::QuickBodySearched => self.poll_quick_body(),
             BackgroundJob::QuickPassageLocated => self.poll_passage_jump(),
+            BackgroundJob::SourceHeadingLocated => self.poll_source_heading(),
             BackgroundJob::NoteLinksScanned => self.poll_note_links(),
             BackgroundJob::BaseScanned => self.poll_base_scans(),
             BackgroundJob::BaseCoverDecoded => self.poll_base_covers(),
