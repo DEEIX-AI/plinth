@@ -263,7 +263,7 @@ pub struct ThemeLayout {
     pub card_shadow: Option<CardShadow>,
     /// 浮起编辑卡片描边宽度（`0.0..=6.0`）。
     pub card_border_width: Option<f32>,
-    /// 标签栏样式。未设置时按 tabs_inside 选择胶囊或连体标签。
+    /// 标签栏样式。未设置时按 `tabs_inside` 选择胶囊或连体标签。
     pub tab_style: Option<ThemeTabStyle>,
     /// 窗口外壳布局形态（孤岛卡片 / 贴边一体 / 经典桌面窗框）。
     pub window_frame: Option<WindowFrame>,

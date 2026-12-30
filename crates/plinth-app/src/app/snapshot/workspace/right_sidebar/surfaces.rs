@@ -244,7 +244,8 @@ fn narrow_sidebar_modes_keep_hits_and_selection_separate() {
             .row(index, crate::app::workspace::flat_list::FLAT_ROW);
         right_click(&mut app, rect_center(row));
         app.run_menu_command(MenuCommand::CopyRelativePath);
-        assert_eq!(app.clipboard.copied.as_deref(), Some("Recipes/茶.md"));
+        let relative = PathBuf::from("Recipes").join("茶.md");
+        assert_eq!(app.clipboard.copied.as_deref(), relative.to_str());
         click_at(&mut app, ox, oy);
         settle_sidebars(&mut app);
         assert!(app.sidebar_left_outline() && !app.tree_rows_visible());

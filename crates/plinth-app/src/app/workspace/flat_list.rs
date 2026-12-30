@@ -73,7 +73,7 @@ impl Sort {
 
 enum Update {
     Scan(Vec<FlatNoteItem>, bool),
-    File(PathBuf, Option<FlatNoteItem>),
+    File(PathBuf, Option<Box<FlatNoteItem>>),
     Excerpts(Vec<(usize, [String; 2])>),
 }
 
@@ -233,7 +233,7 @@ impl App {
             } else {
                 None
             };
-            Update::File(path, item)
+            Update::File(path, item.map(Box::new))
         });
     }
 
@@ -277,7 +277,7 @@ impl App {
                 notes.items = items;
                 notes.truncated = truncated;
             }
-            Update::File(path, item) => notes.replace_file(&path, item),
+            Update::File(path, item) => notes.replace_file(&path, item.map(|note| *note)),
             Update::Excerpts(batch) => {
                 for (i, excerpt) in batch {
                     notes.items[i].excerpt = Some(excerpt);
