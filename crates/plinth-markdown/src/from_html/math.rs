@@ -108,10 +108,7 @@ impl Writer {
         if self.skip > 0 || tex.is_empty() {
             return;
         }
-        if !can_delimit(tex)
-            || self.pre.is_some()
-            || self.spans.iter().any(|(s, _)| *s == super::Span::Code)
-        {
+        if !can_delimit(tex) || self.pre.is_some() || self.in_code {
             self.text(tex);
             return;
         }

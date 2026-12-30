@@ -24,6 +24,25 @@ fn blocks_and_inline_styles_follow_the_elements() {
 }
 
 #[test]
+fn pasted_inline_code_keeps_text_without_nested_formatting() {
+    let html = "<p><code><strong>let</strong> <i>x</i> = <a href='https://example.org'>a</a> &amp; b;</code> <b>正文</b></p>";
+    assert_eq!(md(html), "`let x = a & b;` **正文**\n");
+    assert_eq!(md("<code><b>`x`</b></code>"), "`` `x` ``\n");
+    assert_eq!(
+        md("<strong>前 <code><strong>*x*</strong></code> 后</strong>"),
+        "**前 `*x*` 后**\n"
+    );
+}
+
+#[test]
+fn pasted_inline_code_ends_at_its_own_closing_tag() {
+    for tag in ["code", "kbd", "samp", "tt"] {
+        let html = format!("<p>按 <{tag}><kbd>Ctrl</kbd>+C</{tag}> 复制</p>");
+        assert_eq!(md(&html), "按 `Ctrl+C` 复制\n", "{tag}");
+    }
+}
+
+#[test]
 fn skipped_elements_and_relative_addresses() {
     // `head` 中的其他标签和脚本文字中的标签不影响后续内容。
     let html = "<head><base href=\"https://a.dev/\"><title>t</title></head>\

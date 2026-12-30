@@ -221,7 +221,7 @@ enum Frame {
 enum Span {
     /// 强调：结束标签名和标记（`**`、`*`、`~~`）。
     Mark(String, &'static str),
-    Code,
+    Code(String),
     Link(String),
     /// 不改变样式的标签（如 `<b style="font-weight:normal">`），仅用于配对。
     Plain(String),
@@ -241,6 +241,7 @@ struct Writer {
     /// 尚未写出的行内文字。
     inline: String,
     spans: Vec<(Span, usize)>,
+    in_code: bool,
     heading: Option<usize>,
     /// 预排版文字的内容和语言。
     pre: Option<(String, String)>,
@@ -371,13 +372,9 @@ impl Writer {
             }
             "a" => {
                 let href = attr(attrs, "href").unwrap_or_default();
-                let at = self.inline.len();
-                self.spans.push((Span::Link(href), at));
+                self.open_span(Span::Link(href));
             }
-            "code" | "kbd" | "samp" | "tt" => {
-                let at = self.inline.len();
-                self.spans.push((Span::Code, at));
-            }
+            "code" | "kbd" | "samp" | "tt" => self.open_span(Span::Code(name.to_owned())),
             "strong" | "b" | "em" | "i" | "del" | "s" | "strike" | "span" => {
                 let style = attr(attrs, "style")
                     .unwrap_or_default()
@@ -395,15 +392,11 @@ impl Writer {
                     _ if style.contains("font-style:italic") => Some("*"),
                     _ => None,
                 };
-                let at = self.inline.len();
                 let span = match mark {
                     Some(mark) => Span::Mark(name.to_owned(), mark),
                     None => Span::Plain(name.to_owned()),
                 };
-                self.spans.push((span, at));
-                if let Some(mark) = mark {
-                    self.inline.push_str(mark);
-                }
+                self.open_span(span);
             }
             _ => {}
         }
@@ -514,7 +507,6 @@ impl Writer {
             pre.push_str(text);
             return;
         }
-        let code = self.spans.iter().any(|(s, _)| *s == Span::Code);
         let mut collapsed = String::with_capacity(text.len());
         let mut space = self.inline.is_empty() || self.inline.ends_with([' ', '\n']);
         for c in text.chars() {
@@ -528,11 +520,26 @@ impl Writer {
                 space = false;
             }
         }
-        if code {
+        if self.in_code {
             self.inline.push_str(&collapsed);
         } else {
             self.inline.push_str(&escape(&collapsed));
         }
+    }
+
+    fn open_span(&mut self, span: Span) {
+        let at = self.inline.len();
+        // 代码内的标签只参与配对，不能生成格式标记或提前关闭代码外的同名标签。
+        if self.in_code {
+            self.spans
+                .push((Span::Plain(span_name(&span).to_owned()), at));
+            return;
+        }
+        self.in_code = matches!(span, Span::Code(_));
+        if let Span::Mark(_, mark) = &span {
+            self.inline.push_str(mark);
+        }
+        self.spans.push((span, at));
     }
 
     /// 关闭第 `from` 层及更内层的行内样式。
@@ -549,18 +556,21 @@ impl Writer {
                     let inner = inner.strip_prefix(mark).unwrap_or(&inner);
                     self.wrap(inner, mark, mark);
                 }
-                Span::Code => {
-                    let ticks = "`".repeat(longest_run(&inner, '`') + 1);
-                    let pad = if inner.starts_with('`') || inner.ends_with('`') {
+                Span::Code(_) => {
+                    self.in_code = false;
+                    let body = inner.trim();
+                    if body.is_empty() {
+                        continue;
+                    }
+                    let ticks = "`".repeat(longest_run(body, '`') + 1);
+                    let pad = if body.starts_with('`') || body.ends_with('`') {
                         " "
                     } else {
                         ""
                     };
-                    let inner = format!("{pad}{}{pad}", inner.trim());
-                    if inner.trim().is_empty() {
-                        continue;
-                    }
-                    self.wrap(&inner, &ticks, &ticks);
+                    self.inline
+                        .push_str(&format!("{ticks}{pad}{body}{pad}{ticks}"));
+                    self.rich = true;
                 }
                 Span::Link(href) => {
                     let usable = usable_url(&href);
@@ -782,8 +792,7 @@ fn usable_url(url: &str) -> bool {
 
 fn span_name(span: &Span) -> &str {
     match span {
-        Span::Mark(name, _) | Span::Plain(name) => name,
-        Span::Code => "code",
+        Span::Mark(name, _) | Span::Plain(name) | Span::Code(name) => name,
         Span::Link(_) => "a",
     }
 }
