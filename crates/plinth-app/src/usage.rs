@@ -155,12 +155,11 @@ fn report_locale(tag: &str) -> &str {
     if !(2..=3).contains(&language.len()) || !language.bytes().all(|b| b.is_ascii_lowercase()) {
         return "other";
     }
-    if let Some(script) = segments.next_if(|s| s.len() == 4) {
-        if !script.as_bytes()[0].is_ascii_uppercase()
-            || !script.bytes().skip(1).all(|b| b.is_ascii_lowercase())
-        {
-            return "other";
-        }
+    if let Some(script) = segments.next_if(|s| s.len() == 4)
+        && (!script.as_bytes()[0].is_ascii_uppercase()
+            || !script.bytes().skip(1).all(|b| b.is_ascii_lowercase()))
+    {
+        return "other";
     }
     if let Some(region) = segments.next() {
         let valid = match region.len() {
