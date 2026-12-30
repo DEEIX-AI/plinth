@@ -440,7 +440,7 @@ fn wiki_note_embeds_resolve_after_indexing_without_changing_ordinary_links() {
 }
 
 #[test]
-fn clicking_right_after_external_link_lands_cleanly_without_icon_offset() {
+fn clicking_right_after_external_link_icon_lands_on_following_text() {
     let dir = sample_folder("md-ext-link-caret");
     let path = dir.join("links.md");
     let source = "[abc](https://example.com) def\n\nother\n";
@@ -467,13 +467,13 @@ fn clicking_right_after_external_link_lands_cleanly_without_icon_offset() {
         .expect("external link hit")
         .0;
     let y = center(link_rect).1;
-    // Directly confirm there is no trailing icon gap between the link rect and the following space.
+    // The icon is included in the hit area and adds no source bytes.
     assert_eq!(
         app.preview.markdown.source_at(link_rect.right() + 1.0, y),
         Some("[abc](https://example.com)".len()),
         "position right after external link should map directly to the space byte"
     );
-    // Click right at the trailing edge of the collapsed external link text.
+    // Click at the trailing edge of the icon.
     super::click(&mut app, (link_rect.right() - 1.0, y));
     settle(&mut app);
     let at_end = with_caret(&app);
@@ -482,7 +482,7 @@ fn clicking_right_after_external_link_lands_cleanly_without_icon_offset() {
             || at_end.starts_with("[abc|](https://example.com) def"),
         "caret right at external link edge drifted: {at_end:?}"
     );
-    // Return to unfocused state and click into the zone where the old trailing icon sat.
+    // Click the text immediately following the icon.
     put_caret(&mut app, "other", true);
     settle(&mut app);
     let link_rect = app

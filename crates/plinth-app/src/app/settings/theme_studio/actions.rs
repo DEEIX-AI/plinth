@@ -833,21 +833,11 @@ impl App {
                         });
                 }
                 ThemeStudioChoice::WikilinkStyle => {
-                    d.wikilink.style = Some(
-                        match d
-                            .wikilink
-                            .style
-                            .unwrap_or(plinth_theme::WikilinkStyle::Button)
-                        {
-                            plinth_theme::WikilinkStyle::Button => {
-                                plinth_theme::WikilinkStyle::Pill
-                            }
-                            plinth_theme::WikilinkStyle::Pill => plinth_theme::WikilinkStyle::Text,
-                            plinth_theme::WikilinkStyle::Text => {
-                                plinth_theme::WikilinkStyle::Button
-                            }
-                        },
-                    );
+                    d.wikilink.style = Some(match d.wikilink.style.unwrap_or_default() {
+                        plinth_theme::WikilinkStyle::Button => plinth_theme::WikilinkStyle::Pill,
+                        plinth_theme::WikilinkStyle::Pill => plinth_theme::WikilinkStyle::Text,
+                        plinth_theme::WikilinkStyle::Text => plinth_theme::WikilinkStyle::Button,
+                    });
                 }
                 ThemeStudioChoice::EmStyle => {
                     d.em.em_font = Some(!d.em.em_font.unwrap_or(false));

@@ -71,6 +71,8 @@ enum AtomKind {
     Char(char),
     /// 行内代码或双链按钮两边的留白。
     Pad,
+    /// 与网页链接末字一起折行，不占正文或源码字符。
+    ExternalLink,
     /// 行内图片。
     Image {
         /// 图片文件的路径。
@@ -754,6 +756,27 @@ impl Cx<'_, '_> {
                     source: None,
                 });
             }
+            // 一个标签可能跨多个加粗、斜体等样式段。图片链接保留原有的尺寸和命中区。
+            if self.style.external_icon
+                && let Some(plinth_markdown::LinkTarget::External(url)) = &link_target
+                && plinth_markdown::note_links::is_web(url)
+                && runs_list
+                    .get(ri + 1)
+                    .is_none_or(|(_, next)| next.link != style.link)
+                && !link_group_has_image(&runs_list, &inline.text, ri)
+            {
+                atoms.push(Atom {
+                    kind: AtomKind::ExternalLink,
+                    width: st.size * 0.88,
+                    trailing_gap: 0.,
+                    lead_shift: 0.,
+                    run,
+                    brk: false,
+                    attached: true,
+                    space: false,
+                    source: None,
+                });
+            }
         }
         // 图片与公式后面可以换行，但附属原子与禁则行首标点应跟随前文。
         for i in 1..atoms.len() {
@@ -1131,6 +1154,7 @@ impl Cx<'_, '_> {
                 AtomKind::Newline => (false, false),
                 // 行内代码尾部留白、公式或图片后的字符仍须遵守行首禁则（如 `、`、`。`、`）`）。
                 AtomKind::Pad
+                | AtomKind::ExternalLink
                 | AtomKind::Note { .. }
                 | AtomKind::Image { .. }
                 | AtomKind::Remote { .. }
@@ -1596,7 +1620,7 @@ impl Cx<'_, '_> {
                         self.text.push_str(tex);
                         self.chars += tex.chars().count();
                     }
-                    AtomKind::Pad | AtomKind::Newline => {
+                    AtomKind::Pad | AtomKind::Newline | AtomKind::ExternalLink => {
                         flush_text(
                             out,
                             &mut text,
@@ -1631,10 +1655,23 @@ impl Cx<'_, '_> {
             let has_visible = atoms[i..trimmed_end]
                 .iter()
                 .any(|a| !matches!(a.kind, AtomKind::Pad | AtomKind::Newline));
-            let (start, end) = if rtl {
+            let (left, right) = if rtl {
                 (*pen + trailing, start)
             } else {
                 (start, *pen - trailing)
+            };
+            // 图标可点击，链接的下划线、代码底色和强调只覆盖正文。
+            let (start, end) = if matches!(atoms[j - 1].kind, AtomKind::ExternalLink) {
+                let width = atoms[j - 1].width;
+                let x = if rtl { left } else { right - width };
+                out.push(external_link_icon(x, at, st.size, self.colors.muted));
+                if rtl {
+                    (left + width, right)
+                } else {
+                    (left, right - width)
+                }
+            } else {
+                (left, right)
             };
             if st.broken && has_visible && end > start {
                 let m = self.fonts.metrics(st.font, st.size);
@@ -1789,7 +1826,8 @@ impl Cx<'_, '_> {
                     .any(|a| matches!(a.kind, AtomKind::Char(_)));
                 self.emit_regular_link(
                     st,
-                    (start, end, top, height, baseline),
+                    (start, end, baseline),
+                    Rect::new(left, top, (right - left).max(1.0), height),
                     has_text,
                     inline,
                     out,
@@ -1853,7 +1891,8 @@ impl Cx<'_, '_> {
     fn emit_regular_link(
         &self,
         st: RunStyle,
-        (start, end, top, height, baseline): (f32, f32, f32, f32, f32),
+        (start, end, baseline): (f32, f32, f32),
+        rect: Rect,
         has_text: bool,
         inline: &Inline,
         out: &mut Vec<Item>,
@@ -1893,7 +1932,7 @@ impl Cx<'_, '_> {
             None
         };
         out.push(Item::Link {
-            rect: Rect::new(start, top, (end - start).max(1.0), height),
+            rect,
             target,
             underline,
         });
@@ -2064,6 +2103,30 @@ fn apply_letter_spacing(atoms: &mut [Atom], runs: &[RunStyle], spacing: f32) {
             atom.trailing_gap += gap;
         }
     }
+}
+
+fn external_link_icon(left: f32, baseline: f32, em: f32, color: Color) -> Item {
+    let size = em * 0.62;
+    let x = left + em * 0.16;
+    let y = baseline - size - em * 0.04;
+    let right = x + size;
+    let bottom = y + size;
+    let mid = size * 0.45;
+    let box_top = y + size * 0.18;
+    let box_right = right - size * 0.18;
+    Item::path(
+        vec![
+            Stroke::Line(x + mid, box_top, x, box_top),
+            Stroke::Line(x, box_top, x, bottom),
+            Stroke::Line(x, bottom, box_right, bottom),
+            Stroke::Line(box_right, bottom, box_right, bottom - mid),
+            Stroke::Line(x + mid * 0.8, bottom - mid * 0.8, right, y),
+            Stroke::Line(right - mid, y, right, y),
+            Stroke::Line(right, y, right, y + mid),
+        ],
+        (em / 16.).max(1.),
+        color,
+    )
 }
 
 struct WikiCapsule {
