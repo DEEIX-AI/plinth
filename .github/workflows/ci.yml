@@ -491,10 +491,78 @@ jobs:
           || github.event.label.name == 'ci: full')
     needs: [changes, lint, test, data-compat, test-macos-intel]
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      checks: read
+      statuses: read
     steps:
+      # A maintainer can attest to the merge commit from a local Mac. Never
+      # replace a test failure, a manual cancellation or a different attempt.
+      - name: Verify manual macOS takeover
+        id: takeover
+        if: >-
+          always() && !cancelled() && github.event_name == 'pull_request'
+          && github.event.pull_request.base.ref == 'dev'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && vars.MACOS_TAKEOVER_USER_ID != ''
+          && needs.changes.outputs.platform == 'true'
+          && needs.test.result != 'success' && needs.test-macos-intel.result == 'success'
+          && needs.lint.result == 'success' && needs.changes.result == 'success'
+        timeout-minutes: 36
+        env:
+          TOKEN: ${{ github.token }}
+          TRUSTED_ID: ${{ vars.MACOS_TAKEOVER_USER_ID }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+        shell: node {0}
+        run: |
+          const { appendFileSync } = require("node:fs");
+          const { setTimeout: sleep } = require("node:timers/promises");
+          const env = process.env;
+          async function api(path) {
+            const url = env.GITHUB_API_URL + "/repos/" + env.GITHUB_REPOSITORY + "/" + path;
+            const response = await fetch(url, {
+              headers: { authorization: "Bearer " + env.TOKEN },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (!response.ok) throw new Error("GitHub API returned " + response.status);
+            return response.json();
+          }
+          async function verify() {
+            if (!/^[1-9][0-9]*$/.test(env.TRUSTED_ID) || env.AUTHOR_ID !== env.TRUSTED_ID) return;
+            const run = env.GITHUB_RUN_ID, attempt = env.GITHUB_RUN_ATTEMPT;
+            const page = await api("actions/runs/" + run + "/attempts/" + attempt + "/jobs?per_page=100");
+            if (page.jobs.length !== page.total_count) return;
+            function job(name) {
+              const matches = page.jobs.filter(j => j.name === name);
+              return matches.length === 1 ? matches[0] : null;
+            }
+            const mac = job("test (macOS)");
+            if (mac?.conclusion !== "cancelled" || mac.runner_id !== 0 || mac.runner_name ||
+                mac.run_attempt !== Number(attempt) || mac.labels.join() !== "macos-15") return;
+            for (const name of ["test (Linux)", "test (Windows)"]) {
+              if (job(name)?.conclusion !== "success") return;
+            }
+            const notes = await api("check-runs/" + mac.id + "/annotations");
+            if (!notes.some(n => /not acquired by Runner of type hosted/i.test(n.message))) return;
+            const context = "macos-local/" + run + "/" + attempt + "/" + mac.id;
+            for (let i = 0; i <= 120; i++) {
+              const statuses = await api("commits/" + env.GITHUB_SHA + "/statuses?per_page=100");
+              const status = statuses.find(s => s.context === context);
+              if (String(status?.creator?.id) !== env.TRUSTED_ID) return;
+              if (status.state === "success") {
+                appendFileSync(env.GITHUB_OUTPUT, "accepted=true\n");
+                console.log("Verified local macOS tests for " + env.GITHUB_SHA);
+                return;
+              }
+              if (status.state !== "pending") return;
+              await sleep(15000);
+            }
+          }
+          verify().catch(error => { console.error(error); process.exitCode = 1; });
       - name: Verify required checks
         env:
           NEEDS: ${{ toJSON(needs) }}
+          LOCAL_MACOS: ${{ steps.takeover.outputs.accepted }}
         shell: node {0}
         run: |
           const needs = JSON.parse(process.env.NEEDS);
@@ -515,5 +583,6 @@ jobs:
             const expected = run ? "success" : "skipped";
             const actual = needs[job]?.result;
             console.log(job, "expected", expected, "got", actual);
+            if (job === "test" && run && process.env.LOCAL_MACOS === "true") continue;
             if (actual !== expected) process.exitCode = 1;
           }
