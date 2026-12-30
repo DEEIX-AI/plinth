@@ -397,6 +397,41 @@ fn modal_flags(app: &App) -> (bool, bool, bool, bool) {
     (dialog_open, alert_open, popup_open, is_static)
 }
 
+fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
+    let side = app.layout.sidebar;
+    if side.right() <= 0.0 {
+        return;
+    }
+    if app.panels.sidebar.peek {
+        if app.writing_workspace() {
+            draw_writing_peek_surface(app, frame, side);
+            frame.within(side, |frame| draw_sidebar(app, frame));
+            draw_writing_peek_border(app, frame, side);
+        } else {
+            draw_peek_backdrop(app, frame, side);
+            draw_sidebar(app, frame);
+            draw_peek_frame(app, frame, side);
+        }
+        return;
+    }
+
+    let card = app.sidebar_card();
+    if let Some((bounds, radius)) = card {
+        draw_sidebar_card_surface(app, frame, bounds, radius);
+    }
+    if sidebar_backdrop_translucent(app) {
+        frame.with_translucent(|frame| draw_sidebar(app, frame));
+    } else {
+        draw_sidebar(app, frame);
+    }
+    if app.writing_workspace() && card.is_none() && app.layout.card_radius <= 0.25 {
+        frame.rect(
+            Rect::new(side.right() - 1., side.y, 1., side.h),
+            app.palette.chrome_border(),
+        );
+    }
+}
+
 /// 绘制一帧界面，并重置、重新收集本帧的命中区域（文件树工具栏、项目名等）。
 ///
 /// 绘制顺序为：先绘制底色（[`base`]）和侧栏、顶栏、编辑区、状态栏，再绘制查找条、跳转条、
@@ -513,22 +548,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
     app.begin_scrollbars();
 
-    if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
-        if let Some((side, radius)) = app.sidebar_card() {
-            draw_sidebar_card_surface(app, frame, side, radius);
-        }
-        if sidebar_backdrop_translucent(app) {
-            frame.with_translucent(|frame| draw_sidebar(app, frame));
-        } else {
-            draw_sidebar(app, frame);
-        }
-        if app.writing_workspace() && app.sidebar_card().is_none() && layout.card_radius <= 0.25 {
-            let side = layout.sidebar;
-            frame.rect(
-                Rect::new(side.right() - 1., side.y, 1., side.h),
-                app.palette.chrome_border(),
-            );
-        }
+    if !app.panels.sidebar.peek {
+        draw_left_sidebar(app, frame);
     }
     app.prepare_sidebar_tools();
     let mut panel_hits = std::mem::take(&mut app.hits.panel);
@@ -574,19 +595,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     performance::draw(app, frame);
     input_trace::draw(app, frame);
     draw_island_corners(app, frame, !covered);
-    if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
-        let s = app.layout.sidebar;
-        if app.writing_workspace() {
-            draw_writing_peek_surface(app, frame, s);
-            frame.within(s, |frame| {
-                draw_sidebar(app, frame);
-            });
-            draw_writing_peek_border(app, frame, s);
-        } else {
-            draw_peek_backdrop(app, frame, s);
-            draw_sidebar(app, frame);
-            draw_peek_frame(app, frame, s);
-        }
+    // 临时展开的侧栏覆盖编辑区，需在窗格和窗口控件之后绘制。
+    if app.panels.sidebar.peek && !app.sidebar_open() {
+        draw_left_sidebar(app, frame);
     }
     if app.panels.right_sidebar.peek {
         panel_scroll = draw_right_sidebar(app, frame, &mut panel_hits);
