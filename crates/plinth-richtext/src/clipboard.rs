@@ -11,7 +11,8 @@ use std::ops::Range;
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_markdown::{
-    self as markdown, Block, Markdown, cells, enter, format, from_html::from_html, list_syntax,
+    self as markdown, Block, Markdown, cells, enter, format, from_html::from_clipboard_html,
+    list_syntax,
 };
 use ropey::Rope;
 
@@ -488,34 +489,21 @@ pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) ->
 }
 
 /// 规划在正文中粘贴剪贴板 HTML 时的 Markdown 转换与块级分隔。
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
-pub fn plan_paste_html(
-    spot: &PasteSpot,
-    html: &str,
-    has_plain: bool,
-    live: bool,
-) -> Option<String> {
-    plan_paste_html_action(spot, html, has_plain, live).map(|plan| plan.text)
+pub fn plan_paste_html(spot: &PasteSpot, html: &str, plain: &str, live: bool) -> Option<String> {
+    plan_paste_html_action(spot, html, plain, live).map(|plan| plan.text)
 }
 
 /// Plan pasting clipboard HTML, including stripping residual leading whitespace on blank continuation
 /// lines before block/list inserts.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "legacy multi-bool signature; replace when refactoring this module"
-)]
 pub fn plan_paste_html_action(
     spot: &PasteSpot,
     html: &str,
-    has_plain: bool,
+    plain: &str,
     live: bool,
 ) -> Option<PastePlan> {
-    let converted = from_html(html);
+    let converted = from_clipboard_html(html, plain)?;
     let body = converted.text.trim_end();
-    if body.is_empty() || (!converted.rich && has_plain) {
+    if body.is_empty() || (!converted.rich && !plain.is_empty()) {
         return None;
     }
     let first_line = body.lines().next().unwrap_or("");
@@ -1174,7 +1162,7 @@ mod tests {
             .expect("TSV 应转为 Markdown 表格");
         assert!(table.contains("| A | B |"));
 
-        let html = plan_paste_html(&spot, "<strong>重点</strong>", true, true);
+        let html = plan_paste_html(&spot, "<strong>重点</strong>", "重点", true);
         assert_eq!(html.as_deref(), Some("**重点**"));
     }
 
@@ -1230,7 +1218,7 @@ mod tests {
             after: String::new(),
             blank_above: false,
         };
-        let plan = plan_paste_html_action(&spot, "<p>. foo</p>", false, true)
+        let plan = plan_paste_html_action(&spot, "<p>. foo</p>", "", true)
             .expect("should return inline text");
         assert_eq!(plan.text, ". foo");
     }

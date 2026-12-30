@@ -260,7 +260,7 @@ impl App {
                 {
                     return None;
                 }
-                self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))
+                self.markdown_html_paste_plan(text.as_deref().unwrap_or_default())
             });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
         let adjusted_start = |app: &App, replace_before: usize| {
