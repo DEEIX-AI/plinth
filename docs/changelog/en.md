@@ -1,3 +1,9 @@
+## 0.1.4 · 2026-12-30
+
+### 🐛 Fixed
+
+- Fixed a startup failure on Windows when `VCRUNTIME140.dll` was missing. Plinth now starts without a separate Visual C++ runtime installation.
+
 ## 0.1.3 · 2026-12-27
 
 Reorganize long notes by section, create notes from templates and work with tables, tasks and formulas in source view. After an automatic merge, you can review the draft you had before the merge.

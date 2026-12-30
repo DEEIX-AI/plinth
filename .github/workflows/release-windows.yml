@@ -77,8 +77,12 @@ jobs:
           node release/common/collect-assets.mjs --platform "$PLATFORM" --plan >> "$GITHUB_OUTPUT"
       - name: Compile
         run: |
-          bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
+          # Plinth must start on Windows without a preinstalled VC++ Redistributable.
+          RUSTFLAGS='-Ctarget-feature=+crt-static' bash release/build.sh --target "$TARGET" -p plinth -p plinth-pty
           cargo xtask icons "target/$TARGET/release/bundle/icons"
+      - name: Check runtime dependencies
+        shell: pwsh
+        run: ./release/windows/verify-runtime.ps1 -Directory "target/$env:TARGET/release"
       - name: Fetch console host
         shell: pwsh
         run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
