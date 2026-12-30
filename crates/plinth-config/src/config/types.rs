@@ -349,7 +349,7 @@ pub enum TextWidth {
 }
 
 impl TextWidth {
-    /// 全部选项，顺序与设置中分段控件一致。
+    /// 从窄到全宽的顺序，供设置滑杆和文档菜单使用。
     pub const ALL: [TextWidth; 4] = [
         TextWidth::Narrow,
         TextWidth::Standard,

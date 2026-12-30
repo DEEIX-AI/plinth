@@ -121,8 +121,6 @@ pub enum PickerPart {
     ClearSearchType,
     /// 产品化搜索弹框：清除修改时间筛选。
     ClearModifiedFilter,
-    #[cfg_attr(not(test), allow(dead_code, reason = "used by search mode tests"))]
-    SearchField(SearchField),
     ToggleQuickPreview,
     SearchType(Option<SearchGroup>),
     /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
@@ -599,10 +597,6 @@ impl App {
             PickerPart::ClearModifiedFilter => {
                 self.overlays.picker.modified_filter = None;
                 self.overlays.picker.add_filter_menu = None;
-                self.picker_refresh();
-            }
-            PickerPart::SearchField(field) => {
-                self.overlays.picker.search_field = field;
                 self.picker_refresh();
             }
             PickerPart::ToggleQuickPreview => {
