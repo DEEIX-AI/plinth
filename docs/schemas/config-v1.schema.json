@@ -1129,6 +1129,18 @@
       },
       "type": "object"
     },
+    "telemetry": {
+      "additionalProperties": false,
+      "description": "Desktop usage statistics. 桌面使用统计。",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Send daily usage reports. 每日发送使用统计。",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "terminal": {
       "additionalProperties": false,
       "description": "Integrated terminal and external terminal launcher settings. 内置终端与外部终端设置。",

@@ -149,6 +149,8 @@ impl Setting {
             Setting::MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
+            Setting::Telemetry => t!("settings-telemetry"),
+            Setting::TelemetryPreview => t!("settings-telemetry-preview"),
             Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
@@ -388,6 +390,12 @@ impl Setting {
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::Telemetry if !crate::usage::allowed() => {
+                Some(t!("settings-telemetry-blocked"))
+            }
+            Setting::Telemetry => Some(t!("settings-telemetry-desc")),
+            Setting::TelemetryPreview => Some(t!("settings-telemetry-preview-desc")),
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
             Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
@@ -714,6 +722,7 @@ impl Setting {
             | Setting::MarkdownPasteHtmlAsMarkdown
             | Setting::SpellCheck
             | Setting::SpellAutoCorrect
+            | Setting::Telemetry
             | Setting::CheckUpdates
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
@@ -784,6 +793,7 @@ impl Setting {
             | Setting::ImageWorkspaceOverride
             | Setting::ClearRecentFiles
             | Setting::OpenTemplatesFolder
+            | Setting::TelemetryPreview
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory

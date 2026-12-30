@@ -387,6 +387,8 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// Daily desktop usage reports. Only user settings may change this.
+    pub telemetry_enabled: Option<bool>,
     /// 更新检查订阅的发布通道；未设置时按当前构建版本（正式版 / Beta 预发布版）推断。
     pub update_channel: Option<UpdateChannel>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。

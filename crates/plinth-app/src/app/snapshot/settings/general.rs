@@ -1005,3 +1005,38 @@ fn native_cursor_conventions_reserve_pointer_for_links() {
     assert_eq!(app.pointer.cursor_icon, CursorIcon::Default);
     app.close_picker();
 }
+
+#[test]
+fn daily_usage_notice_can_disable_reporting_without_changing_updates() {
+    let root = sample_folder("usage-settings");
+    let mut app = app_with(&root, false);
+    let path = root.join("config.json");
+    app.store.config_path = Some(path.clone());
+    assert!(app.switch_on(Setting::Telemetry));
+    app.usage_notice();
+    app.run_notice_action();
+    assert!(!app.switch_on(Setting::Telemetry));
+    assert!(app.switch_on(Setting::CheckUpdates));
+    assert_eq!(
+        plinth_config::Config::load_from(&path).0.telemetry_enabled,
+        Some(false)
+    );
+    app.settings.standalone = true;
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(520.0, 825.0, SCALE);
+    app.open_settings_page(Some(SettingsPage::General));
+    app.settings_scroll_setting_into_view(Setting::TelemetryPreview);
+    paint(&mut app);
+    let layout = app.settings_layout();
+    for option in [Setting::Telemetry, Setting::TelemetryPreview] {
+        let row = layout.row(option).unwrap();
+        assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
+        assert!(row.control.right() <= row.row.right());
+    }
+    app.settings_open_menu(Setting::TelemetryPreview);
+    assert!(app.overlays.alert.is_some());
+    std::fs::remove_dir_all(&root).unwrap();
+}

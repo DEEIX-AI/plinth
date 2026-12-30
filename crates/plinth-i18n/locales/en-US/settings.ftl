@@ -1468,3 +1468,13 @@ import-report-warnings = Warnings & Manual Review
 import-report-normal = Normal
 import-report-notion-error = Notion HTML is not directly supported. Choose HTML format for generic conversion (databases and cross-page links may not be preserved).
 import-report-empty = No importable documents found.
+
+settings-section-privacy = Privacy
+settings-telemetry = Help improve Plinth
+settings-telemetry-desc = Send a random installation ID, version, system details and startup time range daily. Excludes note content and paths.
+settings-telemetry-preview = Usage report
+settings-telemetry-preview-desc = Preview this device’s report without sending it.
+settings-telemetry-view = View data
+settings-telemetry-notice = Daily usage reports are on. They exclude note content. Review them in Privacy settings.
+settings-telemetry-disable = Turn off
+settings-telemetry-blocked = Your environment blocks reports even when this preference is on.

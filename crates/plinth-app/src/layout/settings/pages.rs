@@ -354,6 +354,11 @@ fn general_sections(macos: bool) -> Vec<Section> {
         ),
     ];
 
+    #[cfg(not(target_arch = "wasm32"))]
+    sections.push(group(
+        t!("settings-section-privacy"),
+        vec![Setting::Telemetry, Setting::TelemetryPreview],
+    ));
     if let Some(os) = desktop::os_section(macos) {
         sections.push(os);
     }
