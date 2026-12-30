@@ -101,3 +101,56 @@ fn order_layers_reduces_bipartite_crossings() {
     }
     assert_eq!(crossings(&layers, &graph.vs, &pos), 0);
 }
+
+#[test]
+fn mermaid_tree_centers_parents_over_children() {
+    let (f, p) = plan("flowchart TD\n A --> B & C\n B --> D & E\n C --> F & G");
+    for parent in 0..3 {
+        let children: Vec<_> = f
+            .edges
+            .iter()
+            .filter(|e| e.from == parent)
+            .map(|e| p.centers[e.to].0)
+            .collect();
+        assert_eq!(children.len(), 2);
+        let delta = p.centers[parent].0 - (children[0] + children[1]) * 0.5;
+        assert!(delta.abs() < 0.1, "{parent}: {delta}");
+    }
+}
+
+fn inversions(src: &str) -> usize {
+    let (flow, plan) = plan(src);
+    let mut count = 0;
+    for (i, e) in flow.edges.iter().enumerate() {
+        let a = plan.centers[e.from];
+        let b = plan.centers[e.to];
+        for f in &flow.edges[..i] {
+            let c = plan.centers[f.from];
+            let d = plan.centers[f.to];
+            if a.1 == c.1 && b.1 == d.1 && (a.0 - c.0) * (b.0 - d.0) < 0. {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn mermaid_orders_real_endpoints_across_label_rows() {
+    assert_eq!(
+        inversions(
+            "flowchart TB\nA\nB\nC\nD\nE\nF\nG\nH\nA --> F\nA --> G\nB --> E\nB --> G\nC --> E\nD --> F\nD --> H"
+        ),
+        0
+    );
+}
+
+#[test]
+fn mermaid_orders_both_sides_of_shared_targets() {
+    assert_eq!(
+        inversions(
+            "flowchart TB\nW --> B\nN --> T\nN --> D\nB --> O\nT --> O\nD --> O\nW --> H\nN --> H\nH --> S"
+        ),
+        1
+    );
+}

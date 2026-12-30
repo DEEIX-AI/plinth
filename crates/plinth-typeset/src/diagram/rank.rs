@@ -21,6 +21,8 @@ pub(crate) struct Plan {
     pub(crate) boxes: Vec<[f32; 4]>,
     /// 各层占据的纵向范围和层间留给连线的范围（逻辑像素），从第 0 层起。
     pub(crate) rows: Vec<Row>,
+    /// 各层连线标签占据的横向区间，按位置排列。纵向增距不会改变这些区间。
+    pub(super) label_slots: Vec<Vec<(f32, f32)>>,
     /// 横向总宽（逻辑像素，同一层里各点的跨度）。
     pub(crate) cross: f32,
     /// 纵向总长（逻辑像素，各层叠起来的高度）。
@@ -537,32 +539,35 @@ fn build_graph(
     }
 }
 
-/// 4. 每层的顺序：按邻居的平均位置排，来回多轮，留交叉最少的，最后统一同级子图先后。
-fn order_layers(vs: &[Vertex], tree: &Tree, groups: usize) -> Vec<Vec<usize>> {
-    let ranks = vs.iter().map(|v| v.rank).max().unwrap_or(0) + 1;
-    let mut layers: Vec<Vec<usize>> = vec![Vec::new(); ranks];
-    for (i, v) in vs.iter().enumerate() {
-        layers[v.rank].push(i);
-    }
-    let mut pos: Vec<f32> = (0..vs.len()).map(|v| v as f32).collect();
-    for layer in &mut layers {
-        *layer = arrange(layer, &pos, vs, tree, None);
+/// 从指定方向起步，分数相同时保留最早的顺序。
+fn sweep(
+    vs: &[Vertex],
+    tree: &Tree,
+    mut layers: Vec<Vec<usize>>,
+    start_down: bool,
+    rounds: usize,
+) -> (Vec<Vec<usize>>, usize) {
+    let ranks = layers.len();
+    let mut pos = vec![0.; vs.len()];
+    for layer in &layers {
         for (k, &v) in layer.iter().enumerate() {
             pos[v] = k as f32;
         }
     }
     let mut best = layers.clone();
     let mut best_crossings = crossings(&layers, vs, &pos);
-    // 24 轮排序（经验值，往下、往上交替）：再多交叉数不再下降。
-    for round in 0..24 {
-        let downward = round % 2 == 0;
+    for round in 0..rounds {
+        if best_crossings == 0 {
+            break;
+        }
+        let downward = (round % 2 == 0) == start_down;
         let range: Vec<usize> = if downward {
             (1..ranks).collect()
         } else {
             (0..ranks.saturating_sub(1)).rev().collect()
         };
+        let mut key = pos.clone();
         for r in range {
-            let mut key = pos.clone();
             for &v in &layers[r] {
                 let near = if downward { &vs[v].up } else { &vs[v].down };
                 if !near.is_empty() && !vs[v].border() {
@@ -579,6 +584,91 @@ fn order_layers(vs: &[Vertex], tree: &Tree, groups: usize) -> Vec<Vec<usize>> {
         if c < best_crossings {
             best_crossings = c;
             best = layers.clone();
+        }
+    }
+    (best, best_crossings)
+}
+
+/// 只在相邻实层之间各有一个虚点时，另试直接按真实端点排序。
+/// 按端点序号之和放回虚点，两端同序的边不会被中间的标签行打乱。
+fn endpoint_order(
+    vs: &[Vertex],
+    tree: &Tree,
+    initial: &[Vec<usize>],
+    limit: usize,
+) -> Option<Vec<Vec<usize>>> {
+    let n = vs.iter().take_while(|v| v.kind == Kind::Real).count();
+    let mut real: Vec<_> = vs[..n]
+        .iter()
+        .map(|v| Vertex {
+            rank: v.rank / 2,
+            up: vec![],
+            down: vec![],
+            kind: Kind::Real,
+            group: None,
+            cross: v.cross,
+            along: v.along,
+        })
+        .collect();
+    for v in &vs[n..] {
+        let (&[a], &[b]) = (v.up.as_slice(), v.down.as_slice()) else {
+            return None;
+        };
+        if a >= n || b >= n {
+            return None;
+        }
+        real[a].down.push(b);
+        real[b].up.push(a);
+    }
+    let rows: Vec<_> = initial.iter().step_by(2).cloned().collect();
+    let (mut order, mut score) = sweep(&real, tree, rows.clone(), true, 6);
+    if score > 0 {
+        let (other, c) = sweep(&real, tree, rows, false, 6);
+        if c < score {
+            order = other;
+            score = c;
+        }
+    }
+    if score >= limit {
+        return None;
+    }
+    let mut layers = initial.to_vec();
+    let mut pos = vec![0; n];
+    for (row, sorted) in layers.iter_mut().step_by(2).zip(order) {
+        for (i, &v) in sorted.iter().enumerate() {
+            pos[v] = i;
+        }
+        *row = sorted;
+    }
+    for row in layers.iter_mut().skip(1).step_by(2) {
+        row.sort_by_key(|&v| pos[vs[v].up[0]] + pos[vs[v].down[0]]);
+    }
+    Some(layers)
+}
+
+/// 4. 每层的顺序：按邻居的平均位置排，来回多轮，留交叉最少的，最后统一同级子图先后。
+fn order_layers(vs: &[Vertex], tree: &Tree, groups: usize) -> Vec<Vec<usize>> {
+    let ranks = vs.iter().map(|v| v.rank).max().unwrap_or(0) + 1;
+    let mut layers: Vec<Vec<usize>> = vec![Vec::new(); ranks];
+    for (i, v) in vs.iter().enumerate() {
+        layers[v.rank].push(i);
+    }
+    let pos: Vec<f32> = (0..vs.len()).map(|v| v as f32).collect();
+    for layer in &mut layers {
+        *layer = arrange(layer, &pos, vs, tree, None);
+    }
+    let (mut best, mut score) = sweep(vs, tree, layers.clone(), true, 24);
+    // 限制额外搜索的规模，含边框的图沿用子图约束。
+    if groups == 0 && score > 0 && vs.len() <= 96 {
+        let (other, c) = sweep(vs, tree, layers.clone(), false, 6);
+        if c < score {
+            best = other;
+            score = c;
+        }
+        if score > 0
+            && let Some(other) = endpoint_order(vs, tree, &layers, score)
+        {
+            best = other;
         }
     }
     let mut layers = best;
@@ -695,6 +785,33 @@ fn assign_x(
             }
             for k in 0..m {
                 x[layer[k]] = (l[k] + rr[k]) / 2.0;
+            }
+        }
+    }
+    // 树的最后一轮从叶子往根排。否则上层的单个父节点会把两个子树都拉向中间。
+    // 只移动能留出原有最小间距的层，保留分组、汇流和回边的通用布局。
+    if groups == 0 && !reversed.contains(&true) && vs.iter().all(|v| v.up.len() <= 1) {
+        for layer in layers.iter().rev() {
+            let positions: Vec<_> = layer
+                .iter()
+                .map(|&v| {
+                    let mut children = vs[v].down.iter().map(|&i| x[i]);
+                    let Some(first) = children.next() else {
+                        return x[v];
+                    };
+                    let (left, right) =
+                        children.fold((first, first), |(lo, hi), at| (lo.min(at), hi.max(at)));
+                    (left + right) * 0.5
+                })
+                .collect();
+            if layer
+                .windows(2)
+                .zip(positions.windows(2))
+                .all(|(v, p)| p[1] - p[0] + SETTLED >= gap(&vs[v[0]], &vs[v[1]]))
+            {
+                for (&v, at) in layer.iter().zip(positions) {
+                    x[v] = at;
+                }
             }
         }
     }
@@ -947,6 +1064,19 @@ pub(crate) fn layout(
     }
     let center = |v: usize| (x[v] - min, y[vs[v].rank]);
     let mut routes: Vec<Option<Route>> = f.edges.iter().map(|_| None).collect();
+    let mut label_slots = vec![Vec::new(); ranks];
+    for chain in &graph.chains {
+        if !f.edges[chain.edge].label.is_empty()
+            && let Some(v) = chain.label_at
+        {
+            let x = center(v).0;
+            let half = vs[v].cross / 2.;
+            label_slots[vs[v].rank].push((x - half, x + half));
+        }
+    }
+    for slots in &mut label_slots {
+        slots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    }
     for Chain {
         edge: k,
         points: chain,
@@ -975,6 +1105,7 @@ pub(crate) fn layout(
     }
     Plan {
         centers: (0..n).map(center).collect(),
+        label_slots,
         routes,
         boxes,
         rows: (0..ranks)

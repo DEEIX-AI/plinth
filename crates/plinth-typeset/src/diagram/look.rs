@@ -204,13 +204,25 @@ pub(super) fn mix(a: Color, b: Color, t: f32) -> Color {
 
 impl Cx<'_, '_> {
     /// 由正文颜色 `env.color` 和当前主题配置生成图的颜色与几何。
-    pub(super) fn look(&self, env: Env) -> Look {
+    pub(super) fn look(&self, env: Env, diagram: &plinth_markdown::mermaid::Diagram) -> Look {
         let mut look = Look::new(env.color, self.surface, self.accent, self.dark);
         let style = &self.style.mermaid;
         let colors = &self.colors.elements.mermaid;
         let ink = |t: f32| mix(self.surface, env.color, t);
         match style.preset {
-            plinth_theme::MermaidPreset::Clean => {}
+            plinth_theme::MermaidPreset::Clean => {
+                if matches!(diagram, plinth_markdown::mermaid::Diagram::Flow(_)) {
+                    // 节点底色轻微跟随主题强调色，连线比轮廓更醒目。显式配色仍优先。
+                    look.fill = mix(
+                        ink(if self.dark { 0.075 } else { 0.016 }),
+                        self.accent,
+                        if self.dark { 0.055 } else { 0.035 },
+                    );
+                    look.border = ink(if self.dark { 0.29 } else { 0.17 });
+                    look.line = ink(if self.dark { 0.68 } else { 0.67 });
+                    look.soft_text = ink(0.86);
+                }
+            }
             plinth_theme::MermaidPreset::Outline => {
                 look.fill = self.surface;
                 look.border = ink(0.45);

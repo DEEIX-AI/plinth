@@ -156,7 +156,7 @@ impl Cx<'_, '_> {
             origin: (x, y),
             width,
         } = slot;
-        let look = self.look(env);
+        let look = self.look(env, &diagram);
         let (text_len, chars) = (self.text.len(), self.chars);
         let first_item = out.items.len();
         let mut active_diagram = diagram;
@@ -380,7 +380,7 @@ impl Cx<'_, '_> {
         env: Env,
     ) -> Option<(Vec<Item>, f32, f32)> {
         let diagram = supported(source)?;
-        let look = self.look(env);
+        let look = self.look(env, &diagram);
         let mut items = Vec::new();
         let base_size = self.base * self.style.mermaid.font_scale;
         let wrap = if narrow { NARROW_WRAP } else { 1.0 };

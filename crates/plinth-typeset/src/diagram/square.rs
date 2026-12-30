@@ -10,6 +10,8 @@ use super::rank::{Plan, Route};
 /// 相邻两条轨道的间距，以字号为单位。取自调参：0.6 倍字号（字号 14 时约 8 逻辑像素）时并排的
 /// 线仍能分辨，更小时看起来连成一片。
 const PITCH: f32 = 0.6;
+/// 横移量小于这个逻辑像素值时，走线不产生拐角。
+const MIN_JOG: f32 = 1.5;
 /// 轨道与上下两层之间留出的直线段的长度，以字号为单位：不短于箭头的长度。
 const LEAD: f32 = 0.6;
 /// 接点排开时留出的直线段的长度，以字号为单位：线端的记号比箭头长，取自调参，1.6 倍字号时
@@ -23,23 +25,11 @@ const SNAP: f32 = 0.8;
 /// 上，上下两个节点错开不到半个节点宽时连线仍是直线。
 const CORNER: f32 = 0.35;
 
-/// 菱形和圆形越靠边越矮，按实际轮廓截断连线。
-pub(super) fn reach(shape: Shape, half_width: f32, half_height: f32, off: f32) -> f32 {
-    let t = (off.abs() / half_width.max(1.0)).min(1.0);
-    match shape {
-        Shape::Diamond => half_height * (1.0 - t),
-        Shape::Circle | Shape::DoubleCircle | Shape::Start | Shape::End => {
-            half_height * (1.0 - t * t).sqrt()
-        }
-        _ => half_height,
-    }
-}
-
 /// 直角连线的排法。
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Ports<'a> {
-    /// 节点同一侧出发（或到达）的连线共用一个接点，先合为一条线再分开。
-    Shared,
+    /// 流程图按对端顺序分配接点，并沿节点轮廓裁切。
+    Flow,
     /// 节点同一侧的连线各用一个接点，沿这一侧排开：线的两端有记号时互不遮挡。
     /// 子图传入首尾接点相对框中心的偏移；其余节点按对端顺序等分。
     Spread(&'a [[Option<f32>; 2]]),
@@ -48,12 +38,163 @@ pub(super) enum Ports<'a> {
 /// 一条排成直角的连线：屏幕上经过的点和连线文字的中心。
 pub(super) type Squared = (Vec<Point>, Option<Point>);
 
+/// 两个实层之间的通道。按屏幕翻转前的层序比较，回边和正向边才会用同一把尺。
+#[derive(Clone, Copy)]
+struct Passage {
+    edge: usize,
+    index: usize,
+    upper: f32,
+    middle: f32,
+    lower: f32,
+}
+
+impl Passage {
+    /// 估算两个半段的端点逆序数，另记会在中间贴行的线。中点同列不算消掉交叉。
+    fn cost(self, others: &[Self], pad: f32) -> (usize, usize) {
+        let mut crossings = 0;
+        let mut close = 0;
+        for other in others {
+            if self.edge == other.edge {
+                continue;
+            }
+            let dx = self.middle - other.middle;
+            let a = self.upper - other.upper;
+            let b = self.lower - other.lower;
+            if dx.abs() < pad {
+                close += 1;
+                crossings += usize::from(a * b < 0.);
+            } else {
+                crossings += usize::from(a * dx < 0.) + usize::from(dx * b < 0.);
+            }
+        }
+        (crossings, close)
+    }
+
+    fn ordered_bend(self, band: &[Self], slots: &[(f32, f32)], s: f32) -> Option<f32> {
+        let pad = s * 0.25;
+        let score = self.cost(band, pad);
+        if score == (0, 0) {
+            return None;
+        }
+        // 标签挡住目标列时，原线可能已拐两次，仍可尝试从另一端直达。
+        let mut best = score;
+        let mut alt = self;
+        // 两端都被标签挡住时，只在已有两处转弯的范围内横移一条轨道。
+        let shift = (score.1 > 0 && self.middle != self.upper && self.middle != self.lower)
+            .then(|| self.middle + (self.upper - self.middle).signum() * s * PITCH)
+            .filter(|&x| (x - self.upper).abs() < (self.middle - self.upper).abs());
+        for x in [self.upper, self.lower].into_iter().chain(shift) {
+            if (x - self.middle).abs() < MIN_JOG || !clear_column(slots, x, pad) {
+                continue;
+            }
+            let candidate = Passage { middle: x, ..self };
+            let next = candidate.cost(band, pad);
+            if next < best && next.1 <= score.1 {
+                best = next;
+                alt = candidate;
+            }
+        }
+        (best < score).then_some(alt.middle)
+    }
+
+    // 两条线可能在不同位置转弯。中段还要避开相邻连线转弯前后的直线。
+    fn near_end(self, others: &[Self], pad: f32) -> bool {
+        others.iter().any(|q| {
+            self.edge != q.edge
+                && ((self.middle - q.upper).abs() < pad || (self.middle - q.lower).abs() < pad)
+        })
+    }
+
+    fn clear_bend(self, others: &[Self], slots: &[(f32, f32)], s: f32) -> Option<f32> {
+        let pad = s * 0.25;
+        if !self.near_end(others, pad) {
+            return None;
+        }
+        let ends = [self.upper, self.lower];
+        let step = s * PITCH;
+        let two_turns = ends.iter().all(|&x| (x - self.middle).abs() >= MIN_JOG);
+        let shifts = ends
+            .into_iter()
+            .filter(|&end| two_turns && (end - self.middle).abs() > step)
+            .map(|end| self.middle + (end - self.middle).signum() * step);
+        ends.into_iter().chain(shifts).find(|&x| {
+            // 不跨越相邻的中段，保留已经确定的顺序。
+            (x - self.middle).abs() >= MIN_JOG
+                && clear_column(slots, x, pad)
+                && others.iter().all(|q| {
+                    self.edge == q.edge
+                        || ((x - q.middle).abs() >= pad
+                            && (x - q.middle) * (self.middle - q.middle) > 0.)
+                })
+                && !(Self { middle: x, ..self }).near_end(others, pad)
+        })
+    }
+}
+
+/// 长边与回边经过同一行时，分别向自己的终点对齐可能挤到同一列。
+/// 比较提前转弯和延后转弯，保留文字占位，平分时保持原线。
+fn separate_passages(
+    lines: &mut [Option<Vec<Point>>],
+    routes: &[Option<&Route>],
+    flow: &Flow,
+    plan: &Plan,
+    s: f32,
+) {
+    let mut bands = vec![Vec::new(); plan.rows.len()];
+    for (edge, line) in lines.iter().enumerate() {
+        let Some(points) = line else { continue };
+        for index in (1..points.len() - 1).step_by(2) {
+            let (a, b) = (points[index - 1], points[index + 1]);
+            let (upper, lower) = if a.1 < b.1 { (a.0, b.0) } else { (b.0, a.0) };
+            let row = plan.rows.partition_point(|r| r.center < points[index].1);
+            bands[row].push(Passage {
+                edge,
+                index,
+                upper,
+                middle: points[index].0,
+                lower,
+            });
+        }
+    }
+    for (row, band) in bands.iter_mut().enumerate() {
+        // 逐对检查只用于小通道，限制密集图额外开销。
+        if !(2..=64).contains(&band.len()) {
+            continue;
+        }
+        // 先排定转弯顺序，再在不改变顺序的前提下避开相邻的线段。
+        for choose in [Passage::ordered_bend, Passage::clear_bend] {
+            for i in 0..band.len() {
+                let p = band[i];
+                let Some(route) = routes[p.edge] else {
+                    continue;
+                };
+                if !flow.edges[p.edge].label.is_empty()
+                    && route.label == Some(route.points[p.index])
+                {
+                    continue;
+                }
+                if let Some(x) = choose(p, band, &plan.label_slots[row], s)
+                    && let Some(points) = &mut lines[p.edge]
+                {
+                    band[i].middle = x;
+                    points[p.index].0 = x;
+                }
+            }
+        }
+    }
+}
+
+fn clear_column(slots: &[(f32, f32)], x: f32, pad: f32) -> bool {
+    let i = slots.partition_point(|&(_, end)| end + pad < x);
+    slots.get(i).is_none_or(|&(start, _)| start - pad > x)
+}
+
 /// 把各条连线排成只有横线和竖线的折线；连到自己的线为 `None`。同时返回各层之后还需要增加的
 /// 高度（逻辑像素）：横线段多到排不开时不为零，调用方据此重新布局。
 ///
 /// 连线从节点朝向下一层的一侧出发，在两层之间的空隙里横向移到下一点所在的列。接点在这一侧
 /// 可以移动：对面的点在节点的宽度之内时移到它的正上方，连线不必拐弯。同一个空隙里横向重叠的
-/// 线段分到不同的轨道，起点或终点相同的线段共用轨道；拐角取小圆角。
+/// 线段分到不同的轨道，普通拐角取小圆角，复杂流程图的单轨空隙可用连续曲线。
 pub(super) fn square_routes(
     plan: &Plan,
     flow: &Flow,
@@ -69,20 +210,7 @@ pub(super) fn square_routes(
             shape,
             Shape::Circle | Shape::DoubleCircle | Shape::Start | Shape::End
         );
-        ports == Ports::Shared && (round || shape == Shape::Diamond)
-    };
-    // 形状在离中心横向 `off` 处的半高：菱形和圆形越靠边越矮。
-    let height = |node: usize, off: f32| {
-        let along = if vertical {
-            sizes[node].1
-        } else {
-            sizes[node].0
-        } / 2.0;
-        if pointed(node) {
-            reach(flow.nodes[node].shape, across(node), along, off)
-        } else {
-            along
-        }
+        ports == Ports::Flow && (round || shape == Shape::Diamond)
     };
     // 接点离中心最远的距离：离角留出 [`CORNER`]，菱形和圆形只用中间的一半。
     let slack = |node: usize| {
@@ -117,21 +245,27 @@ pub(super) fn square_routes(
     let mut head = vec![0f32; flow.edges.len()];
     for heads in [false, true] {
         for (&(node, _), ends) in &sides {
+            // 回边会让同一侧既有起点又有终点。两者一起排，避免后分配的箭头压住已有接点。
+            // 对向的直连边在两端都按原始边序打破平局，保持相同的相对顺序。
+            let mixed = ports == Ports::Flow && ends.iter().any(|end| end.1 != ends[0].1);
+            if mixed && heads {
+                continue;
+            }
             let center = plan.centers[node].0;
             let (low, high) = (center - slack(node), center + slack(node));
-            let mut ends: Vec<(usize, f32)> = (ends.iter())
-                .filter(|end| end.1 == heads)
-                .map(|&(k, _, far)| {
+            let mut ends: Side = (ends.iter())
+                .filter(|end| mixed || end.1 == heads)
+                .map(|&(k, is_head, far)| {
                     let direct = heads && routes[k].is_some_and(|r| r.points.len() == 3);
-                    (k, if direct { tail[k] } else { far })
+                    (k, is_head, if direct { tail[k] } else { far })
                 })
                 .collect();
             if ends.is_empty() {
                 continue;
             }
-            ends.sort_by(|a, b| a.1.total_cmp(&b.1));
+            ends.sort_by(|a, b| a.2.total_cmp(&b.2));
             let count = ends.len();
-            for (i, &(k, far)) in ends.iter().enumerate() {
+            for (i, &(k, is_head, far)) in ends.iter().enumerate() {
                 let at = match ports {
                     Ports::Spread(offsets) => match offsets
                         .get(k)
@@ -141,71 +275,15 @@ pub(super) fn square_routes(
                         None if count > 1 => low + (high - low) * (i as f32 + 0.5) / count as f32,
                         None => far.clamp(low, high),
                     },
-                    // 共用的接点取对面各点中在宽度之内、离中心最近的一个，没有时取中心。
-                    Ports::Shared => (ends.iter())
-                        .map(|end| end.1)
-                        .filter(|far| (low..=high).contains(far))
-                        .min_by(|a, b| (a - center).abs().total_cmp(&(b - center).abs()))
-                        .unwrap_or(center),
+                    Ports::Flow if count > 1 => {
+                        let pitch = ((high - low) / (count - 1) as f32).min(s * 1.4);
+                        center + (i as f32 - (count - 1) as f32 * 0.5) * pitch
+                    }
+                    Ports::Flow if routes[k].is_some_and(|r| r.points.len() == 3) => center,
+                    Ports::Flow if (low..=high).contains(&far) => far,
+                    Ports::Flow => center,
                 };
-                if heads { head[k] = at } else { tail[k] = at }
-            }
-        }
-    }
-    // 共用接点时，节点的一侧既有连线出发又有连线到达：到达的连线偏到来的那一边，箭头不压在
-    // 出发的线上。
-    if ports == Ports::Shared {
-        for (&(node, _), ends) in &sides {
-            let Some(&(out, _, outward)) = ends.iter().find(|end| !end.1) else {
-                continue;
-            };
-            let center = plan.centers[node].0;
-            let backwards = routes[out]
-                .is_some_and(|route| route.points[0].1 > route.points[route.points.len() - 1].1);
-            for &(k, _, far) in ends.iter().filter(|end| end.1) {
-                let by = slack(node).min(across(node) / 2.0);
-                if backwards {
-                    let at = if outward < head[k] {
-                        head[k] - by
-                    } else {
-                        head[k] + by
-                    };
-                    tail[out] = at.clamp(center - slack(node), center + slack(node));
-                    break;
-                }
-                let at = if far < tail[out] {
-                    tail[out] - by
-                } else {
-                    tail[out] + by
-                };
-                head[k] = at.clamp(center - slack(node), center + slack(node));
-            }
-        }
-        // Opposite edges between adjacent ranks need the same lane at both of their ends.
-        let mut parallel: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
-            Default::default();
-        for (k, edge) in flow.edges.iter().enumerate() {
-            if routes[k].is_some_and(|route| route.points.len() == 3) {
-                let pair = (edge.from.min(edge.to), edge.from.max(edge.to));
-                parallel.entry(pair).or_default().push(k);
-            }
-        }
-        for ((a, b), edges) in parallel {
-            if !edges.iter().any(|&k| flow.edges[k].from == a)
-                || !edges.iter().any(|&k| flow.edges[k].from == b)
-            {
-                continue;
-            }
-            let center = (plan.centers[a].0 + plan.centers[b].0) / 2.0;
-            for (i, &k) in edges.iter().enumerate() {
-                let fraction = (i as f32 + 0.5) / edges.len() as f32 * 2.0 - 1.0;
-                let port = |node: usize| {
-                    let x = plan.centers[node].0;
-                    let reach = slack(node);
-                    center.clamp(x - reach / 2.0, x + reach / 2.0) + fraction * reach / 2.0
-                };
-                tail[k] = port(flow.edges[k].from);
-                head[k] = port(flow.edges[k].to);
+                if is_head { head[k] = at } else { tail[k] = at }
             }
         }
     }
@@ -219,9 +297,13 @@ pub(super) fn square_routes(
         band: (f32, f32),
         track: usize,
     }
-    let row_of = |along: f32| {
-        let off = |r: &usize| (plan.rows[*r].center - along).abs();
-        (0..plan.rows.len()).min_by(|a, b| off(a).total_cmp(&off(b)))
+    // 走线的纵坐标来自布局的层中心，沿用原来的层号查标签，反向边也一样。
+    let row_of = |along: f32| plan.rows.partition_point(|r| r.center < along);
+    let clear = |along: f32, x: f32| {
+        if ports != Ports::Flow {
+            return true;
+        }
+        clear_column(&plan.label_slots[row_of(along)], x, s * 0.25)
     };
     let mut lines: Vec<Option<Vec<Point>>> = vec![None; flow.edges.len()];
     let mut labels: Vec<Option<Point>> = vec![None; flow.edges.len()];
@@ -236,45 +318,73 @@ pub(super) fn square_routes(
         let reserved = |i: usize| !edge.label.is_empty() && route.label == Some(route.points[i]);
         // 相邻两个偶数层的点横向相差不到 [`SNAP`] 时对齐。
         for i in (2..n - 1).step_by(2) {
-            if !reserved(i) && (centers[i].0 - centers[i - 2].0).abs() < s * SNAP {
+            if !reserved(i)
+                && (centers[i].0 - centers[i - 2].0).abs() < s * SNAP
+                && clear(centers[i].1, centers[i - 2].0)
+            {
                 centers[i].0 = centers[i - 2].0;
             }
         }
         // 真节点都在偶数层，奇数层只有连线经过的点：把这些点移到下一点所在的列，连线只在偶数层
         // 之后的空隙里横向移动，不逐层来回。有标签时保留文字所在的列。
         for i in (1..n - 1).step_by(2) {
-            if !reserved(i) {
+            if !reserved(i) && clear(centers[i].1, centers[i + 1].0) {
                 centers[i].0 = centers[i + 1].0;
             }
         }
+        lines[k] = Some(centers);
+    }
+    // 普通短边由流程图整层插值。带长边或回边时，只在单轨空隙内连成曲线。
+    let mixed_routes = ports == Ports::Flow
+        && flow.groups.is_empty()
+        && routes
+            .iter()
+            .flatten()
+            .any(|r| r.points.len() > 3 || r.points[0].1 > r.points[1].1);
+    if mixed_routes {
+        separate_passages(&mut lines, &routes, flow, plan, s);
+    }
+    for (k, edge) in flow.edges.iter().enumerate() {
+        let (Some(route), Some(centers)) = (routes[k], lines[k].take()) else {
+            continue;
+        };
+        let n = centers.len();
         let near = |p: Point, q: Point| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01;
         labels[k] = route.label.map(|p| {
             let at = route.points.iter().position(|&q| near(p, q));
             plan.place(at.map_or(p, |i| centers[i]), flow.dir)
         });
         let mut points = centers.clone();
-        let toward =
-            |from: Point, to: Point, by: f32| (from.0, from.1 + by * (to.1 - from.1).signum());
-        let off = |node: usize, at: f32| at - plan.centers[node].0;
-        points[0] = toward(
-            points[0],
-            points[1],
-            height(edge.from, off(edge.from, tail[k])),
-        );
-        points[n - 1] = toward(
-            points[n - 1],
-            points[n - 2],
-            height(edge.to, off(edge.to, head[k])),
-        );
+        let toward = |node: usize, from: Point, to: Point| {
+            let sign = (to.1 - from.1).signum();
+            let size = sizes[node];
+            let by = if ports == Ports::Flow {
+                let off = from.0 - plan.centers[node].0;
+                let side = if sign > 0. {
+                    flow.dir
+                } else {
+                    match flow.dir {
+                        Dir::Right => Dir::Left,
+                        Dir::Left => Dir::Right,
+                        Dir::Up => Dir::Down,
+                        Dir::Down => Dir::Up,
+                    }
+                };
+                super::geom::reach(flow.nodes[node].shape, size, off, side)
+            } else {
+                (if vertical { size.1 } else { size.0 }) / 2.
+            };
+            (from.0, from.1 + by * sign)
+        };
+        points[0] = toward(edge.from, points[0], points[1]);
+        points[n - 1] = toward(edge.to, points[n - 1], points[n - 2]);
         for (at, pair) in centers.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             // 相差不到 1.5 逻辑像素的不拐弯，画成一条几乎竖直的线。
-            if (a.0 - b.0).abs() < 1.5 {
+            if (a.0 - b.0).abs() < MIN_JOG {
                 continue;
             }
-            let Some(gap) = row_of(a.1.min(b.1)) else {
-                continue;
-            };
+            let gap = row_of(a.1.min(b.1));
             let (above, below) = (
                 plan.rows[gap],
                 plan.rows[(gap + 1).min(plan.rows.len() - 1)],
@@ -304,12 +414,15 @@ pub(super) fn square_routes(
     let compound = matches!(ports, Ports::Spread(offsets) if !offsets.is_empty());
     // 子图的接点已经分开。从上一层看，向右拐的线从最右侧开始排，向左则相反，
     // 避免相邻的两条同向折线在弯道上交叉两次。
-    let priority = |j: &Jog| {
+    let rightward = |j: &Jog| {
         let (a, b) = j.columns;
         let forward = lines[j.edge]
             .as_ref()
             .is_some_and(|p| p[j.at].1 < p[j.at + 1].1);
-        if compound && (a < b) == forward {
+        (a < b) == forward
+    };
+    let priority = |j: &Jog| {
+        if (compound || ports == Ports::Flow) && rightward(j) {
             -right(j)
         } else {
             left(j)
@@ -326,14 +439,30 @@ pub(super) fn square_routes(
             // 保持弯道顺序。回填较早空出的轨道会让相邻的竖线在转弯前后贴在一起。
             overlaps.map(|a| a.track + 1).max().unwrap_or(0)
         } else {
+            // 方向相同、两端次序相同的弯道，倒序回填会产生两次本可避免的交叉。
+            let first = if ports == Ports::Flow {
+                overlaps
+                    .clone()
+                    .filter(|a| {
+                        rightward(a) == rightward(b)
+                            && (left(a) - left(b)) * (right(a) - right(b)) > 0.
+                            && left(a).max(left(b)) < right(a).min(right(b))
+                    })
+                    .map(|a| a.track + 1)
+                    .max()
+                    .unwrap_or(0)
+            } else {
+                0
+            };
             let fits = |track| {
                 overlaps.clone().all(|a| {
+                    // 流程图的接点已分开，列坐标相近也可能来自两个不同的节点。
                     a.track != track
-                        || same(a.columns.0, b.columns.0)
-                        || same(a.columns.1, b.columns.1)
+                        || (ports != Ports::Flow
+                            && (same(a.columns.0, b.columns.0) || same(a.columns.1, b.columns.1)))
                 })
             };
-            (0..).find(|&t| fits(t)).unwrap_or(0)
+            (first..).find(|&t| fits(t)).unwrap_or(first)
         };
     }
     let mut used = vec![0usize; plan.rows.len()];
@@ -354,6 +483,7 @@ pub(super) fn square_routes(
         let needed = lead * 2.0 + (used[jog.gap] - 1) as f32 * pitch;
         room[jog.gap] = room[jog.gap].max(needed - (jog.band.1 - jog.band.0));
     }
+    let mut bends = Vec::new();
     let mut added = vec![0usize; flow.edges.len()];
     for jog in &jogs {
         // 各轨道在留出两段直线之后的范围内均匀排开；范围不足时都在空隙的正中。
@@ -372,13 +502,40 @@ pub(super) fn square_routes(
         };
         // 每条横线段在原来的两点之间加两个拐点；同一条连线上前面的段已加入的拐点使下标后移。
         let at = jog.at + 1 + added[jog.edge];
+        if mixed_routes && count == 1 {
+            // 只占用两层之间的空白，节点一端保留完整箭头，经过标签时沿原列直行。
+            let (lo, hi) = jog.band;
+            let (start, end, sign) = if points[at - 1].1 < points[at].1 {
+                (lo, hi, 1.)
+            } else {
+                (hi, lo, -1.)
+            };
+            let margin = |tip| if tip { lead } else { s * 0.1 };
+            let from = start + sign * margin(at == 1);
+            let to = end - sign * margin(at + 1 == points.len());
+            if (to - from) * sign >= s * 0.5 {
+                bends.push(Bend {
+                    edge: jog.edge,
+                    corner: at,
+                    from,
+                    to,
+                });
+            }
+        }
         points.splice(at..at, [(jog.columns.0, along), (jog.columns.1, along)]);
         added[jog.edge] += 2;
     }
     let radius = s * RADIUS;
-    let squared = (lines.into_iter().zip(labels))
-        .map(|(line, label)| {
-            let line = rounded(&line?, radius);
+    // 拐点按边号和路径下标依次加入，逐边消费即可。
+    let mut bends = bends.as_slice();
+    let squared = lines
+        .into_iter()
+        .zip(labels)
+        .enumerate()
+        .map(|(k, (line, label))| {
+            let count = bends.iter().take_while(|b| b.edge == k).count();
+            let line = rounded_with_bends(&line?, radius, &bends[..count]);
+            bends = &bends[count..];
             let line = line.into_iter().map(|p| plan.place(p, flow.dir)).collect();
             Some((line, label))
         })
@@ -388,8 +545,43 @@ pub(super) fn square_routes(
 
 /// 把折线 `points` 的各个拐角换成半径不超过 `radius` 的圆角（以二次贝塞尔曲线近似，各取 4 点）。
 pub(super) fn rounded(points: &[Point], radius: f32) -> Vec<Point> {
+    rounded_with_bends(points, radius, &[])
+}
+
+struct Bend {
+    edge: usize,
+    corner: usize,
+    from: f32,
+    to: f32,
+}
+
+fn rounded_with_bends(points: &[Point], radius: f32, mut bends: &[Bend]) -> Vec<Point> {
     let mut out = vec![points[0]];
-    for w in points.windows(3) {
+    let mut corners = points.windows(3).enumerate();
+    while let Some((i, w)) = corners.next() {
+        if let Some((bend, rest)) = bends.split_first()
+            && bend.corner == i + 1
+        {
+            // 两个直角合成一个连续弯道，起止切线与原来的直线同向。
+            // 端点沿用原列坐标，避免插值误差把箭头前的直线画歪。
+            out.push((w[1].0, bend.from));
+            let height = bend.to - bend.from;
+            let width = w[2].0 - w[1].0;
+            // 宽弯道把更多纵向空间留给两端，中部仍然单调前进。
+            let ease = (width.abs() / height.abs() - 1.).clamp(0., 1.);
+            for k in 1..16 {
+                let u = k as f32 / 16.;
+                // 宽而扁的弯道两端曲率大，把采样点向两端集中。
+                let t = u * u * (3. - 2. * u);
+                let x = w[1].0 + width * t * t * (3. - 2. * t);
+                let y = bend.from + height * (t + ease * t * (1. - t) * (1. - 2. * t));
+                out.push((x, y));
+            }
+            out.push((w[2].0, bend.to));
+            bends = rest;
+            corners.next();
+            continue;
+        }
         let (a, corner, b) = (w[0], w[1], w[2]);
         // 三点共线时不是拐角，中间一点不必保留。
         let turn = (corner.0 - a.0) * (b.1 - corner.1) - (corner.1 - a.1) * (b.0 - corner.0);
