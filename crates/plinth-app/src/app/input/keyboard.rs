@@ -527,6 +527,9 @@ impl App {
     /// Markdown 先经 `markdown_key` 处理结构键和屏幕行移动；没被接管的按键才走通用
     /// `Command`。排查同一个键在正文、列表和表格中的差异，从这个分流点往下看。
     pub(in crate::app) fn on_key_editor(&mut self, event: &KeyPress, cmd: bool) {
+        if !cmd && !event.repeat && self.setup_key(&event.logical_key) {
+            return;
+        }
         if self.editor.active.is_none() {
             return;
         }

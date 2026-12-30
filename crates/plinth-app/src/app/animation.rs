@@ -414,6 +414,7 @@ impl App {
         }
 
         self.sample_scroll_driver();
+        settle(&mut self.motion.setup_intro, |clock| *clock);
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
         settle(&mut self.panels.right_sidebar.motion, |m| m.clock);
         settle(&mut self.panels.tree.motion, |m| m.clock);
@@ -577,6 +578,7 @@ impl App {
             || self.panels.global.motion.is_some()
             || self.drag_autoscrolling()
             || self.panels.global.rows_moving()
+            || self.motion.setup_intro.is_some()
             || self.motion.fold_motion.is_some()
             || self.motion.gutter_hover_fade.is_some()
             || self.motion.diff_fold.is_some()
@@ -764,6 +766,7 @@ fn system_reduces_motion() -> bool {
 
 /// 界面各处出现、消失与折叠的过渡动画。
 pub(crate) struct Motions {
+    pub(crate) setup_intro: Option<Clock>,
     /// 工具栏按钮收入「⋯」或从「⋯」中移出的动画。
     pub(crate) tool_fold: ToolFold,
     /// 编辑区顶部输入条出现、消失的动画。

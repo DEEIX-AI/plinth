@@ -172,6 +172,7 @@ fn sample() -> State {
         ]
         .into(),
         version: Some("0.1.626".into()),
+        setup_pending: true,
         window: Some(WindowFrame {
             position: Some((-1280.0, 40.0)),
             width: 900.5,
