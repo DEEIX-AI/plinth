@@ -3,6 +3,27 @@
 
 use super::*;
 
+#[test]
+fn opening_find_starts_at_the_word_under_the_caret() {
+    let dir = empty_folder("find-current-word");
+    let path = dir.join("words.txt");
+    std::fs::write(&path, "word rest word\n中文 abc 中文").unwrap();
+    let mut app = app_with(&path, false);
+    for (caret, replace, first, next) in [
+        (2, false, (0, 4), (10, 14)),
+        (4, true, (0, 4), (10, 14)),
+        (16, false, (15, 17), (22, 24)),
+    ] {
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(caret);
+        app.open_search(replace);
+        assert_eq!(app.bars.search.current_match(), Some(first));
+        app.find_next(false);
+        assert_eq!(app.bars.search.current_match(), Some(next));
+        app.close_search();
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// 打开一个 480 行的文件并绘制一帧，返回界面与目录。
 ///
 /// 文件内容是同构的：60 个 8 行的小函数，第 `i` 个从第 `i * 8` 行开始，每行都短于一屏的宽度。
