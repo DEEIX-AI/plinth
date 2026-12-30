@@ -361,6 +361,13 @@ impl App {
         self.config.markdown_image_upload_keep_local != Some(false)
     }
 
+    /// 返回当前生效的「导出 HTML 侧边目录」开关状态。
+    pub(crate) fn export_html_outline_on(&self) -> bool {
+        self.config
+            .export_html_include_outline
+            .unwrap_or(self.active_export_preset().html_include_outline)
+    }
+
     /// 返回当前生效的「导出 PDF 书签目录大纲」开关状态。
     pub(crate) fn export_pdf_outline_on(&self) -> bool {
         self.config
@@ -614,6 +621,7 @@ impl App {
             Setting::ImageEscapeUrl => self.effective_image_escape_url(),
             Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
+            Setting::ExportHtmlOutline => self.export_html_outline_on(),
             Setting::ExportPdfOutline => self.export_pdf_outline_on(),
             Setting::ExportPdfHeaderFooter => self.export_pdf_header_footer_on(),
             Setting::ExportMarkdownWikilinks => self.export_markdown_wikilinks_on(),
@@ -622,6 +630,7 @@ impl App {
             Setting::ExportSubpageHtmlInlineAssets => {
                 self.export_subpage_preset().html_inline_assets
             }
+            Setting::ExportSubpageHtmlOutline => self.export_subpage_preset().html_include_outline,
             Setting::ExportSubpageMarkdownWikilinks => {
                 self.export_subpage_preset().markdown_wikilinks_to_relative
             }
@@ -660,6 +669,10 @@ impl App {
                 }
                 Setting::ExportSubpageHtmlInlineAssets => {
                     self.set_export_subpage_html_inline_assets(on);
+                    return;
+                }
+                Setting::ExportSubpageHtmlOutline => {
+                    self.set_export_subpage_html_outline(on);
                     return;
                 }
                 Setting::ExportSubpageMarkdownWikilinks => {
@@ -837,6 +850,7 @@ impl App {
                 Setting::ImageEscapeUrl => self.config.markdown_escape_image_url = Some(on),
                 Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
                 Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
+                Setting::ExportHtmlOutline => self.config.export_html_include_outline = Some(on),
                 Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
                 Setting::ExportPdfHeaderFooter => self.config.export_pdf_header_footer = Some(on),
                 Setting::ExportMarkdownWikilinks => {

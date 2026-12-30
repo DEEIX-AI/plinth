@@ -1405,6 +1405,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "PDF page size. 导出 PDF 纸张尺寸。",
                 ),
                 b(
+                    "htmlIncludeOutline",
+                    None,
+                    "Include a clickable table-of-contents sidebar in exported HTML. 导出 HTML 包含左侧标题目录。",
+                ),
+                b(
                     "htmlInlineAssets",
                     None,
                     "Inline CSS and images into exported single-file HTML. 导出 HTML 时内联样式与图片。",

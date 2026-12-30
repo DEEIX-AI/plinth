@@ -48,6 +48,7 @@ fn sample_file_html(source: &str, parse_options: crate::markdown::ParseOptions) 
             source_dir: None,
             workspace_root: None,
             inline_assets: false,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options,
             theme: sample_theme(),
@@ -92,6 +93,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             source_dir: Some(&dir),
             workspace_root: None,
             inline_assets: true,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: sample_theme(),
@@ -113,6 +115,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             source_dir: Some(&dir),
             workspace_root: None,
             inline_assets: false,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: sample_theme(),
@@ -226,6 +229,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
             source_dir: None,
             workspace_root: None,
             inline_assets: true,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: HtmlTheme {
@@ -275,6 +279,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
             source_dir: None,
             workspace_root: None,
             inline_assets: false,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: indented_theme,
@@ -326,6 +331,7 @@ fn file_html_applies_gfm_tag_filter_to_raw_tags_only() {
         source_dir: None,
         workspace_root: None,
         inline_assets: false,
+        include_outline: false,
         preserve_line_breaks: false,
         parse_options: Default::default(),
         theme: sample_theme(),
@@ -370,6 +376,7 @@ fn html_tables_keep_the_cell_after_absolute_value_formulas() {
                 source_dir: None,
                 workspace_root: None,
                 inline_assets: false,
+                include_outline: false,
                 preserve_line_breaks: false,
                 parse_options: Default::default(),
                 theme: sample_theme(),
@@ -432,6 +439,7 @@ fn export_workspace_metadata_allows_only_explicit_legacy_images() {
                 source_dir: Some(&root),
                 workspace_root: Some(&root),
                 inline_assets,
+                include_outline: false,
                 preserve_line_breaks: false,
                 parse_options: Default::default(),
                 theme: sample_theme(),
@@ -528,6 +536,7 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
             source_dir: Some(&notes),
             workspace_root: Some(&ws),
             inline_assets: true,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: sample_theme(),
@@ -560,6 +569,7 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
             source_dir: Some(&notes),
             workspace_root: Some(&ws),
             inline_assets: false,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: sample_theme(),
@@ -593,6 +603,7 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
             source_dir: Some(&notes),
             workspace_root: None,
             inline_assets: false,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme: sample_theme(),
@@ -725,6 +736,7 @@ fn html_export_emits_custom_document_style_css() {
             source_dir: None,
             workspace_root: None,
             inline_assets: true,
+            include_outline: false,
             preserve_line_breaks: false,
             parse_options: Default::default(),
             theme,
@@ -921,4 +933,136 @@ fn autolink_respects_existing_markup_and_literal_angle_pairs() {
     assert!(out.contains("href=\"/note\">www.nested.example</a>"));
     assert!(out.contains("mailto:outside@example.test"));
     assert!(out.contains("href=\"https://ok.test\""));
+}
+
+#[test]
+fn html_export_outline_generates_nested_sidebar_deduplicated_anchors_and_responsive_print_css() {
+    let source = "\
+[TOC]
+
+# Guide
+
+### Skipped Detail
+
+## Setup
+
+## Setup
+
+## 🎉
+
+## 🎉
+
+## `Vec<T>` & $x_1$ <script>
+
+~~~md
+# Not a heading
+~~~
+
+> # Quoted heading
+
+## %%hidden%%
+";
+    let mut theme = sample_theme();
+    theme.style.custom = true;
+    theme.style.list_bullet = super::html::HtmlListBullet::Diamond;
+    let rendered = render_html(
+        source,
+        "guide",
+        &HtmlExportOptions {
+            title: "Guide",
+            source_dir: None,
+            workspace_root: None,
+            inline_assets: true,
+            include_outline: true,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme,
+        },
+    );
+    let html = &rendered.html;
+    assert!(html.contains("<body class=\"has-toc\">"), "{html}");
+    assert!(html.contains("<nav class=\"toc\""), "{html}");
+    assert!(html.contains("id=\"plinth-toc-toggle\""), "{html}");
+    assert!(!html.contains("<script>"), "{html}");
+
+    for id in [
+        "guide",
+        "skipped-detail",
+        "setup",
+        "setup-1",
+        "section",
+        "section-1",
+    ] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "missing id {id}");
+        assert!(
+            html.contains(&format!("href=\"#{id}\"")),
+            "missing toc href #{id}"
+        );
+    }
+
+    // Inline [TOC] and left sidebar share the exact same deduplicated anchor IDs.
+    let (before_main, after_main) = html.split_once("<main").unwrap();
+    let nav = before_main.split_once("<nav class=\"toc\"").unwrap().1;
+    assert!(nav.contains("href=\"#setup-1\""), "{nav}");
+    assert!(after_main.contains("href=\"#setup-1\""), "{after_main}");
+    assert!(after_main.contains("href=\"#section-1\""), "{after_main}");
+
+    // Fenced code, blockquote headings and comment-only headings are excluded from TOC.
+    assert!(!nav.contains("Not a heading"), "{nav}");
+    assert!(!nav.contains("Quoted heading"), "{nav}");
+    assert!(!nav.contains("hidden"), "{nav}");
+
+    // Special characters in headings are escaped in TOC text and raw tags are excluded.
+    assert!(nav.contains("Vec&lt;T&gt; &amp; x_1"), "{nav}");
+    assert!(!nav.contains("<script>"), "{nav}");
+
+    // Custom theme bullets are overridden by `.toc ul` rules defined after custom_css.
+    let diamond_pos = html.find("list-style-type: \"◆ \"").unwrap();
+    let toc_reset_pos = html.find(".toc ul {\n  list-style: none;").unwrap();
+    assert!(toc_reset_pos > diamond_pos, "{html}");
+
+    // Narrow-screen collapse and print hiding rules exist.
+    assert!(html.contains("@media (max-width: 900px)"), "{html}");
+    assert!(
+        html.contains(".toc-toggle:checked ~ .toc-list { display: block; }"),
+        "{html}"
+    );
+    assert!(
+        html.contains(".toc { display: none !important; }"),
+        "{html}"
+    );
+}
+
+#[test]
+fn html_export_outline_keeps_single_column_layout_without_headings() {
+    let source = "Paragraph only.\n\n```md\n# Fake heading\n```\n\n> # Quoted\n\n## %%draft%%\n";
+    let rendered = render_html(
+        source,
+        "plain",
+        &HtmlExportOptions {
+            title: "Plain",
+            source_dir: None,
+            workspace_root: None,
+            inline_assets: true,
+            include_outline: true,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: sample_theme(),
+        },
+    );
+    assert!(
+        !rendered.html.contains("class=\"has-toc\""),
+        "{}",
+        rendered.html
+    );
+    assert!(
+        !rendered.html.contains("class=\"toc\""),
+        "{}",
+        rendered.html
+    );
+    assert!(
+        rendered.html.contains("<body>\n<main dir=\"auto\">"),
+        "{}",
+        rendered.html
+    );
 }

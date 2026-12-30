@@ -52,6 +52,7 @@ pub(crate) struct EffectiveExportOptions {
     pub(crate) pdf_include_outline: bool,
     pub(crate) pdf_header_footer: bool,
     pub(crate) html_inline_assets: bool,
+    pub(crate) html_include_outline: bool,
     pub(crate) image_scale: f32,
     pub(crate) markdown_front_matter: FrontMatterExport,
     pub(crate) markdown_wikilinks_to_relative: bool,
@@ -254,6 +255,10 @@ impl App {
                 .config
                 .export_html_inline_assets
                 .unwrap_or(preset.html_inline_assets),
+            html_include_outline: self
+                .config
+                .export_html_include_outline
+                .unwrap_or(preset.html_include_outline),
             image_scale: self
                 .config
                 .export_image_scale
@@ -612,6 +617,7 @@ fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<usiz
         source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
         workspace_root: snapshot.workspace_root.as_deref(),
         inline_assets: snapshot.options.html_inline_assets,
+        include_outline: snapshot.options.html_include_outline,
         preserve_line_breaks: snapshot.parse_options.preserve_line_breaks,
         parse_options: snapshot.parse_options,
         theme: HtmlTheme {

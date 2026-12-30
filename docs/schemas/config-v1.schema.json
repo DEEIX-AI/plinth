@@ -241,6 +241,10 @@
           ],
           "type": "string"
         },
+        "htmlIncludeOutline": {
+          "description": "Include a clickable table-of-contents sidebar in exported HTML. 导出 HTML 包含左侧标题目录。",
+          "type": "boolean"
+        },
         "htmlInlineAssets": {
           "description": "Inline CSS and images into exported single-file HTML. 导出 HTML 时内联样式与图片。",
           "type": "boolean"

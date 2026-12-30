@@ -1153,6 +1153,7 @@ impl Config {
             name = name
         )),
         bool_field!("htmlInlineAssets", export_html_inline_assets),
+        bool_field!("htmlIncludeOutline", export_html_include_outline),
         bool_field!("pdfIncludeOutline", export_pdf_include_outline),
         bool_field!("pdfHeaderFooter", export_pdf_header_footer),
         Field {

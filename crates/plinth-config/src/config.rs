@@ -532,6 +532,8 @@ pub struct Config {
     pub export_image_scale: Option<ExportImageScale>,
     /// 导出 HTML 时是否内联样式与图片资源，未设置时跟随当前预设。
     pub export_html_inline_assets: Option<bool>,
+    /// 导出 HTML 时是否在左侧生成可跳转的标题目录，未设置时跟随当前预设。
+    pub export_html_include_outline: Option<bool>,
     /// 导出标准 Markdown 时如何处理 YAML Front Matter，未设置时跟随当前预设。
     pub export_markdown_front_matter: Option<FrontMatterExport>,
     /// 导出标准 Markdown 时是否将 `[[WikiLink]]` 转为标准相对链接，未设置时跟随当前预设。
