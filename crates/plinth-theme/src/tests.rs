@@ -576,7 +576,7 @@ fn default_theme_inline_code_and_validation_pass() {
         "default theme contrast warnings: {:?}",
         diag.warnings
     );
-    for (dark, expected) in [(false, 0xB6323C), (true, 0xF08A8E)] {
+    for (dark, expected) in [(false, 0x6C6C6C), (true, 0xB8B8B8)] {
         let v = theme.variant(dark).unwrap();
         let fg = v.colors.inline_code_text.expect("default inline_code_text");
         assert_eq!(fg, Rgba::hex(expected));

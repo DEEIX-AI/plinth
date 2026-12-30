@@ -304,12 +304,12 @@ pub enum LinkUnderline {
 /// Wiki 双链与本地路径笔记链接的展示样式。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WikilinkStyle {
-    /// 带浅底与描边的内联按钮胶囊（默认）。
-    #[default]
+    /// 带浅底与描边的内联按钮胶囊。
     Button,
     /// 仅带浅底的无边框柔和胶囊。
     Pill,
     /// 按普通行内链接显示（无按钮胶囊，遵循链接下划线策略）。
+    #[default]
     Text,
 }
 
@@ -819,7 +819,7 @@ pub struct TypesetStyle {
     pub table_border_style: crate::BorderStyle,
     /// 表格块级阴影。
     pub table_shadow: Option<crate::BoxShadow>,
-    /// 兼容旧版主题清单的保留字段（外链图标已不再绘制）。
+    /// 是否在网页链接文字末尾显示外跳图标。
     pub external_icon: bool,
     /// 列表首层项目符号样式。
     pub list_bullet: ListBullet,
@@ -947,7 +947,7 @@ impl TypesetStyle {
         table_header_uppercase: false,
         table_border_style: crate::BorderStyle::Solid,
         table_shadow: None,
-        external_icon: false,
+        external_icon: true,
         list_bullet: ListBullet::Disc,
         list_bullets: None,
         list_bullet_size: 1.0,
@@ -964,7 +964,7 @@ impl TypesetStyle {
         hr_height: 2.0,
         hr_margin: None,
         link_underline: LinkUnderline::Default,
-        wikilink_style: WikilinkStyle::Button,
+        wikilink_style: WikilinkStyle::Text,
         wikilink_radius: 5.0,
         wikilink_border_width: 1.0,
         wikilink_padding_x: None,
@@ -1157,8 +1157,8 @@ impl Default for Theme {
                 description: None,
                 scheme: Scheme::Auto,
             },
-            light: Some(variant(crate::PLINTH_DAY, Rgba::hex(0xB6323C))),
-            dark: Some(variant(crate::PLINTH_NIGHT, Rgba::hex(0xF08A8E))),
+            light: Some(variant(crate::PLINTH_DAY, Rgba::hex(0x6C6C6C))),
+            dark: Some(variant(crate::PLINTH_NIGHT, Rgba::hex(0xB8B8B8))),
             layout: Default::default(),
             fonts: ThemeFonts::default(),
             options: Default::default(),

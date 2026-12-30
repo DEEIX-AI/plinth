@@ -487,11 +487,7 @@ impl SectionBuilder<'_> {
                 count,
                 ThemeStudioChoice::WikilinkStyle,
                 txt("双链样式", "Wikilink Style"),
-                match d
-                    .wikilink
-                    .style
-                    .unwrap_or(plinth_theme::WikilinkStyle::Button)
-                {
+                match d.wikilink.style.unwrap_or_default() {
                     plinth_theme::WikilinkStyle::Button => txt("按钮", "Button"),
                     plinth_theme::WikilinkStyle::Pill => txt("胶囊", "Pill"),
                     plinth_theme::WikilinkStyle::Text => txt("纯文本", "Text"),
