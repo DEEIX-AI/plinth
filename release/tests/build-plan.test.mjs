@@ -157,6 +157,12 @@ function checkWorkflows({ release: parent, prepare, macos, linux, windows }) {
   }
   assert.equal(linuxStep("release/linux/package.sh").env.PLINTH_BUILD_DEB, "${{ steps.plan.outputs.deb }}");
   const windowsStep = cmd => windows.build.steps.find(s => s.run?.includes(cmd));
+  const compile = windowsStep("bash release/build.sh");
+  const runtime = windowsStep("release/windows/verify-runtime.ps1");
+  assert.match(compile.run, /[+]crt-static/);
+  assert.ok(runtime && !runtime.if, "verify the Windows runtime on both architectures");
+  assert.ok(windows.build.steps.indexOf(compile) < windows.build.steps.indexOf(runtime));
+  assert.ok(windows.build.steps.indexOf(runtime) < windows.build.steps.indexOf(windowsStep("-Phase installers")));
   assert.equal(windowsStep("-Phase portable").if, "steps.plan.outputs.portable == 'true'");
   assert.equal(windowsStep("release/windows/verify.ps1").env.PLINTH_VERIFY_PORTABLE, "${{ steps.plan.outputs.portable }}");
   assert.equal(windowsStep("-Phase installers").if, undefined);
