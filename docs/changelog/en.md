@@ -1,3 +1,45 @@
+## 0.1.5 · 2026-12-30
+
+While reading, follow links, tags and properties in the right sidebar without losing your place in the file tree or changing your search.
+
+Desktop usage reports are on by default. Daily reports include a random installation ID, app version, system details and a startup time range. They exclude notes, file paths and typed text. To opt out, turn off **Help Improve Plinth** in **Settings → About → Privacy**.
+
+### ✨ Feature
+
+#### Workspace and appearance
+
+- Switch between Tree, Flat and Outline in the left sidebar. Expanded folders stay open when you reopen the workspace.
+- Middle-click a file in the tree to open it in a new tab. Create a blank note or start from a template at the bottom of the sidebar.
+- Filter Links in the right sidebar to see backlinks or outgoing links. Select a tag or a workspace property name to see matching notes in place. Press Esc to go back.
+- Right-click the right sidebar toolbar to reorder tools or add Local History.
+- In Workspace Appearance, choose Flat or Inset separately for the left sidebar and main area. Choose Pill or Joined for tabs. Each setting can follow the theme.
+- Icon themes can change both file and interface icons. Turn off Show File Icons to hide file icons while keeping toolbar icons visible.
+- On first launch, preview themes and text sizes, then create a workspace, open a folder or start a blank document.
+
+#### Importing and writing
+
+- Import Word documents, Markdown folders, Notion exports and Feishu exports. Review document counts, attachments and warnings before saving the import to a new folder.
+- Choose two or four spaces per indent for Markdown lists, code blocks and source mode.
+- Insert writing templates from plugins through the command palette or open a plugin’s template panel in the right sidebar.
+- Turn off Keep Local Copy to remove copies of pasted or dropped images after automatic upload succeeds. Plinth keeps copies by default and always preserves originals and files that fail to upload.
+
+### ⚡ Optimization
+
+- Find and Replace start at the current occurrence of the word under the caret. If you select text first, Find matches it literally even when regular expressions are enabled.
+- Plinth loads the workspace list on demand to keep typing and scrolling in Settings responsive when you have many workspaces.
+- Hiding writing statistics skips full-document counts while you type. Show statistics again to refresh the counts from the current text.
+- On macOS, switch between native menus and menus that follow your theme.
+- Image previews have smoother edges at zoom levels between 1× and 2×.
+
+### 🐛 Fixed
+
+- Fixed cases where the caret fell out of sync with the text while typing, navigating or undoing in live preview. You can also move into blank paragraphs inside list items again.
+- When the HTML copied from a web page is missing the end of your selection, Plinth pastes the full plain text. Pasting into inline code no longer adds formatting marks.
+- Copying a long line from search results preserves the full line and its indentation. If the result is stale, Plinth asks you to search again and leaves the clipboard untouched.
+- Mermaid flowcharts keep connections when arrows or node labels span multiple lines. Text stays in place as you zoom.
+- Clicking an inline formula now puts the caret in the right place. Pressing Backspace before a closing math delimiter preserves formulas written on the opening line.
+- Fixed pasting certain screenshots with transparency on Windows. Ctrl+T now inserts a table on Windows and Linux.
+
 ## 0.1.4 · 2026-12-30
 
 ### 🐛 Fixed
