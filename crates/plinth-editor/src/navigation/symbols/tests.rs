@@ -56,6 +56,26 @@ macro_rules! log { () => {} }
 }
 
 #[test]
+fn outline_ignores_comments_until_a_matching_fence() {
+    for eol in ["\n", "\r\n"] {
+        for inner in ["```", "~~~", "````rust"] {
+            let text = [
+                "````markdown",
+                inner,
+                "# Example",
+                "`````",
+                "### Setup",
+                "```powershell",
+                "# Comment",
+                "```",
+            ]
+            .join(eol);
+            assert_eq!(names("md", &text), ["Setup"], "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn headings_sections_and_others() {
     let md = "# Title\n\n```sh\n# not a heading\n```\n## Install ##\n### Mac\n## Usage\n";
     assert_eq!(

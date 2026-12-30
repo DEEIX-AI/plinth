@@ -899,6 +899,18 @@ pub fn block_starts(
         .collect()
 }
 
+/// 大纲与章节导航共用围栏规则。返回当前行是否属于代码块（含围栏本身）。
+pub(crate) fn advance_fence(open: &mut Option<(char, usize)>, line: RopeSlice<'_>) -> bool {
+    if let Some((ch, count)) = *open {
+        if is_closing_fence_line(line, ch, count) {
+            *open = None;
+        }
+        return true;
+    }
+    *open = is_opening_fence_line(line);
+    open.is_some()
+}
+
 /// 自上而下依次查询各行时，增量统计行首之前的代码块围栏，判断该行是否位于代码块内。
 #[derive(Default)]
 struct Fences {
@@ -922,14 +934,7 @@ impl Fences {
         for at in from..line {
             let content = head(text, at);
             let slice = content.slice();
-            match open {
-                None => open = is_opening_fence_line(slice),
-                Some((ch, count)) => {
-                    if is_closing_fence_line(slice, ch, count) {
-                        open = None;
-                    }
-                }
-            }
+            advance_fence(&mut open, slice);
         }
         self.at = Some((line, open));
         open.is_some()

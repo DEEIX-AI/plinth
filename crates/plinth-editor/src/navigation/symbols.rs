@@ -474,8 +474,8 @@ struct Skip {
     block_comment: bool,
     /// 位于三引号字符串内。
     docstring: bool,
-    /// 位于 Markdown 的围栏代码块内。
-    fence: bool,
+    /// Markdown 开围栏的字符和长度。
+    fence: Option<(char, usize)>,
 }
 
 impl Skip {
@@ -484,11 +484,10 @@ impl Skip {
         let trimmed = content.trim_start();
 
         if language.id == "markdown" {
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                self.fence = !self.fence;
-                return true;
+            if !trimmed.starts_with(['`', '~']) {
+                return self.fence.is_some();
             }
-            return self.fence;
+            return crate::scopes::advance_fence(&mut self.fence, ropey::RopeSlice::from(trimmed));
         }
 
         // 只跟踪语言的第一种块注释写法，其余写法很少出现在符号所在的行附近。
