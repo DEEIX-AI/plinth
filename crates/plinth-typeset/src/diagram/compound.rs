@@ -254,7 +254,13 @@ impl Layer<'_> {
                 let bend = super::square::rounded(&[(a, b), turn, tip], s * super::square::RADIUS);
                 points.extend_from_slice(&bend[1..]);
             } else {
-                let dy = super::square::reach(shape, r.w / 2., r.h / 2., x - cx);
+                let side = match (vertical, y >= cy) {
+                    (true, true) => Dir::Down,
+                    (true, false) => Dir::Up,
+                    (false, true) => Dir::Right,
+                    (false, false) => Dir::Left,
+                };
+                let dy = super::geom::reach(shape, (rect.w, rect.h), x - cx, side);
                 points.push(screen(x, cy + (y - cy).signum() * dy));
             }
             if end == 0 {

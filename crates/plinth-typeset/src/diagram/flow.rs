@@ -250,7 +250,22 @@ impl Cx<'_, '_> {
             .nodes
             .iter()
             .zip(&node_looks)
-            .map(|(n, nl)| self.label(&n.label, s, nl.text, s * 14.0 * wrap))
+            .map(|(n, nl)| {
+                let max = s * 14.0 * wrap;
+                let label = self.label(&n.label, s, nl.text, max);
+                if label.h > s * 1.5
+                    && label.h < s * 3.1
+                    && !n.label.contains('\n')
+                    && short_cjk_tail(&label)
+                {
+                    // Rebalance within the current cap. Widening one node can shrink the entire chart.
+                    let balanced = self.label(&n.label, s, nl.text, max * 0.7);
+                    if balanced.h <= label.h && !short_cjk_tail(&balanced) {
+                        return balanced;
+                    }
+                }
+                label
+            })
             .collect();
         let mut sizes: Vec<(f32, f32)> = f
             .nodes
@@ -275,14 +290,24 @@ impl Cx<'_, '_> {
         let mut plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &[]);
         let offsets;
         let ports = if layer.children.is_empty() {
-            Ports::Shared
+            Ports::Flow
         } else {
             offsets = layer.ports(f, &plan, s);
             Ports::Spread(&offsets)
         };
-        let (mut squared, room) = square_routes(&plan, f, &sizes, s, ports);
+        let (mut squared, mut room) = square_routes(&plan, f, &sizes, s, ports);
+        let blocked = blocked_bands(&plan, f);
+        // 横向图再加层距会挤占正文栏宽，触发全图缩字。
+        let flat_vertical = vertical && f.groups.is_empty() && layer.children.is_empty();
+        if flat_vertical {
+            curve_room(&plan, &blocked, s, &mut room);
+        }
         if room.iter().any(|&more| more > 0.5) {
-            plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &room);
+            if flat_vertical {
+                expand_bands(&mut plan, &room);
+            } else {
+                plan = layout(f, &sizes, &edge_labels, &heights, s, f.dir, &room);
+            }
             squared = square_routes(&plan, f, &sizes, s, ports).0;
         }
         let place = |p: (f32, f32)| plan.place(p, f.dir);
@@ -312,6 +337,9 @@ impl Cx<'_, '_> {
                 Some(squared) => squared.clone(),
                 None => curve(&plan, route, f.dir, ends, edge.from == edge.to, s),
             };
+            if layer.children.is_empty() && (f.groups.is_empty() || route.group.is_some()) {
+                curved_branch(&plan, route, f.dir, &mut points, s, &blocked);
+            }
             layer.connect(k, f, &mut rects, &mut points, route.points.len() == 3, s);
             self.edge(edge, &points, s, look, out);
             if !edge.label.is_empty() {
@@ -466,4 +494,383 @@ fn curve(
         None => smooth(&points),
     };
     (points, label_at)
+}
+
+/// 每个奇数层对应上下两个实层之间的通道。长边、回边沿用原走线，
+/// 只禁用它们穿过的通道。嵌套子图仍需按边框绕行。
+fn blocked_bands(plan: &Plan, flow: &Flow) -> Vec<bool> {
+    let mut grouped = std::collections::HashSet::new();
+    let nested = flow
+        .groups
+        .iter()
+        .flat_map(|g| &g.members)
+        .any(|&node| !grouped.insert(node));
+    let mut blocked = vec![nested; plan.rows.len()];
+    let row = |node: usize| {
+        plan.rows
+            .partition_point(|r| r.center < plan.centers[node].1)
+    };
+    for (edge, route) in flow.edges.iter().zip(&plan.routes) {
+        let (a, b) = (row(edge.from), row(edge.to));
+        if a == b {
+            for i in [a.saturating_sub(1), a + 1] {
+                if let Some(slot) = blocked.get_mut(i) {
+                    *slot = true;
+                }
+            }
+        } else if b != a + 2
+            || (!flow.groups.is_empty()
+                && (route.as_ref().is_none_or(|r| r.group.is_none()) || !edge.label.is_empty()))
+        {
+            blocked[a.min(b)..a.max(b)].fill(true);
+        }
+    }
+    blocked
+}
+
+/// 没有子图边框时，增加层距只涉及纵坐标，沿用已经排好的节点和接点。
+fn expand_bands(plan: &mut Plan, room: &[f32]) {
+    debug_assert!(plan.boxes.is_empty());
+    let mut total = 0.;
+    let shifts: Vec<_> = room
+        .iter()
+        .map(|&gap| {
+            let shift = total;
+            total += gap;
+            shift
+        })
+        .collect();
+    let shift = |p: &mut Point| {
+        let row = plan.rows.partition_point(|row| row.center < p.1);
+        p.1 += shifts[row];
+    };
+    plan.centers.iter_mut().for_each(shift);
+    for route in plan.routes.iter_mut().flatten() {
+        route
+            .points
+            .iter_mut()
+            .chain(&mut route.label)
+            .for_each(shift);
+    }
+    for (row, by) in plan.rows.iter_mut().zip(shifts) {
+        row.top += by;
+        row.center += by;
+        row.bottom += by;
+    }
+    plan.along += total;
+}
+
+/// 以字号为单位限定增量。按起点、终点依次排序，扫描终点倒序即可
+/// 识别交叉，不必两两比较。共用起点的扇出不算交叉。
+fn curve_room(plan: &Plan, blocked: &[bool], s: f32, room: &mut [f32]) {
+    let mut spans = Vec::new();
+    for route in plan.routes.iter().flatten() {
+        let [a, mid, b] = route.points.as_slice() else {
+            continue;
+        };
+        if a.1 >= b.1 {
+            continue;
+        }
+        let r = plan.rows.partition_point(|row| row.center < mid.1);
+        if blocked[r] {
+            continue;
+        }
+        let row = plan.rows[r];
+        if row.bottom > row.top {
+            // 短线保留原间距，横移较远时把两段转弯各加宽至多一个字号。
+            for (gap, x) in [(r - 1, a.0), (r, b.0)] {
+                let extra = ((mid.0 - x).abs() * 0.25 - s * 0.35).clamp(0., s);
+                room[gap] = room[gap].max(extra);
+            }
+        }
+        spans.push((r, a.0, b.0));
+    }
+    spans.sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.total_cmp(&b.1))
+            .then_with(|| a.2.total_cmp(&b.2))
+    });
+    for band in spans.chunk_by(|a, b| a.0 == b.0) {
+        let mut right = f32::NEG_INFINITY;
+        let mut reversed = 0;
+        for &(_, _, x) in band {
+            if x < right {
+                reversed += 1;
+            }
+            right = right.max(x);
+        }
+        let r = band[0].0;
+        let extra = s * 0.45 * reversed.min(3) as f32;
+        for gap in &mut room[r - 1..=r] {
+            *gap = gap.max(extra);
+        }
+    }
+}
+
+/// 同一空隙共用插值参数，保留两端的直线给箭头。有标签时所有边都
+/// 竖直穿过各自的虚点，再从文字另一侧转弯。
+fn curved_branch(
+    plan: &Plan,
+    route: &Route,
+    dir: Dir,
+    points: &mut Vec<Point>,
+    s: f32,
+    blocked: &[bool],
+) {
+    let [start, mid, end] = route.points.as_slice() else {
+        return;
+    };
+    let row = plan.rows.partition_point(|r| r.center < start.1);
+    let Some([upper, middle, lower]) = plan.rows.get(row..row + 3) else {
+        return;
+    };
+    if blocked[row + 1] || end.1 <= start.1 {
+        return;
+    }
+    let along = |p: Point| match dir {
+        Dir::Down => p,
+        Dir::Up => (p.0, plan.along - p.1),
+        Dir::Right => (p.1, p.0),
+        Dir::Left => (p.1, plan.along - p.0),
+    };
+    let [first, .., last] = points.as_slice() else {
+        return;
+    };
+    let (a, b) = (along(*first), along(*last));
+    let top = upper.bottom + upper.clear.1 + s * 0.65;
+    let bottom = lower.top - lower.clear.0 - s * 0.65;
+    let labeled = middle.bottom > middle.top;
+    let tight = if labeled {
+        (middle.top - top).min(bottom - middle.bottom) < s * 0.5
+    } else {
+        bottom - top < s * 0.5 || (a.0 - b.0).abs() < 1.5
+    };
+    if tight || a.1 + s * 0.6 > top || b.1 - s * 0.6 < bottom {
+        return;
+    }
+    let last = *last;
+    points.truncate(1);
+    let mut bend = |(x0, y0): Point, (x1, y1): Point| {
+        let steps = if x0 == x1 { 1 } else { 16 };
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let x = x0 + (x1 - x0) * t * t * (3. - 2. * t);
+            let y = y0 + (y1 - y0) * t;
+            points.push(plan.place((x, y), dir));
+        }
+    };
+    if labeled {
+        bend((a.0, top), (mid.0, middle.top));
+        bend((mid.0, middle.bottom), (b.0, bottom));
+    } else {
+        bend((a.0, top), (b.0, bottom));
+    }
+    points.push(last);
+}
+
+fn short_cjk_tail(label: &Label) -> bool {
+    let mut last = None;
+    let mut count = 0;
+    let mut cjk = false;
+    for item in label.piece.items.iter().rev() {
+        if let Item::Text { baseline, text, .. } = item {
+            if last.is_some_and(|y: f32| (y - baseline).abs() > 0.5) {
+                break;
+            }
+            last = Some(*baseline);
+            for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
+                count += 1;
+                if count > 2 {
+                    return false;
+                }
+                cjk |= plinth_markdown::is_cjk(ch);
+            }
+        }
+    }
+    cjk
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use plinth_markdown::mermaid::{self, Diagram};
+
+    #[test]
+    fn mermaid_branch_keeps_tips_and_straight_leads() {
+        for dir in ["TB", "BT", "LR", "RL"] {
+            let Some(Diagram::Flow(flow)) =
+                mermaid::parse(&format!("flowchart {dir}\n A --> B & C"))
+            else {
+                panic!()
+            };
+            let sizes = [(80., 40.); 3];
+            let plan = layout(&flow, &sizes, &[], &[], 14., flow.dir, &[]);
+            let (routes, _) = square_routes(&plan, &flow, &sizes, 14., Ports::Flow);
+            let mut line = routes[0].as_ref().unwrap().0.clone();
+            let tips = (line[0], *line.last().unwrap());
+            curved_branch(
+                &plan,
+                plan.routes[0].as_ref().unwrap(),
+                flow.dir,
+                &mut line,
+                14.,
+                &blocked_bands(&plan, &flow),
+            );
+            assert_eq!(tips, (line[0], *line.last().unwrap()));
+            let across = |p: Point| if matches!(dir, "TB" | "BT") { p.0 } else { p.1 };
+            assert_eq!(across(line[1]), across(tips.0));
+            assert_eq!(across(line[line.len() - 2]), across(tips.1));
+            assert!(
+                line.windows(2)
+                    .filter(|w| (w[0].0 - w[1].0).abs() > 0.01 && (w[0].1 - w[1].1).abs() > 0.01)
+                    .count()
+                    >= 10
+            );
+        }
+    }
+
+    #[test]
+    fn mermaid_balances_a_short_final_line_without_losing_text() {
+        let text = "春夏秋冬春夏秋冬春夏秋冬春夏秋";
+        let doc = format!("```mermaid\nflowchart TD\n A[{text}]\n```");
+        let laid = crate::tests::lay(&doc, 750.);
+        let mut rows: Vec<(f32, String)> = Vec::new();
+        for item in &laid[0].0.items {
+            if let Item::Text { baseline, text, .. } = item {
+                if rows.last().is_none_or(|(y, _)| (y - baseline).abs() > 0.5) {
+                    rows.push((*baseline, String::new()));
+                }
+                rows.last_mut().unwrap().1.push_str(text);
+            }
+        }
+        assert_eq!(
+            rows.iter()
+                .map(|(_, line)| line.as_str())
+                .collect::<String>(),
+            text
+        );
+        assert!(rows.iter().all(|(_, line)| line.chars().count() > 2));
+    }
+
+    #[test]
+    fn mermaid_curves_follow_separate_label_slots_in_each_direction() {
+        for dir in [Dir::Down, Dir::Up, Dir::Right, Dir::Left] {
+            let Some(Diagram::Flow(flow)) = mermaid::parse("flowchart TB\nA --> B & C") else {
+                panic!()
+            };
+            let sizes = [(80., 40.); 3];
+            let mut plan = layout(&flow, &sizes, &[], &[], 14., dir, &[16., 16.]);
+            // 固定标签区高度，单独检验路径，不依赖字体测量。
+            plan.rows[1].top -= 8.;
+            plan.rows[1].bottom += 8.;
+            let mid = plan.rows[1];
+            let blocked = blocked_bands(&plan, &flow);
+            for (i, route) in plan.routes.iter().flatten().enumerate() {
+                let x = route.points[1].0;
+                let other = plan.routes[1 - i].as_ref().unwrap().points[1].0;
+                assert!((x - other).abs() > 1.);
+                let start = plan.place((route.points[0].0, plan.rows[0].bottom), dir);
+                let tip = plan.place((route.points[2].0, plan.rows[2].top), dir);
+                let mut path = vec![start, tip];
+                curved_branch(&plan, route, dir, &mut path, 14., &blocked);
+                assert!(path.windows(2).any(|p| p
+                    == [
+                        plan.place((x, mid.top), dir),
+                        plan.place((x, mid.bottom), dir)
+                    ]));
+                assert_eq!((path[0], *path.last().unwrap()), (start, tip));
+                let mut fallback = vec![start, tip];
+                curved_branch(&plan, route, dir, &mut fallback, 100., &blocked);
+                assert_eq!(fallback, [start, tip]);
+            }
+        }
+    }
+
+    #[test]
+    fn mermaid_long_edge_only_blocks_the_bands_it_traverses() {
+        let Some(Diagram::Flow(flow)) =
+            mermaid::parse("flowchart TB\nA --> B --> C --> D --> E\nB --> D")
+        else {
+            panic!()
+        };
+        let plan = layout(&flow, &[(80., 40.); 5], &[], &[], 14., flow.dir, &[]);
+        let blocked = blocked_bands(&plan, &flow);
+        assert_eq!(
+            [blocked[1], blocked[3], blocked[5], blocked[7]],
+            [false, true, true, false]
+        );
+    }
+
+    #[test]
+    fn mermaid_extra_room_is_local_and_bounded() {
+        let Some(Diagram::Flow(flow)) =
+            mermaid::parse("flowchart TB\nA --> B & C\nB --> D\nC --> D")
+        else {
+            panic!()
+        };
+        let mut plan = layout(&flow, &[(80., 40.); 4], &[], &[], 14., flow.dir, &[]);
+        let mut room = vec![0.; plan.rows.len()];
+        let mut blocked = blocked_bands(&plan, &flow);
+        curve_room(&plan, &blocked, 14., &mut room);
+        assert!(room.iter().all(|&v| v == 0.));
+        plan.rows[1].top -= 8.;
+        plan.rows[1].bottom += 8.;
+        plan.routes[0].as_mut().unwrap().points[1].0 += 500.;
+        curve_room(&plan, &blocked, 14., &mut room);
+        assert_eq!(&room[..4], &[14., 14., 0., 0.]);
+        blocked[1] = true;
+        room.fill(0.);
+        curve_room(&plan, &blocked, 14., &mut room);
+        assert!(room.iter().all(|&v| v == 0.));
+    }
+
+    #[test]
+    fn mermaid_crossing_leaves_existing_lane_room_intact() {
+        let Some(Diagram::Flow(flow)) = mermaid::parse("flowchart TB\nA --> C & D\nB --> C & D")
+        else {
+            panic!()
+        };
+        let plan = layout(&flow, &[(80., 40.); 4], &[], &[], 14., flow.dir, &[]);
+        let mut room = vec![0.; plan.rows.len()];
+        room[0] = 50.;
+        curve_room(&plan, &blocked_bands(&plan, &flow), 14., &mut room);
+        assert_eq!(room[0], 50.);
+        assert!(room[1] > 0.);
+    }
+
+    #[test]
+    fn mermaid_expanding_bands_matches_full_layout() {
+        let Some(Diagram::Flow(flow)) =
+            mermaid::parse("flowchart BT\nA --> B --> C\nA --> C\nC --> A")
+        else {
+            panic!()
+        };
+        let sizes = [(80., 40.); 3];
+        let mut plan = layout(&flow, &sizes, &[], &[], 14., flow.dir, &[]);
+        let mut room = vec![0.; plan.rows.len()];
+        room[0] = 9.;
+        room[1] = 6.;
+        expand_bands(&mut plan, &room);
+        let full = layout(&flow, &sizes, &[], &[], 14., flow.dir, &room);
+        assert!((full.along - plan.along).abs() < 0.001);
+        let check = |a: &Point, b: &Point| assert!(a.0 == b.0 && (a.1 - b.1).abs() < 0.001);
+        for (a, b) in plan.centers.iter().zip(&full.centers) {
+            check(a, b);
+        }
+        for (a, b) in plan
+            .routes
+            .iter()
+            .flatten()
+            .zip(full.routes.iter().flatten())
+        {
+            for (p, q) in a
+                .points
+                .iter()
+                .chain(&a.label)
+                .zip(b.points.iter().chain(&b.label))
+            {
+                check(p, q);
+            }
+        }
+    }
 }

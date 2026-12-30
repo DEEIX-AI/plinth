@@ -1,6 +1,6 @@
 //! Mermaid 图表共用的几何图元：节点形状尺寸与绘制、边缘裁剪、自环、B 样条平滑、线头、虚线与边界归一化。
 
-use plinth_markdown::mermaid::{Head, Shape};
+use plinth_markdown::mermaid::{Dir, Head, Shape};
 use plinth_render::{Color, Rect, Stroke, rounded_outline};
 
 use super::super::Item;
@@ -90,6 +90,96 @@ pub(super) fn shape_size(shape: Shape, tw: f32, th: f32, s: f32, vertical: bool)
 /// 宽节点不会太鼓。
 pub(super) fn cylinder_ry(w: f32) -> f32 {
     (w * 0.06).clamp(4.0, 10.0)
+}
+
+fn hexagon(r: Rect) -> [Point; 6] {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
+    let cy = y0 + r.h / 2.;
+    let d = r.h / 4.;
+    [
+        (x0 + d, y0),
+        (x1 - d, y0),
+        (x1, cy),
+        (x1 - d, y1),
+        (x0 + d, y1),
+        (x0, cy),
+    ]
+}
+
+fn slanted(shape: Shape, r: Rect) -> [Point; 4] {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
+    let d = r.h * 0.3;
+    let (tl, tr, br, bl) = match shape {
+        Shape::Lean => (d, 0., -d, 0.),
+        Shape::LeanLeft => (0., -d, 0., d),
+        Shape::Trapezoid => (d, -d, 0., 0.),
+        _ => (0., 0., -d, d),
+    };
+    [(x0 + tl, y0), (x1 + tr, y0), (x1 + br, y1), (x0 + bl, y1)]
+}
+
+fn asymmetric(r: Rect) -> [Point; 5] {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right(), r.bottom());
+    [
+        (x0, y0),
+        (x1, y0),
+        (x1, y1),
+        (x0, y1),
+        (x0 + r.h / 4., y0 + r.h / 2.),
+    ]
+}
+
+/// 沿走线方向，从节点中心线量到轮廓。off 是垂直于走线的偏移，side 指接点所在的屏幕方向。
+pub(super) fn reach(shape: Shape, size: Point, off: f32, side: Dir) -> f32 {
+    let vertical = matches!(side, Dir::Down | Dir::Up);
+    let positive = matches!(side, Dir::Down | Dir::Right);
+    let (w, h) = (size.0 / 2., size.1 / 2.);
+    let (across, along) = if vertical { (w, h) } else { (h, w) };
+    let r = Rect::new(-w, -h, size.0, size.1);
+    // 从外向内的第一个交点。斜边两端共用绘制时的坐标，凹口也能取到正确的一侧。
+    let polygon = |vertices: &[Point]| {
+        let axes = |(x, y)| if vertical { (x, y) } else { (y, x) };
+        let mut prev = axes(vertices[vertices.len() - 1]);
+        let mut outer = f32::NEG_INFINITY;
+        for &v in vertices {
+            let (x, y) = axes(v);
+            let (a, b) = prev;
+            if x != a && (a.min(x)..=a.max(x)).contains(&off) {
+                let cut = b + (y - b) * ((off - a) / (x - a));
+                outer = outer.max(if positive { cut } else { -cut });
+            }
+            prev = (x, y);
+        }
+        if outer.is_finite() { outer } else { along }
+    };
+    let arc = |delta: f32, radius: f32| {
+        let t = (delta / radius.max(f32::EPSILON)).clamp(0., 1.);
+        (1. - t * t).sqrt()
+    };
+    match shape {
+        Shape::Diamond => along * (1. - (off.abs() / across.max(1.)).min(1.)),
+        Shape::Circle | Shape::DoubleCircle | Shape::Start | Shape::End => {
+            along * arc(off.abs(), across)
+        }
+        Shape::Hexagon => polygon(&hexagon(r)),
+        Shape::Lean | Shape::LeanLeft | Shape::Trapezoid | Shape::TrapezoidDown => {
+            polygon(&slanted(shape, r))
+        }
+        Shape::Asym => polygon(&asymmetric(r)),
+        Shape::Stadium => {
+            let radius = h.min(w);
+            along - radius + radius * arc(off.abs() - (across - radius), radius)
+        }
+        Shape::Cylinder => {
+            let ry = cylinder_ry(size.0);
+            if vertical {
+                h - ry + ry * arc(off.abs(), w)
+            } else {
+                w * arc(off.abs() - (h - ry), ry)
+            }
+        }
+        _ => along,
+    }
 }
 
 /// 矩形 `r` 的四条边（`radius` 为圆角）。
@@ -182,36 +272,9 @@ pub(super) fn draw_shape(shape: Shape, r: Rect, look: Look, out: &mut Vec<Item>)
             out.push(Item::path(strokes, width, border));
         }
         Shape::Diamond => polygon(vec![(cx, y0), (x1, cy), (cx, y1), (x0, cy)], out),
-        Shape::Hexagon => {
-            let d = r.h / 4.0;
-            polygon(
-                vec![
-                    (x0 + d, y0),
-                    (x1 - d, y0),
-                    (x1, cy),
-                    (x1 - d, y1),
-                    (x0 + d, y1),
-                    (x0, cy),
-                ],
-                out,
-            );
-        }
+        Shape::Hexagon => polygon(hexagon(r).to_vec(), out),
         Shape::Lean | Shape::LeanLeft | Shape::Trapezoid | Shape::TrapezoidDown => {
-            let d = r.h * 0.3;
-            let (tl, tr, br, bl) = match shape {
-                Shape::Lean => (d, 0.0, -d, 0.0),
-                Shape::LeanLeft => (0.0, -d, 0.0, d),
-                Shape::Trapezoid => (d, -d, 0.0, 0.0),
-                _ => (0.0, 0.0, -d, d),
-            };
-            // 每个角往里收多少：负的是右边往左收。
-            let (tl, tr, br, bl) = (
-                (x0 + tl.max(0.0), y0),
-                (x1 + tr.min(0.0), y0),
-                (x1 + br.min(0.0), y1),
-                (x0 + bl.max(0.0), y1),
-            );
-            polygon(vec![tl, tr, br, bl], out);
+            polygon(slanted(shape, r).to_vec(), out)
         }
         Shape::Asym => {
             let n = r.h / 4.0;
@@ -229,11 +292,7 @@ pub(super) fn draw_shape(shape: Shape, r: Rect, look: Look, out: &mut Vec<Item>)
                 vec![(x0, y1), (x0 + n, cy), (x0 + n, y1)],
                 fill,
             ));
-            out.push(Item::path(
-                closed(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0 + n, cy)]),
-                width,
-                border,
-            ));
+            out.push(Item::path(closed(&asymmetric(r)), width, border));
         }
         Shape::Cylinder => {
             let ry = cylinder_ry(r.w);
