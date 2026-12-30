@@ -128,49 +128,23 @@ fn windows_known_font_aliases_resolve_localized_and_styled_faces() {
     assert_eq!(nsimsun.path, dir.join("simsun.ttc"));
     assert_eq!(nsimsun.index, Some(1));
 
-    assert_eq!(
-        windows_known_font_in(&dir, "黑体", false, false)
-            .unwrap()
-            .path,
-        dir.join("simhei.ttf")
-    );
-    assert_eq!(
-        windows_known_font_in(&dir, "楷体", false, false)
-            .unwrap()
-            .path,
-        dir.join("simkai.ttf")
-    );
-    assert_eq!(
-        windows_known_font_in(&dir, "仿宋", false, false)
-            .unwrap()
-            .path,
-        dir.join("simfang.ttf")
-    );
-    assert_eq!(
-        windows_known_font_in(&dir, "等线", false, false)
-            .unwrap()
-            .path,
-        dir.join("Deng.ttf")
-    );
-
-    assert_eq!(
-        windows_known_font_in(&dir, "Consolas", true, false)
-            .unwrap()
-            .path,
-        dir.join("consolab.ttf")
-    );
-    assert_eq!(
-        windows_known_font_in(&dir, "Consolas", false, true)
-            .unwrap()
-            .path,
-        dir.join("consolai.ttf")
-    );
-    assert_eq!(
-        windows_known_font_in(&dir, "Times New Roman", true, true)
-            .unwrap()
-            .path,
-        dir.join("timesbi.ttf")
-    );
+    for (family, bold, italic, file) in [
+        ("黑体", false, false, "simhei.ttf"),
+        ("楷体", false, false, "simkai.ttf"),
+        ("仿宋", false, false, "simfang.ttf"),
+        ("等线", false, false, "Deng.ttf"),
+        ("Consolas", true, false, "consolab.ttf"),
+        ("Consolas", false, true, "consolai.ttf"),
+        ("Times New Roman", true, true, "timesbi.ttf"),
+    ] {
+        let font = windows_known_font_in(&dir, family, bold, italic)
+            .unwrap_or_else(|| panic!("missing {family} {file}"));
+        assert_eq!(
+            font.path,
+            dir.join(file),
+            "{family}, bold={bold}, italic={italic}"
+        );
+    }
     assert_eq!(
         windows_known_font_in(&dir, "Unknown Font", false, false),
         None

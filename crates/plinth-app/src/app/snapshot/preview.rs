@@ -216,15 +216,19 @@ fn command_click(app: &mut App, at: (f32, f32)) {
 
 /// 返回文字光标在原文中的位置（字节偏移）之后的一段原文。
 fn after_caret(app: &App, len: usize) -> String {
-    let doc = app.editor.active().unwrap();
-    let text = doc.text().rope().unwrap().to_string();
+    let text = doc_text(app);
     let at = app.live_caret_source().unwrap();
     text[at..].chars().take(len).collect()
 }
 
+#[track_caller]
+fn markdown_layout(app: &App) -> &plinth_richtext::Laid {
+    app.preview.markdown.session.layout.as_ref().unwrap()
+}
+
 /// 返回光标在屏幕上的纵坐标（窗口坐标）。
 fn caret_screen_y(app: &App) -> f32 {
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let laid = markdown_layout(app);
     let (_, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
     app.preview.markdown.area.y + y - app.preview.markdown.scroll()
 }
@@ -274,17 +278,6 @@ fn deeply_nested_documents_lay_out_and_paint() {
     let (app, dir) = live_doc("md-deep", &text);
     assert!(app.preview.markdown.height > app.preview.markdown.area.h);
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 返回文档当前的文字。
-fn doc_text(app: &App) -> String {
-    app.editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string()
 }
 
 /// 将光标放到第一处 `needle` 之后（`after` 为假时之前），等待排版完成。

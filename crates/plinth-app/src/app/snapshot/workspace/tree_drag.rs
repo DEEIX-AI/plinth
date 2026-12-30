@@ -666,14 +666,7 @@ fn sidebar_drag_of_active_doc_and_mixed_folder_selection_executes_editor_plan() 
         Some(DropAction::InsertLink)
     );
     app.on_mouse_up(MouseButton::Left);
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     assert!(
         text.contains("active.md"),
         "expected inserted link to active.md, got: {text:?}"
@@ -835,14 +828,7 @@ fn project_drop_choice_waits_for_confirmation_and_rechecks_the_selection() {
     app.on_mouse_down(MouseButton::Left);
     app.on_mouse_up(MouseButton::Left);
     assert!(app.overlays.alert.is_none());
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     assert!(
         text.contains("second.md") && text.contains("sub.md"),
         "{text}"
@@ -899,14 +885,7 @@ fn explicit_open_preference_readonly_doc_and_modal_overlay_govern_body_drops() {
     app.open_settings();
     paint(&mut app);
     let tabs_before = app.editor.tab_count();
-    let text_before = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text_before = doc_text(&app);
     app.on_mouse_move(body.0, body.1);
     app.hover_file(&ext);
     assert_eq!(
@@ -915,16 +894,7 @@ fn explicit_open_preference_readonly_doc_and_modal_overlay_govern_body_drops() {
     );
     app.drop_file_at(&ext, body.0, body.1);
     assert_eq!(app.editor.tab_count(), tabs_before);
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        text_before
-    );
+    assert_eq!(doc_text(&app), text_before);
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -998,14 +968,7 @@ fn os_drag_url_image_and_text_payloads_insert_into_markdown() {
         },
         from_own_window: false,
     });
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     assert!(text.contains("[Plinth](https://plinth.app)"), "got: {text}");
 
     app.handle_os_drag(OsDragEvent::Dropped {
@@ -1013,14 +976,7 @@ fn os_drag_url_image_and_text_payloads_insert_into_markdown() {
         payload: DragPayload::Text(" snippet".into()),
         from_own_window: false,
     });
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     assert!(text.contains("snippet"), "got: {text}");
 
     app.handle_os_drag(OsDragEvent::Dropped {
@@ -1031,14 +987,7 @@ fn os_drag_url_image_and_text_payloads_insert_into_markdown() {
         },
         from_own_window: false,
     });
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
+    let text = doc_text(&app);
     assert!(text.contains("!["), "expected embedded image, got: {text}");
 
     let _ = std::fs::remove_dir_all(&base);
