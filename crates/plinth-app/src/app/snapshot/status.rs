@@ -492,6 +492,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.relayout();
     app.open_path(&dir.join("long.md"));
     app.track_words();
+    app.sync_outline(Instant::now());
     paint(&mut app);
     let heading_rect = app
         .hits
