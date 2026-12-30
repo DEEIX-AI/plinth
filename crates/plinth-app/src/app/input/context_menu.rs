@@ -278,8 +278,8 @@ pub enum MenuCommand {
     WordCountUnit(usize),
     /// 状态栏信息摘要只读项（字数统计明细 / 文件路径 / 编码头等，按编号路由动态文案）。
     StatusInfo(u8),
-    /// 状态栏大纲弹窗：跳转到第 `usize` 个标题。
-    StatusJumpHeading(usize),
+    /// 状态栏大纲弹窗：标题序号只对打开菜单时的文档和版本有效。
+    StatusJumpHeading(DocumentId, u64, usize),
     /// 状态栏保存状态弹窗：浏览本地版本历史。
     StatusOpenHistory,
     /// 状态栏保存状态弹窗：切换只读状态。
@@ -722,7 +722,7 @@ impl MenuCommand {
             | MenuCommand::ExportSubpagePreset(_) => "",
             MenuCommand::WordCountUnit(_)
             | MenuCommand::StatusInfo(_)
-            | MenuCommand::StatusJumpHeading(_)
+            | MenuCommand::StatusJumpHeading(..)
             | MenuCommand::StatusOpenHistory
             | MenuCommand::StatusToggleReadOnly
             | MenuCommand::StatusSpellJumpFirst

@@ -137,6 +137,35 @@ impl Default for OutlineState {
 }
 
 impl App {
+    /// 即使用户关闭了页内大纲，状态栏也可能需要当前位置的章节名。
+    fn needs_status_headings(&self) -> bool {
+        self.writing_workspace()
+            && self.status_bar_shown()
+            && self.status_bar_show_position()
+            && !self.settings.standalone
+            && self.editor.active().is_some_and(|doc| {
+                doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                    && doc.holds_file_text()
+                    && !doc.is_large()
+            })
+    }
+
+    /// 允许状态栏在连续输入期间沿用同一文档的章节名，仅供显示。
+    pub(in crate::app) fn displayed_headings(&self) -> Option<&[Symbol]> {
+        let outline = &self.panels.outline;
+        (outline.shown == Some(self.editor.active()?.id)).then_some(&outline.items)
+    }
+
+    /// source 在派发时即更新。在途任务结束前不能把旧列表当成新版本的标题。
+    pub(in crate::app) fn current_headings(&self) -> Option<&[Symbol]> {
+        let doc = self.editor.active()?;
+        let outline = &self.panels.outline;
+        if outline.source != Some((doc.id, doc.revision)) || outline.pending.is_some() {
+            return None;
+        }
+        self.displayed_headings()
+    }
+
     /// 当前文档是否需要提取标题，与上一次提取到的标题数量无关。
     pub(crate) fn markdown_outline_eligible(&self) -> bool {
         self.config.outline != Some(false)
@@ -233,7 +262,9 @@ impl App {
             return;
         }
         if !self.markdown_outline_eligible() {
-            if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
+            if !self.needs_status_headings()
+                && (!self.panels.outline.items.is_empty() || self.panels.outline.source.is_some())
+            {
                 self.clear_outline_state();
             }
             return;
@@ -561,10 +592,9 @@ impl App {
 
     /// 按当前 Markdown 文档同步提取标题；非 Markdown 文档立即清空大纲状态。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        if self.palette.outline_minimap == plinth_theme::OutlineMinimap::Hidden {
-            return None;
-        }
-        if !self.markdown_outline_eligible() {
+        let show_outline = self.palette.outline_minimap != plinth_theme::OutlineMinimap::Hidden
+            && self.markdown_outline_eligible();
+        if !show_outline && !self.needs_status_headings() {
             if !self.panels.outline.items.is_empty() || self.panels.outline.source.is_some() {
                 self.clear_outline_state();
                 self.place_outline();
@@ -590,7 +620,7 @@ impl App {
                 return Some(due);
             }
         }
-        self.refresh_outline();
+        self.refresh_outline(false);
         None
     }
 
@@ -624,7 +654,14 @@ impl App {
         }
     }
 
-    fn refresh_outline(&mut self) {
+    /// 原生菜单一旦打开就不能再更换跳转目标。只有在用户主动点开且大纲落后时才立即补齐。
+    pub(in crate::app) fn prepare_heading_menu(&mut self) {
+        if self.needs_status_headings() && self.current_headings().is_none() {
+            self.refresh_outline(true);
+        }
+    }
+
+    fn refresh_outline(&mut self, immediate: bool) {
         let Some(doc) = self.editor.active() else {
             self.clear_outline_state();
             return;
@@ -646,7 +683,7 @@ impl App {
         o.pending = None;
 
         const INLINE_OUTLINE_BYTES: usize = 64 * 1024;
-        if self.link.proxy.is_none() || rope.len_bytes() <= INLINE_OUTLINE_BYTES {
+        if immediate || self.link.proxy.is_none() || rope.len_bytes() <= INLINE_OUTLINE_BYTES {
             let mut items = symbols::symbols(&rope, language);
             items.retain(|s| s.kind == SymbolKind::Heading);
             self.apply_outline(Some(id), items);
@@ -674,7 +711,7 @@ impl App {
             Ok((id, revision, items)) if self.panels.outline.source == Some((id, revision)) => {
                 self.apply_outline(Some(id), items);
             }
-            Ok(_) | Err(TryRecvError::Disconnected) => {}
+            Ok(_) | Err(TryRecvError::Disconnected) => self.panels.outline.source = None,
             Err(TryRecvError::Empty) => self.panels.outline.pending = Some(receiver),
         }
     }

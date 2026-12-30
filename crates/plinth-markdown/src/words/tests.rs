@@ -16,3 +16,16 @@ fn markup_link_addresses_and_list_numbers_are_left_out() {
     // 片段的边界不影响结果。
     assert_eq!(count(["[文", "档](http", "s://x) do", "n't"]), 3);
 }
+
+#[test]
+fn character_units_share_whitespace_and_markup_boundaries() {
+    let chunks = [
+        "甲 \t<",
+        "b class='a b'>B</b>\r",
+        "\n[例](",
+        "a (b) c)\u{3000}Z",
+    ];
+    assert_eq!(character_counts(chunks), (6, 9));
+    assert_eq!(count_unit(chunks, Unit::Characters), 6);
+    assert_eq!(count_unit(chunks, Unit::CharactersWithSpaces), 9);
+}

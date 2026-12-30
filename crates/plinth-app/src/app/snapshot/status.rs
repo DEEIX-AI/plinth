@@ -114,6 +114,14 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
             .iter()
             .any(|e| matches!(e, MenuEntry::Item(MenuCommand::StatusInfo(0), false)))
     );
+    for kind in 0..=4 {
+        assert!(
+            app.status_menu_label(MenuCommand::StatusInfo(kind))
+                .unwrap()
+                .detail
+                .is_some()
+        );
+    }
     app.run_menu_command(MenuCommand::WordCountUnit(1));
     assert_eq!(
         app.word_count_unit(),
@@ -364,6 +372,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.config.status_bar_show_created = Some(true);
     app.open_path(&dir.join("doc.md"));
     app.track_words();
+    app.sync_outline(Instant::now());
     paint(&mut app);
 
     // 1. HeadingOutline popover jumps to `# Second`.
@@ -372,7 +381,8 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         app.overlays.context_menu.as_ref().map(|m| &m.target),
         Some(&MenuTarget::StatusHeadingOutline)
     );
-    app.run_menu_command(MenuCommand::StatusJumpHeading(1));
+    let doc = app.editor.active().unwrap();
+    app.run_menu_command(MenuCommand::StatusJumpHeading(doc.id, doc.revision, 1));
     let caret_line = app
         .editor
         .active()
@@ -502,30 +512,64 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
 }
 
 #[test]
-fn active_heading_summary_caches_by_doc_revision_and_tracks_caret() {
+fn status_reuses_current_headings_and_rejects_stale_menu_jumps() {
+    use crate::app::input::context_menu::MenuCommand;
     let dir = sample_folder("status-heading-cache");
     let note = dir.join("note.md");
     std::fs::write(&note, "# First\nbody\n## Second\nmore\n").unwrap();
     let mut app = app_with(&note, false);
-
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Floating);
+    app.config.status_bar_show_position = Some(true);
+    let now = Instant::now();
+    app.sync_outline(now);
     assert_eq!(app.active_heading_summary(), Some((0, "First".to_owned())));
-    let cached_key = app.status.headings.borrow().key;
-    assert!(cached_key.is_some());
-    assert_eq!(app.status.headings.borrow().headings.len(), 2);
-
-    use plinth_core::Lines as _;
-
-    let line2 = app.editor.active().unwrap().text().line_col_to_pos(2, 0);
+    let items = app.panels.outline.items.as_ptr();
+    assert_eq!(app.current_headings().unwrap().as_ptr(), items);
+    let doc = app.editor.active().unwrap();
+    let stale = MenuCommand::StatusJumpHeading(doc.id, doc.revision, 0);
+    let line2 = doc.text().line_col_to_pos(2, 0);
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(line2);
     assert_eq!(app.active_heading_summary(), Some((1, "Second".to_owned())));
-    assert_eq!(app.status.headings.borrow().key, cached_key);
+    assert_eq!(app.current_headings().unwrap().as_ptr(), items);
 
     let end = app.editor.active().unwrap().text().end_pos();
     app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
     app.run(Command::Insert("\n### Third\n".into()));
+    assert_eq!(app.active_heading_summary(), Some((1, "Second".to_owned())));
+    let due = app.sync_outline(now).unwrap();
+    assert!(app.current_headings().is_none());
+    app.sync_outline(due);
     assert_eq!(app.active_heading_summary(), Some((2, "Third".to_owned())));
-    assert_ne!(app.status.headings.borrow().key, cached_key);
+    let caret = app.editor.active().unwrap().selection;
+    app.run_status_popover_command(stale);
+    assert_eq!(app.editor.active().unwrap().selection, caret);
 
+    app.run(Command::Insert(
+        "\n```md\n# Example\n```\n#### Fourth\n".into(),
+    ));
+    assert!(app.current_headings().is_none());
+    app.prepare_heading_menu();
+    assert_eq!(app.current_headings().unwrap().len(), 4);
+
+    app.config.outline = Some(false);
+    app.outline_disabled();
+    app.sync_outline(due);
+    paint(&mut app);
+    assert!(!app.outline_view_available());
+    assert_eq!(app.active_heading_summary(), Some((3, "Fourth".to_owned())));
+    let other = dir.join("other.md");
+    std::fs::write(&other, "# Elsewhere\n").unwrap();
+    app.open_path(&other);
+    assert!(app.active_heading_summary().is_none());
+    app.sync_outline(due);
+    assert_eq!(
+        app.active_heading_summary(),
+        Some((0, "Elsewhere".to_owned()))
+    );
+    app.config.status_bar_show_position = Some(false);
+    app.sync_outline(due);
+    assert!(app.current_headings().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1008,4 +1052,73 @@ fn large_word_counts_do_not_delay_other_tabs_or_small_edits() {
     app.track_words_at(start);
     assert_eq!(app.word_count(), Some((3, 0)));
     assert_eq!(app.word_count_tick(start), None);
+}
+
+#[test]
+fn hidden_counts_leave_typing_alone_and_resume_with_current_text_and_selection() {
+    use plinth_config::{StatusBarMode, WordCountUnit};
+    let dir = sample_folder("status-count-consumers");
+    let note = dir.join("draft.md");
+    let original = "word here\n".repeat(16000);
+    std::fs::write(&note, &original).unwrap();
+    let mut app = app_with(&note, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.status_bar_mode = Some(StatusBarMode::Hidden);
+    let now = Instant::now();
+    for _ in 0..20 {
+        app.run(Command::Insert("中".into()));
+        app.track_words_at(now);
+        assert!(app.status.words.done.is_none());
+        assert!(app.status.words.read_done.is_none());
+        assert!(app.word_count_tick(now).is_none());
+    }
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.selection, plinth_core::Selection::point(20));
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        format!("{}{original}", "中".repeat(20))
+    );
+
+    app.config.status_bar_mode = Some(StatusBarMode::Floating);
+    app.config.status_bar_show_lines = Some(true);
+    app.config.status_bar_show_words = Some(false);
+    app.config.status_bar_show_read_time = Some(false);
+    app.config.ui_word_count_unit = Some(WordCountUnit::Characters);
+    app.track_words_at(now);
+    assert!(app.status.words.done.is_none());
+
+    app.config.status_bar_show_read_time = Some(true);
+    app.track_words_at(now);
+    assert_eq!(app.read_word_count(), Some(32020));
+    app.config.status_bar_show_words = Some(true);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(0, 21);
+    app.track_words_at(now);
+    assert_eq!(app.word_count(), Some((128020, 21)));
+    app.config.status_bar_show_selection = Some(false);
+    app.track_words_at(now);
+    assert_eq!(app.word_count(), Some((128020, 0)));
+    app.run(Command::Insert("文".into()));
+    app.track_words_at(now);
+    assert!(app.word_count_tick(now).is_some());
+    app.config.status_bar_mode = Some(StatusBarMode::Hidden);
+    app.track_words_at(now);
+    assert_eq!(app.word_count_tick(now), None);
+    assert_eq!(app.word_count(), None);
+    app.config.status_bar_mode = Some(StatusBarMode::Bar);
+    app.config.status_bar_show_read_time = Some(false);
+    let previous_read = app.status.words.read_done;
+    app.track_words_at(now);
+    assert_eq!(app.word_count(), Some((128000, 0)));
+    assert_eq!(app.status.words.read_done, previous_read);
+    app.config.status_bar_show_read_time = Some(true);
+    app.track_words_at(now);
+    assert_eq!(app.read_word_count(), Some(32001));
+
+    app.run(Command::Undo);
+    app.track_words_at(now + Duration::from_secs(1));
+    assert_eq!(app.word_count(), Some((128020, 0)));
+    app.run(Command::Redo);
+    app.track_words_at(now + Duration::from_secs(2));
+    assert_eq!(app.word_count(), Some((128000, 0)));
+    let _ = std::fs::remove_dir_all(dir);
 }

@@ -2,68 +2,26 @@
 
 use plinth_core::LineEnding;
 use plinth_editor::encoding::CHOICES;
-use plinth_editor::symbols::{self, Symbol, SymbolKind};
 use plinth_i18n::t;
-use plinth_preview::markdown::words::{Unit, count as count_words, count_unit};
 
 use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuLabel, MenuTarget};
 use crate::layout::Setting;
 
 impl App {
-    /// 以缓存的当前文档标题列表（按 `(doc.id, doc.revision)` 失效）执行只读回调，
-    /// 避免每帧重复扫描整篇文档并分配向量。
-    fn with_active_headings<R>(&self, f: impl FnOnce(&[Symbol]) -> R) -> R {
-        let Some(doc) = self.editor.active().filter(|d| {
-            !d.is_large() && d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
-        }) else {
-            let mut cache = self.status.headings.borrow_mut();
-            cache.key = None;
-            cache.headings.clear();
-            return f(&[]);
-        };
-        let key = (doc.id, doc.revision);
-        {
-            let cache = self.status.headings.borrow();
-            if cache.key == Some(key) {
-                return f(&cache.headings);
-            }
-        }
-        let headings = doc
-            .text()
-            .rope()
-            .map(|rope| {
-                symbols::symbols(rope, doc.highlighter.language())
-                    .into_iter()
-                    .filter(|sym| sym.kind == SymbolKind::Heading || sym.heading > 0)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut cache = self.status.headings.borrow_mut();
-        cache.key = Some(key);
-        cache.headings = headings;
-        f(&cache.headings)
-    }
-
-    /// 返回状态栏左侧「标题大纲」或弹出菜单使用的当前文档标题列表。
-    pub(crate) fn active_document_headings(&self) -> Vec<Symbol> {
-        self.with_active_headings(<[Symbol]>::to_vec)
-    }
-
-    /// 返回当前光标所在（或之前最近）的标题名称与位置下标。
-    pub(crate) fn active_heading_summary(&self) -> Option<(usize, String)> {
+    fn active_heading(&self) -> Option<(usize, &str)> {
         let doc = self.editor.active()?;
-        let (caret_line, _) = doc.text().pos_to_line_col(doc.selection.head);
-        self.with_active_headings(|headings| {
-            if headings.is_empty() {
-                return None;
-            }
-            let idx = headings
-                .iter()
-                .rposition(|h| h.line <= caret_line)
-                .unwrap_or(0);
-            Some((idx, headings[idx].name.clone()))
-        })
+        let headings = self.displayed_headings()?;
+        let (line, _) = doc.text().pos_to_line_col(doc.selection.head);
+        let index = headings
+            .partition_point(|h| h.line <= line)
+            .saturating_sub(1);
+        Some((index, &headings.get(index)?.name))
+    }
+
+    /// 绘制只读同一文档最近完成的大纲，菜单跳转另行校验版本。
+    pub(crate) fn active_heading_summary(&self) -> Option<(usize, String)> {
+        self.active_heading().map(|(i, name)| (i, name.to_owned()))
     }
 
     /// 返回当前文档的拼写问题数量（未启用或尚未扫描完成时返回 0）。
@@ -94,13 +52,19 @@ impl App {
                 Some(entries)
             }
             MenuTarget::StatusHeadingOutline => {
-                let headings = self.active_document_headings();
+                let headings = self.current_headings().unwrap_or_default();
+                let doc = self.editor.active()?;
                 if headings.is_empty() {
                     Some(vec![MenuEntry::Item(MenuCommand::StatusInfo(8), false)])
                 } else {
                     Some(
                         (0..headings.len())
-                            .map(|i| MenuEntry::Item(MenuCommand::StatusJumpHeading(i), true))
+                            .map(|i| {
+                                MenuEntry::Item(
+                                    MenuCommand::StatusJumpHeading(doc.id, doc.revision, i),
+                                    true,
+                                )
+                            })
                             .collect(),
                     )
                 }
@@ -206,8 +170,8 @@ impl App {
                 }
                 Some(MenuLabel::plain(&text))
             }
-            MenuCommand::StatusJumpHeading(i) => {
-                let headings = self.active_document_headings();
+            MenuCommand::StatusJumpHeading(_, _, i) => {
+                let headings = self.current_headings().unwrap_or_default();
                 let text = headings
                     .get(i)
                     .map(|h| {
@@ -267,36 +231,19 @@ impl App {
                     return String::new();
                 };
                 let lines = doc.text().line_count();
-                let Some(rope) = doc.text().rope().filter(|_| !doc.is_large()) else {
-                    return match kind {
-                        3 => t!("workspace-status-stats-lines", value = lines),
-                        _ => "—".to_owned(),
-                    };
-                };
-                match kind {
-                    0 => {
-                        let words = self
-                            .read_word_count()
-                            .unwrap_or_else(|| count_words(rope.chunks()));
-                        t!("workspace-status-stats-words", value = words)
-                    }
-                    1 => {
-                        let chars = count_unit(rope.chunks(), Unit::Characters);
-                        t!("workspace-status-stats-chars", value = chars)
-                    }
-                    2 => {
-                        let chars = count_unit(rope.chunks(), Unit::CharactersWithSpaces);
-                        t!("workspace-status-stats-chars-spaces", value = chars)
-                    }
-                    3 => t!("workspace-status-stats-lines", value = lines),
-                    4 => {
-                        let words = self
-                            .read_word_count()
-                            .unwrap_or_else(|| count_words(rope.chunks()));
-                        let minutes = crate::app::status::words::reading_minutes(words);
+                let words = self.status.words.read_done.and_then(|(id, rev, words)| {
+                    ((id, rev) == (doc.id, doc.revision)).then_some(words)
+                });
+                match (kind, words, self.menu_character_counts()) {
+                    (0, Some(n), _) => t!("workspace-status-stats-words", value = n),
+                    (1, _, Some((n, _))) => t!("workspace-status-stats-chars", value = n),
+                    (2, _, Some((_, n))) => t!("workspace-status-stats-chars-spaces", value = n),
+                    (3, _, _) => t!("workspace-status-stats-lines", value = lines),
+                    (4, Some(n), _) => {
+                        let minutes = crate::app::status::words::reading_minutes(n);
                         t!("workspace-status-stats-read-time", minutes = minutes)
                     }
-                    _ => String::new(),
+                    _ => "—".to_owned(),
                 }
             }
             5 => {
@@ -339,9 +286,9 @@ impl App {
     /// 返回状态栏菜单项的勾选状态。
     pub(in crate::app) fn status_menu_checked(&self, command: MenuCommand) -> bool {
         match command {
-            MenuCommand::StatusJumpHeading(i) => self
-                .active_heading_summary()
-                .is_some_and(|(active, _)| active == i),
+            MenuCommand::StatusJumpHeading(_, _, i) => {
+                self.active_heading().is_some_and(|(active, _)| active == i)
+            }
             MenuCommand::StatusToggleReadOnly => {
                 self.editor.active().is_some_and(|doc| doc.is_locked())
             }
@@ -356,9 +303,13 @@ impl App {
     /// 执行状态栏新交互菜单命令；若命令属于此处返回 `true`。
     pub(in crate::app) fn run_status_popover_command(&mut self, command: MenuCommand) -> bool {
         match command {
-            MenuCommand::StatusJumpHeading(i) => {
-                let headings = self.active_document_headings();
-                if let Some(h) = headings.get(i) {
+            MenuCommand::StatusJumpHeading(id, revision, i) => {
+                if self
+                    .editor
+                    .active()
+                    .is_some_and(|doc| (doc.id, doc.revision) == (id, revision))
+                    && let Some(h) = self.current_headings().and_then(|headings| headings.get(i))
+                {
                     self.jump_to_markdown_heading(h.line, h.col, h.name.chars().count());
                 }
                 true
