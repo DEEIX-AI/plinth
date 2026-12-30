@@ -6,7 +6,6 @@
 
 use std::cell::Cell;
 use std::path::{Component, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -97,20 +96,21 @@ impl DragTarget {
     /// 为 `window` 注册原生 `IDropTarget` 接收文件、PNG、URL 与文本拖放。
     pub(crate) fn new(
         window: &Window,
-        on_event: impl Fn(WindowsDragEvent) + 'static,
+        on_event: impl Fn(WindowsDragEvent) + Send + Sync + 'static,
     ) -> Option<Self> {
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
-        let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
+        let raw_hwnd = handle.hwnd.get();
+        let hwnd = HWND(raw_hwnd as *mut core::ffi::c_void);
         let effect_default = Arc::new(AtomicU32::new(
             (DROPEFFECT_COPY | DROPEFFECT_LINK | DROPEFFECT_MOVE).0,
         ));
         let effect_alt = Arc::new(AtomicU32::new((DROPEFFECT_COPY | DROPEFFECT_LINK).0));
         let blocked = Arc::new(AtomicBool::new(false));
         let target: IDropTarget = DropTargetCom {
-            hwnd,
-            on_event: Rc::new(on_event),
+            hwnd: raw_hwnd,
+            on_event: Arc::new(on_event),
             effect_default: Arc::clone(&effect_default),
             effect_alt: Arc::clone(&effect_alt),
             blocked: Arc::clone(&blocked),
@@ -243,8 +243,9 @@ impl IDropSource_Impl for Source_Impl {
 
 #[implement(IDropTarget)]
 struct DropTargetCom {
-    hwnd: HWND,
-    on_event: Rc<dyn Fn(WindowsDragEvent)>,
+    // Store the raw handle value so `#[implement]` satisfies `windows-core` 0.101's `Send + Sync` bound.
+    hwnd: isize,
+    on_event: Arc<dyn Fn(WindowsDragEvent) + Send + Sync>,
     effect_default: Arc<AtomicU32>,
     effect_alt: Arc<AtomicU32>,
     blocked: Arc<AtomicBool>,
@@ -269,12 +270,12 @@ impl DropTargetCom {
     }
 
     fn is_own_window(&self) -> bool {
-        ACTIVE_OUTBOUND_HWND.with(|slot| slot.get() == Some(self.hwnd.0 as isize))
+        ACTIVE_OUTBOUND_HWND.with(|slot| slot.get() == Some(self.hwnd))
     }
 
     fn pt_to_logical(&self, pt: &POINTL) -> (f32, f32) {
         let mut point = POINT { x: pt.x, y: pt.y };
-        let hwnd = self.hwnd.0 as _;
+        let hwnd = self.hwnd as _;
         // SAFETY: `point` 为可写栈变量，`hwnd` 属于注册此 `IDropTarget` 的存活窗口。
         unsafe {
             let _ = ScreenToClient(hwnd, &mut point);
