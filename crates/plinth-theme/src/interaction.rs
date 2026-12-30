@@ -444,6 +444,7 @@ impl crate::ThemeVariant {
     pub fn legacy_tree_selection(&self, layout: &crate::ThemeLayout) -> bool {
         // 早期 v1 清单只提供 tree_radius，沿用当时的选中条宽度、填色和渐变投影。
         layout.tree_radius.is_some()
+            && self.declared_styles.is_none()
             && layout.tree_selection_inset.is_none()
             && layout.tree_selection_shadow.is_none()
             && self.tree_selected_bg.is_none()

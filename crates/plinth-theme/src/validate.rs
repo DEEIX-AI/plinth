@@ -131,10 +131,15 @@ fn validate_variant(
     let group = p.group_bg.over(editor);
     let status_bar = p.status_bar_bg.over(frame);
     let ratio = |fg: Rgba, bg: Rgba| fg.over(bg).contrast(bg);
-    let mut check = |pair: &str, fg: Rgba, bg: Rgba, minimum: f32| {
+    let mut audit = |pair: &str, fg: Rgba, bg: Rgba, minimum: f32, blocking: bool| {
         let ratio = ratio(fg, bg);
         if ratio < minimum {
-            d.errors.push(format!(
+            let issues = if blocking {
+                &mut d.errors
+            } else {
+                &mut d.warnings
+            };
+            issues.push(format!(
                 "{name}.{pair}: contrast {ratio:.3}:1 < {minimum}:1"
             ));
         }
@@ -145,6 +150,7 @@ fn validate_variant(
             minimum,
         });
     };
+    let mut check = |pair: &str, fg, bg, min| audit(pair, fg, bg, min, true);
     check("text/editor_bg", p.text, editor, 4.5);
     check("text_muted/editor_bg", p.text_muted, editor, 4.5);
     check("text/group_bg", p.text, group, 4.5);
@@ -164,24 +170,6 @@ fn validate_variant(
     );
     check("text/selection", p.text, p.selection.over(editor), 3.0);
     check("text/sidebar_bg", p.text, sidebar, 4.5);
-    for (field, foreground) in [
-        ("text", p.syntax_text),
-        ("keyword", p.syntax_keyword),
-        ("builtin", p.syntax_builtin),
-        ("string", p.syntax_string),
-        ("number", p.syntax_number),
-        ("comment", p.syntax_comment),
-        ("function", p.syntax_function),
-        ("decorator", p.syntax_decorator),
-        ("property", p.syntax_property),
-    ] {
-        check(
-            &format!("syntax.{field}/editor_bg"),
-            foreground,
-            editor,
-            if field == "comment" { 3.5 } else { 4.5 },
-        );
-    }
     for (i, &fg) in p.ansi.iter().enumerate() {
         if i != if p.dark { 0 } else { 15 } {
             check(&format!("ansi[{i}]/editor_bg"), fg, editor, 3.0);
@@ -235,6 +223,39 @@ fn validate_variant(
             colors.selected_action,
             colors.selected.background.over(surface),
         );
+    }
+    // Keep the original nine blocking checks. An explicit override of a derived
+    // token or a custom code surface can add advice, never a new load failure.
+    for field in crate::SyntaxField::ALL {
+        let key = crate::SYNTAX_KEYS[field as usize];
+        let explicit = variant
+            .syntax_overrides
+            .style(field as usize)
+            .color
+            .is_some();
+        if !field.is_base() && !explicit {
+            continue;
+        }
+        let foreground = field.color(p, &variant.syntax_overrides);
+        let minimum = if key == "comment" { 3.5 } else { 4.5 };
+        audit(
+            &format!("syntax.{key}/editor_bg"),
+            foreground,
+            editor,
+            minimum,
+            field.is_base(),
+        );
+        if let Some(bg) = variant.colors.code_bg.map(|bg| bg.over(editor))
+            && bg != editor
+        {
+            audit(
+                &format!("syntax.{key}/code_block.bg"),
+                foreground,
+                bg,
+                minimum,
+                false,
+            );
+        }
     }
     let body = ratio(p.text, editor);
     if (4.5..7.0).contains(&body) {

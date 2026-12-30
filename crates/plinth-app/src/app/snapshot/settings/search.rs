@@ -1201,6 +1201,7 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
                 &format!("{ltag}-{wtag}-theme-studio"),
                 &mut violations,
             );
+            check_studio_color_fields(&mut app);
             app.close_settings_subpage();
 
             app.settings_show_page(SettingsPage::Appearance);
@@ -1262,4 +1263,51 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
         violations.len(),
         violations.join("\n  - ")
     );
+}
+
+fn check_studio_color_fields(app: &mut App) {
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+    use crate::layout::theme_studio::StudioRow;
+    use plinth_theme::{CHROME_KEYS, SYNTAX_KEYS};
+
+    app.settings.theme_studio_mut().unwrap().expand_ui_editor = true;
+    for (tab, keys) in [
+        (ThemeStudioTab::Interface, &CHROME_KEYS[..]),
+        (ThemeStudioTab::Colors, &SYNTAX_KEYS[..]),
+    ] {
+        app.theme_studio_set_tab(tab);
+        let layout = app.settings_layout();
+        let mut seen = vec![false; keys.len()];
+        for row in &layout.theme_studio_layout.as_ref().unwrap().rows {
+            let StudioRow::ColorField {
+                field,
+                title,
+                row,
+                swatch_rect,
+                field_rect,
+                ..
+            } = row
+            else {
+                continue;
+            };
+            let index = match (tab, field) {
+                (ThemeStudioTab::Interface, ThemeStudioField::Chrome(i))
+                | (ThemeStudioTab::Colors, ThemeStudioField::Syntax(i)) => *i,
+                _ => continue,
+            };
+            assert!(!seen[index], "duplicate {title}");
+            seen[index] = true;
+            assert_eq!(title.rsplit_once(" · ").unwrap().1, keys[index]);
+            assert!(
+                row.x <= swatch_rect.x
+                    && swatch_rect.right() <= field_rect.x
+                    && field_rect.right() <= row.right(),
+                "{title}"
+            );
+        }
+        assert!(
+            seen.iter().all(|present| *present),
+            "missing field in {tab:?}"
+        );
+    }
 }

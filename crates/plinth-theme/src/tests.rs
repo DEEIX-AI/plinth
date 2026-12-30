@@ -1146,3 +1146,210 @@ fn style_overlay_schema_is_valid_json() {
         Some(false)
     );
 }
+
+#[test]
+fn builder_color_fields_cover_the_v1_schema() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/schemas/theme-v1.schema.json")).unwrap();
+    for (section, keys) in [("chrome", &CHROME_KEYS[..]), ("syntax", &SYNTAX_KEYS[..])] {
+        let fields = schema["$defs"][section]["properties"].as_object().unwrap();
+        assert_eq!(keys.len(), fields.len(), "{section}");
+        for key in fields.keys() {
+            assert!(keys.contains(&key.as_str()), "{section}.{key}");
+        }
+    }
+}
+
+#[test]
+fn resetting_an_imported_syntax_color_keeps_the_font_style() {
+    let source = format!("{MINIMAL}\n[syntax]\ntype = {{ color = \"$accent\", italic = true }}");
+    let mut draft = ThemeDraft::from_toml(&source, false).unwrap();
+    draft.syntax.remove("type");
+    let saved = draft.to_toml();
+    let light = resolve_theme(parse_manifest(&saved).unwrap())
+        .unwrap()
+        .light
+        .unwrap();
+    let style = light
+        .syntax_overrides
+        .style(SyntaxOverrides::index_of("type").unwrap());
+    assert!(style.italic);
+    assert_eq!(style.color, None);
+}
+
+#[test]
+fn every_builder_color_can_be_applied_and_reopened() {
+    for (section, keys) in [("chrome", &CHROME_KEYS[..]), ("syntax", &SYNTAX_KEYS[..])] {
+        for key in keys {
+            let source = format!("{MINIMAL}\n[{section}]\n{key} = \"$accent\"");
+            let draft = ThemeDraft::from_toml(&source, false).unwrap();
+            let saved = draft.to_toml();
+            let reopened = ThemeDraft::from_toml(&saved, false).unwrap();
+            let (theme, _) = reopened.resolve().unwrap();
+            let v = theme.variant(false).unwrap();
+            if section == "chrome" {
+                assert_eq!(reopened.chrome[*key], "$accent");
+                assert!(v.chrome_color(key, &theme.layout).is_some(), "{key}");
+                assert!(v.has_chrome_override(key));
+            } else {
+                assert_eq!(reopened.syntax[*key], "$accent");
+                let i = SyntaxOverrides::index_of(key).unwrap();
+                assert_eq!(
+                    SyntaxField::ALL[i].color(&v.palette, &v.syntax_overrides),
+                    v.palette.accent,
+                    "{key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_and_syntax_swatches_follow_the_active_variant_without_saving_defaults() {
+    let source = include_str!("../testdata/plinth.ash/theme.toml");
+    let mut draft = ThemeDraft::from_toml(source, false).unwrap();
+    let dark = draft.resolve().unwrap().0.dark.unwrap();
+    for key in ["tree_selected_bg", "tree_selected_text"] {
+        draft.chrome.remove(key);
+    }
+    draft.syntax.insert("builtin".into(), "$accent".into());
+    draft.syntax.remove("type");
+    let (theme, _) = draft.resolve().unwrap();
+    let light = theme.variant(false).unwrap();
+    let row = light
+        .workspace_colors(&theme.layout, &light.palette)
+        .row
+        .selected;
+    assert_eq!(
+        light.chrome_color("tree_selected_bg", &theme.layout),
+        Some(row.background)
+    );
+    assert_eq!(
+        light.chrome_color("tree_selected_text", &theme.layout),
+        Some(row.foreground)
+    );
+    assert_eq!(
+        SyntaxField::Type.color(&light.palette, &light.syntax_overrides),
+        light.palette.accent
+    );
+    let mut draft = ThemeDraft::from_toml(&draft.to_toml(), false).unwrap();
+    assert!(!draft.chrome.contains_key("tree_selected_bg"));
+    assert!(!draft.chrome.contains_key("tree_selected_text"));
+    assert!(!draft.syntax.contains_key("type"));
+    draft
+        .chrome
+        .insert("tree_selected_bg".into(), "#102030".into());
+    draft
+        .chrome
+        .insert("tree_selected_text".into(), "#ffffff".into());
+    let reopened = ThemeDraft::from_toml(&draft.to_toml(), false).unwrap();
+    let (theme, _) = reopened.resolve().unwrap();
+    let light = theme.variant(false).unwrap();
+    let row = light
+        .workspace_colors(&theme.layout, &light.palette)
+        .row
+        .selected;
+    assert_eq!(row.background, Rgba::hex(0x102030));
+    assert_eq!(row.foreground, Rgba::hex(0xffffff));
+    assert_eq!(theme.dark.as_ref().unwrap(), &dark);
+}
+
+#[test]
+fn editing_an_installed_theme_keeps_semantic_colors_linked() {
+    let source = format!(
+        "{MINIMAL}\n[chrome]\ntree_selected_bg = \"$accent\"\n[syntax]\ntype = {{ color = \"$accent\", bold = true }}"
+    );
+    let original = resolve_theme(parse_manifest(&source).unwrap()).unwrap();
+    let mut draft = ThemeDraft::from_theme(&original, false);
+    draft.accent = "#127046".into();
+    let (updated, _) = draft.resolve().unwrap();
+    let v = updated.variant(false).unwrap();
+    assert_eq!(v.tree_selected_bg, Some(v.palette.accent));
+    let style = v.syntax_overrides.style(SyntaxField::Type as usize);
+    assert_eq!(style.color, Some(v.palette.accent));
+    assert!(style.bold);
+}
+
+#[test]
+fn editing_a_palette_keeps_heading_inheritance() {
+    let mut paper = ThemeDraft::from_toml(MINIMAL, false).unwrap();
+    paper.accent = "#226644".into();
+    assert!(!paper.to_toml().contains("[elements."));
+
+    let source = format!(
+        "{MINIMAL}\n[elements.headings]\nletter_spacing = 0.0125\n\
+        [elements.h1]\nletter_spacing = -0.025\n[elements.h2]\nletter_spacing = 0"
+    );
+    let saved = ThemeDraft::from_toml(&source, false).unwrap().to_toml();
+    let fields: toml::Table = toml::from_str(&saved).unwrap();
+    let headings = fields["elements"].as_table().unwrap();
+    assert_eq!(headings.len(), 3);
+    assert_eq!(
+        headings["headings"]["letter_spacing"].as_float(),
+        Some(0.0125)
+    );
+    // H1 explicitly uses the built-in value. It must still beat a new shared value.
+    let changed = saved.replace("0.0125", "0.04");
+    let theme = resolve_theme(parse_manifest(&changed).unwrap()).unwrap();
+    let levels = theme.light.unwrap().style.headings;
+    assert_eq!(levels[0].letter_spacing, Some(-0.025));
+    assert_eq!(levels[1].letter_spacing, Some(0.0));
+    assert_eq!(levels[2].letter_spacing, Some(0.04));
+}
+
+#[test]
+fn layout_state_matches_the_v1_schema_and_round_trips_all_declarations() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/schemas/theme-v1.schema.json")).unwrap();
+    let fields = schema["properties"]["layout"]["properties"]
+        .as_object()
+        .unwrap();
+    let mut values = serde_json::to_value(ThemeLayout::default()).unwrap();
+    let layout = values.as_object_mut().unwrap();
+    assert_eq!(layout.len(), fields.len());
+    for (key, spec) in fields {
+        assert_eq!(layout.get(key), Some(&serde_json::Value::Null), "{key}");
+        *layout.get_mut(key).unwrap() = match spec["type"].as_str() {
+            Some("boolean") => serde_json::json!(false),
+            Some("array") => serde_json::json!([0, 32, 1, 2]),
+            Some("integer" | "number") => spec["minimum"].clone(),
+            _ if spec["enum"].is_array() => spec["enum"][0].clone(),
+            _ if key == "surface_border_style" => serde_json::json!("bevel_raised"),
+            _ => serde_json::json!({"x": -1, "y": 2, "color": "#22334488"}),
+        };
+    }
+    let mut draft = ThemeDraft::from_toml(MINIMAL, false).unwrap();
+    draft.layout = serde_json::from_value(values).unwrap();
+    let restored = ThemeDraft::from_toml(&draft.to_toml(), false).unwrap();
+    assert_eq!(draft.layout, restored.layout);
+}
+
+#[test]
+fn explicit_syntax_colors_are_audited_without_rejecting_old_overrides() {
+    for field in SyntaxField::ALL {
+        let key = SYNTAX_KEYS[field as usize];
+        let source = format!("{MINIMAL}\n[syntax]\n{key} = \"$card\"");
+        let result = validate(&resolve_theme(parse_manifest(&source).unwrap()).unwrap());
+        let pair = format!("syntax.{key}/editor_bg");
+        let messages = if field.is_base() {
+            &result.errors
+        } else {
+            &result.warnings
+        };
+        assert!(messages.iter().any(|s| s.contains(&pair)), "{key}");
+        assert_eq!(result.passed(), !field.is_base(), "{key}");
+    }
+    let source =
+        format!("{MINIMAL}\n[syntax]\ntype = \"$text\"\n[elements.code_block]\nbg = \"$text\"");
+    let d = validate(&resolve_theme(parse_manifest(&source).unwrap()).unwrap());
+    assert!(
+        d.warnings
+            .iter()
+            .any(|s| s.contains("syntax.type/code_block.bg"))
+    );
+    assert!(
+        !d.warnings
+            .iter()
+            .any(|s| s.contains("syntax.type/editor_bg"))
+    );
+}

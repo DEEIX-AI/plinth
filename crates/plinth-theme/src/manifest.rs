@@ -1,5 +1,9 @@
 //! 主题清单与颜色变量解析。
 
+#[cfg(test)]
+mod component_tests;
+mod components;
+
 use std::{collections::BTreeMap, fmt, ops::RangeInclusive};
 
 use serde::Deserialize;
@@ -44,11 +48,23 @@ pub(crate) enum RawSyntaxEntry {
     },
 }
 
+impl RawSyntaxEntry {
+    pub(crate) fn color(&self) -> Option<&str> {
+        match self {
+            Self::Color(value) => Some(value),
+            Self::Styled { color, .. } => color.as_deref(),
+        }
+    }
+}
+
 /// 已解码的 TOML 清单。
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub(crate) schema_version: u32,
+    shape: Option<crate::cascade::Radius<u8>>,
+    border: Option<crate::cascade::Border>,
+    components: Option<crate::cascade::Components>,
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) version: String,
@@ -69,8 +85,8 @@ pub struct Manifest {
     pub(crate) elements: BTreeMap<String, Table>,
     #[serde(default)]
     pub(crate) fonts: Vec<Font>,
-    #[serde(default, deserialize_with = "read_layout")]
-    pub(crate) layout: crate::ThemeLayout,
+    #[serde(default)]
+    layout: Table,
     default_colorway_name: Option<String>,
     default_colorway_name_zh: Option<String>,
     #[serde(default)]
@@ -79,19 +95,6 @@ pub struct Manifest {
     rhythms: Vec<RawRhythm>,
     #[serde(default)]
     option_groups: Vec<RawOptionGroup>,
-}
-
-// 旧版随机主题和色盘副本保存过这个开关。只在导入时丢弃，其他字段仍严格校验。
-fn read_layout<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> std::result::Result<crate::ThemeLayout, D::Error> {
-    let mut layout = Table::deserialize(input)?;
-    if layout.get("compact_search").is_some_and(Value::is_bool) {
-        layout.remove("compact_search");
-    }
-    Value::Table(layout)
-        .try_into()
-        .map_err(serde::de::Error::custom)
 }
 
 #[derive(Deserialize)]
@@ -218,6 +221,7 @@ pub(crate) struct RawPalette {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Typography {
+    ui: Option<crate::cascade::UiText>,
     pub(crate) ui_font: Option<Families>,
     pub(crate) ui_latin_font: Option<Families>,
     pub(crate) ui_cjk_font: Option<Families>,
@@ -438,6 +442,10 @@ pub(crate) fn resolve_typography_style(
 }
 
 pub(crate) fn resolve_typography_fonts(t: Typography) -> Result<ThemeFonts> {
+    // V2 主清单已提取界面文字。V1 主题及其覆盖层不能静默丢弃这个字段。
+    if t.ui.is_some() {
+        return Err(invalid("typography.ui", "requires a version 2 theme"));
+    }
     let merge_latin = |latin, generic, field_latin, field_generic| -> Result<Vec<String>> {
         let mut names = Families::names(latin, field_latin)?;
         names.extend(Families::names(generic, field_generic)?);
@@ -483,10 +491,9 @@ pub(crate) fn resolve_typography_fonts(t: Typography) -> Result<ThemeFonts> {
     })
 }
 
-pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
-    if m.schema_version != 1 {
-        return Err(invalid("schema_version", "expected 1"));
-    }
+pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
+    let (mut layout, declarations) = m.resolve_components()?;
+    let declarations = declarations.map(std::sync::Arc::new);
     if !valid_id(&m.id) {
         return Err(invalid("id", "expected a lowercase namespaced ID"));
     }
@@ -500,7 +507,10 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     semver::Version::parse(&m.version).map_err(|e| invalid("version", &e.to_string()))?;
     let preset = m.style_preset.map(crate::style_preset);
     let defaults = preset.map_or(TypesetStyle::BUILTIN, |p| p.style);
-    let style = resolve_typography_style(&m.typography, defaults)?;
+    let mut style = resolve_typography_style(&m.typography, defaults)?;
+    if let Some(styles) = &declarations {
+        styles.apply(&mut layout, &mut style);
+    }
     let fonts = resolve_typography_fonts(m.typography)?;
     if m.fonts.len() > MAX_FONT_ASSETS {
         return Err(invalid(
@@ -579,6 +589,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
                     preset,
                     style,
                     &m.elements,
+                    declarations.clone(),
                 )
                 .map_err(|e| invalid(field, &e.0))
             })
@@ -587,7 +598,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     if m.colorways.len() > 8 || m.rhythms.len() > 8 {
         return Err(invalid("options", "at most 8 choices per group"));
     }
-    validate_layout(&m.layout)?;
+    validate_layout(&layout)?;
     let mut options = crate::ThemeOptions::default();
     if let Some(name) = m.default_colorway_name {
         if m.colorways.is_empty() {
@@ -738,7 +749,7 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     }
     Ok((
         Theme {
-            layout: m.layout,
+            layout,
             meta: ThemeMeta {
                 id: m.id,
                 name: m.name,
@@ -1041,6 +1052,7 @@ impl RawPalette {
 /// 保留可编辑的语义引用，命名油墨在解析时转换为当前配色的色值。
 #[derive(Debug, PartialEq)]
 pub(crate) struct PaletteOverrides {
+    pub(crate) syntax_refs: BTreeMap<String, (String, Rgba)>,
     pub(crate) chrome: BTreeMap<String, String>,
     pub(crate) tinted_tab: Option<bool>,
     pub(crate) accent_fill: Option<String>,
@@ -1100,19 +1112,10 @@ pub(crate) fn apply_syntax_entries(
             bold,
             italic,
         };
-        if let Some(c) = resolved_color {
-            match key.as_str() {
-                "text" => palette.syntax_text = c,
-                "keyword" => palette.syntax_keyword = c,
-                "builtin" => palette.syntax_builtin = c,
-                "string" => palette.syntax_string = c,
-                "number" => palette.syntax_number = c,
-                "comment" => palette.syntax_comment = c,
-                "function" => palette.syntax_function = c,
-                "decorator" => palette.syntax_decorator = c,
-                "property" => palette.syntax_property = c,
-                _ => {}
-            }
+        if let Some(c) = resolved_color
+            && let Some(slot) = crate::SyntaxField::ALL[idx].base_mut(palette)
+        {
+            *slot = c;
         }
     }
     Ok(())
@@ -1124,8 +1127,9 @@ impl Variant {
         palette: &RawPalette,
         dark: bool,
         preset: Option<&crate::StylePreset>,
-        mut style: TypesetStyle,
+        style: TypesetStyle,
         shared: &BTreeMap<String, Table>,
+        declared_styles: Option<std::sync::Arc<crate::cascade::ResolvedStyles>>,
     ) -> Result<ThemeVariant> {
         let tokens = palette.resolve(dark)?;
         let (backdrop, backdrop_image) = palette
@@ -1162,137 +1166,87 @@ impl Variant {
             semantic(value, field, &tokens, border)
         };
         let mut overrides = PaletteOverrides {
+            syntax_refs: BTreeMap::new(),
             chrome: BTreeMap::new(),
             tinted_tab: palette.tinted_tab,
             accent_fill: palette.accent_fill.clone(),
             selection: palette.selection.clone(),
             card: palette.card.clone(),
         };
-        let mut palette = Palette::build(tokens);
-        let derived_border = palette.border;
-        let mut use_sidebar_bg = false;
-        let mut tree_selected_bg = None;
-        let mut tree_selected_text = None;
-        let mut card_border = None;
-        let mut bevel_light = None;
-        let mut bevel_dark = None;
-        let mut surface_pattern_color = None;
+        let mut variant = ThemeVariant {
+            declared_styles,
+            has_inks: !inks.is_empty(),
+            overrides: None,
+            use_sidebar_bg: self
+                .chrome
+                .as_ref()
+                .is_some_and(|c| c.contains_key("sidebar_bg")),
+            tree_selected_bg: None,
+            tree_selected_text: None,
+            card_border: None,
+            bevel_light: None,
+            bevel_dark: None,
+            surface_pattern_color: None,
+            backdrop,
+            backdrop_image,
+            palette: Palette::build(tokens),
+            syntax_overrides: SyntaxOverrides::default(),
+            colors: DocColors::default(),
+            style,
+        };
+        let derived_border = variant.palette.border;
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
-            let color = if value.starts_with("$ink.") {
-                crate::format_color(resolve(value, &field, derived_border)?)
+            let color = resolve(value, &field, derived_border)?;
+            if !variant.set_chrome(key, color) {
+                return Err(invalid(&field, "unknown field"));
+            }
+            let source = if value.starts_with("$ink.") {
+                crate::format_color(color)
             } else {
                 value.clone()
             };
-            overrides.chrome.insert(key.clone(), color);
-            let colors = &mut palette.interaction;
-            let override_slot = match key.as_str() {
-                "primary_hover" => Some(&mut colors.primary_hover),
-                "primary_pressed" => Some(&mut colors.primary_pressed),
-                "hover_text" => Some(&mut colors.hover_text),
-                "tab_hover" => Some(&mut colors.tab_hover),
-                "sidebar_hover" => Some(&mut colors.sidebar_hover),
-                _ => None,
-            };
-            if let Some(slot) = override_slot {
-                *slot = Some(resolve(value, &field, derived_border)?);
-                continue;
-            }
-            let target = match key.as_str() {
-                "top_bar_bg" => &mut palette.top_bar_bg,
-                "sidebar_bg" => {
-                    use_sidebar_bg = true;
-                    &mut palette.sidebar_bg
-                }
-                "editor_bg" => &mut palette.editor_bg,
-                "status_bar_bg" => &mut palette.status_bar_bg,
-                "tab_fill" => &mut palette.tab_fill,
-                "tab_divider" => &mut palette.tab_divider,
-                "group_bg" => &mut palette.group_bg,
-                "group_border" => &mut palette.group_border,
-                "separator" => &mut palette.separator,
-                "control_bg" => &mut palette.control_bg,
-                "control_border" => &mut palette.control_border,
-                "border" => &mut palette.border,
-                "popup_border" => &mut palette.popup_border,
-                "shadow" => &mut palette.shadow,
-                "scrim" => &mut palette.scrim,
-                "hover" => &mut palette.hover,
-                "text_on_accent" => &mut palette.text_on_accent,
-                "selected" => &mut palette.selected,
-                "tree_selected_bg" => {
-                    tree_selected_bg = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "tree_selected_text" => {
-                    tree_selected_text = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "card_border" => {
-                    card_border = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "bevel_light" => {
-                    bevel_light = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "bevel_dark" => {
-                    bevel_dark = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "surface_pattern_color" => {
-                    surface_pattern_color = Some(resolve(value, &field, derived_border)?);
-                    continue;
-                }
-                "selected_inactive" => &mut palette.selected_inactive,
-                "selected_unfocused" => &mut palette.selected_unfocused,
-                "switch_off" => &mut palette.switch_off,
-                "switch_knob" => &mut palette.switch_knob,
-                "folder" => &mut palette.folder,
-                "current_line" => &mut palette.current_line,
-                "indent_guide" => &mut palette.indent_guide,
-                "indent_guide_active" => &mut palette.indent_guide_active,
-                "match_brace" => &mut palette.match_brace,
-                "search_match" => &mut palette.search_match,
-                "search_current" => &mut palette.search_current,
-                "caret" => &mut palette.caret,
-                "scrollbar" => &mut palette.scrollbar,
-                "scrollbar_active" => &mut palette.scrollbar_active,
-                _ => return Err(invalid(&field, "unknown field")),
-            };
-            *target = resolve(value, &field, derived_border)?;
+            overrides.chrome.insert(key.clone(), source);
         }
-        let mut syntax_overrides = SyntaxOverrides::default();
+        let palette = &mut variant.palette;
         if let Some(syntax) = &self.syntax {
-            apply_syntax_entries(syntax, &mut palette, &mut syntax_overrides, resolve)?;
+            apply_syntax_entries(syntax, palette, &mut variant.syntax_overrides, resolve)?;
+            for (key, entry) in syntax {
+                if let Some(token) = entry.color()
+                    && token.starts_with('$')
+                    && !token.starts_with("$ink.")
+                    && let Some(index) = SyntaxOverrides::index_of(key)
+                    && let Some(color) = variant.syntax_overrides.entries[index].color
+                {
+                    overrides
+                        .syntax_refs
+                        .insert(key.clone(), (token.to_owned(), color));
+                }
+            }
         }
+        variant.overrides = Some(std::sync::Arc::new(overrides));
         if let Some(ansi) = &self.ansi {
             palette.ansi = list(ansi, "ansi")?;
         }
-        let mut colors = DocColors::default();
         if let Some(preset) = preset {
-            apply_preset_colors(preset, &palette, &mut colors);
+            apply_preset_colors(preset, palette, &mut variant.colors);
         }
         let parse = |value: &str, field: &str| resolve(value, field, palette.border);
-        apply_elements(shared, false, &mut style, &mut colors, parse)?;
-        apply_elements(&self.elements, true, &mut style, &mut colors, parse)?;
-        Ok(ThemeVariant {
-            has_inks: !inks.is_empty(),
-            overrides: Some(std::sync::Arc::new(overrides)),
-            use_sidebar_bg,
-            tree_selected_bg,
-            tree_selected_text,
-            card_border,
-            bevel_light,
-            bevel_dark,
-            surface_pattern_color,
-            backdrop,
-            backdrop_image,
-            palette,
-            syntax_overrides,
-            colors,
-            style,
-        })
+        apply_elements(
+            shared,
+            false,
+            &mut variant.style,
+            &mut variant.colors,
+            parse,
+        )?;
+        apply_elements(
+            &self.elements,
+            true,
+            &mut variant.style,
+            &mut variant.colors,
+            parse,
+        )?;
+        Ok(variant)
     }
 }
 

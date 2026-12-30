@@ -87,7 +87,7 @@ impl App {
     /// 行高、可见行数和行号栏宽度随之变化；滚动位置限制回有效范围，并滚动到光标可见。终端的
     /// 行列数在下一次排版后随之变化。
     pub(in crate::app) fn apply_font_sizes(&mut self) {
-        self.fonts = ViewFonts::of(&self.config);
+        self.fonts = ViewFonts::for_variant(&self.config, self.theme_variant());
         self.measure_fonts();
 
         self.clamp_scroll();
@@ -557,6 +557,11 @@ impl App {
             || self.palette.base != effective
             || self.theme.active.as_ref() != chosen.as_ref()
         {
+            let sizes = ViewFonts::for_variant(&self.config, variant);
+            if self.fonts.ui != sizes.ui {
+                self.fonts = sizes;
+                self.measure_fonts();
+            }
             self.palette = Palette::resolve(effective, variant, &chosen.layout);
             self.theme.active = chosen;
             self.theme.rev = self.theme.rev.wrapping_add(1);
@@ -672,13 +677,14 @@ impl App {
     /// 切到 `theme`：换成对应的主题，终端跟着换配色，并重新摆放标题栏按钮。
     pub(in crate::app) fn set_theme(&mut self, theme: Theme) {
         let previous = std::sync::Arc::clone(&self.theme.active);
+        let previous_ui = self.fonts.ui;
         self.select_theme(theme == Theme::Dark);
         if previous.fonts != self.theme.active.fonts
             && let Err(error) = self.apply_fonts()
         {
             self.flash(error);
         }
-        if previous.layout != self.theme.active.layout {
+        if previous.layout != self.theme.active.layout || previous_ui != self.fonts.ui {
             self.relayout();
         }
         self.terminal_theme_changed();

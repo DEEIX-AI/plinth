@@ -455,19 +455,6 @@ const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "全局细边框 · border",
         "通用窗口描边、表格/分割线默认引用色 `$border`",
     ),
-    (
-        "卡片边框色 · card_border",
-        "写作主卡片与侧栏卡片外框的显式描边色",
-    ),
-    (
-        "斜角高光色 · bevel_light",
-        "3D 凸起/凹陷边框的左上高光边颜色",
-    ),
-    ("斜角暗边色 · bevel_dark", "3D 凸起/凹陷边框的右下暗边颜色"),
-    (
-        "纸面底纹色 · surface_pattern_color",
-        "编辑纸面点阵、网格、扫描线或纸纹的基础色",
-    ),
     ("弹窗边框 · popup_border", "右键菜单与弹出面板外圈细描边"),
     (
         "弹窗投影色 · shadow",
@@ -498,6 +485,10 @@ const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "开关按钮处于关闭状态时的胶囊底色",
     ),
     ("开关圆形滑钮 · switch_knob", "开关胶囊内部滑动小圆点颜色"),
+    (
+        "强调色上的文字 · text_on_accent",
+        "主按钮的文字和图标，显示时自动校正对比度",
+    ),
     ("文件夹图标色 · folder", "文件树中目录文件夹图标的颜色"),
     (
         "当前行高亮 · current_line",
@@ -536,8 +527,25 @@ const CHROME_META_ZH: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "鼠标移上或正在拖动滚动条滑块时的颜色",
     ),
     (
-        "强调色上的文字 · text_on_accent",
-        "主按钮的文字和图标，显示时自动校正对比度",
+        "卡片边框色 · card_border",
+        "写作主卡片与侧栏卡片外框的显式描边色",
+    ),
+    (
+        "斜角高光色 · bevel_light",
+        "3D 凸起/凹陷边框的左上高光边颜色",
+    ),
+    ("斜角暗边色 · bevel_dark", "3D 凸起/凹陷边框的右下暗边颜色"),
+    (
+        "纸面底纹色 · surface_pattern_color",
+        "编辑纸面点阵、网格、扫描线或纸纹的基础色",
+    ),
+    (
+        "当前文件底色 · tree_selected_bg",
+        "文件树中当前文档所在行的背景",
+    ),
+    (
+        "当前文件文字 · tree_selected_text",
+        "文件树中当前文档的名称，显示时自动校正对比度",
     ),
     (
         "主按钮悬停 · primary_hover",
@@ -605,22 +613,6 @@ const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "Shared hairline stroke referenced by `$border`",
     ),
     (
-        "Card Border · card_border",
-        "Explicit outline color for editor and sidebar cards",
-    ),
-    (
-        "Bevel Highlight · bevel_light",
-        "Top-left highlight edge for 3D bevel borders",
-    ),
-    (
-        "Bevel Shadow · bevel_dark",
-        "Bottom-right shadow edge for 3D bevel borders",
-    ),
-    (
-        "Surface Pattern · surface_pattern_color",
-        "Tint color for paper dots, grid, grain, or scanlines",
-    ),
-    (
         "Popup Border · popup_border",
         "Border around menus and floating popovers",
     ),
@@ -655,6 +647,10 @@ const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
     (
         "Switch Knob · switch_knob",
         "Circular thumb color inside toggle switches",
+    ),
+    (
+        "Text on accent · text_on_accent",
+        "Primary button text and icons, automatically adjusted for contrast",
     ),
     (
         "Folder Icon · folder",
@@ -694,8 +690,28 @@ const CHROME_META_EN: [(&str, &str); plinth_theme::CHROME_KEYS.len()] = [
         "Hovered or dragged scrollbar thumb color",
     ),
     (
-        "Text on accent · text_on_accent",
-        "Primary button text and icons, automatically adjusted for contrast",
+        "Card Border · card_border",
+        "Explicit outline color for editor and sidebar cards",
+    ),
+    (
+        "Bevel Highlight · bevel_light",
+        "Top-left highlight edge for 3D bevel borders",
+    ),
+    (
+        "Bevel Shadow · bevel_dark",
+        "Bottom-right shadow edge for 3D bevel borders",
+    ),
+    (
+        "Surface Pattern · surface_pattern_color",
+        "Tint color for paper dots, grid, grain, or scanlines",
+    ),
+    (
+        "Current file fill · tree_selected_bg",
+        "Background of the current file in the tree",
+    ),
+    (
+        "Current file text · tree_selected_text",
+        "File name with automatic contrast correction",
     ),
     (
         "Primary hover · primary_hover",
@@ -728,7 +744,7 @@ fn chrome_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
 }
 
 fn syntax_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
-    let zh_table: [(&str, &str); 9] = [
+    let zh_table: [(&str, &str); plinth_theme::SYNTAX_KEYS.len()] = [
         (
             "代码默认文本 · text",
             "普通标识符、运算符与变量名基础前景色",
@@ -737,8 +753,10 @@ fn syntax_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
             "关键字 · keyword",
             "`fn` / `let` / `if` / `return` / `async` 等语言关键字",
         ),
-        ("内置与类型 · builtin", "标准库类型、内建函数与基础原语名"),
+        ("内置符号 · builtin", "标准库类型、内建函数与基础原语名"),
+        ("类型 · type", "类型名称，默认继承内置符号色"),
         ("字符串 · string", "单双引号字符串、模板字符与正则表达式"),
+        ("转义序列 · escape", "字符串转义符与字符实体"),
         (
             "数值与常量 · number",
             "数字字面量、`true`/`false` 与布尔/枚举常量",
@@ -753,8 +771,18 @@ fn syntax_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
             "属性与字段 · property",
             "结构体字段、JSON/TOML 键名与对象成员",
         ),
+        ("变量 · variable", "变量名与占位符"),
+        ("标签 · tag", "标记语言中的标签名"),
+        ("标签属性 · attribute", "标记语言中的属性名"),
+        ("标题 · heading", "源码标题与配置文件节名"),
+        ("强调 · emphasis", "源码中的强调文字"),
+        ("加粗 · strong", "源码中的加粗文字"),
+        ("链接 · link", "源码中的链接文字"),
+        ("新增 · inserted", "差异文件新增行与信息日志"),
+        ("删除 · deleted", "差异文件删除行与错误日志"),
+        ("警告 · warning", "日志中的警告"),
     ];
-    let en_table: [(&str, &str); 9] = [
+    let en_table: [(&str, &str); plinth_theme::SYNTAX_KEYS.len()] = [
         (
             "Plain Code · text",
             "Default identifiers, operators, and variables",
@@ -764,10 +792,12 @@ fn syntax_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
             "Language keywords like fn, let, if, return",
         ),
         (
-            "Builtin & Type · builtin",
+            "Builtin · builtin",
             "Built-in types, primitives, and core symbols",
         ),
-        ("String · string", "Quoted literals, escapes, and templates"),
+        ("Type · type", "Type names, defaults to builtin"),
+        ("String · string", "Quoted literals and templates"),
+        ("Escape · escape", "String escapes and character entities"),
         (
             "Number · number",
             "Numeric literals and boolean/nil constants",
@@ -785,6 +815,16 @@ fn syntax_meta(i: usize, zh: bool) -> (&'static str, &'static str) {
             "Property · property",
             "Struct fields, object keys, and TOML/JSON keys",
         ),
+        ("Variable · variable", "Variables and placeholders"),
+        ("Tag · tag", "Markup tag names"),
+        ("Attribute · attribute", "Markup attribute names"),
+        ("Heading · heading", "Source headings and section names"),
+        ("Emphasis · emphasis", "Emphasized source text"),
+        ("Strong · strong", "Strong source text"),
+        ("Link · link", "Source link text"),
+        ("Added · inserted", "Inserted lines and info logs"),
+        ("Removed · deleted", "Deleted lines and error logs"),
+        ("Warning · warning", "Log warnings"),
     ];
     let table = if zh { &zh_table } else { &en_table };
     table

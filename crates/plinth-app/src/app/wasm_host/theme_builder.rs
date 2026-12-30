@@ -6,11 +6,9 @@ use std::sync::Arc;
 use plinth_editor::{PreviewKind, PreviewMode};
 use plinth_i18n::LocaleChoice;
 use plinth_theme::{
-    ALERT_KEYS, BorderStyle, BoxShadow, CHROME_KEYS, CardShadow, ChromeDensity, CodeStyle,
-    FontCandidate, HeadingAlign, HeadingRule, LinkUnderline, ListBullet, OutlineMinimap,
-    QuoteStyle, Rgba, SYNTAX_KEYS, SurfacePattern, TableStyle, Theme, ThemeDimension, ThemeDraft,
-    ThemeLocks, ThemeRecipe, ThemeTabStyle, WikilinkStyle, WindowControlsStyle, WindowFrame,
-    builtin_themes, format_color, generator, parse_color_literal,
+    ALERT_KEYS, CHROME_KEYS, CodeStyle, FontCandidate, HeadingAlign, HeadingRule, LinkUnderline,
+    ListBullet, QuoteStyle, Rgba, SYNTAX_KEYS, TableStyle, Theme, ThemeDimension, ThemeDraft,
+    ThemeLocks, ThemeRecipe, WikilinkStyle, builtin_themes, format_color, generator,
 };
 use serde_json::{Map, Value, json};
 use winit::window::Theme as WinitTheme;
@@ -91,6 +89,34 @@ fn parse_shuffle_options(locks_json: &str) -> Result<(ThemeLocks, Option<ThemeDi
 }
 
 impl WebApp {
+    /// 与桌面工作室共享的颜色控件目录。浏览器初始化时读取一次。
+    pub fn theme_color_fields_json() -> String {
+        use crate::app::settings::theme_studio::{ThemeStudioField, meta::field_meta};
+        use plinth_theme::ChromeGroup;
+
+        let mut fields = Vec::new();
+        let mut add = |group: &str, key: &str, field| {
+            let label = |zh| {
+                let (title, _) = field_meta(field, zh);
+                title.split_once(" · ").map_or(title, |(label, _)| label)
+            };
+            fields.push(json!({"group": group, "key": key, "en": label(false), "zh": label(true)}));
+        };
+        for (group, name) in [
+            (ChromeGroup::Frame, "frame"),
+            (ChromeGroup::Controls, "controls"),
+            (ChromeGroup::Editor, "editor"),
+        ] {
+            for i in group.indices() {
+                add(name, CHROME_KEYS[i], ThemeStudioField::Chrome(i));
+            }
+        }
+        for (i, key) in SYNTAX_KEYS.iter().enumerate() {
+            add("syntax", key, ThemeStudioField::Syntax(i));
+        }
+        Value::Array(fields).to_string()
+    }
+
     /// 返回全部内置主题的元信息 JSON 数组。
     pub fn builtin_themes_json() -> String {
         let list: Vec<Value> = builtin_themes()
@@ -445,6 +471,8 @@ impl WebApp {
                 &[
                     "chrome.sidebar_bg",
                     "chrome.folder",
+                    "chrome.tree_selected_bg",
+                    "chrome.tree_selected_text",
                     "chrome.selected",
                     "chrome.hover",
                     "palette.text",
@@ -725,45 +753,23 @@ fn apply_patch_object(draft: &mut ThemeDraft, obj: &Map<String, Value>) -> Resul
     if let Some(palette) = obj.get("palette").and_then(Value::as_object) {
         apply_palette_patch(draft, palette);
     }
-    if let Some(chrome) = obj.get("chrome").and_then(Value::as_object) {
-        for (key, value) in chrome {
-            if !CHROME_KEYS.contains(&key.as_str()) {
-                continue;
-            }
-            match value {
-                Value::Null => {
-                    draft.chrome.remove(key);
+    for (section, keys, colors) in [
+        ("chrome", &CHROME_KEYS[..], &mut draft.chrome),
+        ("syntax", &SYNTAX_KEYS[..], &mut draft.syntax),
+    ] {
+        if let Some(changes) = obj.get(section).and_then(Value::as_object) {
+            for (key, value) in changes {
+                if !keys.contains(&key.as_str()) {
+                    return Err(format!("unknown field {section}.{key}"));
                 }
-                Value::String(s) => {
-                    let trimmed = s.trim();
-                    if trimmed.is_empty() {
-                        draft.chrome.remove(key);
-                    } else {
-                        draft.chrome.insert(key.clone(), trimmed.to_owned());
-                    }
+                if !value.is_null() && !value.is_string() {
+                    return Err(format!("expected color or null for {section}.{key}"));
                 }
-                _ => {}
-            }
-        }
-    }
-    if let Some(syntax) = obj.get("syntax").and_then(Value::as_object) {
-        for (key, value) in syntax {
-            if !SYNTAX_KEYS.contains(&key.as_str()) {
-                continue;
-            }
-            match value {
-                Value::Null => {
-                    draft.syntax.remove(key);
+                if let Some(color) = opt_string(value) {
+                    colors.insert(key.clone(), color);
+                } else {
+                    colors.remove(key);
                 }
-                Value::String(s) => {
-                    let trimmed = s.trim();
-                    if trimmed.is_empty() {
-                        draft.syntax.remove(key);
-                    } else {
-                        draft.syntax.insert(key.clone(), trimmed.to_owned());
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -780,8 +786,8 @@ fn apply_patch_object(draft: &mut ThemeDraft, obj: &Map<String, Value>) -> Resul
     if let Some(typography) = obj.get("typography").and_then(Value::as_object) {
         apply_typography_patch(draft, typography);
     }
-    if let Some(layout) = obj.get("layout").and_then(Value::as_object) {
-        apply_layout_patch(draft, layout);
+    if let Some(layout) = obj.get("layout") {
+        apply_layout_patch(draft, layout)?;
     }
     if let Some(elements) = obj.get("elements").and_then(Value::as_object) {
         apply_elements_patch(draft, elements);
@@ -804,14 +810,6 @@ fn opt_f32(value: &Value) -> Option<Option<f32>> {
     match value {
         Value::Null => Some(None),
         Value::Number(n) => n.as_f64().map(|v| Some(v as f32)),
-        _ => None,
-    }
-}
-
-fn opt_u8(value: &Value) -> Option<Option<u8>> {
-    match value {
-        Value::Null => Some(None),
-        Value::Number(n) => n.as_u64().and_then(|v| u8::try_from(v).ok()).map(Some),
         _ => None,
     }
 }
@@ -1030,179 +1028,39 @@ fn apply_typography_patch(draft: &mut ThemeDraft, typo: &Map<String, Value>) {
     }
 }
 
-fn apply_layout_patch(draft: &mut ThemeDraft, layout: &Map<String, Value>) {
-    let l = &mut draft.layout;
-    if let Some(v) = layout.get("surface_inset").and_then(opt_u8) {
-        l.surface_inset = v;
-    }
-    if let Some(v) = layout.get("surface_radius").and_then(opt_u8) {
-        l.surface_radius = v;
-    }
-    if let Some(v) = layout.get("surface_gap").and_then(opt_u8) {
-        l.surface_gap = v;
-    }
-    if let Some(v) = layout.get("sidebar_inset").and_then(opt_u8) {
-        l.sidebar_inset = v;
-    }
-    if let Some(v) = layout.get("sidebar_radius").and_then(opt_u8) {
-        l.sidebar_radius = v;
-    }
-    if let Some(v) = layout.get("tree_radius").and_then(opt_u8) {
-        l.tree_radius = v;
-    }
-    if let Some(v) = layout.get("page_padding").and_then(opt_u8) {
-        l.page_padding = v;
-    }
-    if let Some(v) = layout.get("control_radius").and_then(opt_u8) {
-        l.control_radius = v;
-    }
-    if let Some(v) = layout.get("tab_radius").and_then(opt_u8) {
-        l.tab_radius = v;
-    }
-    if let Some(v) = layout.get("popup_radius").and_then(opt_u8) {
-        l.popup_radius = v;
-    }
-    if let Some(v) = layout.get("tabs_inside") {
-        l.tabs_inside = match v {
-            Value::Null => None,
-            Value::Bool(b) => Some(*b),
-            _ => l.tabs_inside,
-        };
-    }
-    if let Some(v) = layout.get("density") {
-        l.density = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "compact" => Some(ChromeDensity::Compact),
-                "comfortable" => Some(ChromeDensity::Comfortable),
-                "spacious" => Some(ChromeDensity::Spacious),
-                _ => l.density,
-            },
-            _ => l.density,
-        };
-    }
-    if let Some(v) = layout.get("card_shadow") {
-        l.card_shadow = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "none" => Some(CardShadow::None),
-                "subtle" => Some(CardShadow::Subtle),
-                "elevated" => Some(CardShadow::Elevated),
-                "hard" => Some(CardShadow::Custom(BoxShadow {
-                    x: 4.0,
-                    y: 4.0,
-                    blur: 0.0,
-                    color: None,
-                })),
-                _ => l.card_shadow,
-            },
-            Value::Object(map) => {
-                let x = map.get("x").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                let y = map.get("y").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                let blur = map.get("blur").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                let color = map
-                    .get("color")
-                    .and_then(Value::as_str)
-                    .and_then(parse_color_literal);
-                Some(CardShadow::Custom(BoxShadow { x, y, blur, color }))
+// Patch the declarations, never resolved geometry. Null restores inheritance,
+// while a zero width or false switch is an explicit override.
+fn apply_layout_patch(draft: &mut ThemeDraft, patch: &Value) -> Result<(), String> {
+    let patch = patch.as_object().ok_or("layout: expected an object")?;
+    let mut layout = json!(draft.layout);
+    for (key, value) in patch {
+        let slot = layout
+            .get_mut(key)
+            .ok_or_else(|| format!("layout.{key}: unknown field"))?;
+        if matches!(key.as_str(), "card_shadow" | "sidebar_shadow") {
+            // The original Builder offered a hard shadow shortcut.
+            if value == "hard" {
+                *slot = json!({"x": 4, "y": 4});
+                continue;
             }
-            _ => l.card_shadow,
-        };
+            if let Some(shadow) = value.as_object()
+                && let Some(extra) = shadow
+                    .keys()
+                    .find(|k| !matches!(k.as_str(), "x" | "y" | "blur" | "color"))
+            {
+                return Err(format!("layout.{key}.{extra}: unknown field"));
+            }
+        }
+        slot.clone_from(value);
     }
-    if let Some(v) = layout.get("card_border_width").and_then(opt_f32) {
-        l.card_border_width = v;
-    }
-    if let Some(v) = layout.get("window_frame") {
-        l.window_frame = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "islands" => Some(WindowFrame::Islands),
-                "docked" => Some(WindowFrame::Docked),
-                "classic" => Some(WindowFrame::Classic),
-                _ => l.window_frame,
-            },
-            _ => l.window_frame,
-        };
-    }
-    if let Some(v) = layout.get("surface_border_style") {
-        l.surface_border_style = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "solid" => Some(BorderStyle::Solid),
-                "double" => Some(BorderStyle::Double),
-                "dashed" => Some(BorderStyle::Dashed),
-                "bevel_raised" => Some(BorderStyle::BevelRaised),
-                "bevel_sunken" => Some(BorderStyle::BevelSunken),
-                _ => l.surface_border_style,
-            },
-            _ => l.surface_border_style,
-        };
-    }
-    if let Some(v) = layout.get("window_controls") {
-        l.window_controls = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "macos" => Some(WindowControlsStyle::Macos),
-                "monochrome" => Some(WindowControlsStyle::Monochrome),
-                "classic" => Some(WindowControlsStyle::Classic),
-                "hidden" => Some(WindowControlsStyle::Hidden),
-                _ => l.window_controls,
-            },
-            _ => l.window_controls,
-        };
-    }
-    if let Some(v) = layout.get("surface_pattern") {
-        l.surface_pattern = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "none" => Some(SurfacePattern::None),
-                "dots" => Some(SurfacePattern::Dots),
-                "grid" => Some(SurfacePattern::Grid),
-                "ruled" => Some(SurfacePattern::Ruled),
-                "grain" => Some(SurfacePattern::Grain),
-                "scanlines" => Some(SurfacePattern::Scanlines),
-                _ => l.surface_pattern,
-            },
-            _ => l.surface_pattern,
-        };
-    }
-    if let Some(v) = layout.get("surface_pattern_opacity").and_then(opt_f32) {
-        l.surface_pattern_opacity = v;
-    }
-    if let Some(v) = layout.get("surface_pattern_scale").and_then(opt_f32) {
-        l.surface_pattern_scale = v;
-    }
-    if let Some(v) = layout.get("scrollbar_radius").and_then(opt_u8) {
-        l.scrollbar_radius = v;
-    }
-    if let Some(v) = layout.get("scrollbar_width").and_then(opt_u8) {
-        l.scrollbar_width = v;
-    }
-    if let Some(v) = layout.get("outline_minimap") {
-        l.outline_minimap = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "auto" => Some(OutlineMinimap::Auto),
-                "hidden" => Some(OutlineMinimap::Hidden),
-                _ => l.outline_minimap,
-            },
-            _ => l.outline_minimap,
-        };
-    }
-    if let Some(v) = layout.get("tab_style") {
-        l.tab_style = match v {
-            Value::Null => None,
-            Value::String(s) => match s.as_str() {
-                "joined" => Some(ThemeTabStyle::Joined),
-                "pill" => Some(ThemeTabStyle::Pill),
-                _ => l.tab_style,
-            },
-            _ => l.tab_style,
-        };
-    }
+    draft.layout = serde_json::from_value(layout).map_err(|e| format!("layout: {e}"))?;
+    Ok(())
 }
 
 fn apply_heading_draft_patch(h: &mut plinth_theme::HeadingDraft, obj: &Map<String, Value>) {
+    if let Some(v) = obj.get("letter_spacing").and_then(opt_f32) {
+        h.letter_spacing = v;
+    }
     if let Some(v) = obj.get("scale").and_then(opt_f32) {
         h.scale = v;
     }
@@ -1234,6 +1092,9 @@ fn apply_elements_patch(draft: &mut ThemeDraft, elements: &Map<String, Value>) {
     if let Some(v) = elements.get("headings_color") {
         draft.headings_color = opt_string(v);
     }
+    if let Some(v) = elements.get("headings_letter_spacing").and_then(opt_f32) {
+        draft.headings_letter_spacing = v;
+    }
     if let Some(v) = elements.get("headings_weight").and_then(opt_u16) {
         draft.headings_weight = v;
     }
@@ -1248,11 +1109,13 @@ fn apply_elements_patch(draft: &mut ThemeDraft, elements: &Map<String, Value>) {
             _ => draft.headings_align,
         };
     }
-    if let Some(h1) = elements.get("h1").and_then(Value::as_object) {
-        apply_heading_draft_patch(&mut draft.headings[0], h1);
-    }
-    if let Some(h2) = elements.get("h2").and_then(Value::as_object) {
-        apply_heading_draft_patch(&mut draft.headings[1], h2);
+    for (i, heading) in draft.headings.iter_mut().enumerate() {
+        if let Some(changes) = elements
+            .get(&format!("h{}", i + 1))
+            .and_then(Value::as_object)
+        {
+            apply_heading_draft_patch(heading, changes);
+        }
     }
     if let Some(bq) = elements.get("blockquote").and_then(Value::as_object) {
         if let Some(v) = bq.get("style") {
@@ -1450,91 +1313,36 @@ fn inspect_result(
     .to_string()
 }
 
-fn serialize_resolved_palette(variant: &plinth_theme::ThemeVariant) -> Map<String, Value> {
+fn serialize_resolved_palette(
+    variant: &plinth_theme::ThemeVariant,
+    layout: &plinth_theme::ThemeLayout,
+) -> Map<String, Value> {
     let p = &variant.palette;
     let mut resolved_palette = Map::new();
     for (k, v) in [
         ("frame_bg", p.frame_bg),
-        ("top_bar_bg", p.top_bar_bg),
-        ("sidebar_bg", p.sidebar_bg),
-        ("editor_bg", p.editor_bg),
-        ("status_bar_bg", p.status_bar_bg),
         ("popup_bg", p.popup_bg),
-        ("tab_fill", p.tab_fill),
-        ("tab_divider", p.tab_divider),
-        ("group_bg", p.group_bg),
-        ("group_border", p.group_border),
-        ("separator", p.separator),
-        ("control_bg", p.control_bg),
-        ("control_border", p.control_border),
-        ("border", p.border),
-        ("card_border", variant.card_border.unwrap_or(p.border)),
-        (
-            "bevel_light",
-            variant
-                .bevel_light
-                .unwrap_or_else(|| Rgba::hex(0xffffff).alpha(if p.dark { 0.22 } else { 0.85 })),
-        ),
-        (
-            "bevel_dark",
-            variant
-                .bevel_dark
-                .unwrap_or_else(|| Rgba::hex(0x000000).alpha(if p.dark { 0.55 } else { 0.35 })),
-        ),
-        (
-            "surface_pattern_color",
-            variant.surface_pattern_color.unwrap_or(p.text),
-        ),
-        ("popup_border", p.popup_border),
-        ("shadow", p.shadow),
-        ("scrim", p.scrim),
         ("text", p.text),
         ("text_muted", p.text_muted),
         ("text_dim", p.text_dim),
-        ("text_on_accent", p.text_on_accent),
         ("accent", p.accent),
         ("accent_fill", p.accent_fill),
         ("error", p.error),
         ("warning", p.warning),
-        ("hover", p.hover),
-        ("selected", p.selected),
-        ("selected_inactive", p.selected_inactive),
-        ("selected_unfocused", p.selected_unfocused),
-        ("switch_off", p.switch_off),
-        ("switch_knob", p.switch_knob),
-        ("folder", p.folder),
         ("gutter_text", p.gutter_text),
         ("gutter_text_current", p.gutter_text_current),
-        ("current_line", p.current_line),
         ("selection", p.selection),
-        ("caret", p.caret),
-        ("indent_guide", p.indent_guide),
-        ("indent_guide_active", p.indent_guide_active),
-        ("search_match", p.search_match),
-        ("search_current", p.search_current),
-        ("match_brace", p.match_brace),
-        ("scrollbar", p.scrollbar),
-        ("scrollbar_active", p.scrollbar_active),
         ("git_modified", p.diff_modified.mark),
         ("git_added", p.git_added),
         ("git_deleted", p.git_deleted),
         ("git_conflict", p.git_conflict),
-        (
-            "primary_hover",
-            p.interaction.primary_hover.unwrap_or(p.accent_fill),
-        ),
-        (
-            "primary_pressed",
-            p.interaction.primary_pressed.unwrap_or(p.accent_fill),
-        ),
-        ("hover_text", p.interaction.hover_text.unwrap_or(p.text)),
-        ("tab_hover", p.interaction.tab_hover.unwrap_or(p.hover)),
-        (
-            "sidebar_hover",
-            p.interaction.sidebar_hover.unwrap_or(p.hover),
-        ),
     ] {
         resolved_palette.insert(k.to_owned(), Value::String(format_color(v)));
+    }
+    for key in CHROME_KEYS {
+        if let Some(color) = variant.chrome_color(key, layout) {
+            resolved_palette.insert(key.to_owned(), Value::String(format_color(color)));
+        }
     }
     resolved_palette
 }
@@ -1587,6 +1395,7 @@ fn serialize_elements(draft: &ThemeDraft) -> Value {
             HeadingRule::LeftBar => "left_bar",
         });
         json!({
+            "letter_spacing": h.letter_spacing,
             "scale": h.scale,
             "weight": h.weight,
             "rule": rule,
@@ -1594,12 +1403,11 @@ fn serialize_elements(draft: &ThemeDraft) -> Value {
             "rule_color": h.rule_color,
         })
     };
-    json!({
+    let mut elements = json!({
         "headings_color": draft.headings_color,
+        "headings_letter_spacing": draft.headings_letter_spacing,
         "headings_weight": draft.headings_weight,
         "headings_align": heading_align_str,
-        "h1": heading_json(&draft.headings[0]),
-        "h2": heading_json(&draft.headings[1]),
         "blockquote": {
             "style": quote_style_str,
             "color": draft.blockquote.color,
@@ -1654,81 +1462,11 @@ fn serialize_elements(draft: &ThemeDraft) -> Value {
             "bg": draft.mark.bg,
             "color": draft.mark.color,
         },
-    })
-}
-
-fn serialize_layout(draft: &ThemeDraft) -> Value {
-    let density_str = draft.layout.density.map(|d| match d {
-        ChromeDensity::Compact => "compact",
-        ChromeDensity::Comfortable => "comfortable",
-        ChromeDensity::Spacious => "spacious",
     });
-    let shadow_str = draft.layout.card_shadow.map(|s| match s {
-        CardShadow::None => "none",
-        CardShadow::Subtle => "subtle",
-        CardShadow::Elevated => "elevated",
-        CardShadow::Custom(_) => "custom",
-    });
-    let window_frame_str = draft.layout.window_frame.map(|f| match f {
-        WindowFrame::Islands => "islands",
-        WindowFrame::Docked => "docked",
-        WindowFrame::Classic => "classic",
-    });
-    let border_style_str = draft.layout.surface_border_style.map(|b| match b {
-        BorderStyle::Solid => "solid",
-        BorderStyle::Double => "double",
-        BorderStyle::Dashed => "dashed",
-        BorderStyle::BevelRaised => "bevel_raised",
-        BorderStyle::BevelSunken => "bevel_sunken",
-    });
-    let window_controls_str = draft.layout.window_controls.map(|w| match w {
-        WindowControlsStyle::Macos => "macos",
-        WindowControlsStyle::Monochrome => "monochrome",
-        WindowControlsStyle::Classic => "classic",
-        WindowControlsStyle::Hidden => "hidden",
-    });
-    let surface_pattern_str = draft.layout.surface_pattern.map(|p| match p {
-        SurfacePattern::None => "none",
-        SurfacePattern::Dots => "dots",
-        SurfacePattern::Grid => "grid",
-        SurfacePattern::Ruled => "ruled",
-        SurfacePattern::Grain => "grain",
-        SurfacePattern::Scanlines => "scanlines",
-    });
-    let outline_minimap_str = draft.layout.outline_minimap.map(|o| match o {
-        OutlineMinimap::Auto => "auto",
-        OutlineMinimap::Hidden => "hidden",
-    });
-    let tab_style_str = draft.layout.tab_style.map(|t| match t {
-        ThemeTabStyle::Joined => "joined",
-        ThemeTabStyle::Pill => "pill",
-    });
-    json!({
-        "surface_inset": draft.layout.surface_inset,
-        "surface_radius": draft.layout.surface_radius,
-        "surface_gap": draft.layout.surface_gap,
-        "sidebar_inset": draft.layout.sidebar_inset,
-        "sidebar_radius": draft.layout.sidebar_radius,
-        "tree_radius": draft.layout.tree_radius,
-        "page_padding": draft.layout.page_padding,
-        "control_radius": draft.layout.control_radius,
-        "tab_radius": draft.layout.tab_radius,
-        "popup_radius": draft.layout.popup_radius,
-        "tabs_inside": draft.layout.tabs_inside,
-        "density": density_str,
-        "card_shadow": shadow_str,
-        "card_border_width": draft.layout.card_border_width,
-        "window_frame": window_frame_str,
-        "surface_border_style": border_style_str,
-        "window_controls": window_controls_str,
-        "surface_pattern": surface_pattern_str,
-        "surface_pattern_opacity": draft.layout.surface_pattern_opacity,
-        "surface_pattern_scale": draft.layout.surface_pattern_scale,
-        "scrollbar_radius": draft.layout.scrollbar_radius,
-        "scrollbar_width": draft.layout.scrollbar_width,
-        "outline_minimap": outline_minimap_str,
-        "tab_style": tab_style_str,
-    })
+    for (i, heading) in draft.headings.iter().enumerate() {
+        elements[format!("h{}", i + 1)] = heading_json(heading);
+    }
+    elements
 }
 
 fn serialize_builder_state(
@@ -1746,19 +1484,18 @@ fn serialize_builder_state(
     let c = &variant.colors;
     let hex_opt = |v: Option<Rgba>, fallback: Rgba| format_color(v.unwrap_or(fallback));
 
-    let resolved_palette = serialize_resolved_palette(variant);
+    let resolved_palette = serialize_resolved_palette(variant, &theme.layout);
 
-    let resolved_syntax = json!({
-        "text": format_color(p.syntax_text),
-        "keyword": format_color(p.syntax_keyword),
-        "builtin": format_color(p.syntax_builtin),
-        "string": format_color(p.syntax_string),
-        "number": format_color(p.syntax_number),
-        "comment": format_color(p.syntax_comment),
-        "function": format_color(p.syntax_function),
-        "decorator": format_color(p.syntax_decorator),
-        "property": format_color(p.syntax_property),
-    });
+    let resolved_syntax: Map<String, Value> = SYNTAX_KEYS
+        .into_iter()
+        .zip(plinth_theme::SyntaxField::ALL)
+        .map(|(key, field)| {
+            (
+                key.to_owned(),
+                Value::String(format_color(field.color(p, &variant.syntax_overrides))),
+            )
+        })
+        .collect();
 
     let resolved_ansi: Vec<Value> = p
         .ansi
@@ -1891,7 +1628,7 @@ fn serialize_builder_state(
             "paragraph_gap": draft.paragraph_gap,
             "content_width": draft.content_width,
         },
-        "layout": serialize_layout(draft),
+        "layout": draft.layout,
         "resolved": {
             "palette": resolved_palette,
             "syntax": resolved_syntax,

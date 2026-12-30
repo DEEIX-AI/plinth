@@ -434,32 +434,33 @@ impl Palette {
 
     /// 返回语法标记 `kind` 对应的颜色和粗斜体样式。
     pub fn token_style(&self, kind: TokenKind) -> (Color, plinth_render::Faux) {
-        let (index, fallback) = match kind {
-            TokenKind::Text => (0, self.syntax_text),
-            TokenKind::Keyword => (1, self.syntax_keyword),
-            TokenKind::Builtin => (2, self.syntax_builtin),
-            TokenKind::Type => (3, self.syntax_builtin),
-            TokenKind::String => (4, self.syntax_string),
-            TokenKind::Escape => (5, self.syntax_number),
-            TokenKind::Number => (6, self.syntax_number),
-            TokenKind::Comment => (7, self.syntax_comment),
-            TokenKind::Function => (8, self.syntax_function),
-            TokenKind::Decorator => (9, self.syntax_decorator),
-            TokenKind::Property => (10, self.syntax_property),
-            TokenKind::Variable => (11, self.syntax_property),
-            TokenKind::Tag => (12, self.syntax_keyword),
-            TokenKind::Attribute => (13, self.syntax_property),
-            TokenKind::Heading => (14, self.syntax_decorator),
-            TokenKind::Emphasis => (15, self.syntax_builtin),
-            TokenKind::Strong => (16, self.syntax_keyword),
-            TokenKind::Link => (17, self.syntax_function),
-            TokenKind::Inserted => (18, self.syntax_string),
-            TokenKind::Deleted => (19, self.error),
-            TokenKind::Warning => (20, self.warning),
+        use plinth_theme::SyntaxField;
+        let field = match kind {
+            TokenKind::Text => SyntaxField::Text,
+            TokenKind::Keyword => SyntaxField::Keyword,
+            TokenKind::Builtin => SyntaxField::Builtin,
+            TokenKind::Type => SyntaxField::Type,
+            TokenKind::String => SyntaxField::String,
+            TokenKind::Escape => SyntaxField::Escape,
+            TokenKind::Number => SyntaxField::Number,
+            TokenKind::Comment => SyntaxField::Comment,
+            TokenKind::Function => SyntaxField::Function,
+            TokenKind::Decorator => SyntaxField::Decorator,
+            TokenKind::Property => SyntaxField::Property,
+            TokenKind::Variable => SyntaxField::Variable,
+            TokenKind::Tag => SyntaxField::Tag,
+            TokenKind::Attribute => SyntaxField::Attribute,
+            TokenKind::Heading => SyntaxField::Heading,
+            TokenKind::Emphasis => SyntaxField::Emphasis,
+            TokenKind::Strong => SyntaxField::Strong,
+            TokenKind::Link => SyntaxField::Link,
+            TokenKind::Inserted => SyntaxField::Inserted,
+            TokenKind::Deleted => SyntaxField::Deleted,
+            TokenKind::Warning => SyntaxField::Warning,
         };
-        let ov = self.syntax_overrides.style(index);
+        let ov = self.syntax_overrides.entries[field as usize];
         (
-            ov.color.unwrap_or(fallback),
+            field.color(&self.base, &self.syntax_overrides),
             plinth_render::Faux {
                 bold: ov.bold,
                 italic: ov.italic,
@@ -541,8 +542,28 @@ impl ViewFonts {
     /// 终端字号与编辑区字号互不影响：终端未设置时用编辑区的默认字号 [`CODE_FONT`]，不随编辑区
     /// 字号变化。
     pub fn of(config: &plinth_config::Config) -> ViewFonts {
-        let code = config.editor_size.unwrap_or(CODE_FONT);
-        ViewFonts::new(code, UI_FONT, config.terminal_size.unwrap_or(CODE_FONT))
+        Self::with_ui_default(config, UI_FONT)
+    }
+
+    /// 主题提供界面默认字号。用户设置优先，窗口缩放另行处理。
+    pub(crate) fn for_variant(
+        config: &plinth_config::Config,
+        variant: &plinth_theme::ThemeVariant,
+    ) -> Self {
+        let size = variant
+            .declared_styles
+            .as_ref()
+            .and_then(|s| s.ui_size)
+            .map_or(UI_FONT, |size| f32::from(size.value));
+        Self::with_ui_default(config, size)
+    }
+
+    fn with_ui_default(config: &plinth_config::Config, ui: f32) -> Self {
+        Self::new(
+            config.editor_size.unwrap_or(CODE_FONT),
+            config.ui_size.unwrap_or(ui),
+            config.terminal_size.unwrap_or(CODE_FONT),
+        )
     }
 }
 

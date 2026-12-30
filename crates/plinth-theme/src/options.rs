@@ -220,7 +220,7 @@ pub struct BackdropImage {
 }
 
 /// 工作区表面布局（逻辑像素）。不声明的参数保留宿主布局。
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeLayout {
     /// 编辑卡片四周留白。
@@ -453,7 +453,8 @@ impl Theme {
         !self.options.is_empty()
             || self.layout != crate::ThemeLayout::default()
             || self.light.iter().chain(&self.dark).any(|v| {
-                v.backdrop.is_some()
+                v.declared_styles.is_some()
+                    || v.backdrop.is_some()
                     || v.backdrop_image.is_some()
                     || v.tree_selected_bg.is_some()
                     || v.tree_selected_text.is_some()

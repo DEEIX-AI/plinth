@@ -295,6 +295,7 @@ pub(crate) fn build_style_overlay(raw: RawStyleOverlay) -> Result<StyleOverlay, 
         (&PLINTH_NIGHT, &overlay.dark, "dark"),
     ] {
         let mut dry = ThemeVariant {
+            declared_styles: None,
             has_inks: false,
             overrides: None,
             backdrop: None,

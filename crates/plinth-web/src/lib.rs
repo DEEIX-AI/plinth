@@ -88,6 +88,13 @@ pub fn builtin_themes_json() -> String {
     WebApp::builtin_themes_json()
 }
 
+/// 返回当前引擎支持的主题颜色控件目录。
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub fn theme_color_fields_json() -> String {
+    WebApp::theme_color_fields_json()
+}
+
 /// 面向浏览器的 Plinth 离屏应用句柄。
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
