@@ -81,7 +81,7 @@ pub fn render_rich_html_with_options(
     let mut alignments: Vec<Alignment> = Vec::new();
     let mut col = 0usize;
 
-    for (event, _) in crate::markdown::body_events_with(body, options) {
+    for event in crate::markdown::linked_body_events(body, options) {
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {

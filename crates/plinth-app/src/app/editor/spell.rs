@@ -283,7 +283,7 @@ impl App {
         if !selection.is_empty() || !matches!(boundary, " " | "." | "," | "!" | "?" | ";" | ":") {
             return None;
         }
-        if leaf.is_some_and(|l| !l.prose && !l.table) {
+        if leaf.is_some_and(|l| !l.kind.uses_text_position()) {
             return None;
         }
         let caret_char = selection.head.min(rope.len_chars());

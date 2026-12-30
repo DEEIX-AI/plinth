@@ -43,7 +43,7 @@ impl Continuations {
             {
                 continue;
             }
-            let Some(leaf) = leaf_at_or_before(md, first - 1).filter(|l| l.prose) else {
+            let Some(leaf) = leaf_at_or_before(md, first - 1).filter(|l| l.kind.is_prose()) else {
                 continue;
             };
             let Some(block) = ranges

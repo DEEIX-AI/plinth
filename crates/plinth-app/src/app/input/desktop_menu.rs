@@ -47,7 +47,7 @@ impl App {
                 | MarkdownTableDelete => {
                     self.focus == Focus::Editor
                         && self.markdown_live()
-                        && self.live_leaf().is_some_and(|l| l.table)
+                        && self.live_leaf().is_some_and(|l| l.kind.is_table())
                 }
                 MarkdownOpenLink | MarkdownCopyLinkAddress => {
                     self.focus == Focus::Editor
@@ -236,7 +236,11 @@ impl App {
                 _ => {}
             }
         }
-        self.run_action(action);
+        let observation = self.trace_menu_edit(action);
+        if self.run_action(action) {
+            self.discard_displaced_composition();
+            self.trace_result(observation);
+        }
     }
 
     /// 打开或收起非 macOS 桌面端左上角主菜单（`☰` / 单按 `Alt`）。

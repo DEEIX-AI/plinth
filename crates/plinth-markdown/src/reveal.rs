@@ -312,7 +312,12 @@ fn touches(range: &Range<usize>, caret: Option<usize>) -> bool {
 }
 
 /// An existing quote prefix is editable from its first marker through the start of its text.
-fn quote_at(text: &str, caret: usize, leading_quote: bool) -> Option<(&str, usize)> {
+fn quote_at<'a>(
+    lines: &Lines,
+    text: &'a str,
+    caret: usize,
+    leading_quote: bool,
+) -> Option<(&'a str, usize)> {
     let line = text.get(..caret)?.rfind('\n').map_or(0, |end| end + 1);
     if line == 0 && !leading_quote {
         return None;
@@ -326,7 +331,9 @@ fn quote_at(text: &str, caret: usize, leading_quote: bool) -> Option<(&str, usiz
     let end = prefix
         .find(|c| !matches!(c, '>' | ' ' | '\t'))
         .unwrap_or(prefix.len());
-    (caret <= start + end).then_some((&prefix[..end], start))
+    // 只补回实际被去掉的标记，正文映射已包含的空格不再画一遍。
+    let removed = lines.to_text(lines.to_plain(start)).saturating_sub(start);
+    (caret <= start + end && removed > 0).then(|| (&prefix[..end.min(removed)], start))
 }
 
 /// 去掉续行开头引用 `>` 和缩进后的原文，复用 [`super::syntax::StrippedLines`] 的偏移映射。
@@ -352,16 +359,8 @@ impl Lines {
         Block::Paragraph(verbatim(plain, insert, |at| Some(self.to_text(at))))
     }
 
-    /// Preserve quote-container context when `Lines::strip` exposes a non-quoted Setext underline.
-    ///
-    /// Returns `Some(None)` if `text` is genuinely a `Heading` inside the quote,
-    /// `Some(Some(inline))` if `text` is a single `Paragraph` inside the quote,
-    /// or `None` if stripping `>` merged across a block break (e.g. `> foo\n---`).
-    fn inspect_quoted_setext(
-        &self,
-        text: &str,
-        parse_options: super::ParseOptions,
-    ) -> Option<Option<Inline>> {
+    /// 从原文剥出正好一个引用内容块。跨越了多个块时无法合并成一段。
+    fn quoted_block(text: &str, parse_options: super::ParseOptions) -> Option<Block> {
         let mut parsed = parse_with_options(text, parse_options);
         if parsed.blocks.len() != 1 {
             return None;
@@ -374,24 +373,35 @@ impl Lines {
             }
             cur = inner.pop()?;
         }
-        match cur {
-            Block::Heading(1 | 2, _) => Some(None),
-            Block::Paragraph(mut inline) => {
-                let base = block_start + inline.source;
-                let mut remapped = SourceMap::default();
-                for (at, raw_src, len) in inline.map.iter_spans() {
-                    let plain_src = self.to_plain(base + raw_src);
-                    remapped.push(at, plain_src, len);
-                }
-                inline.map = remapped;
-                inline.source = 0;
-                Some(Some(inline))
-            }
-            _ => None,
+        if let Block::Paragraph(inline) = &mut cur {
+            inline.source += block_start;
         }
+        Some(cur)
     }
 
-    /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记（`hide_syntax` 为真时仅保留富文本与位置映射）。
+    /// 把完整段落的原文坐标转到去掉引用前缀的文字中。
+    fn quoted_paragraph(text: &str, inline: &mut Inline) -> Option<Self> {
+        let base = inline.source;
+        // 例如 `>  甲\n=`。完整段落保留第二个空格，直接套用去掉
+        // 所有行首空白的映射会把“甲”的末尾推到下一个字符里。
+        let mut mapped = vec![false; text.len()];
+        for (_, offset, len) in inline.map.iter_spans() {
+            let start = base + offset;
+            mapped.get_mut(start..start + len)?.fill(true);
+        }
+        let lines = Self(super::syntax::StrippedLines::strip_preserving(
+            text, true, &mapped,
+        ));
+        let mut remapped = SourceMap::default();
+        for (at, raw_src, len) in inline.map.iter_spans() {
+            let plain_src = lines.to_plain(base + raw_src);
+            remapped.push(at, plain_src, len);
+        }
+        inline.map = remapped;
+        inline.source = 0;
+        Some(lines)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "legacy signature with many parameters; group semantically or convert to a method later"
@@ -444,6 +454,41 @@ impl Lines {
         if parsed.blocks.is_empty() {
             return vec![self.verbatim_block(insert)];
         }
+        // 去掉容器后看似标题的两行，需要用原来的引用边界核对。
+        // 光标移到短下划线上时，编辑解析可能已经暂时把它拆成两段。
+        if leading_quote
+            && !plain.trim_start_matches([' ', '\t']).starts_with('#')
+            && (matches!(&parsed.blocks[..], [Block::Heading(1 | 2, _)])
+                || (parsed.has_transient_blocks
+                    && matches!(
+                        &parse_with_options(plain, parse_options).blocks[..],
+                        [Block::Heading(1 | 2, _)]
+                    )))
+        {
+            match Self::quoted_block(text, parse_options) {
+                Some(Block::Heading(1 | 2, _)) => {}
+                Some(Block::Paragraph(mut para)) => {
+                    let Some(lines) = Self::quoted_paragraph(text, &mut para) else {
+                        return vec![self.verbatim_block(insert)];
+                    };
+                    return vec![Block::Paragraph(lines.reveal_slice(
+                        text,
+                        0..lines.plain.len(),
+                        0,
+                        0,
+                        &para,
+                        caret,
+                        insert,
+                        leading_quote,
+                        None,
+                        parse_options,
+                        hide_syntax,
+                        reveal_quote,
+                    ))];
+                }
+                _ => return vec![self.verbatim_block(insert)],
+            }
+        }
         if parsed.blocks.len() == 1 {
             return match parsed.blocks.as_slice() {
                 [Block::Paragraph(inline)] => {
@@ -464,31 +509,6 @@ impl Lines {
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
-                    if leading_quote
-                        && matches!(level, 1 | 2)
-                        && !plain.trim_start_matches([' ', '\t']).starts_with('#')
-                    {
-                        match self.inspect_quoted_setext(text, parse_options) {
-                            Some(Some(para)) => {
-                                return vec![Block::Paragraph(self.reveal_slice(
-                                    text,
-                                    0..plain.len(),
-                                    0,
-                                    0,
-                                    &para,
-                                    caret,
-                                    insert,
-                                    leading_quote,
-                                    None,
-                                    parse_options,
-                                    hide_syntax,
-                                    reveal_quote,
-                                ))];
-                            }
-                            None => return vec![self.verbatim_block(insert)],
-                            Some(None) => {}
-                        }
-                    }
                     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
                     let skip_prefix = super::enter::atx_heading_prefix_len(plain).unwrap_or(0);
                     let mut revealed = self.reveal_slice(
@@ -736,7 +756,7 @@ impl Lines {
         let mut out = Out {
             insert,
             quote: (!hide_syntax && reveal_quote)
-                .then(|| caret.and_then(|at| quote_at(text, at, leading_quote)))
+                .then(|| caret.and_then(|at| quote_at(self, text, at, leading_quote)))
                 .flatten(),
             ..Out::default()
         };

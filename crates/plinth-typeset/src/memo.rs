@@ -155,6 +155,8 @@ pub struct Piece {
     pub(super) items: Vec<Item>,
     text: String,
     chars: usize,
+    /// 组字标记和字形一起缓存。只在这段实际加入排版时才影响整块。
+    preedit: bool,
     /// 这段的高度（逻辑像素）。
     pub(crate) height: f32,
     /// 第一行的基线（逻辑像素，从这段的顶部算起）；没有文字时为 `None`。
@@ -201,13 +203,15 @@ impl Cx<'_, '_> {
     /// 单独排一段：`f` 往空的项表、空的块文字里排，坐标从 0 起。
     pub(crate) fn isolated(&mut self, f: impl FnOnce(&mut Self, &mut Vec<Item>) -> Flow) -> Piece {
         let text = std::mem::take(&mut self.text);
-        let chars = std::mem::replace(&mut self.chars, 0);
+        let chars = std::mem::take(&mut self.chars);
+        let preedit = std::mem::take(&mut self.preedit);
         let mut items = Vec::new();
         let flow = f(self, &mut items);
         Piece {
             items,
             text: std::mem::replace(&mut self.text, text),
             chars: std::mem::replace(&mut self.chars, chars),
+            preedit: std::mem::replace(&mut self.preedit, preedit),
             height: flow.height,
             first_baseline: flow.first_baseline,
             first_marker_baseline: flow.first_marker_baseline,
@@ -241,6 +245,7 @@ impl Cx<'_, '_> {
         }));
         self.text.push_str(&piece.text);
         self.chars += piece.chars;
+        self.preedit |= piece.preedit;
     }
 
     /// 排一段行内文字：左上角在 `(x, y)`（逻辑像素），最宽 `width`（逻辑像素）。

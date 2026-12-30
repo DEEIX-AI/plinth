@@ -1,0 +1,280 @@
+{
+  "commonmark": {
+    "differences": {
+      "cm12/html": ["latex","be0141be6b6ef66206f1007d6e2ab0e5539012b5e8184dc5dbecefd35a8555f3"],
+      "cm12/strict": ["text-quote","bc66430a907344079e3d4a8d20bb8fef95ff88c1438205af0db0eb5df6fd893b"],
+      "cm14/html,strict": ["text-quote","4025b2bb8efca28c52cd7ff7c7c7f1fff4e42f8f64b4eb12944a42286b6535f4"],
+      "cm27/html,strict": ["text-quote","e645e985f264846f86987023cbed552ab84e64522e06da83ba3c11877e92c53a"],
+      "cm41/html,strict": ["text-quote","4f1fe9bd9b715d74125aaa494e35bf86937464aaeeb3d87804faf583438ba45f"],
+      "cm91/html,strict": ["text-quote","ad2b038b71033f14ed88030165e2f21db63e18708bafd9c9cc9392d840e7999f"],
+      "cm175/html,strict": ["intertag-ws","b0e75ad1080502a1460fa4edbce23004654c07ec240c83a290412626bfa7c027"],
+      "cm209/html,strict": ["text-quote","3a8cf19b1c6d87bd87ff7916c9a0ca8342c8e8363967466676a2adf23ab4a07d"],
+      "cm210/html,strict": ["text-quote","ae29d2d3fa51395374e2edbb505d99bd3a79f9cd158ca057a18f4dffefdecfa1"],
+      "cm211/html,strict": ["text-quote","1866eff648b7ae25bc0cdf31ed6e590b61fcd0d65a4f7abbdfc6cb1cf19a8789"],
+      "cm343/html,strict": ["text-quote","e958edc98a3837d9c9697263c266270582b76abf0a8ff1a46828be68eadac99f"],
+      "cm352/html,strict": ["text-quote","c8238ab32c2adfc0443278d19d1eaf20c4558fa28a80ca34422f1c17f6f76ef2"],
+      "cm359/html,strict": ["text-quote","ee5d13282b0df919f45589121e1787a7d781012223d83529a42dbd9ad99c2ace"],
+      "cm363/html,strict": ["text-quote","ddada6d8d9fc8747fbe0681542f796f3decba57731de54c679e2d1f29178619f"],
+      "cm380/html,strict": ["text-quote","aea98c0cb3390463f8e144082ef7fe0ddace10cc16c3b45cd32678bec5cf4de9"],
+      "cm385/html,strict": ["text-quote","ff49715dd17b376bb9b6b2e1fd3aeb38c2c786b9ba5b4a1d74da3e2aeac34355"],
+      "cm395/html,strict": ["text-quote","9dd0cb40f986bdf28a5801f00fb3091ec5bc19b16cfa2410878e50bec9e5b7ac"],
+      "cm508/html,strict": ["text-quote","97880bb6fff175490bbaae682da918b524b4d67028e057c6b67de47571cc65cc"],
+      "cm548/html": ["wiki","2f6e833931ff554f42f8b062b3a32bc29cd2b2e85d4dd78aa6e49bf4fc5f23b3"],
+      "cm559/html": ["wiki","61bbfb27547eebdfb054fb902f1cc3607908003ce6594a5a209d400d67ebd462"],
+      "cm590/html": ["wiki","1ae3e3e23930fce19b7bcd152a2369bb7f55ab3daaf80b1f6f2a97f31805aa79"],
+      "cm590/strict": ["text-quote","0992ebf370e2f26aaccaf3164e84841a64c2d23b5d2bed2a831692d4e6dad815"],
+      "cm611/html": ["auto-enabled","87279f29ef905c810c4f4378fb44c293dc0d08bc32fdf9343576744a0b596019"],
+      "cm612/html": ["auto-enabled","7263134ddc976e03ab88dcd7e0b05437e47154b351ea153bab11ee01f8c02bfb"],
+      "cm619/html,strict": ["text-quote","df1ef97adaba9cb157be0bceb89b6973617b3cc6f721888f3a664fe95c8c953a"],
+      "cm620/html,strict": ["text-quote","042d7af3cafc4442491b9cb7815d3445709512be1ac1de3538f6fa3c5be6eff3"],
+      "cm624/html,strict": ["text-quote","ac8e9827865cb5899ce1b7b88961dcea4b7243378dfe523739a61252f2de2b2b"],
+      "cm632/html,strict": ["text-quote","ec9c90622387b09589a9814e3f1472e0aaca3cec3b6548a0ec5af68ceb83b826"]
+    },
+    "refusals": {
+      "document,editing/==R": [
+        "cm91","cm218","cm227","cm546","cm547","cm548","cm551","cm552","cm590"
+      ],
+      "document,editing/=RR": [
+        "cm96","cm98"
+      ],
+      "document,editing/R==": [
+        "cm4","cm5","cm108","cm109","cm212","cm254","cm258","cm264","cm270","cm271","cm273","cm274",
+        "cm286","cm287","cm288","cm290"
+      ],
+      "document,editing/R=R": [
+        "cm19","cm24","cm34","cm119","cm120","cm122","cm123","cm124","cm125","cm129","cm130","cm131",
+        "cm132","cm133","cm135","cm136","cm142","cm143","cm144","cm146","cm147"
+      ],
+      "document,editing/RR=": [
+        "cm84","cm128","cm149","cm155","cm174","cm197","cm199","cm201","cm211","cm213","cm253"
+      ],
+      "document,editing/RRR": [
+        "cm1","cm2","cm3","cm8","cm12","cm14","cm17","cm18","cm20","cm21","cm23","cm31",
+        "cm33","cm36","cm48","cm69","cm85","cm100","cm107","cm110","cm111","cm112","cm114","cm115",
+        "cm116","cm117","cm118","cm126","cm127","cm134","cm137","cm138","cm139","cm140","cm141","cm145",
+        "cm148","cm150","cm151","cm152","cm153","cm154","cm156","cm157","cm158","cm159","cm160","cm161",
+        "cm162","cm163","cm164","cm165","cm166","cm167","cm168","cm169","cm170","cm171","cm172","cm173",
+        "cm175","cm176","cm177","cm178","cm179","cm180","cm181","cm182","cm183","cm184","cm185","cm186",
+        "cm187","cm188","cm189","cm190","cm191","cm192","cm193","cm194","cm195","cm196","cm198","cm200",
+        "cm202","cm203","cm204","cm205","cm206","cm207","cm208","cm209","cm210","cm214","cm215","cm216",
+        "cm217","cm225","cm231","cm236","cm237","cm257","cm263","cm272","cm278","cm289","cm308",
+        "cm309","cm313","cm317","cm318","cm321","cm324","cm334","cm343","cm344","cm345","cm346","cm347",
+        "cm475","cm476","cm477","cm480","cm481","cm484","cm486","cm487","cm489","cm491","cm492","cm493",
+        "cm494","cm499","cm515","cm524","cm526","cm527","cm528","cm529","cm530","cm531","cm532","cm533",
+        "cm534","cm535","cm536","cm537","cm538","cm539","cm540","cm541","cm542","cm543","cm544","cm545",
+        "cm549","cm550","cm553","cm554","cm555","cm556","cm557","cm558","cm559","cm560","cm561","cm562",
+        "cm563","cm564","cm565","cm566","cm567","cm568","cm569","cm570","cm571","cm573","cm576","cm577",
+        "cm580","cm582","cm583","cm584","cm585","cm586","cm587","cm588","cm589","cm591","cm592","cm593",
+        "cm594","cm595","cm596","cm597","cm598","cm599","cm600","cm601","cm602","cm603","cm604","cm605",
+        "cm606","cm607","cm608","cm609","cm610","cm613","cm614","cm615","cm616","cm617","cm618","cm619",
+        "cm620","cm621","cm622","cm623","cm624","cm625","cm626","cm627","cm628","cm629","cm630","cm631",
+        "cm632","cm642","cm643"
+      ]
+    }
+  },
+  "gfm": {
+    "differences": {
+      "gfm61/html,strict": ["text-quote","ad2b038b71033f14ed88030165e2f21db63e18708bafd9c9cc9392d840e7999f"],
+      "gfm144/html,strict": ["intertag-ws","b0e75ad1080502a1460fa4edbce23004654c07ec240c83a290412626bfa7c027"],
+      "gfm178/html,strict": ["text-quote","3a8cf19b1c6d87bd87ff7916c9a0ca8342c8e8363967466676a2adf23ab4a07d"],
+      "gfm179/html,strict": ["text-quote","ae29d2d3fa51395374e2edbb505d99bd3a79f9cd158ca057a18f4dffefdecfa1"],
+      "gfm180/html,strict": ["text-quote","1866eff648b7ae25bc0cdf31ed6e590b61fcd0d65a4f7abbdfc6cb1cf19a8789"],
+      "gfm198/html,strict": ["intertag-ws","e7d20fb4937917a1ae437654a96c71dc5fe7959f100b0fd0ea131780e052d814"],
+      "gfm199/html,strict": ["table-align","7defb8088e7c9d98585d9e37cd7750053ec93c93e09b67b55776012c5a274059"],
+      "gfm200/html,strict": ["intertag-ws","0b099c9dbfabf521b7157ea4b4d85783dc0c2eb300ba3b881890b9b2316055a5"],
+      "gfm201/html,strict": ["intertag-ws","e2175c6f6cdfc286b06817377f2636d0beadaddfef40a317b1dd45c104ba513a"],
+      "gfm202/html,strict": ["intertag-ws","639c409fe77da2a82fbd2656eba7e259d06120df3cec2d083763b4a90770ee83"],
+      "gfm204/html,strict": ["intertag-ws","3b1ab7a9406230b27ccd8f6d18cb6304fef7111b2bcf274b3bf7560804ba8c8e"],
+      "gfm205/html,strict": ["empty-tbody","5b25a03d06a487c2f0b58c667ca6be19655ee5db979f06a57839023f64a5ad74"],
+      "gfm279/html,strict": ["task-spacing","93c5fee37d1316abc2a4ba1d1d6401cd053f95dc0864c052fe1546affa875985"],
+      "gfm280/html,strict": ["task-spacing","1b08e3ca7cc50a2a1189acc69449385bedd0dee9476cfe7229f89d47dde6248f"],
+      "gfm308/html": ["latex","be0141be6b6ef66206f1007d6e2ab0e5539012b5e8184dc5dbecefd35a8555f3"],
+      "gfm308/strict": ["text-quote","bc66430a907344079e3d4a8d20bb8fef95ff88c1438205af0db0eb5df6fd893b"],
+      "gfm310/html,strict": ["text-quote","4025b2bb8efca28c52cd7ff7c7c7f1fff4e42f8f64b4eb12944a42286b6535f4"],
+      "gfm323/html,strict": ["text-quote","e645e985f264846f86987023cbed552ab84e64522e06da83ba3c11877e92c53a"],
+      "gfm337/html,strict": ["text-quote","4f1fe9bd9b715d74125aaa494e35bf86937464aaeeb3d87804faf583438ba45f"],
+      "gfm353/html,strict": ["text-quote","e958edc98a3837d9c9697263c266270582b76abf0a8ff1a46828be68eadac99f"],
+      "gfm362/html,strict": ["text-quote","c8238ab32c2adfc0443278d19d1eaf20c4558fa28a80ca34422f1c17f6f76ef2"],
+      "gfm368/html,strict": ["text-quote","ee5d13282b0df919f45589121e1787a7d781012223d83529a42dbd9ad99c2ace"],
+      "gfm372/html,strict": ["text-quote","ddada6d8d9fc8747fbe0681542f796f3decba57731de54c679e2d1f29178619f"],
+      "gfm389/html,strict": ["text-quote","aea98c0cb3390463f8e144082ef7fe0ddace10cc16c3b45cd32678bec5cf4de9"],
+      "gfm394/html,strict": ["text-quote","ff49715dd17b376bb9b6b2e1fd3aeb38c2c786b9ba5b4a1d74da3e2aeac34355"],
+      "gfm404/html,strict": ["text-quote","9dd0cb40f986bdf28a5801f00fb3091ec5bc19b16cfa2410878e50bec9e5b7ac"],
+      "gfm491/html": ["subscript","66d456116287c10c943fb0de84cbcd078b2161d6d36af3189c0c3713acc3b4e9"],
+      "gfm517/html,strict": ["text-quote","97880bb6fff175490bbaae682da918b524b4d67028e057c6b67de47571cc65cc"],
+      "gfm557/html": ["wiki","2f6e833931ff554f42f8b062b3a32bc29cd2b2e85d4dd78aa6e49bf4fc5f23b3"],
+      "gfm568/html": ["wiki","61bbfb27547eebdfb054fb902f1cc3607908003ce6594a5a209d400d67ebd462"],
+      "gfm599/html": ["wiki","1ae3e3e23930fce19b7bcd152a2369bb7f55ab3daaf80b1f6f2a97f31805aa79"],
+      "gfm599/strict": ["text-quote","0992ebf370e2f26aaccaf3164e84841a64c2d23b5d2bed2a831692d4e6dad815"],
+      "gfm620/html": ["auto-enabled","0aa2df3c2a505474f7a11a2a95b0125814bf785fa9df0db1bc807cad88178533"],
+      "gfm621/html": ["auto-enabled","7263134ddc976e03ab88dcd7e0b05437e47154b351ea153bab11ee01f8c02bfb"],
+      "gfm622/strict": ["auto-export","2e40a24f062425ce38f1e9502bf7bcfbebbef9ea6cf2538e4002d62d506cdc27"],
+      "gfm623/strict": ["auto-export","7e8102b5fcacc1c74b9367cf0092449d71410e1811a9431339a6ee7241743070"],
+      "gfm624/strict": ["auto-export","6612b00c3d180a3171e76901e9e4fb6fb093145a8631f33b3054b29614657fca"],
+      "gfm625/strict": ["auto-export","272faa86180d7c4e2a91b96c7dbf9c1de8146a3b77e54cdb9e56658c0104702b"],
+      "gfm626/strict": ["auto-export","0a8be377f2f52592e1f30f9ad44c7edbcc8f1f49a51c3be7ea0e3fb0a6c3c7fa"],
+      "gfm627/strict": ["auto-suffix","6cbc6a8aecd5cafc998177738f5ed48701a09fbf9df7713168c87c6b67148748"],
+      "gfm628/strict": ["auto-export","ced87477485d27ecbf3ab7f3afdb3cf9a742fe9bf75d3e2f8c7ea935960bc498"],
+      "gfm629/strict": ["auto-export","4c2a7d3339114ad9b188f207b0b33956820c2b5f66b74ad4f7340cdcf269cf1f"],
+      "gfm630/strict": ["auto-email","2a7abbeee1dea32deb1e0b6164639a0f7e7e56b84c32ebb368398ca9baaa6fb9"],
+      "gfm631/strict": ["auto-email","eb75c6ec3a3e68a0077578f88233865b569484b9bb97cda232994f3b4a1ef347"],
+      "gfm632/strict": ["auto-email","03a6ab0d8a08e83255bcbd2ef3f064ad6b947ea9367cc609f3e22e067b62d733"],
+      "gfm633/strict": ["auto-protocol","1eb738f37f884df2932d25bdb488b7a124d7fd5068e8c2083a60b0195faa4d91"],
+      "gfm634/strict": ["auto-protocol","15e93102662762c9e4998e78d44bb2b40f3ae2ca8bbd894b8070a9401b07e29d"],
+      "gfm635/strict": ["auto-protocol","f04e8d2ee0c6ce76a6bb8e9d8af8a908e082806b8df54aeef64ccd832367d523"],
+      "gfm642/html,strict": ["text-quote","df1ef97adaba9cb157be0bceb89b6973617b3cc6f721888f3a664fe95c8c953a"],
+      "gfm643/html,strict": ["text-quote","042d7af3cafc4442491b9cb7815d3445709512be1ac1de3538f6fa3c5be6eff3"],
+      "gfm647/html,strict": ["text-quote","ac8e9827865cb5899ce1b7b88961dcea4b7243378dfe523739a61252f2de2b2b"],
+      "gfm649/html,strict": ["comment","924b27b7efd26b7c8e9707c2b84f62475256f84e4851af640fada0fc339da0b2"],
+      "gfm650/html,strict": ["comment","c3791d0794ed203939169716a6f3db6e369d301b9a63b0aac55b0c6378c56716"],
+      "gfm656/html,strict": ["text-quote","ec9c90622387b09589a9814e3f1472e0aaca3cec3b6548a0ec5af68ceb83b826"],
+      "gfm657/html,strict": ["gfm-tagfilter","cf9a5f1c22770e19b895f41ff42ad0299d68d877ec67009ea2ed7dd9acaa7fe9"]
+    },
+    "refusals": {
+      "document,editing/==R": [
+        "gfm61","gfm187","gfm197","gfm555","gfm556","gfm557","gfm560","gfm561","gfm599"
+      ],
+      "document,editing/=RR": [
+        "gfm66","gfm68"
+      ],
+      "document,editing/R==": [
+        "gfm4","gfm5","gfm78","gfm79","gfm181","gfm232","gfm236","gfm242","gfm248","gfm249","gfm251","gfm252",
+        "gfm264","gfm265","gfm266","gfm268"
+      ],
+      "document,editing/R=R": [
+        "gfm89","gfm90","gfm92","gfm93","gfm94","gfm95","gfm99","gfm100","gfm101","gfm102","gfm103","gfm105",
+        "gfm106","gfm112","gfm113","gfm114","gfm116","gfm117","gfm315","gfm320","gfm330"
+      ],
+      "document,editing/RR=": [
+        "gfm54","gfm98","gfm119","gfm125","gfm143","gfm166","gfm168","gfm170","gfm180","gfm182","gfm231"
+      ],
+      "document,editing/RRR": [
+        "gfm1","gfm2","gfm3","gfm8","gfm18","gfm39","gfm55","gfm70","gfm77","gfm80","gfm81","gfm82",
+        "gfm84","gfm85","gfm86","gfm87","gfm88","gfm96","gfm97","gfm104","gfm107","gfm108","gfm109","gfm110",
+        "gfm111","gfm115","gfm118","gfm120","gfm121","gfm122","gfm123","gfm124","gfm126","gfm127","gfm128","gfm129",
+        "gfm130","gfm131","gfm132","gfm133","gfm134","gfm135","gfm136","gfm137","gfm138","gfm139","gfm140","gfm141",
+        "gfm142","gfm144","gfm145","gfm146","gfm147","gfm148","gfm149","gfm150","gfm151","gfm152","gfm153","gfm154",
+        "gfm155","gfm156","gfm157","gfm158","gfm159","gfm160","gfm161","gfm162","gfm163","gfm164","gfm165","gfm167",
+        "gfm169","gfm171","gfm172","gfm173","gfm174","gfm175","gfm176","gfm177","gfm178","gfm179","gfm183","gfm184",
+        "gfm185","gfm186","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
+        "gfm267","gfm288","gfm289","gfm293","gfm297","gfm298","gfm301","gfm304","gfm308","gfm310","gfm313","gfm314",
+        "gfm316","gfm317","gfm319","gfm327","gfm329","gfm332","gfm344","gfm353","gfm354","gfm355","gfm356","gfm357",
+        "gfm484","gfm485","gfm486","gfm489","gfm490","gfm493","gfm497","gfm499","gfm501","gfm502","gfm503","gfm504",
+        "gfm508","gfm524","gfm533","gfm535","gfm536","gfm537","gfm538","gfm539","gfm540","gfm541","gfm542","gfm543",
+        "gfm544","gfm545","gfm546","gfm547","gfm548","gfm549","gfm550","gfm551","gfm552","gfm553","gfm554","gfm558",
+        "gfm559","gfm562","gfm563","gfm564","gfm565","gfm566","gfm567","gfm568","gfm569","gfm570","gfm571","gfm572",
+        "gfm573","gfm574","gfm575","gfm576","gfm577","gfm578","gfm579","gfm580","gfm582","gfm585","gfm586","gfm589",
+        "gfm591","gfm592","gfm593","gfm594","gfm595","gfm596","gfm597","gfm598","gfm600","gfm601","gfm602","gfm603",
+        "gfm604","gfm605","gfm606","gfm607","gfm608","gfm609","gfm610","gfm611","gfm612","gfm613","gfm614","gfm615",
+        "gfm616","gfm617","gfm618","gfm619","gfm628","gfm636","gfm637","gfm638","gfm639","gfm640","gfm641","gfm642",
+        "gfm643","gfm644","gfm645","gfm646","gfm647","gfm648","gfm649","gfm650","gfm651","gfm652","gfm653","gfm654",
+        "gfm655","gfm656","gfm657","gfm667","gfm668"
+      ]
+    }
+  },
+  "marktext": {
+    "differences": {
+      "gfm61/html,strict": ["text-quote","ad2b038b71033f14ed88030165e2f21db63e18708bafd9c9cc9392d840e7999f"],
+      "gfm144/html,strict": ["intertag-ws","b0e75ad1080502a1460fa4edbce23004654c07ec240c83a290412626bfa7c027"],
+      "gfm178/html,strict": ["text-quote","3a8cf19b1c6d87bd87ff7916c9a0ca8342c8e8363967466676a2adf23ab4a07d"],
+      "gfm179/html,strict": ["text-quote","ae29d2d3fa51395374e2edbb505d99bd3a79f9cd158ca057a18f4dffefdecfa1"],
+      "gfm180/html,strict": ["text-quote","1866eff648b7ae25bc0cdf31ed6e590b61fcd0d65a4f7abbdfc6cb1cf19a8789"],
+      "gfm198/html,strict": ["intertag-ws","e7d20fb4937917a1ae437654a96c71dc5fe7959f100b0fd0ea131780e052d814"],
+      "gfm199/html,strict": ["table-align","7defb8088e7c9d98585d9e37cd7750053ec93c93e09b67b55776012c5a274059"],
+      "gfm200/html,strict": ["intertag-ws","0b099c9dbfabf521b7157ea4b4d85783dc0c2eb300ba3b881890b9b2316055a5"],
+      "gfm201/html,strict": ["intertag-ws","e2175c6f6cdfc286b06817377f2636d0beadaddfef40a317b1dd45c104ba513a"],
+      "gfm202/html,strict": ["intertag-ws","639c409fe77da2a82fbd2656eba7e259d06120df3cec2d083763b4a90770ee83"],
+      "gfm204/html,strict": ["intertag-ws","3b1ab7a9406230b27ccd8f6d18cb6304fef7111b2bcf274b3bf7560804ba8c8e"],
+      "gfm205/html,strict": ["empty-tbody","5b25a03d06a487c2f0b58c667ca6be19655ee5db979f06a57839023f64a5ad74"],
+      "gfm279/html,strict": ["task-spacing","93c5fee37d1316abc2a4ba1d1d6401cd053f95dc0864c052fe1546affa875985"],
+      "gfm280/html,strict": ["task-spacing","1b08e3ca7cc50a2a1189acc69449385bedd0dee9476cfe7229f89d47dde6248f"],
+      "gfm308/html": ["latex","be0141be6b6ef66206f1007d6e2ab0e5539012b5e8184dc5dbecefd35a8555f3"],
+      "gfm308/strict": ["text-quote","bc66430a907344079e3d4a8d20bb8fef95ff88c1438205af0db0eb5df6fd893b"],
+      "gfm310/html,strict": ["text-quote","4025b2bb8efca28c52cd7ff7c7c7f1fff4e42f8f64b4eb12944a42286b6535f4"],
+      "gfm323/html,strict": ["text-quote","e645e985f264846f86987023cbed552ab84e64522e06da83ba3c11877e92c53a"],
+      "gfm337/html,strict": ["text-quote","4f1fe9bd9b715d74125aaa494e35bf86937464aaeeb3d87804faf583438ba45f"],
+      "gfm353/html,strict": ["text-quote","e958edc98a3837d9c9697263c266270582b76abf0a8ff1a46828be68eadac99f"],
+      "gfm362/html,strict": ["text-quote","c8238ab32c2adfc0443278d19d1eaf20c4558fa28a80ca34422f1c17f6f76ef2"],
+      "gfm368/html,strict": ["text-quote","ee5d13282b0df919f45589121e1787a7d781012223d83529a42dbd9ad99c2ace"],
+      "gfm372/html,strict": ["text-quote","ddada6d8d9fc8747fbe0681542f796f3decba57731de54c679e2d1f29178619f"],
+      "gfm389/html,strict": ["text-quote","aea98c0cb3390463f8e144082ef7fe0ddace10cc16c3b45cd32678bec5cf4de9"],
+      "gfm394/html,strict": ["text-quote","ff49715dd17b376bb9b6b2e1fd3aeb38c2c786b9ba5b4a1d74da3e2aeac34355"],
+      "gfm398/html,strict": ["dialect-strong","0f1cc1cc23d4b58d9c8289eca10f074e99d48e472973ee34123afb154d10c140"],
+      "gfm404/html,strict": ["text-quote","9dd0cb40f986bdf28a5801f00fb3091ec5bc19b16cfa2410878e50bec9e5b7ac"],
+      "gfm426/html,strict": ["dialect-strong","b12b22eb2ab64420b3ce0fc1b6c72fdcaf704efeb1d95207cb6c249f1ba1fbf4"],
+      "gfm434/html,strict": ["dialect-strong","4b0ec2e325f8d23d17904ed6bb2a235b08f2f2b220041ee8cad62dc5a0a5adbb"],
+      "gfm435/html,strict": ["dialect-strong","cb860453f41fc1a97bb64ffc7b703f7e741a0c51be6ca07993e0fe07474e7544"],
+      "gfm436/html,strict": ["dialect-strong","37aacbe48deba6c3d1ad9923935e3e93f975d333118842de4971a3821a2a3b9f"],
+      "gfm473/html,strict": ["dialect-strong","0666c8d949d9f83f4b9b9c97317e8037562a6c5be39d73183fcc292c480fa4fe"],
+      "gfm474/html,strict": ["dialect-strong","0666c8d949d9f83f4b9b9c97317e8037562a6c5be39d73183fcc292c480fa4fe"],
+      "gfm475/html,strict": ["dialect-strong","f076e42c7c231d47059e45dd281602b8bbcc6cffcf9f683d2445a4d1d41134ae"],
+      "gfm477/html,strict": ["dialect-strong","a57b1002953b8b06e710b36c6f2938fbf16735fafbf34242f4274647a6d287dd"],
+      "gfm516/html,strict": ["text-quote","97880bb6fff175490bbaae682da918b524b4d67028e057c6b67de47571cc65cc"],
+      "gfm556/html": ["wiki","2f6e833931ff554f42f8b062b3a32bc29cd2b2e85d4dd78aa6e49bf4fc5f23b3"],
+      "gfm567/html": ["wiki","61bbfb27547eebdfb054fb902f1cc3607908003ce6594a5a209d400d67ebd462"],
+      "gfm598/html": ["wiki","1ae3e3e23930fce19b7bcd152a2369bb7f55ab3daaf80b1f6f2a97f31805aa79"],
+      "gfm598/strict": ["text-quote","0992ebf370e2f26aaccaf3164e84841a64c2d23b5d2bed2a831692d4e6dad815"],
+      "gfm619/html": ["auto-enabled","0aa2df3c2a505474f7a11a2a95b0125814bf785fa9df0db1bc807cad88178533"],
+      "gfm620/html": ["auto-enabled","7263134ddc976e03ab88dcd7e0b05437e47154b351ea153bab11ee01f8c02bfb"],
+      "gfm621/strict": ["auto-export","2e40a24f062425ce38f1e9502bf7bcfbebbef9ea6cf2538e4002d62d506cdc27"],
+      "gfm622/strict": ["auto-export","7e8102b5fcacc1c74b9367cf0092449d71410e1811a9431339a6ee7241743070"],
+      "gfm623/strict": ["auto-export","6612b00c3d180a3171e76901e9e4fb6fb093145a8631f33b3054b29614657fca"],
+      "gfm624/strict": ["auto-export","272faa86180d7c4e2a91b96c7dbf9c1de8146a3b77e54cdb9e56658c0104702b"],
+      "gfm625/strict": ["auto-export","0a8be377f2f52592e1f30f9ad44c7edbcc8f1f49a51c3be7ea0e3fb0a6c3c7fa"],
+      "gfm626/strict": ["auto-suffix","6cbc6a8aecd5cafc998177738f5ed48701a09fbf9df7713168c87c6b67148748"],
+      "gfm627/strict": ["auto-export","ced87477485d27ecbf3ab7f3afdb3cf9a742fe9bf75d3e2f8c7ea935960bc498"],
+      "gfm628/html": ["auto-ftp","c771dae660345bd30452686c50c331679f5a6a62856615ff57352f28b677d512"],
+      "gfm628/strict": ["auto-ftp","c1ce3c4f9daaa9f3bf191b309b29bde7a1390bccf2ea0f07e3ca4d0501d39a69"],
+      "gfm628/preview": ["auto-ftp","541878d3602ab3d46075c19ab3e3790842569c3eb459f90eb326b8aa3803901e"],
+      "gfm629/strict": ["auto-email","2a7abbeee1dea32deb1e0b6164639a0f7e7e56b84c32ebb368398ca9baaa6fb9"],
+      "gfm630/strict": ["auto-email","eb75c6ec3a3e68a0077578f88233865b569484b9bb97cda232994f3b4a1ef347"],
+      "gfm631/strict": ["auto-email","03a6ab0d8a08e83255bcbd2ef3f064ad6b947ea9367cc609f3e22e067b62d733"],
+      "gfm638/html,strict": ["text-quote","df1ef97adaba9cb157be0bceb89b6973617b3cc6f721888f3a664fe95c8c953a"],
+      "gfm639/html,strict": ["text-quote","042d7af3cafc4442491b9cb7815d3445709512be1ac1de3538f6fa3c5be6eff3"],
+      "gfm643/html,strict": ["text-quote","ac8e9827865cb5899ce1b7b88961dcea4b7243378dfe523739a61252f2de2b2b"],
+      "gfm651/html,strict": ["text-quote","ec9c90622387b09589a9814e3f1472e0aaca3cec3b6548a0ec5af68ceb83b826"],
+      "gfm652/html,strict": ["gfm-tagfilter","cf9a5f1c22770e19b895f41ff42ad0299d68d877ec67009ea2ed7dd9acaa7fe9"]
+    },
+    "refusals": {
+      "document,editing/==R": [
+        "gfm61","gfm187","gfm197","gfm554","gfm555","gfm556","gfm559","gfm560","gfm598"
+      ],
+      "document,editing/=RR": [
+        "gfm66","gfm68"
+      ],
+      "document,editing/R==": [
+        "gfm4","gfm5","gfm78","gfm79","gfm181","gfm232","gfm236","gfm242","gfm248","gfm249","gfm251","gfm252",
+        "gfm264","gfm265","gfm266","gfm268"
+      ],
+      "document,editing/R=R": [
+        "gfm89","gfm90","gfm92","gfm93","gfm94","gfm95","gfm99","gfm100","gfm101","gfm102","gfm103","gfm105",
+        "gfm106","gfm112","gfm113","gfm114","gfm116","gfm117","gfm315","gfm320","gfm330"
+      ],
+      "document,editing/RR=": [
+        "gfm54","gfm98","gfm119","gfm125","gfm143","gfm166","gfm168","gfm170","gfm180","gfm182","gfm231"
+      ],
+      "document,editing/RRR": [
+        "gfm1","gfm2","gfm3","gfm8","gfm18","gfm39","gfm55","gfm70","gfm77","gfm80","gfm81","gfm82",
+        "gfm84","gfm85","gfm86","gfm87","gfm88","gfm96","gfm97","gfm104","gfm107","gfm108","gfm109","gfm110",
+        "gfm111","gfm115","gfm118","gfm120","gfm121","gfm122","gfm123","gfm124","gfm126","gfm127","gfm128","gfm129",
+        "gfm130","gfm131","gfm132","gfm133","gfm134","gfm135","gfm136","gfm137","gfm138","gfm139","gfm140","gfm141",
+        "gfm142","gfm144","gfm145","gfm146","gfm147","gfm148","gfm149","gfm150","gfm151","gfm152","gfm153","gfm154",
+        "gfm155","gfm156","gfm157","gfm158","gfm159","gfm160","gfm161","gfm162","gfm163","gfm164","gfm165","gfm167",
+        "gfm169","gfm171","gfm172","gfm173","gfm174","gfm175","gfm176","gfm177","gfm178","gfm179","gfm183","gfm184",
+        "gfm185","gfm186","gfm188","gfm195","gfm209","gfm214","gfm215","gfm235","gfm241","gfm250","gfm256",
+        "gfm267","gfm288","gfm289","gfm293","gfm297","gfm298","gfm301","gfm304","gfm308","gfm310","gfm313","gfm314",
+        "gfm316","gfm317","gfm319","gfm327","gfm329","gfm332","gfm344","gfm353","gfm354","gfm355","gfm356","gfm357",
+        "gfm484","gfm485","gfm486","gfm489","gfm490","gfm496","gfm498","gfm500","gfm501","gfm502","gfm503","gfm507",
+        "gfm523","gfm532","gfm534","gfm535","gfm536","gfm537","gfm538","gfm539","gfm540","gfm541","gfm542","gfm543",
+        "gfm544","gfm545","gfm546","gfm547","gfm548","gfm549","gfm550","gfm551","gfm552","gfm553","gfm557","gfm558",
+        "gfm561","gfm562","gfm563","gfm564","gfm565","gfm566","gfm567","gfm568","gfm569","gfm570","gfm571","gfm572",
+        "gfm573","gfm574","gfm575","gfm576","gfm577","gfm578","gfm579","gfm581","gfm584","gfm585","gfm588","gfm590",
+        "gfm591","gfm592","gfm593","gfm594","gfm595","gfm596","gfm597","gfm599","gfm600","gfm601","gfm602","gfm603",
+        "gfm604","gfm605","gfm606","gfm607","gfm608","gfm609","gfm610","gfm611","gfm612","gfm613","gfm614","gfm615",
+        "gfm616","gfm617","gfm618","gfm627","gfm632","gfm633","gfm634","gfm635","gfm636","gfm637","gfm638","gfm639",
+        "gfm640","gfm641","gfm642","gfm643","gfm644","gfm645","gfm646","gfm647","gfm648","gfm649","gfm650","gfm651",
+        "gfm652","gfm662","gfm663"
+      ]
+    }
+  }
+}

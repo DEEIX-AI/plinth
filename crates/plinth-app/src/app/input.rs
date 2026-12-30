@@ -5,6 +5,7 @@
 use super::*;
 use workspace::doc_chrome::DocActionButton;
 
+mod composition;
 pub(super) mod context_menu;
 pub(crate) mod desktop_menu;
 pub(super) mod keyboard;
@@ -117,6 +118,10 @@ use winit::window::ResizeDirection;
 pub struct ImeState {
     /// 编辑区中输入法正在组字的文字。
     pub preedit: String,
+    /// 屏幕上的候选可能已清空，上屏事件仍属于原来的输入目标。
+    composition: Option<composition::Target>,
+    /// 每一次输入框组字只分配一个标记，0 代表没有归属。
+    field_sequence: u64,
     /// 输入框中输入法正在组字的文字。
     pub field_preedit: String,
     /// 组字串中光标的 UTF-8 字节位置。
@@ -981,8 +986,6 @@ impl App {
             ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
-                self.ime.preedit.clear();
-                self.ime.preedit_cursor = None;
                 let mode = if self
                     .editor
                     .active()
@@ -1132,7 +1135,8 @@ impl App {
             | Action::MarkdownTableDeleteRow
             | Action::MarkdownTableDeleteCol
             | Action::MarkdownTableDelete
-                if !self.markdown_live() || !self.live_leaf().is_some_and(|l| l.table) =>
+                if !self.markdown_live()
+                    || !self.live_leaf().is_some_and(|l| l.kind.is_table()) =>
             {
                 return false;
             }

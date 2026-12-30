@@ -34,6 +34,9 @@ pub struct History {
     ///
     /// 最外层分组开始时为假，分组内的第一个事务另起一个撤销单元。
     grouped: bool,
+    /// 每份回放单独提供用户的输入时间，排版与断言耗时不计入键入间隔。
+    #[cfg(feature = "test-support")]
+    replay_time: Option<Instant>,
 }
 
 /// 连续键入合并为一个撤销单元的最长间隔（毫秒）。
@@ -88,6 +91,27 @@ impl History {
     /// 返回当前内容对应的版本号；撤到底时为 `base_version`（打开时的原始内容为 0）。
     pub fn version(&self) -> u64 {
         self.undo.last().map_or(self.base_version, |t| t.version)
+    }
+
+    /// 只在撤销一次恰好能回到 `previous` 时，返回当前撤销单元。
+    /// 版本号允许跳跃，不能用版本号相减判断相邻。分组可能包含多处改动。
+    pub fn direct_transaction_from(&self, previous: u64) -> Option<&Transaction> {
+        let (tx, earlier) = self.undo.split_last()?;
+        let from = earlier.last().map_or(self.base_version, |t| t.version);
+        (from == previous).then_some(tx)
+    }
+
+    /// 只查询当前撤销分支里仍然生效的单元。已撤销、被合并、已淘汰或
+    /// 另开分支前的版本没有独立的原始事务，不能再据此恢复临时操作。
+    pub fn applied_transaction(&self, version: u64) -> Option<&Transaction> {
+        let (current, earlier) = self.undo.split_last()?;
+        if current.version == version {
+            return Some(current);
+        }
+        let index = earlier
+            .binary_search_by_key(&version, |tx| tx.version)
+            .ok()?;
+        earlier.get(index)
     }
 
     /// 撤销能到达的最早版本。文档可据此丢弃已不可恢复的临时位置。
@@ -171,6 +195,14 @@ impl History {
         self.sealed = true;
     }
 
+    /// 仅在测试中使用。第一次调用指定本篇文档的回放起点。
+    /// 不改变撤销合并规则，不等待墙钟，也不影响其它文档。
+    #[cfg(feature = "test-support")]
+    pub fn advance_replay_time(&mut self, millis: u32) {
+        let at = self.replay_time.get_or_insert_with(Instant::now);
+        *at += Duration::from_millis(u64::from(millis));
+    }
+
     /// 记录一个已经应用到文本上的事务。
     ///
     /// 同时清空重做栈并分配新的版本号；符合合并条件的键入并入栈顶事务，分组期间的事务并入
@@ -185,6 +217,10 @@ impl History {
         self.redo.clear();
         self.next_version += 1;
         transaction.version = self.next_version;
+        #[cfg(feature = "test-support")]
+        if let Some(at) = self.replay_time {
+            transaction.time = at;
+        }
 
         let grouping = self.groups > 0;
         if !self.sealed
@@ -264,6 +300,20 @@ impl History {
     pub fn keeps_selection(&self, redo: bool) -> bool {
         let stack = if redo { &self.redo } else { &self.undo };
         stack.last().is_some_and(|t| t.kind == EditKind::InPlace)
+    }
+
+    /// 只有明确声明为前缀修改的独立事务才会平移正文锚点。
+    /// 普通编辑即使碰巧只动了文首也不能取得这一语义。
+    pub fn prefix_change(&self, redo: bool) -> Option<&Change> {
+        let tx = if redo {
+            self.redo.last()?
+        } else {
+            self.undo.last()?
+        };
+        let [change] = tx.changes.as_slice() else {
+            return None;
+        };
+        (tx.kind == EditKind::Prefix).then_some(change)
     }
 
     /// 撤销栈顶的事务，返回撤销后的选区和修改涉及的最小位置；撤销栈为空时返回 `None`。
@@ -372,6 +422,150 @@ fn can_merge(last: &Transaction, next: &Transaction) -> bool {
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+
+    #[test]
+    fn navigation_seal_separates_even_simultaneous_typing_without_marking_it_saved() {
+        for (millis, ordinary_steps) in [(0, 1), (999, 1), (1000, 1), (1001, 2)] {
+            for seal in [false, true] {
+                let mut history = History::default();
+                let mut second = Transaction::new(
+                    vec![Change {
+                        start: 3,
+                        removed: String::new(),
+                        inserted: "7".into(),
+                    }],
+                    Selection::point(3),
+                    Selection::point(4),
+                    EditKind::Typing,
+                );
+                let first = Transaction::new(
+                    vec![Change {
+                        start: 0,
+                        removed: String::new(),
+                        inserted: "abc".into(),
+                    }],
+                    Selection::point(0),
+                    Selection::point(3),
+                    EditKind::Typing,
+                );
+                second.time = first.time + Duration::from_millis(millis);
+                history.push(first);
+                let version = history.version();
+                if seal {
+                    assert_eq!(history.seal(), version);
+                    assert!(history.is_dirty());
+                    assert_eq!(history.undo.len(), 1);
+                }
+                history.push(second);
+                let grouped = !seal && ordinary_steps == 1;
+                assert_eq!(history.applied_transaction(version).is_none(), grouped);
+                assert_eq!(
+                    history.undo.len(),
+                    if seal { 2 } else { ordinary_steps },
+                    "seal={seal}, {millis}ms"
+                );
+                let mut text = ropey::Rope::from_str("abc7");
+                history.undo(&mut text).unwrap();
+                assert_eq!(
+                    text,
+                    if grouped { "" } else { "abc" },
+                    "seal={seal}, {millis}ms"
+                );
+                history.redo(&mut text).unwrap();
+                assert_eq!(text, "abc7");
+            }
+        }
+    }
+
+    #[test]
+    fn applied_transaction_only_resolves_a_retained_version_on_the_current_branch() {
+        let mut history = History::default();
+        let mut text = ropey::Rope::new();
+        let append = |history: &mut History, text: &mut ropey::Rope, value: &str| {
+            let at = text.len_chars();
+            let tx = Transaction::new(
+                vec![Change {
+                    start: at,
+                    removed: String::new(),
+                    inserted: value.into(),
+                }],
+                Selection::point(at),
+                Selection::point(at + value.chars().count()),
+                EditKind::Other,
+            );
+            tx.apply(text);
+            history.push(tx);
+            history.version()
+        };
+        let first = append(&mut history, &mut text, "甲");
+        assert_eq!(history.direct_transaction_from(0).unwrap().version, first);
+        let old = append(&mut history, &mut text, "乙");
+        assert!(history.direct_transaction_from(0).is_none());
+        assert_eq!(
+            history.applied_transaction(first).unwrap().changes[0].inserted,
+            "甲"
+        );
+        history.undo(&mut text).unwrap();
+        assert!(history.applied_transaction(old).is_none());
+        history.redo(&mut text).unwrap();
+        assert_eq!(
+            history.applied_transaction(old).unwrap().changes[0].inserted,
+            "乙"
+        );
+        history.undo(&mut text).unwrap();
+        let fork = append(&mut history, &mut text, "丙");
+        assert!(history.direct_transaction_from(old).is_none());
+        assert_eq!(
+            history.direct_transaction_from(first).unwrap().version,
+            fork
+        );
+        assert!(history.applied_transaction(old).is_none());
+        assert_eq!(
+            history.applied_transaction(fork).unwrap().changes[0].inserted,
+            "丙"
+        );
+        history.trim(0);
+        assert_eq!(first, history.base_version());
+        assert_eq!(
+            history.direct_transaction_from(first).unwrap().version,
+            fork
+        );
+        assert!(history.applied_transaction(first).is_none());
+        assert!(history.applied_transaction(fork).is_some());
+        history.clear();
+        assert!(history.applied_transaction(fork).is_none());
+    }
+
+    #[test]
+    fn a_prefix_is_identified_only_by_its_immediate_history_step() {
+        let mut text = ropey::Rope::from_str("甲");
+        let mut history = History::default();
+        let prefix = Transaction::new(
+            vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "文首\n".into(),
+            }],
+            Selection::point(1),
+            Selection::point(4),
+            EditKind::Prefix,
+        );
+        prefix.apply(&mut text);
+        history.push(prefix.clone());
+        assert_eq!(history.prefix_change(false).unwrap().inserted, "文首\n");
+        assert!(!history.keeps_selection(false));
+        assert!(history.prefix_change(true).is_none());
+        history.undo(&mut text).unwrap();
+        assert!(history.prefix_change(false).is_none());
+        assert_eq!(history.prefix_change(true).unwrap().inserted, "文首\n");
+        // 分叉后将相同内容当成普通输入，不能继承另一条历史的属性身份。
+        let mut manual = prefix;
+        manual.kind = EditKind::Other;
+        manual.apply(&mut text);
+        history.push(manual);
+        assert!(history.prefix_change(false).is_none());
+        assert!(history.prefix_change(true).is_none());
+    }
 
     #[test]
     fn a_group_with_typing_is_not_an_in_place_toggle() {

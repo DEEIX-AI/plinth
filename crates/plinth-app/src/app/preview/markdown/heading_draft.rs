@@ -39,14 +39,50 @@ fn prefix_len(rope: &Rope, start: usize) -> Option<usize> {
 }
 
 impl HeadingDraft {
+    pub(super) fn shift(&mut self, map: &plinth_richtext::ByteChangeMap) -> bool {
+        let Some(at) = map.map_suffix(plinth_richtext::ByteOffset(self.start)) else {
+            return false;
+        };
+        self.start = at.0;
+        true
+    }
+
+    // 相同的屏幕文字可能藏着不同的候选记录。下一次退格、拆行或撤销能让它再次生效。
+    #[cfg(test)]
+    pub(super) fn record(self, doc: &Document) -> Option<(usize, u64, u64)> {
+        (self.doc == doc.id).then_some((self.start, self.first, self.last))
+    }
+
     fn current(self, doc: &Document) -> bool {
         self.doc == doc.id && (self.first..=self.last).contains(&doc.history.version())
+    }
+
+    /// Extend the same writing gesture over a task toggle. Undo and redo
+    /// must only read its existing versions, never recreate a closed draft.
+    pub(super) fn keep_in_place(&mut self, doc: &Document, previous: u64) {
+        if self.doc == doc.id
+            && (self.first..=self.last).contains(&previous)
+            && doc.history.version() > previous
+        {
+            self.last = doc.history.version();
+        }
     }
 
     fn on_row(self, rope: &Rope, at: usize) -> bool {
         at >= self.start
             && at <= rope.len_bytes()
             && rope.byte_to_line(at) == rope.byte_to_line(self.start)
+    }
+
+    // Raw programmatic selections can arrive before the navigation callback.
+    // A layout may hide an out-of-scope draft, but must never confirm it.
+    fn left(self, doc: &Document, rope: &Rope, outside_text: bool) -> bool {
+        rope.get_byte(self.start) == Some(b'#')
+            && (outside_text
+                || (doc.selection.is_empty()
+                    && rope.char_to_line(doc.selection.head.min(rope.len_chars()))
+                        != rope.byte_to_line(self.start)))
+            && !self.empty(rope)
     }
 
     fn empty(self, rope: &Rope) -> bool {
@@ -61,15 +97,21 @@ impl HeadingDraft {
 }
 
 impl App {
+    // 整线命中是一次明确离开，即使底层用非空选区表示。手动选择同一段
+    // 字符或用 Shift 跨行仍是文本扩选，不能按选区形状推断目标身份。
+    fn outside_heading_text(&self) -> bool {
+        self.virtual_tail_active() || self.selected_rule().is_some()
+    }
+
     pub(crate) fn draft_heading_start(&self) -> Option<usize> {
-        let draft = self.preview.markdown.heading_draft?;
+        let draft = self.preview.markdown.editing.heading_draft?;
         let doc = self.editor.active()?;
         if !draft.current(doc) || !self.markdown_live() || self.markdown_hide_syntax() {
             return None;
         }
         let rope = doc.text().rope()?;
         prefix_len(rope, draft.start)?;
-        Some(draft.start)
+        (!draft.left(doc, rope, self.outside_heading_text())).then_some(draft.start)
     }
 
     /// 只有手写或单行粘贴才能开始草稿。打开文件、移入既有标题和格式命令不触发。
@@ -87,7 +129,7 @@ impl App {
         let hash = insertion.is_some_and(|s| s.starts_with('#'));
         let starts_heading = insertion
             .is_some_and(|s| (hash || s.starts_with([' ', '\t'])) && !s.contains(['\n', '\r']));
-        if (!starts_heading && self.preview.markdown.heading_draft.is_none())
+        if (!starts_heading && self.preview.markdown.editing.heading_draft.is_none())
             || !self.markdown_live()
             || self.markdown_hide_syntax()
         {
@@ -102,6 +144,7 @@ impl App {
         if let Some(draft) = self
             .preview
             .markdown
+            .editing
             .heading_draft
             .filter(|d| d.current(doc))
             && (draft.on_row(rope, at) || (at > draft.start && draft.empty(rope) && !hash))
@@ -112,10 +155,13 @@ impl App {
         if !starts_heading || (!hash && rope.get_byte(at.checked_sub(1)?) != Some(b'#')) {
             return None;
         }
-        let start = plinth_richtext::commands::heading_input_start(rope, at)?;
-        if prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some())
-            || self.live_fenced().is_some()
-        {
+        let leaf = self.live_source().and_then(|s| s.command_leaf_at(at));
+        if leaf.as_ref().is_some_and(|l| l.kind.is_table()) {
+            return None;
+        }
+        let start =
+            plinth_richtext::commands::heading_input_start_with_leaf(rope, at, leaf.as_ref())?;
+        if prefix_text(rope, start).is_some_and(|s| atx_heading_prefix_len(&s).is_some()) {
             return None;
         }
         Some(HeadingDraft {
@@ -146,23 +192,18 @@ impl App {
         if draft.first == 0 {
             draft.first = draft.last;
         }
-        self.preview.markdown.heading_draft = Some(draft);
+        self.preview.markdown.editing.heading_draft = Some(draft);
     }
 
-    /// 导航不写历史。按实际落点确认一次，同段折行和扩展选区不改变排版。
+    /// 导航不写历史。按实际落点确认一次，同段折行和文本扩选不改变排版。
     pub(in crate::app) fn confirm_heading_if_left(&mut self) {
-        if let Some(draft) = self.preview.markdown.heading_draft
+        if let Some(draft) = self.preview.markdown.editing.heading_draft
             && let Some(doc) = self.editor.active()
             && draft.current(doc)
-            && doc.selection.is_empty()
             && let Some(rope) = doc.text().rope()
-            && rope.get_byte(draft.start) == Some(b'#')
-            && (self.virtual_tail_active()
-                || rope.char_to_line(doc.selection.head.min(rope.len_chars()))
-                    != rope.byte_to_line(draft.start))
-            && !draft.empty(rope)
+            && draft.left(doc, rope, self.outside_heading_text())
         {
-            self.preview.markdown.heading_draft = None;
+            self.preview.markdown.editing.heading_draft = None;
         }
     }
 

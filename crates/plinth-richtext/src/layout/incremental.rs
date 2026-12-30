@@ -109,7 +109,7 @@ impl Laid {
         let mut deltas: Vec<(usize, f32, isize)> = Vec::new();
         if needs_layout {
             let key = self.key;
-            let draft = super::types::DraftHeading::new(key, &input, parsed, live);
+            let draft = super::types::DraftBlock::new(key, &input, parsed, live);
             let raw = build_live_raw(
                 input.rope,
                 input.preedit,
@@ -281,8 +281,9 @@ impl Laid {
             || self.hidden_blocks_rev != input.hidden_blocks_rev
             || self.hidden.as_slice() != input.hidden_blocks
             || live.is_some_and(|l| l.blank)
-            || (input.editable
-                && (!input.has_current_source(parsed) || live_on_blank_gap(parsed, live)))
+            // 临时预览跳过了空行。仅遍历已有槽位无法发现这些缺失的行。
+            || self.source_rows != input.has_current_source(parsed)
+            || (input.editable && (!self.source_rows || live_on_blank_gap(parsed, live)))
             || !self
                 .blanks
                 .matches_continuations(parsed, input.rope, input.paragraph_starts)
@@ -307,7 +308,8 @@ impl Laid {
             return None;
         }
         if (front_matter_hidden || has_properties_panel)
-            && (self.live.as_ref().is_some_and(|k| k.0 == 0) || live.is_some_and(|l| l.block == 0))
+            && (self.live.as_ref().is_some_and(|k| k.block == 0)
+                || live.is_some_and(|l| l.block == 0))
         {
             return None;
         }
@@ -371,7 +373,7 @@ impl Laid {
             }
         }
 
-        let draft = super::types::DraftHeading::new(self.key, &input, parsed, live);
+        let draft = super::types::DraftBlock::new(self.key, &input, parsed, live);
         let live_key = live.map(|l| l.key(input.preedit));
         let raw = build_live_raw(
             input.rope,
@@ -382,7 +384,7 @@ impl Laid {
         );
 
         // 找出所有需要重排的顶层块：旧光标块、新光标块、旧/新抽屉块，以及内容哈希发生变化的块。
-        let old_live_block = self.live.as_ref().map(|k| k.0).filter(|&i| i < n);
+        let old_live_block = self.live.as_ref().map(|k| k.block).filter(|&i| i < n);
         let new_live_block = live.map(|l| l.block).filter(|&i| i < n);
         let mut dirty: Vec<usize> = Vec::with_capacity(4);
         let mut push_dirty = |idx: usize| -> bool {
@@ -543,14 +545,27 @@ impl Laid {
             let prev_end = prev.map_or(0.0, |p| {
                 self.tops[p] + self.blocks[p].1.height + self.widgets.height_after(p)
             });
-            if long_paragraph_edit && gap.is_none() {
-                // 原有分隔行被标为可编辑段首时，需要初排创建空行槽。
+            if self.source_rows && gap.is_none() {
+                // 旧槽位只能证明已有空行仍在。即使全文空行数没变，也可能有
+                // 一行从普通的块间分隔变成需要排版的文首空行。
                 let rows = &parsed.blank_rows;
-                if let [start, _, ..] = &rows.offsets()[rows.before(k)]
-                    && input.paragraph_starts.binary_search(start).is_ok()
+                let range = self
+                    .blanks
+                    .continuations
+                    .remaining(rows.offsets(), rows.before(k));
+                if FirstLine::before_block(
+                    parsed,
+                    k,
+                    input.rope,
+                    &rows.offsets()[range],
+                    input.paragraph_starts,
+                )
+                .is_some()
                 {
                     return false;
                 }
+            }
+            if long_paragraph_edit && gap.is_none() {
                 // 大坐标相减会丢失段距的小数位。按初排的加法顺序核对顶部，不放宽容差。
                 if self.tops[k] == prev_end + expected {
                     return true;

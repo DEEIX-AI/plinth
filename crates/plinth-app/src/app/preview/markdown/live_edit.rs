@@ -6,20 +6,29 @@ use plinth_core::{EditKind, Lines, Selection, Transaction};
 use plinth_editor::Command;
 use plinth_richtext::{
     ByteOffset, CharOffset, CharRange, EditPlan, InputRulePlan,
-    commands::{EnterPlan, KeyPlan, ParagraphRetraction},
+    commands::{EnterPlan, KeyPlan},
+    session::GeneratedBoundary,
 };
 
+use super::lifecycle::Generated;
 use crate::app::App;
 
 /// 只收回上次回车自动补出的引用空行。文件中原有的同形空行没有此记录。
+#[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(super) struct QuoteGap {
-    doc: plinth_editor::DocumentId,
-    version: u64,
     start: CharOffset,
     caret: CharOffset,
 }
 
 impl QuoteGap {
+    pub(super) fn shifted(self, map: &plinth_richtext::CharChangeMap) -> Option<Self> {
+        Some(Self {
+            start: map.map_suffix(self.start)?,
+            caret: map.map_suffix(self.caret)?,
+        })
+    }
+
     fn inserted(plan: &EnterPlan) -> Option<CharOffset> {
         use plinth_preview::markdown::line_prefix::quote_prefix_bytes;
         let (before, prefix) = plan.text.rsplit_once('\n')?;
@@ -40,9 +49,7 @@ impl QuoteGap {
     }
 
     fn reuse(&self, doc: &plinth_editor::Document, plan: &mut EnterPlan) {
-        if self.doc != doc.id
-            || self.version != doc.history.version()
-            || doc.selection != Selection::point(self.caret.0)
+        if doc.selection != Selection::point(self.caret.0)
             || plan.replace.end != self.caret
             || plan.replace.start >= self.caret
             || self.start >= plan.replace.start
@@ -61,8 +68,9 @@ impl QuoteGap {
 
 #[derive(Default)]
 struct EditEffects<'a> {
+    generated: Generated,
     paragraph_starts: &'a [CharOffset],
-    retract: Option<CharRange>,
+    boundary: Option<GeneratedBoundary>,
     table: bool,
     slide: bool,
 }
@@ -74,11 +82,11 @@ impl App {
         steps: [Transaction; N],
         effects: EditEffects<'_>,
     ) -> bool {
-        let draft = self.heading_before_edit(None);
+        let before = self.before_markdown_plan(effects.generated);
         let Some(doc) = self.editor.active_mut().filter(|doc| doc.edits_text()) else {
             return false;
         };
-        let restore = doc.selection;
+        let previous = doc.history.version();
         let lines = doc.text().line_count();
         let changed =
             match doc.apply_planned_edit(steps, effects.paragraph_starts.iter().map(|at| at.0)) {
@@ -94,22 +102,19 @@ impl App {
             if effects.table {
                 md.session.live.record_table_edit(doc.id, doc.revision);
             }
-            if let Some(range) = effects.retract {
-                md.session.live.remember_empty(
-                    doc.id,
-                    doc.revision,
-                    ParagraphRetraction {
-                        inserted: range,
-                        restore,
-                    },
-                    doc.selection.head,
+            if let Some(boundary) = effects.boundary
+                && !doc.has_cursors()
+            {
+                md.session.live.record_boundary(
+                    previous,
+                    crate::app::editor::edit_point(doc, false),
+                    &doc.history,
+                    boundary,
                 );
             }
         }
         let relayout = doc.text().line_count() != lines;
-        if changed {
-            self.heading_after_edit(draft);
-        }
+        self.after_markdown_commit(before);
         if relayout {
             self.relayout();
         }
@@ -193,8 +198,9 @@ impl App {
             && let [change] = tx.changes.as_slice()
             && plinth_preview::markdown::list_syntax::parse_list_line(&change.removed)
                 .is_some_and(|m| m.is_ordered() && m.rest.is_empty())
+            && let Some(context) = self.markdown_selection_context()
             && let Some(renumbered) =
-                self.plan_markdown_selection_replace(doc, range, &change.inserted)
+                Self::plan_markdown_selection_replace(doc, &context, range, &change.inserted)
         {
             return self.commit_live_transaction(renumbered, false);
         }
@@ -203,6 +209,16 @@ impl App {
 
     /// 替换范围可能包含不可见的标记。把范围交给命令规划器，始终保留真实的原选区。
     pub(super) fn apply_edit_plan(&mut self, plan: EditPlan, table: bool) -> bool {
+        self.commit_edit_plan(
+            plan,
+            EditEffects {
+                table,
+                ..Default::default()
+            },
+        )
+    }
+
+    fn commit_edit_plan(&mut self, plan: EditPlan, effects: EditEffects<'_>) -> bool {
         let tab_width = self.editor.active_tab_width();
         let auto_pair = self.auto_pair_options();
         let Some(doc) = self.editor.active_mut() else {
@@ -226,9 +242,8 @@ impl App {
         self.commit_live(
             [tx],
             EditEffects {
-                table,
                 slide: plan.slide,
-                ..Default::default()
+                ..effects
             },
         )
     }
@@ -241,7 +256,7 @@ impl App {
         }
     }
 
-    /// 段首随历史保留。紧接着按退格可收回的范围只对本次提交的版本有效。
+    /// 真实段首和自动生成的边界都跟随撤销位置，退格前还要核对光标与当前修订。
     pub(super) fn apply_enter_plan(&mut self, plan: EnterPlan) -> bool {
         self.commit_enter(plan, false)
     }
@@ -253,11 +268,21 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        if let Some(gap) = &self.preview.markdown.quote_gap {
+        if let Some(gap) = self
+            .preview
+            .markdown
+            .editing
+            .quote_gaps
+            .at(doc.id, doc.history.version())
+        {
             gap.reuse(doc, &mut plan);
         }
-        let inserted = QuoteGap::inserted(&plan);
-        let caret = plan.caret;
+        let generated = QuoteGap::inserted(&plan).map_or(Generated::None, |start| {
+            Generated::Quote(QuoteGap {
+                start,
+                caret: plan.caret,
+            })
+        });
         if !doc.fits_edit(plan.replace.start.0, plan.replace.end.0)
             || plan
                 .remove_before
@@ -273,19 +298,12 @@ impl App {
             [tx],
             EditEffects {
                 paragraph_starts: &starts,
-                retract,
+                generated,
+                boundary: retract.map(GeneratedBoundary::Paragraph),
                 table: table_changed,
                 slide: table_changed,
             },
         ) {
-            if let (Some(start), Some(doc)) = (inserted, self.editor.active()) {
-                self.preview.markdown.quote_gap = Some(QuoteGap {
-                    doc: doc.id,
-                    version: doc.history.version(),
-                    start,
-                    caret,
-                });
-            }
             self.finish_live_edit();
         }
         true
@@ -310,12 +328,14 @@ impl App {
             [rule.raw, rule.transform],
             EditEffects {
                 paragraph_starts,
+                generated: if fullwidth_task {
+                    Generated::FullwidthTask
+                } else {
+                    Generated::None
+                },
                 ..Default::default()
             },
         ) {
-            if fullwidth_task {
-                self.confirm_fullwidth_task();
-            }
             self.finish_live_edit();
         }
         true
@@ -340,17 +360,13 @@ impl App {
             KeyPlan::Enter(plan) => {
                 self.apply_enter_plan(plan);
             }
-            KeyPlan::NestEmpty { plan, restore } => {
-                if self.apply_edit_plan(plan, false) {
+            KeyPlan::NestEmpty { plan, separator } => {
+                let effects = EditEffects {
+                    boundary: Some(GeneratedBoundary::Child(separator)),
+                    ..Default::default()
+                };
+                if self.commit_edit_plan(plan, effects) {
                     self.finish_live_edit();
-                    if let Some(doc) = self.editor.active() {
-                        self.preview.markdown.session.live.remember_nested_empty(
-                            doc.id,
-                            doc.revision,
-                            doc.selection,
-                            restore,
-                        );
-                    }
                 }
             }
             KeyPlan::Edit(plan) => {
@@ -407,34 +423,5 @@ impl App {
             }
         }
         true
-    }
-}
-
-impl App {
-    /// 只有从普通文字打成横线时才沿用正文高度。编辑已有横线不改变它的占位。
-    pub(in crate::app) fn typing_rule(&self, command: &Command) -> bool {
-        use plinth_preview::markdown::list_syntax::is_thematic_break;
-        let mark = matches!(command, Command::Insert(s) if matches!(s.as_str(), "-" | "*" | "_"));
-        if !mark && !matches!(command, Command::Backspace { .. }) {
-            return false;
-        }
-        let Some(doc) = self.editor.active() else {
-            return false;
-        };
-        if !self.markdown_live() || !doc.selection.is_empty() || doc.has_cursors() {
-            return false;
-        }
-        let head = doc.selection.head;
-        if self.preview.markdown.typed_rule == Some((doc.id, doc.revision, head)) {
-            return true;
-        }
-        if !mark {
-            return false;
-        }
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
-        let line = std::borrow::Cow::<str>::from(rope.line(rope.char_to_line(head)));
-        !is_thematic_break(line.trim_start_matches([' ', '\t', '>']))
     }
 }

@@ -12,6 +12,7 @@ homepage.workspace = true
 memchr.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 serde_yaml = "0.9"
+unicase.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

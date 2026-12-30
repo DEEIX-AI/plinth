@@ -99,7 +99,7 @@ fn collect(source: &str, mut locate: impl FnMut(usize, usize)) -> SearchText {
     let mut out = SearchText::default();
     let mut skip = 0usize;
     let mut heading = None;
-    let events = super::math_source::block_events(source.trim_start_matches('\u{feff}'), options());
+    let events = super::source_events(source.trim_start_matches('\u{feff}'), options());
     for (event, range) in events {
         match event {
             Event::Start(Tag::MetadataBlock(_) | Tag::Image { .. }) => skip += 1,

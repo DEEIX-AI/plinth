@@ -262,6 +262,12 @@ fn script_commands_find_the_checkout_and_preserve_arguments_and_status() {
     let invalid = run(&["check-data-compat", "--from", "missing tag"]);
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing tag"));
+    let markdown = run(&["markdown", "--help"]);
+    assert!(markdown.status.success(), "{markdown:?}");
+    assert!(String::from_utf8_lossy(&markdown.stdout).contains("--check-cases"));
+    let standards = run(&["markdown", "--standards", "--help"]);
+    assert!(standards.status.success(), "{standards:?}");
+    assert!(String::from_utf8_lossy(&standards.stdout).contains("--check-drift"));
     assert_eq!(run(&["markdown", "--unknown"]).status.code(), Some(2));
 }
 

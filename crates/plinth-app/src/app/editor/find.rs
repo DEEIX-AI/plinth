@@ -444,15 +444,11 @@ impl App {
         if let Some(line) = hidden {
             self.show_whole_line(line);
         }
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(doc) = self.editor.active() else {
             return;
         };
         let before = doc.scroll_line;
-        doc.selection = Selection::new(start, end);
-        doc.goal_cell = None;
-        self.ensure_caret_visible();
-        self.reset_blink();
-        self.request_redraw();
+        self.select(start, end);
 
         let visible = self.visible_lines() as f64;
         let (bar, text, lh) = (

@@ -63,7 +63,7 @@ impl App {
             && !doc.has_cursors()
             && let Some(insert) = plinth_richtext::plan_table_paste(
                 rope,
-                self.live_leaf().as_ref(),
+                self.editable_table_leaf().as_ref(),
                 doc.selection,
                 content,
             )
@@ -132,7 +132,7 @@ impl App {
             Command::Backspace { .. } | Command::Delete { .. } => "",
             _ => return None,
         };
-        let range = self.markdown_operation_range()?;
+        let (context, range) = self.markdown_operation()?;
         let doc = self.editor.active()?;
         let range = if matches!(command, Command::Insert(_) | Command::Paste(_))
             && let Some(rope) = doc.text().rope()
@@ -141,7 +141,9 @@ impl App {
         } else {
             range
         };
-        if let Some(repair) = self.plan_markdown_selection_replace(doc, range.clone(), replace) {
+        if let Some(repair) =
+            Self::plan_markdown_selection_replace(doc, &context, range.clone(), replace)
+        {
             return Some(repair);
         }
         (range != doc.selection.range())
@@ -151,15 +153,12 @@ impl App {
 
     /// 跨结构或跨行替换选区时配平两端强调标记，并重编后继同层有序列表编号。
     pub(super) fn plan_markdown_selection_replace(
-        &self,
         doc: &plinth_editor::Document,
+        context: &clipboard::SelectionContext<'_>,
         range: std::ops::Range<usize>,
         replace: &str,
     ) -> Option<plinth_core::Transaction> {
-        let rope = doc.text().rope()?;
-        let tx = clipboard::plan_selection_replace(rope, doc.selection, range, replace, |byte| {
-            self.live_prose_at(byte)
-        })?;
+        let tx = context.plan_replace(range, replace)?;
         let change = tx.changes.first()?;
         let end = change.start + change.removed.chars().count();
         doc.fits_edit(change.start, end).then_some(tx)
@@ -170,25 +169,22 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let Some(rope) = doc.text().rope() else {
-            return false;
-        };
         let sel = doc.selection;
         if doc.preview_kind() != Some(PreviewKind::Markdown) || sel.is_empty() || doc.has_cursors()
         {
             return false;
         }
-        let fresh = self.preview.markdown.is_checked(doc);
-        let operation = self.markdown_operation_range();
-        let Some(payload) = clipboard::plan_copy(
-            rope,
-            sel,
-            self.preview.markdown.session.parsed.as_deref(),
-            fresh,
-            operation,
-            markdown,
-            plinth_editor::COPY_LIMIT,
-        ) else {
+        let (context, operation) = match self.markdown_operation() {
+            Some((context, range)) => (context, Some(range)),
+            None => {
+                let Some(context) = self.markdown_selection_context() else {
+                    return false;
+                };
+                (context, None)
+            }
+        };
+        let Some(payload) = context.plan_copy(operation, markdown, plinth_editor::COPY_LIMIT)
+        else {
             self.flash(plinth_i18n::t!(
                 "editor-selection-too-large-to-copy",
                 size = plinth_editor::COPY_LIMIT >> 20
@@ -219,7 +215,9 @@ impl App {
 
     /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
-        if let Some(text) = self.clipboard_text() {
+        if let Some(text) = self.clipboard_text().filter(|t| !t.is_empty()) {
+            self.prepare_markdown_command();
+            self.prepare_body_input();
             let text = if let Some(code) = self.fenced_paste_text(&text) {
                 code
             } else if self.prose_spot().is_some() {

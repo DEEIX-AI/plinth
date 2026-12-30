@@ -191,7 +191,7 @@ fn multiline_inline_segments(
     parsed: Option<&Markdown>,
     live_leaf: Option<&LiveLeaf>,
 ) -> Option<Vec<(usize, String, Range<usize>)>> {
-    if live_leaf.is_some_and(|leaf| !leaf.prose || leaf.table) {
+    if live_leaf.is_some_and(|leaf| !leaf.kind.is_prose()) {
         return None;
     }
     let chars = rope.len_chars();
@@ -221,7 +221,7 @@ fn multiline_inline_segments(
             let lead = text.len() - text.trim_start().len();
             let probe = line_start + lead;
             if let Some(leaf) = bridge.leaf_at(probe)
-                && (!leaf.prose || leaf.table)
+                && !leaf.kind.is_prose()
             {
                 return None;
             }
@@ -264,7 +264,8 @@ pub fn inline_format_segments(
         let text = line_text(rope, line);
         let a = (rope.char_to_byte(from) - start).min(text.len());
         let b = (rope.char_to_byte(to) - start).min(text.len());
-        let range = clamp_single_line_inline(&text, a, b, live_leaf.is_some_and(|l| l.table));
+        let range =
+            clamp_single_line_inline(&text, a, b, live_leaf.is_some_and(|l| l.kind.is_table()));
         return Some(vec![(text, range)]);
     }
     let segs = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
@@ -287,8 +288,10 @@ pub fn inline_format_available_in(
     let line = rope.char_to_line(a);
     if rope.char_to_line(b) == line {
         return match live_leaf {
-            Some(leaf) if leaf.table => super::selection_in_table_cell(rope, leaf, selection),
-            Some(leaf) => leaf.prose,
+            Some(leaf) if leaf.kind.is_table() => {
+                super::selection_in_table_cell(rope, leaf, selection)
+            }
+            Some(leaf) => leaf.kind.is_prose(),
             None => true,
         };
     }
@@ -356,7 +359,7 @@ fn plan_inline_with(
             &text,
             local(from),
             local(to),
-            live_leaf.is_some_and(|l| l.table),
+            live_leaf.is_some_and(|l| l.kind.is_table()),
         );
         let toggled = delim.toggle(&text, range);
         let first = rope.line_to_char(line);
@@ -788,68 +791,6 @@ fn plan_insert_text(rope: &Rope, selection: Selection, text: &str, _crlf: bool) 
     }
 }
 
-/// 规划原子脚注插入：在当前选区末尾插入 `[^N]`，同时在文末追加 `[^N]: ` 并把光标移至定义末尾。
-pub fn plan_insert_footnote(
-    rope: &Rope,
-    selection: Selection,
-    crlf: bool,
-) -> plinth_core::Transaction {
-    let source = rope.to_string();
-    let max_num = scan_max_footnote_number(&source);
-    let next = max_num + 1;
-    let marker = format!("[^{next}]");
-    let nl = if crlf { "\r\n" } else { "\n" };
-    let suffix = if source.is_empty() || source.ends_with("\n\n") || source.ends_with("\r\n\r\n") {
-        format!("[^{next}]: ")
-    } else if source.ends_with('\n') || source.ends_with('\r') {
-        format!("{nl}[^{next}]: ")
-    } else {
-        format!("{nl}{nl}[^{next}]: ")
-    };
-
-    let chars = rope.len_chars();
-    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
-    let removed = rope.slice(from..to).to_string();
-    let marker_chars = marker.chars().count();
-    let delta = marker_chars as isize - (to - from) as isize;
-    let eof = (chars as isize + delta) as usize;
-    let caret = eof + suffix.chars().count();
-
-    plinth_core::Transaction::new(
-        vec![
-            plinth_core::Change {
-                start: from,
-                removed,
-                inserted: marker,
-            },
-            plinth_core::Change {
-                start: eof,
-                removed: String::new(),
-                inserted: suffix,
-            },
-        ],
-        selection,
-        Selection::point(caret),
-        plinth_core::EditKind::Other,
-    )
-}
-
-fn scan_max_footnote_number(source: &str) -> usize {
-    let mut max = 0usize;
-    let mut rest = source;
-    while let Some(pos) = rest.find("[^") {
-        let after = &rest[pos + 2..];
-        let Some(close) = after.find(']') else {
-            break;
-        };
-        if let Ok(n) = after[..close].parse::<usize>() {
-            max = max.max(n);
-        }
-        rest = &after[close + 1..];
-    }
-    max
-}
-
 /// 虚拟空尾激活时，按内核动作路由结果执行的状态迁移与宿主动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VirtualTailKeyAction {
@@ -877,7 +818,7 @@ pub fn route_virtual_tail_key(action: super::LiveKeyAction) -> VirtualTailKeyAct
             down: false,
             page: false,
         }
-        | LiveKeyAction::LineEdge { .. } => VirtualTailKeyAction::ClearAndConsume,
+        | LiveKeyAction::LineEdge(_) => VirtualTailKeyAction::ClearAndConsume,
         LiveKeyAction::Vertical {
             down: false,
             page: true,
@@ -1011,6 +952,7 @@ pub fn expand_snippet(body: &str) -> ExpandedSnippet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::plan_insert_footnote;
 
     #[test]
     fn expand_snippet_handles_utf8_and_placeholders() {

@@ -31,8 +31,8 @@ pub struct Raw {
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
     pub(crate) in_callout: bool,
-    /// 当前空引用行的结构前缀字节数与正文起点。嵌套列表可以进一步缩进。
-    pub(crate) blank_quote: Option<(usize, f32)>,
+    /// 光标所在空行的结构前缀字节数与正文起点。引用和嵌套列表逐层确定。
+    pub(crate) blank_origin: Option<(usize, f32)>,
     /// 实时揭示正文时使用的完整语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
     /// 纯净写作模式下隐藏所有语法符号（标题 `#`、引用 `>`、行内标记、代码块围栏、数学块原文）。
@@ -78,7 +78,7 @@ impl Raw {
             preedit_end: None,
             quote_depth: 0,
             in_callout: false,
-            blank_quote: None,
+            blank_origin: None,
             empty_paragraphs: 0,
             parse_options: plinth_markdown::ParseOptions::default(),
             hide_syntax: false,
@@ -123,6 +123,11 @@ impl Raw {
     }
 
     pub(super) fn active_quote_blank(&self) -> Option<(usize, usize, usize)> {
+        self.active_blank_row().filter(|&(_, _, depth)| depth > 0)
+    }
+
+    /// 当前叶子末尾的空行。前缀暂时只计引用，列表再按所属项的内容列折叠缩进。
+    pub(super) fn active_blank_row(&self) -> Option<(usize, usize, usize)> {
         let start = self
             .block
             .get(..self.caret)?
@@ -132,6 +137,13 @@ impl Raw {
             return None;
         }
         let line = self.block.get(start..)?.split('\n').next()?;
+        if line
+            .trim_end_matches('\r')
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t'))
+        {
+            return Some((start, 0, 0));
+        }
         let prefix = quote_blank_prefix(line)?;
         let depth = line[..prefix].bytes().filter(|&b| b == b'>').count();
         (self.caret >= start + prefix).then_some((start, prefix, depth))
@@ -162,13 +174,12 @@ impl Raw {
     }
 
     /// 只在承接当前叶子的列表项内折叠结构缩进。缩进不足时仍沿用外层引用或列表。
-    pub(super) fn quoted_list_prefix(&self, item: &ListItem) -> Option<usize> {
-        self.blank_quote?;
+    pub(super) fn list_blank_prefix(&self, item: &ListItem) -> Option<usize> {
         let marker = &item.meta.as_ref()?.range;
         if self.done || !marker.contains(&self.leaf.start) {
             return None;
         }
-        let (row, _, depth) = self.active_quote_blank()?;
+        let (row, _, depth) = self.active_blank_row()?;
         if depth != self.quote_depth {
             return None;
         }
@@ -443,7 +454,11 @@ pub(super) fn reveal(raw: &Raw) -> RevealedProse {
     let leading_quote = body_text.trim_start_matches([' ', '\t']).starts_with('>')
         && !quote_body.trim().is_empty()
         && !alert;
-    let (content, trailing) = if let Some((row, _, _)) = raw.active_quote_blank() {
+    // 已作为开头空行排过的引用行早于正文起点，不能再用它截断正文或补一个尾行。
+    let trailing_quote = raw
+        .active_quote_blank()
+        .filter(|(row, _, _)| *row >= body_start);
+    let (content, trailing) = if let Some((row, _, _)) = trailing_quote {
         let mut first = row;
         for previous in raw.block[body_start..row].rsplit_terminator('\n') {
             if quote_blank_prefix(previous).is_none() {

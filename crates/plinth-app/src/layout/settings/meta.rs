@@ -24,6 +24,7 @@ impl Setting {
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::DeveloperMode => t!("settings-developer-mode"),
             Setting::MarkdownLayoutGuides => t!("settings-markdown-layout-guides"),
+            Setting::MarkdownInputTrace => t!("settings-markdown-input-trace"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBarMode => t!("settings-status-bar-mode"),
@@ -467,6 +468,7 @@ impl Setting {
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::DeveloperMode => Some(t!("settings-developer-mode-desc")),
             Setting::MarkdownLayoutGuides => Some(t!("settings-markdown-layout-guides-desc")),
+            Setting::MarkdownInputTrace => Some(t!("settings-markdown-input-trace-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
@@ -544,7 +546,7 @@ impl Setting {
         )
     }
 
-    /// 该步进器控件是否支持点击中间数值区域直接键入编辑。
+    /// 滑杆或步进器是否允许直接编辑显示的数值。
     pub fn stepper_editable(self) -> bool {
         matches!(
             self,
@@ -642,6 +644,7 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::DeveloperMode
             | Setting::MarkdownLayoutGuides
+            | Setting::MarkdownInputTrace
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
@@ -794,17 +797,6 @@ impl Setting {
             | Setting::SyncFormRemove
             | Setting::ThemeStudio => SettingControl::Button,
         }
-    }
-}
-
-/// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
-pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Narrow, Standard, Wide};
-    match choice {
-        Narrow => t!("settings-text-width-narrow"),
-        Standard => t!("settings-text-width-standard"),
-        Wide => t!("settings-text-width-wide"),
-        Full => t!("settings-text-width-full"),
     }
 }
 

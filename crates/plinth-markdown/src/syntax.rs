@@ -9,6 +9,9 @@ use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 
 use super::ParseOptions;
 
+mod fragment;
+pub use fragment::InlineFragment;
+
 /// 可由工具栏/输入无痕管理的行内格式定界符种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkDelimiterKind {
@@ -148,6 +151,12 @@ pub(crate) struct StrippedLines {
 impl StrippedLines {
     /// 返回去掉续行开头 `>` 和缩进后的文字，并记下各行在两个字符串中的起点。
     pub(crate) fn strip(text: &str, leading_quote: bool) -> Self {
+        Self::strip_preserving(text, leading_quote, &[])
+    }
+
+    /// 已按完整容器解析的正文可能保留额外空格，甚至包含字面量 `>`。
+    /// 一个原文映射段中的字节必须在去前缀后仍然连续。
+    pub(crate) fn strip_preserving(text: &str, leading_quote: bool, mapped: &[bool]) -> Self {
         let mut plain = String::with_capacity(text.len());
         let mut starts = Vec::new();
         let mut start = 0;
@@ -160,6 +169,10 @@ impl StrippedLines {
             } else {
                 line.len() - line.trim_start_matches([' ', '\t', '>']).len()
             };
+            let skip = mapped
+                .get(start..start + skip)
+                .and_then(|prefix| prefix.iter().position(|&keep| keep))
+                .unwrap_or(skip);
             starts.push((plain.len(), start + skip));
             plain.push_str(&line[skip..]);
             start += line.len() + 1;
@@ -223,11 +236,82 @@ struct OpenImage {
     alt: String,
 }
 
+/// 查询给定原文字节所在的有效脚注引用。保留容器前缀与块边界，
+/// 例如引用中的围栏不一定会吞掉文末的定义。
+pub fn footnote_reference_at(text: &str, at: usize, opts: ParseOptions) -> Option<Range<usize>> {
+    crate::note_links::events_with(text, opts).find_map(|(event, range)| {
+        (range.contains(&at) && matches!(event, Event::FootnoteReference(_))).then_some(range)
+    })
+}
+
 /// 扫描文本块 `text` 中的行内语法区间在原文中的精确字节位置。
 ///
 /// 若多行叶子块首行不含引用 `>` 而续行包含引用 `>`（如 `前 **甲\n> 乙** 后`），
 /// 会先剥离续行引用前缀后统一扫描，再将所有区间精确映射回 `text`。
 pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax {
+    inspect_prose(text, |plain| inspect_plain_inline_syntax(plain, opts))
+}
+
+impl super::Markdown {
+    /// 在段落内识别 `[文字][标签]`、`[文字][]` 和 `[文字]` 的文字边界。`at` 是相对于
+    /// 段落的字节位置。由原文解析器使用本篇的定义表处理转义、大小写和嵌套。
+    /// `original` 是解析时的正文，`text` 是该段当前的完整原文。调用方
+    /// 还需按当前原文确认段落范围，确保所有修改都在同一正文段之内。
+    pub fn reference_at(
+        &self,
+        original: &super::LeafRange,
+        text: &str,
+        at: usize,
+    ) -> Option<RawLinkSpan> {
+        self.reference_within(original, original.range.clone(), text, at)
+    }
+
+    /// 从解析确认的完整格式片段查询引用。仅用替换前的片段计算整篇的引用预算，
+    /// 段落其余部分的左括号仍占用原有额度。`at` 相对当前片段开头。
+    pub fn reference_within(
+        &self,
+        original: &super::LeafRange,
+        fragment: Range<usize>,
+        text: &str,
+        at: usize,
+    ) -> Option<RawLinkSpan> {
+        if !original.kind.is_prose()
+            || fragment.start < original.range.start
+            || fragment.end > original.range.end
+            || fragment.is_empty()
+            || !(text.get(at..)?.starts_with(']') || text.get(..at)?.ends_with('['))
+        {
+            return None;
+        }
+        let index = self.reference_index.as_ref()?;
+        // 即便只改了一段，新增方括号也可能超过整篇的引用展开预算。
+        let partial = fragment != original.range;
+        index.plan(fragment, text)?;
+        let scope = index.scope.clone();
+        let opts = self.parse_options.effective();
+        let syntax = inspect_prose(text, |plain| {
+            let mut definitions = super::references::Capture::new(Some(scope));
+            let events =
+                super::math_source::configured_events(plain, opts, None, Some(&mut definitions));
+            scan_events(
+                plain,
+                opts,
+                super::note_links::events_stream(events, plain, opts.wiki_links),
+            )
+        });
+        syntax.links.into_iter().find(|link| {
+            // 空文字没有显示范围，局部映射不能把新写的一颗左括号认成另一条链接。
+            (!partial || !link.text.is_empty())
+                && ((link.text.end == at && link.suffix.start == at)
+                    || (link.text.start == at && link.prefix.end == at))
+                && text
+                    .get(link.suffix.clone())
+                    .is_some_and(|s| s == "]" || s.starts_with("]["))
+        })
+    }
+}
+
+fn inspect_prose(text: &str, scan: impl FnOnce(&str) -> RawInlineSyntax) -> RawInlineSyntax {
     let has_continuation_quote = {
         let mut lines = text.split('\n');
         let first_quoted = lines
@@ -237,11 +321,11 @@ pub fn inspect_inline_syntax(text: &str, opts: ParseOptions) -> RawInlineSyntax 
     };
     if has_continuation_quote {
         let stripped = StrippedLines::strip(text, false);
-        let mut syntax = inspect_plain_inline_syntax(&stripped.plain, opts);
+        let mut syntax = scan(&stripped.plain);
         remap_syntax(&mut syntax, &stripped);
         syntax
     } else {
-        inspect_plain_inline_syntax(text, opts)
+        scan(text)
     }
 }
 
@@ -698,10 +782,7 @@ fn push_prose_chunk(
         }
     };
 
-    if !autolink
-        || group != 0
-        || (!text[range.clone()].contains("http") && !text[range.clone()].contains("www."))
-    {
+    if !autolink || group != 0 || !super::autolink::candidate(&text[range.clone()]) {
         push_merged(chunks, range);
         return;
     }

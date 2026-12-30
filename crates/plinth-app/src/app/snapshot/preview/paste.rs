@@ -115,7 +115,7 @@ fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
     assert_eq!(doc_text(&app), expected);
     paint(&mut app); // Draw without waiting for background parsing.
     assert!(app.live_caret_shown());
-    assert!(app.live_leaf().is_none_or(|leaf| !leaf.table));
+    assert!(app.live_leaf().is_none_or(|leaf| !leaf.kind.is_table()));
     assert!(caret_screen_y(&app).is_finite());
     assert!(
         !app.preview
@@ -130,7 +130,7 @@ fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
     app.run(Command::Redo);
     assert_eq!(doc_text(&app), expected);
     settle(&mut app);
-    assert!(app.live_leaf().is_none_or(|leaf| !leaf.table));
+    assert!(app.live_leaf().is_none_or(|leaf| !leaf.kind.is_table()));
     assert!(caret_screen_y(&app).is_finite());
     app.run(Command::Insert("下文".into()));
     assert_eq!(doc_text(&app), format!("{expected}下文"));

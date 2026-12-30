@@ -4,6 +4,7 @@
 use plinth_editor::PreviewMode;
 
 use super::*;
+use reparse::{assert_parsed_for_editing, assert_parsed_matches_full};
 
 mod base;
 mod block_handles;
@@ -18,6 +19,7 @@ mod interleaving;
 mod invariants;
 mod json;
 mod line_boundaries;
+mod line_edges;
 mod list_geometry;
 mod live;
 mod markdown;
@@ -32,6 +34,7 @@ mod performance;
 mod properties;
 mod reading;
 mod reflow;
+mod reparse;
 mod replay;
 mod seamless;
 mod selection;
@@ -123,29 +126,6 @@ fn named_key(app: &mut App, key: winit::keyboard::NamedKey) {
         repeat: false,
     };
     app.on_key_press(&press, "", None);
-}
-
-fn assert_parsed_matches_full(app: &App) -> plinth_preview::markdown::Markdown {
-    assert!(
-        app.preview
-            .markdown
-            .is_checked(app.editor.active().unwrap()),
-        "尚未追平当前原文"
-    );
-    let text = doc_text(app);
-    let parsed = app
-        .preview
-        .markdown
-        .session
-        .parsed
-        .as_deref()
-        .expect("live session parsed AST must exist");
-    let full = plinth_preview::markdown::parse_with_options(&text, app.markdown_parse_options());
-    assert_eq!(
-        parsed, &full,
-        "incremental AST drifted from full parse for {text:?}"
-    );
-    full
 }
 
 fn settle(app: &mut App) {
@@ -261,7 +241,7 @@ fn live_doc(name: &str, text: &str) -> (App, PathBuf) {
 }
 
 /// 打开内容为 `text` 的 Markdown 文件并直接进入可编辑预览，只做一次 `settle`。
-fn live_editing_doc(
+pub(super) fn live_editing_doc(
     name: &str,
     text: &str,
     anchor: &str,

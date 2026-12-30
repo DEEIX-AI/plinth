@@ -339,7 +339,15 @@ pub fn plan_cjk_insert_rule(
 
     let caret_char = selection.head.min(rope.len_chars());
     // 普通键入无需扫描光标前的文档。仅在规则确实会改写文本时检查保护区。
-    let (transformed, caret_after) = cjk_replacement(rope, caret_char, text, opts)?;
+    let replacement = cjk_replacement(rope, caret_char, text, opts);
+    let alternating_quote = match text {
+        "”" if opts.auto_pair_cjk => Some('“'),
+        "’" if opts.auto_pair_cjk => Some('‘'),
+        _ => None,
+    };
+    if replacement.is_none() && alternating_quote.is_none() {
+        return None;
+    }
     if !crate::context::cursor_context(rope, caret_char, leaf).is_prose() {
         return None;
     }
@@ -354,6 +362,18 @@ pub fn plan_cjk_insert_rule(
     if in_protected_ranges(&line_protected, at_line_byte) {
         return None;
     }
+
+    let (transformed, caret_after) = if let Some(open) = alternating_quote
+        && let Some(pair) = next_quote_pair(
+            &line_str[..at_line_byte],
+            &line_protected,
+            open,
+            opts.corner_quotes,
+        ) {
+        (pair, caret_char + 1)
+    } else {
+        replacement?
+    };
 
     let text_chars = text.chars().count();
     let after_raw = caret_char + text_chars;
@@ -379,6 +399,36 @@ pub fn plan_cjk_insert_rule(
         EditKind::Other,
     );
     Some(InputRulePlan { raw, transform })
+}
+
+// Tab 或方向键跳出自动补全的引号后，输入法仍可能交替提交右引号。
+// 只在本行正文已有同类完整配对、且没有待闭合的左引号时开始下一对。
+fn next_quote_pair(
+    before: &str,
+    protected: &[Range<usize>],
+    open: char,
+    corner_quotes: bool,
+) -> Option<String> {
+    // 英文单词中的撇号与中文右单引号使用同一码位。
+    if open == '‘' && before.ends_with(|ch: char| ch.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let open = normalize_cjk_quote_char(open, corner_quotes);
+    let close = cjk_close_for(open)?;
+    let mut depth = 0;
+    let mut paired = false;
+    for (at, ch) in before.char_indices() {
+        if (ch != open && ch != close) || in_protected_ranges(protected, at) {
+            continue;
+        }
+        if ch == open {
+            depth += 1;
+        } else if depth > 0 {
+            depth -= 1;
+            paired = true;
+        }
+    }
+    (paired && depth == 0).then(|| format!("{open}{close}"))
 }
 
 fn cjk_replacement(
@@ -444,7 +494,8 @@ pub fn plan_cjk_pair_skip(
     auto_pair_cjk: bool,
     corner_quotes: bool,
 ) -> Option<Selection> {
-    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.kind.uses_text_position())
+    {
         return None;
     }
     let normalized = normalize_cjk_quote_char(ch, corner_quotes);
@@ -466,7 +517,8 @@ pub fn plan_cjk_pair_backspace(
     leaf: Option<&LiveLeaf>,
     auto_pair_cjk: bool,
 ) -> Option<Transaction> {
-    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+    if !auto_pair_cjk || !selection.is_empty() || leaf.is_some_and(|l| !l.kind.uses_text_position())
+    {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
@@ -651,6 +703,35 @@ mod tests {
         assert_eq!(got, expected);
         // 幂等性：再次整理返回 None。
         assert_eq!(format_cjk_spacing(&got), None);
+    }
+
+    #[test]
+    fn alternating_cjk_quotes_respect_context_and_settings() {
+        for (prefix, commit, enabled, corner_quotes, expected) in [
+            ("「甲」", "”", true, true, Some("「甲」「」")),
+            ("『甲』又说", "’", true, true, Some("『甲』又说『』")),
+            ("正文", "”", true, false, None),
+            ("“甲”又说“乙", "”", true, false, None),
+            ("“外“内”", "”", true, false, None),
+            ("‘甲’ don", "’", true, false, None),
+            ("`“甲”`正文", "”", true, false, None),
+            ("“甲”", "”", false, false, None),
+        ] {
+            let mut rope = Rope::from_str(prefix);
+            let caret = Selection::point(rope.len_chars());
+            let opts = CjkInsertOptions {
+                auto_pair_cjk: enabled,
+                corner_quotes,
+                ..Default::default()
+            };
+            let plan = plan_cjk_insert_rule(&rope, caret, None, commit, opts);
+            let result = plan.map(|rule| {
+                rule.raw.apply(&mut rope);
+                rule.transform.apply(&mut rope);
+                rope.to_string()
+            });
+            assert_eq!(result.as_deref(), expected, "{prefix}{commit}");
+        }
     }
 
     #[test]

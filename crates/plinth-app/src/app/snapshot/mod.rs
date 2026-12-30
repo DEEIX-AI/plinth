@@ -14,6 +14,8 @@ use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
     RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, row_actions,
 };
+use settlement::assert_live_settled;
+pub(super) use settlement::settle_markdown;
 
 // 在 libtest 创建工作线程前只设置隔离标志，临时目录在各线程首次解析路径时创建。
 // 覆盖所有 App 构造路径，包括未使用 blank_app 的测试。
@@ -33,6 +35,7 @@ mod input;
 mod pictures;
 mod preview;
 mod settings;
+mod settlement;
 mod status;
 mod sync;
 mod table;
@@ -272,58 +275,6 @@ pub(super) fn paint(app: &mut App) {
         app.declare_base(&mut renderer);
         renderer.draw(|frame| view::draw(app, frame));
         app.frame.renderer = Some(renderer);
-    }
-}
-
-/// 重复等待后台 Markdown 任务并绘制，直到布局与绘制状态收敛或达到 `max_passes`。
-pub(super) fn settle_markdown(app: &mut App, max_passes: usize) {
-    #[derive(PartialEq, Eq)]
-    struct SettleState {
-        area: [u32; 4],
-        offset: u32,
-        content: u32,
-        tops: Option<Vec<u32>>,
-        images_rev: u64,
-        cursor: Option<(u32, u32)>,
-    }
-
-    fn state(app: &App) -> SettleState {
-        let md = &app.preview.markdown;
-        let metrics = md.drawn.metrics();
-        SettleState {
-            area: [
-                md.area.x.to_bits(),
-                md.area.y.to_bits(),
-                md.area.w.to_bits(),
-                md.area.h.to_bits(),
-            ],
-            offset: metrics.offset.to_bits(),
-            content: metrics.content.to_bits(),
-            tops: md
-                .session
-                .layout
-                .as_ref()
-                .map(|l| l.tops().iter().copied().map(f32::to_bits).collect()),
-            images_rev: md.images.paint_rev(),
-            cursor: app.ime.cursor.map(|r| (r.x.to_bits(), r.y.to_bits())),
-        }
-    }
-
-    for _ in 0..max_passes {
-        app.wait_for_markdown();
-        let before = state(app);
-        paint(app);
-        app.advance_markdown();
-        let md = &app.preview.markdown;
-        if !md.is_busy()
-            && md.pending_anchor.is_none()
-            && md.pending_source_jump.is_none()
-            && !md.property_layout_dirty
-            && !md.animating()
-            && state(app) == before
-        {
-            break;
-        }
     }
 }
 

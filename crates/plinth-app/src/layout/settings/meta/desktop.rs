@@ -89,6 +89,7 @@ pub(super) fn detail_parent(setting: Setting) -> Option<Setting> {
         Setting::TerminalModule
         | Setting::DeveloperMode
         | Setting::MarkdownLayoutGuides
+        | Setting::MarkdownInputTrace
         | Setting::OpenLogsDirectory => Some(Setting::AdvancedSettings),
         Setting::Desktop(
             DesktopSetting::FileRecoveryFolder

@@ -1148,6 +1148,7 @@ mod desktop {
             Setting::TerminalModule,
             Setting::DeveloperMode,
             Setting::MarkdownLayoutGuides,
+            Setting::MarkdownInputTrace,
         ]
     }
 

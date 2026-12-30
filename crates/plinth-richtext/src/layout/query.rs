@@ -6,7 +6,7 @@ use std::sync::Arc;
 use plinth_render::Rect;
 use plinth_typeset::{Item, LaidBlock};
 
-use super::blanks::BlankGaps;
+use super::blanks::BlankHits;
 use super::types::{Point, is_markup, line_box};
 use super::{CachedCaret, Laid};
 
@@ -62,7 +62,7 @@ pub(super) fn hit_content(
     tops: &[f32],
     starts: &[usize],
     ranges: &[Range<usize>],
-    blanks: &BlankGaps,
+    blanks: &impl BlankHits,
     x: f32,
     y: f32,
     shift: &impl Fn(usize, usize) -> (f32, Option<Rect>),
@@ -486,25 +486,12 @@ impl Laid {
 
     /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
     pub fn block_at_source(&self, source: usize) -> Option<usize> {
-        let mut end = None;
-        let mut empty = None;
-        for i in
-            crate::mapping::source_candidates(&self.ranges, self.ordered_ranges, source..=source)
-                .rev()
-        {
-            let r = &self.ranges[i];
-            if r.contains(&source) {
-                return Some(i);
-            }
-            if r.end == source {
-                if r.is_empty() {
-                    empty.get_or_insert(i);
-                } else {
-                    end.get_or_insert(i);
-                }
-            }
-        }
-        end.or(empty)
+        crate::mapping::source_block_at(
+            &self.ranges,
+            self.ordered_ranges,
+            source,
+            crate::mapping::SourcePosition::Caret,
+        )
     }
 
     /// 可见空段行框的顶边，包含列表内空段，相对于内容原点。

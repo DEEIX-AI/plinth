@@ -3,7 +3,7 @@
 use plinth_richtext::{
     BlockSelectionKeyAction, LiveKey, LiveKeyAction, LiveKeyModifiers, TableSelectionKeyAction,
     TableStep,
-    commands::{DeleteOptions, KeyContext, KeyPlan},
+    commands::{DeleteOptions, KeyContext, KeyPlan, ParagraphRetraction},
     route_block_selection_key, route_table_selection_key, table_cell_caret_byte,
 };
 
@@ -38,6 +38,16 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
+    /// 候选仍可见时，文字、导航和编辑键都属于输入法。清空后下一次
+    /// 真正的按键立刻恢复正常，迟到的提交另按原输入位置校验。
+    pub(in crate::app) fn markdown_candidate_key(&self, key: &Key) -> bool {
+        self.focus == Focus::Editor
+            && (!self.ime.preedit.is_empty()
+                || (!self.ime.field_preedit.is_empty() && self.has_seamless_popover()))
+            && self.active_is_markdown()
+            && (matches!(key, Key::Character(_)) || to_live_key(key).is_some())
+    }
+
     pub(in crate::app) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
         let doc_id = sel.doc;
         self.preview.markdown.table_selection = Some(sel);
@@ -181,7 +191,7 @@ impl App {
         if !self.markdown_live() {
             return false;
         }
-        self.parse_markdown_inline();
+        self.prepare_markdown_command();
         let body_start_char = self.property_body_start().unwrap_or(0);
         let image = self.focused_image_source();
         let leaf = self.live_leaf();
@@ -204,6 +214,7 @@ impl App {
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = next;
+        self.clear_rule_target();
         self.clear_table_selection_overlay();
         self.preview.markdown.selection = None;
         self.reset_blink();
@@ -216,16 +227,15 @@ impl App {
     pub(super) fn live_key(&mut self, key: &Key, cmd: bool, area: plinth_render::Rect) -> bool {
         let live_key = to_live_key(key);
         let is_character = matches!(key, Key::Character(_));
-        // 组字尚未提交时，候选操作可能同时送来普通按键事件。此时透传回车或删除
-        // 会让通用编辑器提前改写原文。文本仍由输入法的 Commit 事件提交。
-        if !cmd && !self.preedit_at(Focus::Editor).is_empty() {
-            match live_key {
-                Some(LiveKey::Enter | LiveKey::Tab | LiveKey::Backspace | LiveKey::Delete) => {
-                    return true;
-                }
-                Some(LiveKey::Space | LiveKey::Char(_)) => return false,
-                _ => {}
-            }
+        // 单独调用 Markdown 规则时，候选文字仍按原约定返回“没有触发规则”。
+        // 桌面按键入口会在补全、浮层和通用编辑器之前把这一键交回输入法。
+        if !cmd && self.markdown_candidate_key(key) {
+            return !is_character && live_key != Some(LiveKey::Space);
+        }
+        if self.selected_rule().is_some()
+            && let Some(handled) = self.selected_rule_key(live_key, cmd)
+        {
+            return handled;
         }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();
@@ -336,10 +346,14 @@ impl App {
                 None => {}
             }
         }
-        self.parse_markdown_inline();
         let Some(live_key) = live_key else {
+            self.parse_markdown_inline();
             return false;
         };
+        // 命令键需要先定位表格。其他按键先路由，确定会使用结构时才准备窗口。
+        if cmd {
+            self.prepare_markdown_command();
+        }
         if live_key == LiveKey::Escape && self.escape_source_drawer() {
             return true;
         }
@@ -351,7 +365,7 @@ impl App {
             macos: cfg!(target_os = "macos"),
         };
         // 只有命令修饰键需要提前区分表格，其余编辑在规划时定位一次。
-        let in_table = mods.cmd && !in_drawer && self.live_leaf().is_some_and(|l| l.table);
+        let in_table = mods.cmd && !in_drawer && self.editable_table_leaf().is_some();
         let Some(plinth_richtext::SessionEffect::LiveKey(action)) = self
             .preview
             .markdown
@@ -362,18 +376,34 @@ impl App {
                 in_table,
             })
         else {
+            if !cmd {
+                self.parse_markdown_inline();
+            }
             return false;
         };
+        if !cmd {
+            self.prepare_markdown_command();
+        }
         // 抽屉内只保留显示行导航，编辑交给普通文本路径。
-        if in_drawer
-            && !matches!(
-                action,
-                LiveKeyAction::LineEdge { .. }
-                    | LiveKeyAction::Horizontal { .. }
-                    | LiveKeyAction::Vertical { .. }
-            )
-        {
-            return false;
+        if !matches!(
+            action,
+            LiveKeyAction::LineEdge(_)
+                | LiveKeyAction::Horizontal { .. }
+                | LiveKeyAction::Vertical { .. }
+        ) {
+            if in_drawer {
+                return false;
+            }
+            self.prepare_body_input();
+        }
+        if matches!(
+            action,
+            LiveKeyAction::Backspace
+                | LiveKeyAction::Delete
+                | LiveKeyAction::TabOrListShift { reverse: true }
+                | LiveKeyAction::Horizontal { .. }
+        ) {
+            self.prepare_return_origin();
         }
         if self.virtual_tail_active() {
             use plinth_richtext::VirtualTailKeyAction;
@@ -404,7 +434,7 @@ impl App {
             }
         }
         let plan = match action {
-            LiveKeyAction::LineEdge { end } => return self.live_line_edge(end),
+            LiveKeyAction::LineEdge(edge) => return self.live_line_edge(edge),
             LiveKeyAction::TableTool(op) => return self.live_table_tool(op),
             LiveKeyAction::Horizontal { right } => return self.live_horizontal(right),
             LiveKeyAction::Vertical { down, page } => {
@@ -422,6 +452,7 @@ impl App {
             LiveKeyAction::TabOrListShift { reverse } => self.live_key_context().and_then(|ctx| {
                 let doc = self.editor.active()?;
                 if reverse
+                    && !doc.has_cursors()
                     && let Some(plan) = self.preview.markdown.session.live.nested_empty_outdent(
                         doc.id,
                         doc.revision,
@@ -437,9 +468,13 @@ impl App {
                     self.config.markdown_tab_escape != Some(false),
                 )
             }),
-            LiveKeyAction::Enter { shift } => self
-                .live_key_context()
-                .and_then(|ctx| ctx.enter(shift, self.markdown_operation_range())),
+            LiveKeyAction::Enter { shift } => self.live_key_context().and_then(|ctx| {
+                ctx.enter_after(
+                    shift,
+                    self.markdown_operation_range(),
+                    self.live_empty_paragraph().as_ref(),
+                )
+            }),
             LiveKeyAction::SpaceRule if self.inside_list_brackets() => return false,
             LiveKeyAction::SpaceRule => self
                 .live_key_context()
@@ -468,6 +503,16 @@ impl App {
         })
     }
 
+    fn live_empty_paragraph(&self) -> Option<ParagraphRetraction> {
+        let doc = self.editor.active()?;
+        self.preview.markdown.session.live.matching_empty_paragraph(
+            doc.id,
+            doc.revision,
+            doc.selection,
+            doc.has_cursors(),
+        )
+    }
+
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
         if !forward && let Some(edit) = self.retract_just_confirmed_task() {
             return Some(KeyPlan::Edit(edit));
@@ -478,18 +523,11 @@ impl App {
             return None;
         }
         let ctx = self.live_key_context()?;
-        let doc = self.editor.active()?;
-        let empty_paragraph = self.preview.markdown.session.live.matching_empty_paragraph(
-            doc.id,
-            doc.revision,
-            doc.selection,
-            doc.has_cursors(),
-        );
         let decision = ctx.delete(
             forward,
             DeleteOptions {
                 body_start: self.property_body_start(),
-                empty_paragraph,
+                empty_paragraph: self.live_empty_paragraph(),
                 seamless: self
                     .markdown_hide_syntax()
                     .then(|| self.markdown_parse_options()),

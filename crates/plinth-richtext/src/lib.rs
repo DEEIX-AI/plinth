@@ -22,6 +22,7 @@ pub mod drawer;
 pub mod folds;
 pub mod input_rules;
 pub mod layout;
+pub mod lifecycle;
 pub mod mapping;
 pub mod overlay;
 pub mod paragraph;
@@ -39,7 +40,7 @@ pub use cjk::{
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
     Alert, BackspaceAction, CalloutBadgeTarget, CodeLanguageBadgeTarget, DeleteAction, EditPlan,
-    EnterPlan, ExpandedSnippet, InlineTrigger, LinkTarget, LiveKey, LiveKeyAction,
+    EnterPlan, ExpandedSnippet, InlineTrigger, LineEdge, LinkTarget, LiveKey, LiveKeyAction,
     LiveKeyModifiers, ParagraphKind, TableStepPlan, TriggerKind, VirtualTailKeyAction, WikiTarget,
     WritingCommand, detect_inline_trigger, expand_snippet, extract_atx_headings,
     inline_link_active, inline_mark_active, locate_callout_badge, locate_code_language_badge,
@@ -65,18 +66,18 @@ pub use layout::{
     line_box,
 };
 pub use mapping::{
-    Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LiveKey as LayoutLiveKey,
-    LiveLeaf, SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before,
-    line_end, line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
+    Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LayoutLiveKey, LiveLeaf,
+    SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before, line_end,
+    line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
 };
+pub use plinth_markdown::LeafKind;
 pub use selection::{
     LiveDrag, SelectionTarget, SelectionUnit, caret_on_blank_line, selection_from_click,
     selection_target, selection_unit_for_click, virtual_tail_caret_point,
 };
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    horizontal_move_target, is_folded_trailing_syntax_range, line_edge_target,
-    resolve_vertical_position, row_affinity, settle_caret_target, snap_folded_trailing_syntax,
+    horizontal_move_target, resolve_vertical_position, row_affinity, settle_caret_target,
     vertical_move_target, visible_position,
 };
 pub use table::{

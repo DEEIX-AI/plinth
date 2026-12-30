@@ -1990,11 +1990,6 @@ impl App {
         if command == MenuCommand::ToggleFullscreen {
             return self.is_fullscreen();
         }
-        if let MenuCommand::TextWidth(width) = command {
-            return plinth_config::TextWidth::ALL
-                .get(self.segmented_index(crate::layout::Setting::ContentWidth))
-                == Some(&width);
-        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },
@@ -2234,88 +2229,6 @@ impl App {
             MenuCommand::WordCountUnit(i) => {
                 plinth_config::WordCountUnit::ALL.get(i) == Some(&self.word_count_unit())
             }
-            MenuCommand::MarkdownFontSize(None) => {
-                self.config.markdown_custom_font_size == Some(false)
-                    || self.config.markdown_font_size.is_none()
-            }
-            MenuCommand::MarkdownFontSize(Some(i)) => {
-                self.config.markdown_custom_font_size != Some(false)
-                    && crate::layout::FONT_SIZE_OPTIONS.get(i).is_some_and(|&v| {
-                        self.config
-                            .markdown_font_size
-                            .is_some_and(|cur| (cur - v).abs() < 0.05)
-                    })
-            }
-            MenuCommand::MarkdownFontSizeCustom => {
-                self.config.markdown_custom_font_size != Some(false)
-                    && self.config.markdown_font_size.is_some_and(|cur| {
-                        crate::layout::FONT_SIZE_OPTIONS
-                            .iter()
-                            .all(|&v| (cur - v).abs() >= 0.05)
-                    })
-            }
-            MenuCommand::LineHeight(None) => self.config.markdown_line_height.is_none(),
-            MenuCommand::LineHeight(Some(i)) => {
-                crate::layout::LINE_HEIGHT_OPTIONS.get(i).is_some_and(|&v| {
-                    self.config
-                        .markdown_line_height
-                        .is_some_and(|cur| (cur - v).abs() < 0.0005)
-                })
-            }
-            MenuCommand::LineHeightCustom => self.config.markdown_line_height.is_some_and(|cur| {
-                crate::layout::LINE_HEIGHT_OPTIONS
-                    .iter()
-                    .all(|&v| (cur - v).abs() >= 0.0005)
-            }),
-            MenuCommand::LetterSpacing(None) => self.config.markdown_letter_spacing.is_none(),
-            MenuCommand::LetterSpacing(Some(i)) => crate::layout::LETTER_SPACING_OPTIONS
-                .get(i)
-                .is_some_and(|&value| {
-                    self.config
-                        .markdown_letter_spacing
-                        .is_some_and(|current| (current - value).abs() < 0.0005)
-                }),
-            MenuCommand::LetterSpacingCustom => {
-                self.config.markdown_letter_spacing.is_some_and(|cur| {
-                    crate::layout::LETTER_SPACING_OPTIONS
-                        .iter()
-                        .all(|&v| (cur - v).abs() >= 0.0005)
-                })
-            }
-            MenuCommand::ContentWidth(None) => {
-                self.config.markdown_content_width.is_none()
-                    && self.config.markdown_text_width != Some(plinth_config::TextWidth::Full)
-            }
-            MenuCommand::ContentWidth(Some(i)) => {
-                crate::layout::CONTENT_WIDTH_OPTIONS.get(i)
-                    == self.config.markdown_content_width.as_ref()
-            }
-            MenuCommand::ContentWidthFull => {
-                self.config.markdown_content_width.is_none()
-                    && self.config.markdown_text_width == Some(plinth_config::TextWidth::Full)
-            }
-            MenuCommand::ContentWidthCustom => self
-                .config
-                .markdown_content_width
-                .is_some_and(|v| !crate::layout::CONTENT_WIDTH_OPTIONS.contains(&v)),
-            MenuCommand::ParagraphSpacing(None) => self.config.markdown_paragraph_spacing.is_none(),
-            MenuCommand::ParagraphSpacing(Some(i)) => crate::layout::PARAGRAPH_SPACING_OPTIONS
-                .get(i)
-                .is_some_and(|&v| {
-                    self.config
-                        .markdown_paragraph_spacing
-                        .is_some_and(|cur| (cur - v).abs() < 0.0005)
-                }),
-            MenuCommand::ParagraphSpacingCustom => {
-                self.config.markdown_paragraph_spacing.is_some_and(|cur| {
-                    crate::layout::PARAGRAPH_SPACING_OPTIONS
-                        .iter()
-                        .all(|&v| (cur - v).abs() >= 0.0005)
-                })
-            }
-            MenuCommand::FirstLineIndent(i) => crate::layout::FIRST_LINE_INDENT_OPTIONS
-                .get(i)
-                .is_some_and(|&v| v == self.markdown_first_line_indent()),
             MenuCommand::QuickFont(family, _) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting @ Setting::QuickFont(_)),

@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 plinth-emoji.workspace = true
 ropey.workspace = true

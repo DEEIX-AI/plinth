@@ -1390,6 +1390,11 @@
           ],
           "type": "string"
         },
+        "markdownInputTrace": {
+          "default": false,
+          "description": "Show recent Markdown actions in desktop developer mode. 桌面开发者模式下显示最近的 Markdown 操作。",
+          "type": "boolean"
+        },
         "markdownLayoutGuides": {
           "default": false,
           "description": "Show Markdown layout guides in desktop developer mode. 桌面开发者模式下显示 Markdown 排版标尺。",

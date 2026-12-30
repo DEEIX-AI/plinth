@@ -23,11 +23,9 @@ fn press(text: &str) -> String {
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     let next = match text.get(end + 1..).and_then(|t| t.split('\n').next()) {
         Some(line) if !line.trim().is_empty() => {
-            if super::super::parse(&text)
-                .leaves
-                .iter()
-                .any(|leaf| leaf.prose && leaf.range.contains(&at) && leaf.range.end > end + 1)
-            {
+            if super::super::parse(&text).leaves.iter().any(|leaf| {
+                leaf.kind.is_prose() && leaf.range.contains(&at) && leaf.range.end > end + 1
+            }) {
                 NextLine::Continuation
             } else {
                 NextLine::Block
@@ -301,4 +299,47 @@ fn continuation_and_child_indent_follow_commonmark_content_column() {
         press("Outside paragraph\n> - |\n> - b"),
         "Outside paragraph\n> |\n>\n> - b"
     );
+}
+
+#[test]
+fn list_indent_uses_the_nearest_owner_and_excludes_extra_spaces() {
+    for (above, prefix, expected) in [
+        ("- [x] 工具\n", "   ", Some(2)),
+        ("> 9. 准备\n>    - 工具\n>", ">       ", Some(7)),
+        ("> > 10. 准备\n> >", "> >     ", Some(8)),
+        ("10. 工具\n", "\t ", Some(1)),
+        ("- 工具\n", " ", None),
+        ("> - 工具\n>", "  ", None),
+        ("- 工具\n\n  ```rs\n  - 假项", "  ", None),
+        ("- 工具\n", "      ", None),
+        ("普通段落\n", "  ", None),
+    ] {
+        assert_eq!(
+            item_continuation_bytes(prefix, above.split('\n').rev()),
+            expected,
+            "{above:?} {prefix:?}"
+        );
+    }
+    let far = std::iter::repeat_n("  续行", LOOKBACK).chain(["- 远处"]);
+    assert_eq!(item_continuation_bytes("  ", far), None);
+}
+
+#[test]
+fn generated_markers_stay_valid_at_the_nine_digit_limit() {
+    assert_eq!(press("999999998. 九|"), "999999998. 九\n999999999. |");
+    assert_eq!(press("999999999. 九|"), "999999999. 九\n999999999. |");
+    assert_eq!(
+        press("> 999999999) [x] 好|"),
+        "> 999999999) [x] 好\n> 999999999) [ ] |"
+    );
+    assert_eq!(
+        tab("999999999. 父\n           1. 子", true).as_deref(),
+        Some("999999999. 父\n999999999. 子")
+    );
+    assert_eq!(
+        tab("1. 父\n   999999999. 子\n2. 新", false).as_deref(),
+        Some("1. 父\n   999999999. 子\n   999999999. 新")
+    );
+    assert!(parse("1000000000. 手写").marker.is_none());
+    assert_eq!(press("1000000000. 手写|"), "1000000000. 手写\n\n|");
 }

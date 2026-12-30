@@ -24,7 +24,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.set_accent_color(Some("#3975B1".to_owned()));
     maybe_shoot(&mut app, "v2_01_appearance_light");
 
-    // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽] 与「排版」默认状态恢复按钮
+    // 1. 验证内容宽度滑杆和「排版」默认状态恢复按钮。
     assert!(app.typography_is_default());
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
     // 上方的主题设置因平台而异，按排版分组的实际位置滚动，让标题和控件都能点击。
@@ -52,7 +52,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
         );
     }
 
-    // 2. 验证排版步进器：直接显示带空格单位数值（px/em），支持点击中间数字内联修改与最小/最大边界限制
+    // 2. 点击滑杆旁的数值直接编辑，检查单位和输入范围。
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.65");
     assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.7 em");
@@ -133,6 +133,56 @@ fn appearance_typography_accent_and_font_picker_ux() {
     maybe_shoot(&mut app, "v2_07_font_picker_mono");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn typography_keyboard_edits_numbers_and_steps_through_presets() {
+    let mut app = blank_app(false);
+    app.config.markdown_content_width = Some(800);
+    app.open_settings_page(Some(SettingsPage::Appearance));
+
+    for (setting, input) in [
+        (Setting::MarkdownFontSize, "17 px"),
+        (Setting::LineHeight, "1.8"),
+        (Setting::LetterSpacing, "0.02 em"),
+        (Setting::ParagraphSpacing, "0.9 em"),
+    ] {
+        app.settings_open_result(setting);
+        press(&mut app, NamedKey::Enter);
+        assert_eq!(
+            app.settings.editing.as_ref().map(|(s, _)| *s),
+            Some(setting)
+        );
+        assert!(app.overlays.context_menu.is_none());
+        app.edit_field(|field| {
+            field.select_all();
+            field.insert(input);
+            true
+        });
+        press(&mut app, NamedKey::Enter);
+    }
+    assert_eq!(app.config.markdown_font_size, Some(17.0));
+    assert_eq!(app.config.markdown_line_height, Some(1.8));
+    assert_eq!(app.config.markdown_letter_spacing, Some(0.02));
+    assert_eq!(app.config.markdown_paragraph_spacing, Some(0.9));
+
+    app.settings_open_result(Setting::ContentWidth);
+    press(&mut app, NamedKey::Enter);
+    assert!(app.settings.editing.is_none());
+    assert!(app.overlays.context_menu.is_none());
+    assert_eq!(app.markdown_content_width(), 800.0);
+    press(&mut app, NamedKey::ArrowRight);
+    assert_eq!(app.config.markdown_content_width, None);
+    assert_eq!(
+        app.config.markdown_text_width,
+        Some(plinth_config::TextWidth::Wide)
+    );
+
+    app.settings_open_result(Setting::FirstLineIndent);
+    press(&mut app, NamedKey::ArrowRight);
+    assert_eq!(app.config.markdown_first_line_indent, Some(2));
+    press(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(app.config.markdown_first_line_indent, None);
 }
 
 #[test]
@@ -293,6 +343,12 @@ fn typography_tick_sliders_drag_snap_and_render() {
         Some(plinth_config::TextWidth::Full)
     );
     app.on_mouse_up(winit::event::MouseButton::Left);
+
+    app.settings_step(false);
+    assert_eq!(
+        app.config.markdown_text_width,
+        Some(plinth_config::TextWidth::Wide)
+    );
 
     // 自定义排版后，分别截取浅色和深色模式。
     app.config.markdown_font_size = Some(18.0);

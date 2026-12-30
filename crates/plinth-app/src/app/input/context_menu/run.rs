@@ -31,14 +31,6 @@ impl App {
                 }
             }
             MenuCommand::SelectAll => self.markdown_select_all(),
-            MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
-            MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-            MenuCommand::ContentWidth(Some(i)) => {
-                if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                    self.set_markdown_content_width(Some(v));
-                }
-            }
-            MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
             MenuCommand::MarkdownLineNumbers => {
                 self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
             }
@@ -310,74 +302,6 @@ impl App {
                     self.set_zoom(pct);
                 }
             }
-            MenuTarget::MarkdownFontSize => match command {
-                MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
-                MenuCommand::MarkdownFontSize(Some(i)) => {
-                    if let Some(&v) = crate::layout::FONT_SIZE_OPTIONS.get(i) {
-                        self.set_markdown_font_size(Some(v));
-                    }
-                }
-                MenuCommand::MarkdownFontSizeCustom => {
-                    self.settings_start_editing(Setting::MarkdownFontSize);
-                }
-                _ => {}
-            },
-            MenuTarget::LineHeight => match command {
-                MenuCommand::LineHeight(None) => self.set_markdown_line_height(None),
-                MenuCommand::LineHeight(Some(i)) => {
-                    if let Some(&v) = crate::layout::LINE_HEIGHT_OPTIONS.get(i) {
-                        self.set_markdown_line_height(Some(v));
-                    }
-                }
-                MenuCommand::LineHeightCustom => {
-                    self.settings_start_editing(Setting::LineHeight);
-                }
-                _ => {}
-            },
-            MenuTarget::LetterSpacing => match command {
-                MenuCommand::LetterSpacing(None) => self.set_markdown_letter_spacing(None),
-                MenuCommand::LetterSpacing(Some(i)) => {
-                    if let Some(&value) = crate::layout::LETTER_SPACING_OPTIONS.get(i) {
-                        self.set_markdown_letter_spacing(Some(value));
-                    }
-                }
-                MenuCommand::LetterSpacingCustom => {
-                    self.settings_start_editing(Setting::LetterSpacing);
-                }
-                _ => {}
-            },
-            MenuTarget::ContentWidth => match command {
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
-                MenuCommand::ContentWidthCustom => {
-                    self.settings_start_editing(Setting::ContentWidth);
-                }
-                _ => {}
-            },
-            MenuTarget::ParagraphSpacing => match command {
-                MenuCommand::ParagraphSpacing(None) => self.set_markdown_paragraph_spacing(None),
-                MenuCommand::ParagraphSpacing(Some(i)) => {
-                    if let Some(&v) = crate::layout::PARAGRAPH_SPACING_OPTIONS.get(i) {
-                        self.set_markdown_paragraph_spacing(Some(v));
-                    }
-                }
-                MenuCommand::ParagraphSpacingCustom => {
-                    self.settings_start_editing(Setting::ParagraphSpacing);
-                }
-                _ => {}
-            },
-            MenuTarget::FirstLineIndent => {
-                if let MenuCommand::FirstLineIndent(i) = command
-                    && let Some(&chars) = crate::layout::FIRST_LINE_INDENT_OPTIONS.get(i)
-                {
-                    self.set_markdown_first_line_indent(chars);
-                }
-            }
             MenuTarget::Font(setting) => match command {
                 MenuCommand::FontDefault => {
                     if let Setting::QuickFont(slot) = setting {
@@ -478,6 +402,12 @@ impl App {
         if !MenuEntry::offers(&menu.entries, command) {
             return;
         }
+        if let MenuTarget::Markdown(target) = &menu.target
+            && self.markdown_menu_target().as_ref() != Some(target.as_ref())
+        {
+            self.request_redraw();
+            return;
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         if let MenuCommand::Desktop(DesktopMenuCommand::MoreExtensions(view)) = command {
@@ -502,14 +432,6 @@ impl App {
             },
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::TextWidth(width) => self.set_markdown_text_width(width),
-                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
-                MenuCommand::ContentWidth(Some(i)) => {
-                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
-                        self.set_markdown_content_width(Some(v));
-                    }
-                }
-                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
                 MenuCommand::OpenInStandaloneWindow => {
                     if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
                         self.link
@@ -623,7 +545,7 @@ impl App {
                 self.run_search_result_command(command, path, m);
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
-            MenuTarget::Markdown => self.run_markdown_menu_command(command),
+            MenuTarget::Markdown(_) => self.run_markdown_menu_command(command),
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::CalloutKind {
                 doc,

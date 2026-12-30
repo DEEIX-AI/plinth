@@ -496,6 +496,24 @@ impl App {
             }
             return;
         }
+        if self.focus == Focus::Editor && self.selected_rule().is_some() {
+            // The selected marker line owns neither adjacent line ending.
+            let Some(content) = self
+                .editor
+                .active()
+                .and_then(|doc| doc.text_range(doc.selection.from(), doc.selection.to()))
+            else {
+                self.flash(t!(
+                    "editor-selection-too-large-to-copy",
+                    size = COPY_LIMIT >> 20
+                ));
+                return;
+            };
+            if self.copy_editor_text(content, false) && cut {
+                self.run(Command::Delete { word: false });
+            }
+            return;
+        }
         if self.markdown_live() && self.focus == Focus::Editor && self.copy_block_selection(cut) {
             return;
         }
@@ -616,7 +634,8 @@ impl App {
     pub(in crate::app) fn insert_typed_text(&mut self, text: String) {
         use plinth_richtext::input_rules;
 
-        if self.virtual_tail_active()
+        if self.selected_rule().is_some()
+            || self.virtual_tail_active()
             || self.caret_in_source_drawer()
             || self.selected_missing_cell().is_some()
             || text.is_empty()
@@ -738,6 +757,7 @@ impl App {
 
         match outcome {
             TypedOutcome::Skip(next_sel) => {
+                let before = self.markdown_point();
                 if let Some(doc) = self.editor.active_mut() {
                     doc.goal_cell = None;
                     doc.collapse_selections();
@@ -745,6 +765,7 @@ impl App {
                 }
                 if live {
                     self.finish_live_edit();
+                    self.finish_document_navigation(before);
                 }
                 self.ensure_caret_visible();
                 self.reset_blink();
@@ -797,16 +818,11 @@ impl App {
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
     /// 实际写入及撤销由 `Document::execute` / `Document::apply` 负责。只读时提示原因。
     pub(in crate::app) fn run(&mut self, command: Command) {
-        let rule_input = self.typing_rule(&command);
-        let task = self.task_input_version(&command);
-        let draft = self.heading_before_edit(Some(&command));
-        self.execute_text_command(command, EditTarget::Selection);
-        if rule_input && let Some(doc) = self.editor.active() {
-            self.preview.markdown.typed_rule = Some((doc.id, doc.revision, doc.selection.head));
+        if matches!(command, Command::Undo | Command::Redo) {
+            self.prepare_previous_follow();
         }
-        self.heading_after_edit(draft);
-        if let Some(version) = task {
-            self.record_task_input(version);
+        if !self.edit_selected_rule(&command) {
+            self.execute_text_command(command, EditTarget::Selection);
         }
     }
 
@@ -823,6 +839,11 @@ impl App {
     }
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
+        let property_start = (target == EditTarget::Selection
+            && command.is_edit()
+            && !matches!(command, Command::Undo | Command::Redo))
+        .then(|| self.prepare_body_input())
+        .flatten();
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(text) | Command::Paste(text) = &command
@@ -885,11 +906,6 @@ impl App {
             self.clear_markdown_trigger();
         }
         let lines_before = self.line_count();
-        let property_start = (self.focus == Focus::Editor
-            && command.is_edit()
-            && !matches!(command, Command::Undo | Command::Redo))
-        .then(|| self.property_body_start())
-        .flatten();
         let mut consume_image_delete = false;
         let repair = if target == EditTarget::Selection && self.focus == Focus::Editor {
             use crate::app::preview::markdown::source_drawer::ImageSourceDelete;
@@ -914,18 +930,16 @@ impl App {
         doc.auto_pair = auto_pair;
 
         if let Some(start) = property_start
-            && doc.selection.is_empty()
-            && doc.selection.head <= start
-        {
-            if matches!(
+            && matches!(
                 command,
                 Command::Backspace { .. } | Command::DeleteToLineStart
-            ) {
-                return;
-            }
-            if doc.selection.head < start {
-                doc.selection = plinth_core::Selection::point(start);
-            }
+            )
+            && std::iter::once(&doc.selection)
+                .chain(doc.extra_selections())
+                .any(|s| s.is_empty() && s.head <= start)
+        {
+            // 一个光标越过正文边界时，整笔多光标删除都不执行。
+            return;
         }
         // 没有可编辑文本的文档（无法打开的文件、图片、SVG 的预览）不处理编辑命令；Markdown 的
         // 预览可以直接编辑，`.base` 预览允许通过撤销/重做回退可视化写回。
@@ -943,19 +957,25 @@ impl App {
             return;
         }
 
+        // Input rules and table edits above have their own planned commit.
+        // Capture the ordinary path here, only when it will really execute.
+        let before = if keep_selection {
+            self.before_markdown_in_place(Some(&command))
+        } else if target == EditTarget::Selection && command.is_edit() {
+            self.before_markdown_command(&command)
+        } else {
+            None
+        };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let revision = doc.revision;
         if let Some(repair) = repair {
             doc.goal_cell = None;
             doc.apply(repair);
         } else {
             doc.execute(command, page, tab_width);
         }
-        if keep_selection {
-            self.sync_unchanged_markdown_caret(revision);
-        }
+        self.after_markdown_commit(before);
         if base_history {
             self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
             self.advance_base();
@@ -975,10 +995,13 @@ impl App {
 
     /// 把当前文档的选区设为从 `from` 到 `to`（字符偏移），并滚动到光标。
     pub(in crate::app) fn select(&mut self, from: usize, to: usize) {
+        let before = self.markdown_point();
+        self.clear_rule_target();
         if let Some(doc) = self.editor.active_mut() {
             doc.selection = Selection::new(from, to);
             doc.goal_cell = None;
         }
+        self.finish_document_navigation(before);
 
         self.ensure_caret_visible();
         self.reset_blink();

@@ -4,11 +4,8 @@ use winit::keyboard::KeyCode;
 const SPACE: Action = Character(" ", KeyCode::Space);
 const HASH: Action = Character("#", KeyCode::Digit3);
 
-fn quoted(source: &str, anchor: &str) -> (App, std::path::PathBuf) {
-    live_editing_doc("md-quote-heading", source, anchor, |app| {
-        app.config.ui_animations = Some(false);
-        app.window.focused = true;
-    })
+fn quoted(source: &str, anchor: &str) -> (App, CaseDir) {
+    open_case("md-quote-heading", source, anchor, focused_editor)
 }
 
 fn steps(app: &mut App, keys: &[Action]) {
@@ -21,7 +18,7 @@ fn steps(app: &mut App, keys: &[Action]) {
 #[test]
 fn quoted_heading_waits_for_enter_and_leaves_no_trailing_quote() {
     for prefix in ["> ", "> > ", "> > > "] {
-        for eol in ["\n", "\r\n"] {
+        for eol in ENDINGS {
             let suffix = format!("{eol}{eol}后文");
             let (mut app, dir) = quoted(&format!("{prefix}{suffix}"), prefix);
             steps(&mut app, &[HASH]);
@@ -58,10 +55,9 @@ fn quoted_heading_waits_for_enter_and_leaves_no_trailing_quote() {
             app.save_active();
             app.wait_for_saves();
             assert_eq!(
-                std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
+                std::fs::read_to_string(dir.file("LIVE.md")).unwrap(),
                 exited.replace('|', "8")
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
 }
@@ -69,13 +65,12 @@ fn quoted_heading_waits_for_enter_and_leaves_no_trailing_quote() {
 #[test]
 fn quote_backspace_only_retracts_the_typed_separator() {
     for prefix in ["> ", "> > ", "> 旧文\n> ", "> # 同名\n>\n> "] {
-        let (mut app, dir) = quoted(prefix, prefix);
+        let (mut app, _dir) = quoted(prefix, prefix);
         steps(&mut app, &[HASH, SPACE, BACK, Type("7")]);
         assert_eq!(with_caret(&app), format!("{prefix}#7|"));
         steps(&mut app, &[LEFT, SPACE]);
         assert!(visible(&app).contains("# 7"));
         assert_eq!(visible(&app).matches('#').count(), 1);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
@@ -103,17 +98,16 @@ fn empty_quote_exits_one_level_and_keeps_handwritten_gaps() {
             "> 旧文\n>\n> 6\n\n8|",
         ),
     ] {
-        let (mut app, dir) = quoted(source, source);
+        let (mut app, _dir) = quoted(source, source);
         steps(&mut app, keys);
         assert_eq!(with_caret(&app), expected, "{source:?}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 
 #[test]
 fn quoted_heading_burst_and_composition_preserve_siblings() {
     let prefix = "> # 同名\n>\n> > ";
-    let (mut app, dir) = quoted(&format!("{prefix}\n> > ## 下文\n\n末行"), prefix);
+    let (mut app, _dir) = quoted(&format!("{prefix}\n> > ## 下文\n\n末行"), prefix);
     app.preview.markdown.cost = Some(std::time::Duration::from_millis(25));
     for key in [HASH, SPACE, Type("6")] {
         key.apply(&mut app);
@@ -144,12 +138,11 @@ fn quoted_heading_burst_and_composition_preserve_siblings() {
         doc_text(&app),
         format!("{prefix}# 6文\n> > ## 下文\n\n末行")
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {
-    let (mut app, dir) = quoted("> \n>\n> 下文", "> ");
+    let (mut app, _dir) = quoted("> \n>\n> 下文", "> ");
     steps(
         &mut app,
         &[HASH, SPACE, Type("6"), Key(NamedKey::ArrowDown)],
@@ -170,5 +163,4 @@ fn arrows_confirm_the_quoted_heading_before_composing_in_another_leaf() {
     app.on_ime(Ime::Preedit(String::new(), None));
     steps(&mut app, &[Commit("文")]);
     assert!(!visible(&app).contains('#'));
-    std::fs::remove_dir_all(dir).unwrap();
 }

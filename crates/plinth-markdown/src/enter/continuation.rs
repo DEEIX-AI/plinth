@@ -2,18 +2,8 @@
 //! 末尾放一个可见字符，让解析器也能确定尚未输入正文的空行属于哪个容器。
 //! 片段坐标仅用于找行，绝不作为文档中的编辑偏移。
 
+use super::position::{ItemPart as Position, resolve_rows};
 use super::{Action, Edit, LOOKBACK, Plan, depth, list_continuation, parse};
-use pulldown_cmark::{Event, Tag};
-use std::ops::Range;
-
-#[derive(Debug, PartialEq)]
-enum Position {
-    EmptyItem,
-    FirstParagraph,
-    IndentedCode,
-    Heading,
-    Body,
-}
 
 struct Context {
     position: Position,
@@ -23,123 +13,43 @@ struct Context {
     separated: bool,
 }
 
-struct Location {
-    item: usize,
-    previous: Option<usize>,
-    position: Position,
-}
-
-fn probe_source(rows: &[&str], before: &str) -> (String, usize) {
-    let mut source = String::new();
-    for line in rows.iter().rev() {
-        source.push_str(line);
-        source.push('\n');
-    }
-    let start = source.len();
-    source.push_str(before);
-    source.push('x');
-    (source, start)
-}
-
-fn locate(source: &str, start: usize, separated: bool) -> Option<Location> {
-    let probe = source.len() - 1;
-    let mut sibling: Option<Range<usize>> = None;
-    let mut owner = None;
-    let mut enclosing_item = None;
-    let mut position = Position::FirstParagraph;
-    for (event, range) in crate::math_source::block_events(source, crate::options()) {
-        if !range.contains(&probe) {
-            match event {
-                Event::Start(Tag::Item)
-                    if sibling.as_ref().is_none_or(|prev| range.start >= prev.end) =>
-                {
-                    sibling = Some(range);
-                }
-                // 紧列表省略段落事件。独立块后的正文已经不是首段内的换行。
-                Event::Rule
-                | Event::Start(
-                    Tag::Heading { .. }
-                    | Tag::CodeBlock(_)
-                    | Tag::HtmlBlock
-                    | Tag::Table(_)
-                    | Tag::List(_)
-                    | Tag::BlockQuote(_),
-                ) if owner.is_some() && range.end <= start => {
-                    position = Position::Body;
-                }
-                _ => {}
-            }
-            continue;
-        }
-        let Event::Start(tag) = event else { continue };
-        match tag {
-            // 同级项只在当前列表有效。首个子项还没有同级项，退格时回到直接父项的正文列。
-            Tag::List(_) => {
-                sibling = None;
-                enclosing_item = owner.take();
-            }
-            Tag::Item => {
-                owner = Some(range.start);
-                position = Position::FirstParagraph;
-            }
-            Tag::Paragraph
-                if owner.is_some_and(|item| source[item..range.start].contains('\n')) =>
-            {
-                position = Position::Body;
-            }
-            Tag::CodeBlock(pulldown_cmark::CodeBlockKind::Indented)
-                if range.start >= start && separated =>
-            {
-                position = Position::IndentedCode;
-            }
-            // 项内标题与续段共用回车规则，但标题自身不是可粘入列表的空段。
-            Tag::Heading { .. } => position = Position::Heading,
-            Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Table(_) => return None,
-            _ => {}
-        }
-    }
-    Some(Location {
-        item: owner?,
-        previous: sibling.map(|range| range.start).or(enclosing_item),
-        position,
-    })
-}
-
 /// 只在原文的列表内容列允许手写标题。用同一份局部解析排除普通缩进、代码和任务正文。
 pub fn item_heading_prefix<'a>(prefix: &str, above: impl Iterator<Item = &'a str>) -> bool {
     let rows: Vec<_> = above.take(LOOKBACK).collect();
-    let (source, start) = probe_source(&rows, &format!("{prefix}# "));
-    locate(&source, start, false).is_some_and(|loc| loc.position == Position::Heading)
+    resolve_rows(rows.len(), &format!("{prefix}# "), &rows)
+        .is_ok_and(|path| path.part == Position::Heading)
+}
+
+/// 从当前原文确认列表续段的结构前缀字节数。只传入本行的引用和缩进，
+/// 额外空格留给正文。上文由近到远，无法确认父项时返回 None。
+pub fn item_continuation_bytes<'a>(
+    prefix: &str,
+    above: impl Iterator<Item = &'a str>,
+) -> Option<usize> {
+    let rows: Vec<_> = above.take(LOOKBACK).collect();
+    resolve_rows(rows.len(), prefix, &rows).ok()?.prose_margin()
 }
 
 fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Context> {
     let current = parse(before);
     let rows: Vec<_> = above.take(LOOKBACK).collect();
-    let previous = parse(rows.first()?);
-    let separated = previous.marker.is_none()
-        && previous.rest.trim().is_empty()
-        && depth(previous.quote) == depth(current.quote);
-    let (source, start) = probe_source(&rows, before);
-    let Location {
-        item,
-        previous,
-        position,
-    } = locate(&source, start, separated)?;
-    let (anchor, position) = if item >= start {
-        current.marker.as_ref()?;
-        (previous?, Position::EmptyItem)
+    let line = rows.len();
+    let path = resolve_rows(line, before, &rows).ok()?;
+    let separated = path.separated;
+    let (anchor, position) = if path.item.line == line {
+        if path.part != Position::EmptyItem {
+            return None;
+        }
+        (path.previous_sibling.or(path.parent)?, Position::EmptyItem)
     } else {
         if current.marker.is_some() {
             return None;
         }
-        (item, position)
+        (path.item, path.part)
     };
-    let line = source[..anchor].rfind('\n').map_or(0, |i| i + 1);
-    let parent_line = source[line..].lines().next()?;
-    let parent = parse(parent_line);
+    let parent = parse(rows.get(line.checked_sub(anchor.line + 1)?)?);
     let marker = parent.marker.as_ref()?;
     if depth(parent.quote) != depth(current.quote)
-        || anchor != line + parent.quote.len() + parent.indent.len()
         || (position == Position::EmptyItem && parent.rest.trim().is_empty() && !marker.task)
     {
         return None;
@@ -148,8 +58,7 @@ fn context<'a>(before: &str, above: impl Iterator<Item = &'a str>) -> Option<Con
     // 正文允许在父项内容列后继续输入空格。不要把这些空格带到下一段，
     // 也不要把缩进不足的惰性续行或用户尚未填字的额外缩进当作段首。
     if position != Position::EmptyItem {
-        let marker = crate::list_syntax::parse_list_line(parent_line)?;
-        let end = marker.continuation_bytes(before)?;
+        let end = path.continuation_bytes?;
         if before.len() > end && before[end..].trim().is_empty() {
             return None;
         }
