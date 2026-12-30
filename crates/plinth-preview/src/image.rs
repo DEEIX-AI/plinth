@@ -57,10 +57,10 @@ enum Original {
 impl Picture {
     /// 渲染为 `width` × `height` 像素的位图。
     ///
-    /// 轻度缩小时使用 Catmull–Rom 滤波保持细线与小字均匀清晰，其余情况沿用原有路径。
+    /// 轻度缩放时使用 Catmull–Rom 滤波保持细线与小字均匀清晰，其余情况沿用原有路径。
     pub fn render(&self, width: u32, height: u32) -> Pixels {
         match &self.source {
-            Source::Raster(pixels) => crate::raster::resample::downscaled(pixels, width, height)
+            Source::Raster(pixels) => crate::raster::resample::filtered(pixels, width, height)
                 .unwrap_or_else(|| resize(pixels, width, height)),
             Source::Vector(drawing) => drawing.render(width, height),
         }

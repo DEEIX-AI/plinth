@@ -218,7 +218,7 @@ pub(crate) fn decode_region(
 }
 
 pub(crate) fn resize_region(src: &Pixels, size: (u32, u32), region: [u32; 4]) -> Pixels {
-    if let Some(resampled) = resample::downscaled_region(src, size, region) {
+    if let Some(resampled) = resample::filtered_region(src, size, region) {
         return resampled;
     }
     let mut sampler = Shrinker::region(src.width, src.height, size, region);
