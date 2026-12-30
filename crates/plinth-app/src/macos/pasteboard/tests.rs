@@ -2,15 +2,37 @@
 //! 代码发出的每条 `AppKit` 消息都存在且参数编码一致。
 
 use super::*;
+use std::sync::{MutexGuard, PoisonError};
 
-/// 新建一个独立的剪贴板（不是系统剪贴板），用完调用 `releaseGlobally` 释放。
-fn private_board() -> Retained<AnyObject> {
+struct PrivateBoard {
+    board: Retained<AnyObject>,
+    _access: MutexGuard<'static, ()>,
+}
+
+impl Drop for PrivateBoard {
+    fn drop(&mut self) {
+        // SAFETY: 只释放本次测试创建并持有的私有剪贴板。
+        unsafe {
+            let _: () = msg_send![&*self.board, releaseGlobally];
+        }
+    }
+}
+
+fn private_board() -> PrivateBoard {
+    // 并发调用 pasteboardWithUniqueName 时，粘贴链接的测试曾读到另一个测试的代码块。
+    // 只串行化私有板从创建到释放的过程，编辑操作仍可并行。
+    static ACCESS: Mutex<()> = Mutex::new(());
+    let access = ACCESS.lock().unwrap_or_else(PoisonError::into_inner);
     // SAFETY: `pasteboardWithUniqueName` 是公开的类方法，返回自动释放的对象，
     // `Retained::retain` 持有时取得所有权。
-    unsafe {
+    let board = unsafe {
         let board: *mut AnyObject = msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
         Retained::retain(board)
             .expect("NSPasteboard.pasteboardWithUniqueName 返回 nil，需要可用的 macOS 剪贴板服务")
+    };
+    PrivateBoard {
+        board,
+        _access: access,
     }
 }
 
@@ -84,44 +106,43 @@ fn detached_item_converts_tiff_and_prefers_original_png() {
 #[test]
 fn images_are_read_as_png_and_tiff_is_converted() {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-    let board = private_board();
+    let private = private_board();
+    let board = &*private.board;
 
     // SAFETY: `board` 由 `Retained` 持有，在本测试中一直有效。
     unsafe {
         // 空剪贴板：没有图片。
-        let _: isize = msg_send![&*board, clearContents];
-        assert!(!has_image_on(&board));
-        assert_eq!(png_on(&board), None);
+        let _: isize = msg_send![board, clearContents];
+        assert!(!has_image_on(board));
+        assert_eq!(png_on(board), None);
 
         // 只有 TIFF：转换成 PNG。
-        put(&board, TIFF, &tiff());
-        assert!(has_image_on(&board));
-        let png = png_on(&board).expect("TIFF 转换成 PNG");
+        put(board, TIFF, &tiff());
+        assert!(has_image_on(board));
+        let png = png_on(board).expect("TIFF 转换成 PNG");
         assert!(png.starts_with(SIGNATURE), "{:?}", &png[..8.min(png.len())]);
 
         // 有 PNG：原样取出，不重新编码。
-        let _: isize = msg_send![&*board, clearContents];
-        put(&board, PNG, &png);
-        assert_eq!(png_on(&board).as_deref(), Some(png.as_slice()));
-
-        let _: () = msg_send![&*board, releaseGlobally];
+        let _: isize = msg_send![board, clearContents];
+        put(board, PNG, &png);
+        assert_eq!(png_on(board).as_deref(), Some(png.as_slice()));
     }
 }
 
 /// 在唯一命名的 `AppKit` 剪贴板上往返测试数据，不访问 `generalPasteboard`。
 pub(crate) fn private_round_trip(kind: &str, bytes: &[u8]) -> Vec<u8> {
-    let board = private_board();
-    put(&board, kind, bytes);
+    let private = private_board();
+    let board = &*private.board;
+    put(board, kind, bytes);
     let ty = ns_string(kind).unwrap();
     // SAFETY: 私有板由本函数持有，释放之前复制 NSData 的内容。
     unsafe {
         let result = if kind == PNG {
-            png_on(&board)
+            png_on(board)
         } else {
-            let data: *mut AnyObject = msg_send![&*board,dataForType:&*ty];
+            let data: *mut AnyObject = msg_send![board,dataForType:&*ty];
             data.as_ref().map(|data| data_bytes(data))
         };
-        let _: () = msg_send![&*board, releaseGlobally];
         result.unwrap()
     }
 }
