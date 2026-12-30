@@ -58,8 +58,10 @@ impl App {
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)
             .flatten();
-        let markdown_indent = (old.markdown_indent_size != new.markdown_indent_size)
-            .then(|| new.markdown_indent_size.unwrap_or_default().spaces());
+        let markdown_indent = (old.markdown_indent_size != new.markdown_indent_size).then(|| {
+            new.markdown_indent_size
+                .map(plinth_config::MarkdownIndentSize::spaces)
+        });
         let terminal = old.terminal_minimum_contrast != new.terminal_minimum_contrast
             || old.terminal_bold_is_bright != new.terminal_bold_is_bright;
         let (wrap, sticky) = (

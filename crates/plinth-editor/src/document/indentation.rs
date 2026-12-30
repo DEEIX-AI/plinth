@@ -7,15 +7,16 @@ use plinth_i18n::t;
 impl Document {
     /// 返回该文件的一级缩进。
     ///
-    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、从文件内容检测出的缩进、语言的默认值。
-    /// Markdown 文档优先采用配置的 `markdown_indent`（而非按第 0 行原始空白探测，以免 YAML
-    /// 属性头或代码块锁定缩进宽度）。
+    /// 优先级从高到低：状态栏中的选择、`.editorconfig`、用户显式配置的 Markdown `indentSize`、
+    /// 从文件内容检测出的缩进、语言的默认值。
     pub fn indent(&self) -> Indent {
         if let Some(indent) = self.indent_override {
             return indent;
         }
-        let found = if self.highlighter.language().markdown {
-            Indent::Spaces(usize::from(self.markdown_indent))
+        let found = if self.highlighter.language().markdown
+            && let Some(spaces) = self.markdown_indent
+        {
+            Indent::Spaces(usize::from(spaces))
         } else {
             self.detected_indent
                 .unwrap_or_else(|| Indent::of_unit(self.highlighter.language().indent_unit))
@@ -23,9 +24,9 @@ impl Document {
         self.editorconfig.indent(found).unwrap_or(found)
     }
 
-    /// Set the preferred Markdown indentation width in spaces for this document.
-    pub fn set_markdown_indent(&mut self, spaces: usize) {
-        self.markdown_indent = spaces.clamp(1, 8) as u8;
+    /// Set the explicit Markdown indentation width in spaces for this document.
+    pub fn set_markdown_indent(&mut self, spaces: Option<usize>) {
+        self.markdown_indent = spaces.map(|n| n.clamp(1, 8) as u8);
     }
 
     /// 返回一个 Tab 的显示宽度（显示列）。

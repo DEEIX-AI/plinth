@@ -282,7 +282,11 @@ fn open_initial_window(
     // 在创建窗口之前读入文件，使第一帧即可显示内容。
     let mut editor = Editor::default();
     editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
-    editor.set_markdown_indent(config.markdown_indent_size.unwrap_or_default().spaces());
+    editor.set_markdown_indent(
+        config
+            .markdown_indent_size
+            .map(plinth_config::MarkdownIndentSize::spaces),
+    );
 
     App::apply_preview_state(&mut editor, &state);
     App::apply_markdown_default_view(&mut editor, &config, &state);

@@ -377,7 +377,7 @@ impl App {
             Setting::MarkdownIndentSize => {
                 if let Some(&choice) = plinth_config::MarkdownIndentSize::ALL.get(index) {
                     self.config.markdown_indent_size = Some(choice);
-                    self.editor.set_markdown_indent(choice.spaces());
+                    self.editor.set_markdown_indent(Some(choice.spaces()));
                     self.save_config();
                     self.relayout();
                     self.request_redraw();

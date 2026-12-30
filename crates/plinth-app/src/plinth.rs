@@ -1513,7 +1513,11 @@ impl Plinth {
         let (config, cascade, glyphs) = from.unwrap_or_default();
         let mut editor = Editor::default();
         editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
-        editor.set_markdown_indent(config.markdown_indent_size.unwrap_or_default().spaces());
+        editor.set_markdown_indent(
+            config
+                .markdown_indent_size
+                .map(plinth_config::MarkdownIndentSize::spaces),
+        );
         let (key, proxy) = self.reserve();
         let mut app = App::new(editor, proxy, Bench::off(), config);
         app.store.config_path = template.config_path;

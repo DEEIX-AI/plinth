@@ -125,8 +125,8 @@ pub struct Editor {
     /// 只作用于未设置制表符宽度的文档；文档可经状态栏或 `.editorconfig` 覆盖，见
     /// [`Self::active_tab_width`]。
     pub tab_width: usize,
-    /// Preferred indentation width in spaces for Markdown documents (2 or 4).
-    pub markdown_indent: usize,
+    /// Preferred indentation width in spaces for Markdown documents when explicitly configured (2 or 4).
+    pub markdown_indent: Option<usize>,
     /// 新建未命名文档使用的默认换行风格；为 `None` 时跟随系统默认值。
     pub default_line_ending: Option<plinth_core::text::LineEnding>,
     /// 新打开的差异是否单栏显示。
@@ -153,7 +153,7 @@ impl Default for Editor {
             workspace: None,
             all_locked: false,
             tab_width: 4,
-            markdown_indent: 2,
+            markdown_indent: None,
             default_line_ending: None,
             diff_unified: false,
             bookmarks: BookmarkMap::new(),
@@ -540,9 +540,9 @@ impl Editor {
         }
     }
 
-    /// Set the default Markdown indentation width (spaces) for open and future documents.
-    pub fn set_markdown_indent(&mut self, spaces: usize) {
-        self.markdown_indent = spaces.clamp(1, 8);
+    /// Set the explicit Markdown indentation width (spaces) for open and future documents.
+    pub fn set_markdown_indent(&mut self, spaces: Option<usize>) {
+        self.markdown_indent = spaces.map(|n| n.clamp(1, 8));
         for document in &mut self.documents {
             document.set_markdown_indent(self.markdown_indent);
         }
