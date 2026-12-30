@@ -174,16 +174,13 @@ fn report_locale(tag: &str) -> &str {
     tag
 }
 
-pub(crate) fn first_frame() -> bool {
+pub(crate) fn first_frame() {
     let Some(start) = START.get() else {
-        return false;
+        return;
     };
-    if STARTUP.get().is_some() || STARTUP.set(bucket(start.elapsed().as_millis())).is_err() {
-        return false;
+    if STARTUP.get().is_none() && STARTUP.set(bucket(start.elapsed().as_millis())).is_ok() {
+        activity();
     }
-    let notice = ENABLED.load(Ordering::Acquire) && read().is_none();
-    activity();
-    notice
 }
 
 pub(crate) fn configure(on: bool) {

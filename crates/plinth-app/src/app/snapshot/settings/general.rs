@@ -1046,14 +1046,13 @@ fn native_cursor_conventions_reserve_pointer_for_links() {
 }
 
 #[test]
-fn daily_usage_notice_can_disable_reporting_without_changing_updates() {
+fn about_can_disable_daily_reporting_without_changing_updates() {
     let root = sample_folder("usage-settings");
     let mut app = app_with(&root, false);
     let path = root.join("config.json");
     app.store.config_path = Some(path.clone());
     assert!(app.switch_on(Setting::Telemetry));
-    app.usage_notice();
-    app.run_notice_action();
+    app.settings_toggle(Setting::Telemetry);
     assert!(!app.switch_on(Setting::Telemetry));
     assert!(app.switch_on(Setting::CheckUpdates));
     assert_eq!(
