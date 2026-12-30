@@ -302,12 +302,18 @@ impl<'a> KeyContext<'a> {
         {
             return Some(plan);
         }
+        let min_indent = if indent == "\t" {
+            tab_width
+        } else {
+            indent.chars().count().max(2)
+        };
         let list = list_shift(
             self.rope,
             self.selection,
             self.leaf.as_ref(),
             reverse,
             self.ending,
+            min_indent,
         );
         if let Some(Some(ListShift { plan, separator })) = list {
             return Some(match separator {

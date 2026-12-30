@@ -72,6 +72,7 @@ config-focus-mode-invalid = { $name } must be "off", "sentence", "paragraph", or
 config-link-click-invalid = { $name } must be "edit" or "open"; ignored
 config-front-matter-view-invalid = { $name } must be "properties", "source", or "hidden"; ignored
 config-bullet-marker-invalid = { $name } must be "-", "*", or "+"; ignored
+config-markdown-indent-size-invalid = { $name } must be 2 or 4; ignored
 config-math-align-invalid = { $name } must be "center" or "left"; ignored
 config-trash-destination-invalid = { $name } must be "system-trash", "workspace-trash", or "permanent"; ignored
 config-default-extension-invalid = { $name } must be "md", "markdown", or "txt"; ignored

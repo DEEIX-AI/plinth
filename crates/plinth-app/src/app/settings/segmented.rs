@@ -135,6 +135,12 @@ impl App {
                 plinth_config::BulletMarker::Asterisk => 1,
                 plinth_config::BulletMarker::Plus => 2,
             },
+            Setting::MarkdownIndentSize => {
+                match self.config.markdown_indent_size.unwrap_or_default() {
+                    plinth_config::MarkdownIndentSize::Two => 0,
+                    plinth_config::MarkdownIndentSize::Four => 1,
+                }
+            }
             Setting::MarkdownMathAlign => match self.markdown_math_align() {
                 plinth_config::MathAlign::Center => 0,
                 plinth_config::MathAlign::Left => 1,
@@ -366,6 +372,15 @@ impl App {
             Setting::MarkdownBulletMarker => {
                 if let Some(&choice) = plinth_config::BulletMarker::ALL.get(index) {
                     self.set_markdown_bullet_marker(choice);
+                }
+            }
+            Setting::MarkdownIndentSize => {
+                if let Some(&choice) = plinth_config::MarkdownIndentSize::ALL.get(index) {
+                    self.config.markdown_indent_size = Some(choice);
+                    self.editor.set_markdown_indent(Some(choice.spaces()));
+                    self.save_config();
+                    self.relayout();
+                    self.request_redraw();
                 }
             }
             Setting::MarkdownMathAlign => {

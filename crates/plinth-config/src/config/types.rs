@@ -876,6 +876,34 @@ impl BulletMarker {
     }
 }
 
+/// Markdown indentation width in spaces (2 or 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MarkdownIndentSize {
+    /// Two spaces (default).
+    #[default]
+    Two,
+    /// Four spaces.
+    Four,
+}
+
+impl MarkdownIndentSize {
+    /// All supported indentation widths in segmented-control order.
+    pub const ALL: [Self; 2] = [Self::Two, Self::Four];
+
+    /// Width as `u8` (2 or 4).
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Two => 2,
+            Self::Four => 4,
+        }
+    }
+
+    /// Width as `usize` (2 or 4).
+    pub const fn spaces(self) -> usize {
+        self.as_u8() as usize
+    }
+}
+
 /// 块级数学公式的默认水平对齐方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MathAlign {

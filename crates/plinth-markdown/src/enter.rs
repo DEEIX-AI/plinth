@@ -761,6 +761,19 @@ pub fn shift<'a>(
     above: impl Iterator<Item = &'a str>,
     outdent: bool,
 ) -> Option<(std::ops::Range<usize>, String)> {
+    shift_with(line, above, outdent, 2)
+}
+
+/// Same as [`shift`], preferring `min_indent` spaces when creating a new nested
+/// level (clamped to `CommonMark` §5.2's valid child indent range relative to the
+/// parent marker width). When a valid direct child already exists above this
+/// item under the same parent, align with that sibling instead.
+pub fn shift_with<'a>(
+    line: &str,
+    above: impl Iterator<Item = &'a str>,
+    outdent: bool,
+    min_indent: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
     let p = parse(line);
     let marker = p.marker.as_ref()?;
     let quote_cols = indent_columns(p.quote);
@@ -785,14 +798,29 @@ pub fn shift<'a>(
             None => (String::new(), None),
         }
     } else {
-        // 子项的缩进与上一项的内容对齐：`1. ` 之下缩进 3 个空格，`- ` 之下缩进 2 个空格。
-        match items.iter().find(|(_, cols)| *cols <= p_cols) {
-            Some((q, q_cols)) if *q_cols == p_cols => {
+        // 子项的缩进与上一项的内容对齐：`1. ` 之下至少 3 个空格，`- ` 之下至少 2 个空格。
+        // 若配置要求更宽的缩进（如 4 空格），夹取到父级标记宽度 + 3 以内以保持 CommonMark 嵌套。
+        // 若该父项下已存在合法的直接子项，则沿用其缩进以保持同级对齐。
+        match items
+            .iter()
+            .enumerate()
+            .find(|(_, (_, cols))| *cols <= p_cols)
+        {
+            Some((q_idx, (q, q_cols))) if *q_cols == p_cols => {
                 let m = q.marker.as_ref()?;
-                let m_width =
+                let min_step =
                     m.width_from(indent_columns(q.quote), *q_cols, q.rest.trim().is_empty());
-                let indent = format!("{}{}", q.indent, " ".repeat(m_width));
-                let target_cols = q_cols + m_width;
+                let valid = (*q_cols + min_step)..(*q_cols + min_step + 4);
+                let existing_child = items[..q_idx]
+                    .iter()
+                    .filter(|(_, cols)| valid.contains(cols))
+                    .min_by_key(|(_, cols)| *cols);
+                let (indent, target_cols) = if let Some((child, child_cols)) = existing_child {
+                    (child.indent.to_owned(), *child_cols)
+                } else {
+                    let step = min_step.max(min_indent.min(min_step + 3));
+                    (format!("{}{}", q.indent, " ".repeat(step)), q_cols + step)
+                };
                 // 新的一层里已有的上一项：在上一层的那一项之下、缩进列宽相同的项。
                 let sibling = items
                     .iter()

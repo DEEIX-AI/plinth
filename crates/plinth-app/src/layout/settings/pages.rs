@@ -500,6 +500,7 @@ fn markdown_sections() -> Vec<Section> {
             vec![
                 Setting::MarkdownPreserveLineBreaks,
                 Setting::MarkdownBulletMarker,
+                Setting::MarkdownIndentSize,
                 Setting::MarkdownTaskStrikethrough,
                 Setting::NewDocDefaultH1,
                 Setting::HeadingShortcutsTypora,

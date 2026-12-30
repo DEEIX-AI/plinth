@@ -207,6 +207,7 @@ impl Setting {
             Setting::SpellCheckDictionary => t!("settings-spell-dict"),
             Setting::MarkdownStrictMode => t!("settings-markdown-strict-mode"),
             Setting::MarkdownBulletMarker => t!("settings-markdown-bullet-marker"),
+            Setting::MarkdownIndentSize => t!("settings-markdown-indent-size"),
             Setting::MarkdownFrontMatterView => t!("settings-markdown-front-matter-view"),
             Setting::MarkdownHideEmptyFrontMatter => {
                 t!("settings-markdown-hide-empty-front-matter")
@@ -434,6 +435,7 @@ impl Setting {
             Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
             Setting::MarkdownStrictMode => Some(t!("settings-markdown-strict-mode-desc")),
             Setting::MarkdownBulletMarker => Some(t!("settings-markdown-bullet-marker-desc")),
+            Setting::MarkdownIndentSize => Some(t!("settings-markdown-indent-size-desc")),
             Setting::MarkdownFrontMatterView => {
                 Some(t!("settings-markdown-front-matter-view-desc"))
             }
@@ -614,6 +616,7 @@ impl Setting {
             | Setting::MarkdownDefaultView
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
+            | Setting::MarkdownIndentSize
             | Setting::MarkdownMathAlign
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
