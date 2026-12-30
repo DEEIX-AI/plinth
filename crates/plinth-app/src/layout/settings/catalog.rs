@@ -356,8 +356,6 @@ pub enum Setting {
     CheckUpdates,
     /// Daily desktop activity, independent of the updater.
     Telemetry,
-    /// Inspect the local report without sending it.
-    TelemetryPreview,
     /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
     UpdateChannel,
     /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。

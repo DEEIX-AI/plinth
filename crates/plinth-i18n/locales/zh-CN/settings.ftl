@@ -1470,11 +1470,8 @@ import-report-notion-error = 暂不支持直接导入 Notion HTML。请选择 HT
 import-report-empty = 未找到可导入的文档。
 
 settings-section-privacy = 隐私
-settings-telemetry = 帮助改进 Plinth
-settings-telemetry-desc = 每天发送随机安装标识、版本、系统环境和启动耗时区间，不含笔记内容或路径。
-settings-telemetry-preview = 使用统计数据
-settings-telemetry-preview-desc = 查看本机报告。预览不会发送数据。
-settings-telemetry-view = 查看数据
-settings-telemetry-notice = 已开启每日使用统计，不含笔记内容。可在设置的“隐私”中查看。
+settings-telemetry = 使用体验改进
+settings-telemetry-desc = 发送使用统计，帮助我们改进 Plinth。
+settings-telemetry-notice = 使用体验改进已开启，可在「关于」中关闭。
 settings-telemetry-disable = 关闭统计
 settings-telemetry-blocked = 当前环境已禁用统计，开启此选项也不会发送数据。

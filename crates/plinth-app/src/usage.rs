@@ -175,12 +175,6 @@ fn report_locale(tag: &str) -> &str {
     tag
 }
 
-pub(crate) fn preview() -> String {
-    let state = read();
-    let id = state.as_ref().map_or("—", |s| s.id.as_str());
-    serde_json::to_string_pretty(&payload(id)).unwrap_or_default()
-}
-
 pub(crate) fn first_frame() -> bool {
     let Some(start) = START.get() else {
         return false;

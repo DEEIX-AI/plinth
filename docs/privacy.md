@@ -7,7 +7,7 @@ keeps settings, recent files, recovery copies and crash logs locally. Plinth doe
 
 ## Daily usage reports
 
-Desktop releases enable usage reports by default. In **Settings → General → Privacy**, choose **View data** to inspect a local preview, or turn off **Help improve Plinth**. You can also set `"telemetry": {"enabled": false}` in user settings before launch, or start Plinth with `DO_NOT_TRACK=1` or `PLINTH_TELEMETRY=0`. Workspace settings cannot enable reports. Turning reports off cancels pending reports and removes the local identifier. Requests already in flight may complete. Turning reports back on creates a new identifier.
+Desktop releases enable usage reports by default. Turn off **Help Improve Plinth** under **Settings → About → Privacy**. You can also set `"telemetry": {"enabled": false}` in user settings before launch, or start Plinth with `DO_NOT_TRACK=1` or `PLINTH_TELEMETRY=0`. Workspace settings cannot enable reports. Turning reports off cancels pending reports and removes the local identifier. Requests already in flight may complete. Turning reports back on creates a new identifier.
 
 After startup, Plinth sends at most one successful report per UTC day to `usage.plinthwrite.com`. If the app remains open overnight, a new day requires interaction. Failed requests may be retried. Reports contain a schema version, random installation ID, Plinth version and channel, OS, CPU architecture, installation type, interface language and startup time range. They exclude notes, paths, editing activity, input and account details.
 

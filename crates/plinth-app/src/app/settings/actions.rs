@@ -78,7 +78,6 @@ impl App {
                 t!("settings-open-templates-folder-btn"),
                 self.sidebar_root().or_else(|| self.editor.root()).is_some(),
             ),
-            Setting::TelemetryPreview => normal(t!("settings-telemetry-view"), true),
             Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
             Setting::ExportPresetsManager => {
                 normal(t!("settings-export-presets-manager-btn"), true)
@@ -123,17 +122,6 @@ impl App {
                     self.settings.selected = setting;
                     self.open_theme_studio();
                 }
-                return;
-            }
-            Setting::TelemetryPreview => {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.show_alert(
-                    t!("settings-telemetry-preview"),
-                    &crate::usage::preview(),
-                    vec![AlertButton::cancel(t!("common-close"))],
-                    None,
-                    |_, _| None,
-                );
                 return;
             }
             Setting::CopyDiagnostics => {
