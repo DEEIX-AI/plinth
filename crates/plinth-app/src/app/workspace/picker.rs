@@ -847,6 +847,8 @@ impl App {
 
         if self.editor.root().is_some() {
             self.prepare_index();
+            let excludes = self.search_excludes();
+            self.overlays.picker.index.set_excludes(&excludes);
             if self.picker_lists_headings() {
                 self.overlays.picker.goto = None;
                 let headings =
@@ -871,9 +873,7 @@ impl App {
 
         if self.editor.root().is_some() {
             let rules = self.effective_visibility_rules();
-            let excludes = self.effective_file_filters().1.to_vec();
             self.overlays.picker.index.set_visibility_rules(rules);
-            self.overlays.picker.index.set_excludes(&excludes);
             if self.overlays.picker.filter == PickerFilter::Folders {
                 let folders = headings::collect_workspace_folders(self, query);
                 let len = folders.len();

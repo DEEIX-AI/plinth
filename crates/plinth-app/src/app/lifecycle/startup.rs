@@ -20,6 +20,7 @@ fn initial_panels(panel_visible: bool) -> crate::app::workspace::Panels {
         pending_drops: Vec::new(),
         pending_drop_point: None,
         project_image_folder: None,
+        project_search_exclude: Vec::new(),
         project_markdown: Default::default(),
         name_input: None,
         global: GlobalSearch::default(),

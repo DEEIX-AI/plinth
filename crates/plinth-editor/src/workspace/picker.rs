@@ -560,6 +560,11 @@ impl FileIndex {
         }
     }
 
+    /// 检查来自打开的文档或文件树的工作区相对路径，复用索引的排除规则。
+    pub fn is_excluded(&self, relative: &Path, directory: bool) -> bool {
+        self.excludes.matches(relative, directory)
+    }
+
     /// 文件存在于索引中且未被工作区排除或可见性规则隐藏。
     pub fn is_allowed(&self, index: usize) -> bool {
         if index >= self.len() {
@@ -579,7 +584,7 @@ impl FileIndex {
         if !self.rules.allows_relative_path(relative) {
             return false;
         }
-        !self.excludes.matches(Path::new(relative), false)
+        !self.is_excluded(Path::new(relative), false)
     }
 
     /// 按查询打分排序，返回最多 [`MAX_RESULTS`] 条，每条是文件表下标。

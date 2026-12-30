@@ -277,7 +277,7 @@ impl App {
         if folders.is_empty() {
             return;
         }
-        let excludes = self.effective_file_filters().1.to_vec();
+        let excludes = self.search_excludes();
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.folders != folders
             || cache
@@ -344,7 +344,7 @@ impl App {
         let (send, receive) = mpsc::channel();
         cache.response = Some(receive);
         cache.dirty = false;
-        let excludes = self.effective_file_filters().1.to_vec();
+        let excludes = self.search_excludes();
         self.overlays.picker.notebook_cache.scanning_filters = Some(excludes.clone());
         self.spawn_then(BackgroundJob::NotebookSearchScanned, move || {
             let mut publish = |page| {
@@ -436,7 +436,7 @@ impl App {
                 if !cache.dirty
                     && cache.index.is_none()
                     && self.quick_uses_notes()
-                    && index.excludes == self.effective_file_filters().1
+                    && index.excludes == self.search_excludes()
                 {
                     self.overlays.picker.notebook_cache.index = Some(Arc::new(index));
                     self.resume_quick_index();
@@ -457,7 +457,7 @@ impl App {
         let filters = cache.scanning_filters.take();
         if filters
             .as_ref()
-            .is_some_and(|f| f != self.effective_file_filters().1)
+            .is_some_and(|f| *f != self.search_excludes())
         {
             self.overlays.picker.notebook_cache = CachedNoteIndex {
                 folders,

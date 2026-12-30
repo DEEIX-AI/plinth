@@ -306,6 +306,8 @@ pub(crate) struct Panels {
     pub(in crate::app) pending_drop_point: Option<(f32, f32)>,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
+    /// 当前工作区独立的搜索排除规则。
+    pub(crate) project_search_exclude: Vec<String>,
     /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
     pub(crate) project_markdown: ProjectMarkdownOverrides,
     /// 侧栏搜索面板的状态。
@@ -326,10 +328,18 @@ impl App {
         }
     }
 
-    /// 重新读取当前工作区 `.plinth/config.json` 中的项目级配置缓存（附件设置）。
+    /// 合并当前文件过滤规则和工作区专用的搜索规则，保留文件树原本的可见性。
+    pub(in crate::app) fn search_excludes(&self) -> Vec<String> {
+        let mut patterns = self.effective_file_filters().1.to_vec();
+        patterns.extend_from_slice(&self.panels.project_search_exclude);
+        patterns
+    }
+
+    /// 重新读取当前工作区 `.plinth/config.json` 中的附件设置与搜索规则。
     pub(in crate::app) fn refresh_project_markdown(&mut self) {
         // 打开窗口和文件监视都会刷新缓存。只在用户主动保存设置失败时反馈错误。
         if let Some((project, _)) = self.workspace_config_root().and_then(Config::load_project) {
+            self.panels.project_search_exclude = project.search_exclude;
             self.panels.project_image_folder = project
                 .markdown_image_folder
                 .filter(|s| !s.trim().is_empty());
@@ -342,6 +352,7 @@ impl App {
                 drop_file_action: project.markdown_drop_file_action,
             };
         } else {
+            self.panels.project_search_exclude.clear();
             self.panels.project_image_folder = None;
             self.panels.project_markdown = Default::default();
         }

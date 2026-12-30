@@ -6,7 +6,7 @@ config-root-not-object = The top level of the configuration file must be an obje
 config-unknown-key = Unknown setting { $key }; ignored
 config-project-read-failed = Couldn’t read workspace settings ({ $error }); ignored.
 config-project-invalid-json = Workspace settings aren’t a valid JSON object; ignored.
-config-project-unsupported-key = Ignored { $key }. Workspace settings support only format and selected markdown attachment options.
+config-project-unsupported-key = Ignored { $key }. Workspace settings support only format, search.exclude and selected markdown attachment options.
 
 ## Problems with setting values.
 

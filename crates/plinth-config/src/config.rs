@@ -459,6 +459,8 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
+    /// 工作区 search.exclude 仅限制搜索结果，文件树仍显示匹配的路径。
+    pub search_exclude: Vec<String>,
     /// Workspace-relative directory holding Markdown document templates (empty = auto-detect `.templates/` and `templates/`).
     pub templates_folder: Option<String>,
     /// Default Moment-style date format for template `{{date}}` and Insert Current Date (`YYYY-MM-DD`).
@@ -687,6 +689,13 @@ impl Config {
                 "format" => {
                     Self::read_section(&mut config, "format", Self::FORMAT, value, &mut problems);
                 }
+                "search" => Self::read_section(
+                    &mut config,
+                    "search",
+                    Self::PROJECT_SEARCH,
+                    value,
+                    &mut problems,
+                ),
                 "attribution" => {}
                 "experimental"
                     if value

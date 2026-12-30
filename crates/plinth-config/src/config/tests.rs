@@ -43,6 +43,7 @@ fn project_configs_apply_format_and_ignore_legacy_attribution() {
     let (config, problems) = Config::parse_project(
         r#"{
                 "format": { "onSave": true, "commands": { "TypeScript": "biome format --stdin-file-path={file}" } },
+                "search": { "exclude": ["build", "*.tmp"] },
                 "attribution": { "enabled": true, "showHighlights": false },
                 "editor": { "size": 30 }
             }"#,
@@ -52,10 +53,12 @@ fn project_configs_apply_format_and_ignore_legacy_attribution() {
         config.format_commands.get("typescript").map(String::as_str),
         Some("biome format --stdin-file-path={file}")
     );
+    assert_eq!(config.search_exclude, ["build", "*.tmp"]);
+    assert!(config.files_exclude.is_empty());
     assert_eq!(config.editor_size, None, "项目改不了编辑器的字号");
     assert_eq!(
         problems,
-        ["工作区设置仅支持 format 和部分 markdown 附件设置，已忽略 editor。"]
+        ["工作区设置仅支持 format、search.exclude 和部分 markdown 附件设置，已忽略 editor。"]
     );
     assert!(!Config::parse_project("[]").1.is_empty());
 
@@ -300,6 +303,7 @@ fn round_trips_through_json() {
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         files_exclude: vec!["**/generated".to_owned(), "*.trace".to_owned()],
+        search_exclude: Vec::new(),
         templates_folder: Some("meta/templates".to_owned()),
         template_date_format: Some("YYYY/MM/DD".to_owned()),
         template_time_format: Some("HH:mm:ss".to_owned()),

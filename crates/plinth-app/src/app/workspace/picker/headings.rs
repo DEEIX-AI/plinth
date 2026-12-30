@@ -58,7 +58,14 @@ pub(crate) fn search_workspace_headings(app: &App, query: &str) -> Vec<HeadingHi
             })
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|| plinth_editor::display_name(path).into_owned());
-        open_buffers.insert(canonical, (rel, rope.clone()));
+        if !app
+            .overlays
+            .picker
+            .index
+            .is_excluded(Path::new(&rel), false)
+        {
+            open_buffers.insert(canonical, (rel, rope.clone()));
+        }
     }
 
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -188,6 +195,7 @@ pub(crate) fn collect_workspace_folders(app: &App, query: &str) -> Vec<(PathBuf,
         for row in ws.rows() {
             if row.kind == plinth_editor::EntryKind::Dir
                 && let Ok(rel) = row.path.strip_prefix(root)
+                && !index.is_excluded(rel, true)
             {
                 let rel_str = rel.to_string_lossy().replace('\\', "/");
                 if !rel_str.is_empty() {

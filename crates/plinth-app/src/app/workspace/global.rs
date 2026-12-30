@@ -431,6 +431,9 @@ impl App {
         query
             .workspace_exclude
             .clone_from(&self.config.files_exclude);
+        query
+            .workspace_exclude
+            .extend_from_slice(&self.panels.project_search_exclude);
         if self.notebook_sidebar() {
             query.hybrid = false;
             query.rank_relevance = true;

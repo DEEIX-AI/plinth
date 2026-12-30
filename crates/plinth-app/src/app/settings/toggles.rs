@@ -78,8 +78,13 @@ impl App {
             parent.set_excludes(&excludes);
         }
         self.overlays.picker.index.set_visibility_rules(rules);
-        self.overlays.picker.index.set_excludes(&excludes);
         self.invalidate_flat_notes();
+        self.refresh_search_excludes();
+    }
+
+    pub(in crate::app) fn refresh_search_excludes(&mut self) {
+        let excludes = self.search_excludes();
+        self.overlays.picker.index.set_excludes(&excludes);
         self.notebook_search_changed(true, &[]);
         if self.overlays.picker.open {
             if self.overlays.picker.folder_dropdown_open {

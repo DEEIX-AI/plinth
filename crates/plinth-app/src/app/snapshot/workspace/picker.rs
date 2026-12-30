@@ -1127,3 +1127,70 @@ fn indexing_skeleton_waits_for_grace_period_before_showing() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn workspace_search_excludes_keep_the_tree_and_refresh_the_folder_picker() {
+    let (mut app, root) = note_app("search-only-excludes");
+    let nested = root.join("Recipes/茶.md");
+    let config = root.join(".plinth/config.json");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, r#"{"search":{"exclude":["Recipes","*.txt"]}}"#).unwrap();
+    app.apply_changes(plinth_editor::Changes {
+        paths: vec![config.clone()],
+        rescan: false,
+    });
+    app.open_picker();
+    app.refresh_folder_dropdown_options();
+    assert!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .row_of(&root.join("Recipes"))
+            .is_some()
+    );
+    let picker = &app.overlays.picker;
+    assert!(picker.index.position_of(&nested).is_none());
+    assert!(picker.index.position_of(&root.join("薄荷.md")).is_some());
+    assert!(
+        !picker
+            .folder_options
+            .iter()
+            .any(|opt| opt.path == "Recipes")
+    );
+    let index = crate::app::workspace::note_search::index_notes(&root, &app.search_excludes());
+    assert!(!index.notes.iter().any(|note| note.path == nested));
+    app.close_picker();
+    app.focus_global_search(true, Some("薄荷".into()));
+    finish_search(&mut app);
+    let results = &app.panels.global.engine.results;
+    assert!(results.iter().any(|file| file.relative == "薄荷.md"));
+    assert!(
+        !results
+            .iter()
+            .any(|file| file.path == nested || file.relative == "config.txt")
+    );
+    std::fs::remove_file(&config).unwrap();
+    app.apply_changes(plinth_editor::Changes {
+        paths: vec![config],
+        rescan: false,
+    });
+    finish_search(&mut app);
+    assert!(
+        app.panels
+            .global
+            .engine
+            .results
+            .iter()
+            .any(|file| file.path == nested)
+    );
+    app.open_picker();
+    app.refresh_folder_dropdown_options();
+    assert!(
+        app.overlays
+            .picker
+            .folder_options
+            .iter()
+            .any(|opt| opt.path == "Recipes")
+    );
+}
