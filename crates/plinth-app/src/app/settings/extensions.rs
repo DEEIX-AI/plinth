@@ -19,11 +19,19 @@ impl App {
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部资源能力。
     pub(crate) fn sync_extensions(&mut self) {
-        let prev_fonts = self.theme.active.fonts.clone();
-        let prev_locale = plinth_i18n::external_locale();
+        let prev_theme = std::sync::Arc::clone(&self.theme.active);
         let prev_font_rev = self.font_rev;
         self.settings.snapshots.invalidate_motion();
-        if !self.extensions_enabled() {
+        let enabled = self.extensions_enabled();
+        if enabled {
+            self.desktop_after_reload();
+            if let Err(error) = self
+                .extensions
+                .reload(self.config.language.unwrap_or_default())
+            {
+                self.notify(NoticeKind::Error, error);
+            }
+        } else {
             if matches!(
                 self.settings.selected,
                 Setting::ExtensionsDirectory | Setting::ExtensionsReload
@@ -33,32 +41,7 @@ impl App {
             }
             self.extensions.deactivate();
             self.desktop_deactivate_extensions();
-            self.sync_plugin_panel();
-            self.refresh_plugin_commands();
-            self.theme.registry.set_extension_themes(Vec::new());
-            self.theme.registry.set_style_overlays(Vec::new());
-            self.apply_theme(self.theme.choice);
             plinth_i18n::clear_external_locale();
-            crate::refresh_cjk_language();
-            #[cfg(target_os = "macos")]
-            crate::macos::refresh_menu_titles();
-            if self.font_rev == prev_font_rev
-                && (self.theme.active.fonts != prev_fonts
-                    || !self.theme.active.fonts.assets.is_empty()
-                    || plinth_i18n::external_locale() != prev_locale)
-            {
-                let _ = self.apply_fonts();
-            }
-            self.request_redraw();
-            return;
-        }
-
-        self.desktop_after_reload();
-        if let Err(error) = self
-            .extensions
-            .reload(self.config.language.unwrap_or_default())
-        {
-            self.notify(NoticeKind::Error, error);
         }
         #[cfg(target_os = "macos")]
         crate::macos::refresh_menu_titles();
@@ -74,19 +57,21 @@ impl App {
             .set_style_overlays(self.extensions.style_overlays.clone());
         self.apply_theme(self.theme.choice);
 
-        // 仅在活动主题字体、随包字体资产或外部界面语言变化时重载字体，避免纯图标/模板插件启停清空正文排版缓存。
+        // 先确定汉字字形所用的语言，再决定是否重载本窗口的字体。
+        // 应用主题时可能已经重载。纯图标和模板变更应保留正文排版。
         if self.font_rev == prev_font_rev
-            && (self.theme.active.fonts != prev_fonts
+            && (self.theme.active.fonts != prev_theme.fonts
                 || !self.theme.active.fonts.assets.is_empty()
-                || plinth_i18n::external_locale() != prev_locale)
+                || self.font_external_locale != plinth_i18n::external_locale())
         {
             let _ = self.apply_fonts();
         }
-        self.settings_search_changed();
+        if enabled {
+            self.settings_search_changed();
+        }
         self.request_redraw();
     }
 
-    /// 重新扫描扩展目录并刷新各扩展贡献的资源。
     pub(in crate::app) fn reload_extensions(&mut self) {
         if self.extensions_enabled() {
             self.sync_extensions();

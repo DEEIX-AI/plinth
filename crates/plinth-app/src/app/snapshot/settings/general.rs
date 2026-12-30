@@ -343,6 +343,45 @@ fn cancelling_settings_restart_does_not_relaunch_on_a_later_quit() {
 }
 
 #[test]
+fn markdown_default_view_reaches_the_existing_editor_window() {
+    use plinth_editor::PreviewMode::{Preview, Source};
+
+    let dir = empty_folder("default-view-settings");
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.store.config_path = Some(dir.join("config.json"));
+    App::apply_markdown_default_view(&mut app.editor, &app.config, &app.state);
+    let first = dir.join("first.md");
+    std::fs::write(&first, "# First\n").unwrap();
+    app.open_path(&first);
+    paint(&mut app);
+
+    let mut plinth = Plinth::new(None, None);
+    let main = plinth.add_detached(app);
+    let settings = plinth.settings_for_test(main, SettingsPage::Editor);
+    let key = settings.link.key.unwrap();
+    for (index, file, current, expected) in [
+        (1, "source.md", Preview, Source),
+        (0, "rich.md", Source, Preview),
+    ] {
+        plinth
+            .app(key)
+            .set_segmented_choice(Setting::MarkdownDefaultView, index);
+        plinth.settle_for_test();
+        let app = plinth.app(main);
+        assert_eq!(app.preferred_markdown_mode(), expected);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), current);
+
+        // 普通打开按编辑器的默认视图加载，不经过双链打开后的模式校正。
+        let next = dir.join(file);
+        std::fs::write(&next, "# Next\n").unwrap();
+        app.open_path(&next);
+        paint(app);
+        assert_eq!(app.editor.active().unwrap().preview_mode(), expected);
+    }
+}
+
+#[test]
 fn developer_mode_switch_is_searchable_and_updates_the_editor() {
     let dir = sample_folder("developer-mode-toggle");
     let path = dir.join("config.json");

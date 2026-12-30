@@ -90,6 +90,8 @@ pub struct WheelGlide {
     pub clock: Clock,
     /// 滚动的区域。
     pub(crate) target: ScrollTarget,
+    /// Markdown 预览共享同一个区域，切篇后不再消费上一篇的剩余距离。
+    markdown: Option<DocumentId>,
     /// 开始时鼠标的位置（逻辑像素），见 [`App::scroll_target_by`]。
     pub(crate) origin: (f32, f32),
     /// 是否按住 `Shift`：竖直滚动按横向处理。
@@ -99,6 +101,14 @@ pub struct WheelGlide {
 }
 
 impl WheelGlide {
+    fn is_current(&self, app: &App) -> bool {
+        let (x, y) = self.origin;
+        self.pane == app.editor.panes.focused
+            && (self.target != ScrollTarget::Markdown
+                || self.markdown == app.editor.active().map(|doc| doc.id))
+            && self.target == app.scroll_target_at(x, y)
+    }
+
     /// 返回尚未完成的距离（横，纵）（逻辑像素）。
     fn rest(&self) -> (f32, f32) {
         let left = 1.0 - self.done;
@@ -316,17 +326,36 @@ impl App {
 
     /// 在鼠标所在的区域追加滚动距离 `delta`（逻辑像素），按 `clock` 重新计时。
     ///
-    /// 进行中的过渡滚动同一区域时，未完成的距离计入新的总距离；滚动其他区域时，未完成的距离
-    /// 立即作用于原来的区域，原来的区域在另一个窗格里时丢掉。
+    /// 在同一区域续滚时，先推进到本次输入的时刻，再把未完成的距离计入新的总距离。
+    /// 滚动其他区域时，未完成的距离立即作用于原来的区域，原区域已失效或不在当前窗格时丢弃。
     pub(in crate::app) fn start_wheel_glide(&mut self, delta: (f32, f32), clock: Clock) {
         let origin = self.pointer.mouse;
         let target = self.scroll_target_at(origin.0, origin.1);
         let shift = self.wheel_shift(delta.0, true);
         let mut rest = (0.0, 0.0);
         let pane = self.editor.panes.focused;
-        if let Some(glide) = self.scroll.wheel.glide.take().filter(|g| g.pane == pane) {
+        if let Some(mut glide) = self
+            .scroll
+            .wheel
+            .glide
+            .take()
+            .filter(|g| g.is_current(self))
+        {
             if glide.target == target && glide.shift == shift {
-                rest = glide.rest();
+                // 两次输入之间可能没有绘制，按上一帧的进度续滚会丢掉这段时间。
+                if self.apply_wheel_step(&mut glide) {
+                    rest = glide.rest();
+                    // 到达文首、文末后，越过边界的余量不应抵消反向的一格。
+                    if target == ScrollTarget::Markdown
+                        && !shift
+                        && rest.0 == 0.0
+                        && delta.0 == 0.0
+                        && rest.1 * delta.1 < 0.0
+                        && let Some(y) = self.pane_scroll(target)
+                    {
+                        rest.1 = rest.1.clamp(y - self.pane_max(target), y);
+                    }
+                }
             } else {
                 self.scroll_target_by(glide.target, glide.origin, glide.shift, glide.rest());
             }
@@ -336,6 +365,7 @@ impl App {
             done: 0.0,
             clock,
             target,
+            markdown: self.editor.active().map(|doc| doc.id),
             origin,
             shift,
             pane,
@@ -365,22 +395,24 @@ impl App {
 
     /// 按时钟应用本帧的一段滚动距离。
     fn step_wheel_glide(&mut self) {
-        let Some(glide) = &mut self.scroll.wheel.glide else {
-            return;
-        };
-        let (target, origin, shift) = (glide.target, glide.origin, glide.shift);
+        if let Some(mut glide) = self.scroll.wheel.glide.take()
+            && glide.is_current(self)
+            && self.apply_wheel_step(&mut glide)
+        {
+            self.scroll.wheel.glide = Some(glide);
+        }
+    }
+
+    /// 推进到当前时刻，返回原区域是否仍有待滚动的距离。
+    fn apply_wheel_step(&mut self, glide: &mut WheelGlide) -> bool {
         let progress = glide.clock.progress();
         let step = progress - glide.done;
         glide.done = progress;
-        let delta = (glide.total.0 * step, glide.total.1 * step);
-        let done = glide.clock.done();
-        let gone = self.scroll_target_at(origin.0, origin.1) != target;
-        if done || gone {
-            self.scroll.wheel.glide = None;
+        if step > 0.0 {
+            let delta = (glide.total.0 * step, glide.total.1 * step);
+            self.scroll_target_by(glide.target, glide.origin, glide.shift, delta);
         }
-        if !gone {
-            self.scroll_target_by(target, origin, shift, delta);
-        }
+        progress < 1.0
     }
 
     /// 是否在触控板或触摸滚动之后的 [`SCROLL_INPUT_HOLD`] 之内，需要继续逐帧绘制。

@@ -221,6 +221,8 @@ impl App {
 
     /// 选区变化后滚动到主光标，并使光标重新开始闪烁。
     fn cursors_changed(&mut self) {
+        // 新增副选区时，主选区和文档版本都可能没有变化。
+        self.cancel_pending_text_jump();
         self.discard_displaced_composition();
         self.tell_cursors_capped();
         self.ensure_caret_visible();

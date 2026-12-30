@@ -103,7 +103,7 @@ pub fn plan_replace_table_cells(
     }
     let text = rope.get_byte_slice(table_range.clone())?.to_string();
     let (mut new, at) = cells::clear_cells(opts, &text, rows, cols)?;
-    let (mut encoded, trailing_escape) = super::encode_table_text(content, false);
+    let (mut encoded, trailing_escape) = super::table_text::encode_table_text(content, false);
     if trailing_escape && new[at..].starts_with('|') {
         encoded.push(' ');
     }

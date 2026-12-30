@@ -302,6 +302,9 @@ impl App {
         }
         let id = doc.id;
 
+        // 分栏的源码和预览共用编辑区焦点。右键直接打开菜单，不经过左键的失焦处理。
+        self.preview.markdown.focused = false;
+        self.preview.markdown.selection = None;
         self.focus = Focus::Editor;
         self.ime.preedit.clear();
         Some(id)

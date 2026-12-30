@@ -244,6 +244,49 @@ pub fn line_box(baseline: f32, size: f32) -> (f32, f32) {
     (baseline - size * 1.05, size * 1.4)
 }
 
+/// 开关编号按原文中的同内容块计数。收起标题会隐藏正文，不能让下一块继承它的开合状态。
+/// 分帧排版携带计数表，完成后仅保存重复项，滚回时无需重扫前文。
+#[derive(Default)]
+pub(super) struct ToggleOrder {
+    seen: HashMap<u64, u32>,
+    pub(super) repeats: ToggleRepeats,
+}
+
+impl ToggleOrder {
+    #[inline]
+    pub(super) fn visit(&mut self, parsed: &plinth_markdown::Markdown, i: usize) -> u32 {
+        if parsed.render_index.toggles < 2 || !block_has_toggle(&parsed.blocks[i]) {
+            return 0;
+        }
+        let n = self.seen.entry(parsed.hashes[i]).or_default();
+        let repeat = *n;
+        *n += 1;
+        if repeat != 0 {
+            self.repeats.0.push((i, repeat));
+        }
+        repeat
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ToggleRepeats(Vec<(usize, u32)>);
+
+impl ToggleRepeats {
+    pub(super) fn at(&self, block: usize) -> u32 {
+        self.0
+            .binary_search_by_key(&block, |&(i, _)| i)
+            .map_or(0, |i| self.0[i].1)
+    }
+}
+
+pub(super) fn toggle_layout_hash(hash: u64, repeat: u32) -> u64 {
+    if repeat == 0 {
+        hash
+    } else {
+        plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, repeat), h))
+    }
+}
+
 /// 判断块或其子块中是否包含带展开/收起状态的块（`<details>` 折叠块或可能折叠的 Mermaid 图）。
 pub(super) fn block_has_toggle(block: &plinth_markdown::Block) -> bool {
     use plinth_markdown::Block;

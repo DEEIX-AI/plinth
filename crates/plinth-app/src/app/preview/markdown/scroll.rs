@@ -377,6 +377,7 @@ impl App {
     /// 点击标题列表一样铺一层逐渐淡出的底色，标示跳转的目标：脚注集中在文末，滚动到底之后
     /// 仅凭位置看不出是哪一条。
     pub(in crate::app) fn jump_to_anchor(&mut self, anchor: &str) {
+        self.cancel_pending_text_jump();
         if let Some(id) = self.editor.active().map(|d| d.id)
             && self.reveal_markdown_anchor(id, anchor)
         {
@@ -493,6 +494,7 @@ impl App {
         let before = self.preview.markdown.scroll();
         self.preview.markdown.scroll_to(target_y);
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
+            self.cancel_pending_text_jump();
             self.preview.markdown.code_hover = None;
             self.preview.markdown.source_hover = None;
             self.preview.markdown.image_hover = None;
@@ -534,6 +536,7 @@ impl App {
         }
         self.preview.markdown.scroll_to(y);
         if (self.preview.markdown.scroll() - before).abs() > 0.01 {
+            self.cancel_pending_text_jump();
             self.preview.markdown.code_hover = None;
             self.preview.markdown.source_hover = None;
             self.preview.markdown.image_hover = None;
@@ -631,6 +634,7 @@ impl App {
             return None;
         }
         self.preview.markdown.session.live.leave_doc_mode(doc.id);
+        self.cancel_pending_text_jump();
         self.preview.markdown.editing.leave();
         self.cancel_document_composition();
         let doc = self.editor.active_mut()?;

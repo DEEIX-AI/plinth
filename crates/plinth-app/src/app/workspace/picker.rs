@@ -8,6 +8,8 @@ use crate::layout::PickerParts;
 
 mod dialog;
 mod headings;
+#[cfg(test)]
+mod passage_tests;
 mod quick;
 pub(crate) use dialog::is_ephemeral_temp_path;
 pub(crate) use headings::HeadingHit;
@@ -1111,14 +1113,9 @@ impl App {
             let Some(rope) = doc.text().rope().cloned() else {
                 return;
             };
-            let (send, reply) = std::sync::mpsc::channel();
-            app.overlays.picker.passage_jump = Some(PassageJump {
-                id: doc.id,
-                revision: doc.revision,
-                selection: doc.selection,
-                path: doc.path.clone(),
-                reply,
-            });
+            let Some(send) = app.begin_passage_jump() else {
+                return;
+            };
             // A rope snapshot is cheap to clone. Re-parse visible Markdown off the UI
             // thread so front matter, image paths and earlier hidden links cannot steal the jump.
             app.spawn_then(BackgroundJob::QuickPassageLocated, move || {
@@ -1132,6 +1129,19 @@ impl App {
         });
     }
 
+    fn begin_passage_jump(&mut self) -> Option<std::sync::mpsc::Sender<Option<usize>>> {
+        self.cancel_pending_text_jump();
+        let doc = self.editor.active()?;
+        let (send, reply) = std::sync::mpsc::channel();
+        self.overlays.picker.passage_jump = Some(PassageJump {
+            pane: self.editor.panes.focused,
+            point: crate::app::editor::edit_point(doc, false),
+            path: doc.path.clone(),
+            reply,
+        });
+        Some(send)
+    }
+
     pub(in crate::app) fn poll_passage_jump(&mut self) {
         use std::sync::mpsc::TryRecvError;
         let Some(jump) = self.overlays.picker.passage_jump.take() else {
@@ -1141,9 +1151,8 @@ impl App {
             Err(TryRecvError::Empty) => self.overlays.picker.passage_jump = Some(jump),
             Ok(Some(line))
                 if self.editor.active().is_some_and(|doc| {
-                    doc.id == jump.id
-                        && doc.revision == jump.revision
-                        && doc.selection == jump.selection
+                    self.editor.panes.focused == jump.pane
+                        && crate::app::editor::edit_point(doc, false) == jump.point
                         && doc.path == jump.path
                 }) && !self.overlays.picker.open =>
             {
@@ -1432,6 +1441,10 @@ pub(in crate::app) enum PickerMode {
 }
 
 impl Picker {
+    pub(in crate::app) fn cancel_passage_jump(&mut self, pane: plinth_editor::panes::PaneId) {
+        self.passage_jump.take_if(|jump| jump.pane == pane);
+    }
+
     // An intermediate filename-only page may lack the selected body hit.
     // Never promote its temporary first row to a user selection.
     pub(super) fn pinned_hit(&self) -> Option<QuickHit> {
@@ -1766,9 +1779,8 @@ impl Default for Picker {
 }
 
 struct PassageJump {
-    id: DocumentId,
-    revision: u64,
-    selection: plinth_core::Selection,
+    pane: plinth_editor::panes::PaneId,
+    point: plinth_richtext::lifecycle::EditPoint<DocumentId>,
     path: Option<PathBuf>,
     reply: std::sync::mpsc::Receiver<Option<usize>>,
 }

@@ -189,11 +189,8 @@ impl App {
         }
         // 输入法组字期间，Esc 优先取消组字，不误关弹窗、菜单或设置页。
         if matches!(event.logical_key, Key::Named(NamedKey::Escape))
-            && (!self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty())
+            && self.dismiss_composition_on_escape()
         {
-            self.ime.field_preedit.clear();
-            self.ime.preedit.clear();
-            self.ime.preedit_cursor = None;
             if let Some(popup) = self.popup_mut() {
                 popup.preedit.clear();
             }
@@ -1222,11 +1219,7 @@ impl App {
         if event.logical_key == Key::Named(NamedKey::Escape)
             && let Some(popup) = self.overlays.picker.property.as_mut()
         {
-            if !self.ime.field_preedit.is_empty() || !self.ime.preedit.is_empty() {
-                self.ime.field_preedit.clear();
-                self.ime.preedit.clear();
-                self.ime.preedit_cursor = None;
-            } else if popup.show_choices() {
+            if popup.show_choices() {
                 popup.choices_hidden = true;
                 self.overlays.picker.hits.clear();
                 self.place_property_picker();

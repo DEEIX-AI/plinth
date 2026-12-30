@@ -316,6 +316,33 @@ fn rule_revisit_excludes_text_and_other_structures() {
 }
 
 #[test]
+fn spell_navigation_leaves_a_handwritten_rule_without_an_edit() {
+    use crate::app::input::context_menu::MenuCommand;
+    for command in [
+        MenuCommand::StatusSpellRecheck,
+        MenuCommand::StatusSpellJumpFirst,
+    ] {
+        let (mut app, _dir) =
+            open_case("rule-spell", "首\n\n\n\nspeling.", "首\n\n", focused_editor);
+        app.config.markdown_spell_check = Some(true);
+        for _ in 0..3 {
+            DASH.apply(&mut app);
+        }
+        settle(&mut app);
+        assert!(app.preview.markdown.editing.typed_rule.is_some());
+        assert_eq!(app.active_spell_issue_count(), 1);
+        let before = stamp(&app);
+        assert!(app.run_status_popover_command(command));
+        assert_eq!(
+            app.replay_doc().selection.from(),
+            "首\n\n---\n\n".chars().count()
+        );
+        assert_eq!(stamp(&app), before);
+        assert!(app.preview.markdown.editing.typed_rule.is_none());
+    }
+}
+
+#[test]
 fn rule_revisit_horizontal_motion_still_edits_characters() {
     for eol in ENDINGS {
         let prefix = format!("前文{eol}{eol}");

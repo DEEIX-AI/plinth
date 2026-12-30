@@ -131,6 +131,57 @@ fn check_japanese_install(app: &App, choice: LocaleChoice, active: Option<&str>,
 }
 
 #[test]
+fn external_language_in_settings_refreshes_live_markdown_in_another_window() {
+    use crate::app::snapshot::settle_markdown;
+
+    run(|editor| {
+        editor.set_settings_language(ZH);
+        let mut settings = another_window(editor);
+        settings.settings.standalone = true;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sample.md");
+        std::fs::write(&path, "直骨令。Markdown").unwrap();
+        editor.open_path(&path);
+        editor.set_preview_mode(plinth_editor::PreviewMode::Preview);
+        editor.start_live_editing();
+        settle_markdown(editor, 4);
+        let point = editor.markdown_point().unwrap();
+        let initial = editor.font_rev;
+        assert!(editor.theme.active.fonts.assets.is_empty());
+
+        // Each window receives its own delayed file notification after settings has
+        // already published the new process-wide locale.
+        let refresh = |editor: &mut App| {
+            editor.handle_event(super::PluginEvent::FilesChanged.into());
+            settle_markdown(editor, 4);
+            let laid = editor.preview.markdown.session.layout.as_ref().unwrap();
+            assert_eq!(laid.key.fonts, editor.font_rev);
+            assert_eq!(editor.markdown_point(), Some(point));
+            assert!(
+                laid.caret_point(editor.live_caret_source().unwrap())
+                    .is_some()
+            );
+            laid.key.fonts
+        };
+        install_fixture(&mut settings, 0);
+        assert_eq!(plinth_i18n::external_locale().as_deref(), Some("ja-JP"));
+        assert_eq!(refresh(editor), initial + 1);
+        assert_eq!(refresh(editor), initial + 1);
+
+        let local = settings.font_rev;
+        settings.set_settings_language(ZH);
+        assert_eq!(settings.font_rev, local + 1);
+        assert_eq!(refresh(editor), initial + 2);
+        settings.set_external_locale(0);
+        assert_eq!(refresh(editor), initial + 3);
+        settings.toggle_extension(0);
+        assert!(plinth_i18n::external_locale().is_none());
+        assert_eq!(refresh(editor), initial + 4);
+        assert_eq!(refresh(editor), initial + 4);
+    });
+}
+
+#[test]
 fn language_update_cannot_undo_a_disable_in_another_window() {
     run(|app| {
         install_fixture(app, 0);

@@ -122,7 +122,9 @@ mod tests {
         let selection = Selection::new(4, 1);
         app.editor.active_mut().unwrap().selection = selection;
         let patch = "---\nauthor: Alice\n---\n\n{{cursor}}";
+        app.focus = Focus::RightSidebar;
         app.insert_plugin_template(patch);
+        assert_eq!(app.focus, Focus::Editor);
         let merged = text(&app);
         assert_eq!(merged, format!("---\nauthor: Alice\n---\n\n{original}"));
         let shift = merged.chars().count() - original.chars().count();
@@ -131,8 +133,11 @@ mod tests {
             Selection::new(4 + shift, 1 + shift)
         );
         let before = app.plugin_template_target();
+        app.focus = Focus::RightSidebar;
         app.insert_plugin_template(patch);
         assert_eq!(app.plugin_template_target(), before);
+        assert_eq!(app.focus, Focus::RightSidebar);
+        app.focus = Focus::Editor;
         assert!(app.run_action(Action::Undo));
         assert_eq!(text(&app), original);
         assert_eq!(app.editor.active().unwrap().selection, selection);

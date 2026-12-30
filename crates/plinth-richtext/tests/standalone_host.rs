@@ -964,7 +964,25 @@ fn render_custom(
     hide_front_matter: bool,
     properties: Option<plinth_markdown::Block>,
     source_drawer: Option<DrawerSpec>,
+    previous: Option<Laid>,
+) -> Option<Laid> {
+    render_cached(
+        host,
+        hide_front_matter,
+        properties,
+        source_drawer,
+        previous,
+        None,
+    )
+}
+
+fn render_cached(
+    host: &mut Harness,
+    hide_front_matter: bool,
+    properties: Option<plinth_markdown::Block>,
+    source_drawer: Option<DrawerSpec>,
     mut previous: Option<Laid>,
+    reuse: Option<&Laid>,
 ) -> Option<Laid> {
     host.serial += 1;
     let mut key = host.key();
@@ -1032,7 +1050,7 @@ fn render_custom(
             key,
             serial,
             live.as_ref(),
-            Vec::new(),
+            reuse.map_or_else(Vec::new, Laid::fresh),
             None,
             Some(near),
         );
@@ -1410,6 +1428,67 @@ fn patch_edited_falls_back_when_block_margin_changes() {
         patched.is_none(),
         "Paragraph -> Heading margin change must fall back to Laid::build"
     );
+}
+
+#[test]
+fn a_heading_split_keeps_the_visible_copy_of_repeated_paragraphs() {
+    let tail = "\n\nrepeat".repeat(plinth_richtext::SHED_BLOCKS + 5);
+    let mut old = None;
+    for (head, shift, marker) in [
+        ("abc## title", 0, "中段"),
+        ("abc\n## title", 1, "乙段"),
+        ("abc## title", 0, "中段"),
+    ] {
+        let source = format!("{head}\n\nrepeat\n\n{marker}{tail}");
+        let mut host = Harness::new(&source);
+        host.selection = Selection::point(3 + shift);
+        let laid = render_cached(&mut host, false, None, None, None, old.as_ref()).unwrap();
+        let visible = laid.block_at(1 + shift).unwrap();
+        assert!(!visible.is_shed());
+        assert!(laid.block_at(laid.block_count() - 1).unwrap().is_shed());
+        if let Some(previous) = old.as_ref() {
+            // A far block has the same text but its drawing items have been shed.
+            assert!(std::ptr::eq(visible, previous.block_at(2 - shift).unwrap()));
+            host.memo = Memo::default();
+            let cold = render_custom(&mut host, false, None, None, None).unwrap();
+            for i in 0..laid.block_count() {
+                assert_eq!(laid.block_range(i), cold.block_range(i));
+                assert_eq!(laid.block_start(i), cold.block_start(i));
+            }
+            assert_laid_equivalent(&laid, &cold, source.len());
+        }
+        old = Some(laid);
+    }
+}
+
+#[test]
+fn patch_edited_rechecks_far_content_when_the_caret_does_not_move() {
+    let prefix = "body\n\n".repeat(plinth_richtext::SHED_BLOCKS + 2);
+    let mut host = Harness::new(&format!("{prefix}tail"));
+    host.selection = Selection::point(1);
+    let old = render_custom(&mut host, false, None, None, None).unwrap();
+    let last = old.block_count() - 1;
+    assert!(old.block_at(last).unwrap().is_shed());
+
+    // 只改远端文字。字符数、字节数、光标、块数与行号都不变。
+    host.apply(Transaction::new(
+        vec![Change {
+            start: prefix.len(),
+            removed: "tail".into(),
+            inserted: "done".into(),
+        }],
+        host.selection,
+        host.selection,
+        EditKind::Other,
+    ));
+    let patched = render_custom(&mut host, false, None, None, Some(old)).unwrap();
+    assert!(patched.block_at(last).unwrap().text().contains("done"));
+    assert!(patched.block_at(last).unwrap().is_shed());
+    host.memo = Memo::default();
+    let fresh = render_custom(&mut host, false, None, None, None).unwrap();
+    assert_eq!(patched.full_text(), fresh.full_text());
+    assert_eq!(patched.tops(), fresh.tops());
+    assert_eq!(patched.caret_point(1), fresh.caret_point(1));
 }
 
 #[test]

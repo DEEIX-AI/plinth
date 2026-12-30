@@ -6,7 +6,8 @@ use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
 use plinth_markdown::cells::{self, Step as TableStep};
 use ropey::Rope;
 
-use super::{EditPlan, LiveLeaf, encode_table_text_at};
+use super::table_text::encode_table_text_at;
+use super::{EditPlan, LiveLeaf};
 
 /// 表格单元格导航（Tab / ⇧Tab / Enter）的计算结果。
 #[derive(Debug, Clone, PartialEq, Eq)]

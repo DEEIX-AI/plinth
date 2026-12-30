@@ -6,7 +6,7 @@ use crate::app::MarkdownDrag;
 impl App {
     /// 在编辑器中打开预览里链接指向的本地文件。
     ///
-    /// 目标同为 Markdown 时直接显示可编辑的排版视图；`其他.md#标题` 在排版完成后滚到该标题。
+    /// 已打开的笔记保留视图。标题链接在源码中定位到原文行，在预览中等排版完成后滚动。
     pub(in crate::app) fn open_markdown_file(&mut self, path: &Path, url: &str) {
         self.open_markdown_file_at(path, url, None);
     }
@@ -17,6 +17,7 @@ impl App {
         url: &str,
         place: Option<(usize, usize)>,
     ) {
+        self.cancel_pending_text_jump();
         let source = self.editor.active().map(|doc| doc.id);
         let mode = self
             .editor
@@ -66,7 +67,14 @@ impl App {
                 _ => {}
             }
             if let Some(anchor) = anchor {
-                app.preview.markdown.pending_anchor = Some((id, anchor));
+                if app.editor.active().is_some_and(|doc| {
+                    doc.preview_kind() == Some(PreviewKind::Markdown)
+                        && doc.preview_mode() == PreviewMode::Source
+                }) {
+                    app.open_source_heading(&anchor);
+                } else {
+                    app.preview.markdown.pending_anchor = Some((id, anchor));
+                }
             }
         });
     }

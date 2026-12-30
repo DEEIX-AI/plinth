@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from markdown_regressions import verify
+from markdown_regressions import run as run_regressions, verify
 
 
 SCRIPT = Path(__file__).with_name("check-markdown-editor.sh")
@@ -178,7 +179,7 @@ class MarkdownCheckTests(unittest.TestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tmp.name) / "source"
         cls.app = root / "plinth-app"
         cls.script = root / "xtask/scripts" / SCRIPT.name
         cls.script.parent.mkdir(parents=True)
@@ -201,7 +202,8 @@ class MarkdownCheckTests(unittest.TestCase):
         cls.guide = re.sub(r"\| `[a-zA-Z_][a-zA-Z0-9_:]*` \|$", mock_case, guide, flags=re.M)
         cls.chart.write_text(cls.guide, encoding="utf-8")
         cls.editor_source = LIBS["plinth-editor"] + "\n" + "\n".join(fixtures)
-        cls.env = dict(os.environ, CARGO_TARGET_DIR=str(root / "target"), CARGO_NET_OFFLINE="true")
+        target = str(root / "target")
+        cls.env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target, CARGO_NET_OFFLINE="true")
         (root / "Cargo.toml").write_text('[workspace]\nmembers = ["plinth-*"]\nresolver = "2"\n')
         for name, source in LIBS.items():
             package = root / name
@@ -224,6 +226,14 @@ class MarkdownCheckTests(unittest.TestCase):
             ["bash", str(self.script), mode, *args], cwd=self.app, env=self.env,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
+
+    def test_fault_checks_leave_shared_cargo_directories_untouched(self):
+        repo = self.app.parent
+        shared = repo.parent / "shared"
+        with patch.dict(os.environ, CARGO_TARGET_DIR=str(shared / "target"),
+                        CARGO_BUILD_BUILD_DIR=str(shared / "build")):
+            run_regressions(repo, {"navigation_window_tracks_edits": ""}, False)
+        self.assertFalse(shared.exists())
 
     def test_guide_rejects_missing_sections_diagrams_rows_and_non_names(self):
         self.addCleanup(self.chart.write_text, self.guide, encoding="utf-8")

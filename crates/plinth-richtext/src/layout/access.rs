@@ -17,6 +17,11 @@ impl Laid {
         }
     }
 
+    /// 是否记录过横向滚动位置。丢弃旧排版前需要保留这些表格的状态。
+    pub fn has_hscroll(&self) -> bool {
+        !self.hscroll.is_empty()
+    }
+
     /// 设置表格 `key` 的横向滚动位置（逻辑像素）。
     pub fn set_hscroll(&mut self, key: (usize, usize), value: f32) {
         self.hscroll.insert(key, value);

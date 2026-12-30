@@ -7,17 +7,17 @@ use std::io::Read;
 use std::path::Path;
 
 pub(super) fn single(path: &Path) -> Result<Vec<Example>, String> {
-    let error = |e: std::io::Error| format!("读取 UTF-8 示例文件失败，{e}");
+    let error = |e: std::io::Error| format!("读取示例文件失败，{e}");
     if !fs::metadata(path).map_err(error)?.is_file() {
         return Err("需要一个普通文件".into());
     }
-    let mut source = String::new();
+    let mut source = Vec::new();
     fs::File::open(path)
         .map_err(error)?
         .take((MAX_BYTES + 1) as u64)
-        .read_to_string(&mut source)
+        .read_to_end(&mut source)
         .map_err(error)?;
-    validation::parse(&source)
+    validation::parse(source)
 }
 
 fn collect(dir: &Path, mut cases: Vec<Example>) -> Result<Vec<Example>, String> {
@@ -98,6 +98,15 @@ fn discover_sheets_in_order_and_validate_every_file_before_replay() {
     assert_eq!(single(&a).unwrap().len(), 1);
     fs::write(&b, "x".repeat(MAX_BYTES + 1)).unwrap();
     assert!(read().err().unwrap().contains("64 KiB"));
+
+    let exact = format!("{first}\n{}", " ".repeat(MAX_BYTES - first.len() - 1));
+    fs::write(&b, &exact).unwrap();
+    assert_eq!(single(&b).unwrap().len(), 1);
+    // 上限后的第一个字节可能只是汉字开头。先报超长，不能误报编码损坏。
+    fs::write(&b, exact + "字").unwrap();
+    assert!(single(&b).err().unwrap().contains("64 KiB"));
+    fs::write(&b, [0xff]).unwrap();
+    assert!(single(&b).err().unwrap().contains("UTF-8"));
 }
 
 #[cfg(unix)]

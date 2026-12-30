@@ -95,9 +95,13 @@ impl App {
         if self.paste_fence_opener(&content) {
             return;
         }
-        if let Some(plan) = self.markdown_paste_plan(&content) {
-            self.apply_paste_plan(plan);
-            return;
+        match self.markdown_paste_plan(&content) {
+            Ok(Some(plan)) => return self.apply_paste_plan(plan),
+            Err(message) => {
+                self.flash(message);
+                return;
+            }
+            Ok(None) => {}
         }
         let empty_selection = self
             .editor

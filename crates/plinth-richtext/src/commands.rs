@@ -35,6 +35,8 @@ mod list_boundary;
 pub(crate) use list_boundary::list_paragraph_gap;
 mod stage3;
 mod table_navigation;
+mod table_text;
+mod template;
 mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
@@ -43,6 +45,8 @@ pub use fenced::*;
 pub use footnotes::{plan_insert_footnote, plan_live_footnote};
 pub use stage3::*;
 pub use table_navigation::*;
+pub use table_text::*;
+pub use template::{TemplatePlacement, plan_template_placement};
 pub use trigger::*;
 pub use writing::*;
 
@@ -595,123 +599,6 @@ pub fn plan_clear_cells(
     let text = rope.byte_slice(range.clone()).to_string();
     let (new, at) = cells::clear_cells(opts, &text, rows, cols)?;
     Some(diff_replace_plan(rope, range.start, &text, &new, at, true))
-}
-
-/// 规划表格单元格内 ⇧↩ 插入 `<br>` 软换行（仅限单个非分隔单元格内部）。
-pub fn plan_table_line_break(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-) -> Option<EditPlan> {
-    table_edit_context(rope, leaf, selection)?;
-    let from = selection.from();
-    Some(EditPlan {
-        replace: selection.range(),
-        insert: "<br>".to_owned(),
-        selection: Selection::point(from + 4),
-        paste: false,
-        slide: false,
-    })
-}
-
-/// Encode ordinary text pasted into a single table cell without changing its row or columns.
-pub fn plan_table_paste(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-    content: &str,
-) -> Option<String> {
-    plan_table_paste_at(rope, leaf, selection, content, content.len()).map(|(text, _)| text)
-}
-
-/// 光标跟随原始 UTF-8 边界。转义竖线、把换行写成 <br> 后仍停在同一个字旁边。
-pub fn plan_table_paste_at(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-    content: &str,
-    cursor_byte: usize,
-) -> Option<(String, usize)> {
-    content.get(..cursor_byte)?;
-    let (line, from, to) = table_edit_context(rope, leaf, selection)?;
-    let escaped = line[..from]
-        .bytes()
-        .rev()
-        .take_while(|&b| b == b'\\')
-        .count()
-        % 2
-        != 0;
-    let (mut encoded, trailing_escape, at) = encode_table_text_at(content, escaped, cursor_byte);
-    if trailing_escape && line[to..].starts_with('|') {
-        // Keep an unescaped trailing backslash from escaping the existing cell separator.
-        encoded.push(' ');
-    }
-    // 末尾的保护空格不属于用户的文字。
-    Some((encoded, at))
-}
-
-fn encode_table_text(content: &str, escaped: bool) -> (String, bool) {
-    let (text, trailing, _) = encode_table_text_at(content, escaped, content.len());
-    (text, trailing)
-}
-
-fn encode_table_text_at(
-    content: &str,
-    mut escaped: bool,
-    cursor_byte: usize,
-) -> (String, bool, usize) {
-    let mut encoded = String::with_capacity(content.len());
-    let mut cursor = 0;
-    let mut chars = content.char_indices().peekable();
-    while let Some((offset, ch)) = chars.next() {
-        match ch {
-            '\r' => {
-                chars.next_if(|&(_, next)| next == '\n');
-                encoded.push_str("<br>");
-            }
-            '\n' => encoded.push_str("<br>"),
-            '|' if !escaped => encoded.push_str("\\|"),
-            _ => encoded.push(ch),
-        }
-        escaped = ch == '\\' && !escaped;
-        if offset < cursor_byte {
-            cursor = encoded.len();
-        }
-    }
-    (encoded, escaped, cursor)
-}
-
-/// 单元格内的选区可原位替换。跨列、跨行及分隔行都不属于单个可编辑区域。
-pub fn selection_in_table_cell(rope: &Rope, leaf: &LiveLeaf, selection: Selection) -> bool {
-    table_edit_context(rope, Some(leaf), selection).is_some()
-}
-
-fn table_edit_context(
-    rope: &Rope,
-    leaf: Option<&LiveLeaf>,
-    selection: Selection,
-) -> Option<(String, usize, usize)> {
-    let leaf = leaf.filter(|l| l.kind.is_table())?;
-    let (from, to) = (selection.from(), selection.to());
-    if to > rope.len_chars() {
-        return None;
-    }
-    let line = rope.char_to_line(from);
-    if rope.char_to_line(to) != line {
-        return None;
-    }
-    let start = rope.line_to_byte(line);
-    let end_byte = rope.char_to_byte(line_end(rope, line));
-    if end_byte < leaf.leaf.start || start > leaf.leaf.end {
-        return None;
-    }
-    let text = line_text(rope, line);
-    let a = (rope.char_to_byte(from) - start).min(text.len());
-    let b = (rope.char_to_byte(to) - start).min(text.len());
-    table_row_cells(rope, &leaf.leaf, leaf.parse_options, line, &text)
-        .into_iter()
-        .find(|c| c.segment.start <= a && b <= c.segment.end)?;
-    Some((text, a, b))
 }
 
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。

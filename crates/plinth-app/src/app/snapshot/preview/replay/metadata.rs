@@ -245,23 +245,107 @@ fn a_just_added_header_is_protected_before_the_parser_returns() {
 
 #[test]
 fn a_template_checks_the_current_table_even_without_a_painted_table() {
-    let original = "| 名 | 称 |\n| --- | ---x |\n| 甲 | 乙 |\n";
-    let (mut app, _dir, entry) = template(original, "茶|{{cursor}}叶");
+    let long = "正文".repeat(plinth_richtext::mapping::COMMAND_PARSE_BYTES / 4);
+    let prefix = format!("{long}\n\n");
+    let suffix = format!("\n{long}\n");
+    for (before, after) in [("", ""), ("", suffix.as_str()), (prefix.as_str(), "")] {
+        for row in ["| 甲 | 乙 |", "甲"] {
+            let source = format!("{before}| 名 | 称 |\n| --- | ---x |\n{row}\n{after}");
+            let original = source.as_str();
+            let (mut app, _dir, entry) = template(original, "茶|{{cursor}}叶");
+            let old = app.preview.markdown.session.parsed.clone().unwrap();
+            app.preview.markdown.background_only = true;
+            set_caret(&mut app, "---x", true);
+            Key(NamedKey::Backspace).apply(&mut app);
+            assert_eq!(doc_text(&app), original.replace("---x", "---"));
+            app.advance_markdown();
+            set_caret(&mut app, "甲", true);
+            assert!(app.insert_template_into_active(&entry));
+            assert_eq!(
+                with_caret(&app),
+                original.replace("---x", "---").replace("甲", "甲茶\\||叶")
+            );
+            drop(old);
+            settle(&mut app);
+            assert_parsed_matches_full(&app);
+            Undo.apply(&mut app);
+            assert_eq!(doc_text(&app), original.replace("---x", "---"));
+            Redo.apply(&mut app);
+            assert_eq!(
+                with_caret(&app),
+                original.replace("---x", "---").replace('甲', "甲茶\\||叶")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_template_after_typing_in_a_long_table_keeps_the_same_cell_while_parsing() {
+    let row = format!("| {} | 0 |\n", "字".repeat(20));
+    let rows = 1 + plinth_richtext::mapping::COMMAND_PARSE_BYTES / row.len();
+    let prefix = format!("| A | B |\n|---|---|\n{}", row.repeat(rows));
+    let original = format!("{prefix}| 甲 | 乙 |\n");
+    for delayed in [false, true] {
+        let (mut app, _dir, entry) = template(&original, "茶|{{cursor}}叶\n末");
+        set_caret(&mut app, "甲", true);
+        let old = delayed.then(|| app.preview.markdown.session.parsed.clone().unwrap());
+        app.preview.markdown.background_only = delayed;
+        Commit("新").apply(&mut app);
+        if delayed {
+            app.advance_markdown();
+        } else {
+            settle(&mut app);
+        }
+        assert_eq!(app.parse_is_current(), !delayed);
+        let last_row = |app: &App| with_caret(app).strip_prefix(&prefix).unwrap().to_owned();
+        assert_eq!(last_row(&app), "| 甲新| | 乙 |\n");
+        assert!(app.insert_template_into_active(&entry));
+        let expected = "| 甲新茶\\||叶<br>末 | 乙 |\n";
+        assert_eq!(last_row(&app), expected, "delayed={delayed}");
+        Undo.apply(&mut app);
+        assert_eq!(last_row(&app), "| 甲新| | 乙 |\n");
+        Redo.apply(&mut app);
+        assert_eq!(last_row(&app), expected);
+        drop(old);
+    }
+}
+
+#[test]
+fn a_template_leaves_both_yaml_and_cells_alone_when_table_ownership_is_unknown() {
+    let row = "| 左 | 右 |\n";
+    let rows = 1 + plinth_richtext::mapping::COMMAND_PARSE_BYTES / row.len();
+    let source = format!("| A | B |\n|---|---|\n{}| 甲 | 乙 |\n", row.repeat(rows));
+    let (mut app, _dir, entry) = template(&source, "---\ntitle: T\n---\n\n茶|叶");
+    set_caret(&mut app, "甲", true);
     let old = app.preview.markdown.session.parsed.clone().unwrap();
     app.preview.markdown.background_only = true;
-    set_caret(&mut app, "---x", true);
-    Key(NamedKey::Backspace).apply(&mut app);
-    assert_eq!(doc_text(&app), original.replace("---x", "---"));
+    Commit("新").apply(&mut app);
     app.advance_markdown();
-    set_caret(&mut app, "甲", true);
-    assert!(app.insert_template_into_active(&entry));
-    assert_eq!(
-        with_caret(&app),
-        original.replace("---x", "---").replace("甲", "甲茶\\||叶")
-    );
+    assert!(!app.parse_is_current());
+    // 另一格也有尚未核对的修改，先保留原稿和选区，不能单独写入属性。
+    set_caret(&mut app, "乙", true);
+    Commit("二").apply(&mut app);
+    app.advance_markdown();
+    let before = app.edit_evidence();
+    assert!(!app.insert_template_into_active(&entry));
+    assert_eq!(app.edit_evidence(), before);
+    let text = "茶|叶\n末";
+    Clipboard(text).apply(&mut app);
+    assert_eq!(app.edit_evidence(), before);
+    assert!(doc_text(&app).ends_with("| 甲新 | 乙二 |\n"));
     drop(old);
     settle(&mut app);
-    assert_parsed_matches_full(&app);
+    assert!(app.insert_template_into_active(&entry));
+    assert!(doc_text(&app).ends_with("| 甲新 | 乙二茶\\|叶 |\n"));
+    Undo.apply(&mut app);
+    let typed = source.replace("甲 | 乙", "甲新 | 乙二");
+    assert_eq!(doc_text(&app), typed);
+
+    settle(&mut app);
+    Clipboard(text).apply(&mut app);
+    assert!(doc_text(&app).ends_with("| 甲新 | 乙二茶\\|叶<br>末 |\n"));
+    Undo.apply(&mut app);
+    assert_eq!(doc_text(&app), typed);
 }
 
 #[test]
@@ -303,5 +387,91 @@ fn delayed_headers_follow_the_same_delimiters_and_limit_as_a_full_read() {
             );
             assert_eq!(during, after, "delayed {i} {eol:?}");
         }
+    }
+}
+
+#[test]
+fn a_template_keeps_an_escaped_pipe_and_its_neighbor_in_their_cells() {
+    let source = "| A | B |\n| --- | --- |\n|甲\\|乙|丙|\n";
+    for select in [false, true] {
+        let (mut app, _dir, entry) = template(source, "---\n作者: 茶\n---\n\n茶{{cursor}}叶");
+        set_caret(&mut app, "甲\\", true);
+        let at = app.replay_doc().selection.head;
+        let sel = Selection::new(at, at - usize::from(select));
+        app.editor.active_mut().unwrap().selection = sel;
+        let before = app.edit_evidence();
+        let applied = app.insert_template_into_active(&entry);
+        assert_eq!(doc_text(&app), source);
+        assert!(!applied);
+        assert_eq!(app.replay_doc().selection, sel);
+        assert_eq!(app.edit_evidence(), before);
+        set_caret(&mut app, "乙", true);
+        assert!(app.insert_template_into_active(&entry));
+        let expected = format!("---\n作者: 茶\n---\n\n{source}").replace('乙', "乙茶|叶");
+        assert_eq!(with_caret(&app), expected);
+        Undo.apply(&mut app);
+        assert_eq!(doc_text(&app), source);
+        Redo.apply(&mut app);
+        assert_eq!(with_caret(&app), expected);
+    }
+}
+
+#[test]
+fn a_template_cannot_turn_an_unframed_cell_into_a_heading() {
+    let source = "名 | 称\n--- | ---\n甲 | 乙\n";
+    let (mut app, _dir, entry) = template(source, "# 茶{{cursor}}叶");
+    set_caret(&mut app, "甲", false);
+    let before = app.edit_evidence();
+    let applied = app.insert_template_into_active(&entry);
+    assert_eq!(doc_text(&app), source);
+    assert!(!applied);
+    assert_eq!(app.edit_evidence(), before);
+}
+
+#[test]
+fn a_cell_paste_cannot_change_the_neighbor_or_detach_its_row() {
+    for (source, at, after, text) in [
+        ("| A | B |\n|---|---|\n|甲\\|乙|丙|\n", "甲\\", true, "茶"),
+        ("名 | 称\n--- | ---\n甲 | 乙\n", "甲", false, "# 标题"),
+    ] {
+        let (mut app, _dir, _) = template(source, "茶");
+        set_caret(&mut app, at, after);
+        let before = app.edit_evidence();
+        Clipboard(text).apply(&mut app);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.edit_evidence(), before);
+    }
+}
+
+#[test]
+fn a_template_cannot_close_code_that_changes_a_table_header() {
+    let row = "| 示例 | 2 |\n";
+    for count in [
+        1,
+        1 + plinth_richtext::mapping::COMMAND_PARSE_BYTES / row.len(),
+    ] {
+        let source = format!(
+            "| A` $x|y$ | B |\n|---|---|\n{}| 甲 | 乙 |\n",
+            row.repeat(count)
+        );
+        let (mut app, _dir, entry) = template(&source, "`{{cursor}}");
+        set_caret(&mut app, "乙", false);
+        let before = app.edit_evidence();
+        assert!(!app.insert_template_into_active(&entry));
+        assert_eq!(app.edit_evidence(), before);
+    }
+}
+
+#[test]
+fn a_template_allows_outer_spacing_in_a_table_without_borders() {
+    let source = "名 | 称\n--- | ---\n甲 | 乙\n";
+    for (at, after, text, row) in [
+        ("甲", false, " 茶{{cursor}}", " 茶|甲 | 乙"),
+        ("乙", true, "茶{{cursor}} ", "甲 | 乙茶| "),
+    ] {
+        let (mut app, _dir, entry) = template(source, text);
+        set_caret(&mut app, at, after);
+        assert!(app.insert_template_into_active(&entry));
+        assert_eq!(with_caret(&app), source.replace("甲 | 乙", row));
     }
 }

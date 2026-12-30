@@ -49,30 +49,44 @@ impl App {
         true
     }
 
-    /// 返回 Markdown 中粘贴 `content` 的替换计划；按普通方式粘贴时为 `None`。
+    /// 普通文本返回 Ok(None)。单元格拒绝后不能回退到普通粘贴，否则会拆列。
     pub(in crate::app) fn markdown_paste_plan(
         &self,
         content: &str,
-    ) -> Option<clipboard::PastePlan> {
+    ) -> Result<Option<clipboard::PastePlan>, &'static str> {
+        use plinth_richtext::commands::{TablePaste, check_table_paste};
         if self.caret_in_source_drawer() {
-            return None;
+            return Ok(None);
         }
+        if self.markdown_shown_area().is_some()
+            && let Some(doc) = self.editor.active()
+            && !doc.has_cursors()
+            && let Some(rope) = doc.text().rope()
+            && let Some(source) = self.live_source()
+            && let Some(at) = self.live_caret_source()
+            && let Some(leaf) = source
+                .table_for_insertion(at)
+                .map_err(|_| plinth_i18n::t!("workspace-paste-table-pending"))?
+        {
+            match check_table_paste(rope, &leaf, doc.selection, content, content.len()) {
+                TablePaste::Outside => {}
+                TablePaste::WouldReshape => {
+                    return Err(plinth_i18n::t!("workspace-paste-table-boundary"));
+                }
+                TablePaste::Insert { text, .. } => {
+                    return Ok(Some(clipboard::PastePlan {
+                        replace_before: 0,
+                        text,
+                    }));
+                }
+            }
+        }
+        Ok(self.prose_paste_plan(content))
+    }
+
+    fn prose_paste_plan(&self, content: &str) -> Option<clipboard::PastePlan> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        if self.markdown_shown_area().is_some()
-            && !doc.has_cursors()
-            && let Some(insert) = plinth_richtext::plan_table_paste(
-                rope,
-                self.editable_table_leaf().as_ref(),
-                doc.selection,
-                content,
-            )
-        {
-            return Some(clipboard::PastePlan {
-                replace_before: 0,
-                text: insert,
-            });
-        }
         let spot = self.prose_spot()?;
         if let Some(plan) = clipboard::plan_paste_list(doc.selection, &spot, content) {
             return Some(plan);
@@ -98,7 +112,10 @@ impl App {
     /// 返回 Markdown 中粘贴 `content` 时改写成的文字；按普通方式粘贴时为 `None`。
     #[cfg(test)]
     pub(in crate::app) fn markdown_paste(&self, content: &str) -> Option<String> {
-        self.markdown_paste_plan(content).map(|plan| plan.text)
+        self.markdown_paste_plan(content)
+            .ok()
+            .flatten()
+            .map(|plan| plan.text)
     }
 
     /// 选中文字后粘贴裸网址时将选中文字作为链接标签。

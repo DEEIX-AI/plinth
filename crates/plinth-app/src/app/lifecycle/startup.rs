@@ -171,6 +171,7 @@ impl App {
             plugin_runs: Default::default(),
             fonts,
             font_rev: 0,
+            font_external_locale: plinth_i18n::external_locale(),
             metrics: crate::app::lifecycle::TextMetrics {
                 ui: placeholder,
                 mono: placeholder,

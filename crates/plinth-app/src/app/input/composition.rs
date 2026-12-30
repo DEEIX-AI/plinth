@@ -71,6 +71,20 @@ impl ImeState {
 }
 
 impl App {
+    /// 属性框用 Esc 放弃这轮输入。正文由输入法确认是否上屏，不能只因显示清空就丢字。
+    pub(super) fn dismiss_composition_on_escape(&mut self) -> bool {
+        if self.ime.field_preedit.is_empty() && self.ime.preedit.is_empty() {
+            return false;
+        }
+        self.ime.clear_display();
+        if self.overlays.picker.property.is_some()
+            && matches!(self.ime.composition, Some(Target::Field(Focus::Picker, _)))
+        {
+            self.ime.composition = Some(Target::Cancelled);
+        }
+        true
+    }
+
     fn ime_document(&self) -> Option<&Document> {
         if self.focus != Focus::Editor
             || self.has_seamless_popover()
@@ -118,15 +132,15 @@ impl App {
             Target::Field(focus, next)
         } else {
             let target = self.ime_target();
-            if let Target::Document(point, _) = &target
-                && !point.selection.is_empty()
-                && self.markdown_live()
-            {
-                self.preview
-                    .markdown
-                    .session
-                    .live
-                    .preserve_selection_reveal(point.document, point.revision);
+            if let Target::Document(point, _) = &target {
+                self.cancel_pending_text_jump();
+                if !point.selection.is_empty() && self.markdown_live() {
+                    self.preview
+                        .markdown
+                        .session
+                        .live
+                        .preserve_selection_reveal(point.document, point.revision);
+                }
             }
             target
         }
