@@ -129,64 +129,8 @@ impl App {
         }
 
         // The sheet overlays panes and the terminal. Route its content before either can take focus.
-        if self.right_sidebar_present()
-            && self.layout.right_sidebar.contains(x, y)
-            && !self.settings.open
-            && !self.overlays.picker.open
-            && self.overlays.form_dialog.is_none()
-        {
-            match self.target_at(x, y) {
-                Target::PluginPanel(hit) => {
-                    let context = self.context_button(button);
-                    if button == MouseButton::Left || context {
-                        // The first click outside an inline rename belongs to that field.
-                        // Submitting it can change the active document or open a dialog.
-                        if !self.ime.field_preedit.is_empty() {
-                            return;
-                        }
-                        if self.panels.name_input.is_some() {
-                            self.dismiss_or_submit_name_input();
-                        } else if self.terminal.rename.is_some() {
-                            self.finish_terminal_rename(true);
-                        } else if context {
-                            if let crate::app::hits::PanelHit::Tool(tool) = hit
-                                && self.finish_property_picker()
-                            {
-                                self.open_context_menu(
-                                    crate::app::input::context_menu::MenuTarget::SidebarToolOptions(
-                                        tool,
-                                    ),
-                                    (x, y),
-                                );
-                            }
-                        } else {
-                            self.dismiss_tooltip();
-                            use crate::app::hits::PanelHit;
-                            if matches!(
-                                hit,
-                                PanelHit::Tool(_)
-                                    | PanelHit::LinksFilter(_)
-                                    | PanelHit::PropsScope(_)
-                                    | PanelHit::FoldAll
-                                    | PanelHit::Back
-                                    | PanelHit::Tree
-                                    | PanelHit::Sort
-                            ) {
-                                self.pointer.armed_press =
-                                    Some(crate::app::input::ArmedPress::SidebarTool(hit));
-                                self.request_redraw();
-                            } else {
-                                self.click_plugin_panel(hit);
-                            }
-                        }
-                    }
-                    return;
-                }
-                Target::Blocked => return,
-                _ => {}
-            }
-        } else if self.focus == Focus::RightSidebar {
-            self.release_right_panel();
+        if self.right_sidebar_mouse_down(button, x, y) {
+            return;
         }
 
         // The card opens its own link, not whatever happens to sit behind it.
@@ -314,6 +258,114 @@ impl App {
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
         // 先提交名字。
         self.dispatch_mouse_target(target, x, y, native_click_count);
+    }
+
+    fn right_sidebar_mouse_down(&mut self, button: MouseButton, x: f32, y: f32) -> bool {
+        if self.right_sidebar_present()
+            && self.layout.right_sidebar.contains(x, y)
+            && !self.settings.open
+            && !self.overlays.picker.open
+            && self.overlays.form_dialog.is_none()
+        {
+            match self.target_at(x, y) {
+                Target::Scrollbar(Scrollbar::RightPanel, grab) => {
+                    if button == MouseButton::Left {
+                        self.dismiss_tooltip();
+                        self.grab_scrollbar(Scrollbar::RightPanel, grab);
+                    }
+                    return true;
+                }
+                Target::PluginPanel(hit) => {
+                    let context = self.context_button(button);
+                    if button == MouseButton::Left || context {
+                        // The first click outside an inline rename belongs to that field.
+                        // Submitting it can change the active document or open a dialog.
+                        if !self.ime.field_preedit.is_empty() {
+                            return true;
+                        }
+                        if self.panels.name_input.is_some() {
+                            self.dismiss_or_submit_name_input();
+                        } else if self.terminal.rename.is_some() {
+                            self.finish_terminal_rename(true);
+                        } else if context {
+                            if !self.finish_property_picker() {
+                                return true;
+                            }
+                            match hit {
+                                crate::app::hits::PanelHit::Tool(tool) => {
+                                    self.open_context_menu(
+                                        crate::app::input::context_menu::MenuTarget::SidebarToolOptions(
+                                            tool,
+                                        ),
+                                        (x, y),
+                                    );
+                                }
+                                crate::app::hits::PanelHit::Item(i) => {
+                                    use crate::app::workspace::right_sidebar::tools::Action;
+                                    match self
+                                        .panels
+                                        .right_sidebar
+                                        .tools
+                                        .rows
+                                        .get(i)
+                                        .map(|r| r.action.clone())
+                                    {
+                                        Some(Action::Open(path)) => {
+                                            self.open_context_menu(
+                                                crate::app::input::context_menu::MenuTarget::Tree(
+                                                    Some(path),
+                                                ),
+                                                (x, y),
+                                            );
+                                        }
+                                        Some(Action::Edit(field_idx)) => {
+                                            self.open_property_menu(Some(field_idx), (x, y));
+                                        }
+                                        Some(Action::Heading(heading_idx)) => {
+                                            self.open_context_menu(
+                                                crate::app::input::context_menu::MenuTarget::OutlineHeading(
+                                                    heading_idx,
+                                                ),
+                                                (x, y),
+                                            );
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else {
+                            self.dismiss_tooltip();
+                            use crate::app::hits::PanelHit;
+                            if matches!(
+                                hit,
+                                PanelHit::Tool(_)
+                                    | PanelHit::LinksFilter(_)
+                                    | PanelHit::Back
+                                    | PanelHit::Tree
+                                    | PanelHit::Sort
+                                    | PanelHit::Item(_)
+                                    | PanelHit::Fold(_)
+                                    | PanelHit::Action(_)
+                                    | PanelHit::Panel(_)
+                            ) {
+                                self.pointer.armed_press =
+                                    Some(crate::app::input::ArmedPress::SidebarTool(hit));
+                                self.request_redraw();
+                            } else {
+                                self.click_plugin_panel(hit);
+                            }
+                        }
+                    }
+                    return true;
+                }
+                Target::Blocked => return true,
+                _ => {}
+            }
+        } else if self.focus == Focus::RightSidebar {
+            self.release_right_panel();
+        }
+        false
     }
 
     /// macOS 也用 Control 加单击打开上下文菜单。

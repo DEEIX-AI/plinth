@@ -856,9 +856,9 @@ impl App {
             Hover::Sidebar(SidebarHover::PluginPanel(PanelHit::Tool(_) | PanelHit::More)) => {
                 Some(TooltipGroup::PanelTools)
             }
-            Hover::Sidebar(SidebarHover::PluginPanel(
-                PanelHit::FoldAll | PanelHit::Tree | PanelHit::Sort,
-            )) => Some(TooltipGroup::PanelHeader),
+            Hover::Sidebar(SidebarHover::PluginPanel(PanelHit::Tree | PanelHit::Sort)) => {
+                Some(TooltipGroup::PanelHeader)
+            }
             Hover::Status(StatusHover::Item(_)) => Some(TooltipGroup::Status),
             Hover::Editor(EditorHover::Search(_)) => Some(TooltipGroup::Find),
             Hover::Terminal(TerminalHover::Header(_)) => Some(TooltipGroup::Terminal),

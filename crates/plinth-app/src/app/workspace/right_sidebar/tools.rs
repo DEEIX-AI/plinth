@@ -54,11 +54,19 @@ pub(crate) enum LinksFilter {
     Outgoing,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum PropsScope {
-    #[default]
-    Note,
-    All,
+pub(crate) fn sidebar_property_cells(
+    row: plinth_render::Rect,
+) -> (plinth_render::Rect, plinth_render::Rect) {
+    let key_x = row.x + 29.;
+    let right = row.right() - 8.;
+    let value_x = key_x + ((right - key_x) * 0.43).min(128.);
+    let h = (row.h - 2.).max(20.);
+    let y = row.y + 1.;
+    let key_rect =
+        plinth_render::Rect::new(key_x - 4., y, (value_x - 4. - (key_x - 4.)).max(36.), h);
+    let value_rect =
+        plinth_render::Rect::new(value_x - 4., y, (right + 4. - (value_x - 4.)).max(48.), h);
+    (key_rect, value_rect)
 }
 
 #[derive(Clone)]
@@ -77,6 +85,8 @@ pub(crate) enum Action {
 pub(crate) struct Row {
     pub name: String,
     pub detail: String,
+    pub badge: String,
+    pub link_incoming: Option<bool>,
     pub depth: u8,
     pub property_kind: Option<properties::Kind>,
     pub action: Action,
@@ -87,6 +97,8 @@ impl Row {
         Self {
             name: name.into(),
             detail: detail.into(),
+            badge: String::new(),
+            link_incoming: None,
             depth: 0,
             property_kind: None,
             action,
@@ -104,7 +116,6 @@ struct Source {
     parsed: bool,
     locale: u64,
     links_filter: LinksFilter,
-    props_scope: PropsScope,
     drill: Option<String>,
     tree: bool,
     alphabetical: bool,
@@ -130,7 +141,6 @@ pub(crate) struct Tools {
     pub tree: bool,
     pub alphabetical: bool,
     pub links_filter: LinksFilter,
-    pub props_scope: PropsScope,
     drill: Option<String>,
     origin: Option<DrillOrigin>,
     pub selected: Option<usize>,
@@ -161,7 +171,7 @@ impl Tools {
         self.selected = None;
     }
 
-    pub(in crate::app::workspace) fn invalidate(&mut self) {
+    pub(in crate::app) fn invalidate(&mut self) {
         self.source = None;
         self.rows.clear();
         self.visible.clear();
@@ -214,11 +224,7 @@ impl App {
         let doc = self
             .editor
             .active()
-            .filter(|d| {
-                !d.is_pending()
-                    && !matches!(tool, Tool::Tags)
-                    && !(tool == Tool::Properties && tools.props_scope == PropsScope::All)
-            })
+            .filter(|d| !d.is_pending() && !matches!(tool, Tool::Tags))
             .map(|d| {
                 (
                     d.id,
@@ -245,11 +251,8 @@ impl App {
                     self.preview.markdown.is_checked(doc)
                         && self.preview.markdown.session.parsed.is_some()
                 }),
-            editable: tool == Tool::Properties
-                && tools.props_scope == PropsScope::Note
-                && self.note_properties_available(),
+            editable: tool == Tool::Properties && self.can_edit_note_properties(),
             links_filter: tools.links_filter,
-            props_scope: tools.props_scope,
             drill: tools.drill.clone(),
             tree: tools.tree,
             alphabetical: tools.alphabetical,
@@ -258,8 +261,7 @@ impl App {
 
     fn current_tools(&self, source: &Source) -> bool {
         let tools = &self.panels.right_sidebar.tools;
-        let uses_index = matches!(source.tool, Tool::Links | Tool::Tags)
-            || (source.tool == Tool::Properties && source.props_scope == PropsScope::All);
+        let uses_index = matches!(source.tool, Tool::Links | Tool::Tags);
         tools.source.as_ref() == Some(source)
             && (!uses_index
                 || match (tools.index.upgrade(), self.sidebar_index()) {
@@ -287,9 +289,7 @@ impl App {
         if tool == Tool::Outline {
             self.sync_outline(web_time::Instant::now());
         }
-        let uses_index = matches!(tool, Tool::Tags | Tool::Links)
-            || (tool == Tool::Properties
-                && self.panels.right_sidebar.tools.props_scope == PropsScope::All);
+        let uses_index = matches!(tool, Tool::Tags | Tool::Links);
         if uses_index {
             self.ensure_note_links();
         }
@@ -323,7 +323,9 @@ impl App {
                         rows.push(Row {
                             name: item.name.clone(),
                             detail: String::new(),
-                            depth: item.heading.saturating_sub(outline.min_heading),
+                            badge: String::new(),
+                            link_incoming: None,
+                            depth: outline.depths.get(i).copied().unwrap_or(0),
                             property_kind: None,
                             action: Action::Heading(i),
                         });
@@ -355,7 +357,9 @@ impl App {
                                 } else {
                                     compact_link_detail(&dest)
                                 };
-                                outgoing.push(Row::new(name, detail, Action::Follow(target)));
+                                let mut row = Row::new(name, detail, Action::Follow(target));
+                                row.link_incoming = Some(false);
+                                outgoing.push(row);
                             }
                         }
                     } else {
@@ -370,11 +374,9 @@ impl App {
                                 } else {
                                     compact_link_detail(&link.target)
                                 };
-                                outgoing.push(Row::new(
-                                    &link.label,
-                                    detail,
-                                    Action::Follow(target),
-                                ));
+                                let mut row = Row::new(&link.label, detail, Action::Follow(target));
+                                row.link_incoming = Some(false);
+                                outgoing.push(row);
                             }
                         }
                     }
@@ -388,11 +390,10 @@ impl App {
                     ));
                 }
                 for entry in incoming {
-                    rows.push(Row::new(
-                        entry.title,
-                        format!("{}  {}", entry.folder, entry.count).trim(),
-                        Action::Open(entry.path),
-                    ));
+                    let mut row = Row::new(entry.title, entry.folder, Action::Open(entry.path));
+                    row.badge = entry.count.to_string();
+                    row.link_incoming = Some(true);
+                    rows.push(row);
                 }
                 if grouped && !outgoing.is_empty() {
                     rows.push(Row::new(
@@ -415,9 +416,11 @@ impl App {
                         let counts = if tree { &index.tree_tags } else { &index.tags };
                         let mut entries: Vec<_> = counts.iter().collect();
                         if tree {
-                            entries.sort_by(|(a, _), (b, _)| a.split('/').cmp(b.split('/')));
+                            entries.sort_by(|(a, _), (b, _)| {
+                                cmp_tag_paths(a, b, counts, alphabetical)
+                            });
                         } else if !alphabetical {
-                            entries.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
+                            entries.sort_by(|(a, ca), (b, cb)| cb.cmp(ca).then_with(|| a.cmp(b)));
                         }
                         for (full, count) in entries {
                             let mut row = Row::new(
@@ -430,29 +433,6 @@ impl App {
                                 row.name = full.rsplit('/').next().unwrap_or(full).to_owned();
                             }
                             rows.push(row);
-                        }
-                    }
-                }
-            }
-            Tool::Properties if source.props_scope == PropsScope::All => {
-                if let (Some(index), Some(root)) = (self.sidebar_index(), source.root.as_deref()) {
-                    if let Some(key) = source.drill.as_deref() {
-                        for (path, folder) in index.notes_with_key(root, key) {
-                            let raw = plinth_editor::display_name(&path);
-                            let name = self.note_display_name(&raw).to_owned();
-                            rows.push(Row::new(name, folder, Action::Open(path)));
-                        }
-                    } else {
-                        let mut entries: Vec<_> = index.keys.iter().collect();
-                        if !alphabetical {
-                            entries.sort_by_key(|(_, count)| std::cmp::Reverse(**count));
-                        }
-                        for (name, count) in entries {
-                            rows.push(Row::new(
-                                name,
-                                count.to_string(),
-                                Action::Drill(name.clone()),
-                            ));
                         }
                     }
                 }
@@ -532,7 +512,6 @@ impl App {
                 || prev.doc.as_ref().map(|d| d.0) != source.doc.as_ref().map(|d| d.0)
                 || prev.drill != source.drill
                 || prev.links_filter != source.links_filter
-                || prev.props_scope != source.props_scope
         }) {
             panel.plugin.scroll = 0.;
         }
@@ -685,34 +664,15 @@ impl App {
             self.set_drill(None);
             return;
         }
-        if matches!(hit, PanelHit::LinksFilter(_) | PanelHit::PropsScope(_)) {
+        if let PanelHit::LinksFilter(filter) = hit {
             let tools = &mut self.panels.right_sidebar.tools;
-            match hit {
-                PanelHit::LinksFilter(filter) if tools.links_filter != filter => {
-                    tools.links_filter = filter
-                }
-                PanelHit::PropsScope(scope) if tools.props_scope != scope => {
-                    tools.props_scope = scope
-                }
-                _ => return,
+            if tools.links_filter == filter {
+                return;
             }
+            tools.links_filter = filter;
             tools.invalidate();
             self.hits.panel.clear();
             self.focus_right_panel();
-            self.request_redraw();
-            return;
-        }
-        if hit == PanelHit::FoldAll {
-            let tools = &mut self.panels.right_sidebar.tools;
-            if tools.folded.is_empty() {
-                let parents: Vec<usize> =
-                    (0..tools.rows.len()).filter(|&i| tools.parent(i)).collect();
-                tools.folded.extend(parents);
-            } else {
-                tools.folded.clear();
-            }
-            tools.rebuild_visible();
-            self.hits.panel.clear();
             self.request_redraw();
             return;
         }
@@ -761,6 +721,32 @@ impl App {
                 self.focus_right_panel();
                 return;
             }
+            Action::Edit(field_idx) => {
+                self.release_right_panel();
+                let (key_rect, value_rect) = sidebar_property_cells(rect);
+                if self.pointer.modality != crate::ui::InputModality::Keyboard
+                    && self.pointer.mouse.0 < value_rect.x
+                {
+                    self.open_sidebar_property_value(field_idx, key_rect, PropertyInput::Name);
+                } else {
+                    self.open_sidebar_property_value(field_idx, value_rect, PropertyInput::Value);
+                }
+                return;
+            }
+            Action::Add => {
+                self.panels.right_sidebar.add_anchor = Some(rect);
+                self.release_right_panel();
+                self.open_property_menu(None, (rect.x, rect.bottom() + 4.0));
+                return;
+            }
+            Action::Open(path)
+                if !self.panels.right_sidebar.peek
+                    && self.pointer.modality == crate::ui::InputModality::Keyboard =>
+            {
+                self.open_path(&path);
+                self.focus_right_panel();
+                return;
+            }
             Action::SectionHeading | Action::ReadOnly => return,
             _ => {}
         }
@@ -770,10 +756,59 @@ impl App {
             Action::Heading(i) => self.jump_to_outline(i),
             Action::Open(path) => self.open_path(&path),
             Action::Follow(target) => self.open_markdown_link_target(&target),
-            Action::Edit(i) => self.open_property_value(i, rect, PropertyInput::Value),
-            Action::Add => self.open_property_menu(None, (rect.x, rect.bottom())),
             Action::OpenHistory(path) => self.open_local_history_at(Some(&path)),
-            Action::Drill(_) | Action::SectionHeading | Action::ReadOnly => {}
+            Action::Edit(_)
+            | Action::Add
+            | Action::Drill(_)
+            | Action::SectionHeading
+            | Action::ReadOnly => {}
+        }
+    }
+}
+
+/// Compare slash-delimited tag paths level-by-level so siblings sort by count descending by default.
+fn cmp_tag_paths(
+    a: &str,
+    b: &str,
+    counts: &std::collections::BTreeMap<String, usize>,
+    alphabetical: bool,
+) -> std::cmp::Ordering {
+    let mut a_rest = a;
+    let mut b_rest = b;
+    let mut a_end = 0usize;
+    let mut b_end = 0usize;
+    loop {
+        let (seg_a, next_a) = match a_rest.find('/') {
+            Some(pos) => (&a_rest[..pos], Some((&a_rest[pos + 1..], a_end + pos))),
+            None => (a_rest, None),
+        };
+        let (seg_b, next_b) = match b_rest.find('/') {
+            Some(pos) => (&b_rest[..pos], Some((&b_rest[pos + 1..], b_end + pos))),
+            None => (b_rest, None),
+        };
+        let pref_a = &a[..next_a.map_or(a.len(), |(_, end)| end)];
+        let pref_b = &b[..next_b.map_or(b.len(), |(_, end)| end)];
+        if seg_a != seg_b {
+            if !alphabetical {
+                let ca = counts.get(pref_a).copied().unwrap_or(0);
+                let cb = counts.get(pref_b).copied().unwrap_or(0);
+                let by_count = cb.cmp(&ca);
+                if by_count != std::cmp::Ordering::Equal {
+                    return by_count;
+                }
+            }
+            return seg_a.cmp(seg_b);
+        }
+        match (next_a, next_b) {
+            (Some((ra, ea)), Some((rb, eb))) => {
+                a_rest = ra;
+                b_rest = rb;
+                a_end = ea + 1;
+                b_end = eb + 1;
+            }
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, None) => return std::cmp::Ordering::Equal,
         }
     }
 }

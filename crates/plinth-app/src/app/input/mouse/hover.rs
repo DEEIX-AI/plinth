@@ -184,7 +184,6 @@ impl SidebarHover {
                 | Self::PluginPanel(
                     crate::app::hits::PanelHit::Tool(_)
                         | crate::app::hits::PanelHit::More
-                        | crate::app::hits::PanelHit::FoldAll
                         | crate::app::hits::PanelHit::Tree
                         | crate::app::hits::PanelHit::Sort
                         | crate::app::hits::PanelHit::Item(_)

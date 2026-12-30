@@ -19,9 +19,12 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 标题栏右侧的目录树、平铺和大纲切换器。
+/// 标题栏右侧的目录树、平铺和大纲切换器（搜索视图下仍保留，便于一键返回）。
 pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
-    if app.panels.sidebar.view != crate::layout::SidebarView::Files {
+    if !matches!(
+        app.panels.sidebar.view,
+        crate::layout::SidebarView::Files | crate::layout::SidebarView::Search
+    ) {
         return;
     }
     let nav = &app.panels.sidebar.navigation;
@@ -38,14 +41,17 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
     frame.rect_clipped(track, p.hover_fill(), RADIUS_TAB, track_clip);
     let (raised, edge) = segment_colors(p, track_bg);
 
-    let active = app.panels.sidebar.file_mode;
+    let active = (app.panels.sidebar.view == crate::layout::SidebarView::Files)
+        .then_some(app.panels.sidebar.file_mode);
     let slot_of = |mode| {
         nav.mode_tabs
             .iter()
             .find(|(_, m)| *m == mode)
             .map(|(r, _)| *r)
     };
-    if let Some(to) = slot_of(active) {
+    if let Some(active_mode) = active
+        && let Some(to) = slot_of(active_mode)
+    {
         let slot = match app
             .panels
             .sidebar
@@ -59,11 +65,12 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, track_clip);
     }
 
+    let active_ink = plinth_theme::ColorPair::on(track_bg, raised, p.text).foreground;
     for &(rect, mode) in &nav.mode_tabs {
         if rect.w <= 0.0 {
             continue;
         }
-        let on = mode == active;
+        let on = Some(mode) == active;
         let hovered = app.shell_hovered(rect, track_clip);
         let pressed = hovered
             && app.pointer.armed_press
@@ -80,14 +87,21 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         } else if !on && hovered {
             frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, track_clip);
         }
-        // 选中态由底片区分，避免同一组里的图标深浅跳变。
-        let color = if hovered { p.text } else { p.text_muted };
-        let (icon, size) = match mode {
-            crate::app::workspace::SidebarFileMode::Tree => (icons::UiIcon::FolderTree, 18.0),
-            crate::app::workspace::SidebarFileMode::FlatList => (icons::UiIcon::FlatList, 17.0),
-            crate::app::workspace::SidebarFileMode::Outline => (icons::UiIcon::Outline, 18.0),
+        let color = if on {
+            active_ink
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
         };
-        icons::ui(frame, icon, center(rect), size, color, track_clip);
+        let icon = match mode {
+            crate::app::workspace::SidebarFileMode::Tree => icons::UiIcon::FolderTree,
+            crate::app::workspace::SidebarFileMode::FlatList => icons::UiIcon::FlatList,
+            crate::app::workspace::SidebarFileMode::Outline => icons::UiIcon::Outline,
+        };
+        icons::with_emphasized(on, || {
+            icons::ui(frame, icon, center(rect), 15.0, color, track_clip);
+        });
     }
 }
 
@@ -116,7 +130,8 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
     let view = app.left_outline_viewport();
     let current = app.outline_current();
     let folded = &app.panels.sidebar.left_outline_folded;
-    let min_heading = app.panels.outline.min_heading;
+    let depths = &app.panels.outline.depths;
+    let expandable = app.panels.outline.has_parents;
     let clip = tree.intersect(app.layout.window);
     let side_bg = crate::view::workspace_sidebar_bg(app);
     let sel_style = TreeSelectionStyle::resolve(
@@ -141,25 +156,29 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
     for pos in view.visible_rows(row_h, visible.len()) {
         let idx = visible[pos];
         let item = &items[idx];
-        let has_children = items
-            .get(idx + 1)
-            .is_some_and(|next| next.heading > item.heading);
+        let depth = depths.get(idx).copied().unwrap_or(0);
+        let has_children = depths.get(idx + 1).is_some_and(|&next| next > depth);
         let row = view.row(pos, row_h).inset(8., 1.);
         if row.bottom() <= clip.y || row.y >= clip.bottom() {
             continue;
         }
         let active = current == Some(idx);
         let hovered = app.shell_hovered(row, clip);
+        let pressed = hovered
+            && app.pointer.armed_press
+                == Some(crate::app::input::ArmedPress::Notebook(
+                    SidebarTarget::OutlineItem(idx),
+                ));
         if active {
             frame.rect_clipped(row, active_fill, RADIUS_ROW, clip);
             sidebar_focus_ring(app, frame, crate::app::Focus::Tree, row, clip);
+        } else if pressed {
+            frame.rect_clipped(row, p.controls().ghost.pressed.background, RADIUS_ROW, clip);
         } else if hovered {
             frame.rect_clipped(row, p.sidebar.row.hover.background, RADIUS_ROW, clip);
         }
-        let depth = item.heading.saturating_sub(min_heading).min(5);
-        let text_x = outline_text_x(row, depth);
-        draw_indent_guides(frame, row, depth as usize, p.chrome_border(), clip);
-        let disc = has_children.then(|| Rect::new(text_x - 19., row.y, 16., row.h));
+        let text_x = outline_text_x(row, depth, expandable);
+        let disc = has_children.then(|| outline_disclosure_rect(row, text_x));
         if let Some(d) = disc {
             let dir = if folded.contains(&idx) {
                 icons::Direction::Right
@@ -169,7 +188,7 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
             icons::chevron(
                 frame,
                 center(d),
-                7.5,
+                5.5,
                 dir,
                 if active {
                     selected.foreground
@@ -563,13 +582,17 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }
     frame.with_opacity(opacity, |frame| {
-        // 左侧安静幽灵拆分按钮：[＋ 新建笔记 | ▾]（平时无框无分割线，悬停或展开时才浮现底色）
+        // 左侧宽幅拆分按钮：[+ 新建笔记] [▾]，与右侧按钮组保持「更新」占位间距。
         let new_note = nav.new_note;
         let new_menu = nav.new_menu;
         if new_note.w > 0.0 && new_menu.w > 0.0 {
             let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
             let note_hover = app.shell_hovered(new_note, clip);
             let menu_hover = app.shell_hovered(new_menu, clip);
+            let rest_bg = p.tint_neutral(TintTier::Subtle);
+            let base_bg = side_bg.over(p.frame_bg);
+            frame.rect_clipped(new_note, rest_bg, p.control_radius, clip);
+            frame.rect_clipped(new_menu, rest_bg, p.control_radius, clip);
             draw_button(
                 frame,
                 p,
@@ -594,28 +617,35 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
                     active: new_open,
                 },
             );
-            let ink = if note_hover { p.text } else { p.text_muted };
+            let ink = if note_hover {
+                p.text
+            } else {
+                plinth_theme::ColorPair::on(base_bg, rest_bg, p.text_muted).foreground
+            };
             if let Some(label) = nav.new_label {
+                let text_w = frame.measure(FontKind::Ui, app.fonts.ui, label);
+                let content_w = 17.0 + text_w;
+                let start_x = (new_note.x + (new_note.w - content_w) * 0.5).max(new_note.x + 7.5);
                 icons::plus(
                     frame,
-                    (new_note.x + 11.0, center(new_note).1),
-                    11.0,
+                    (start_x + 5.25, center(new_note).1),
+                    10.5,
                     ink,
                     new_note,
                 );
-                ui_text_small(frame, app, new_note.x + 21., new_note, label, ink, new_note);
+                ui_text(frame, app, start_x + 17.0, new_note, label, ink, new_note);
             } else {
                 icons::plus(frame, center(new_note), 11.0, ink, new_note);
             }
             let chev_ink = if new_open || menu_hover {
                 p.text
             } else {
-                p.text_muted
+                plinth_theme::ColorPair::on(base_bg, rest_bg, p.text_muted).foreground
             };
             icons::chevron(
                 frame,
                 center(new_menu),
-                5.5,
+                6.0,
                 icons::Direction::Down,
                 chev_ink,
                 new_menu,

@@ -26,12 +26,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let source_error = popup.source_error.clone();
-    let (input, anchor, choices, calendar, kind) = (
+    let (input, anchor, choices, calendar, kind, sidebar_anchored) = (
         popup.input,
         popup.anchor,
         popup.show_choices(),
         popup.calendar(),
         popup.kind(),
+        popup.sidebar_anchored,
     );
     let placeholder = match input {
         PropertyInput::Name
@@ -47,7 +48,11 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     if !choices {
         let source = input == PropertyInput::Source;
-        let base_size = app.markdown_base_size() * 0.83;
+        let base_size = if sidebar_anchored {
+            app.fonts.ui
+        } else {
+            app.markdown_base_size() * 0.83
+        };
         let (inline_font, inline_size) = match input {
             PropertyInput::Value if matches!(kind, Kind::Number | Kind::Date) => {
                 (FontKind::Mono, base_size * 0.92)
@@ -74,7 +79,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 anchor.w + 2.0,
                 (anchor.h - 2.0).max(1.0),
             );
-            let clip = shell.inset(-2.0, -2.0).intersect(app.layout.editor);
+            let clip_bounds = if sidebar_anchored {
+                app.layout.right_sidebar.intersect(app.layout.window)
+            } else {
+                app.layout.editor
+            };
+            let clip = shell.inset(-2.0, -2.0).intersect(clip_bounds);
             frame.rect_clipped(shell, p.editor_bg, 6.0, clip);
             let stroke = shell.inset(0.6, 0.6);
             frame.stroke(

@@ -115,10 +115,8 @@ pub(crate) enum PanelHit {
     Tool(workspace::right_sidebar::tools::Tool),
     Item(usize),
     Fold(usize),
-    FoldAll,
     Back,
     LinksFilter(workspace::right_sidebar::tools::LinksFilter),
-    PropsScope(workspace::right_sidebar::tools::PropsScope),
     Sort,
     Tree,
     Selector,
@@ -134,6 +132,7 @@ pub(crate) struct PanelHits {
     /// Only the fully visible, highlighted row of the last frame can be invoked by keyboard.
     pub(crate) keyboard: Option<PanelHit>,
     pub(crate) max_scroll: f32,
+    pub(crate) scrollbar: Option<(Rect, f32)>,
     pub(crate) target: Option<workspace::templates::PluginTemplateTarget>,
 }
 
@@ -147,6 +146,7 @@ impl PanelHits {
         self.truncated.clear();
         self.keyboard = None;
         self.max_scroll = 0.;
+        self.scrollbar = None;
         self.target = None;
     }
 }

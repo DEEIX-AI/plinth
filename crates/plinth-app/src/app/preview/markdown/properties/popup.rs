@@ -56,6 +56,7 @@ pub(crate) struct PropertyPopup {
     pub(crate) month: (i32, u32),
     pub(crate) source_error: Option<String>,
     pub(crate) nested_path: Vec<properties::path::PathStep>,
+    pub(crate) sidebar_anchored: bool,
 }
 
 impl PropertyPopup {
@@ -159,7 +160,21 @@ impl App {
             month: (0, 1),
             source_error: None,
             nested_path: Vec::new(),
+            sidebar_anchored: false,
         });
+    }
+
+    pub(in crate::app) fn open_sidebar_property_value(
+        &mut self,
+        index: usize,
+        anchor: Rect,
+        input: PropertyInput,
+    ) {
+        self.open_property_value(index, anchor, input);
+        if let Some(popup) = &mut self.overlays.picker.property {
+            popup.sidebar_anchored = true;
+        }
+        self.place_property_picker();
     }
 
     pub(in crate::app) fn open_property_value(
@@ -168,7 +183,7 @@ impl App {
         anchor: Rect,
         input: PropertyInput,
     ) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -267,6 +282,7 @@ impl App {
             month: (year, month),
             source_error: None,
             nested_path: Vec::new(),
+            sidebar_anchored: false,
         });
     }
 
@@ -311,6 +327,31 @@ impl App {
         let Some(popup) = &self.overlays.picker.property else {
             return;
         };
+        if popup.sidebar_anchored {
+            if !(self.right_sidebar_open() || self.panels.right_sidebar.peek)
+                || self.sidebar_tool()
+                    != crate::app::workspace::right_sidebar::tools::Tool::Properties
+            {
+                self.close_picker();
+                return;
+            }
+            if let Some(row_idx) = popup.row()
+                && let Some(row_rect) = self
+                    .hits
+                    .panel
+                    .rows
+                    .rect_of(&crate::app::hits::PanelHit::Item(row_idx))
+            {
+                let (key_r, val_r) =
+                    crate::app::workspace::right_sidebar::tools::sidebar_property_cells(row_rect);
+                let is_name = popup.input == PropertyInput::Name;
+                if let Some(popup) = &mut self.overlays.picker.property {
+                    popup.anchor = if is_name { key_r } else { val_r };
+                }
+            }
+            self.place_property_picker();
+            return;
+        }
         let found = self.property_control_rect(&popup.target);
         let mut anchor = if let Some(rect) = found {
             rect
@@ -357,7 +398,11 @@ impl App {
             self.layout.picker = anchor;
             return;
         }
-        let area = self.layout.editor.inset(8.0, 6.0);
+        let area = if popup.sidebar_anchored {
+            self.layout.window.inset(8.0, 6.0)
+        } else {
+            self.layout.editor.inset(8.0, 6.0)
+        };
         let w = if popup.calendar() {
             224.0
         } else {

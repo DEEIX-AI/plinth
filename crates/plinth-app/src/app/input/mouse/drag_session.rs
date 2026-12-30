@@ -156,6 +156,9 @@ impl App {
                 {
                     if bar == Scrollbar::Settings {
                         self.settings.scroll = offset as f32;
+                    } else if bar == Scrollbar::RightPanel {
+                        self.panels.right_sidebar.plugin.scroll = offset as f32;
+                        self.panels.right_sidebar.plugin.reveal = false;
                     } else if bar == Scrollbar::Terminal {
                         if let Some(tab) = self.terminal.tab_mut() {
                             tab.scroll = offset.round() as usize;

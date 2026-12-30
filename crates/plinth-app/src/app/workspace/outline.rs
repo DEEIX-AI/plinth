@@ -24,6 +24,26 @@ pub struct OutlineState {
     /// 防抖到期时间。
     due: Option<Instant>,
     pub min_heading: u8,
+    /// 按标题层级栈压缩后的缩进深度（跳过 `# -> ###` 时仍按 `0 -> 1` 递增）。
+    pub(crate) depths: Vec<u8>,
+    /// 是否存在包含子标题的父节点（决定是否预留折叠箭头列）。
+    pub(crate) has_parents: bool,
+}
+
+fn compute_heading_depths(items: &[Symbol]) -> (Vec<u8>, bool) {
+    let mut stack: Vec<u8> = Vec::with_capacity(6);
+    let mut depths = Vec::with_capacity(items.len());
+    for item in items {
+        let h = item.heading.max(1);
+        while stack.last().is_some_and(|&top| top >= h) {
+            stack.pop();
+        }
+        let depth = stack.len().min(5) as u8;
+        stack.push(h);
+        depths.push(depth);
+    }
+    let has_parents = depths.windows(2).any(|pair| pair[1] > pair[0]);
+    (depths, has_parents)
 }
 
 /// 下级行在下一个同级或上级标题出现时恢复可见。
@@ -45,10 +65,10 @@ pub(super) fn collect_visible_rows(
 
 impl App {
     pub(in crate::app) fn set_left_heading_folded(&mut self, index: usize, folded: bool) {
-        let items = &self.panels.outline.items;
-        if !items
+        let depths = &self.panels.outline.depths;
+        if !depths
             .get(index + 1)
-            .is_some_and(|next| next.heading > items[index].heading)
+            .is_some_and(|&next| next > depths[index])
         {
             return;
         }
@@ -68,7 +88,7 @@ impl App {
         let o = &mut self.panels.outline;
         collect_visible_rows(
             &mut o.left_visible,
-            o.items.iter().map(|row| row.heading),
+            o.depths.iter().copied(),
             &self.panels.sidebar.left_outline_folded,
         );
         self.panels.sidebar.left_outline_scroll = self.left_outline_viewport().metrics().offset;
@@ -176,6 +196,8 @@ impl App {
         o.seen = None;
         o.due = None;
         o.min_heading = 1;
+        o.depths.clear();
+        o.has_parents = false;
         self.panels.sidebar.left_outline_folded.clear();
         self.panels.sidebar.left_outline_scroll = 0.0;
     }
@@ -244,11 +266,14 @@ impl App {
 
     fn apply_outline(&mut self, id: Option<DocumentId>, items: Vec<Symbol>) {
         let min_heading = items.iter().map(|s| s.heading.max(1)).min().unwrap_or(1);
+        let (depths, has_parents) = compute_heading_depths(&items);
         let doc_changed = self.panels.outline.shown != id;
         let o = &mut self.panels.outline;
         o.generation = o.generation.wrapping_add(1);
         o.items = items;
         o.min_heading = min_heading;
+        o.depths = depths;
+        o.has_parents = has_parents;
         o.shown = id;
         if doc_changed {
             self.panels.sidebar.left_outline_folded.clear();

@@ -559,6 +559,8 @@ pub enum Scrollbar {
     Tree,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
+    /// 右侧边栏的竖直滚动条。
+    RightPanel,
     /// Quick-open results.
     Picker,
     /// 终端面板的竖直滚动条（回滚缓冲）。
