@@ -108,8 +108,13 @@ impl App {
                 links = links
             );
             let confirm = t!("workspace-links-confirm-button");
-            self.show_confirm(&message, &detail, confirm, move |ok| {
-                ok.then(|| WorkspaceEvent::ApplyLinkRewrites(Box::new(plan.clone())).into())
+            let buttons = vec![
+                crate::app::AlertButton::new(confirm),
+                crate::app::AlertButton::cancel(t!("workspace-links-skip-button")),
+            ];
+            self.show_alert(&message, &detail, buttons, None, move |index, _| {
+                (index == 0)
+                    .then(|| WorkspaceEvent::ApplyLinkRewrites(Box::new(plan.clone())).into())
             });
             return;
         }

@@ -13,8 +13,8 @@ cmd-record-keys = 录制按键
 cmd-new-file = 新建笔记
 cmd-new-window = 新建窗口
 cmd-open-file = 打开…
-cmd-open-folder = 打开目录…
-cmd-add-folder = 添加目录到窗口…
+cmd-open-folder = 打开文件夹…
+cmd-add-folder = 添加文件夹到窗口…
 cmd-open-recent = 打开最近的项目…
 cmd-clear-recent = 清空最近记录
 cmd-save = 保存
@@ -50,7 +50,7 @@ cmd-next-terminal-pane = 终端中的下一个窗格
 cmd-previous-terminal-pane = 终端中的上一个窗格
 cmd-next-tab = 下一个标签页
 cmd-previous-tab = 上一个标签页
-cmd-close-folder = 关闭目录
+cmd-close-folder = 关闭文件夹
 cmd-close-window = 关闭窗口
 cmd-copy-path = 复制路径
 cmd-copy-relative-path = 复制相对路径
@@ -59,7 +59,7 @@ cmd-copy-absolute-reference = 复制代码引用（绝对路径）
 cmd-copy-active-path = 复制当前文件的路径
 cmd-copy-key-path = 复制键路径
 cmd-reveal-active-file-in-finder = 在访达中显示当前文件
-cmd-reveal-active-file-in-folder = 在目录中显示当前文件
+cmd-reveal-active-file-in-folder = 在文件夹中显示当前文件
 cmd-open-in-terminal = 在外部终端中打开
 cmd-quit = 退出
 cmd-undo = 撤销
@@ -98,7 +98,7 @@ cmd-markdown-copy = 复制为 Markdown
 cmd-markdown-copy-plain = 复制为纯文本
 cmd-markdown-copy-html = 复制为 HTML 代码
 cmd-markdown-copy-rich = 复制为富文本
-cmd-format-cjk-spacing = 整理文本空格
+cmd-format-cjk-spacing = 整理中英文与数字间空格
 cmd-delete-line = 删除行
 cmd-delete-all-left = 删除到行首
 cmd-indent-lines = 增加缩进
@@ -179,7 +179,7 @@ cmd-delete-file = 删除
 cmd-delete-file-permanently = 永久删除
 cmd-open-selected = 打开
 cmd-preview-selected = 打开（焦点保留在文件树）
-cmd-find-in-folder = 在目录中查找…
+cmd-find-in-folder = 在文件夹中查找…
 cmd-toggle-sidebar = 显示或隐藏侧栏
 cmd-toggle-right-sidebar = 显示或隐藏右侧栏
 cmd-focus-sidebar = 聚焦到侧栏
@@ -274,7 +274,7 @@ cmd-cli-usage =
                             打开远端主机上的目录和其中的文件（需要启用远程模块）
       plinth -                读取标准输入（例如 cargo build 2>&1 | plinth -）
       -w, --wait            文件的标签页全部关闭后再退出（例如 git config core.editor "plinth -w"）
-      -n, --new-instance    不复用正在运行的 Plinth，启动新进程（例如在 Plinth 的终端中运行开发版本）
+      -n, --new-instance    不复用正在运行的 Plinth，启动新进程
       -h, --help            显示帮助
       -v, --version         显示版本号
 cmd-cli-no-config = 无法确定用户配置目录
@@ -334,6 +334,6 @@ cmd-insert-template = 插入模板…
 cmd-insert-current-date = 插入当前日期
 cmd-insert-current-time = 插入当前时间
 cmd-save-as-template = 另存为模板
-cmd-open-templates-folder = 打开模板目录
+cmd-open-templates-folder = 打开模板文件夹
 
 cmd-markdown-table-format = 表格：格式化并对齐

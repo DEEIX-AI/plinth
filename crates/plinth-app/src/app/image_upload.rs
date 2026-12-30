@@ -295,7 +295,7 @@ impl App {
         let path = file.path.to_string_lossy().into_owned();
         let buttons = vec![
             AlertButton::new(t!("upload-image-keep")),
-            AlertButton::cancel(t!("common-cancel")),
+            AlertButton::cancel(t!("upload-image-cancel-all")),
             AlertButton::new(t!("upload-image-skip")),
         ];
         self.show_alert(&title, &path, buttons, None, move |button, _| {

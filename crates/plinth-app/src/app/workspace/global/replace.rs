@@ -174,11 +174,20 @@ impl App {
                 replacement = replacement
             )
         };
+        let button_label = if replacement.is_empty() {
+            t!("workspace-replace-all-delete-button")
+        } else {
+            t!("workspace-replace-all-button")
+        };
         let buttons = vec![
-            AlertButton::new(t!("workspace-replace-all-button")),
+            AlertButton::new(button_label),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        let warning = t!("workspace-replace-all-warning");
+        let warning = if plan.targets.iter().all(|target| target.document.is_some()) {
+            t!("workspace-replace-all-warning-open")
+        } else {
+            t!("workspace-replace-all-warning")
+        };
         self.show_alert(&message, warning, buttons, None, move |index, _| {
             (index == 0).then(|| WorkspaceEvent::ReplaceAllConfirmed(Arc::clone(&plan)).into())
         });

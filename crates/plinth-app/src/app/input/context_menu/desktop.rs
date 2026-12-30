@@ -73,7 +73,7 @@ impl DesktopMenuCommand {
                     ApplyIcons(_) => t!("plugin-use-icons"),
                     EditManifest(_) => t!("plugin-edit-manifest"),
                     EditResource(_) => t!("plugin-edit-resource"),
-                    Reveal(_) => t!("catalog-reveal"),
+                    Reveal(_) => crate::system::reveal_label(),
                     Update(_) => t!("plugin-choose-update"),
                     Restore(_) => t!("plugin-restore"),
                     Remove(_) => t!("plugin-remove"),
