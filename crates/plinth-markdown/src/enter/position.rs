@@ -2,7 +2,7 @@
 //! 行号以零为起点。查询借用最近的完整行，永不把局部解析偏移当作文档偏移。
 
 use super::{LOOKBACK, depth, parse};
-use crate::list_syntax::parse_list_line;
+use crate::list_syntax::parse_list_item_at;
 use pulldown_cmark::{Event, Tag};
 use std::ops::Range;
 
@@ -112,10 +112,7 @@ pub(super) fn resolve_rows(
         let begin = prev.rfind('\n').map_or(0, |i| i + 1);
         let up = source.get(at..)?.bytes().filter(|&b| b == b'\n').count();
         let row = if up == 0 { before } else { *rows.get(up - 1)? };
-        let parsed = parse_list_line(row)?;
-        if begin + parsed.marker_start != at {
-            return None;
-        }
+        let parsed = parse_list_item_at(row, at - begin)?;
         Some((
             ItemAnchor {
                 line: line.checked_sub(up)?,

@@ -1715,6 +1715,15 @@ mod tests {
     }
 
     #[test]
+    fn list_paragraph_offsets_follow_local_and_earlier_edits() {
+        let doc = "开头\n\n前文\n\n- 子\n\n  ## 甲\n\n  乙\n\n后文\n\n末段";
+        for anchor in ["开头", "甲", "乙"] {
+            let at = doc.find(anchor).unwrap();
+            apply_and_check(doc, at..at, "新", true);
+        }
+    }
+
+    #[test]
     fn incremental_reparse_matches_full_parse_bit_for_bit() {
         let doc = concat!(
             "---\n",

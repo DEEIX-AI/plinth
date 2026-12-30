@@ -189,10 +189,7 @@ impl Raw {
             .rfind('\n')
             .map_or(0, |i| i + 1);
         let line = self.block.get(start..)?.lines().next()?;
-        let list = plinth_markdown::list_syntax::parse_list_line(line)?;
-        if start + list.marker_start != marker.start {
-            return None;
-        }
+        let list = plinth_markdown::list_syntax::parse_list_item_at(line, marker.start - start)?;
         list.continuation_bytes(self.block.get(row..)?.lines().next()?)
     }
 

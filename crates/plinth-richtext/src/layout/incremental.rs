@@ -277,7 +277,7 @@ impl Laid {
             || live.is_some_and(|l| l.blank)
             // 临时预览跳过了空行。仅遍历已有槽位无法发现这些缺失的行。
             || self.source_rows != input.has_current_source(parsed)
-            || (input.editable && (!self.source_rows || live_on_blank_gap(parsed, live)))
+            || (input.editable && (!self.source_rows || live_on_blank_gap(parsed, live, input.paragraph_starts)))
             || !self
                 .blanks
                 .matches_continuations(parsed, input.rope, input.paragraph_starts)
@@ -470,7 +470,9 @@ impl Laid {
                 || (i == 0 && (front_matter_hidden || has_properties_panel))
                 || self.blocks[i].1.editing_blank_height() > 0.0
                 || !self.blocks[i].1.blank_slots().is_empty()
-                || parsed.blank_rows.in_block(i).next().is_some()
+                // 没有会话段首时，原文中的项内空白只分隔段落，不会生成新的行框。
+                || (!input.paragraph_starts.is_empty()
+                    && parsed.blank_rows.in_block(i).next().is_some())
             {
                 return None;
             }

@@ -1463,12 +1463,12 @@ pub fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
     items
 }
 
-/// Collect `(top_level_block, abs_item_start, blank_lines_before)` in document order.
+/// 依次记录列表项之间、同一项内正文或标题之后的空白。只有编辑会话决定哪些行可写。
 fn collect_list_blank_gaps(
     block: &Block,
     block_start: usize,
     block_idx: usize,
-    out: &mut Vec<(usize, usize, usize)>,
+    out: &mut Vec<(usize, usize, source_map::ListGap)>,
 ) {
     match block {
         Block::List(_, items) => {
@@ -1479,10 +1479,24 @@ fn collect_list_blank_gaps(
                     out.push((
                         block_idx,
                         block_start + meta.range.start,
-                        usize::from(item.blank_lines_before),
+                        source_map::ListGap::BeforeItem(usize::from(item.blank_lines_before)),
                     ));
                 }
+                let mut previous = None;
                 for child in &item.blocks {
+                    if let (Some(start), Some(at)) = (previous, child.list_gap_anchor()) {
+                        out.push((
+                            block_idx,
+                            block_start + at,
+                            source_map::ListGap::AfterProse(start),
+                        ));
+                    }
+                    previous = match child {
+                        Block::Heading(_, text) | Block::Paragraph(text) => {
+                            Some(block_start + text.source)
+                        }
+                        _ => None,
+                    };
                     collect_list_blank_gaps(child, block_start, block_idx, out);
                 }
             }

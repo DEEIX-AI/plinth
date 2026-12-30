@@ -1,5 +1,5 @@
 //! 用同一次局部解析核对列表内两块的归属。它只说明关系，不决定按键行为。
-use crate::list_syntax::parse_list_line;
+use crate::list_syntax::parse_list_item_at;
 use pulldown_cmark::{Event, Tag};
 
 /// 列表内，两个段落边界都找到了归属。上、下行都有缩进仍可能分属父子项。
@@ -75,10 +75,7 @@ pub fn adjacent_item_blocks(source: &str, left: usize, right: usize) -> Option<A
     };
     let owner = owners[1]?;
     let start = line_start(owner)?;
-    let marker = parse_list_line(source.get(start..)?.lines().next()?)?;
-    if start + marker.marker_start != owner {
-        return None;
-    }
+    let marker = parse_list_item_at(source.get(start..)?.lines().next()?, owner - start)?;
     let row = line_start(right)?;
     let prefix_bytes = if start == row {
         marker.marker_start
@@ -106,6 +103,13 @@ mod tests {
     fn adjacent_blocks_agree_on_ownership_and_exact_margin() {
         for (prefix, between, suffix, prefix_bytes, relation) in [
             ("- 甲", "\n\n  ", "乙", 2, Prose),
+            (
+                "- 父\n    - 子\n\n      ## 甲",
+                "\n\n      ",
+                "乙",
+                6,
+                Prose,
+            ),
             ("> > 10) 甲", "\n> >\n> >      ", "乙", 8, Prose),
             ("- 甲\n\n  # 题", "\n\n   ", "乙", 2, Prose),
             ("- 甲\n  - 子", "\n\n  ", "回到父项", 2, DifferentItems),

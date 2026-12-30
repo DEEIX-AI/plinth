@@ -16,7 +16,8 @@ use super::types::{Point, line_box};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GapOwner {
     BeforeBlock(usize),
-    InBlock(usize),
+    BetweenItems(usize),
+    WithinItem(usize),
     AfterText(usize),
     Trailing,
 }
@@ -65,7 +66,7 @@ impl FirstLine {
         use plinth_markdown::Block;
         let previous = match owner {
             GapOwner::BeforeBlock(i) => i.checked_sub(1),
-            GapOwner::InBlock(_) => return Self::Paragraph,
+            GapOwner::BetweenItems(_) | GapOwner::WithinItem(_) => return Self::Paragraph,
             GapOwner::AfterText(_) => return Self::Continuation,
             GapOwner::Trailing => md
                 .ranges
@@ -222,7 +223,7 @@ pub(super) struct ParagraphRows<'a> {
     pub center: f32,
 }
 
-/// 只扫描一次项间空白。在普通文档、阅读模式和没有新增段首时不遍历列表。
+/// 只扫描一次列表空白。在普通文档、阅读模式和没有新增段首时不遍历列表。
 fn marked_gaps<'a>(
     blank: &'a BlankRows,
     paragraphs: &'a [usize],
@@ -269,13 +270,13 @@ impl ParagraphRows<'_> {
             let mut groups = Vec::new();
             while let Some((i, at, range)) = marked.next_if(|&(i, _, _)| i <= block) {
                 if i == block {
-                    let group = self.measure(
-                        range,
-                        blank.in_offsets(),
-                        GapOwner::InBlock(i),
-                        gap,
-                        FirstLine::Paragraph,
-                    );
+                    let owner = if blank.contains_in_block(blank.in_offsets()[range.start]) {
+                        GapOwner::BetweenItems(i)
+                    } else {
+                        GapOwner::WithinItem(i)
+                    };
+                    let group =
+                        self.measure(range, blank.in_offsets(), owner, gap, FirstLine::Paragraph);
                     groups.push((BlockGap::before_item(at - start, group.height), group));
                 }
             }
@@ -382,7 +383,7 @@ impl BlankGap {
     }
 
     pub(super) fn set_origin(&mut self, x: f32) {
-        if matches!(self.owner, GapOwner::AfterText(_)) {
+        if matches!(self.owner, GapOwner::AfterText(_) | GapOwner::WithinItem(_)) {
             self.indent_x = x;
         }
     }
@@ -520,7 +521,9 @@ impl BlankGaps {
 
     fn slice_for(&self, gap: &BlankGap) -> &[usize] {
         match gap.owner {
-            GapOwner::InBlock(_) => &self.in_offsets[gap.offsets.clone()],
+            GapOwner::BetweenItems(_) | GapOwner::WithinItem(_) => {
+                &self.in_offsets[gap.offsets.clone()]
+            }
             GapOwner::AfterText(_) => &self.continuations.offsets[gap.offsets.clone()],
             _ => &self.offsets[gap.offsets.clone()],
         }
@@ -544,7 +547,7 @@ impl BlankGaps {
         for gap in &mut self.gaps {
             let offsets = match gap.owner {
                 GapOwner::AfterText(_) => continue,
-                GapOwner::InBlock(_) => &self.in_offsets,
+                GapOwner::BetweenItems(_) | GapOwner::WithinItem(_) => &self.in_offsets,
                 _ => &self.offsets,
             };
             for &i in &gap.stops {
@@ -563,6 +566,12 @@ impl BlankGaps {
                     &current,
                     |first, count| cx.list_indent(first, count),
                 );
+                // 项内空段随容器排版，原文只负责告诉我们应跳过几字节的结构前缀。
+                if matches!(gap.owner, GapOwner::WithinItem(_))
+                    && let Some((_, x)) = &mut row.list
+                {
+                    *x = gap.indent_x;
+                }
             }
         }
     }
@@ -615,7 +624,7 @@ impl BlankGaps {
                     blank.offsets(),
                     self.continuations.remaining(blank.offsets(), blank.after()),
                 ),
-                GapOwner::InBlock(b) => {
+                GapOwner::BetweenItems(b) | GapOwner::WithinItem(b) => {
                     let Some((i, _, range)) = marked.next() else {
                         return false;
                     };
@@ -628,7 +637,7 @@ impl BlankGaps {
             let parent = match gap.owner {
                 GapOwner::BeforeBlock(i) => i.checked_sub(1),
                 GapOwner::Trailing => blank.before_len().checked_sub(1),
-                GapOwner::InBlock(i) => Some(i),
+                GapOwner::BetweenItems(i) | GapOwner::WithinItem(i) => Some(i),
                 GapOwner::AfterText(_) => None,
             };
             // 列表标记或层级变化时需要重算空段的可见前缀。
@@ -694,7 +703,8 @@ impl BlankGaps {
                 for gap in &mut self.gaps {
                     let after = match gap.owner {
                         GapOwner::BeforeBlock(b)
-                        | GapOwner::InBlock(b)
+                        | GapOwner::BetweenItems(b)
+                        | GapOwner::WithinItem(b)
                         | GapOwner::AfterText(b) => b > block,
                         GapOwner::Trailing => true,
                     };
@@ -1095,7 +1105,7 @@ mod tests {
             let measured = rows.measure(
                 0..gaps.in_offsets.len(),
                 &gaps.in_offsets,
-                GapOwner::InBlock(0),
+                GapOwner::BetweenItems(0),
                 ParagraphGap::between(8., 8., 8., 24.),
                 FirstLine::Paragraph,
             );
