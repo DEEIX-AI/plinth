@@ -67,6 +67,9 @@ fn convert(
             Token::Text(text) => w.text(&super::html::decode_entities(text)),
         }
     }
+    if w.table.is_some() {
+        w.finish_table();
+    }
     w
 }
 
@@ -254,8 +257,9 @@ struct Writer {
 #[derive(Default)]
 struct Table {
     rows: Vec<Vec<String>>,
-    /// 当前单元格的内容在行内缓冲中的开始位置。
-    cell: Option<usize>,
+    row: Vec<String>,
+    /// 行内缓冲是否属于当前单元格。
+    in_cell: bool,
     /// 嵌套表格的层数：嵌套的表格只保留文字。
     nested: usize,
 }
@@ -280,11 +284,18 @@ impl Writer {
         }
         if let Some(table) = self.table.as_mut() {
             match name {
-                "table" => table.nested += 1,
+                "table" => {
+                    table.nested += 1;
+                    return;
+                }
+                "tr" | "thead" | "tbody" | "tfoot" if table.nested == 0 => {
+                    self.finish_row();
+                    return;
+                }
                 "td" | "th" if table.nested == 0 => {
-                    let at = self.inline.len();
-                    if let Some(table) = self.table.as_mut() {
-                        table.cell = Some(at);
+                    self.finish_cell();
+                    if let Some(table) = &mut self.table {
+                        table.in_cell = true;
                     }
                     return;
                 }
@@ -432,28 +443,15 @@ impl Writer {
             match name {
                 "table" if table.nested > 0 => table.nested -= 1,
                 "td" | "th" if table.nested == 0 => {
-                    self.close_spans(0);
-                    let Some(table) = self.table.as_mut() else {
-                        return;
-                    };
-                    if let Some(at) = table.cell.take() {
-                        let cell = self.inline.split_off(at.min(self.inline.len()));
-                        let cell = cell.trim().replace('|', "\\|").replace("\\\n", "<br>");
-                        match table.rows.last_mut() {
-                            Some(row) => row.push(cell),
-                            None => table.rows.push(vec![cell]),
-                        }
-                    }
+                    self.finish_cell();
                     return;
                 }
-                "tr" if table.nested == 0 => {
-                    table.rows.push(Vec::new());
+                "tr" | "thead" | "tbody" | "tfoot" if table.nested == 0 => {
+                    self.finish_row();
                     return;
                 }
                 "table" => {
-                    let table = self.table.take().unwrap_or_default();
-                    self.inline.clear();
-                    self.write_table(table.rows);
+                    self.finish_table();
                     return;
                 }
                 _ if is_block(name) => return,
@@ -678,6 +676,39 @@ impl Writer {
         self.last_prefix = rest;
     }
 
+    // HTML 允许省略单元格和行的结束标签。遇到下一格、下一行或表尾时逐层收尾。
+    fn finish_cell(&mut self) {
+        self.close_spans(0);
+        if let Some(table) = &mut self.table
+            && table.in_cell
+        {
+            let cell = self
+                .inline
+                .trim()
+                .replace('|', "\\|")
+                .replace("\\\n", "<br>");
+            table.row.push(cell);
+            table.in_cell = false;
+        }
+        self.inline.clear();
+    }
+
+    fn finish_row(&mut self) {
+        self.finish_cell();
+        if let Some(table) = &mut self.table
+            && !table.row.is_empty()
+        {
+            table.rows.push(std::mem::take(&mut table.row));
+        }
+    }
+
+    fn finish_table(&mut self) {
+        self.finish_row();
+        if let Some(table) = self.table.take() {
+            self.write_table(table.rows);
+        }
+    }
+
     fn write_table(&mut self, rows: Vec<Vec<String>>) {
         let rows: Vec<Vec<String>> = rows.into_iter().filter(|r| !r.is_empty()).collect();
         let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
@@ -712,9 +743,6 @@ impl Writer {
     fn finish(mut self) -> Converted {
         if self.pre.is_some() {
             self.close("pre");
-        }
-        if let Some(table) = self.table.take() {
-            self.write_table(table.rows);
         }
         self.flush();
         let mut text = self.out;
