@@ -783,6 +783,52 @@ impl Workspace {
         changed
     }
 
+    /// 只记录可见的展开目录。紧凑行中间的目录也必须展开才能还原这条链。
+    pub fn expanded_folders(&self) -> Vec<PathBuf> {
+        let mut folders = Vec::new();
+        for row in &self.rows {
+            if !row.expanded && row.chain().is_empty() {
+                continue;
+            }
+            let paths = if row.chain().is_empty() {
+                std::slice::from_ref(&row.path)
+            } else {
+                row.chain()
+            };
+            for path in paths {
+                if self.expanded.contains(path) && path != &self.root && !self.extra.contains(path)
+                {
+                    folders.push(path.clone());
+                }
+            }
+        }
+        folders
+    }
+
+    /// 只恢复本工作区内的路径，沿用文件树按需读取子目录的逻辑。
+    pub fn restore_expanded_folders(&mut self, folders: &[PathBuf]) {
+        let before = self.expanded.len();
+        for path in folders.iter().take(EXPAND_DIRS) {
+            if self.folder_of(path).is_some()
+                && !path
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+            {
+                self.expanded.insert(path.clone());
+            }
+        }
+        if self.expanded.len() != before {
+            self.rebuild();
+            // 展开过的本地目录已有缓存。跳过已删除或已改为文件的路径，保留等待读取的远端目录。
+            self.expanded.retain(|path| {
+                self.children.contains_key(path)
+                    || path == &self.root
+                    || self.extra.contains(path)
+                    || plinth_backend::is_remote(path)
+            });
+        }
+    }
+
     /// 工作区根目录或附加文件夹下是否还有展开的目录。
     pub fn has_expanded_subfolders(&self) -> bool {
         self.expanded

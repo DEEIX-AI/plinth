@@ -209,6 +209,8 @@ pub struct Session {
     pub manual_orders: Vec<(PathBuf, Vec<String>)>,
     /// Pinned note paths in this workspace (stored locally in state.json, never `.plinth/`).
     pub pinned_notes: Vec<PathBuf>,
+    /// 上次可见的展开目录，旧会话默认只展开工作区根目录。
+    pub expanded_folders: Vec<PathBuf>,
     /// Indices into `tabs` for pinned editor tabs.
     pub pinned_tabs: Vec<usize>,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
@@ -532,6 +534,7 @@ impl State {
                 manual_sort: s.get("manualSort").and_then(Json::as_bool) == Some(true),
                 manual_orders,
                 pinned_notes,
+                expanded_folders: paths(s.get("expandedFolders")),
                 pinned_tabs,
                 window: (s.get("window").and_then(Json::as_object)).and_then(window_frame),
                 panes: s.get("panes").and_then(read_panes),
@@ -1127,6 +1130,10 @@ impl State {
                     (dir.to_string_lossy().into_owned(), Json::Array(list))
                 });
                 items.push(("manualOrders", Json::Object(orders.collect())));
+            }
+            if !session.expanded_folders.is_empty() {
+                let folders = session.expanded_folders.iter().map(&path);
+                items.push(("expandedFolders", Json::Array(folders.collect())));
             }
             if !session.pinned_notes.is_empty() {
                 let files = session.pinned_notes.iter().map(&path);

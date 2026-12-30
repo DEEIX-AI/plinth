@@ -324,6 +324,9 @@ pub(crate) fn restore_tabs_with(
             pinned_target += 1;
         }
     }
+    if let (Some(session), Some(workspace)) = (session, &mut editor.workspace) {
+        workspace.restore_expanded_folders(&session.expanded_folders);
+    }
     let current = editor.active().and_then(|d| d.path.clone());
     if let (Some(file), Some(workspace)) = (current, &mut editor.workspace) {
         workspace.reveal(&file);

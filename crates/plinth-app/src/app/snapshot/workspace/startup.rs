@@ -15,6 +15,7 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     std::fs::create_dir_all(&backup).unwrap();
 
     let saved_note = ws.join("saved.md");
+    std::fs::create_dir(ws.join("other")).unwrap();
     std::fs::write(&saved_note, "# Saved Note\n").unwrap();
     let canon_ws = plinth_config::files::canonicalize(&ws).unwrap();
     let canon_note = plinth_config::files::canonicalize(&saved_note).unwrap();
@@ -26,6 +27,7 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     state.set_session(Session {
         folder: canon_ws.clone(),
         tabs: vec![Tab::File(canon_note.clone())],
+        expanded_folders: vec![canon_ws.join("other")],
         active: Some(0),
         ..Session::default()
     });
@@ -44,6 +46,10 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(editor.root(), Some(canon_ws.as_path()));
     assert_eq!(editor.documents.len(), 1);
+    assert_eq!(
+        editor.workspace.as_ref().unwrap().expanded_folders(),
+        [canon_ws.join("other")]
+    );
     assert_eq!(
         editor.documents[0].path.as_deref(),
         Some(canon_note.as_path())
@@ -90,6 +96,15 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
     );
     assert_eq!(folders_only.editor.root(), Some(canon_ws.as_path()));
     assert!(folders_only.editor.documents.is_empty());
+    assert_eq!(
+        folders_only
+            .editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .expanded_folders(),
+        [canon_ws.join("other")]
+    );
     folders_only.ensure_default_home_tab();
     assert_eq!(
         folders_only
