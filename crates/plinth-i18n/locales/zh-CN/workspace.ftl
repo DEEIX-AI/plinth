@@ -173,6 +173,7 @@ workspace-search-regex-error = 正则表达式有误：{ $error }
 workspace-search-include-error = 包含规则有误：{ $error }
 workspace-search-exclude-error = 排除规则有误：{ $error }
 workspace-search-line-copied = 已复制此行
+workspace-search-copy-stale = 无法复制此行，请重新搜索
 
 ## 全局替换
 
