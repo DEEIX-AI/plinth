@@ -40,6 +40,35 @@ fn skipped_elements_and_relative_addresses() {
 }
 
 #[test]
+fn pasted_table_preserves_cells_and_rows_with_omitted_end_tags() {
+    for html in [
+        "<table><tr><td>A<td>B</td></tr><tr><td>C<td>D</td></tr></table>",
+        "<table><tr><td>A</td><td>B</td><tr><td>C</td><td>D</td></table>",
+        "<table><thead><tr><th>A<th>B</thead><tbody><tr><td>C<td>D</tbody></table>",
+        "<table><tr><td>A<td>B<tr><td>C<td>D</table>",
+        "<table><tr><td>A<td>B<tr><td>C<td>D",
+    ] {
+        assert_eq!(md(html), "| A | B |\n| --- | --- |\n| C | D |\n", "{html}");
+        assert_eq!(
+            html_table_tsv(html).as_deref(),
+            Some("A\tB\nC\tD"),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn pasted_table_keeps_formatting_and_nested_text_in_their_own_cells() {
+    let html = "<table><caption><em>标题</caption><tr><td><strong>甲<td><td>乙\
+                <table><tr><td>丙</td></tr></table><td>丁</table>";
+    assert_eq!(
+        md(html),
+        "| **甲** |  | 乙丙 | 丁 |\n| --- | --- | --- | --- |\n"
+    );
+    assert_eq!(html_table_tsv(html).as_deref(), Some("**甲**\t\t乙丙\t丁"));
+}
+
+#[test]
 fn html_table_tsv_extracts_structured_tables_and_ignores_single_cell() {
     let html = "<table><tr><th>名称</th><th>说明</th></tr><tr><td><strong>重点</strong></td><td>甲<br>乙</td></tr></table>";
     assert_eq!(
