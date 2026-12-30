@@ -657,6 +657,18 @@ impl App {
                     self.edit_sidebar_tools(tool, edit);
                 }
             }
+            MenuTarget::OutlineHeading(_) => {
+                if let MenuCommand::OutlineCopyHeading(idx) = command
+                    && let Some(name) = self
+                        .panels
+                        .outline
+                        .items
+                        .get(idx)
+                        .map(|item| item.name.clone())
+                {
+                    self.set_clipboard(name, false);
+                }
+            }
             MenuTarget::SidebarTools => {
                 if let MenuCommand::SidebarTool(tool) = command {
                     self.activate_sidebar_tool(tool);

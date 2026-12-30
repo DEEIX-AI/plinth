@@ -174,7 +174,18 @@ impl App {
             self.focus = Focus::Tree;
             MenuTarget::Tree(None)
         } else if self.sidebar_left_outline() && sidebar_shown && self.layout.tree.contains(x, y) {
-            return;
+            let Some((_, idx, _)) = self
+                .panels
+                .sidebar
+                .navigation
+                .outline_rows
+                .iter()
+                .find(|(r, _, _)| r.contains(x, y))
+                .copied()
+            else {
+                return;
+            };
+            MenuTarget::OutlineHeading(idx)
         } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
@@ -874,6 +885,12 @@ impl App {
                 self.panels.global.replace_open,
             ),
             MenuTarget::SidebarToolOptions(tool) => self.sidebar_tool_menu(*tool),
+            MenuTarget::OutlineHeading(idx) => {
+                vec![MenuEntry::Item(
+                    MenuCommand::OutlineCopyHeading(*idx),
+                    self.panels.outline.items.get(*idx).is_some(),
+                )]
+            }
             MenuTarget::SidebarTools => self
                 .sidebar_tools()
                 .iter()

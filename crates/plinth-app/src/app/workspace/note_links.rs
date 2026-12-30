@@ -90,10 +90,6 @@ impl Index {
         })
     }
 
-    pub(super) fn notes_with_key(&self, root: &Path, key: &str) -> Vec<(PathBuf, String)> {
-        self.matching_notes(root, |note| note.keys.iter().any(|k| k == key))
-    }
-
     pub(crate) fn resolve_embed(&self, root: &Path, from: &Path, name: &str) -> WikiResult<'_> {
         self.names.resolve_reference(
             root,

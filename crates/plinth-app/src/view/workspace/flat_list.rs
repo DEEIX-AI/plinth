@@ -233,14 +233,37 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             &item.folder_label
         };
-        for (line, bounds, path) in [
-            (first, line2_rect, false),
-            (second, line3_rect, !item.folder_label.is_empty()),
+        for (line, bounds, path, muted_dim) in [
+            (first, line2_rect, false, false),
+            (
+                second,
+                line3_rect,
+                !item.folder_label.is_empty(),
+                !item.folder_label.is_empty(),
+            ),
         ] {
             if !line.is_empty() {
                 let text = crate::view::text::fit(frame, line, small, text_w, path);
-                ui_text_small(frame, app, text_x, bounds, &text, secondary, tree);
+                let color = if muted_dim && !selected && !hovered {
+                    p.text_dim
+                } else {
+                    secondary
+                };
+                ui_text_small(frame, app, text_x, bounds, &text, color, tree);
             }
+        }
+        if !selected
+            && !hovered
+            && active_slot != Some(i + 1)
+            && hovered_index != Some(i + 1)
+            && i + 1 < total
+        {
+            frame.rect_clipped(
+                Rect::new(text_x, row.bottom() - 0.5, text_w, 1.0),
+                p.chrome_border(),
+                0.0,
+                tree,
+            );
         }
     }
 

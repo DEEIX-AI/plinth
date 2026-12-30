@@ -36,7 +36,7 @@ impl App {
     }
 
     pub(in crate::app) fn toggle_nested_property_bool(&mut self, path: &[PathStep]) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some((span, replacement)) = self
@@ -56,7 +56,7 @@ impl App {
         path: &[PathStep],
         input: Option<&str>,
     ) -> bool {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return false;
         }
         let Some((span, replacement)) = self
@@ -94,7 +94,7 @@ impl App {
     }
 
     pub(in crate::app) fn remove_nested_property(&mut self, path: &[PathStep]) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some((span, replacement)) = self
@@ -115,7 +115,7 @@ impl App {
         anchor: Rect,
         input: PropertyInput,
     ) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -185,6 +185,7 @@ impl App {
             month: (month.0, month.1),
             source_error: None,
             nested_path: path.to_vec(),
+            sidebar_anchored: false,
         });
     }
 
@@ -194,7 +195,7 @@ impl App {
         input: PropertyInput,
         text: &str,
     ) -> bool {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return false;
         }
         let Some(prefix) = self.property_prefix() else {
@@ -230,7 +231,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_nested_property_menu(&mut self, path: &[PathStep], at: (f32, f32)) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -306,7 +307,7 @@ impl App {
         menu: PropertyMenu,
         cmd: MenuCommand,
     ) {
-        if !self.note_properties_available()
+        if !self.can_edit_note_properties()
             || !self
                 .editor
                 .active()

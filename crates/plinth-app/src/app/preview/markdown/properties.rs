@@ -283,6 +283,18 @@ impl App {
         self.markdown_live()
     }
 
+    pub(crate) fn can_edit_note_properties(&self) -> bool {
+        !self.settings.standalone
+            && self.active_is_markdown()
+            && self.editor.active().is_some_and(|doc| {
+                doc.reading.is_none()
+                    && doc.diff.is_none()
+                    && doc.readonly_reason().is_none()
+                    && doc.edits_text()
+                    && doc.text().rope().is_some()
+            })
+    }
+
     pub(in crate::app) fn property_scope(&self) -> String {
         self.editor
             .root()
@@ -517,6 +529,7 @@ impl App {
 
     fn invalidate_property_panel(&mut self) {
         self.preview.markdown.property_layout_dirty = true;
+        self.panels.right_sidebar.tools.invalidate();
         self.request_redraw();
     }
 
@@ -594,7 +607,7 @@ impl App {
     }
 
     fn property_edit_current(&self, edit: &PropertyEdit) -> bool {
-        self.note_properties_available()
+        self.can_edit_note_properties()
             && self
                 .editor
                 .active()
@@ -616,7 +629,7 @@ impl App {
     }
 
     pub(in crate::app) fn open_property_menu(&mut self, index: Option<usize>, at: (f32, f32)) {
-        if !self.note_properties_available() {
+        if !self.can_edit_note_properties() {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -786,6 +799,24 @@ impl App {
     }
 
     pub(in crate::app) fn start_add_property_kind(&mut self, kind: properties::path::ValueKind) {
+        let sidebar_rect = self
+            .panels
+            .right_sidebar
+            .add_anchor
+            .take()
+            .filter(|_| self.right_sidebar_open() || self.panels.right_sidebar.peek);
+        if let Some(rect) = sidebar_rect {
+            self.open_nested_property_input(
+                &[],
+                rect.inset(4.0, 1.0),
+                popup::PropertyInput::NestedAddTop(kind),
+            );
+            if let Some(popup) = &mut self.overlays.picker.property {
+                popup.sidebar_anchored = true;
+            }
+            self.place_property_picker();
+            return;
+        }
         self.set_property_panel_open(true);
         let anchor = self
             .property_control_rect(&plinth_richtext::overlay::PropertyControl::Add)
@@ -873,7 +904,7 @@ impl App {
         index: Option<usize>,
         cmd: MenuCommand,
     ) {
-        if !self.note_properties_available()
+        if !self.can_edit_note_properties()
             || !self
                 .editor
                 .active()
@@ -1087,7 +1118,11 @@ impl App {
         if !self.apply_property_patch(span, replacement) {
             return false;
         }
-        self.set_property_panel_open(true);
+        if !(self.right_sidebar_present()
+            && self.sidebar_tool() == crate::app::workspace::right_sidebar::tools::Tool::Properties)
+        {
+            self.set_property_panel_open(true);
+        }
         if !scope.is_empty() {
             self.update_state(|state| {
                 let section = state

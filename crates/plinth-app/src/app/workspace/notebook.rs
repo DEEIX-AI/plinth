@@ -96,13 +96,23 @@ impl Navigation {
         }
     }
 
-    /// 搜索与排序筛选按钮靠右并排，工作区名称使用剩余宽度。
-    fn place_header(&mut self, side: Rect, top_y: f32) {
+    /// 搜索与排序筛选按钮靠右并排，工作区名称使用剩余宽度；大纲模式省略排序筛选按钮。
+    fn place_header(&mut self, side: Rect, top_y: f32, show_filter: bool) {
         const INSET: f32 = 8.0;
         const BUTTON: f32 = 28.0;
         const GAP: f32 = 4.0;
         let x = side.x + INSET;
         let y = top_y;
+        if !show_filter {
+            let available = (side.w - INSET * 2.0 - GAP).max(0.0);
+            let button_w = BUTTON.min((available * 0.5).floor());
+            let folder_w = available - button_w;
+            let search_x = x + folder_w + GAP;
+            self.folder_menu = Rect::new(x, y, folder_w, BUTTON).intersect(side);
+            self.search = Rect::new(search_x, y, button_w, BUTTON).intersect(side);
+            self.tree_menu = Rect::default();
+            return;
+        }
         // 侧栏收起动画期间也保留三个互不重叠的命中区。
         let available = (side.w - INSET * 2.0 - GAP * 2.0).max(0.0);
         let button_w = BUTTON.min((available / 3.0).floor());
@@ -296,30 +306,29 @@ impl App {
             plinth_i18n::t!("sidebar-new-short"),
         ]
         .map(|text| {
-            let width = self.frame.renderer.as_ref().map_or(52., |renderer| {
+            let width = self.frame.renderer.as_ref().map_or(56., |renderer| {
                 renderer
-                    .measure(plinth_render::FontKind::Ui, self.fonts.ui_small, text)
+                    .measure(plinth_render::FontKind::Ui, self.fonts.ui, text)
                     .ceil()
             });
-            (text, width + 26.)
+            (text, width + 32.)
         });
         let center_y = self.sidebar_heading_center();
         let floating = self.panels.sidebar.peek && !self.panels.sidebar.visible;
         let toggle = self.layout.sidebar_button;
         let show_locate = self.active_sidebar_path().is_some();
+        let show_filter = !self.sidebar_left_outline();
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                if self.panels.sidebar.view == SidebarView::Files {
-                    nav.place_mode_tabs(side, toggle, floating);
-                }
+                nav.place_mode_tabs(side, toggle, floating);
                 let header_y = if floating {
                     side.y + 38.0
                 } else {
                     side.y.max(center_y - 14.0)
                 };
-                nav.place_header(side, header_y);
+                nav.place_header(side, header_y, show_filter);
 
                 let footer = Rect::new(
                     side.x,
@@ -331,51 +340,64 @@ impl App {
                 nav.footer = footer;
 
                 // 设置固定靠右。没有可定位的文档时，把空间留给更新和新建。
-                let icon_btn = 26.0_f32;
+                let icon_btn = 28.0_f32.min(footer.h);
                 let btn_y = footer.y + (footer.h - icon_btn) * 0.5;
                 let mut rx = footer.right() - 8.0;
                 nav.settings = Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
-                rx -= icon_btn + 2.0;
+                rx -= icon_btn + 4.0;
                 if show_locate {
                     nav.locate =
                         Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
-                    rx -= icon_btn + 2.0;
+                    rx -= icon_btn + 4.0;
                 }
+                let split_x = footer.x + 8.0;
+                let split_gap = 2.0;
                 if let Some(width) = update_width {
-                    let room = (rx - footer.x - 64.0).max(0.0);
+                    let min_split = icon_btn * 2.0 + split_gap;
+                    let room = (rx - split_x - min_split - 4.0).max(0.0);
                     let w = if width <= room {
                         width
-                    } else if room >= 26.0 {
-                        26.0
+                    } else if room >= icon_btn {
+                        icon_btn
                     } else {
                         0.0
                     };
                     if w > 0.0 {
-                        nav.update = Rect::new(rx - w, footer.y + (footer.h - 24.0) * 0.5, w, 24.0)
+                        nav.update = Rect::new(rx - w, footer.y + (footer.h - 26.0) * 0.5, w, 26.0)
                             .intersect(side);
                         rx -= w + 4.0;
                     }
                 }
 
-                // 按实际标签宽度摆放下拉箭头，最窄时只保留加号。
-                let split_x = footer.x + 8.0;
-                let split_h = 26.0_f32.min(footer.h);
-                let split_y = footer.y + (footer.h - split_h) * 0.5;
-                let split_room = (rx - 4.0 - split_x).max(0.0);
-                let chev_w = 18.0_f32.min(split_room);
-                let available = (split_room - chev_w - 1.).max(0.);
-                let main_w = if let Some((label, width)) = new_labels
+                // 宽裕时在右侧留出一个按钮宽度的「更新」占位间距，新建与「▾」展开填充其余空间。
+                let max_room = (rx - split_x).max(0.0);
+                let reserve = if nav.update.w > 0.0 {
+                    0.0
+                } else {
+                    icon_btn + 4.0
+                };
+                let preferred_room = (max_room - reserve).max(0.0);
+                let chev_w = icon_btn.min((max_room * 0.45).floor());
+                let min_labeled = new_labels[1].1 + split_gap + chev_w;
+                let split_total = if preferred_room >= min_labeled || nav.update.w > 0.0 {
+                    preferred_room
+                } else {
+                    // 极窄侧栏优先借用空的更新预留位，再退化为纯加号。
+                    max_room.min(min_labeled)
+                };
+                let available = (split_total - chev_w - split_gap).max(0.0);
+                let main_w = if let Some((label, _)) = new_labels
                     .into_iter()
-                    .find(|&(_, width)| width <= available)
+                    .find(|&(_, min_w)| min_w <= available)
                 {
                     nav.new_label = Some(label);
-                    width
+                    available
                 } else {
                     available.min(icon_btn)
                 };
-                nav.new_note = Rect::new(split_x, split_y, main_w, split_h).intersect(side);
-                nav.new_menu =
-                    Rect::new(split_x + main_w + 1.0, split_y, chev_w, split_h).intersect(side);
+                nav.new_note = Rect::new(split_x, btn_y, main_w, icon_btn).intersect(side);
+                nav.new_menu = Rect::new(split_x + main_w + split_gap, btn_y, chev_w, icon_btn)
+                    .intersect(side);
 
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
@@ -620,11 +642,16 @@ impl App {
     pub(in crate::app) fn set_notebook_file_mode(&mut self, mode: super::SidebarFileMode) {
         use super::SidebarFileMode::{FlatList, Outline, Tree};
         let prev = self.panels.sidebar.file_mode;
-        if self.panels.sidebar.view != SidebarView::Files {
+        let was_files = self.panels.sidebar.view == SidebarView::Files;
+        if !was_files {
             self.set_sidebar_view(SidebarView::Files);
         }
         self.focus = Focus::Tree;
         if prev == mode {
+            if !was_files {
+                self.relayout();
+                self.request_redraw();
+            }
             return;
         }
         self.panels.tree.overflow = None;
@@ -772,7 +799,12 @@ impl App {
                 return Some(SidebarTarget::Background);
             }
         }
-        if self.notebook_sidebar() && self.panels.sidebar.view == SidebarView::Files {
+        if self.notebook_sidebar()
+            && matches!(
+                self.panels.sidebar.view,
+                SidebarView::Files | SidebarView::Search
+            )
+        {
             for &(rect, mode) in &nav.mode_tabs {
                 if rect.w > 0.0 && rect.contains(x, y) {
                     return Some(SidebarTarget::ModeTab(mode));
@@ -1036,7 +1068,7 @@ fn header_keeps_search_between_workspace_and_filter_at_every_width() {
     for width in [250.0, 155.0, 100.0, 80.0] {
         let side = Rect::new(8.0, 8.0, width, 600.0);
         let mut nav = Navigation::default();
-        nav.place_header(side, TOP_BAR_END + 4.);
+        nav.place_header(side, TOP_BAR_END + 4., true);
         assert!(nav.folder_menu.w > 0.0);
         assert_eq!(nav.folder_menu.y, nav.search.y);
         assert_eq!(nav.search.y, nav.tree_menu.y);
@@ -1044,5 +1076,12 @@ fn header_keeps_search_between_workspace_and_filter_at_every_width() {
         assert!(nav.search.w > 0.0 && nav.search.w == nav.tree_menu.w);
         assert!(nav.search.right() <= nav.tree_menu.x);
         assert!(nav.tree_menu.right() <= side.right());
+
+        let mut outline_nav = Navigation::default();
+        outline_nav.place_header(side, TOP_BAR_END + 4., false);
+        assert!(outline_nav.folder_menu.w > 0.0);
+        assert_eq!(outline_nav.tree_menu.w, 0.0);
+        assert!(outline_nav.search.x >= outline_nav.folder_menu.right());
+        assert!(outline_nav.search.right() <= side.right());
     }
 }

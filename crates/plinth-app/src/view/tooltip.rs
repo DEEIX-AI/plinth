@@ -106,19 +106,10 @@ fn editor_and_chrome_tooltip<'a>(
             )
         }
         Hover::Sidebar(SidebarHover::PluginPanel(
-            hit @ (crate::app::hits::PanelHit::FoldAll
-            | crate::app::hits::PanelHit::Tree
-            | crate::app::hits::PanelHit::Sort),
+            hit @ (crate::app::hits::PanelHit::Tree | crate::app::hits::PanelHit::Sort),
         )) => {
             let rect = app.hits.panel.rows.rect_of(&hit)?;
             let label = match hit {
-                crate::app::hits::PanelHit::FoldAll => {
-                    if app.panels.right_sidebar.tools.folded.is_empty() {
-                        t!("workspace-tip-collapse-all")
-                    } else {
-                        t!("workspace-tip-expand-all")
-                    }
-                }
                 crate::app::hits::PanelHit::Tree => {
                     if app.panels.right_sidebar.tools.tree {
                         t!("workspace-tip-flat")
@@ -984,8 +975,9 @@ fn truncated_tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, String)>
                 .iter()
                 .find(|(_, raw, _)| *raw == idx)?;
             let item = app.panels.outline.items.get(idx)?;
-            let depth = item.heading.saturating_sub(app.panels.outline.min_heading);
-            let text_x = super::workspace::outline_text_x(*row, depth);
+            let depth = app.panels.outline.depths.get(idx).copied().unwrap_or(0);
+            let text_x =
+                super::workspace::outline_text_x(*row, depth, app.panels.outline.has_parents);
             let max_w = (row.right() - 8.0 - text_x).max(0.0);
             if frame.measure(FontKind::Ui, app.fonts.ui, &item.name) > max_w + 0.5 {
                 Some((*row, item.name.clone()))

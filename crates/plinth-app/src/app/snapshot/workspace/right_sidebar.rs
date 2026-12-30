@@ -591,70 +591,192 @@ fn right_sidebar_index_navigation_and_property_target() {
         Some(plinth_preview::markdown::properties::Kind::Text)
     );
     shoot(&mut app, "sidebar-properties");
-    let (x, y) = rect_center(app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap());
-    click_at(&mut app, x, y);
+    // Edit a text property directly from the right sidebar in Live Preview mode.
+    let prop_row = app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap();
+    let val_x =
+        prop_row.x + 29. + ((prop_row.right() - 8. - (prop_row.x + 29.)) * 0.43).min(128.) + 10.;
+    click_at(&mut app, val_x, prop_row.y + prop_row.h * 0.5);
+    paint(&mut app);
     assert!(app.overlays.picker.property.is_some());
+    assert!(app.layout.picker.w > 0.0);
+    assert!(app.layout.picker.x >= app.layout.right_sidebar.x);
     assert_eq!(app.overlays.picker.input.text(), "Library");
-    app.close_picker();
-    settle_sidebars(&mut app);
-    app.click_plugin_panel(PanelHit::PropsScope(
-        crate::app::workspace::right_sidebar::tools::PropsScope::All,
-    ));
-    settle_sidebars(&mut app);
-    let sort = app.hits.panel.rows.rect_of(&PanelHit::Sort).unwrap();
-    let scope = app
-        .hits
-        .panel
-        .rows
-        .rect_of(&PanelHit::PropsScope(
-            crate::app::workspace::right_sidebar::tools::PropsScope::All,
-        ))
-        .unwrap();
-    assert!(scope.right() <= sort.x);
-    let project_idx = app
-        .panels
-        .right_sidebar
-        .tools
-        .rows
-        .iter()
-        .position(|r| r.name == "project")
-        .unwrap();
-    let (x, y) = rect_center(
-        app.hits
-            .panel
-            .rows
-            .rect_of(&PanelHit::Item(project_idx))
-            .unwrap(),
-    );
-    click_at(&mut app, x, y);
-    settle_sidebars(&mut app);
-    assert_eq!(
-        app.panels.right_sidebar.tools.drill_label(),
-        Some("project")
-    );
-    assert_eq!(app.panels.global.query.text(), "previous");
+    app.overlays.picker.input.set_text("Archive");
+    app.accept_property_picker();
+    paint(&mut app);
     assert!(
-        app.panels
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+            .contains("project: \"Archive\"")
+    );
+
+    // Edit the same property in Source mode (must not be gated on live preview).
+    app.set_preview_mode(plinth_editor::PreviewMode::Source);
+    settle_sidebars(&mut app);
+    let prop_row = app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap();
+    let val_x =
+        prop_row.x + 29. + ((prop_row.right() - 8. - (prop_row.x + 29.)) * 0.43).min(128.) + 10.;
+    click_at(&mut app, val_x, prop_row.y + prop_row.h * 0.5);
+    paint(&mut app);
+    assert!(app.overlays.picker.property.is_some());
+    assert!(app.layout.picker.w > 0.0);
+    assert_eq!(app.overlays.picker.input.text(), "Archive");
+    app.overlays.picker.input.set_text("Studio");
+    app.accept_property_picker();
+    paint(&mut app);
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+            .contains("project: \"Studio\"")
+    );
+
+    // Right-clicking a property row opens its property context menu.
+    let prop_row = app.hits.panel.rows.rect_of(&PanelHit::Item(1)).unwrap();
+    right_click(&mut app, rect_center(prop_row));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(crate::app::input::context_menu::MenuTarget::NoteProperty(_))
+    ));
+    app.dismiss_popup();
+
+    app.open_path(&target);
+    app.click_plugin_panel(PanelHit::Item(1));
+    assert!(!app.overlays.picker.open);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_tags_sort_descending_scrollbar_drag_and_context_menus() {
+    use crate::app::{
+        hits::PanelHit,
+        input::context_menu::MenuTarget,
+        workspace::{SidebarFileMode, right_sidebar::RightPanel, right_sidebar::tools::Tool},
+    };
+    let (mut app, root) = wide_notebook_app("sidebar-ux-regressions");
+    for i in 0..4 {
+        std::fs::write(
+            root.join(format!("freq-{i}.md")),
+            "---\ntags: [common, topic/high]\n---\n# Note\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("rare.md"),
+        "---\ntags: [alpha, topic/low, alpha/nested]\n---\n# Alpha\n## Sub\n### Deep\n",
+    )
+    .unwrap();
+    app.open_path(&root.join("rare.md"));
+    app.wait_for_markdown();
+
+    // 1. Exiting global search via top mode tabs returns to Files view.
+    app.open_global_search(false);
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Search);
+    let flat_tab = app.panels.sidebar.navigation.mode_tabs[1].0;
+    assert!(flat_tab.w > 0.0);
+    click_at(
+        &mut app,
+        flat_tab.x + flat_tab.w * 0.5,
+        flat_tab.y + flat_tab.h * 0.5,
+    );
+    settle_sidebars(&mut app);
+    assert_eq!(app.panels.sidebar.view, crate::layout::SidebarView::Files);
+    assert_eq!(app.panels.sidebar.file_mode, SidebarFileMode::FlatList);
+
+    // 2. Footer New Note + More button use comfortable width and reserve an update slot gap.
+    let nav = &app.panels.sidebar.navigation;
+    assert!(nav.new_menu.w >= 26.0);
+    assert!(nav.new_note.w >= 80.0);
+    if nav.locate.w > 0.0 && nav.update.w == 0.0 {
+        assert!(nav.locate.x - nav.new_menu.right() >= 28.0);
+    }
+
+    // 3. Tags default to high-to-low count order in both flat and tree modes.
+    app.open_right_panel(RightPanel::Tool(Tool::Tags));
+    settle_sidebars(&mut app);
+    app.note_links_changed(true, &[]);
+    for _ in 0..200 {
+        app.poll_note_links();
+        app.prepare_sidebar_tools();
+        if app
+            .panels
             .right_sidebar
             .tools
             .rows
             .iter()
-            .any(|r| r.name == "Guide")
+            .any(|r| r.name == "common" && r.detail == "4")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    settle_sidebars(&mut app);
+    let rows = &app.panels.right_sidebar.tools.rows;
+    assert_eq!(rows[0].name, "common");
+    assert_eq!(rows[0].detail, "4");
+    app.click_plugin_panel(PanelHit::Tree);
+    settle_sidebars(&mut app);
+    let tree_rows = &app.panels.right_sidebar.tools.rows;
+    // "topic" aggregates topic/high (4) + topic/low (1) = 5 > "common" (4) > "alpha" (1).
+    assert_eq!(tree_rows[0].name, "topic");
+    assert_eq!(tree_rows[0].detail, "5");
+    let common_pos = tree_rows.iter().position(|r| r.name == "common").unwrap();
+    let alpha_pos = tree_rows.iter().position(|r| r.name == "alpha").unwrap();
+    assert!(common_pos < alpha_pos);
+    let high_pos = tree_rows.iter().position(|r| r.name == "high").unwrap();
+    let low_pos = tree_rows.iter().position(|r| r.name == "low").unwrap();
+    assert!(high_pos < low_pos);
+
+    // 4. Right sidebar scrollbar populates on overflow and Esc restores drag scroll offset.
+    let mut long_md = String::from("# Long\n");
+    for i in 0..60 {
+        long_md.push_str(&format!("## Section {i}\n\nText.\n"));
+    }
+    std::fs::write(root.join("long.md"), long_md).unwrap();
+    app.open_path(&root.join("long.md"));
+    app.wait_for_markdown();
+    app.open_right_panel(RightPanel::Outline);
+    settle_sidebars(&mut app);
+    let (track, content) = app.hits.panel.scrollbar.expect("right scrollbar present");
+    assert!(content > track.h);
+    let before_scroll = app.panels.right_sidebar.plugin.scroll;
+    app.on_mouse_move(track.right() - 4.0, track.y + track.h * 0.5);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(track.right() - 4.0, track.bottom() - 20.0);
+    assert!(app.panels.right_sidebar.plugin.scroll > before_scroll);
+    app.on_key_press(
+        &crate::app::input::keyboard::KeyPress {
+            state: winit::event::ElementState::Pressed,
+            logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+            physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+            location: winit::keyboard::KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        },
+        "",
+        None,
     );
-    assert_eq!(app.focus, crate::app::Focus::RightSidebar);
-    assert!(app.right_panel_key(
-        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
-        false
-    ));
-    settle_sidebars(&mut app);
-    assert!(app.panels.right_sidebar.tools.drill_label().is_none());
-    app.click_plugin_panel(PanelHit::PropsScope(
-        crate::app::workspace::right_sidebar::tools::PropsScope::Note,
-    ));
-    settle_sidebars(&mut app);
-    app.open_path(&target);
-    app.click_plugin_panel(PanelHit::Item(1));
-    assert!(!app.overlays.picker.open);
+    assert_eq!(app.panels.right_sidebar.plugin.scroll, before_scroll);
+
+    // 5. Right-clicking a heading opens OutlineHeading context menu.
+    let heading = app.hits.panel.rows.rect_of(&PanelHit::Item(0)).unwrap();
+    right_click(&mut app, rect_center(heading));
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::OutlineHeading(0))
+    );
+    app.dismiss_popup();
+
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

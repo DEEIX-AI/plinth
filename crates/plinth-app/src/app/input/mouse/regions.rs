@@ -677,7 +677,19 @@ impl App {
             use crate::app::workspace::notebook::SidebarTarget::*;
             if matches!(
                 target,
-                ModeTab(_) | NewNote | Locate | Search | Settings | Update(_) | PinnedHeading
+                ModeTab(_)
+                    | NewNote
+                    | Locate
+                    | Search
+                    | Settings
+                    | Update(_)
+                    | PinnedHeading
+                    | OutlineItem(_)
+                    | OutlineFold(_)
+                    | OpenTab(_)
+                    | OpenFolder
+                    | Recent(_)
+                    | ForgetRecent(_)
             ) {
                 self.pointer.armed_press = Some(crate::app::input::ArmedPress::Notebook(target));
                 self.request_redraw();

@@ -133,6 +133,7 @@ pub enum MenuCommand {
     WorkspaceHideFromList,
     SidebarTool(SidebarTool),
     EditSidebar(SidebarEdit),
+    OutlineCopyHeading(usize),
     NotebookNameOrder(bool),
     TreeModifiedOrder,
     /// 按创建时间降序排列文件树。
@@ -594,6 +595,7 @@ impl MenuCommand {
             MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
             MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
             MenuCommand::SidebarTool(tool) => tool.title(),
+            MenuCommand::OutlineCopyHeading(_) => t!("menu-copy-heading"),
             MenuCommand::EditSidebar(edit) => match edit {
                 SidebarEdit::Left => t!("sidebar-tools-move-left"),
                 SidebarEdit::Right => t!("sidebar-tools-move-right"),
@@ -1103,6 +1105,8 @@ pub enum MenuTarget {
     /// 右侧栏更多工具菜单。
     SidebarTools,
     SidebarToolOptions(SidebarTool),
+    /// 大纲标题行右键菜单（参数为原始标题下标）。
+    OutlineHeading(usize),
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
     /// 写作侧栏底部「新建」按钮弹出的菜单。

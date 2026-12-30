@@ -58,6 +58,14 @@ impl App {
 
     fn right_panel_target_at(&self, x: f32, y: f32) -> Target {
         if self.right_sidebar_open() || self.panels.right_sidebar.peek {
+            if let Some((track, content)) = self.hits.panel.scrollbar
+                && track.contains(x, y)
+                && x >= track.right() - SCROLLBAR_HIT
+                && let Some(thumb) =
+                    scrollbar_thumb(track, self.panels.right_sidebar.plugin.scroll, content)
+            {
+                return Target::Scrollbar(Scrollbar::RightPanel, thumb_grab(y, thumb.y, thumb.h));
+            }
             self.hits
                 .panel
                 .at(x, y)

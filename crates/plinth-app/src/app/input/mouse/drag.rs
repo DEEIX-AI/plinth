@@ -43,6 +43,9 @@ impl App {
             Scrollbar::Panel => self
                 .pane_scroll(ScrollTarget::Results)
                 .map(|s| (bar, f64::from(s))),
+            Scrollbar::RightPanel => {
+                Some((bar, f64::from(self.panels.right_sidebar.plugin.scroll)))
+            }
             Scrollbar::Markdown => self
                 .pane_scroll(ScrollTarget::Markdown)
                 .map(|s| (bar, f64::from(s))),
@@ -555,6 +558,21 @@ impl App {
                 };
                 if let Some(to) = view.drag_to(APP_SCROLLBAR, y, grab) {
                     self.set_pane_scroll(target, to);
+                    self.request_redraw();
+                }
+            }
+            Drag::Editor(EditorDrag::Scrollbar {
+                bar: Scrollbar::RightPanel,
+                grab,
+            }) => {
+                if let Some((track, content)) = self.hits.panel.scrollbar
+                    && let Some(thumb) = scrollbar_thumb(track, 0.0, content)
+                {
+                    let max = (content - track.h).max(0.0);
+                    let next = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+                    self.panels.right_sidebar.plugin.scroll = next;
+                    self.panels.right_sidebar.plugin.reveal = false;
+                    self.hits.panel.keyboard = None;
                     self.request_redraw();
                 }
             }

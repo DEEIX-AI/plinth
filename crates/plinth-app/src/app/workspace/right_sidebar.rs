@@ -14,6 +14,7 @@ pub struct RightSidebar {
     // 窗口独立选择内容，扩展刷新只更新插件自己的列表。
     active: Option<RightPanel>,
     pub(crate) tools: tools::Tools,
+    pub(crate) add_anchor: Option<Rect>,
     previous_focus: Option<Focus>,
     pub(crate) plugin: panel::PluginPanelState,
     /// 完全展开时的宽度（逻辑像素）。
@@ -35,6 +36,7 @@ impl Default for RightSidebar {
         Self {
             active: None,
             tools: Default::default(),
+            add_anchor: None,
             previous_focus: None,
             plugin: Default::default(),
             width: DEFAULT_RIGHT_PANEL_WIDTH,

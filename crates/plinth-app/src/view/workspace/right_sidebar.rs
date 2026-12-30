@@ -39,7 +39,9 @@ pub(in crate::view) fn draw_right_sidebar_button(app: &App, frame: &mut Frame<'_
     } else {
         p.text_muted
     };
-    icons::right_sidebar(frame, center(button), open || sheet_open, color, button);
+    icons::with_emphasized(open || sheet_open, || {
+        icons::right_sidebar(frame, center(button), open || sheet_open, color, button);
+    });
 }
 
 /// 绘制只读取窗口状态。调用方在本帧结束前保存命中区域和实际滚动位置。
@@ -234,14 +236,17 @@ fn draw_plugin_panel(
                 clip,
             );
         }
+        let hovered = enabled && app.shell_hovered(row, clip);
+        let pressed = hovered
+            && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
         draw_toggle(
             frame,
             p,
             row,
             clip,
             ButtonState {
-                hovered: enabled && app.shell_hovered(row, clip),
-                active: focused,
+                hovered,
+                active: focused || pressed,
             },
         );
         if menu {
@@ -263,6 +268,7 @@ fn draw_plugin_panel(
         }
     }
     if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
+        hits.scrollbar = Some((clip, content));
         draw_thumb(
             frame,
             p,
@@ -272,6 +278,8 @@ fn draw_plugin_panel(
                 heat: 0.,
             },
         );
+    } else {
+        hits.scrollbar = None;
     }
     hits.keyboard = keyboard;
     hits.max_scroll = metrics.max_offset();
@@ -412,14 +420,17 @@ fn draw_grouped_panel_actions(
             p.control_radius,
             clip,
         );
+        let hovered = view.enabled && app.shell_hovered(row, clip);
+        let pressed = hovered
+            && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
         draw_toggle(
             frame,
             p,
             row,
             clip,
             ButtonState {
-                hovered: view.enabled && app.shell_hovered(row, clip),
-                active: focused,
+                hovered,
+                active: focused || pressed,
             },
         );
         let color = if view.enabled { p.text } else { p.text_dim };
@@ -433,6 +444,7 @@ fn draw_grouped_panel_actions(
         ui_text(frame, app, row.x + 30., row, &title, color, clip);
     }
     if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
+        hits.scrollbar = Some((clip, content));
         draw_thumb(
             frame,
             p,
@@ -442,6 +454,8 @@ fn draw_grouped_panel_actions(
                 heat: 0.,
             },
         );
+    } else {
+        hits.scrollbar = None;
     }
     hits.keyboard = keyboard;
     hits.max_scroll = metrics.max_offset();

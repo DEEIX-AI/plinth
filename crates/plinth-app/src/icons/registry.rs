@@ -60,10 +60,12 @@ macro_rules! icon_table {
 icon_table! {
     AlignLeft => "align-left" = AlignLeft,
     ArrowDown => "arrow-down" = ArrowDown,
+    ArrowDownLeft => "arrow-down-left" = ArrowDownLeft,
     ArrowLeft => "arrow-left" = ArrowLeft,
     ArrowLeftRight => "arrow-left-right" = ArrowLeftRight,
     ArrowRight => "arrow-right" = ArrowRight,
     ArrowUp => "arrow-up" = ArrowUp,
+    ArrowUpRight => "arrow-up-right" = ArrowUpRight,
     ArrowUpNarrowWide => "arrow-up-narrow-wide" = Sort,
     Binary => "binary" = FileBinary,
     Bold => "bold" = Bold,
@@ -113,7 +115,7 @@ icon_table! {
     Folder => "folder" = Folder,
     FolderOpen => "folder-open" = FolderOpen,
     FolderPlus => "folder-plus" = FolderPlus,
-    FolderTree => "folder-tree" = Folder,
+    FolderTree => "folder-tree" = ListTree,
     Folders => "folders" = Folders,
     Font => "font" = Font,
     Fullscreen => "fullscreen" = Expand,
@@ -140,18 +142,18 @@ icon_table! {
     LayoutTop => "layout-top" = PanelBottom,
     Link => "link" = Link,
     List => "list" = List,
-    ListFilter => "list-filter" = Filter,
+    ListFilter => "list-filter" = Settings,
     ListOrdered => "list-ordered" = ListOrdered,
     ListTree => "list-tree" = ListTree,
     ListX => "list-x" = ClearResults,
     Lock => "lock" = Lock,
     LockOpen => "lock-open" = Unlock,
-    Markdown => "markdown" = Hash,
+    Markdown => "markdown" = FileText,
     Menu => "menu" = Menu,
     Minus => "minus" = Minus,
     NestedList => "nested-list" = ListTree,
     Notebook => "notebook" = Folders,
-    Outline => "outline" = List,
+    Outline => "outline" = TableOfContents,
     Package => "package" = Package,
     Palette => "palette" = Palette,
     PanelLeft => "panel-left" = Sidebar,
@@ -160,7 +162,7 @@ icon_table! {
     Pin => "pin" = Pin,
     Plus => "plus" = Plus,
     Printer => "printer" = Printer,
-    Puzzle => "puzzle" = Plug,
+    Puzzle => "puzzle" = Modules,
     Quote => "quote" = Quote,
     Radiobox => "radiobox" = Circle,
     Redo2 => "redo-2" = Redo,
@@ -238,13 +240,38 @@ pub fn draw_variant(
     if super::theme::draw(frame, icon.slug(), center, size, color, clip) {
         return;
     }
+    let width = STROKE + if emphasized { 0.15 } else { 0.0 };
+    if matches!(
+        icon,
+        UiIcon::ChevronsDownUp | UiIcon::CollapseRows | UiIcon::ChevronsUpDown | UiIcon::ExpandRows
+    ) {
+        let (cx, cy) = center;
+        let w = size * 0.22;
+        let h = size * 0.16;
+        let gap = size * 0.09;
+        let lines = match icon {
+            UiIcon::ChevronsDownUp | UiIcon::CollapseRows => [
+                plinth_render::Stroke::Line(cx - w, cy - gap - h, cx, cy - gap),
+                plinth_render::Stroke::Line(cx, cy - gap, cx + w, cy - gap - h),
+                plinth_render::Stroke::Line(cx - w, cy + gap + h, cx, cy + gap),
+                plinth_render::Stroke::Line(cx, cy + gap, cx + w, cy + gap + h),
+            ],
+            _ => [
+                plinth_render::Stroke::Line(cx - w, cy - gap, cx, cy - gap - h),
+                plinth_render::Stroke::Line(cx, cy - gap - h, cx + w, cy - gap),
+                plinth_render::Stroke::Line(cx - w, cy + gap, cx, cy + gap + h),
+                plinth_render::Stroke::Line(cx, cy + gap + h, cx + w, cy + gap),
+            ],
+        };
+        frame.stroke(&lines, width, color, clip);
+        return;
+    }
     // CPUI 提供左右分栏和底部面板，复用同一字形表示上下分栏和顶部面板。
     let degrees = match icon {
         UiIcon::Rows2 => 90.0,
         UiIcon::LayoutTop => 180.0,
         _ => 0.0,
     };
-    let width = STROKE + if emphasized { 0.15 } else { 0.0 };
     native::draw_turned(
         frame,
         (icon.glyph(), degrees),

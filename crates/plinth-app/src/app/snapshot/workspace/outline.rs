@@ -106,3 +106,37 @@ fn right_sidebar_outline_command_respects_fullscreen_diagram() {
     app.show_outline();
     assert!(app.right_sidebar_present());
 }
+
+#[test]
+fn outline_compresses_skipped_heading_levels_and_omits_flat_gutter() {
+    let dir = sample_folder("outline-compact-depths");
+    let skipped = dir.join("skipped.md");
+    std::fs::write(&skipped, "# Title\n\n### Child\n\n##### Leaf\n").unwrap();
+    let flat = dir.join("flat.md");
+    std::fs::write(&flat, "## First\n\n## Second\n").unwrap();
+
+    let mut app = app_with(&skipped, false);
+    assert!(app.run_action(Action::ShowOutline));
+    app.panels.right_sidebar.motion = None;
+    settle(&mut app);
+    assert_eq!(app.panels.outline.depths, vec![0, 1, 2]);
+    assert!(app.panels.outline.has_parents);
+    assert_eq!(
+        app.panels
+            .right_sidebar
+            .tools
+            .rows
+            .iter()
+            .map(|r| r.depth)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert!(app.panels.right_sidebar.tools.has_parents);
+
+    app.open_path(&flat);
+    settle(&mut app);
+    assert_eq!(app.panels.outline.depths, vec![0, 0]);
+    assert!(!app.panels.outline.has_parents);
+    assert!(!app.panels.right_sidebar.tools.has_parents);
+    let _ = std::fs::remove_dir_all(dir);
+}

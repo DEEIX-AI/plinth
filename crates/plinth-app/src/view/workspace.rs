@@ -103,16 +103,21 @@ pub(in crate::view) fn draw_recent_workspace_row(
     close
 }
 
-const OUTLINE_INDENT: f32 = 16.0;
+const OUTLINE_INDENT: f32 = 10.0;
 
-pub(super) fn outline_text_x(row: Rect, depth: u8) -> f32 {
-    row.x + 25. + f32::from(depth.min(5)) * OUTLINE_INDENT
+pub(super) fn outline_text_x(row: Rect, depth: u8, expandable: bool) -> f32 {
+    let lead = if expandable { 18.0 } else { 8.0 };
+    row.x + lead + f32::from(depth.min(5)) * OUTLINE_INDENT
+}
+
+pub(super) fn outline_disclosure_rect(row: Rect, text_x: f32) -> Rect {
+    Rect::new(text_x - 16.0, row.y, 14.0, row.h)
 }
 
 /// Align each guide with its parent disclosure, including the gap between rows.
 fn draw_indent_guides(frame: &mut Frame<'_>, row: Rect, depth: usize, color: Color, clip: Rect) {
     for level in 0..depth {
-        let x = row.x + 14.0 + level as f32 * OUTLINE_INDENT;
+        let x = row.x + 9.0 + level as f32 * OUTLINE_INDENT;
         frame.rect_clipped(Rect::new(x, row.y - 1., 1., row.h + 2.), color, 0., clip);
     }
 }

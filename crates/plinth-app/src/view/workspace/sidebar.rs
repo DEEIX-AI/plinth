@@ -30,6 +30,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     if app.panels.sidebar.view == SidebarView::Search {
         if app.notebook_sidebar() {
             super::notebook::draw_top_tools(app, frame);
+            super::notebook::draw_mode_tabs(app, frame);
         } else {
             let right = app.panel_parts().tools[0].0.x - 4.0;
             let bar = ContextBar::new(app, frame);
