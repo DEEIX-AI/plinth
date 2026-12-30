@@ -536,6 +536,10 @@ impl App {
             MenuTarget::Tab(id) => self.run_tab_command(command, id),
             MenuTarget::SearchResult(path, m, version, replacement) => {
                 let global = &self.panels.global;
+                if command == MenuCommand::Copy && global.engine.version() != version {
+                    self.flash(t!("workspace-search-copy-stale"));
+                    return;
+                }
                 if matches!(command, MenuCommand::ReplaceResult(_))
                     && (global.engine.version() != version || global.replace.text() != replacement)
                 {

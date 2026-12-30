@@ -191,6 +191,7 @@ workspace-search-regex-error = Invalid regular expression: { $error }
 workspace-search-include-error = Invalid include pattern: { $error }
 workspace-search-exclude-error = Invalid exclude pattern: { $error }
 workspace-search-line-copied = Line copied
+workspace-search-copy-stale = Could not copy this line. Search again.
 
 ## Global replace
 
