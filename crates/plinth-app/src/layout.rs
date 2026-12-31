@@ -137,6 +137,17 @@ pub struct LayoutInputs {
     pub status_height: f32,
 }
 
+const MIN_DOCUMENT_WIDTH: f32 = 320.;
+
+/// Preserve editing space while resizing either dock. Input uses the same bounds as painting.
+pub(crate) fn sidebar_width_limit(window: f32) -> f32 {
+    (window - MIN_DOCUMENT_WIDTH).max(MIN_PANEL_WIDTH)
+}
+
+pub(crate) fn right_sidebar_room(window: f32, left: f32) -> f32 {
+    (window - left - MIN_DOCUMENT_WIDTH).max(0.)
+}
+
 impl Layout {
     /// 顶栏空白处可拖动窗口。分屏时，当前窗格的标签行可能在窗口中部。
     pub(crate) fn caption_bottom(&self) -> f32 {
@@ -164,9 +175,7 @@ impl Layout {
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
-        let full_w = panel_width
-            .min((width - 320.0).max(MIN_PANEL_WIDTH))
-            .round();
+        let full_w = panel_width.min(sidebar_width_limit(width)).round();
         let shown = shown.clamp(0., 1.);
         let visible_w = (full_w * shown).round();
         let side_x = visible_w - full_w;
@@ -185,7 +194,7 @@ impl Layout {
         let splitter_w = if shown >= 1.0 { 4.0 } else { 0.0 };
         let splitter = Rect::new(visible_w - 2.0, 0.0, splitter_w, height);
 
-        let right_room = (width - visible_w - 320.0).max(0.0);
+        let right_room = right_sidebar_room(width, visible_w);
         let right_full_w = right_panel_width
             .clamp(MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH)
             .min(right_room.max(MIN_RIGHT_PANEL_WIDTH))

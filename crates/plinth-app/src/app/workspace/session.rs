@@ -176,7 +176,7 @@ impl App {
     ) {
         self.window.reopen_folder = None;
         self.editor.install_workspace(workspace);
-        self.apply_compact_folders();
+        self.init_sidebar_tree();
         self.folder_opened();
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
@@ -212,10 +212,11 @@ impl App {
         }
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
-            ws.set_manual_sort(manual_sort);
             ws.set_pinned_notes(pinned_notes);
         }
-        if !manual_sort {
+        if manual_sort {
+            self.sync_sidebar_sort();
+        } else {
             self.apply_file_tree_sort_order();
         }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。

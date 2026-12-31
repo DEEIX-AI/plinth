@@ -64,19 +64,33 @@ impl App {
         }
     }
 
+    // New workspaces and single-note parent trees need the same filters before their first layout.
+    pub(in crate::app) fn init_sidebar_tree(&mut self) {
+        self.apply_compact_folders();
+        let rules = self.effective_visibility_rules();
+        let excludes = self.effective_file_filters().1.to_vec();
+        self.set_sidebar_filters(&rules, &excludes);
+    }
+
+    fn set_sidebar_filters(&mut self, rules: &plinth_editor::VisibilityRules, excludes: &[String]) {
+        for tree in [
+            &mut self.editor.workspace,
+            &mut self.panels.sidebar.parent_tree,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            tree.set_visibility_rules(rules.clone());
+            tree.set_excludes(excludes);
+        }
+    }
+
     /// 把当前的 `files.visibility`、格式筛选、`.gitignore` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
     pub(in crate::app) fn apply_file_filters(&mut self) {
         let rules = self.effective_visibility_rules();
         let (_, excludes) = self.effective_file_filters();
         let excludes = excludes.to_vec();
-        if let Some(ws) = &mut self.editor.workspace {
-            ws.set_visibility_rules(rules.clone());
-            ws.set_excludes(&excludes);
-        }
-        if let Some(parent) = &mut self.panels.sidebar.parent_tree {
-            parent.set_visibility_rules(rules.clone());
-            parent.set_excludes(&excludes);
-        }
+        self.set_sidebar_filters(&rules, &excludes);
         self.overlays.picker.index.set_visibility_rules(rules);
         self.overlays.picker.index.set_excludes(&excludes);
         self.invalidate_flat_notes();
@@ -212,11 +226,22 @@ impl App {
         self.panels.sidebar.reverse_name_order = reverse;
         self.panels.sidebar.sort_by_modified = by_modified;
         self.panels.sidebar.sort_by_created = by_created;
-        if let Some(ws) = &mut self.editor.workspace {
-            ws.set_manual_sort(false);
-            ws.set_reverse_name_order(reverse);
-            ws.set_sort_by_modified(by_modified);
-            ws.set_sort_by_created(by_created);
+        self.sync_sidebar_sort();
+    }
+
+    pub(in crate::app) fn sync_sidebar_sort(&mut self) {
+        let notebook = self.notebook_sidebar();
+        let sidebar = &mut self.panels.sidebar;
+        if let Some(ws) = self
+            .editor
+            .workspace
+            .as_mut()
+            .or(sidebar.parent_tree.as_mut())
+        {
+            ws.set_reverse_name_order(notebook && sidebar.reverse_name_order);
+            ws.set_sort_by_modified(sidebar.sort_by_modified);
+            ws.set_sort_by_created(sidebar.sort_by_created);
+            ws.set_manual_sort(notebook && sidebar.manual_sort);
         }
     }
 

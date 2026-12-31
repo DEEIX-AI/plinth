@@ -999,7 +999,8 @@ impl App {
                 let tree = &mut self.panels.sidebar.parent_tree;
                 if tree.as_ref().is_none_or(|t| !path.starts_with(&t.root)) {
                     *tree = path.parent().and_then(|dir| Workspace::open(dir).ok());
-                    self.apply_compact_folders();
+                    self.init_sidebar_tree();
+                    self.sync_sidebar_sort();
                     self.panels.tree = TreeState::default();
                     self.relayout();
                 } else if let Some(tree) = tree
