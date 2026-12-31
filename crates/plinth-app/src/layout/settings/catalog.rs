@@ -910,6 +910,16 @@ impl Setting {
                 "whitelist",
             ],
             Self::HideMarkdownExt => &["扩展名", "后缀", "extension"],
+            Self::TemplateSettings => &["模板", "日期格式", "时间格式", "templates"],
+            Self::ExperimentalExtensions => &["插件", "扩展包", "plugins", "extensions"],
+            Self::TerminalShell => &["zsh", "bash", "fish", "shell"],
+            Self::TerminalOptionAsMeta => &["option", "alt", "meta"],
+            _ => self.export_search_aliases(),
+        }
+    }
+
+    fn export_search_aliases(self) -> &'static [&'static str] {
+        match self {
             Self::ExportPreset | Self::ExportPresetsManager => &[
                 "导出预设",
                 "简洁分享",
@@ -923,10 +933,6 @@ impl Setting {
             }
             Self::ExportPdfHeaderFooter => &["页码", "页眉", "页脚", "header", "footer"],
             Self::ExportImageScale => &["长图", "png", "导出图片", "image scale"],
-            Self::TemplateSettings => &["模板", "日期格式", "时间格式", "templates"],
-            Self::ExperimentalExtensions => &["插件", "扩展包", "plugins", "extensions"],
-            Self::TerminalShell => &["zsh", "bash", "fish", "shell"],
-            Self::TerminalOptionAsMeta => &["option", "alt", "meta"],
             _ => &[],
         }
     }
