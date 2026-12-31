@@ -316,7 +316,6 @@ cmd-always-on-top = Toggle Always on Top
 
 cmd-recent-files = Recent Files in Workspace
 
-cmd-markdown-toggle-task = Task List
 cmd-markdown-preserve-line-breaks = Toggle Single-Enter Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window

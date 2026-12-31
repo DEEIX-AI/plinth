@@ -696,7 +696,7 @@ impl Action {
             MarkdownOrderedList => t!("cmd-markdown-ordered-list"),
             MarkdownBulletList => t!("cmd-markdown-bullet-list"),
             MarkdownTaskList => t!("menu-task-list"),
-            MarkdownToggleTask => t!("cmd-markdown-toggle-task"),
+            MarkdownToggleTask => t!("menu-toggle-task"),
             MarkdownPreserveLineBreaks => t!("cmd-markdown-preserve-line-breaks"),
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),

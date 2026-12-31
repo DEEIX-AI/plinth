@@ -316,7 +316,6 @@ cmd-always-on-top = 切换窗口置顶
 
 cmd-recent-files = 工作区最近打开的文件
 
-cmd-markdown-toggle-task = 任务列表
 cmd-markdown-preserve-line-breaks = 切换单次回车换行
 
 cmd-move-tab-to-window = 将标签移到新窗口

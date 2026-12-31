@@ -260,7 +260,6 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         ToggleTerminalPanel => t!("settings-terminal-module"),
         MarkdownFocusMode => t!("settings-markdown-focus"),
         MarkdownTypewriterMode => t!("settings-markdown-typewriter"),
-        MarkdownToggleTask => t!("menu-toggle-task"),
         MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
         FormatCjkSpacing => t!("menu-auto-space-cjk"),
         // macOS 沿用原生菜单译名，其他平台使用区分 Recycle Bin 和 Trash 的系统用语。

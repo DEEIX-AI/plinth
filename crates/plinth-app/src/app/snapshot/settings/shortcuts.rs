@@ -129,3 +129,11 @@ fn shortcuts_rebind_in_place_and_warn_on_conflicts() {
     assert!(app.config.shortcuts.is_empty());
     assert!(app.keys_layout().header.reset_all.is_none());
 }
+
+#[test]
+fn task_commands_have_distinct_shortcut_titles() {
+    assert_ne!(
+        Action::MarkdownTaskList.title(),
+        Action::MarkdownToggleTask.title()
+    );
+}
