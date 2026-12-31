@@ -455,7 +455,7 @@ pub fn validate_remote_image_url_with_dns(url: &str) -> Result<(), String> {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = port;
+    let _ = (host, port);
 
     Ok(())
 }
