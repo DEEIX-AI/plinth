@@ -647,15 +647,16 @@ impl App {
     /// 移动完成：更新文件树和已打开文档的路径，选中移过去的各项；`results` 是 `paths` 中各项
     /// 的结果。
     fn entries_moved(&mut self, paths: &[PathBuf], results: Vec<std::io::Result<PathBuf>>) {
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.relocated_many(paths.iter().zip(&results).filter_map(|(from, result)| {
+                let target = result.as_ref().ok()?;
+                (target != from).then_some((from.as_path(), target.as_path()))
+            }));
+        }
         let mut moved = Vec::new();
         for (from, result) in paths.iter().zip(results) {
             match result {
                 Ok(target) => {
-                    if target != *from
-                        && let Some(ws) = &mut self.editor.workspace
-                    {
-                        ws.relocated(from, &target);
-                    }
                     self.paths_moved(from, &target);
                     // 从别的窗口剪切来的：原窗口打开的文件、文件树也要跟着改。
                     let elsewhere = self
