@@ -556,12 +556,6 @@ pub(super) fn list(
     } else {
         draw_controls(app, frame, head, &colors, body, hits);
     }
-    frame.rect_clipped(
-        Rect::new(body.x + 12., head.bottom() + 3., (body.w - 24.).max(0.), 1.),
-        p.chrome_border(),
-        0.,
-        body,
-    );
     let top = head.bottom() + 8.;
     let track =
         Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.)).intersect(app.layout.window);

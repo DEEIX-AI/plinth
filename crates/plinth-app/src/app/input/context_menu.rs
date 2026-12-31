@@ -44,6 +44,14 @@ pub(in crate::app) use present::Prepared;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 168.0;
 
+/// 原生菜单与窗口内菜单共用垂直定位规则。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuAnchor {
+    Auto,
+    Above,
+    Checked,
+}
+
 /// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuLabel {

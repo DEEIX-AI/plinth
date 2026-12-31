@@ -108,6 +108,15 @@ fn right_sidebar_keeps_the_document_untouched_and_restores_per_workspace() {
 fn writing_card_geometry_is_symmetric_across_all_sidebar_states() {
     let (mut app, root) = wide_notebook_app("right-sidebar-card-geom");
 
+    app.panels.sidebar.visible = true;
+    app.panels.right_sidebar.visible = true;
+    settle_sidebars(&mut app);
+    assert_eq!(app.layout.card_radius, 0.);
+    assert_eq!(app.layout.card.bottom(), app.layout.window.bottom());
+    assert_eq!(app.layout.card.x, app.layout.sidebar.right());
+    assert_eq!(app.layout.card.right(), app.layout.right_sidebar.x);
+
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     // (false, false) -> edge-to-edge
     app.panels.sidebar.visible = false;
     app.panels.right_sidebar.visible = false;
@@ -341,11 +350,16 @@ fn right_sidebar_button_aligns_across_tab_modes() {
     app.panels.sidebar.visible = true;
     app.panels.right_sidebar.visible = false;
 
-    // Joined tabs (closed): centered in outer 36px tab bar, flush to card right.
+    // Flat tabs keep a window margin. On a card the toggle aligns with its right edge.
     app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
     app.use_theme_tabs(TabStyle::Joined);
     settle_sidebars(&mut app);
+    let flat = app.layout.right_sidebar_button;
+    assert!(flat.right() < app.layout.window.right());
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
+    settle_sidebars(&mut app);
     let btn = app.layout.right_sidebar_button;
+    assert_eq!(btn, flat);
     assert_eq!(btn.y, (OUTER_TAB_BAR_END + JOINED_TAB_INSET - BUTTON) * 0.5);
     assert_eq!(btn.right(), app.layout.card.right());
     assert!(app.caption_controls().contains(&btn));
@@ -1043,6 +1057,7 @@ fn right_sidebar_custom_title_bar_keeps_tools_on_the_window_row() {
 fn right_sidebar_split_retains_tab_shape_and_left_card() {
     use plinth_config::{TabBarMode, TabStyle};
     let (mut app, root) = wide_notebook_app("workspace-split-style");
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     app.open_path(&root.join("薄荷.md"));
     app.panels.right_sidebar.visible = true;
     app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
@@ -1127,10 +1142,7 @@ fn right_sidebar_theme_layouts_keep_chrome_aligned() {
                 app.window.app_menu = controls;
                 settle_sidebars(&mut app);
                 let sides = theme.meta.id == "plinth.ignorance";
-                let paper = !matches!(
-                    theme.meta.id.as_str(),
-                    "plinth.ignorance" | "plinth.github" | "plinth.newsprint"
-                );
+                let paper = theme.meta.id == "plinth.pastel";
                 let l = app.layout;
                 assert_eq!(app.sidebar_card().is_some(), sides);
                 assert_eq!(l.card_radius > 0., paper);

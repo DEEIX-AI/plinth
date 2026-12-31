@@ -269,8 +269,8 @@ pub(crate) struct PopupMenu {
     pub at: (f32, f32),
     /// 菜单向左展开（拆分按钮、标签列表的菜单）。
     pub right_aligned: bool,
-    /// 打勾的那一行对准 `at`（状态栏的缩进、行尾菜单，和弹出式按钮一样）。
-    pub at_checked: bool,
+    /// 自动选择展开方向、向上展开，或将勾选项对准控件。
+    pub anchor: MenuAnchor,
     /// 第一级菜单的最小宽度（逻辑像素）；没有要求时为 0。
     pub min_width: f32,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
@@ -316,17 +316,20 @@ const SUBMENU_HOVER_DELAY: web_time::Duration = web_time::Duration::from_millis(
 
 impl PopupMenu {
     /// 由第一级菜单的各行 `rows` 创建。
-    ///
-    /// `at` 是弹出位置，`flags` 是 `(at_checked, right_aligned)` 两个标志。
-    pub(crate) fn new(rows: Vec<PopupRow>, at: (f32, f32), flags: (bool, bool)) -> PopupMenu {
+    pub(crate) fn new(
+        rows: Vec<PopupRow>,
+        at: (f32, f32),
+        anchor: MenuAnchor,
+        right_aligned: bool,
+    ) -> PopupMenu {
         PopupMenu {
             levels: vec![PopupLevel {
                 rows,
                 ..PopupLevel::default()
             }],
             at,
-            at_checked: flags.0,
-            right_aligned: flags.1,
+            anchor,
+            right_aligned,
             min_width: 0.0,
             current: None,
             query_field: crate::field::TextField::default(),
@@ -413,7 +416,7 @@ impl PopupMenu {
                     self.min_width = self.min_width.max(rect.w);
                 } else {
                     (self.at, self.min_width) = ((rect.x, rect.y), rect.w);
-                    (self.right_aligned, self.at_checked) = (false, false);
+                    (self.right_aligned, self.anchor) = (false, MenuAnchor::Auto);
                 }
             }
             self.all = Some(self.levels[0].rows.clone());

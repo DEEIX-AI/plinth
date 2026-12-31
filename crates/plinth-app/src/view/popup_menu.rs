@@ -172,11 +172,9 @@ pub(super) fn draw(
         let rect = if l == 0 {
             let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
             let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
-            let sidebar_new =
-                app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::NewMenu);
-            let anchor_y_offset = if popup.at_checked {
+            let anchor_y_offset = if popup.anchor == crate::app::MenuAnchor::Checked {
                 checked_offset(&popup.levels[0].rows, row_base).unwrap_or(0.0)
-            } else if (sidebar_new && popup.at.1 > window.h * 0.5)
+            } else if popup.anchor == crate::app::MenuAnchor::Above
                 || (workspace && popup.at.1 > window.h * 0.5)
                 || (card_h > below_space && above_space > below_space)
             {
@@ -235,7 +233,7 @@ pub(super) fn draw(
         // pointer will report on release, after placement and scroll clamping.
         if l == 0
             && first_layout
-            && popup.at_checked
+            && popup.anchor == crate::app::MenuAnchor::Checked
             && level.hover.is_none()
             && let Some((x, y)) = popup.opened_on_press
             && rect.contains(x, y)

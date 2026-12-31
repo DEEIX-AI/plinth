@@ -1159,7 +1159,11 @@ impl Default for Theme {
             },
             light: Some(variant(crate::PLINTH_DAY, Rgba::hex(0x6C6C6C))),
             dark: Some(variant(crate::PLINTH_NIGHT, Rgba::hex(0xB8B8B8))),
-            layout: Default::default(),
+            layout: crate::ThemeLayout {
+                surface_inset: Some(0),
+                surface_radius: Some(0),
+                ..Default::default()
+            },
             fonts: ThemeFonts::default(),
             options: Default::default(),
         }
