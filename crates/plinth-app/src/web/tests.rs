@@ -20,16 +20,6 @@ fn credentials_in_addresses_are_hidden() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn extension_downloads_require_https_and_a_public_host() {
-    let timeout = std::time::Duration::from_secs(1);
-    let err = fetch_public_https_bytes("http://127.0.0.1:9/test.zip", 1024, timeout).unwrap_err();
-    assert!(err.contains("HTTPS"), "{err}");
-    let err = fetch_public_https_bytes("https://127.0.0.1:9/test.zip", 1024, timeout).unwrap_err();
-    assert!(err.contains("Blocked"), "{err}");
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod http {
     use super::*;
     use std::io::Write;
@@ -129,7 +119,7 @@ pub(crate) mod http {
                                 &dest,
                                 1024,
                                 Duration::from_secs(5),
-                                |url, hop| {
+                                |url, hop, _| {
                                     checked.push((hop, url.to_owned()));
                                     if block && hop != 0 {
                                         plinth_preview::import::validate_remote_image_url_with_dns(
@@ -183,7 +173,7 @@ pub(crate) mod http {
         std::fs::write(&dest, b"keep").unwrap();
         let (result, requests) = serve(
             |_| panic!("destination collision must prevent the request"),
-            |url| fetch_public_to_file_with(url, &dest, 1024, Duration::ZERO, |_, _| Ok(())),
+            |url| fetch_public_to_file_with(url, &dest, 1024, Duration::ZERO, |_, _, _| Ok(())),
         );
         assert_eq!(requests, 0);
         assert_eq!(result, Err("Remote download timed out".to_owned()));
@@ -191,7 +181,13 @@ pub(crate) mod http {
         let (result, requests) = serve(
             |_| panic!("destination collision must prevent the request"),
             |url| {
-                fetch_public_to_file_with(url, &dest, 1024, Duration::from_secs(5), |_, _| Ok(()))
+                fetch_public_to_file_with(
+                    url,
+                    &dest,
+                    1024,
+                    Duration::from_secs(5),
+                    |_, _, _| Ok(()),
+                )
             },
         );
         assert_eq!(requests, 0);
@@ -230,7 +226,7 @@ pub(crate) mod http {
                         &dest,
                         1024,
                         Duration::from_secs(5),
-                        |_, _| Ok(()),
+                        |_, _, _| Ok(()),
                     )
                 },
             );
@@ -264,7 +260,7 @@ pub(crate) mod http {
                     &dest,
                     1024,
                     Duration::from_secs(10),
-                    |_, _| Ok(()),
+                    |_, _, _| Ok(()),
                 );
                 (result, started.elapsed())
             },

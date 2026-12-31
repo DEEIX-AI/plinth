@@ -627,8 +627,8 @@ fn parse_ip_component(part: &str) -> Option<u32> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn is_public_ip(ip: std::net::IpAddr) -> bool {
+/// Whether an address is publicly routable under the remote resource policy.
+pub fn is_public_ip(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v4) => is_public_ipv4(v4),
         std::net::IpAddr::V6(v6) => is_public_ipv6(v6),

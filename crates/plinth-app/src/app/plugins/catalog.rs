@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::SettingsPage;
 use crate::plinth::WindowKey;
+use crate::web::github::{BLOCKED_ADDRESS, INDEX_API};
 use plinth_plugin::catalog::{self, Release};
 use std::cell::Ref;
 use std::io::{Read, Write};
@@ -349,14 +350,8 @@ fn write_disk_cache(bytes: &[u8]) {
     }
 }
 
-// The download guard includes the resolved IP in its diagnostic. Never show
-// that address or arbitrary curl output in a user-facing message.
-fn blocked_address(error: &str) -> bool {
-    error.starts_with("Blocked remote image resolving to non-public address (")
-}
-
-pub(super) fn network_message(error: &str) -> String {
-    if blocked_address(error) {
+fn network_message(error: &str) -> String {
+    if error == BLOCKED_ADDRESS {
         t!("catalog-address-blocked")
     } else {
         t!("catalog-network")
@@ -382,7 +377,7 @@ fn fetch(
     get(url, limit as u64, first)
         .or_else(|err| {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            // Only retry transient HTTP responses or a dropped curl connection.
+            // A DNS or connect failure may be specific to the raw content host.
             let transient = matches!(
                 err.as_str(),
                 "HTTP error 502"
@@ -392,18 +387,20 @@ fn fetch(
             ) || ["curl: (28)", "curl: (35)", "curl: (52)", "curl: (56)"]
                 .iter()
                 .any(|prefix| err.starts_with(prefix));
-            if !transient || remaining < Duration::from_secs(1) {
+            let unreachable = index
+                && ["curl: (6)", "curl: (7)"]
+                    .iter()
+                    .any(|prefix| err.starts_with(prefix));
+            if !(transient || unreachable) || remaining < Duration::from_secs(1) {
                 return Err(err);
             }
-            if index {
-                // Both names point to the same file on the registry's main branch.
-                let explicit_ref = url.replace("/main/", "/refs/heads/main/");
-                get(&explicit_ref, limit as u64, remaining)
-            } else {
-                get(url, limit as u64, remaining)
-            }
+            get(if index { INDEX_API } else { url }, limit as u64, remaining)
         })
         .map_err(|err| network_message(&err))
+}
+
+pub(super) fn fetch_archive(url: &str) -> Result<Vec<u8>, String> {
+    fetch(url, catalog::ZIP_LIMIT, crate::web::github::fetch)
 }
 
 fn fetch_index(
@@ -445,23 +442,22 @@ impl App {
             .name("extension-readme".into())
             .spawn(move || {
                 let url = format!("https://raw.githubusercontent.com/{repo}/HEAD/README.md");
-                let text =
-                    crate::web::fetch_public_https_bytes(&url, 256 * 1024, Duration::from_secs(12))
-                        .map_err(|error| {
-                            if blocked_address(&error) {
-                                ReadmeError::BlockedAddress
-                            } else {
-                                ReadmeError::Unavailable
-                            }
-                        })
-                        .and_then(|bytes| {
-                            let source = std::str::from_utf8(&bytes)
-                                .map_err(|_| ReadmeError::Unavailable)?;
-                            let text = plinth_preview::markdown::search_text(source).text;
-                            (!text.trim().is_empty())
-                                .then_some(text)
-                                .ok_or(ReadmeError::Unavailable)
-                        });
+                let text = crate::web::github::fetch(&url, 256 * 1024, Duration::from_secs(12))
+                    .map_err(|error| {
+                        if error == BLOCKED_ADDRESS {
+                            ReadmeError::BlockedAddress
+                        } else {
+                            ReadmeError::Unavailable
+                        }
+                    })
+                    .and_then(|bytes| {
+                        let source =
+                            std::str::from_utf8(&bytes).map_err(|_| ReadmeError::Unavailable)?;
+                        let text = plinth_preview::markdown::search_text(source).text;
+                        (!text.trim().is_empty())
+                            .then_some(text)
+                            .ok_or(ReadmeError::Unavailable)
+                    });
                 let _ = proxy.send_event(
                     super::PluginEvent::Readme {
                         repository: repo,
@@ -657,7 +653,7 @@ impl App {
         else {
             return;
         };
-        let fetch_catalog = || fetch_index(crate::web::fetch_public_https_bytes);
+        let fetch_catalog = || fetch_index(crate::web::github::fetch);
         let Some(proxy) = self.link.proxy.clone() else {
             self.finish_catalog_with(request_id, interactive, fetch_catalog());
             return;
@@ -771,11 +767,7 @@ impl App {
         };
         self.prepare_plugin(move || {
             let url = release.url();
-            let data = fetch(
-                &url,
-                catalog::ZIP_LIMIT,
-                crate::web::fetch_public_https_bytes,
-            )?;
+            let data = fetch_archive(&url)?;
             let change = release.stage(&root, &data, previous.as_deref())?;
             Ok((Box::new(change), url))
         });
@@ -853,7 +845,7 @@ fn catalog_non_public_resolution_is_actionable_and_never_retried() {
     let mut calls = 0;
     let result = fetch_index(|_, _, _| {
         calls += 1;
-        Err("Blocked remote image resolving to non-public address (192.0.2.1)".into())
+        Err(BLOCKED_ADDRESS.into())
     });
     assert_eq!(calls, 1);
     assert_eq!(result.unwrap_err(), t!("catalog-address-blocked"));
@@ -875,13 +867,7 @@ fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
         }
     })
     .unwrap();
-    assert_eq!(
-        requests,
-        [
-            catalog::INDEX,
-            "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/refs/heads/main/index.json"
-        ]
-    );
+    assert_eq!(requests, [catalog::INDEX, INDEX_API]);
     assert_eq!(cached.as_deref(), Some(bytes.as_slice()));
 
     let mut calls = 0;
@@ -902,6 +888,20 @@ fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
         .is_err()
     );
     assert_eq!(calls, 2);
+}
+
+#[test]
+#[ignore = "requires access to the published GitHub catalog through the API"]
+fn published_catalog_falls_back_when_the_raw_host_is_unreachable() {
+    let (items, _) = fetch_index(|url, limit, timeout| {
+        if url == catalog::INDEX {
+            return Err("curl: (6) Could not resolve host".into());
+        }
+        assert_eq!(url, INDEX_API);
+        crate::web::github::fetch(url, limit, timeout)
+    })
+    .unwrap();
+    assert!(items.iter().any(|r| r.official));
 }
 
 #[test]
