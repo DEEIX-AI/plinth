@@ -1193,3 +1193,18 @@ fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn workspace_new_note_respects_default_heading_and_undo() {
+    let (mut app, root) = note_app("new-heading");
+    app.config.markdown_new_doc_default_h1 = Some(true);
+    app.new_file();
+    assert_eq!(doc_text(&app), "# ");
+    assert_eq!(app.editor.active().unwrap().selection.head, 2);
+    app.run_action(crate::keymap::Action::Undo);
+    assert_eq!(doc_text(&app), "");
+    app.config.markdown_new_doc_default_h1 = Some(false);
+    app.new_file();
+    assert_eq!(doc_text(&app), "");
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

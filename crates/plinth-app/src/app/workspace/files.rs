@@ -941,6 +941,18 @@ impl App {
         self.activate_tab(index);
     }
 
+    fn insert_initial_heading(&mut self) {
+        if self.config.markdown_new_doc_default_h1 == Some(true)
+            && self.active_is_markdown()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.text().rope().is_some_and(|r| r.len_chars() == 0))
+        {
+            self.run(Command::Insert("# ".into()));
+        }
+    }
+
     /// 新建未命名笔记，直接在排版视图里放好光标；写作工作区下优先在当前目录建文件并替换可复用标签。
     pub(in crate::app) fn new_file(&mut self) {
         if self.writing_workspace()
@@ -971,15 +983,7 @@ impl App {
         {
             self.replace_preview_tab(old_idx, index);
         }
-        if self.config.markdown_new_doc_default_h1 == Some(true)
-            && self.active_is_markdown()
-            && self
-                .editor
-                .active()
-                .is_some_and(|doc| doc.text().rope().is_some_and(|r| r.len_chars() == 0))
-        {
-            self.run(Command::Insert("# ".into()));
-        }
+        self.insert_initial_heading();
         self.focus = Focus::Editor;
         self.relayout();
         if self.markdown_live() {
@@ -1091,6 +1095,7 @@ impl App {
                 self.picker_touched(vec![path.clone()]);
                 self.note_links_changed(false, std::slice::from_ref(&path));
                 self.open_then_with(&path, OpenTabOptions::force_new_tab(new_tab), |app| {
+                    app.insert_initial_heading();
                     if app.markdown_live() {
                         app.start_live_editing();
                         app.reset_blink();
