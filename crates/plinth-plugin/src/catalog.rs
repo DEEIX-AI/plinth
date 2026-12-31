@@ -208,9 +208,6 @@ impl Release {
         if !self.supports_platform() {
             return false;
         }
-        if self.language_history.is_some() {
-            return self.min_plinth == plinth_version::VERSION;
-        }
         match (
             Version::parse(plinth_version::VERSION),
             Version::parse(&self.min_plinth),

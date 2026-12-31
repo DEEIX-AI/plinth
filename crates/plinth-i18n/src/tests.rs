@@ -292,6 +292,30 @@ fn external_locale_overlay_overrides_falls_back_and_restores_fast_path() {
         trusted!("settings-theme-removed", id = "plinth.ash"),
         lookup(Locale::EnUs, "settings-theme-removed", Some(&args))
     );
+    // A translation written before the host added an argument can format
+    // successfully but would omit the very information the user needs.
+    let older = [(
+        "previous.ftl",
+        concat!(
+            "common-cancel = Annuler\n",
+            "settings-theme-removed = Ancien thème\n",
+            "common-save = { settings-theme-removed }\n",
+            "common-close = Fermer { $old }\n",
+            "settings-demo-toc = [TOC]\n    # Notes\n    ## Sommaire\n",
+        ),
+    )];
+    let coverage = check_language_pack("fr", &older).unwrap();
+    assert_eq!(coverage.translated, 3);
+    set_external_locale("fr", &older).unwrap();
+    assert_eq!(slot.get("common-cancel"), "Annuler");
+    assert_eq!(slot.get("common-save"), "Save");
+    assert_eq!(slot.get("common-close"), "Close");
+    assert_eq!(slot.get("settings-demo-toc"), "[TOC]\n# Notes\n## Sommaire");
+    assert_eq!(
+        format("settings-theme-removed", &args),
+        lookup(Locale::EnUs, "settings-theme-removed", Some(&args))
+    );
+    let rev1 = locale_rev();
     let invalid = [("wrong.ftl", "common-save = Save { $unexpected }")];
     assert!(set_external_locale("fr", &invalid).is_err());
     assert_eq!(locale_rev(), rev1);

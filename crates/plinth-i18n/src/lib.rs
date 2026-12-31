@@ -70,11 +70,11 @@ pub fn set_locale(locale: Locale) {
     LOCALE_REV.fetch_add(1, Ordering::AcqRel);
 }
 
-/// 启用外部 Fluent 语言包覆盖；缺失或无法格式化的消息优先回退至英文 [`Locale::FALLBACK`]。
+/// 启用外部 Fluent 语言包覆盖；缺失、参数不兼容或无法格式化的消息优先回退至英文 [`Locale::FALLBACK`]。
 ///
 /// # Errors
 ///
-/// 当 `tag` 不是合法的 BCP 47 语言标签，或消息语法、键或参数未通过语言包检查时返回错误，
+/// 当 `tag` 不是合法的 BCP 47 语言标签，或语言包格式无效、键重复、没有可用消息时返回错误，
 /// 并且不会破坏当前正在使用的语言状态。
 pub fn set_external_locale(tag: &str, sources: &[(&str, &str)]) -> Result<(), String> {
     let (bundle, _) = language_pack::checked_bundle(tag, sources)?;

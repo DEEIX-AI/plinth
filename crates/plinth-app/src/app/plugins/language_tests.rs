@@ -182,6 +182,24 @@ fn external_language_in_settings_refreshes_live_markdown_in_another_window() {
 }
 
 #[test]
+fn reopening_with_an_older_pack_preserves_the_saved_language() {
+    run(|app| {
+        install_fixture(app, 0);
+        let file = extensions_dir().unwrap().join(JA_ID).join("ui/main.ftl");
+        std::fs::write(
+            file,
+            "settings-title = 設定\nsettings-theme-removed = テーマを削除しました\n",
+        )
+        .unwrap();
+        check_japanese_install(app, EN, Some("plinth.locale-ja-jp:ja-JP"), "設定");
+        assert_eq!(
+            t!("settings-theme-removed", id = "Paper"),
+            plinth_i18n::trusted!("settings-theme-removed", id = "Paper")
+        );
+    });
+}
+
+#[test]
 fn language_update_cannot_undo_a_disable_in_another_window() {
     run(|app| {
         install_fixture(app, 0);

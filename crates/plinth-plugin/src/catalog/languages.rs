@@ -1,5 +1,5 @@
-//! Official packs follow the desktop version. Only the latest translation
-//! revision for each previous host is needed to reconstruct its immutable URL.
+//! Each official language build targets a minimum desktop version. History is
+//! validated in ascending order before choosing a compatible immutable ZIP.
 use super::{Release, Version};
 use serde::Deserialize;
 
@@ -76,14 +76,20 @@ impl Release {
                 || self.categories != ["languages"]
                 || Version::parse(target).is_ok_and(|v| v < Version::new(0, 1, 3));
         };
-        if self.min_plinth != target {
-            let Some(index) = history.iter().position(|b| host(&b.version) == target) else {
+        // Never offer a newer desktop's pack. A gap in publication history
+        // should still leave the most recent usable translation available.
+        let Some((target, 0)) = build(target) else {
+            return false;
+        };
+        let eligible = |version: &str| build(version).is_some_and(|(base, _)| base <= target);
+        if !eligible(&self.version) {
+            let Some(index) = history.iter().rposition(|b| eligible(&b.version)) else {
                 return false;
             };
             let selected = history.swap_remove(index);
             self.version = selected.version;
             self.sha256 = selected.sha256;
-            self.min_plinth = target.to_owned();
+            self.min_plinth = host(&self.version).to_owned();
             self.tag = tag(&self.id, &self.version);
             self.asset = format!("{}.zip", self.tag);
         }
@@ -145,7 +151,7 @@ mod tests {
         let latest = read(&row, "0.1.4").unwrap().pop().unwrap();
         assert_eq!(latest.version, "0.1.4");
         assert!(latest.newer_than(&old.version));
-        for target in ["0.1.2", "0.1.4-beta.1", "0.1.5"] {
+        for target in ["0.1.2", "0.1.4-beta.1"] {
             assert!(read(&row, target).unwrap().is_empty());
         }
         row.as_object_mut().unwrap().remove("languageHistory");
@@ -154,6 +160,33 @@ mod tests {
         row["official"] = json!(false);
         row["repository"] = json!("author/fr");
         assert_eq!(read(&row, "0.1.5").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn language_catalog_uses_the_newest_build_not_ahead_of_the_host() {
+        let row = pack("plinth.locale-fr-fr", "0.1.5+rev.2");
+        let latest = read(&row, "0.1.6").unwrap().pop().unwrap();
+        assert!(latest.valid());
+        assert_eq!(latest.version, "0.1.5+rev.2");
+        assert_eq!(latest.min_plinth, "0.1.5");
+        assert!(latest.compatible());
+        assert!(!latest.is_update_for("0.1.6", false));
+        assert!(read(&row, "0.1.4").unwrap().is_empty());
+
+        let mut row = pack("plinth.locale-fr-fr", "0.1.7");
+        row["languageHistory"] = json!([
+            {"version":"0.1.3","sha256":"b".repeat(64)},
+            {"version":"0.1.4+rev.3","sha256":"c".repeat(64)}
+        ]);
+        let fallback = read(&row, "0.1.6").unwrap().pop().unwrap();
+        assert!(fallback.valid());
+        assert_eq!(fallback.min_plinth, "0.1.4");
+        assert_eq!(fallback.sha256, "c".repeat(64));
+        assert!(
+            fallback
+                .url()
+                .ends_with("plinth.locale-fr-fr-plinth-v0.1.4-r3.zip")
+        );
     }
 
     #[test]
