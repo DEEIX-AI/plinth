@@ -98,7 +98,7 @@ impl App {
                     plinth_plugin::catalog::ZIP_LIMIT as u64,
                     std::time::Duration::from_secs(45),
                 )
-                .map_err(|_| t!("catalog-network").to_owned())?;
+                .map_err(|err| super::catalog::network_message(&err))?;
                 let change = release.stage(&root, &data, previous.as_deref())?;
                 let copy = change.installation().ok_or("missing language package")?;
                 change.apply()?;

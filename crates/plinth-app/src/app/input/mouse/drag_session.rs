@@ -154,7 +154,9 @@ impl App {
                 if let Some((saved_bar, offset)) = self.pointer.drag_scroll_restore.take()
                     && saved_bar == bar
                 {
-                    if bar == Scrollbar::Settings {
+                    if bar == Scrollbar::ExtensionDetail {
+                        self.settings.extension_detail_scroll = offset as f32;
+                    } else if bar == Scrollbar::Settings {
                         self.settings.scroll = offset as f32;
                     } else if bar == Scrollbar::RightPanel {
                         self.panels.right_sidebar.plugin.scroll = offset as f32;

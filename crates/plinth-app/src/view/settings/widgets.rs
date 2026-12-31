@@ -11,7 +11,7 @@ use plinth_cpui::widgets::{
     paint_card_surface, paint_search_chrome, paint_segmented,
 };
 use plinth_cpui::{ButtonVariants, FrameInput, InputModality, Widget, render_with_input};
-use plinth_render::{Color, Faux, FontKind, Frame, Rect};
+use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::super::*;
 use super::controls::over;
@@ -21,13 +21,7 @@ use crate::layout::{Setting, SettingsLayout, SettingsPart, SliderParts, StepperP
 pub(super) use crate::ui::widgets::BadgeTone;
 use crate::ui::widgets::SearchChromeState;
 
-/// 桌面端大标题（20px–22px）使用的 `SemiBold` 600 字重，避免合成粗体过重发闷。
-pub(super) const SEMIBOLD: Faux = Faux {
-    bold: false,
-    italic: false,
-    weight: Some(600),
-};
-
+pub(super) use crate::layout::settings::PAGE_TITLE as SEMIBOLD;
 pub(super) use crate::layout::settings::{BOLD, MEDIUM};
 
 /// 在 `row` 内以 `SemiBold` 600 居中绘制页面大标题，返回末尾 x 坐标。

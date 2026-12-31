@@ -215,6 +215,7 @@ pub(super) fn draw(
             )
         };
         let level = &mut popup.levels[l];
+        let first_layout = level.row_rects.is_empty();
         level.rect = rect;
         level.content = content;
         level.scroll_viewport_h = rect.h;
@@ -230,6 +231,21 @@ pub(super) fn draw(
                 row_rect
             })
             .collect();
+        // A select opens over its trigger. Paint the same hover a stationary
+        // pointer will report on release, after placement and scroll clamping.
+        if l == 0
+            && first_layout
+            && popup.at_checked
+            && level.hover.is_none()
+            && let Some((x, y)) = popup.opened_on_press
+            && rect.contains(x, y)
+        {
+            level.hover = level
+                .row_rects
+                .iter()
+                .position(|r| r.contains(x, y))
+                .filter(|&i| level.rows[i].selectable());
+        }
         let entries: &[MenuEntry] = app
             .overlays
             .context_menu
@@ -361,16 +377,8 @@ fn draw_picker(
                             + 20.0,
                     );
                 } else {
-                    let tail = if theme_delete_hit(app, row).is_some() {
-                        26.0
-                    } else {
-                        0.0
-                    };
                     w = w.max(
-                        PICKER_LEAD_X
-                            + frame.measure(FontKind::Ui, size, &label.title)
-                            + tail
-                            + 16.0,
+                        PICKER_LEAD_X + frame.measure(FontKind::Ui, size, &label.title) + 16.0,
                     );
                 }
             }
@@ -503,7 +511,7 @@ fn draw_picker(
         font_picker,
         installed_fonts: installed_fonts.as_deref(),
     };
-    draw_picker_rows(app, frame, level, &list_ctx, &mut hits);
+    draw_picker_rows(app, frame, level, &list_ctx);
 
     // 底部操作行（例如「高级设置…」），右侧附 `›` 指示跳转二级设置页。
     if let Some(footer_text) = footer_label.as_deref() {
@@ -606,13 +614,7 @@ struct PickerListCtx<'a> {
     installed_fonts: Option<&'a [plinth_render::FontFamily]>,
 }
 
-fn draw_picker_rows(
-    app: &App,
-    frame: &mut Frame<'_>,
-    level: &PopupLevel,
-    ctx: &PickerListCtx<'_>,
-    hits: &mut HitMap<PopupHit>,
-) {
+fn draw_picker_rows(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, ctx: &PickerListCtx<'_>) {
     const ROW_PAD_X: f32 = ROW_INSET;
     let p = &app.palette;
     let row_radius = p.popup_ui.row_radius;
@@ -622,19 +624,6 @@ fn draw_picker_rows(
     let text_metrics = frame.metrics(FontKind::Ui, size);
     let heading_color =
         plinth_theme::ColorPair::on(p.popup_bg, Color::hex(0).alpha(0.0), p.text_muted).foreground;
-    let visible_deletes: Vec<(usize, PopupHit)> = if ctx.font_picker {
-        Vec::new()
-    } else {
-        (1..level.rows.len())
-            .filter_map(|i| {
-                let row_rect = level.row_rects[i];
-                if row_rect.bottom() < list_clip.y || row_rect.y > list_clip.bottom() {
-                    return None;
-                }
-                theme_delete_hit(app, &level.rows[i]).map(|hit| (i, hit))
-            })
-            .collect()
-    };
     let _ = ctx.rect;
     frame.within(list_clip, |frame| {
         for i in 1..level.rows.len() {
@@ -713,31 +702,7 @@ fn draw_picker_rows(
 
                     let mut right_edge = pill.right() - 8.0;
 
-                    if let Some(&(_, hit)) = visible_deletes.iter().find(|(idx, _)| *idx == i) {
-                        let slot = Rect::new(
-                            pill.right() - 23.0,
-                            pill.y + (pill.h - 22.0) * 0.5,
-                            22.0,
-                            22.0,
-                        );
-                        let hot = level.hovered_hit == Some(hit);
-                        let icon_color = if hot || hovered {
-                            colors.ink
-                        } else {
-                            p.text_muted.alpha(0.55)
-                        };
-                        if hot {
-                            frame.rect_clipped(
-                                slot.inset(1.0, 1.0),
-                                colors.ink.alpha(0.18),
-                                4.0,
-                                list_clip,
-                            );
-                        }
-                        icons::trash(frame, center(slot), icon_color, list_clip);
-                        hits.push(slot, hit);
-                        right_edge = slot.x - 4.0;
-                    } else if ctx.font_picker
+                    if ctx.font_picker
                         && let Some(detail) = label
                             .detail
                             .as_deref()
@@ -920,27 +885,6 @@ fn draw_picker_footer(
     hits.push(footer_rect, PopupHit::FooterAction);
 }
 
-/// 仅在设置的主题选择器中，为本机保存的主题提供独立删除按钮。
-fn theme_delete_hit(app: &App, row: &PopupRow) -> Option<PopupHit> {
-    #[cfg(target_arch = "wasm32")]
-    let _ = (app, row);
-    #[cfg(not(target_arch = "wasm32"))]
-    if let PopupRow::Item {
-        tag, enabled: true, ..
-    } = row
-        && let Some(menu) = &app.overlays.context_menu
-        && matches!(
-            menu.target,
-            crate::app::MenuTarget::LightTheme | crate::app::MenuTarget::DarkTheme
-        )
-        && let Some(MenuCommand::ThemeCustom(i)) = MenuEntry::command_at(&menu.entries, *tag)
-        && app.theme.registry.is_user_theme_index(i)
-    {
-        return Some(PopupHit::RemoveTheme(i));
-    }
-    None
-}
-
 struct MeasureOptions<'a> {
     row_base: f32,
     search: Option<(&'a str, &'a str)>,
@@ -994,9 +938,7 @@ fn measure(
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
-                let tail = if theme_delete_hit(app, row).is_some() {
-                    24.0
-                } else if (lang_menu
+                let tail = if (lang_menu
                     && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download))))
                     || (workspace && (*checked || matches!(icon, Some(MenuIcon::Workspace { .. }))))
                 {
@@ -1242,7 +1184,6 @@ fn draw_level(
                     )
                 };
 
-                let delete = theme_delete_hit(app, row);
                 let remove_idx = if workspace && !checked {
                     tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
                         Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
@@ -1287,7 +1228,7 @@ fn draw_level(
                 }
                 let workspace_pinned =
                     matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
-                if remove_idx.is_some() || delete.is_some() {
+                if remove_idx.is_some() {
                     room -= 24.0;
                 } else if tail_download || workspace_check {
                     room -= 22.0;
@@ -1375,8 +1316,6 @@ fn draw_level(
                     ctx,
                     band,
                     LevelTrailingSpec {
-                        level,
-                        delete,
                         remove_idx,
                         tail_download,
                         workspace_check,
@@ -1819,9 +1758,7 @@ fn build_level_lead_slot<'a>(app: &'a App, spec: LevelLeadSpec) -> Node<'a, Popu
     )
 }
 
-struct LevelTrailingSpec<'a> {
-    level: &'a PopupLevel,
-    delete: Option<PopupHit>,
+struct LevelTrailingSpec {
     remove_idx: Option<usize>,
     tail_download: bool,
     workspace_check: bool,
@@ -1921,28 +1858,10 @@ fn append_level_trailing<'a>(
     app: &'a App,
     ctx: crate::ui::UiCtx<'a>,
     mut band: Node<'a, PopupHit>,
-    spec: LevelTrailingSpec<'a>,
+    spec: LevelTrailingSpec,
 ) -> Node<'a, PopupHit> {
     let p = &app.palette;
-    if let Some(hit) = spec.delete {
-        let hot = spec.level.hovered_hit == Some(hit);
-        let color = if spec.hovered { spec.ink } else { p.text_muted };
-        band = band.child(
-            ui::custom((24.0, spec.band_title_h), move |frame, slot, clip| {
-                if hot {
-                    frame.rect_clipped(
-                        slot.inset(1.0, 1.0),
-                        color.alpha(0.18),
-                        p.inner_radius(p.popup_ui.row_radius, 1.0),
-                        clip,
-                    );
-                }
-                icons::trash(frame, center(slot), color, clip);
-            })
-            .flex_shrink(0.0)
-            .hit(hit),
-        );
-    } else if let Some(idx) = spec.remove_idx {
+    if let Some(idx) = spec.remove_idx {
         let mut tail = ui::hstack()
             .w(24.0)
             .h_full()

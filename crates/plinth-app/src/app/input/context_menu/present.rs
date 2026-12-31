@@ -1011,18 +1011,6 @@ impl App {
         )
     }
 
-    fn theme_menu_has_deletable_items(&self, target: &MenuTarget) -> bool {
-        let dark = match target {
-            MenuTarget::LightTheme => false,
-            MenuTarget::DarkTheme => true,
-            _ => return false,
-        };
-        self.theme
-            .registry
-            .custom_entries(dark)
-            .any(|(idx, _)| self.theme.registry.is_user_theme_index(idx))
-    }
-
     /// 单选值 Pop-Up 选择器：弹出时将当前打勾项对准触发控件（遵循 macOS `NSPopUpButton` 规范）。
     pub(crate) fn menu_is_popup_select(target: &MenuTarget) -> bool {
         matches!(
@@ -1057,7 +1045,6 @@ impl App {
         self.window.handle.is_some()
             && self.native_menus_enabled()
             && !Self::menu_uses_custom_popover(target)
-            && !self.theme_menu_has_deletable_items(target)
     }
 
     /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。

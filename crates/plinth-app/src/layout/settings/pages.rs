@@ -366,8 +366,8 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
         Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm),
         Setting::ThemeStudio,
     ];
-    desktop::extend_appearance_theme(macos, &mut theme);
-    vec![
+    desktop::extend_appearance_theme(&mut theme);
+    let mut sections = vec![
         group(t!("settings-section-theme"), theme),
         group(
             t!("settings-section-icons"),
@@ -378,37 +378,21 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
             vec![
                 Setting::QuickFont(QuickFont::BodyLatin),
                 Setting::QuickFont(QuickFont::BodyCjk),
+                Setting::TypographySettings,
             ],
         ),
-        group(
-            t!("settings-section-typography"),
+    ];
+    if macos && desktop::IS_DESKTOP {
+        sections.push(group(
+            t!("settings-section-os"),
             vec![
-                Setting::MarkdownFontSize,
-                Setting::BodyFontWeight,
-                Setting::LineHeight,
-                Setting::LetterSpacing,
-                Setting::ContentWidth,
-                Setting::ParagraphSpacing,
-                Setting::FirstLineIndent,
-                Setting::TextDirection,
-                Setting::MarkdownLineNumbers,
+                Setting::SidebarVibrancy,
+                Setting::SidebarTransparency,
+                Setting::NativeMenus,
             ],
-        ),
-        group(
-            t!("settings-code-font"),
-            vec![
-                Setting::QuickFont(QuickFont::CodeLatin),
-                Setting::QuickFont(QuickFont::CodeCjk),
-            ],
-        ),
-        group(
-            t!("settings-ui-font"),
-            vec![
-                Setting::QuickFont(QuickFont::UiLatin),
-                Setting::QuickFont(QuickFont::UiCjk),
-            ],
-        ),
-    ]
+        ));
+    }
+    sections
 }
 
 fn interface_sections(macos: bool) -> Vec<Section> {
@@ -667,6 +651,36 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 Setting::StatusBarAutoFade,
             ],
         )],
+        Setting::TypographySettings => vec![
+            group(
+                t!("settings-section-typography"),
+                vec![
+                    Setting::MarkdownFontSize,
+                    Setting::BodyFontWeight,
+                    Setting::LineHeight,
+                    Setting::LetterSpacing,
+                    Setting::ContentWidth,
+                    Setting::ParagraphSpacing,
+                    Setting::FirstLineIndent,
+                    Setting::TextDirection,
+                    Setting::MarkdownLineNumbers,
+                ],
+            ),
+            group(
+                t!("settings-code-font"),
+                vec![
+                    Setting::QuickFont(QuickFont::CodeLatin),
+                    Setting::QuickFont(QuickFont::CodeCjk),
+                ],
+            ),
+            group(
+                t!("settings-ui-font"),
+                vec![
+                    Setting::QuickFont(QuickFont::UiLatin),
+                    Setting::QuickFont(QuickFont::UiCjk),
+                ],
+            ),
+        ],
         Setting::MotionSettings => vec![group(
             t!("settings-section-motion"),
             std::iter::once(Setting::UiAnimations)
@@ -849,6 +863,9 @@ pub(super) fn searchable_page_sections(page: SettingsPage, modules: Modules) -> 
         }
     }
     desktop::extend_search_subpages(page, &mut sections);
+    if page == SettingsPage::Appearance {
+        sections.extend(subpage_sections(Setting::TypographySettings));
+    }
     if page == SettingsPage::Editor {
         for section in subpage_sections(Setting::SourceDiffSettings) {
             sections.push(section);
@@ -1045,6 +1062,7 @@ mod desktop {
 
     pub(super) const DETAIL_SUBPAGE_ROOTS: &[(Setting, SettingsPage)] = &[
         (Setting::StatusBarSettings, SettingsPage::Interface),
+        (Setting::TypographySettings, SettingsPage::Appearance),
         (Setting::MotionSettings, SettingsPage::Interface),
         (Setting::AdvancedSettings, SettingsPage::General),
         (Setting::SourceDiffSettings, SettingsPage::Editor),
@@ -1098,14 +1116,7 @@ mod desktop {
         Some(group(t!("settings-section-os"), os))
     }
 
-    pub(super) fn extend_appearance_theme(macos: bool, theme: &mut Vec<Setting>) {
-        if macos {
-            theme.extend([
-                Setting::SidebarVibrancy,
-                Setting::SidebarTransparency,
-                Setting::NativeMenus,
-            ]);
-        }
+    pub(super) fn extend_appearance_theme(theme: &mut Vec<Setting>) {
         theme.push(Setting::Desktop(DesktopSetting::ThemeFiles));
     }
 
@@ -1261,6 +1272,7 @@ mod desktop {
 
     pub(super) const DETAIL_SUBPAGE_ROOTS: &[(Setting, SettingsPage)] = &[
         (Setting::StatusBarSettings, SettingsPage::Interface),
+        (Setting::TypographySettings, SettingsPage::Appearance),
         (Setting::MotionSettings, SettingsPage::Interface),
         (Setting::AdvancedSettings, SettingsPage::General),
         (Setting::SourceDiffSettings, SettingsPage::Editor),
@@ -1289,7 +1301,7 @@ mod desktop {
         None
     }
 
-    pub(super) fn extend_appearance_theme(_macos: bool, _theme: &mut Vec<Setting>) {}
+    pub(super) fn extend_appearance_theme(_theme: &mut Vec<Setting>) {}
 
     pub(super) fn extend_interface_window(_macos: bool, _window: &mut Vec<Setting>) {}
 

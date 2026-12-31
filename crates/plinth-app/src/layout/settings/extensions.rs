@@ -1,10 +1,4 @@
-//! Shared geometry for the refactored Extensions settings page.
-//!
-//! Disabled state: a single clean enable card.
-//! Enabled state: sticky top toolbar (search + Installed/Discover/Updates tabs with counts),
-//! sticky lightweight category chips, staggered 3-tier cards (`toggle`/`…` top-right, full-width
-//! description, meta + secondary quick action on the footer row), and full-width scroll divider.
-//! Header-level `Manual Install…` and `…` page menu live in `SettingsLayout`.
+//! Shared geometry for extension search, selection and the details pane.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
@@ -17,8 +11,6 @@ use crate::app::App;
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
-const CARD_GAP: f32 = 14.;
-const TITLE_H: f32 = 24.;
 const PAD: f32 = 16.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +22,8 @@ pub(crate) enum ExtButtonKind {
     Normal,
     Primary,
     Ellipsis,
-}
-
-pub(crate) struct ExtHeading {
-    pub(crate) rect: Rect,
-    pub(crate) label: String,
+    Category,
+    Refresh,
 }
 
 pub(crate) struct ExtFilters {
@@ -42,12 +31,6 @@ pub(crate) struct ExtFilters {
     pub(crate) segments: Vec<Rect>,
     pub(crate) labels: Vec<String>,
     pub(crate) active: Option<usize>,
-}
-
-pub(crate) struct ExtChip {
-    pub(crate) rect: Rect,
-    pub(crate) label: &'static str,
-    pub(crate) active: bool,
 }
 
 pub(crate) struct ExtActionButton {
@@ -58,31 +41,49 @@ pub(crate) struct ExtActionButton {
     pub(crate) kind: ExtButtonKind,
 }
 
-pub(crate) struct ExtItemCard {
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "only desktop builds populate extension lists")
+)]
+pub(crate) struct ExtItem {
     pub(crate) rect: Rect,
+    pub(crate) id: String,
+    pub(crate) target: SettingsPart,
     pub(crate) title: String,
     pub(crate) meta: String,
+    pub(crate) description: String,
+    pub(crate) source: String,
     pub(crate) badges: Vec<(&'static str, bool)>,
-    pub(crate) lines: Vec<String>,
-    pub(crate) footer: Option<String>,
-    pub(crate) title_rect: Rect,
-    pub(crate) desc_y: f32,
-    pub(crate) desc_w: f32,
-    pub(crate) footer_rect: Option<Rect>,
-    pub(crate) toggle: Option<(Rect, bool, SettingsPart)>,
+    pub(crate) actions: Vec<(SettingsPart, &'static str, ExtButtonKind)>,
+    pub(crate) toggle: Option<(SettingsPart, bool)>,
     pub(crate) error: bool,
-    pub(crate) divider: bool,
     pub(crate) preview: bool,
+    pub(crate) official: bool,
 }
-
+impl ExtItem {
+    pub(crate) fn switch_rect(&self) -> Rect {
+        Rect::new(
+            self.rect.right() - 10. - SETTINGS_SWITCH_W,
+            self.rect.y + 7.,
+            SETTINGS_SWITCH_W,
+            SETTINGS_SWITCH_H,
+        )
+    }
+}
+#[derive(Default)]
 pub(crate) struct ExtensionsLayout {
-    pub(crate) items: Vec<ExtItemCard>,
+    pub(crate) items: Vec<ExtItem>,
     pub(crate) buttons: Vec<ExtActionButton>,
-    pub(crate) groups: Vec<Rect>,
-    pub(crate) headings: Vec<ExtHeading>,
-    pub(crate) captions: Vec<(Rect, String)>,
     pub(crate) filters: Vec<ExtFilters>,
-    pub(crate) chips: Vec<ExtChip>,
+    pub(crate) detail_tabs: Option<ExtFilters>,
+    pub(crate) lines: Vec<(Rect, String, bool)>,
+    pub(crate) enable: Option<(Rect, bool)>,
+    pub(crate) rule: Option<Rect>,
+    pub(crate) detail: Option<Rect>,
+    pub(crate) detail_max: f32,
+    pub(crate) detail_start: usize,
+    pub(crate) toolbar_buttons: usize,
+    pub(crate) selected: usize,
     pub(crate) busy: bool,
     pub(crate) search: Option<Rect>,
     pub(crate) clear: Option<Rect>,
@@ -117,27 +118,29 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
-    fn end_group(&mut self, top: f32) {
-        if self.y > top {
-            self.layout
-                .groups
-                .push(Rect::new(self.x, top, self.width, self.y - top));
-            self.y += CARD_GAP;
-        }
-    }
-
-    fn wrap(&mut self, text: &str, width: f32) -> Vec<String> {
-        let mut lines = vec![];
+    fn text(&mut self, text: &str, primary: bool) {
+        let first = self.layout.lines.is_empty() && self.layout.detail.is_some();
+        let size = if first {
+            self.size + 5.
+        } else if primary {
+            self.size + 1.
+        } else {
+            self.size
+        };
+        let h = if first { 24. } else { SETTINGS_DESC_LINE + 2. };
         for para in text.lines() {
-            lines.extend(
-                wrap_text(para, width.max(1.), |s| {
-                    (self.measure)(FontKind::Ui, self.size, s)
-                })
-                .into_iter()
-                .map(str::to_owned),
-            );
+            let lines = wrap_text(para, self.width.max(1.), |s| {
+                (self.measure)(FontKind::Ui, size, s)
+            });
+            for line in lines {
+                self.layout.lines.push((
+                    Rect::new(self.x, self.y, self.width, h),
+                    line.to_owned(),
+                    primary,
+                ));
+                self.y += h;
+            }
         }
-        lines
     }
 
     fn begin_scroll(&mut self, scroll: f32) -> f32 {
@@ -148,72 +151,44 @@ impl Page<'_> {
             self.layout.body.w,
             (self.layout.body.bottom() - top).max(0.),
         );
+        self.layout.toolbar_buttons = self.layout.buttons.len();
+        self.layout.detail_start = usize::MAX;
         self.layout.pinned_parts_len = self.layout.parts.len();
         let start = top - crate::layout::drawn_scroll(scroll).max(0.);
         self.y = start + 2.;
         start
     }
 
-    fn disabled_enable_card(&mut self, top: f32, app: &App) {
-        let left = self.x + PAD;
-        let width = (self.width - 2. * PAD).max(0.);
-        let y = self.y;
-        let title_y = y + 12.;
-        let title_cy = title_y + TITLE_H * 0.5;
-
-        let title_right = (left + width - SETTINGS_SWITCH_W - 10.)
-            .max(left + 40.)
-            .min(left + width);
-        let title_rect = Rect::new(left, title_y, (title_right - left).max(0.), TITLE_H);
-
+    fn enable_switch(&mut self, app: &App) {
+        self.y += PAD;
         let enabled = app.extensions_enabled();
-        let tx = (left + width - SETTINGS_SWITCH_W).max(left);
-        let toggle_rect = Rect::new(
-            tx,
-            title_cy - SETTINGS_SWITCH_H * 0.5,
+        let rect = Rect::new(
+            self.x + self.width - SETTINGS_SWITCH_W,
+            self.y,
             SETTINGS_SWITCH_W,
             SETTINGS_SWITCH_H,
         );
-        self.layout.parts.push((
-            toggle_rect,
-            SettingsPart::Switch(Setting::ExperimentalExtensions),
-        ));
-
-        let desc_y = title_rect.bottom() + 4.;
-        let description: String = Setting::ExperimentalExtensions
-            .description(enabled)
-            .unwrap_or_default()
-            .into();
-        let lines = self.wrap(&description, width);
-        let next_y = desc_y + lines.len() as f32 * SETTINGS_DESC_LINE;
-        self.y = next_y + 12.;
-
-        self.layout.items.push(ExtItemCard {
-            rect: Rect::new(self.x, y, self.width, self.y - y),
-            title: t!("settings-extensions-enable").into(),
-            title_rect,
-            desc_y,
-            desc_w: width,
-            meta: String::new(),
-            badges: vec![],
-            lines,
-            footer: None,
-            footer_rect: None,
-            toggle: Some((
-                toggle_rect,
-                enabled,
-                SettingsPart::Switch(Setting::ExperimentalExtensions),
-            )),
-            error: false,
-            divider: y > top,
-            preview: false,
-        });
+        self.layout.enable = Some((rect, enabled));
+        self.layout
+            .parts
+            .push((rect, SettingsPart::Switch(Setting::ExperimentalExtensions)));
+        self.width -= SETTINGS_SWITCH_W + 12.;
+        self.text(t!("settings-extensions-enable"), true);
+        self.width += SETTINGS_SWITCH_W + 12.;
+        self.y += 6.;
+        self.text(
+            Setting::ExperimentalExtensions
+                .description(enabled)
+                .unwrap_or_default(),
+            false,
+        );
+        self.y += PAD;
     }
 }
-
 pub(crate) fn compute(
     app: &App,
     body: Rect,
+    search: Option<Rect>,
     measure: &mut dyn FnMut(FontKind, f32, &str) -> f32,
 ) -> ExtensionsLayout {
     let start = body.y + 4.;
@@ -223,21 +198,11 @@ pub(crate) fn compute(
     let busy = false;
     let mut p = Page {
         layout: ExtensionsLayout {
-            items: vec![],
-            buttons: vec![],
-            groups: vec![],
-            headings: vec![],
-            filters: vec![],
-            chips: vec![],
-            captions: vec![],
             busy,
-            search: None,
-            clear: None,
-            content_h: 0.,
             body,
+            search,
             scroll_body: body,
-            parts: vec![],
-            pinned_parts_len: 0,
+            ..Default::default()
         },
         x: body.x + SETTINGS_PAD,
         y: start,
@@ -248,16 +213,13 @@ pub(crate) fn compute(
 
     #[cfg(not(target_arch = "wasm32"))]
     if app.extensions_enabled() {
-        let list_start = p.browser(app);
-        p.layout.content_h = (p.y - list_start + SETTINGS_BOTTOM).max(0.);
+        p.browser(app);
         return p.layout;
     }
 
     // Disabled state: clean single enable card.
     let list_start = p.begin_scroll(app.settings.scroll);
-    let options_top = p.y;
-    p.disabled_enable_card(options_top, app);
-    p.end_group(options_top);
+    p.enable_switch(app);
     p.layout.content_h = (p.y - list_start + SETTINGS_BOTTOM).max(0.);
     p.layout
 }

@@ -146,6 +146,7 @@ settings-section-terminal-layout = 布局与字体
 settings-section-terminal-input = 输入与关闭
 settings-section-theme = 主题
 settings-section-typography = 排版
+settings-typography-entry = 排版与其他字体
 settings-typography-reset = 恢复默认
 
 ## 设置项的名称。
@@ -1109,7 +1110,6 @@ settings-tab-bar-mode-multi-only-short = 多文档
 settings-tab-bar-mode-always = 始终显示
 settings-tab-bar-mode-always-short = 始终显示
 settings-file-icons = 图标主题
-settings-file-icons-desc = 图标包未提供的图标使用 Plinth 默认样式。
 settings-file-icons-plinth = Plinth
 settings-file-icons-system = 系统图标
 settings-show-file-icons = 显示文件图标

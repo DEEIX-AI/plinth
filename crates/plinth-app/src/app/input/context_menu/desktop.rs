@@ -18,14 +18,8 @@ pub enum DesktopMenuCommand {
     CopyFolderPrompt,
     /// Open a native picker to choose the default file location.
     DefaultFileLocationChoose,
-    /// Refresh the remote extension catalog.
-    ExtensionPageRefresh,
-    /// Reload local extensions from disk.
-    ExtensionPageReload,
-    /// Open the extensions directory in the system file manager.
-    ExtensionPageOpenDir,
-    /// Disable experimental extensions.
-    ExtensionPageDisable,
+    ExtensionZip,
+    ExtensionFolder,
     /// Run an action on an installed extension entry.
     ExtensionItemAction(crate::layout::PluginAction),
     /// Toggle a font catalog tag on a font family.
@@ -62,13 +56,12 @@ impl DesktopMenuCommand {
             }
             DesktopMenuCommand::InstallCatalogLanguage(_)
             | DesktopMenuCommand::MoreExtensions(_) => "",
-            DesktopMenuCommand::ExtensionPageRefresh => t!("catalog-refresh"),
-            DesktopMenuCommand::ExtensionPageReload => t!("settings-extensions-reload"),
-            DesktopMenuCommand::ExtensionPageOpenDir => t!("settings-extensions-open-dir"),
-            DesktopMenuCommand::ExtensionPageDisable => t!("catalog-disable-extensions"),
+            DesktopMenuCommand::ExtensionZip => plinth_i18n::trusted!("plugin-source-zip"),
+            DesktopMenuCommand::ExtensionFolder => plinth_i18n::trusted!("plugin-source-folder"),
             DesktopMenuCommand::ExtensionItemAction(action) => {
                 use crate::layout::PluginAction::*;
                 match action {
+                    Browse(view) | FilterInstalled(view) => view.label(),
                     ApplyTheme(_) => t!("plugin-use-theme"),
                     ApplyIcons(_) => t!("plugin-use-icons"),
                     EditManifest(_) => t!("plugin-edit-manifest"),
@@ -97,6 +90,7 @@ pub enum DesktopMenuTarget {
     CustomTheme(usize),
     /// Overflow menu in the extensions page header.
     ExtensionsPage,
+    ExtensionCategories,
     /// Overflow menu for an installed extension row.
     ExtensionItem(usize),
 }
@@ -165,23 +159,36 @@ impl App {
             ],
             DesktopMenuTarget::ExtensionsPage => vec![
                 MenuEntry::Item(
-                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageRefresh),
+                    DesktopMenuCommand::ExtensionZip.into(),
                     !self.plugin_transfer_active(),
                 ),
                 MenuEntry::Item(
-                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageReload),
-                    true,
-                ),
-                MenuEntry::Item(
-                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageOpenDir),
-                    true,
-                ),
-                MenuEntry::Separator,
-                MenuEntry::Item(
-                    MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageDisable),
-                    true,
+                    DesktopMenuCommand::ExtensionFolder.into(),
+                    !self.plugin_transfer_active(),
                 ),
             ],
+            DesktopMenuTarget::ExtensionCategories => {
+                use crate::{app::CatalogView, layout::PluginAction};
+                let installed = matches!(
+                    self.extension_browser().view,
+                    CatalogView::Installed | CatalogView::Updates
+                );
+                CatalogView::GROUPS
+                    .into_iter()
+                    .chain(installed.then_some(CatalogView::Updates))
+                    .map(|cat| {
+                        let action = if installed && cat != CatalogView::Updates {
+                            PluginAction::FilterInstalled(cat)
+                        } else {
+                            PluginAction::Browse(cat)
+                        };
+                        MenuEntry::Item(
+                            DesktopMenuCommand::ExtensionItemAction(action).into(),
+                            true,
+                        )
+                    })
+                    .collect()
+            }
             DesktopMenuTarget::ExtensionItem(index) => self.extension_item_menu_entries(*index),
             DesktopMenuTarget::FontTags(family, current) => {
                 let mut entries = Vec::new();
@@ -241,21 +248,15 @@ impl App {
                 _ => {}
             },
             DesktopMenuTarget::ExtensionsPage => match command {
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageRefresh) => {
-                    self.manage_plugin(crate::layout::PluginAction::Refresh);
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionZip) => {
+                    self.plugin_source(None, 0)
                 }
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageReload) => {
-                    self.reload_extensions()
-                }
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageOpenDir) => {
-                    self.open_extensions_dir()
-                }
-                MenuCommand::Desktop(DesktopMenuCommand::ExtensionPageDisable) => {
-                    self.set_experimental_extensions(false)
+                MenuCommand::Desktop(DesktopMenuCommand::ExtensionFolder) => {
+                    self.plugin_source(None, 1)
                 }
                 _ => {}
             },
-            DesktopMenuTarget::ExtensionItem(_) => {
+            DesktopMenuTarget::ExtensionCategories | DesktopMenuTarget::ExtensionItem(_) => {
                 if let MenuCommand::Desktop(DesktopMenuCommand::ExtensionItemAction(action)) =
                     command
                 {

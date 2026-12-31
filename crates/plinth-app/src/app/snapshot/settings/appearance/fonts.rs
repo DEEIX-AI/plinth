@@ -608,11 +608,13 @@ fn appearance_quick_font_groups_and_hidden_legacy_rows() {
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     let layout = app.settings_layout();
+
+    app.open_detail_subpage(Setting::TypographySettings);
+    let detail = app.settings_layout();
     for slot in QuickFont::ALL {
-        assert!(
-            layout.row(Setting::QuickFont(slot)).is_some(),
-            "missing QuickFont row: {slot:?}"
-        );
+        let body = matches!(slot, QuickFont::BodyLatin | QuickFont::BodyCjk);
+        assert_eq!(layout.row(Setting::QuickFont(slot)).is_some(), body);
+        assert_eq!(detail.row(Setting::QuickFont(slot)).is_some(), !body);
     }
     assert!(layout.row(Setting::HeadingFont).is_none());
     assert!(layout.row(Setting::UiFont).is_none());
@@ -624,14 +626,15 @@ fn appearance_quick_font_groups_and_hidden_legacy_rows() {
         t!("settings-code-font"),
     ] {
         assert!(
-            layout.headings.iter().any(|h| h.title == title),
+            layout
+                .headings
+                .iter()
+                .chain(&detail.headings)
+                .any(|h| h.title == title),
             "missing font group heading: {title}"
         );
     }
-    // 截图供人工检查外观页三组字体布局。
-    if let Some(row) = layout.row(Setting::QuickFont(QuickFont::UiLatin)) {
-        app.settings.scroll = (row.row.y - 110.0).max(0.0);
-    }
+    app.settings_scroll_setting_into_view(Setting::QuickFont(QuickFont::UiLatin));
     shoot(&mut app, "appearance-fonts-light");
 
     app.settings_show_page(SettingsPage::Editor);

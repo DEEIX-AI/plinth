@@ -1,15 +1,18 @@
-//! Extensions settings page renderer: sticky search & tabs, lightweight category chips,
-//! staggered 3-tier cards, subtle title hover on previewable catalog items, and `…` menus.
-
+//! Extension browser with independent list and detail clips.
 use super::{widgets, *};
 use crate::layout::settings::extensions::{ExtActionButton, ExtButtonKind, compute};
 use crate::layout::{SettingsPage, settings_thumb};
-use crate::theme::SETTINGS_DESC_LINE;
+
 use plinth_i18n::t;
 use plinth_render::{Frame, Rect};
 
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<Rect> {
-    let layout = compute(app, body, &mut |font, size, text| {
+pub(super) fn draw(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    body: Rect,
+    search: Option<Rect>,
+) -> Option<Rect> {
+    let layout = compute(app, body, search, &mut |font, size, text| {
         frame.measure(font, size, text)
     });
     let max_scroll = layout.max_scroll();
@@ -17,116 +20,90 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     let mut cpui_hits = plinth_cpui::HitMap::new();
     let p = &app.palette;
 
-    // Scrollable list area (clipped beneath the sticky toolbar & category chips).
-    for group in &layout.groups {
-        widgets::card_surface(frame, p, *group, list_clip);
+    let detail = layout.detail.unwrap_or(list_clip);
+    if layout.detail.is_some() {
+        let divider = if detail.x > list_clip.x {
+            Rect::new(detail.x, detail.y, 1., detail.h)
+        } else {
+            Rect::new(detail.x, detail.y, detail.w, 1.)
+        };
+        frame.rect_clipped(divider, widgets::row_divider(p), 0., body);
     }
-
-    if app.settings.keyboard
-        && app.focus == Focus::Settings
-        && let Some(rect) = layout.setting_rect(app.settings.selected)
-    {
-        frame.rect_clipped(
-            rect.inset(-4.0, -3.0),
-            p.selected_inactive,
-            RADIUS_ROW,
+    if let Some((rect, on)) = layout.enable {
+        cpui_hits.merge(widgets::switch(
+            app,
+            frame,
+            rect,
+            widgets::SwitchState {
+                setting: Some(Setting::ExperimentalExtensions),
+                part: Some(SettingsPart::Switch(Setting::ExperimentalExtensions)),
+                on,
+                enabled: !layout.busy,
+            },
             list_clip,
-        );
+        ));
     }
-
-    for heading in &layout.headings {
-        widgets::label_bold(
-            frame,
-            app,
-            app.fonts.ui_small,
-            (heading.rect.x, heading.rect),
-            &heading.label,
-            widgets::section_heading_color(p),
-            list_clip.intersect(heading.rect),
-        );
+    if let Some(rule) = layout.rule {
+        frame.rect_clipped(rule, widgets::row_divider(p), 0., detail);
     }
-
-    for (rect, text) in &layout.captions {
-        ui_text_small(
-            frame,
-            app,
-            rect.x,
-            *rect,
-            text,
-            widgets::section_heading_color(p),
-            list_clip.intersect(*rect),
-        );
-    }
-
-    for row in &layout.items {
-        let rect = row.rect;
-        if rect.bottom() < list_clip.y || rect.y > list_clip.bottom() {
+    for (i, (r, text, primary)) in layout.lines.iter().enumerate() {
+        let clip = detail.intersect(*r);
+        if clip.h <= 0. {
             continue;
         }
-        if row.divider {
-            let inset = SETTINGS_INSET.min(rect.w * 0.5);
+        if layout.detail.is_some() && r.h == 24. {
+            widgets::label_bold(
+                frame,
+                app,
+                app.fonts.ui_small + 5.,
+                (r.x, *r),
+                text,
+                p.text,
+                clip,
+            );
+        } else if *primary {
+            ui_text(
+                frame,
+                app,
+                r.x,
+                *r,
+                text,
+                if i > 0
+                    && layout
+                        .items
+                        .get(layout.selected)
+                        .is_some_and(|row| row.error)
+                {
+                    p.error
+                } else {
+                    p.text
+                },
+                clip,
+            );
+        } else {
+            ui_text_small(frame, app, r.x, *r, text, p.text_muted, clip);
+        }
+    }
+    for (i, row) in layout.items.iter().enumerate() {
+        let rect = row.rect;
+        let clip = rect.intersect(list_clip);
+        if clip.h <= 0. {
+            continue;
+        }
+        if i == layout.selected {
+            frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, list_clip);
+        } else if !layout.busy && widgets::hovered_rect(app, rect, list_clip, None) {
             frame.rect_clipped(
-                Rect::new(rect.x + inset, rect.y, (rect.w - inset * 2.0).max(0.0), 1.0),
-                widgets::row_divider(&app.palette),
-                0.,
+                rect,
+                p.tint_neutral(TintTier::Subtle),
+                RADIUS_ROW,
                 list_clip,
             );
         }
-
-        let preview_hovered = row.preview
-            && !layout.busy
-            && app.overlays.form_dialog.is_none()
-            && widgets::hovered_rect(app, rect, list_clip, None);
-        let title_color = if preview_hovered {
-            p.accent
-        } else {
-            widgets::title_color(p)
-        };
-
-        let title = row.title_rect;
-        let title_clip = list_clip.intersect(title);
-        let text = crate::layout::fit_text(&row.title, title.w, false, |s| {
-            frame.measure_faux(FontKind::Ui, widgets::BOLD, app.fonts.ui, s)
-        });
-        let mut cursor_x = widgets::label_bold(
-            frame,
-            app,
-            app.fonts.ui,
-            (title.x, title),
-            &text,
-            title_color,
-            title_clip,
-        );
-
-        if !row.meta.is_empty() && title.right() > cursor_x + 8. {
-            cursor_x += 7.;
-            let meta = ellipsize(
-                frame,
-                &row.meta,
-                app.fonts.ui_small,
-                title.right() - cursor_x,
-            );
-            cursor_x = ui_text_small(frame, app, cursor_x, title, &meta, p.text_muted, title_clip);
-        }
-
-        // Compact type / active badges inline after version.
-        for &(label, accent) in &row.badges {
-            let bw = (frame.measure(FontKind::Ui, app.fonts.ui_small, label) + 12.).ceil();
-            let bx = cursor_x + 6.;
-            if bx + bw > title.right() {
-                break;
-            }
-            let badge_rect = Rect::new(bx, title.y + (title.h - 18.) * 0.5, bw, 18.);
-            let tone = if accent {
-                widgets::BadgeTone::Accent
-            } else {
-                widgets::BadgeTone::Neutral
-            };
-            widgets::badge(app, frame, badge_rect, label, tone, title_clip);
-            cursor_x = badge_rect.right();
-        }
-
-        if let Some((track, on, part)) = row.toggle {
+        let mut title = Rect::new(rect.x + 10., rect.y + 6., rect.w - 20., 21.);
+        if let Some((part, on)) = row.toggle {
+            let track = row.switch_rect();
+            title.w = track.x - title.x - 6.;
             cpui_hits.merge(widgets::switch(
                 app,
                 frame,
@@ -135,55 +112,52 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                     setting: None,
                     part: Some(part),
                     on,
-                    enabled: true,
+                    enabled: !layout.busy,
                 },
                 list_clip,
             ));
+        } else if row.preview {
+            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &row.meta);
+            if w < title.w * 0.4 {
+                ui_text_small(
+                    frame,
+                    app,
+                    title.right() - w,
+                    title,
+                    &row.meta,
+                    p.text_dim,
+                    clip,
+                );
+                title.w -= w + 8.;
+            }
         }
-
-        for (i, line) in row.lines.iter().enumerate() {
-            let r = Rect::new(
-                title.x,
-                row.desc_y + i as f32 * SETTINGS_DESC_LINE,
-                row.desc_w,
-                SETTINGS_DESC_LINE,
-            );
-            ui_text_small(
-                frame,
-                app,
-                title.x,
-                r,
-                line,
-                if row.error {
-                    plinth_theme::ColorPair::on(
-                        widgets::card_bg(p),
-                        Color::hex(0).alpha(0.0),
-                        p.error,
-                    )
-                    .foreground
-                } else {
-                    widgets::desc_color(p)
-                },
-                list_clip.intersect(r),
-            );
-        }
-
-        if let (Some(footer), Some(fr)) = (&row.footer, row.footer_rect) {
-            let ftext = ellipsize(frame, footer, app.fonts.ui_small, fr.w);
-            ui_text_small(
-                frame,
-                app,
-                fr.x,
-                fr,
-                &ftext,
-                widgets::desc_color(p),
-                list_clip.intersect(fr),
-            );
+        let label = ellipsize(frame, &row.title, app.fonts.ui, title.w);
+        ui_text(
+            frame,
+            app,
+            title.x,
+            title,
+            &label,
+            p.text,
+            clip.intersect(title),
+        );
+        let mut line = Rect::new(title.x, title.bottom(), rect.w - 20., 17.);
+        let subtitle = if row.preview {
+            row.description.lines().next().unwrap_or_default()
+        } else {
+            &row.meta
+        };
+        let text = ellipsize(frame, subtitle, app.fonts.ui_small, line.w);
+        ui_text_small(frame, app, line.x, line, &text, p.text_muted, clip);
+        if row.preview {
+            line.y += 17.;
+            let text = ellipsize(frame, &row.source, app.fonts.ui_small, line.w);
+            ui_text_small(frame, app, line.x, line, &text, p.text_dim, clip);
         }
     }
-
-    draw_actions(app, frame, &layout.buttons, list_clip, &mut cpui_hits);
-
+    let (toolbar, actions) = layout.buttons.split_at(layout.toolbar_buttons);
+    draw_actions(app, frame, toolbar, body, &mut cpui_hits);
+    draw_actions(app, frame, actions, detail, &mut cpui_hits);
     let thumb = settings_thumb(list_clip, app.settings.scroll, max_scroll);
     let look = app.scrollbar_look(
         ScrollArea::Settings,
@@ -199,8 +173,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         );
     }
 
+    if layout.detail.is_some() {
+        let scroll = app.settings.extension_detail_scroll.min(layout.detail_max);
+        let thumb = settings_thumb(detail, scroll, layout.detail_max);
+        let look = app.scrollbar_look(
+            ScrollArea::ExtensionDetail,
+            layout.selected as u64,
+            scroll,
+            thumb.map(|_| detail),
+        );
+        if let Some(thumb) = thumb {
+            frame.rounded(
+                thumb,
+                look.color(app.palette.scrollbar, app.palette.scrollbar_active),
+                2.,
+            );
+        }
+    }
     // Full-width subtle hairline separating the sticky toolbar from scrolled list content.
-    if app.settings.scroll > 0.5 && list_clip.y > body.y + 4.0 {
+    if !layout.filters.is_empty() {
         frame.rect_clipped(
             Rect::new(body.x, list_clip.y, body.w, 1.),
             widgets::row_divider(&app.palette),
@@ -210,7 +201,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     }
 
     // Sticky toolbar (search + grooved primary view tabs).
-    for filters in &layout.filters {
+    for (filters, clip) in layout
+        .filters
+        .iter()
+        .map(|tabs| (tabs, body))
+        .chain(layout.detail_tabs.iter().map(|tabs| (tabs, detail)))
+    {
         let label_refs: Vec<&str> = filters.labels.iter().map(String::as_str).collect();
         widgets::segmented_pills(
             app,
@@ -223,48 +219,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
                 occluder: layout.busy.then_some(body),
                 slot_override: None,
             },
-            body,
+            clip,
         );
-    }
-
-    // Sticky lightweight category filter chips (distinct from the grooved tabs above).
-    let p = &app.palette;
-    let chip_r = p.control_radius;
-    let canvas = widgets::canvas_bg(p);
-    for chip in &layout.chips {
-        let hovered = !layout.busy && widgets::hovered_rect(app, chip.rect, body, None);
-        let bg = if chip.active {
-            let tier = if hovered {
-                TintTier::Hover
-            } else {
-                TintTier::Soft
-            };
-            p.tint_accent(tier)
-        } else if hovered {
-            p.tint_neutral(TintTier::Subtle)
-        } else {
-            Color::hex(0).alpha(0.0)
-        };
-        if bg.a > 0.0 {
-            frame.rect_clipped(chip.rect, bg, chip_r, body);
-        }
-        let raw_fg = if chip.active {
-            p.accent
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let color = plinth_theme::ColorPair::on(canvas, bg, raw_fg).foreground;
-        let label = ellipsize(
-            frame,
-            chip.label,
-            app.fonts.ui_small,
-            (chip.rect.w - 8.).max(0.),
-        );
-        let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, &label);
-        let tx = chip.rect.x + ((chip.rect.w - tw) * 0.5).max(0.);
-        ui_text_small(frame, app, tx, chip.rect, &label, color, body);
     }
 
     let caret = layout.search.and_then(|rect| {
@@ -287,19 +243,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     });
 
     app.hits.extensions_parts.clear();
-    for &(rect, part) in layout.parts[layout.pinned_parts_len..].iter().rev() {
-        let clipped = rect.intersect(layout.scroll_body);
-        if clipped.w > 0.0 && clipped.h > 0.0 {
+
+    for (i, &(rect, part)) in layout.parts.iter().enumerate().rev() {
+        let clip = if i < layout.pinned_parts_len {
+            if rect.y < body.y {
+                layout.search.unwrap_or(body)
+            } else {
+                body
+            }
+        } else if i >= layout.detail_start {
+            detail
+        } else {
+            list_clip
+        };
+        let clipped = rect.intersect(clip);
+        if clipped.w > 0. && clipped.h > 0. {
             app.hits.extensions_parts.push(clipped, part);
         }
     }
     app.hits.extensions_parts.merge(cpui_hits);
-    for &(rect, part) in layout.parts[..layout.pinned_parts_len].iter().rev() {
-        let clipped = rect.intersect(layout.body);
-        if clipped.w > 0.0 && clipped.h > 0.0 {
-            app.hits.extensions_parts.push(clipped, part);
-        }
-    }
     caret
 }
 
@@ -313,7 +275,34 @@ fn draw_actions(
     for btn in buttons {
         let rect = btn.rect;
         match btn.kind {
-            ExtButtonKind::Ellipsis => {
+            ExtButtonKind::Category => {
+                let hover = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
+                frame.rect_clipped(
+                    rect,
+                    widgets::pill_bg(&app.palette, hover),
+                    app.palette.control_radius,
+                    clip,
+                );
+                let label = ellipsize(frame, btn.label, app.fonts.ui_small, rect.w - 30.);
+                ui_text_small(
+                    frame,
+                    app,
+                    rect.x + 10.,
+                    rect,
+                    &label,
+                    app.palette.text,
+                    clip,
+                );
+                icons::chevron(
+                    frame,
+                    (rect.right() - 12., rect.y + rect.h * 0.5),
+                    7.,
+                    icons::Direction::Down,
+                    app.palette.text_muted,
+                    clip,
+                );
+            }
+            ExtButtonKind::Refresh | ExtButtonKind::Ellipsis => {
                 let hovered = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
                 if hovered {
                     frame.rect_clipped(
@@ -332,6 +321,15 @@ fn draw_actions(
                 } else {
                     app.palette.text_dim
                 };
+                if btn.kind == ExtButtonKind::Refresh {
+                    icons::refresh(
+                        frame,
+                        (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
+                        color,
+                        clip,
+                    );
+                    continue;
+                }
                 icons::ui(
                     frame,
                     icons::UiIcon::Ellipsis,

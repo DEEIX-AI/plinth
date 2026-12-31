@@ -154,6 +154,12 @@ impl App {
     pub(in crate::app) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
         self.settings_show_page(page);
+        #[cfg(not(target_arch = "wasm32"))]
+        if page == SettingsPage::Extensions && self.extensions_enabled() {
+            self.manage_plugin(crate::layout::PluginAction::Browse(
+                crate::app::CatalogView::Preferences,
+            ));
+        }
         if let Some(entry) = setting
             .detail_parent()
             .or_else(|| setting.opens_detail_subpage().then_some(setting))
@@ -254,6 +260,15 @@ impl App {
                 self.schedule_broken_font_check(page);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.settings_searching()
+            && self.extensions_enabled()
+            && all[next].page() == Some(SettingsPage::Extensions)
+        {
+            self.manage_plugin(crate::layout::PluginAction::Browse(
+                crate::app::CatalogView::Preferences,
+            ));
+        }
         self.settings.selected = all[next];
         self.set_recording(false);
         self.focus = if all[next] == Setting::KeySearch && !self.settings_searching() {
@@ -309,7 +324,7 @@ impl App {
     pub(in crate::app) fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
         let layout = self.settings_layout();
         let (rect, max_scroll) = if layout.page == SettingsPage::Extensions && !layout.searching {
-            let ext = self.extensions_layout(layout.body);
+            let ext = self.extensions_layout_in(&layout);
             let Some(rect) = ext.setting_rect(setting) else {
                 return;
             };
@@ -381,6 +396,19 @@ impl App {
         {
             return;
         }
+        if layout.page == SettingsPage::Extensions && !layout.searching {
+            let ext = self.extensions_layout_in(layout);
+            if ext.detail.is_some_and(|rect| rect.contains(x, y)) {
+                self.settings.extension_detail_scroll =
+                    (self.settings.extension_detail_scroll.min(ext.detail_max) - dy)
+                        .clamp(0., ext.detail_max);
+                self.request_redraw();
+                return;
+            }
+            if !ext.scroll_body.contains(x, y) {
+                return;
+            }
+        }
         self.settings_scroll_by_in(layout, dy);
     }
 
@@ -395,7 +423,7 @@ impl App {
             (keys.list, keys.max_scroll())
         } else {
             if layout.page == SettingsPage::Extensions && !layout.searching {
-                let ext = self.extensions_layout(layout.body);
+                let ext = self.extensions_layout_in(layout);
                 return (ext.scroll_body, ext.max_scroll());
             }
             if let Some(sub) = &layout.font_subpage_layout {

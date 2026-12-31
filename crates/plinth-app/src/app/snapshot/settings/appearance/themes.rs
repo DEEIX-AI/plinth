@@ -254,8 +254,8 @@ fn theme_options_follow_the_active_theme_and_persist_independently() {
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn settings_delete_saved_themes_without_selecting_them() {
-    use crate::app::{AlertPart, PopupHit};
+fn theme_picker_only_selects_and_removal_requires_confirmation() {
+    use crate::app::AlertPart;
     use crate::layout::settings::themes::ColorwayAction;
     let dir = sample_folder("palette-management");
     let root = dir.join("themes");
@@ -298,19 +298,9 @@ fn settings_delete_saved_themes_without_selecting_them() {
                 "saved-theme-active"
             },
         );
-        let popup = app
-            .overlays
-            .context_menu
-            .as_ref()
-            .unwrap()
-            .popup
-            .as_ref()
-            .unwrap();
-        let r = popup.levels[0]
-            .hits
-            .rect_of(&PopupHit::RemoveTheme(idx))
-            .unwrap();
-        click(app, mid(r));
+        assert!(app.popup().unwrap().levels[0].hits.is_empty());
+        app.dismiss_popup();
+        app.confirm_remove_theme(idx);
         assert!(app.overlays.context_menu.is_none());
         assert!(app.overlays.alert.is_some());
         shoot(
@@ -804,6 +794,8 @@ fn builtin_theme_source_opens_without_developer_mode() {
     app.config.ui_animations = Some(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
     shoot(&mut app, "appearance");
+    assert!(app.settings_layout().edit_theme.is_none());
+    app.open_detail_subpage(Setting::Desktop(crate::layout::DesktopSetting::ThemeFiles));
     assert!(app.settings_layout().edit_theme.is_some());
     click_part(&mut app, SettingsPart::EditActiveTheme);
     let studio = app.settings.theme_studio().unwrap();
@@ -1001,4 +993,41 @@ border_width = 0
     assert_eq!(app.fonts.ui, 16.0);
     app.adopt_theme_preview(None);
     assert_eq!(app.fonts, initial);
+}
+
+#[test]
+fn theme_dropdown_is_stable_under_stationary_pointer() {
+    for standalone in [true, false] {
+        let mut app = blank_app(false);
+        app.config.ui_animations = Some(false);
+        app.open_settings_page(Some(SettingsPage::Appearance));
+        app.settings.standalone = standalone;
+        paint(&mut app);
+        let at = settings_point(&app, SettingsPart::Action(Setting::LightTheme));
+        app.on_mouse_move(at.0, at.1);
+        app.on_mouse_down(winit::event::MouseButton::Left);
+        paint_once(&mut app);
+        let first = app
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels
+            .to_vec();
+        app.on_mouse_up(winit::event::MouseButton::Left);
+        app.on_mouse_move(at.0, at.1);
+        paint_once(&mut app);
+        let second = &app.frame.renderer.as_ref().unwrap().image().unwrap().pixels;
+        assert!(app.popup().is_some());
+        assert_eq!(
+            first
+                .iter()
+                .zip(second.iter())
+                .filter(|(a, b)| a != b)
+                .count(),
+            0
+        );
+    }
 }

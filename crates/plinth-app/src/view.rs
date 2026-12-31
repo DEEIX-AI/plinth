@@ -469,7 +469,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     sync_os_drag_blocked(app);
     // 设置浮层出现、消失的动画期间，下方的窗口和卡片内容不变，用动画开始时保存的快照绘制。
-    if settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame) {
+    if !popup_open
+        && !dialog_open
+        && !alert_open
+        && (settings::draw_cached(app, frame) || settings::draw_scrolling(app, frame))
+    {
         return;
     }
     // 模态对话框、提示框或窗口内弹出菜单稳定打开期间，若仅浮层自身状态变化（悬停、展开子菜单、

@@ -157,21 +157,38 @@ impl App {
     /// 以外时为滑块长度的一半，使滑块跳到鼠标处。不在滚动条上或内容放得下时返回 `None`。
     ///
     /// 可点击的范围与唤出滚动条的范围相同：滚动区域右边 [`SCROLLBAR_HIT`] 以内。
-    pub(super) fn settings_scrollbar_at(&self, x: f32, y: f32) -> Option<f32> {
-        self.settings_scrollbar_in(&self.settings_layout(), x, y)
-    }
-
     pub(super) fn settings_scrollbar_in(
         &self,
         layout: &crate::layout::SettingsLayout,
         x: f32,
         y: f32,
-    ) -> Option<f32> {
-        let (area, max) = self.settings_scroll_area_in(layout);
-        let thumb = settings_thumb(area, self.settings.scroll, max)?;
+    ) -> Option<(Scrollbar, f32)> {
+        let (bar, area, max, scroll) =
+            if layout.page == crate::layout::SettingsPage::Extensions && !layout.searching {
+                let ext = self.extensions_layout_in(layout);
+                if let Some(detail) = ext.detail.filter(|r| r.contains(x, y)) {
+                    (
+                        Scrollbar::ExtensionDetail,
+                        detail,
+                        ext.detail_max,
+                        self.settings.extension_detail_scroll,
+                    )
+                } else {
+                    (
+                        Scrollbar::Settings,
+                        ext.scroll_body,
+                        ext.max_scroll(),
+                        self.settings.scroll,
+                    )
+                }
+            } else {
+                let (area, max) = self.settings_scroll_area_in(layout);
+                (Scrollbar::Settings, area, max, self.settings.scroll)
+            };
+        let thumb = settings_thumb(area, scroll.min(max), max)?;
         if !area.contains(x, y) || x < area.right() - SCROLLBAR_HIT {
             return None;
         }
-        Some(thumb_grab(y, thumb.y, thumb.h))
+        Some((bar, thumb_grab(y, thumb.y, thumb.h)))
     }
 }

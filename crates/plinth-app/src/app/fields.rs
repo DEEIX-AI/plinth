@@ -135,6 +135,7 @@ impl App {
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),
                 Focus::ExtensionSearch => {
+                    self.settings.extension_detail_scroll = 0.;
                     self.settings.scroll = 0.;
                     self.settings.snapshots.invalidate_motion();
                 }

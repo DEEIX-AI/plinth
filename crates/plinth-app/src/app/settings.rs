@@ -215,6 +215,7 @@ pub struct SettingsState {
     #[cfg(test)]
     pub(super) searches: std::cell::Cell<usize>,
     pub extension_query: TextField,
+    pub extension_detail_scroll: f32,
     /// 快捷键页的搜索框：按命令名或按键搜索。
     pub keys_query: TextField,
     /// 是否正在录制按键：按下的键写入搜索框，不执行。
@@ -563,7 +564,7 @@ impl App {
         }
         if layout.page == SettingsPage::Extensions
             && !layout.searching
-            && layout.body.contains(x, y)
+            && (layout.body.contains(x, y) || layout.ext_search.is_some_and(|r| r.contains(x, y)))
         {
             return self.hits.extensions_parts.at(x, y).copied();
         }
@@ -845,6 +846,11 @@ impl App {
             SettingsMeasure::Title(text) => {
                 measure(crate::layout::settings::MEDIUM, self.fonts.ui, text)
             }
+            SettingsMeasure::PageTitle(text) => measure(
+                crate::layout::settings::PAGE_TITLE,
+                (self.fonts.ui + 7.).round(),
+                text,
+            ),
             SettingsMeasure::SubpageTitle(text) => measure(
                 crate::layout::settings::BOLD,
                 (self.fonts.ui + 2.0).round(),

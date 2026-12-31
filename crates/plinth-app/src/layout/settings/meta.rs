@@ -95,6 +95,7 @@ impl Setting {
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => t!("settings-theme-rhythm"),
             Setting::ThemeGroup { .. } => t!("settings-theme-option"),
             Setting::StatusBarSettings => t!("settings-status-bar-entry"),
+            Setting::TypographySettings => t!("settings-typography-entry"),
             Setting::MotionSettings => t!("settings-motion-entry"),
             Setting::AdvancedSettings => t!("settings-advanced-entry"),
             Setting::SourceDiffSettings => t!("settings-source-diff-entry"),
@@ -348,7 +349,7 @@ impl Setting {
             }),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
-            Setting::FileIcons => Some(t!("settings-file-icons-desc")),
+
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::TreeDoubleClick => Some(t!("settings-tree-double-click-desc")),
@@ -756,6 +757,7 @@ impl Setting {
             | Setting::ImageUploads
             | Setting::ImageLocation
             | Setting::StatusBarSettings
+            | Setting::TypographySettings
             | Setting::MotionSettings
             | Setting::AdvancedSettings
             | Setting::SourceDiffSettings
@@ -971,6 +973,21 @@ impl Setting {
             | Self::WordCountUnit
             | Self::StatusBarReadTime
             | Self::StatusBarAutoFade => Some(Self::StatusBarSettings),
+            Self::MarkdownFontSize
+            | Self::BodyFontWeight
+            | Self::LineHeight
+            | Self::LetterSpacing
+            | Self::ContentWidth
+            | Self::ParagraphSpacing
+            | Self::FirstLineIndent
+            | Self::TextDirection
+            | Self::MarkdownLineNumbers
+            | Self::QuickFont(
+                super::QuickFont::CodeLatin
+                | super::QuickFont::CodeCjk
+                | super::QuickFont::UiLatin
+                | super::QuickFont::UiCjk,
+            ) => Some(Self::TypographySettings),
             Self::UiAnimations | Self::Motion(_) => Some(Self::MotionSettings),
             Self::ResetWarnings | Self::CopyDiagnostics => Some(Self::AdvancedSettings),
             Self::EditorSize

@@ -79,9 +79,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
         keys::draw(app, frame, layout)
     } else if layout.page == SettingsPage::Extensions && !layout.searching {
-        frame.within(layout.body, |frame| {
-            extensions::draw(app, frame, layout.body)
-        })
+        extensions::draw(app, frame, layout.body, layout.ext_search)
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
@@ -359,6 +357,21 @@ fn draw_header(
                 header,
             );
         }
+        if let Some(rect) = layout.edit_theme {
+            hits.merge(widgets::button_sized(
+                app,
+                frame,
+                rect,
+                widgets::ButtonStyle {
+                    label: t!("settings-theme-edit-file-btn"),
+                    font_size: app.fonts.ui_small,
+                    role: ButtonRole::Normal,
+                    enabled: true,
+                    action: Some(SettingsPart::EditActiveTheme),
+                },
+                header,
+            ));
+        }
         if let Some(reset) = layout.status_bar_reset {
             widgets::reset_link(
                 app,
@@ -421,54 +434,27 @@ fn draw_header(
     if layout.header_is_beta() {
         draw_beta_badge(app, frame, end + 10.0, header, header);
     }
-    if let Some(rect) = layout.edit_theme {
-        hits.merge(widgets::button_sized(
-            app,
-            frame,
-            rect,
-            widgets::ButtonStyle {
-                label: t!("settings-theme-edit-file-btn"),
-                font_size: app.fonts.ui_small,
-                role: ButtonRole::Normal,
-                enabled: true,
-                action: Some(SettingsPart::EditActiveTheme),
-            },
-            header,
-        ));
-    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let enabled = !app.plugin_transfer_active();
         if let Some(rect) = layout.ext_install {
-            hits.merge(widgets::button_sized(
-                app,
-                frame,
-                rect,
-                widgets::ButtonStyle {
-                    label: t!("plugin-choose-install"),
-                    font_size: app.fonts.ui_small,
-                    role: ButtonRole::Normal,
-                    enabled,
-                    action: Some(SettingsPart::Plugin(crate::layout::PluginAction::Install)),
-                },
-                header,
-            ));
-        }
-        if let Some(rect) = layout.ext_menu {
             let hovered = enabled && widgets::hovered_rect(app, rect, header, None);
-            if hovered {
-                frame.rect_clipped(rect, widgets::pill_bg(p, true), 6.0, header);
-            }
-            let color = if enabled {
-                if hovered { p.text } else { p.text_muted }
-            } else {
-                p.text_dim
-            };
-            icons::ui(
+            frame.rect_clipped(rect, widgets::pill_bg(p, hovered), p.control_radius, header);
+            let color = if enabled { p.text } else { p.text_dim };
+            ui_text_small(
                 frame,
-                icons::UiIcon::Ellipsis,
-                (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
-                14.0,
+                app,
+                rect.x + 10.,
+                rect,
+                t!("plugin-add"),
+                color,
+                header,
+            );
+            icons::chevron(
+                frame,
+                (rect.right() - 12., rect.y + rect.h * 0.5),
+                7.,
+                Direction::Down,
                 color,
                 header,
             );
