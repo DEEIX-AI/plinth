@@ -325,13 +325,13 @@ impl Laid {
             .and_then(|b| b.building.take())
             .map(|b| *b.0);
         let blank = &parsed.blank_rows;
-        // 拆开或合上一个标题时，编辑处两侧通常还和原来的首尾对齐。
+        // 段落换行后位置不变，拆开或合上一个标题时编辑处两侧通常还和原来的首尾对齐。
         // 分帧和延迟重排仍按键查表，继续使用原来的过期块规则。
         let mut reuse = reuse;
         let mut aligned = if budget.is_none()
             && later.is_none()
             && count > SHED_BLOCKS
-            && count.abs_diff(reuse.len()) == 1
+            && count.abs_diff(reuse.len()) <= 1
             && live.is_some()
         {
             std::mem::take(&mut reuse)
@@ -631,11 +631,15 @@ impl Laid {
                         .filter(|(key, laid)| *key == hash && wanted(laid))
                         .map(|(_, laid)| Arc::clone(laid))
                 };
-                reused = aligned
-                    .len()
-                    .checked_sub(count - i)
-                    .and_then(at)
-                    .or_else(|| at(i));
+                reused = if aligned.len() == count {
+                    at(i)
+                } else {
+                    aligned
+                        .len()
+                        .checked_sub(count - i)
+                        .and_then(at)
+                        .or_else(|| at(i))
+                };
                 // 改动超出光标所在段和相邻段，退回按键查找，避免搬移大段时逐块重排。
                 if reused.is_none()
                     && !(live.is_some_and(|l| l.block.abs_diff(i) <= 1)
