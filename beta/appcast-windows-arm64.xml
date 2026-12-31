@@ -3,20 +3,20 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.5</title>
-      <sparkle:version>0.1.5</sparkle:version>
-      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.5/Plinth-0.1.5-windows-arm64-setup.exe" length="8347455" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="nsis" sparkle:edSignature="E+YqQ0rKloOSx+3E1LUnZMYeqxgLGNzwfayhl8kW2X6+h7JxiizX8buCdn8fs2asW5VKK0ywjrY9gtPpePYLAA=="/>
+      <title>0.1.6</title>
+      <sparkle:version>0.1.6</sparkle:version>
+      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.6/Plinth-0.1.6-windows-arm64-setup.exe" length="8397658" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="nsis" sparkle:edSignature="c/zot8k/HPac7Vtj/OreyWPR6MxnFgLZTfPZQNM/aBv3LHXrMsUngOI6rSgAaolvz7fBFQCKBTVRvCKT/dzeBA=="/>
     </item>
     <item>
-      <title>0.1.5</title>
-      <sparkle:version>0.1.5</sparkle:version>
-      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.5/Plinth-0.1.5-windows-arm64.msi" length="12221176" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="msi" sparkle:edSignature="ahnA4q0/+4QEaSvSSEZH9JysCewmMeQ65n81biivaJmU4rdmipQBlwtFS+rrg4VuOOW1A+3h5vXhDCyccwkkAA=="/>
+      <title>0.1.6</title>
+      <sparkle:version>0.1.6</sparkle:version>
+      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.6/Plinth-0.1.6-windows-arm64.msi" length="12294904" type="application/octet-stream" sparkle:os="windows" arch="aarch64" installer="msi" sparkle:edSignature="FJTHrbEvnuFMuGxTu0bRpvQtDtVoTxma3CsFqSfJskEKdfU6bvoD0qMaBuZ24zDXd2/A4KtjZLBDgF+HdnaSAw=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: hyvWh2G+3sr29NYfLxniQwJFjXqv3edWeS34PBbaUlAQGaJS7BQZ0gLjXXDuw90hokvDvL+o3tFGqioFDQPWAA==
+edSignature: Pfyp73t1G7qBMiGaWDkeG968r4XH7R8+KUfIVJOUZJ7WKjzEBJVhB8y7zvIwWgdpKn38RFz6iYVf7HLlbfAXAg==
 length: 1181
 -->
