@@ -144,6 +144,7 @@ pub(crate) struct Tools {
     drill: Option<String>,
     origin: Option<DrillOrigin>,
     pub selected: Option<usize>,
+    pub active_heading: Option<usize>,
 }
 
 impl Tools {
@@ -173,6 +174,7 @@ impl Tools {
 
     pub(in crate::app) fn invalidate(&mut self) {
         self.source = None;
+        self.active_heading = None;
         self.rows.clear();
         self.visible.clear();
         self.folded.clear();
@@ -288,6 +290,13 @@ impl App {
         }
         if tool == Tool::Outline {
             self.sync_outline(web_time::Instant::now());
+            // Repaint alone must not pull a manually scrolled outline back to the editor.
+            let active = self.outline_current();
+            let panel = &mut self.panels.right_sidebar;
+            if panel.tools.active_heading != active {
+                panel.tools.active_heading = active;
+                panel.plugin.reveal = true;
+            }
         }
         let uses_index = matches!(tool, Tool::Tags | Tool::Links);
         if uses_index {
@@ -514,6 +523,7 @@ impl App {
                 || prev.links_filter != source.links_filter
         }) {
             panel.plugin.scroll = 0.;
+            panel.plugin.reveal |= tool == Tool::Outline;
         }
         let returning = if source.drill.is_none() {
             panel.tools.origin.take()

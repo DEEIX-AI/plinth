@@ -131,7 +131,11 @@ fn shortcuts_rebind_in_place_and_warn_on_conflicts() {
 }
 
 #[test]
-fn task_commands_have_distinct_shortcut_titles() {
+fn task_and_deletion_commands_have_distinct_shortcut_titles() {
+    assert_ne!(
+        Action::DeleteLine.title(),
+        Action::MarkdownTableDeleteRow.title()
+    );
     assert_ne!(
         Action::MarkdownTaskList.title(),
         Action::MarkdownToggleTask.title()

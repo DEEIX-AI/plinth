@@ -91,7 +91,7 @@ preview-code-copied = 已复制代码
 
 preview-table-insert-row = 插入行
 preview-table-insert-column = 插入列
-preview-table-delete-row = 删除行
+preview-table-delete-row = 删除表格行
 preview-table-delete-column = 删除列
 preview-table-delete = 删除表格
 preview-table-copied = 已复制表格

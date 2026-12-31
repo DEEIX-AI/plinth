@@ -86,3 +86,25 @@ fn inline_math_underline_and_clear_inline_work() {
         "bold it del hl code under"
     );
 }
+
+#[test]
+fn clear_selection_respects_inline_boundaries() {
+    for (line, content, expected) in [
+        ("**one two**", "one", "**one two**"),
+        ("**one** **two**", "two", "**one** two"),
+        ("**one** **two**", "one** **two", "**one** **two**"),
+        ("[**day**](note.md)", "day", "[day](note.md)"),
+        ("[day](==path==)", "path", "[day](==path==)"),
+        ("`**literal**`", "literal", "`**literal**`"),
+        ("`**literal**`", "**literal**", "**literal**"),
+        ("~~day~~", "day", "day"),
+        ("__day__", "day", "day"),
+        ("<u>day</u>", "day", "day"),
+    ] {
+        let start = line.find(content).unwrap();
+        let (range, text) = clear_selected_inline(line, start..start + content.len());
+        let mut result = line.to_owned();
+        result.replace_range(range, &text);
+        assert_eq!(result, expected, "{line}");
+    }
+}

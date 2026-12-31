@@ -543,17 +543,17 @@ pub(super) fn list(
     hits.scrollbar = (content > track.h && track.h > 0.).then_some((track, content));
     let mut scroll = panel.plugin.scroll.clamp(0., hits.max_scroll);
     let selected = tools.selected.filter(|_| app.focus == Focus::RightSidebar);
+    let active = if tool == Tool::Outline {
+        tools.active_heading
+    } else {
+        None
+    };
     if panel.plugin.reveal
-        && let Some(i) = selected
+        && let Some(i) = selected.or_else(|| tools.visible.binary_search(&active?).ok())
     {
         let y = i as f32 * h;
         scroll = scroll.min(y).max(y + h - clip.h).clamp(0., hits.max_scroll);
     }
-    let active = if tool == Tool::Outline {
-        app.outline_current()
-    } else {
-        None
-    };
     let first = (scroll / h).floor() as usize;
     for (position, &i) in tools
         .visible

@@ -472,8 +472,8 @@ impl App {
             task_strikethrough: self.markdown_task_strikethrough_on(),
             mermaid_enabled: self.markdown_mermaid_enabled_on(),
             math_left_align: self.markdown_math_align() == plinth_config::MathAlign::Left,
-            hide_front_matter: self.markdown_front_matter_view()
-                == plinth_config::FrontMatterView::Hidden,
+            hide_front_matter: super::body_only_preset(self.active_export_preset())
+                || self.markdown_front_matter_view() == plinth_config::FrontMatterView::Hidden,
             remote_images: self.config.remote_images_enabled(),
             document: Default::default(),
             base_resolver: None,

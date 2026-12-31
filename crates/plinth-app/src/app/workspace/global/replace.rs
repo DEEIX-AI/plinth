@@ -152,7 +152,7 @@ impl App {
 
     /// 弹出全部替换的确认框。
     ///
-    /// 主文本写明文件数、匹配数和替换文字，说明文本提示操作无法撤销。
+    /// 主文本写明文件数、匹配数和替换文字，说明文本区分逐篇撤销和直接写盘。
     /// 「替换」为默认按钮（`↩`），「取消」对应 `Esc`。
     fn confirm_replace_all(&mut self, plan: Arc<ReplacePlan>) {
         let total = self.panels.global.engine.total();
@@ -183,12 +183,22 @@ impl App {
             AlertButton::new(button_label),
             AlertButton::cancel(t!("common-cancel")),
         ];
-        let warning = if plan.targets.iter().all(|target| target.document.is_some()) {
-            t!("workspace-replace-all-warning-open")
-        } else {
-            t!("workspace-replace-all-warning")
+        let opened = plan
+            .targets
+            .iter()
+            .filter(|target| target.document.is_some())
+            .count();
+        let closed = plan.targets.len() - opened;
+        let warning = match (opened, closed) {
+            (_, 0) => t!("workspace-replace-all-warning-open").to_owned(),
+            (0, _) => t!("workspace-replace-all-warning-closed").to_owned(),
+            _ => t!(
+                "workspace-replace-all-warning",
+                opened = opened,
+                closed = closed
+            ),
         };
-        self.show_alert(&message, warning, buttons, None, move |index, _| {
+        self.show_alert(&message, &warning, buttons, None, move |index, _| {
             (index == 0).then(|| WorkspaceEvent::ReplaceAllConfirmed(Arc::clone(&plan)).into())
         });
     }

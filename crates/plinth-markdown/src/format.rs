@@ -823,9 +823,49 @@ pub fn toggle_pair(line: &str, selection: Range<usize>, open: &str, close: &str)
 
 /// 剥离行内 Markdown 样式定界符（`**`、`*`、`__`、`_`、`~~`、`==`、`` ` ``、`<u>...</u>`、`<ins>...</ins>`、`<mark>...</mark>`），保留正文内容。
 pub fn clear_inline(line: &str) -> String {
+    clear_selected_inline(line, 0..line.len()).1
+}
+
+/// Clear complete inline styles in a byte selection, including a pair whose
+/// entire visible content is selected. Return the source range to replace.
+pub fn clear_selected_inline(line: &str, selection: Range<usize>) -> (Range<usize>, String) {
+    let Some(selected) = line.get(selection.clone()) else {
+        return (0..0, String::new());
+    };
+    if selected.is_empty() {
+        return (selection, String::new());
+    }
+    let mut replace = selection.clone();
+    let mut remove = Vec::new();
+    for_each_inline_pair(line, |open, close| {
+        if open.end == selection.start && close.start == selection.end {
+            replace = open.start..close.end;
+        } else if open.start < selection.start || close.end > selection.end {
+            return;
+        }
+        remove.extend([open, close]);
+    });
+    if remove.is_empty() {
+        return (selection, selected.to_owned());
+    }
+    remove.sort_unstable_by(|a, b| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
+    let mut out = String::with_capacity(replace.len());
+    let mut cursor = replace.start;
+    for r in remove {
+        if r.start < cursor {
+            continue;
+        }
+        out.push_str(&line[cursor..r.start]);
+        cursor = r.end;
+    }
+    out.push_str(&line[cursor..replace.end]);
+    (replace, out)
+}
+
+fn for_each_inline_pair(line: &str, mut pair: impl FnMut(Range<usize>, Range<usize>)) {
+    let mut tags = Vec::new();
     let mut stack: Vec<(u16, Range<usize>)> = Vec::new();
-    let mut remove: Vec<Range<usize>> = Vec::new();
-    let mut code_ranges: Vec<Range<usize>> = Vec::new();
+    let mut protected: Vec<Range<usize>> = Vec::new();
 
     for (event, range) in super::source_events(line, super::options()) {
         match event {
@@ -856,61 +896,58 @@ pub fn clear_inline(line: &str) -> String {
                         2
                     };
                     if outer.len() >= 2 * width {
-                        remove.push(outer.start..outer.start + width);
-                        remove.push(outer.end - width..outer.end);
+                        pair(
+                            outer.start..outer.start + width,
+                            outer.end - width..outer.end,
+                        );
                     }
                 }
             }
             Event::Code(_) => {
-                code_ranges.push(range.clone());
+                protected.push(range.clone());
                 let raw = &line[range.clone()];
                 let ticks = raw.bytes().take_while(|&b| b == b'`').count();
                 if ticks > 0
                     && range.len() >= 2 * ticks
                     && raw[raw.len() - ticks..].bytes().all(|b| b == b'`')
                 {
-                    remove.push(range.start..range.start + ticks);
-                    remove.push(range.end - ticks..range.end);
+                    pair(
+                        range.start..range.start + ticks,
+                        range.end - ticks..range.end,
+                    );
                 }
             }
-            Event::InlineMath(_) | Event::DisplayMath(_) => code_ranges.push(range),
+            Event::InlineMath(_) | Event::DisplayMath(_) => protected.push(range),
             Event::InlineHtml(tag) => {
-                let t = tag.trim();
-                if matches!(
-                    t.to_ascii_lowercase().as_str(),
-                    "<u>" | "</u>" | "<ins>" | "</ins>" | "<mark>" | "</mark>"
-                ) {
-                    remove.push(range);
+                let name = tag.trim().to_ascii_lowercase();
+                if matches!(name.as_str(), "<u>" | "<ins>" | "<mark>") {
+                    tags.push((name, range));
+                } else if let Some(end) = name.strip_prefix("</")
+                    && tags.last().is_some_and(|(open, _)| &open[1..] == end)
+                    && let Some((_, start)) = tags.pop()
+                {
+                    pair(start, range);
                 }
             }
             _ => {}
         }
     }
 
+    // Literal URL characters are not formatting even when the target looks highlighted.
+    if line.contains('[') && line.contains(['=', '*', '_']) {
+        use crate::note_links::{RewriteScope, rewrite_targets};
+        protected.extend(
+            rewrite_targets(line, RewriteScope::Document)
+                .into_iter()
+                .map(|d| d.source),
+        );
+    }
     let inside =
-        |at: usize| code_ranges.iter().any(|r| r.contains(&at)) || super::mark::escaped(line, at);
+        |at: usize| protected.iter().any(|r| r.contains(&at)) || super::mark::escaped(line, at);
     for [open, close] in super::mark::pairs(line, inside) {
-        remove.push(open);
-        remove.push(close);
+        pair(open, close);
     }
     for span in super::emphasis::pairs(line, inside) {
-        remove.push(span.open);
-        remove.push(span.close);
+        pair(span.open, span.close);
     }
-
-    if remove.is_empty() {
-        return line.to_owned();
-    }
-    remove.sort_unstable_by(|a, b| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
-    let mut out = String::with_capacity(line.len());
-    let mut cursor = 0usize;
-    for r in remove {
-        if r.start < cursor {
-            continue;
-        }
-        out.push_str(&line[cursor..r.start]);
-        cursor = r.end;
-    }
-    out.push_str(&line[cursor..]);
-    out
 }
