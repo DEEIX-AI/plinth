@@ -76,6 +76,7 @@ pub(super) fn draw_editor_scrollbar(app: &mut App, frame: &mut Frame<'_>, index:
 }
 
 /// 同一选区滚动时直接复用行号。选中另一个相同的词时也不必重扫。
+#[derive(Debug)]
 pub(crate) struct RulerCache {
     doc: plinth_editor::DocumentId,
     revision: u64,
