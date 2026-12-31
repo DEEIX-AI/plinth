@@ -360,6 +360,37 @@ fn inline_format_history_restores_the_original_selection_and_planned_landing() {
 }
 
 #[test]
+fn clear_formatting_on_visible_text_preserves_selection_and_history() {
+    use crate::keymap::Action;
+    use plinth_core::Selection;
+    for eol in ["\n", "\r\n"] {
+        let prefix = format!("开头{eol}正文 ");
+        let at = prefix.chars().count();
+        for (left, right) in [("**", "**"), ("==", "=="), ("<u>", "</u>"), ("***", "***")] {
+            let source = format!("{prefix}{left}旅行{right} **保留**{eol}");
+            let (mut app, dir) = live_doc("clear-visible", &source);
+            let start = at + left.len();
+            let before = Selection::new(start + 2, start);
+            app.editor.active_mut().unwrap().selection = before;
+            settle(&mut app);
+            assert!(app.run_action(Action::MarkdownClearFormatting));
+            let expected = format!("{prefix}旅行 **保留**{eol}");
+            assert_eq!(doc_text(&app), expected);
+            assert_eq!(
+                app.editor.active().unwrap().selection,
+                Selection::new(at + 2, at)
+            );
+            app.run(Command::Undo);
+            assert_eq!(doc_text(&app), source);
+            assert_eq!(app.editor.active().unwrap().selection, before);
+            app.run(Command::Redo);
+            assert_eq!(doc_text(&app), expected);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
 fn entering_over_a_reversed_selection_restores_its_direction_on_undo() {
     use plinth_core::Selection;
     for eol in ["\n", "\r\n"] {

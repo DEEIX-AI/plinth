@@ -699,16 +699,36 @@ fn plan_clear_formatting(rope: &Rope, selection: Selection, crlf: bool) -> Optio
     let chars = rope.len_chars();
     let (from, to) = (selection.from().min(chars), selection.to().min(chars));
     if from < to {
-        let raw = rope.slice(from..to).to_string();
-        let cleared = format::clear_inline(&raw);
-        if cleared == raw {
+        // Parse the complete line so hidden delimiters and literal code have context.
+        let line = rope.char_to_line(from);
+        let (replace, cleared) = if line == rope.char_to_line(to) {
+            let start = rope.line_to_byte(line);
+            let raw = rope.line(line).to_string();
+            let range = rope.char_to_byte(from) - start..rope.char_to_byte(to) - start;
+            let (bytes, text) = format::clear_selected_inline(&raw, range);
+            (
+                rope.byte_to_char(start + bytes.start)..rope.byte_to_char(start + bytes.end),
+                text,
+            )
+        } else {
+            (
+                from..to,
+                format::clear_inline(&rope.slice(from..to).to_string()),
+            )
+        };
+        if rope.slice(replace.clone()) == cleared {
             return None;
         }
-        let new_chars = cleared.chars().count();
+        let start = replace.start;
+        let end = start + cleared.chars().count();
         return Some(EditPlan {
-            replace: from..to,
+            replace,
             insert: cleared,
-            selection: Selection::new(from, from + new_chars),
+            selection: if selection.head < selection.anchor {
+                Selection::new(end, start)
+            } else {
+                Selection::new(start, end)
+            },
             paste: true,
             slide: false,
         });
