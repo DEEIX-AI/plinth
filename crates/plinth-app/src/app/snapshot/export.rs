@@ -529,3 +529,95 @@ fn export_honors_the_workspace_lock_for_a_new_file_under_an_alias() {
     drop(lock);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn raster_export_paints_local_svg_pixels() {
+    let dir = temp_dir("svg-pixels");
+    let note = dir.join("note.md");
+    let source = "![map](route%20map.svg)";
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(
+        dir.join("route map.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#13ca7a"/></svg>"##,
+    ).unwrap();
+    let app = app_with(&note, false);
+    for (format, name) in [
+        (ExportFormat::Png, "note.png"),
+        (ExportFormat::Pdf, "note.pdf"),
+    ] {
+        let out = dir.join(name);
+        let snapshot = app.export_snapshot(
+            format,
+            source.into(),
+            Some(note.clone()),
+            "Map".into(),
+            out.clone(),
+        );
+        crate::app::export::run_export_job(snapshot).result.unwrap();
+        let pixels = match format {
+            ExportFormat::Png => {
+                let image = plinth_preview::image::load(&out).unwrap();
+                image.render(image.width, image.height)
+            }
+            ExportFormat::Pdf if plinth_preview::pdf::supported() => {
+                let doc = plinth_preview::pdf::Document::open(&out).unwrap();
+                doc.render(0, 595, 842).unwrap()
+            }
+            _ => continue,
+        };
+        // Allow small color shifts from PDF compression and platform color profiles.
+        let (rgba, _) = pixels.rgba.as_chunks::<4>();
+        assert!(
+            rgba.iter()
+                .any(|px| px[0] < 70 && px[1] > 165 && (80..160).contains(&px[2]) && px[3] == 255),
+            "{name}: missing green rectangle"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn exported_local_links_use_the_final_directory() {
+    let dir = temp_dir("relative-links");
+    std::fs::create_dir(dir.join("notes")).unwrap();
+    std::fs::create_dir(dir.join("day one")).unwrap();
+    let note = dir.join("notes/note.md");
+    let source = r#"[day](../day%20one/Other.md?q=1#time "title") and [[Other#top]] and `[code](day.md)`
+[section](#local) [site](https://example.com/day) [ref][r]
+
+[r]: ../day%20one/Other.md#section "Other""#;
+    std::fs::write(&note, source).unwrap();
+    std::fs::write(dir.join("day one/Other.md"), "# Other").unwrap();
+    let mut app = app_with(&dir, false);
+    app.config.export_markdown_wikilinks_to_relative = Some(true);
+    let root = app.editor.root().unwrap().to_owned();
+    for (format, name) in [
+        (ExportFormat::Markdown, "copy.md"),
+        (ExportFormat::Html, "copy.html"),
+    ] {
+        let target = root.join("out/nested").join(name);
+        let job = app.export_snapshot(
+            format,
+            source.into(),
+            Some(note.clone()),
+            "Day".into(),
+            target.clone(),
+        );
+        crate::app::export::run_export_job(job).result.unwrap();
+        let body = std::fs::read_to_string(target).unwrap();
+        assert!(
+            body.contains("../../day%20one/Other.md?q=1#time"),
+            "{name}: wrong relative path"
+        );
+        assert!(
+            body.contains("../../day%20one/Other.md#top"),
+            "{name}: wrong wiki target"
+        );
+        assert!(body.contains("[code](day.md)"));
+        assert!(body.contains("../../day%20one/Other.md#section"));
+        assert!(body.contains("https://example.com/day"));
+        assert!(body.contains("#local"));
+        assert!(!body.contains("../../#local"));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

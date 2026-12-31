@@ -258,7 +258,7 @@ impl Action {
             MarkdownOrderedList => "Toggle Ordered List",
             MarkdownBulletList => "Toggle Bulleted List",
             MarkdownTaskList => "Toggle Task List Item",
-            MarkdownToggleTask => "Toggle Task List",
+            MarkdownToggleTask => "Toggle Task State",
             MarkdownPreserveLineBreaks => "Toggle Visible Line Breaks",
             MarkdownCodeBlock => "Code Block",
             MarkdownMathBlock => "Math Block",
