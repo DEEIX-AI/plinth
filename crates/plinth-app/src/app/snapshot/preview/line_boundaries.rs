@@ -140,6 +140,27 @@ fn paragraph_hard_break_reserves_one_line() {
 }
 
 #[test]
+fn modified_enter_cannot_split_a_table_row_or_replace_its_separator() {
+    for eol in ["\n", "\r\n"] {
+        let source = format!("前文\n\n{TABLE}\n\n后文").replace('\n', eol);
+        let (mut app, dir) = sample(&source, "甲");
+        let original = app.editor.active().unwrap().selection;
+        enter(&mut app, ModifiersState::ALT);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, original);
+
+        put_caret(&mut app, "一", true);
+        let doc = app.editor.active_mut().unwrap();
+        doc.selection.anchor = original.head;
+        let across = doc.selection;
+        enter(&mut app, ModifiersState::SHIFT);
+        assert_eq!(doc_text(&app), source);
+        assert_eq!(app.editor.active().unwrap().selection, across);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn cell_hard_break_reserves_the_maximum_line_count() {
     let (mut app, dir) = sample(&format!("{TABLE}\n\n乙"), "甲");
     let start = next_y(&app);
