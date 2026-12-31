@@ -94,7 +94,7 @@ preview-code-copied = Code copied
 
 preview-table-insert-row = Insert row
 preview-table-insert-column = Insert column
-preview-table-delete-row = Delete row
+preview-table-delete-row = Delete table row
 preview-table-delete-column = Delete column
 preview-table-delete = Delete table
 preview-table-copied = Copied table
