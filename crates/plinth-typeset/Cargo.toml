@@ -9,6 +9,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+cpui-icons = { version = "0.4.3", default-features = false }
 plinth-theme.workspace = true
 plinth-emoji.workspace = true
 plinth-markdown.workspace = true

@@ -3,13 +3,14 @@
 //! 配色与主题覆盖见 `look`，共用几何图元见 `geom`，流程图与分栏方框排布见 `flow`；各图种的
 //! 专用布局和绘制见同名子模块。坐标单位均为逻辑像素。
 
+use plinth_markdown::Align;
 use plinth_markdown::mermaid::{self, Diagram};
-use plinth_markdown::{Align, Inline, Run, Style};
 use plinth_render::{Color, FontKind, Rect, Stroke};
 
 use super::memo::Piece;
 use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller, SourceBlockKind, TextDirection};
 
+mod architecture;
 mod c4;
 mod class;
 mod compound;
@@ -421,7 +422,11 @@ impl Cx<'_, '_> {
             if wrap > NARROW_WRAP
                 && matches!(
                     diagram,
-                    Diagram::Flow(_) | Diagram::Context(_) | Diagram::Class(_) | Diagram::Er(_)
+                    Diagram::Architecture(_)
+                        | Diagram::Flow(_)
+                        | Diagram::Context(_)
+                        | Diagram::Class(_)
+                        | Diagram::Er(_)
                 )
             {
                 wrap = NARROW_WRAP;
@@ -448,6 +453,7 @@ impl Cx<'_, '_> {
     ) -> ((f32, f32), f32) {
         let laid = match diagram {
             Diagram::Context(c) => self.context(c, size, wrap, look, items),
+            Diagram::Architecture(graph) => self.architecture(graph, size, wrap, look, items),
             Diagram::Flow(flow) => self.flowchart(flow, size, wrap, look, items),
             Diagram::Sequence(seq) => self.sequence(seq, size, look, items),
             Diagram::Pie(pie) => self.pie(pie, size, look, items),
@@ -475,6 +481,7 @@ impl Cx<'_, '_> {
             bounds
         };
         let front_title = match diagram {
+            Diagram::Architecture(graph) => graph.title.as_deref(),
             Diagram::Flow(f) => f.title.as_deref(),
             Diagram::Class(c) => c.title.as_deref(),
             Diagram::Er(e) => e.title.as_deref(),
@@ -524,14 +531,6 @@ impl Cx<'_, '_> {
             direction: TextDirection::Auto,
             flush_leading_code: false,
         };
-        let inline = Inline {
-            text: text.to_owned(),
-            runs: vec![Run {
-                end: text.len(),
-                style: Style::default(),
-            }],
-            ..Inline::default()
-        };
         if text.is_empty() {
             let piece = self.isolated(|_, _| Laid::default());
             return Label {
@@ -540,6 +539,7 @@ impl Cx<'_, '_> {
                 h: 0.0,
             };
         }
+        let inline = mermaid::label_inline(text);
         let (word, line) = self.measure(&inline, para);
         let w = line.min(max).max(word.min(max)).ceil();
         let piece = self.isolated(|cx, out| cx.flow_at(&inline, 0.0, 0.0, w, para, out));

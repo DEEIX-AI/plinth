@@ -1869,3 +1869,49 @@ gantt
     assert!(expected > 0. && (reopened.preview.markdown.scroll() - expected).abs() < 1.);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn architecture_preview_opens_source_without_rewriting_ports_or_math() {
+    let source = r#"```mermaid
+architecture-beta
+    group api(cloud)[应用服务]
+    service server(server)[应用] in api
+    service db(database)[数据库] in api
+    service client(internet)[浏览器]
+    client:R -[HTTPS]-> L:server{group}
+    server:R <--> L:db
+```
+
+```mermaid
+flowchart LR
+    A[输入 $$x$$] -->|变换| B[输出 $$\frac{1}{x}$$]
+    style B stroke:#2c9066,stroke-width:2px
+    linkStyle 0 stroke:#2c9066,stroke-width:3px
+```
+
+$$
+\begin{array}{c|cc}
+ & A & B \\ \hline
+ x & 1 & 2 \\
+ y & 3 & 4
+\end{array}
+$$
+"#;
+    let (mut app, dir) = live_doc("architecture-preview", source);
+    let target = find_target(&app, SourceBlockKind::Mermaid);
+    let labels = diagram_block_texts(&app, target.block).concat();
+    assert!(
+        labels.contains("HTTPS") && labels.contains("数据库"),
+        "{labels}"
+    );
+    shoot(&mut app, "architecture-preview");
+    hover_and_click_source(&mut app, &target);
+    assert!(
+        app.hits
+            .markdown_source_targets
+            .iter()
+            .any(|hit| hit.drawer_open && hit.range == target.range)
+    );
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}

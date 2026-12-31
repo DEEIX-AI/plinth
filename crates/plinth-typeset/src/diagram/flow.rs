@@ -53,7 +53,7 @@ pub(super) fn vertical_flow_candidates(flow: &Flow) -> Vec<Flow> {
 impl Cx<'_, '_> {
     /// 在 `(cx, cy)` 写连线上的文字 `label`，文字下面垫一块不透明的底色 `bg`：遮住从文字下方
     /// 穿过的连线，底色左右各比文字宽出一段，连线在文字两侧断开。
-    fn edge_label(
+    pub(super) fn edge_label(
         &mut self,
         label: &Label,
         (cx, cy): (f32, f32),
@@ -379,16 +379,35 @@ impl Cx<'_, '_> {
         look: Look,
         out: &mut Vec<Item>,
     ) {
-        if edge.line == Line::Hidden || points.len() < 2 {
+        let mut look = look;
+        if let Some(rgb) = edge.style.stroke {
+            look.line = look.stroke_color(rgb);
+        }
+        if let Some(width) = edge.style.stroke_width {
+            look.edge_width = width;
+            look.edge_thick = width;
+        }
+        Self::draw_edge(edge.line, [edge.tail, edge.head], points, s, look, out);
+    }
+
+    pub(super) fn draw_edge(
+        line: Line,
+        heads: [Head; 2],
+        points: &[(f32, f32)],
+        s: f32,
+        look: Look,
+        out: &mut Vec<Item>,
+    ) {
+        if line == Line::Hidden || points.len() < 2 {
             return;
         }
-        let width = match edge.line {
+        let width = match line {
             Line::Thick => look.edge_thick,
             _ => look.edge_width,
         };
         let mut points = points.to_vec();
         let len = s * 0.6;
-        for (head, at_end) in [(edge.head, true), (edge.tail, false)] {
+        for (head, at_end) in [(heads[1], true), (heads[0], false)] {
             if head == Head::None {
                 continue;
             }
@@ -405,7 +424,7 @@ impl Cx<'_, '_> {
                 points[0] = base;
             }
         }
-        let strokes = if edge.line == Line::Dotted {
+        let strokes = if line == Line::Dotted {
             dashed(&points, s * 0.25, s * 0.25)
         } else {
             polyline(&points)
@@ -414,6 +433,19 @@ impl Cx<'_, '_> {
             out.push(Item::path(strokes, width, look.line));
         }
     }
+}
+
+pub(super) fn group_frame(rect: Rect, look: Look, out: &mut Vec<Item>) {
+    out.push(Item::Fill {
+        rect,
+        color: look.group_fill,
+        radius: look.group_radius,
+    });
+    out.push(Item::path(
+        outline(rect, look.group_radius),
+        1.0,
+        look.group_border,
+    ));
 }
 
 /// 画分层布局中各子图的框（填色和边框），外面的先画。
@@ -443,16 +475,7 @@ fn group_frames(
     });
     for &g in &outer_first {
         let Some(rect) = boxes[g] else { continue };
-        out.push(Item::Fill {
-            rect,
-            color: look.group_fill,
-            radius: look.group_radius,
-        });
-        out.push(Item::path(
-            outline(rect, look.group_radius),
-            1.0,
-            look.group_border,
-        ));
+        group_frame(rect, look, out);
     }
     (boxes, outer_first)
 }

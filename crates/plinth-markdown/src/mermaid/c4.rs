@@ -175,6 +175,7 @@ pub(super) fn parse(lines: &[&str], mut title: Option<String>) -> Result<Context
             } else {
                 Head::None
             },
+            style: Default::default(),
             span: 1,
         });
     }

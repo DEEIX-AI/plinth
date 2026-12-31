@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::{
-    Dir, Edge, Flow, Group, Head, Line, MAX_EDGES, MAX_NODES, Node, NodeStyle, ParseError, Shape,
-    direction, label,
+    Dir, Edge, EdgeStyle, Flow, Group, Head, Line, MAX_EDGES, MAX_NODES, Node, NodeStyle,
+    ParseError, Shape, direction, label,
 };
 
 /// 解析流程图的正文；节点超过 `MAX_NODES` 或连线超过 `MAX_EDGES` 条时返回超限错误。
@@ -129,7 +129,7 @@ fn named_shape(name: &str) -> Shape {
 
 /// A semicolon only terminates a statement outside node shapes and quoted or piped labels.
 /// Restart on each line so a half-typed label cannot swallow the rest of the chart.
-fn flow_statements(line: &str) -> impl Iterator<Item = &str> {
+pub(super) fn flow_statements(line: &str) -> impl Iterator<Item = &str> {
     let mut quoted = false;
     let mut piped = false;
     let mut depth = 0usize;
@@ -167,6 +167,8 @@ pub(super) struct FlowBuilder {
     id_classes: HashMap<String, Vec<String>>,
     /// `style <id> ...` 指定的节点内联样式（优先级高于类样式）。
     inline_styles: HashMap<String, NodeStyle>,
+    default_link: EdgeStyle,
+    link_styles: HashMap<usize, EdgeStyle>,
     /// 是否已在构图期间触及规模上限（避免提前返回后被误判为空图）。
     limit_exceeded: bool,
 }
@@ -187,6 +189,8 @@ impl FlowBuilder {
             class_defs: HashMap::new(),
             id_classes: HashMap::new(),
             inline_styles: HashMap::new(),
+            default_link: EdgeStyle::default(),
+            link_styles: HashMap::new(),
             limit_exceeded: false,
         }
     }
@@ -202,6 +206,13 @@ impl FlowBuilder {
         }
         if self.flow.nodes.is_empty() {
             return Err(ParseError::InvalidSyntax);
+        }
+        // 按连线声明顺序编号。指定序号的属性始终优先于 default，允许样式先于连线出现。
+        for (index, edge) in self.flow.edges.iter_mut().enumerate() {
+            edge.style = self.default_link;
+            if let Some(&style) = self.link_styles.get(&index) {
+                edge.style.merge(style);
+            }
         }
         let default_style = self.class_defs.get("default").copied();
         for node in &mut self.flow.nodes {
@@ -329,6 +340,32 @@ impl FlowBuilder {
         i
     }
 
+    fn apply_link_style(&mut self, rest: &str) {
+        let Some((target, props)) = rest.split_once(char::is_whitespace) else {
+            return;
+        };
+        let props = props.trim_start();
+        let props = props
+            .strip_prefix("interpolate")
+            .filter(|s| s.starts_with(char::is_whitespace))
+            .and_then(|s| s.trim_start().split_once(char::is_whitespace))
+            .map_or(props, |(_, props)| props);
+        let parsed = parse_style_props(props);
+        let style = EdgeStyle {
+            stroke: parsed.stroke,
+            stroke_width: parsed.stroke_width,
+        };
+        if target.eq_ignore_ascii_case("default") {
+            self.default_link.merge(style);
+        } else {
+            for index in target.split(',').filter_map(|i| i.parse::<usize>().ok()) {
+                if index < MAX_EDGES {
+                    self.link_styles.entry(index).or_default().merge(style);
+                }
+            }
+        }
+    }
+
     fn statement(&mut self, s: &str, pending: &mut Option<Continuation>) {
         let previous = pending.take();
         if s.is_empty()
@@ -383,7 +420,11 @@ impl FlowBuilder {
                 self.apply_style(s[word.len()..].trim());
                 return;
             }
-            "linkStyle" | "click" | "accTitle" | "accDescr" => {
+            "linkStyle" => {
+                self.apply_link_style(s[word.len()..].trim_start());
+                return;
+            }
+            "click" | "accTitle" | "accDescr" => {
                 return;
             }
             _ => {}
@@ -501,7 +542,7 @@ impl FlowBuilder {
     }
 }
 
-/// 解析 `classDef` / `style` 属性串中的安全颜色子集（仅 `fill`、`stroke`、`color`）。
+/// 只接受颜色和有界线宽，忽略其余 CSS。
 fn parse_style_props(props: &str) -> NodeStyle {
     let mut style = NodeStyle::default();
     let mut cur = String::new();
@@ -512,7 +553,20 @@ fn parse_style_props(props: &str) -> NodeStyle {
             return;
         };
         let key = key.trim().to_ascii_lowercase();
-        let Some(rgb) = parse_color(value.trim()) else {
+        let value = value.trim();
+        if key == "stroke-width" {
+            let number = value
+                .strip_suffix("px")
+                .or_else(|| value.strip_suffix("PX"))
+                .unwrap_or(value);
+            if let Ok(width) = number.trim().parse::<f32>()
+                && (0.0..=20.0).contains(&width)
+            {
+                style.stroke_width = Some(width);
+            }
+            return;
+        }
+        let Some(rgb) = parse_color(value) else {
             return;
         };
         match key.as_str() {
@@ -672,18 +726,14 @@ fn shape(s: &str) -> Option<(Shape, &str, &str)> {
         let Some(after) = s.strip_prefix(open) else {
             continue;
         };
-        // 文字里有引号时，引号里的括号不算。
-        let text_end = if after.trim_start().starts_with('"') {
-            let start = after.find('"')? + 1;
-            start + after[start..].find('"')? + 1
-        } else {
-            0
-        };
-        let Some(i) = after[text_end..].find(close).map(|i| i + text_end) else {
+        let Some(i) = super::label_end(after, close) else {
             continue;
         };
         // `[/文字/]` 和 `[/文字\]` 开头一样：找到的收尾里面不能再有另一种收尾。
-        if (open == "[/" || open == "[\\") && after[..i].contains(['/', '\\']) && text_end == 0 {
+        if (open == "[/" || open == "[\\")
+            && after[..i].contains(['/', '\\'])
+            && !after.trim_start().starts_with('"')
+        {
             let other = if close.starts_with('/') { "\\]" } else { "/]" };
             if after.find(other).is_some_and(|j| j < i) {
                 continue;
@@ -715,12 +765,7 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
             break;
         }
     }
-    let body_len = rest
-        .find(|c: char| !matches!(c, '-' | '=' | '.' | '~'))
-        .unwrap_or(rest.len());
-    if body_len < 2 && !rest.starts_with("-.") {
-        return None;
-    }
+    let body_len = super::edge_body_len(rest)?;
     let mut body = rest[..body_len].to_owned();
     rest = &rest[body_len..];
     let mut head = arrow_head(&mut rest);
@@ -738,7 +783,7 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
     // `-->|文字|`。
     let trimmed = rest.trim_start();
     if let Some(after) = trimmed.strip_prefix('|')
-        && let Some(end) = after.find('|')
+        && let Some(end) = super::label_end(after, "|")
     {
         text = label(&after[..end]);
         rest = &after[end + 1..];
@@ -761,6 +806,7 @@ fn edge(s: &str) -> Option<(Edge, &str)> {
             line,
             head,
             tail,
+            style: EdgeStyle::default(),
             span: dashes.saturating_sub(2).clamp(1, 16),
         },
         rest,

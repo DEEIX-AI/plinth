@@ -53,9 +53,68 @@ struct BuildKey {
     checked: bool,
 }
 
+/// 普通输入先核对原位置的排版键。块移动或需要随机查找时才创建索引。
+/// 分帧时和已完成的前缀一起保留，避免每帧重建。
+enum BlockReuse {
+    Ordered(Vec<(u64, Arc<LaidBlock>)>),
+    Indexed(HashMap<u64, Arc<LaidBlock>>),
+}
+
+impl BlockReuse {
+    fn index(&mut self) -> &mut HashMap<u64, Arc<LaidBlock>> {
+        if let Self::Ordered(blocks) = self {
+            *self = Self::Indexed(std::mem::take(blocks).into_iter().collect());
+        }
+        let Self::Indexed(index) = self else {
+            unreachable!()
+        };
+        index
+    }
+
+    // 首次排版时为重复段落保留少量结果。编辑已有文档时保留按位置查找的路径。
+    fn remember_shed(&mut self, hash: u64, laid: &Arc<LaidBlock>) {
+        if matches!(self, Self::Ordered(blocks) if !blocks.is_empty()) {
+            return;
+        }
+        let index = self.index();
+        if index.len() < SHED_BLOCKS {
+            index.entry(hash).or_insert_with(|| Arc::clone(laid));
+        }
+    }
+
+    fn lookup(
+        &mut self,
+        i: usize,
+        count: usize,
+        hash: u64,
+        editing: bool,
+        wanted: impl Fn(&LaidBlock) -> bool,
+    ) -> Option<Arc<LaidBlock>> {
+        if let Self::Ordered(blocks) = self {
+            let at = |j: usize| {
+                blocks
+                    .get(j)
+                    .filter(|(key, laid)| *key == hash && wanted(laid))
+                    .map(|(_, laid)| Arc::clone(laid))
+            };
+            // 一次拆段或合段后，后缀从文末对齐。
+            if blocks.len() != count
+                && let Some(hit) = blocks.len().checked_sub(count - i).and_then(at)
+            {
+                return Some(hit);
+            }
+            let hit = at(i);
+            if hit.is_some() || editing || blocks.is_empty() {
+                return hit;
+            }
+        }
+        self.index().get(&hash).filter(|laid| wanted(laid)).cloned()
+    }
+}
+
 struct Prefix {
     stamp: Option<BuildKey>,
-    reuse: HashMap<u64, Arc<LaidBlock>>,
+    reuse: BlockReuse,
     blocks: Vec<(u64, Arc<LaidBlock>)>,
     tops: Vec<f32>,
     starts: Vec<usize>,
@@ -325,19 +384,6 @@ impl Laid {
             .and_then(|b| b.building.take())
             .map(|b| *b.0);
         let blank = &parsed.blank_rows;
-        // 段落换行后位置不变，拆开或合上一个标题时编辑处两侧通常还和原来的首尾对齐。
-        // 分帧和延迟重排仍按键查表，继续使用原来的过期块规则。
-        let mut reuse = reuse;
-        let mut aligned = if budget.is_none()
-            && later.is_none()
-            && count > SHED_BLOCKS
-            && count.abs_diff(reuse.len()) <= 1
-            && live.is_some()
-        {
-            std::mem::take(&mut reuse)
-        } else {
-            Vec::new()
-        };
         let Prefix {
             stamp,
             mut reuse,
@@ -366,12 +412,11 @@ impl Laid {
                     shift_ranges_for_live(&mut ranges, parsed.len, rope, live);
                 }
                 let ordered_ranges = Self::ordered_prefix(&ranges);
-                // 编辑后重新定位各块，仅沿用同一排版条件下内容哈希仍匹配的结果。
-                let mut reuse: HashMap<_, _> = reuse.into_iter().collect();
+                let mut reuse = BlockReuse::Ordered(reuse);
                 if let Some(prefix) = other
                     && prefix.stamp.as_ref().is_some_and(|s| s.key == key)
                 {
-                    reuse.extend(prefix.blocks);
+                    reuse.index().extend(prefix.blocks);
                 }
                 Prefix {
                     stamp,
@@ -571,7 +616,7 @@ impl Laid {
                 let (old, block) = later.old.get(i)?;
                 let keep = *old == hash
                     && !later.window.contains(&i)
-                    && !reuse.contains_key(&hash)
+                    && !reuse.index().contains_key(&hash)
                     && deadline.is_some_and(|end| web_time::Instant::now() >= end);
                 keep.then(|| Arc::clone(block))
             });
@@ -622,33 +667,10 @@ impl Laid {
                     .is_some_and(|near| !near.holds(i, top, laid.height))
             };
             let wanted = |laid: &LaidBlock| !laid.is_shed() || far(laid);
-            let mut reused = None;
-            if !aligned.is_empty() {
-                // 位置只是查找提示。完整的排版键仍须相同，可见区不能复用已卸载的副本。
-                let at = |j: usize| {
-                    aligned
-                        .get(j)
-                        .filter(|(key, laid)| *key == hash && wanted(laid))
-                        .map(|(_, laid)| Arc::clone(laid))
-                };
-                reused = if aligned.len() == count {
-                    at(i)
-                } else {
-                    aligned
-                        .len()
-                        .checked_sub(count - i)
-                        .and_then(at)
-                        .or_else(|| at(i))
-                };
-                // 改动超出光标所在段和相邻段，退回按键查找，避免搬移大段时逐块重排。
-                if reused.is_none()
-                    && !(live.is_some_and(|l| l.block.abs_diff(i) <= 1)
-                        && matches!(block, Block::Paragraph(_) | Block::Heading(..)))
-                {
-                    reuse = std::mem::take(&mut aligned).into_iter().collect();
-                }
-            }
-            let reused = reused.or_else(|| reuse.get(&hash).filter(|laid| wanted(laid)).cloned());
+            // 光标附近的正文和标题通常需要重排，不能仅因这里未命中就给整篇文档建索引。
+            let editing = live.is_some_and(|l| l.block.abs_diff(i) <= 1)
+                && matches!(block, Block::Paragraph(_) | Block::Heading(..));
+            let reused = reuse.lookup(i, count, hash, editing, wanted);
             let kept = kept.filter(|laid| wanted(laid));
             let laid = reused.or(kept).unwrap_or_else(|| {
                 if let Some(duration) = duration {
@@ -671,8 +693,8 @@ impl Laid {
                 {
                     // 重复段落仍能命中缓存。限制首排时额外持有的索引数量。
                     let laid = Arc::new(laid);
-                    if later.is_none() && reuse.len() < SHED_BLOCKS {
-                        reuse.insert(hash, Arc::clone(&laid));
+                    if later.is_none() {
+                        reuse.remember_shed(hash, &laid);
                     }
                     return laid;
                 }
@@ -819,4 +841,42 @@ impl Laid {
         };
         (Some(laid), wanted)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn block_reuse_indexes_only_after_unexpected_displacement() {
+    let blocks: Vec<_> = (0..5)
+        .map(|i| (i, Arc::new(LaidBlock::default())))
+        .collect();
+    let mut reuse = BlockReuse::Ordered(blocks.clone());
+    let wanted = |_: &LaidBlock| true;
+    reuse.remember_shed(99, &blocks[0].1);
+    let first = reuse.lookup(0, 5, 0, false, wanted).unwrap();
+    assert!(Arc::ptr_eq(&first, &blocks[0].1));
+    assert!(reuse.lookup(1, 5, 99, true, wanted).is_none());
+    assert!(reuse.lookup(3, 5, 3, true, |_| false).is_none());
+    let last = reuse.lookup(5, 6, 4, false, wanted).unwrap();
+    assert!(Arc::ptr_eq(&last, &blocks[4].1));
+    assert!(matches!(reuse, BlockReuse::Ordered(_)));
+    let moved = reuse.lookup(0, 5, 4, false, wanted).unwrap();
+    assert!(Arc::ptr_eq(&moved, &blocks[4].1));
+    assert!(matches!(reuse, BlockReuse::Indexed(_)));
+    assert!(reuse.lookup(1, 5, 4, false, |_| false).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn first_layout_bounds_the_cache_for_repeated_offscreen_paragraphs() {
+    let mut reuse = BlockReuse::Ordered(Vec::new());
+    let block = Arc::new(LaidBlock::default().shed());
+    for key in 0..=SHED_BLOCKS {
+        reuse.remember_shed(key as u64, &block);
+    }
+    assert_eq!(reuse.index().len(), SHED_BLOCKS);
+    assert!(reuse.lookup(0, 1, 0, false, |b| !b.is_shed()).is_none());
+    assert!(Arc::ptr_eq(
+        &block,
+        &reuse.lookup(0, 1, 0, false, |_| true).unwrap()
+    ));
 }

@@ -146,6 +146,7 @@ pub(super) fn parse(lines: &[&str]) -> Result<Flow, ParseError> {
                 line: Line::Solid,
                 head: Head::Arrow,
                 tail: Head::None,
+                style: Default::default(),
                 span: 1,
             });
             continue;

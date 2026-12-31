@@ -97,6 +97,16 @@ impl Laid {
 }
 
 impl MathBox {
+    /// 横线沿中心线描边，避免不足一个物理像素时矩形的上下边取整到同一位置。
+    fn bar(&mut self, x: f32, y: f32, w: f32, t: f32, color: Color) {
+        if w > 0.0 {
+            // 圆头各占半个线宽。
+            let inset = t.min(w) / 2.0;
+            let line = Stroke::Line(x + inset, y, x + w - inset, y);
+            self.items.push(Item::path(vec![line], t, color));
+        }
+    }
+
     /// 把 `other` 放到 `(x, y)`（它的基线左端），并撑大自己。
     fn put(&mut self, other: MathBox, x: f32, y: f32) {
         self.asc = self.asc.max(other.asc - y);
@@ -449,14 +459,9 @@ impl Math<'_, '_> {
         out.put(d, (w - dw) / 2.0, v);
         out.w = w;
         if bar {
-            out.items.push(Item::Fill {
-                rect: Rect::new(pad / 2.0, -axis - t / 2.0, w - pad, t),
-                color: env.color,
-                radius: 0.0,
-            });
+            out.bar(pad / 2.0, -axis, w - pad, t, env.color);
             out.asc = out.asc.max(axis + t);
-        }
-        if !bar {
+        } else {
             // `\binom`：两边加圆括号。
             let target = self.fence_height(&out, level);
             let env = Env { level, ..env };
@@ -733,7 +738,7 @@ impl Math<'_, '_> {
         if !big {
             return Laid::new(self.glyphs(text, Font::Roman, env), Class::Op);
         }
-        let integral = matches!(text, "∫" | "∬" | "∭" | "∮" | "∯");
+        let integral = matches!(text, "∫" | "∬" | "∭" | "⨌" | "∮" | "∯" | "∰");
         let factor = match (env.level == Level::Display, integral) {
             (true, true) => 2.0,
             (true, false) => 1.45,
@@ -790,20 +795,12 @@ impl Math<'_, '_> {
             Accent::Bar => {
                 let w = if single { s * 0.45 } else { bw };
                 let x = if single { cx - w / 2.0 } else { 0.0 };
-                out.items.push(Item::Fill {
-                    rect: Rect::new(x, top - t, w, t),
-                    color,
-                    radius: 0.0,
-                });
+                out.bar(x, top - t / 2.0, w, t, color);
                 out.asc = out.asc.max(-top + t);
             }
             Accent::Underline => {
                 let y = desc + s * 0.1;
-                out.items.push(Item::Fill {
-                    rect: Rect::new(0.0, y, bw, t),
-                    color,
-                    radius: 0.0,
-                });
+                out.bar(0.0, y + t / 2.0, bw, t, color);
                 out.desc = out.desc.max(y + t);
             }
             Accent::Hat | Accent::Check => {
@@ -1037,7 +1034,48 @@ impl Math<'_, '_> {
                     .unwrap_or('c')
             }
         };
+        let t = self.rule(level);
+        let double_gap = (t * 2.0).max(s * 0.14);
+        let rule_span = |n: u8| {
+            if n == 0 {
+                0.0
+            } else {
+                n as f32 * t + (n - 1) as f32 * double_gap
+            }
+        };
+        let col_rule = |j: usize| grid.col_rules.get(j).copied().unwrap_or(0);
+        let row_rule = |i: usize| grid.row_rules.get(i).copied().unwrap_or(0);
+        let edge_pad = s * 0.35;
+        let left_pad = if col_rule(0) > 0 {
+            rule_span(col_rule(0)) + edge_pad
+        } else {
+            0.0
+        };
+        let right_pad = if col_rule(cols) > 0 {
+            edge_pad + rule_span(col_rule(cols))
+        } else {
+            0.0
+        };
+        let col_gap = |j: usize| {
+            let base = gap(j);
+            let n = col_rule(j);
+            if j > 0 && n > 0 {
+                base.max(rule_span(n) + s * 0.6)
+            } else {
+                base
+            }
+        };
+        let mut col_x = Vec::with_capacity(cols);
+        let mut cx = left_pad;
+        for (j, &width) in widths.iter().enumerate() {
+            cx += col_gap(j);
+            col_x.push(cx);
+            cx += width;
+        }
+        let body_w = cx + right_pad;
+
         let row_gap = if grid.display { s * 0.25 } else { s * 0.15 };
+        let hrule_pad = s * 0.2;
         let heights: Vec<(f32, f32)> = cells
             .iter()
             .map(|row| {
@@ -1046,28 +1084,91 @@ impl Math<'_, '_> {
                 })
             })
             .collect();
+        let row_count = heights.len();
+        let boundary_space = |i: usize| {
+            let n = row_rule(i);
+            if i == 0 || i == row_count {
+                if n > 0 { rule_span(n) + hrule_pad } else { 0.0 }
+            } else if n > 0 {
+                row_gap.max(rule_span(n) + hrule_pad * 2.0)
+            } else {
+                row_gap
+            }
+        };
         let total: f32 = heights.iter().map(|(a, d)| a + d).sum::<f32>()
-            + row_gap * heights.len().saturating_sub(1) as f32;
+            + (0..=row_count).map(boundary_space).sum::<f32>();
         let axis = self.axis(level);
+        let top = -axis - total / 2.0;
         let mut body = MathBox::default();
-        let mut y = -axis - total / 2.0;
-        for (row, &(a, d)) in cells.into_iter().zip(&heights) {
+        let mut y = top + boundary_space(0);
+        let mut row_gaps = Vec::with_capacity(row_count.saturating_sub(1));
+        for (i, (row, &(a, d))) in cells.into_iter().zip(&heights).enumerate() {
             let baseline = y + a;
-            let mut x = 0.0;
             for (j, cell) in row.into_iter().enumerate() {
-                x += gap(j);
                 let room = widths[j] - cell.w;
                 let dx = match align(j) {
                     'l' => 0.0,
                     'r' => room,
                     _ => room / 2.0,
                 };
-                body.put(cell, x + dx, baseline);
-                x += widths[j];
+                body.put(cell, col_x[j] + dx, baseline);
             }
-            y = baseline + d + row_gap;
+            let row_bottom = baseline + d;
+            let next_space = boundary_space(i + 1);
+            if i + 1 < row_count {
+                row_gaps.push((row_bottom, next_space));
+            }
+            y = row_bottom + next_space;
         }
-        body.w = (0..cols).map(|j| gap(j) + widths[j]).sum();
+        // 画水平分隔线（`\hline`）。
+        for i in 0..=row_count {
+            let n = row_rule(i);
+            if n == 0 {
+                continue;
+            }
+            let span = rule_span(n);
+            let ry = if i == 0 {
+                top
+            } else if i == row_count {
+                top + total - span
+            } else {
+                let (row_bottom, space) = row_gaps[i - 1];
+                row_bottom + (space - span) / 2.0
+            };
+            for k in 0..n {
+                body.bar(
+                    0.0,
+                    ry + k as f32 * (t + double_gap) + t / 2.0,
+                    body_w,
+                    t,
+                    env.color,
+                );
+            }
+        }
+        // 画列竖线（`{c|cc}` 等）。
+        for j in 0..=cols {
+            let n = col_rule(j);
+            if n == 0 {
+                continue;
+            }
+            let span = rule_span(n);
+            let rx = if j == 0 {
+                0.0
+            } else if j == cols {
+                body_w - span
+            } else {
+                let prev_right = col_x[j - 1] + widths[j - 1];
+                let space = col_x[j] - prev_right;
+                prev_right + (space - span) / 2.0
+            };
+            for k in 0..n {
+                let x = rx + k as f32 * (t + double_gap) + t / 2.0;
+                let inset = t.min(total) / 2.0;
+                let line = Stroke::Line(x, top + inset, x, top + total - inset);
+                body.items.push(Item::path(vec![line], t, env.color));
+            }
+        }
+        body.w = body_w;
         body.asc = body.asc.max(axis + total / 2.0);
         body.desc = body.desc.max(total / 2.0 - axis);
         if grid.left.is_empty() && grid.right.is_empty() {

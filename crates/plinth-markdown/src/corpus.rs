@@ -179,6 +179,9 @@ fn real_sample_epidemic_modeling_covers_all_supported_syntax() {
                     }
                     if lang == "mermaid" {
                         match mermaid::parse(text) {
+                            Some(mermaid::Diagram::Architecture(_)) => {
+                                cov.mermaid_kinds.insert("architecture");
+                            }
                             Some(mermaid::Diagram::Flow(_)) => {
                                 cov.mermaid_kinds.insert("flow");
                             }

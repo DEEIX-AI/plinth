@@ -483,12 +483,7 @@ fn front_matter_title_and_unsupported_kinds() {
     };
     assert_eq!(p.title.as_deref(), Some("全局标题"));
 
-    for kind in [
-        "journey",
-        "requirementDiagram",
-        "block-beta",
-        "architecture-beta",
-    ] {
+    for kind in ["journey", "requirementDiagram", "block-beta"] {
         assert_eq!(
             parse(&format!("{kind}\n  title x\n")),
             Some(Diagram::Unsupported(kind.to_owned()))
@@ -966,4 +961,104 @@ fn mermaid_flow_continues_plain_arrows_across_lines() {
         assert_eq!(f.edges.len(), 1);
         assert_eq!(f.nodes[f.edges[0].from].id, "B");
     }
+}
+
+#[test]
+fn architecture_resolves_services_ports_alignment_and_nested_groups() {
+    let body = r#"
+group team(cloud)[团队]
+group store(database)[存储] in team
+service db("SQL")[库] in store; service cache(disk)["缓存]; 备用"] in store
+junction out
+align column db cache
+db{group}:R <-[TCP: 443]-> L:out
+cache:B -- T:db
+"#;
+    for name in ["architecture-beta", "architecture"] {
+        let Some(Diagram::Architecture(g)) = parse(&format!("{name}{body}")) else {
+            panic!("{name}")
+        };
+        assert_eq!(g.nodes[2].parent, Some(1));
+        assert_eq!(g.nodes[3].label, "缓存]; 备用");
+        assert_eq!(g.align[0].nodes, [2, 3]);
+        assert!(!g.align[0].row);
+        let e = &g.edges[0];
+        assert_eq!(e.label, "TCP: 443");
+        assert_eq!((e.from.side, e.to.side), (Dir::Right, Dir::Left));
+        assert!(e.from.group && e.from.arrow && e.to.arrow);
+    }
+}
+
+#[test]
+fn architecture_rejects_invalid_references_and_bounds_work() {
+    for body in [
+        "service a in unknown",
+        "service a\nservice a",
+        "junction a\na:L -- L:a",
+        "service a\na:T -- B:b",
+        "group g\nservice a in g\nservice b in g\na{group}:L -- R:b",
+        "service a\nalign row a a",
+        "service a[\"unclosed]",
+    ] {
+        assert_eq!(
+            parse_detailed(&format!("architecture-beta\n{body}")),
+            Err(ParseError::InvalidSyntax),
+            "{body}"
+        );
+    }
+    let mut src = String::from("architecture\ngroup g0\n");
+    for i in 1..=32 {
+        src.push_str(&format!("group g{i} in g{}\n", i - 1));
+    }
+    assert_eq!(parse_detailed(&src), Err(ParseError::LimitExceeded));
+    let edges = "a:R -- L:b\n".repeat(MAX_EDGES + 1);
+    assert_eq!(
+        parse_detailed(&format!("architecture\nservice a\nservice b\n{edges}")),
+        Err(ParseError::LimitExceeded)
+    );
+}
+
+#[test]
+fn link_styles_merge_by_edge_index_and_reject_unsafe_properties() {
+    let f = flow(
+        "graph LR\nlinkStyle 0,2 stroke:#f00\nA --> B & C --> D\nlinkStyle default stroke:#abc,stroke-width:2px\nlinkStyle 2 stroke-width:4\nlinkStyle 0 stroke:url(bad),stroke-width:NaN\nlinkStyle 1 stroke-width:21px\nstyle A stroke-width:3px",
+    );
+    assert_eq!(f.nodes[0].style.stroke_width, Some(3.0));
+    assert_eq!(
+        f.edges[0].style,
+        EdgeStyle {
+            stroke: Some([255, 0, 0]),
+            stroke_width: Some(2.0)
+        }
+    );
+    assert_eq!(
+        f.edges[1].style,
+        EdgeStyle {
+            stroke: Some([170, 187, 204]),
+            stroke_width: Some(2.0)
+        }
+    );
+    assert_eq!(
+        f.edges[2].style,
+        EdgeStyle {
+            stroke: Some([255, 0, 0]),
+            stroke_width: Some(4.0)
+        }
+    );
+}
+
+#[test]
+fn math_in_labels_keeps_tex_and_does_not_swallow_the_next_node() {
+    let f = flow(
+        r"graph LR
+A[根 $$\sqrt[3]{x}$$] -->|$$|x| \neq 0$$| B[结果]
+B --> C[未完 $$x] --> D[$$y$$]",
+    );
+    assert_eq!(f.nodes.len(), 4);
+    assert_eq!(f.edges[0].label, r"$$|x| \neq 0$$");
+    assert_eq!(label_inline(&f.nodes[0].label).text, r"根 \sqrt[3]{x}");
+    assert_eq!(label_inline(&f.nodes[2].label).text, "未完 $$x");
+    let inline = label_inline(&f.nodes[3].label);
+    assert_eq!(inline.text, "y");
+    assert!(inline.runs[0].style.has(crate::Style::MATH));
 }

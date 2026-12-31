@@ -184,10 +184,41 @@ fn write_node(out: &mut String, node: &Node, display: bool) -> fmt::Result {
                 token(out, "mo", &grid.left)?;
             }
             out.push_str("<mtable>");
-            for row in &grid.rows {
+            for (i, row) in grid.rows.iter().enumerate() {
                 out.push_str("<mtr>");
-                for cell in row {
-                    out.push_str("<mtd>");
+                for (j, cell) in row.iter().enumerate() {
+                    // Assign each shared rule to one cell. Only fixed CSS values enter MathML.
+                    out.push_str("<mtd");
+                    let mut styled = false;
+                    for (side, rules) in [
+                        ("top", grid.row_rules.get(i)),
+                        ("left", grid.col_rules.get(j)),
+                        (
+                            "bottom",
+                            grid.row_rules
+                                .get(i + 1)
+                                .filter(|_| i + 1 == grid.rows.len()),
+                        ),
+                        (
+                            "right",
+                            grid.col_rules.get(j + 1).filter(|_| j + 1 == row.len()),
+                        ),
+                    ] {
+                        let border = match rules.copied().unwrap_or_default() {
+                            0 => continue,
+                            1 => "1px solid",
+                            _ => "3px double",
+                        };
+                        if !styled {
+                            out.push_str(" style=\"");
+                            styled = true;
+                        }
+                        write!(out, "border-{side}:{border};")?;
+                    }
+                    if styled {
+                        out.push('"');
+                    }
+                    out.push('>');
                     write_node(out, cell, grid.display)?;
                     out.push_str("</mtd>");
                 }
