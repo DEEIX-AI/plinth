@@ -22,6 +22,53 @@ pub(super) fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
 }
 
 #[test]
+fn shed_prose_matches_full_layout_after_wrapping() {
+    draw_typeset(&(), 0.5, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.first_line_indent = 2.;
+        for source in [
+            "一二三四五六七八九十，汉字与office组合123".repeat(13),
+            "（正文）「问答」！？段末标点。".repeat(12),
+            "office AV To   横排 test".repeat(9),
+            "正文排版，office 123（中英文）   混排。".repeat(15),
+            "中文，混排（test） 123 👩‍💻。".repeat(12),
+            "abc   xyz\tמילים 123 café".repeat(5),
+        ] {
+            let parsed = plinth_markdown::parse(&source);
+            let [Block::Paragraph(inline)] = parsed.blocks.as_slice() else {
+                panic!("expected prose")
+            };
+            for (width, spacing) in [(58., 0.), (250., 0.5), (1000., 0.)] {
+                cx.letter_spacing = spacing;
+                let shed = cx.layout_shed_paragraph(inline, width, env).unwrap();
+                let full = cx.layout_block_with_options(
+                    &parsed.blocks[0],
+                    width,
+                    env,
+                    None,
+                    BlockLayoutOptions::default(),
+                );
+                assert!(shed.is_shed());
+                assert_eq!(shed.height, full.height);
+                assert_eq!(shed.chars, full.chars);
+                assert_eq!(shed.text(), full.text());
+            }
+        }
+        for source in [
+            "a **bold** word",
+            "see [link](page.md)",
+            "![image](a.png)",
+            "first  \nnext",
+        ] {
+            let parsed = plinth_markdown::parse(source);
+            let [Block::Paragraph(inline)] = parsed.blocks.as_slice() else {
+                panic!("expected paragraph")
+            };
+            assert!(cx.layout_shed_paragraph(inline, 80., env).is_none());
+        }
+    });
+}
+
+#[test]
 fn mixed_direction_spans_keep_logical_text_and_use_visual_coordinates() {
     let text = "עברית 09:30 (AB-204) פתוח";
     let out = lay(text, 500.0);

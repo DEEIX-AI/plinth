@@ -108,34 +108,48 @@ fn coverage_neon(
 
     // SAFETY: 本函数仅在目标支持 NEON 时编译。按内存中的通道顺序广播字色。
     let ink = color.to_ne_bytes().map(|c| unsafe { vdup_n_u8(c) });
+    let blend8 = |out: &[u32; 8], coverage: &[u8; 8]| {
+        // SAFETY: 两个定长块分别提供 8 个 u32 和 8 个 u8 的只读访问。
+        unsafe {
+            let a = vld1_u8(coverage.as_ptr());
+            let inv = vmvn_u8(a);
+            let bg = vld4_u8(out.as_ptr().cast());
+            let blend = |d, s| {
+                let x = vmlal_u8(vmull_u8(d, inv), s, a);
+                // x <= 255²。两次舍入等价于 div255 的 (x + 128 + ((x + 128) >> 8)) >> 8。
+                vraddhn_u16(x, vrshrq_n_u16::<8>(x))
+            };
+            uint8x8x4_t(
+                blend(bg.0, ink[0]),
+                blend(bg.1, ink[1]),
+                blend(bg.2, ink[2]),
+                blend(bg.3, ink[3]),
+            )
+        }
+    };
+    let store = |out: &mut [u32; 8], result| {
+        // SAFETY: 只写入当前块的 32 字节，不要求向量对齐。
+        unsafe { vst4_u8(out.as_mut_ptr().cast(), result) };
+    };
     for y in 0..rows {
         let dst_row = &mut dst[y * dst_stride..][..cols];
         let mask_row = &mask[y * mask_stride..][..cols];
-        let (pixels, tail) = dst_row.as_chunks_mut::<8>();
-        let (weights, rest) = mask_row.as_chunks::<8>();
+        // 行尾不足 8 个像素时向前借位。必须先用原底色算好末块，再覆盖重叠位置，
+        // 否则相交像素会混合两次。所有读取、写入仍限于裁剪后的可见行。
+        let end = (!cols.is_multiple_of(8)).then(|| {
+            blend8(
+                dst_row.last_chunk().unwrap(),
+                mask_row.last_chunk().unwrap(),
+            )
+        });
+        let (pixels, _) = dst_row.as_chunks_mut::<8>();
+        let (weights, _) = mask_row.as_chunks::<8>();
         for (out, coverage) in pixels.iter_mut().zip(weights) {
-            // SAFETY: 两个定长块分别提供 8 个 u32 的独占读写和 8 个 u8 的只读访问。
-            // vld4/vst4 只访问当前块的 32 字节，不跨越裁剪边界，也不要求向量对齐。
-            unsafe {
-                let a = vld1_u8(coverage.as_ptr());
-                let inv = vmvn_u8(a);
-                let bg = vld4_u8(out.as_ptr().cast());
-                let blend = |d, s| {
-                    let x = vmlal_u8(vmull_u8(d, inv), s, a);
-                    // x <= 255²。两次舍入等价于 div255 的 (x + 128 + ((x + 128) >> 8)) >> 8。
-                    vraddhn_u16(x, vrshrq_n_u16::<8>(x))
-                };
-                let result = uint8x8x4_t(
-                    blend(bg.0, ink[0]),
-                    blend(bg.1, ink[1]),
-                    blend(bg.2, ink[2]),
-                    blend(bg.3, ink[3]),
-                );
-                vst4_u8(out.as_mut_ptr().cast(), result);
-            }
+            let result = blend8(out, coverage);
+            store(out, result);
         }
-        for (pixel, &a) in tail.iter_mut().zip(rest) {
-            *pixel = mix(*pixel, color, u32::from(a));
+        if let Some(result) = end {
+            store(dst_row.last_chunk_mut().unwrap(), result);
         }
     }
 }

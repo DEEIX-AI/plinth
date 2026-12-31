@@ -655,6 +655,23 @@ impl Laid {
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
                     cx.memo.keep_only(std::iter::empty());
                 }
+                // 块上缘已在保留区下方，且光标和选择都不在此块，才可省去绘制项。
+                if raw.is_none()
+                    && drawer_i.is_none()
+                    && slots.is_empty()
+                    && let Block::Paragraph(inline) = block
+                    && near
+                        .as_ref()
+                        .is_some_and(|n| top >= n.rows.1 && !n.holds(i, top, 0.))
+                    && let Some(laid) = cx.layout_shed_paragraph(inline, key.width, env)
+                {
+                    // 重复段落仍能命中缓存。限制首排时额外持有的索引数量。
+                    let laid = Arc::new(laid);
+                    if later.is_none() && reuse.len() < SHED_BLOCKS {
+                        reuse.insert(hash, Arc::clone(&laid));
+                    }
+                    return laid;
+                }
                 cx.table_widths = custom_widths;
                 cx.drawer = drawer_i.clone();
                 let laid = Arc::new(cx.layout_block_with_gaps(

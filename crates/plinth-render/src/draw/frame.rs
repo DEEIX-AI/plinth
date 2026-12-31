@@ -107,6 +107,10 @@ impl<'a> Frame<'a> {
         crate::parallel::bands(lines, stride, threads, work, |first, band| {
             let mut band = Canvas::band(band, bounds.y0 as usize + first, shape);
             for op in ops {
+                // 各行带共用同一份字形列表，只混合与当前行带相交的字形。
+                if op.area.y1 <= band.region.y0 || op.area.y0 >= band.region.y1 {
+                    continue;
+                }
                 band.glyph(op.format, op.area, &op.data, op.color, op.clip);
             }
         });
@@ -1512,6 +1516,7 @@ impl<'a> Frame<'a> {
         let size_q = (size_px * 4.0) as u32;
         let baseline_px = (baseline * s).round() as i32;
         let has_dim = !dimmed.is_empty();
+        let base_argb = base_color.argb();
         for g in shaped.glyphs.iter() {
             if g.flags & SHAPED_SKIP_DRAW != 0 {
                 continue;
@@ -1582,8 +1587,10 @@ impl<'a> Frame<'a> {
             let (data, format) = (Arc::clone(&glyph.data), glyph.format);
             let packed = if format == GlyphFormat::Color {
                 (draw_color.a.clamp(0.0, 1.0) * 255.0) as u32
-            } else {
+            } else if has_dim {
                 draw_color.argb()
+            } else {
+                base_argb
             };
             self.push_glyph(area, clip_px, data, format, packed);
         }

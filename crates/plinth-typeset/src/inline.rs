@@ -176,6 +176,13 @@ fn atom_source_end(atom: &Atom) -> Option<u32> {
     Some(start.saturating_add(len))
 }
 
+type InlineAtoms = (
+    Vec<Atom>,
+    Vec<RunStyle>,
+    Option<Directions>,
+    Option<ShapedPool>,
+);
+
 /// 普通排版和编辑前的断点快照共用同一套测量、缩进和折行规则。
 struct Wrapped {
     atoms: Vec<Atom>,
@@ -188,12 +195,140 @@ struct Wrapped {
 }
 
 impl Cx<'_, '_> {
+    /// 视口外的普通段落只保留折行后的高度与可选文字。使用与可见段落相同的
+    /// 字形、断行和逐行累加顺序，避免滚入视口时改变后续段落的坐标。
+    pub fn layout_shed_paragraph(
+        &mut self,
+        inline: &Inline,
+        width: f32,
+        env: crate::Env,
+    ) -> Option<crate::LaidBlock> {
+        if !inline.ids.is_empty()
+            || !inline.images.is_empty()
+            || inline.runs.iter().any(|r| r.style != Style::default())
+            || inline.text.contains(['\n', IMAGE_MARK])
+        {
+            return None;
+        }
+        let para = self.paragraph_para(inline, env, false);
+        let simple = self.shed_atoms(inline, para);
+        let verbatim = simple.is_some() && !inline.text.contains(' ');
+        let atoms = simple.unwrap_or_else(|| self.atoms(inline, para, width));
+        let wrapped = self.wrap_atoms(inline, width, para, &[], atoms);
+        self.fonts.prepare_font(para.font);
+        let m = self.fonts.metrics(para.font, para.size);
+        let line_height = TextLine::new(m.ascent, m.descent, para.size * para.line).height();
+        let mut text = String::with_capacity(inline.text.len() + 1);
+        let mut chars = 0;
+        // 保持和可见行相同的浮点累加顺序。
+        let height = wrapped.lines.iter().fold(0., |h, _| h + line_height);
+        // 简单段落已排除制表符。若也没有可能在软折行处略去的空格，可直接复制。
+        if verbatim {
+            text.push_str(&inline.text);
+            chars = wrapped.atoms.len();
+        } else {
+            for line in wrapped.lines {
+                for atom in &wrapped.atoms[line] {
+                    let AtomKind::Char(c) = atom.kind else {
+                        return None;
+                    };
+                    text.push(c);
+                    chars += 1;
+                }
+            }
+        }
+        if !text.is_empty() {
+            text.push('\n');
+            chars += 1;
+        }
+        Some(crate::LaidBlock::shed_prose(height, text, chars))
+    }
+
+    // 单一样式的普通中英文可直接对原字符串整形。离屏没有点击落点或冻结断点，
+    // 无需为每个字符查源码位置、先单独量宽再用整形结果覆盖。
+    fn shed_atoms(&mut self, inline: &Inline, para: Para) -> Option<InlineAtoms> {
+        if inline.runs.len() != 1
+            || para.direction == TextDirection::Rtl
+            || !inline.text.chars().all(|c| {
+                matches!(c, ' '..='~' | '\u{4e00}'..='\u{9fff}')
+                    || is_cjk_open(c)
+                    || is_cjk_close_or_stop(c)
+            })
+        {
+            return None;
+        }
+        let st = self.style_of(Style::default(), para, None);
+        let spacing = para.letter_spacing.unwrap_or(self.letter_spacing);
+        // 仅末尾的闭标点可能借用字形墨迹留白。其他段落只需宽度和连字边界。
+        let needs_ink = inline.text.ends_with(is_cjk_close_or_stop);
+        let shaped = if needs_ink {
+            self.fonts.shape_proportional_in(
+                st.font,
+                st.faux,
+                st.size,
+                &inline.text,
+                0..inline.text.len(),
+                spacing == 0.,
+            )
+        } else {
+            self.fonts
+                .measure_proportional(st.font, st.faux, st.size, &inline.text, spacing == 0.)
+        };
+        let mut atoms = Vec::with_capacity(shaped.advances.len());
+        let mut prev = None;
+        for (i, c) in inline.text.chars().enumerate() {
+            atoms.push(Atom {
+                kind: AtomKind::Char(c),
+                width: *shaped.advances.get(i)?,
+                trailing_gap: 0.,
+                lead_shift: 0.,
+                run: 0,
+                brk: prev.is_some_and(|p| can_break(p, c)),
+                attached: false,
+                space: is_space(c),
+                source: None,
+            });
+            prev = Some(c);
+        }
+        if shaped.advances.len() != atoms.len() {
+            return None;
+        }
+        let pool = if needs_ink {
+            let mut pool = ShapedPool {
+                glyphs: Vec::new(),
+                atoms: vec![(ATOM_UNSHAPED, 0, 0.); atoms.len()],
+            };
+            pool.record(&mut atoms, 0, shaped);
+            Some(pool)
+        } else {
+            attach_ligatures(&mut atoms, shaped.ligature_continuations);
+            None
+        };
+        self.apply_typography(&mut atoms, &[st]);
+        if spacing != 0. {
+            apply_letter_spacing(&mut atoms, &[st], spacing);
+        }
+        Some((atoms, vec![st], None, pool))
+    }
+
     fn wrap_inline(
         &mut self,
         inline: &Inline,
         width: f32,
         para: Para,
         pins: &[PinnedBreak],
+    ) -> Wrapped {
+        let atoms = self.atoms(inline, para, width);
+        self.wrap_atoms(inline, width, para, pins, atoms)
+    }
+
+    fn wrap_atoms(
+        &mut self,
+        inline: &Inline,
+        width: f32,
+        para: Para,
+        pins: &[PinnedBreak],
+        (mut atoms, runs, directions, shaped_pool): InlineAtoms,
     ) -> Wrapped {
         let align = match para.align {
             Align::None => inline.align,
@@ -205,7 +340,7 @@ impl Cx<'_, '_> {
             } else {
                 0.0
             };
-        let (mut atoms, runs, directions, shaped_pool) = self.atoms(inline, para, width);
+
         let lines =
             paragraph::break_lines(&mut atoms, &runs, width, first_indent, pins, |i, c, st| {
                 if directions.is_some() {
@@ -448,17 +583,7 @@ impl Cx<'_, '_> {
     }
 
     /// 把行内文字拆成一个个字，量好宽度、标好哪里能换行。
-    fn atoms(
-        &mut self,
-        inline: &Inline,
-        para: Para,
-        room: f32,
-    ) -> (
-        Vec<Atom>,
-        Vec<RunStyle>,
-        Option<Directions>,
-        Option<ShapedPool>,
-    ) {
+    fn atoms(&mut self, inline: &Inline, para: Para, room: f32) -> InlineAtoms {
         let mut atoms: Vec<Atom> = Vec::with_capacity(inline.text.len());
         let mut runs = Vec::new();
         let mut images = inline.images.iter();
@@ -853,7 +978,7 @@ impl Cx<'_, '_> {
         byte_starts.push(para_text.len());
 
         let mut pool = ShapedPool {
-            glyphs: Vec::with_capacity(atoms.len()),
+            glyphs: Vec::new(),
             atoms: vec![(ATOM_UNSHAPED, 0, 0.0); atoms.len()],
         };
         let mut i = 0;
@@ -889,32 +1014,7 @@ impl Cx<'_, '_> {
                 i = j;
                 continue;
             }
-            let mut orig_x = vec![0.0f32; count];
-            let mut acc = 0.0f32;
-            for (k, &w) in shaped.advances.iter().enumerate() {
-                orig_x[k] = acc;
-                atoms[i + k].width = w;
-                acc += w;
-            }
-            for &cont in &shaped.ligature_continuations {
-                let idx = i + cont as usize;
-                if idx < j {
-                    atoms[idx].brk = false;
-                    atoms[idx].attached = true;
-                }
-            }
-            // `shaped.glyphs` 已按 `char_index` 单调递增排列。
-            let base_g = pool.glyphs.len() as u32;
-            pool.glyphs.extend(shaped.glyphs);
-            let end_g = pool.glyphs.len() as u32;
-            let mut cursor = base_g;
-            for (k, &ox) in orig_x.iter().enumerate().take(count) {
-                let start = cursor;
-                while cursor < end_g && pool.glyphs[cursor as usize].char_index as usize == k {
-                    cursor += 1;
-                }
-                pool.atoms[i + k] = (start, cursor, ox);
-            }
+            pool.record(&mut atoms[i..j], i, shaped);
             i = j;
         }
         Some(pool)
@@ -1031,6 +1131,10 @@ impl Cx<'_, '_> {
             match (&atoms[i - 1].kind, &atoms[i].kind) {
                 (AtomKind::Char(a), AtomKind::Char(b)) => {
                     let (a, b) = (*a, *b);
+                    // 相邻的基本汉字无需混排留白或标点挤压。
+                    if basic_han(a) && basic_han(b) {
+                        continue;
+                    }
                     // 1. 中日韩文字与拉丁字母/ASCII 数字之间的自动视觉间距（仅显示层）。
                     // 拉丁字偶调整与支持 `chws` 字体的全角标点挤压已由统一的 `harfrust` 整形完成。
                     if (is_cjk_ideograph(a) && is_latin_or_digit(b))
@@ -2235,7 +2339,37 @@ struct ShapedPool {
     atoms: Vec<(u32, u32, f32)>,
 }
 
+fn attach_ligatures(atoms: &mut [Atom], continuations: Vec<u32>) {
+    for cont in continuations {
+        if let Some(atom) = atoms.get_mut(cont as usize) {
+            atom.brk = false;
+            atom.attached = true;
+        }
+    }
+}
+
 impl ShapedPool {
+    fn record(&mut self, atoms: &mut [Atom], offset: usize, shaped: plinth_render::ShapedText) {
+        attach_ligatures(atoms, shaped.ligature_continuations);
+        // 字形已按字符序号排序。一次遍历记下各字符的起点和对应字形范围。
+        let mut cursor = self.glyphs.len();
+        if self.glyphs.is_empty() {
+            self.glyphs = shaped.glyphs;
+        } else {
+            self.glyphs.extend(shaped.glyphs);
+        }
+        let mut x = 0.;
+        for (i, (atom, width)) in atoms.iter_mut().zip(shaped.advances).enumerate() {
+            let start = cursor;
+            while cursor < self.glyphs.len() && self.glyphs[cursor].char_index as usize == i {
+                cursor += 1;
+            }
+            self.atoms[offset + i] = (start as u32, cursor as u32, x);
+            atom.width = width;
+            x += width;
+        }
+    }
+
     /// 标点墨迹相对本原子的偏移。多字形簇无法用单字的墨迹框安全量宽。
     fn single_glyph_offset(&self, i: usize) -> Option<f32> {
         let (start, end, origin) = self.atoms[i];
@@ -2358,11 +2492,18 @@ fn is_cjk_open(c: char) -> bool {
     )
 }
 
+fn basic_han(c: char) -> bool {
+    matches!(c, '\u{4e00}'..='\u{9fff}')
+}
+
 /// 是否可以在字 `p` 与紧随其后的 `c` 之间换行。
 ///
 /// 空格之后、中日韩文字前后可以换行；`c` 不能出现在行首时不换行；`p` 不能出现在行尾时，除非
 /// `p` 是空格，否则不换行。
 fn can_break(p: char, c: char) -> bool {
+    if basic_han(p) && basic_han(c) {
+        return true;
+    }
     let is_hangul = |c: char| matches!(c as u32, 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF);
     (is_space(p) || is_cjk(p) || is_cjk(c))
         && !(is_hangul(p) && is_hangul(c))

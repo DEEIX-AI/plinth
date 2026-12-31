@@ -130,6 +130,20 @@ impl<'a> FontMeasurer<'a> {
             .shape_proportional_in(kind, faux, size, full_text, range, ligatures)
     }
 
+    /// 按完整段落整形，仅返回折行所需的逐字宽度和连字边界。结果的 `glyphs` 为空。
+    pub fn measure_proportional(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        text: &str,
+        ligatures: bool,
+    ) -> ShapedText {
+        self.glyphs
+            .as_mut()
+            .shape_run::<false>(kind, faux, size, text, 0..text.len(), ligatures)
+    }
+
     /// 返回字符 `c` 在字体 `kind`、`faux` 下的 1 em 水平墨迹边界 `(ink_left_em, ink_right_em)`。
     pub fn glyph_ink_x_em(&mut self, kind: FontKind, faux: Faux, c: char) -> Option<(f32, f32)> {
         self.glyphs.as_mut().glyph_ink_x_em(kind, faux, c)
@@ -326,6 +340,40 @@ mod tests {
         // 传入相同的桌面文字设置不会重复递增版本，也不会触发多余重绘。
         assert!(!renderer.set_desktop_text_settings(settings));
         assert_eq!(renderer.font_revision(), rev_a2);
+    }
+
+    #[test]
+    fn measured_runs_match_drawing_widths_and_ligature_boundaries() {
+        let fonts = FontSystem::new(FontSet::default(), 0).expect("load default fonts");
+        let mut m = fonts.measurer();
+        for text in [
+            "",
+            "正文与office混排，AV 123",
+            "中文“引号” 👩‍💻 e\u{301}",
+            "a  b！",
+        ] {
+            for ligatures in [true, false] {
+                let faux = Faux {
+                    bold: !ligatures,
+                    ..Faux::default()
+                };
+                let measured = m.measure_proportional(FontKind::Body, faux, 17.5, text, ligatures);
+                let drawn = m.shape_proportional_in(
+                    FontKind::Body,
+                    faux,
+                    17.5,
+                    text,
+                    0..text.len(),
+                    ligatures,
+                );
+                assert!(measured.glyphs.is_empty());
+                assert_eq!(measured.advances, drawn.advances);
+                assert_eq!(
+                    measured.ligature_continuations,
+                    drawn.ligature_continuations
+                );
+            }
+        }
     }
 
     #[test]
