@@ -180,14 +180,18 @@ fn remote_images_retry_only_the_failed_entry() {
     let mut config = app.config.clone();
     config.markdown_remote_images = Some(true);
     app.adopt_config(config);
-    app.preview
-        .markdown
-        .images
-        .insert_for_test(path.clone(), ImageSlot::Failed);
+    app.preview.markdown.images.insert_for_test(
+        path.clone(),
+        ImageSlot::RemoteFailed(plinth_typeset::RemoteImageFailure::Proxy),
+    );
     settle(&mut app);
     shoot(&mut app, "remote-retry");
-    let [(rect, plinth_typeset::RemoteImage::Failed(ref key))] =
-        app.hits.markdown_remote_images[..]
+    let [
+        (
+            rect,
+            plinth_typeset::RemoteImage::Failed(ref key, plinth_typeset::RemoteImageFailure::Proxy),
+        ),
+    ] = app.hits.markdown_remote_images[..]
     else {
         panic!("Expected retry");
     };

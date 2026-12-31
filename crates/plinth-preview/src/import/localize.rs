@@ -412,8 +412,17 @@ fn parse_link_target(line: &str, start: usize) -> Option<(&str, usize)> {
 /// # Errors
 /// 协议不是 `http`/`https`、包含空白或 `@` 凭据区、主机名属于保留本地域名，或 IP 为回环/私网/链路本地/保留段时返回错误。
 pub fn validate_remote_image_url(url: &str) -> Result<(), String> {
-    let (host, _) = parse_http_host_port(url)?;
-    validate_host(&host)
+    remote_image_endpoint(url).map(|_| ())
+}
+
+/// Parse a remote image URL and reject unsafe hosts before DNS lookup.
+///
+/// # Errors
+/// Returns an error for unsupported URLs, local names and non-public IP literals.
+pub fn remote_image_endpoint(url: &str) -> Result<(String, u16), String> {
+    let (host, port) = parse_http_host_port(url)?;
+    validate_host(&host)?;
+    Ok((host, port))
 }
 
 /// 在 [`validate_remote_image_url`] 的基础上检查 DNS 解析结果，阻止域名解析到内网或保留 IP。
@@ -423,8 +432,7 @@ pub fn validate_remote_image_url(url: &str) -> Result<(), String> {
 /// # Errors
 /// URL 校验不通过，或域名解析到任意回环/私网/链路本地/非公网保留 IP 时返回错误。
 pub fn validate_remote_image_url_with_dns(url: &str) -> Result<(), String> {
-    let (host, port) = parse_http_host_port(url)?;
-    validate_host(&host)?;
+    let (host, port) = remote_image_endpoint(url)?;
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -447,7 +455,7 @@ pub fn validate_remote_image_url_with_dns(url: &str) -> Result<(), String> {
         }
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = port;
+    let _ = (host, port);
 
     Ok(())
 }

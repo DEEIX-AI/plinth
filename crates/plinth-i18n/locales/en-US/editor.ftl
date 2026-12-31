@@ -307,16 +307,7 @@ upload-image-confirm = Upload { $files ->
     }?
 upload-image-policy = { $names }. Send image copies to { $destination }. Originals stay local. Undo restores only the document. { $skipped }
 upload-image-none = No eligible local images. Only inline Markdown and single-source HTML images are supported. { $skipped }
-upload-image-skipped = Skipped { $unavailable ->
-        [one] 1 unavailable or out-of-scope reference
-       *[other] { $unavailable } unavailable or out-of-scope references
-    }, { $unsupported ->
-        [one] 1 unsupported format
-       *[other] { $unsupported } unsupported formats
-    } and { $oversized ->
-        [one] 1 file over 20 MiB
-       *[other] { $oversized } files over 20 MiB
-    }.
+upload-image-skipped = Skipped image references include { $outside } outside the folder, { $ignored } excluded, { $unavailable } unavailable, { $unsupported } unsupported and { $oversized } over 20 MiB.
 upload-image-document = Open an editable, locally saved Markdown document up to 8 MiB.
 upload-image-limit = Check the document folder. Each upload supports up to 100 images, 128 MiB in total and 1,000 local references.
 upload-image-stale = The file or reference changed. The link was left untouched.

@@ -53,6 +53,7 @@ fn scan(app: &App, only: Option<Range<usize>>) -> Plan {
         app.upload_port().unwrap(),
         &text(app),
         only,
+        None,
     )
     .unwrap()
 }
@@ -196,7 +197,7 @@ fn symlink_escape_and_file_replacement_fail_closed() {
     std::os::unix::fs::symlink(&outside, root.join("symlink.png")).unwrap();
     let plan = scan(&app, None);
     assert_eq!(plan.references(), 1);
-    assert_eq!(plan.skipped.unavailable, 1);
+    assert_eq!(plan.skipped.outside, 1);
     fs::write(root.join("a.png"), b"not an image").unwrap();
     assert!(matches!(plan.files[0].read(), Err(Failure::Source)));
     assert!(matches!(
@@ -378,7 +379,8 @@ fn ignore_rules_apply_to_scan_and_late_file_reads() {
     let plan = scan(&app, None);
     assert_eq!(plan.files.len(), 1);
     assert_eq!(plan.files[0].name(), "图 2.png");
-    assert_eq!(plan.skipped.unavailable, 1);
+    assert_eq!(plan.skipped.ignored, 1);
+    assert_eq!(plan.skipped.reason(), Some(t!("host-insert-ignored")));
 }
 
 #[test]
@@ -540,6 +542,59 @@ fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
 }
 
 #[test]
+fn custom_folder_grant_is_limited_to_the_new_copy_and_its_revision() {
+    let mut app = sample("image-host-copy", "");
+    let folder = sample_folder("image-host-shared");
+    let copy = folder.join("new.png");
+    let other = folder.join("old.png");
+    let png = fs::read(app.active_folder().unwrap().join("a.png")).unwrap();
+    fs::write(&copy, &png).unwrap();
+    fs::write(&other, &png).unwrap();
+    app.config.markdown_image_folder = Some(folder.to_string_lossy().into_owned());
+    let body = format!(
+        "![new](<{}>)\n\n![old](<{}>)",
+        copy.display(),
+        other.display()
+    );
+    app.run(Edit::Insert(body.clone()));
+    let mut scope = Scope::capture(&app).unwrap();
+    Arc::make_mut(&mut scope.profile).auto = true;
+    let inserted = InsertedScan {
+        profile: (*scope.profile).clone(),
+        targets: vec![copy.clone(), other],
+        created_copies: [(
+            copy.clone(),
+            plinth_backend::fs::symlink_metadata(&copy).unwrap(),
+        )]
+        .into(),
+        origin_version: 1,
+        keep_local: false,
+    };
+    let scan_copy = || {
+        Plan::scan(
+            scope.clone(),
+            36677,
+            &body,
+            Some(0..body.len()),
+            Some(&inserted),
+        )
+        .unwrap()
+    };
+    let plan = scan_copy();
+    assert_eq!(plan.references(), 1);
+    assert_eq!(plan.skipped.outside, 1);
+    assert_eq!(plan.files[0].read().unwrap().0, png);
+    assert!(!plan.files[0].allowed_to_remove());
+    fs::write(folder.join(".gitignore"), "new.png").unwrap();
+    assert!(plan.files[0].read().is_err());
+    assert_eq!(scan_copy().skipped.ignored, 1);
+    fs::remove_file(folder.join(".gitignore")).unwrap();
+    fs::write(copy, b"changed").unwrap();
+    assert!(plan.files[0].read().is_err());
+    assert_eq!(scan_copy().skipped.unavailable, 1);
+}
+
+#[test]
 fn inserting_a_file_does_not_auto_authorize_other_sources() {
     let app = sample("image-hosts-fence", BODY);
     let mut plan = scan(&app, None);
@@ -547,10 +602,10 @@ fn inserting_a_file_does_not_auto_authorize_other_sources() {
     saved.auto = true;
     plan.scope.profile = Arc::new(saved.clone());
     let only = plan.files[1].path.clone();
-    plan.retain_inserted(&saved, &[only], &[]);
+    plan.retain_inserted(&saved, &[only], &Default::default());
     assert_eq!(plan.references(), 1);
     saved.auto = false;
-    plan.retain_inserted(&saved, &[], &[]);
+    plan.retain_inserted(&saved, &[], &Default::default());
     assert_eq!(plan.references(), 0);
 }
 
@@ -586,6 +641,36 @@ fn automatic_file_insertion_uses_the_configured_program_only_for_new_images() {
     app.run(Edit::Undo);
     assert!(!text(&app).contains("https://cdn.example.org/new.png"));
     assert!(root.join("图 2.png").exists());
+    let external = sample_folder("image-custom-attachments");
+    app.config.markdown_image_folder = Some(external.to_string_lossy().into_owned());
+    let png = fs::read(root.join("a.png")).unwrap();
+    app.paste_image(&png);
+    assert!(
+        text(&app).contains("https://cdn.example.org/new.png"),
+        "{}",
+        text(&app)
+    );
+    assert_eq!(fs::read(external.join("image.png")).unwrap(), png);
+    app.run(Edit::Undo);
+    assert!(!text(&app).contains("https://cdn.example.org/new.png"));
+    // An existing sibling never gains upload permission through the save preference.
+    app.run(Edit::Insert(format!(
+        "\n\n![other](<{}>)",
+        external.join("image.png").display()
+    )));
+    let manual = scan(&app, None);
+    assert_eq!(manual.references(), 2);
+    assert!(manual.skipped.outside > 0);
+    assert_eq!(manual.skipped.reason(), Some(t!("host-insert-outside")));
+
+    let source = sample_folder("image-drop-original").join("photo.png");
+    fs::write(&source, &png).unwrap();
+    app.run(Edit::Insert("\n\n".into()));
+    app.paste_files(std::slice::from_ref(&source));
+    assert!(text(&app).contains("https://cdn.example.org/new.png"));
+    assert_eq!(fs::read(source).unwrap(), png);
+    assert_eq!(fs::read(external.join("photo.png")).unwrap(), png);
+    app.run(Edit::Undo);
     app.set_host_auto(false);
     app.paste_files(&[root.join("a.png")]);
     assert!(!text(&app).contains("https://cdn.example.org/new.png"));
