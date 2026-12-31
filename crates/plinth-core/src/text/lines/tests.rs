@@ -120,3 +120,24 @@ fn emoji_sequences_take_two_cells() {
         assert_eq!(width, table[index + 1] - table[index], "{index}");
     }
 }
+
+#[test]
+fn visit_lines_preserves_offsets_and_whole_characters_across_chunks() {
+    let long = "文🙂".repeat(900);
+    let text = Rope::from_str(&format!("a🙂\r\n文🙂\r{long}\n\n尾"));
+    for cap in [0, 1, 3, 4, 5, 6, 7, 1025, usize::MAX] {
+        let mut seen = 0;
+        let stopped = text.visit_lines(0, cap, |i, start, content| {
+            assert_eq!((i, start), (seen, text.line_start(i)));
+            let expected = line_slice(&text, i).to_string();
+            assert!(expected.starts_with(content) && content.len() <= cap);
+            if let Some(next) = expected[content.len()..].chars().next() {
+                assert!(content.len() + next.len_utf8() > cap);
+            }
+            seen += 1;
+            ControlFlow::Continue(())
+        });
+        assert_eq!(stopped, None);
+        assert_eq!(seen, text.len_lines());
+    }
+}
