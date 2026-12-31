@@ -206,6 +206,8 @@ fn global_search_finds_opens_and_replaces() {
     app.panels.global.replace.set_text("settings");
     let total = app.panels.global.engine.total();
     app.ask_replace_all();
+    let detail = &app.overlays.alert.as_ref().unwrap().detail;
+    assert_eq!(detail.matches('1').count(), 2, "{detail}");
     app.panels.global.replace.set_text("unconfirmed");
     accept_replacement(&mut app);
     app.panels.global.replace.set_text("settings");

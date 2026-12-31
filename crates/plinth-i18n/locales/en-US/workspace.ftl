@@ -215,8 +215,15 @@ workspace-replace-all-confirm = Replace { $total ->
     } with “{ $replacement }”?
 workspace-replace-all-button = Replace All
 workspace-replace-all-delete-button = Delete Matches
-workspace-replace-all-warning = Open files stay unsaved and can be undone. Closed files are updated on disk after saving a Local Version History snapshot.
-workspace-replace-all-warning-open = Open files stay unsaved and can be undone.
+workspace-replace-all-warning = { $opened ->
+        [one] { $opened } open file will stay unsaved.
+       *[other] { $opened } open files will stay unsaved.
+    } Undo applies to each open file separately. { $closed ->
+        [one] { $closed } closed file will be saved directly to disk.
+       *[other] { $closed } closed files will be saved directly to disk.
+    } Restore closed files from Local Version History.
+workspace-replace-all-warning-open = Changes will stay unsaved. Use Undo in each open file separately.
+workspace-replace-all-warning-closed = Changes will be saved directly to disk after a Local Version History snapshot. Editor Undo cannot reverse these changes.
 workspace-replace-all-changed = The search results have changed; run Replace All again
 workspace-replace-all-done = Replaced { $count ->
         [one] { $count } occurrence
