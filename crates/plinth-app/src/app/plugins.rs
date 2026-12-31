@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 pub(crate) mod catalog;
+mod keyboard;
 pub(super) mod languages;
 mod manager;
 

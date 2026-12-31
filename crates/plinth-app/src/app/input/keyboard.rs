@@ -784,70 +784,6 @@ impl App {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    fn extension_browser_key(&mut self, event: &KeyPress) -> bool {
-        use crate::layout::{PluginAction, SettingsPage, SettingsPart};
-        let Key::Named(key) = event.logical_key else {
-            return false;
-        };
-        let activate = matches!(key, NamedKey::Enter | NamedKey::Space);
-        if !(matches!(key, NamedKey::ArrowDown | NamedKey::ArrowUp)
-            || activate && self.focus == Focus::Settings)
-            || !matches!(self.focus, Focus::Settings | Focus::ExtensionSearch)
-            || self.settings.selected.page() != Some(SettingsPage::Extensions)
-            || self.extension_browser().view == crate::app::CatalogView::Preferences
-            || self.settings_searching()
-            || !self.extensions_enabled()
-        {
-            return false;
-        }
-        // An empty or busy list must not activate preferences hidden behind it.
-        if self.plugin_transfer_active() || activate && event.repeat {
-            return true;
-        }
-        let layout = self.extensions_layout_in(&self.settings_layout());
-        let Some(row) = layout.items.get(layout.selected) else {
-            return true;
-        };
-        let area = layout.scroll_body;
-        if activate {
-            match row.target {
-                SettingsPart::Plugin(PluginAction::SelectRelease(i)) => {
-                    self.manage_plugin(PluginAction::Preview(i))
-                }
-                SettingsPart::Plugin(PluginAction::SelectLocal(i))
-                    if key == NamedKey::Space && row.toggle.is_some() =>
-                {
-                    self.toggle_extension(i)
-                }
-                SettingsPart::Plugin(PluginAction::SelectLocal(i)) => {
-                    let target =
-                        crate::app::input::context_menu::DesktopMenuTarget::ExtensionItem(i);
-                    let anchor = row.rect.intersect(area);
-                    self.open_context_menu(target.into(), (anchor.x, anchor.bottom()));
-                }
-                SettingsPart::Plugin(PluginAction::SelectBackup(i)) if key == NamedKey::Enter => {
-                    self.manage_plugin(PluginAction::Restore(i))
-                }
-                _ => {}
-            }
-        } else {
-            let next = if key == NamedKey::ArrowDown {
-                (layout.selected + 1).min(layout.items.len() - 1)
-            } else {
-                layout.selected.saturating_sub(1)
-            };
-            let row = &layout.items[next];
-            let shift = (row.rect.y - area.y).min(0.) + (row.rect.bottom() - area.bottom()).max(0.);
-            self.settings.scroll = (self.settings.scroll + shift).clamp(0., layout.max_scroll());
-            if let SettingsPart::Plugin(action) = row.target {
-                self.manage_plugin(action);
-            }
-            self.request_redraw();
-        }
-        true
-    }
-
     /// 处理设置浮层打开时的全部按键。
     ///
     /// - 在字体输入框里：`↩` 提交（名字不对时停留在输入框），`Esc` 放弃这次改动（不关闭浮层），
@@ -878,47 +814,7 @@ impl App {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        if !cmd && self.extension_browser_key(event) {
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if cmd
-            && base == "f"
-            && matches!(self.focus, Focus::Settings | Focus::ExtensionSearch)
-            && self.settings.selected.page() == Some(crate::layout::SettingsPage::Extensions)
-            && !self.settings_searching()
-            && self.extensions_enabled()
-            && !self.plugin_transfer_active()
-        {
-            if self.extension_browser().view == crate::app::CatalogView::Preferences {
-                self.manage_plugin(crate::layout::PluginAction::Browse(
-                    crate::app::CatalogView::Installed,
-                ));
-            }
-            self.settings.scroll = 0.;
-            self.focus = Focus::ExtensionSearch;
-            self.settings.extension_query.select_all();
-            self.reset_blink();
-            self.request_redraw();
-            return;
-        }
-        if self.focus == Focus::ExtensionSearch {
-            match &event.logical_key {
-                Key::Named(NamedKey::Escape)
-                    if !self.settings.extension_query.text().is_empty() =>
-                {
-                    self.settings.extension_query.set_text("");
-                    self.settings.extension_detail_scroll = 0.;
-                    self.settings.scroll = 0.;
-                    self.request_redraw();
-                }
-                Key::Named(NamedKey::Escape | NamedKey::Enter) => {
-                    self.focus = Focus::Settings;
-                    self.request_redraw();
-                }
-                _ if cmd && base == "v" => self.paste(),
-                _ => self.on_key_field(event, base, cmd),
-            }
+        if self.extension_browser_key(event, base, cmd) {
             return;
         }
         if self.focus == Focus::KeySearch {

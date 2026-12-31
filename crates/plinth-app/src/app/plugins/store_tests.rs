@@ -339,6 +339,43 @@ fn published_catalog_updates_and_removes_only_after_confirmation() {
 }
 
 #[test]
+fn browser_navigation_never_changes_hidden_preferences() {
+    use crate::app::{Focus, input::keyboard::KeyPress};
+    use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
+    let (mut app, _) = manager("catalog-navigation");
+    let mut press = |key, code| {
+        app.on_key_press(
+            &KeyPress {
+                logical_key: Key::Named(key),
+                physical_key: PhysicalKey::Code(code),
+                state: winit::event::ElementState::Pressed,
+                location: KeyLocation::Standard,
+                text: None,
+                repeat: false,
+            },
+            "",
+            None,
+        );
+        assert!(app.extensions_enabled());
+        assert_eq!(
+            app.extension_browser().view,
+            crate::app::CatalogView::Installed
+        );
+        app.focus
+    };
+    assert_eq!(
+        press(NamedKey::ArrowLeft, KeyCode::ArrowLeft),
+        Focus::Settings
+    );
+    assert_eq!(press(NamedKey::Tab, KeyCode::Tab), Focus::ExtensionSearch);
+    assert_eq!(
+        press(NamedKey::ArrowLeft, KeyCode::ArrowLeft),
+        Focus::ExtensionSearch
+    );
+    assert_eq!(press(NamedKey::Tab, KeyCode::Tab), Focus::Settings);
+}
+
+#[test]
 fn find_shortcut_selects_the_local_extension_query() {
     use winit::keyboard::{KeyCode, KeyLocation, ModifiersState, PhysicalKey};
     let (mut app, _) = manager("catalog-find");
