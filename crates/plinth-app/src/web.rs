@@ -327,10 +327,6 @@ pub(crate) fn failure(output: &std::process::Output, tool: FetchTool, proxied: b
     }
 }
 
-/// 抓取远程公网资源时允许跟随的最大重定向跳数。
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_PUBLIC_REDIRECTS: usize = 5;
-
 /// 在每跳都做 SSRF 与 DNS 公网校验的前提下，使用 `curl`（禁止自动跟随重定向）将远程资源下载到 `dest`。
 ///
 /// # Errors
@@ -406,6 +402,8 @@ where
     use std::io::Read;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
+
+    const MAX_PUBLIC_REDIRECTS: usize = 5;
 
     // 只清理本次独占创建的文件。拒绝目标或提前超时时，同名文件可能属于其他下载。
     struct PartialDownload<'a>(Option<&'a std::path::Path>);
