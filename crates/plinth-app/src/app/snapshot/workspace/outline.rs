@@ -79,6 +79,19 @@ fn scroll_pacing_outline_tracks_viewport_in_right_sidebar() {
             .count()
             .saturating_sub(1);
         assert_eq!(app.outline_current(), Some(expected));
+        let (track, _) = app.hits.panel.scrollbar.unwrap();
+        let h = app.sidebar_list_row_height();
+        let top = expected as f32 * h - app.panels.right_sidebar.plugin.scroll;
+        assert!(
+            top >= -0.1 && top + h <= track.h + 0.1,
+            "heading {expected} at {top}"
+        );
+        if y == max {
+            // Scrolling the outline independently must survive a repaint.
+            app.panels.right_sidebar.plugin.scroll = 0.0;
+            paint(&mut app);
+            assert_eq!(app.panels.right_sidebar.plugin.scroll, 0.0);
+        }
     }
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     settle(&mut app);
