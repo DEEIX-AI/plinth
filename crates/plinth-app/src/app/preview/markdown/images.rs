@@ -7,6 +7,7 @@ use super::*;
 use crate::app::BackgroundJob;
 use crate::app::preview::images::Raster;
 use plinth_preview::links::wiki_embed_name;
+use plinth_typeset::RemoteImageFailure;
 
 /// 整图的显示尺寸，或大图本次需要绘制的区域（左、上、宽、高，物理像素）。
 #[derive(Clone, Copy)]
@@ -56,6 +57,7 @@ pub(crate) enum ImageSlot {
     },
     /// 无法读取（文件不存在或格式不支持）：显示替代文字。
     Failed,
+    RemoteFailed(RemoteImageFailure),
 }
 
 /// 切换文档时最多保留的本地图片缓存数量与渲染像素总字节上限。
@@ -140,6 +142,7 @@ impl CachedImage {
 
 /// 后台首次加载图片的结果：位图仅通过文件头探测尺寸，SVG 按矢量解析。
 pub(super) enum LoadedImage {
+    RemoteFailed(RemoteImageFailure),
     /// 仅探测到的位图逻辑尺寸与像素密度，像素延迟到进入视口时再解码。
     Probed(image::Dimensions, Option<FileStamp>),
     /// 已解析或解码的完整图片（SVG 等）。
@@ -458,6 +461,7 @@ impl ImagePool {
                 regions: Vec::new(),
                 last_used: 0,
             },
+            Ok(LoadedImage::RemoteFailed(reason)) => ImageSlot::RemoteFailed(reason),
             Err(_) => ImageSlot::Failed,
         };
         self.slots.insert(path.clone(), slot);
@@ -740,7 +744,7 @@ impl ImagePool {
         self.slots.values().any(|slot| match slot {
             ImageSlot::Loading => true,
             ImageSlot::Ready { drawing, .. } => drawing.is_some(),
-            ImageSlot::Failed => false,
+            ImageSlot::Failed | ImageSlot::RemoteFailed(_) => false,
         })
     }
 
@@ -778,11 +782,14 @@ impl App {
                     crate::layout::Setting::RemoteImages,
                 ));
             }
-            RemoteImage::Failed(path) if self.config.remote_images_enabled() => {
+            RemoteImage::Failed(path, _) if self.config.remote_images_enabled() => {
                 // Invalidate just this failed entry. The next layout rechecks the
                 // document and network setting before requesting the current URL.
                 let images = &mut self.preview.markdown.images;
-                if matches!(images.slots.get(path), Some(ImageSlot::Failed)) {
+                if matches!(
+                    images.slots.get(path),
+                    Some(ImageSlot::Failed | ImageSlot::RemoteFailed(_))
+                ) {
                     images.slots.remove(path);
                     images.urls.remove(path);
                     images.version = images.version.wrapping_add(1);
@@ -879,7 +886,9 @@ impl App {
                 (_, Some(bytes)) => {
                     image::probe_bytes(&bytes).map(|dims| LoadedImage::Probed(dims, None))
                 }
-                (Some(request), None) => request.read(&path, probe_downloaded),
+                (Some(request), None) => Ok(request
+                    .read(&path, probe_downloaded)
+                    .unwrap_or_else(LoadedImage::RemoteFailed)),
                 (None, None) if image::is_svg(&path) => {
                     let stamp = local_file_stamp(&path);
                     plinth_backend::fs::read_to_string(&path)
@@ -926,7 +935,9 @@ impl App {
                     .map_err(|e| e.to_string())
                     .and_then(|text| image::load_svg(text, None, Some(system_glyphs()))),
                 (_, Some(bytes)) => image::load_bytes(&bytes),
-                (Some(request), None) => request.read(&path, load_downloaded),
+                (Some(request), None) => request
+                    .read(&path, load_downloaded)
+                    .map_err(|e| e.label().to_owned()),
                 (None, None) if image::is_svg(&path) => plinth_backend::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
                     .and_then(|text| {
@@ -1587,7 +1598,11 @@ struct RemoteRequest {
 impl RemoteRequest {
     /// Reuse a cache entry only if the caller can actually read it. A stale error
     /// page or truncated raster gets one fresh attempt, including at decode time.
-    fn read<T>(&self, path: &Path, read: impl Fn(&Path) -> Result<T, String>) -> Result<T, String> {
+    fn read<T>(
+        &self,
+        path: &Path,
+        read: impl Fn(&Path) -> Result<T, String>,
+    ) -> Result<T, RemoteImageFailure> {
         remote_cache::read(self, path, read)
     }
 }
@@ -1597,8 +1612,7 @@ pub(in crate::app) use remote_cache::{CACHE_AGE, clean_cache};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod remote_cache {
-    use super::RemoteRequest;
-    use plinth_i18n::t;
+    use super::{RemoteImageFailure, RemoteRequest};
     use std::path::Path;
 
     /// 下载一张图片的最长等待时间（秒）。
@@ -1618,28 +1632,27 @@ mod remote_cache {
         req: &RemoteRequest,
         path: &Path,
         read: impl Fn(&Path) -> Result<T, String>,
-    ) -> Result<T, String> {
+    ) -> Result<T, RemoteImageFailure> {
         let check = || {
             (req.scope.strong_count() > 0)
                 .then_some(())
-                .ok_or_else(|| t!("preview-markdown-download-failed").to_owned())
+                .ok_or(RemoteImageFailure::Invalid)
         };
         check()?;
         cached_remote_image(
             path,
             |file| {
-                check()?;
+                check().map_err(|error| error.label().to_owned())?;
                 read(file)
             },
             |part| {
                 check()?;
-                crate::web::fetch_public_to_file(
+                crate::web::image::fetch(
                     &req.url,
                     part,
                     REMOTE_MAX_BYTES,
                     std::time::Duration::from_secs(REMOTE_TIMEOUT_SECS),
                 )
-                .map_err(|_| t!("preview-markdown-download-failed").to_owned())
             },
         )
     }
@@ -1651,12 +1664,10 @@ mod remote_cache {
     pub(super) fn cached_remote_image<T>(
         path: &Path,
         read: impl Fn(&Path) -> Result<T, String>,
-        fetch: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<T, String> {
-        let dir = path
-            .parent()
-            .ok_or(t!("preview-markdown-cache-folder-invalid"))?;
-        plinth_config::files::ensure_private_dir(dir).map_err(|e| e.to_string())?;
+        fetch: impl FnOnce(&Path) -> Result<(), RemoteImageFailure>,
+    ) -> Result<T, RemoteImageFailure> {
+        let dir = path.parent().ok_or(RemoteImageFailure::Cache)?;
+        plinth_config::files::ensure_private_dir(dir).map_err(|_| RemoteImageFailure::Cache)?;
         static CLEANED: std::sync::Once = std::sync::Once::new();
         CLEANED.call_once(|| clean_cache(dir, web_time::SystemTime::now()));
         if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() <= REMOTE_MAX_BYTES)
@@ -1673,10 +1684,13 @@ mod remote_cache {
         // fetch_public_to_file creates its own file exclusively and owns cleanup
         // until success. Never remove another request's partial file on failure.
         fetch(&part)?;
-        let result = read(&part).and_then(|value| {
-            plinth_config::files::replace_file(&part, path).map_err(|e| e.to_string())?;
-            Ok(value)
-        });
+        let result = read(&part)
+            .map_err(|_| RemoteImageFailure::Invalid)
+            .and_then(|value| {
+                plinth_config::files::replace_file(&part, path)
+                    .map_err(|_| RemoteImageFailure::Cache)?;
+                Ok(value)
+            });
         if result.is_err() {
             let _ = std::fs::remove_file(&part);
         }
@@ -1736,16 +1750,16 @@ mod remote_cache {
 
 #[cfg(target_arch = "wasm32")]
 mod remote_cache {
-    use super::RemoteRequest;
+    use super::{RemoteImageFailure, RemoteRequest};
     use std::path::Path;
 
     pub(super) fn read<T>(
         req: &RemoteRequest,
         path: &Path,
         read: impl Fn(&Path) -> Result<T, String>,
-    ) -> Result<T, String> {
+    ) -> Result<T, RemoteImageFailure> {
         let _ = (&req.url, &req.scope, path, read);
-        Err("remote images unavailable in web preview".to_owned())
+        Err(RemoteImageFailure::Network)
     }
 }
 
@@ -1824,7 +1838,13 @@ impl plinth_typeset::ImageMetrics for ImagePool {
         };
         match self.slots.get(path) {
             None | Some(ImageSlot::Loading) => Some(RemoteImage::Loading(path.to_owned())),
-            Some(ImageSlot::Failed) => Some(RemoteImage::Failed(path.to_owned())),
+            Some(ImageSlot::Failed) => Some(RemoteImage::Failed(
+                path.to_owned(),
+                RemoteImageFailure::Invalid,
+            )),
+            Some(ImageSlot::RemoteFailed(reason)) => {
+                Some(RemoteImage::Failed(path.to_owned(), *reason))
+            }
             Some(ImageSlot::Ready { .. }) => None,
         }
     }
@@ -1857,7 +1877,7 @@ impl plinth_typeset::ImageMetrics for ImagePool {
                 height: *height,
                 density: *density,
             },
-            ImageSlot::Failed => plinth_typeset::ImageStatus::Failed,
+            ImageSlot::Failed | ImageSlot::RemoteFailed(_) => plinth_typeset::ImageStatus::Failed,
         })
     }
 }

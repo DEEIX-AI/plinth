@@ -49,6 +49,44 @@ pub enum NoteEmbed {
     Found(PathBuf),
 }
 
+/// Safe, localized reasons for a failed preview. Never retain a URL or transport log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteImageFailure {
+    /// The destination failed the public network checks.
+    Address,
+    /// A synthetic DNS answer needs a proxy that resolves the hostname.
+    Proxy,
+    /// The server denied access.
+    Denied,
+    /// The requested object was missing.
+    Missing,
+    /// The image exceeded the download limit.
+    Size,
+    /// Transport or server error.
+    Network,
+    /// The local preview cache is inaccessible.
+    Cache,
+    /// The file could not be read or decoded.
+    Invalid,
+}
+
+impl RemoteImageFailure {
+    /// Short reason for the inline retry control.
+    pub fn label(self) -> &'static str {
+        use plinth_i18n::t;
+        match self {
+            Self::Address => t!("preview-remote-image-address"),
+            Self::Proxy => t!("preview-remote-image-proxy"),
+            Self::Denied => t!("preview-remote-image-denied"),
+            Self::Missing => t!("preview-remote-image-missing"),
+            Self::Size => t!("preview-remote-image-size"),
+            Self::Network => t!("preview-markdown-download-failed"),
+            Self::Cache => t!("preview-markdown-cache-folder-invalid"),
+            Self::Invalid => t!("preview-remote-image-failed"),
+        }
+    }
+}
+
 /// A network image that cannot be painted as pixels yet. Only an interactive
 /// host supplies these states. Exporters keep their normal alt text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +96,7 @@ pub enum RemoteImage {
     /// The cache key also identifies which blocks need reflow on completion.
     Loading(PathBuf),
     /// The host can retry this particular cache entry on demand.
-    Failed(PathBuf),
+    Failed(PathBuf, RemoteImageFailure),
 }
 
 impl RemoteImage {
@@ -71,10 +109,7 @@ impl RemoteImage {
                 t!("preview-remote-image-settings"),
             ),
             Self::Loading(_) => (t!("preview-remote-image-loading"), ""),
-            Self::Failed(_) => (
-                t!("preview-remote-image-failed"),
-                t!("preview-remote-image-retry"),
-            ),
+            Self::Failed(_, reason) => (reason.label(), t!("preview-remote-image-retry")),
         }
     }
 }

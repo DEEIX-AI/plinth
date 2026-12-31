@@ -19,7 +19,7 @@ use super::{App, Book, Failure, Profile};
 pub(super) const DOCUMENT_LIMIT: usize = 8 * 1024 * 1024;
 const FILE_LIMIT: u64 = 20 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 128 * 1024 * 1024;
-const COUNT_LIMIT: usize = 100;
+pub(super) const COUNT_LIMIT: usize = 100;
 const REFERENCE_LIMIT: usize = 1000;
 
 #[derive(Clone, PartialEq)]
@@ -28,6 +28,7 @@ pub(super) struct Scope {
     id: DocumentId,
     pub path: PathBuf,
     root: Option<PathBuf>,
+    custom_folder: Option<PathBuf>,
     revision: u64,
     excludes: Arc<[String]>,
     pub origin_version: Option<u64>,
@@ -52,6 +53,10 @@ impl Scope {
             id: doc.id,
             path: path.clone(),
             root: app.workspace_folder_of(path),
+            custom_folder: (!app.image_workspace_override()
+                && app.image_destination().0 == plinth_editor::paste::ImageLocation::Custom)
+                .then(|| app.markdown_image_folder())
+                .flatten(),
             revision: doc.revision,
             excludes: Arc::from(app.config.files_exclude.as_slice()),
             origin_version: None,
@@ -74,6 +79,8 @@ pub(super) struct Plan {
 
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Skipped {
+    pub outside: usize,
+    pub ignored: usize,
     pub unavailable: usize,
     pub unsupported: usize,
     pub oversized: usize,
@@ -87,6 +94,7 @@ pub(super) struct Image {
     stamp: Metadata,
     pub occurrences_len: usize,
     occurrences: Vec<Token>,
+    external_copy: bool,
     pub ephemeral: bool,
     pub referenced_elsewhere: bool,
 }
@@ -133,7 +141,7 @@ pub(super) fn local_image(text: &str, document: &Path) -> bool {
         })
 }
 
-fn resolve(path: &Path, boundary: &Path) -> Option<PathBuf> {
+fn local_path(path: &Path) -> Option<PathBuf> {
     // Never resolve a UNC path through the network or interpret a remote path locally.
     let raw = path.to_string_lossy();
     if !path.is_absolute()
@@ -146,7 +154,11 @@ fn resolve(path: &Path, boundary: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let resolved = canonicalize(path).ok()?;
+    canonicalize(path).ok()
+}
+
+fn resolve(path: &Path, boundary: &Path) -> Option<PathBuf> {
+    let resolved = local_path(path)?;
     let rel = resolved.strip_prefix(boundary).ok()?;
     if rel
         .components()
@@ -194,11 +206,27 @@ impl Plan {
         port: u16,
         text: &str,
         only: Option<Range<usize>>,
+        inserted: Option<&super::InsertedScan>,
     ) -> Option<Self> {
         let boundary = canonicalize(scope.boundary()?).ok()?;
         if boundary.parent().is_none() || !canonicalize(&scope.path).ok()?.starts_with(&boundary) {
             return None;
         }
+        // Only this insertion can grant access to its new copies. A saved path in a
+        // document or a project preference never grants directory-wide access.
+        let external = inserted
+            .filter(|ins| {
+                ins.profile.auto
+                    && ins.profile == *scope.profile
+                    && !ins.created_copies.is_empty()
+                    && only.is_some()
+            })
+            .and(scope.custom_folder.as_deref())
+            .and_then(local_path)
+            .filter(|dir| dir.parent().is_some() && !dir.starts_with(&boundary));
+        let mut external_allowed = external
+            .as_ref()
+            .map(|folder| allowed_source(folder, &scope.excludes));
         let mut allowed = allowed_source(&boundary, &scope.excludes);
         let mut files: Vec<Image> = Vec::new();
         let mut indices = HashMap::new();
@@ -225,18 +253,43 @@ impl Plan {
                 skipped.unsupported += 1;
                 continue;
             }
-            // Check both names so an ignored symlink cannot expose an otherwise visible file.
-            let Some(path) = resolve(&original, &boundary)
-                .filter(|path| allowed(path) && (path == &original || allowed(&original)))
-            else {
+            let Some(path) = local_path(&original) else {
                 skipped.unavailable += 1;
                 continue;
             };
+            let (source_root, expected) = if path.starts_with(&boundary) {
+                // Check both names so an ignored symlink cannot expose a visible file.
+                if !allowed(&path) || (path != original && !allowed(&original)) {
+                    skipped.ignored += 1;
+                    continue;
+                }
+                (&boundary, None)
+            } else if let Some(folder) = &external
+                && let Some(allow_copy) = &mut external_allowed
+                && path.parent() == Some(folder)
+                && let Some(normal) = normalize_path(&original)
+                && let Some(stamp) = inserted.and_then(|ins| ins.created_copies.get(&normal))
+                && normal.file_name() == path.file_name()
+            {
+                if !allow_copy(&path) {
+                    skipped.ignored += 1;
+                    continue;
+                }
+                (folder, Some(stamp))
+            } else {
+                skipped.outside += 1;
+                continue;
+            };
+            if plinth_preview::image::inline_subtype(&path).is_none() {
+                skipped.unsupported += 1;
+                continue;
+            }
             let index = if let Some(&index) = indices.get(&path) {
                 index
             } else {
                 let Some(stamp) = fs::symlink_metadata(&path).ok().filter(|m| {
                     m.is_file()
+                        && expected.is_none_or(|stamp| stamp == m)
                         && !m.cloud_placeholder
                         && m.unix.is_none_or(|unix| unix.nlink == 1)
                         && m.len > 0
@@ -256,11 +309,12 @@ impl Plan {
                 indices.insert(path.clone(), index);
                 files.push(Image {
                     path,
-                    boundary: boundary.clone(),
+                    boundary: source_root.clone(),
                     excludes: scope.excludes.clone(),
                     stamp,
                     occurrences_len: 0,
                     occurrences: Vec::new(),
+                    external_copy: expected.is_some(),
                     ephemeral: false,
                     referenced_elsewhere: false,
                 });
@@ -286,7 +340,7 @@ impl Plan {
         &mut self,
         profile: &Profile,
         targets: &[PathBuf],
-        created_copies: &[PathBuf],
+        created_copies: &HashMap<PathBuf, Metadata>,
     ) {
         if !profile.auto || self.scope.profile.as_ref() != profile || targets.len() > COUNT_LIMIT {
             self.files.clear();
@@ -300,13 +354,15 @@ impl Plan {
             std::collections::HashSet::new()
         } else {
             created_copies
-                .iter()
+                .keys()
                 .filter_map(|p| canonicalize(p).ok())
                 .collect()
         };
         self.files.retain(|file| allowed.contains(&file.path));
         for file in &mut self.files {
-            file.ephemeral = !self.scope.keep_local && created.contains(&file.path);
+            // Other workspaces may share a custom folder. Their references cannot
+            // be checked by this workspace's cleanup scan, so preserve those copies.
+            file.ephemeral = !file.external_copy && created.contains(&file.path);
         }
     }
 
@@ -330,6 +386,7 @@ impl Plan {
         if self.scope.id != now.id
             || self.scope.path != now.path
             || self.scope.root != now.root
+            || self.scope.custom_folder != now.custom_folder
             || self.scope.profile != now.profile
             || self.scope.excludes != now.excludes
         {
@@ -413,15 +470,25 @@ impl Image {
             && resolve(&self.path, &self.boundary).as_ref() == Some(&self.path)
     }
 
-    pub(super) fn allowed_to_remove(&self) -> bool {
+    fn authorized(&self) -> bool {
         let mut allowed = allowed_source(&self.boundary, &self.excludes);
         self.matches_file()
             && allowed(&self.path)
             && self.occurrences.iter().any(|t| {
+                if self.external_copy {
+                    // The user-selected folder can itself be an alias. Recheck the exact
+                    // copied file through both names, never a symlink at the leaf.
+                    return fs::symlink_metadata(&t.original).ok() == Some(self.stamp)
+                        && resolve(&t.original, &self.boundary).as_ref() == Some(&self.path);
+                }
                 t.original == self.path
                     || (allowed(&t.original)
                         && resolve(&t.original, &self.boundary).as_ref() == Some(&self.path))
             })
+    }
+
+    pub(super) fn allowed_to_remove(&self) -> bool {
+        !self.external_copy && self.authorized()
     }
 
     pub(super) fn occurrence_count(&self) -> usize {
@@ -429,16 +496,7 @@ impl Image {
     }
 
     pub(super) fn read(&self) -> Result<(Vec<u8>, &'static str), Failure> {
-        let mut allowed = allowed_source(&self.boundary, &self.excludes);
-        if !self.referenced()
-            || !self.matches_file()
-            || !allowed(&self.path)
-            || !self.occurrences.iter().any(|t| {
-                t.original == self.path
-                    || (allowed(&t.original)
-                        && resolve(&t.original, &self.boundary).as_ref() == Some(&self.path))
-            })
-        {
+        if !self.authorized() {
             return Err(Failure::Source);
         }
         let subtype = plinth_preview::image::inline_subtype(&self.path).ok_or(Failure::Source)?;

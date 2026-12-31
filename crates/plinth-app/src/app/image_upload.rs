@@ -100,10 +100,43 @@ impl std::fmt::Debug for Report {
 
 use super::editor::paste::InsertedImages;
 
+impl plan::Skipped {
+    fn reason(&self) -> Option<&'static str> {
+        match (
+            self.outside,
+            self.ignored,
+            self.unavailable,
+            self.unsupported,
+            self.oversized,
+        ) {
+            (1.., 0, 0, 0, 0) => Some(t!("host-insert-outside")),
+            (0, 1.., 0, 0, 0) => Some(t!("host-insert-ignored")),
+            (0, 0, 1.., 0, 0) => Some(t!("host-insert-unavailable")),
+            (0, 0, 0, 1.., 0) => Some(t!("host-insert-format")),
+            (0, 0, 0, 0, 1..) => Some(t!("host-insert-size")),
+            _ => None,
+        }
+    }
+
+    fn summary(&self) -> String {
+        if *self == Self::default() {
+            return String::new();
+        }
+        t!(
+            "upload-image-skipped",
+            outside = self.outside,
+            ignored = self.ignored,
+            unavailable = self.unavailable,
+            unsupported = self.unsupported,
+            oversized = self.oversized
+        )
+    }
+}
+
 struct InsertedScan {
     profile: Profile,
     targets: Vec<std::path::PathBuf>,
-    created_copies: Vec<std::path::PathBuf>,
+    created_copies: std::collections::HashMap<std::path::PathBuf, plinth_backend::fs::Metadata>,
     origin_version: u64,
     keep_local: bool,
 }
@@ -159,13 +192,26 @@ impl App {
             self.notify(NoticeKind::Info, t!("host-insert-busy"));
             return;
         }
+        if inserted.targets.len() > plan::COUNT_LIMIT {
+            self.notify(NoticeKind::Warning, t!("upload-image-limit"));
+            return;
+        }
         let keep_local = self.keep_uploaded_image_local();
         self.scan_image_sources(
             Some(inserted.range),
             Some(InsertedScan {
                 profile: book.current().clone(),
                 targets: inserted.targets.to_vec(),
-                created_copies: inserted.created_copies.to_vec(),
+                created_copies: inserted
+                    .created_copies
+                    .iter()
+                    .filter_map(|path| {
+                        let stamp = plinth_backend::fs::symlink_metadata(path).ok()?;
+                        stamp
+                            .is_file()
+                            .then_some((plinth_preview::links::normalize_path(path)?, stamp))
+                    })
+                    .collect(),
                 origin_version: inserted.origin_version,
                 keep_local,
             }),
@@ -200,7 +246,7 @@ impl App {
             return;
         };
         self.upload_worker(t!("upload-image-scan").to_owned(), move |_| {
-            let mut plan = Plan::scan(scope, port, &rope.to_string(), only);
+            let mut plan = Plan::scan(scope, port, &rope.to_string(), only, inserted.as_ref());
             if let Some(ins) = inserted {
                 if let Some(plan) = &mut plan {
                     plan.retain_inserted(&ins.profile, &ins.targets, &ins.created_copies);
@@ -250,19 +296,14 @@ impl App {
 
     fn confirm_images(&mut self, mut plan: Plan) {
         plan.files.retain(plan::Image::referenced);
-        let skipped = &plan.skipped;
-        let skipped = if skipped.unavailable + skipped.unsupported + skipped.oversized == 0 {
-            String::new()
-        } else {
-            t!(
-                "upload-image-skipped",
-                unavailable = skipped.unavailable,
-                unsupported = skipped.unsupported,
-                oversized = skipped.oversized
-            )
-        };
+        let skipped = plan.skipped.summary();
         if plan.files.is_empty() {
-            self.notify(NoticeKind::Info, t!("upload-image-none", skipped = skipped));
+            let message = plan
+                .skipped
+                .reason()
+                .map(str::to_owned)
+                .unwrap_or_else(|| t!("upload-image-none", skipped = skipped));
+            self.notify(NoticeKind::Info, message);
             return;
         }
         let names = plan
@@ -473,9 +514,21 @@ impl App {
                     results: vec![],
                 });
             }
-            Step::Inserted(_) => self.notify(NoticeKind::Info, t!("host-insert-kept")),
+            Step::Inserted(Some(plan)) => self.notify(
+                NoticeKind::Info,
+                plan.skipped.reason().map(str::to_owned).unwrap_or_else(|| {
+                    let summary = plan.skipped.summary();
+                    if summary.is_empty() {
+                        t!("host-insert-kept").to_owned()
+                    } else {
+                        summary
+                    }
+                }),
+            ),
             Step::Scanned(Some(plan)) => self.confirm_images(plan),
-            Step::Scanned(None) => self.notify(NoticeKind::Warning, t!("upload-image-limit")),
+            Step::Inserted(None) | Step::Scanned(None) => {
+                self.notify(NoticeKind::Warning, t!("upload-image-limit"))
+            }
             Step::Tested(port, result) if self.upload_port() == Some(port) => match result {
                 Ok(url) => {
                     let domain = url
@@ -686,9 +739,14 @@ impl App {
             summary.push(' ');
             summary.push_str(t!("upload-image-preview-off"));
         }
+        let partial_insert =
+            plan.scope.origin_version.is_some() && plan.skipped != plan::Skipped::default();
+        if partial_insert {
+            details.push(plan.skipped.summary());
+        }
         plan.files = retry;
         let retry = (!plan.files.is_empty()).then(|| Arc::new(plan));
-        let complete = valid && count == references;
+        let complete = valid && count == references && !partial_insert;
         if !complete && let Some(first) = details.first() {
             summary.push_str(&format!(" {first}"));
         }

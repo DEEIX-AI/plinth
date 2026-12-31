@@ -311,7 +311,8 @@ fn settle_markdown_images(app: &mut App) {
                 crate::app::preview::markdown::ImageSlot::Ready {
                     pixels, drawing, ..
                 } => !pixels.is_empty() && drawing.is_none(),
-                crate::app::preview::markdown::ImageSlot::Failed => true,
+                crate::app::preview::markdown::ImageSlot::Failed
+                | crate::app::preview::markdown::ImageSlot::RemoteFailed(_) => true,
                 crate::app::preview::markdown::ImageSlot::Loading => false,
             });
         if ready {

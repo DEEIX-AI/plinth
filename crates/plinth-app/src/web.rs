@@ -364,6 +364,9 @@ pub(crate) fn fetch_public_bytes(
 pub(crate) mod github;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod image;
+
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(
     clippy::disallowed_methods,
     reason = "local-only: size-bounded download via temp files in the private app cache dir"

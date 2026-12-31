@@ -15,7 +15,10 @@ mod source;
 mod wiki;
 pub use foundation::{PreparedImport, prepare_import};
 
-pub use localize::{is_public_ip, validate_remote_image_url, validate_remote_image_url_with_dns};
+pub use localize::{
+    is_public_ip, remote_image_endpoint, validate_remote_image_url,
+    validate_remote_image_url_with_dns,
+};
 
 #[cfg(test)]
 mod tests;
