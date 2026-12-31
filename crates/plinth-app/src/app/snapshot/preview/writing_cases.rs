@@ -412,3 +412,65 @@ fn wrapped_identifier_has_one_continuous_source_range() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn pasted_pixels_survive_the_first_frame_and_automatic_upload() {
+    use crate::app::image_hosts::{Field, Provider};
+    use crate::app::preview::markdown::image_path;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    for auto in [false, true] {
+        let (mut app, dir) = live_doc(if auto { "paste-auto" } else { "paste-local" }, "");
+        let url = &format!("https://images.invalid/{}/new.png", std::process::id());
+        app.config.markdown_image_upload = Some(auto);
+        app.config.markdown_remote_images = Some(true);
+        let png =
+            plinth_editor::paste::encode_png(320, 180, &[21, 131, 193, 255].repeat(320 * 180))
+                .unwrap();
+        if auto {
+            let script = dir.join("uploader");
+            fs::write(&script, format!("#!/bin/sh\necho {url}\n")).unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            let i = Provider::ALL
+                .iter()
+                .position(|&p| p == Provider::Command)
+                .unwrap();
+            app.choose_host(app.host_menu().1 + i);
+            app.set_host_value(Field::Program, script.to_str().unwrap())
+                .unwrap();
+            app.set_host_auto(true);
+            let cache = image_path(None, url, true).unwrap();
+            fs::create_dir_all(cache.parent().unwrap()).unwrap();
+            fs::write(cache, &png).unwrap();
+        }
+        app.clipboard.copied_image = Some(pasteboard_bytes("public.png", &png));
+        app.paste();
+        assert_eq!(doc_text(&app).contains(url.as_str()), auto);
+        assert!(app.notice.text.is_none());
+        let mut first = None;
+        for _ in 0..4 {
+            app.redraw();
+            let frame = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let rect = app.hits.markdown_images[0].rect;
+            assert_eq!(rect, *first.get_or_insert(rect));
+            let x = ((rect.x + rect.w * 0.5) * SCALE).round() as usize;
+            let y = ((rect.y + rect.h * 0.5) * SCALE).round() as usize;
+            assert_eq!(
+                frame.pixels[y * frame.width as usize + x] & 0xffffff,
+                0x1583c1
+            );
+            // Let the remote probe and rasterization finish between paints.
+            app.wait_for_markdown();
+        }
+        if auto {
+            let cache = image_path(None, url, true).unwrap();
+            assert!(matches!(
+                app.preview.markdown.images.get(&cache),
+                Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
+            ));
+            fs::remove_file(cache).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

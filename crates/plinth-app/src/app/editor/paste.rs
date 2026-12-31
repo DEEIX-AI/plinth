@@ -598,6 +598,9 @@ impl App {
         });
         match result {
             Ok(path) => {
+                if self.markdown_shown_area().is_some() {
+                    self.preview.markdown.images.stage_paste(&path, png);
+                }
                 if let Some(sel) = rectangle {
                     self.insert_table_links(sel, Some(&dir), std::slice::from_ref(&path));
                     let mut created = vec![path];

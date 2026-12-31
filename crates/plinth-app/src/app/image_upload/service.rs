@@ -41,6 +41,18 @@ pub(super) enum Failure {
 }
 
 impl Failure {
+    /// Only offer another transfer for definite failures. An ambiguous response
+    /// may already have created an object on the host.
+    pub(super) fn retry_summary(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Rejected => t!("upload-image-insert-rejected"),
+            Self::Unavailable => t!("upload-image-insert-unavailable"),
+            Self::Transport => t!("upload-image-insert-transport"),
+            Self::Credential => t!("upload-image-insert-credential"),
+            _ => return None,
+        })
+    }
+
     pub(super) fn message(self) -> &'static str {
         match self {
             Self::Config => t!("host-config-error"),

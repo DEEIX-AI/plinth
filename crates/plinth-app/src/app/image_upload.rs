@@ -44,6 +44,18 @@ pub(crate) struct State {
     pub(super) pending: Option<Pending>,
     book: std::cell::OnceCell<Book>,
     last: Option<Arc<Report>>,
+    automatic: Option<SingleInsert>,
+    failed_insert: Option<SingleInsert>,
+}
+
+const PROGRESS_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+struct SingleInsert {
+    doc: plinth_editor::DocumentId,
+    revision: u64,
+    range: Range<usize>,
+    local: std::path::PathBuf,
+    due: Option<web_time::Instant>,
 }
 
 pub(super) struct Pending {
@@ -199,6 +211,17 @@ impl App {
         else {
             return;
         };
+        if let (Some(ins), Some(range), Some(doc)) = (&inserted, &only, self.editor.active())
+            && let [local] = ins.targets.as_slice()
+        {
+            self.tasks.uploads.automatic = Some(SingleInsert {
+                doc: doc.id,
+                revision: doc.revision,
+                range: range.clone(),
+                local: local.clone(),
+                due: Some(web_time::Instant::now() + PROGRESS_DELAY),
+            });
+        }
         self.upload_worker(t!("upload-image-scan").to_owned(), move |_| {
             let mut plan = Plan::scan(scope, port, &rope.to_string(), only);
             if let Some(ins) = inserted {
@@ -391,13 +414,62 @@ impl App {
             port: self.upload_port(),
             excludes: self.config.files_exclude.clone(),
         });
-        self.notify_pinned(message, NoticeAction::CancelImageUpload);
+        if self.tasks.uploads.automatic.is_none() {
+            self.notify_pinned(message, NoticeAction::CancelImageUpload);
+        }
         self.spawn_blocking_then(BackgroundJob::ImageUpload, move || {
             let _ = tx.send(work(&cancelled));
         });
     }
 
+    pub(super) fn retry_insert_upload(&mut self, action: Action) {
+        if self.tasks.uploads.pending.is_none() {
+            self.tasks.uploads.automatic =
+                self.tasks.uploads.failed_insert.take().map(|mut insert| {
+                    insert.due = Some(web_time::Instant::now() + PROGRESS_DELAY);
+                    insert
+                });
+        }
+        self.handle_image_upload(action);
+        // A stale retry can stop before it dispatches a worker.
+        if self.tasks.uploads.pending.is_none() {
+            self.tasks.uploads.automatic = None;
+        }
+    }
+
+    pub(super) fn upload_tick(&mut self, now: web_time::Instant) -> Option<web_time::Instant> {
+        let insert = self.tasks.uploads.automatic.as_mut()?;
+        let due = insert.due?;
+        if now < due {
+            return Some(due);
+        }
+        insert.due = None;
+        self.notify_pinned(t!("upload-image-progress"), NoticeAction::CancelImageUpload);
+        None
+    }
+
+    pub(crate) fn upload_notice_rect(&self) -> Option<plinth_render::Rect> {
+        let insert = match self.notice.action.as_ref()? {
+            NoticeAction::CancelImageUpload => self.tasks.uploads.automatic.as_ref()?,
+            NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload(_) => {
+                self.tasks.uploads.failed_insert.as_ref()?
+            }
+            _ => return None,
+        };
+        let doc = self.editor.active()?;
+        if doc.id != insert.doc || doc.revision != insert.revision {
+            return None;
+        }
+        self.hits.markdown_images.iter().find_map(|image| {
+            let (offset, _, _) = self.image_source(*image)?;
+            insert.range.contains(&offset).then_some(image.rect)
+        })
+    }
+
     fn cancel_upload_notice(&mut self) {
+        if let Some(insert) = &mut self.tasks.uploads.automatic {
+            insert.due = None;
+        }
         self.notify_pinned(t!("upload-image-busy"), NoticeAction::CancelImageUpload);
     }
 
@@ -414,6 +486,9 @@ impl App {
     pub(super) fn cancel_image_upload(&mut self) {
         if let Some(pending) = &mut self.tasks.uploads.pending {
             pending.cancelled.store(true, Ordering::Release);
+            if let Some(insert) = &mut self.tasks.uploads.automatic {
+                insert.due = None;
+            }
             self.notify(NoticeKind::Warning, t!("upload-image-cancelled"));
         }
     }
@@ -422,14 +497,21 @@ impl App {
         let Some(pending) = self.tasks.uploads.pending.take() else {
             return;
         };
-        if self.notice.action == Some(NoticeAction::CancelImageUpload) {
+        let automatic = self.tasks.uploads.automatic.is_some();
+        if !automatic && self.notice.action == Some(NoticeAction::CancelImageUpload) {
             self.dismiss_notice();
         }
-        let Ok(step) = pending.rx.try_recv() else {
+        if let Ok(step) = pending.rx.try_recv() {
+            self.continue_upload(step, pending.cancelled.load(Ordering::Acquire));
+        } else {
             self.notify(NoticeKind::Error, Failure::Unknown.message());
-            return;
-        };
-        self.continue_upload(step, pending.cancelled.load(Ordering::Acquire));
+        }
+        if automatic && self.tasks.uploads.pending.is_none() {
+            self.tasks.uploads.automatic = None;
+            if self.notice.action == Some(NoticeAction::CancelImageUpload) {
+                self.dismiss_notice();
+            }
+        }
     }
 
     fn continue_upload(&mut self, mut step: Step, cancelled: bool) {
@@ -557,6 +639,7 @@ impl App {
         let mut retry = vec![];
         let mut sent = 0;
         let mut cleanup_candidates = vec![];
+        let mut single_error = None;
         let total = plan.files.len();
         for (file, result) in std::mem::take(&mut plan.files).into_iter().zip(results) {
             match result {
@@ -585,17 +668,11 @@ impl App {
                     links.push(url);
                 }
                 Err(error) => {
+                    if valid && self.tasks.uploads.automatic.is_some() {
+                        single_error = Some(error);
+                    }
                     details.push(format!("{} — {}", file.name(), error.message()));
-                    if valid
-                        && file.referenced()
-                        && matches!(
-                            error,
-                            Failure::Unavailable
-                                | Failure::Rejected
-                                | Failure::Transport
-                                | Failure::Credential
-                        )
-                    {
+                    if valid && file.referenced() && error.retry_summary().is_some() {
                         retry.push(file);
                     }
                 }
@@ -614,6 +691,15 @@ impl App {
                 history_amended = plan::commit_amending(doc, changes, origin_version);
             } else {
                 plan::commit(doc, changes);
+            }
+            if self.config.remote_images_enabled()
+                && let Some(insert) = &self.tasks.uploads.automatic
+                && let [url] = links.as_slice()
+            {
+                self.preview
+                    .markdown
+                    .images
+                    .preview_upload(&insert.local, url);
             }
             self.request_redraw();
         }
@@ -699,6 +785,30 @@ impl App {
             retry,
         });
         // Notices can be dismissed or replaced. Retain one result in this window only.
+        let single = self.tasks.uploads.automatic.take();
+        if single.is_some()
+            && complete
+            && report.details.is_empty()
+            && self.config.remote_images_enabled()
+        {
+            // Keep an actionable earlier failure paired with its own report.
+            if !matches!(
+                self.notice.action,
+                Some(NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload(_))
+            ) {
+                self.tasks.uploads.last = Some(report);
+            }
+            return;
+        }
+        self.tasks.uploads.failed_insert = single;
+        let mut action = NoticeAction::ImageUploadDetails;
+        if let Some(error) = single_error {
+            summary = error.message().into();
+            if let (Some(plan), Some(reason)) = (&report.retry, error.retry_summary()) {
+                summary = reason.into();
+                action = NoticeAction::RetryImageUpload(Action(Command::Start(plan.clone())));
+            }
+        }
         self.tasks.uploads.last = Some(report);
         self.notify_with(
             if complete {
@@ -707,7 +817,7 @@ impl App {
                 NoticeKind::Warning
             },
             summary,
-            NoticeAction::ImageUploadDetails,
+            action,
         );
         if !complete {
             // A delayed response may be the only remaining copy of the returned link.

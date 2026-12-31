@@ -1332,6 +1332,12 @@ fn draw_notice(
         .map_or_else(|| app.overlay_top(), |card| card.bottom())
         + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (x, top) = app
+        .upload_notice_rect()
+        .map(|r| r.intersect(app.layout.editor))
+        .filter(|r| r.w >= width + 16.0 && r.h >= 60.0 && r.y + 8.0 >= top)
+        .map_or((x, top), |r| (r.right() - width - 8.0, r.y + 8.0));
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);
 
     // 浮层统一用白底卡片，只用图标的颜色区分提示的种类，不整块铺底色。

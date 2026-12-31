@@ -43,13 +43,18 @@ pub(super) fn draw_cached_image(
     let placed = Placed::new(rect, frame.scale(), clip);
     let size = placed.size;
     if !ImageTarget::needs_region(size) {
-        let Some(px) = md.images.pixels_for(path, size) else {
-            return (false, Some(ImageTarget::whole(size)));
+        let cached = md.images.pixels_for(path, size);
+        let missing = cached.is_none().then(|| ImageTarget::whole(size));
+        let Some(px) = cached
+            .map(AsRef::as_ref)
+            .or_else(|| md.images.upload_pixels(path, size))
+        else {
+            return (false, missing);
         };
         if paint {
             frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, clip);
         }
-        return (true, None);
+        return (true, missing);
     }
     let Some(seen) = placed.seen() else {
         return (false, None);
