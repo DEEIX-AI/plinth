@@ -103,7 +103,7 @@ test("a CRLF checkout preserves scripts, signed appcasts and Windows package inp
     "release/build.sh", "release/web/build.sh", "release/distribution/sync-r2.mjs", "xtask/scripts/affected-crates.py",
     "xtask/scripts/check-markdown-editor.sh", ".githooks/pre-push", ".githooks/check-commits.sh",
   ];
-  const signedFeeds = ["release/tests/appcasts", "release/common/legacy-stable"].flatMap(dir =>
+  const signedFeeds = ["release/tests/appcasts", "release/common/legacy-stable", "release/common/legacy-stable/0.1.4"].flatMap(dir =>
     readdirSync(join(root, dir)).filter(name => name.endsWith(".xml")).map(name => join(dir, name)));
   const exact = ["release/windows/plinth.cmd", "release/windows/portable-data-readme.txt", ...signedFeeds];
   for (const file of [".gitattributes", ...scripts, ...exact]) {

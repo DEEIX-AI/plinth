@@ -294,6 +294,22 @@ test("C clients keep the same signing key and next-check URL across consecutive 
   }
 });
 
+test("Stable carries the A migration from 0.1.5 onward while Beta only follows C", async t => {
+  for (const version of ["0.1.4", "0.1.5", "0.1.6", "0.1.6-beta.1"]) {
+    const { check, files, urls, release } = fixture(t, version);
+    const legacy = "appcast-windows.xml";
+    const active = release.prerelease ? legacy : `unified-${legacy}`;
+    assert.equal(files.size, release.prerelease ? 21 : 29);
+    assert.deepEqual(urls.get(`${betaBase(version)}/${legacy}`), files.get(active));
+    assert.ok(files.get(active).includes(`<sparkle:version>${version}</sparkle:version>`));
+    if (!release.prerelease) {
+      const target = version === "0.1.4" ? "0.0.11" : "0.1.4";
+      assert.ok(files.get(legacy).includes(`<sparkle:version>${target}</sparkle:version>`), version);
+    }
+    await check();
+  }
+});
+
 test("C releases reject wrong keys, misrouted feeds and modified frozen responses", async t => {
   const version = "0.1.0";
   const { check, urls, files, release, out, tag, keys } = fixture(t, version);
@@ -393,6 +409,18 @@ test("read-only CLI audits both frozen entries from a newer checkout", async t =
     urls.set(`${base}/appcast-linux.xml`, Buffer.from("wrong bytes"));
     await assert.rejects(audit(), /length/);
   }
+});
+
+test("the 0.0.11 archive audit follows the new live A feeds without changing archived assets", async t => {
+  const archive = fixture(t, "0.0.11");
+  const latest = fixture(t, "0.1.5");
+  archive.published.push(latest.release);
+  const request = (url, init) => url === `${api}/releases/latest` || url.startsWith(`${STABLE_CHANNEL_BASE}/`)
+    ? latest.request(url, init) : archive.request(url, init);
+  await archive.check({ request });
+  const name = "appcast-linux.xml";
+  latest.urls.set(`${STABLE_CHANNEL_BASE}/${name}`, fixture(t, "0.1.4").files.get(name));
+  await assert.rejects(archive.check({ request }), /invalid migration feed|exceeds/);
 });
 
 test("historical B can be audited but never repaired or promoted", async t => {

@@ -153,7 +153,9 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
   - **Stable** clients with key C use `releases/latest/download/unified-appcast-*.xml`. Preserve the signed A responses under the original unprefixed names. Build one set of installers with C.
   - **Beta** clients with key C use `update-channels-c/beta/appcast-*.xml` on raw.githubusercontent.com. Keep B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets separate. Only the highest eligible version owns C’s Beta feeds.
 
-New builds sign only with C. A and B clients need one manual installation. Preserve their archived responses and keep historical signing material out of the release jobs. See the [upgrade matrix](../docs/zh-CN/upgrade.md).
+New builds sign only with C. Starting with 0.1.5, each stable release carries six offline-signed A feeds from [legacy-stable/0.1.4](common/legacy-stable/0.1.4/). Keep the original 0.1.4 release available. Windows installers and Linux AppImages use its exact bytes with A signatures. Mac users get a one-time manual installation prompt. After restarting 0.1.4, users check again with C. B clients still need a manual installation. See the [upgrade matrix](../docs/zh-CN/upgrade.md).
+
+Keep the original 0.0.11 responses for audits of releases through 0.1.4. Never sign with A or B in CI. Before publishing, check that the six unprefixed files match the approved 0.1.4 responses and that the six unified feeds target the version being published.
 
 ## Workflow & Directory Layout
 
@@ -175,7 +177,7 @@ New builds sign only with C. A and B clients need one manual installation. Prese
 | `release/web/` | Browser editor build and the website sync code that the website repository runs |
 | `release/common/` | Shared release planning, signing and publication |
 | `release/distribution/` | Public GitHub downloads, active feed verification and R2 mirroring |
-| `release/common/legacy-stable/` | Six signed responses copied byte for byte into stable releases |
+| `release/common/legacy-stable/` | Versioned A responses copied byte for byte into stable releases |
 | `release/tests/` | Offline workflow and packaging tests, including historical samples in `appcasts/` |
 
 ## Release environments

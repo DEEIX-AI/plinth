@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { msiVersion, signingGroup, requireUnified } from "./config.mjs";
-import { isPrerelease, workspaceVersion } from "./version.mjs";
+import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
 
 // Each platform's files: [bundle directory, file suffix, role]. "update" payloads are listed in the
 // platform's signed appcast; "feed" is the appcast itself, under its fixed name.
@@ -51,8 +51,7 @@ export function releaseAssets(platform, version) {
   });
 }
 
-// The A client always asks GitHub latest for the unprefixed name. Carry
-// the last signed response verbatim so it never receives an incompatible feed.
+// The old client still requests the unprefixed 0.0.11 filenames, even for a new target.
 function frozenAsset(platform, version) {
   if (signingGroup(version) !== "unified" || isPrerelease(version)) return undefined;
   return releaseAssets(platform, "0.0.11").find(asset => asset.feed);
@@ -62,8 +61,15 @@ export function frozenAssets(version) {
   return releasePlatforms.map(platform => frozenAsset(platform, version)).filter(Boolean);
 }
 
-export function frozenFile(name) {
-  return new URL(`./legacy-stable/${name}`, import.meta.url);
+// The first release carrying the offline-signed 0.1.4 feeds is 0.1.5.
+// Earlier releases must still verify against their original 0.0.11 responses.
+export function carriesMigration(version) {
+  return !isPrerelease(version) && compareSemver(version, "0.1.5") >= 0;
+}
+
+export function frozenFile(name, version) {
+  const directory = carriesMigration(version) ? "legacy-stable/0.1.4" : "legacy-stable";
+  return new URL(`./${directory}/${name}`, import.meta.url);
 }
 
 export function allReleaseAssets(version) {
@@ -92,7 +98,7 @@ export function collectReleaseAssets({ platform, version, bundle, out }) {
     plan.push({ from: join(directory, spec.sourceName), to: join(out, spec.name) });
   }
   const frozen = frozenAsset(platform, version);
-  if (frozen) plan.push({ from: frozenFile(frozen.name), to: join(out, frozen.name) });
+  if (frozen) plan.push({ from: frozenFile(frozen.name, version), to: join(out, frozen.name) });
   for (const { from, to } of plan) {
     requireFile(from);
     if (existsSync(to)) throw new Error(`release asset already staged: ${to}`);

@@ -35,7 +35,7 @@ test("the new public key never authenticates either historical group", () => {
 test("the six frozen A feeds keep the right platform, installer type and the original 0.0.11 target", () => {
   for (const platform of releasePlatforms) {
     const name = releaseAssets(platform, "0.0.11").find(asset => asset.feed).name;
-    const feed = readFileSync(frozenFile(name));
+    const feed = readFileSync(frozenFile(name, "0.1.4"));
     assert.ok(verifyFeed(feed, verificationKey(pinnedKeys.legacy)));
     const xml = feed.toString();
     const versions = new Set([...xml.matchAll(/<sparkle:version>([^<]+)<\/sparkle:version>/g)].map(m => m[1]));
@@ -44,6 +44,39 @@ test("the six frozen A feeds keep the right platform, installer type and the ori
     assert.equal(version, "0.0.11");
     const expected = releaseAssets(platform, version).filter(asset => asset.update).map(asset => releaseAssetUrl(version, asset.name));
     assert.deepEqual([...xml.matchAll(/<enclosure url="([^"]+)"/g)].map(m => m[1]), expected);
+  }
+});
+
+test("the approved A feeds point to the original 0.1.4 packages or a Mac installation notice", () => {
+  const approved = {
+    "appcast-linux-arm64.xml": "b2bc860f71f44420ac430e2e3247d962f7b607fbb3c493809cf76949ff83ff1f",
+    "appcast-linux.xml": "a70a20331f8a5589c149be7d1d0e1b97b492a1ac281c4dab5af699bd5f7596c0",
+    "appcast-macos-arm64.xml": "0b4c242ccc7905b65c24abb2f3d645f20c2a89c3a39331933dd2af6147104dcd",
+    "appcast-macos-x86_64.xml": "f0238164a9ed54e4588b5f04b0b6c40d2dbad2fd23548837f14b75adc69d5a57",
+    "appcast-windows-arm64.xml": "f5163237ee8ed3d7c155153fbd46ec47cd7f21b9b2c30344eb0b9d40b8f47274",
+    "appcast-windows.xml": "0fb7c54b8a3023c9583e0b09cc19ac9e55ff0cbe826cd98273e7a9c341695e22",
+  };
+  for (const platform of releasePlatforms) {
+    const specs = releaseAssets(platform, "0.1.4");
+    const name = specs.find(asset => asset.feed).sourceName;
+    const feed = readFileSync(frozenFile(name, "0.1.5"));
+    assert.equal(createHash("sha256").update(feed).digest("hex"), approved[name], name);
+    assert.ok(verifyFeed(feed, verificationKey(pinnedKeys.legacy)));
+    const xml = feed.toString();
+    const packages = specs.filter(asset => asset.update);
+    assert.deepEqual([...xml.matchAll(/<sparkle:version>([^<]+)</g)].map(m => m[1]), packages.map(() => "0.1.4"));
+    if (platform.startsWith("macos-")) {
+      assert.ok(xml.includes("<sparkle:informationalUpdate/>"));
+      assert.ok(xml.includes("<link>https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.4</link>"));
+      assert.ok(xml.includes(packages[0].name));
+      assert.doesNotMatch(xml, /<enclosure/);
+    } else {
+      assert.deepEqual([...xml.matchAll(/<enclosure url="([^"]+)"/g)].map(m => m[1]),
+        packages.map(asset => releaseAssetUrl("0.1.4", asset.name)));
+      if (platform.startsWith("windows-")) {
+        assert.deepEqual([...xml.matchAll(/installer="([^"]+)"/g)].map(m => m[1]), ["nsis", "msi"]);
+      }
+    }
   }
 });
 
