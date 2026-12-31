@@ -201,11 +201,11 @@ For immediate sync, restrict the `language-packs` environment to protected `main
 gh workflow run catalog.yml --repo DEEIX-AI/plinth-extensions --ref main -f release_tag=v0.1.3
 ```
 
-### Verify extension catalogs for 0.1.4
+### Verify extension catalogs for 0.1.5
 
-1. Before tagging, compare the final desktop message export with the baseline in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/catalog.md). Check the generated ZIPs with `cargo xtask plugin check <zip>` on the release candidate. Keep optional packages and local examples out of application bundles.
-2. After the stable release is verified, check the official Catalog run and [official index](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json). A normal merge keeps the previous index. A new package must meet its `minPlinth` requirement. Check that earlier language builds remain available to 0.1.3.
-3. The 0.1.4 desktop reads [plinth-registry](https://github.com/DEEIX-AI/plinth-registry). Its separate Catalog workflow runs hourly, on main changes or on demand. Verify that `official.rev` points to the published official index revision and compare the expected IDs, versions and digests in the combined `index.json`. A successful official release alone does not verify this second step.
+1. Confirm that the 0.1.4 catalog contains all 12 language packs before advancing the translation baseline. Check that Book is listed and Markdown Callouts is withheld until 0.1.5. Before tagging, compare the final desktop message export with the baseline in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/catalog.md). Check the generated ZIPs with `cargo xtask plugin check <zip>` on the release candidate. Keep optional packages and local examples out of application bundles.
+2. After the stable release is verified, check the official Catalog run and [official index](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json). A normal merge keeps the previous index. A new package must meet its `minPlinth` requirement. Check that earlier language builds remain available to 0.1.3 and 0.1.4.
+3. The 0.1.5 desktop reads [plinth-registry](https://github.com/DEEIX-AI/plinth-registry). Its separate Catalog workflow runs hourly, on main changes or on demand. Verify that `official.rev` points to the published official index revision and compare the expected IDs, versions and digests in the combined `index.json`. A successful official release alone does not verify this second step.
 4. With isolated desktop storage, refresh the catalog and test installation, disable, update and removal. For a template package, check one insertion and undo from the palette and its optional sidebar. If the catalog is stale, inspect the [registry workflow](https://github.com/DEEIX-AI/plinth-registry/actions/workflows/catalog.yml) and its pinned revision before retrying sync. Leave generated indexes to their workflows.
 
 ### Enable website sync
