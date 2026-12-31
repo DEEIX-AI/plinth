@@ -434,9 +434,10 @@ fn plan_local(
                 return None;
             }
             let next_end = shift_byte(doc.ranges[b1].end, byte_delta);
-            if next_end <= new_len
-                && next_end.saturating_sub(next_start) <= 4096
-                && slice(next_start..next_end).starts_with([' ', '\t'])
+            // 无法在预算内检查缩进时，不能假定后段仍在列表外。
+            if next_end > new_len
+                || next_end.saturating_sub(next_start) > 4096
+                || slice(next_start..next_end).starts_with([' ', '\t'])
             {
                 return None;
             }
@@ -560,6 +561,11 @@ pub(super) fn plain_list_content(raw: &str) -> Option<usize> {
     let parsed = crate::list_syntax::parse_list_line_no_quote(first)?;
     let content_at = parsed.body_start();
     let text = first.get(content_at..)?;
+    // 单词末尾的句点不改变列表结构。数字后的句点可能是嵌套有序项的标记。
+    let text = text
+        .strip_suffix('.')
+        .filter(|stem| stem.ends_with(char::is_alphabetic))
+        .unwrap_or(text);
     (parsed.indent_cols == 0
         && !text.is_empty()
         && text == text.trim()
@@ -1182,7 +1188,8 @@ mod tests {
         use std::fmt::Write;
         let mut source = String::new();
         for index in 0..550 {
-            writeln!(source, "- 第{index}条记录").unwrap();
+            let suffix = if index % 2 == 0 { "." } else { "" };
+            writeln!(source, "- 第{index}条记录{suffix}").unwrap();
             match index % 5 {
                 1 => source.push_str("  - [x] child\n    - grandchild\n"),
                 2 => source.push_str("  ```text\n  literal\n  ```\n"),
@@ -1510,6 +1517,18 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_new_list_can_adopt_a_long_indented_paragraph() {
+        for eol in ["\n", "\r\n"] {
+            let source = format!(
+                "标题{eol}{eol}正文{eol}{eol}  {}{eol}{eol}尾段",
+                "长".repeat(1500)
+            );
+            let at = source.find("正文").unwrap();
+            apply_and_check(&source, at..at, "- ", false);
         }
     }
 

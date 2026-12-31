@@ -239,6 +239,13 @@ impl App {
         }
         let alt = self.pointer.modifiers.alt_key();
         let ctrl = self.pointer.modifiers.control_key();
+        // 表格没有绑定 Alt+Enter。交还普通编辑器会在单元格中插入源码换行。
+        if !cmd && alt && live_key == Some(LiveKey::Enter) && !self.caret_in_source_drawer() {
+            self.prepare_markdown_command();
+            if self.editable_table_leaf().is_some() {
+                return true;
+            }
+        }
         if let Some(sel) = self.active_table_selection() {
             if !cmd && let Some(cell) = self.selected_missing_cell() {
                 let shift = self.pointer.modifiers.shift_key();

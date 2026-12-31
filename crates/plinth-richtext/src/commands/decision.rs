@@ -203,8 +203,12 @@ impl<'a> KeyContext<'a> {
             return plan_enter(rope, leaf, sel, Some(end..end), false, ending).map(KeyPlan::Enter);
         }
         if shift {
-            if let Some(plan) = plan_table_line_break(rope, leaf, sel) {
-                return Some(KeyPlan::TableEdit(plan));
+            if leaf.is_some_and(|l| l.kind.is_table()) {
+                // 跨格选区和分隔行不能交给普通换行，否则会删除列或截断整行。
+                return Some(
+                    plan_table_line_break(rope, leaf, sel)
+                        .map_or(KeyPlan::Consume, KeyPlan::TableEdit),
+                );
             }
         } else {
             if let Some(plan) = self.table_step(TableStep::Down, None) {
