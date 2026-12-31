@@ -3,6 +3,9 @@
 ### ✨ Feature
 
 - Filter extensions by category, use the Up and Down arrows to browse their details and load a repository’s README on demand.
+- Draw Mermaid architecture diagrams (`architecture-beta`) with groups, services and directional connections.
+- Add math to Mermaid flowchart node labels and use `linkStyle` to change the color and width of individual connections.
+- Use more AMS symbols in math expressions and draw vertical and horizontal rules in LaTeX `array` environments with `|` and `\hline`.
 
 ### ⚡ Optimization
 
@@ -10,6 +13,10 @@
 - Pasting a large image reserves space for it so the text below stays in place. With remote images enabled, the local preview stays visible after upload until the remote image loads.
 - The workspace **Replace All** confirmation distinguishes files you can undo individually from files that will be saved directly to disk.
 - Extension downloads now work with more proxies that use Fake IP mode. If an address is blocked, Plinth explains how to check your proxy settings or install from a ZIP file.
+- Plinth lays out long documents in batches, skips offscreen drawing work and reuses unchanged paragraphs as you type or split a paragraph.
+- When you replace selected matches, Plinth stops searching after checking the last target.
+- Moving a batch of files refreshes the file tree just once.
+- Starting with the default theme skips loading the other color palettes.
 
 ### 🐛 Fixed
 
