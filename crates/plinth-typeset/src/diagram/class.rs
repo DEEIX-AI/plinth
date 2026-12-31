@@ -202,6 +202,7 @@ pub(super) fn plain_edge(from: usize, to: usize, label: &str) -> Edge {
         line: Line::Solid,
         head: Head::None,
         tail: Head::None,
+        style: Default::default(),
         span: 1,
     }
 }

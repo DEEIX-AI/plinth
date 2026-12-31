@@ -1583,6 +1583,16 @@ impl LaidBlock {
         laid
     }
 
+    pub(super) fn shed_prose(height: f32, text: String, chars: usize) -> Self {
+        Self {
+            height,
+            text: text.into_boxed_str(),
+            chars,
+            shed: Some(Box::default()),
+            ..Self::default()
+        }
+    }
+
     /// 返回释放了要画的项的同一块：高度、锚点、文字不变，另记下用到的图片和链接。
     ///
     /// 很长的文档中离视口远的块以这种形式保留，占用的内存只与文字的长度有关；回到视口附近时

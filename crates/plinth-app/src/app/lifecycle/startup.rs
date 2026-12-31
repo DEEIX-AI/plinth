@@ -160,7 +160,7 @@ impl App {
             palette: Palette::for_dark(true).clone(),
             theme: crate::app::lifecycle::appearance::ThemeState {
                 choice: theme_choice,
-                active: std::sync::Arc::clone(&plinth_theme::builtin_themes()[0]),
+                active: std::sync::Arc::clone(plinth_theme::default_theme()),
                 preview: None,
                 preview_rev: 0,
                 rev: 0,

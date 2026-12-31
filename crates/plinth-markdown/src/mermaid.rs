@@ -5,11 +5,14 @@
 //! （`classDiagram`）、实体关系图（`erDiagram`）、思维导图（`mindmap`）、Git 提交图
 //! （`gitGraph`）、甘特图（`gantt`）、桑基图（`sankey` / `sankey-beta`）、XY 图表（`xychart` /
 //! `xychart-beta`）、四象限图（`quadrantChart`）、时间轴（`timeline`）、看板（`kanban`）、雷达图
-//! （`radar` / `radar-beta`）、数据包结构图（`packet` / `packet-beta`）和 C4 上下文图
+//! （`radar` / `radar-beta`）、数据包结构图（`packet` / `packet-beta`）、架构图
+//! （`architecture-beta` / `architecture`）和 C4 上下文图
 //! （`C4Context`）。流程图与状态图支持 `classDef` / `class` / `style` / `:::类名` 的安全颜色
-//! 子集（`fill`、`stroke`、`color`），其余样式与点击事件被忽略；其余种类的图返回
+//! 子集（`fill`、`stroke`、`color`）与 `stroke-width`。流程图的 `linkStyle` 可设置线色和线宽。
+//! 其余样式与点击事件被忽略；其余种类的图返回
 //! [`Diagram::Unsupported`]（或 [`parse_detailed`] 中的 [`ParseError::Unsupported`]）。
 
+pub mod architecture;
 mod c4;
 mod class;
 mod er;
@@ -45,6 +48,8 @@ pub use xychart::{XyAxis, XyChart, XySeries, XySeriesKind};
 /// 一个 mermaid 图的结构。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Diagram {
+    /// 架构图。
+    Architecture(architecture::Architecture),
     /// 流程图、状态图。
     Flow(Flow),
     /// 时序图。
@@ -148,13 +153,15 @@ pub enum ParseError {
     InvalidSyntax,
 }
 
-/// 节点样式覆盖（来自 `classDef`、`class`、`style` 与 `:::类名` 的安全颜色子集）。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// 节点样式覆盖（来自 `classDef`、`class`、`style` 与 `:::类名` 的安全样式子集）。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct NodeStyle {
     /// 填充色 RGB（`fill`）。
     pub fill: Option<[u8; 3]>,
     /// 边框色 RGB（`stroke`）。
     pub stroke: Option<[u8; 3]>,
+    /// 边框线宽，单位为逻辑像素。
+    pub stroke_width: Option<f32>,
     /// 文字色 RGB（`color`）。
     pub color: Option<[u8; 3]>,
 }
@@ -168,14 +175,18 @@ impl NodeStyle {
         if other.stroke.is_some() {
             self.stroke = other.stroke;
         }
+        self.stroke_width = other.stroke_width.or(self.stroke_width);
         if other.color.is_some() {
             self.color = other.color;
         }
     }
 
-    /// 是否没有任何自定义颜色。
+    /// 是否没有任何自定义样式。
     pub fn is_empty(&self) -> bool {
-        self.fill.is_none() && self.stroke.is_none() && self.color.is_none()
+        self.fill.is_none()
+            && self.stroke.is_none()
+            && self.stroke_width.is_none()
+            && self.color.is_none()
     }
 }
 
@@ -218,9 +229,27 @@ pub enum Head {
     Cross,
 }
 
+/// `linkStyle` 可覆盖的线条样式。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EdgeStyle {
+    /// 连线与箭头的 RGB 颜色。
+    pub stroke: Option<[u8; 3]>,
+    /// 连线宽度，单位为逻辑像素。
+    pub stroke_width: Option<f32>,
+}
+
+impl EdgeStyle {
+    fn merge(&mut self, other: Self) {
+        self.stroke = other.stroke.or(self.stroke);
+        self.stroke_width = other.stroke_width.or(self.stroke_width);
+    }
+}
+
 /// 流程图的一条连线。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edge {
+    /// 合并默认和指定序号后的样式。
+    pub style: EdgeStyle,
     /// 起点在 [`Flow::nodes`] 中的序号。
     pub from: usize,
     /// 终点在 [`Flow::nodes`] 中的序号。
@@ -416,6 +445,11 @@ pub fn parse_detailed(source: &str) -> Result<Diagram, ParseError> {
             g.title = title;
             Ok(Diagram::Git(g))
         }
+        "architecture" | "architecture-beta" => {
+            let mut graph = architecture::parse(args, &rest)?;
+            graph.title = title;
+            Ok(Diagram::Architecture(graph))
+        }
         "graph" | "flowchart" | "flowchart-elk" => {
             let (dir, inline) = args.split_once(';').unwrap_or((args, ""));
             let mut f = flow::parse(direction(dir), inline, &rest)?;
@@ -493,7 +527,7 @@ pub fn parse_detailed(source: &str) -> Result<Diagram, ParseError> {
             Ok(Diagram::Packet(pkt))
         }
         "C4Context" => Ok(Diagram::Context(c4::parse(&rest, title)?)),
-        "journey" | "requirementDiagram" | "block-beta" | "architecture-beta" => {
+        "journey" | "requirementDiagram" | "block-beta" => {
             Err(ParseError::Unsupported(kind.to_owned()))
         }
         _ => Err(ParseError::UnknownKind(kind.to_owned())),
@@ -517,6 +551,130 @@ fn unquote(s: &str) -> &str {
         .unwrap_or(s)
 }
 
+/// 从 `start` 开始找未转义的引号或 `$$`。`\$$$` 中的后两个美元符号仍可结束公式。
+fn marker(text: &str, start: usize, mark: &str) -> Option<usize> {
+    text[start..]
+        .match_indices(&mark[..1])
+        .map(|(i, _)| start + i)
+        .find(|&i| text[i..].starts_with(mark) && !super::mark::escaped(text, i))
+}
+
+/// 双引号或 `$$` 在 `at` 处成对出现时，返回结束标记之后的字节偏移。
+fn span_end(text: &str, at: usize) -> Option<usize> {
+    let mark = match text.as_bytes()[at] {
+        b'"' => "\"",
+        b'$' if text[at..].starts_with("$$") => "$$",
+        _ => return None,
+    };
+    if super::mark::escaped(text, at) {
+        return None;
+    }
+    marker(text, at + mark.len(), mark).map(|i| i + mark.len())
+}
+
+/// 未加引号的公式不能跨过标签边界。`\sqrt[3]{x}` 中成对的括号属于公式，
+/// `A[$$x] --> B[$$y$$]` 中的第一个 `]` 则结束 A 的标签。
+fn graph_span_end(text: &str, at: usize) -> Option<usize> {
+    let end = span_end(text, at)?;
+    if text.as_bytes()[at] == b'"' {
+        return Some(end);
+    }
+    let tex = &text[at + 2..end - 2];
+    let mut depth = 0_usize;
+    for (i, ch) in tex.match_indices(['(', ')', '[', ']', '{', '}', '|', '>']) {
+        if super::mark::escaped(tex, i) {
+            continue;
+        }
+        match ch {
+            "(" | "[" | "{" => depth += 1,
+            ")" | "]" | "}" => depth = depth.checked_sub(1)?,
+            // 两条连线之间也可能没有节点括号，如 `A -->|$$x| B -->|$$y$$| C`。
+            "|" | ">" if depth == 0 && (ch == "|" || tex[..i].ends_with(['-', '='])) => {
+                let node = tex[i + 1..].trim_start();
+                let n = flow::id_end(node);
+                let rest = node[n..].trim_start();
+                if n > 0 && (rest.starts_with(';') || edge_body_len(rest).is_some()) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    // 边上的单个竖线也可能是公式符号；后面还出现未闭合的节点括号才是跨标签。
+    if depth > 0
+        && ["|", "--", "==", ".-"]
+            .into_iter()
+            .any(|mark| tex.contains(mark))
+    {
+        return None;
+    }
+    Some(end)
+}
+
+/// 依次给出标签中的文字和公式。缺失右侧 `$$` 时保留余下的原文，避免把 `\neq` 转成换行。
+fn label_parts(text: &str, mut visit: impl FnMut(&str, bool)) {
+    let mut start = 0;
+    while let Some(at) = marker(text, start, "$$") {
+        if at > start {
+            visit(&text[start..at], false);
+        }
+        let end = marker(text, at + 2, "$$").map_or(text.len(), |i| i + 2);
+        visit(&text[at..end], true);
+        start = end;
+    }
+    if start < text.len() {
+        visit(&text[start..], false);
+    }
+}
+
+/// 节点和边标签的结束标记。跳过引号和公式中的同名标记。
+fn label_end(text: &str, close: &str) -> Option<usize> {
+    let mut i = text.len() - text.trim_start().len();
+    if text[i..].starts_with('"') {
+        i = span_end(text, i)?;
+    }
+    while i < text.len() {
+        if text.as_bytes()[i] == b'$'
+            && let Some(end) = graph_span_end(text, i)
+        {
+            i = end;
+        } else if text.as_bytes()[i..].starts_with(close.as_bytes()) {
+            return Some(i);
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+fn edge_body_len(s: &str) -> Option<usize> {
+    let len = s
+        .find(|c: char| !matches!(c, '-' | '=' | '.' | '~'))
+        .unwrap_or(s.len());
+    (len >= 2).then_some(len)
+}
+
+/// 将图内的成对 `$$` 交给正文公式排版。未闭合的标记保留原样。
+pub fn label_inline(text: &str) -> super::Inline {
+    use super::{Inline, Run, Style};
+    let mut inline = Inline::default();
+    label_parts(text, |part, math| {
+        let tex = math
+            .then(|| part.strip_prefix("$$")?.strip_suffix("$$"))
+            .flatten()
+            .filter(|s| !s.trim().is_empty());
+        inline.text.push_str(tex.unwrap_or(part));
+        inline.runs.push(Run {
+            end: inline.text.len(),
+            style: Style {
+                flags: if tex.is_some() { Style::MATH } else { 0 },
+                ..Style::default()
+            },
+        });
+    });
+    inline
+}
+
 /// 返回节点或连线上的显示文字：去掉引号和 Markdown 字符串的反引号，把 `<br>` 与实体转成文字。
 fn label(raw: &str) -> String {
     let s = unquote(raw.trim());
@@ -524,24 +682,33 @@ fn label(raw: &str) -> String {
         .strip_prefix('`')
         .and_then(|s| s.strip_suffix('`'))
         .unwrap_or(s);
-    let mut out = super::html::decode_entities(s)
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("<br>", "\n")
-        .replace("\\n", "\n");
-    for (entity, c) in [
-        ("#quot;", "\""),
-        ("#amp;", "&"),
-        ("#lt;", "<"),
-        ("#gt;", ">"),
-    ] {
-        out = out.replace(entity, c);
-    }
-    // 去掉了首尾反引号的 Markdown 字符串里，粗体和斜体记号不参与显示。
-    if s.len() != unquote(raw.trim()).len() {
-        out = out.replace("**", "").replace('*', "");
-    }
-    out.trim().to_owned()
+    let markdown = s.len() != unquote(raw.trim()).len();
+    let mut result = String::new();
+    label_parts(s, |s, math| {
+        if math {
+            result.push_str(s);
+            return;
+        }
+        let mut out = super::html::decode_entities(s)
+            .replace("<br/>", "\n")
+            .replace("<br />", "\n")
+            .replace("<br>", "\n")
+            .replace("\\n", "\n");
+        for (entity, c) in [
+            ("#quot;", "\""),
+            ("#amp;", "&"),
+            ("#lt;", "<"),
+            ("#gt;", ">"),
+        ] {
+            out = out.replace(entity, c);
+        }
+        // 去掉了首尾反引号的 Markdown 字符串里，粗体和斜体记号不参与显示。
+        if markdown {
+            out = out.replace("**", "").replace('*', "");
+        }
+        result.push_str(&out);
+    });
+    result.trim().to_owned()
 }
 
 fn direction(s: &str) -> Dir {

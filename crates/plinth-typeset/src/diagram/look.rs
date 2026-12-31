@@ -45,6 +45,8 @@ pub(crate) struct Look {
     pub(super) fill: Color,
     /// 节点的边框色。
     pub(super) border: Color,
+    /// 节点边框宽度。
+    pub(super) border_width: f32,
     /// 连线和箭头的颜色。
     pub(super) line: Color,
     /// 子图外的连线文字的底色，即预览的背景色；穿过文字的连线在文字处被底色遮住。
@@ -107,6 +109,7 @@ impl Look {
             node_radius: NODE_RADIUS,
             round_radius: ROUND_RADIUS,
             group_radius: GROUP_RADIUS,
+            border_width: 1.0,
             edge_width: EDGE_WIDTH,
             edge_thick: EDGE_THICK,
         }
@@ -130,6 +133,15 @@ impl Look {
         }
     }
 
+    pub(super) fn stroke_color(&self, rgb: [u8; 3]) -> Color {
+        let stroke = rgb_color(rgb);
+        if self.dark && luma(stroke) < 0.25 {
+            mix(stroke, self.text, 0.45)
+        } else {
+            stroke
+        }
+    }
+
     /// 结合 `classDef` / `class` / `style` 的安全颜色覆盖生成单个节点的配色，并确保深浅主题
     /// 下填充色、边框色与文字色保持可读对比度。
     pub(super) fn node_look(&self, style: plinth_markdown::mermaid::NodeStyle) -> Look {
@@ -150,12 +162,10 @@ impl Look {
             };
         }
         if let Some(rgb) = style.stroke {
-            let stroke = rgb_color(rgb);
-            look.border = if self.dark && luma(stroke) < 0.25 {
-                mix(stroke, self.text, 0.45)
-            } else {
-                stroke
-            };
+            look.border = self.stroke_color(rgb);
+        }
+        if let Some(width) = style.stroke_width {
+            look.border_width = width;
         }
         let auto_ink = || {
             if luma(look.fill) > 0.55 {

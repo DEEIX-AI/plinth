@@ -716,18 +716,24 @@ impl Workspace {
 
     /// 展开 `path` 的所有上级目录并选中它，使其在树中可见；`path` 不在工作区内时不做任何事。
     pub fn reveal(&mut self, path: &Path) {
+        if self.expand_to(path) {
+            self.select_revealed(path);
+        }
+    }
+
+    fn expand_to(&mut self, path: &Path) -> bool {
         let Some(folder) = self.folder_of(path).map(Path::to_path_buf) else {
-            return;
+            return false;
         };
         let Ok(relative) = path.strip_prefix(&folder) else {
-            return;
+            return false;
         };
         if relative.components().any(|part| {
             self.visibility
                 .hidden_entries
                 .hides(&part.as_os_str().to_string_lossy())
         }) {
-            return;
+            return false;
         }
         // 文件夹自己的一行收起着时先展开。
         self.expanded.insert(folder.clone());
@@ -737,7 +743,10 @@ impl Workspace {
             current.push(component);
             self.expanded.insert(current.clone());
         }
+        true
+    }
 
+    fn select_revealed(&mut self, path: &Path) {
         self.rebuild();
         match self.row_of(path) {
             Some(index) => self.select_segment(index, Some(path)),
@@ -1130,6 +1139,29 @@ impl Workspace {
     /// 在 `from` 已于磁盘上移动到 `to` 之后更新文件树：展开状态随之迁移，重新读取树，
     /// 展开到新位置并选中它。
     pub fn relocated(&mut self, from: &Path, to: &Path) {
+        self.relocated_many([(from, to)]);
+    }
+
+    /// 依次迁移已移动项的展开状态和固定笔记，只重读一次目录，选中最后一个可显示的目标。
+    pub fn relocated_many<'a>(&mut self, moves: impl IntoIterator<Item = (&'a Path, &'a Path)>) {
+        let mut changed = false;
+        let mut reveal = None;
+        for (from, to) in moves {
+            self.relocate_tree_paths(from, to);
+            if self.expand_to(to) {
+                reveal = Some(to);
+            }
+            changed = true;
+        }
+        if changed {
+            self.refresh();
+        }
+        if let Some(path) = reveal {
+            self.select_revealed(path);
+        }
+    }
+
+    fn relocate_tree_paths(&mut self, from: &Path, to: &Path) {
         let moved: Vec<PathBuf> = self
             .expanded
             .iter()
@@ -1143,9 +1175,6 @@ impl Workspace {
             }
         }
         self.relocate_pinned_paths(from, to);
-
-        self.refresh();
-        self.reveal(to);
     }
 
     fn is_gitignored(&self, folder: &Path, relative: &Path, is_dir: bool) -> bool {

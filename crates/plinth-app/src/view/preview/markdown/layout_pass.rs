@@ -405,6 +405,7 @@ pub(super) fn resolve_layout(
                 Some(laid)
             } else {
                 // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
+                let initial = old.is_none();
                 let same = (old.as_ref())
                     .filter(|l| l.source == source && l.block_count() == parsed.blocks.len());
                 let top = markdown_scroll_top(app);
@@ -427,7 +428,7 @@ pub(super) fn resolve_layout(
                         deadline,
                     });
                     let fresh = reuse.take().unwrap_or_default();
-                    let budget = layout_budget(app.editor.active(), parsed.len, &mut building);
+                    let budget = layout_budget(app.editor.active(), parsed, initial, &mut building);
                     let (laid, wanted_images) = with_layout_input(
                         app,
                         ctx.args(properties.clone(), base_resolver.as_ref(), &hidden_blocks),
@@ -450,6 +451,8 @@ pub(super) fn resolve_layout(
                     let Some(laid) = laid else {
                         app.preview.markdown.building = building;
                         app.preview.markdown.finish_catch_up(true);
+                        // 初排每段有时间预算，交回事件循环后即可继续，不必等下一次屏幕刷新。
+                        app.request_redraw();
                         return None;
                     };
                     let seen = visible_blocks_after_build(&laid, anchor.held, top, pad, area.h);
@@ -502,15 +505,18 @@ pub(super) fn resolve_layout(
     })
 }
 
-/// 只有超过普通文件上限的原生 Markdown 才分帧暂存新布局。
+/// 初次排版时，大量段落即使未达到分段读取上限也会长时间阻塞界面。
 /// 阅读标签、HTML 和转换后的文档沿用原路径。
 fn layout_budget<'a>(
     doc: Option<&plinth_editor::Document>,
-    bytes: usize,
+    parsed: &plinth_preview::markdown::Markdown,
+    initial: bool,
     building: &'a mut Option<Building>,
 ) -> Option<LayoutBudget<'a>> {
     let doc = doc?;
-    if !plinth_editor::markdown_budget::is_candidate(bytes as u64)
+    // 已有布局时沿用原来的局部更新，避免编辑或缩放时切回进度提示。
+    let long_prose = initial && parsed.len >= 1024 * 1024 && parsed.blocks.len() > SHED_BLOCKS;
+    if !(long_prose || plinth_editor::markdown_budget::is_candidate(parsed.len as u64))
         || doc.reading.is_some()
         || doc.preview_kind() != Some(plinth_editor::PreviewKind::Markdown)
     {

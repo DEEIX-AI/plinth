@@ -2654,6 +2654,7 @@ dependencies = [
 name = "plinth-typeset"
 version = "0.0.0"
 dependencies = [
+ "cpui-icons",
  "plinth-emoji",
  "plinth-i18n",
  "plinth-markdown",

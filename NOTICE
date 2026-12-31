@@ -38,8 +38,14 @@ operations and supporting code and tests are adapted from Winc, revision
 d39271e3341c4b79a7cb2645ad6fc85c3ada9bcb.
 Copyright 2026 Chenyme and DEEIX AI
 
+The Mermaid architecture diagram parser, grid layout, routing and rendering,
+flowchart stroke styles, math labels, AMS symbols, thin rules and math array
+rules and positional block reuse are adapted from Winc, revision
+a570700cffd08277626c4fb72e0579a9bfd9367b.
+Copyright 2026 Chenyme and DEEIX AI
+
 These components are included under GPL-3.0-or-later, the upstream
-license at that revision. See LICENSE.
+license at those revisions. See LICENSE.
 
 Third-party components
 

@@ -205,11 +205,8 @@ pub(crate) mod http {
         let dest = dir.path().join("image");
         for (header, reason, count) in [
             ("", "Redirect (307) missing Location header", 1),
-            (
-                "Location: /loop\r\n",
-                "Too many redirects",
-                MAX_PUBLIC_REDIRECTS + 1,
-            ),
+            // One initial request and at most five redirects.
+            ("Location: /loop\r\n", "Too many redirects", 6),
         ] {
             let (result, requests) = serve(
                 |stream| {

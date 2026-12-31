@@ -190,3 +190,18 @@ fn auto_save_follows_a_real_pane_switch_but_not_layout_or_paint() {
         format!("right {original}")
     );
 }
+
+#[test]
+fn selection_marks_follow_their_pane_across_repaints() {
+    let dir = sample_folder("pane-occurrences");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.run_action(Action::SplitRight);
+    app.open_path(&dir.join("src/main.rs"));
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(0, 2);
+    paint(&mut app);
+    let left = app.panes.rects[0].id;
+    assert!(app.caches.ruler_cache.is_some());
+    app.with_pane(left, |app| assert!(app.caches.ruler_cache.is_none()));
+    assert!(app.caches.ruler_cache.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

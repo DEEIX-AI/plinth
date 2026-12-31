@@ -308,14 +308,21 @@ impl Lines for Rope {
         let mut start = self.line_start(from);
 
         for (index, line) in self.lines_at(from).enumerate() {
-            text.clear();
-            push_prefix(
-                &mut text,
-                line.slice(..line.len_chars() - ending_of(line)),
-                max_bytes,
-            );
+            let content = if let Some(row) = line.as_str() {
+                // 连续的一行可直接借给回调，先去掉行尾再按 UTF-8 边界截断。
+                let row = row.strip_suffix('\n').unwrap_or(row);
+                prefix(row.strip_suffix('\r').unwrap_or(row), max_bytes)
+            } else {
+                text.clear();
+                push_prefix(
+                    &mut text,
+                    line.slice(..line.len_chars() - ending_of(line)),
+                    max_bytes,
+                );
+                &text
+            };
 
-            if f(from + index, start, &text).is_break() {
+            if f(from + index, start, content).is_break() {
                 return Some(from + index);
             }
 
@@ -352,15 +359,17 @@ fn push_prefix(out: &mut String, slice: RopeSlice<'_>, max_bytes: usize) {
             continue;
         }
 
-        let mut cut = room;
-
-        while !chunk.is_char_boundary(cut) {
-            cut -= 1;
-        }
-
-        out.push_str(&chunk[..cut]);
+        out.push_str(prefix(chunk, room));
         break;
     }
+}
+
+fn prefix(text: &str, max_bytes: usize) -> &str {
+    let mut cut = max_bytes.min(text.len());
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &text[..cut]
 }
 
 /// 返回 rope 中第 `line` 行去掉换行符后的切片。

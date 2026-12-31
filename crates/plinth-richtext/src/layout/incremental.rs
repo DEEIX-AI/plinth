@@ -308,10 +308,22 @@ impl Laid {
             return None;
         }
 
-        // 计算最新原文范围与有序前缀，供挂件归属检查与源码抽屉定位复用。
-        let mut new_ranges = parsed.ranges.clone();
-        shift_ranges_for_live(&mut new_ranges, parsed.len, input.rope, live);
-        let new_ordered = Self::ordered_prefix(&new_ranges);
+        // 解析已追上输入时直接借用原文范围，修补成功后再写入旧缓冲区。
+        // 实时叶子的范围仍可能与解析结果不同（例如光标借用相邻块）。
+        let shifted = live
+            .filter(|leaf| {
+                parsed.ranges.get(leaf.block) != Some(&leaf.range)
+                    || input
+                        .rope
+                        .is_some_and(|rope| rope.len_bytes() != parsed.len)
+            })
+            .map(|leaf| {
+                let mut ranges = parsed.ranges.clone();
+                shift_ranges_for_live(&mut ranges, parsed.len, input.rope, Some(leaf));
+                ranges
+            });
+        let new_ranges = shifted.as_ref().unwrap_or(&parsed.ranges);
+        let new_ordered = Self::ordered_prefix(new_ranges);
 
         let new_widgets_hash = input
             .decorations
@@ -344,7 +356,7 @@ impl Laid {
         let mut drawer_target: Option<(usize, plinth_typeset::SourceDrawerInput)> = None;
         if let Some(active) = &input.source_drawer {
             for i in source_candidates(
-                &new_ranges,
+                new_ranges,
                 new_ordered,
                 active.range.start..=active.range.end,
             ) {
@@ -355,7 +367,7 @@ impl Laid {
                     i,
                     i == 0 && has_properties_panel,
                     &input.source_drawer,
-                    &new_ranges,
+                    new_ranges,
                     input.rope,
                     parsed.parse_options,
                 ) {
@@ -404,14 +416,13 @@ impl Laid {
         let plain_keys =
             !has_table_widths && !has_continuations && !check_toggles && drawer_target.is_none();
         let mut order = ToggleOrder::default();
-        for i in 0..n {
+        // 普通正文只逐项比对排版键。两个光标块已标为待排，旧抽屉、列宽或空行槽
+        // 导致的差异仍做完整核验。有开关时必须依次计数，包括被折叠的块。
+        let candidates =
+            (0..n).filter(|&i| !plain_keys || self.blocks[i].0 != draft.hash(i, parsed.hashes[i]));
+        for i in candidates {
             let repeat = order.visit(parsed, i);
             if self.is_block_hidden(i) || (front_matter_hidden && i == 0) {
-                continue;
-            }
-            // 两个光标块已标为待排。无其他附加条件时，匹配草稿修正后的键即可。
-            // 旧抽屉、旧列宽或空行槽仍可能改变旧键，未命中时保留完整核验。
-            if plain_keys && self.blocks[i].0 == draft.hash(i, parsed.hashes[i]) {
                 continue;
             }
             let custom_widths = if has_table_widths {
@@ -714,7 +725,11 @@ impl Laid {
         }
 
         // 就地更新原文范围、行号、挂件与空行偏移表。
-        self.ranges = new_ranges;
+        if let Some(ranges) = shifted {
+            self.ranges = ranges;
+        } else {
+            self.ranges.clone_from(&parsed.ranges);
+        }
         self.ordered_ranges = new_ordered;
         self.lines.clone_from(&parsed.lines);
         self.blanks.commit_edit(

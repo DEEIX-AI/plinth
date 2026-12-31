@@ -274,6 +274,18 @@ struct CachedCluster {
     glyph_end: u16,
 }
 
+/// 顺序的单字符簇已知前后边界。连字、组合字符或乱序簇仍按字节查找。
+fn cluster_chars(bytes: &[usize], next: usize, start: usize, end: usize) -> (usize, usize) {
+    if bytes.get(next) == Some(&start) && bytes.get(next + 1) == Some(&end) {
+        (next, next + 1)
+    } else {
+        (
+            bytes.partition_point(|&b| b < start),
+            bytes.partition_point(|&b| b < end),
+        )
+    }
+}
+
 struct CachedRun {
     clusters: Box<[CachedCluster]>,
     glyphs: Box<[(u16, f32, f32, f32)]>,
@@ -832,6 +844,24 @@ impl GlyphCache {
         range: Range<usize>,
         ligatures: bool,
     ) -> ShapedText {
+        self.shape_run::<true>(kind, faux, size, full_text, range, ligatures)
+    }
+
+    // 离屏文字和绘制共用字体回退、整形缓存和宽度计算，仅省去输出字形的步骤。
+    pub(crate) fn shape_run<const KEEP_GLYPHS: bool>(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        full_text: &str,
+        range: Range<usize>,
+        ligatures: bool,
+    ) -> ShapedText {
+        let emit = |out: &mut ShapedText, glyph| {
+            if KEEP_GLYPHS {
+                out.glyphs.push(glyph);
+            }
+        };
         let start = range.start;
         let slice = &full_text[range];
         if slice.is_empty() {
@@ -840,7 +870,7 @@ impl GlyphCache {
         let char_count = slice.chars().count();
         let mut out = ShapedText {
             advances: Vec::with_capacity(char_count),
-            glyphs: Vec::with_capacity(char_count),
+            glyphs: Vec::with_capacity(if KEEP_GLYPHS { char_count } else { 0 }),
             ligature_continuations: Vec::new(),
         };
         let mut context = PunctuationContext::new(full_text);
@@ -923,8 +953,11 @@ impl GlyphCache {
                         face.font()
                     };
                     let inv_upem = 1.0 / upem;
-                    let mut clusters = Vec::new();
-                    let mut glyphs = Vec::new();
+                    // 多数文字每个字符对应一个簇、一个字形。按这一常见情况预留，
+                    // 组合和分解仍按整形器实际返回的数量写入。
+                    let count = char_bytes.len().saturating_sub(1);
+                    let mut clusters = Vec::with_capacity(count);
+                    let mut glyphs = Vec::with_capacity(count);
                     cache
                         .shaper
                         .shape(font, settings, chunk, inv_upem, |source, gs| {
@@ -965,8 +998,7 @@ impl GlyphCache {
             for cluster in shaped_run.clusters.iter() {
                 let b0 = cluster.byte_start as usize;
                 let b1 = cluster.byte_end as usize;
-                let from = char_bytes.partition_point(|&b| b < b0);
-                let to = char_bytes.partition_point(|&b| b < b1);
+                let (from, to) = cluster_chars(char_bytes, cluster_chars_emitted, b0, b1);
                 if from > cluster_chars_emitted {
                     out.advances
                         .extend(std::iter::repeat_n(0.0, from - cluster_chars_emitted));
@@ -994,16 +1026,19 @@ impl GlyphCache {
                 for (gi, &(gid, dx_em, dy_em, adv_em)) in g_slice.iter().enumerate() {
                     let bump = if gi == 0 { bold_bump } else { 0.0 };
                     let adv = adv_em * eff_size + bump;
-                    out.glyphs.push(ShapedRunGlyph {
-                        x: *pen + cluster_w + dx_em * eff_size,
-                        y: dy_em * eff_size,
-                        char_index: cluster_char_idx,
-                        glyph: gid,
-                        optical,
-                        slot,
-                        flags,
-                        scale_q,
-                    });
+                    emit(
+                        out,
+                        ShapedRunGlyph {
+                            x: *pen + cluster_w + dx_em * eff_size,
+                            y: dy_em * eff_size,
+                            char_index: cluster_char_idx,
+                            glyph: gid,
+                            optical,
+                            slot,
+                            flags,
+                            scale_q,
+                        },
+                    );
                     cluster_w += adv;
                 }
                 let per_char = cluster_w / span_chars as f32;
@@ -1045,11 +1080,11 @@ impl GlyphCache {
                         self.resolve_slot_faux(kind, faux, c)
                     };
                     let c_script = super::unicode::script(c);
-                    let c_is_cjk = ctx_cjk || super::punctuation::is_cjk(c);
                     let c_is_ideograph = matches!(
                         c_script,
                         Script::HAN | Script::HIRAGANA | Script::KATAKANA | Script::HANGUL
-                    ) && !super::punctuation::contextual(c);
+                    ) && !contextual(c);
+                    let c_is_cjk = c_is_ideograph || ctx_cjk || super::punctuation::is_cjk(c);
                     let c_end = rel + c.len_utf8();
 
                     // 长文本在安全边界切块以最大化 Run 缓存命中率，同时保证相邻标点/字母不被拆开。
@@ -1123,16 +1158,19 @@ impl GlyphCache {
                     if let Some(shaped) = self.shaped(unit) {
                         let mut local_pen = 0.0f32;
                         for &(gid, dx, dy, adv) in &shaped.glyphs {
-                            out.glyphs.push(ShapedRunGlyph {
-                                x: pen + local_pen + dx * size,
-                                y: dy * size,
-                                char_index: char_cursor,
-                                glyph: gid,
-                                optical: 0,
-                                slot: shaped.slot,
-                                flags: SHAPED_SNAP_WHOLE,
-                                scale_q: SCALE_ONE,
-                            });
+                            emit(
+                                &mut out,
+                                ShapedRunGlyph {
+                                    x: pen + local_pen + dx * size,
+                                    y: dy * size,
+                                    char_index: char_cursor,
+                                    glyph: gid,
+                                    optical: 0,
+                                    slot: shaped.slot,
+                                    flags: SHAPED_SNAP_WHOLE,
+                                    scale_q: SCALE_ONE,
+                                },
+                            );
                             local_pen += adv * size;
                         }
                         let w = shaped.advance() * size;
@@ -1180,16 +1218,19 @@ impl GlyphCache {
                                     } else {
                                         0
                                     });
-                                out.glyphs.push(ShapedRunGlyph {
-                                    x: pen,
-                                    y: 0.0,
-                                    char_index: char_cursor,
-                                    glyph: resolved.glyph,
-                                    optical,
-                                    slot: resolved.slot,
-                                    flags,
-                                    scale_q: encode_scale(slot_scale),
-                                });
+                                emit(
+                                    &mut out,
+                                    ShapedRunGlyph {
+                                        x: pen,
+                                        y: 0.0,
+                                        char_index: char_cursor,
+                                        glyph: resolved.glyph,
+                                        optical,
+                                        slot: resolved.slot,
+                                        flags,
+                                        scale_q: encode_scale(slot_scale),
+                                    },
+                                );
                                 out.advances.push(resolved.advance);
                                 pen += resolved.advance;
                             }

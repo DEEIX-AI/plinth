@@ -22,6 +22,53 @@ pub(super) fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
 }
 
 #[test]
+fn shed_prose_matches_full_layout_after_wrapping() {
+    draw_typeset(&(), 0.5, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.first_line_indent = 2.;
+        for source in [
+            "一二三四五六七八九十，汉字与office组合123".repeat(13),
+            "（正文）「问答」！？段末标点。".repeat(12),
+            "office AV To   横排 test".repeat(9),
+            "正文排版，office 123（中英文）   混排。".repeat(15),
+            "中文，混排（test） 123 👩‍💻。".repeat(12),
+            "abc   xyz\tמילים 123 café".repeat(5),
+        ] {
+            let parsed = plinth_markdown::parse(&source);
+            let [Block::Paragraph(inline)] = parsed.blocks.as_slice() else {
+                panic!("expected prose")
+            };
+            for (width, spacing) in [(58., 0.), (250., 0.5), (1000., 0.)] {
+                cx.letter_spacing = spacing;
+                let shed = cx.layout_shed_paragraph(inline, width, env).unwrap();
+                let full = cx.layout_block_with_options(
+                    &parsed.blocks[0],
+                    width,
+                    env,
+                    None,
+                    BlockLayoutOptions::default(),
+                );
+                assert!(shed.is_shed());
+                assert_eq!(shed.height, full.height);
+                assert_eq!(shed.chars, full.chars);
+                assert_eq!(shed.text(), full.text());
+            }
+        }
+        for source in [
+            "a **bold** word",
+            "see [link](page.md)",
+            "![image](a.png)",
+            "first  \nnext",
+        ] {
+            let parsed = plinth_markdown::parse(source);
+            let [Block::Paragraph(inline)] = parsed.blocks.as_slice() else {
+                panic!("expected paragraph")
+            };
+            assert!(cx.layout_shed_paragraph(inline, 80., env).is_none());
+        }
+    });
+}
+
+#[test]
 fn mixed_direction_spans_keep_logical_text_and_use_visual_coordinates() {
     let text = "עברית 09:30 (AB-204) פתוח";
     let out = lay(text, 500.0);
@@ -817,6 +864,7 @@ fn mermaid_preview_matrix_renders_all_examples() {
     ] {
         for block in text.split("```mermaid\n").skip(1) {
             let src = block.split_once("```").unwrap().0;
+            assert!(is_supported_mermaid(src), "{src}");
             let laid = lay(&format!("```mermaid\n{src}```\n"), 720.);
             let (out, h) = &laid[0];
             assert!(
@@ -831,7 +879,7 @@ fn mermaid_preview_matrix_renders_all_examples() {
             n += 1;
         }
     }
-    assert_eq!(n, 51);
+    assert_eq!(n, 54);
 }
 
 #[test]
@@ -2278,6 +2326,7 @@ fn rects_overlap(a: Rect, b: Rect) -> bool {
 #[test]
 fn mermaid_frontmatter_title_renders_once_for_all_diagram_types() {
     let cases = [
+        "architecture-beta\n  service a(cloud)[服务]\n",
         "flowchart LR\n  A[写作] --> B[导出]\n",
         "stateDiagram-v2\n  A --> B\n",
         "classDiagram\n  class A\n",
@@ -3509,4 +3558,39 @@ fn reusing_a_paragraph_distinguishes_composition_from_identical_literal_text() {
             }
         }
     });
+}
+
+#[test]
+fn mermaid_styled_paths_survive_subgraph_layout() {
+    let source = "```mermaid\nflowchart LR\nsubgraph g[Group]\nA --> B\nend\nB --> C\nlinkStyle 0,1 stroke:#2244aa,stroke-width:3px\nstyle C stroke:#cc4422,stroke-width:2px\n```\n";
+    let laid = lay(source, 720.);
+    let strokes = |rgb, w: f32| {
+        laid[0].0.items.iter().filter(|item| matches!(item.unwrapped(),
+        Item::Path {color, width, ..} if *color == Color::hex(rgb) && (*width - w).abs() < 0.01
+    )).count()
+    };
+    assert!(strokes(0x2244aa, 3.0_f32) >= 2);
+    assert!(strokes(0xcc4422, 2.0_f32) >= 1);
+}
+
+#[test]
+fn math_rules_use_stroked_lines_even_for_thin_arrays() {
+    let laid = lay(
+        "$$\n\\begin{array}{|c||r|}\\hline a&b\\\\\\hline c&d\\\\\\hline\\end{array}\n$$\n",
+        400.,
+    );
+    let mut horizontal = 0;
+    let mut vertical = 0;
+    for item in &laid[0].0.items {
+        if let Item::Path { strokes, width, .. } = item.unwrapped() {
+            assert!(*width > 0.);
+            for stroke in strokes.iter() {
+                if let plinth_render::Stroke::Line(x, y, u, v) = *stroke {
+                    horizontal += usize::from(y == v && x != u);
+                    vertical += usize::from(x == u && y != v);
+                }
+            }
+        }
+    }
+    assert_eq!((horizontal, vertical), (3, 4));
 }

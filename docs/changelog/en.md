@@ -1,3 +1,41 @@
+## 0.1.6 · 2026-12-31
+
+### ✨ Feature
+
+- Filter extensions by category, use the Up and Down arrows to browse their details and load a repository’s README on demand.
+- Draw Mermaid architecture diagrams (`architecture-beta`) with groups, services and directional connections.
+- Add math to Mermaid flowchart node labels and use `linkStyle` to change the color and width of individual connections.
+- Use more AMS symbols in math expressions and draw vertical and horizontal rules in LaTeX `array` environments with `|` and `\hline`.
+
+### ⚡ Optimization
+
+- In Appearance, find advanced text settings under **Typography and other fonts** and edit theme source files under **Manage Local Themes**.
+- Pasting a large image reserves space for it so the text below stays in place. With remote images enabled, the local preview stays visible after upload until the remote image loads.
+- The workspace **Replace All** confirmation distinguishes files you can undo individually from files that will be saved directly to disk.
+- Extension downloads now work with more proxies that use Fake IP mode. If an address is blocked, Plinth explains how to check your proxy settings or install from a ZIP file.
+- Plinth lays out long documents in batches, skips offscreen drawing work and reuses unchanged paragraphs as you type or split a paragraph.
+- When you replace selected matches, Plinth stops searching after checking the last target.
+- Moving a batch of files refreshes the file tree just once.
+- Starting with the default theme skips loading the other color palettes.
+
+### 🐛 Fixed
+
+#### Writing and navigation
+
+- Option+Enter or Alt+Enter no longer splits a table row. Shift+Enter inserts a line break within a cell and leaves the text and selection intact when the selection spans columns.
+- Turning a paragraph into a list now includes a long indented paragraph that belongs to the new list.
+- Selecting an entire run of bold or italic text and choosing **Clear Formatting** now removes the surrounding markers.
+- **Start New Docs with H1** now inserts `# ` in blank Markdown notes created in a writing workspace.
+- The right outline scrolls to the active heading when you change sections and respects manual scrolling within the same section.
+- The highlighted item no longer flickers when you open a settings dropdown.
+
+#### Images and export
+
+- HTTPS images on the standard port can now load through a proxy that resolves hostnames in Fake IP mode.
+- Pasted and dropped images can now upload automatically when saved to a custom attachment folder outside the workspace. Copies outside the workspace are always kept.
+- PDF and long PNG exports now show local SVG illustrations and omit document properties when you choose **Body Only**.
+- Exporting HTML or Markdown to another folder in the workspace now adjusts local links for the destination and preserves query strings and anchors.
+
 ## 0.1.5 · 2026-12-31
 
 While reading, follow links and explore tags in the right sidebar without losing your place in the file tree or changing your search.

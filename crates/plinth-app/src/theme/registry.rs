@@ -122,6 +122,9 @@ impl ThemeRegistry {
         {
             return Arc::clone(theme);
         }
+        if id.is_none() || id == Some(plinth_theme::DEFAULT_THEME_ID) {
+            return Arc::clone(plinth_theme::default_theme());
+        }
         let builtins = Self::builtins();
         let selected = builtins
             .iter()

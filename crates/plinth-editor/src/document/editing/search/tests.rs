@@ -178,3 +178,29 @@ fn regex_backtracking_limits_are_reported() {
     assert!(!search.gave_up());
     assert_eq!(search.matches(), &[(43, 46)]);
 }
+
+#[test]
+fn replace_only_requested_matches_skips_stale_ranges_and_keeps_captures() {
+    let source = "甲1 乙2 丙3 丁4\r\n戊5";
+    let mut doc = Document::from_text(DocumentId(1), source);
+    let mut search = query(r"(\p{Han})(\d)");
+    search.toggle_regex();
+    search.set_replacement("$2$1");
+    let targets = [(0, 1), (3, 5), (7, 8), (13, 15)];
+    assert_eq!(search.replace_ranges(&mut doc, &targets), Ok(2));
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "甲1 2乙 丙3 丁4\r\n5戊"
+    );
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.text().rope().unwrap().to_string(), source);
+
+    let mut end = query("$");
+    end.toggle_regex();
+    end.set_replacement("!");
+    assert_eq!(end.replace_ranges(&mut doc, &[(11, 11), (15, 15)]), Ok(2));
+    assert_eq!(
+        doc.text().rope().unwrap().to_string(),
+        "甲1 乙2 丙3 丁4!\r\n戊5!"
+    );
+}

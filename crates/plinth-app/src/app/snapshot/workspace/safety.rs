@@ -225,3 +225,32 @@ fn attached_base_creation_and_pasted_images_respect_the_target_folder() {
             == "base"
     );
 }
+
+#[test]
+fn batch_move_keeps_conflicts_and_selects_only_successful_moves() {
+    let (mut app, a, b) = attached_workspace("batch-tree-move");
+    let first = a.join("first.md");
+    let second = a.join("second.md");
+    let conflict = a.join("note.md");
+    std::fs::write(&first, "first").unwrap();
+    std::fs::write(&second, "second").unwrap();
+    std::fs::write(&conflict, "keep").unwrap();
+    app.open_path(&first);
+    app.editor
+        .workspace
+        .as_mut()
+        .unwrap()
+        .set_note_pinned(first.clone(), true);
+    app.move_entries(&[first.clone(), conflict.clone(), second.clone()], &b);
+    assert_eq!(std::fs::read_to_string(conflict).unwrap(), "keep");
+    assert_eq!(
+        std::fs::read_to_string(b.join("note.md")).unwrap(),
+        "p1needle\n"
+    );
+    assert!(!first.exists() && !second.exists());
+    let ws = app.editor.workspace.as_ref().unwrap();
+    let moved = b.join("first.md");
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&moved));
+    assert!(ws.is_pinned_note(&moved) && !ws.is_pinned_note(&first));
+    assert_eq!(ws.selection(), vec![moved, b.join("second.md")]);
+}

@@ -597,39 +597,40 @@ impl Search {
         let text = doc.text();
         let mut edits = Vec::new();
 
-        // 跨行查找：在整篇文本上重新匹配，只替换 `ranges` 中仍恰好是匹配的位置；
-        // 大文件不支持跨行查找，返回空结果。
-        if matcher.is_multiline() {
-            if text.rope().is_none() {
-                return edits;
-            }
-            let (joined, starts) = joined(text);
-            let mut found = Vec::new();
-            matcher.scan_joined(&joined, &starts, |m| {
-                found.push((m.range, m.bytes));
-                ControlFlow::Continue(())
-            });
-            for &range in ranges {
-                let Ok(i) = found.binary_search_by(|(r, _)| r.cmp(&range)) else {
-                    continue;
-                };
-                let (s, e) = found[i].1;
-                let inserted = match (regex, &template) {
-                    (Some(regex), Some(template)) => {
-                        let Some(replaced) = regex.expand_at(&joined, (s, e), template) else {
-                            continue;
-                        };
-                        replaced
+        // 目标和重新找到的匹配都按位置递增。跳过已失效的目标，最后一处核验完就停，
+        // 避免只替换一处也要保存整行（跨行模式下是全文）的匹配。
+        let mut accept = |pending: &mut &[(usize, usize)], range, bytes, content: &str| {
+            while let Some(&target) = pending.first()
+                && target <= range
+            {
+                *pending = &pending[1..];
+                if target == range {
+                    let inserted = match (regex, &template) {
+                        (Some(regex), Some(template)) => regex.expand_at(content, bytes, template),
+                        _ => Some(self.replacement.clone()),
+                    };
+                    if let Some(inserted) = inserted {
+                        edits.push((range, inserted));
                     }
-                    _ => self.replacement.clone(),
-                };
-                edits.push((range, inserted));
+                }
+            }
+            if pending.is_empty() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+
+        let mut rest = ranges;
+        if matcher.is_multiline() {
+            if text.rope().is_some() && !rest.is_empty() {
+                let (joined, starts) = joined(text);
+                matcher.scan_joined(&joined, &starts, |m| {
+                    accept(&mut rest, m.range, m.bytes, &joined)
+                });
             }
             return edits;
         }
-        // 一行内的匹配：（在文档中的位置范围，在该行内的字节范围）。
-        let mut found: Vec<((usize, usize), (usize, usize))> = Vec::new();
-        let mut rest = ranges;
 
         while let Some(&(first, _)) = rest.first() {
             let line = text.line_of(first);
@@ -639,35 +640,18 @@ impl Search {
                 .iter()
                 .take_while(|r| r.0 < line_end.max(first + 1))
                 .count();
-            let (here, next) = rest.split_at(count);
+            let (mut here, next) = rest.split_at(count);
             rest = next;
 
-            let content = text.line_content(line).slice().to_string();
+            let row = text.line_content(line);
+            let content = std::borrow::Cow::<str>::from(row.slice());
             let bytes = content.as_bytes();
             let (mut byte, mut pos) = (0, line_start);
-            found.clear();
             let _ = matcher.find_all(&content, |s, e| {
                 let start = pos + count_chars(&bytes[byte..s]);
                 (byte, pos) = (e, start + count_chars(&bytes[s..e]));
-                found.push(((start, pos), (s, e)));
-                ControlFlow::Continue(())
+                accept(&mut here, (start, pos), (s, e), &content)
             });
-
-            for &range in here {
-                let Ok(i) = found.binary_search_by(|(r, _)| r.cmp(&range)) else {
-                    continue;
-                };
-                let inserted = match (regex, &template) {
-                    (Some(regex), Some(template)) => {
-                        let Some(replaced) = regex.expand_at(&content, found[i].1, template) else {
-                            continue;
-                        };
-                        replaced
-                    }
-                    _ => self.replacement.clone(),
-                };
-                edits.push((range, inserted));
-            }
         }
 
         edits

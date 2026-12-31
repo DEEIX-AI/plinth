@@ -144,6 +144,8 @@ pub struct Bench {
     key_time: Duration,
     /// 请求切到可编辑预览的时间。首个完整排版单独计时，随后才发送第一键。
     live_wait: Option<Instant>,
+    /// 从首次绘制到正文排版就绪，包含进度帧之前的同步排版。
+    opening_layout_max: Duration,
     /// 一次性编辑的计时起点，与首次排版等待分开。
     edit_start: Option<Instant>,
     /// 查找、高亮测量开始的时刻，当时进程已用的 CPU 时间，以及此后绘制的帧数。
@@ -181,6 +183,7 @@ impl Bench {
             frame_times: Vec::new(),
             key_time: Duration::ZERO,
             live_wait: None,
+            opening_layout_max: Duration::ZERO,
             edit_start: None,
             progress: None,
             wheel: None,
@@ -274,8 +277,14 @@ impl Bench {
             return Next::Continue;
         }
 
+        if presented <= 2 || self.live_wait.is_some() {
+            self.opening_layout_max = self.opening_layout_max.max(phases.layout);
+        }
         if presented == 1 {
             self.startup_checkpoint("hidden_draw");
+            // 等待后台解析可能跳过隐藏预绘。此时第一帧已在窗口显示之后，
+            // 仍需保证测量所用的第二帧到达，无须等待鼠标或键盘事件。
+            return Next::Redraw;
         }
         if presented == 2 {
             println!("PLINTH first_present_epoch_ms={:.3}", epoch_ms());
@@ -368,8 +377,9 @@ impl Bench {
                 return Next::Redraw;
             }
             println!(
-                "PLINTH live_ready_frame={presented} live_ready_ms={:.2}",
+                "PLINTH live_ready_frame={presented} live_ready_ms={:.2} opening_layout_max_ms={:.2}",
                 start.elapsed().as_secs_f64() * 1000.0,
+                self.opening_layout_max.as_secs_f64() * 1000.0,
             );
             self.live_wait = None;
             if let Mode::LiveEdit { paste } = self.mode {
@@ -632,11 +642,16 @@ fn live_typing_waits_for_layout_before_sending_or_timing_keys() {
     let mut bench = Bench::live_typing();
     let frame = FramePhases::default();
     assert!(matches!(bench.on_present(2, frame, false), Next::Preview));
-    assert!(matches!(bench.on_present(3, frame, false), Next::Redraw));
+    let slow = FramePhases {
+        layout: Duration::from_millis(15),
+        ..frame
+    };
+    assert!(matches!(bench.on_present(3, slow, false), Next::Redraw));
     assert!(matches!(
         bench.on_present(17, frame, true),
         Next::Key { step: 0, .. }
     ));
+    assert_eq!(bench.opening_layout_max, slow.layout);
     // 输入引发的后续重排仍需计入耗时，即使当帧尚未完成排版。
     assert!(matches!(
         bench.on_present(18, frame, false),
@@ -695,6 +710,6 @@ fn startup_waits_for_the_first_visible_present() {
         ..Bench::off()
     };
     let frame = FramePhases::default();
-    assert!(matches!(bench.on_present(1, frame, true), Next::Continue));
+    assert!(matches!(bench.on_present(1, frame, true), Next::Redraw));
     assert!(matches!(bench.on_present(2, frame, true), Next::Exit));
 }

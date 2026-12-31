@@ -16,34 +16,48 @@ use crate::{Faux, FontKind, GlyphCache, Resolved};
 #[cfg(target_os = "macos")]
 mod macos;
 
+/// 基本汉字均为从左到右的独立字符。普通正文逐字走这两项判断时可略过属性查询。
+#[inline]
+fn basic_han(c: char) -> bool {
+    matches!(c, '\u{4e00}'..='\u{9fff}')
+}
+
 /// 区别常规逐字渲染与需要 Unicode 字形整形的文字。
+#[inline]
 pub fn needs_shaping(c: char) -> bool {
-    !c.is_ascii()
-        && (is_invisible(c)
-            || unicode::is_complex(unicode::script(c))
-            || matches!(c as u32, 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF)
-            || (unicode::is_mark(c) && !plinth_emoji::ignorable(c)))
+    !c.is_ascii() && !basic_han(c) && complex_character(c)
+}
+
+fn complex_character(c: char) -> bool {
+    is_invisible(c)
+        || unicode::is_complex(unicode::script(c))
+        || matches!(c as u32, 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF)
+        || (unicode::is_mark(c) && !plinth_emoji::ignorable(c))
 }
 
 /// 是否包含使段落需要 Unicode 双向解析的字符。
+#[inline]
 pub fn needs_bidi(c: char) -> bool {
-    !c.is_ascii()
-        && (is_bidi_control(c)
-            || matches!(
-                bidi_class(c),
-                BidiClass::R
-                    | BidiClass::AL
-                    | BidiClass::AN
-                    | BidiClass::RLE
-                    | BidiClass::RLO
-                    | BidiClass::RLI
-                    | BidiClass::LRE
-                    | BidiClass::LRO
-                    | BidiClass::LRI
-                    | BidiClass::FSI
-                    | BidiClass::PDI
-                    | BidiClass::PDF
-            ))
+    !c.is_ascii() && !basic_han(c) && bidi_character(c)
+}
+
+fn bidi_character(c: char) -> bool {
+    is_bidi_control(c)
+        || matches!(
+            bidi_class(c),
+            BidiClass::R
+                | BidiClass::AL
+                | BidiClass::AN
+                | BidiClass::RLE
+                | BidiClass::RLO
+                | BidiClass::RLI
+                | BidiClass::LRE
+                | BidiClass::LRO
+                | BidiClass::LRI
+                | BidiClass::FSI
+                | BidiClass::PDI
+                | BidiClass::PDF
+        )
 }
 
 fn is_bidi_control(c: char) -> bool {
@@ -396,5 +410,13 @@ impl GlyphCache {
             }
         }
         out
+    }
+}
+
+#[test]
+fn basic_han_matches_unicode_layout_properties() {
+    for c in '\u{4e00}'..='\u{9fff}' {
+        assert_eq!(needs_shaping(c), complex_character(c), "{c:?}");
+        assert_eq!(needs_bidi(c), bidi_character(c), "{c:?}");
     }
 }

@@ -101,6 +101,7 @@ struct ParkedPane {
     hits: Vec<TabHit>,
     /// 只用其中 [`PANE_AREAS`] 的部分。
     scrollbars: Scrollbars,
+    ruler_cache: Option<crate::view::RulerCache>,
     preview: PanePreview,
 }
 
@@ -112,6 +113,7 @@ impl ParkedPane {
             bar: TabBar::default(),
             hits: Vec::new(),
             scrollbars: Scrollbars::default(),
+            ruler_cache: None,
             preview: PanePreview::default(),
         }
     }
@@ -274,6 +276,7 @@ impl App {
         std::mem::swap(&mut self.tabs, &mut parked.bar);
         std::mem::swap(&mut self.hits.tabs, &mut parked.hits);
         (self.scroll.bars).exchange(&mut parked.scrollbars, &PANE_AREAS);
+        std::mem::swap(&mut self.caches.ruler_cache, &mut parked.ruler_cache);
         self.preview.exchange(&mut parked.preview);
     }
 

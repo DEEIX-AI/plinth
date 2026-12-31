@@ -1,6 +1,6 @@
 # Mermaid 图表变体
 
-与 [17 份基础图例](mermaid-all-diagrams.md) 按编号对应，每种再列两例。每段围栏可单独复制到编辑器。
+与 [18 份基础图例](mermaid-all-diagrams.md) 按编号对应，每种再列两例。每段围栏可单独复制到编辑器。
 
 ## 01B · 流程图 · 先连线后声明子图
 
@@ -381,4 +381,31 @@ C4Context
   Rel(writer, notes, "写入")
   Rel(notes, review, "提交")
   Rel(review, outbox, "发布", "HTTPS")
+```
+
+## 18B · 架构图 · 嵌套分组和连接点
+
+```mermaid
+architecture-beta
+  group cluster(cloud)[集群]
+  group data[存储] in cluster
+  service a(disk)[主盘] in data
+  service b(disk)[备份] in data
+  junction fork in cluster
+  service writer(server)[写入] in cluster
+  align column a b
+  writer:R --> L:fork
+  fork:T --> L:a
+  fork:B --> L:b
+```
+
+## 18C · 架构图 · 文字图标和自环
+
+```mermaid
+architecture
+  service app("API")[接口]
+  service cache(database)[缓存]
+  align row app cache
+  app:R -[查询]-> L:cache
+  cache:T -[重试]-> T:cache
 ```

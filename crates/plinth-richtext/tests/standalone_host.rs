@@ -1485,6 +1485,34 @@ fn a_heading_split_keeps_the_visible_copy_of_repeated_paragraphs() {
 }
 
 #[test]
+fn wrapping_a_paragraph_keeps_the_visible_copy_and_repositions_the_tail() {
+    let tail = "\n\nrepeat".repeat(plinth_richtext::SHED_BLOCKS + 5);
+    let mut host = Harness::new(&format!("body{tail}"));
+    let old = render_custom(&mut host, false, None, None, None).unwrap();
+    let inserted = "more words ".repeat(40);
+    host.apply(Transaction::new(
+        vec![Change {
+            start: 0,
+            removed: String::new(),
+            inserted: inserted.clone(),
+        }],
+        host.selection,
+        Selection::point(inserted.len()),
+        EditKind::Typing,
+    ));
+    let laid = render_cached(&mut host, false, None, None, None, Some(&old)).unwrap();
+    assert!(laid.top(1) > old.top(1));
+    assert!(std::ptr::eq(
+        laid.block_at(1).unwrap(),
+        old.block_at(1).unwrap()
+    ));
+    assert!(laid.block_at(laid.block_count() - 1).unwrap().is_shed());
+    host.memo = Memo::default();
+    let cold = render_custom(&mut host, false, None, None, None).unwrap();
+    assert_laid_equivalent(&laid, &cold, host.rope.len_bytes());
+}
+
+#[test]
 fn patch_edited_rechecks_far_content_when_the_caret_does_not_move() {
     let prefix = "body\n\n".repeat(plinth_richtext::SHED_BLOCKS + 2);
     let mut host = Harness::new(&format!("{prefix}tail"));

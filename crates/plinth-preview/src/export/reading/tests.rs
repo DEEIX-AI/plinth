@@ -104,3 +104,16 @@ fn structure_survives_nested_formulas_and_literal_addresses() {
         );
     }
 }
+
+#[test]
+fn math_array_exports_each_shared_rule_once() {
+    let html = mathml::formula(
+        r"\begin{array}{|c||r|}\hline x&y\\\hline z&w\\\hline\end{array}",
+        true,
+    )
+    .unwrap();
+    assert_eq!(html.matches("border-left:3px double").count(), 2);
+    assert_eq!(html.matches("border-right:1px solid").count(), 2);
+    assert_eq!(html.matches("border-top:1px solid").count(), 4);
+    assert_eq!(html.matches("border-bottom:1px solid").count(), 2);
+}

@@ -205,6 +205,55 @@ fn large_markdown_rejection_preserves_edits_undo_and_view_preference() {
 }
 
 #[test]
+fn long_prose_yields_on_open_and_preserves_layout_after_edit() {
+    let (mut app, dir, _) = prose_app("markdown-prose-first-layout", 1024 * 1024);
+    app.wait_for_markdown();
+    app.frame.dirty = false;
+    paint_once(&mut app);
+    assert!(app.frame.dirty);
+    assert!(app.preview.markdown.building.is_some());
+    assert!(app.preview.markdown.session.layout.is_none());
+    while let Some(building) = &app.preview.markdown.building {
+        let completed = building.completed_blocks();
+        app.frame.dirty = false;
+        paint_once(&mut app);
+        if let Some(next) = &app.preview.markdown.building {
+            assert!(next.completed_blocks() > completed);
+            assert!(app.frame.dirty);
+        }
+    }
+    let md = &app.preview.markdown;
+    let layout = md.session.layout.as_ref().unwrap();
+    assert_eq!(
+        layout.block_count(),
+        md.session.parsed.as_ref().unwrap().blocks.len()
+    );
+    let middle = layout.block_count() / 2;
+    let tops = layout.tops().to_vec();
+    let text = md.full_text().unwrap();
+    assert!(layout.block_at(middle).unwrap().is_shed());
+    app.scroll_markdown_to(tops[middle]);
+    paint_once(&mut app);
+    let md = &app.preview.markdown;
+    let layout = md.session.layout.as_ref().unwrap();
+    assert!(!layout.block_at(middle).unwrap().is_shed());
+    assert_eq!(layout.tops(), tops);
+    assert!(md.full_text().as_deref() == Some(text.as_str()));
+    app.scroll_markdown_to(0.);
+    paint_once(&mut app);
+    app.run(plinth_editor::Command::Insert("新".into()));
+    app.wait_for_markdown();
+    paint_once(&mut app);
+    assert!(app.preview.markdown.session.layout.is_some());
+    assert!(app.preview.markdown.building.is_none());
+    assert_eq!(
+        app.editor.active().unwrap().text_range(0, 2).unwrap(),
+        "新沿"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 #[ignore = "manual large-document offscreen layout and input benchmark"]
 fn large_markdown_offscreen_layout_and_edit() {
     use std::time::Instant;

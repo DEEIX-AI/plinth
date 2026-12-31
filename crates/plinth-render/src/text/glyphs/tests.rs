@@ -169,6 +169,23 @@ fn opsz_uses_logical_size_and_zero_for_non_opsz_faces() {
 }
 
 #[test]
+fn cluster_char_spans_match_byte_search_even_when_the_cursor_skips() {
+    let text = "字office，a\u{301}𠮷";
+    let bytes: Vec<_> = text
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([text.len()])
+        .collect();
+    for (i, &start) in bytes.iter().enumerate() {
+        for (j, &end) in bytes.iter().enumerate().skip(i + 1) {
+            for cursor in 0..=bytes.len() {
+                assert_eq!(cluster_chars(&bytes, cursor, start, end), (i, j));
+            }
+        }
+    }
+}
+
+#[test]
 fn proportional_run_shaper_caches_and_respects_ligatures_flag() {
     let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
     let mut cache = GlyphCache::new(fonts);
