@@ -47,6 +47,12 @@ pub enum ExportFormat {
     Rtf,
 }
 
+// Only the built-in preset promises a body-only export. A custom preset
+// can reuse the ID with a different name.
+fn body_only_preset(preset: &ExportPreset) -> bool {
+    preset.id == "share" && preset.name == "Clean Share"
+}
+
 impl App {
     /// 返回当前启用的导出预设。
     pub(crate) fn active_export_preset(&self) -> &ExportPreset {
@@ -60,7 +66,7 @@ impl App {
         };
         match preset.id.as_str() {
             "default" if preset.name == "Default" => Cow::Borrowed(t!("export-preset-default")),
-            "share" if preset.name == "Clean Share" => Cow::Borrowed(t!("export-preset-share")),
+            _ if body_only_preset(preset) => Cow::Borrowed(t!("export-preset-share")),
             "compact" if preset.name == "Compact Reading" => {
                 Cow::Borrowed(t!("export-preset-compact"))
             }

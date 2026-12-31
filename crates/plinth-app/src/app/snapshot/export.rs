@@ -621,3 +621,39 @@ fn exported_local_links_use_the_final_directory() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn body_only_preset_omits_properties_from_png_and_pdf() {
+    let dir = temp_dir("body-only");
+    let note = dir.join("note.md");
+    let body = "# Day\n\nA walk.\n";
+    let source = format!("---\nstatus: draft\n---\n{body}");
+    std::fs::write(&note, &source).unwrap();
+    let mut app = app_with(&note, false);
+    for (format, ext) in [(ExportFormat::Png, "png"), (ExportFormat::Pdf, "pdf")] {
+        let mut export = |preset: &str, text: &str, name: &str| {
+            assert!(app.registries.export_presets.set_active(preset));
+            let out = dir.join(format!("{name}.{ext}"));
+            let job = app.export_snapshot(
+                format,
+                text.to_owned(),
+                Some(note.clone()),
+                "Day".into(),
+                out.clone(),
+            );
+            crate::app::export::run_export_job(job).result.unwrap();
+            std::fs::read(out).unwrap()
+        };
+        let with = export("default", &source, "full");
+        let without = export("default", body, "plain");
+        assert!(with != without, "{ext}: missing control properties");
+        let shared = export("share", &source, "shared");
+        let expected = export("share", body, "body");
+        assert!(
+            shared == expected,
+            "{ext}: body-only export includes properties"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), source);
+    let _ = std::fs::remove_dir_all(dir);
+}
