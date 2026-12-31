@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use pulldown_cmark::{Event, Tag, html};
+use super::markdown::{ExportLinks, format_wikilink_dest};
+use pulldown_cmark::{Event, LinkType, Tag, html};
 
 use super::{
     MAX_INLINE_ASSET_BYTES, escape_html_attr, escape_html_text, resolve_local_asset,
@@ -542,13 +543,14 @@ pub fn render_html(
     out_stem: &str,
     options: &HtmlExportOptions<'_>,
 ) -> HtmlExportOutput {
-    render_with_diagrams(source, out_stem, options, &mut |_| None)
+    render_with_diagrams(source, out_stem, options, None, &mut |_| None)
 }
 
 fn render_with_diagrams(
     source: &str,
     out_stem: &str,
     options: &HtmlExportOptions<'_>,
+    links: Option<&ExportLinks>,
     diagram: super::reading::Diagram<'_>,
 ) -> HtmlExportOutput {
     let mut parse_options = options.parse_options;
@@ -568,7 +570,24 @@ fn render_with_diagrams(
                     *raw = filtered.into();
                 }
             }
-            Event::Start(Tag::Link { dest_url, .. }) => {
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                if let Some(links) = links {
+                    match link_type {
+                        LinkType::WikiLink { .. } => {
+                            *dest_url = format_wikilink_dest(dest_url, Some(links)).into()
+                        }
+                        LinkType::Autolink | LinkType::Email => {}
+                        _ => {
+                            if let Some(target) = links.relative_link(dest_url) {
+                                *dest_url = target.into();
+                            }
+                        }
+                    }
+                }
                 if !sanitize_link_url(dest_url) {
                     *dest_url = "#".into();
                 }
@@ -891,7 +910,7 @@ h1[id], h2[id], h3[id], h4[id], h5[id], h6[id] {{ scroll-margin-top: 24px; }}
     let mut html = String::with_capacity(css.len() + body_html.len() + 512);
     let _ = write!(
         html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n",
+        "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n",
         escape_html_attr(title)
     );
     if let Some((label_text, label_attr, list)) = toc_html {
@@ -937,12 +956,29 @@ pub fn write_with_diagrams(
     options: &HtmlExportOptions<'_>,
     diagram: super::reading::Diagram<'_>,
 ) -> std::io::Result<usize> {
+    write_staged_with_diagrams(source, out_path, out_path, options, diagram)
+}
+
+/// Write to a staging file while resolving links from the published document.
+///
+/// # Errors
+/// Returns the same resource and publication errors as [`write_html_export`].
+pub fn write_staged_with_diagrams(
+    source: &str,
+    out_path: &Path,
+    target: &Path,
+    options: &HtmlExportOptions<'_>,
+    diagram: super::reading::Diagram<'_>,
+) -> std::io::Result<usize> {
     let stem = out_path
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty())
         .unwrap_or("export");
-    let rendered = render_with_diagrams(source, stem, options, diagram);
+    // Keep workspace directory names out of HTML shared outside the workspace.
+    let links = ExportLinks::new(options.workspace_root, options.source_dir, target.parent())
+        .filter(|links| links.output_dir.is_some());
+    let rendered = render_with_diagrams(source, stem, options, links.as_ref(), diagram);
     if rendered.blocked_metadata {
         return Err(super::private_asset_error());
     }

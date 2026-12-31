@@ -103,6 +103,12 @@ fn canonicalize_local(path: &Path) -> Option<PathBuf> {
     }
 }
 
+fn asset_boundary(base: &Path, root: Option<&Path>) -> PathBuf {
+    root.and_then(canonicalize_local)
+        .filter(|root| base.starts_with(root))
+        .unwrap_or_else(|| base.to_owned())
+}
+
 /// 将相对路径安全解析到允许边界内（`root_dir` 包含 `base_dir` 时以 `root_dir` 为边界，否则以
 /// `base_dir` 为边界），拒绝绝对路径、任意 URL 协议、跳出边界的 `..` 与指向边界外的符号链接。
 pub(crate) fn resolve_local_asset(
@@ -153,10 +159,7 @@ pub(crate) fn resolve_local_asset(
         *blocked |= requested.is_some();
         return None;
     };
-    let boundary_canon = root_dir
-        .and_then(canonicalize_local)
-        .filter(|root| base_canon.starts_with(root))
-        .unwrap_or_else(|| base_canon.clone());
+    let boundary_canon = asset_boundary(&base_canon, root_dir);
     let candidate = base_canon.join(rel);
     let resolved = canonicalize_local(&candidate);
     if requested.is_some()
@@ -264,6 +267,31 @@ fn asset_bytes(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     plinth_backend::fs::read_checked(path, meta, &mut bytes)?;
     Ok(bytes)
+}
+
+/// Decode a local illustration for static output. SVG references must not
+/// grant access to additional files during export.
+///
+/// # Errors
+/// Returns an error for unreadable, unsupported or invalid images.
+pub fn load_illustration(
+    path: &Path,
+    source_dir: Option<&Path>,
+    workspace_root: Option<&Path>,
+    glyphs: impl FnOnce() -> std::sync::Arc<dyn crate::svg::Glyphs>,
+) -> Result<crate::image::Picture, String> {
+    if !crate::image::is_svg(path) {
+        return crate::image::load(path);
+    }
+    let base = source_dir
+        .and_then(canonicalize_local)
+        .ok_or_else(|| private_asset_error().to_string())?;
+    let path = canonicalize_local(path)
+        .filter(|p| p.starts_with(asset_boundary(&base, workspace_root)))
+        .ok_or_else(|| private_asset_error().to_string())?;
+    let bytes = asset_bytes(&path, MAX_EXPORT_ASSET_BYTES).map_err(|err| err.to_string())?;
+    let text = std::str::from_utf8(&bytes).map_err(|err| err.to_string())?;
+    crate::image::load_svg(text, None, Some(glyphs()))
 }
 
 // Publish the document only after its resources have been verified and written.

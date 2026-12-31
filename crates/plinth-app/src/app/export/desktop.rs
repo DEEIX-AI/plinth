@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use plinth_config::{FrontMatterExport, PdfPageSize};
 use plinth_editor::{Document, DocumentId};
 use plinth_i18n::t;
-use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_with_diagrams};
+use plinth_preview::export::html::{HtmlExportOptions, HtmlTheme, write_staged_with_diagrams};
 use plinth_preview::export::markdown::{MarkdownExportOptions, write_markdown_bundle};
 use plinth_theme::Rgba;
 
@@ -646,13 +646,19 @@ fn export_html(snapshot: &ExportSnapshot, output: &Path) -> std::io::Result<usiz
         },
     };
     let mut diagrams = plinth_typeset::DiagramRenderer::default();
-    let images = write_with_diagrams(&snapshot.source, output, &html_options, &mut |source| {
-        if snapshot.mermaid_enabled {
-            diagrams.render(source)
-        } else {
-            None
-        }
-    })?;
+    let images = write_staged_with_diagrams(
+        &snapshot.source,
+        output,
+        &snapshot.target,
+        &html_options,
+        &mut |source| {
+            if snapshot.mermaid_enabled {
+                diagrams.render(source)
+            } else {
+                None
+            }
+        },
+    )?;
     Ok(if html_options.inline_assets {
         0
     } else {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use plinth_config::PdfPageSize;
 use plinth_editor::paste::encode_png;
 use plinth_preview::export::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
-use plinth_preview::image::{self, Picture};
+use plinth_preview::image::Picture;
 use plinth_preview::markdown::{Block, Markdown};
 use plinth_render::{FontKind, Frame, Rect, Renderer};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
@@ -309,7 +309,12 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         if images.contains_key(&path) {
             continue;
         }
-        match image::load(&path) {
+        match plinth_preview::export::load_illustration(
+            &path,
+            doc_path_owned.as_deref().and_then(|p| p.parent()),
+            snapshot.workspace_root.as_deref(),
+            crate::app::preview::system_glyphs,
+        ) {
             Ok(pic) => {
                 let pic = Arc::new(pic);
                 images.insert(

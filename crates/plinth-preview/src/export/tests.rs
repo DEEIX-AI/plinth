@@ -522,6 +522,15 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
     #[cfg(unix)]
     let _ = std::os::unix::fs::symlink(&outside, notes.join("escape-link.png"));
 
+    let outside_svg = base.join("outside.svg");
+    std::fs::write(&outside_svg, r#"<svg xmlns="http://www.w3.org/2000/svg"/>"#).unwrap();
+    assert!(
+        super::load_illustration(&outside_svg, Some(&notes), Some(&ws), || {
+            panic!("an out-of-workspace SVG must not be decoded")
+        })
+        .is_err()
+    );
+
     let outside_abs = outside.to_string_lossy().replace('\\', "/");
     let source = format!(
         "![Abs]({outside_abs})\n![File](file://{outside_abs})\n![Up](../../outside.png)\n![Js](javascript:alert(1))\n![Link](escape-link.png)\n![Ok](../assets/ok.png)\n![Remote](https://example.com/a.png)\n"
@@ -561,20 +570,23 @@ fn export_blocks_absolute_paths_parent_traversal_and_symlink_escapes() {
     );
     assert!(html_inline.html.contains("https://example.com/a.png"));
 
-    let html_ext = render_html(
-        &source,
-        "sec",
-        &HtmlExportOptions {
-            title: "Sec",
-            source_dir: Some(&notes),
-            workspace_root: Some(&ws),
-            inline_assets: false,
-            include_outline: false,
-            preserve_line_breaks: false,
-            parse_options: Default::default(),
-            theme: sample_theme(),
-        },
-    );
+    let options = HtmlExportOptions {
+        title: "Sec",
+        source_dir: Some(&notes),
+        workspace_root: Some(&ws),
+        inline_assets: false,
+        include_outline: false,
+        preserve_line_breaks: false,
+        parse_options: Default::default(),
+        theme: sample_theme(),
+    };
+    std::fs::write(assets.join("Route.md"), "# Route").unwrap();
+    let shared = base.join("shared.html");
+    write_html_export("[[Route]]", &shared, &options).unwrap();
+    let html = std::fs::read_to_string(shared).unwrap();
+    assert!(!html.contains("assets/Route.md"));
+
+    let html_ext = render_html(&source, "sec", &options);
     assert_eq!(html_ext.assets.len(), 1);
     assert!(html_ext.assets[0].0.ends_with("ok.png"));
     assert!(!html_ext.html.contains("outside.png"), "{}", html_ext.html);
@@ -1065,4 +1077,10 @@ fn html_export_outline_keeps_single_column_layout_without_headings() {
         "{}",
         rendered.html
     );
+}
+
+#[test]
+fn html_does_not_assume_english_for_unlabelled_notes() {
+    let html = sample_file_html("# 周报", Default::default());
+    assert!(html.contains("<html>"));
 }

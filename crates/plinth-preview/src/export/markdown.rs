@@ -1,5 +1,7 @@
 //! 洁净标准 Markdown 打包导出器：支持 Front Matter 保留/剥离、`[[WikiLink]]` 转换与本地资源打包。
 
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +11,7 @@ use super::resolve_local_asset;
 use crate::links::{
     WikiNames, WikiResult, normalize_path, path_to_posix, relative_path, wiki_path, with_md_ext,
 };
-use crate::note_links::ReferenceKind;
+use crate::note_links::{DestinationSyntax, ReferenceKind, RewriteScope, rewrite_targets};
 
 /// 洁净标准 Markdown 导出选项。
 #[derive(Debug, Clone)]
@@ -26,7 +28,7 @@ pub struct MarkdownExportOptions<'a> {
     pub assets_dir_name: &'a str,
 }
 
-/// 写入暂存目录时，双链仍以最终文件的父目录为基准。
+/// 写入暂存目录时，相对链接仍以最终文件的父目录为基准。
 pub struct MarkdownDestination<'a> {
     options: &'a MarkdownExportOptions<'a>,
     link_base: Option<&'a Path>,
@@ -60,14 +62,13 @@ pub struct MarkdownBundleResult {
     pub copied_assets: Vec<(String, PathBuf)>,
     /// A referenced private file was blocked. Do not publish this bundle.
     pub blocked_metadata: bool,
-    /// 已重写的双链/图片引用次数。
+    /// 已重写的链接和图片引用次数。
     pub rewritten_links: usize,
 }
 
 struct BundleState<'a> {
     options: &'a MarkdownExportOptions<'a>,
-    output_dir: Option<&'a Path>,
-    wiki_index: Option<Option<WorkspaceWikiIndex>>,
+    links: Option<ExportLinks>,
     used_assets: HashSet<String>,
     copied_assets: Vec<(String, PathBuf)>,
     /// 第 1 步由 `![[WikiEmbed]]` 改写生成的编码后相对路径，供第 2 步跳过避免二次重复打包。
@@ -76,24 +77,38 @@ struct BundleState<'a> {
     rewritten_links: usize,
 }
 
-struct WorkspaceWikiIndex {
+pub(super) struct ExportLinks {
     root: PathBuf,
     source_dir: PathBuf,
-    link_base_dir: PathBuf,
-    names: WikiNames,
+    pub(super) output_dir: Option<PathBuf>,
+    names: OnceCell<WikiNames>,
 }
 
-impl WorkspaceWikiIndex {
-    fn build(root: &Path, source_dir: &Path, output_dir: Option<&Path>) -> Option<Self> {
-        let root_canon = super::canonicalize_local(root)?;
-        let src_canon = super::canonicalize_local(source_dir)?;
+impl ExportLinks {
+    pub(super) fn new(
+        root: Option<&Path>,
+        source_dir: Option<&Path>,
+        output_dir: Option<&Path>,
+    ) -> Option<Self> {
+        let root_canon = super::canonicalize_local(root?)?;
+        let src_canon = super::canonicalize_local(source_dir?)?;
         if !src_canon.starts_with(&root_canon) {
             return None;
         }
-        let link_base_dir = output_dir
+        let output_dir = output_dir
             .and_then(canonicalize_existing_or_parent)
-            .filter(|dir| dir.starts_with(&root_canon))
-            .unwrap_or_else(|| src_canon.clone());
+            .filter(|dir| dir.starts_with(&root_canon));
+        Some(Self {
+            root: root_canon,
+            source_dir: src_canon,
+            output_dir,
+            names: OnceCell::new(),
+        })
+    }
+
+    // Ordinary links only need path arithmetic. Scan the workspace on the first wiki link.
+    fn wiki_names(&self) -> WikiNames {
+        let root_canon = &self.root;
         let mut names = WikiNames::default();
         let mut notes = HashSet::new();
         let mut stack = vec![root_canon.clone()];
@@ -117,35 +132,62 @@ impl WorkspaceWikiIndex {
                 }
                 if meta.is_dir() {
                     if let Some(canon) = super::canonicalize_local(&path)
-                        && canon.starts_with(&root_canon)
+                        && canon.starts_with(root_canon)
                         && visited_dirs.insert(canon.clone())
                     {
                         stack.push(canon);
                     }
                 } else if meta.is_file() && crate::markdown::is_markdown(&path) {
                     let canon = super::canonicalize_local(&path).unwrap_or(path);
-                    if canon.starts_with(&root_canon) && notes.insert(canon.clone()) {
+                    if canon.starts_with(root_canon) && notes.insert(canon.clone()) {
                         names.insert(&canon);
                     }
                 }
             }
         }
-        Some(Self {
-            root: root_canon,
-            source_dir: src_canon,
-            link_base_dir,
-            names,
-        })
+        names
+    }
+
+    fn rebase_dir(&self) -> Option<&Path> {
+        self.output_dir
+            .as_deref()
+            .filter(|dir| *dir != self.source_dir)
+    }
+
+    pub(super) fn relative_link(&self, url: &str) -> Option<String> {
+        let output = self.rebase_dir()?;
+        let raw = url.split(['?', '#']).next()?;
+        let path = plinth_core::percent::decode(raw);
+        if path.is_empty() || path.contains([':', '\\']) || path.starts_with('/') {
+            return None;
+        }
+        let target = normalize_path(&self.source_dir.join(path.as_ref()))?;
+        if !target.starts_with(&self.root) || plinth_backend::is_workspace_metadata(&target) {
+            return None;
+        }
+        let relative = relative_path(output, &target);
+        let mut dest = encode_link_path(&path_to_posix(&relative));
+        if dest.is_empty() {
+            dest.push('.');
+        }
+        if raw.ends_with('/') {
+            dest.push('/');
+        }
+        dest.push_str(&url[raw.len()..]);
+        (dest != url).then_some(dest)
     }
 
     fn resolve_relative(&self, note: &str) -> Option<String> {
         let normalized_input = note.replace('\\', "/");
-        let target = match self.names.resolve_reference(
-            &self.root,
-            &self.source_dir,
-            &normalized_input,
-            ReferenceKind::Link,
-        ) {
+        let target = match self
+            .names
+            .get_or_init(|| self.wiki_names())
+            .resolve_reference(
+                &self.root,
+                &self.source_dir,
+                &normalized_input,
+                ReferenceKind::Link,
+            ) {
             WikiResult::Found(path) => path.to_path_buf(),
             // 导出保留缺失的显式路径，未带后缀时按原有规则补 .md。
             WikiResult::Missing => {
@@ -158,7 +200,9 @@ impl WorkspaceWikiIndex {
             }
             WikiResult::Ambiguous(_) => return None,
         };
-        let rel = relative_path(&self.link_base_dir, &target);
+        // Markdown bundles without a workspace destination retain source-relative wiki links.
+        let base = self.output_dir.as_deref().unwrap_or(&self.source_dir);
+        let rel = relative_path(base, &target);
         let rel_str = path_to_posix(&rel);
         if rel_str.is_empty() {
             return None;
@@ -171,15 +215,33 @@ impl WorkspaceWikiIndex {
     }
 }
 
-impl BundleState<'_> {
-    fn resolve_wikilink(&mut self, note: &str) -> Option<String> {
-        let index = self.wiki_index.get_or_insert_with(|| {
-            let root = self.options.workspace_root?;
-            let src = self.options.source_dir?;
-            WorkspaceWikiIndex::build(root, src, self.output_dir)
-        });
-        index.as_ref()?.resolve_relative(note)
+// Rebase only original link tokens. Images are bundled separately and wiki links
+// already use the final directory when converted below.
+fn rebase_links<'a>(body: &'a str, state: &mut BundleState<'_>) -> Cow<'a, str> {
+    let Some(links) = &state.links else {
+        return Cow::Borrowed(body);
+    };
+    if links.rebase_dir().is_none() {
+        return Cow::Borrowed(body);
     }
+    let mut result = String::new();
+    let mut cursor = 0;
+    for link in rewrite_targets(body, RewriteScope::Document) {
+        if link.syntax == DestinationSyntax::Markdown
+            && link.kind == ReferenceKind::Link
+            && let Some(path) = links.relative_link(link.url_path())
+        {
+            result.push_str(&body[cursor..link.path.start]);
+            result.push_str(&path);
+            cursor = link.path.end;
+            state.rewritten_links += 1;
+        }
+    }
+    if cursor == 0 {
+        return Cow::Borrowed(body);
+    }
+    result.push_str(&body[cursor..]);
+    Cow::Owned(result)
 }
 
 /// 将原始 Markdown 文本转换为可独立分发的标准 Markdown 文本与资源复制清单，绝不修改源文件。
@@ -202,8 +264,7 @@ fn bundle_markdown_with_output<'a>(
 
     let mut state = BundleState {
         options,
-        output_dir,
-        wiki_index: None,
+        links: ExportLinks::new(options.workspace_root, options.source_dir, output_dir),
         used_assets: HashSet::new(),
         copied_assets: Vec::new(),
         staged_wiki_links: HashSet::new(),
@@ -211,8 +272,10 @@ fn bundle_markdown_with_output<'a>(
         rewritten_links: 0,
     };
 
+    let body = rebase_links(body, &mut state);
+
     // 1. 改写 `[[WikiLink]]` 与 `![[WikiEmbed]]`（忽略围栏代码块和行内反引号片段）。
-    let after_wiki = rewrite_wikilinks_and_embeds(body, &mut state);
+    let after_wiki = rewrite_wikilinks_and_embeds(&body, &mut state);
 
     // 2. 收集并重写标准 Markdown 相对图片引用 `![alt](path)`。
     let final_md = rewrite_markdown_images(&after_wiki, &mut state);
@@ -328,7 +391,7 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
                             Some((t, a)) => (t.trim(), a.trim()),
                             None => (inner.trim(), inner.trim()),
                         };
-                        let dest = format_wikilink_dest(target, state);
+                        let dest = format_wikilink_dest(target, state.links.as_ref());
                         out.push_str(&format!("[{alias}]({dest})"));
                         state.rewritten_links += 1;
                         i = inner_start + rel_end + 2;
@@ -344,14 +407,14 @@ fn rewrite_line_wikilinks(line: &str, state: &mut BundleState<'_>) -> String {
     out
 }
 
-fn format_wikilink_dest(target: &str, state: &mut BundleState<'_>) -> String {
+pub(super) fn format_wikilink_dest(target: &str, links: Option<&ExportLinks>) -> String {
     let (note, heading) = match target.split_once('#') {
         Some((n, h)) => (n.trim(), Some(h.trim())),
         None => (target.trim(), None),
     };
     let mut encoded = String::new();
     if !note.is_empty() {
-        if let Some(resolved) = state.resolve_wikilink(note) {
+        if let Some(resolved) = links.and_then(|links| links.resolve_relative(note)) {
             encoded.push_str(&encode_link_path(&resolved));
         } else {
             let normalized = note.replace('\\', "/");
