@@ -257,7 +257,7 @@ impl Palette {
 
     pub(crate) fn for_dark(dark: bool) -> &'static Self {
         fn default_palette(dark: bool) -> Palette {
-            let theme = &plinth_theme::builtin_themes()[0];
+            let theme = plinth_theme::default_theme();
             let variant = theme
                 .variant(dark)
                 .expect("default theme has both variants");

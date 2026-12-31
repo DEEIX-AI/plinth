@@ -309,6 +309,7 @@ fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
             ("plinth.ignorance", "Study", 8),
         ]
     );
+    assert!(std::sync::Arc::ptr_eq(&themes[0], default_theme()));
     assert_eq!(themes[0].variant(false).unwrap().palette, PLINTH_DAY);
     assert_eq!(themes[0].variant(true).unwrap().palette, PLINTH_NIGHT);
     for theme in themes {
