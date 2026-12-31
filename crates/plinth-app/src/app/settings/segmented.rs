@@ -3,6 +3,7 @@
 use super::*;
 use plinth_config::{SurfaceStyle, TabStyle};
 
+const FIRST_LINE_INDENTS: [u8; 3] = [0, 2, 4];
 const TAB_STYLES: [Option<TabStyle>; 3] = [None, Some(TabStyle::Pill), Some(TabStyle::Joined)];
 
 fn surface_index(value: Option<SurfaceStyle>) -> usize {
@@ -43,7 +44,13 @@ impl App {
                 .iter()
                 .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0),
-            Setting::FirstLineIndent => usize::from(self.markdown_first_line_indent() > 0),
+            Setting::FirstLineIndent => {
+                let indent = self.markdown_first_line_indent();
+                FIRST_LINE_INDENTS
+                    .iter()
+                    .position(|&n| n == indent)
+                    .unwrap_or(1)
+            }
             Setting::ContentWidth => match self
                 .config
                 .markdown_text_width
@@ -264,9 +271,11 @@ impl App {
         }
         match setting {
             Setting::FirstLineIndent => {
-                self.config.markdown_first_line_indent = (index >= 1).then_some(2);
-                self.save_config();
-                self.request_redraw();
+                if let Some(&indent) = FIRST_LINE_INDENTS.get(index) {
+                    self.config.markdown_first_line_indent = (indent != 0).then_some(indent);
+                    self.save_config();
+                    self.request_redraw();
+                }
             }
             Setting::LayoutPreset => {
                 let presets = [

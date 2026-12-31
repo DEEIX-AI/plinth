@@ -343,6 +343,7 @@ settings-paragraph-spacing = 段落间距
 settings-first-line-indent = 段落首行缩进
 settings-first-line-indent-off = 关闭
 settings-first-line-indent-two = 2 字符
+settings-first-line-indent-four = 4 字符
 settings-body-font-weight = 正文字重
 settings-editor-font = 源码字体
 settings-editor-size = 源码字号
