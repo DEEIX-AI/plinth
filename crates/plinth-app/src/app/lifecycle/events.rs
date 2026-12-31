@@ -902,6 +902,7 @@ impl App {
             }
         }
 
+        earliest(&mut wake, self.upload_tick(now));
         earliest(&mut wake, self.markdown_image_tick(now));
 
         if let Some(at) = self.frame.next_frame {

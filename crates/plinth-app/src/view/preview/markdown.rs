@@ -182,10 +182,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let mut laid = app.position_markdown_frame(laid, still, split);
     let scroll = app.preview.markdown.drawn.visual_offset();
     let origin_y = laid.origin_y(area.y, scroll);
-    if std::mem::take(&mut app.preview.markdown.first_paint_pending) {
+    let first = std::mem::take(&mut app.preview.markdown.first_paint_pending);
+    if first || app.preview.markdown.images.needs_paste_paint() {
         let targets =
             collect_image_targets_in_band(&laid, origin_y, area.y, area.bottom(), frame.scale());
-        app.warm_first_paint_markdown_images(targets);
+        app.preview.markdown.images.warm_paste(&targets);
+        if first {
+            app.warm_first_paint_markdown_images(targets);
+        }
     }
     if let Some((before, slide)) = before {
         let muted = p.text_muted;

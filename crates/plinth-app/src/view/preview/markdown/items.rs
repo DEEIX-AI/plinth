@@ -43,18 +43,27 @@ pub(super) fn draw_cached_image(
     let placed = Placed::new(rect, frame.scale(), clip);
     let size = placed.size;
     if !ImageTarget::needs_region(size) {
-        let Some(px) = md.images.pixels_for(path, size) else {
-            return (false, Some(ImageTarget::whole(size)));
+        let cached = md.images.pixels_for(path, size);
+        let missing = cached.is_none().then(|| ImageTarget::whole(size));
+        let Some(px) = cached else {
+            if let Some(px) = md.images.preview_pixels(path) {
+                if paint {
+                    frame.pixels_scaled(rect, px.width, px.height, &px.rgba, clip);
+                }
+                return (true, missing);
+            }
+            return (false, missing);
         };
         if paint {
             frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, clip);
         }
-        return (true, None);
+        return (true, missing);
     }
     let Some(seen) = placed.seen() else {
         return (false, None);
     };
     let (regions, base) = md.images.regions_for(path);
+    let base = base.or_else(|| md.images.preview_pixels(path));
     let sharp = regions.iter().find(|r| r.covers(size, seen));
     let missing = sharp.is_none().then(|| ImageTarget {
         size,
@@ -806,7 +815,7 @@ fn draw_block_image_item(
     if let Some(target) = missing {
         out.wanted.push((path.clone(), target));
     }
-    if !ready && paint && r.w >= 2.0 && r.h >= 2.0 {
+    if !ready && paint && r.w >= 2.0 && r.h >= 2.0 && !md.images.awaiting_paste(path) {
         let placeholder = p
             .text_muted
             .mix(p.editor_bg, if p.dark { 0.08 } else { 0.045 });

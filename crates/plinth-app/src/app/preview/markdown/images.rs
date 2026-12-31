@@ -149,12 +149,34 @@ pub(super) enum LoadedImage {
 /// 批量读取多张图片时合并触发重排的等待窗口。
 const IMAGE_LOAD_COALESCE: web_time::Duration = web_time::Duration::from_millis(50);
 
+/// Only for the current document. Never write local pixels into the URL cache:
+/// an uploader may transform the image or return an unreachable address.
+struct UploadPreview {
+    local: PathBuf,
+    path: PathBuf,
+    url: String,
+    status: plinth_typeset::ImageStatus,
+    picture: Option<Arc<Picture>>,
+    pixels: Option<Arc<Pixels>>,
+}
+
+/// Reserve the final layout while the saved PNG decodes. Only raw clipboards
+/// already have pixels available at paste time.
+struct PendingPaste {
+    path: PathBuf,
+    status: plinth_typeset::ImageStatus,
+    thumbnail: Option<Arc<Pixels>>,
+}
+
 /// Markdown 预览的图片缓存池：统一管理图片槽位、原始地址、内嵌媒体和失效版本。
 #[derive(Default)]
 pub(crate) struct ImagePool {
     /// Invalidated when the document or image permission changes. A queued
     /// request must not start a download or fill a newer slot for the same URL.
     scope: Arc<()>,
+    pasted: Option<PathBuf>,
+    pending_paste: Option<PendingPaste>,
+    upload: Option<UploadPreview>,
     /// 用到的图片，键为解析后的本地路径。
     slots: HashMap<PathBuf, ImageSlot>,
     /// 各图片在文件中写的地址，键同 `slots`：解码后的图片释放之后据此重新读取。
@@ -184,7 +206,147 @@ pub(crate) struct ImagePool {
     visible_missing: HashSet<PathBuf>,
 }
 
+impl App {
+    pub(in crate::app) fn stage_paste(
+        &mut self,
+        path: &Path,
+        png: &[u8],
+        thumbnail: Option<Pixels>,
+    ) {
+        let images = &mut self.preview.markdown.images;
+        if images.slots.contains_key(path) {
+            return;
+        }
+        let Ok(dims) = image::probe_bytes(png) else {
+            return;
+        };
+        if thumbnail.is_some()
+            || png.len() > 8 * 1024 * 1024
+            || dims.width.saturating_mul(dims.height) > 4_194_304
+        {
+            images.pending_paste = Some(PendingPaste {
+                path: path.to_owned(),
+                status: plinth_typeset::ImageStatus::Ready {
+                    width: dims.width,
+                    height: dims.height,
+                    density: image::density(Some(path), png),
+                },
+                thumbnail: thumbnail.map(Arc::new),
+            });
+            self.request_markdown_image(path, &path.to_string_lossy());
+            return;
+        }
+        let Ok(pic) = image::load_bytes(png) else {
+            return;
+        };
+        images.slots.insert(
+            path.to_owned(),
+            ImageSlot::Ready {
+                width: pic.width,
+                height: pic.height,
+                density: image::density(Some(path), png),
+                stamp: local_file_stamp(path),
+                picture: Some(Arc::new(pic)),
+                pixels: vec![],
+                drawing: None,
+                regions: vec![],
+                last_used: 0,
+            },
+        );
+        images
+            .urls
+            .insert(path.to_owned(), path.to_string_lossy().into_owned());
+        images.pasted = Some(path.to_owned());
+    }
+}
+
 impl ImagePool {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn preview_upload(&mut self, local: &Path, url: &str) {
+        let Some(path) = image_path(None, url, true) else {
+            return;
+        };
+        if self.slots.contains_key(&path) {
+            return;
+        }
+        let pending = self.pending_paste.as_ref().filter(|p| p.path == local);
+        let (status, picture, pixels) = match self.slots.get(local) {
+            Some(ImageSlot::Ready {
+                width,
+                height,
+                density,
+                picture,
+                pixels,
+                ..
+            }) => (
+                plinth_typeset::ImageStatus::Ready {
+                    width: *width,
+                    height: *height,
+                    density: *density,
+                },
+                picture.clone(),
+                pixels.first().cloned(),
+            ),
+            Some(ImageSlot::Loading) => {
+                let Some(paste) = pending else { return };
+                (paste.status, None, paste.thumbnail.clone())
+            }
+            _ => return,
+        };
+        if picture.is_none() && pixels.is_none() && pending.is_none() {
+            return;
+        }
+        self.upload = Some(UploadPreview {
+            local: local.to_owned(),
+            status,
+            path,
+            url: url.to_owned(),
+            picture,
+            pixels,
+        });
+    }
+
+    pub(crate) fn needs_paste_paint(&self) -> bool {
+        self.pasted.is_some()
+    }
+
+    pub(crate) fn warm_paste(&mut self, targets: &[(PathBuf, (u32, u32))]) {
+        let size = |path: &Path| {
+            targets
+                .iter()
+                .find(|(p, s)| p == path && s.0 > 0 && s.1 > 0)
+                .map(|(_, s)| *s)
+        };
+        if let Some(path) = self.pasted.take()
+            && let Some((w, h)) = size(&path)
+            && let Some(ImageSlot::Ready {
+                picture: Some(pic), ..
+            }) = self.slots.get(&path)
+        {
+            self.finish_draw(&path, pic.render(w, h), None);
+        }
+    }
+
+    pub(crate) fn awaiting_paste(&self, path: &Path) -> bool {
+        self.pending_paste.as_ref().is_some_and(|p| p.path == path)
+            || self.upload.as_ref().is_some_and(|u| u.path == path)
+    }
+
+    /// A preview never satisfies the request for the final display resolution.
+    pub(crate) fn preview_pixels(&self, path: &Path) -> Option<&Pixels> {
+        if let Some(upload) = self.upload.as_ref().filter(|u| u.path == path) {
+            return upload
+                .pixels
+                .as_deref()
+                .or_else(|| match &upload.picture.as_ref()?.source {
+                    image::Source::Raster(px) => Some(px),
+                    image::Source::Vector(_) => None,
+                });
+        }
+        let pending = self.pending_paste.as_ref().filter(|p| p.path == path)?;
+        self.regions_for(path).1.or(pending.thumbnail.as_deref())
+    }
+
     fn recount_loading(&mut self) {
         self.loading_count = self
             .slots
@@ -206,6 +368,9 @@ impl ImagePool {
     /// 丢弃已读取的图片并递增版本号（联网设置改变或完全清理缓存时调用）。
     pub(crate) fn forget(&mut self) {
         self.scope = Arc::default();
+        self.pasted = None;
+        self.pending_paste = None;
+        self.upload = None;
         self.slots.clear();
         self.urls.clear();
         self.wiki_candidates.clear();
@@ -233,6 +398,9 @@ impl ImagePool {
     /// 切换文档时保留有界数量的最近本地渲染图片供切回时首帧复用，释放内嵌媒体与待刷新队列。
     pub(super) fn reset(&mut self, seed_recent: bool) {
         self.scope = Arc::default();
+        self.pasted = None;
+        self.pending_paste = None;
+        self.upload = None;
         for (path, slot) in self.slots.drain() {
             if self.embedded.contains_key(&path)
                 || self.urls.get(&path).is_some_and(|u| u.contains("://"))
@@ -340,6 +508,13 @@ impl ImagePool {
             }
         }
         if removed {
+            if self
+                .pending_paste
+                .as_ref()
+                .is_some_and(|p| !self.slots.contains_key(&p.path))
+            {
+                self.pending_paste = None;
+            }
             if rescan {
                 self.loaded.clear();
                 self.loaded_since = None;
@@ -460,6 +635,21 @@ impl ImagePool {
             },
             Err(_) => ImageSlot::Failed,
         };
+        if self.pending_paste.as_ref().is_some_and(|p| p.path == path) {
+            if let ImageSlot::Ready { picture, .. } = &slot {
+                // An upload can commit before the first local decode completes.
+                if let Some(upload) = self.upload.as_mut().filter(|u| u.local == path) {
+                    upload.picture.clone_from(picture);
+                }
+            } else {
+                self.pending_paste = None;
+            }
+        }
+        if !matches!(slot, ImageSlot::Ready { .. })
+            && self.upload.as_ref().is_some_and(|u| u.path == path)
+        {
+            self.upload = None;
+        }
         self.slots.insert(path.clone(), slot);
         // 之前显示的是失败文案时，块里还没有候选路径，按路径局部重排找不到它。
         if path
@@ -532,6 +722,12 @@ impl ImagePool {
         drawn: Pixels,
         source: Option<(Arc<Picture>, ImageTarget)>,
     ) -> bool {
+        if self.upload.as_ref().is_some_and(|u| u.path == path) {
+            self.upload = None;
+        }
+        if self.pending_paste.as_ref().is_some_and(|p| p.path == path) {
+            self.pending_paste = None;
+        }
         let was_visible_missing = self.visible_missing.remove(path);
         if let Some(ImageSlot::Ready {
             pixels,
@@ -586,6 +782,12 @@ impl ImagePool {
             && regions.is_empty()
         {
             self.visible_missing.remove(path);
+            if self.pending_paste.as_ref().is_some_and(|p| p.path == path) {
+                self.pending_paste = None;
+            }
+            if self.upload.as_ref().is_some_and(|u| u.path == path) {
+                self.upload = None;
+            }
             *slot = ImageSlot::Failed;
             if !self.loaded.iter().any(|p| p == path) {
                 self.loaded.push(path.to_path_buf());
@@ -820,9 +1022,20 @@ impl App {
             path.to_path_buf(),
         );
         let scope = Arc::downgrade(&md.images.scope);
+        let pasted = md
+            .images
+            .pending_paste
+            .as_ref()
+            .is_some_and(|p| p.path == path);
         let probe = self.markdown_image_prober(&path, url);
         let load = move || {
-            if sender.send(Done::Loaded(path, scope, probe())).is_ok()
+            let result = if pasted {
+                let stamp = local_file_stamp(&path);
+                image::load(&path).map(|pic| LoadedImage::Full(Arc::new(pic), stamp))
+            } else {
+                probe()
+            };
+            if sender.send(Done::Loaded(path, scope, result)).is_ok()
                 && let Some(proxy) = proxy
             {
                 let _ = proxy.send_event(BackgroundJob::ImageReady.into());
@@ -1019,6 +1232,13 @@ impl App {
         mut active_images: Vec<PathBuf>,
         prefetch_targets: Vec<(PathBuf, (u32, u32))>,
     ) {
+        let images = &self.preview.markdown.images;
+        if let Some(upload) = &images.upload
+            && !images.slots.contains_key(&upload.path)
+            && wanted.iter().any(|(p, _)| *p == upload.path)
+        {
+            self.request_markdown_image(&upload.path.clone(), &upload.url.clone());
+        }
         let visible_missing: HashSet<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
         let mut all_missing: Vec<_> = wanted.iter().map(|(path, _)| path.clone()).collect();
         self.preview
@@ -1180,7 +1400,7 @@ impl App {
                 Some(ImageSlot::Ready { pixels, drawing, .. })
                     if drawing.is_none() && !pixels.iter().any(|p| (p.width, p.height) == size)
             );
-            if !ready_missing {
+            if !ready_missing || self.preview.markdown.images.awaiting_paste(&path) {
                 continue;
             }
             let url = self
@@ -1819,6 +2039,13 @@ impl plinth_typeset::ImageMetrics for ImagePool {
         if !is_remote(url) {
             return None;
         }
+        if self
+            .upload
+            .as_ref()
+            .is_some_and(|u| Some(u.path.as_path()) == path && u.url == url)
+        {
+            return None;
+        }
         let Some(path) = path else {
             return Some(RemoteImage::Blocked);
         };
@@ -1845,6 +2072,16 @@ impl plinth_typeset::ImageMetrics for ImagePool {
     }
 
     fn image_status(&self, path: &Path) -> Option<plinth_typeset::ImageStatus> {
+        if let Some(p) = self.pending_paste.as_ref().filter(|p| p.path == path)
+            && matches!(self.slots.get(path), Some(ImageSlot::Loading))
+        {
+            return Some(p.status);
+        }
+        if let Some(u) = self.upload.as_ref().filter(|u| u.path == path)
+            && matches!(self.slots.get(path), None | Some(ImageSlot::Loading))
+        {
+            return Some(u.status);
+        }
         self.slots.get(path).map(|slot| match slot {
             ImageSlot::Loading => plinth_typeset::ImageStatus::Loading,
             ImageSlot::Ready {

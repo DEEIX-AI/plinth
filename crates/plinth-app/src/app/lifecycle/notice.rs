@@ -20,6 +20,11 @@ pub enum NoticeAction {
         allow(dead_code, reason = "only the desktop uploader posts this notice")
     )]
     ImageUploadDetails,
+    #[cfg_attr(
+        target_arch = "wasm32",
+        allow(dead_code, reason = "only the desktop uploader posts this notice")
+    )]
+    RetryImageUpload,
     /// 「查看更新日志」：在阅读标签中打开上次运行的版本（没有记录时为 `None`）之后的各版。
     ReleaseNotes(Option<String>),
     /// 「另存为…」：只读或无写入权限导致保存失败时引导另存到新位置。
@@ -74,6 +79,7 @@ impl NoticeAction {
         match self {
             Self::CancelCopy | Self::CancelImageUpload => t!("workspace-notice-cancel"),
             Self::ImageUploadDetails => t!("upload-image-details"),
+            Self::RetryImageUpload => t!("editor-retry"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
             NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
             NoticeAction::RetryDisk(_) => t!("editor-retry"),
@@ -214,6 +220,7 @@ impl App {
         match action {
             NoticeAction::CancelImageUpload => self.cancel_image_upload(),
             NoticeAction::ImageUploadDetails => self.show_last_image_upload(),
+            NoticeAction::RetryImageUpload => self.retry_insert_upload(),
             NoticeAction::CancelCopy => self.cancel_copies(),
             NoticeAction::ReleaseNotes(previous) => {
                 self.open_release_notes(crate::release_notes::Scope::Since(previous));

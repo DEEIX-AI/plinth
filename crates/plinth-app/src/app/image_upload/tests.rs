@@ -697,3 +697,40 @@ fn keep_local_false_removes_only_generated_copies_and_keeps_undo_clean() {
 
     let _ = fs::remove_dir_all(&external_dir);
 }
+
+#[test]
+fn single_insert_delays_progress_and_keeps_failed_upload_retryable() {
+    use web_time::{Duration, Instant};
+    let mut app = sample("image-insert-progress", "![A](a.png)");
+    let plan = scan(&app, None);
+    let doc = app.editor.active().unwrap();
+    let due = Instant::now() + Duration::from_millis(500);
+    app.tasks.uploads.automatic = Some(SingleInsert {
+        doc: doc.id,
+        revision: doc.revision,
+        local: plan.files[0].path.clone(),
+        range: 0..text(&app).len(),
+        due: Some(due),
+    });
+    assert_eq!(app.upload_tick(due - Duration::from_millis(1)), Some(due));
+    assert!(app.notice.action.is_none());
+    assert_eq!(app.upload_tick(due), None);
+    assert_eq!(app.notice.action, Some(NoticeAction::CancelImageUpload));
+    finish(&mut app, plan, vec![Err(Failure::Rejected)]);
+    assert!(matches!(
+        app.notice.action,
+        Some(NoticeAction::RetryImageUpload)
+    ));
+    assert_eq!(text(&app), "![A](a.png)");
+    // The shortcut must recheck permissions even though it has a saved plan.
+    app.config.markdown_image_upload = Some(false);
+    app.run_notice_action();
+    assert!(app.tasks.uploads.pending.is_none());
+    assert!(
+        app.notice
+            .text
+            .as_deref()
+            .is_some_and(|s| s.contains(t!("upload-image-stopped")))
+    );
+    assert_eq!(text(&app), "![A](a.png)");
+}

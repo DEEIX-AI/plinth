@@ -29,6 +29,35 @@ pub(crate) enum ClipImage {
 }
 
 impl ClipImage {
+    /// Sample the raw clipboard before encoding discards its pixels. Encoded
+    /// PNGs use the background decoder instead of decoding twice for a thumbnail.
+    pub(super) fn thumbnail(&self) -> Option<plinth_preview::image::Pixels> {
+        let Self::Rgba {
+            width,
+            height,
+            bytes,
+        } = self
+        else {
+            return None;
+        };
+        let (w, h) = (*width, *height);
+        if bytes.len() <= 8 * 1024 * 1024 || w.checked_mul(h)?.checked_mul(4)? != bytes.len() {
+            return None;
+        }
+        let step = w.max(h).div_ceil(512);
+        let mut rgba = Vec::with_capacity(w.div_ceil(step) * h.div_ceil(step) * 4);
+        for row in bytes.chunks_exact(w * 4).step_by(step) {
+            for pixel in row.as_chunks::<4>().0.iter().step_by(step) {
+                rgba.extend_from_slice(pixel);
+            }
+        }
+        Some(plinth_preview::image::Pixels {
+            width: w.div_ceil(step) as u32,
+            height: h.div_ceil(step) as u32,
+            rgba,
+        })
+    }
+
     /// 返回 PNG 编码；像素数据与尺寸不符时返回 `None`。
     pub(crate) fn into_png(self) -> Option<Vec<u8>> {
         match self {
@@ -491,6 +520,22 @@ fn decode_file_uri_bytes(uri: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipboard_thumbnail_bounds_raw_pixels_and_preserves_alpha() {
+        let mut bytes = [21, 131, 193, 80].repeat(2049 * 1024);
+        bytes[4..8].fill(0);
+        let thumb = ClipImage::Rgba {
+            width: 2049,
+            height: 1024,
+            bytes,
+        }
+        .thumbnail()
+        .unwrap();
+        assert_eq!((thumb.width, thumb.height), (410, 205));
+        assert_eq!(thumb.rgba, [21, 131, 193, 80].repeat(410 * 205));
+        assert!(ClipImage::Png(vec![]).thumbnail().is_none());
+    }
 
     #[test]
     fn sanitize_clipboard_files_strips_newlines_and_decodes_uris() {
