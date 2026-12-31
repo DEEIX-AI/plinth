@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
+import { carriesMigration, frozenFile } from "../common/collect-assets.mjs";
 import { pinnedKeys, requireUnified, betaBase, betaBranch, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE } from "../common/config.mjs";
 import { betaBranchHead, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { checkActiveRelease, checkBytes, download, latestStable, publicReleases, withPublished } from "./published.mjs";
@@ -33,8 +34,17 @@ async function checkStable(release, published) {
     if (latest.tag_name !== tag) throw new Error(`Stable: expected ${tag}, got ${latest.tag_name}`);
     await verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
   } else if (version === "0.0.11") {
-    // Stable still serves A at the original, unprefixed URLs.
-    await verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
+    // The archive stays intact when latest starts serving the migration at the same URLs.
+    const owner = latest.tag_name.slice(1);
+    if (!carriesMigration(owner)) return verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
+    for (const { name } of release.assets.filter(asset => asset.feed)) {
+      const expected = readFileSync(frozenFile(name, owner));
+      const bytes = await download(request, `${STABLE_CHANNEL_BASE}/${name}`, expected.length);
+      if (!bytes.equals(expected) || !verifyFeed(bytes, verificationKey(pinnedKeys.legacy))) {
+        throw new Error(`Stable: invalid migration feed ${name}`);
+      }
+    }
+    console.log("Stable: verified the active A migration feeds");
   } else {
     console.log(`Stable: latest is ${latest.tag_name}, ${tag} does not own this channel`);
   }

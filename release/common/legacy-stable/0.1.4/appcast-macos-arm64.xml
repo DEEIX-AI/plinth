@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<channel><title>Plinth</title><item>
+<title>Plinth 0.1.4</title>
+<sparkle:version>0.1.4</sparkle:version>
+<sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
+<sparkle:informationalUpdate/>
+<link>https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.4</link>
+<description sparkle:format="plain-text">这台 Mac（Apple Silicon）需要手动升级一次。请点“查看更多”，在发布页下载 Plinth-0.1.4-macos-arm64.dmg。保存笔记和草稿，退出 Plinth，打开磁盘映像，用新版替换原应用。请保留工作区和设置。之后可在应用内检查更新。
+
+To update this Mac (Apple Silicon), click More Info and download Plinth-0.1.4-macos-arm64.dmg from the release page. Save your notes and drafts, quit Plinth, open the disk image and replace the existing app. Keep your workspace and settings. You can then check for updates in Plinth.</description>
+</item></channel></rss>
+<!-- sparkle-signatures:
+edSignature: XUHmYJ3JvlZWh32SPTP8CIHfwG91z2qOAGpTxovjyKCVe513yNLER8S2YNpXVvsXRl9nNtqWDb/TvRR30iGjAA==
+length: 1047
+-->

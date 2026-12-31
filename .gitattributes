@@ -15,7 +15,7 @@ release/windows/portable-data-readme.txt -text whitespace=cr-at-eol
 crates/plinth-pty/shell/* text eol=lf
 # Preserve signed Sparkle appcast bytes on all checkouts.
 release/tests/appcasts/*.xml -text
-release/common/legacy-stable/*.xml -text
+release/common/legacy-stable/**/*.xml -text
 
 # Preserve upstream dictionary bytes on Windows, including affix spacing.
 crates/plinth-app/assets/en_US/* -text -whitespace

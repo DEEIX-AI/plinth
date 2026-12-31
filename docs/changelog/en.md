@@ -42,6 +42,7 @@ Desktop usage reports are on by default. Daily reports include a random installa
 - Mermaid flowcharts keep connections when arrows or node labels span multiple lines. Text stays in place as you zoom.
 - Clicking an inline formula now puts the caret in the right place. Pressing Backspace before a closing math delimiter preserves formulas written on the opening line.
 - Fixed pasting certain screenshots with transparency on Windows. Ctrl+T now inserts a table on Windows and Linux.
+- If you use a stable release from 0.0.6 through 0.0.11, update to 0.1.4 first, restart, then check again. Windows installer and Linux AppImage users can update in the app. On Mac, follow the prompt to replace Plinth once.
 
 ## 0.1.4 · 2026-12-30
 

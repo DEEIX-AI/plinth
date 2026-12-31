@@ -64,7 +64,7 @@ export async function inspectRelease(options, keys = pinnedKeys) {
   const entries = await Promise.all(files.map(async (name) => ({ name, sha256: await hashFile(join(options.directory, name)) })));
   for (const { name } of frozenAssets(options.version)) {
     const bytes = readFileSync(join(options.directory, name));
-    if (!bytes.equals(readFileSync(frozenFile(name))) || !verifyFeed(bytes, verificationKey(pinnedKeys.legacy))) {
+    if (!bytes.equals(readFileSync(frozenFile(name, options.version))) || !verifyFeed(bytes, verificationKey(pinnedKeys.legacy))) {
       throw new Error(`Invalid frozen Stable response in ${name}`);
     }
   }
