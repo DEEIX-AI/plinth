@@ -338,6 +338,8 @@ fn workspace_filter_disclosure_template_subpage_and_cross_page_aliases() {
             "热退出",
             Setting::FileSwitch(crate::layout::FileSwitch::HotExit),
         ),
+        ("toc", Setting::ExportHtmlOutline),
+        ("目录", Setting::ExportPdfOutline),
         ("长图", Setting::ExportImageScale),
         ("zsh", Setting::TerminalShell),
     ] {
