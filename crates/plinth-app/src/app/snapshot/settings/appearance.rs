@@ -167,6 +167,7 @@ fn settings_vibrancy_switch_is_searchable_persistent_and_synced() {
     let (mut plinth, main, key, path) = interface_windows("settings-vibrancy");
     let settings = plinth.app(key);
     settings.settings_show_page(SettingsPage::Appearance);
+    settings.settings_scroll_setting_into_view(Setting::NativeMenus);
     let item = Setting::SidebarVibrancy;
     let layout = settings.settings_layout();
     assert!(layout.row(item).unwrap().row.bottom() <= layout.body.bottom());
@@ -207,6 +208,7 @@ fn settings_vibrancy_slider_previews_across_windows_then_saves_once() {
     let (mut plinth, main, key, path) = interface_windows("glass-slider");
     let settings = plinth.app(key);
     settings.settings_show_page(SettingsPage::Appearance);
+    settings.settings_scroll_setting_into_view(Setting::NativeMenus);
     let item = Setting::SidebarTransparency;
     assert!(settings.settings_layout().row(item).is_none());
     click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
@@ -275,6 +277,7 @@ fn settings_vibrancy_uses_event_position_when_global_cursor_has_moved_away() {
     let (mut plinth, _, key, _) = interface_windows("glass-pointer");
     let settings = plinth.app(key);
     settings.settings_show_page(SettingsPage::Appearance);
+    settings.settings_scroll_setting_into_view(Setting::NativeMenus);
     click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     let (sx, sy) = settings_point(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     settings.window_cursor_moved(sx, sy, true);
@@ -295,6 +298,7 @@ fn settings_vibrancy_cancelled_drag_discards_preview() {
     let (mut plinth, main, key, path) = interface_windows("glass-cancel");
     let settings = plinth.app(key);
     settings.settings_show_page(SettingsPage::Appearance);
+    settings.settings_scroll_setting_into_view(Setting::NativeMenus);
     click_part(settings, SettingsPart::Switch(Setting::SidebarVibrancy));
     plinth.settle_for_test();
     let settings = plinth.app(key);

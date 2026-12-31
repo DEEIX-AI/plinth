@@ -24,6 +24,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.set_accent_color(Some("#3975B1".to_owned()));
     maybe_shoot(&mut app, "v2_01_appearance_light");
 
+    app.open_detail_subpage(Setting::TypographySettings);
     // 1. 验证内容宽度滑杆和「排版」默认状态恢复按钮。
     assert!(app.typography_is_default());
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
@@ -140,6 +141,7 @@ fn typography_keyboard_edits_numbers_and_steps_through_presets() {
     let mut app = blank_app(false);
     app.config.markdown_content_width = Some(800);
     app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_detail_subpage(Setting::TypographySettings);
 
     for (setting, input) in [
         (Setting::MarkdownFontSize, "17 px"),
@@ -196,19 +198,18 @@ fn typography_tick_sliders_drag_snap_and_render() {
         .resize_offscreen(720.0, 618.0, SCALE);
     app.relayout();
     app.open_settings_page(Some(SettingsPage::Appearance));
-    app.settings.toggle_nav_expanded(SettingsPage::Appearance);
-
-    let layout = app.settings_layout();
-    let typ_idx = layout
-        .nav_sections
-        .iter()
-        .position(|(p, _, title, _)| *p == SettingsPage::Appearance && title.contains("排版"))
-        .unwrap();
-    click_part(
-        &mut app,
-        SettingsPart::NavSection(SettingsPage::Appearance, typ_idx),
+    assert!(
+        app.settings_layout()
+            .row(Setting::TypographySettings)
+            .is_some()
     );
-
+    assert!(app.settings_layout().row(Setting::LineHeight).is_none());
+    app.settings_scroll_setting_into_view(Setting::TypographySettings);
+    click_part(&mut app, SettingsPart::Action(Setting::TypographySettings));
+    assert_eq!(
+        app.settings_layout().detail_subpage,
+        Some(Setting::TypographySettings)
+    );
     // 全部 6 个排版滑杆保持统一加长宽度与对齐轨道，集中在上方且不夹杂 tab。
     let sliders = [
         Setting::MarkdownFontSize,
@@ -371,6 +372,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
     let mut app = blank_app(false);
     app.settings.standalone = true;
     app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_detail_subpage(Setting::TypographySettings);
     if let Some(row) = app.settings_layout().row(Setting::MarkdownFontSize) {
         let body = app.settings_layout().body;
         app.settings.scroll = (row.row.y - body.y - 40.0).max(0.0);
@@ -415,6 +417,7 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
 fn english_typography_slider_reserves_full_label_and_preview_width() {
     let mut app = blank_app(false);
     app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_detail_subpage(Setting::TypographySettings);
     let expected = "First-line indent";
     let label = Setting::FirstLineIndent.label();
     let label_w = app.frame.renderer.as_ref().unwrap().measure_faux(

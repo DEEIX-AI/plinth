@@ -122,6 +122,11 @@ fn desktop_resource_entry_allows_manual_archives_but_rejects_command_and_snippet
 
     let (mut app, root) = manager("resources-manual");
     assert_eq!(app.settings_layout().page, SettingsPage::Extensions);
+    paint(&mut app);
+    let add = app.settings_layout().ext_install.unwrap();
+    crate::app::snapshot::click(&mut app, (add.x + 5., add.y + 5.));
+    assert!(app.popup().is_some());
+    app.dismiss_popup();
     manage_click(&mut app, Install);
     // ZIP, folder and cancel. No Git installation in resource-only mode.
     assert_eq!(app.overlays.alert.as_ref().unwrap().buttons.len(), 3);
@@ -320,6 +325,9 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     let layout = app.extensions_layout(wide);
     assert_eq!(layout.items.iter().filter(|r| r.preview).count(), 4);
     for i in 0..4 {
+        manage_click(&mut app, SelectRelease(i));
+        let layout = app.extensions_layout(wide);
+        assert_eq!(layout.selected, i);
         assert!(
             layout
                 .buttons
@@ -329,7 +337,20 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     }
     let saved_scroll = app.settings.scroll;
     shoot(&mut app, "catalog-list");
+    manage_click(&mut app, Readme(3));
+    let failed = app.extensions_layout(wide);
+    assert_eq!(failed.detail_tabs.as_ref().unwrap().active, Some(1));
+    assert!(failed.lines.iter().any(|(_, s, _)| s.contains("README")));
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.settings.scroll, saved_scroll);
+    manage_click(&mut app, Details);
+    assert_eq!(
+        app.extensions_layout(wide).detail_tabs.unwrap().active,
+        Some(0)
+    );
+
     let previous_focus = app.focus;
+    manage_click(&mut app, SelectRelease(1));
     manage_click(&mut app, Preview(1));
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     let FormKind::Desktop(crate::app::dialog::DesktopForm::Extension(preview)) = &dialog.kind
@@ -348,6 +369,7 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
     assert_eq!(app.focus, previous_focus);
     assert_eq!(app.settings.scroll, saved_scroll);
     app.select_theme(true);
+    manage_click(&mut app, SelectRelease(2));
     manage_click(&mut app, Preview(2));
     shoot(&mut app, "catalog-dialog-dark");
     let close = app
@@ -364,11 +386,13 @@ fn catalog_dialog_preserves_the_list_and_does_not_install_or_switch_language() {
         .resize_offscreen(640., 812., 2.);
     app.relayout();
     shoot(&mut app, "catalog-list-narrow");
+    manage_click(&mut app, SelectRelease(2));
     manage_click(&mut app, Preview(2));
     shoot(&mut app, "catalog-dialog-narrow");
     click(&mut app, (12., 100.));
     assert!(app.overlays.form_dialog.is_none());
     app.settings.extension_query.set_text("fran");
+    manage_click(&mut app, SelectRelease(1));
     manage_click(&mut app, Preview(1));
     app.finish_catalog(list(vec![fr, de.clone()]));
     assert!(

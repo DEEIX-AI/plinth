@@ -146,6 +146,7 @@ settings-section-terminal-layout = Layout & Fonts
 settings-section-terminal-input = Input & Closing
 settings-section-theme = Theme
 settings-section-typography = Typography
+settings-typography-entry = Typography and other fonts
 settings-typography-reset = Reset Defaults
 
 ## Setting names.
@@ -1109,7 +1110,6 @@ settings-tab-bar-mode-multi-only-short = Multi-Tab
 settings-tab-bar-mode-always = Always Show
 settings-tab-bar-mode-always-short = Always
 settings-file-icons = Icon Theme
-settings-file-icons-desc = Missing icons use the built-in Plinth style.
 settings-file-icons-plinth = Plinth
 settings-file-icons-system = System
 settings-show-file-icons = Show File Icons

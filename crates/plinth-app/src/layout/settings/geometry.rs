@@ -27,6 +27,12 @@ pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
 pub enum PluginAction {
     Browse(crate::app::CatalogView),
     FilterInstalled(crate::app::CatalogView),
+    Details,
+    Readme(usize),
+    Categories,
+    SelectLocal(usize),
+    SelectBackup(usize),
+    SelectRelease(usize),
     PageMenu,
     ItemMenu(usize),
     Refresh,
@@ -290,9 +296,8 @@ pub struct SettingsLayout {
     /// 扩展页右上角「手动安装…」按钮。
     #[cfg(not(target_arch = "wasm32"))]
     pub ext_install: Option<Rect>,
-    /// 扩展页右上角「…」操作菜单按钮。
-    #[cfg(not(target_arch = "wasm32"))]
-    pub ext_menu: Option<Rect>,
+    /// 标题栏过窄时，搜索框自动移到工具栏。
+    pub ext_search: Option<Rect>,
     /// 关闭按钮。
     pub close: Rect,
     /// 标题下方可以滚动的区域。
@@ -368,6 +373,7 @@ pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
     Title(&'a str),
+    PageTitle(&'a str),
     SubpageTitle(&'a str),
     Popup(Setting),
     Button(Setting),
@@ -631,10 +637,12 @@ impl SettingsLayout {
             measure,
         );
 
-        let edit_theme = if super::pages::is_desktop()
-            && !searching
-            && subpage_back.is_none()
-            && page == SettingsPage::Appearance
+        #[cfg(target_arch = "wasm32")]
+        let managing_themes = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        let managing_themes =
+            active_detail_subpage == Some(Setting::Desktop(super::DesktopSetting::ThemeFiles));
+        let edit_theme = if managing_themes
             && modules.editable_theme
             && font_subpage_layout.is_none()
             && theme_studio_layout.is_none()
@@ -644,11 +652,12 @@ impl SettingsLayout {
             } else {
                 close.x - 10.0
             };
-            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+            let title_w = measure(SettingsMeasure::PageTitle(page.title())).ceil()
                 + if page.is_beta() { beta_space } else { 0.0 };
             let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
             let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
             let btn_y = header.y + (header.h - btn_h) / 2.0;
+            let min_x = subpage_back.map_or(min_x, |r| r.right() + beta_space + 18.);
             let th_w = (measure(SettingsMeasure::SmallText(t!(
                 "settings-theme-edit-file-btn"
             ))) + 18.0)
@@ -659,35 +668,33 @@ impl SettingsLayout {
         };
 
         #[cfg(not(target_arch = "wasm32"))]
-        let (ext_install, ext_menu) = if !searching
+        let (ext_install, ext_search) = if !searching
             && subpage_back.is_none()
             && page == SettingsPage::Extensions
             && modules.extensions
         {
-            let mut right_edge = if standalone {
+            let right_edge = if standalone {
                 header.right() - SETTINGS_PAD
             } else {
                 close.x - 10.0
             };
-            let title_w = measure(SettingsMeasure::Title(page.title())).ceil()
+            let title_w = measure(SettingsMeasure::PageTitle(page.title())).ceil()
                 + if page.is_beta() { beta_space } else { 0.0 };
             let min_x = header.x + SETTINGS_PAD + title_w + 18.0;
             let btn_h = 26.0_f32.min((header.h - 10.0).max(20.0));
             let btn_y = header.y + (header.h - btn_h) / 2.0;
-            let menu_w = 26.0_f32;
-            let menu_rect = (right_edge - menu_w >= min_x).then(|| {
-                let r = Rect::new(right_edge - menu_w, btn_y, menu_w, btn_h);
-                right_edge = r.x - 6.0;
-                r
-            });
-            let install_w =
-                (measure(SettingsMeasure::SmallText(t!("plugin-choose-install"))) + 18.0).ceil();
+            let install_w = (measure(SettingsMeasure::SmallText(t!("plugin-add"))) + 32.).ceil();
             let install_rect = (right_edge - install_w >= min_x)
                 .then(|| Rect::new(right_edge - install_w, btn_y, install_w, btn_h));
-            (install_rect, menu_rect)
+            let end = install_rect.map_or(right_edge, |r| r.x - 8.);
+            let width = (end - min_x).min(240.);
+            let search = (width >= 120.).then(|| Rect::new(end - width, btn_y, width, btn_h));
+            (install_rect, search)
         } else {
             (None, None)
         };
+        #[cfg(target_arch = "wasm32")]
+        let ext_search = None;
 
         let natural_content_h =
             body_layout.y_end + super::super::drawn_scroll(scroll) - body.y + SETTINGS_BOTTOM;
@@ -723,8 +730,7 @@ impl SettingsLayout {
             edit_theme,
             #[cfg(not(target_arch = "wasm32"))]
             ext_install,
-            #[cfg(not(target_arch = "wasm32"))]
-            ext_menu,
+            ext_search,
             close,
             body,
             keys_header,
@@ -807,11 +813,8 @@ impl SettingsLayout {
     /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
     #[cfg(not(target_arch = "wasm32"))]
     fn desktop_header_part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
-        if self.ext_menu.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
-        }
         if self.ext_install.is_some_and(|r| r.contains(x, y)) {
-            return Some(SettingsPart::Plugin(PluginAction::Install));
+            return Some(SettingsPart::Plugin(PluginAction::PageMenu));
         }
         None
     }

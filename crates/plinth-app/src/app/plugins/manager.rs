@@ -21,9 +21,34 @@ impl App {
         };
         let entry = |i: usize| self.extensions.entries.get(i).filter(|e| e.managed);
         match action {
+            PluginAction::Readme(index) => self.show_readme(index),
+            PluginAction::Details => {
+                self.plugin_runs.browser.showing_readme = false;
+                self.settings.extension_detail_scroll = 0.;
+                self.catalog_layout_changed();
+            }
             PluginAction::Browse(view) => self.browse_extensions(view),
             PluginAction::FilterInstalled(view) => self.filter_installed_extensions(view),
-            PluginAction::PageMenu | PluginAction::ItemMenu(_) => {}
+            PluginAction::Categories | PluginAction::PageMenu | PluginAction::ItemMenu(_) => {}
+            PluginAction::SelectLocal(i)
+            | PluginAction::SelectRelease(i)
+            | PluginAction::SelectBackup(i) => {
+                let id = match action {
+                    PluginAction::SelectLocal(_) => {
+                        self.extensions.entries.get(i).map(|e| e.id.clone())
+                    }
+                    PluginAction::SelectBackup(_) => {
+                        self.extensions.backups.get(i).map(|e| e.id.clone())
+                    }
+                    _ => self.catalog_releases().get(i).map(|e| e.id.clone()),
+                };
+                if id.is_some() && id != self.plugin_runs.browser.selected {
+                    self.plugin_runs.browser.showing_readme = false;
+                    self.plugin_runs.browser.selected = id;
+                    self.settings.extension_detail_scroll = 0.;
+                    self.catalog_layout_changed();
+                }
+            }
             PluginAction::Refresh => self.refresh_catalog(),
             PluginAction::Preview(index) => {
                 let preview = {
@@ -51,6 +76,7 @@ impl App {
             PluginAction::Search => self.focus = crate::app::Focus::ExtensionSearch,
             PluginAction::ClearSearch => {
                 self.settings.extension_query.set_text("");
+                self.settings.extension_detail_scroll = 0.;
                 self.settings.scroll = 0.;
                 self.focus = crate::app::Focus::ExtensionSearch;
                 self.reset_blink();

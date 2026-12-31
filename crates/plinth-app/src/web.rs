@@ -342,7 +342,7 @@ pub(crate) fn fetch_public_to_file(
     max_bytes: u64,
     total_timeout: std::time::Duration,
 ) -> Result<(), String> {
-    fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _| {
+    fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _, _| {
         plinth_preview::import::validate_remote_image_url_with_dns(hop_url)
     })
 }
@@ -360,22 +360,8 @@ pub(crate) fn fetch_public_bytes(
     read_download(|dest| fetch_public_to_file(url, dest, max_bytes, total_timeout))
 }
 
-/// 扩展目录和发行包只允许 HTTPS，每次重定向都要重新校验协议和公网地址。
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn fetch_public_https_bytes(
-    url: &str,
-    max_bytes: u64,
-    total_timeout: std::time::Duration,
-) -> Result<Vec<u8>, String> {
-    read_download(|dest| {
-        fetch_public_to_file_with(url, dest, max_bytes, total_timeout, |hop_url, _| {
-            if !hop_url.starts_with("https://") {
-                return Err("Expected an HTTPS download".to_owned());
-            }
-            plinth_preview::import::validate_remote_image_url_with_dns(hop_url)
-        })
-    })
-}
+pub(crate) mod github;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(
@@ -412,7 +398,7 @@ fn fetch_public_to_file_with<F>(
     mut validate_hop: F,
 ) -> Result<(), String>
 where
-    F: FnMut(&str, usize) -> Result<(), String>,
+    F: FnMut(&str, usize, &mut Command) -> Result<(), String>,
 {
     use std::io::Read;
     use std::process::Stdio;
@@ -434,7 +420,8 @@ where
     let mut current = url.to_owned();
 
     for hop in 0..=MAX_PUBLIC_REDIRECTS {
-        validate_hop(&current, hop)?;
+        let mut cmd = curl();
+        validate_hop(&current, hop, &mut cmd)?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err("Remote download timed out".to_owned());
@@ -454,7 +441,6 @@ where
         }
 
         let mut partial = PartialDownload(Some(dest));
-        let mut cmd = curl();
         #[cfg(test)]
         if current.starts_with("http://127.0.0.1:") {
             cmd.args(["--noproxy", "127.0.0.1"]);

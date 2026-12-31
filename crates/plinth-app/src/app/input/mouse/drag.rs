@@ -35,6 +35,9 @@ impl App {
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
         self.settle_glides();
         self.pointer.drag_scroll_restore = match bar {
+            Scrollbar::ExtensionDetail => {
+                Some((bar, f64::from(self.settings.extension_detail_scroll)))
+            }
             Scrollbar::Settings => Some((bar, f64::from(self.settings.scroll))),
             Scrollbar::Terminal => self.terminal.tab().map(|t| (bar, t.scroll as f64)),
             Scrollbar::Tree => self
@@ -70,13 +73,26 @@ impl App {
     }
 
     /// 拖动设置页滚动条的滑块到纵坐标 `y`；`grab` 为按下点相对滑块上沿的距离。
-    fn drag_settings_scrollbar(&mut self, y: f32, grab: f32) {
-        let (area, max) = self.settings_scroll_area();
+    fn drag_settings_scrollbar(&mut self, bar: Scrollbar, y: f32, grab: f32) {
+        let (area, max) = if bar == Scrollbar::ExtensionDetail {
+            let ext = self.extensions_layout_in(&self.settings_layout());
+            let Some(area) = ext.detail else {
+                return;
+            };
+            (area, ext.detail_max)
+        } else {
+            self.settings_scroll_area()
+        };
         let Some(thumb) = settings_thumb(area, 0.0, max) else {
             return;
         };
         let track = settings_track(area);
-        self.settings.scroll = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+        let offset = scroll_for_thumb(track.y, track.h, thumb.h, y, grab, max);
+        if bar == Scrollbar::ExtensionDetail {
+            self.settings.extension_detail_scroll = offset;
+        } else {
+            self.settings.scroll = offset;
+        }
         self.settings.scrolled_at = Some(Instant::now());
         self.request_redraw();
     }
@@ -305,10 +321,10 @@ impl App {
         // 拖动滚动条时下方的设置项不高亮；滑块在拖动和悬停时加深颜色。
         let dragging = match self.pointer.drag {
             Drag::Editor(EditorDrag::Scrollbar {
-                bar: Scrollbar::Settings,
+                bar: bar @ (Scrollbar::Settings | Scrollbar::ExtensionDetail),
                 grab,
             }) => {
-                self.drag_settings_scrollbar(y, grab);
+                self.drag_settings_scrollbar(bar, y, grab);
                 true
             }
             Drag::Settings(SettingsDrag::FontChain {
@@ -364,7 +380,7 @@ impl App {
             let on_bar = matches!(
                 self.pointer.drag,
                 Drag::Editor(EditorDrag::Scrollbar {
-                    bar: Scrollbar::Settings,
+                    bar: Scrollbar::Settings | Scrollbar::ExtensionDetail,
                     ..
                 })
             );
@@ -673,7 +689,7 @@ impl App {
             }
             // 设置浮层打开时已在前面的分支处理，不会执行到此处。
             Drag::Editor(EditorDrag::Scrollbar {
-                bar: Scrollbar::Settings,
+                bar: Scrollbar::Settings | Scrollbar::ExtensionDetail,
                 ..
             }) => {}
             Drag::Editor(EditorDrag::Minimap { from, scroll }) => {

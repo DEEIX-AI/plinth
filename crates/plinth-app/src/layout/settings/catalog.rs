@@ -252,6 +252,8 @@ pub enum Setting {
     StatusBarSettings,
     /// 进入「动效与动画」二级设置页。
     MotionSettings,
+    /// 排版、代码和界面字体。
+    TypographySettings,
     /// 进入「高级与诊断」二级设置页。
     AdvancedSettings,
     /// 进入「源码与差异编辑」二级设置页。
@@ -865,6 +867,7 @@ impl Setting {
                 "word count",
             ],
             Self::StatusBarAutoFade => &["闲时淡化", "自动半透明", "dim when idle"],
+            Self::TypographySettings => &["排版", "字体", "typography", "fonts"],
             Self::MotionSettings => &["动效", "动画", "animation", "motion"],
             Self::UiZoom => &["缩放", "zoom", "scale"],
             Self::MarkdownHideSyntax => &[

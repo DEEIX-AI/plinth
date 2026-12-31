@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::SettingsPage;
 use crate::plinth::WindowKey;
+use crate::web::github::{BLOCKED_ADDRESS, INDEX_API};
 use plinth_plugin::catalog::{self, Release};
 use std::cell::Ref;
 use std::io::{Read, Write};
@@ -15,6 +16,7 @@ const FAILURE_COOLDOWN: Duration = Duration::from_secs(300);
 pub(crate) enum CatalogView {
     #[default]
     Installed,
+    Preferences,
     Updates,
     All,
     Themes,
@@ -35,6 +37,7 @@ impl CatalogView {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Installed => t!("catalog-installed"),
+            Self::Preferences => t!("settings-title"),
             Self::Updates => t!("catalog-updates"),
             Self::All => t!("catalog-all"),
             Self::Themes => t!("catalog-themes"),
@@ -172,11 +175,85 @@ impl SharedCatalog {
 
 #[derive(Default)]
 pub(crate) struct Browser {
+    pub(crate) selected: Option<String>,
+    pub(super) showing_readme: bool,
+    readme: Option<(String, Readme)>,
+    readme_lines: std::cell::RefCell<Option<ReadmeLayout>>,
+
     pub(crate) view: CatalogView,
     pub(crate) installed_filter: Option<CatalogView>,
 }
 
+pub(crate) struct ReadmeLayout {
+    width: f32,
+    size: f32,
+    font_rev: u64,
+    pub(crate) lines: Vec<(f32, String)>,
+    pub(crate) height: f32,
+}
+
+enum Readme {
+    Loading,
+    Ready(String),
+    Failed(ReadmeError),
+}
+
+#[derive(Debug)]
+pub enum ReadmeError {
+    Unavailable,
+    BlockedAddress,
+}
+
 impl Browser {
+    pub(crate) fn readme(&self, repository: &str) -> Option<&str> {
+        let (repo, state) = self.readme.as_ref()?;
+        if !self.showing_readme || repo != repository {
+            return None;
+        }
+        Some(match state {
+            Readme::Loading => t!("catalog-readme-loading"),
+            Readme::Failed(ReadmeError::Unavailable) => t!("catalog-readme-error"),
+            Readme::Failed(ReadmeError::BlockedAddress) => t!("catalog-address-blocked"),
+            Readme::Ready(text) => text,
+        })
+    }
+
+    // Reflow only when the source or font metrics change. Scroll and pointer
+    // updates should not shape a whole document on the UI thread.
+    pub(crate) fn readme_layout(
+        &self,
+        content: &str,
+        width: f32,
+        size: f32,
+        font_rev: u64,
+        mut measure: impl FnMut(&str) -> f32,
+    ) -> Ref<'_, ReadmeLayout> {
+        let mut cache = self.readme_lines.borrow_mut();
+        if !cache
+            .as_ref()
+            .is_some_and(|c| c.width == width && c.size == size && c.font_rev == font_rev)
+        {
+            let mut height = 0.;
+            let mut lines = vec![];
+            for paragraph in content.lines() {
+                for line in plinth_cpui::wrap_text(paragraph, width, &mut measure) {
+                    lines.push((height, line.to_owned()));
+                    height += crate::theme::SETTINGS_DESC_LINE + 2.;
+                }
+                height += 6.;
+            }
+            *cache = Some(ReadmeLayout {
+                width,
+                size,
+                font_rev,
+                lines,
+                height,
+            });
+        }
+        drop(cache);
+        Ref::map(self.readme_lines.borrow(), |cache| cache.as_ref().unwrap())
+    }
+
     pub(crate) fn matches(&self, release: &Release, update: bool, query: &str) -> bool {
         if self.view == CatalogView::Updates && !update {
             return false;
@@ -273,6 +350,15 @@ fn write_disk_cache(bytes: &[u8]) {
     }
 }
 
+fn network_message(error: &str) -> String {
+    if error == BLOCKED_ADDRESS {
+        t!("catalog-address-blocked")
+    } else {
+        t!("catalog-network")
+    }
+    .to_owned()
+}
+
 // Retry once within the original deadline. Parsing, checksum and package validation
 // happen outside this function, so rejected content never triggers another download.
 fn fetch(
@@ -291,7 +377,7 @@ fn fetch(
     get(url, limit as u64, first)
         .or_else(|err| {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            // Only retry transient HTTP responses or a dropped curl connection.
+            // A DNS or connect failure may be specific to the raw content host.
             let transient = matches!(
                 err.as_str(),
                 "HTTP error 502"
@@ -301,18 +387,20 @@ fn fetch(
             ) || ["curl: (28)", "curl: (35)", "curl: (52)", "curl: (56)"]
                 .iter()
                 .any(|prefix| err.starts_with(prefix));
-            if !transient || remaining < Duration::from_secs(1) {
+            let unreachable = index
+                && ["curl: (6)", "curl: (7)"]
+                    .iter()
+                    .any(|prefix| err.starts_with(prefix));
+            if !(transient || unreachable) || remaining < Duration::from_secs(1) {
                 return Err(err);
             }
-            if index {
-                // Both names point to the same file on the registry's main branch.
-                let explicit_ref = url.replace("/main/", "/refs/heads/main/");
-                get(&explicit_ref, limit as u64, remaining)
-            } else {
-                get(url, limit as u64, remaining)
-            }
+            get(if index { INDEX_API } else { url }, limit as u64, remaining)
         })
-        .map_err(|_| t!("catalog-network").to_owned())
+        .map_err(|err| network_message(&err))
+}
+
+pub(super) fn fetch_archive(url: &str) -> Result<Vec<u8>, String> {
+    fetch(url, catalog::ZIP_LIMIT, crate::web::github::fetch)
 }
 
 fn fetch_index(
@@ -323,6 +411,79 @@ fn fetch_index(
 }
 
 impl App {
+    // Only an explicit README request contacts the publisher's public repository.
+    // Ignore assets, link targets, HTML and front matter in the document.
+    pub(super) fn show_readme(&mut self, index: usize) {
+        let Some(repository) = self
+            .catalog_releases()
+            .get(index)
+            .map(|r| r.repository.clone())
+        else {
+            return;
+        };
+        self.settings.extension_detail_scroll = 0.;
+        let browser = &mut self.plugin_runs.browser;
+        browser.showing_readme = true;
+        if matches!(
+            &browser.readme,
+            Some((repo, Readme::Ready(_) | Readme::Loading)) if repo == &repository
+        ) {
+            self.request_redraw();
+            return;
+        }
+        browser.readme_lines.take();
+        browser.readme = Some((repository.clone(), Readme::Loading));
+        let Some(proxy) = self.link.proxy.clone() else {
+            self.finish_readme(repository, Err(ReadmeError::Unavailable));
+            return;
+        };
+        let repo = repository.clone();
+        let worker = std::thread::Builder::new()
+            .name("extension-readme".into())
+            .spawn(move || {
+                let url = format!("https://raw.githubusercontent.com/{repo}/HEAD/README.md");
+                let text = crate::web::github::fetch(&url, 256 * 1024, Duration::from_secs(12))
+                    .map_err(|error| {
+                        if error == BLOCKED_ADDRESS {
+                            ReadmeError::BlockedAddress
+                        } else {
+                            ReadmeError::Unavailable
+                        }
+                    })
+                    .and_then(|bytes| {
+                        let source =
+                            std::str::from_utf8(&bytes).map_err(|_| ReadmeError::Unavailable)?;
+                        let text = plinth_preview::markdown::search_text(source).text;
+                        (!text.trim().is_empty())
+                            .then_some(text)
+                            .ok_or(ReadmeError::Unavailable)
+                    });
+                let _ = proxy.send_event(
+                    super::PluginEvent::Readme {
+                        repository: repo,
+                        text,
+                    }
+                    .into(),
+                );
+            });
+        if worker.is_err() {
+            self.finish_readme(repository, Err(ReadmeError::Unavailable));
+        }
+        self.request_redraw();
+    }
+
+    pub(super) fn finish_readme(&mut self, repository: String, text: Result<String, ReadmeError>) {
+        if let Some((repo, state)) = &mut self.plugin_runs.browser.readme
+            && repo == &repository
+            && matches!(state, Readme::Loading)
+        {
+            self.plugin_runs.browser.readme_lines.take();
+            *state = text.map_or_else(Readme::Failed, Readme::Ready);
+            self.settings.snapshots.invalidate_motion();
+            self.request_redraw();
+        }
+    }
+
     pub(crate) fn extension_browser(&self) -> &Browser {
         &self.plugin_runs.browser
     }
@@ -377,6 +538,7 @@ impl App {
         self.plugin_runs.browser = Browser::default();
         self.link.shared.extension_catalog.borrow_mut().reset();
         self.settings.extension_query.set_text("");
+        self.settings.extension_detail_scroll = 0.;
     }
 
     pub(in crate::app) fn open_catalog_category(&mut self, view: CatalogView) {
@@ -390,18 +552,25 @@ impl App {
 
     pub(super) fn browse_extensions(&mut self, view: CatalogView) {
         if self.plugin_runs.browser.view != view {
+            self.settings.extension_detail_scroll = 0.;
             self.settings.scroll = 0.0;
         }
+        self.plugin_runs.browser.showing_readme = false;
         self.plugin_runs.browser.view = view;
         self.ensure_disk_catalog_loaded();
         self.catalog_layout_changed();
-        if view != CatalogView::Installed && self.catalog_stale() {
+        if !matches!(view, CatalogView::Installed | CatalogView::Preferences)
+            && self.catalog_stale()
+        {
             self.refresh_catalog();
         }
     }
 
     pub(super) fn filter_installed_extensions(&mut self, view: CatalogView) {
         self.settings.scroll = 0.0;
+        self.plugin_runs.browser.showing_readme = false;
+        self.plugin_runs.browser.view = CatalogView::Installed;
+        self.settings.extension_detail_scroll = 0.;
         self.plugin_runs.browser.installed_filter = (view != CatalogView::All).then_some(view);
         self.catalog_layout_changed();
     }
@@ -411,6 +580,7 @@ impl App {
     pub(crate) fn entry_categories(
         &self,
         e: &crate::extensions::registry::ExtensionEntry,
+        release: Option<&Release>,
     ) -> Vec<CatalogView> {
         let mut cats = Vec::new();
         let mut push = |cat: CatalogView| {
@@ -436,7 +606,7 @@ impl App {
         {
             push(CatalogView::Languages);
         }
-        if let Some(release) = self.catalog_releases().iter().find(|r| r.id == e.id) {
+        if let Some(release) = release {
             for cat in CatalogView::categories(release) {
                 push(cat);
             }
@@ -483,7 +653,7 @@ impl App {
         else {
             return;
         };
-        let fetch_catalog = || fetch_index(crate::web::fetch_public_https_bytes);
+        let fetch_catalog = || fetch_index(crate::web::github::fetch);
         let Some(proxy) = self.link.proxy.clone() else {
             self.finish_catalog_with(request_id, interactive, fetch_catalog());
             return;
@@ -565,7 +735,12 @@ impl App {
             }
             Err(err) => {
                 self.link.shared.extension_catalog.borrow_mut().last_failed = Some(Instant::now());
-                if !loaded_before && self.plugin_runs.browser.view != CatalogView::Installed {
+                if !loaded_before
+                    && !matches!(
+                        self.plugin_runs.browser.view,
+                        CatalogView::Installed | CatalogView::Preferences
+                    )
+                {
                     self.plugin_runs.browser.view = CatalogView::Installed;
                 }
                 if interactive && self.settings.open {
@@ -592,11 +767,7 @@ impl App {
         };
         self.prepare_plugin(move || {
             let url = release.url();
-            let data = fetch(
-                &url,
-                catalog::ZIP_LIMIT,
-                crate::web::fetch_public_https_bytes,
-            )?;
+            let data = fetch_archive(&url)?;
             let change = release.stage(&root, &data, previous.as_deref())?;
             Ok((Box::new(change), url))
         });
@@ -670,6 +841,18 @@ fn offline_catalog_after_restart_keeps_only_supported_entries_and_rejects_bad_ca
 }
 
 #[test]
+fn catalog_non_public_resolution_is_actionable_and_never_retried() {
+    let mut calls = 0;
+    let result = fetch_index(|_, _, _| {
+        calls += 1;
+        Err(BLOCKED_ADDRESS.into())
+    });
+    assert_eq!(calls, 1);
+    assert_eq!(result.unwrap_err(), t!("catalog-address-blocked"));
+    assert_eq!(network_message("HTTP error 404"), t!("catalog-network"));
+}
+
+#[test]
 fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
     let mut requests = Vec::new();
     let bytes = br#"{"schema":1,"extensions":[]}"#;
@@ -684,13 +867,7 @@ fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
         }
     })
     .unwrap();
-    assert_eq!(
-        requests,
-        [
-            catalog::INDEX,
-            "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/refs/heads/main/index.json"
-        ]
-    );
+    assert_eq!(requests, [catalog::INDEX, INDEX_API]);
     assert_eq!(cached.as_deref(), Some(bytes.as_slice()));
 
     let mut calls = 0;
@@ -711,6 +888,20 @@ fn registry_transport_failure_retries_only_the_same_source_before_parsing() {
         .is_err()
     );
     assert_eq!(calls, 2);
+}
+
+#[test]
+#[ignore = "requires access to the published GitHub catalog through the API"]
+fn published_catalog_falls_back_when_the_raw_host_is_unreachable() {
+    let (items, _) = fetch_index(|url, limit, timeout| {
+        if url == catalog::INDEX {
+            return Err("curl: (6) Could not resolve host".into());
+        }
+        assert_eq!(url, INDEX_API);
+        crate::web::github::fetch(url, limit, timeout)
+    })
+    .unwrap();
+    assert!(items.iter().any(|r| r.official));
 }
 
 #[test]
@@ -739,4 +930,42 @@ fn archive_retry_keeps_the_original_url_limit_and_deadline() {
         assert_eq!(result.is_ok(), retry, "{failure}");
         assert_eq!(calls, if retry { 2 } else { 1 });
     }
+}
+
+#[cfg(all(test, unix, feature = "resource-extensions"))]
+#[test]
+fn readme_selection_ignores_stale_content_and_scroll_is_local() {
+    use super::store_tests::{manage_click, manager};
+    use crate::layout::PluginAction::*;
+    let (mut app, _) = manager("catalog-readme");
+    let item = serde_json::json!({"schema":1,"extensions":[{
+        "id":"writer.notes","name":"Notes","version":"1.0.0","minPlinth":"0.1.4",
+        "repository":"writer/notes","tag":"v1","asset":"notes.zip","official":false,
+        "categories":["templates"],"permissions":[],"summary":{"en":"Note templates","zh":"笔记模板"},"sha256":"a".repeat(64)
+    }]});
+    app.finish_catalog(catalog::parse(&serde_json::to_vec(&item).unwrap()));
+    manage_click(&mut app, Browse(CatalogView::All));
+    let repo = "writer/notes".to_owned();
+    app.plugin_runs.browser.readme = Some((repo.clone(), self::Readme::Loading));
+    manage_click(&mut app, Readme(0));
+    app.finish_readme("other/repo".into(), Ok("stale".into()));
+    assert_eq!(
+        app.extension_browser().readme(&repo),
+        Some(t!("catalog-readme-loading"))
+    );
+    app.finish_readme(repo, Ok("Example paragraph.\n".repeat(80)));
+    let page = app.settings_layout();
+    let layout = app.extensions_layout_in(&page);
+    crate::app::snapshot::shoot(&mut app, "extension-readme");
+    let detail = layout.detail.unwrap();
+    assert!(layout.detail_max > 100.);
+    app.settings_scroll_by_at(&page, (detail.x + 30., detail.y + 120.), -90.);
+    assert_eq!(app.settings.extension_detail_scroll, 90.);
+    assert_eq!(app.settings.scroll, 0.);
+    app.settings_scroll_by_at(
+        &page,
+        (layout.scroll_body.x + 5., layout.scroll_body.y + 10.),
+        -30.,
+    );
+    assert_eq!(app.settings.extension_detail_scroll, 90.);
 }

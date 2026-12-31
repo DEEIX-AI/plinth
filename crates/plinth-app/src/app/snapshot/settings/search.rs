@@ -932,7 +932,7 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
             for (name, r_opt) in [
                 ("edit_theme", layout.edit_theme),
                 ("ext_install", layout.ext_install),
-                ("ext_menu", layout.ext_menu),
+                ("ext_search", layout.ext_search),
                 ("close", (!app.settings.standalone).then_some(layout.close)),
             ] {
                 if let Some(r) = r_opt

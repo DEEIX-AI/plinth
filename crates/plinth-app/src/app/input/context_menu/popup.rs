@@ -215,8 +215,6 @@ impl PopupRow {
 pub(crate) enum PopupHit {
     /// 移除工作目录列表菜单中下标为 `idx`（`roots[idx]`, `idx > 0`）的目录。
     RemoveWorkspace(usize),
-    #[cfg(not(target_arch = "wasm32"))]
-    RemoveTheme(usize),
     /// 清空带顶部圆角搜索框的选择器中的搜索词。
     ClearSearch,
     /// 点击字体选择器底部的固定按钮（打开字体库与降级链二级页）。
@@ -1448,11 +1446,6 @@ impl App {
             Outcome::Action(PopupHit::RemoveWorkspace(idx)) => {
                 self.remove_notebook_workspace_from_popup(idx)
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            Outcome::Action(PopupHit::RemoveTheme(idx)) => {
-                self.dismiss_popup();
-                self.confirm_remove_theme(idx);
-            }
             Outcome::Action(PopupHit::ClearSearch) => {
                 if let Some(popup) = self.popup_mut() {
                     popup.set_query(String::new());
@@ -1922,6 +1915,21 @@ impl App {
     /// 状态栏缩进、行尾、编码菜单中当前使用的那一项打勾；「排除的语言」菜单中已被排除的语言打勾；
     /// 格式化工具菜单中当前使用的那一项打勾。
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let MenuCommand::Desktop(super::DesktopMenuCommand::ExtensionItemAction(action)) =
+            command
+        {
+            use crate::{app::CatalogView, layout::PluginAction};
+            let browser = self.extension_browser();
+            return match action {
+                PluginAction::Browse(view) => browser.view == view,
+                PluginAction::FilterInstalled(filter) => {
+                    browser.view == CatalogView::Installed
+                        && browser.installed_filter.unwrap_or(CatalogView::All) == filter
+                }
+                _ => false,
+            };
+        }
         if let MenuCommand::EditSidebar(SidebarEdit::Toggle(tool)) = command {
             return self.configured_tools().contains(&tool);
         }

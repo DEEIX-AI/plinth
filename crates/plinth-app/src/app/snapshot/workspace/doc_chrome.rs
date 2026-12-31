@@ -369,6 +369,7 @@ fn doc_more_text_width_follows_slider_and_saves_menu_changes() {
 
     // 自定义宽度落在标准刻度上，按下时不能把实际宽度改成标准值。
     app.open_settings_page(Some(SettingsPage::Appearance));
+    app.open_detail_subpage(Setting::TypographySettings);
     app.settings_scroll_setting_into_view(width);
     paint(&mut app);
     let track = TickSliderParts::new(app.settings_layout().row(width).unwrap().control).track;

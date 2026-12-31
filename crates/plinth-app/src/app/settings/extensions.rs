@@ -116,12 +116,27 @@ impl App {
     }
 
     /// 返回「扩展」页几何布局，供命中检测与滚动计算共用。
+    pub(crate) fn extensions_layout_in(
+        &self,
+        layout: &SettingsLayout,
+    ) -> crate::layout::settings::extensions::ExtensionsLayout {
+        self.extension_geometry(layout.body, layout.ext_search)
+    }
+    #[cfg(test)]
     pub(crate) fn extensions_layout(
         &self,
         body: plinth_render::Rect,
     ) -> crate::layout::settings::extensions::ExtensionsLayout {
+        let layout = self.settings_layout();
+        self.extension_geometry(body, layout.ext_search.filter(|_| layout.body == body))
+    }
+    fn extension_geometry(
+        &self,
+        body: plinth_render::Rect,
+        search: Option<plinth_render::Rect>,
+    ) -> crate::layout::settings::extensions::ExtensionsLayout {
         let renderer = self.frame.renderer.as_ref();
-        crate::layout::settings::extensions::compute(self, body, &mut |font, size, text| {
+        crate::layout::settings::extensions::compute(self, body, search, &mut |font, size, text| {
             renderer.map_or(0.0, |r| r.measure(font, size, text))
         })
     }

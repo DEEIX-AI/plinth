@@ -92,13 +92,7 @@ impl App {
         let install = self.begin_catalog_language_install();
         self.plugin_worker(move || {
             let result = (|| {
-                let url = release.url();
-                let data = crate::web::fetch_public_https_bytes(
-                    &url,
-                    plinth_plugin::catalog::ZIP_LIMIT as u64,
-                    std::time::Duration::from_secs(45),
-                )
-                .map_err(|_| t!("catalog-network").to_owned())?;
+                let data = super::catalog::fetch_archive(&release.url())?;
                 let change = release.stage(&root, &data, previous.as_deref())?;
                 let copy = change.installation().ok_or("missing language package")?;
                 change.apply()?;

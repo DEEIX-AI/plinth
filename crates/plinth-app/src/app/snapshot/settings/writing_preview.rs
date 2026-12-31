@@ -238,8 +238,13 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                 .filter(|r| r.preview.is_some())
                 .map(|r| r.setting)
                 .collect();
-            if page == SettingsPage::Editor {
-                app.settings_open_menu(Setting::SourceDiffSettings);
+            if let Some(entry) = match page {
+                SettingsPage::Editor => Some(Setting::SourceDiffSettings),
+                SettingsPage::Appearance => Some(Setting::TypographySettings),
+                SettingsPage::Images => Some(Setting::ImageDetails),
+                _ => None,
+            } {
+                app.settings_open_menu(entry);
                 examples.extend(
                     app.settings_layout()
                         .rows
@@ -271,17 +276,6 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                     app.settings_layout()
                         .segment_rects(Setting::StatusBarMode)
                         .is_some(),
-                );
-                app.close_settings_subpage();
-            }
-            if page == SettingsPage::Images {
-                app.settings_open_menu(Setting::ImageDetails);
-                examples.extend(
-                    app.settings_layout()
-                        .rows
-                        .iter()
-                        .filter(|r| r.preview.is_some())
-                        .map(|r| r.setting),
                 );
                 app.close_settings_subpage();
             }
@@ -319,7 +313,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                         "{setting:?}"
                     );
                     assert!(
-                        sheet.height() <= layout.preview(setting).unwrap().h - 20.0,
+                        sheet.height() <= app.settings_layout().preview(setting).unwrap().h - 20.0,
                         "{setting:?} {}",
                         sheet.height()
                     );

@@ -453,6 +453,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     // 5. Settings Themes & Type > Typography > TextDirection segmented control updates config.
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
+    app.open_detail_subpage(Setting::TypographySettings);
     app.settings_scroll_setting_into_view(Setting::TextDirection);
     paint(&mut app);
     click_part(&mut app, SettingsPart::Segment(Setting::TextDirection, 1));

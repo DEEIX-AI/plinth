@@ -162,9 +162,9 @@ impl App {
 
         // 右边缘的滚动条：没有点到控件时按下即抓住滑块。
         if part.is_none()
-            && let Some(grab) = self.settings_scrollbar_at(x, y)
+            && let Some((bar, grab)) = self.settings_scrollbar_in(&layout, x, y)
         {
-            self.grab_scrollbar(Scrollbar::Settings, grab);
+            self.grab_scrollbar(bar, grab);
             return;
         }
 
@@ -461,6 +461,11 @@ impl App {
                     crate::layout::PluginAction::PageMenu => Some(crate::app::MenuTarget::Desktop(
                         crate::app::input::context_menu::DesktopMenuTarget::ExtensionsPage,
                     )),
+                    crate::layout::PluginAction::Categories => {
+                        Some(crate::app::MenuTarget::Desktop(
+                            crate::app::input::context_menu::DesktopMenuTarget::ExtensionCategories,
+                        ))
+                    }
                     crate::layout::PluginAction::ItemMenu(i) => {
                         Some(crate::app::MenuTarget::Desktop(
                             crate::app::input::context_menu::DesktopMenuTarget::ExtensionItem(i),
@@ -471,7 +476,7 @@ impl App {
                 if let Some(target) = menu_target {
                     if self.extensions_enabled() && !self.plugin_transfer_active() {
                         let at = if action == crate::layout::PluginAction::PageMenu
-                            && let Some(r) = self.settings_layout().ext_menu
+                            && let Some(r) = self.settings_layout().ext_install
                         {
                             (r.x, r.bottom() + 4.0)
                         } else {

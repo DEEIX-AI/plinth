@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 pub(crate) mod catalog;
+mod keyboard;
 pub(super) mod languages;
 mod manager;
 
@@ -24,6 +25,10 @@ pub(super) mod template_tests;
 pub enum PluginEvent {
     /// 用户扩展目录有变化。
     FilesChanged,
+    Readme {
+        repository: String,
+        text: Result<String, catalog::ReadmeError>,
+    },
     /// 选择本机目录或压缩包。
     Source(Option<String>, usize),
     /// 已验证的公共扩展索引。
@@ -52,6 +57,7 @@ impl From<PluginEvent> for UserEvent {
 impl App {
     pub(in crate::app) fn handle_plugin_event(&mut self, event: PluginEvent) {
         match event {
+            PluginEvent::Readme { repository, text } => self.finish_readme(repository, text),
             PluginEvent::FilesChanged => self.reload_extensions(),
             PluginEvent::Source(target, index) => self.plugin_source(target, index),
             PluginEvent::Catalog {

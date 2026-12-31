@@ -1,376 +1,108 @@
-//! 桌面端扩展设置页的布局与筛选控件几何计算。
-
-use std::collections::HashMap;
-
+//! Desktop extension browser. Rows select a package, only the selected package owns actions.
+use super::super::{PluginAction, SETTINGS_CONTROL_H, Setting, SettingsPart};
+use super::{ExtActionButton, ExtButtonKind, ExtFilters, ExtItem, PAD, Page};
+use crate::app::{App, CatalogView};
+use PluginAction::*;
+use SettingsPart::Plugin;
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
+use std::collections::HashMap;
 
-use super::super::{
-    PluginAction, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W,
-    SettingsPart,
-};
-use super::{
-    ExtActionButton, ExtButtonKind, ExtChip, ExtFilters, ExtHeading, ExtItemCard, PAD, Page,
-    TITLE_H,
-};
-use crate::app::{App, CatalogView};
-use crate::extensions::registry::ExtensionEntry;
-
-const ACTION_H: f32 = 24.;
 const GAP: f32 = 6.;
-const ICON_BTN: f32 = 24.;
-const CHIP_H: f32 = 24.;
-const CHIP_GAP: f32 = 4.;
-
-struct ButtonSpec {
-    part: SettingsPart,
-    label: &'static str,
-    kind: ExtButtonKind,
-}
-
-struct Row {
-    title: String,
-    meta: String,
-    badges: Vec<(&'static str, bool)>,
-    description: String,
-    footer: Option<String>,
-    toggle: Option<(SettingsPart, bool)>,
-    top_actions: Vec<ButtonSpec>,
-    footer_actions: Vec<ButtonSpec>,
-    preview_part: Option<SettingsPart>,
-    controls: Vec<ButtonSpec>,
-    error: bool,
-}
-
-fn format_version(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        String::new()
-    } else if trimmed.starts_with('v') || trimmed.starts_with('V') {
-        trimmed.to_owned()
-    } else {
-        format!("v{trimmed}")
-    }
-}
+const ACTION_H: f32 = 28.;
 
 impl Page<'_> {
     fn button_width(&mut self, label: &str) -> f32 {
-        (self.measure)(FontKind::Ui, self.size, label) + 18.
+        (self.measure)(FontKind::Ui, self.size, label).ceil() + 22.
     }
-
-    fn push_button(
-        &mut self,
-        part: SettingsPart,
-        label: &'static str,
-        kind: ExtButtonKind,
-        rect: Rect,
-    ) {
+    fn button(&mut self, part: SettingsPart, label: &'static str, kind: ExtButtonKind, rect: Rect) {
         if !self.layout.busy {
             self.layout.parts.push((rect, part));
         }
         self.layout.buttons.push(ExtActionButton {
             part,
-            rect,
             label,
-            enabled: !self.layout.busy,
             kind,
+            rect,
+            enabled: !self.layout.busy,
         });
-    }
-
-    fn row(&mut self, top: f32, row: Row) {
-        let left = self.x + PAD;
-        let width = (self.width - 2. * PAD).max(0.);
-        let y = self.y;
-        let title_y = y + 12.;
-        let title_cy = title_y + TITLE_H * 0.5;
-
-        // 1. Measure & reserve top-right controls (switch + `…` or `Install`/`Update`).
-        let top_widths: Vec<f32> = row
-            .top_actions
-            .iter()
-            .map(|spec| match spec.kind {
-                ExtButtonKind::Ellipsis => ICON_BTN,
-                ExtButtonKind::Normal | ExtButtonKind::Primary => {
-                    self.button_width(spec.label).min((width * 0.45).max(40.))
-                }
-            })
-            .collect();
-
-        let mut top_reserve = 0.0_f32;
-        if row.toggle.is_some() {
-            top_reserve += SETTINGS_SWITCH_W;
-        }
-        for &w in &top_widths {
-            if top_reserve > 0.0 {
-                top_reserve += GAP;
-            }
-            top_reserve += w;
-        }
-
-        let title_right = if top_reserve > 0.0 {
-            (left + width - top_reserve - 10.).max(left + 40.)
-        } else {
-            left + width
-        }
-        .min(left + width);
-
-        let title_rect = Rect::new(left, title_y, (title_right - left).max(0.), TITLE_H);
-
-        // Place top-right controls from right to left (switch sits before `…`).
-        let mut cursor_r = left + width;
-        let last_is_ellipsis = row
-            .top_actions
-            .last()
-            .is_some_and(|s| s.kind == ExtButtonKind::Ellipsis);
-        let mut top_iter = row.top_actions.into_iter().zip(top_widths).rev();
-        let mut placed_top: Vec<(Rect, ButtonSpec)> = Vec::new();
-        if last_is_ellipsis && let Some((spec, w)) = top_iter.next() {
-            let rx = (cursor_r - w).max(left);
-            placed_top.push((Rect::new(rx, title_cy - ACTION_H * 0.5, w, ACTION_H), spec));
-            cursor_r = rx - GAP;
-        }
-
-        let toggle = row.toggle.map(|(part, on)| {
-            let tx = (cursor_r - SETTINGS_SWITCH_W).max(left);
-            let rect = Rect::new(
-                tx,
-                title_cy - SETTINGS_SWITCH_H * 0.5,
-                SETTINGS_SWITCH_W,
-                SETTINGS_SWITCH_H,
-            );
-            self.layout.parts.push((rect, part));
-            cursor_r = tx - GAP;
-            (rect, on, part)
-        });
-
-        for (spec, w) in top_iter {
-            let rx = (cursor_r - w).max(left);
-            placed_top.push((Rect::new(rx, title_cy - ACTION_H * 0.5, w, ACTION_H), spec));
-            cursor_r = rx - GAP;
-        }
-        for (rect, spec) in placed_top {
-            if rect.x >= self.x && rect.right() <= self.x + self.width {
-                self.push_button(spec.part, spec.label, spec.kind, rect);
-            }
-        }
-        let preview_hit_right = cursor_r + GAP - 4.;
-
-        // 2. Full-width description lines.
-        let desc_y = title_rect.bottom() + 4.;
-        let lines = self.wrap(&row.description, width);
-        let mut next_y = desc_y + lines.len() as f32 * SETTINGS_DESC_LINE;
-
-        // 3. Optional footer row (meta left + secondary quick actions right).
-        let footer_widths: Vec<f32> = row
-            .footer_actions
-            .iter()
-            .map(|spec| match spec.kind {
-                ExtButtonKind::Ellipsis => ICON_BTN,
-                ExtButtonKind::Normal | ExtButtonKind::Primary => {
-                    self.button_width(spec.label).min((width * 0.45).max(40.))
-                }
-            })
-            .collect();
-        let has_footer_actions = !row.footer_actions.is_empty();
-
-        let footer_rect = if row.footer.is_some() || has_footer_actions {
-            let fy = next_y + 6.;
-            let fh = if has_footer_actions {
-                ACTION_H
-            } else {
-                SETTINGS_DESC_LINE
-            };
-            let fcy = fy + fh * 0.5;
-            let mut fr = left + width;
-            for (spec, w) in row.footer_actions.into_iter().zip(footer_widths).rev() {
-                let rx = (fr - w).max(left);
-                let rect = Rect::new(rx, fcy - ACTION_H * 0.5, w, ACTION_H);
-                if rect.x >= self.x && rect.right() <= self.x + self.width {
-                    self.push_button(spec.part, spec.label, spec.kind, rect);
-                }
-                fr = rx - GAP;
-            }
-            let text_right = if has_footer_actions {
-                (fr - 4.).max(left)
-            } else {
-                left + width
-            };
-            next_y = fy + fh;
-            Some(Rect::new(left, fy, (text_right - left).max(0.), fh))
-        } else {
-            None
-        };
-
-        // 4. Optional full-width action buttons row (used for empty-state card).
-        let has_controls = !row.controls.is_empty();
-
-        self.y = next_y + if has_controls { 10. } else { 12. };
-
-        if let Some(part) = row.preview_part
-            && !self.layout.busy
-        {
-            // Push preview hit rect strictly left of the top-right action button so every
-            // part's center hits itself unambiguously.
-            let hit_w = (preview_hit_right - self.x).max(0.);
-            if hit_w > 0. {
-                self.layout
-                    .parts
-                    .push((Rect::new(self.x, y, hit_w, self.y - y), part));
-            }
-        }
-
-        if !row.controls.is_empty() {
-            self.wrap_buttons(&row.controls, left, width, false);
-            self.y += 12.;
-        }
-
-        let preview = row.preview_part.is_some();
-
-        self.layout.items.push(ExtItemCard {
-            rect: Rect::new(self.x, y, self.width, self.y - y),
-            title: row.title,
-            title_rect,
-            desc_y,
-            desc_w: width,
-            meta: row.meta,
-            badges: row.badges,
-            lines,
-            footer: row.footer,
-            footer_rect,
-            toggle,
-            error: row.error,
-            divider: y > top,
-            preview,
-        });
-    }
-
-    fn wrap_buttons(&mut self, actions: &[ButtonSpec], left: f32, width: f32, align_right: bool) {
-        let mut remaining = actions;
-        while !remaining.is_empty() {
-            let mut used = 0.;
-            let mut widths = Vec::new();
-            for spec in remaining {
-                let w = match spec.kind {
-                    ExtButtonKind::Ellipsis => ICON_BTN,
-                    ExtButtonKind::Normal | ExtButtonKind::Primary => {
-                        self.button_width(spec.label).min(width)
-                    }
-                };
-                if !widths.is_empty() {
-                    if used + GAP + w > width {
-                        break;
-                    }
-                    used += GAP;
-                }
-                widths.push(w);
-                used += w;
-            }
-            let mut x = if align_right {
-                left + width - used
-            } else {
-                left
-            };
-            let (row, rest) = remaining.split_at(widths.len());
-            for (spec, w) in row.iter().zip(widths) {
-                let rect = Rect::new(x, self.y, w, ACTION_H);
-                if rect.x >= self.x && rect.right() <= self.x + self.width {
-                    self.push_button(spec.part, spec.label, spec.kind, rect);
-                }
-                x += w + GAP;
-            }
-            remaining = rest;
-            self.y += ACTION_H;
-            if !remaining.is_empty() {
-                self.y += GAP;
-            }
-        }
-    }
-
-    fn caption(&mut self, line: String, width: f32) {
-        let rect = Rect::new(self.x + 2., self.y, width.max(0.), SETTINGS_DESC_LINE);
-        self.layout.captions.push((rect, line));
-        self.y += rect.h;
-    }
-
-    fn heading(&mut self, label: String) {
-        let rect = Rect::new(self.x + PAD, self.y, (self.width - PAD).max(0.), 22.);
-        self.layout.headings.push(ExtHeading { rect, label });
-        self.y += rect.h + 4.;
     }
 
     fn toolbar(&mut self, app: &App) {
         use CatalogView::*;
-        use PluginAction::{Browse, ClearSearch, Search};
-
         let browser = app.extension_browser();
-        let catalog_releases = app.catalog_releases();
-        let bar_h = SETTINGS_CONTROL_H + 2.;
-        let installed_count = app.extensions.entries.len();
-        let updates_count = catalog_releases
-            .iter()
-            .filter(|r| app.extensions.entries.iter().any(|e| e.can_update_to(r)))
-            .count();
-
-        let installed_label = if installed_count > 0 {
-            format!("{} {installed_count}", t!("catalog-installed"))
-        } else {
-            t!("catalog-installed").to_owned()
-        };
-        let discover_label = t!("catalog-discover-tab").to_owned();
-        let mut tab_specs: Vec<(CatalogView, String, bool)> = vec![
-            (Installed, installed_label, browser.view == Installed),
+        let view = browser.view;
+        let installed = matches!(view, Installed | Updates);
+        let mut specs = [
             (
                 All,
-                discover_label,
-                !matches!(browser.view, Installed | Updates),
+                t!("catalog-discover-tab").to_owned(),
+                !installed && view != Preferences,
+            ),
+            (
+                Installed,
+                format!(
+                    "{} ({})",
+                    t!("catalog-installed"),
+                    app.extensions.entries.len()
+                ),
+                installed,
+            ),
+            (
+                Preferences,
+                t!("settings-title").to_owned(),
+                view == Preferences,
             ),
         ];
-        if installed_count > 0 {
-            let updates_label = if updates_count > 0 {
-                format!("{} {updates_count}", t!("catalog-updates"))
-            } else {
-                t!("catalog-updates").to_owned()
-            };
-            tab_specs.push((Updates, updates_label, browser.view == Updates));
-        }
-
-        let tab_widths: Vec<f32> = tab_specs
-            .iter()
-            .map(|(_, label, _)| self.button_width(label).max(52.))
-            .collect();
-        let tabs_w = tab_widths.iter().sum::<f32>() + 4.;
-        let search_text_non_empty = !app.settings.extension_query.text().is_empty();
-        let single_row = self.width >= tabs_w + 150. + GAP;
-
-        if single_row {
-            let search_w = (self.width - tabs_w - GAP).max(100.);
-            let search = Rect::new(self.x, self.y, search_w, bar_h);
-            self.place_search(search, search_text_non_empty, Search, ClearSearch);
-
-            let tabs_x = self.x + self.width - tabs_w;
-            self.place_tabs(
-                tabs_x,
-                self.y + (bar_h - SETTINGS_CONTROL_H) * 0.5,
-                &tab_specs,
-                &tab_widths,
-                Browse,
-            );
-            self.y += bar_h + 10.;
+        let filter = match view {
+            Installed => browser.installed_filter.unwrap_or(All),
+            _ => view,
+        };
+        let filter_label = if filter == All {
+            t!("catalog-categories")
         } else {
-            self.place_tabs_clamped(
-                self.x,
-                self.y + (bar_h - SETTINGS_CONTROL_H) * 0.5,
-                self.width,
-                &tab_specs,
-                &tab_widths,
-                Browse,
-            );
-            self.y += bar_h + 8.;
-
-            let search = Rect::new(self.x, self.y, self.width, bar_h);
-            self.place_search(search, search_text_non_empty, Search, ClearSearch);
-            self.y += bar_h + 8.;
+            filter.label()
+        };
+        let filter_w = self.button_width(filter_label) + 14.;
+        let mut widths = specs
+            .each_ref()
+            .map(|(_, s, _)| self.button_width(s).max(52.));
+        let right = self.x + self.width;
+        if widths.iter().sum::<f32>() + filter_w + 52. > self.width {
+            specs[1].1 = t!("catalog-installed").to_owned();
+            widths[1] = self.button_width(&specs[1].1);
         }
+        let same_line = widths.iter().sum::<f32>() + filter_w + 52. <= self.width;
+        if self.layout.search.is_none() && view != Preferences {
+            self.place_search(
+                Rect::new(self.x, self.y, self.width, SETTINGS_CONTROL_H),
+                !app.settings.extension_query.text().is_empty(),
+                Search,
+                ClearSearch,
+            );
+            self.y += SETTINGS_CONTROL_H + 8.;
+        }
+        self.place_tabs_clamped(self.x, self.y, self.width, &specs, &widths, Browse);
+        if view != Preferences {
+            if !same_line {
+                self.y += SETTINGS_CONTROL_H + GAP;
+            }
+            let refresh = Rect::new(right - ACTION_H, self.y, ACTION_H, ACTION_H);
+            let w = filter_w.min(self.width - ACTION_H - GAP);
+            self.button(
+                Plugin(Categories),
+                filter_label,
+                ExtButtonKind::Category,
+                Rect::new(refresh.x - GAP - w, self.y, w, ACTION_H),
+            );
+            self.button(
+                Plugin(Refresh),
+                t!("catalog-refresh"),
+                ExtButtonKind::Refresh,
+                refresh,
+            );
+        }
+        self.y += SETTINGS_CONTROL_H + 9.;
     }
 
     fn place_search(
@@ -460,405 +192,463 @@ impl Page<'_> {
         self.place_tabs(x, y, specs, &scaled, to_action);
     }
 
-    fn category_chips(
-        &mut self,
-        choices: Vec<(CatalogView, bool)>,
-        to_action: fn(CatalogView) -> PluginAction,
-    ) {
-        if choices.len() < 2 {
+    pub(super) fn browser(&mut self, app: &App) {
+        let browser = app.extension_browser();
+        if let Some(search) = self
+            .layout
+            .search
+            .take()
+            .filter(|_| browser.view != CatalogView::Preferences)
+        {
+            self.place_search(
+                search,
+                !app.settings.extension_query.text().is_empty(),
+                Search,
+                ClearSearch,
+            );
+        }
+        self.toolbar(app);
+        let start = self.begin_scroll(app.settings.scroll);
+        if browser.view == CatalogView::Preferences {
+            self.enable_switch(app);
+            self.text(t!("catalog-source"), false);
+            self.y += 12.;
+            self.actions(&[
+                (
+                    SettingsPart::Action(Setting::ExtensionsDirectory),
+                    t!("settings-extensions-open-dir"),
+                    ExtButtonKind::Normal,
+                ),
+                (
+                    SettingsPart::Action(Setting::ExtensionsReload),
+                    t!("settings-extensions-reload"),
+                    ExtButtonKind::Normal,
+                ),
+            ]);
+            self.layout.content_h = self.y - start + PAD;
             return;
         }
-        let mut cx = self.x;
-        let mut cy = self.y;
-        let max_r = self.x + self.width;
-        for (view, active) in choices {
-            let label = view.label();
-            let w = ((self.measure)(FontKind::Ui, self.size, label) + 20.)
-                .ceil()
-                .min(self.width);
-            if cx > self.x && cx + w > max_r {
-                cx = self.x;
-                cy += CHIP_H + CHIP_GAP;
-            }
-            let rect = Rect::new(cx, cy, w, CHIP_H);
-            if !self.layout.busy {
-                self.layout
-                    .parts
-                    .push((rect, SettingsPart::Plugin(to_action(view))));
-            }
-            self.layout.chips.push(ExtChip {
-                rect,
-                label,
-                active,
-            });
-            cx += w + CHIP_GAP;
-        }
-        self.y = cy + CHIP_H + 10.;
-    }
-
-    pub(super) fn browser(&mut self, app: &App) -> f32 {
         let query = app.settings.extension_query.text().trim().to_lowercase();
-        let installed: HashMap<_, _> = app
+        let releases = app.catalog_releases();
+        let installed = app
             .extensions
             .entries
             .iter()
             .map(|e| (e.id.as_str(), e))
-            .collect();
-
-        self.toolbar(app);
-
-        match app.extension_browser().view {
-            CatalogView::Installed => self.installed_view(app, &installed, &query),
-            CatalogView::Updates => self.store_view(app, &installed, &query, false),
-            _ => self.store_view(app, &installed, &query, true),
-        }
-    }
-
-    fn installed_view(
-        &mut self,
-        app: &App,
-        installed: &HashMap<&str, &ExtensionEntry>,
-        query: &str,
-    ) -> f32 {
-        use PluginAction::*;
-        use SettingsPart::Plugin;
-
-        let browser = app.extension_browser();
-        let catalog_releases = app.catalog_releases();
-        let releases: HashMap<_, _> = catalog_releases
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.id.as_str(), (i, r)))
-            .collect();
-        let active_filter = browser.installed_filter.unwrap_or(CatalogView::All);
-
-        let entry_cats: Vec<Vec<CatalogView>> = app
-            .extensions
-            .entries
-            .iter()
-            .map(|e| app.entry_categories(e))
-            .collect();
-
-        let filter_choices: Vec<(CatalogView, bool)> = CatalogView::GROUPS
-            .into_iter()
-            .filter(|&cat| {
-                cat == CatalogView::All
-                    || cat == active_filter
-                    || entry_cats.iter().any(|cats| cats.contains(&cat))
-            })
-            .map(|cat| (cat, cat == active_filter))
-            .collect();
-        self.category_chips(filter_choices, FilterInstalled);
-
-        let list_start = self.begin_scroll(app.settings.scroll);
-        let top = self.y;
-        let backups = &app.extensions.backups;
-        let mut shown = 0usize;
-
-        for (i, e) in app.extensions.entries.iter().enumerate() {
-            let release = releases.get(e.id.as_str());
-            let cats = &entry_cats[i];
-            if active_filter != CatalogView::All && !cats.contains(&active_filter) {
-                continue;
-            }
-            let summary = if e.description.is_empty() {
-                release.map_or(e.id.as_str(), |(_, r)| r.description())
-            } else {
-                &e.description
-            };
-            if !query.is_empty()
-                && ![&e.name, &e.id, &e.author, summary]
-                    .into_iter()
-                    .any(|s: &str| s.to_lowercase().contains(query))
-                && !cats
-                    .iter()
-                    .any(|c| c.label().to_lowercase().contains(query))
-                && !release.is_some_and(|(_, r)| CatalogView::matches_query(r, query))
-            {
-                continue;
-            }
-            shown += 1;
-
-            let toggle = e
-                .toggle_value(&app.extensions.state)
-                .map(|enabled| (SettingsPart::ExtensionToggle(i), enabled));
-
-            let mut description = summary.to_owned();
-            if !e.is_valid() {
-                description = e.errors.join(" · ");
-            } else if !e.platform_supported {
-                description.push_str(&format!("\n{}", t!("settings-extensions-unsupported-os")));
-            }
-
-            let theme_id = e.contributed_themes.first();
-            let icon_key = e.contributed_icons.first();
-            let theme_active = e.enabled
-                && theme_id.is_some_and(|tid| {
-                    app.configured_theme(false) == Some(tid.as_str())
-                        || app.configured_theme(true) == Some(tid.as_str())
+            .collect::<HashMap<_, _>>();
+        let mut empty = t!("catalog-no-match");
+        if browser.view == CatalogView::Installed {
+            let catalog = releases
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r.id.as_str(), (i, r)))
+                .collect::<HashMap<_, _>>();
+            for (i, e) in app.extensions.entries.iter().enumerate() {
+                let release = catalog.get(e.id.as_str());
+                let cats = app.entry_categories(e, release.map(|(_, r)| *r));
+                if browser
+                    .installed_filter
+                    .is_some_and(|cat| !cats.contains(&cat))
+                {
+                    continue;
+                }
+                if !query.is_empty()
+                    && ![&e.name, &e.id, &e.author, &e.description]
+                        .iter()
+                        .any(|s| s.to_lowercase().contains(&query))
+                    && !cats
+                        .iter()
+                        .any(|c| c.label().to_lowercase().contains(&query))
+                    && !release.is_some_and(|(_, r)| CatalogView::matches_query(r, &query))
+                {
+                    continue;
+                }
+                let update = release.filter(|(_, r)| e.can_update_to(r));
+                let mut meta = e.version.clone();
+                if let Some((_, r)) = update {
+                    meta.push_str(&format!(" → {}", r.version));
+                }
+                let theme = e.contributed_themes.first();
+                let icons = e.contributed_icons.first();
+                let theme_active = theme.is_some_and(|id| {
+                    [false, true]
+                        .iter()
+                        .any(|&dark| app.configured_theme(dark) == Some(id.as_str()))
                 });
-            let icons_active = e.enabled
-                && icon_key
-                    .is_some_and(|k| app.config.ui_file_icon_theme.as_deref() == Some(k.as_str()));
-
-            let mut badges: Vec<(&'static str, bool)> = Vec::new();
-            for &cat in cats {
-                badges.push((cat.label(), false));
-            }
-            if theme_active || icons_active {
-                badges.push((t!("plugin-active-badge"), true));
-            }
-
-            let access = t!("plugin-resources");
-            let footer = if e.author.is_empty() {
-                Some(access.to_owned())
-            } else {
-                Some(format!("{} · {access}", e.author))
-            };
-
-            let mut footer_actions = Vec::new();
-            let has_update = release.filter(|(_, r)| e.can_update_to(r)).map(|(j, _)| *j);
-
-            if let Some(j) = has_update {
-                footer_actions.push(ButtonSpec {
-                    part: Plugin(Download(j)),
-                    label: t!("plugin-update"),
-                    kind: ExtButtonKind::Primary,
-                });
-            } else if e.enabled && theme_id.is_some() && !theme_active {
-                footer_actions.push(ButtonSpec {
-                    part: Plugin(ApplyTheme(i)),
-                    label: t!("plugin-use-theme"),
-                    kind: ExtButtonKind::Normal,
-                });
-            } else if e.enabled && icon_key.is_some() && !icons_active {
-                footer_actions.push(ButtonSpec {
-                    part: Plugin(ApplyIcons(i)),
-                    label: t!("plugin-use-icons"),
-                    kind: ExtButtonKind::Normal,
-                });
-            }
-
-            let top_actions = vec![ButtonSpec {
-                part: Plugin(ItemMenu(i)),
-                label: "",
-                kind: ExtButtonKind::Ellipsis,
-            }];
-
-            self.row(
-                top,
-                Row {
+                let icons_active =
+                    icons.is_some_and(|id| app.config.ui_file_icon_theme.as_ref() == Some(id));
+                let mut badges = cats.iter().map(|c| (c.label(), false)).collect::<Vec<_>>();
+                if e.enabled && (theme_active || icons_active) {
+                    badges.push((t!("plugin-active-badge"), true));
+                }
+                let mut description = if !e.is_valid() {
+                    e.errors.join("\n")
+                } else if e.description.is_empty() {
+                    release.map_or("", |(_, r)| r.description()).to_owned()
+                } else {
+                    e.description.clone()
+                };
+                if !e.platform_supported {
+                    description
+                        .push_str(&format!("\n{}", t!("settings-extensions-unsupported-os")));
+                }
+                let mut actions = vec![];
+                if let Some((j, _)) = update {
+                    actions.push((
+                        Plugin(Download(*j)),
+                        t!("plugin-update"),
+                        ExtButtonKind::Primary,
+                    ));
+                } else if e.enabled && theme.is_some() && !theme_active {
+                    actions.push((
+                        Plugin(ApplyTheme(i)),
+                        t!("plugin-use-theme"),
+                        ExtButtonKind::Primary,
+                    ));
+                } else if e.enabled && icons.is_some() && !icons_active {
+                    actions.push((
+                        Plugin(ApplyIcons(i)),
+                        t!("plugin-use-icons"),
+                        ExtButtonKind::Primary,
+                    ));
+                }
+                actions.push((Plugin(ItemMenu(i)), "", ExtButtonKind::Ellipsis));
+                self.layout.items.push(ExtItem {
+                    target: Plugin(SelectLocal(i)),
+                    id: e.id.clone(),
                     title: if e.name.is_empty() {
                         e.id.clone()
                     } else {
                         e.name.clone()
                     },
-                    meta: format_version(&e.version),
-                    badges,
+                    meta,
                     description,
-                    footer,
-                    toggle,
-                    top_actions,
-                    footer_actions,
-                    preview_part: None,
-                    controls: vec![],
+                    badges,
+                    source: e.author.clone(),
+                    actions,
+                    toggle: e
+                        .toggle_value(&app.extensions.state)
+                        .map(|on| (SettingsPart::ExtensionToggle(i), on)),
                     error: !e.is_valid(),
-                },
-            );
-        }
-
-        if shown == 0 {
-            if app.extensions.entries.is_empty() && query.is_empty() {
-                self.row(
-                    top,
-                    Row {
-                        title: t!("settings-extensions-empty-title").into(),
-                        meta: String::new(),
+                    rect: Rect::default(),
+                    preview: false,
+                    official: false,
+                });
+            }
+            if browser.installed_filter.is_none() {
+                for (i, b) in app.extensions.backups.iter().enumerate() {
+                    if installed.contains_key(b.id.as_str())
+                        || !b.id.to_lowercase().contains(&query)
+                    {
+                        continue;
+                    }
+                    self.layout.items.push(ExtItem {
+                        id: b.id.clone(),
+                        title: b.id.clone(),
+                        target: Plugin(SelectBackup(i)),
+                        meta: t!("plugin-backup-source").into(),
+                        description: t!("plugin-removed-note").into(),
+                        actions: vec![(
+                            Plugin(Restore(i)),
+                            t!("plugin-restore"),
+                            ExtButtonKind::Normal,
+                        )],
+                        rect: Rect::default(),
                         badges: vec![],
-                        description: t!("catalog-installed-empty").into(),
-                        footer: None,
+                        source: String::new(),
                         toggle: None,
-                        top_actions: vec![],
-                        footer_actions: vec![],
-                        preview_part: None,
-                        controls: vec![
-                            ButtonSpec {
-                                part: Plugin(Browse(CatalogView::All)),
-                                label: t!("catalog-discover"),
-                                kind: ExtButtonKind::Primary,
-                            },
-                            ButtonSpec {
-                                part: Plugin(Install),
-                                label: t!("plugin-choose-install"),
-                                kind: ExtButtonKind::Normal,
-                            },
-                        ],
                         error: false,
-                    },
-                );
-                self.end_group(top);
-            } else {
-                self.caption(t!("catalog-no-match").into(), (self.width - 4.).max(0.));
-                self.y += 8.;
+                        preview: false,
+                        official: false,
+                    });
+                }
+            }
+            if query.is_empty() && app.extensions.entries.is_empty() {
+                empty = t!("catalog-installed-empty");
             }
         } else {
-            self.end_group(top);
-        }
-
-        // Removed backups in their own subtle section (only when matching & not installed).
-        let backup_items: Vec<_> = backups
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| {
-                !installed.contains_key(b.id.as_str())
-                    && (query.is_empty() || b.id.to_lowercase().contains(query))
-            })
-            .collect();
-        if !backup_items.is_empty() {
-            self.heading(t!("catalog-backups").into());
-            let btop = self.y;
-            for (i, b) in backup_items {
-                self.row(
-                    btop,
-                    Row {
-                        title: b.id.clone(),
-                        meta: String::new(),
-                        badges: vec![(t!("plugin-backup-source"), false)],
-                        description: t!("plugin-removed-note").into(),
-                        footer: None,
-                        toggle: None,
-                        top_actions: vec![ButtonSpec {
-                            part: Plugin(Restore(i)),
-                            label: t!("plugin-restore"),
-                            kind: ExtButtonKind::Normal,
-                        }],
-                        footer_actions: vec![],
-                        preview_part: None,
-                        controls: vec![],
-                        error: false,
-                    },
-                );
+            if app.catalog_loading() || self.layout.busy {
+                empty = t!("plugin-processing");
+            } else if query.is_empty() {
+                empty = if browser.view == CatalogView::Updates {
+                    t!("catalog-current")
+                } else {
+                    t!("catalog-empty")
+                };
             }
-            self.end_group(btop);
+            for (i, r) in releases.iter().enumerate() {
+                let local = installed.get(r.id.as_str());
+                let update = local.is_some_and(|e| e.can_update_to(r));
+                if !browser.matches(r, update, &query) {
+                    continue;
+                }
+                if local.is_some() && !update {
+                    empty = t!("catalog-all-installed");
+                    continue;
+                }
+                let mut actions = vec![(
+                    Plugin(Preview(i)),
+                    t!("catalog-preview"),
+                    ExtButtonKind::Normal,
+                )];
+                if r.compatible() {
+                    actions.push((
+                        Plugin(Download(i)),
+                        if update {
+                            t!("plugin-update")
+                        } else {
+                            t!("plugin-install")
+                        },
+                        ExtButtonKind::Primary,
+                    ));
+                }
+                self.layout.items.push(ExtItem {
+                    target: Plugin(SelectRelease(i)),
+                    id: r.id.clone(),
+                    title: r.name.clone(),
+                    meta: r.version.clone(),
+                    description: CatalogView::summary(r, local.map(|e| e.version.as_str())),
+                    source: r.repository.clone(),
+                    badges: CatalogView::categories(r)
+                        .map(|c| (c.label(), false))
+                        .collect(),
+                    preview: true,
+                    official: r.official,
+                    actions,
+                    rect: Rect::default(),
+                    error: false,
+                    toggle: None,
+                });
+            }
         }
-        list_start
+        if self.layout.items.is_empty() {
+            self.y += PAD;
+            if browser.view == CatalogView::Installed
+                && app.extensions.entries.is_empty()
+                && query.is_empty()
+            {
+                self.text(t!("settings-extensions-empty-title"), true);
+                self.y += 6.;
+            }
+            self.text(empty, false);
+            if browser.view == CatalogView::Installed
+                && app.extensions.entries.is_empty()
+                && query.is_empty()
+            {
+                self.y += 12.;
+                self.actions(&[
+                    (
+                        Plugin(Browse(CatalogView::All)),
+                        t!("catalog-discover"),
+                        ExtButtonKind::Primary,
+                    ),
+                    (
+                        Plugin(Install),
+                        t!("plugin-choose-install"),
+                        ExtButtonKind::Normal,
+                    ),
+                ]);
+            }
+            self.layout.content_h = self.y - start + PAD;
+            return;
+        }
+        self.split(app);
     }
 
-    fn store_view(
-        &mut self,
-        app: &App,
-        installed: &HashMap<&str, &ExtensionEntry>,
-        query: &str,
-        show_categories: bool,
-    ) -> f32 {
-        use CatalogView::*;
-        use PluginAction::*;
-        use SettingsPart::Plugin;
-
+    fn split(&mut self, app: &App) {
         let browser = app.extension_browser();
-        let catalog_releases = app.catalog_releases();
-        if show_categories {
-            let choices: Vec<(CatalogView, bool)> = CatalogView::GROUPS
-                .into_iter()
-                .filter(|&view| {
-                    view == browser.view
-                        || view == All
-                        || catalog_releases.iter().any(|r| view.includes(r))
-                })
-                .map(|view| (view, view == browser.view))
-                .collect();
-            self.category_chips(choices, Browse);
-        }
-
-        let list_start = self.begin_scroll(app.settings.scroll);
-        let top = self.y;
-        let mut already_installed = false;
-        for (i, r) in catalog_releases.iter().enumerate() {
-            let local = installed.get(r.id.as_str());
-            let update = local.is_some_and(|e| e.can_update_to(r));
-            if !browser.matches(r, update, query) {
-                continue;
-            }
-            if local.is_some() && browser.view != Updates {
-                already_installed = true;
-                continue;
-            }
-            let badges: Vec<(&'static str, bool)> = CatalogView::categories(r)
-                .map(|c| (c.label(), false))
-                .collect();
-            let mut footer = if r.official {
-                t!("catalog-official").to_owned()
-            } else {
-                let owner = r.repository.split('/').next().unwrap_or_default();
-                if owner.is_empty() {
-                    t!("catalog-community").to_owned()
-                } else {
-                    format!("{} · {owner}", t!("catalog-community"))
+        let body = self.layout.scroll_body;
+        let stacked = body.w < 480.;
+        let list = if stacked {
+            Rect::new(body.x, body.y, body.w, (body.h * 0.43).min(210.))
+        } else {
+            Rect::new(body.x, body.y, (body.w * 0.36).clamp(200., 300.), body.h)
+        };
+        let detail = if stacked {
+            Rect::new(body.x, list.bottom(), body.w, body.h - list.h)
+        } else {
+            Rect::new(list.right(), body.y, body.w - list.w, body.h)
+        };
+        self.layout.scroll_body = list;
+        self.layout.detail = Some(detail);
+        let selected = self
+            .layout
+            .items
+            .iter()
+            .position(|r| Some(&r.id) == browser.selected.as_ref())
+            .unwrap_or(0);
+        self.layout.selected = selected;
+        let mut y = list.y + 10. - crate::layout::drawn_scroll(app.settings.scroll);
+        for item in &mut self.layout.items {
+            let h = if item.preview { 64. } else { 56. };
+            let rect = Rect::new(list.x + 16., y, list.w - 26., h);
+            item.rect = rect;
+            if !self.layout.busy {
+                if let Some((part, _)) = item.toggle {
+                    self.layout.parts.push((item.switch_rect(), part));
                 }
+                self.layout.parts.push((rect, item.target));
+            }
+            y += h + 4.;
+        }
+        self.layout.content_h = y - list.y + 6. + crate::layout::drawn_scroll(app.settings.scroll);
+        let row = &self.layout.items[selected];
+        let mut meta = vec![row.meta.as_str()];
+        meta.extend(row.badges.iter().map(|(s, _)| *s));
+        if row.preview {
+            meta.push(if row.official {
+                t!("catalog-official")
+            } else {
+                t!("catalog-community")
+            });
+        }
+        let meta = meta
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        let info = [
+            row.description.as_str(),
+            row.source.as_str(),
+            row.id.as_str(),
+            t!("plugin-resources"),
+        ];
+        let info = info
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let actions = row.actions.clone();
+        let title = row.title.clone();
+        let releases = app.catalog_releases();
+        let release = match row.target {
+            Plugin(SelectRelease(i)) => Some(i),
+            Plugin(SelectLocal(i)) if app.extensions.entries[i].managed => {
+                releases.iter().position(|r| r.id == row.id)
+            }
+            _ => None,
+        };
+        let readme = release.and_then(|i| browser.readme(&releases[i].repository));
+        self.x = detail.x + 18.;
+        self.width = detail.w - 36.;
+        self.y = detail.y + 16.;
+        self.text(&title, true);
+        self.text(&meta, false);
+        self.y += 8.;
+        self.layout.detail_start = self.layout.parts.len();
+        let mut space = self.width;
+        if let Some(index) = release {
+            let mut tabs = ExtFilters {
+                track: Rect::new(self.x, self.y, 4., ACTION_H),
+                labels: vec![],
+                active: Some(usize::from(readme.is_some())),
+                segments: vec![],
             };
-            if let Some(local_entry) = local {
-                footer.push_str(&format!(
-                    " · {}",
-                    t!("catalog-active", version = local_entry.version.as_str())
+            for (part, label) in [
+                (Details, t!("catalog-details")),
+                (Readme(index), t!("catalog-readme")),
+            ] {
+                let w = self.button_width(label).min((self.width - 4.) / 2.);
+                let r = Rect::new(tabs.track.right() - 2., self.y + 2., w, ACTION_H - 4.);
+                tabs.track.w += w;
+                tabs.segments.push(r);
+                tabs.labels.push(label.to_owned());
+                if !self.layout.busy {
+                    self.layout.parts.push((r, Plugin(part)));
+                }
+            }
+            space -= tabs.track.w + 10.;
+            self.layout.detail_tabs = Some(tabs);
+        }
+        let total = actions
+            .iter()
+            .map(|(_, label, kind)| {
+                if *kind == ExtButtonKind::Ellipsis {
+                    ACTION_H
+                } else {
+                    self.button_width(label)
+                }
+            })
+            .sum::<f32>()
+            + GAP * actions.len().saturating_sub(1) as f32;
+        if total > space && release.is_some() {
+            self.y += ACTION_H + GAP;
+        }
+        let left = self.x;
+        self.x += (self.width - total).max(0.);
+        self.actions(&actions);
+        self.x = left;
+
+        self.y += 12.;
+        self.layout.rule = Some(Rect::new(self.x, self.y, self.width, 1.));
+        self.y += 12.;
+        if let Some(content) = readme {
+            let size = app.fonts.ui;
+            let doc = browser.readme_layout(content, self.width, size, app.font_rev, |s| {
+                (self.measure)(FontKind::Ui, size, s)
+            });
+            let max = (self.y + doc.height - detail.bottom() + 10.).max(0.);
+            let top = detail.y - self.y + app.settings.extension_detail_scroll.min(max);
+            let h = super::SETTINGS_DESC_LINE + 2.;
+            let start = doc.lines.partition_point(|(y, _)| y + h < top);
+            for (y, line) in doc.lines[start..]
+                .iter()
+                .take_while(|(y, _)| *y <= top + detail.h + 1.)
+            {
+                self.layout.lines.push((
+                    Rect::new(self.x, self.y + y, self.width, h),
+                    line.clone(),
+                    true,
                 ));
             }
-            let description = CatalogView::summary(r, None);
-
-            let top_actions = r
-                .compatible()
-                .then(|| ButtonSpec {
-                    part: Plugin(Download(i)),
-                    label: if update {
-                        t!("plugin-update")
-                    } else {
-                        t!("plugin-install")
-                    },
-                    kind: ExtButtonKind::Primary,
-                })
-                .into_iter()
-                .collect();
-
-            self.row(
-                top,
-                Row {
-                    title: r.name.clone(),
-                    meta: format_version(&r.version),
-                    badges,
-                    description,
-                    footer: Some(footer),
-                    toggle: None,
-                    top_actions,
-                    footer_actions: vec![],
-                    preview_part: Some(Plugin(Preview(i))),
-                    controls: vec![],
-                    error: false,
-                },
-            );
-        }
-
-        if self.y == top {
-            let message = if self.layout.busy || app.catalog_loading() {
-                t!("plugin-processing")
-            } else if already_installed {
-                t!("catalog-all-installed")
-            } else if !query.is_empty() {
-                t!("catalog-no-match")
-            } else if browser.view == Updates {
-                t!("catalog-current")
-            } else {
-                t!("catalog-empty")
-            };
-            self.caption(message.into(), (self.width - 4.).max(0.));
-            self.y += 6.;
+            self.y += doc.height;
         } else {
-            self.end_group(top);
+            for (i, line) in info.iter().enumerate() {
+                self.text(line, i == 0);
+                self.y += 8.;
+            }
         }
+        self.layout.detail_max = (self.y - detail.bottom() + 10.).max(0.);
+        let offset = crate::layout::drawn_scroll(
+            app.settings
+                .extension_detail_scroll
+                .min(self.layout.detail_max),
+        );
+        for (rect, _, _) in &mut self.layout.lines {
+            rect.y -= offset;
+        }
+        for button in &mut self.layout.buttons[self.layout.toolbar_buttons..] {
+            button.rect.y -= offset;
+        }
+        if let Some(tabs) = &mut self.layout.detail_tabs {
+            tabs.track.y -= offset;
+            for r in &mut tabs.segments {
+                r.y -= offset;
+            }
+        }
+        if let Some(rule) = &mut self.layout.rule {
+            rule.y -= offset;
+        }
+        for (r, _) in &mut self.layout.parts[self.layout.detail_start..] {
+            r.y -= offset;
+        }
+    }
 
-        let source_note = format!("{} · {}", t!("catalog-store"), t!("catalog-source"));
-        let source_lines = self.wrap(&source_note, (self.width - 4.).max(0.));
-        for line in source_lines {
-            self.caption(line, (self.width - 4.).max(0.));
+    fn actions(&mut self, actions: &[(SettingsPart, &'static str, ExtButtonKind)]) {
+        let mut x = self.x;
+        for &(part, label, kind) in actions {
+            let w = if kind == ExtButtonKind::Ellipsis {
+                ACTION_H
+            } else {
+                self.button_width(label).min(self.width)
+            };
+            if x > self.x && x + w > self.x + self.width {
+                x = self.x;
+                self.y += ACTION_H + GAP;
+            }
+            self.button(part, label, kind, Rect::new(x, self.y, w, ACTION_H));
+            x += w + GAP;
         }
-        list_start
+        self.y += ACTION_H;
     }
 }

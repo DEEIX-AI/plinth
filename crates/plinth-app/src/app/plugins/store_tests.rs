@@ -55,7 +55,9 @@ pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
         .expect("available plugin action")
         .0;
     assert!(
-        view.body.contains(r.x + r.w / 2., r.y + r.h / 2.),
+        app.settings_layout()
+            .card
+            .contains(r.x + r.w / 2., r.y + r.h / 2.),
         "{action:?} {r:?} {:?}",
         view.body
     );
@@ -65,7 +67,7 @@ pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
 #[test]
 fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
     use crate::app::CatalogView::{self, All, Templates};
-    use crate::layout::PluginAction::{Browse, FilterInstalled};
+    use crate::layout::PluginAction::{Browse, Categories, FilterInstalled};
     let (mut app, root) = manager("catalog-templates");
     let raw = serde_json::json!({
         "schema":1,"extensions":[{
@@ -79,7 +81,12 @@ fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
         &serde_json::to_vec(&raw).unwrap(),
     ));
     manage_click(&mut app, Browse(All));
-    manage_click(&mut app, Browse(Templates));
+    manage_click(&mut app, Categories);
+    assert!(app.popup().is_some());
+    app.run_menu_command(crate::app::MenuCommand::Desktop(
+        crate::app::input::context_menu::DesktopMenuCommand::ExtensionItemAction(Browse(Templates)),
+    ));
+    assert_eq!(app.extension_browser().view, Templates);
     let release = app.catalog_releases()[0].clone();
     assert!(CatalogView::metadata(&release).contains(Templates.label()));
     app.settings.extension_query.set_text(Templates.label());
@@ -93,7 +100,7 @@ fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
     app.sync_extensions();
     assert!(!app.extensions.entries[0].enabled);
     app.manage_plugin(Browse(CatalogView::Installed));
-    manage_click(&mut app, FilterInstalled(Templates));
+    app.manage_plugin(FilterInstalled(Templates));
     let cards = app.extensions_layout(app.settings_layout().body).items;
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].badges, [(Templates.label(), false)]);
@@ -329,6 +336,43 @@ fn published_catalog_updates_and_removes_only_after_confirmation() {
     approve(&mut app);
     assert!(!root.join(id).exists());
     assert!(app.extensions.entries.is_empty());
+}
+
+#[test]
+fn browser_navigation_never_changes_hidden_preferences() {
+    use crate::app::{Focus, input::keyboard::KeyPress};
+    use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
+    let (mut app, _) = manager("catalog-navigation");
+    let mut press = |key, code| {
+        app.on_key_press(
+            &KeyPress {
+                logical_key: Key::Named(key),
+                physical_key: PhysicalKey::Code(code),
+                state: winit::event::ElementState::Pressed,
+                location: KeyLocation::Standard,
+                text: None,
+                repeat: false,
+            },
+            "",
+            None,
+        );
+        assert!(app.extensions_enabled());
+        assert_eq!(
+            app.extension_browser().view,
+            crate::app::CatalogView::Installed
+        );
+        app.focus
+    };
+    assert_eq!(
+        press(NamedKey::ArrowLeft, KeyCode::ArrowLeft),
+        Focus::Settings
+    );
+    assert_eq!(press(NamedKey::Tab, KeyCode::Tab), Focus::ExtensionSearch);
+    assert_eq!(
+        press(NamedKey::ArrowLeft, KeyCode::ArrowLeft),
+        Focus::ExtensionSearch
+    );
+    assert_eq!(press(NamedKey::Tab, KeyCode::Tab), Focus::Settings);
 }
 
 #[test]

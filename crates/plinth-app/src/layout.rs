@@ -583,6 +583,8 @@ pub enum Scrollbar {
     BaseHorizontal,
     /// 设置页（含快捷键列表）的竖直滚动条。
     Settings,
+    /// 扩展详情的独立滚动条。
+    ExtensionDetail,
 }
 
 /// 返回缩略图最上方显示的行：`total` 行超出 `shown` 行时，随滚动位置 `scroll`（最大为 `max`）

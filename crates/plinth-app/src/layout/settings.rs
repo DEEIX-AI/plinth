@@ -63,3 +63,10 @@ pub use meta::*;
 )]
 pub use pages::{Modules, Section, SettingsPage, search_sections};
 pub use sync::{SyncFolderItem, SyncFolderList, SyncFoldersLayout};
+
+/// 桌面端大标题（20px–22px）使用的 `SemiBold` 600 字重，避免合成粗体过重发闷。
+pub(crate) const PAGE_TITLE: plinth_render::Faux = plinth_render::Faux {
+    bold: false,
+    italic: false,
+    weight: Some(600),
+};

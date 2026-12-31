@@ -512,11 +512,6 @@ pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     ui(frame, UiIcon::Pencil, center, 14.0, color, clip);
 }
 
-/// 绘制「删除」垃圾桶图标。
-pub fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    ui(frame, UiIcon::Trash2, center, 14.0, color, clip);
-}
-
 /// 绘制「主菜单」图标。
 pub fn menu(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     ui(frame, UiIcon::Menu, center, 15.0, color, clip);

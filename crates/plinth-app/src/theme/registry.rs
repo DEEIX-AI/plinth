@@ -59,6 +59,7 @@ impl ThemeRegistry {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn is_user_theme_index(&self, index: usize) -> bool {
         self.custom
             .get(index)
