@@ -32,6 +32,7 @@ plinth-pty.workspace = true
 plinth-i18n.workspace = true
 plinth-version.workspace = true
 hashlink.workspace = true
+smallvec = "1"
 winit.workspace = true
 ropey.workspace = true
 memchr.workspace = true

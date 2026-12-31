@@ -2360,6 +2360,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "smallvec",
  "spellbook",
  "tempfile",
  "unicode-segmentation",

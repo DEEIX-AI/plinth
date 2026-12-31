@@ -15,12 +15,17 @@ pub(super) mod tap;
 pub(super) mod touch;
 
 /// 按下后需在松开且指针仍在原控件内时才提交的离散按钮目标。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum ArmedPress {
     AlertButton(usize),
     DialogButton(crate::layout::DialogPart),
     Notebook(workspace::notebook::SidebarTarget),
     SidebarTool(crate::app::hits::PanelHit),
+    SidebarTab {
+        tool: workspace::right_sidebar::tools::Tool,
+        origin: (f32, f32),
+        dragging: bool,
+    },
     NoticeButton,
     ConflictAction(ConflictAction),
     DeletedAction(DeletedAction),

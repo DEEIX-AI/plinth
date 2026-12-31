@@ -337,10 +337,17 @@ impl App {
                         } else {
                             self.dismiss_tooltip();
                             use crate::app::hits::PanelHit;
-                            if matches!(
+                            if let PanelHit::Tool(tool) = hit {
+                                self.pointer.armed_press =
+                                    Some(crate::app::input::ArmedPress::SidebarTab {
+                                        tool,
+                                        origin: (x, y),
+                                        dragging: false,
+                                    });
+                                self.request_redraw();
+                            } else if matches!(
                                 hit,
-                                PanelHit::Tool(_)
-                                    | PanelHit::LinksFilter(_)
+                                PanelHit::LinksFilter(_)
                                     | PanelHit::Back
                                     | PanelHit::Tree
                                     | PanelHit::Sort

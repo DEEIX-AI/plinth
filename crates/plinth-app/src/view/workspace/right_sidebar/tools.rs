@@ -54,7 +54,7 @@ fn icon(tool: Tool) -> UiIcon {
         Tool::Tags => UiIcon::Tags,
         Tool::Properties => UiIcon::TableProperties,
         Tool::History => UiIcon::History,
-        Tool::Plugins => UiIcon::Puzzle,
+        Tool::Plugin(_) => UiIcon::Puzzle,
     }
 }
 
@@ -103,8 +103,26 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
             (PanelHit::Tool(tool), icon(tool), tool == current)
         };
         let hovered = app.shell_hovered(r, clip);
-        let pressed = hovered
-            && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
+        let mut pressed = false;
+        if let Some(crate::app::input::ArmedPress::SidebarTab { tool, dragging, .. }) =
+            app.pointer.armed_press
+        {
+            pressed = hit == PanelHit::Tool(tool) && (dragging || hovered);
+            if dragging
+                && !pressed
+                && hovered
+                && let PanelHit::Tool(to) = hit
+                && let Some((from, to)) = app.sidebar_drop_indices(tool, to)
+            {
+                let x = if from < to { r.right() } else { r.x - 2. };
+                frame.rect_clipped(
+                    Rect::new(x, r.y + 2., 2., r.h - 4.),
+                    app.palette.text,
+                    1.,
+                    clip,
+                );
+            }
+        }
         let color = if active {
             frame.rect_clipped(r, edge, RADIUS_ROW, clip);
             frame.rect_clipped(r.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
@@ -116,9 +134,29 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
         } else {
             ColorPair::on(track_bg, Color::hex(0).alpha(0.), app.palette.chrome_icon()).foreground
         };
-        icons::with_emphasized(active, || {
-            icons::ui(frame, glyph, center(r), 15., color, clip);
-        });
+        if let PanelHit::Tool(Tool::Plugin(index)) = hit
+            && app.plugin_panels().len() > 1
+        {
+            let title = &app.plugin_panels()[index].title;
+            let initial = unicode_segmentation::UnicodeSegmentation::graphemes(title.trim(), true)
+                .next()
+                .unwrap_or("·");
+            let size = app.fonts.ui_small;
+            let w = frame.measure(FontKind::Ui, size, initial);
+            label(
+                frame,
+                app,
+                size,
+                (r.x + (r.w - w) * 0.5, r),
+                initial,
+                color,
+                r.intersect(clip),
+            );
+        } else {
+            icons::with_emphasized(active, || {
+                icons::ui(frame, glyph, center(r), 15., color, clip);
+            });
+        }
         hits.rows.push(r.intersect(clip), hit);
     }
     if inline {

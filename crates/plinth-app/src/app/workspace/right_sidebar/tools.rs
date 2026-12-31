@@ -20,17 +20,16 @@ pub(crate) enum Tool {
     Tags,
     Properties,
     History,
-    Plugins,
+    Plugin(usize),
 }
 
 impl Tool {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const BUILTIN: [Self; 5] = [
         Self::Outline,
         Self::Links,
         Self::Tags,
         Self::Properties,
         Self::History,
-        Self::Plugins,
     ];
 
     pub(crate) fn title(self) -> &'static str {
@@ -41,7 +40,7 @@ impl Tool {
             Self::Tags => t!("sidebar-tools-tags"),
             Self::Properties => t!("sidebar-tools-properties"),
             Self::History => t!("sidebar-tools-history"),
-            Self::Plugins => t!("sidebar-tools-plugins"),
+            Self::Plugin(_) => t!("sidebar-tools-plugins"),
         }
     }
 }
@@ -183,6 +182,15 @@ impl Tools {
 }
 
 impl App {
+    pub(crate) fn sidebar_tool_title(&self, tool: Tool) -> &str {
+        if let Tool::Plugin(i) = tool
+            && let Some(panel) = self.plugin_panels().get(i)
+        {
+            return &panel.title;
+        }
+        tool.title()
+    }
+
     pub(in crate::app) fn activate_sidebar_tool(&mut self, tool: Tool) {
         if !(self.right_sidebar_open() || self.panels.right_sidebar.peek)
             || self.settings.open
@@ -192,8 +200,8 @@ impl App {
             return;
         }
         let panel = match tool {
-            Tool::Plugins => {
-                let Some(p) = self.plugin_panels().first() else {
+            Tool::Plugin(index) => {
+                let Some(p) = self.plugin_panels().get(index) else {
                     return;
                 };
                 RightPanel::from(p)
@@ -209,7 +217,15 @@ impl App {
 
     pub(crate) fn sidebar_tool(&self) -> Tool {
         match self.active_right_panel() {
-            Some(RightPanel::Plugin { .. }) => Tool::Plugins,
+            Some(RightPanel::Plugin {
+                plugin_id,
+                panel_id,
+            }) => self
+                .plugin_panels()
+                .iter()
+                .position(|p| &p.plugin_id == plugin_id && &p.id == panel_id)
+                .map(Tool::Plugin)
+                .unwrap_or_else(|| self.configured_tools()[0]),
             Some(RightPanel::Tool(t)) => *t,
             Some(RightPanel::Outline) => Tool::Outline,
             None => self.configured_tools()[0],
@@ -281,11 +297,11 @@ impl App {
         if self.active_right_panel().is_none() {
             self.panels.right_sidebar.active = match tool {
                 Tool::Outline => Some(RightPanel::Outline),
-                Tool::Plugins => self.plugin_panels().first().map(RightPanel::from),
+                Tool::Plugin(index) => self.plugin_panels().get(index).map(RightPanel::from),
                 _ => Some(RightPanel::Tool(tool)),
             };
         }
-        if tool == Tool::Plugins {
+        if matches!(tool, Tool::Plugin(_)) {
             return;
         }
         if tool == Tool::Outline {
@@ -504,7 +520,7 @@ impl App {
                     message = plinth_i18n::t!("workspace-local-history-no-file").to_string();
                 }
             }
-            Tool::Plugins => return,
+            Tool::Plugin(_) => return,
         }
         if uses_index && !source.parsed && self.sidebar_index().is_none() {
             message = if source.root.is_none() {

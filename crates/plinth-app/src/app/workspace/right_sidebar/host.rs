@@ -56,6 +56,21 @@ impl App {
 
     /// 清除旧插件命中和待执行动作。内置面板保留选择和返回焦点。
     pub(in crate::app) fn sync_plugin_panel(&mut self) {
+        // Toolbar hits and menus refer to the current registry by index.
+        use crate::app::input::{ArmedPress, context_menu::MenuTarget};
+        if matches!(
+            self.pointer.armed_press,
+            Some(ArmedPress::SidebarTab { .. } | ArmedPress::SidebarTool(_))
+        ) {
+            self.pointer.armed_press = None;
+        }
+        if matches!(
+            self.overlays.context_menu.as_ref().map(|menu| &menu.target),
+            Some(MenuTarget::SidebarToolOptions(_) | MenuTarget::SidebarTools)
+        ) {
+            self.overlays.context_menu = None;
+            self.overlays.menu_button = None;
+        }
         self.hits.panel.clear();
         self.panels.right_sidebar.plugin = Default::default();
         if matches!(
@@ -112,7 +127,10 @@ impl App {
     }
 
     pub(in crate::app) fn right_panel_key(&mut self, key: &Key, repeat: bool) -> bool {
-        if !self.plugin_panel_interactive() && self.sidebar_tool_key(key, repeat) {
+        if (!self.plugin_panel_interactive()
+            || matches!(key, Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)))
+            && self.sidebar_tool_key(key, repeat)
+        {
             return true;
         }
         if self.plugin_panel_interactive() && self.plugin_panel_key(key, repeat) {

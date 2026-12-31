@@ -139,6 +139,7 @@ impl ExtensionRegistry {
                     })
                     .collect();
                 self.panels.push(PluginPanel {
+                    tool_id: format!("plugin:{}/{}", manifest.id, panel.id),
                     plugin_id: manifest.id.clone(),
                     plugin_name: manifest.name.clone(),
                     id: panel.id,

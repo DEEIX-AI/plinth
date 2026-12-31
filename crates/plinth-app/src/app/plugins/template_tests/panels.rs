@@ -420,6 +420,7 @@ fn right_sidebar_scroll_does_not_choose_hidden_panel() {
     for i in 1..40 {
         let mut other = panel.clone();
         other.plugin_id = format!("example.panel-{i}");
+        other.tool_id = format!("plugin:{}/{}", other.plugin_id, other.id);
         app.extensions.panels.push(other);
     }
     app.toggle_right_sidebar();
@@ -439,6 +440,59 @@ fn right_sidebar_scroll_does_not_choose_hidden_panel() {
         app.active_plugin_panel().unwrap().plugin_id,
         "example.panel-1"
     );
+}
+
+#[test]
+fn right_sidebar_independent_plugin_slots_survive_reload_and_disable() {
+    use crate::app::workspace::right_sidebar::{order::Edit, tools::Tool};
+    use winit::event::MouseButton;
+    if !super::super::language_tests::isolated() {
+        return;
+    }
+    let (mut app, root) = window("panel-order");
+    install(&mut app, &root, template_source().path());
+    install(&mut app, &root, second_package().path());
+    app.config.ui_right_sidebar_tools = vec!["plugins".into(), "outline".into()];
+    app.toggle_right_sidebar();
+    settle(&mut app);
+    let (a, b) = (Tool::Plugin(0), Tool::Plugin(1));
+    assert_eq!(&*app.sidebar_tools(), &[a, b, Tool::Outline]);
+    assert_eq!(app.sidebar_tool_title(b), "列表面板");
+    press(&mut app, PanelHit::Tool(b));
+    assert_eq!(app.active_plugin_panel().unwrap().plugin_id, "example.rows");
+    assert!(app.right_panel_key(&Key::Named(NamedKey::ArrowLeft), false));
+    assert_eq!(app.sidebar_tool(), a);
+    app.edit_sidebar_tools(b, Edit::Left);
+    app.edit_sidebar_tools(a, Edit::Toggle(a));
+    assert_eq!(app.sidebar_tool(), b);
+    assert_eq!(
+        app.config.ui_right_sidebar_tools,
+        ["plugin:example.rows/tools", "outline"]
+    );
+    settle(&mut app);
+    let (x, y) = at(&app, PanelHit::Tool(b));
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.edit_extension_state(|s| s.set_enabled("example.rows", false)));
+    app.sync_extensions();
+    settle(&mut app);
+    app.on_mouse_up(MouseButton::Left);
+    assert_eq!(&*app.sidebar_tools(), &[Tool::Outline]);
+    app.edit_sidebar_tools(Tool::Outline, Edit::Toggle(Tool::Tags));
+    assert!(app.edit_extension_state(|s| s.set_enabled("example.rows", true)));
+    app.sync_extensions();
+    settle(&mut app);
+    assert_eq!(&*app.sidebar_tools(), &[b, Tool::Outline, Tool::Tags]);
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
+    app.open_plugin_panel("example.actions", "tools");
+    assert_eq!(app.sidebar_tool(), a);
+    assert!(!app.configured_tools().contains(&a));
+    assert!(app.sidebar_tools().contains(&a));
+    app.edit_sidebar_tools(a, Edit::Reset);
+    settle(&mut app);
+    assert!(app.configured_tools().contains(&a));
+    assert!(app.configured_tools().contains(&b));
+    shoot(&mut app, "sidebar-plugins");
 }
 
 #[test]

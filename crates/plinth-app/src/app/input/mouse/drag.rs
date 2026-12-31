@@ -163,6 +163,16 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
+        if let Some(crate::app::input::ArmedPress::SidebarTab {
+            origin, dragging, ..
+        }) = &mut self.pointer.armed_press
+            && (*dragging || drag_session::exceeded_drag_threshold(*origin, (x, y)))
+        {
+            *dragging = true;
+            self.dismiss_tooltip();
+            self.request_redraw();
+            return;
+        }
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
 

@@ -490,7 +490,7 @@ fn right_sidebar_tools_follow_the_document_without_extensions() {
         app.hits
             .panel
             .rows
-            .rect_of(&PanelHit::Tool(Tool::Plugins))
+            .rect_of(&PanelHit::Tool(Tool::Plugin(0)))
             .is_none()
     );
     for tool in [Tool::Links, Tool::Tags, Tool::Properties, Tool::Outline] {
@@ -829,6 +829,60 @@ fn right_sidebar_tools_narrow_sheet_keeps_default_tabs() {
         }
         plinth_i18n::set_locale(previous);
     }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn right_sidebar_drag_reorders_without_activating_the_drop_target() {
+    use crate::app::{hits::PanelHit, workspace::right_sidebar::tools::Tool};
+    let (mut app, root) = wide_notebook_app("sidebar-drag");
+    app.store.config_path = Some(root.parent().unwrap().join("tools.json"));
+    app.panels.right_sidebar.visible = true;
+    settle_sidebars(&mut app);
+    let from = rect_center(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Tool(Tool::Tags))
+            .unwrap(),
+    );
+    let to = rect_center(
+        app.hits
+            .panel
+            .rows
+            .rect_of(&PanelHit::Tool(Tool::Outline))
+            .unwrap(),
+    );
+    let drag = |app: &mut App, (x, y)| {
+        app.on_mouse_move(from.0, from.1);
+        app.on_mouse_down(MouseButton::Left);
+        app.on_mouse_move(x, y);
+        if (x, y) == to {
+            shoot(app, "sidebar-drag");
+        }
+        app.on_mouse_up(MouseButton::Left);
+        settle_sidebars(app);
+    };
+    drag(&mut app, (50., 300.));
+    assert!(app.config.ui_right_sidebar_tools.is_empty());
+    drag(&mut app, to);
+    assert_eq!(
+        &app.sidebar_tools()[..3],
+        &[Tool::Tags, Tool::Outline, Tool::Links]
+    );
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
+
+    // When the system pointer is elsewhere, macOS still sends the event coordinates.
+    app.window_cursor_moved(to.0, to.1, false);
+    app.on_mouse_down(MouseButton::Left);
+    app.window_cursor_moved(from.0, from.1, false);
+    app.on_mouse_up(MouseButton::Left);
+    settle_sidebars(&mut app);
+    assert_eq!(
+        &app.sidebar_tools()[..3],
+        &[Tool::Outline, Tool::Links, Tool::Tags]
+    );
+    assert_eq!(app.sidebar_tool(), Tool::Outline);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
