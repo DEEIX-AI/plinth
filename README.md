@@ -5,7 +5,8 @@
     <img src="./.github/assets/brand/plinth.svg" alt="Plinth" width="240" />
   </picture>
 
-  <p><b>A native, local-first Markdown editor built in Rust.</b></p>
+  <p><b>A native Rust Markdown editor — live WYSIWYG formatting, zero WebView, 120Hz speed.</b></p>
+  <p><i>Edit directly on the typeset page without syntax jumping. Open 5,000 LaTeX formulas in 51 MB of memory, search 10,000 notes in 16.3 ms, and keep plain <code>.md</code> files in any folder.</i></p>
 
   <p>
     English ·
@@ -16,6 +17,7 @@
   </p>
 
   <p>
+    <a href="https://plinthwrite.com">Try Live in Browser</a> ·
     <a href="https://plinthwrite.com">Website</a> ·
     <a href="https://docs.plinthwrite.com/docs">Docs</a> ·
     <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Download</a> ·
@@ -38,13 +40,51 @@
   </picture>
 </p>
 
-## Features
+## Highlights
 
-- **Native**: Built in Rust with its own text layout and rendering engine — no Electron, no WebView.
-- **Local-first**: Your notes stay as ordinary `.md` files in any folder you choose, ready for Git, other editors, or AI tools.
-- **Seamless editing**: Write directly on the typeset page, or switch between live, source, and split views with a shared undo history.
-- **Batteries included**: Offline LaTeX math, Mermaid diagrams, tables, YAML properties, outline, pinyin-aware workspace search, and multi-format export (PDF, HTML, PNG, Markdown, DOCX, EPUB, LaTeX, RTF).
-- **Reference beside notes**: Preview images, SVG, PDF, CSV, XLSX, DOCX, and interactive JSON graphs alongside your drafts.
+- **True Live WYSIWYG, Zero Jump**: Edit directly on the typeset page, or switch between live, source (`⌘ /`), and split views with a shared undo history.
+- **Native Rust Engine, Zero WebView**: Custom CPU text layout and rasterizer (`plinth-cpui`) — `8.86 MiB` macOS DMG (`28.8 MiB` installed app, **18× smaller** than Obsidian), `198 ms` zero-config cold start (`238 ms` 5-run harness median), and sub-millisecond P95 editing/scrolling at 120Hz (`0` dropped frames on Chinese IME).
+- **Heavy Math & Diagrams Offline**: 5,000 LaTeX equations in `51 MB` physical memory (**63× less RAM** than Typora, `0.66 ms` P50 typing), native Mermaid diagrams, tables, YAML properties, and syntax-highlighted code blocks — all offline.
+- **Instant Across 10,000 Notes**: Full-text and filename search with Chinese Pinyin support returns first results in `16.3 ms` (`46 MB` memory, **16× less RAM** than Obsidian), with WikiLinks, backlinks, tags, and workspace properties.
+- **8-Format Publishing & Reference Previews**: Built-in export to PDF, HTML (with clickable TOC), DOCX, EPUB, PNG, LaTeX, RTF, and Markdown with zero Pandoc/Chrome dependency; preview images, SVG, PDF, CSV, XLSX, DOCX, and interactive JSON graphs beside your notes.
+- **Plain `.md` Folders, Zero Lock-In**: Open any folder directly without creating hidden `.plinth/` config directories; built-in local version history and conflict comparison; works alongside Git, AI tools, or other editors.
+
+## Measured Performance
+
+Measured on `Apple M1 Pro · 16 GB RAM · macOS 26.6` (Plinth `0.1.4`, commit `efd981a76`).
+
+### Cross-Editor Comparison
+
+| Scenario | **Plinth 0.1.4** | Typora 1.10.9 | Obsidian 1.15.0 | MarkText 0.24.0 |
+| :--- | :---: | :---: | :---: | :---: |
+| **App bundle size** | **`28.8 MiB`** (`8.86 MiB` DMG) | `41.3 MiB` | `525.3 MiB` | `428.9 MiB` |
+| **Engine** | Rust + CPUI (Zero WebView) | macOS WKWebView | Electron + CM6 (Vanilla) | Electron + Muya DOM |
+| **2,000 LaTeX formulas** | **`46 MB`** (`146 MB` RSS) | `1,429 MB` (`2,272 MB` RSS, `13.2 s`) | `351 MB` (`704 MB` RSS)¹ | `3,409 MB` (`3,822 MB` RSS, `16.1 s`) |
+| **5,000 LaTeX formulas** | **`51 MB`** (`151 MB` RSS) | `3,244 MB` (`4,462 MB` RSS, `23.0 s`) | `368 MB` (`729 MB` RSS)¹ | `> 6,456 MB` (RSS abort) |
+| **Rich mix** (30 diagrams, 500×8 table, 50 images, 50 code blocks) | **`49 MB`** (`151 MB` RSS) | `322 MB` (`545 MB` RSS) | `344 MB` (`693 MB` RSS) | `756 MB` (`1,070 MB` RSS) |
+| **10,000 notes vault** | **`46 MB`** (`148 MB` RSS) | `230 MB` (`392 MB` RSS) | `754 MB` (`1,128 MB` RSS, `21.5 s`) | Timeout (`> 40 s`) |
+| **32 MiB Markdown** | **`50 MB`** (`152 MB` RSS)² | `647 MB` (`939 MB` RSS, `10.4 s`) | Timeout (`> 30 s`) | Timeout (`> 30 s`) |
+
+> Memory values report **macOS physical footprint** with full process-tree **Peak RSS** in parentheses (main process plus all render, WebKit, and GPU helper processes). macOS Typora uses native WKWebView (`enable_inline_math=1`, `restoreWhenLaunch=0`); Windows and Linux versions of Typora use Electron.  
+> ¹ Obsidian ran vanilla (0 community plugins, `livePreview: true`) and renders LaTeX formulas only inside the visible viewport.  
+> ² Plinth enters large-file mode above 32 MiB. At `10 MiB` in full live preview, Plinth uses `116 MB` footprint (`253 MB` Peak RSS).
+
+### Plinth 120Hz Interactive Frame Latency (`PLINTH_BENCH`)
+
+Cold start to first frame: **`198 ms`** (zero-config HOME; **`238.4 ms`** 5-run harness median) / **`241.7 ms`** (10K Chinese article) · 10,000-note full-text search first results: **`16.3 ms`** · 120Hz frame budget: **`8.33 ms`**.
+*Extreme stress (release offscreen): `100 MiB` Markdown (`152,837` blocks) opens its first frame in **`10.4 ms`**, scrolls at **`2.36 ms` P50 / `5.28 ms` P95**, and uses **`295 MB` RSS**.*
+
+| Action | P50 | P95 | Max | Notes |
+| :--- | :---: | :---: | :---: | :--- |
+| 10K Chinese article · typing | `0.80 ms` | `1.11 ms` | `5.72 ms` | Live WYSIWYG |
+| 10K Chinese IME · composition & commit | `0.88 ms` | `1.10 ms` | `3.53 ms` | **`0` frames > 8.33 ms** |
+| 10K Chinese article · scrolling | `0.81 ms` | `1.77 ms` | `4.50 ms` | — |
+| 2,000 LaTeX formulas · typing | `0.54 ms` | `0.93 ms` | `2.86 ms` | Offline math |
+| 2,000 LaTeX formulas · scrolling | `0.80 ms` | `1.07 ms` | `2.95 ms` | — |
+| 5,000 LaTeX formulas · typing | `0.66 ms` | `1.06 ms` | `3.10 ms` | Offline math |
+| 5,000 LaTeX formulas · scrolling | `0.81 ms` | `1.03 ms` | `4.66 ms` | — |
+| Rich mix · scrolling | `0.80 ms` | `1.76 ms` | `4.31 ms` | Diagrams, tables, images |
+| 10 MiB Markdown · scrolling | `0.88 ms` | `2.21 ms` | `3.36 ms` | Full live preview |
 
 <details>
 <summary>More screenshots</summary>
@@ -59,6 +99,17 @@
   <img src="./.github/assets/readme-reference.webp" width="100%" alt="Interactive JSON graph preview" />
 </p>
 </details>
+
+## Open Your Existing Folder (Typora / Obsidian / MarkText)
+
+No export or database migration is required — open your folder directly and keep using your existing `.md` files:
+
+- **Plain Markdown in place**: Reads and writes standard `.md` files with zero hidden `.plinth/` folder pollution.
+- **Compatible attachments & paths**: Supports relative image folders (including `${filename}.assets`) and Obsidian-style `![[image.png]]` embeds.
+- **WikiLinks, YAML & Callouts**: Supports `[[WikiLinks]]`, backlinks, YAML front matter properties, and GFM/Obsidian-style Callouts.
+- **Clean HTML paste**: Pasting from web pages converts directly to clean Markdown.
+
+See the [Migration Guide](https://docs.plinthwrite.com/docs/getting-started/migrating) for trying a copy of your existing vault.
 
 ## Installation
 
