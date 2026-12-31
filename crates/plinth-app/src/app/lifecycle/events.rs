@@ -902,7 +902,6 @@ impl App {
             }
         }
 
-        #[cfg(not(target_arch = "wasm32"))]
         earliest(&mut wake, self.upload_tick(now));
         earliest(&mut wake, self.markdown_image_tick(now));
 

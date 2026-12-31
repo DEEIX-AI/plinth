@@ -1332,7 +1332,6 @@ fn draw_notice(
         .map_or_else(|| app.overlay_top(), |card| card.bottom())
         + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
-    #[cfg(not(target_arch = "wasm32"))]
     let (x, top) = app
         .upload_notice_rect()
         .map(|r| r.intersect(app.layout.editor))

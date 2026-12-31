@@ -422,7 +422,16 @@ impl App {
         });
     }
 
-    pub(super) fn retry_insert_upload(&mut self, action: Action) {
+    pub(super) fn retry_insert_upload(&mut self) {
+        let Some(plan) = self
+            .tasks
+            .uploads
+            .last
+            .as_ref()
+            .and_then(|r| r.retry.clone())
+        else {
+            return;
+        };
         if self.tasks.uploads.pending.is_none() {
             self.tasks.uploads.automatic =
                 self.tasks.uploads.failed_insert.take().map(|mut insert| {
@@ -430,7 +439,7 @@ impl App {
                     insert
                 });
         }
-        self.handle_image_upload(action);
+        self.handle_image_upload(Action(Command::Start(plan)));
         // A stale retry can stop before it dispatches a worker.
         if self.tasks.uploads.pending.is_none() {
             self.tasks.uploads.automatic = None;
@@ -451,7 +460,7 @@ impl App {
     pub(crate) fn upload_notice_rect(&self) -> Option<plinth_render::Rect> {
         let insert = match self.notice.action.as_ref()? {
             NoticeAction::CancelImageUpload => self.tasks.uploads.automatic.as_ref()?,
-            NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload(_) => {
+            NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload => {
                 self.tasks.uploads.failed_insert.as_ref()?
             }
             _ => return None,
@@ -794,7 +803,7 @@ impl App {
             // Keep an actionable earlier failure paired with its own report.
             if !matches!(
                 self.notice.action,
-                Some(NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload(_))
+                Some(NoticeAction::ImageUploadDetails | NoticeAction::RetryImageUpload)
             ) {
                 self.tasks.uploads.last = Some(report);
             }
@@ -804,9 +813,11 @@ impl App {
         let mut action = NoticeAction::ImageUploadDetails;
         if let Some(error) = single_error {
             summary = error.message().into();
-            if let (Some(plan), Some(reason)) = (&report.retry, error.retry_summary()) {
+            if report.retry.is_some()
+                && let Some(reason) = error.retry_summary()
+            {
                 summary = reason.into();
-                action = NoticeAction::RetryImageUpload(Action(Command::Start(plan.clone())));
+                action = NoticeAction::RetryImageUpload;
             }
         }
         self.tasks.uploads.last = Some(report);

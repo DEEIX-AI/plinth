@@ -719,7 +719,7 @@ fn single_insert_delays_progress_and_keeps_failed_upload_retryable() {
     finish(&mut app, plan, vec![Err(Failure::Rejected)]);
     assert!(matches!(
         app.notice.action,
-        Some(NoticeAction::RetryImageUpload(_))
+        Some(NoticeAction::RetryImageUpload)
     ));
     assert_eq!(text(&app), "![A](a.png)");
     // The shortcut must recheck permissions even though it has a saved plan.

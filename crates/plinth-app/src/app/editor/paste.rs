@@ -318,8 +318,11 @@ impl App {
             } else {
                 self.paste_text(text);
             }
-        } else if let Some(png) = self.clipboard_png() {
-            self.paste_image_at(&png, rectangle);
+        } else if let Some(image) = self.clipboard.image() {
+            let thumbnail = image.thumbnail();
+            if let Some(png) = image.into_png() {
+                self.paste_image_at(&png, rectangle, thumbnail);
+            }
         }
         None
     }
@@ -479,10 +482,15 @@ impl App {
     ///
     /// 其他文档、尚未保存的 Markdown 文档中不能粘贴图片，提示原因。
     pub(in crate::app) fn paste_image(&mut self, png: &[u8]) {
-        self.paste_image_at(png, None);
+        self.paste_image_at(png, None, None);
     }
 
-    fn paste_image_at(&mut self, png: &[u8], rectangle: Option<TableSelection>) {
+    fn paste_image_at(
+        &mut self,
+        png: &[u8],
+        rectangle: Option<TableSelection>,
+        thumbnail: Option<plinth_preview::image::Pixels>,
+    ) {
         let dir = match self.markdown_dir() {
             Some(Some(dir)) => dir,
             Some(None) => {
@@ -526,7 +534,7 @@ impl App {
             );
             return;
         }
-        self.insert_clipboard_image(dir, folder, &name, png, rectangle);
+        self.insert_clipboard_image(dir, folder, &name, png, rectangle, thumbnail);
     }
 
     pub(super) fn confirm_image_name(&mut self, kind: PromptKind, mut field: TextField) {
@@ -580,6 +588,7 @@ impl App {
                 &format!("{stem}.png"),
                 png,
                 table_selection.as_deref().cloned(),
+                None,
             );
         }
     }
@@ -591,6 +600,7 @@ impl App {
         name: &str,
         png: &[u8],
         rectangle: Option<TableSelection>,
+        thumbnail: Option<plinth_preview::image::Pixels>,
     ) {
         let result = self.lock_image_folder(&folder).and_then(|_lock| {
             paste::save_image(&folder, name, png)
@@ -599,7 +609,7 @@ impl App {
         match result {
             Ok(path) => {
                 if self.markdown_shown_area().is_some() {
-                    self.preview.markdown.images.stage_paste(&path, png);
+                    self.stage_paste(&path, png, thumbnail);
                 }
                 if let Some(sel) = rectangle {
                     self.insert_table_links(sel, Some(&dir), std::slice::from_ref(&path));

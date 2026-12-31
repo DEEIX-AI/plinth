@@ -644,6 +644,13 @@ impl App {
     pub(super) fn upload_document_images(&mut self) {}
     pub(super) fn show_last_image_upload(&mut self) {}
     pub(super) fn cancel_image_upload(&mut self) {}
+    pub(super) fn retry_insert_upload(&mut self) {}
+    pub(super) fn upload_tick(&mut self, _: Instant) -> Option<Instant> {
+        None
+    }
+    pub(crate) fn upload_notice_rect(&self) -> Option<plinth_render::Rect> {
+        None
+    }
     pub(super) fn check_image_upload_permission(&mut self) {}
 }
 

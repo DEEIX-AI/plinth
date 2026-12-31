@@ -420,14 +420,18 @@ fn pasted_pixels_survive_the_first_frame_and_automatic_upload() {
     use crate::app::preview::markdown::image_path;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    for auto in [false, true] {
-        let (mut app, dir) = live_doc(if auto { "paste-auto" } else { "paste-local" }, "");
+    for (case, auto, w, h) in [
+        ("paste-auto", true, 320, 180),
+        ("paste-local", false, 320, 180),
+        ("paste-large-auto", true, 2816, 1584),
+        ("paste-large-local", false, 2816, 1584),
+    ] {
+        let (mut app, dir) = live_doc(case, "");
         let url = &format!("https://images.invalid/{}/new.png", std::process::id());
         app.config.markdown_image_upload = Some(auto);
         app.config.markdown_remote_images = Some(true);
         let png =
-            plinth_editor::paste::encode_png(320, 180, &[21, 131, 193, 255].repeat(320 * 180))
-                .unwrap();
+            plinth_editor::paste::encode_png(w, h, &[21, 131, 193, 255].repeat(w * h)).unwrap();
         if auto {
             let script = dir.join("uploader");
             fs::write(&script, format!("#!/bin/sh\necho {url}\n")).unwrap();
@@ -449,17 +453,26 @@ fn pasted_pixels_survive_the_first_frame_and_automatic_upload() {
         assert_eq!(doc_text(&app).contains(url.as_str()), auto);
         assert!(app.notice.text.is_none());
         let mut first = None;
-        for _ in 0..4 {
+        for pass in 0..4 {
             app.redraw();
             let frame = app.frame.renderer.as_ref().unwrap().image().unwrap();
             let rect = app.hits.markdown_images[0].rect;
             assert_eq!(rect, *first.get_or_insert(rect));
             let x = ((rect.x + rect.w * 0.5) * SCALE).round() as usize;
             let y = ((rect.y + rect.h * 0.5) * SCALE).round() as usize;
-            assert_eq!(
-                frame.pixels[y * frame.width as usize + x] & 0xffffff,
-                0x1583c1
-            );
+            let color = frame.pixels[y * frame.width as usize + x] & 0xffffff;
+            // A compressed large PNG may still be decoding. Its first paint must
+            // reserve the final bounds without introducing a gray placeholder.
+            if pass == 0 && w > 2560 && color != 0x1583c1 {
+                let outside = (rect.x * SCALE).round() as usize - 8;
+                assert_eq!(
+                    color,
+                    frame.pixels[y * frame.width as usize + outside] & 0xffffff,
+                    "{case}"
+                );
+            } else {
+                assert_eq!(color, 0x1583c1, "{case} at frame {pass}");
+            }
             // Let the remote probe and rasterization finish between paints.
             app.wait_for_markdown();
         }
