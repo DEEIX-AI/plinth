@@ -3,20 +3,20 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.4</title>
-      <sparkle:version>0.1.4</sparkle:version>
-      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.4/Plinth-0.1.4-windows-x64-setup.exe" length="9035079" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="WLOjTnmjHHm92XkFigyFwvqigG9SxN/6dgyp1LgZq7Ezz06S864ZN06+8pvDkZEG9LDdRYxF1trgDBhUspyUAA=="/>
+      <title>0.1.5</title>
+      <sparkle:version>0.1.5</sparkle:version>
+      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.5/Plinth-0.1.5-windows-x64-setup.exe" length="9547579" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="nsis" sparkle:edSignature="RkBU2G9vYI2nT7dFWOp9bfPmXWguvehNJsH51sXux1+0zXV9148eV9DWqgPeUsDJQnWyd6W349g++LAi6LZwBQ=="/>
     </item>
     <item>
-      <title>0.1.4</title>
-      <sparkle:version>0.1.4</sparkle:version>
-      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.4/Plinth-0.1.4-windows-x64.msi" length="12614392" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="R3p6Mqw7/4/hoOS+nrGeeGybXM40ce1J9uBw6S00y12pgIB5rW49EE0q+CgeSVsFK8hsOO+BOUIoEPBbZ7viDg=="/>
+      <title>0.1.5</title>
+      <sparkle:version>0.1.5</sparkle:version>
+      <sparkle:shortVersionString>0.1.5</sparkle:shortVersionString>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.5/Plinth-0.1.5-windows-x64.msi" length="13286136" type="application/octet-stream" sparkle:os="windows" arch="x86_64" installer="msi" sparkle:edSignature="vtfKqHruhpeTLQOyMHXNiZvxpOuY4AtXaVn1moIcufsUcksbMw/Sw75nB1EDtM2l1vcrriU2odPfn3M3C6mODA=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 7TZ6dUOOhlNRi2n8qLksiD1ctYGmfrANoQ9NarloDafKX2xl4eP170U16SX8HqZOJNL5Ch2jsitehZuh+NbHBQ==
+edSignature: we2gyq8x1raBkjzlKfvvbYloVG77E4ii35eX3Ej5iM5WTU/QcH9LPTgV2aNxab/E6YN7fYLgBiTHVGx6g0KjAA==
 length: 1175
 -->
