@@ -3,7 +3,7 @@
 mod dbus;
 
 use super::{App, MenuCommand, MenuEntry};
-use crate::app::UserEvent;
+use crate::app::ShellEvent;
 use crate::keymap::{Mods, Os, Stroke};
 use crate::plinth::WindowProxy;
 use std::sync::mpsc::Sender;
@@ -50,7 +50,7 @@ pub(crate) fn start(id: WindowId, proxy: WindowProxy) {
             else {
                 return;
             };
-            let _ = proxy.send_event(UserEvent::Plasma(Event(Message::Ready(id, bus))));
+            let _ = proxy.send_event(ShellEvent::PlasmaMenu(Event(Message::Ready(id, bus))).into());
         });
 }
 

@@ -271,10 +271,6 @@ impl ApplicationHandler<UserEvent> for App {
             self.frame.renderer = Some(renderer);
             // sync_zoom 会按实际缩放测量字体，在此之前无需重复测量。
             self.window.handle = Some(window.clone());
-            #[cfg(target_os = "linux")]
-            if !settings && let Some(proxy) = &self.link.proxy {
-                crate::app::desktop_menu::plasma::start(window.id(), proxy.clone());
-            }
             self.sync_window_corners();
             #[cfg(windows)]
             {
@@ -623,8 +619,6 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
-            #[cfg(target_os = "linux")]
-            UserEvent::Plasma(event) => self.plasma_event(event),
             UserEvent::Pick(event) => self.handle_pick_event(event),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Settings(event) => self.handle_settings_event(event),
@@ -673,6 +667,8 @@ impl App {
                 self.request_redraw();
             }
             ShellEvent::OpenSettings => self.open_settings(),
+            #[cfg(target_os = "linux")]
+            ShellEvent::PlasmaMenu(event) => self.plasma_event(event),
             #[cfg(target_os = "macos")]
             ShellEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // Menu tag indexes the recorded entries of the open context menu.
@@ -1129,6 +1125,10 @@ impl App {
         self.sync_zoom();
         self.place_traffic_lights();
         if !settings {
+            #[cfg(target_os = "linux")]
+            if let Some(proxy) = &self.link.proxy {
+                desktop_menu::plasma::start(window.id(), proxy.clone());
+            }
             // 启动时恢复的目录在事件循环创建之前打开，此时先恢复影响首帧布局的终端与侧栏状态。
             self.restore_terminal_for_window();
             self.restore_sidebar_for_window();

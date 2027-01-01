@@ -1,6 +1,6 @@
 //! `DBusMenu` v3. The panel asks for a layout on activation and before opening
 //! a submenu. No menu state is rebuilt during typing or painting.
-use super::{Event, Item, MenuCommand, Message, UserEvent, WindowProxy};
+use super::{Event, Item, MenuCommand, Message, ShellEvent, WindowProxy};
 use std::{collections::HashMap, sync::mpsc, time::Duration};
 use zbus::{fdo, zvariant::Value};
 
@@ -152,7 +152,7 @@ impl Menu {
 
     fn send(&self, msg: Message) -> fdo::Result<()> {
         self.proxy
-            .send_event(UserEvent::Plasma(Event(msg)))
+            .send_event(ShellEvent::PlasmaMenu(Event(msg)).into())
             .map_err(|_| fdo::Error::Failed("Window closed".into()))
     }
 
