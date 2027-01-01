@@ -1078,7 +1078,14 @@ impl App {
         let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = self.menu_key_context(&target);
         // 单选值 Pop-Up 选择器弹出时将当前打勾项对准触发控件位置。
-        let at_checked = Self::menu_is_popup_select(&target);
+        let anchor = if matches!(target, MenuTarget::SidebarNew) {
+            MenuAnchor::Above
+        } else if Self::menu_is_popup_select(&target) {
+            MenuAnchor::Checked
+        } else {
+            MenuAnchor::Auto
+        };
+        let at_checked = anchor == MenuAnchor::Checked;
         // 拆分按钮的菜单：`at` 是菜单的右上角，菜单往左展开；单选 Pop-Up 选择器改为文字原点锚定，
         // 避免展开时当前项文字相对触发按钮发生水平位移。
         let right_aligned = !at_checked
@@ -1158,7 +1165,7 @@ impl App {
                     MenuTarget::Font(setting) => Some(*setting),
                     _ => None,
                 };
-                let mut popup = PopupMenu::new(rows, custom_at, (at_checked, right_aligned));
+                let mut popup = PopupMenu::new(rows, custom_at, anchor, right_aligned);
                 popup.opened_on_press = Some(self.pointer.mouse);
                 popup.install_more_groups(more_groups);
                 if app_menu {
@@ -1236,7 +1243,7 @@ impl App {
             let at = (f64::from(native_x) * zoom, f64::from(native_y) * zoom);
             let place = crate::macos::MenuPlace {
                 at,
-                at_checked,
+                anchor,
                 right_aligned,
                 min_width: f64::from(native_min_w) * zoom,
                 dark: self.palette.dark,

@@ -163,6 +163,16 @@ impl App {
             self.relayout();
             self.request_redraw();
         }
+        if let Some(crate::app::input::ArmedPress::SidebarTab {
+            origin, dragging, ..
+        }) = &mut self.pointer.armed_press
+            && (*dragging || drag_session::exceeded_drag_threshold(*origin, (x, y)))
+        {
+            *dragging = true;
+            self.dismiss_tooltip();
+            self.request_redraw();
+            return;
+        }
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
 
@@ -489,7 +499,7 @@ impl App {
                     }
                     return;
                 }
-                let max = (self.layout.window.w - 320.0).max(MIN_PANEL_WIDTH);
+                let max = crate::layout::sidebar_width_limit(self.layout.window.w);
                 self.panels.sidebar.width = width.clamp(MIN_PANEL_WIDTH, max);
                 if self.panels.sidebar.visible {
                     self.relayout();

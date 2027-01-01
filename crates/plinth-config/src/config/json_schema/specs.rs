@@ -358,7 +358,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 ),
                 arr(
                     "rightSidebarTools",
-                    "Visible right sidebar tools in order (outline, links, tags, properties, history, plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
+                    "Visible right sidebar tools in order (outline, links, tags, properties, history, plugin:<extension>/<panel> or legacy plugins). Empty uses defaults. 右侧工具的显示顺序，留空使用默认顺序。",
                 ),
                 e(
                     "tabBarMode",

@@ -92,17 +92,10 @@ fn draw_contents(
     floating: bool,
 ) -> Option<f32> {
     let sidebar = app.layout.right_sidebar;
-    let p = &app.palette;
     let side_bg = workspace_sidebar_bg(app);
     let translucent = workspace_glass(app) && !floating;
     if !floating && !translucent && app.layout.card.w <= 0.0 {
         frame.rect(sidebar, side_bg);
-    }
-    if !floating && (app.layout.card.w <= 0.0 || app.layout.card_radius <= 0.25) {
-        frame.rect(
-            Rect::new(sidebar.x, sidebar.y, 1.0, sidebar.h),
-            p.chrome_border(),
-        );
     }
     let top = if floating {
         sidebar.y + 8.

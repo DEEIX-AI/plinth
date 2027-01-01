@@ -242,6 +242,7 @@ impl App {
     }
 
     pub(in crate::app) fn refresh_sidebar_entries(&mut self) {
+        self.sync_sidebar_sort();
         self.panels.tree.motion = None;
         self.relayout();
         self.clamp_tree_scroll();
@@ -252,21 +253,6 @@ impl App {
 
     pub(crate) fn place_notebook_sidebar(&mut self) {
         let notebook = self.notebook_sidebar();
-        let rules = self.effective_visibility_rules();
-        let excludes = self.effective_file_filters().1.to_vec();
-        if let Some(ws) = self.editor.workspace.as_mut().or(self
-            .panels
-            .sidebar
-            .parent_tree
-            .as_mut())
-        {
-            ws.set_visibility_rules(rules);
-            ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
-            ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
-            ws.set_sort_by_created(self.panels.sidebar.sort_by_created);
-            ws.set_manual_sort(notebook && self.panels.sidebar.manual_sort);
-            ws.set_excludes(&excludes);
-        }
         self.panels.sidebar.navigation = Navigation::default();
         if !self.writing_workspace() {
             return;

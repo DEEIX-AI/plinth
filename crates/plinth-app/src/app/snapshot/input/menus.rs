@@ -1512,7 +1512,7 @@ fn native_menus_setting_routes_popups_and_keeps_search_pickers_custom() {
     {
         let popup = app.popup().expect("light theme popup open");
         assert!(!popup.picker_style);
-        assert!(popup.at_checked);
+        assert_eq!(popup.anchor, crate::app::MenuAnchor::Checked);
         assert!(!matches!(
             popup.levels[0].rows.first(),
             Some(PopupRow::Query(_))
@@ -1570,7 +1570,7 @@ fn native_menus_setting_routes_popups_and_keeps_search_pickers_custom() {
     paint(&mut app);
     let (checked_rect, hover_pt) = {
         let popup = app.popup().expect("custom popup open in headless test");
-        assert!(popup.at_checked);
+        assert_eq!(popup.anchor, crate::app::MenuAnchor::Checked);
         let level0 = &popup.levels[0];
         let checked_idx = level0
             .rows
@@ -1750,7 +1750,12 @@ fn custom_popup_menu_supports_press_drag_release_drag_cancel_alternate_and_subme
         app.overlays.context_menu = Some(ContextMenu {
             target: MenuTarget::Project,
             entries,
-            popup: Some(PopupMenu::new(Vec::new(), (20.0, 20.0), (false, false))),
+            popup: Some(PopupMenu::new(
+                Vec::new(),
+                (20.0, 20.0),
+                crate::app::MenuAnchor::Auto,
+                false,
+            )),
         });
         app.pointer.modifiers = ModifiersState::empty();
         app.sync_popup_alternate_modifiers();

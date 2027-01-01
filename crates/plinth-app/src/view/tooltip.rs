@@ -102,7 +102,7 @@ fn editor_and_chrome_tooltip<'a>(
         Hover::Sidebar(SidebarHover::PluginPanel(hit @ crate::app::hits::PanelHit::Tool(tool))) => {
             (
                 app.hits.panel.rows.rect_of(&hit)?,
-                t!("sidebar-tools-tooltip", name = tool.title()),
+                t!("sidebar-tools-tooltip", name = app.sidebar_tool_title(tool)),
             )
         }
         Hover::Sidebar(SidebarHover::PluginPanel(

@@ -337,10 +337,17 @@ impl App {
                         } else {
                             self.dismiss_tooltip();
                             use crate::app::hits::PanelHit;
-                            if matches!(
+                            if let PanelHit::Tool(tool) = hit {
+                                self.pointer.armed_press =
+                                    Some(crate::app::input::ArmedPress::SidebarTab {
+                                        tool,
+                                        origin: (x, y),
+                                        dragging: false,
+                                    });
+                                self.request_redraw();
+                            } else if matches!(
                                 hit,
-                                PanelHit::Tool(_)
-                                    | PanelHit::LinksFilter(_)
+                                PanelHit::LinksFilter(_)
                                     | PanelHit::Back
                                     | PanelHit::Tree
                                     | PanelHit::Sort
@@ -572,7 +579,7 @@ impl App {
             }
             // 从看到的宽度开始拖：记下的宽度可能比这个窗口放得下的大，否则开头一段拖了没有反应。
             Target::Splitter => {
-                let most = (self.layout.window.w - 320.0).max(crate::theme::MIN_PANEL_WIDTH);
+                let most = crate::layout::sidebar_width_limit(self.layout.window.w);
                 self.pointer.drag = Drag::Divider(DividerDrag::Splitter {
                     start_x: x,
                     start_width: self.panels.sidebar.width.min(most),

@@ -9,10 +9,10 @@ fn hidden_files_switch_menu_and_shortcut_share_state_without_changing_filters() 
         std::fs::create_dir_all(dir.join(name)).unwrap();
     }
     std::fs::write(dir.join(".env"), "").unwrap();
-    let mut app = app_with(&dir, false);
+    let mut app = blank_app(false);
     app.panels.sidebar.legacy_chrome = false;
     app.config.files_exclude = vec![".notes".into()];
-    app.relayout();
+    app.open_path(&dir);
     let has = |app: &App, name: &str| {
         app.editor
             .workspace

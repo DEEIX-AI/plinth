@@ -158,9 +158,7 @@ impl App {
         let selected = state.selected;
         match key {
             NamedKey::Escape if menu => self.set_panel_menu(false),
-            NamedKey::Tab | NamedKey::ArrowLeft | NamedKey::ArrowRight
-                if self.plugin_panels().len() > 1 =>
-            {
+            NamedKey::Tab if self.plugin_panels().len() > 1 => {
                 self.set_panel_menu(!menu);
             }
             NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Home | NamedKey::End => {

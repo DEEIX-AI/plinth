@@ -12,6 +12,20 @@ impl App {
             Some(MenuTarget::NotebookWorkspaces { .. } | MenuTarget::NotebookWorkspaceItem(_))
         );
         match command {
+            MenuCommand::SidebarTool(SidebarTool::Plugin(i))
+            | MenuCommand::EditSidebar(SidebarEdit::Toggle(SidebarTool::Plugin(i))) => {
+                let title = self.sidebar_tool_title(SidebarTool::Plugin(i));
+                let panels = self.plugin_panels();
+                if let Some(panel) = panels.get(i)
+                    && panels
+                        .iter()
+                        .any(|p| p.title == title && p.tool_id != panel.tool_id)
+                {
+                    MenuLabel::with_detail(title, panel.plugin_name.clone())
+                } else {
+                    MenuLabel::plain(title)
+                }
+            }
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }

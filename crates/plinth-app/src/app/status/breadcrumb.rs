@@ -361,15 +361,18 @@ impl App {
         let top_crumb = rect.y < self.layout.window.h * 0.5;
         if !cfg!(target_os = "macos") || self.window.handle.is_none() {
             // 打勾那一行的文字对准被点击的段：文字前面是打勾和图标两列；顶部面包屑则向下展开。
-            let (at, flags) = if top_crumb {
-                ((rect.x - POPUP_TEXT_X, rect.bottom() + 4.0), (false, false))
+            let (at, anchor) = if top_crumb {
+                (
+                    (rect.x - POPUP_TEXT_X, rect.bottom() + 4.0),
+                    crate::app::MenuAnchor::Auto,
+                )
             } else {
                 (
                     (rect.x - POPUP_TEXT_X, rect.y + rect.h / 2.0),
-                    (true, false),
+                    crate::app::MenuAnchor::Checked,
                 )
             };
-            let mut popup = PopupMenu::new(folder_rows(dir, &current), at, flags);
+            let mut popup = PopupMenu::new(folder_rows(dir, &current), at, anchor, false);
             popup.current = Some(current);
             self.overlays.context_menu = Some(ContextMenu {
                 target: crate::app::input::context_menu::MenuTarget::Folder,

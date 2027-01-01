@@ -211,8 +211,8 @@ pub const MOD_COMMAND: usize = 1 << 20;
 pub struct MenuPlace {
     /// 窗口中的位置（`AppKit` 的点，左上角为原点），默认对准菜单的左上角。
     pub at: (f64, f64),
-    /// 改为对准第一个打勾的项，让当前选择盖在触发菜单的按钮上。
-    pub at_checked: bool,
+    /// 垂直方向沿用窗口内菜单的定位规则。
+    pub anchor: crate::app::MenuAnchor,
     /// `at` 是菜单的右上角，按菜单宽度往左挪。
     pub right_aligned: bool,
     /// 菜单的最小宽度（`AppKit` 的点）；没有要求时为 0。
@@ -487,7 +487,9 @@ pub fn popup_menu(
             }
         }
         let checked = fill_menu(&menu, items, &target);
-        let positioning = checked.as_deref().filter(|_| place.at_checked);
+        let positioning = checked
+            .as_deref()
+            .filter(|_| place.anchor == crate::app::MenuAnchor::Checked);
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
         let size: CGSize = msg_send![&*menu, size];
@@ -495,7 +497,9 @@ pub fn popup_menu(
         if place.right_aligned {
             at.0 -= size.width;
         }
-        if positioning.is_none()
+        if place.anchor == crate::app::MenuAnchor::Above {
+            at.1 -= size.height;
+        } else if positioning.is_none()
             && let Some((space_below, space_above)) = popup_vertical_space(window, at)
         {
             at.1 = flip_popup_y(at.1, size.height, space_below, space_above);

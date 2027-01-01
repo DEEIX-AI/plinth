@@ -832,7 +832,7 @@ workspace-tip-viewer-fit = Fit to Window
 
 sidebar-tools-move-left = Move Left
 sidebar-tools-move-right = Move Right
-sidebar-tools-tooltip = { $name } · Right-click to customize
+sidebar-tools-tooltip = { $name } · Drag to reorder or right-click to customize
 sidebar-tools-visible = Visible tools
 sidebar-tools-reset = Reset Toolbar
 sidebar-tools-incoming = Backlinks

@@ -57,7 +57,7 @@ impl App {
         } else {
             0.0
         };
-        (self.layout.window.w - left - 320.0).clamp(
+        crate::layout::right_sidebar_room(self.layout.window.w, left).clamp(
             crate::theme::MIN_RIGHT_PANEL_WIDTH,
             crate::theme::MAX_RIGHT_PANEL_WIDTH,
         )

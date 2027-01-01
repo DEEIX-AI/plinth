@@ -45,6 +45,7 @@ pub(crate) struct PluginPanelGroup {
 /// A native panel lists only templates owned by the same extension.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct PluginPanel {
+    pub(crate) tool_id: String,
     pub(crate) plugin_id: String,
     pub(crate) plugin_name: String,
     pub(crate) id: String,

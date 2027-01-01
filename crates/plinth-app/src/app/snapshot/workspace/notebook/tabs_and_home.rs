@@ -576,6 +576,7 @@ fn sidebar_click_uses_event_position_even_when_cursor_has_left() {
 #[test]
 fn floating_editor_has_a_continuous_border_on_all_four_sides() {
     let (mut app, root) = note_app("writing-card-outline");
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     app.config.ui_animations = Some(false);
     app.open_path(&root.join("薄荷.md"));
     app.set_sidebar(true);
@@ -661,6 +662,7 @@ fn repaint_modules(app: &mut App) {
 #[test]
 fn writing_workspace_card_tabs_and_header_behavior() {
     let (mut app, root) = note_app("writing-card-behavior");
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
     paint(&mut app);
@@ -927,7 +929,7 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
     paint(&mut app);
     assert_eq!(app.panels.sidebar.navigation.pinned_items.len(), 2);
 
-    // Compose button opens downward SidebarNew popup menu.
+    // The action menu stays above the split button, independent of the pointer.
     let new_menu = app.panels.sidebar.navigation.new_menu;
     press(&mut app, new_menu);
     shoot(&mut app, "writing-sidebar-new");
@@ -937,7 +939,12 @@ fn writing_sidebar_pins_and_workspace_switcher_management() {
         .as_ref()
         .expect("SidebarNew menu open");
     assert_eq!(menu.target, MenuTarget::SidebarNew);
-    let icons: Vec<_> = menu.popup.as_ref().unwrap().levels[0]
+    let popup = menu.popup.as_ref().unwrap();
+    let rect = popup.levels[0].rect;
+    assert_eq!(popup.anchor, crate::app::MenuAnchor::Above);
+    assert!((rect.bottom() - (new_menu.y - 4.)).abs() <= 0.5);
+    assert!((rect.x - app.panels.sidebar.navigation.new_note.x).abs() <= 0.5);
+    let icons: Vec<_> = popup.levels[0]
         .rows
         .iter()
         .filter_map(|row| match row {
@@ -1028,6 +1035,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     crate::layout::set_traffic_lights_end(0.0);
 
     let (mut app, root) = note_app("win-titlebar-align");
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     let tea = root.join("Recipes/茶.md");
     let mint = root.join("薄荷.md");
     app.window.app_menu = true;
@@ -1102,6 +1110,7 @@ fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
     use crate::keymap::Action;
 
     let (mut app, root) = note_app("tab-align-sidebar-edge");
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
     app.open_path(&mint);
@@ -1126,10 +1135,7 @@ fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
     // 2. 多标签平铺时，首个书签左下角的弧线应完整落在主区域内。
     app.new_tab();
     app.open_path(&tea);
-    let original = app.theme.active.clone();
-    std::sync::Arc::make_mut(&mut app.theme.active)
-        .layout
-        .window_frame = Some(plinth_theme::WindowFrame::Docked);
+    app.config.ui_editor_surface = None;
     app.relayout();
     paint(&mut app);
     let flat_tab0 = app.hits.tabs[0].tab;
@@ -1137,7 +1143,7 @@ fn first_tab_joins_card_or_flat_surface_and_aligns_with_split_panes() {
     assert_eq!(flat_tab0.bottom(), app.layout.card.y);
 
     // 3. 分屏模式：左侧窗格首标签左缘与侧栏右边线对齐，右侧窗格标签栏左缘与分屏边线对齐。
-    app.theme.active = original;
+    app.config.ui_editor_surface = Some(plinth_config::SurfaceStyle::Card);
     app.run_action(Action::SplitRight);
     app.relayout();
     paint(&mut app);

@@ -94,6 +94,23 @@ impl App {
                         self.press_notebook_sidebar(target);
                     }
                 }
+                crate::app::input::ArmedPress::SidebarTab {
+                    tool,
+                    origin,
+                    dragging,
+                } => {
+                    use crate::app::hits::PanelHit;
+                    if let Target::PluginPanel(PanelHit::Tool(to)) = self.target_at(x, y) {
+                        // macOS can deliver the release position without a hover update.
+                        if dragging || drag_session::exceeded_drag_threshold(origin, (x, y)) {
+                            self.move_sidebar_tool(tool, to);
+                        } else if tool == to {
+                            self.click_plugin_panel(PanelHit::Tool(tool));
+                        }
+                    }
+                    self.refresh_pointer_hover();
+                    self.request_redraw();
+                }
                 crate::app::input::ArmedPress::SidebarTool(hit) => {
                     if matches!(self.target_at(x,y),Target::PluginPanel(current) if current == hit)
                     {
