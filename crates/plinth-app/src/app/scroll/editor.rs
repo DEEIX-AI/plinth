@@ -6,6 +6,19 @@
 use super::*;
 
 use plinth_editor::Document;
+use plinth_richtext::TYPEWRITER_POSITION;
+
+/// Reposition once on entry, document switch or reflow. Ordinary repaints
+/// must leave a manually scrolled viewport alone.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::app) struct WritingView {
+    doc: DocumentId,
+    live: bool,
+    width: f32,
+    height: f32,
+    line: f32,
+    size: f32,
+}
 
 /// 触发平滑滚动的最小滚动距离（显示行）。
 ///
@@ -71,10 +84,69 @@ impl TopRow {
 }
 
 impl App {
+    pub(in crate::app) fn sync_typewriter_view(&mut self) {
+        let next = self
+            .editor
+            .active()
+            .filter(|_| self.markdown_typewriter())
+            .map(|doc| WritingView {
+                doc: doc.id,
+                live: self.markdown_live(),
+                width: self.layout.editor.w,
+                height: self.layout.editor.h,
+                line: self.editor_line_height(),
+                size: self.markdown_base_size(),
+            });
+        let previous = self.scroll.typewriter;
+        if previous == next {
+            return;
+        }
+        self.scroll.typewriter = next;
+        self.scroll.reposition_live_caret = false;
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if next.is_none() && previous.is_none_or(|old| old.doc != doc.id) {
+            return;
+        }
+        self.scroll.glide = None;
+        if self.markdown_live() {
+            self.scroll.reposition_live_caret = true;
+            if next.is_some() {
+                self.start_live_editing();
+            }
+        } else if next.is_some() {
+            let row = doc.row_at(doc.selection.head);
+            self.set_active_scroll(row as f64);
+        } else {
+            self.clamp_scroll();
+            self.reveal_caret();
+        }
+    }
+
+    /// In source mode scroll positions stay nonnegative: zero places the
+    /// first line at the writing position, the last row is the other limit.
+    pub(in crate::app) fn typewriter_inset(&self) -> f64 {
+        if self.markdown_typewriter() && !self.markdown_live() {
+            let editor = self.layout.editor;
+            f64::from(
+                (editor.y + editor.h * TYPEWRITER_POSITION - self.layout.text.y)
+                    / self.editor_line_height()
+                    - 0.5,
+            )
+            .max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// 返回 `scroll_line` 的最大值（显示行）：末行尚未进入底部留白区时不滚动；
     /// 进入后即可向上滚动，滚到底时最后一行下方留出四成屏高的空白
     /// （[`OVERSCROLL`](crate::layout::OVERSCROLL)）。
     pub(in crate::app) fn max_scroll_line(&self) -> f64 {
+        if self.typewriter_inset() > 0.0 {
+            return self.row_count().saturating_sub(1) as f64;
+        }
         crate::layout::editor_max_scroll(
             self.row_count(),
             self.scroll_track().h,
@@ -215,7 +287,8 @@ impl App {
         let cell = self.metrics.cell;
         let tab_width = self.editor.active_tab_width();
         let max_scroll = self.max_scroll_line();
-        let centered = self.markdown_typewriter() && self.scroll.keyed;
+        let inset = self.typewriter_inset();
+        let centered = inset > 0.0 && self.scroll.keyed;
 
         let Some(doc) = self.editor.active_mut() else {
             return;
@@ -226,7 +299,14 @@ impl App {
 
         let mut scroll = doc.scroll_line;
         if centered {
-            scroll = (row + 0.5 - visible / 2.0).max(0.0);
+            scroll = row;
+        } else if inset > 0.0 {
+            // Leave pointer selections in place, but reveal off-screen
+            // destinations such as a search result or a jump to a line.
+            let first = scroll - inset;
+            if row + 1.0 <= first || row >= first + visible {
+                scroll = row;
+            }
         } else if row < scroll + top {
             scroll = (row - top).max(0.0);
         } else if row > scroll + visible - 2.0 {

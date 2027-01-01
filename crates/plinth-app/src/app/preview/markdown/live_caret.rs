@@ -577,7 +577,8 @@ impl App {
             || pending.as_ref().is_some_and(|p| p.provisional.is_some());
         let below = self.editing_below_preview();
         // 开关时也记住新的光标，下一帧不再追赶关闭后移到相邻段落的光标。
-        if (drawer_changed && !below) || (!drawer_changed && !moved) {
+        let reposition = std::mem::take(&mut self.scroll.reposition_live_caret);
+        if !reposition && ((drawer_changed && !below) || (!drawer_changed && !moved)) {
             return;
         }
         let (Some(source), Some(doc)) = (source, self.editor.active()) else {
@@ -585,14 +586,14 @@ impl App {
         };
         // 全选不滚动：选区的终点在文末，滚动过去会离开正在阅读的位置。
         let chars = doc.text().rope().map_or(0, ropey::Rope::len_chars);
-        if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
+        if !reposition && doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
         let from = pending.map_or_else(|| super::FollowFrom::input(self.scroll.keyed), |p| p.from);
-        let keyed = from != super::FollowFrom::Other && !below;
+        let keyed = reposition || (from != super::FollowFrom::Other && !below);
         let action = self.follow_bounds(laid, source).and_then(|(y, h)| {
             plinth_richtext::follow_caret_scroll(
                 y,
@@ -618,7 +619,11 @@ impl App {
                 document: doc.id,
                 revision: doc.revision,
                 head: plinth_richtext::CharOffset(doc.selection.head),
-                from,
+                from: if reposition {
+                    super::FollowFrom::input(true)
+                } else {
+                    from
+                },
                 provisional: Some(offset.clamp(0.0, md.max_scroll())),
             });
             return;
@@ -627,6 +632,9 @@ impl App {
             return;
         };
         match action {
+            plinth_richtext::ScrollFollow::Glide(to) if reposition => {
+                self.preview.markdown.scroll_to(to);
+            }
             plinth_richtext::ScrollFollow::Glide(to) => {
                 self.glide_pane_to(ScrollTarget::Markdown, to);
             }

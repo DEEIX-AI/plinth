@@ -37,7 +37,7 @@ impl App {
     /// 超大文档用双精度行号，不能先把整篇文档的位置压成单精度像素。
     pub(crate) fn editor_view_line(&self, doc: &Document) -> f64 {
         let height = self.editor_line_height();
-        crate::layout::drawn_scroll_line(doc.scroll_line, height)
+        crate::layout::drawn_scroll_line(doc.scroll_line - self.typewriter_inset(), height)
             - f64::from(self.edge_offset(ScrollTarget::Editor(doc.id))) / f64::from(height)
     }
 }

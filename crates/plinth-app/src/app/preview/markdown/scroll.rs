@@ -590,6 +590,9 @@ impl App {
             return;
         }
         self.preview.markdown.align = None;
+        if self.markdown_typewriter() {
+            return;
+        }
         let y = laid.y_of_line(text_line(doc), doc.text().line_count());
         self.preview.markdown.scroll_to(y);
     }

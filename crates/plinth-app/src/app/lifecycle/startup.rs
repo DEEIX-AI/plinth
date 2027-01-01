@@ -243,6 +243,8 @@ impl App {
                 wheel: Default::default(),
                 carry_x: 0.0,
                 keyed: false,
+                typewriter: None,
+                reposition_live_caret: false,
             },
             jumps: crate::app::editor::Jumps {
                 navigation: Default::default(),

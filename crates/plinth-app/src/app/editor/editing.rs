@@ -301,6 +301,10 @@ impl App {
 
     /// 返回编辑区内容的总高度（逻辑像素），供滚动条使用：可滚动的距离加一屏高度。
     pub(in crate::app) fn content_height(&self) -> f32 {
+        if self.typewriter_inset() > 0.0 {
+            return self.scroll_track().h
+                + self.max_scroll_line() as f32 * self.editor_line_height();
+        }
         editor_content_height(
             self.row_count(),
             self.scroll_track().h,
