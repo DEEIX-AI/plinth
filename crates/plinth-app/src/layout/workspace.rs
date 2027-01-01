@@ -55,8 +55,8 @@ fn reading_column_respects_breakpoints_and_caps_theme_padding() {
     for (width, x, y) in [
         (539.0, 24.0, 20.0),
         (540.0, 36.0, 20.0),
-        (600.0, 36.0, 32.0),
-        (720.0, 48.0, 32.0),
+        (600.0, 36.0, 40.0),
+        (720.0, 60.0, 40.0),
     ] {
         let c = column(width, None);
         assert_eq!((c.padding_x, c.padding_y), (x, y));

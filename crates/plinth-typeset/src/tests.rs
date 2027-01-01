@@ -360,10 +360,10 @@ fn heading_top_margins_graduate_by_level_and_respect_theme_override() {
     let base = 16.0;
     let gap = 0.75;
     let defaults = [
-        (1, 2.0_f32),
-        (2, 1.75),
-        (3, 1.5),
-        (4, 1.25),
+        (1, 2.35_f32),
+        (2, 2.10),
+        (3, 1.75),
+        (4, 1.40),
         (5, 1.25),
         (6, 1.25),
     ];

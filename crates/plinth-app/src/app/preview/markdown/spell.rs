@@ -35,7 +35,7 @@ impl App {
         if self.preview.markdown.spell_deco_key == Some(key) {
             return;
         }
-        let style = plinth_richtext::MarkStyle::WavyUnderline(self.palette.error.alpha(0.85));
+        let style = plinth_richtext::MarkStyle::WavyUnderline(self.palette.error.alpha(0.55));
         let marks: Vec<_> = self
             .source_spell
             .issues

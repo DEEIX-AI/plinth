@@ -37,9 +37,6 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         .sidebar_card()
         .map_or(app.layout.sidebar, |(rect, _)| rect);
     let track_clip = clip.intersect(app.layout.window);
-    let track_bg = over(crate::view::workspace_sidebar_bg(app), p.hover_fill());
-    frame.rect_clipped(track, p.hover_fill(), RADIUS_TAB, track_clip);
-    let (raised, edge) = segment_colors(p, track_bg);
 
     let active = (app.panels.sidebar.view == crate::layout::SidebarView::Files)
         .then_some(app.panels.sidebar.file_mode);
@@ -61,11 +58,9 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
             Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
             None => to,
         };
-        frame.rect_clipped(slot, edge, RADIUS_ROW, track_clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, track_clip);
+        frame.rect_clipped(slot, p.tint_neutral(TintTier::Soft), RADIUS_ROW, track_clip);
     }
 
-    let active_ink = plinth_theme::ColorPair::on(track_bg, raised, p.text).foreground;
     for &(rect, mode) in &nav.mode_tabs {
         if rect.w <= 0.0 {
             continue;
@@ -87,12 +82,10 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
         } else if !on && hovered {
             frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, track_clip);
         }
-        let color = if on {
-            active_ink
-        } else if hovered {
+        let color = if on || hovered {
             p.text
         } else {
-            p.text_muted
+            p.chrome_icon()
         };
         let icon = match mode {
             crate::app::workspace::SidebarFileMode::Tree => icons::UiIcon::FolderTree,
@@ -205,9 +198,28 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
         } else if hovered {
             p.sidebar.row.hover.foreground
         } else {
-            p.text
+            p.text_muted
         };
-        ui_text(frame, app, text_x, row, &label, color, clip);
+        if active {
+            let medium = plinth_render::Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            };
+            let base = super::super::text::ui_baseline(app, row, app.fonts.ui);
+            frame.text_faux(
+                FontKind::Ui,
+                medium,
+                app.fonts.ui,
+                text_x,
+                base,
+                &label,
+                color,
+                clip,
+            );
+        } else {
+            ui_text(frame, app, text_x, row, &label, color, clip);
+        }
         recorded.push((row.intersect(clip), idx, disc.map(|d| d.intersect(clip))));
     }
     app.panels.sidebar.navigation.outline_rows = recorded;
@@ -243,8 +255,8 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         let cy = center(switcher).1;
         let managed = workspace.is_some_and(|w| w.kind == plinth_config::WorkspaceKind::Managed);
         let kind_icon = match crate::app::WorkspaceMenuIcon::for_path(root, managed) {
-            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Notebook, p.accent),
-            crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.accent),
+            crate::app::WorkspaceMenuIcon::Builtin => (icons::UiIcon::Notebook, p.text_muted),
+            crate::app::WorkspaceMenuIcon::Cloud => (icons::UiIcon::Cloud, p.text_muted),
             crate::app::WorkspaceMenuIcon::Local => (icons::UiIcon::Folder, p.text_muted),
         };
         icons::with_emphasized(true, || {
@@ -603,8 +615,11 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             let menu_hover = app.shell_hovered(new_menu, clip);
             let rest_bg = p.tint_neutral(TintTier::Subtle);
             let base_bg = side_bg.over(p.frame_bg);
-            frame.rect_clipped(new_note, rest_bg, p.control_radius, clip);
-            frame.rect_clipped(new_menu, rest_bg, p.control_radius, clip);
+            let engaged = note_hover || menu_hover || new_open;
+            if engaged {
+                frame.rect_clipped(new_note, rest_bg, p.control_radius, clip);
+                frame.rect_clipped(new_menu, rest_bg, p.control_radius, clip);
+            }
             draw_button(
                 frame,
                 p,
@@ -631,8 +646,10 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             );
             let ink = if note_hover {
                 p.text
-            } else {
+            } else if engaged {
                 plinth_theme::ColorPair::on(base_bg, rest_bg, p.text_muted).foreground
+            } else {
+                p.text_muted
             };
             if let Some(label) = nav.new_label {
                 let text_w = frame.measure(FontKind::Ui, app.fonts.ui, label);
@@ -651,8 +668,10 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             }
             let chev_ink = if new_open || menu_hover {
                 p.text
-            } else {
+            } else if engaged {
                 plinth_theme::ColorPair::on(base_bg, rest_bg, p.text_muted).foreground
+            } else {
+                p.text_muted
             };
             icons::chevron(
                 frame,
@@ -671,24 +690,27 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         }
 
         let locate = nav.locate;
-        if locate.w > 0.0 && locate.h > 0.0 {
-            let hovered = app.shell_hovered(locate, clip);
-            draw_button(
-                frame,
-                p,
-                locate,
-                clip,
-                ButtonState {
-                    hovered,
-                    active: hovered
-                        && app.pointer.armed_press
-                            == Some(crate::app::input::ArmedPress::Notebook(
-                                SidebarTarget::Locate,
-                            )),
-                },
-            );
-            let color = if hovered { p.text } else { p.chrome_icon() };
-            icons::locate(frame, center(locate), color, locate);
+        let locate_opacity = app.sidebar_locate_hover_opacity();
+        if locate.w > 0.0 && locate.h > 0.0 && locate_opacity > 0.0 {
+            frame.with_opacity(locate_opacity, |frame| {
+                let hovered = app.shell_hovered(locate, clip);
+                draw_button(
+                    frame,
+                    p,
+                    locate,
+                    clip,
+                    ButtonState {
+                        hovered,
+                        active: hovered
+                            && app.pointer.armed_press
+                                == Some(crate::app::input::ArmedPress::Notebook(
+                                    SidebarTarget::Locate,
+                                )),
+                    },
+                );
+                let color = if hovered { p.text } else { p.chrome_icon() };
+                icons::locate(frame, center(locate), color, locate);
+            });
         }
 
         // 紧凑设置齿轮按钮

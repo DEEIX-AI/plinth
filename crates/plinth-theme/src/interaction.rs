@@ -248,7 +248,7 @@ impl Palette {
             + (self.frame_bg.g - self.editor_bg.g).abs()
             + (self.frame_bg.b - self.editor_bg.b).abs())
             / 3.0;
-        let min_diff = if self.dark { 0.022 } else { 0.018 };
+        let min_diff = if self.dark { 0.025 } else { 0.030 };
         if avg_diff < min_diff {
             let weight =
                 ((min_diff - avg_diff) * (if self.dark { 2.4 } else { 1.15 })).clamp(0.0, 0.25);
@@ -497,11 +497,14 @@ impl crate::ThemeVariant {
             if legacy {
                 palette.selected
             } else if translucent {
-                palette.accent.alpha(if palette.dark { 0.24 } else { 0.16 })
+                (if palette.dark { WHITE } else { BLACK }).alpha(if palette.dark {
+                    0.11
+                } else {
+                    0.072
+                })
             } else {
-                palette
-                    .accent
-                    .alpha(if palette.dark { 0.17 } else { 0.11 })
+                (if palette.dark { WHITE } else { BLACK })
+                    .alpha(if palette.dark { 0.095 } else { 0.062 })
                     .over(sidebar)
             }
         })

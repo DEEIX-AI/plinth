@@ -227,12 +227,27 @@ pub(in crate::view) fn draw_tree_icon(
     if !app.show_file_icons() {
         return;
     }
-    icons::draw_resolved_icon(
-        frame,
-        (x + icons::FOLDER_WIDTH * 0.5, cy),
-        app.file_icons().resolve(target),
-        clip,
-    );
+    let mut icon = app.file_icons().resolve(target);
+    if app.notebook_sidebar() {
+        icon = match icon {
+            icons::FileIcon::Folder { expanded, .. } => icons::FileIcon::Folder {
+                expanded,
+                color: app.palette.text_muted.alpha(0.68),
+            },
+            icons::FileIcon::Glyph(
+                glyph @ (icons::FileGlyph::Markdown
+                | icons::FileGlyph::Text
+                | icons::FileGlyph::Plain
+                | icons::FileGlyph::Info),
+                _,
+            ) => icons::FileIcon::Glyph(glyph, app.palette.text_muted.alpha(0.62)),
+            icons::FileIcon::Glyph(glyph, color) => {
+                icons::FileIcon::Glyph(glyph, color.mix(app.palette.text_muted, 0.35).alpha(0.85))
+            }
+            bitmap @ icons::FileIcon::Bitmap(_) => bitmap,
+        };
+    }
+    icons::draw_resolved_icon(frame, (x + icons::FOLDER_WIDTH * 0.5, cy), icon, clip);
 }
 
 /// 目录列表默认使用收起状态，展开的文件树条目由调用处传入状态。

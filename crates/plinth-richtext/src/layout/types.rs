@@ -17,15 +17,15 @@ pub const BASE_RATIO: f32 = 16.0 / 13.0;
 pub const NARROW_WIDTH: f32 = 600.0;
 /// 正文宽度为「标准」（`markdown.textWidth`）时正文的最大宽度（逻辑像素，经验值）：更宽时居中、
 /// 两侧留白。
-pub const MAX_WIDTH: f32 = 720.0;
+pub const MAX_WIDTH: f32 = 680.0;
 /// 「较宽」给表格和双语长段留出空间，保留两侧页边距。
 pub const WIDE_WIDTH: f32 = 900.0;
 /// 区域不窄于 600 逻辑像素时文档四周的留白（逻辑像素，经验值）。
-pub const PAD: f32 = 32.0;
+pub const PAD: f32 = 40.0;
 /// 窄的时候（分栏，区域宽不足 600 逻辑像素）两边的留白（逻辑像素，经验值）。
 pub const PAD_NARROW: f32 = 20.0;
 /// Wide viewport (`>= 720px`) horizontal left/right margin for Markdown documents.
-pub const PAD_X: f32 = 48.0;
+pub const PAD_X: f32 = 60.0;
 /// Medium viewport (`540..720px`) horizontal left/right margin.
 pub const PAD_X_MEDIUM: f32 = 36.0;
 /// Narrow viewport (`< 540px`) horizontal left/right margin.

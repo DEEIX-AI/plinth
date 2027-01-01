@@ -156,7 +156,7 @@ pub fn folder(frame: &mut Frame<'_>, (x, y): (f32, f32), open: bool, color: Colo
         frame,
         icon,
         (x + FOLDER_WIDTH / 2.0, y + 6.0),
-        18.0,
+        15.5,
         color,
         clip,
     );
@@ -172,7 +172,7 @@ pub fn folders(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Re
         frame,
         UiIcon::Folders,
         (x + FOLDER_WIDTH / 2.0, y + 6.0),
-        18.0,
+        15.5,
         color,
         clip,
     );
@@ -246,9 +246,9 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
             return;
         }
         FileGlyph::Code => (IconName::FileCode, 16.0),
-        FileGlyph::Text => (IconName::FileText, 16.0),
-        FileGlyph::Plain => (IconName::File, 16.0),
-        FileGlyph::Markdown => (IconName::FileText, 16.0),
+        FileGlyph::Text => (IconName::FileText, 14.5),
+        FileGlyph::Plain => (IconName::File, 14.5),
+        FileGlyph::Markdown => (IconName::File, 14.5),
         FileGlyph::Data => (IconName::FileData, 16.0),
         FileGlyph::Shell => (IconName::FileShell, 16.0),
         FileGlyph::Image => (IconName::FileImage, 16.0),
@@ -263,7 +263,7 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
         FileGlyph::Docker => (IconName::FileDocker, 16.0),
         FileGlyph::Git => (IconName::FileGit, 16.0),
         FileGlyph::License => (IconName::FileLicense, 16.0),
-        FileGlyph::Info => (IconName::FileInfo, 16.0),
+        FileGlyph::Info => (IconName::FileInfo, 14.5),
         FileGlyph::Key => (IconName::FileKey, 16.0),
         FileGlyph::Package => (IconName::FilePackage, 16.0),
         FileGlyph::Table => (IconName::Table, 14.5),

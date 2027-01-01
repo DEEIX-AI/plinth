@@ -947,7 +947,11 @@ impl Cx<'_, '_> {
         } else {
             edge - base * 0.95
         };
-        let color = self.colors.elements.list_marker.unwrap_or(env.color);
+        let color = self
+            .colors
+            .elements
+            .list_marker
+            .unwrap_or(self.colors.muted);
         let draw_dot = |out: &mut Vec<Item>, r: f32| {
             out.push(Item::Fill {
                 rect: Rect::new(cx - r, mid - r, r * 2.0, r * 2.0),
@@ -1003,7 +1007,7 @@ impl Cx<'_, '_> {
             .map(|levels| levels[env.depth.min(2)]);
         if let Some(kind) = resolved {
             match kind {
-                plinth_theme::ListBullet::Disc => draw_dot(out, base * 0.17 * bscale),
+                plinth_theme::ListBullet::Disc => draw_dot(out, base * 0.145 * bscale),
                 plinth_theme::ListBullet::Ring => draw_ring(out),
                 plinth_theme::ListBullet::Square => draw_square(out, base * 0.28, 0.75),
                 plinth_theme::ListBullet::Dash => draw_dash(out),
@@ -1018,7 +1022,7 @@ impl Cx<'_, '_> {
             (plinth_theme::ListBullet::Twin, _) => draw_twin(out),
             (plinth_theme::ListBullet::Ring, _) => draw_ring(out),
             (plinth_theme::ListBullet::Diamond, _) => draw_diamond(out),
-            (plinth_theme::ListBullet::Disc, 0) => draw_dot(out, base * 0.17 * bscale),
+            (plinth_theme::ListBullet::Disc, 0) => draw_dot(out, base * 0.145 * bscale),
             (plinth_theme::ListBullet::Disc, 1) => draw_ring(out),
             (plinth_theme::ListBullet::Disc, _) => draw_square(out, base * 0.3, 1.0),
             (plinth_theme::ListBullet::Dash, 0) => draw_dash(out),

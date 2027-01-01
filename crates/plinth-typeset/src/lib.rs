@@ -2300,9 +2300,10 @@ pub fn themed_margins(
             let level = usize::from(*level).clamp(1, 6);
             let heading = style.headings[level - 1];
             let default_top = match level {
-                1 => 2.0,
-                2 => 1.75,
-                3 => 1.5,
+                1 => 2.35,
+                2 => 2.10,
+                3 => 1.75,
+                4 => 1.40,
                 _ => 1.25,
             };
             (

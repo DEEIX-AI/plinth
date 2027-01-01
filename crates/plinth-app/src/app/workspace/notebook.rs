@@ -406,12 +406,12 @@ impl App {
                     max_room.min(min_labeled)
                 };
                 let available = (split_total - chev_w - split_gap).max(0.0);
-                let main_w = if let Some((label, _)) = new_labels
+                let main_w = if let Some((label, min_w)) = new_labels
                     .into_iter()
                     .find(|&(_, min_w)| min_w <= available)
                 {
                     nav.new_label = Some(label);
-                    available
+                    (min_w + 4.0).max(82.0).min(available)
                 } else {
                     available.min(icon_btn)
                 };
