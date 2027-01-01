@@ -66,6 +66,9 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
         if !app.panels.sidebar.peek {
             paint(frame, l.sidebar.intersect(w));
         }
+        if !app.panels.right_sidebar.peek {
+            paint(frame, l.right_sidebar.intersect(w));
+        }
     }
 }
 

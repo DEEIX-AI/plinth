@@ -326,9 +326,9 @@ impl App {
                     // 与视图切换器共用首行，文件树直接从工作区名称下方开始。
                     nav.folder_menu = Rect::new(
                         side.x + 8.0,
-                        nav.mode_track.y + (nav.mode_track.h - BUTTON) * 0.5,
+                        nav.mode_track.y,
                         (nav.mode_track.x - side.x - 12.0).max(0.0),
-                        BUTTON,
+                        nav.mode_track.h,
                     )
                     .intersect(side);
                 } else {
@@ -451,7 +451,7 @@ impl App {
                 // 与工作区侧栏的第一行对齐。按钮、文稿和最近目录共用行宽与点击区域。
                 let x = side.x + 10.0;
                 let width = (side.w - 20.0).max(0.0);
-                let top = if side.y > 0.5 {
+                let top = if floating || self.layout.title_menu.height > 0. {
                     side.y + 10.0
                 } else {
                     TOP_BAR_END + 4.0

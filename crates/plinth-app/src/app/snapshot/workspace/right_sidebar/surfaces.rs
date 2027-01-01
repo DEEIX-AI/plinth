@@ -114,6 +114,78 @@ fn windows_title_menu_preserves_backdrop_in_split_view() {
         shoot(&mut app, &format!("menu-split-{style:?}"));
         assert_eq!(sample(&app), before);
     }
+    app.panels.right_sidebar.visible = true;
+    settle_sidebars(&mut app);
+    assert!(app.layout.right_sidebar.x < app.layout.window.right());
+    shoot(&mut app, "menu-split-right");
+    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let at = |y: usize| image.pixels[(y + 1) * image.width as usize - 5];
+    assert_ne!(at(100), at(700));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_title_menu_sidebar_edges_follow_the_surface() {
+    let (mut app, root) = wide_notebook_app("menu-edges");
+    app.config.ui_animations = Some(false);
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    app.config.ui_tab_style = Some(TabStyle::Pill);
+    app.sync_title_bar();
+    app.panels.sidebar.width = 229.;
+    app.panels.sidebar.visible = true;
+    app.panels.right_sidebar.visible = false;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.new_tab();
+    for (theme, side, editor) in [
+        ("plinth.pastel", Flat, Card),
+        ("plinth.default", Flat, Flat),
+        ("plinth.ignorance", Card, Flat),
+    ] {
+        app.config.light_theme = Some(theme.into());
+        app.config.dark_theme = app.config.light_theme.clone();
+        app.config.ui_sidebar_surface = Some(side);
+        app.config.ui_editor_surface = Some(editor);
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            settle_sidebars(&mut app);
+            let nav = &app.panels.sidebar.navigation;
+            let folder = nav.folder_menu;
+            assert_eq!(folder.y, nav.mode_track.y);
+            assert_eq!(folder.h, nav.mode_track.h);
+            app.on_mouse_move(folder.x + 10., folder.y + 10.);
+            shoot(&mut app, &format!("edges-{theme}-{mode}"));
+            let l = app.layout;
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let pixel =
+                |x: f32, y: f32| image.pixels[y as usize * image.width as usize + x as usize];
+            if editor == Flat {
+                let edge = l.sidebar.right() - 1.;
+                let top = l.sidebar.y + 1.;
+                assert_eq!(pixel(edge, top), pixel(edge, top - 2.), "{theme} {mode}");
+                if side == Flat {
+                    assert_ne!(
+                        pixel(edge, l.card.y + 10.),
+                        pixel(edge - 1., l.card.y + 10.)
+                    );
+                }
+            } else {
+                // 工具条空白处与上一行应是同一渐变，不允许出现侧栏纯色块。
+                let y = app.panels.sidebar.navigation.footer.y;
+                let above = pixel(4., y - 1.).to_ne_bytes();
+                let below = pixel(4., y).to_ne_bytes();
+                assert!(
+                    above
+                        .into_iter()
+                        .zip(below)
+                        .all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{theme} {mode}"
+                );
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

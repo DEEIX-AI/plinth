@@ -94,7 +94,11 @@ fn draw_contents(
     let sidebar = app.layout.right_sidebar;
     let side_bg = workspace_sidebar_bg(app);
     let translucent = workspace_glass(app) && !floating;
-    if !floating && !translucent && app.layout.card.w <= 0.0 {
+    if !floating
+        && !translucent
+        && app.layout.card.w <= 0.0
+        && !crate::view::backdrop::has_backdrop(app)
+    {
         frame.rect(sidebar, side_bg);
     }
     let top = if floating {
