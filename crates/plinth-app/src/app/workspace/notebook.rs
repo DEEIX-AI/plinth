@@ -65,30 +65,26 @@ pub(crate) struct Navigation {
 
 impl Navigation {
     /// 标题栏右侧的分段切换器。
-    fn place_mode_tabs(&mut self, side: Rect, toggle: Rect, floating: bool, compact: bool) {
+    fn place_mode_tabs(&mut self, side: Rect, anchor: Option<Rect>, compact: bool) {
         const SEG_H: f32 = 22.0;
         const GAP: f32 = 2.0;
         const TRACK_PAD: f32 = 2.0;
         // 优先给工作区名称留出 116 像素；按钮宽度不小于自身高度。
         let min_left = if compact {
             side.x + 8.0 + 116.0 + 4.0
-        } else if floating {
-            side.x + 10.0
-        } else {
+        } else if let Some(toggle) = anchor {
             (toggle.right() + 6.0).max(side.x + 8.0)
+        } else {
+            side.x + 10.0
         };
-        let right_edge = side.right() - if floating { 10.0 } else { 8.0 };
+        let right_edge = side.right() - if anchor.is_some() { 8.0 } else { 10.0 };
         let avail = (right_edge - min_left).max(0.0);
         let seg_w = ((avail - TRACK_PAD * 2.0 - GAP * 2.0) / 3.0)
             .floor()
             .clamp(if compact { SEG_H } else { 16.0 }, 28.0);
         let track_w = seg_w * 3.0 + GAP * 2.0 + TRACK_PAD * 2.0;
         let track_x = (right_edge - track_w).max(side.x + 4.0);
-        let cy = if floating {
-            side.y + 20.0
-        } else {
-            toggle.y + toggle.h * 0.5
-        };
+        let cy = anchor.map_or(side.y + 20.0, |row| row.y + row.h * 0.5);
         let track_y = cy - (SEG_H + TRACK_PAD * 2.0) * 0.5;
         self.mode_track = Rect::new(track_x, track_y, track_w, SEG_H + TRACK_PAD * 2.0);
         let y = track_y + TRACK_PAD;
@@ -308,7 +304,7 @@ impl App {
         });
         let center_y = self.sidebar_heading_center();
         let floating = self.panels.sidebar.peek && !self.panels.sidebar.visible;
-        let toggle = self.layout.sidebar_row_anchor();
+        let anchor = (!floating).then(|| self.layout.sidebar_row_anchor());
         let compact = self.compact_file_header();
         let show_locate = self.active_sidebar_path().is_some();
         let show_filter = !self.sidebar_left_outline();
@@ -316,7 +312,7 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                nav.place_mode_tabs(side, toggle, floating, compact);
+                nav.place_mode_tabs(side, anchor, compact);
                 let header_y = if floating {
                     side.y + 38.0
                 } else {

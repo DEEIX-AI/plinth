@@ -55,11 +55,11 @@ enum TitleBar {
 }
 
 impl TitleBar {
-    fn resolve(os: &str, native: bool, menus: bool) -> Self {
+    fn resolve(os: &str, config: &plinth_config::Config) -> Self {
         match os {
             "macos" | "web" => Self::System,
-            _ if native => Self::NativeWithMenuButton,
-            "windows" if menus => Self::CustomWithMenus,
+            _ if config.ui_native_title_bar == Some(true) => Self::NativeWithMenuButton,
+            "windows" if config.ui_menu_bar == Some(true) => Self::CustomWithMenus,
             _ => Self::Custom,
         }
     }
@@ -72,11 +72,7 @@ impl App {
         } else {
             std::env::consts::OS
         };
-        TitleBar::resolve(
-            os,
-            self.config.ui_native_title_bar == Some(true),
-            self.config.ui_menu_bar == Some(true),
-        )
+        TitleBar::resolve(os, &self.config)
     }
 
     pub(crate) fn title_menu_enabled(&self) -> bool {
@@ -242,11 +238,16 @@ fn windows_title_menu_preferences_are_platform_specific() {
     use TitleBar::*;
     for native in [false, true] {
         for menus in [false, true] {
-            assert_eq!(TitleBar::resolve("macos", native, menus), System);
+            let config = plinth_config::Config {
+                ui_native_title_bar: Some(native),
+                ui_menu_bar: Some(menus),
+                ..Default::default()
+            };
+            assert_eq!(TitleBar::resolve("macos", &config), System);
             let shared = if native { NativeWithMenuButton } else { Custom };
-            assert_eq!(TitleBar::resolve("linux", native, menus), shared);
+            assert_eq!(TitleBar::resolve("linux", &config), shared);
             assert_eq!(
-                TitleBar::resolve("windows", native, menus),
+                TitleBar::resolve("windows", &config),
                 if menus && !native {
                     CustomWithMenus
                 } else {
