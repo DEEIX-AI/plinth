@@ -30,6 +30,7 @@ fn dragging_a_file_onto_a_folder_moves_it_and_its_tab_follows() {
     let root = app.editor.workspace.as_ref().unwrap().root.clone();
     app.open_path(&root.join("notes.md"));
     app.run(Command::Insert("edited ".into()));
+    app.toggle_read_only();
     paint(&mut app);
 
     // 拖到 `lib` 上：`lib` 是放置目标，鼠标下的行不显示悬停高亮。
@@ -70,6 +71,13 @@ fn dragging_a_file_onto_a_folder_moves_it_and_its_tab_follows() {
         Some(root.join("lib/notes.md").as_path())
     );
     assert!(doc.is_dirty());
+    assert!(doc.is_locked());
+    assert!(
+        app.state
+            .readonly_files
+            .contains(&root.join("lib/notes.md"))
+    );
+    assert!(!app.state.readonly_files.contains(&root.join("notes.md")));
     let ws = app.editor.workspace.as_ref().unwrap();
     assert_eq!(ws.selected_entry().unwrap().path, root.join("lib/notes.md"));
     assert!(app.panels.tree.drag.is_none());

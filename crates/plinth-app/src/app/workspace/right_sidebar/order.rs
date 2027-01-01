@@ -38,7 +38,7 @@ fn can_toggle(order: &[Tool], tool: Tool) -> bool {
 }
 
 impl App {
-    fn tool_id(&self, tool: Tool) -> &str {
+    pub(super) fn tool_id(&self, tool: Tool) -> &str {
         match tool {
             Tool::Outline => "outline",
             Tool::Links => "links",

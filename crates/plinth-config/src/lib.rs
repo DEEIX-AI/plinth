@@ -39,8 +39,8 @@ pub use history::WorkspaceHistory;
 pub use json::Json;
 pub use state::{
     BADGE_COLORS, MAX_COMMIT_MESSAGES, MAX_FOLDED_HEADING_DOCS, MAX_RECENT, MAX_RECENT_FILES,
-    MAX_SESSIONS, PaneNode, RECENT_IN_MENU, Session, SessionPane, SessionPanes, State, Tab,
-    TerminalSession, WindowFrame, state_path,
+    MAX_SESSIONS, PaneNode, RECENT_IN_MENU, Session, SessionPane, SessionPanes, SidebarSession,
+    State, Tab, TerminalSession, WindowFrame, state_path,
 };
 pub use sync::e2ee::sha256_hex;
 pub use version::{compare_versions, compare_versions_for_channel};

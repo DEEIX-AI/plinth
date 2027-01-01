@@ -125,6 +125,7 @@ fn quitting_keeps_unsaved_changes_for_next_time() {
     app.run(Command::Insert("留着 ".into()));
     std::fs::remove_file(&gone).unwrap();
     app.activate_tab(1);
+    app.toggle_read_only();
 
     // 退出：不询问是否保存，直接退出（未保存的内容由备份保留）。
     app.request_quit();
@@ -169,6 +170,8 @@ fn quitting_keeps_unsaved_changes_for_next_time() {
     let text = |app: &App, i: usize| app.editor.documents[i].text().rope().unwrap().to_string();
     assert!(text(&next, 0).starts_with("// 还没存\n"));
     assert_eq!(text(&next, 1), "草稿");
+    assert!(next.editor.documents[1].is_locked());
+    assert!(!next.editor.documents[0].is_locked());
     assert_eq!(text(&next, 3), "留着 x");
     // 刚恢复的内容无需立即重新备份。
     next.backup_tick(Instant::now() + Duration::from_secs(5));
@@ -926,4 +929,88 @@ fn auto_save_quit_never_substitutes_an_original_for_a_failed_backup() {
     app.answer_save_prompt(SaveChoice::Cancel);
     assert!(app.editor.active().unwrap().is_dirty());
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn remembered_read_only_survives_closing_the_tab_and_standalone_unlock() {
+    let (mut app, root) = note_app("remember-lock");
+    let path = root.join("薄荷.md");
+    app.open_path(&path);
+    let id = app.editor.active().unwrap().id;
+    app.set_read_only(id, true);
+    app.close_tabs(vec![id]);
+    app.remember_session();
+    let mut next = blank_app(false);
+    next.state = plinth_config::State::parse(&app.state.to_json());
+    next.init_standalone_doc();
+    next.open_path(&path);
+    assert!(next.editor.active().unwrap().is_locked());
+    next.toggle_read_only();
+    let mut reopened = blank_app(false);
+    reopened.state = plinth_config::State::parse(&next.state.to_json());
+    reopened.open_folder_now(&root);
+    reopened.open_path(&path);
+    assert!(!reopened.editor.active().unwrap().is_locked());
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn remembered_sidebar_choices_follow_the_workspace() {
+    use crate::app::workspace::{
+        SidebarFileMode,
+        right_sidebar::tools::{LinksFilter, Tool},
+    };
+    let (mut app, root) = note_app("remember-panels");
+    app.set_notebook_file_mode(SidebarFileMode::FlatList);
+    app.panels.sidebar.pinned_collapsed = true;
+    app.set_right_sidebar(true);
+    app.activate_sidebar_tool(Tool::Tags);
+    app.panels.right_sidebar.tools.alphabetical = true;
+    app.panels.right_sidebar.tools.tree = true;
+    app.panels.right_sidebar.tools.links_filter = LinksFilter::Outgoing;
+    app.remember_session();
+    let mut next = blank_app(false);
+    next.panels.sidebar.legacy_chrome = false;
+    next.state = plinth_config::State::parse(&app.state.to_json());
+    next.open_folder_now(&root);
+    assert_eq!(next.panels.sidebar.file_mode, SidebarFileMode::FlatList);
+    assert!(next.panels.sidebar.pinned_collapsed);
+    assert_eq!(next.sidebar_tool(), Tool::Tags);
+    assert!(next.panels.right_sidebar.tools.alphabetical);
+    assert!(next.panels.right_sidebar.tools.tree);
+    assert_eq!(
+        next.panels.right_sidebar.tools.links_filter,
+        LinksFilter::Outgoing
+    );
+    next.config.ui_right_sidebar_tools = vec!["links".into()];
+    next.restore_sidebar_choices();
+    assert_eq!(next.sidebar_tool(), Tool::Links);
+    next.open_folder_now(&root.join("Recipes"));
+    assert_eq!(next.panels.sidebar.file_mode, SidebarFileMode::Tree);
+    assert!(!next.panels.sidebar.pinned_collapsed);
+    assert!(!next.panels.right_sidebar.tools.alphabetical);
+    assert_eq!(
+        next.panels.right_sidebar.tools.links_filter,
+        LinksFilter::All
+    );
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn remembered_sidebar_visibility_ignores_temporary_hiding() {
+    let (mut app, root) = note_app("remember-visibility");
+    app.set_sidebar(true);
+    app.sync_sidebar_for_width(1280., 300.);
+    assert!(app.panels.sidebar.auto_hidden);
+    app.remember_session();
+    assert!(!app.state.session_for(&root).unwrap().sidebar_hidden);
+    app.sync_sidebar_for_width(300., 1280.);
+    app.apply_markdown_focus(true);
+    app.remember_session();
+    assert!(!app.state.session_for(&root).unwrap().sidebar_hidden);
+    app.apply_markdown_focus(false);
+    app.set_sidebar(false);
+    app.remember_session();
+    assert!(app.state.session_for(&root).unwrap().sidebar_hidden);
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }

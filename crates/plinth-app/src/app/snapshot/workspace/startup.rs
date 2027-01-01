@@ -55,6 +55,16 @@ fn startup_behavior_controls_launch_targets_and_default_folder() {
         Some(canon_note.as_path())
     );
 
+    // Opening the folder explicitly restores its tree, without opening saved tabs.
+    let args = crate::cli::parse([canon_ws.clone().into_os_string()]).unwrap();
+    let mut explicit = Editor::default();
+    crate::open_launch_targets(&mut explicit, &args, &Config::default(), &state, None);
+    assert!(explicit.documents.is_empty());
+    assert_eq!(
+        explicit.workspace.unwrap().expanded_folders(),
+        [canon_ws.join("other")]
+    );
+
     // 2. RestoreFilesAndFolders with empty saved tabs leaves documents empty so the new tab opens.
     let mut empty_tabs_state = state.clone();
     empty_tabs_state.set_session(Session {

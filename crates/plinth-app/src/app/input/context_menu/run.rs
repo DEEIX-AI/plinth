@@ -357,24 +357,13 @@ impl App {
             MenuCommand::NotebookNameOrder(_)
             | MenuCommand::TreeModifiedOrder
             | MenuCommand::TreeCreatedOrder => {
-                match command {
-                    MenuCommand::NotebookNameOrder(reverse) => {
-                        self.panels.sidebar.reverse_name_order = reverse;
-                        self.panels.sidebar.sort_by_modified = false;
-                        self.panels.sidebar.sort_by_created = false;
-                        self.panels.sidebar.manual_sort = false;
-                    }
-                    MenuCommand::TreeModifiedOrder => {
-                        self.panels.sidebar.sort_by_modified = true;
-                        self.panels.sidebar.sort_by_created = false;
-                        self.panels.sidebar.manual_sort = false;
-                    }
-                    _ => {
-                        self.panels.sidebar.sort_by_created = true;
-                        self.panels.sidebar.sort_by_modified = false;
-                        self.panels.sidebar.manual_sort = false;
-                    }
-                }
+                use plinth_config::FileTreeSortOrder;
+                self.set_file_tree_sort_order(match command {
+                    MenuCommand::NotebookNameOrder(false) => FileTreeSortOrder::NameAsc,
+                    MenuCommand::NotebookNameOrder(true) => FileTreeSortOrder::NameDesc,
+                    MenuCommand::TreeModifiedOrder => FileTreeSortOrder::ModifiedDesc,
+                    _ => FileTreeSortOrder::CreatedDesc,
+                });
                 self.refresh_sidebar_entries();
             }
             _ => {

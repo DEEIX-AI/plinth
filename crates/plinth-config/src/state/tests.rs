@@ -40,6 +40,7 @@ fn sample() -> State {
             PathBuf::from("/a/项目/main.rs"),
             PathBuf::from("/c/笔记.md"),
         ],
+        readonly_files: [PathBuf::from("/a/项目/main.rs")].into(),
         recent_note_edits: vec![PathBuf::from("/b/摘录.md"), PathBuf::from("/c/笔记.md")],
         note_favorites: vec![PathBuf::from("/c/笔记.md"), PathBuf::from("/b/摘录.md")],
         home_tab_order: vec!["favorites".into(), "recent".into(), "documents".into()],
@@ -77,9 +78,12 @@ fn sample() -> State {
                 folders: vec![PathBuf::from("/tmp/extra"), PathBuf::from("/tmp/另一个")],
                 name: Some("后端组".into()),
                 readonly: vec![PathBuf::from("/a/项目/main.rs")],
+                readonly_drafts: vec![1],
+                sidebar: Default::default(),
                 readonly_all: true,
                 encodings: vec![(PathBuf::from("/a/项目/main.rs"), "GB18030".into())],
                 text_scrolls: Vec::new(),
+                markdown_views: Default::default(),
                 sidebar_hidden: true,
                 right_sidebar_open: true,
                 manual_sort: true,
@@ -132,6 +136,9 @@ fn sample() -> State {
                 readonly: Vec::new(),
                 encodings: Vec::new(),
                 text_scrolls: Vec::new(),
+                markdown_views: Default::default(),
+                readonly_drafts: vec![],
+                sidebar: Default::default(),
                 readonly_all: false,
                 sidebar_hidden: false,
                 right_sidebar_open: false,
@@ -394,4 +401,18 @@ fn preview_modes_round_trip_all_kinds_and_source_mode() {
         ]
         .into()
     );
+}
+
+#[test]
+fn legacy_file_locks_can_be_cleared_outside_the_original_session() {
+    let file = PathBuf::from("/a/项目/main.rs");
+    let mut old = sample();
+    old.readonly_files.clear();
+    let mut state = State::parse(&old.to_json());
+    assert!(state.readonly_files.contains(&file));
+    state.set_file_readonly(file.clone(), false);
+    let next = State::parse(&state.to_json());
+    assert!(!next.readonly_files.contains(&file));
+    assert!(next.sessions[0].readonly.is_empty());
+    assert!(next.sessions[0].readonly_all);
 }

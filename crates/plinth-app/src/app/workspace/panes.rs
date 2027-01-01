@@ -298,6 +298,59 @@ impl App {
         self.exchange_pane_ui(&mut parked);
     }
 
+    /// Only consider documents still present in each pane, not tabs already moved away.
+    pub(super) fn background_markdown_views(
+        &self,
+    ) -> std::collections::HashMap<DocumentId, (f32, bool)> {
+        let mut views = std::collections::HashMap::new();
+        for pane in &self.editor.panes.others {
+            let Some(parked) = self.panes.parked.iter().find(|p| p.id == pane.id) else {
+                continue;
+            };
+            for &id in &pane.tabs {
+                if let Some(view) = parked.preview.markdown.session_view(id) {
+                    views.insert(id, view);
+                }
+            }
+        }
+        views
+    }
+
+    pub(in crate::app) fn restore_markdown_views(
+        &mut self,
+        views: &std::collections::HashMap<DocumentId, (f32, bool)>,
+    ) {
+        if views.is_empty() {
+            return;
+        }
+        for doc in self.editor.tabs() {
+            if let Some(&view) = views.get(&doc.id) {
+                self.preview.markdown.restore_view(doc.id, view);
+            }
+        }
+        for pane in &self.editor.panes.others {
+            let parked = &mut self.panes.parked;
+            let mut saved = pane
+                .tabs
+                .iter()
+                .filter_map(|id| Some((*id, *views.get(id)?)))
+                .peekable();
+            if saved.peek().is_none() {
+                continue;
+            }
+            let index = parked
+                .iter()
+                .position(|p| p.id == pane.id)
+                .unwrap_or_else(|| {
+                    parked.push(ParkedPane::new(pane.id));
+                    parked.len() - 1
+                });
+            for (id, view) in saved {
+                parked[index].preview.markdown.restore_view(id, view);
+            }
+        }
+    }
+
     /// 前台以外的各窗格收着的预览状态。
     pub(crate) fn parked_previews(&self) -> impl Iterator<Item = &PanePreview> {
         self.panes.parked.iter().map(|p| &p.preview)

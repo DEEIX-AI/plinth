@@ -403,6 +403,7 @@ impl App {
         let active = self.editor.active;
         // 右侧随文档编辑，需要立即有内容，因此就地读取。
         let index = self.editor.open(path);
+        self.restore_file_lock(index);
         self.editor.active = active;
         self.editor.documents[index]
             .text_editable()

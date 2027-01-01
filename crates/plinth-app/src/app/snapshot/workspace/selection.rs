@@ -65,6 +65,7 @@ fn permanent_delete_skips_the_trash() {
 
     // 确认框说明无法恢复，按钮是「永久删除」；平常的删除是移到废纸篓。
     let file = [root.join("a.txt")];
+    app.state.set_file_readonly(file[0].clone(), true);
     use winit::keyboard::{Key, NamedKey};
     let a = row_of(&app, "a.txt");
     click_row_with(&mut app, a, ModifiersState::empty());
@@ -82,9 +83,11 @@ fn permanent_delete_skips_the_trash() {
     assert!(app.overlays.alert.as_ref().unwrap().suppression.is_none());
     assert!(app.alert_key(&Key::Named(NamedKey::Escape), false));
     assert!(file[0].exists());
+    assert!(app.state.readonly_files.contains(&file[0]));
     app.run_action(crate::keymap::Action::DeleteFilePermanently);
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(!root.join("a.txt").exists());
+    assert!(!app.state.readonly_files.contains(&file[0]));
     assert_eq!(app.status.message.as_deref(), Some("已删除：a.txt"));
 
     std::fs::remove_dir_all(&dir).unwrap();
