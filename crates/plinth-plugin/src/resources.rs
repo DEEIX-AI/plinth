@@ -45,6 +45,20 @@ impl Package {
         Ok(())
     }
 
+    /// Authors must fix outdated arguments even when the desktop can fall back.
+    ///
+    /// # Errors
+    /// Returns an invalid declaration or a translation argument mismatch.
+    pub fn check_for_publication(&self) -> Result<(), String> {
+        self.check_declarations()?;
+        for (_, coverage) in &self.localizations {
+            if let Some(error) = coverage.incompatible.values().next() {
+                return Err(error.clone());
+            }
+        }
+        Ok(())
+    }
+
     /// Check whether a package can be activated on this host.
     ///
     /// # Errors

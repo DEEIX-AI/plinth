@@ -14,7 +14,8 @@ The commands assume `gh` is signed in to an account that can run workflows in `D
 
    It raises `VERSION` and drafts both [changelogs](../docs/changelog/en.md) from the commit subjects since the last tag.
 2. Rewrite both changelog sections for readers, following the headings and tone in the [release guide](README.md#1-prepare-version-and-bilingual-changelogs). The Chinese file starts with English drafts.
-3. Run `cargo fmt --all --check`, `node release/common/check-release.mjs` and `node --test release/tests/*.test.mjs`, commit `chore(release): prepare Plinth X.Y.Z`, open the pull request into `dev` and merge it after CI passes.
+3. [Check language pack compatibility](README.md#official-language-packs) with the previous public catalog and ZIPs before testing new translations.
+4. Run `cargo fmt --all --check`, `node release/common/check-release.mjs` and `node --test release/tests/*.test.mjs`, commit `chore(release): prepare Plinth X.Y.Z`, open the pull request into `dev` and merge it after CI passes.
 
 From here until publication, accept only fixes into this release. Hold new features, refactors and performance work for the next version.
 

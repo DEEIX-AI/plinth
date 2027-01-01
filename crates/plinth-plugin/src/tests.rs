@@ -563,6 +563,32 @@ fn language_pack_is_a_reviewed_resource_and_survives_zip() {
 }
 
 #[test]
+fn previous_language_pack_can_be_installed_but_not_republished_with_stale_arguments() {
+    let temp = scratch("previous-language");
+    let source = temp.join("source");
+    fs::create_dir_all(source.join("ui")).unwrap();
+    fs::write(
+        source.join("plugin.json"),
+        r#"{"id":"plinth.locale-fr-fr","name":"Français","version":"0.1.5",
+            "contributes":{"localizations":[{"locale":"fr-FR","name":"Français","dir":"ui"}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("ui/main.ftl"),
+        "common-save = Enregistrer\nsettings-theme-removed = Ancien thème\n",
+    )
+    .unwrap();
+    let package = plugin::install(&source, &temp.join("extensions")).unwrap();
+    assert!(package.can_activate());
+    assert_eq!(package.localizations[0].1.translated, 1);
+    assert!(
+        plugin::pack(&source)
+            .unwrap_err()
+            .contains("settings-theme-removed")
+    );
+}
+
+#[test]
 fn invalid_translation_can_be_identified_for_update_without_loading_it() {
     let root = scratch("outdated-language");
     let dir = root.join("plinth.locale-de-de");
@@ -600,6 +626,7 @@ fn invalid_language_updates_keep_original_and_cannot_run_code() {
     for bad in [
         "broken = {",
         "common-save = A\ncommon-save = B",
+        "common-save = A\ncommon-save = { $old }",
         "settings-theme-removed = Pas de paramètre",
         "common-save = { $secret }",
         "unknown-key = no",

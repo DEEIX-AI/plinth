@@ -277,7 +277,7 @@ pub(crate) fn run(args: &[&str], machine: bool) -> Result<(String, ExitCode)> {
                 plugin::inspect(path)
             }
             .map_err(invalid)?;
-            package.check_declarations().map_err(invalid)?;
+            package.check_for_publication().map_err(invalid)?;
             summary(&package)
         }
         ["pack", dir, path] => {

@@ -195,7 +195,9 @@ Use protected GitHub Actions environments with branch and tag restrictions. Keep
 
 ### Official language packs
 
-Starting with 0.1.3, prepare all translations in `DEEIX-AI/plinth-extensions` before releasing a stable desktop. Merge the catalog workflow there first. The release job dispatches Catalog after public verification and promotion to main. Drafts, prereleases and tag replays skip this step. No desktop version change is needed for a translation-only revision.
+For each stable release, test the candidate with the previous public catalog and its original language ZIPs in isolated storage. Check that the browser offers the latest build at or below the desktop version. Install a pack and restart with it selected. Existing translations should still appear. Missing messages and messages with changed arguments should use built-in English. When the matching pack is available, update in place and check that the language stays selected.
+
+Keep `cargo xtask plugin check <zip>` and `cargo xtask plugin pack` strict for new translations. Check the public message baseline in `DEEIX-AI/plinth-extensions` before publishing new packs. Desktop users can keep the previous packs while translations catch up. The release job dispatches Catalog after public verification and promotion to main. Drafts, prereleases and tag replays skip this step. No desktop version change is needed for a translation-only revision.
 
 For immediate sync, restrict the `language-packs` environment to protected `main` for immediate dispatch. For release branches or without an App, the hourly Catalog check picks up the latest public stable release. Check the separate Catalog run and its generated index. It compares the public Fluent export from the published tag with the prepared translations. Changed messages require a translation update before retrying. A failed dispatch or Catalog run leaves the desktop release intact. After correcting the problem, retry for the same published tag, for example
 

@@ -256,12 +256,14 @@ pub struct LanguageCoverage {
     pub total: usize,
     /// 其他版本的消息或拼写错误的键。
     pub unknown: Vec<String>,
+    /// 与宿主参数不一致的消息及其诊断。运行时跳过这些翻译，打包时报告错误。
+    pub incompatible: BTreeMap<String, String>,
 }
 
 /// 检查语言标签、语法、重复键、消息参数与覆盖范围，不激活语言包。
 ///
 /// # Errors
-/// 翻译参数与宿主约定不同、没有可识别的消息，或语言包无法加载时返回错误。
+/// 语言包格式无效、键重复或没有可用的消息时返回错误。
 pub fn check_language_pack(
     tag: &str,
     sources: &[(&str, &str)],
@@ -269,7 +271,8 @@ pub fn check_language_pack(
     checked_bundle(tag, sources).map(|(_, coverage)| coverage)
 }
 
-/// Both activation and inspection must validate the same messages and variables.
+/// Validate the original resources first so that dropping an obsolete
+/// translation cannot hide a duplicate in this or another file.
 pub(super) fn checked_bundle(
     tag: &str,
     sources: &[(&str, &str)],
@@ -284,6 +287,7 @@ pub(super) fn checked_bundle(
         translated: 0,
         total: catalog.len(),
         unknown: Vec::new(),
+        incompatible: BTreeMap::new(),
     };
     for &(file, source) in sources {
         let resource = FluentResource::try_new(source.to_owned())
@@ -305,9 +309,11 @@ pub(super) fn checked_bundle(
             let mut vars = BTreeSet::new();
             pattern_vars(pattern, &mut vars);
             if &vars != expected {
-                return Err(format!(
-                    "{tag}/{file}: {id} expected {expected:?}, got {vars:?}"
-                ));
+                coverage.incompatible.insert(
+                    id.to_owned(),
+                    format!("{tag}/{file}: {id} expected {expected:?}, got {vars:?}"),
+                );
+                continue;
             }
             coverage.translated += 1;
         }
@@ -316,7 +322,24 @@ pub(super) fn checked_bundle(
             .map_err(|errors| format!("{tag}/{file}: {errors:?}"))?;
     }
     if coverage.translated == 0 {
-        return Err(format!("{tag}: no matching Plinth messages"));
+        return Err(coverage
+            .incompatible
+            .into_values()
+            .next()
+            .unwrap_or_else(|| format!("{tag}: no matching Plinth messages")));
+    }
+    if !coverage.incompatible.is_empty() {
+        // Fluent allows attribute-only messages. Mask obsolete values after
+        // duplicate checks so both direct lookups and references fall back.
+        // Re-serializing the entire pack can change valid multiline patterns.
+        let mut overrides = String::new();
+        for id in coverage.incompatible.keys() {
+            overrides.push_str(id);
+            overrides.push_str(" =\n    .plinth-fallback = true\n");
+        }
+        let masks = FluentResource::try_new(overrides)
+            .map_err(|(_, errors)| format!("{tag}: {errors:?}"))?;
+        bundle.add_resource_overriding(masks);
     }
     Ok((bundle, coverage))
 }
