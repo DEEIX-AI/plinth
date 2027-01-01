@@ -487,9 +487,9 @@ fn focus_return_resyncs_text_cursor_over_editor_body() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_navigation_moves_between_documents() {
+fn title_navigation_moves_between_documents() {
     let dir = navigation_folder("title-navigation");
     let a = dir.join("first.md");
     let b = dir.join("second.md");

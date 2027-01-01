@@ -6,16 +6,16 @@ mod themes;
 mod typography;
 
 use super::*;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 use crate::plinth::{Plinth, WindowKey};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_menu_uses_the_app_commands_and_switches_on_hover() {
+fn title_menu_uses_the_app_commands_and_switches_on_hover() {
     use crate::app::MenuButton;
 
     let mut app = blank_app(false);
-    let path = sample_folder("windows-menu-bar").join("config.json");
+    let path = sample_folder("title-menu-bar").join("config.json");
     app.store.config_path = Some(path.clone());
     assert!(!app.switch_on(Setting::TitleMenuBar));
     app.settings_toggle(Setting::NativeTitleBar);
@@ -86,16 +86,40 @@ fn windows_title_menu_uses_the_app_commands_and_switches_on_hover() {
                 crate::app::MenuEntry::Item(crate::app::MenuCommand::DesktopAction(a), _) if a == action)));
         }
     }
-    app.dismiss_popup();
+    press(&mut app, NamedKey::Escape);
+    assert!(app.overlays.menu_button.is_none());
     app.settings_toggle(Setting::NativeTitleBar);
     assert!(!app.switch_on(Setting::TitleMenuBar));
     assert_eq!(app.layout.title_menu.height, 0.0);
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_bar_switch_updates_the_editor_and_persists() {
-    let (mut plinth, main, key, path) = interface_windows("windows-title-bar");
+fn title_menu_falls_back_at_high_zoom_without_changing_the_button_preference() {
+    let mut app = blank_app(false);
+    app.config.ui_menu_button = Some(false);
+    app.config.ui_menu_bar = Some(true);
+    app.sync_title_bar();
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(720., 480., 1.);
+    for zoom in [100, 200, 100] {
+        app.config.ui_zoom = Some(zoom);
+        app.apply_zoom();
+        let narrow = zoom == 200;
+        assert_eq!(app.layout.title_menu.height > 0., !narrow);
+        assert_eq!(app.layout.app_menu_button.w > 0., narrow);
+        assert!(app.title_menu_enabled());
+        assert!(!app.app_menu_button_shown());
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn title_bar_switch_updates_the_editor_and_persists() {
+    let (mut plinth, main, key, path) = interface_windows("title-bar");
     let settings = plinth.app(key);
     settings.settings_show_page(SettingsPage::Appearance);
     let item = Setting::NativeTitleBar;
@@ -105,9 +129,12 @@ fn windows_title_bar_switch_updates_the_editor_and_persists() {
     }
     assert!(!settings.switch_on(item));
     let menus = Setting::TitleMenuBar;
+    for query in ["菜单栏", "menu bar"] {
+        assert!(Setting::found(query, settings.settings_modules()).contains(&menus));
+    }
     assert!(!settings.switch_on(menus));
     settings.settings_scroll_setting_into_view(menus);
-    shoot(settings, "windows-title-bar");
+    shoot(settings, "title-bar");
     for native in [true, false] {
         click_part(plinth.app(key), SettingsPart::Switch(item));
         plinth.settle_for_test();
@@ -129,7 +156,7 @@ fn windows_title_bar_switch_updates_the_editor_and_persists() {
     }
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn interface_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     let path = sample_folder(name).join("config.json");
     let mut plinth = Plinth::new(None, None);

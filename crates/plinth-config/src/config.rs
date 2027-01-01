@@ -65,7 +65,7 @@ pub struct Config {
     ///
     /// 隐藏后仍可单按 `Alt` 键临时呼出主菜单。
     pub ui_menu_button: Option<bool>,
-    /// 在 Windows 自绘标题栏中展开主菜单。
+    /// 在 Windows 和 Linux 的自绘标题栏中展开主菜单。
     pub ui_menu_bar: Option<bool>,
     /// macOS 上右键菜单与单选下拉框是否使用系统原生菜单（默认启用）。
     ///

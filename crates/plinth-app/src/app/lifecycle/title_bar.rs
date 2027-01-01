@@ -59,7 +59,7 @@ impl TitleBar {
         match os {
             "macos" | "web" => Self::System,
             _ if config.ui_native_title_bar == Some(true) => Self::NativeWithMenuButton,
-            "windows" if config.ui_menu_bar == Some(true) => Self::CustomWithMenus,
+            "windows" | "linux" if config.ui_menu_bar == Some(true) => Self::CustomWithMenus,
             _ => Self::Custom,
         }
     }
@@ -234,7 +234,7 @@ impl App {
 }
 
 #[test]
-fn windows_title_menu_preferences_are_platform_specific() {
+fn title_menu_preferences_are_platform_specific() {
     use TitleBar::*;
     for native in [false, true] {
         for menus in [false, true] {
@@ -244,16 +244,17 @@ fn windows_title_menu_preferences_are_platform_specific() {
                 ..Default::default()
             };
             assert_eq!(TitleBar::resolve("macos", &config), System);
-            let shared = if native { NativeWithMenuButton } else { Custom };
-            assert_eq!(TitleBar::resolve("linux", &config), shared);
-            assert_eq!(
-                TitleBar::resolve("windows", &config),
-                if menus && !native {
-                    CustomWithMenus
-                } else {
-                    shared
-                }
-            );
+            assert_eq!(TitleBar::resolve("web", &config), System);
+            let expected = if native {
+                NativeWithMenuButton
+            } else if menus {
+                CustomWithMenus
+            } else {
+                Custom
+            };
+            for os in ["windows", "linux"] {
+                assert_eq!(TitleBar::resolve(os, &config), expected, "{os}");
+            }
         }
     }
 }

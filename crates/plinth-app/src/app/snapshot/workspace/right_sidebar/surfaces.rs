@@ -4,9 +4,9 @@ use crate::layout::Setting;
 use SurfaceStyle::{Card, Flat};
 use plinth_config::{SurfaceStyle, TabBarMode, TabStyle};
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_menu_keeps_workspace_rows_aligned_across_themes() {
+fn title_menu_keeps_workspace_rows_aligned_across_themes() {
     let (mut app, root) = wide_notebook_app("menu-surfaces");
     app.config.ui_animations = Some(false);
     app.config.ui_menu_bar = Some(true);
@@ -76,9 +76,9 @@ fn windows_title_menu_keeps_workspace_rows_aligned_across_themes() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_menu_preserves_backdrop_in_split_view() {
+fn title_menu_preserves_backdrop_in_split_view() {
     let (mut app, root) = wide_notebook_app("menu-split");
     app.config.ui_menu_bar = Some(true);
     app.config.ui_animations = Some(false);
@@ -124,9 +124,9 @@ fn windows_title_menu_preserves_backdrop_in_split_view() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_menu_sidebar_edges_follow_the_surface() {
+fn title_menu_sidebar_edges_follow_the_surface() {
     let (mut app, root) = wide_notebook_app("menu-edges");
     app.config.ui_animations = Some(false);
     app.config.ui_menu_bar = Some(true);

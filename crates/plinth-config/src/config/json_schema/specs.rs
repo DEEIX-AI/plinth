@@ -414,7 +414,7 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                 b(
                     "menuBar",
                     false,
-                    "Show application menus in the Windows title bar. 在 Windows 自绘标题栏中显示横向菜单。",
+                    "Show application menus in the custom title bar on Windows and Linux. 在 Windows 和 Linux 的自绘标题栏中显示横向菜单。",
                 ),
                 b(
                     "menuButton",
