@@ -1,6 +1,7 @@
 //! 设置页的布尔开关、文件树过滤策略与行尾配置更新。
 
 use super::*;
+use crate::layout::FileTypeSwitch;
 
 impl App {
     /// “全部”仅解除格式与规则筛选。只有再开启显示隐藏文件，文件树才展示系统项。
@@ -42,10 +43,10 @@ impl App {
             supported_only: vis == plinth_config::FileTreeVisibility::SupportedOnly,
             whitelist_mode: self.config.files_filter_mode.unwrap_or_default()
                 == plinth_config::FileFilterMode::Whitelist,
-            show_notes: self.config.files_show_notes != Some(false),
-            show_attachments: self.config.files_show_attachments != Some(false),
-            show_config: self.config.files_show_config != Some(false),
-            show_code: self.config.files_show_code != Some(false),
+            show_notes: FileTypeSwitch::Notes.enabled(&self.config),
+            show_attachments: FileTypeSwitch::Attachments.enabled(&self.config),
+            show_config: FileTypeSwitch::Config.enabled(&self.config),
+            show_code: FileTypeSwitch::Code.enabled(&self.config),
             custom_extensions: self.config.files_custom_formats.clone(),
         }
         .normalize()
@@ -498,13 +499,10 @@ impl App {
             Setting::FilesRespectGitignore => {
                 self.config.files_visibility == Some(plinth_config::FileTreeVisibility::All)
             }
-            Setting::FilesFilterMode
-            | Setting::FilesShowNotes
-            | Setting::FilesShowAttachments
-            | Setting::FilesShowConfig
-            | Setting::FilesShowCode
-            | Setting::FilesCustomFormats => {
-                self.config.files_visibility != Some(plinth_config::FileTreeVisibility::Custom)
+            s if !s
+                .visible_in_files_visibility(self.config.files_visibility.unwrap_or_default()) =>
+            {
+                true
             }
             Setting::MarkdownLayoutGuides | Setting::MarkdownInputTrace => {
                 self.config.ui_developer_mode != Some(true)
@@ -552,10 +550,7 @@ impl App {
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::ShowHiddenFiles => self.config.files_show_hidden == Some(true),
             Setting::FilesRespectGitignore => self.config.files_respect_gitignore == Some(true),
-            Setting::FilesShowNotes => self.config.files_show_notes != Some(false),
-            Setting::FilesShowAttachments => self.config.files_show_attachments != Some(false),
-            Setting::FilesShowConfig => self.config.files_show_config != Some(false),
-            Setting::FilesShowCode => self.config.files_show_code != Some(false),
+            Setting::FileType(kind) => kind.enabled(&self.config),
             Setting::ShowFileIcons => self.show_tree_icons(),
             Setting::UiAnimations => self.animations_on(),
             Setting::Motion(effect) => self.config.ui_motion.enabled(effect),
@@ -771,20 +766,8 @@ impl App {
                     self.config.files_respect_gitignore = Some(on);
                     self.apply_file_filters();
                 }
-                Setting::FilesShowNotes => {
-                    self.config.files_show_notes = Some(on);
-                    self.apply_file_filters();
-                }
-                Setting::FilesShowAttachments => {
-                    self.config.files_show_attachments = Some(on);
-                    self.apply_file_filters();
-                }
-                Setting::FilesShowConfig => {
-                    self.config.files_show_config = Some(on);
-                    self.apply_file_filters();
-                }
-                Setting::FilesShowCode => {
-                    self.config.files_show_code = Some(on);
+                Setting::FileType(kind) => {
+                    kind.set(&mut self.config, on);
                     self.apply_file_filters();
                 }
                 Setting::ShowFileIcons => {

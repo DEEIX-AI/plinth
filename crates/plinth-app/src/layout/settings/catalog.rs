@@ -314,14 +314,8 @@ pub enum Setting {
     FilesRespectGitignore,
     /// 格式筛选模式（黑名单排除 / 白名单仅包含）。
     FilesFilterMode,
-    /// 显示笔记文档（`.md`、`.txt` 等）。
-    FilesShowNotes,
-    /// 显示附件与办公文档（图片、PDF、Office 等）。
-    FilesShowAttachments,
-    /// 显示配置文件（`.json`、`.toml`、`.yaml` 等）。
-    FilesShowConfig,
-    /// 显示源代码文件（`.rs`、`.ts`、`.py` 等）。
-    FilesShowCode,
+    /// 自定义文件树范围内的格式开关，修改后立即刷新筛选结果。
+    FileType(FileTypeSwitch),
     /// 自定义扩展名列表（逗号分隔）。
     FilesCustomFormats,
     /// 工作区排除匹配模式（逗号分隔）。
@@ -622,12 +616,9 @@ impl Setting {
     ) -> bool {
         use plinth_config::FileTreeVisibility;
         match self {
-            Self::FilesFilterMode
-            | Self::FilesShowNotes
-            | Self::FilesShowAttachments
-            | Self::FilesShowConfig
-            | Self::FilesShowCode
-            | Self::FilesCustomFormats => visibility == FileTreeVisibility::Custom,
+            Self::FilesFilterMode | Self::FileType(_) | Self::FilesCustomFormats => {
+                visibility == FileTreeVisibility::Custom
+            }
             _ => true,
         }
     }
@@ -1339,12 +1330,12 @@ impl Setting {
 }
 
 // 简单开关只登记一次键名、默认值和双语文案。页面仍决定呈现顺序。
-macro_rules! file_switches {
-    ($($name:ident => $field:ident, $default:literal, $label:expr, $desc:expr;)*) => {
+macro_rules! config_switches {
+    ($kind:ident; $($name:ident => $field:ident, $default:literal, $label:expr, $desc:expr;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum FileSwitch { $($name,)* }
+        pub enum $kind { $($name,)* }
 
-        impl FileSwitch {
+        impl $kind {
             pub(super) fn label(self) -> &'static str {
                 match self { $(Self::$name => $label,)* }
             }
@@ -1364,11 +1355,20 @@ macro_rules! file_switches {
     };
 }
 
-file_switches! {
+config_switches! {
+    FileSwitch;
     HotExit => hot_exit, true, t!("settings-hot-exit"), t!("settings-hot-exit-desc");
     ConfirmClose => confirm_close, false, t!("settings-confirm-close"), t!("settings-confirm-close-desc");
     ConfirmDragAndDrop => confirm_drag_and_drop, true, t!("settings-confirm-drag"), t!("settings-confirm-drag-desc");
     RememberRecentFiles => remember_recent_files, true, t!("settings-remember-recent-files"), t!("settings-remember-recent-files-desc");
     TrimTrailingWhitespace => trim_trailing_whitespace, false, t!("settings-trim-trailing"), t!("settings-trim-trailing-desc");
     InsertFinalNewline => insert_final_newline, false, t!("settings-insert-final-newline"), t!("settings-insert-final-newline-desc");
+}
+
+config_switches! {
+    FileTypeSwitch;
+    Notes => files_show_notes, true, t!("settings-files-show-notes"), t!("settings-files-show-notes-desc");
+    Attachments => files_show_attachments, true, t!("settings-files-show-attachments"), t!("settings-files-show-attachments-desc");
+    Config => files_show_config, true, t!("settings-files-show-config"), t!("settings-files-show-config-desc");
+    Code => files_show_code, true, t!("settings-files-show-code"), t!("settings-files-show-code-desc");
 }
