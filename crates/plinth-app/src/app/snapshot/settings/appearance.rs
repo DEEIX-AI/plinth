@@ -6,10 +6,34 @@ mod themes;
 mod typography;
 
 use super::*;
-#[cfg(target_os = "macos")]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::plinth::{Plinth, WindowKey};
 
-#[cfg(target_os = "macos")]
+#[cfg(windows)]
+#[test]
+fn windows_title_bar_switch_updates_the_editor_and_persists() {
+    let (mut plinth, main, key, path) = interface_windows("windows-title-bar");
+    let settings = plinth.app(key);
+    settings.settings_show_page(SettingsPage::Appearance);
+    let item = Setting::NativeTitleBar;
+    assert_eq!(item.page(), Some(SettingsPage::Appearance));
+    for query in ["系统标题栏", "native title bar"] {
+        assert!(Setting::found(query, settings.settings_modules()).contains(&item));
+    }
+    assert!(!settings.switch_on(item));
+    settings.settings_scroll_setting_into_view(item);
+    shoot(settings, "windows-title-bar");
+    for native in [true, false] {
+        click_part(plinth.app(key), SettingsPart::Switch(item));
+        plinth.settle_for_test();
+        assert_eq!(plinth.app(key).switch_on(item), native);
+        assert_eq!(plinth.app(main).window.controls, !native);
+        assert!(!plinth.app(key).window.controls);
+        assert_eq!(Config::load_from(&path).0.ui_native_title_bar, Some(native));
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
 fn interface_windows(name: &str) -> (Plinth, WindowKey, WindowKey, PathBuf) {
     let path = sample_folder(name).join("config.json");
     let mut plinth = Plinth::new(None, None);
