@@ -667,6 +667,8 @@ impl App {
                 self.request_redraw();
             }
             ShellEvent::OpenSettings => self.open_settings(),
+            #[cfg(target_os = "linux")]
+            ShellEvent::PlasmaMenu(event) => self.plasma_event(event),
             #[cfg(target_os = "macos")]
             ShellEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // Menu tag indexes the recorded entries of the open context menu.
@@ -1123,6 +1125,10 @@ impl App {
         self.sync_zoom();
         self.place_traffic_lights();
         if !settings {
+            #[cfg(target_os = "linux")]
+            if let Some(proxy) = &self.link.proxy {
+                desktop_menu::plasma::start(window.id(), proxy.clone());
+            }
             // 启动时恢复的目录在事件循环创建之前打开，此时先恢复影响首帧布局的终端与侧栏状态。
             self.restore_terminal_for_window();
             self.restore_sidebar_for_window();

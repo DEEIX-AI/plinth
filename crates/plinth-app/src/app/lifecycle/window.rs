@@ -335,6 +335,10 @@ impl App {
         {
             self.frame.display_link = None;
         }
+        #[cfg(target_os = "linux")]
+        {
+            self.window.plasma = None;
+        }
         self.window.handle = None;
         self.frame.renderer = None;
         self.window.focused = false;
@@ -737,6 +741,8 @@ fn scroll_pacing_timer_tracks_display_and_keeps_the_unknown_rate_fallback() {
 
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) plasma: Option<crate::app::desktop_menu::plasma::Export>,
     pub(in crate::app) handle: Option<Arc<Window>>,
     /// 由系统辅助功能显示选项通知更新，保留用户原有的毛玻璃偏好。
     #[cfg(target_os = "macos")]
@@ -799,6 +805,8 @@ impl App {
 impl Default for WindowState {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "linux")]
+            plasma: None,
             handle: None,
             #[cfg(target_os = "macos")]
             reduce_transparency: false,

@@ -57,6 +57,9 @@ pub enum ShellEvent {
         allow(dead_code, reason = "called only on macOS")
     )]
     MenuCommand(isize),
+    /// Registration, layout or command request from the Plasma global menu.
+    #[cfg(target_os = "linux")]
+    PlasmaMenu(desktop_menu::plasma::Event),
     /// An action chosen from the macOS menu bar.
     #[cfg(target_os = "macos")]
     DesktopMenuAction(crate::keymap::Action),

@@ -122,3 +122,63 @@ impl Activation {
         self.connection.flush().is_ok()
     }
 }
+
+#[cfg(target_os = "linux")]
+pub use appmenu::AppMenu;
+
+#[cfg(target_os = "linux")]
+mod appmenu {
+    use super::*;
+    use wayland_protocols_plasma::appmenu::client::{
+        org_kde_kwin_appmenu::OrgKdeKwinAppmenu,
+        org_kde_kwin_appmenu_manager::OrgKdeKwinAppmenuManager,
+    };
+
+    wayland_client::delegate_noop!(State: ignore OrgKdeKwinAppmenuManager);
+    wayland_client::delegate_noop!(State: ignore OrgKdeKwinAppmenu);
+
+    pub struct AppMenu {
+        menu: OrgKdeKwinAppmenu,
+        _queue: EventQueue<State>,
+    }
+
+    impl AppMenu {
+        pub fn attach(window: &Window, service: &str, path: &str) -> Option<Self> {
+            let RawDisplayHandle::Wayland(display) = window.display_handle().ok()?.as_raw() else {
+                return None;
+            };
+            let RawWindowHandle::Wayland(handle) = window.window_handle().ok()?.as_raw() else {
+                return None;
+            };
+            // SAFETY: Both handles belong to the same live winit window. WindowState
+            // releases the menu and the borrowed queue before dropping the window.
+            let backend = unsafe { Backend::from_foreign_display(display.display.as_ptr().cast()) };
+            let connection = Connection::from_backend(backend);
+            // SAFETY: The surface comes from the live window above and is not owned here.
+            let id = unsafe {
+                ObjectId::from_ptr(WlSurface::interface(), handle.surface.as_ptr().cast())
+            }
+            .ok()?;
+            let surface = WlSurface::from_id(&connection, id).ok()?;
+            let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
+            let manager: OrgKdeKwinAppmenuManager =
+                globals.bind(&queue.handle(), 1..=2, ()).ok()?;
+            let menu = manager.create(&surface, &queue.handle(), ());
+            menu.set_address(service.to_owned(), path.to_owned());
+            if manager.version() >= 2 {
+                manager.release();
+            }
+            let _ = connection.flush();
+            Some(Self {
+                menu,
+                _queue: queue,
+            })
+        }
+    }
+
+    impl Drop for AppMenu {
+        fn drop(&mut self) {
+            self.menu.release();
+        }
+    }
+}

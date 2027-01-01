@@ -325,3 +325,27 @@ fn spell_delayed_reply_cannot_follow_a_closed_document() {
     assert!(!app.spell_ready());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn desktop_history_commands_follow_the_current_document() {
+    let dir = sample_folder("desktop-history");
+    let first = dir.join("first.md");
+    let second = dir.join("second.md");
+    for path in [&first, &second] {
+        std::fs::write(path, "").unwrap();
+    }
+    let mut app = app_with(&first, false);
+    app.focus = Focus::Editor;
+    let available =
+        |app: &App| [Action::Undo, Action::Redo].map(|a| app.desktop_menu_state(a).enabled);
+    assert_eq!(available(&app), [false, false]);
+    app.run(Command::Insert("Draft".into()));
+    assert_eq!(available(&app), [true, false]);
+    app.open_path(&second);
+    assert_eq!(available(&app), [false, false]);
+    app.open_path(&first);
+    app.run_app_menu_command(MenuCommand::DesktopAction(Action::Undo));
+    assert_eq!(available(&app), [false, true]);
+    app.run_app_menu_command(MenuCommand::DesktopAction(Action::Redo));
+    assert_eq!(doc_text(&app), "Draft");
+}
