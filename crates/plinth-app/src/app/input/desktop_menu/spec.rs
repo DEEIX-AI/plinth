@@ -267,7 +267,7 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         DeleteFile if cfg!(target_os = "macos") => t!("menu-move-to-trash"),
         DeleteFile => t!("common-trash-move"),
         AlwaysOnTop => t!("menu-always-on-top"),
-        ToggleReadOnly => t!("menu-read-only"),
+        ToggleReadOnlyAll => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
         ToggleHideMarkdownSyntax => t!("menu-hide-markdown-syntax"),
         ToggleSmartQuotes => t!("menu-smart-quotes"),
@@ -656,7 +656,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         Divider,
         MarkdownSourceMode.into(),
         ToggleHideMarkdownSyntax.into(),
-        ToggleReadOnly.into(),
+        ToggleReadOnlyAll.into(),
         Submenu(
             || t!("menu-focus-mode-group"),
             None,

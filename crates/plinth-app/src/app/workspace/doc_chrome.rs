@@ -178,8 +178,8 @@ impl App {
             ));
         }
         items.push(MenuEntry::Item(
-            MenuCommand::DesktopAction(Action::ToggleReadOnly),
-            self.desktop_menu_state(Action::ToggleReadOnly).enabled,
+            MenuCommand::DesktopAction(Action::ToggleReadOnlyAll),
+            self.desktop_menu_state(Action::ToggleReadOnlyAll).enabled,
         ));
         if !self.window.standalone_doc {
             items.push(MenuEntry::Item(

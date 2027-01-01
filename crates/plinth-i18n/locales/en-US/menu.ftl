@@ -19,7 +19,7 @@ menu-right-sidebar = Right Sidebar
 menu-files-panel = Files
 menu-outline = Outline
 menu-status-bar = Status Bar
-menu-read-only = Read-Only
+menu-read-only = Read-Only Mode
 menu-source-mode = Source Mode
 menu-tabs-and-splits = Tabs and Splits
 menu-app-about = About
@@ -125,10 +125,10 @@ menu-table-reset-widths = Reset column widths
 
 ## Git menu items
 
-menu-set-read-only = Set Read-Only
-menu-clear-read-only = Clear Read-Only
-menu-set-read-only-all = Set All Read-Only
-menu-clear-read-only-all = Clear Read-Only for All
+menu-set-read-only = Make This File Read-Only
+menu-clear-read-only = Clear Read-Only for This File
+menu-set-read-only-all = Enter Read-Only Mode
+menu-clear-read-only-all = Exit Read-Only Mode
 menu-shortcut-change = Change Shortcut…
 menu-shortcut-remove = Remove Shortcut
 menu-shortcut-reset = Reset to Default

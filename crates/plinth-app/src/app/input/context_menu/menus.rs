@@ -97,8 +97,8 @@ pub struct ReadOnlyMenuState {
 pub fn read_only_menu(state: ReadOnlyMenuState) -> Vec<MenuEntry> {
     let ReadOnlyMenuState { own, all } = state;
     vec![
-        MenuEntry::Item(MenuCommand::ReadOnly(!own), !all),
         MenuEntry::Item(MenuCommand::ReadOnlyAll(!all), true),
+        MenuEntry::Item(MenuCommand::ReadOnly(!own), !all),
     ]
 }
 

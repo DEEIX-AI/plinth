@@ -407,7 +407,8 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         assert!(entries.contains(&MenuEntry::Item(MenuCommand::StatusOpenHistory, true)));
     }
     app.run_menu_command(MenuCommand::StatusToggleReadOnly);
-    assert!(app.editor.active().unwrap().is_locked());
+    assert!(app.editor.all_locked());
+    assert!(!app.editor.active().unwrap().is_locked());
     assert!(app.editor.active().unwrap().readonly_reason().is_some());
     paint(&mut app);
     let save_hits = app
@@ -425,8 +426,9 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     );
 
     // 3. EncodingEol popover toggles CRLF (re-enable writable first).
-    let doc_id = app.editor.active().unwrap().id;
-    app.set_read_only(doc_id, false);
+    app.open_status_menu(StatusItem::SaveState);
+    app.run_menu_command(MenuCommand::StatusToggleReadOnly);
+    assert!(!app.editor.all_locked());
     paint(&mut app);
     app.open_status_menu(StatusItem::EncodingEol);
     assert!(matches!(
@@ -1127,4 +1129,95 @@ fn hidden_counts_leave_typing_alone_and_resume_with_current_text_and_selection()
     app.track_words_at(now + Duration::from_secs(2));
     assert_eq!(app.word_count(), Some((128000, 0)));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn read_only_mode_follows_the_window_without_changing_individual_file_locks() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::app::input::desktop_menu::spec::{DesktopEntry, view_entries};
+    use crate::keymap::Action;
+
+    let dir = sample_folder("read-only-mode");
+    for name in ["one.md", "two.md", "three.md"] {
+        std::fs::write(dir.join(name), "# Note\n").unwrap();
+    }
+    let mut app = app_with(&dir.join("one.md"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_layout_preset = Some(plinth_config::LayoutPreset::Workbench);
+    app.config.status_bar_show_save_state = Some(true);
+    let first = app.editor.active().unwrap().id;
+    app.set_read_only(first, true);
+    app.open_external_file(&dir.join("two.md"), true);
+    assert_eq!(app.editor.tab_count(), 2);
+    paint(&mut app);
+    app.open_status_menu(StatusItem::SaveState);
+    app.run_menu_command(MenuCommand::StatusToggleReadOnly);
+
+    // Switching back to a tab and opening another note must both keep the mode.
+    app.open_path(&dir.join("one.md"));
+    app.open_path(&dir.join("two.md"));
+    assert!(app.editor.active().unwrap().readonly_reason().is_some());
+    app.open_path(&dir.join("three.md"));
+    let third = app.editor.active().unwrap().id;
+    assert!(app.editor.active().unwrap().readonly_reason().is_some());
+    assert!(app.status_menu_checked(MenuCommand::StatusToggleReadOnly));
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .all(|d| d.is_locked() == (d.id == first))
+    );
+    app.run(Command::Insert("blocked".into()));
+    assert!(!app.editor.active().unwrap().is_dirty());
+
+    let mode = Action::ToggleReadOnlyAll;
+    assert!(
+        view_entries(true)
+            .iter()
+            .any(|entry| matches!(entry, DesktopEntry::Command(action) if *action == mode))
+    );
+    assert!(
+        app.doc_more_menu_entries()
+            .contains(&MenuEntry::Item(MenuCommand::DesktopAction(mode), true))
+    );
+    assert!(app.desktop_menu_state(mode).checked);
+    app.run_desktop_menu_action(mode);
+    assert!(!app.status_menu_checked(MenuCommand::StatusToggleReadOnly));
+    assert!(app.editor.document(first).unwrap().is_locked());
+    assert!(
+        app.editor
+            .document(third)
+            .unwrap()
+            .readonly_reason()
+            .is_none()
+    );
+    assert_eq!(app.state.readonly_files.len(), 1);
+
+    app.open_path(&dir.join("one.md"));
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        let previous = plinth_i18n::locale();
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(420., 560., 1.);
+        app.relayout();
+        for (lang, name) in [
+            (plinth_i18n::Locale::ZhCn, "read-only-zh-narrow"),
+            (plinth_i18n::Locale::EnUs, "read-only-en-narrow"),
+        ] {
+            plinth_i18n::set_locale(lang);
+            paint(&mut app);
+            app.open_status_menu(StatusItem::SaveState);
+            shoot(&mut app, name);
+            app.dismiss_popup();
+        }
+        plinth_i18n::set_locale(previous);
+    }
+    paint(&mut app);
+    app.open_status_menu(StatusItem::SaveState);
+    app.run_menu_command(MenuCommand::ReadOnly(false));
+    assert!(!app.editor.document(first).unwrap().is_locked());
+    assert!(app.state.readonly_files.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
 }

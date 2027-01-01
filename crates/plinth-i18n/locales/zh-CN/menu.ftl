@@ -19,7 +19,7 @@ menu-right-sidebar = 右侧栏
 menu-files-panel = 文件树
 menu-outline = 大纲
 menu-status-bar = 状态栏
-menu-read-only = 只读
+menu-read-only = 只读模式
 menu-source-mode = 源码模式
 menu-tabs-and-splits = 标签页与分屏
 menu-app-about = 关于
@@ -125,10 +125,10 @@ menu-table-reset-widths = 重置列宽
 
 ## Git 菜单项
 
-menu-set-read-only = 设为只读
-menu-clear-read-only = 取消只读
-menu-set-read-only-all = 全部设为只读
-menu-clear-read-only-all = 全部取消只读
+menu-set-read-only = 将此文件设为只读
+menu-clear-read-only = 取消此文件的只读设置
+menu-set-read-only-all = 进入只读模式
+menu-clear-read-only-all = 退出只读模式
 menu-shortcut-change = 更改快捷键…
 menu-shortcut-remove = 移除快捷键
 menu-shortcut-reset = 恢复默认

@@ -243,8 +243,8 @@ cmd-unfold-output = Terminal: Unfold Command Output
 cmd-next-error = Terminal: Next Error
 cmd-previous-error = Terminal: Previous Error
 cmd-send-to-terminal = Terminal: Run Selected Code
-cmd-toggle-read-only-all = Toggle Read-Only for All Files
-cmd-toggle-read-only = Toggle Read-Only
+cmd-toggle-read-only-all = Toggle Read-Only Mode
+cmd-toggle-read-only = Toggle Read-Only for This File
 cmd-toggle-preview = Toggle Preview
 cmd-markdown-source-mode = Toggle Source Mode
 

@@ -466,8 +466,8 @@ fn a_tab_set_to_read_only_refuses_edits_until_cleared() {
     // 点按标记弹出菜单：取消此文件的只读，或把全部文件设为只读。
     let menu = listed(&mut app);
     let expected = [
-        item(MenuCommand::ReadOnly(false), true),
         item(MenuCommand::ReadOnlyAll(true), true),
+        item(MenuCommand::ReadOnly(false), true),
     ];
     assert_eq!(menu, expected);
     app.run_menu_command(MenuCommand::ReadOnly(false));
@@ -478,7 +478,7 @@ fn a_tab_set_to_read_only_refuses_edits_until_cleared() {
     // 可以编辑时标记仍在。全部设为只读：已打开的和之后打开的标签都不能编辑，下次启动沿用。
     paint(&mut app);
     let menu = listed(&mut app);
-    assert_eq!(menu[0], item(MenuCommand::ReadOnly(true), true));
+    assert_eq!(menu[1], item(MenuCommand::ReadOnly(true), true));
     app.run_menu_command(MenuCommand::ReadOnlyAll(true));
     let dirty = text(&app);
     app.run(Command::Insert("z".into()));
@@ -489,7 +489,7 @@ fn a_tab_set_to_read_only_refuses_edits_until_cleared() {
     assert_eq!(text(&app), other);
     paint(&mut app);
     assert_eq!(
-        listed(&mut app)[0],
+        listed(&mut app)[1],
         item(MenuCommand::ReadOnly(true), false)
     );
     app.overlays.context_menu = None;

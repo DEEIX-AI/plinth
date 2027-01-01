@@ -223,8 +223,8 @@ impl Action {
             ToggleDiffLayout => "Toggle Inline Diff",
             TogglePreview => "Toggle Preview",
             ToggleHideMarkdownSyntax => "Toggle Hide Markdown Syntax",
-            ToggleReadOnly => "Toggle Read-Only",
-            ToggleReadOnlyAll => "Toggle Read-Only for All Files",
+            ToggleReadOnly => "Toggle Read-Only for This File",
+            ToggleReadOnlyAll => "Toggle Read-Only Mode",
             _ => unreachable!("handled by markdown_english or terminal_english"),
         }
     }

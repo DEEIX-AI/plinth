@@ -290,7 +290,7 @@ impl App {
                     self.select_theme_group_choice(group, index, rev);
                 }
             }
-            MenuTarget::WordCountUnit => {
+            MenuTarget::WordCountUnit | MenuTarget::StatusWords => {
                 if let MenuCommand::WordCountUnit(i) = command
                     && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
                 {
@@ -595,12 +595,8 @@ impl App {
             | MenuTarget::SaveEncoding(id)
             | MenuTarget::ReadOnly(id)
             | MenuTarget::Language(id) => self.run_status_command(command, id),
-            MenuTarget::StatusWords => {
-                if let MenuCommand::WordCountUnit(i) = command
-                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
-                {
-                    self.set_word_count_unit(unit);
-                }
+            MenuTarget::StatusSaveState(id) if command == MenuCommand::ReadOnly(false) => {
+                self.run_status_command(command, id);
             }
             MenuTarget::StatusHeadingOutline
             | MenuTarget::StatusSaveState(_)

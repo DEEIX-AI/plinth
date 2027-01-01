@@ -95,8 +95,13 @@ impl App {
                 entries.extend(self.desktop_save_menu_entries(doc.path.is_some()));
                 entries.push(MenuEntry::Item(
                     MenuCommand::StatusToggleReadOnly,
-                    doc.title.is_none(),
+                    self.desktop_menu_state(crate::keymap::Action::ToggleReadOnlyAll)
+                        .enabled,
                 ));
+                // A file locked separately stays protected when the window leaves read-only mode.
+                if doc.is_locked() && !self.editor.all_locked() {
+                    entries.push(MenuEntry::Item(MenuCommand::ReadOnly(false), true));
+                }
                 Some(entries)
             }
             MenuTarget::StatusEncodingEol(id) => {
@@ -289,9 +294,7 @@ impl App {
             MenuCommand::StatusJumpHeading(_, _, i) => {
                 self.active_heading().is_some_and(|(active, _)| active == i)
             }
-            MenuCommand::StatusToggleReadOnly => {
-                self.editor.active().is_some_and(|doc| doc.is_locked())
-            }
+            MenuCommand::StatusToggleReadOnly => self.editor.all_locked(),
             MenuCommand::StatusSpellToggle => self.config.markdown_spell_check == Some(true),
             MenuCommand::StatusTextDirection(i) => {
                 plinth_config::TextDirection::ALL.get(i) == Some(&self.markdown_text_direction())
@@ -325,11 +328,7 @@ impl App {
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::Desktop(command) => self.run_desktop_save_command(command),
             MenuCommand::StatusToggleReadOnly => {
-                if let Some(doc) = self.editor.active() {
-                    let id = doc.id;
-                    let on = !doc.is_locked();
-                    self.set_read_only(id, on);
-                }
+                self.run_desktop_menu_action(crate::keymap::Action::ToggleReadOnlyAll);
                 true
             }
             MenuCommand::StatusSpellJumpFirst => {

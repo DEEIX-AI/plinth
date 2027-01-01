@@ -448,6 +448,10 @@ impl App {
     }
 
     pub(in crate::app) fn local_history_picker_accept(&mut self) {
+        if self.editor.all_locked() {
+            self.flash(plinth_i18n::t!("editor-readonly-all"));
+            return;
+        }
         let Some(&idx) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
         };
