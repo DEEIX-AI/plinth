@@ -647,7 +647,7 @@ impl Setting {
             Self::LineHeight => &["行距", "line spacing", "line height"],
             Self::BodyFont => &["正文字体", "body font"],
             Self::MarkdownFontSize => &["字体大小", "font size"],
-            Self::FirstLineIndent => &["首行空两格", "first line indent"],
+            Self::FirstLineIndent => &["首行空两格", "首行空四格", "first line indent"],
             Self::MarkdownIndentSize => &[
                 "缩进",
                 "空格数",
@@ -1263,9 +1263,10 @@ const CONTENT_WIDTH_LABELS: [Label; 4] = [
     || t!("settings-text-width-full"),
 ];
 
-const FIRST_LINE_INDENT_LABELS: [Label; 2] = [
+const FIRST_LINE_INDENT_LABELS: [Label; 3] = [
     || t!("settings-first-line-indent-off"),
     || t!("settings-first-line-indent-two"),
+    || t!("settings-first-line-indent-four"),
 ];
 
 impl Setting {

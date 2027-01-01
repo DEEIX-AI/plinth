@@ -183,6 +183,11 @@ fn typography_keyboard_edits_numbers_and_steps_through_presets() {
     app.settings_open_result(Setting::FirstLineIndent);
     press(&mut app, NamedKey::ArrowRight);
     assert_eq!(app.config.markdown_first_line_indent, Some(2));
+    press(&mut app, NamedKey::ArrowRight);
+    assert_eq!(app.config.markdown_first_line_indent, Some(4));
+    assert_eq!(app.segmented_index(Setting::FirstLineIndent), 2);
+    press(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(app.config.markdown_first_line_indent, Some(2));
     press(&mut app, NamedKey::ArrowLeft);
     assert_eq!(app.config.markdown_first_line_indent, None);
 }
@@ -318,12 +323,13 @@ fn typography_tick_sliders_drag_snap_and_render() {
     assert_eq!(app.config.markdown_letter_spacing, Some(-0.03));
     app.on_mouse_up(winit::event::MouseButton::Left);
 
-    // 「段落首行缩进」为 2 档分段控件：关闭 (0) / 2 字符 (2)。
     assert_eq!(app.markdown_first_line_indent(), 0);
     assert_eq!(app.segmented_index(Setting::FirstLineIndent), 0);
     app.set_segmented_choice(Setting::FirstLineIndent, 1);
     assert_eq!(app.config.markdown_first_line_indent, Some(2));
     assert_eq!(app.segmented_index(Setting::FirstLineIndent), 1);
+    click_part(&mut app, SettingsPart::Segment(Setting::FirstLineIndent, 2));
+    assert_eq!(app.markdown_first_line_indent(), 4);
     app.set_segmented_choice(Setting::FirstLineIndent, 0);
     assert_eq!(app.config.markdown_first_line_indent, None);
 

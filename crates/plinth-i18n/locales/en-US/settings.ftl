@@ -343,6 +343,7 @@ settings-paragraph-spacing = Paragraph Spacing
 settings-first-line-indent = First-line Paragraph Indent
 settings-first-line-indent-off = Off
 settings-first-line-indent-two = 2 chars
+settings-first-line-indent-four = 4 chars
 settings-body-font-weight = Body Font Weight
 settings-editor-font = Source Font
 settings-editor-size = Source Font Size
