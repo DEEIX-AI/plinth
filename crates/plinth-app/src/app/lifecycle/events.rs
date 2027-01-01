@@ -271,6 +271,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.frame.renderer = Some(renderer);
             // sync_zoom 会按实际缩放测量字体，在此之前无需重复测量。
             self.window.handle = Some(window.clone());
+            #[cfg(target_os = "linux")]
+            if !settings && let Some(proxy) = &self.link.proxy {
+                crate::app::desktop_menu::plasma::start(window.id(), proxy.clone());
+            }
             self.sync_window_corners();
             #[cfg(windows)]
             {
@@ -619,6 +623,8 @@ impl App {
     /// 提示框由窗口自行绘制时，选中按钮的事件同样直接交给此处。
     pub(in crate::app) fn handle_event(&mut self, event: UserEvent) {
         match event {
+            #[cfg(target_os = "linux")]
+            UserEvent::Plasma(event) => self.plasma_event(event),
             UserEvent::Pick(event) => self.handle_pick_event(event),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::Settings(event) => self.handle_settings_event(event),

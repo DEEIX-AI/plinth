@@ -1,5 +1,7 @@
 //! Availability and dispatch for desktop application menus (macOS menu bar and Windows/Linux app menu).
 
+#[cfg(target_os = "linux")]
+pub(crate) mod plasma;
 pub(crate) mod spec;
 pub(crate) use spec::DesktopMenuState;
 
@@ -15,6 +17,26 @@ use spec::DesktopEntry;
 
 impl App {
     pub(crate) fn desktop_menu_state(&self, action: Action) -> DesktopMenuState {
+        let mut state = self.desktop_command_state(action);
+        if state.enabled
+            && matches!(action, Action::Undo | Action::Redo)
+            && self.focus == Focus::Editor
+            && !self.has_popup_search_field()
+            && !self.editable_diff_active()
+            && let Some(doc) = self.editor.active()
+        {
+            state.enabled = if action == Action::Undo {
+                doc.history.version() != doc.history.base_version()
+            } else {
+                doc.history.redo_origin().is_some()
+            };
+        }
+        state
+    }
+
+    // Command dispatch can still receive a no-op undo/redo after the menu
+    // opened. Preserve that input trace while disabling empty menu actions.
+    fn desktop_command_state(&self, action: Action) -> DesktopMenuState {
         use Action::*;
 
         let doc = self.editor.active();
@@ -157,7 +179,19 @@ impl App {
                 | TrimTrailingWhitespace => self.focus == Focus::Editor && writable_text,
                 _ => true,
             };
-        let checked = match action {
+        DesktopMenuState {
+            enabled,
+            checked: self.desktop_toggle(action).unwrap_or(false),
+            hidden,
+        }
+    }
+
+    // Plasma decides if an action is checkable when it first creates the
+    // menu. An unchecked toggle must be distinguishable from a plain action.
+    fn desktop_toggle(&self, action: Action) -> Option<bool> {
+        use Action::*;
+        let doc = self.editor.active();
+        Some(match action {
             ThemeAuto => self.theme.choice == ThemeChoice::Auto,
             ThemeLight => self.theme.choice == ThemeChoice::Light,
             ThemeDark => self.theme.choice == ThemeChoice::Dark,
@@ -214,19 +248,14 @@ impl App {
             ToggleAutoCorrectSpelling => self.spell_auto_correct(),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             AlwaysOnTop => self.window.always_on_top,
-            _ => false,
-        };
-        DesktopMenuState {
-            enabled,
-            checked,
-            hidden,
-        }
+            _ => return None,
+        })
     }
 
     pub(in crate::app) fn run_desktop_menu_action(&mut self, action: Action) {
         use Action::*;
 
-        if !self.desktop_menu_state(action).enabled {
+        if !self.desktop_command_state(action).enabled {
             return;
         }
         if (self.focus.is_field() || self.has_popup_search_field())
@@ -295,6 +324,34 @@ impl App {
             Some(MenuButton::TitleMenu(index)) => Some(index),
             _ => None,
         };
+        if let Some(index) = selected {
+            return self.title_menu_section(index);
+        }
+        for (index, title) in Self::title_menu_labels().into_iter().enumerate() {
+            let children = self.desktop_section(index);
+            if !children.is_empty() {
+                entries.push(MenuEntry::Submenu(title.to_owned(), None, children));
+            }
+        }
+        entries.push(MenuEntry::Separator);
+        entries.extend(
+            [Action::ShowCommands, Action::QuickOpen, Action::Settings]
+                .map(|action| self.action_item(action)),
+        );
+        entries.push(self.update_menu_item());
+        entries.push(MenuEntry::Separator);
+        entries.push(self.action_item(Action::Quit));
+        entries
+    }
+
+    fn action_item(&self, action: Action) -> MenuEntry {
+        MenuEntry::Item(
+            MenuCommand::DesktopAction(action),
+            self.desktop_menu_state(action).enabled,
+        )
+    }
+
+    fn desktop_section(&self, index: usize) -> Vec<MenuEntry> {
         let sections: [fn() -> Vec<DesktopEntry>; 5] = [
             || spec::file_entries(true),
             spec::edit_entries,
@@ -302,40 +359,23 @@ impl App {
             || spec::view_entries(true),
             spec::help_entries,
         ];
-        let action_item = |action| {
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(action),
-                self.desktop_menu_state(action).enabled,
-            )
-        };
-        if let Some(index) = selected {
-            let mut items = self.desktop_popup_section(&sections[index]());
-            // 横向菜单没有独立的应用菜单，把原有入口分到对应分组。
-            match index {
-                0 => items.extend([
-                    MenuEntry::Separator,
-                    action_item(Action::Settings),
-                    action_item(Action::Quit),
-                ]),
-                3 => items.extend([MenuEntry::Separator, action_item(Action::ShowCommands)]),
-                4 => items.extend([MenuEntry::Separator, self.update_menu_item()]),
-                _ => {}
-            }
-            return items;
+        self.desktop_popup_section(&sections[index]())
+    }
+
+    fn title_menu_section(&self, index: usize) -> Vec<MenuEntry> {
+        let mut items = self.desktop_section(index);
+        // 横向菜单没有独立的应用菜单，把原有入口分到对应分组。
+        match index {
+            0 => items.extend([
+                MenuEntry::Separator,
+                self.action_item(Action::Settings),
+                self.action_item(Action::Quit),
+            ]),
+            3 => items.extend([MenuEntry::Separator, self.action_item(Action::ShowCommands)]),
+            4 => items.extend([MenuEntry::Separator, self.update_menu_item()]),
+            _ => {}
         }
-        for (title, items) in Self::title_menu_labels().into_iter().zip(sections) {
-            let children = self.desktop_popup_section(&items());
-            if !children.is_empty() {
-                entries.push(MenuEntry::Submenu(title.to_owned(), None, children));
-            }
-        }
-        entries.push(MenuEntry::Separator);
-        entries
-            .extend([Action::ShowCommands, Action::QuickOpen, Action::Settings].map(action_item));
-        entries.push(self.update_menu_item());
-        entries.push(MenuEntry::Separator);
-        entries.push(action_item(Action::Quit));
-        entries
+        items
     }
 
     fn update_menu_item(&self) -> MenuEntry {

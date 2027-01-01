@@ -319,6 +319,8 @@ pub use workspace::folders::WorkspaceTransferEvent;
 /// 后台线程和系统回调（面板、菜单、提示框）送回事件循环的事件。
 #[derive(Debug)]
 pub enum UserEvent {
+    #[cfg(target_os = "linux")]
+    Plasma(desktop_menu::plasma::Event),
     /// macOS Quick Look diagnostic events.
     #[cfg(target_os = "macos")]
     QuickLook(QuickLookEvent),

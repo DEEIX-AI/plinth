@@ -152,6 +152,10 @@ impl ApplicationHandler<Envelope> for Plinth {
                 ProcessEvent::UpdateTick => self.check_for_updates_tick(),
             },
             Envelope::Window { to, event } => match event {
+                // A panel click can arrive after focus has moved to another window.
+                #[cfg(target_os = "linux")]
+                UserEvent::Plasma(ref menu)
+                    if menu.is_click() && self.menu_window.map(Recipient::Window) != Some(to) => {}
                 #[cfg(target_os = "macos")]
                 UserEvent::Shell(crate::app::ShellEvent::QuitRequested)
                     if self.sparkle_deadline().is_some() =>

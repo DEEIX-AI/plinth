@@ -374,6 +374,21 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn run_app_menu_command(&mut self, command: MenuCommand) {
+        match command {
+            MenuCommand::ApplyUpdate(update) => self.activate_window_update(update),
+            MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+            MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
+            MenuCommand::OpenLink(_, url) => {
+                if let Err(error) = crate::system::open_url(url) {
+                    self.flash(error.to_string());
+                }
+            }
+            MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
+            _ => {}
+        }
+    }
+
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
         let Some(menu) = self.overlays.context_menu.take() else {
@@ -403,17 +418,7 @@ impl App {
             return;
         }
         match menu.target {
-            MenuTarget::AppMenu => match command {
-                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::CheckForUpdates => self.check_updates_from_menu(),
-                MenuCommand::OpenLink(_, url) => {
-                    if let Err(error) = crate::system::open_url(url) {
-                        self.flash(error.to_string());
-                    }
-                }
-                MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
-                _ => {}
-            },
+            MenuTarget::AppMenu => self.run_app_menu_command(command),
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
                 MenuCommand::OpenInStandaloneWindow => {

@@ -52,3 +52,45 @@ pub fn mouse_location(window: &Window) -> Option<(f32, f32)> {
     let scale = window.scale_factor() as f32;
     Some((x as f32 / scale, y as f32 / scale))
 }
+
+/// `KWin` keeps the address on the window, independent of the panel process.
+#[cfg(target_os = "linux")]
+pub fn publish_menu(window: &Window, service: &str, path: &str) -> bool {
+    let (Ok(display), Ok(handle), Ok(xlib)) = (
+        window.display_handle(),
+        window.window_handle(),
+        Xlib::open(),
+    ) else {
+        return false;
+    };
+    let (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(handle)) =
+        (display.as_raw(), handle.as_raw())
+    else {
+        return false;
+    };
+    let Some(display) = display.display else {
+        return false;
+    };
+    let display = display.as_ptr().cast();
+    for (property, value) in [
+        (c"_KDE_NET_WM_APPMENU_SERVICE_NAME", service),
+        (c"_KDE_NET_WM_APPMENU_OBJECT_PATH", path),
+    ] {
+        // SAFETY: The window and its display are live on this thread. Xlib copies
+        // the ASCII D-Bus address bytes synchronously, without a trailing NUL.
+        unsafe {
+            let atom = (xlib.XInternAtom)(display, property.as_ptr(), 0);
+            (xlib.XChangeProperty)(
+                display,
+                handle.window,
+                atom,
+                x11_dl::xlib::XA_STRING,
+                8,
+                x11_dl::xlib::PropModeReplace,
+                value.as_ptr(),
+                value.len() as c_int,
+            );
+        }
+    }
+    true
+}
