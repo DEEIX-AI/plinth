@@ -392,6 +392,12 @@ fn appearance_sections(macos: bool) -> Vec<Section> {
             ],
         ));
     }
+    if cfg!(windows) && !macos {
+        sections.push(group(
+            t!("settings-section-os"),
+            vec![Setting::NativeTitleBar, Setting::TitleMenuBar],
+        ));
+    }
     sections
 }
 

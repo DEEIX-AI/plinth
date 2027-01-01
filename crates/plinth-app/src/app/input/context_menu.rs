@@ -105,6 +105,7 @@ const MENU_GAP: f32 = 4.0;
 pub enum MenuButton {
     /// 非 macOS 桌面端顶栏左上角的主菜单按钮（`☰`）。
     AppMenu,
+    TitleMenu(usize),
     /// 侧栏顶部的项目名。
     Project,
     /// 右栏顶行放不下的工具。

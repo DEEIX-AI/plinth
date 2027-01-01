@@ -589,6 +589,7 @@ impl App {
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
+            Target::TitleMenu(index) => self.open_title_menu(index),
             Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
             Target::PluginPanel(hit) => self.click_plugin_panel(hit),

@@ -529,6 +529,7 @@ impl Config {
             |name| t!("config-tree-double-click-invalid", name = name)
         ),
         bool_field!("menuButton", ui_menu_button),
+        bool_field!("menuBar", ui_menu_bar),
         bool_field!("nativeMenus", ui_native_menus),
         bool_field!("sidebarAutoPeek", ui_sidebar_auto_peek),
         enum_field!("sidebarDensity", ui_sidebar_density, UiDensity, |name| t!(

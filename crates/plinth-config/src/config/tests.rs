@@ -114,6 +114,7 @@ fn round_trips_through_json() {
         ui_zoom: Some(150),
         ui_native_title_bar: Some(true),
         ui_menu_button: Some(false),
+        ui_menu_bar: Some(true),
         ui_native_menus: Some(false),
         ui_animations: Some(false),
         ui_motion: {

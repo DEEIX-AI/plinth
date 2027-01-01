@@ -504,7 +504,11 @@ impl App {
             .into_iter()
             .map(|v| (v, self.view_tab_share(v)))
             .collect();
-        crate::layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, &views)
+        crate::layout::view_tabs(
+            self.layout.sidebar_row_anchor(),
+            self.layout.sidebar,
+            &views,
+        )
     }
 
     /// 视图 `view` 那一段的显示比例。

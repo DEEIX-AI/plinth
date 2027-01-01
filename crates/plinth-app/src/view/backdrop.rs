@@ -4,6 +4,11 @@ use super::*;
 use plinth_render::{ColorStop, GradientShape};
 use plinth_theme::Backdrop;
 
+pub(super) fn has_backdrop(app: &App) -> bool {
+    let variant = app.theme_variant();
+    variant.backdrop.is_some() || variant.backdrop_image.is_some()
+}
+
 pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
     let l = &app.layout;
     let w = l.window;
@@ -44,8 +49,25 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
         frame.rect(c, app.palette.editor_bg.over(app.palette.frame_bg));
     } else {
         frame.base(&base(app));
+        // 分屏没有统一的编辑卡片。单独铺菜单和首行标签，沿用整窗渐变坐标。
+        if l.title_menu.height > 0. {
+            paint(frame, Rect::new(w.x, w.y, w.w, l.title_menu.height));
+            let area = app.panes.area;
+            paint(
+                frame,
+                Rect::new(
+                    area.x,
+                    l.title_menu.height,
+                    area.w,
+                    area.y + TOP_BAR - l.title_menu.height,
+                ),
+            );
+        }
         if !app.panels.sidebar.peek {
             paint(frame, l.sidebar.intersect(w));
+        }
+        if !app.panels.right_sidebar.peek {
+            paint(frame, l.right_sidebar.intersect(w));
         }
     }
 }

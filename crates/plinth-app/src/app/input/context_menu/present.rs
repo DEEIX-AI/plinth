@@ -1075,7 +1075,8 @@ impl App {
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
-        let app_menu = matches!(target, MenuTarget::AppMenu);
+        let app_menu = matches!(target, MenuTarget::AppMenu)
+            && !matches!(self.overlays.menu_button, Some(MenuButton::TitleMenu(_)));
         let context = self.menu_key_context(&target);
         // 单选值 Pop-Up 选择器弹出时将当前打勾项对准触发控件位置。
         let anchor = if matches!(target, MenuTarget::SidebarNew) {

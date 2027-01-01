@@ -4,6 +4,191 @@ use crate::layout::Setting;
 use SurfaceStyle::{Card, Flat};
 use plinth_config::{SurfaceStyle, TabBarMode, TabStyle};
 
+#[cfg(windows)]
+#[test]
+fn windows_title_menu_keeps_workspace_rows_aligned_across_themes() {
+    let (mut app, root) = wide_notebook_app("menu-surfaces");
+    app.config.ui_animations = Some(false);
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    app.sync_title_bar();
+    app.panels.sidebar.visible = true;
+    app.panels.right_sidebar.visible = true;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.new_tab();
+    app.new_tab();
+    for theme in plinth_theme::builtin_themes() {
+        app.config.light_theme = Some(theme.meta.id.clone());
+        app.config.dark_theme = app.config.light_theme.clone();
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            let surfaces = [None, Some(Flat), Some(Card)];
+            for side in surfaces {
+                for editor in surfaces {
+                    for style in [None, Some(TabStyle::Pill), Some(TabStyle::Joined)] {
+                        app.config.ui_sidebar_surface = side;
+                        app.config.ui_editor_surface = editor;
+                        app.config.ui_tab_style = style;
+                        settle_sidebars(&mut app);
+                        let l = app.layout;
+                        let nav = &app.panels.sidebar.navigation;
+                        let center = |r: plinth_render::Rect| r.y + r.h * 0.5;
+                        assert!(
+                            l.title_menu.height > 0.0 && l.controls.bottom() <= l.title_menu.height
+                        );
+                        assert!(
+                            l.sidebar.y >= l.title_menu.height
+                                && l.right_sidebar.y >= l.title_menu.height
+                        );
+                        assert!(
+                            nav.folder_menu.w > 0. && nav.folder_menu.right() <= nav.mode_track.x
+                        );
+                        assert!((center(nav.folder_menu) - center(nav.mode_track)).abs() <= 1.);
+                        assert_eq!(app.hits.tabs.len(), 3);
+                        let tab = app.hits.tabs[0].tab;
+                        assert!(tab.y >= l.title_menu.height && tab.x >= l.sidebar.right());
+                        assert_eq!(
+                            center(tab),
+                            center(nav.mode_track),
+                            "{side:?} {editor:?} {style:?}"
+                        );
+                        assert_eq!(center(tab), center(l.right_sidebar_button));
+                        if app.effective_tab_style() == TabStyle::Joined {
+                            assert_eq!(tab.bottom(), l.card.y);
+                        }
+                        // 渐变必须贯穿标题栏，采样时避开菜单文字和窗口按钮。
+                        if theme.meta.id == "plinth.pastel"
+                            && app.theme_variant().backdrop.is_some()
+                        {
+                            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+                            let row = image.width as usize * (l.title_menu.height / 2.) as usize;
+                            assert_ne!(image.pixels[row + 600], image.pixels[row + 1000]);
+                        }
+                        if side.is_none() && editor.is_none() && style.is_none() {
+                            shoot(&mut app, &format!("menu-{}-{mode}", theme.meta.id));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_title_menu_preserves_backdrop_in_split_view() {
+    let (mut app, root) = wide_notebook_app("menu-split");
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_animations = Some(false);
+    app.config.light_theme = Some("plinth.pastel".into());
+    app.apply_theme(ThemeChoice::Light);
+    app.sync_title_bar();
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
+    app.panels.sidebar.visible = false;
+    app.panels.right_sidebar.visible = false;
+    settle_sidebars(&mut app);
+    assert!(app.hits.tabs.is_empty());
+    shoot(&mut app, "menu-path");
+    let sample = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let sample_row = |y: f32| {
+            let row = image.width as usize * y as usize;
+            [image.pixels[row + 500], image.pixels[row + 1000]]
+        };
+        let h = app.layout.title_menu.height;
+        let path = sample_row(h + 16.);
+        assert_ne!(path[0], path[1]);
+        sample_row(h * 0.5)
+    };
+    let before = sample(&app);
+    assert!(app.run_action(Action::SplitRight));
+    for style in [TabStyle::Pill, TabStyle::Joined] {
+        app.config.ui_tab_style = Some(style);
+        app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+        settle_sidebars(&mut app);
+        assert!(app.editor.panes.is_split());
+        shoot(&mut app, &format!("menu-split-{style:?}"));
+        assert_eq!(sample(&app), before);
+    }
+    app.panels.right_sidebar.visible = true;
+    settle_sidebars(&mut app);
+    assert!(app.layout.right_sidebar.x < app.layout.window.right());
+    shoot(&mut app, "menu-split-right");
+    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let at = |y: usize| image.pixels[(y + 1) * image.width as usize - 5];
+    assert_ne!(at(100), at(700));
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_title_menu_sidebar_edges_follow_the_surface() {
+    let (mut app, root) = wide_notebook_app("menu-edges");
+    app.config.ui_animations = Some(false);
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    app.config.ui_tab_style = Some(TabStyle::Pill);
+    app.sync_title_bar();
+    app.panels.sidebar.width = 229.;
+    app.panels.sidebar.visible = true;
+    app.panels.right_sidebar.visible = false;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.new_tab();
+    for (theme, side, editor) in [
+        ("plinth.pastel", Flat, Card),
+        ("plinth.default", Flat, Flat),
+        ("plinth.ignorance", Card, Flat),
+    ] {
+        app.config.light_theme = Some(theme.into());
+        app.config.dark_theme = app.config.light_theme.clone();
+        app.config.ui_sidebar_surface = Some(side);
+        app.config.ui_editor_surface = Some(editor);
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            settle_sidebars(&mut app);
+            let nav = &app.panels.sidebar.navigation;
+            let folder = nav.folder_menu;
+            assert_eq!(folder.y, nav.mode_track.y);
+            assert_eq!(folder.h, nav.mode_track.h);
+            app.on_mouse_move(folder.x + 10., folder.y + 10.);
+            shoot(&mut app, &format!("edges-{theme}-{mode}"));
+            let l = app.layout;
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let pixel =
+                |x: f32, y: f32| image.pixels[y as usize * image.width as usize + x as usize];
+            if editor == Flat {
+                let edge = l.sidebar.right() - 1.;
+                let top = l.sidebar.y + 1.;
+                assert_eq!(pixel(edge, top), pixel(edge, top - 2.), "{theme} {mode}");
+                if side == Flat {
+                    assert_ne!(
+                        pixel(edge, l.card.y + 10.),
+                        pixel(edge - 1., l.card.y + 10.)
+                    );
+                }
+            } else {
+                // 工具条空白处与上一行应是同一渐变，不允许出现侧栏纯色块。
+                let y = app.panels.sidebar.navigation.footer.y;
+                let above = pixel(4., y - 1.).to_ne_bytes();
+                let below = pixel(4., y).to_ne_bytes();
+                assert!(
+                    above
+                        .into_iter()
+                        .zip(below)
+                        .all(|(a, b)| a.abs_diff(b) <= 2),
+                    "{theme} {mode}"
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
 #[test]
 fn inset_sidebar_keeps_an_edge_on_a_matching_shell() {
     let (mut app, root) = wide_notebook_app("sidebar-edge");

@@ -100,11 +100,11 @@ fn vibrancy_tint(app: &App, base: Color) -> Color {
 
 /// 底面由窗口统一绘制时，顶栏和页脚不可再次铺色。
 fn sidebar_has_custom_surface(app: &App) -> bool {
-    app.sidebar_card().is_some() || app.theme_variant().backdrop.is_some()
+    app.sidebar_card().is_some() || backdrop::has_backdrop(app)
 }
 
 fn workspace_glass(app: &App) -> bool {
-    app.sidebar_vibrancy_active() && app.theme_variant().backdrop.is_none()
+    app.sidebar_vibrancy_active() && !backdrop::has_backdrop(app)
 }
 
 pub(crate) fn sidebar_backdrop_translucent(app: &App) -> bool {
@@ -397,6 +397,19 @@ fn modal_flags(app: &App) -> (bool, bool, bool, bool) {
     (dialog_open, alert_open, popup_open, is_static)
 }
 
+/// 横向菜单下方的工具和标签共用一行，竖线从正文边缘开始。
+fn sidebar_divider(app: &App, side: Rect, x: f32) -> Rect {
+    let l = &app.layout;
+    let top = if l.title_menu.height == 0. {
+        side.y
+    } else if l.card.w > 0. {
+        l.card.y
+    } else {
+        app.panes.area.y + TOP_BAR
+    };
+    Rect::new(x, top, 1., (side.bottom() - top).max(0.))
+}
+
 fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let side = app.layout.sidebar;
     if side.right() <= 0.0 {
@@ -426,7 +439,7 @@ fn draw_left_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.writing_workspace() && card.is_none() && app.layout.card_radius <= 0.25 {
         frame.rect(
-            Rect::new(side.right() - 1., side.y, 1., side.h),
+            sidebar_divider(app, side, side.right() - 1.),
             app.palette.chrome_border(),
         );
     }
@@ -593,6 +606,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
     } else {
         draw_top_chrome_buttons(app, frame);
+    }
+    if layout.title_menu.height > 0.0 {
+        app.hits.top_bar = workspace::top_bar::draw_title_menu(app, frame);
     }
     draw_window_controls(app, frame);
     draw_status(app, frame);
@@ -777,9 +793,7 @@ fn code_languages_backdrop_layer(app: &App, modal_open: bool) -> Option<Backdrop
 }
 
 fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
-    let has_backdrop =
-        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
-    if has_backdrop {
+    if backdrop::has_backdrop(app) {
         backdrop::paint(app, frame, app.theme_variant().backdrop);
     } else if app.sidebar_vibrancy_active() {
         let tint = sidebar_vibrancy_tint(app);
@@ -816,6 +830,13 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
         }
     } else {
         frame.base(&base(app));
+        // 有卡片或主题背景时，标题栏已随整个窗口铺好，避免重复叠色或截断渐变。
+        if layout.title_menu.height > 0. && (layout.card.w <= 0. || layout.card.h <= 0.) {
+            frame.rect(
+                Rect::new(0., 0., layout.window.w, layout.title_menu.height),
+                workspace_sidebar_bg(app),
+            );
+        }
     }
 }
 
@@ -823,10 +844,10 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radiu
     let p = &app.palette;
     let layout = app.layout;
     let theme = &app.theme.active.layout;
-    let variant = app.theme_variant();
-    let bg = if layout.card_radius <= 0.25
-        && variant.backdrop.is_none()
-        && variant.backdrop_image.is_none()
+    // 横向菜单和侧栏外缘共用窗口底色，避免内嵌侧栏背后出现矩形色块。
+    let bg = if layout.title_menu.height == 0.
+        && layout.card_radius <= 0.25
+        && !backdrop::has_backdrop(app)
     {
         // 平铺正文延伸至左栏外缘，避免卡片四周再套一层侧栏底色。
         frame.rect(layout.sidebar, p.editor_bg);
@@ -884,7 +905,7 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         draw_app_menu_button(app, frame);
     }
     let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
-    if sidebar_opacity > 0.005 {
+    if app.layout.title_menu.height == 0.0 && sidebar_opacity > 0.005 {
         if sidebar_opacity < 0.999 {
             frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
         } else {
@@ -1168,7 +1189,7 @@ fn draw_strip_divider(app: &App, frame: &mut Frame<'_>, card: Rect, joined: bool
 
     // 内嵌侧栏旁没有竖向分隔线。顶栏和底线在前导留白里过渡到纸面色，
     // 避开书签的外翻圆角。渐变和图片主题已有连续背景。
-    if app.sidebar_card().is_some() {
+    if app.layout.title_menu.height == 0. && app.sidebar_card().is_some() {
         let bar = app.layout.top_bar;
         let flare = if joined { TAB_FLARE_RADIUS } else { 0. };
         let gap = (app.layout.tabs.x - bar.x - flare).min(CARD_MARGIN);

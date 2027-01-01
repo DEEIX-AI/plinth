@@ -41,6 +41,8 @@ impl Setting {
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::TreeDoubleClick => t!("settings-tree-double-click"),
+            Setting::TitleMenuBar => t!("settings-title-menu-bar"),
+            Setting::NativeTitleBar => t!("settings-native-title-bar"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::MarkdownHideSyntax => t!("settings-markdown-hide-syntax"),
             Setting::MarkdownDefaultView => t!("settings-markdown-default-view"),
@@ -300,6 +302,8 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::Desktop(desktop) => desktop::description(desktop),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::TitleMenuBar => Some(t!("settings-title-menu-bar-desc")),
+            Setting::NativeTitleBar => Some(t!("settings-native-title-bar-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::MarkdownHideSyntax => Some(t!("settings-markdown-hide-syntax-desc")),
             Setting::MarkdownDefaultView => Some(t!("settings-markdown-default-view-desc")),
@@ -651,6 +655,8 @@ impl Setting {
             | Setting::MarkdownInputTrace
             | Setting::StatusBarReadTime
             | Setting::StatusBarAutoFade
+            | Setting::TitleMenuBar
+            | Setting::NativeTitleBar
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
             | Setting::ShowHiddenFiles

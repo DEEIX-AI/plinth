@@ -71,14 +71,21 @@ pub(in crate::view) fn draw_view_header(
     let mut hist_hits = plinth_cpui::HitMap::new();
     let mut crumb_hits = plinth_cpui::HitMap::new();
     frame.with_opacity(dim, |frame| {
-        hist_hits = super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
+        if app.layout.title_menu.height == 0.0 {
+            hist_hits = super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
+        }
 
         let actions_left = if app.layout.doc_actions.w > 0.0 {
             app.layout.doc_actions.x - 10.0
         } else {
             vh.right() - 12.0
         };
-        let crumb_x = vh.x + 70.0;
+        let crumb_x = vh.x
+            + if app.layout.title_menu.height > 0.0 {
+                12.0
+            } else {
+                70.0
+            };
         let row = Rect::new(crumb_x, vh.y, (actions_left - crumb_x).max(0.0), vh.h);
         if row.w > 24.0 {
             let segments = super::top_bar::writing_breadcrumb_items(app);

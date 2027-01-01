@@ -155,7 +155,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 app.panels.tree.highlighted_path =
                     active_file_path.map(std::path::Path::to_path_buf);
             }
-            let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
+            let sheet_bit = u64::from(app.panels.sidebar.peek) << 63;
             let key = (ws.root.as_os_str().len() as u64) | sheet_bit;
             let selected = pill.step_row(
                 key,

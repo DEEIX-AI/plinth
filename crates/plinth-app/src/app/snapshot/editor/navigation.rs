@@ -487,6 +487,37 @@ fn focus_return_resyncs_text_cursor_over_editor_body() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_title_navigation_moves_between_documents() {
+    let dir = navigation_folder("title-navigation");
+    let a = dir.join("first.md");
+    let b = dir.join("second.md");
+    std::fs::write(&a, "# A").unwrap();
+    std::fs::write(&b, "# B").unwrap();
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_menu_bar = Some(true);
+    app.sync_title_bar();
+    app.open_file(&a, false);
+    app.open_file_with(&b, crate::app::workspace::OpenTabOptions::NEW_TAB);
+    for (step, name) in [
+        (HistoryStep::Back, "first.md"),
+        (HistoryStep::Forward, "second.md"),
+    ] {
+        paint(&mut app);
+        let rect = app
+            .hits
+            .top_bar
+            .rect_of(&crate::app::hits::TopBarHit::History(step))
+            .unwrap();
+        assert!(rect.bottom() <= app.layout.title_menu.height);
+        assert!(rect.right() <= app.layout.title_menu.items[0].x);
+        click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
+        assert_eq!(active_name(&app), name);
+    }
+}
+
 #[test]
 fn workspace_history_arrows_survive_multi_tab_and_non_text_files() {
     let dir = navigation_folder("workspace-history");

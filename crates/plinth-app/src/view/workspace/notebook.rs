@@ -9,8 +9,8 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let clip = app.layout.sidebar;
-    if clip.y < 0.5 {
-        let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
+    if !app.panels.sidebar.peek {
+        let top_bar = Rect::new(clip.x, clip.y, clip.w, TOP_BAR_END);
         if crate::view::sidebar_backdrop_translucent(app) {
             frame.clear_rect_clipped(top_bar, crate::view::sidebar_vibrancy_tint(app), clip);
         } else {
@@ -215,7 +215,7 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
     draw_viewport_scrollbar(app, frame, crate::app::ScrollArea::Tree, 0, view);
 }
 
-/// 工作区切换、快速搜索和排序筛选菜单位于侧栏第二行。
+/// 横向菜单模式下，工作区名称与视图切换器共用一行。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let Some(root) = app.sidebar_root() else {
         return;
@@ -299,6 +299,15 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         );
     }
 
+    if !app.compact_file_header() {
+        draw_workspace_tools(app, frame);
+    }
+}
+
+fn draw_workspace_tools(app: &App, frame: &mut Frame<'_>) {
+    let p = &app.palette;
+    let nav = &app.panels.sidebar.navigation;
+    let clip = app.layout.sidebar;
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = app.shell_hovered(search, clip);
@@ -567,7 +576,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     }
     let side_bg = crate::view::workspace_sidebar_bg(app);
 
-    if clip.y > 0.5 {
+    if app.panels.sidebar.peek {
         frame.rect_corners(
             footer,
             side_bg,
@@ -582,6 +591,9 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }
     frame.with_opacity(opacity, |frame| {
+        if app.compact_file_header() {
+            draw_workspace_tools(app, frame);
+        }
         // 左侧宽幅拆分按钮：[+ 新建笔记] [▾]，与右侧按钮组保持「更新」占位间距。
         let new_note = nav.new_note;
         let new_menu = nav.new_menu;

@@ -498,6 +498,54 @@ fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_title_sidebar_keeps_workspace_and_views_on_one_row() {
+    use crate::app::workspace::notebook::SidebarTarget;
+
+    let (mut app, root) = note_app("title-sidebar");
+    app.open_path(&root.join("薄荷.md"));
+    app.config.ui_menu_bar = Some(true);
+    app.sync_title_bar();
+    for width in [230.0, 180.0] {
+        app.panels.sidebar.width = width;
+        app.relayout();
+        paint(&mut app);
+        let nav = &app.panels.sidebar.navigation;
+        assert_eq!(app.layout.sidebar.w, width);
+        assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.right() <= nav.mode_track.x);
+        assert_eq!(
+            nav.folder_menu.y + nav.folder_menu.h / 2.0,
+            nav.mode_track.y + nav.mode_track.h / 2.0
+        );
+        assert!((0.0..=10.0).contains(&(app.layout.tree.y - nav.folder_menu.bottom())));
+        assert!(nav.new_menu.right() <= nav.search.x && nav.search.right() <= nav.tree_menu.x);
+        assert!(nav.search.y >= nav.footer.y && nav.tree_menu.y >= nav.footer.y);
+        for (r, target) in [
+            (nav.folder_menu, SidebarTarget::FolderMenu),
+            (nav.search, SidebarTarget::Search),
+            (nav.tree_menu, SidebarTarget::TreeMenu),
+            (nav.new_note, SidebarTarget::NewNote),
+            (nav.new_menu, SidebarTarget::NewMenu),
+            (nav.locate, SidebarTarget::Locate),
+            (nav.settings, SidebarTarget::Settings),
+        ] {
+            assert!(r.w > 0.0);
+            assert_eq!(
+                app.notebook_sidebar_at(r.x + r.w / 2.0, r.y + r.h / 2.0),
+                Some(target)
+            );
+        }
+    }
+    let filter = app.panels.sidebar.navigation.tree_menu;
+    press(&mut app, filter);
+    assert!(app.notebook_menu_open(SidebarTarget::TreeMenu));
+    app.dismiss_popup();
+    let search = app.panels.sidebar.navigation.search;
+    press(&mut app, search);
+    assert!(app.overlays.picker.open);
+}
+
 #[test]
 fn writing_sidebar_resizes_below_its_default_and_restores_the_saved_width() {
     use crate::app::workspace::notebook::SidebarTarget;

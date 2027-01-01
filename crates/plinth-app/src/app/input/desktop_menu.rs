@@ -249,9 +249,32 @@ impl App {
         }
     }
 
+    pub(crate) fn title_menu_labels() -> [&'static str; 5] {
+        [
+            t!("menu-file"),
+            t!("menu-edit"),
+            t!("menu-format"),
+            t!("menu-view"),
+            t!("menu-help"),
+        ]
+    }
+
+    pub(in crate::app) fn open_title_menu(&mut self, index: usize) {
+        self.dismiss_popup();
+        let rect = self.layout.title_menu.items[index];
+        self.open_button_menu(
+            MenuButton::TitleMenu(index),
+            MenuTarget::AppMenu,
+            menu_below(rect),
+        );
+    }
+
     /// 打开或收起非 macOS 桌面端左上角主菜单（`☰` / 单按 `Alt`）。
     pub(in crate::app) fn toggle_app_menu(&mut self) {
-        if self.overlays.menu_button == Some(MenuButton::AppMenu) {
+        if matches!(
+            self.overlays.menu_button,
+            Some(MenuButton::AppMenu | MenuButton::TitleMenu(_))
+        ) {
             self.dismiss_popup();
             return;
         }
@@ -267,41 +290,63 @@ impl App {
 
     /// 构造非 macOS 桌面端左上角主菜单的多级结构（与 macOS 菜单栏共享命令定义）。
     pub(in crate::app) fn app_menu_entries(&self) -> Vec<MenuEntry> {
-        let sections = [
-            (t!("menu-file"), spec::file_entries(true)),
-            (t!("menu-edit"), spec::edit_entries()),
-            (t!("menu-format"), spec::format_entries()),
-            (t!("menu-view"), spec::view_entries(true)),
-            (t!("menu-help"), spec::help_entries()),
+        let mut entries = Vec::new();
+        let selected = match self.overlays.menu_button {
+            Some(MenuButton::TitleMenu(index)) => Some(index),
+            _ => None,
+        };
+        let sections: [fn() -> Vec<DesktopEntry>; 5] = [
+            || spec::file_entries(true),
+            spec::edit_entries,
+            spec::format_entries,
+            || spec::view_entries(true),
+            spec::help_entries,
         ];
-        let mut entries: Vec<MenuEntry> = sections
-            .into_iter()
-            .filter_map(|(title, items)| {
-                let children = self.desktop_popup_section(&items);
-                (!children.is_empty()).then(|| MenuEntry::Submenu(title.to_owned(), None, children))
-            })
-            .collect();
-        entries.push(MenuEntry::Separator);
-        for action in [Action::ShowCommands, Action::QuickOpen, Action::Settings] {
-            entries.push(MenuEntry::Item(
+        let action_item = |action| {
+            MenuEntry::Item(
                 MenuCommand::DesktopAction(action),
                 self.desktop_menu_state(action).enabled,
-            ));
+            )
+        };
+        if let Some(index) = selected {
+            let mut items = self.desktop_popup_section(&sections[index]());
+            // 横向菜单没有独立的应用菜单，把原有入口分到对应分组。
+            match index {
+                0 => items.extend([
+                    MenuEntry::Separator,
+                    action_item(Action::Settings),
+                    action_item(Action::Quit),
+                ]),
+                3 => items.extend([MenuEntry::Separator, action_item(Action::ShowCommands)]),
+                4 => items.extend([MenuEntry::Separator, self.update_menu_item()]),
+                _ => {}
+            }
+            return items;
         }
+        for (title, items) in Self::title_menu_labels().into_iter().zip(sections) {
+            let children = self.desktop_popup_section(&items());
+            if !children.is_empty() {
+                entries.push(MenuEntry::Submenu(title.to_owned(), None, children));
+            }
+        }
+        entries.push(MenuEntry::Separator);
+        entries
+            .extend([Action::ShowCommands, Action::QuickOpen, Action::Settings].map(action_item));
+        entries.push(self.update_menu_item());
+        entries.push(MenuEntry::Separator);
+        entries.push(action_item(Action::Quit));
+        entries
+    }
+
+    fn update_menu_item(&self) -> MenuEntry {
         let update = self.window_update();
         let updates_enabled = self.overlays.alert.is_none()
             && !self.settings.open
             && self.overlays.form_dialog.is_none();
-        entries.push(MenuEntry::Item(
+        MenuEntry::Item(
             update.map_or(MenuCommand::CheckForUpdates, MenuCommand::ApplyUpdate),
             updates_enabled && update.is_none_or(|update| update.enabled()),
-        ));
-        entries.push(MenuEntry::Separator);
-        entries.push(MenuEntry::Item(
-            MenuCommand::DesktopAction(Action::Quit),
-            self.desktop_menu_state(Action::Quit).enabled,
-        ));
-        entries
+        )
     }
 
     fn desktop_popup_section(&self, raw: &[DesktopEntry]) -> Vec<MenuEntry> {

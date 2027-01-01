@@ -126,7 +126,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     if let Some(idx) = active_slot {
         let content_y = idx as f32 * FLAT_ROW;
         let mut pill = app.motion.sidebar_pill.get();
-        let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
+        let sheet_bit = u64::from(app.panels.sidebar.peek) << 63;
         // 与树形视图共享动画状态，切换模式时直接就位。
         let key = (total as u64) | sheet_bit | (1 << 62);
         let moving_card = pill.step_row(
