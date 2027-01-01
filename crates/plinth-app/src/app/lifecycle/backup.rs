@@ -106,6 +106,7 @@ pub(crate) struct Restored {
     /// 已恢复的文档及其备份文件。
     backups: Vec<(DocumentId, Written)>,
     text_scrolls: Vec<(DocumentId, (f64, f32))>,
+    markdown_views: HashMap<DocumentId, (f32, bool)>,
     /// 磁盘上的文件在此期间被其他程序修改过的文档名。
     conflicts: Vec<String>,
     /// 正文读取或校验失败，保留在本机供手动查看。
@@ -298,6 +299,18 @@ pub(crate) fn restore_tabs_with(
         }
     }
     if let Some(session) = session {
+        for (&slot, &view) in &session.markdown_views {
+            if let Some(Some(id)) = opened.get(slot) {
+                restored.markdown_views.insert(*id, view);
+            }
+        }
+        for &slot in &session.readonly_drafts {
+            if let Some(Some(id)) = opened.get(slot)
+                && let Some(doc) = editor.document_mut(*id)
+            {
+                doc.set_locked(true);
+            }
+        }
         for &slot in &session.pinned_tabs {
             if let Some(Some(id)) = opened.get(slot)
                 && let Some(doc) = editor.document_mut(*id)
@@ -329,7 +342,12 @@ pub(crate) fn restore_tabs_with(
     }
     let current = editor.active().and_then(|d| d.path.clone());
     if let (Some(file), Some(workspace)) = (current, &mut editor.workspace) {
-        workspace.reveal(&file);
+        if session.is_some() {
+            // Restoring a tab must not undo a deliberate collapse of its parent.
+            workspace.select(workspace.row_of(&file));
+        } else {
+            workspace.reveal(&file);
+        }
     }
     restored
 }
@@ -448,6 +466,12 @@ impl App {
 
     /// 记录刚恢复的文档已有备份，不需要立即重写；对磁盘上的文件在此期间被修改过的文档，提示用户。
     pub(crate) fn adopt_restored(&mut self, restored: Restored) {
+        self.restore_sidebar_choices();
+        self.restore_markdown_views(&restored.markdown_views);
+        // Explicit launch targets can be opened after the saved tabs have been restored.
+        for index in 0..self.editor.documents.len() {
+            self.restore_file_lock(index);
+        }
         self.disk.loads.text_scrolls.extend(
             restored
                 .text_scrolls

@@ -325,6 +325,9 @@ fn open_initial_window(
     #[cfg(not(target_arch = "wasm32"))]
     app.ensure_config_watcher();
     app.editor.diff_unified = app.config.diff_inline == Some(true);
+    if let Some(root) = app.editor.root().map(Path::to_owned) {
+        app.restore_folder_order(&root, state.session_for(&root));
+    }
     app.state = state;
     app.restore_panel_width();
     app.restore_right_sidebar_state();
@@ -462,13 +465,31 @@ pub(crate) fn open_launch_targets(
                 {
                     let _ = editor.open_folder(Path::new(dir));
                 }
-                app::restore_at_launch_with(editor, None, backup_root, false)
+                restore_explicit_folder(editor, state, backup_root)
             }
         };
         return (problems, restored);
     }
-    let restored = app::restore_at_launch(editor, None, backup_root);
+    let restored = restore_explicit_folder(editor, state, backup_root);
     (problems, restored)
+}
+
+/// Explicit targets keep their own tabs and focus, but inherit the folder's tree and lock.
+fn restore_explicit_folder(
+    editor: &mut Editor,
+    state: &State,
+    backup_root: Option<&Path>,
+) -> app::Restored {
+    let session = editor.root().and_then(|root| state.session_for(root));
+    if let (Some(session), Some(ws)) = (session, &mut editor.workspace) {
+        ws.restore_expanded_folders(&session.expanded_folders);
+        ws.set_pinned_notes(session.pinned_notes.iter().cloned());
+    }
+    let restored = app::restore_at_launch_with(editor, None, backup_root, false);
+    if session.is_some_and(|s| s.readonly_all) {
+        editor.set_all_locked(true);
+    }
+    restored
 }
 
 /// 按命令行参数打开目录和文件，返回需要提示用户的 `Vec<String>`。

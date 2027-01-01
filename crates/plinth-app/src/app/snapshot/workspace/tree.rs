@@ -281,3 +281,22 @@ fn expanded_folders_survive_reopening_without_tabs() {
     assert_eq!(tree.expanded_folders().len(), 2);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn remembered_collapsed_parent_stays_closed_until_locate() {
+    let (mut app, root) = note_app("restore-collapsed-parent");
+    app.open_path(&root.join("Recipes/茶.md"));
+    let row = row_of(&app, "Recipes");
+    app.set_dir_expanded(row, Some(false));
+    app.remember_session();
+    let mut next = blank_app(false);
+    next.panels.sidebar.legacy_chrome = false;
+    next.state = plinth_config::State::parse(&app.state.to_json());
+    next.open_folder_now(&root);
+    let expanded =
+        |app: &App| app.editor.workspace.as_ref().unwrap().rows()[row_of(app, "Recipes")].expanded;
+    assert!(!expanded(&next));
+    next.locate_active_note_in_tree();
+    assert!(expanded(&next));
+    std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
+}

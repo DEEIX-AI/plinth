@@ -431,6 +431,23 @@ impl App {
         }
     }
 
+    fn open_file_tab(&mut self, path: &Path) -> usize {
+        let index = self.editor.open_tab(path);
+        self.restore_file_lock(index);
+        index
+    }
+
+    pub(in crate::app) fn restore_file_lock(&mut self, index: usize) {
+        let doc = &mut self.editor.documents[index];
+        if doc
+            .path
+            .as_ref()
+            .is_some_and(|path| self.state.readonly_files.contains(path))
+        {
+            doc.set_locked(true);
+        }
+    }
+
     pub(in crate::app) fn open_file_with(&mut self, path: &Path, options: OpenTabOptions) -> bool {
         let OpenTabOptions {
             preview,
@@ -465,7 +482,7 @@ impl App {
             });
             self.preview_tab = None;
             let count = self.editor.tab_count();
-            let index = self.editor.open_tab(path);
+            let index = self.open_file_tab(path);
             let id = self.editor.documents[index].id;
             if already_in_pane {
                 if let Some(drop_id) = placeholder_to_drop
@@ -522,7 +539,7 @@ impl App {
             self.preview_tab = None;
         }
         let count = self.editor.tab_count();
-        let index = self.editor.open_tab(path);
+        let index = self.open_file_tab(path);
         let id = self.editor.documents[index].id;
         if let Some(old) = pristine_untitled
             && self.editor.tab_count() > count
@@ -667,7 +684,11 @@ impl App {
             return;
         };
         doc.set_locked(on);
-        self.remember_session();
+        if let Some(path) = doc.path.clone() {
+            self.update_preference(|state| state.set_file_readonly(path, on));
+        } else {
+            self.remember_session();
+        }
         self.request_redraw();
     }
 
@@ -1708,6 +1729,15 @@ impl App {
         if self.editor.document(id).is_some_and(|doc| !doc.is_dirty()) {
             self.auto_save_watch.forget(id);
             self.record_local_history(id, quiet);
+        }
+        // A locked draft or Save As acquires a new path only after a successful write.
+        if let Some(doc) = self.editor.document(id)
+            && doc.is_locked()
+            && let Some(path) = &doc.path
+            && !self.state.readonly_files.contains(path)
+        {
+            let path = path.clone();
+            self.update_preference(|state| state.set_file_readonly(path, true));
         }
         self.note_edit_saved(id, edited);
         self.mark_document_saved(id);

@@ -61,8 +61,23 @@ impl App {
                 (next != *old).then(|| (old.clone(), next))
             })
             .collect();
-        if !migrated_folds.is_empty() {
+        if !migrated_folds.is_empty()
+            || self
+                .state
+                .readonly_files
+                .iter()
+                .any(|p| rebase_one(p).is_some())
+        {
             self.update_state(|state| {
+                let moved: Vec<_> = state
+                    .readonly_files
+                    .iter()
+                    .filter_map(|old| rebase_one(old).map(|new| (old.clone(), new)))
+                    .collect();
+                for (old, new) in moved {
+                    state.set_file_readonly(old, false);
+                    state.set_file_readonly(new, true);
+                }
                 for (old, next) in migrated_folds {
                     if let Some(keys) = state.markdown_folded_headings.remove(&old) {
                         state.markdown_folded_headings.insert(next, keys);

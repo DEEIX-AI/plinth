@@ -600,6 +600,20 @@ impl MarkdownPreview {
         std::mem::swap(&mut self.book, &mut other.book);
     }
 
+    /// Only persist the committed position, never the estimate while layout is pending.
+    pub(in crate::app) fn session_view(&self, id: DocumentId) -> Option<(f32, bool)> {
+        let y = self.scrolls.get(&id).copied().unwrap_or_default().max(0.);
+        let expanded = self.property_expanded.contains(&id);
+        (y > 0. || expanded).then_some((y, expanded))
+    }
+
+    pub(in crate::app) fn restore_view(&mut self, id: DocumentId, (y, expanded): (f32, bool)) {
+        self.scrolls.insert(id, y);
+        if expanded {
+            self.property_expanded.insert(id);
+        }
+    }
+
     /// 返回当前文档预览的滚动位置（逻辑像素）。
     pub fn scroll(&self) -> f32 {
         if let Some(offset) = self.preview_follow.as_ref().and_then(|p| p.provisional) {

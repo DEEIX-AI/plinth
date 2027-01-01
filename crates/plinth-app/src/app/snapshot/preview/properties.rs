@@ -417,3 +417,65 @@ fn polish_choice_escape_keeps_confirmed_value_and_body_focus() {
     assert!(app.preview.markdown.property_expanded.contains(&id));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn remembered_markdown_view_restores_the_open_note_after_restart() {
+    let dir = sample_folder("markdown-view-restore");
+    let path = dir.join("long.md");
+    std::fs::write(
+        &path,
+        format!("---\ntitle: Long\n---\n\n{}", "A paragraph.\n\n".repeat(80)),
+    )
+    .unwrap();
+    let mut app = app_with(&path, false);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app.toggle_property_panel();
+    settle(&mut app);
+    app.preview.markdown.scroll_to(320.);
+    assert_eq!(app.preview.markdown.scroll(), 320.);
+    app.remember_session();
+
+    let mut next = blank_app(false);
+    next.state = plinth_config::State::parse(&app.state.to_json());
+    next.config.markdown_default_view = Some(plinth_config::MarkdownDefaultView::Rich);
+    App::apply_markdown_default_view(&mut next.editor, &next.config, &next.state);
+    next.open_folder_now(&dir);
+    let id = next.editor.active().unwrap().id;
+    assert!(!next.editor.active().unwrap().is_pending());
+    assert_eq!(next.preview.markdown.session_view(id), Some((320., true)));
+    settle(&mut next);
+    assert_eq!(next.preview.markdown.scroll(), 320.);
+    assert!(next.preview.markdown.property_expanded.contains(&id));
+
+    // Save again with a second note visible only in a background pane.
+    let second = dir.join("other.md");
+    std::fs::write(&second, "Second.\n\n".repeat(120)).unwrap();
+    let left = next.editor.panes.focused;
+    next.run_action(crate::keymap::Action::SplitRight);
+    next.open_path(&second);
+    settle(&mut next);
+    next.preview.markdown.scroll_to(160.);
+    next.focus_pane(left);
+    settle(&mut next);
+    next.preview.markdown.scroll_to(288.);
+    assert_eq!(next.preview.markdown.scroll(), 288.);
+    next.remember_session();
+    let mut split = blank_app(false);
+    split.state = plinth_config::State::parse(&next.state.to_json());
+    App::apply_markdown_default_view(&mut split.editor, &next.config, &split.state);
+    split.open_folder_now(&dir);
+    settle(&mut split);
+    assert_eq!(split.preview.markdown.scroll(), 288.);
+    split.focus_pane(split.editor.panes.others[0].id);
+    settle(&mut split);
+    assert_eq!(split.preview.markdown.scroll(), 160.);
+    assert!(
+        !split
+            .preview
+            .markdown
+            .property_expanded
+            .contains(&split.editor.active().unwrap().id)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

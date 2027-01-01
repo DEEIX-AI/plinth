@@ -36,6 +36,10 @@ fn tree_tools_created_order_dir_hover_actions_non_active_export_and_merge_notes(
     app.run_menu_command(MenuCommand::TreeCreatedOrder);
     assert!(app.menu_checked(MenuCommand::TreeCreatedOrder));
     assert!(app.panels.sidebar.sort_by_created);
+    assert_eq!(
+        app.config.file_tree_sort_order,
+        Some(plinth_config::FileTreeSortOrder::CreatedDesc)
+    );
     paint(&mut app);
 
     // 2. 右键非当前打开的笔记同样启用「导出 ▸」。

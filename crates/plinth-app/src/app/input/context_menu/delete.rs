@@ -545,6 +545,24 @@ impl App {
             })
             .map(|d| d.id)
             .collect();
+        let was_deleted = |path: &PathBuf| {
+            deleted
+                .iter()
+                .any(|(orig, canon)| path.starts_with(orig) || path.starts_with(canon))
+        };
+        if self.state.readonly_files.iter().any(was_deleted) {
+            self.update_preference(|state| {
+                let removed: Vec<_> = state
+                    .readonly_files
+                    .iter()
+                    .filter(|p| was_deleted(p))
+                    .cloned()
+                    .collect();
+                for path in removed {
+                    state.set_file_readonly(path, false);
+                }
+            });
+        }
         self.close_documents(&ids);
         if reopen_home && self.editor.documents.is_empty() {
             self.ensure_default_home_tab();

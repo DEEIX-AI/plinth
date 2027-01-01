@@ -180,7 +180,7 @@ pub(crate) struct PanePreview {
     split: images::SplitPreview,
     json: json::JsonView,
     base: base::BaseView,
-    markdown: markdown::MarkdownPreview,
+    pub(in crate::app) markdown: markdown::MarkdownPreview,
     pdf: pdf::PdfPreview,
 }
 

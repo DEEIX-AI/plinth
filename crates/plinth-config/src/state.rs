@@ -3,7 +3,7 @@
 //! 状态由程序维护，保存为 `state.json`。读取时容错：格式错误时返回空状态，类型不符或越界的项
 //! 被丢弃，其余仍然读取。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::json::Json;
@@ -48,6 +48,8 @@ pub struct State {
     pub recent: Vec<PathBuf>,
     /// 最近打开的文件，最新的在前，不重复；所有窗口共用。
     pub recent_files: Vec<PathBuf>,
+    /// Explicit file locks survive tab closure. OS restrictions and window locks are separate.
+    pub readonly_files: BTreeSet<PathBuf>,
     /// Legacy recent-note data, preserved on disk but not used by the notebook.
     pub recent_note_edits: Vec<PathBuf>,
     /// Legacy favorites data, preserved on disk but not used by the notebook.
@@ -160,6 +162,23 @@ pub struct WindowFrame {
     pub maximized: bool,
 }
 
+/// Workspace choices only. Search text, drill-down targets and plugin row indices are transient.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SidebarSession {
+    /// Left file view. An absent or unknown value opens the tree.
+    pub file_mode: Option<String>,
+    /// Whether the pinned group is collapsed.
+    pub pinned_collapsed: bool,
+    /// Stable ID of the selected right sidebar tool.
+    pub tool: Option<String>,
+    /// Direction filter in the links panel.
+    pub links_filter: Option<String>,
+    /// Show nested tags as a tree.
+    pub tag_tree: bool,
+    /// Sort tags alphabetically instead of by frequency.
+    pub alphabetical: bool,
+}
+
 /// 一个目录的现场：按顺序排列的标签、活动标签的下标，以及各文件的书签。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Session {
@@ -193,16 +212,22 @@ pub struct Session {
     pub name: Option<String>,
     /// 打开着的标签中用户设为只读的文件。
     pub readonly: Vec<PathBuf>,
+    /// Slots of locked drafts in this backup session, before missing tabs are skipped.
+    pub readonly_drafts: Vec<usize>,
     /// 窗口是否把全部标签设为只读。
     pub readonly_all: bool,
     /// 已打开文件手动选择的编码名称，未指定时自动检测。
     pub encodings: Vec<(PathBuf, String)>,
     /// Source editor scroll positions, in display rows and horizontal logical pixels.
     pub text_scrolls: Vec<(PathBuf, (f64, f32))>,
+    /// Markdown preview offset and properties visibility by saved tab slot.
+    pub markdown_views: BTreeMap<usize, (f32, bool)>,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
     pub sidebar_hidden: bool,
     /// 右侧边栏是否展开；默认为 `false`（收起）。
     pub right_sidebar_open: bool,
+    /// Selected sidebar views and filters for this folder.
+    pub sidebar: SidebarSession,
     /// 是否启用文件树与文件夹卡片的手动排序。
     pub manual_sort: bool,
     /// 各目录的手动排序条目名列表（仅保存在系统应用数据目录，不污染工作区）。
@@ -501,21 +526,43 @@ impl State {
             let mut pinned_notes = paths(s.get("pinnedNotes"));
             let mut seen_pinned_notes = std::collections::HashSet::new();
             pinned_notes.retain(|path| seen_pinned_notes.insert(path.clone()));
-            let mut seen_pinned_tabs = std::collections::HashSet::new();
-            let pinned_tabs = s
-                .get("pinnedTabs")
-                .and_then(Json::as_array)
-                .unwrap_or_default()
-                .iter()
-                .filter_map(Json::as_number)
-                .filter(|n| *n >= 0.0 && n.fract() == 0.0)
-                .map(|n| n as usize)
-                .filter(|&i| i < tabs.len() && seen_pinned_tabs.insert(i))
+            let tab_indices = |key: &str| {
+                let mut seen = std::collections::HashSet::new();
+                s.get(key)
+                    .and_then(Json::as_array)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(Json::as_number)
+                    .filter(|n| *n >= 0.0 && n.fract() == 0.0)
+                    .map(|n| n as usize)
+                    .filter(|&i| i < tabs.len() && seen.insert(i))
+                    .collect::<Vec<_>>()
+            };
+            let markdown_views = s
+                .get("markdownViews")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(slot, value)| {
+                    let slot = slot.parse::<usize>().ok()?;
+                    let [y, expanded] = value.as_array()? else {
+                        return None;
+                    };
+                    let y = y.as_number()? as f32;
+                    (slot < tabs.len() && y.is_finite() && y >= 0.)
+                        .then_some((slot, (y, expanded.as_bool()?)))
+                })
+                .collect();
+            let pinned_tabs = tab_indices("pinnedTabs");
+            let readonly_drafts = tab_indices("readOnlyDrafts")
+                .into_iter()
+                .filter(|&i| matches!(tabs[i], Tab::Untitled(_)))
                 .collect();
             Some(Session {
                 folder,
                 encodings,
                 text_scrolls,
+                markdown_views,
                 tabs,
                 active,
                 bookmarks,
@@ -526,11 +573,30 @@ impl State {
                 terminal,
                 folders,
                 readonly,
+                readonly_drafts,
                 readonly_all: s.get("readOnlyAll").and_then(Json::as_bool) == Some(true),
                 name: s.get("name").and_then(Json::as_str).map(str::to_owned),
                 sidebar_hidden: (s.get("sidebarHidden").and_then(Json::as_bool)).unwrap_or(false),
                 right_sidebar_open: (s.get("rightSidebarOpen").and_then(Json::as_bool))
                     .unwrap_or(false),
+                sidebar: SidebarSession {
+                    file_mode: s
+                        .get("sidebarFileMode")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned),
+                    pinned_collapsed: s.get("pinnedCollapsed").and_then(Json::as_bool)
+                        == Some(true),
+                    tool: s
+                        .get("rightSidebarTool")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned),
+                    links_filter: s
+                        .get("linksFilter")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned),
+                    tag_tree: s.get("tagTree").and_then(Json::as_bool) == Some(true),
+                    alphabetical: s.get("tagAlphabetical").and_then(Json::as_bool) == Some(true),
+                },
                 manual_sort: s.get("manualSort").and_then(Json::as_bool) == Some(true),
                 manual_orders,
                 pinned_notes,
@@ -643,6 +709,13 @@ impl State {
         state.folderless_session = root
             .get("folderlessSession")
             .and_then(|v| session(v, false));
+        state.readonly_files = paths(root.get("readOnlyFiles")).into_iter().collect();
+        // Older versions only recorded locks for tabs that were still open.
+        for session in state.sessions.iter().chain(&state.folderless_session) {
+            state
+                .readonly_files
+                .extend(session.readonly.iter().cloned());
+        }
         state.last = root
             .get("last")
             .and_then(Json::as_str)
@@ -841,6 +914,18 @@ impl State {
         self.notebook_workspaces.retain(|p| p != path);
     }
 
+    /// Keep older session readers in sync, including when unlocked in a standalone window.
+    pub fn set_file_readonly(&mut self, path: PathBuf, locked: bool) {
+        if locked {
+            self.readonly_files.insert(path);
+        } else {
+            self.readonly_files.remove(&path);
+            for session in self.sessions.iter_mut().chain(&mut self.folderless_session) {
+                session.readonly.retain(|file| file != &path);
+            }
+        }
+    }
+
     /// 记录一个目录的现场并移到最前面。
     ///
     /// 同目录的旧记录被替换，超出 [`MAX_SESSIONS`] 的从末尾移除。
@@ -863,6 +948,12 @@ impl State {
             Json::Array(self.recent.iter().map(path).collect()),
         )];
 
+        if !self.readonly_files.is_empty() {
+            fields.push((
+                "readOnlyFiles",
+                Json::Array(self.readonly_files.iter().map(&path).collect()),
+            ));
+        }
         if !self.recent_files.is_empty() {
             let files = self.recent_files.iter().map(path).collect();
             fields.push(("recentFiles", Json::Array(files)));
@@ -1088,6 +1179,15 @@ impl State {
             if session.readonly_all {
                 items.push(("readOnlyAll", Json::Bool(true)));
             }
+            if !session.markdown_views.is_empty() {
+                let views = session.markdown_views.iter().map(|(slot, &(y, expanded))| {
+                    (
+                        slot.to_string(),
+                        Json::Array(vec![Json::Number(f64::from(y)), Json::Bool(expanded)]),
+                    )
+                });
+                items.push(("markdownViews", Json::Object(views.collect())));
+            }
             if !session.text_scrolls.is_empty() {
                 let positions = session.text_scrolls.iter().map(|(path, (line, x))| {
                     (
@@ -1121,6 +1221,25 @@ impl State {
             if session.right_sidebar_open {
                 items.push(("rightSidebarOpen", Json::Bool(true)));
             }
+            let sidebar = &session.sidebar;
+            for (key, value) in [
+                ("sidebarFileMode", &sidebar.file_mode),
+                ("rightSidebarTool", &sidebar.tool),
+                ("linksFilter", &sidebar.links_filter),
+            ] {
+                if let Some(value) = value {
+                    items.push((key, Json::String(value.clone())));
+                }
+            }
+            for (key, enabled) in [
+                ("pinnedCollapsed", sidebar.pinned_collapsed),
+                ("tagTree", sidebar.tag_tree),
+                ("tagAlphabetical", sidebar.alphabetical),
+            ] {
+                if enabled {
+                    items.push((key, Json::Bool(true)));
+                }
+            }
             if session.manual_sort {
                 items.push(("manualSort", Json::Bool(true)));
             }
@@ -1139,13 +1258,14 @@ impl State {
                 let files = session.pinned_notes.iter().map(&path);
                 items.push(("pinnedNotes", Json::Array(files.collect())));
             }
-            if !session.pinned_tabs.is_empty() {
-                let indices = session
-                    .pinned_tabs
-                    .iter()
-                    .map(|&i| Json::Number(i as f64))
-                    .collect();
-                items.push(("pinnedTabs", Json::Array(indices)));
+            for (key, slots) in [
+                ("pinnedTabs", &session.pinned_tabs),
+                ("readOnlyDrafts", &session.readonly_drafts),
+            ] {
+                if !slots.is_empty() {
+                    let indices = slots.iter().map(|&i| Json::Number(i as f64)).collect();
+                    items.push((key, Json::Array(indices)));
+                }
             }
             if let Some(frame) = &session.window {
                 items.push(("window", window_json(frame)));

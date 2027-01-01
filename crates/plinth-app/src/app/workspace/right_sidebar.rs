@@ -195,6 +195,77 @@ impl App {
         }
     }
 
+    pub(super) fn sidebar_session(&self) -> plinth_config::SidebarSession {
+        use tools::LinksFilter;
+        let left = &self.panels.sidebar;
+        let tools = &self.panels.right_sidebar.tools;
+        let tool = self.active_right_panel().and_then(|_| {
+            let active = self.sidebar_tool();
+            self.configured_tools()
+                .contains(&active)
+                .then(|| self.tool_id(active).to_owned())
+        });
+        plinth_config::SidebarSession {
+            file_mode: match left.file_mode {
+                SidebarFileMode::Tree => None,
+                SidebarFileMode::FlatList => Some("flat".into()),
+                SidebarFileMode::Outline => Some("outline".into()),
+            },
+            pinned_collapsed: left.pinned_collapsed,
+            tool,
+            links_filter: match tools.links_filter {
+                LinksFilter::All => None,
+                LinksFilter::Incoming => Some("incoming".into()),
+                LinksFilter::Outgoing => Some("outgoing".into()),
+            },
+            tag_tree: tools.tree,
+            alphabetical: tools.alphabetical,
+        }
+    }
+
+    /// Restore by stable toolbar ID without opening a hidden tool or moving focus.
+    pub(in crate::app) fn restore_sidebar_choices(&mut self) {
+        use tools::{LinksFilter, Tool};
+        let Some(root) = self.editor.root() else {
+            return;
+        };
+        let saved = self.state.session_for(root).map(|s| &s.sidebar);
+        let left = &mut self.panels.sidebar;
+        left.file_mode = match saved.and_then(|s| s.file_mode.as_deref()) {
+            Some("flat") => SidebarFileMode::FlatList,
+            Some("outline") => SidebarFileMode::Outline,
+            _ => SidebarFileMode::Tree,
+        };
+        left.file_mode_slide = None;
+        left.pinned_collapsed = saved.is_some_and(|s| s.pinned_collapsed);
+        left.left_outline_scroll = 0.;
+        left.left_outline_folded.clear();
+
+        let panel = saved.and_then(|s| s.tool.as_deref()).and_then(|id| {
+            let tool = self
+                .configured_tools()
+                .into_iter()
+                .find(|&tool| self.tool_id(tool) == id)?;
+            Some(match tool {
+                Tool::Outline => RightPanel::Outline,
+                Tool::Plugin(i) => RightPanel::from(self.plugin_panels().get(i)?),
+                _ => RightPanel::Tool(tool),
+            })
+        });
+        let right = &mut self.panels.right_sidebar;
+        right.active = panel;
+        right.plugin = Default::default();
+        right.tools = Default::default();
+        right.tools.tree = saved.is_some_and(|s| s.tag_tree);
+        right.tools.alphabetical = saved.is_some_and(|s| s.alphabetical);
+        right.tools.links_filter = match saved.and_then(|s| s.links_filter.as_deref()) {
+            Some("incoming") => LinksFilter::Incoming,
+            Some("outgoing") => LinksFilter::Outgoing,
+            _ => LinksFilter::All,
+        };
+        self.hits.panel.clear();
+    }
+
     /// 恢复侧栏宽度。
     pub(crate) fn restore_right_sidebar_state(&mut self) {
         self.panels.right_sidebar.width = self

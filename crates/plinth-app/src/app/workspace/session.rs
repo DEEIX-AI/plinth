@@ -138,6 +138,37 @@ impl App {
         }
     }
 
+    pub(crate) fn restore_folder_order(&mut self, root: &Path, session: Option<&Session>) {
+        self.panels.sidebar.manual_sort = session.is_some_and(|s| s.manual_sort);
+        self.panels.sidebar.manual_orders = session
+            .map(|s| s.manual_orders.iter().cloned().collect())
+            .unwrap_or_default();
+        if self.panels.sidebar.manual_sort {
+            self.panels.sidebar.sort_by_modified = false;
+            self.panels.sidebar.sort_by_created = false;
+        }
+        let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
+        let mut pinned_notes = session.map(|s| s.pinned_notes.clone()).unwrap_or_default();
+        for rel in self.registries.workspaces.pinned_for(root) {
+            let abs = root.join(rel);
+            if plinth_backend::fs::exists(&abs) {
+                let key = plinth_config::files::canonicalize(&abs).unwrap_or(abs);
+                if !pinned_notes.contains(&key) {
+                    pinned_notes.push(key);
+                }
+            }
+        }
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
+            ws.set_pinned_notes(pinned_notes);
+        }
+        if manual_sort {
+            self.sync_sidebar_sort();
+        } else {
+            self.apply_file_tree_sort_order();
+        }
+    }
+
     /// 立即打开目录 `path` 并恢复该目录上次的标签。
     ///
     /// 不处理当前已打开的目录和标签，调用方须先完成这些处理。
@@ -187,38 +218,7 @@ impl App {
             return;
         };
         let session = self.state.session_for(&root).cloned();
-        self.panels.sidebar.manual_sort = session.as_ref().is_some_and(|s| s.manual_sort);
-        self.panels.sidebar.manual_orders = session
-            .as_ref()
-            .map(|s| s.manual_orders.iter().cloned().collect())
-            .unwrap_or_default();
-        if self.panels.sidebar.manual_sort {
-            self.panels.sidebar.sort_by_modified = false;
-            self.panels.sidebar.sort_by_created = false;
-        }
-        let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
-        let mut pinned_notes = session
-            .as_ref()
-            .map(|s| s.pinned_notes.clone())
-            .unwrap_or_default();
-        for rel in self.registries.workspaces.pinned_for(&root) {
-            let abs = root.join(rel);
-            if plinth_backend::fs::exists(&abs) {
-                let key = plinth_config::files::canonicalize(&abs).unwrap_or(abs);
-                if !pinned_notes.contains(&key) {
-                    pinned_notes.push(key);
-                }
-            }
-        }
-        if let Some(ws) = &mut self.editor.workspace {
-            ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
-            ws.set_pinned_notes(pinned_notes);
-        }
-        if manual_sort {
-            self.sync_sidebar_sort();
-        } else {
-            self.apply_file_tree_sort_order();
-        }
+        self.restore_folder_order(&root, session.as_ref());
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
         self.disk.solo = alone && session.as_ref().is_some_and(|s| !s.folders.is_empty());
@@ -322,6 +322,7 @@ impl App {
             self.close_documents(&placeholder_tabs);
         }
         self.editor.workspace = None;
+        self.editor.set_all_locked(false);
         self.refresh_project_markdown();
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
         self.release_folder_lock();
@@ -481,6 +482,9 @@ impl App {
         let mut active = None;
         let mut slots = Vec::new();
         let mut pinned_tabs = Vec::new();
+        let mut readonly_drafts = Vec::new();
+        let mut markdown_views = std::collections::BTreeMap::new();
+        let background = self.background_markdown_views();
         for (i, doc) in self.editor.documents.iter().enumerate() {
             let Some(tab) = self.session_tab(doc) else {
                 continue;
@@ -490,6 +494,20 @@ impl App {
             }
             if doc.is_pinned() {
                 pinned_tabs.push(tabs.len());
+            }
+            if doc.is_locked() && matches!(tab, plinth_config::Tab::Untitled(_)) {
+                readonly_drafts.push(tabs.len());
+            }
+            // Shared tabs use the focused pane's reading position.
+            let view = if i < self.editor.tab_count() {
+                self.preview.markdown.session_view(doc.id)
+            } else {
+                background.get(&doc.id).copied()
+            };
+            if doc.unsupported.is_none()
+                && let Some(view) = view
+            {
+                markdown_views.insert(tabs.len(), view);
             }
             slots.push((doc.id, tabs.len()));
             tabs.push(tab);
@@ -527,7 +545,9 @@ impl App {
             folders = session.folders.clone();
             name = session.name.clone();
         }
-        let sidebar_hidden = !self.panels.sidebar.visible;
+        let left = &self.panels.sidebar;
+        let sidebar_hidden = !(left.visible || left.auto_hidden || left.focus_hidden);
+        let sidebar = self.sidebar_session();
         let right_sidebar_open = self.panels.right_sidebar.visible
             || self.panels.right_sidebar.auto_hidden
             || self.panels.right_sidebar.focus_hidden;
@@ -542,8 +562,6 @@ impl App {
         } else {
             Vec::new()
         };
-        let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
-        let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
         let encodings = self
             .editor
@@ -594,6 +612,16 @@ impl App {
         let window = self.window_frame_now().or(earlier);
         let hidden = self.window.hidden;
         self.update_state(|state| {
+            // Preserve the legacy open-tab subset without reviving locks cleared in other windows.
+            let readonly = tabs
+                .iter()
+                .filter_map(|tab| match tab {
+                    plinth_config::Tab::File(path) if state.readonly_files.contains(path) => {
+                        Some(path.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
             let session = Session {
                 folder: folder.clone().unwrap_or_default(),
                 tabs,
@@ -607,9 +635,12 @@ impl App {
                 folders,
                 name,
                 readonly,
+                readonly_drafts,
                 readonly_all,
+                sidebar,
                 encodings,
                 text_scrolls,
+                markdown_views,
                 sidebar_hidden,
                 right_sidebar_open,
                 manual_sort,
