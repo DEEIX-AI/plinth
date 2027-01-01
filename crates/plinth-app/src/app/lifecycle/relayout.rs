@@ -337,6 +337,7 @@ impl App {
             self.track_resize_wrap(prev_w, w);
         }
         self.sync_wrap();
+        self.sync_typewriter_view();
         self.sync_terminal();
     }
 

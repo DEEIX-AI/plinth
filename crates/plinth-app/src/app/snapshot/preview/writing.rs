@@ -120,21 +120,24 @@ fn focus_and_typewriter_modes_follow_the_caret() {
     assert!(app.run_action(Action::MarkdownFocusMode));
     assert!(app.run_action(Action::MarkdownTypewriterMode));
     assert!(app.markdown_focus() && app.markdown_typewriter());
+    paint_once(&mut app);
 
     // 打字机模式：点击放光标时不滚动，免得拖成选区。
     app.scroll.keyed = false;
+    app.set_active_scroll(116.);
     put_caret(&mut app, "第 40 段的第一行", true);
     app.ensure_caret_visible();
     app.scroll.glide = None;
     let clicked = app.editor.active().unwrap().scroll_line;
-    // 用键盘移动光标后，这一行在编辑区中间。
+    assert_eq!(clicked, 116.);
+    // 用键盘移动光标后，行中心回到编辑区高度的 45%。
     app.scroll.keyed = true;
     app.ensure_caret_visible();
     app.scroll.glide = None;
     let doc = app.editor.active().unwrap();
     let row = doc.row_at(doc.selection.head) as f64;
-    let visible = app.visible_lines() as f64;
-    assert!((doc.scroll_line - (row + 0.5 - visible / 2.0)).abs() < 1.0);
+    let y = (row + 0.5 - app.editor_view_line(doc)) as f32 * app.editor_line_height();
+    assert!((y + app.layout.text.y - app.layout.editor.y - app.layout.editor.h * 0.45).abs() < 1.5);
     assert!(clicked < doc.scroll_line);
     shoot(&mut app, "md-focus-source");
 
@@ -1122,4 +1125,65 @@ fn selection_toolbar_theme_sizes_match_click_targets() {
         .unwrap();
     assert_eq!((dark_card.w, dark_card.h), (default_card.w, default_card.h));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn typewriter_anchors_the_first_frame_and_follows_typing() {
+    for mode in [PreviewMode::Source, PreviewMode::Preview] {
+        let (mut app, dir) = source_doc("typewriter-empty", "");
+        app.set_preview_mode(mode);
+        app.window.focused = true;
+        app.focus = Focus::Editor;
+        app.config.ui_animations = Some(false);
+        settle(&mut app);
+        let check = |app: &mut App, step: &str| {
+            paint_once(app);
+            let area = app.layout.editor;
+            let caret = app.ime.cursor.expect("visible insertion point");
+            let y = caret.y + caret.h * 0.5 - area.y;
+            assert!(
+                (y - area.h * 0.45).abs() < 1.5,
+                "{mode:?} {step}: {y} of {}",
+                area.h
+            );
+        };
+        assert!(app.run_action(Action::MarkdownTypewriterMode));
+        check(&mut app, "enable");
+        assert_eq!(marked(&app), "|");
+        assert!(!app.editor.active().unwrap().is_dirty());
+        assert!(!app.editor.active().unwrap().history.has_changes());
+        app.scroll.keyed = true;
+        app.insert_typed_text("字".into());
+        check(&mut app, "first character");
+        app.run(plinth_editor::Command::Insert("\n第二行".into()));
+        check(&mut app, "newline");
+        app.run(plinth_editor::Command::Undo);
+        check(&mut app, "undo newline");
+        app.run(plinth_editor::Command::Undo);
+        check(&mut app, "undo to empty");
+        assert_eq!(marked(&app), "|");
+        let path = dir.join("next.md");
+        std::fs::write(&path, "").unwrap();
+        app.open_path(&path);
+        app.set_preview_mode(mode);
+        app.scroll.keyed = false;
+        check(&mut app, "open empty");
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(780., 520., SCALE);
+        check(&mut app, "resize");
+        app.scroll.keyed = true;
+        app.run(plinth_editor::Command::Insert("Long paragraph ".repeat(80)));
+        check(&mut app, "wrapped last line");
+        app.run(plinth_editor::Command::Undo);
+        check(&mut app, "remove wrapped text");
+        assert!(app.run_action(Action::MarkdownTypewriterMode));
+        settle(&mut app);
+        let caret = app.ime.cursor.unwrap();
+        assert!(caret.y - app.layout.editor.y < app.layout.editor.h * 0.25);
+        assert_eq!(marked(&app), "|");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

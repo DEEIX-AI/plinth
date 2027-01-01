@@ -699,6 +699,9 @@ pub enum ScrollFollow {
     Jump(f32),
 }
 
+/// Vertical position of the writing line's center, measured from the top of the viewport.
+pub const TYPEWRITER_POSITION: f32 = 0.45;
+
 /// 计算光标位置 `(y, h)` 在当前视口 `(scroll, view)` 下的纵向跟随目标。
 #[expect(
     clippy::fn_params_excessive_bools,
@@ -713,8 +716,8 @@ pub fn follow_caret_scroll(
     keyed: bool,
 ) -> Option<ScrollFollow> {
     if typewriter && keyed {
-        let to = (y + h / 2.0 - view / 2.0).max(0.0);
-        return ((to - scroll).abs() >= 1.0).then_some(ScrollFollow::Glide(to));
+        let to = (y + h / 2.0 - view * TYPEWRITER_POSITION).max(0.0);
+        return ((to - scroll).abs() >= 0.5).then_some(ScrollFollow::Glide(to));
     }
     // 图片可能高过视口。两边的光标都已可见时，左右移动不要在图顶、图底间来回跳。
     if h >= view && y < scroll + view && y + h > scroll {

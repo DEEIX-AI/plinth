@@ -76,9 +76,9 @@ pub use selection::{
     selection_target, selection_unit_for_click, virtual_tail_caret_point,
 };
 pub use session::{
-    DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
-    horizontal_move_target, resolve_vertical_position, row_affinity, settle_caret_target,
-    vertical_move_target, visible_position,
+    DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, TYPEWRITER_POSITION,
+    follow_caret_scroll, horizontal_move_target, resolve_vertical_position, row_affinity,
+    settle_caret_target, vertical_move_target, visible_position,
 };
 pub use table::{
     BlockSelectionKeyAction, TableBar, TableColResize, TableHandleDrag, TableHit, TableHover,

@@ -328,11 +328,15 @@ impl App {
     }
 
     pub(crate) fn markdown_column(&self, area: Rect) -> crate::layout::ReadingColumn {
-        crate::layout::ReadingColumn::compute(
+        let mut column = crate::layout::ReadingColumn::compute(
             area,
             self.markdown_content_width(),
             self.theme.active.layout.page_padding,
-        )
+        );
+        if self.markdown_live() && self.markdown_typewriter() {
+            column.padding_y = area.h * plinth_richtext::TYPEWRITER_POSITION;
+        }
+        column
     }
 
     /// 返回 Markdown 编辑窗口正文最大宽度（逻辑像素）；未设置时兼容旧配置或使用主题默认。

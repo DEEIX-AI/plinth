@@ -613,6 +613,14 @@ fn compute_height_with_overscroll(app: &App, laid: &Laid, area_h: f32, pad: f32)
     } else {
         0.0
     };
+    if app.markdown_live() && app.markdown_typewriter() {
+        let mut bottom = laid.height + pad;
+        if app.virtual_tail_active() {
+            let (_, y, h) = App::virtual_tail_caret_point(laid);
+            bottom = bottom.max(y + h);
+        }
+        return bottom + area_h * (1.0 - plinth_richtext::TYPEWRITER_POSITION);
+    }
     let mut height = laid.height + pad * 2.0 + floating_clearance;
     if app.markdown_live() && app.virtual_tail_active() {
         let (_, tail_y, tail_h) = App::virtual_tail_caret_point(laid);
