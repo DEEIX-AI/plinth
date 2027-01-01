@@ -23,44 +23,96 @@ fn windows_title_menu_keeps_workspace_rows_aligned_across_themes() {
         app.config.dark_theme = app.config.light_theme.clone();
         for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
             app.apply_theme(choice);
-            for mask in 0..8 {
-                let [side, editor] = [1, 2].map(|bit| if mask & bit == 0 { Flat } else { Card });
-                app.config.ui_sidebar_surface = Some(side);
-                app.config.ui_editor_surface = Some(editor);
-                app.config.ui_tab_style = Some(if mask & 4 == 0 {
-                    TabStyle::Pill
-                } else {
-                    TabStyle::Joined
-                });
-                settle_sidebars(&mut app);
-                let l = app.layout;
-                let nav = &app.panels.sidebar.navigation;
-                let center = |r: plinth_render::Rect| r.y + r.h * 0.5;
-                assert!(l.title_menu.height > 0.0 && l.controls.bottom() <= l.title_menu.height);
-                assert!(
-                    l.sidebar.y >= l.title_menu.height && l.right_sidebar.y >= l.title_menu.height
-                );
-                assert!(nav.folder_menu.w > 0. && nav.folder_menu.right() <= nav.mode_track.x);
-                assert!((center(nav.folder_menu) - center(nav.mode_track)).abs() <= 1.);
-                assert_eq!(app.hits.tabs.len(), 3);
-                let tab = app.hits.tabs[0].tab;
-                assert!(tab.y >= l.title_menu.height && tab.x >= l.sidebar.right());
-                assert!(
-                    (center(tab) - center(nav.mode_track)).abs() <= 4.,
-                    "{mask} {tab:?} {:?}",
-                    nav.mode_track
-                );
-                // 渐变必须贯穿标题栏，采样时避开菜单文字和窗口按钮。
-                if theme.meta.id == "plinth.pastel" && app.theme_variant().backdrop.is_some() {
-                    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
-                    let row = image.width as usize * (l.title_menu.height / 2.) as usize;
-                    assert_ne!(image.pixels[row + 600], image.pixels[row + 1000]);
-                }
-                if mask == 1 || mask == 6 {
-                    shoot(&mut app, &format!("menu-{}-{mode}-{mask}", theme.meta.id));
+            let surfaces = [None, Some(Flat), Some(Card)];
+            for side in surfaces {
+                for editor in surfaces {
+                    for style in [None, Some(TabStyle::Pill), Some(TabStyle::Joined)] {
+                        app.config.ui_sidebar_surface = side;
+                        app.config.ui_editor_surface = editor;
+                        app.config.ui_tab_style = style;
+                        settle_sidebars(&mut app);
+                        let l = app.layout;
+                        let nav = &app.panels.sidebar.navigation;
+                        let center = |r: plinth_render::Rect| r.y + r.h * 0.5;
+                        assert!(
+                            l.title_menu.height > 0.0 && l.controls.bottom() <= l.title_menu.height
+                        );
+                        assert!(
+                            l.sidebar.y >= l.title_menu.height
+                                && l.right_sidebar.y >= l.title_menu.height
+                        );
+                        assert!(
+                            nav.folder_menu.w > 0. && nav.folder_menu.right() <= nav.mode_track.x
+                        );
+                        assert!((center(nav.folder_menu) - center(nav.mode_track)).abs() <= 1.);
+                        assert_eq!(app.hits.tabs.len(), 3);
+                        let tab = app.hits.tabs[0].tab;
+                        assert!(tab.y >= l.title_menu.height && tab.x >= l.sidebar.right());
+                        assert_eq!(
+                            center(tab),
+                            center(nav.mode_track),
+                            "{side:?} {editor:?} {style:?}"
+                        );
+                        assert_eq!(center(tab), center(l.right_sidebar_button));
+                        if app.effective_tab_style() == TabStyle::Joined {
+                            assert_eq!(tab.bottom(), l.card.y);
+                        }
+                        // 渐变必须贯穿标题栏，采样时避开菜单文字和窗口按钮。
+                        if theme.meta.id == "plinth.pastel"
+                            && app.theme_variant().backdrop.is_some()
+                        {
+                            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+                            let row = image.width as usize * (l.title_menu.height / 2.) as usize;
+                            assert_ne!(image.pixels[row + 600], image.pixels[row + 1000]);
+                        }
+                        if side.is_none() && editor.is_none() && style.is_none() {
+                            shoot(&mut app, &format!("menu-{}-{mode}", theme.meta.id));
+                        }
+                    }
                 }
             }
         }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_title_menu_preserves_backdrop_in_split_view() {
+    let (mut app, root) = wide_notebook_app("menu-split");
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_animations = Some(false);
+    app.config.light_theme = Some("plinth.pastel".into());
+    app.apply_theme(ThemeChoice::Light);
+    app.sync_title_bar();
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
+    app.panels.sidebar.visible = false;
+    app.panels.right_sidebar.visible = false;
+    settle_sidebars(&mut app);
+    assert!(app.hits.tabs.is_empty());
+    shoot(&mut app, "menu-path");
+    let sample = |app: &App| {
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let sample_row = |y: f32| {
+            let row = image.width as usize * y as usize;
+            [image.pixels[row + 500], image.pixels[row + 1000]]
+        };
+        let h = app.layout.title_menu.height;
+        let path = sample_row(h + 16.);
+        assert_ne!(path[0], path[1]);
+        sample_row(h * 0.5)
+    };
+    let before = sample(&app);
+    assert!(app.run_action(Action::SplitRight));
+    for style in [TabStyle::Pill, TabStyle::Joined] {
+        app.config.ui_tab_style = Some(style);
+        app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+        settle_sidebars(&mut app);
+        assert!(app.editor.panes.is_split());
+        shoot(&mut app, &format!("menu-split-{style:?}"));
+        assert_eq!(sample(&app), before);
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

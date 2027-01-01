@@ -777,9 +777,7 @@ fn code_languages_backdrop_layer(app: &App, modal_open: bool) -> Option<Backdrop
 }
 
 fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
-    let has_backdrop =
-        app.theme_variant().backdrop.is_some() || app.theme_variant().backdrop_image.is_some();
-    if has_backdrop {
+    if backdrop::has_backdrop(app) {
         backdrop::paint(app, frame, app.theme_variant().backdrop);
     } else if app.sidebar_vibrancy_active() {
         let tint = sidebar_vibrancy_tint(app);

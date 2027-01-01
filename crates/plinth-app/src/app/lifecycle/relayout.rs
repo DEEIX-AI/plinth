@@ -151,24 +151,33 @@ impl App {
         };
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
+        let title_menu = self.title_menu_layout(w);
+        let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        let sidebar_inset = self.sidebar_card_metrics().map_or(0., |(inset, _)| inset);
         let picker_list_height = if self.overlays.picker.open {
             let row_height = self.compact_picker_row_height();
-            let room =
-                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let room = (h
+                - status_height
+                - title_menu.height
+                - (sidebar_inset * shown).round()
+                - TOP_BAR_END
+                - BAR_HEIGHT
+                - 2.0 * PICKER_PAD
+                - 16.0)
+                .max(0.0);
             let most = ((room / row_height).floor() as usize).clamp(1, PICKER_MAX_ROWS);
             self.overlays.picker.hits.len().clamp(1, most) as f32 * row_height
         } else {
             0.0
         };
-        let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         let (right_panel, right_shown) =
             (self.panels.right_sidebar.width, self.right_sidebar_shown());
         self.layout = Layout::compute(crate::layout::LayoutInputs {
             width: w,
-            title_menu: self.title_menu_layout(w),
+            title_menu,
             height: h,
             panel_width: panel,
-            sidebar_inset: self.sidebar_card_metrics().map_or(0., |(inset, _)| inset),
+            sidebar_inset,
             shown,
             right_panel_width: right_panel,
             right_shown,
@@ -463,7 +472,7 @@ impl App {
         } else {
             TOP_BAR_END
         };
-        if w < 120.0 || editor_bottom < top_end + 80.0 {
+        if w < 120.0 || editor_bottom < l.title_menu.height + l.title_inset + top_end + 80.0 {
             return;
         }
         if l.status.h > 0.0 {

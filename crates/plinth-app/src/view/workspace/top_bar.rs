@@ -265,13 +265,33 @@ pub(in crate::view) fn draw_window_controls(app: &mut App, frame: &mut Frame<'_>
             let rect = app.layout.title_menu.items[index];
             let active = app.overlays.menu_button == Some(MenuButton::TitleMenu(index));
             let hovered = app.shell_hovered(rect, bar);
+            // 文字下方的渐变颜色随位置变化，悬停时还要叠加按钮底色。
+            let (x, y) = center(rect);
+            let mut bg = app.theme_variant().backdrop.map_or_else(
+                || workspace_sidebar_bg(app).over(p.frame_bg),
+                |gradient| crate::view::backdrop::corner(gradient, app.layout.window, x, y),
+            );
             let mut color = p.text_muted;
             if active || hovered {
                 let pair = p.controls().ghost.resolve(true, hovered, active);
                 frame.rect_clipped(rect, pair.background, RADIUS_ROW, bar);
+                bg = pair.background.over(bg);
                 color = pair.foreground;
             }
-            ui_text(frame, app, rect.x + 14.0, rect, label, color, rect);
+            let ink = if color.over(bg) == bg {
+                p.text
+            } else {
+                color.over(bg)
+            };
+            ui_text(
+                frame,
+                app,
+                rect.x + 14.0,
+                rect,
+                label,
+                ink.readable(bg, 4.5),
+                rect,
+            );
         }
     }
     #[cfg(target_arch = "wasm32")]
@@ -528,6 +548,17 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
 /// 标签放不下时，新建按钮和最右端「⌄」之间的间距（逻辑像素）。
 const TAB_LIST_GAP: f32 = 2.0;
 
+/// 外层标签和路径栏共享窗口底面。水平分屏的下方窗格仍使用自己的底色。
+fn bar_has_backdrop(app: &App) -> bool {
+    let l = &app.layout;
+    let outer = if l.card.w > 0. {
+        l.top_bar.bottom() <= l.card.y
+    } else {
+        l.title_menu.height > 0. && l.top_bar.y == app.panes.area.y
+    };
+    outer && crate::view::backdrop::has_backdrop(app)
+}
+
 /// 绘制标签栏：当前标签与下方编辑区无缝连通，底部带柔和外翻反圆角；相邻未选中标签之间
 /// 绘制一条竖线；有未保存修改的标签显示圆点，悬停时变成关闭按钮。
 ///
@@ -536,7 +567,9 @@ const TAB_LIST_GAP: f32 = 2.0;
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &app.palette.clone();
     if app.editor.tabs().is_empty() {
-        frame.rect(app.layout.top_bar, p.editor_bg);
+        if !bar_has_backdrop(app) {
+            frame.rect(app.layout.top_bar, p.editor_bg);
+        }
         app.tabs.new_tab = Rect::default();
         app.tabs.list = None;
         app.hits.tabs.clear();
@@ -584,10 +617,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         crate::view::workspace_sidebar_bg(app)
     };
     // 卡片外的磨砂底色已在 view::draw 中铺好。专注模式仅淡化其上的控件。
-    if inside_card
-        || !card
-        || (!app.sidebar_vibrancy_active() && app.theme_variant().backdrop.is_none())
-    {
+    if !bar_has_backdrop(app) && (inside_card || !card || !app.sidebar_vibrancy_active()) {
         frame.rect(app.layout.top_bar, strip_bg);
     }
 
@@ -1609,12 +1639,14 @@ pub(in crate::view) fn draw_tab_close(
 /// 点击或打开第二个文档后自动展开为完整标签栏。
 fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let p = &app.palette.clone();
-    if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
-        if !app.sidebar_vibrancy_active() {
-            frame.rect(app.layout.top_bar, crate::view::workspace_sidebar_bg(app));
+    if !bar_has_backdrop(app) {
+        if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
+            if !app.sidebar_vibrancy_active() {
+                frame.rect(app.layout.top_bar, crate::view::workspace_sidebar_bg(app));
+            }
+        } else {
+            frame.rect(app.layout.top_bar, p.editor_bg);
         }
-    } else {
-        frame.rect(app.layout.top_bar, p.editor_bg);
     }
     app.tabs.list = None;
     app.hits.tabs.clear();

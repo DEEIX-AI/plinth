@@ -247,7 +247,7 @@ impl Layout {
         let menu_height = title_menu.height;
         let bar_top = ISLAND_MARGIN + title_inset + menu_height;
         // 贴边布局：侧栏贴紧左边缘并从顶通到底，状态栏仅归属右侧编辑区一栏。
-        let sidebar = Rect::new(side_x, menu_height, full_w, height - menu_height);
+        let sidebar = Rect::new(side_x, menu_height, full_w, (height - menu_height).max(0.0));
         let sidebar_header = Rect::new(sidebar.x, bar_top + TOP_BAR, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
