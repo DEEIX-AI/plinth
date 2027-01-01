@@ -659,7 +659,10 @@ impl App {
         }
         if doc.can_lock() && doc.shows_text() {
             let command = MenuCommand::ReadOnly(!doc.is_locked());
-            menu.extend([MenuEntry::Separator, MenuEntry::Item(command, true)]);
+            menu.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(command, !self.editor.all_locked()),
+            ]);
         }
         Some(menu)
     }

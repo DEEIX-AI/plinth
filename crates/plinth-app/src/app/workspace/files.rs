@@ -667,8 +667,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 把当前标签设为只读或恢复为可以编辑；因自身的状态而只读的标签给出原因。
+    /// Toggle the file lock without silently changing what stays locked on leaving read-only mode.
     pub(in crate::app) fn toggle_read_only(&mut self) {
+        if self.editor.all_locked() {
+            self.flash(t!("editor-readonly-all"));
+            return;
+        }
         let Some(doc) = self.editor.active() else {
             return;
         };

@@ -23,8 +23,8 @@ impl App {
             || self.focus.in_terminal()
             || self.focus == Focus::Tree && self.editor.workspace.is_some()
             || self.focus == Focus::Editor && doc.is_some();
-        let writable_text =
-            doc.is_some_and(|doc| doc.edits_text() && doc.text_editable() && !doc.is_locked());
+        let writable_text = !self.editor.all_locked()
+            && doc.is_some_and(|doc| doc.edits_text() && doc.text_editable() && !doc.is_locked());
         let modal = self.settings.open || self.overlays.form_dialog.is_some();
         let hidden = !action.available_in_build()
             || match action.module() {
@@ -142,7 +142,10 @@ impl App {
                 | ToggleFold | FoldAll | UnfoldAll => doc.is_some(),
                 Replace => !self.focus.in_terminal() && doc.is_some(),
                 FindInFiles | ReplaceInFiles => self.editor.root().is_some(),
-                ToggleReadOnly => doc.is_some(),
+                ToggleReadOnly => {
+                    doc.is_some_and(|doc| doc.can_lock()) && !self.editor.all_locked()
+                }
+                ToggleReadOnlyAll => doc.is_some() || self.editor.all_locked(),
                 ChangeEndOfLine => writable_text,
                 ToggleComment
                 | IndentLines
@@ -190,6 +193,7 @@ impl App {
             ToggleMinimap => self.config.minimap.unwrap_or(false),
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
+            ToggleReadOnlyAll => self.editor.all_locked(),
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
             ToggleHideMarkdownSyntax => self.markdown_hide_syntax(),
             MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),

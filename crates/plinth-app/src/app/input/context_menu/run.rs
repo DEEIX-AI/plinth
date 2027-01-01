@@ -602,6 +602,9 @@ impl App {
                     self.set_word_count_unit(unit);
                 }
             }
+            MenuTarget::StatusSaveState(id) if command == MenuCommand::ReadOnly(false) => {
+                self.run_status_command(command, id);
+            }
             MenuTarget::StatusHeadingOutline
             | MenuTarget::StatusSaveState(_)
             | MenuTarget::StatusSpellCheck
