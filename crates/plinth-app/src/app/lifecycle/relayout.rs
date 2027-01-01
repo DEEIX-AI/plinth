@@ -237,36 +237,7 @@ impl App {
         }
 
         self.place_terminal();
-        self.place_window_controls();
-        // 原生窗口按钮与自绘窗口按钮共用标签中心。
-        if !self.window.controls || self.layout.title_inset > 0. {
-            let inset = if self.layout.card.w > 0.0
-                && self.tab_strip_shown()
-                && self.effective_tab_style() == plinth_config::TabStyle::Joined
-            {
-                JOINED_TAB_INSET
-            } else {
-                0.0
-            };
-            let l = &mut self.layout;
-            let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
-            if l.controls.w > 0. && l.title_menu.height == 0. {
-                l.controls.y = center - l.controls.h * 0.5;
-            }
-            l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
-            l.app_menu_button.y = center - l.app_menu_button.h * 0.5;
-            #[cfg(target_os = "macos")]
-            if let Some(lights) = &self.link.traffic_lights
-                && lights.set_bar_geometry(f64::from(2.0 * center), f64::from(l.title_inset))
-            {
-                self.place_traffic_lights();
-            }
-        }
-        self.place_right_sidebar_button();
-        if self.layout.title_menu.height > 0.0 {
-            self.layout.sidebar_button =
-                Rect::new(6.0, self.layout.title_menu.button_y(), BUTTON, BUTTON);
-        }
+        self.place_title_bar_buttons();
         self.place_top_doc_actions();
         self.place_terminal_button();
         self.place_panes();
@@ -367,6 +338,39 @@ impl App {
         }
         self.sync_wrap();
         self.sync_terminal();
+    }
+
+    fn place_title_bar_buttons(&mut self) {
+        self.place_window_controls();
+        // 原生窗口按钮与自绘窗口按钮共用标签中心。
+        if !self.window.controls || self.layout.title_inset > 0. {
+            let inset = if self.layout.card.w > 0.0
+                && self.tab_strip_shown()
+                && self.effective_tab_style() == plinth_config::TabStyle::Joined
+            {
+                JOINED_TAB_INSET
+            } else {
+                0.0
+            };
+            let l = &mut self.layout;
+            let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
+            if l.controls.w > 0. && l.title_menu.height == 0. {
+                l.controls.y = center - l.controls.h * 0.5;
+            }
+            l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
+            l.app_menu_button.y = center - l.app_menu_button.h * 0.5;
+            #[cfg(target_os = "macos")]
+            if let Some(lights) = &self.link.traffic_lights
+                && lights.set_bar_geometry(f64::from(2.0 * center), f64::from(l.title_inset))
+            {
+                self.place_traffic_lights();
+            }
+        }
+        self.place_right_sidebar_button();
+        if self.layout.title_menu.height > 0.0 {
+            self.layout.sidebar_button =
+                Rect::new(6.0, self.layout.title_menu.button_y(), BUTTON, BUTTON);
+        }
     }
 
     /// 在编辑区里放置随当前标签变化的部分：二级导航条（`view_header`）、右上角文档操作、分栏预览、

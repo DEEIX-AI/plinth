@@ -607,6 +607,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         draw_top_chrome_buttons(app, frame);
     }
+    if layout.title_menu.height > 0.0 {
+        app.hits.top_bar = workspace::top_bar::draw_title_menu(app, frame);
+    }
     draw_window_controls(app, frame);
     draw_status(app, frame);
     performance::draw(app, frame);

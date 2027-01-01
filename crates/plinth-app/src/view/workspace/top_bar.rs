@@ -248,52 +248,55 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) -> HitMap<TopBarHit> {
+    use crate::app::MenuButton;
+    let p = &app.palette;
+    let bar = Rect::new(0.0, 0.0, app.layout.window.w, app.layout.title_menu.height);
+
+    draw_sidebar_button(app, frame);
+    let hits = draw_history_buttons(app, frame, bar, crate::layout::TITLE_HISTORY_START, true);
+    for (index, label) in App::title_menu_labels().into_iter().enumerate() {
+        let rect = app.layout.title_menu.items[index];
+        let active = app.overlays.menu_button == Some(MenuButton::TitleMenu(index));
+        let hovered = app.shell_hovered(rect, bar);
+        // 文字下方的渐变颜色随位置变化，悬停时还要叠加按钮底色。
+        let (x, y) = center(rect);
+        let mut bg = app.theme_variant().backdrop.map_or_else(
+            || workspace_sidebar_bg(app).over(p.frame_bg),
+            |gradient| crate::view::backdrop::corner(gradient, app.layout.window, x, y),
+        );
+        let mut color = p.text_muted;
+        if active || hovered {
+            let pair = p.controls().ghost.resolve(true, hovered, active);
+            frame.rect_clipped(rect, pair.background, RADIUS_ROW, bar);
+            bg = pair.background.over(bg);
+            color = pair.foreground;
+        }
+        let ink = if color.over(bg) == bg {
+            p.text
+        } else {
+            color.over(bg)
+        };
+        ui_text(
+            frame,
+            app,
+            rect.x + 14.0,
+            rect,
+            label,
+            ink.readable(bg, 4.5),
+            rect,
+        );
+    }
+    hits
+}
+
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
 ///
 /// 和顶栏上其他按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会
 /// 关掉窗口。终端面板在右边时按钮落在它的标签栏上。
-pub(in crate::view) fn draw_window_controls(app: &mut App, frame: &mut Frame<'_>) {
-    use crate::app::{MenuButton, WindowControl};
+pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
+    use crate::app::WindowControl;
     let p = &app.palette;
-    if app.layout.title_menu.height > 0.0 {
-        let bar = Rect::new(0.0, 0.0, app.layout.window.w, app.layout.title_menu.height);
-
-        draw_sidebar_button(app, frame);
-        app.hits.top_bar =
-            draw_history_buttons(app, frame, bar, crate::layout::TITLE_HISTORY_START, true);
-        for (index, label) in App::title_menu_labels().into_iter().enumerate() {
-            let rect = app.layout.title_menu.items[index];
-            let active = app.overlays.menu_button == Some(MenuButton::TitleMenu(index));
-            let hovered = app.shell_hovered(rect, bar);
-            // 文字下方的渐变颜色随位置变化，悬停时还要叠加按钮底色。
-            let (x, y) = center(rect);
-            let mut bg = app.theme_variant().backdrop.map_or_else(
-                || workspace_sidebar_bg(app).over(p.frame_bg),
-                |gradient| crate::view::backdrop::corner(gradient, app.layout.window, x, y),
-            );
-            let mut color = p.text_muted;
-            if active || hovered {
-                let pair = p.controls().ghost.resolve(true, hovered, active);
-                frame.rect_clipped(rect, pair.background, RADIUS_ROW, bar);
-                bg = pair.background.over(bg);
-                color = pair.foreground;
-            }
-            let ink = if color.over(bg) == bg {
-                p.text
-            } else {
-                color.over(bg)
-            };
-            ui_text(
-                frame,
-                app,
-                rect.x + 14.0,
-                rect,
-                label,
-                ink.readable(bg, 4.5),
-                rect,
-            );
-        }
-    }
     #[cfg(target_arch = "wasm32")]
     {
         let cy = center(app.layout.sidebar_button).1;
