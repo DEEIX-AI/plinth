@@ -1915,3 +1915,81 @@ $$
     assert_eq!(doc_text(&app), source);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn selection_stays_visible_over_inline_and_image_source_backgrounds() {
+    let source = "Before ==highlight== and `inline` after.\n\n![Example](logo.svg)";
+    for theme in ["plinth.default", "plinth.github", "plinth.newsprint"] {
+        let mut app = image_doc(source);
+        app.config.light_theme = Some(theme.into());
+        app.apply_theme(plinth_config::ThemeChoice::Light);
+        app.config.ui_animations = Some(false);
+        settle(&mut app);
+        for word in ["ghli", "nlin", "ore ==highli", "ogo.s"] {
+            if word == "ogo.s" {
+                let image = find_target(&app, SourceBlockKind::Image);
+                hover_and_click_source(&mut app, &image);
+            }
+            let start = source.find(word).unwrap();
+            let end = start + word.len();
+            // The cross-run selection extends forward. The three partial selections extend back.
+            let (anchor, head) = if word.contains("==") {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            app.select(anchor, head);
+            settle(&mut app);
+            let md = &app.preview.markdown;
+            let layout = md.session.layout.as_ref().unwrap();
+            let (x, y, h) = layout.caret_point(start).unwrap();
+            let (right, _, _) = layout.caret_point(end).unwrap();
+            let left = app.markdown_column(md.area).left + x;
+            let top = md.area.y - md.drawn.visual_offset() + y;
+            let sample = |app: &App, from: f32, to: f32| {
+                let renderer = app.frame.renderer.as_ref().unwrap();
+                let image = renderer.image().unwrap();
+                let scale = renderer.scale_factor();
+                let mut pixels = Vec::new();
+                for row in ((top + 2.) * scale) as usize..((top + h - 2.) * scale) as usize {
+                    let base = row * image.width as usize;
+                    pixels.extend_from_slice(
+                        &image.pixels[base + ((left + from) * scale) as usize
+                            ..base + ((left + to) * scale) as usize],
+                    );
+                }
+                pixels
+            };
+            let samples = |app: &App| {
+                (
+                    sample(app, 1., right - x - 1.),
+                    sample(app, -5., -2.),
+                    sample(app, right - x + 2., right - x + 5.),
+                )
+            };
+            // Only the selection pigment changes between renders, so glyphs
+            // and opaque theme backgrounds cannot produce a false positive.
+            let before = samples(&app);
+            let original = app.palette.clone();
+            let mut base = app.palette.base;
+            base.selection = plinth_render::Color::hex(0xff00ff);
+            app.palette =
+                crate::theme::Palette::resolve(base, app.theme_variant(), &app.theme.active.layout);
+            paint(&mut app);
+            let after = samples(&app);
+            assert!(
+                before
+                    .0
+                    .iter()
+                    .zip(&after.0)
+                    .filter(|(a, b)| a != b)
+                    .count()
+                    > before.0.len() / 4,
+                "{theme} {word}"
+            );
+            assert_eq!(before.1, after.1, "{theme} {word} left");
+            assert_eq!(before.2, after.2, "{theme} {word} right");
+            app.palette = original;
+        }
+    }
+}

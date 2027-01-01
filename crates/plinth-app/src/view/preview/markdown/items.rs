@@ -242,8 +242,10 @@ pub(super) fn draw_blocks(
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
             let row_selection = if block_in_damage {
-                ctx.live_selection.filter(|_| {
-                    inner.is_none()
+                ctx.live_selection.filter(|&(from, to)| {
+                    laid.block_range(i)
+                        .is_some_and(|r| r.end >= from && r.start < to)
+                        && inner.is_none()
                         && motion.is_none_or(|m| !m.moving())
                         && !shown.iter().any(|&k| {
                             matches!(items[k as usize], Item::Code { .. } | Item::Table { .. })
@@ -252,21 +254,6 @@ pub(super) fn draw_blocks(
             } else {
                 None
             };
-            if let Some(range) = row_selection {
-                selection::draw(
-                    frame,
-                    laid,
-                    i,
-                    &shown,
-                    selection::SelectionPaint {
-                        body: Rect::new(left, top, ctx.key_width, block.height),
-                        clip: area,
-                        range,
-                        color: ctx.selection_color,
-                        rope: ctx.rope,
-                    },
-                );
-            }
             let hovered_property = if block_in_damage && i == 0 && ctx.property_hover {
                 shown.iter().find_map(|&index| {
                     let Item::Control {
@@ -286,7 +273,8 @@ pub(super) fn draw_blocks(
             };
             let block_start = laid.block_range(i).map_or(0, |r| r.start);
             let table_plan = ctx.table_drag_paint.filter(|tp| tp.block_index == i);
-            for (k, item) in shown.iter().map(|&k| (k as usize, &items[k as usize])) {
+            let mut draw_item = |frame: &mut Frame<'_>, k: usize| {
+                let item = &items[k];
                 let mut drag_shift = if drag_units.is_empty() {
                     (0.0, 0.0)
                 } else {
@@ -294,7 +282,7 @@ pub(super) fn draw_blocks(
                         super::block_handles::item_unit_index(item, block_start, top, &drag_units)
                             .map(|idx| drag_units[idx]);
                     if unit.is_some_and(|u| u.hidden) {
-                        continue;
+                        return;
                     }
                     unit.map_or((0.0, 0.0), |u| u.offset)
                 };
@@ -302,7 +290,7 @@ pub(super) fn draw_blocks(
                     match super::table_drag::classify_item(item, tp) {
                         super::table_drag::TableItemRole::Hidden
                         | super::table_drag::TableItemRole::SkipDivider
-                        | super::table_drag::TableItemRole::Glide => continue,
+                        | super::table_drag::TableItemRole::Glide => return,
                         super::table_drag::TableItemRole::Shift(dx, dy) => {
                             drag_shift.0 += dx;
                             drag_shift.1 += dy;
@@ -357,6 +345,36 @@ pub(super) fn draw_blocks(
                     },
                     &mut draw_out,
                 );
+            };
+            // Preserve the same clipping, scrolling and drag offsets in both passes.
+            // Draw the selection once across each row, above its backgrounds but
+            // below the glyphs, even when the selection spans multiple text runs.
+            let background =
+                |k: usize| matches!(items[k], Item::Fill { .. } | Item::Corners { .. });
+            if let Some(range) = row_selection {
+                for &k in &shown {
+                    if background(k as usize) {
+                        draw_item(frame, k as usize);
+                    }
+                }
+                selection::draw(
+                    frame,
+                    laid,
+                    i,
+                    &shown,
+                    selection::SelectionPaint {
+                        body: Rect::new(left, top, ctx.key_width, block.height),
+                        clip: area,
+                        range,
+                        color: ctx.selection_color,
+                        rope: ctx.rope,
+                    },
+                );
+            }
+            for &k in &shown {
+                if row_selection.is_none() || !background(k as usize) {
+                    draw_item(frame, k as usize);
+                }
             }
             if block_in_damage && let Some(tp) = table_plan {
                 let (off, strip) = laid.shift(i, tp.item_index);
