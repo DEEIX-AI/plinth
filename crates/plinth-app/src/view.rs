@@ -816,6 +816,13 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
         }
     } else {
         frame.base(&base(app));
+        // 有卡片或主题背景时，标题栏已随整个窗口铺好，避免重复叠色或截断渐变。
+        if layout.title_menu.height > 0. && (layout.card.w <= 0. || layout.card.h <= 0.) {
+            frame.rect(
+                Rect::new(0., 0., layout.window.w, layout.title_menu.height),
+                workspace_sidebar_bg(app),
+            );
+        }
     }
 }
 
@@ -884,7 +891,7 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         draw_app_menu_button(app, frame);
     }
     let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
-    if sidebar_opacity > 0.005 {
+    if app.layout.title_menu.height == 0.0 && sidebar_opacity > 0.005 {
         if sidebar_opacity < 0.999 {
             frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
         } else {

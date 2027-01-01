@@ -165,6 +165,7 @@ impl App {
             (self.panels.right_sidebar.width, self.right_sidebar_shown());
         self.layout = Layout::compute(crate::layout::LayoutInputs {
             width: w,
+            title_menu: self.title_menu_layout(w),
             height: h,
             panel_width: panel,
             sidebar_inset: self.sidebar_card_metrics().map_or(0., |(inset, _)| inset),
@@ -178,7 +179,7 @@ impl App {
         });
         self.place_app_menu_button();
         if self.writing_workspace() {
-            let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
+            let show_app_menu = self.layout.app_menu_button.w > 0.0;
             #[cfg(target_arch = "wasm32")]
             let lights = if matches!(
                 self.palette.window_controls,
@@ -211,7 +212,9 @@ impl App {
             l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
             let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
-            l.tabs.x = if auto_hide {
+            l.tabs.x = if l.title_menu.height > 0.0 {
+                l.top_bar.x + tabs_inset
+            } else if auto_hide {
                 fixed_x + l.sidebar_button.w + gap
             } else {
                 (l.top_bar.x + tabs_inset).max(l.sidebar_button.right() + gap)
@@ -238,7 +241,7 @@ impl App {
             };
             let l = &mut self.layout;
             let center = l.top_bar.y + (l.top_bar.h + inset) * 0.5;
-            if l.controls.w > 0. {
+            if l.controls.w > 0. && l.title_menu.height == 0. {
                 l.controls.y = center - l.controls.h * 0.5;
             }
             l.sidebar_button.y = center - l.sidebar_button.h * 0.5;
@@ -251,6 +254,10 @@ impl App {
             }
         }
         self.place_right_sidebar_button();
+        if self.layout.title_menu.height > 0.0 {
+            self.layout.sidebar_button =
+                Rect::new(6.0, self.layout.title_menu.button_y(), BUTTON, BUTTON);
+        }
         self.place_top_doc_actions();
         self.place_terminal_button();
         self.place_panes();
@@ -462,7 +469,7 @@ impl App {
         if l.status.h > 0.0 {
             if classic_full_status {
                 l.status = Rect::new(0.0, l.window.bottom() - l.status.h, l.window.w, l.status.h);
-                l.right_sidebar.h = l.status.y.max(0.0);
+                l.right_sidebar.h = (l.status.y - l.right_sidebar.y).max(0.0);
                 l.right_splitter.h = l.right_splitter.h.min(l.right_sidebar.h);
                 if l.sidebar.h > 0.0 {
                     let sb = (l.status.y - l.sidebar.y).max(0.0);
@@ -476,8 +483,8 @@ impl App {
         let (card_top, top_bar) = if outer_chrome {
             // 保持书签高度，连同下方正文一起移到内嵌侧栏的起点。
             (
-                l.title_inset + top_end,
-                Rect::new(x, l.title_inset, w, top_end),
+                l.title_inset + l.title_menu.height + top_end,
+                Rect::new(x, l.title_inset + l.title_menu.height, w, top_end),
             )
         } else {
             let bar_h = if tabbed {
@@ -532,7 +539,10 @@ impl App {
             top_bar.x + inset
         };
         let gap = SIDEBAR_TRIGGER_GAP * share;
-        if top_bar.y < TOP_BAR_END && self.layout.sidebar_button.x < top_bar.right() {
+        if self.layout.title_menu.height == 0.0
+            && top_bar.y < TOP_BAR_END
+            && self.layout.sidebar_button.x < top_bar.right()
+        {
             tabs_x = tabs_x.max(self.layout.sidebar_button.right() + gap);
         }
         self.layout.tabs = Rect::new(
@@ -545,7 +555,9 @@ impl App {
 
     /// 非 macOS 桌面端在顶栏左上角放置主菜单按钮（`☰`），并将侧栏开关和标签栏让到其右侧。
     fn place_app_menu_button(&mut self) {
-        let show = self.window.app_menu && self.app_menu_button_shown();
+        let show = self.window.app_menu
+            && self.layout.title_menu.height == 0.0
+            && (self.app_menu_button_shown() || self.title_menu_enabled());
         let show_sidebar = self.sidebar_button_shown();
         let tabs_inset = if self.tab_strip_shown() {
             0.0
@@ -589,7 +601,10 @@ impl App {
         let right =
             if l.right_sidebar_button.w > 0.0 && l.right_sidebar_button.x < l.top_bar.right() {
                 l.right_sidebar_button.x - BUTTON_GAP
-            } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+            } else if l.title_menu.height == 0.0
+                && l.controls.w > 0.0
+                && l.controls.x < l.top_bar.right()
+            {
                 l.controls.x - 12.0
             } else {
                 #[cfg(target_arch = "wasm32")]
@@ -686,12 +701,13 @@ impl App {
         }
         let ctrl_gap = if writing { 12.0 } else { TAB_GAP };
         let in_card = l.card.w > 0.0 && l.top_bar.y >= l.card.y;
-        let y = if l.controls.w > 0.0 {
+        let shared_row = l.controls.w > 0.0 && l.title_menu.height == 0.0;
+        let y = if shared_row {
             l.controls.y
         } else {
             l.sidebar_button.y
         };
-        let closed_right = if l.controls.w > 0.0 {
+        let closed_right = if shared_row {
             l.controls.x - ctrl_gap
         } else if in_card {
             let inset = if tabbed { 6.0 } else { 8.0 };
@@ -705,7 +721,7 @@ impl App {
         };
         let closed_x = closed_right - BUTTON;
 
-        let open_right = if l.controls.w > 0.0 {
+        let open_right = if shared_row {
             l.controls.x - ctrl_gap
         } else {
             l.window.right() - 10.0

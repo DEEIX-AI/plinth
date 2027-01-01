@@ -65,11 +65,14 @@ pub(crate) struct Navigation {
 
 impl Navigation {
     /// 标题栏右侧的分段切换器。
-    fn place_mode_tabs(&mut self, side: Rect, toggle: Rect, floating: bool) {
+    fn place_mode_tabs(&mut self, side: Rect, toggle: Rect, floating: bool, compact: bool) {
         const SEG_H: f32 = 22.0;
         const GAP: f32 = 2.0;
         const TRACK_PAD: f32 = 2.0;
-        let min_left = if floating {
+        // 优先给工作区名称留出 116 像素；按钮宽度不小于自身高度。
+        let min_left = if compact {
+            side.x + 8.0 + 116.0 + 4.0
+        } else if floating {
             side.x + 10.0
         } else {
             (toggle.right() + 6.0).max(side.x + 8.0)
@@ -78,7 +81,7 @@ impl Navigation {
         let avail = (right_edge - min_left).max(0.0);
         let seg_w = ((avail - TRACK_PAD * 2.0 - GAP * 2.0) / 3.0)
             .floor()
-            .clamp(16.0, 28.0);
+            .clamp(if compact { SEG_H } else { 16.0 }, 28.0);
         let track_w = seg_w * 3.0 + GAP * 2.0 + TRACK_PAD * 2.0;
         let track_x = (right_edge - track_w).max(side.x + 4.0);
         let cy = if floating {
@@ -251,6 +254,10 @@ impl App {
         }
     }
 
+    pub(crate) fn compact_file_header(&self) -> bool {
+        self.layout.title_menu.height > 0.0 && self.panels.sidebar.view == SidebarView::Files
+    }
+
     pub(crate) fn place_notebook_sidebar(&mut self) {
         let notebook = self.notebook_sidebar();
         self.panels.sidebar.navigation = Navigation::default();
@@ -301,20 +308,32 @@ impl App {
         });
         let center_y = self.sidebar_heading_center();
         let floating = self.panels.sidebar.peek && !self.panels.sidebar.visible;
-        let toggle = self.layout.sidebar_button;
+        let toggle = self.layout.sidebar_row_anchor();
+        let compact = self.compact_file_header();
         let show_locate = self.active_sidebar_path().is_some();
         let show_filter = !self.sidebar_left_outline();
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Search) => {
-                nav.place_mode_tabs(side, toggle, floating);
+                nav.place_mode_tabs(side, toggle, floating, compact);
                 let header_y = if floating {
                     side.y + 38.0
                 } else {
                     side.y.max(center_y - 14.0)
                 };
-                nav.place_header(side, header_y, show_filter);
+                if compact {
+                    // 与视图切换器共用首行，文件树直接从工作区名称下方开始。
+                    nav.folder_menu = Rect::new(
+                        side.x + 8.0,
+                        nav.mode_track.y + (nav.mode_track.h - BUTTON) * 0.5,
+                        (nav.mode_track.x - side.x - 12.0).max(0.0),
+                        BUTTON,
+                    )
+                    .intersect(side);
+                } else {
+                    nav.place_header(side, header_y, show_filter);
+                }
 
                 let footer = Rect::new(
                     side.x,
@@ -326,13 +345,32 @@ impl App {
                 nav.footer = footer;
 
                 // 设置固定靠右。没有可定位的文档时，把空间留给更新和新建。
-                let icon_btn = 28.0_f32.min(footer.h);
+                let mut icon_btn = BUTTON.min(footer.h);
+                if compact {
+                    // 给新建、下拉、搜索、设置和可选工具都留出独立的点击区域。
+                    let count = 4
+                        + usize::from(show_filter)
+                        + usize::from(show_locate)
+                        + usize::from(update_width.is_some());
+                    icon_btn =
+                        icon_btn.min(((footer.w - 16.0) / count as f32 - 4.0).floor().max(0.0));
+                }
                 let btn_y = footer.y + (footer.h - icon_btn) * 0.5;
                 let mut rx = footer.right() - 8.0;
                 nav.settings = Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
                 rx -= icon_btn + 4.0;
                 if show_locate {
                     nav.locate =
+                        Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
+                    rx -= icon_btn + 4.0;
+                }
+                if compact {
+                    if show_filter {
+                        nav.tree_menu =
+                            Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
+                        rx -= icon_btn + 4.0;
+                    }
+                    nav.search =
                         Rect::new(rx - icon_btn, btn_y, icon_btn, icon_btn).intersect(side);
                     rx -= icon_btn + 4.0;
                 }
@@ -357,7 +395,7 @@ impl App {
 
                 // 宽裕时在右侧留出一个按钮宽度的「更新」占位间距，新建与「▾」展开填充其余空间。
                 let max_room = (rx - split_x).max(0.0);
-                let reserve = if nav.update.w > 0.0 {
+                let reserve = if compact || nav.update.w > 0.0 {
                     0.0
                 } else {
                     icon_btn + 4.0
@@ -388,7 +426,7 @@ impl App {
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
-                    let mut y = nav.folder_menu.bottom() + 4.0;
+                    let mut y = nav.folder_menu.bottom() + if compact { 8.0 } else { 4.0 };
                     if self.panels.sidebar.file_mode == super::SidebarFileMode::Tree
                         && !pinned_items.is_empty()
                     {
@@ -781,6 +819,12 @@ impl App {
             if nav.new_menu.contains(x, y) {
                 return Some(SidebarTarget::NewMenu);
             }
+            if nav.search.contains(x, y) {
+                return Some(SidebarTarget::Search);
+            }
+            if nav.tree_menu.contains(x, y) {
+                return Some(SidebarTarget::TreeMenu);
+            }
             if nav.footer.contains(x, y) {
                 return Some(SidebarTarget::Background);
             }
@@ -810,9 +854,7 @@ impl App {
             }
         }
         [
-            (nav.search, SidebarTarget::Search),
             (nav.new_note, SidebarTarget::NewNote),
-            (nav.tree_menu, SidebarTarget::TreeMenu),
             (nav.open_folder, SidebarTarget::OpenFolder),
             (nav.more, SidebarTarget::MoreFolders),
         ]
@@ -942,7 +984,12 @@ impl App {
             }
             SidebarTarget::TreeMenu => {
                 let menu = self.panels.sidebar.navigation.tree_menu;
-                self.open_context_menu(MenuTarget::TreeTools, menu_below(menu));
+                let at = if menu.y >= self.panels.sidebar.navigation.footer.y {
+                    (menu.x, menu.y - 4.0)
+                } else {
+                    menu_below(menu)
+                };
+                self.open_context_menu(MenuTarget::TreeTools, at);
             }
             SidebarTarget::OpenTab(index) => self.activate_tab(index),
             SidebarTarget::OpenFolder => self.pick(Pick::OpenFolder),

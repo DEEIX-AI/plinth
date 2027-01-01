@@ -46,14 +46,64 @@ pub(crate) fn resize_cursor(direction: ResizeDirection) -> CursorIcon {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TitleBar {
+    System,
+    NativeWithMenuButton,
+    Custom,
+    CustomWithMenus,
+}
+
+impl TitleBar {
+    fn resolve(os: &str, native: bool, menus: bool) -> Self {
+        match os {
+            "macos" | "web" => Self::System,
+            _ if native => Self::NativeWithMenuButton,
+            "windows" if menus => Self::CustomWithMenus,
+            _ => Self::Custom,
+        }
+    }
+}
+
 impl App {
+    fn preferred_title_bar(&self) -> TitleBar {
+        let os = if cfg!(target_arch = "wasm32") {
+            "web"
+        } else {
+            std::env::consts::OS
+        };
+        TitleBar::resolve(
+            os,
+            self.config.ui_native_title_bar == Some(true),
+            self.config.ui_menu_bar == Some(true),
+        )
+    }
+
+    pub(crate) fn title_menu_enabled(&self) -> bool {
+        self.preferred_title_bar() == TitleBar::CustomWithMenus
+    }
+
+    pub(in crate::app) fn title_menu_layout(&self, width: f32) -> crate::layout::TitleMenuLayout {
+        if !self.window.controls || !self.title_menu_enabled() {
+            return Default::default();
+        }
+        let Some(renderer) = &self.frame.renderer else {
+            return Default::default();
+        };
+        let labels = Self::title_menu_labels()
+            .map(|label| renderer.measure(plinth_render::FontKind::Ui, self.fonts.ui, label));
+        crate::layout::TitleMenuLayout::fit(width - WINDOW_CONTROLS_W - 6., labels)
+    }
+
     /// 按配置决定是否由应用绘制标题栏，并相应地打开或关闭系统的边框和标题栏。
     pub(in crate::app) fn sync_title_bar(&mut self) {
-        self.window.controls = !self.settings.standalone
-            && !cfg!(any(target_os = "macos", target_arch = "wasm32"))
-            && self.config.ui_native_title_bar != Some(true);
-        self.window.app_menu =
-            !self.settings.standalone && !cfg!(any(target_os = "macos", target_arch = "wasm32"));
+        let style = if self.settings.standalone {
+            TitleBar::System
+        } else {
+            self.preferred_title_bar()
+        };
+        self.window.controls = matches!(style, TitleBar::Custom | TitleBar::CustomWithMenus);
+        self.window.app_menu = style != TitleBar::System;
         if let Some(window) = &self.window.handle {
             window.set_decorations(!self.window.controls);
         }
@@ -69,6 +119,15 @@ impl App {
         let l = &mut self.layout;
         l.controls = Rect::default();
         if !self.window.controls {
+            return;
+        }
+        if l.title_menu.height > 0.0 {
+            l.controls = Rect::new(
+                l.window.right() - WINDOW_CONTROLS_W - 6.0,
+                l.title_menu.button_y(),
+                WINDOW_CONTROLS_W,
+                BUTTON,
+            );
             return;
         }
         let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
@@ -174,6 +233,26 @@ impl App {
     pub(in crate::app) fn toggle_maximized(&self) {
         if let Some(window) = &self.window.handle {
             window.set_maximized(!window.is_maximized());
+        }
+    }
+}
+
+#[test]
+fn windows_title_menu_preferences_are_platform_specific() {
+    use TitleBar::*;
+    for native in [false, true] {
+        for menus in [false, true] {
+            assert_eq!(TitleBar::resolve("macos", native, menus), System);
+            let shared = if native { NativeWithMenuButton } else { Custom };
+            assert_eq!(TitleBar::resolve("linux", native, menus), shared);
+            assert_eq!(
+                TitleBar::resolve("windows", native, menus),
+                if menus && !native {
+                    CustomWithMenus
+                } else {
+                    shared
+                }
+            );
         }
     }
 }

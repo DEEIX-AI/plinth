@@ -26,6 +26,7 @@ pub enum ChromeHover {
     WindowControl(WindowControl),
     ResizeEdge(winit::window::ResizeDirection),
     AppMenuButton,
+    TitleMenu(usize),
     SidebarButton,
     RightSidebarButton,
     WorkspaceHistory(HistoryStep),

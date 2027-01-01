@@ -187,6 +187,7 @@ pub enum Setting {
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     NativeTitleBar,
+    TitleMenuBar,
     MarkdownHideSyntax,
     /// Markdown 文档新建或打开时的默认写作视图（富文本 / 源码）。
     MarkdownDefaultView,
@@ -672,6 +673,7 @@ impl Setting {
             Self::SidebarVibrancy | Self::SidebarDensity | Self::TreeMenuStyle => {
                 &["侧边栏", "侧栏", "sidebar"]
             }
+            Self::TitleMenuBar => &["菜单栏", "横向菜单", "menu bar", "title bar menu"],
             Self::NativeTitleBar => &[
                 "系统标题栏",
                 "原生标题栏",

@@ -71,6 +71,7 @@ impl App {
             Target::RightSplitter => Hover::Editor(EditorHover::RightSplitter),
             Target::TreeTool(tool) => Hover::Sidebar(SidebarHover::TreeTool(tool)),
             Target::ProjectName => Hover::Sidebar(SidebarHover::ProjectName),
+            Target::TitleMenu(index) => Hover::Chrome(ChromeHover::TitleMenu(index)),
             Target::AppMenuButton => Hover::Chrome(ChromeHover::AppMenuButton),
             Target::SidebarButton => Hover::Chrome(ChromeHover::SidebarButton),
             Target::PluginPanel(hit) => Hover::Sidebar(SidebarHover::PluginPanel(hit)),

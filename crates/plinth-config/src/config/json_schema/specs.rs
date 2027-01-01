@@ -412,6 +412,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Where a note opens when double-clicked in the sidebar: standalone-window or current-window. 侧栏双击文件打开位置。",
                 ),
                 b(
+                    "menuBar",
+                    false,
+                    "Show application menus in the Windows title bar. 在 Windows 自绘标题栏中显示横向菜单。",
+                ),
+                b(
                     "menuButton",
                     true,
                     "Show top-left hamburger menu button on Windows/Linux. 在顶栏左上角显示主菜单按钮（Windows/Linux）。",

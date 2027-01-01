@@ -103,6 +103,17 @@ impl App {
         if let Some(control) = self.window_control_at(x, y) {
             return Target::WindowControl(control);
         }
+        if y < l.title_menu.height {
+            if l.sidebar_button.contains(x, y) {
+                return Target::SidebarButton;
+            }
+            if let Some(&crate::app::hits::TopBarHit::History(step)) = self.hits.top_bar.at(x, y) {
+                return Target::WorkspaceHistory(step);
+            }
+            return l
+                .title_menu_at(x, y)
+                .map_or(Target::TitleBar, Target::TitleMenu);
+        }
         // 链接地址的补全列表浮在文字上。
         if self
             .preview
@@ -752,6 +763,7 @@ pub(super) enum Target {
     TreeTool(crate::layout::TreeTool),
     ProjectName,
     AppMenuButton,
+    TitleMenu(usize),
     SidebarButton,
     RightSidebarButton,
     PluginPanel(crate::app::hits::PanelHit),

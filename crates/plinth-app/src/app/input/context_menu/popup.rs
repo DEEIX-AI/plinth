@@ -1067,6 +1067,13 @@ impl App {
 
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
+        if let Some(MenuButton::TitleMenu(active)) = self.overlays.menu_button
+            && let Some(index) = self.layout.title_menu_at(x, y)
+            && index != active
+        {
+            self.open_title_menu(index);
+            return true;
+        }
         let delay_submenu = self.window.handle.is_some() && self.animations_on();
         let Some(popup) = self.popup_mut() else {
             return false;
@@ -1254,6 +1261,17 @@ impl App {
             return false;
         }
         let (x, y) = self.pointer.mouse;
+        if let Some(MenuButton::TitleMenu(active)) = self.overlays.menu_button
+            && button == MouseButton::Left
+            && let Some(index) = self.layout.title_menu_at(x, y)
+        {
+            if index == active {
+                self.dismiss_popup();
+            } else {
+                self.open_title_menu(index);
+            }
+            return true;
+        }
         let is_workspace_menu = matches!(
             self.overlays.context_menu.as_ref().map(|m| &m.target),
             Some(MenuTarget::NotebookWorkspaces { .. })

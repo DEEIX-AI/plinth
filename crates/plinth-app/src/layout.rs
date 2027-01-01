@@ -57,6 +57,7 @@ pub struct Layout {
     pub splitter: Rect,
     /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
     pub app_menu_button: Rect,
+    pub title_menu: TitleMenuLayout,
     /// 侧栏内嵌在顶栏占用的留白，供原生与自绘窗口按钮共用。
     pub title_inset: f32,
     /// 侧栏开关按钮，位于红绿灯右侧。
@@ -115,6 +116,7 @@ pub struct Layout {
 pub struct LayoutInputs {
     /// 窗口逻辑宽度。
     pub width: f32,
+    pub title_menu: TitleMenuLayout,
     /// 窗口逻辑高度。
     pub height: f32,
     /// 侧栏完全展开时的宽度。
@@ -148,9 +150,70 @@ pub(crate) fn right_sidebar_room(window: f32, left: f32) -> f32 {
     (window - left - MIN_DOCUMENT_WIDTH).max(0.)
 }
 
+pub(crate) const TITLE_HISTORY_START: f32 = 40.0;
+const TITLE_MENU_START: f32 = TITLE_HISTORY_START + 64.0;
+
+/// 窗口过窄时整行折叠，绘制、命中和工作区共用同一组尺寸。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TitleMenuLayout {
+    pub(crate) height: f32,
+    pub(crate) items: [Rect; 5],
+}
+
+impl TitleMenuLayout {
+    pub(crate) fn fit(width: f32, labels: [f32; 5]) -> Self {
+        const DRAG_SPACE: f32 = 48.;
+        let mut row = Self {
+            height: BUTTON + 8.,
+            ..Self::default()
+        };
+        let mut x = TITLE_MENU_START;
+        let y = row.button_y();
+        row.items = labels.map(|label| {
+            let w = label.ceil() + 28.;
+            let item = Rect::new(x, y, w, BUTTON);
+            x += w;
+            item
+        });
+        if x + DRAG_SPACE > width {
+            Self::default()
+        } else {
+            row
+        }
+    }
+
+    pub(crate) fn button_y(self) -> f32 {
+        (self.height - BUTTON) * 0.5
+    }
+}
+
 impl Layout {
+    /// 文件树的视图切换仍然跟随侧栏首行，即使开关移到了标题栏。
+    pub(crate) fn sidebar_row_anchor(&self) -> Rect {
+        if self.title_menu.height > 0.0 {
+            Rect::new(
+                self.sidebar.x,
+                self.sidebar.y + self.title_inset,
+                0.0,
+                TOP_BAR,
+            )
+        } else {
+            self.sidebar_button
+        }
+    }
+
+    pub(crate) fn title_menu_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.title_menu
+            .items
+            .iter()
+            .position(|r| r.w > 0.0 && r.contains(x, y))
+    }
+
     /// 顶栏空白处可拖动窗口。分屏时，当前窗格的标签行可能在窗口中部。
     pub(crate) fn caption_bottom(&self) -> f32 {
+        if self.title_menu.height > 0.0 {
+            return self.title_menu.height;
+        }
         self.top_bar
             .bottom()
             .clamp(TOP_BAR_END, TOP_BAR_END + self.title_inset)
@@ -160,6 +223,7 @@ impl Layout {
     pub fn compute(inputs: LayoutInputs) -> Layout {
         let LayoutInputs {
             width,
+            title_menu,
             height,
             panel_width,
             sidebar_inset,
@@ -180,9 +244,10 @@ impl Layout {
         let visible_w = (full_w * shown).round();
         let side_x = visible_w - full_w;
         let title_inset = (sidebar_inset * shown).round();
-        let bar_top = ISLAND_MARGIN + title_inset;
+        let menu_height = title_menu.height;
+        let bar_top = ISLAND_MARGIN + title_inset + menu_height;
         // 贴边布局：侧栏贴紧左边缘并从顶通到底，状态栏仅归属右侧编辑区一栏。
-        let sidebar = Rect::new(side_x, 0.0, full_w, height);
+        let sidebar = Rect::new(side_x, menu_height, full_w, height - menu_height);
         let sidebar_header = Rect::new(sidebar.x, bar_top + TOP_BAR, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
@@ -192,7 +257,7 @@ impl Layout {
         );
         // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动。
         let splitter_w = if shown >= 1.0 { 4.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 2.0, 0.0, splitter_w, height);
+        let splitter = Rect::new(visible_w - 2.0, menu_height, splitter_w, sidebar.h);
 
         let right_room = right_sidebar_room(width, visible_w);
         let right_full_w = right_panel_width
@@ -203,9 +268,9 @@ impl Layout {
             .round()
             .min(right_room);
         let right_x = width - right_visible_w;
-        let right_sidebar = Rect::new(right_x, 0.0, right_full_w, height);
+        let right_sidebar = Rect::new(right_x, menu_height, right_full_w, sidebar.h);
         let right_splitter = if right_shown >= 1.0 && right_visible_w > 0.0 {
-            Rect::new(right_x - 2.0, 0.0, 4.0, height)
+            Rect::new(right_x - 2.0, menu_height, 4.0, sidebar.h)
         } else {
             Rect::default()
         };
@@ -226,7 +291,11 @@ impl Layout {
             BUTTON,
             BUTTON,
         );
-        let tabs_x = main_x.max(sidebar_button.right() + TAB_GAP);
+        let tabs_x = if menu_height > 0.0 {
+            main_x + 8.0
+        } else {
+            main_x.max(sidebar_button.right() + TAB_GAP)
+        };
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,
@@ -282,6 +351,7 @@ impl Layout {
             card: Rect::default(),
             card_radius: 0.0,
             splitter,
+            title_menu,
             app_menu_button: Rect::default(),
             sidebar_button,
             title_inset,

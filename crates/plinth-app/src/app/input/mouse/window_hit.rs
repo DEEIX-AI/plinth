@@ -76,6 +76,9 @@ impl App {
             l.split_divider,
             l.search,
         ];
+        if l.title_menu.height > 0.0 {
+            client.extend(l.title_menu.items);
+        }
         if l.app_menu_button.w > 0.0 && l.app_menu_button.h > 0.0 {
             client.push(l.app_menu_button);
         }

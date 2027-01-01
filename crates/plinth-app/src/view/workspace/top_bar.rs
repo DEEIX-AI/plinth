@@ -75,7 +75,12 @@ pub(super) fn draw_history_buttons(
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
-    let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
+    let stride = if app.layout.title_menu.height > 0.0 {
+        34.0
+    } else {
+        26.0
+    };
+    let fwd_rect = Rect::new(start_x + stride, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let mut hits = HitMap::new();
     for (step, rect) in [
         (HistoryStep::Back, back_rect),
@@ -247,9 +252,28 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
 ///
 /// 和顶栏上其他按钮一样，悬停时铺浅色；关闭按钮悬停时铺错误色、图标换成白色，提示点击会
 /// 关掉窗口。终端面板在右边时按钮落在它的标签栏上。
-pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
-    use crate::app::WindowControl;
+pub(in crate::view) fn draw_window_controls(app: &mut App, frame: &mut Frame<'_>) {
+    use crate::app::{MenuButton, WindowControl};
     let p = &app.palette;
+    if app.layout.title_menu.height > 0.0 {
+        let bar = Rect::new(0.0, 0.0, app.layout.window.w, app.layout.title_menu.height);
+
+        draw_sidebar_button(app, frame);
+        app.hits.top_bar =
+            draw_history_buttons(app, frame, bar, crate::layout::TITLE_HISTORY_START, true);
+        for (index, label) in App::title_menu_labels().into_iter().enumerate() {
+            let rect = app.layout.title_menu.items[index];
+            let active = app.overlays.menu_button == Some(MenuButton::TitleMenu(index));
+            let hovered = app.shell_hovered(rect, bar);
+            let mut color = p.text_muted;
+            if active || hovered {
+                let pair = p.controls().ghost.resolve(true, hovered, active);
+                frame.rect_clipped(rect, pair.background, RADIUS_ROW, bar);
+                color = pair.foreground;
+            }
+            ui_text(frame, app, rect.x + 14.0, rect, label, color, rect);
+        }
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let cy = center(app.layout.sidebar_button).1;
@@ -1603,7 +1627,8 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let show_history = app.writing_workspace()
+    let show_history = app.layout.title_menu.height == 0.0
+        && app.writing_workspace()
         && app
             .editor
             .active()
