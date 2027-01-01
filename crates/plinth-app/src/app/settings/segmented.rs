@@ -252,7 +252,7 @@ impl App {
         }
     }
 
-    /// 切换分段控件 `setting` 到第 `index` 段，并播放滑块过渡动画。
+    /// 切换分段控件 `setting` 到第 `index` 段，并在原位淡化选中底色。
     pub(in crate::app) fn set_segmented_choice(&mut self, setting: Setting, index: usize) {
         if self.workspace_controls_attachment(setting) {
             return;
@@ -264,11 +264,11 @@ impl App {
             }
             return;
         }
-        if index != prev {
-            self.settings.segment_slide = self
-                .clock(crate::app::animation::VIEW_SLIDE)
-                .map(|clock| (setting, prev, clock));
-        }
+        self.fade_segment(
+            crate::app::animation::SegmentGroup::Control(setting),
+            prev,
+            index,
+        );
         match setting {
             Setting::FirstLineIndent => {
                 if let Some(&indent) = FIRST_LINE_INDENTS.get(index) {

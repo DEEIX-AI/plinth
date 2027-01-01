@@ -776,7 +776,14 @@ fn draw_sticky(
     frame.within(tree, |frame| {
         let header = Rect::new(tree.x, tree.y, tree.w, bottom - tree.y);
         let covered = frame.covered(header, 0.0);
-        draw_shadow(frame, p, header, 0.0, ShadowLevel::Edge, Some(covered));
+        draw_shadow(
+            frame,
+            p,
+            header,
+            0.0,
+            ShadowLevel::StickyTree,
+            Some(covered),
+        );
 
         for s in sticky.iter().rev() {
             if crate::view::sidebar_backdrop_translucent(app) {

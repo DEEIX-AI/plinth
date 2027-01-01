@@ -943,7 +943,7 @@ impl SettingsLayout {
                 if row.setting == Setting::SidebarTransparency {
                     Some(SettingsPart::SidebarTransparency)
                 } else {
-                    let parts = TickSliderParts::new(row.control);
+                    let parts = SliderParts::with_value(row.control);
                     if row.setting.stepper_editable() && parts.value.contains(x, y) {
                         Some(SettingsPart::Field(row.setting))
                     } else if x < parts.value.x
@@ -956,7 +956,7 @@ impl SettingsLayout {
                 }
             }
             SettingControl::Stepper => {
-                let parts = StepperParts::new(row.control);
+                let parts = stepper_parts(row.control);
                 if parts.minus.contains(x, y) {
                     Some(SettingsPart::Decrease(row.setting))
                 } else if parts.plus.contains(x, y) {

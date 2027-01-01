@@ -860,11 +860,17 @@ impl App {
             }
             PanelButton::Scope { file_names } => {
                 if g.file_names != file_names {
+                    let from = usize::from(!g.file_names);
                     g.file_names = file_names;
                     if file_names {
                         g.replace_open = false;
                         self.focus = Focus::GlobalQuery;
                     }
+                    self.fade_segment(
+                        crate::app::animation::SegmentGroup::SearchScope,
+                        from,
+                        usize::from(!file_names),
+                    );
                     self.global_changed(true);
                     self.relayout();
                 }

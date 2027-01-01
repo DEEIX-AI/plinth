@@ -595,3 +595,68 @@ fn explicit_source_sync_can_discard_a_broken_studio_draft() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn studio_edits_installs_and_reopens_a_v2_theme_without_expanding_inheritance() {
+    use crate::app::settings::theme_studio::{ThemeStudioMetric, ThemeStudioTab};
+    let dir = search_folder("studio-components");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.open_theme_studio();
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plinth-theme/testdata/test.shapes/theme.toml"
+    ));
+    let studio = app.settings.theme_studio_mut().unwrap();
+    studio.source_editor.set_text(source);
+    studio.source_dirty = true;
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    let preview = app.theme.preview.as_ref().unwrap();
+    assert_eq!(preview.layout.control_radius, Some(0));
+    assert_eq!(preview.layout.scrollbar_radius, Some(2));
+    let studio = app.settings.theme_studio_mut().unwrap();
+    studio.draft.code_block.radius = Some(32.);
+    studio.draft.table.radius = Some(128.);
+    app.theme_studio_step_metric(ThemeStudioMetric::CodeRadius, 1);
+    app.theme_studio_step_metric(ThemeStudioMetric::TableRadius, 1);
+    app.theme_studio_step_metric(ThemeStudioMetric::InlineCodeRadius, 1);
+    let draft = &app.settings.theme_studio().unwrap().draft;
+    let saved = draft.to_toml();
+    let root = dir.join("test-themes");
+    crate::theme::install::from_toml(&draft.id, &saved, &root).unwrap();
+    assert!(app.theme.registry.scan(&root).is_empty());
+    let reopened = app
+        .theme
+        .registry
+        .saved_draft("test.shapes", false)
+        .unwrap();
+    assert_eq!(reopened.inline_code.radius, Some(1.));
+    assert_eq!(reopened.code_block.radius, Some(33.));
+    assert_eq!(reopened.table.radius, Some(128.));
+    app.settings
+        .theme_studio_mut()
+        .unwrap()
+        .draft
+        .inline_code
+        .radius = Some(32.);
+    app.theme_studio_step_metric(ThemeStudioMetric::InlineCodeRadius, 1);
+    assert_eq!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .draft
+            .inline_code
+            .radius,
+        Some(33.)
+    );
+    assert_eq!(reopened.layout.scrollbar_radius, Some(2));
+    assert_eq!(reopened.to_toml(), saved);
+    app.clear_theme_preview();
+    app.activate_saved_draft("test.shapes", &reopened);
+    assert_eq!(app.active_theme_draft().to_toml(), saved);
+    assert!(!saved.contains("[components.control]"));
+    assert!(!saved.contains("[elements.inline_code]"));
+    let _ = std::fs::remove_dir_all(dir);
+}

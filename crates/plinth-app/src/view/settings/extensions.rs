@@ -201,11 +201,17 @@ pub(super) fn draw(
     }
 
     // Sticky toolbar (search + grooved primary view tabs).
-    for (filters, clip) in layout
+    use crate::app::animation::SegmentGroup;
+    for (filters, clip, group) in layout
         .filters
         .iter()
-        .map(|tabs| (tabs, body))
-        .chain(layout.detail_tabs.iter().map(|tabs| (tabs, detail)))
+        .map(|tabs| (tabs, body, SegmentGroup::Catalog))
+        .chain(
+            layout
+                .detail_tabs
+                .iter()
+                .map(|tabs| (tabs, detail, SegmentGroup::Details)),
+        )
     {
         let label_refs: Vec<&str> = filters.labels.iter().map(String::as_str).collect();
         widgets::segmented_pills(
@@ -217,7 +223,7 @@ pub(super) fn draw(
                 labels: &label_refs,
                 active: filters.active.unwrap_or(filters.segments.len()),
                 occluder: layout.busy.then_some(body),
-                slot_override: None,
+                group,
             },
             clip,
         );
@@ -274,101 +280,52 @@ fn draw_actions(
 ) {
     for btn in buttons {
         let rect = btn.rect;
-        match btn.kind {
+        use crate::ui::{
+            Disableable, Sizable,
+            widgets::{IconButton, Select},
+        };
+        let action = Some(btn.part);
+        let map = match btn.kind {
             ExtButtonKind::Category => {
-                let hover = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
-                frame.rect_clipped(
-                    rect,
-                    widgets::pill_bg(&app.palette, hover),
-                    app.palette.control_radius,
-                    clip,
-                );
-                let label = ellipsize(frame, btn.label, app.fonts.ui_small, rect.w - 30.);
-                ui_text_small(
-                    frame,
-                    app,
-                    rect.x + 10.,
-                    rect,
-                    &label,
-                    app.palette.text,
-                    clip,
-                );
-                icons::chevron(
-                    frame,
-                    (rect.right() - 12., rect.y + rect.h * 0.5),
-                    7.,
-                    icons::Direction::Down,
-                    app.palette.text_muted,
-                    clip,
-                );
+                let select = Select::new(btn.label, action)
+                    .small()
+                    .width(rect.w)
+                    .height(rect.h)
+                    .disabled(!btn.enabled);
+                widgets::render_control(app, frame, rect, clip, None, select)
             }
             ExtButtonKind::Refresh | ExtButtonKind::Ellipsis => {
-                let hovered = btn.enabled && widgets::hovered_rect(app, rect, clip, None);
-                if hovered {
-                    frame.rect_clipped(
-                        rect,
-                        widgets::pill_bg(&app.palette, true),
-                        app.palette.control_radius,
-                        clip,
-                    );
-                }
-                let color = if btn.enabled {
-                    if hovered {
-                        app.palette.text
+                let refresh = btn.kind == ExtButtonKind::Refresh;
+                let button = IconButton::new(action, move |frame, point, side, ink, clip| {
+                    if refresh {
+                        icons::refresh(frame, point, ink, clip);
                     } else {
-                        app.palette.text_muted
+                        icons::ui(frame, icons::UiIcon::Ellipsis, point, side, ink, clip);
                     }
-                } else {
-                    app.palette.text_dim
-                };
-                if btn.kind == ExtButtonKind::Refresh {
-                    icons::refresh(
-                        frame,
-                        (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
-                        color,
-                        clip,
-                    );
-                    continue;
-                }
-                icons::ui(
-                    frame,
-                    icons::UiIcon::Ellipsis,
-                    (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5),
-                    14.0,
-                    color,
-                    clip,
-                );
+                })
+                .button_size(rect.h.min(rect.w))
+                .icon_size(14.)
+                .disabled(!btn.enabled);
+                widgets::render_control(app, frame, rect, clip, None, button)
             }
-            ExtButtonKind::Primary => {
-                hits.merge(widgets::button_sized(
-                    app,
-                    frame,
-                    rect,
-                    widgets::ButtonStyle {
-                        label: btn.label,
-                        font_size: app.fonts.ui_small,
-                        role: ButtonRole::Primary,
-                        enabled: btn.enabled,
-                        action: Some(btn.part),
+            ExtButtonKind::Primary | ExtButtonKind::Normal => widgets::button_sized(
+                app,
+                frame,
+                rect,
+                widgets::ButtonStyle {
+                    label: btn.label,
+                    font_size: app.fonts.ui_small,
+                    role: if btn.kind == ExtButtonKind::Primary {
+                        ButtonRole::Primary
+                    } else {
+                        ButtonRole::Normal
                     },
-                    clip,
-                ));
-            }
-            ExtButtonKind::Normal => {
-                hits.merge(widgets::button_sized(
-                    app,
-                    frame,
-                    rect,
-                    widgets::ButtonStyle {
-                        label: btn.label,
-                        font_size: app.fonts.ui_small,
-                        role: ButtonRole::Normal,
-                        enabled: btn.enabled,
-                        action: Some(btn.part),
-                    },
-                    clip,
-                ));
-            }
-        }
+                    enabled: btn.enabled,
+                    action,
+                },
+                clip,
+            ),
+        };
+        hits.merge(map);
     }
 }

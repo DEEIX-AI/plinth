@@ -9,25 +9,18 @@ pub(in crate::view) fn over(bg: Color, fg: Color) -> Color {
     plinth_cpui::Theme::over(bg, fg)
 }
 
-/// 分段控件里凸起那一段的底色和细边：浅色配色是白底、淡黑边；深色配色是比底槽 `track` 亮一档的
-/// 灰、淡白边。
-///
-/// 都是不透明色，叠在底槽上不会透出下面。
-pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
-    p.cpui_theme().segment_colors(track)
-}
-
-/// 绘制分段控件的底槽 `track` 和其中凸起的一段 `slot`（没有选中项时为 `None`），各段的文字由
-/// 调用方压在上面。`under` 是控件下面的底色，凸起段的颜色据此算出。
-pub(in crate::view) fn segment_track(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    track: Rect,
-    under: Color,
-    slot: Option<Rect>,
-    clip: Rect,
-) {
-    crate::ui::widgets::paint_segment_track(frame, p.cpui_theme(), track, under, slot, clip);
+/// 图标页签保持原位，只有上一次与当前选中项交叉淡化。
+pub(in crate::view) fn tab_opacity<T: PartialEq>(
+    item: T,
+    active: bool,
+    fade: Option<(T, crate::app::animation::Clock)>,
+) -> f32 {
+    match fade {
+        Some((from, clock)) if active && from != item => clock.progress(),
+        Some((from, clock)) if !active && from == item => 1. - clock.progress(),
+        _ if active => 1.,
+        _ => 0.,
+    }
 }
 
 /// 侧栏列表、文件树与 Git 视图共用的行外观常量与辅助函数。

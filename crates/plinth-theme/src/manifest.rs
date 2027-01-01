@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod component_tests;
 mod components;
+pub(crate) use components::LAYOUT_PATHS;
 
 use std::{collections::BTreeMap, fmt, ops::RangeInclusive};
 

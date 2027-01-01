@@ -23,6 +23,11 @@ impl App {
         match action {
             PluginAction::Readme(index) => self.show_readme(index),
             PluginAction::Details => {
+                self.fade_segment(
+                    crate::app::animation::SegmentGroup::Details,
+                    usize::from(self.plugin_runs.browser.showing_readme),
+                    0,
+                );
                 self.plugin_runs.browser.showing_readme = false;
                 self.settings.extension_detail_scroll = 0.;
                 self.catalog_layout_changed();

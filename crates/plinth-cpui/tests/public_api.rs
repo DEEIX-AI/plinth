@@ -730,6 +730,43 @@ fn headless_transition_state_and_popup_placement() {
 }
 
 #[test]
+fn keyboard_focus_stands_out_on_filled_controls() {
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        let mut renderer = Renderer::offscreen(120., 40., 2., theme.surface, None, None).unwrap();
+        let basis = text_basis(&renderer);
+        let ctx = UiCtx::new(&theme, basis, 13., 11.5);
+        // 同一个控件先静止再聚焦，采样顶部直边，避开圆角、文字和滑块。
+        let sample = |renderer: &mut Renderer, focused: bool| {
+            renderer.invalidate();
+            renderer.draw(|frame| {
+                let input = FrameInput::default()
+                    .with_modality(InputModality::Keyboard)
+                    .with_focused(focused.then_some(&()));
+                for (left, node) in [
+                    (
+                        4.,
+                        Button::new("OK", ()).primary().fixed_width(60.).build(ctx),
+                    ),
+                    (76., Switch::new(true, ()).build(ctx)),
+                ] {
+                    let rect = Rect::new(left, 4., 64., 32.);
+                    let hits = render_with_input(frame, basis, rect, node, input);
+                    assert!(hits.rect_of(&()).is_some());
+                }
+            });
+            let image = renderer.image().unwrap();
+            [34, 93].map(|x| Color::hex(image.pixels[9 * image.width as usize + x * 2]))
+        };
+        let idle = sample(&mut renderer, false);
+        let focused = sample(&mut renderer, true);
+        for (i, name) in ["primary", "switch"].iter().enumerate() {
+            let contrast = focused[i].contrast(idle[i]);
+            assert!(contrast >= 3.0, "{name} dark={}: {contrast}", theme.dark);
+        }
+    }
+}
+
+#[test]
 fn switch_builder_matches_paint_switch_with_translucent_track() {
     use plinth_cpui::Disableable;
     use plinth_cpui::widgets::paint_switch;
@@ -786,36 +823,34 @@ fn switch_builder_matches_paint_switch_with_translucent_track() {
             let mut paint_px = Vec::new();
             renderer.image().unwrap().write_rgba(&mut paint_px);
 
-            let max_diff = builder_px
-                .iter()
-                .zip(paint_px.iter())
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap_or(0);
             assert!(
-                max_diff <= 10,
-                "[{theme_name}/{case_name}] Switch Builder diverged from paint_switch (max_diff={max_diff})"
-            );
-            // Sample interior track pixel away from AA corners and knob to verify exact composited RGB.
-            let sample_x = if on && progress.is_none() {
-                (track.x + 6.0) as usize
-            } else if progress.is_some() {
-                (track.x + 5.0) as usize
-            } else {
-                (track.x + 28.0) as usize
-            };
-            let sample_y = (track.y + track.h * 0.5) as usize;
-            let idx = (sample_y * 60 + sample_x) * 4;
-            let interior_diff = (0..3)
-                .map(|c| builder_px[idx + c].abs_diff(paint_px[idx + c]))
-                .max()
-                .unwrap_or(0);
-            assert!(
-                interior_diff <= 2,
-                "[{theme_name}/{case_name}] interior track RGB diverged (interior_diff={interior_diff})"
+                builder_px == paint_px,
+                "[{theme_name}/{case_name}] Switch Builder diverged from paint_switch"
             );
         }
     }
+}
+
+#[test]
+fn stepper_buttons_match_layout_even_when_the_value_collapses() {
+    let theme = test_theme();
+    let mut renderer = Renderer::offscreen(180., 60., 1., theme.surface, None, None).unwrap();
+    let basis = text_basis(&renderer);
+    let ctx = UiCtx::new(&theme, basis, 13., 11.5);
+
+    renderer.draw(|frame| {
+        for width in [136., 56., 40.] {
+            let rect = Rect::new(12., 8., width, 28.);
+            let parts = widgets::StepperParts::new(rect, 28.);
+            let node = Stepper::new("16", ("dec", "edit", "inc"))
+                .width(width)
+                .height(rect.h)
+                .build(ctx);
+            let hits = render(frame, basis, rect, node);
+            assert_eq!(hits.rect_of(&"dec"), Some(parts.minus));
+            assert_eq!(hits.rect_of(&"inc"), Some(parts.plus));
+        }
+    });
 }
 
 #[test]

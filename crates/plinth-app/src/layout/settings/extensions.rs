@@ -90,6 +90,7 @@ pub(crate) struct ExtensionsLayout {
     pub(crate) content_h: f32,
     pub(crate) body: Rect,
     pub(crate) scroll_body: Rect,
+    /// 仅登记非组件区域。按钮和开关由绘制组件提供裁剪后的命中区域。
     pub(crate) parts: Vec<(Rect, SettingsPart)>,
     pub(crate) pinned_parts_len: usize,
 }
@@ -99,9 +100,32 @@ impl ExtensionsLayout {
         (self.content_h - self.scroll_body.h).max(0.)
     }
 
+    /// 提供未裁剪的几何位置，供键盘滚动和布局检查使用。
+    pub(crate) fn controls(&self) -> impl Iterator<Item = (Rect, SettingsPart)> + '_ {
+        let enable = self
+            .enable
+            .map(|(rect, _)| (rect, SettingsPart::Switch(Setting::ExperimentalExtensions)));
+        let buttons = self
+            .buttons
+            .iter()
+            .filter(|b| b.enabled)
+            .map(|b| (b.rect, b.part));
+        let toggles = self
+            .items
+            .iter()
+            .filter(|_| !self.busy)
+            .filter_map(|item| item.toggle.map(|(part, _)| (item.switch_rect(), part)));
+        self.parts
+            .iter()
+            .copied()
+            .chain(enable)
+            .chain(buttons)
+            .chain(toggles)
+    }
+
     /// 扩展页使用独立布局，键盘滚动和焦点指示应指向同一控件。
     pub(crate) fn setting_rect(&self, setting: Setting) -> Option<Rect> {
-        self.parts.iter().find_map(|&(rect, part)| match part {
+        self.controls().find_map(|(rect, part)| match part {
             SettingsPart::Switch(s) | SettingsPart::Action(s) if s == setting => Some(rect),
             _ => None,
         })
@@ -169,9 +193,6 @@ impl Page<'_> {
             SETTINGS_SWITCH_H,
         );
         self.layout.enable = Some((rect, enabled));
-        self.layout
-            .parts
-            .push((rect, SettingsPart::Switch(Setting::ExperimentalExtensions)));
         self.width -= SETTINGS_SWITCH_W + 12.;
         self.text(t!("settings-extensions-enable"), true);
         self.width += SETTINGS_SWITCH_W + 12.;

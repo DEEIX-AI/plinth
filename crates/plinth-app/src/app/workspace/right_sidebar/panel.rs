@@ -179,7 +179,8 @@ impl App {
                 self.request_redraw();
             }
             NamedKey::Enter | NamedKey::Space => {
-                if !repeat {
+                // Focus can change after paint and before a queued key press.
+                if !repeat && self.window_active() {
                     let hit = if menu {
                         PanelHit::Panel(selected)
                     } else {

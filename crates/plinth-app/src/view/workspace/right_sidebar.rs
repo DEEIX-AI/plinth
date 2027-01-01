@@ -6,7 +6,7 @@ use crate::app::{
     hits::{PanelHit, PanelHits},
     workspace::right_sidebar::RightPanel,
 };
-use crate::extensions::PluginPanel;
+use crate::extensions::{PluginPanel, registry::PluginPanelGroup};
 use crate::ui::{ScrollMetrics, ScrollViewport};
 
 /// 绘制顶栏右上角的右侧边栏开关按钮（与左侧栏按钮对称）。
@@ -170,30 +170,48 @@ fn draw_plugin_panel(
     } else {
         lines.len() as f32 * line_h + 10.
     };
-    if !menu && !panel.groups.is_empty() {
-        return draw_grouped_panel_actions(
-            app,
-            frame,
-            GroupedPanelView {
-                clip,
-                panel,
-                state,
-                lines: &lines,
-                line_h,
-                intro,
-                row_h,
-                enabled,
-                target,
-            },
-            hits,
-        );
-    }
-    let content = intro + count as f32 * row_h;
-    let metrics = ScrollMetrics::new(clip.h, content, state.scroll);
-    let scroll = if state.reveal && state.selected < count {
-        metrics.ensure_visible(intro + state.selected as f32 * row_h, row_h)
+    // 选择器和普通面板只有首段。分组只在段前增加标题，动作序号保持清单顺序。
+    let groups = if menu {
+        &[][..]
     } else {
-        metrics.clamp(state.scroll)
+        panel.groups.as_slice()
+    };
+    let first = if groups.is_empty() {
+        count
+    } else {
+        panel.ungrouped_len
+    };
+    let sections = std::iter::once((None, 0..first))
+        .chain(groups.iter().map(|g| (Some(g), g.range.clone())))
+        .scan(intro, |y, (group, range)| {
+            if group.is_some() {
+                if range.start > 0 {
+                    *y += 6.;
+                }
+                *y += GROUP_HEADER_H;
+            }
+            let top = *y;
+            *y += range.len() as f32 * row_h;
+            Some((group, range, top))
+        });
+    let mut content = intro;
+    let mut selected_y = None;
+    for (_, range, top) in sections.clone() {
+        content = top + range.len() as f32 * row_h;
+        if state.reveal && range.contains(&state.selected) {
+            selected_y = Some(top + (state.selected - range.start) as f32 * row_h);
+        }
+    }
+    let metrics = ScrollMetrics::new(clip.h, content, state.scroll);
+    let scroll = match selected_y {
+        // 回到首组时尽量带上说明和标题，矮窗口优先保证动作可见。
+        Some(y)
+            if !groups.is_empty() && first == 0 && state.selected == 0 && y + row_h <= clip.h =>
+        {
+            metrics.ensure_visible(0., y + row_h)
+        }
+        Some(y) => metrics.ensure_visible(y, row_h),
+        None => metrics.clamp(state.scroll),
     };
     let view = ScrollViewport::new(clip, content, scroll);
     for i in view.visible_rows(line_h, lines.len()) {
@@ -207,61 +225,81 @@ fn draw_plugin_panel(
             clip,
         );
     }
-    let list = view.with_overscroll(intro);
     let mut keyboard = None;
     let viewport = clip.intersect(app.layout.window);
-    for i in list.visible_rows(row_h, count) {
-        let row = list.row(i, row_h).inset(12., 3.);
-        let hit = if menu {
-            PanelHit::Panel(i)
-        } else {
-            PanelHit::Action(i)
-        };
-        let focused =
-            app.focus == Focus::RightSidebar && app.window_active() && state.selected == i;
-        if enabled {
-            hits.rows.push(row.intersect(viewport), hit);
-            if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
-                keyboard = Some(hit);
+    let focused = app.focus == Focus::RightSidebar && app.window_active();
+    let ctx = app.ui_ctx(p.cpui_theme());
+    for (group, range, top) in sections {
+        if let Some(group) = group {
+            let header = Rect::new(
+                clip.x,
+                view.screen_y(top - GROUP_HEADER_H),
+                clip.w,
+                GROUP_HEADER_H,
+            );
+            if header.bottom() > clip.y && header.y < clip.bottom() {
+                draw_group_header(app, frame, header, clip, group);
             }
         }
-        if !menu {
-            frame.rect_clipped(
-                row,
-                p.tint_neutral(TintTier::Subtle),
-                p.control_radius,
-                clip,
-            );
-        }
-        let hovered = enabled && app.shell_hovered(row, clip);
-        let pressed = hovered
-            && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
-        draw_toggle(
-            frame,
-            p,
-            row,
-            clip,
-            ButtonState {
-                hovered,
-                active: focused || pressed,
-            },
-        );
-        if menu {
-            let choice = &panels[i];
-            draw_choice(
-                app,
+        let list = view.with_overscroll(top);
+        for local in list.visible_rows(row_h, range.len()) {
+            let i = range.start + local;
+            let row = list.row(local, row_h).inset(12., 3.);
+            let hit = if menu {
+                PanelHit::Panel(i)
+            } else {
+                PanelHit::Action(i)
+            };
+            let focused = focused && state.selected == i;
+            if enabled {
+                hits.rows.push(row.intersect(viewport), hit);
+                if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
+                    keyboard = Some(hit);
+                }
+            }
+            if !menu {
+                frame.rect_clipped(
+                    row,
+                    p.tint_neutral(TintTier::Subtle),
+                    p.control_radius,
+                    clip,
+                );
+            }
+            let hovered = enabled && app.shell_hovered(row, clip);
+            let pressed = hovered
+                && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
+            draw_toggle(
                 frame,
+                p,
                 row,
                 clip,
-                choice,
-                choice.plugin_id == panel.plugin_id && choice.id == panel.id,
+                ButtonState {
+                    hovered,
+                    active: focused || pressed,
+                },
             );
-        } else {
-            let color = if enabled { p.text } else { p.text_dim };
-            let icon = if enabled { p.text_muted } else { p.text_dim };
-            icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
-            let title = ellipsize(frame, panel.actions[i].label(), app.fonts.ui, row.w - 40.);
-            ui_text(frame, app, row.x + 30., row, &title, color, clip);
+            if menu {
+                let choice = &panels[i];
+                draw_choice(
+                    app,
+                    frame,
+                    row,
+                    clip,
+                    choice,
+                    choice.plugin_id == panel.plugin_id && choice.id == panel.id,
+                );
+            } else {
+                let color = if enabled { p.text } else { p.text_dim };
+                let icon = if enabled { p.text_muted } else { p.text_dim };
+                icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
+                let bounds = Rect::new(row.x + 30., row.y, row.w - 40., row.h);
+                ListRow::new(ctx, bounds, clip).label(
+                    frame,
+                    panel.actions[i].label(),
+                    color,
+                    false,
+                );
+            }
         }
     }
     if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
@@ -284,180 +322,42 @@ fn draw_plugin_panel(
     Some(scroll)
 }
 
-struct GroupedPanelView<'a> {
-    clip: Rect,
-    panel: &'a PluginPanel,
-    state: &'a crate::app::workspace::right_sidebar::PluginPanelState,
-    lines: &'a [&'a str],
-    line_h: f32,
-    intro: f32,
-    row_h: f32,
-    enabled: bool,
-    target: Option<crate::app::workspace::templates::PluginTemplateTarget>,
-}
+const GROUP_HEADER_H: f32 = 26.;
 
-fn draw_grouped_panel_actions(
+fn draw_group_header(
     app: &App,
     frame: &mut Frame<'_>,
-    view: GroupedPanelView<'_>,
-    hits: &mut PanelHits,
-) -> Option<f32> {
-    const GROUP_HEADER_H: f32 = 26.0;
-    const GROUP_GAP: f32 = 6.0;
-
+    header: Rect,
+    clip: Rect,
+    group: &PluginPanelGroup,
+) {
     let p = &app.palette;
-    let clip = view.clip;
-    let panel = view.panel;
-    let row_h = view.row_h;
-    let mut items: Vec<(f32, f32, Option<usize>)> = Vec::new();
-    let mut action_spans: Vec<(f32, f32)> = vec![(0.0, row_h); panel.actions.len()];
-    let mut y = view.intro;
-    for (i, span) in action_spans
-        .iter_mut()
-        .enumerate()
-        .take(panel.ungrouped_len)
-    {
-        items.push((y, row_h, Some(i)));
-        *span = (y, row_h);
-        y += row_h;
-    }
-    let mut group_headers: Vec<(f32, &crate::extensions::registry::PluginPanelGroup)> =
-        Vec::with_capacity(panel.groups.len());
-    for group in &panel.groups {
-        if y > view.intro {
-            y += GROUP_GAP;
-        }
-        group_headers.push((y, group));
-        items.push((y, GROUP_HEADER_H, None));
-        y += GROUP_HEADER_H;
-        for i in group.range.clone() {
-            items.push((y, row_h, Some(i)));
-            action_spans[i] = (y, row_h);
-            y += row_h;
-        }
-    }
-    let content = y;
-    let metrics = ScrollMetrics::new(clip.h, content, view.state.scroll);
-    let scroll = if view.state.reveal && view.state.selected < panel.actions.len() {
-        let (ay, ah) = action_spans[view.state.selected];
-        if view.state.selected == 0 && panel.ungrouped_len == 0 {
-            metrics.ensure_visible(0.0, ay + ah)
-        } else {
-            metrics.ensure_visible(ay, ah)
-        }
-    } else {
-        metrics.clamp(view.state.scroll)
-    };
-    let intro_view = ScrollViewport::new(clip, content, scroll);
-    for i in intro_view.visible_rows(view.line_h, view.lines.len()) {
-        ui_text_small(
-            frame,
-            app,
-            clip.x + 20.,
-            intro_view.row(i, view.line_h),
-            view.lines[i],
-            p.text_muted,
-            clip,
-        );
-    }
-
     let heading_color = plinth_theme::ColorPair::on(
         workspace_sidebar_bg(app),
         Color::hex(0).alpha(0.0),
         p.text_muted,
     )
     .foreground;
-    for (gy, group) in group_headers {
-        let header = Rect::new(clip.x, clip.y + gy - scroll, clip.w, GROUP_HEADER_H);
-        if header.bottom() < clip.y || header.y > clip.bottom() {
-            continue;
-        }
-        let mut text_x = header.x + 14.0;
-        if let Some(icon) = group.icon {
-            icons::ui(
-                frame,
-                icon,
-                (header.x + 21.0, center(header).1),
-                13.0,
-                heading_color,
-                clip,
-            );
-            text_x = header.x + 33.0;
-        }
-        let title = ellipsize(
+    let mut text_x = header.x + 14.0;
+    if let Some(icon) = group.icon {
+        icons::ui(
             frame,
-            &group.title,
-            app.fonts.ui_small,
-            (header.right() - text_x - 14.0).max(0.0),
-        );
-        ui_text_small(frame, app, text_x, header, &title, heading_color, clip);
-    }
-
-    let mut keyboard = None;
-    let viewport = clip.intersect(app.layout.window);
-    for (ay, ah, idx) in items {
-        let Some(i) = idx else {
-            continue;
-        };
-        let row = Rect::new(clip.x, clip.y + ay - scroll, clip.w, ah).inset(12., 3.);
-        if row.bottom() < clip.y || row.y > clip.bottom() {
-            continue;
-        }
-        let hit = PanelHit::Action(i);
-        let focused = app.focus == Focus::RightSidebar && view.state.selected == i;
-        if view.enabled {
-            hits.rows.push(row.intersect(viewport), hit);
-            if focused && row.y >= viewport.y && row.bottom() <= viewport.bottom() {
-                keyboard = Some(hit);
-            }
-        }
-        frame.rect_clipped(
-            row,
-            p.tint_neutral(TintTier::Subtle),
-            p.control_radius,
+            icon,
+            (header.x + 21.0, center(header).1),
+            13.0,
+            heading_color,
             clip,
         );
-        let hovered = view.enabled && app.shell_hovered(row, clip);
-        let pressed = hovered
-            && app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
-        draw_toggle(
-            frame,
-            p,
-            row,
-            clip,
-            ButtonState {
-                hovered,
-                active: focused || pressed,
-            },
-        );
-        let color = if view.enabled { p.text } else { p.text_dim };
-        let icon = if view.enabled {
-            p.text_muted
-        } else {
-            p.text_dim
-        };
-        icons::plus(frame, (row.x + 16., center(row).1), 11., icon, clip);
-        let title = ellipsize(frame, panel.actions[i].label(), app.fonts.ui, row.w - 40.);
-        ui_text(frame, app, row.x + 30., row, &title, color, clip);
+        text_x = header.x + 33.0;
     }
-    if let Some(thumb) = scrollbar_thumb(clip, scroll, content) {
-        hits.scrollbar = Some((clip, content));
-        draw_thumb(
-            frame,
-            p,
-            thumb,
-            ThumbLook {
-                opacity: 0.65,
-                heat: 0.,
-            },
-        );
-    } else {
-        hits.scrollbar = None;
-    }
-    hits.keyboard = keyboard;
-    hits.max_scroll = metrics.max_offset();
-    hits.target = view.target;
-    Some(scroll)
+    let bounds = Rect::new(text_x, header.y, header.right() - text_x - 14., header.h);
+    ListRow::new(app.ui_ctx(p.cpui_theme()), bounds, clip).heading(
+        frame,
+        &group.title,
+        app.fonts.ui_small,
+        heading_color,
+        None,
+    );
 }
 
 fn draw_title(app: &App, frame: &mut Frame<'_>, row: Rect, panel: &PluginPanel, multiple: bool) {
@@ -498,15 +398,13 @@ fn draw_title(app: &App, frame: &mut Frame<'_>, row: Rect, panel: &PluginPanel, 
         row,
     );
     let width = row.w - if multiple { 60. } else { 40. };
-    let title = ellipsize(frame, &panel.title, app.fonts.ui + 1., width);
-    label(
+    let bounds = Rect::new(row.x + 33., row.y, width, row.h);
+    ListRow::new(app.ui_ctx(p.cpui_theme()), bounds, row).heading(
         frame,
-        app,
+        &panel.title,
         app.fonts.ui + 1.,
-        (row.x + 33., row),
-        &title,
         p.text,
-        row,
+        None,
     );
 }
 
@@ -519,12 +417,9 @@ fn draw_choice(
     active: bool,
 ) {
     let p = &app.palette;
-    let (top, bottom) = location_lines(row);
-    let title = ellipsize(frame, &panel.title, app.fonts.ui, row.w - 38.);
     let source = format!("{} · {}", panel.plugin_name, panel.plugin_id);
-    let source = ellipsize(frame, &source, app.fonts.ui_small, row.w - 38.);
-    ui_text(frame, app, row.x + 10., top, &title, p.text, clip);
-    ui_text_small(frame, app, row.x + 10., bottom, &source, p.text_muted, clip);
+    let bounds = Rect::new(row.x + 10., row.y, row.w - 38., row.h);
+    draw_two_line_label(app, frame, bounds, &panel.title, &source, clip);
     if active {
         icons::check(
             frame,

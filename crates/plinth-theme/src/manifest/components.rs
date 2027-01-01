@@ -65,59 +65,45 @@ fn layout(raw: toml::Table) -> Result<ThemeLayout> {
         .map_err(|e| invalid("layout", &e.to_string()))
 }
 
-// V2 中已迁移属性只允许一种写法。其他布局和文档属性仍走共用的校验器。
+// 校验旧路径和导出表单共用迁移表，避免某个字段只在一端完成迁移。
+macro_rules! layout_paths {
+    ($($field:ident => $path:literal),* $(,)?) => {
+        pub(crate) const LAYOUT_PATHS: &[(&str, &str)] = &[
+            $((stringify!($field), $path)),*
+        ];
+
+        fn reject_flat_layout(layout: &ThemeLayout) -> Result<()> {
+            $(if layout.$field.is_some() {
+                return Err(invalid(concat!("layout.", stringify!($field)), concat!("use ", $path)));
+            })*
+            Ok(())
+        }
+    };
+}
+
+layout_paths! {
+    card_border_width => "components.editor.border_width",
+    sidebar_border_width => "components.sidebar.border_width",
+    surface_border_style => "border.style",
+    surface_radius => "components.editor.radius",
+    sidebar_radius => "components.sidebar.radius",
+    control_radius => "components.control.radius",
+    popup_radius => "components.popup.radius",
+    tab_radius => "components.tab.radius",
+    selection_radius => "components.selection.radius",
+    tree_radius => "components.file_tree.selected.radius",
+    scrollbar_radius => "components.scrollbar.radius",
+}
+
+pub(crate) const ELEMENT_RADII: &[&str] =
+    &["inline_code", "code_block", "table", "checkbox", "mark"];
+
 fn reject_flat_fields(
     layout: &ThemeLayout,
     elements: &BTreeMap<String, toml::Table>,
 ) -> Result<()> {
-    for (explicit, old, new) in [
-        (
-            layout.card_border_width.is_some(),
-            "layout.card_border_width",
-            "components.editor.border_width",
-        ),
-        (
-            layout.sidebar_border_width.is_some(),
-            "layout.sidebar_border_width",
-            "components.sidebar.border_width",
-        ),
-        (
-            layout.surface_border_style.is_some(),
-            "layout.surface_border_style",
-            "border.style",
-        ),
-    ] {
-        if explicit {
-            return Err(invalid(old, &format!("use {new}")));
-        }
-    }
-    for (path, value, component) in [
-        ("layout.surface_radius", layout.surface_radius, "editor"),
-        ("layout.sidebar_radius", layout.sidebar_radius, "sidebar"),
-        ("layout.control_radius", layout.control_radius, "control"),
-        ("layout.popup_radius", layout.popup_radius, "popup"),
-        ("layout.tab_radius", layout.tab_radius, "tab"),
-        (
-            "layout.selection_radius",
-            layout.selection_radius,
-            "selection",
-        ),
-        (
-            "layout.tree_radius",
-            layout.tree_radius,
-            "file_tree.selected",
-        ),
-        (
-            "layout.scrollbar_radius",
-            layout.scrollbar_radius,
-            "scrollbar",
-        ),
-    ] {
-        if value.is_some() {
-            return Err(invalid(path, &format!("use components.{component}.radius")));
-        }
-    }
-    for section in ["inline_code", "code_block", "table", "checkbox", "mark"] {
+    reject_flat_layout(layout)?;
+    for &section in ELEMENT_RADII {
         if elements
             .get(section)
             .is_some_and(|t| t.contains_key("radius"))

@@ -28,11 +28,14 @@
 
 mod button;
 mod filter_pill;
+mod form;
 mod list_item;
+mod list_row;
 mod overlay;
 mod search;
 mod segmented;
 mod select;
+mod slider;
 mod stepper;
 mod surface;
 mod switch;
@@ -50,11 +53,17 @@ pub use button::{
     paint_button,
 };
 pub use filter_pill::FilterPill;
+pub use form::{Feedback, FieldChrome};
 pub use list_item::ListItem;
+pub use list_row::{CountBadge, EmptyState, ListRow};
 pub use overlay::{Dialog, Popover};
 pub use search::{SearchBox, SearchChromeState, paint_search_chrome, search_box};
-pub use segmented::{Segmented, paint_segment_track, paint_segmented, segmented};
+pub use segmented::{
+    SegmentFade, SegmentLabels, SegmentStyle, Segmented, paint_segment_track, paint_segmented,
+    segmented,
+};
 pub use select::{SELECT_TEXT_INSET, Select, SelectState, paint_select, select};
+pub use slider::{Slider, SliderParts};
 pub use stepper::{Stepper, StepperParts, StepperState, paint_stepper_chrome, stepper};
 pub use surface::{
     Badge, BadgeTone, Card, Keycap, badge, card_surface, chip, paint_badge, paint_card_surface,
@@ -126,6 +135,10 @@ pub struct Theme {
     pub surface: Color,
     /// 顶层浮层卡片与弹窗底色（Elevated 海拔层级）。
     pub surface_elevated: Color,
+    /// 浮层边框与阴影独立于普通分组卡片。
+    pub popup_border: Color,
+    /// 浮层投影色。
+    pub shadow: Color,
     /// 卡片与输入框外框的 1 像素轮廓线颜色。
     pub surface_border: Color,
     /// 卡片内部行分隔线颜色。
@@ -134,6 +147,8 @@ pub struct Theme {
     pub controls: plinth_theme::ControlColors,
     /// 键盘焦点环与聚焦输入框描边色。
     pub border_focused: Color,
+    /// 强调色实底上的键盘焦点描边，供主按钮和开启的开关共用。
+    pub border_focused_on_accent: Color,
     /// 警告与注意态提示色。
     pub warning: Color,
     /// 关闭态开关底槽色。
@@ -173,6 +188,14 @@ impl Theme {
             Color::hex(0)
         };
         let controls = p.control_colors(p.editor_surface());
+        // 焦点环画在控件内部，常规强调色在同色底上可能完全消失。
+        // 为 8 位像素取整预留余量，渲染后的边框与底色对比度目标为 3:1。
+        let primary = controls.primary.normal;
+        let fill = primary.background.over(p.editor_surface());
+        let focus_on_accent = [p.accent, p.text]
+            .into_iter()
+            .find(|ink| ink.over(fill).contrast(fill) >= 3.1)
+            .unwrap_or(primary.foreground);
         Self {
             dark: p.dark,
             text: p.text,
@@ -190,10 +213,13 @@ impl Theme {
                 p.popup_bg
             },
             surface_elevated: p.popup_bg,
+            popup_border: p.popup_border,
+            shadow: p.shadow,
             surface_border: neutral.alpha(if p.dark { 0.085 } else { 0.068 }),
             divider: neutral.alpha(if p.dark { 0.06 } else { 0.055 }),
             controls,
             border_focused: p.accent,
+            border_focused_on_accent: focus_on_accent,
             warning: p.warning,
             switch_off: p.switch_off,
             switch_knob: p.switch_knob,
@@ -203,6 +229,14 @@ impl Theme {
             row_radius: 6.0,
             card_radius: 10.0,
             panel_pad: 20.0,
+        }
+    }
+
+    fn focus_border(&self, on_accent: bool) -> Color {
+        if on_accent {
+            self.border_focused_on_accent
+        } else {
+            self.border_focused
         }
     }
 
@@ -261,7 +295,7 @@ impl Theme {
 
     /// 标准独立控件（下拉选择器、步进器、输入框、按钮）圆角半径。
     pub fn control_radius(&self) -> f32 {
-        self.row_radius + 1.0
+        self.row_radius
     }
 
     /// 返回无边框柔和控件底色（支持常驻与悬停态）。
@@ -302,12 +336,21 @@ impl Theme {
         }
     }
 
+    /// 菜单高亮的填色与文字必须成对使用。危险动作在实际浮层底色上校正对比度。
+    pub fn menu_highlight(&self, destructive: bool) -> plinth_theme::ColorPair {
+        if destructive {
+            plinth_theme::ColorPair::on(self.surface_elevated, self.error, Color::hex(0xffffff))
+        } else {
+            self.controls.primary.normal
+        }
+    }
+
     /// 标准浮动卡片与弹出层外框参数（柔和阴影、不透明衬底与 1px 细边）。
     pub fn card_frame(&self) -> crate::node::CardFrame {
         crate::node::CardFrame {
-            shadow: Color::hex(0x000000).alpha(if self.dark { 0.42 } else { 0.16 }),
+            shadow: self.shadow,
             border_base: self.surface_elevated,
-            border: self.surface_border,
+            border: self.popup_border,
         }
     }
 
@@ -318,7 +361,7 @@ impl Theme {
             let raised = Self::over(track, white.alpha(0.09));
             (raised, Self::over(track, white.alpha(0.14)))
         } else {
-            (white, Self::over(track, Color::hex(0x000000).alpha(0.08)))
+            (white, Self::over(track, Color::hex(0x000000).alpha(0.018)))
         }
     }
 }
@@ -410,9 +453,9 @@ impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
         let checked = self.checked;
         let disabled = self.disabled;
         let accent = if disabled {
-            theme.accent.alpha(0.45)
+            theme.accent_fill.alpha(0.45)
         } else {
-            theme.accent
+            theme.accent_fill
         };
         let border = if disabled {
             theme.text_dim.alpha(0.5)
@@ -429,6 +472,7 @@ impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
 
         let mut node = hstack()
             .h(theme.control_height)
+            .px(space::SM)
             .min_w(0.0)
             .flex_shrink(1.0)
             .items_center()
@@ -445,6 +489,7 @@ impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
         if !disabled {
             node = node
                 .hover(move |s| s.colors(theme.controls.ghost.hover))
+                .active(move |s| s.colors(theme.controls.ghost.pressed))
                 .focus_visible(|s| s.border(1.5, theme.border_focused))
                 .hit(self.action);
         }
@@ -514,6 +559,32 @@ pub fn field_slot<'a, A>(
 mod contrast_tests {
     use super::Theme;
     use plinth_theme::CONTROL_CONTRAST;
+
+    #[test]
+    fn menu_highlights_keep_labels_readable_on_popups() {
+        for base in plinth_theme::builtin_themes() {
+            for dark in [false, true] {
+                let Some(variant) = base.variant(dark) else {
+                    continue;
+                };
+                let p = &variant.palette;
+                let theme = Theme {
+                    controls: p.control_colors(p.popup_bg.over(p.editor_surface())),
+                    ..Theme::from_palette(p)
+                };
+                for destructive in [false, true] {
+                    let pair = theme.menu_highlight(destructive);
+                    let bg = pair.background.over(theme.surface_elevated);
+                    let ratio = pair.foreground.over(bg).contrast(bg);
+                    assert!(
+                        ratio >= CONTROL_CONTRAST,
+                        "{} dark={dark} destructive={destructive} contrast={ratio}",
+                        base.meta.id
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn muted_heading_color_meets_control_contrast() {

@@ -14,7 +14,7 @@ use crate::app::preview::base::{BasePopover, Target};
 use crate::app::{App, Focus, Hover};
 use crate::layout::{SEGMENT_H, SEGMENT_SPACING};
 use crate::theme::{Palette, RADIUS_POPUP, RADIUS_ROW};
-use crate::view::controls::segment_track;
+use crate::ui::widgets::{SegmentFade, SegmentStyle};
 use crate::view::fields::draw_bar_field;
 use crate::view::{
     FieldBoxState, FontKind, Frame, Rect, center, ellipsize, field_box, ui_baseline, ui_text,
@@ -391,29 +391,18 @@ fn draw_toolbar_view_tabs(
             last.right() - first.x + 4.0,
             SEGMENT_H + 4.0,
         );
-        let active_slot = tab_rects
-            .iter()
-            .find_map(|&(idx, _, rect)| (idx == spec.active_idx).then_some(rect));
-        segment_track(frame, p, track, p.editor_bg, active_slot, tabs_clip);
+        let style = SegmentStyle::new(p.cpui_theme(), p.editor_bg);
+        let fade = app.preview.base.doc.and_then(|doc| {
+            app.motion
+                .fade(crate::app::animation::SegmentGroup::Base(doc))
+        });
+        style.paint_track(frame, track, tabs_clip);
         for &(idx, name, rect) in &tab_rects {
-            let active = idx == spec.active_idx;
+            let opacity = SegmentFade::opacity(fade, spec.active_idx, idx);
+            style.paint_slot(frame, rect, opacity, tabs_clip.intersect(track));
             let hovered =
                 matches!(hover, Hover::Preview(PreviewHover::Base(Target::ViewTab(i))) if i == idx);
-            if !active && hovered {
-                frame.rect_clipped(
-                    rect,
-                    p.controls().secondary.hover.background,
-                    RADIUS_ROW,
-                    tabs_clip,
-                );
-            }
-            let text_color = if active {
-                p.text
-            } else if hovered {
-                p.controls().secondary.hover.foreground
-            } else {
-                p.text_muted
-            };
+            let text_color = style.ink(opacity, hovered);
             ui_text_small(
                 frame,
                 app,

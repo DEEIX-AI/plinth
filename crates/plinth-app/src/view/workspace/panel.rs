@@ -27,63 +27,21 @@ const VIEW_ICON: f32 = 0.93;
 /// 其下的文本在该区域内逐渐淡出，而不是被直接截断。
 const COVER_FADE: f32 = 20.0;
 
-/// 绘制顶栏里侧栏开关右边的视图切换（文件、搜索、提交）。
-///
-/// 各段放在一条浅灰的底槽里，当前视图那一段凸起来：浅色配色里是白底、一圈细边，深色配色里比
-/// 底槽亮一档；图标都是线条风格、同一个颜色，选中靠凸起的底分辨。悬停的那一段铺浅色，提示写
-/// 名字和快捷键。有未提交的改动时「提交」那一段右上角是一个强调色的小圆点。
-/// 侧栏收起、动画途中超出侧栏的部分不绘制。
+/// 文件和搜索使用侧栏平面图标。模块显隐时单独裁剪每个图标。
 pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let clip = app.layout.sidebar;
-    let tabs = app.sidebar_tabs();
-    let (Some(first), Some(last)) = (tabs.first(), tabs.last()) else {
-        return;
-    };
-    let track = Rect::new(
-        first.0.x - 2.0,
-        first.0.y - 2.0,
-        last.0.right() - first.0.x + 4.0,
-        first.0.h + 4.0,
-    );
-    frame.rect_clipped(track, p.sidebar.search.normal.background, RADIUS_TAB, clip);
-    let track_bg = over(
-        crate::view::workspace_sidebar_bg(app),
-        p.sidebar.search.normal.background,
-    );
-    let (raised, edge) = segment_colors(p, track_bg);
-
-    // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，图标压在上面。
-    let at = |view: SidebarView| tabs.iter().find(|t| t.1 == view).map(|t| t.0);
-    if let Some(to) = at(app.panels.sidebar.view) {
-        let slot = match app
-            .panels
-            .sidebar
-            .view_slide
-            .and_then(|(from, clock)| Some((at(from)?, clock)))
-        {
-            Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
-            None => to,
-        };
-        frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
-        frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
-    }
-
-    for &(rect, view) in &tabs {
+    for (rect, view) in app.sidebar_tabs() {
         let on = app.panels.sidebar.view == view;
-        let hovered = app.shell_hovered(rect, clip);
-        if !on && hovered {
-            frame.rect_clipped(rect, p.sidebar.search.hover.background, RADIUS_ROW, clip);
-        }
-        // 选中的一段靠凸起的底分辨，图标与其他段一样用淡一档的字色；悬停时才加深。若选中段
-        // 用正文色，选中的图标会明显重于相邻的几段。
-        let color = if !on && hovered {
-            p.sidebar.search.hover.foreground
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
+        let opacity = tab_opacity(view, on, app.panels.sidebar.view_slide);
+        let color = paint_tool(
+            frame,
+            rect,
+            clip,
+            ButtonState::hover(app.shell_hovered(rect, clip)),
+            flat_tab(p, opacity),
+            p.control_radius,
+        );
         // 模块的视图出现、消失途中（`App::view_tab_share`）这一段按比例变窄，图标跟着淡入淡出、
         // 从小到大，只绘制在这一段里，不压到旁边。
         let share = app.view_tab_share(view);
@@ -166,66 +124,23 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
             parts.scope[1].right() - parts.scope[0].x + 4.0,
             parts.scope[0].h + 4.0,
         );
-        let track_tint = if p.dark {
-            Color::hex(0x000000).alpha(0.32)
-        } else {
-            Color::hex(0x000000).alpha(0.065)
-        };
-        frame.rect_clipped(track, track_tint, RADIUS_ROW + 2.0, app.layout.sidebar);
-        let track_bg = over(crate::view::workspace_sidebar_bg(app), track_tint);
-        let (raised, edge) = segment_colors(p, track_bg);
-        let scope_medium = Faux {
-            bold: false,
-            italic: false,
-            weight: Some(500),
-        };
-        for (file_names, r) in [true, false].into_iter().zip(parts.scope) {
-            if r.w <= 0.0 {
-                continue;
-            }
-            let selected = app.panels.global.file_names == file_names;
-            let hot = app.shell_hovered(r, app.layout.sidebar);
-            let label = if file_names {
-                t!("workspace-search-scope-name")
-            } else {
-                t!("workspace-search-scope-content")
-            };
-            if selected {
-                frame.rect_clipped(r, edge, RADIUS_ROW, app.layout.sidebar);
-                frame.rect_clipped(
-                    r.inset(0.5, 0.5),
-                    raised,
-                    RADIUS_ROW - 0.5,
-                    app.layout.sidebar,
-                );
-            } else if hot {
-                frame.rect_clipped(r, p.hover_fill(), RADIUS_ROW, app.layout.sidebar);
-            }
-            let color = if selected || hot {
-                p.text
-            } else {
-                p.text_muted
-            };
-            if selected {
-                let tw = frame.measure_faux(FontKind::Ui, scope_medium, app.fonts.ui_small, label);
-                let x = (center(r).0 - tw / 2.0).round();
-                frame.text_faux(
-                    FontKind::Ui,
-                    scope_medium,
-                    app.fonts.ui_small,
-                    x,
-                    ui_baseline(app, r, app.fonts.ui_small),
-                    label,
-                    color,
-                    r,
-                );
-            } else {
-                let x = (center(r).0
-                    - frame.measure(FontKind::Ui, app.fonts.ui_small, label) / 2.0)
-                    .round();
-                ui_text_small(frame, app, x, r, label, color, r);
-            }
+        let labels = [
+            t!("workspace-search-scope-name"),
+            t!("workspace-search-scope-content"),
+        ];
+        crate::ui::widgets::SegmentLabels {
+            segments: &parts.scope,
+            labels: &labels,
+            active: usize::from(!app.panels.global.file_names),
+            hovered: parts
+                .scope
+                .iter()
+                .position(|r| app.shell_hovered(*r, app.layout.sidebar)),
+            fade: app
+                .motion
+                .fade(crate::app::animation::SegmentGroup::SearchScope),
         }
+        .paint(frame, app.ui_ctx(p.cpui_theme()), track, app.layout.sidebar);
     }
     draw_summary(app, frame, &parts);
     draw_results(app, frame, &parts);
@@ -247,12 +162,18 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         // 没有结果时「清除」「全部折叠」置灰。
         let enabled = tool == PanelTool::Refresh || has_results;
         let hovered = enabled && app.shell_hovered(rect, header);
-        draw_button(frame, p, rect, header, ButtonState::hover(hovered));
-
-        let color = match (enabled, hovered) {
-            (false, _) => p.text_dim,
-            (true, true) => p.text,
-            (true, false) => p.text_muted,
+        let colors = toolbar(p, p.text_muted);
+        let color = if enabled {
+            paint_tool(
+                frame,
+                rect,
+                header,
+                ButtonState::hover(hovered),
+                colors,
+                p.control_radius,
+            )
+        } else {
+            colors.disabled.foreground
         };
         let c = center(rect);
 
@@ -965,28 +886,16 @@ fn draw_file_row(
         let mut badge_right = row.right() - 14.0;
         if !end.covered && !file.matches.is_empty() {
             let count = file.matches.len().to_string();
-            let size = app.fonts.ui_small;
-            let count_w = frame.measure(FontKind::Ui, size, &count);
-            let badge_h = 16.0;
-            let badge_w = (count_w + 10.0).max(20.0);
-            let badge = Rect::new(
-                badge_right - badge_w,
-                top_row.y + (top_row.h - badge_h) / 2.0,
-                badge_w,
-                badge_h,
-            );
-            frame.rect_clipped(badge, p.tint_neutral(TintTier::Soft), badge_h / 2.0, clip);
-            let cx_num = badge.x + (badge.w - count_w) / 2.0;
-            caps_label(
-                frame,
-                app,
-                size,
-                (cx_num, badge),
-                &count,
-                p.text_muted,
-                clip,
-            );
-            badge_right = badge.x - 6.0;
+            let bounds = Rect::new(x, top_row.y, (badge_right - x).max(0.), top_row.h);
+            badge_right = ListRow::new(app.ui_ctx(p.cpui_theme()), bounds, clip)
+                .badge(
+                    frame,
+                    &count,
+                    CountBadge::Pill,
+                    p.tint_neutral(TintTier::Soft),
+                    p.text_muted,
+                )
+                .right();
         } else if end.covered {
             badge_right = end.slot.x - 6.0;
         }

@@ -44,6 +44,35 @@ fn theme_init_and_check_report_json_and_errors() {
         !cli(&init).status.success(),
         "must preserve the original manifest"
     );
+    let v2 = root.join("reader.components");
+    let mut args = [
+        "theme",
+        "init",
+        v2.to_str().unwrap(),
+        "--id",
+        "reader.components",
+        "--name",
+        "Components",
+        "--schema-version",
+        "3",
+    ];
+    assert!(!cli(&args).status.success());
+    assert!(!v2.exists());
+    args[8] = "2";
+    assert!(cli(&args).status.success());
+    let source = std::fs::read_to_string(v2.join("theme.toml")).unwrap();
+    assert!(source.starts_with("schema_version = 2\n"));
+    std::fs::write(
+        v2.join("theme.toml"),
+        format!("{source}\n[shape]\nradius = 0\n"),
+    )
+    .unwrap();
+    assert!(
+        cli(&["theme", "check", v2.to_str().unwrap()])
+            .status
+            .success()
+    );
+
     let check = ["theme", "check", path, "--json"];
     let output = cli(&check);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

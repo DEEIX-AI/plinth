@@ -1,7 +1,7 @@
 //! 排版滑杆与行宽预留的测试。
 
 use super::*;
-use crate::layout::TickSliderParts;
+use crate::layout::SliderParts;
 
 #[test]
 fn appearance_typography_accent_and_font_picker_ux() {
@@ -35,7 +35,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     maybe_shoot(&mut app, "v2_01b_appearance_typography");
     {
         let layout = app.settings_layout();
-        let parts = TickSliderParts::new(layout.row(Setting::ContentWidth).unwrap().control);
+        let parts = SliderParts::with_value(layout.row(Setting::ContentWidth).unwrap().control);
         let y = parts.track.y + parts.track.h / 2.0;
         click(&mut app, (parts.track.x, y));
         assert_eq!(
@@ -58,7 +58,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.65");
     assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.8 em");
     assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
-    let value_rect = TickSliderParts::new(
+    let value_rect = SliderParts::with_value(
         app.settings_layout()
             .row(Setting::MarkdownFontSize)
             .unwrap()
@@ -283,7 +283,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
     assert_eq!(app.body_supports_light(), supports_before);
 
     // 拖动「字重」到最右端应设为 450。
-    let bw_parts = TickSliderParts::new(after.row(Setting::BodyFontWeight).unwrap().control);
+    let bw_parts = SliderParts::with_value(after.row(Setting::BodyFontWeight).unwrap().control);
     let bw_y = bw_parts.track.y + bw_parts.track.h * 0.5;
     app.on_mouse_move(bw_parts.track.right(), bw_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
@@ -293,7 +293,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
 
     // 拖动「正文字号」到约 50% 位置：拖拽中实时递增 config_rev，吸附整数刻度，松手后持久化。
     let rev_before = app.store.config_rev;
-    let font_parts = TickSliderParts::new(after.row(Setting::MarkdownFontSize).unwrap().control);
+    let font_parts = SliderParts::with_value(after.row(Setting::MarkdownFontSize).unwrap().control);
     let mid_x = font_parts.track.x + font_parts.track.w * 0.5;
     let mid_y = font_parts.track.y + font_parts.track.h * 0.5;
     app.on_mouse_move(mid_x, mid_y);
@@ -316,7 +316,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
     assert_eq!(app.pointer.drag, crate::app::Drag::None);
 
     // 拖动「字间距」到最左端（负值区间），验证负向填充与边界吸附。
-    let ls_parts = TickSliderParts::new(after.row(Setting::LetterSpacing).unwrap().control);
+    let ls_parts = SliderParts::with_value(after.row(Setting::LetterSpacing).unwrap().control);
     let ls_y = ls_parts.track.y + ls_parts.track.h * 0.5;
     app.on_mouse_move(ls_parts.track.x, ls_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
@@ -334,7 +334,7 @@ fn typography_tick_sliders_drag_snap_and_render() {
     assert_eq!(app.config.markdown_first_line_indent, None);
 
     // 拖动「内容宽度」到「宽」（第 2 档）和「全宽」（第 3 档）。
-    let cw_parts = TickSliderParts::new(after.row(Setting::ContentWidth).unwrap().control);
+    let cw_parts = SliderParts::with_value(after.row(Setting::ContentWidth).unwrap().control);
     let cw_y = cw_parts.track.y + cw_parts.track.h * 0.5;
     app.on_mouse_move(cw_parts.track.x + cw_parts.track.w * (2.0 / 3.0), cw_y);
     app.on_mouse_down(winit::event::MouseButton::Left);
@@ -384,7 +384,8 @@ fn typography_slider_drag_handles_right_click_standalone_bounds_and_spacing_step
         app.settings.scroll = (row.row.y - body.y - 40.0).max(0.0);
     }
     let layout = app.settings_layout();
-    let font_parts = TickSliderParts::new(layout.row(Setting::MarkdownFontSize).unwrap().control);
+    let font_parts =
+        SliderParts::with_value(layout.row(Setting::MarkdownFontSize).unwrap().control);
     let mid_x = font_parts.track.x + font_parts.track.w * 0.5;
     let mid_y = font_parts.track.y + font_parts.track.h * 0.5;
 

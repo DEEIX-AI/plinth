@@ -4,7 +4,7 @@
 //! 列表卡片、分组分隔线、图标自绘槽与各行命中区域均由 [`crate::ui`] 声明式布局与弹出层定位
 //! 原语构建。
 
-use super::popup_menu::{MARGIN, ROW_INSET, band_ink};
+use super::popup_menu::{MARGIN, ROW_INSET};
 use super::*;
 use crate::app::preview::markdown::suggest::Hit;
 use crate::app::preview::markdown::suggest::{LIST_ROW, SUGGEST_VISIBLE};
@@ -218,12 +218,13 @@ fn build_card(
     let optical = (basis.x_height + basis.cap_height) / 4.0;
 
     let night = p.dark;
+    let highlight = p.popup_ui.menu_highlight(false);
     let list = ui::virtual_list(window, |i| {
         let entry = build_row(i);
         let is_selected = i == selected;
         let is_hovered = !is_selected && hovered == Some(i);
         let (ink, dim) = if is_selected {
-            band_ink(&p)
+            (highlight.foreground, highlight.foreground)
         } else if is_hovered {
             (
                 p.popup_ui.controls.ghost.hover.foreground,
@@ -317,9 +318,7 @@ fn build_card(
         }
         band = band.child(labels);
         if is_selected {
-            band = band
-                .bg(p.popup_ui.controls.primary.normal.background)
-                .rounded(p.popup_ui.row_radius);
+            band = band.bg(highlight.background).rounded(p.popup_ui.row_radius);
         } else if is_hovered {
             band = band
                 .bg(p.popup_ui.controls.ghost.hover.background)
@@ -368,9 +367,10 @@ fn build_card(
         .w(card.w)
         .h(card.h)
         .py(POPUP_PAD)
-        .bg(p.popup_bg)
-        .rounded(p.nested_radius(p.popup_ui.row_radius, ROW_INSET))
-        .card_frame(p.card_frame())
+        .floating(
+            &p.popup_ui,
+            p.nested_radius(p.popup_ui.row_radius, ROW_INSET),
+        )
         .hit(crate::app::hits::SuggestHit::Card)
         .child(list.flex_1())
 }

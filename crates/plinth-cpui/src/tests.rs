@@ -309,3 +309,115 @@ fn segmented_selection_has_one_physical_pixel_on_each_edge() {
         }
     }
 }
+
+#[test]
+fn segment_fade_skips_intermediate_tabs_and_respects_themes() {
+    use crate::widgets::{SegmentFade, SegmentStyle, Theme};
+    let fade = Some(SegmentFade {
+        from: 0,
+        progress: 0.25,
+    });
+    let levels = [0, 1, 2, 3].map(|i| SegmentFade::opacity(fade, 3, i));
+    assert_eq!(levels, [0.75, 0., 0., 0.25]);
+    assert_eq!(SegmentFade::opacity(None, 3, 3), 1.);
+    for theme in [Theme::default_light(), Theme::default_dark()] {
+        let style = SegmentStyle::new(&theme, theme.surface);
+        assert_eq!(style.ink(0., true), style.ink(1., false));
+        assert_ne!(style.ink(0., false), style.ink(1., false));
+    }
+}
+
+#[test]
+fn list_row_reserves_counts_and_reports_truncation_in_narrow_panels() {
+    use crate::{
+        Theme, UiCtx,
+        widgets::{CountBadge, ListRow},
+    };
+    let theme = Theme::default_light();
+    let mut renderer = Renderer::offscreen(240., 96., 1., theme.surface, None, None).unwrap();
+    let basis = crate::TextBasis {
+        ui_size: 13.,
+        x_height: 7.,
+        cap_height: 10.,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13., 11.);
+    renderer.draw(|frame| {
+        let clip = frame.bounds();
+        let rect = Rect::new(8., 0., 100., 24.);
+        let row = ListRow::new(ctx, rect, clip);
+        let count = "128";
+        let width = frame.measure(FontKind::Ui, ctx.font_small, count);
+        let title = "A very long heading with a count";
+        let end = row.heading(
+            frame,
+            title,
+            ctx.font_size,
+            theme.text,
+            Some((count, theme.text_muted)),
+        );
+        assert!(end > rect.x && end <= rect.right() - width);
+        let body = Rect::new(8., 24., 100., 24.);
+        let remaining = ListRow::new(ctx, body, clip).badge(
+            frame,
+            count,
+            CountBadge::Compact,
+            theme.surface,
+            theme.text,
+        );
+        assert!(remaining.right() > body.x && remaining.right() < body.right() - width);
+        assert!(remaining.label(frame, title, theme.text, true));
+        let wide = Rect::new(8., 48., 160., 24.);
+        assert!(!ListRow::new(ctx, wide, clip).label(frame, "Notes", theme.text, false));
+        let tiny = Rect::new(8., 72., 10., 24.);
+        let remaining = ListRow::new(ctx, tiny, clip).badge(
+            frame,
+            count,
+            CountBadge::Pill,
+            theme.surface,
+            theme.text,
+        );
+        assert_eq!(remaining.right(), tiny.right());
+    });
+}
+
+#[test]
+fn slider_readout_stays_outside_drag_region_at_narrow_widths() {
+    use crate::widgets::SliderParts;
+    for width in [12., 72., 180., 320.] {
+        let rect = Rect::new(10., 0., width, 28.);
+        let parts = SliderParts::with_value(rect);
+        assert!(parts.track.right() <= parts.bar.right() && parts.bar.right() <= parts.value.x);
+        assert_eq!(parts.knob_x(-1.), parts.track.x);
+        assert_eq!(parts.knob_x(2.), parts.track.right());
+    }
+}
+
+#[test]
+fn segmented_widths_follow_label_weights_and_disabled_segments_have_no_hits() {
+    use crate::{
+        Disableable, FrameInput, Theme, UiCtx, Widget, render_with_input, widgets::Segmented,
+    };
+    let theme = Theme::default_light();
+    let mut renderer = Renderer::offscreen(200., 32., 1., theme.surface, None, None).unwrap();
+    let basis = crate::TextBasis {
+        ui_size: 13.,
+        x_height: 7.,
+        cap_height: 10.,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13., 11.);
+    for disabled in [false, true] {
+        renderer.invalidate();
+        renderer.draw(|frame| {
+            let node = Segmented::empty(1)
+                .item("All", 0)
+                .weighted_item("Current note", 1, 3.)
+                .disabled(disabled)
+                .build(ctx)
+                .w_full();
+            let hits = render_with_input(frame, basis, frame.bounds(), node, FrameInput::default());
+            assert_eq!(hits.at(20., 14.), (!disabled).then_some(&0));
+            assert_eq!(hits.at(80., 14.), (!disabled).then_some(&1));
+            assert_eq!(hits.is_empty(), disabled);
+        });
+    }
+}

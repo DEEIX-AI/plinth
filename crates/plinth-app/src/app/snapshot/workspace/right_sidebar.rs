@@ -393,6 +393,32 @@ fn right_sidebar_button_aligns_across_tab_modes() {
         assert!(count >= 4);
     }
     shoot(&mut app, "sidebar-tabs");
+
+    // 两侧工具图标的空白处应透出侧栏，只有选中项有浅色填充。取图标上方，避开字形。
+    let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+    let check_flat = |selected: Rect, idle: Rect| {
+        let sample = |r: Rect, offset: f32| {
+            image.pixels[(r.y + offset) as usize * image.width as usize + rect_center(r).0 as usize]
+        };
+        assert_eq!(sample(idle, 2.), sample(idle, -4.), "unexpected tab track");
+        assert_ne!(sample(selected, 2.), sample(idle, 2.));
+        assert_eq!(
+            sample(selected, 0.),
+            sample(selected, 2.),
+            "raised tab edge"
+        );
+    };
+    let [(tree, _), (list, _), _] = app.panels.sidebar.navigation.mode_tabs;
+    check_flat(tree, list);
+    let tool_rect = |tool| {
+        app.hits
+            .panel
+            .rows
+            .rect_of(&crate::app::hits::PanelHit::Tool(tool))
+            .unwrap()
+    };
+    let tools = app.sidebar_tools();
+    check_flat(tool_rect(tools[0]), tool_rect(tools[1]));
     app.panels.right_sidebar.visible = false;
 
     // Single-document mode (closed, left sidebar open): inside card, same baseline as `⋯`.

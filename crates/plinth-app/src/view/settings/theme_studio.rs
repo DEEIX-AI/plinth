@@ -118,7 +118,7 @@ fn draw_top_controls(
                 labels: &labels,
                 active: usize::from(dark),
                 occluder,
-                slot_override: None,
+                group: crate::app::animation::SegmentGroup::Polarity,
             },
             clip,
         );
@@ -166,7 +166,7 @@ fn draw_top_controls(
                 labels: &labels,
                 active: active_tab.index(),
                 occluder,
-                slot_override: None,
+                group: crate::app::animation::SegmentGroup::Studio,
             },
             clip,
         );
@@ -968,26 +968,13 @@ fn draw_inline_text_box(
     let p = &app.palette;
     let editing_this = editing.as_ref().map(|(f, _)| *f) == Some(field);
     let hovered = widgets::hovered_rect(app, field_rect, clip, occluder);
-    let radius = RADIUS_ROW + 1.0;
-    if editing_this {
-        frame.rect_clipped(
-            field_rect.inset(-1.5, -1.5),
-            p.accent.alpha(0.85),
-            radius + 1.5,
-            clip,
-        );
-        frame.rect_clipped(field_rect, widgets::card_bg(p), radius, clip);
-    } else {
-        frame.rect_clipped(field_rect, widgets::pill_bg(p, hovered), radius, clip);
-        let outline = icons::rounded_outline(
-            field_rect.x,
-            field_rect.y,
-            field_rect.w,
-            field_rect.h,
-            radius,
-        );
-        frame.stroke(&outline, 1.0, widgets::card_border(p), clip);
+    crate::ui::widgets::FieldChrome {
+        editing: editing_this,
+        hovered,
+        border: p.control_border_explicit,
+        ..Default::default()
     }
+    .paint(frame, p.cpui_theme(), field_rect, clip);
 
     let text_area = field_rect.inset(8.0, 0.0);
     if editing_this {

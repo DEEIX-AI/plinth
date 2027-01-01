@@ -8,11 +8,11 @@ mod panel;
 pub(crate) mod tools;
 
 pub(crate) use host::RightPanel;
-pub(crate) use panel::PluginPanelState;
 
 pub struct RightSidebar {
     // 窗口独立选择内容，扩展刷新只更新插件自己的列表。
     active: Option<RightPanel>,
+    pub(crate) tab_fade: Option<(tools::Tool, Clock)>,
     pub(crate) tools: tools::Tools,
     pub(crate) add_anchor: Option<Rect>,
     previous_focus: Option<Focus>,
@@ -35,6 +35,7 @@ impl Default for RightSidebar {
     fn default() -> Self {
         Self {
             active: None,
+            tab_fade: None,
             tools: Default::default(),
             add_anchor: None,
             previous_focus: None,

@@ -37,15 +37,12 @@ pub(super) fn draw(
         }
 
         if items.is_empty() {
-            let x = sync.card.x + SETTINGS_INSET;
-            let room = (sync.card.w - SETTINGS_INSET * 2.0).max(0.0);
-            let msg = truncate_end(
+            crate::ui::widgets::Feedback::Empty(t!("settings-sync-folders-empty")).paint(
                 frame,
-                t!("settings-sync-folders-empty"),
-                app.fonts.ui_small,
-                room,
+                app.ui_ctx(p.cpui_theme()),
+                sync.card.inset(SETTINGS_INSET, 0.),
+                clip,
             );
-            ui_text_small(frame, app, x, sync.card, &msg, widgets::desc_color(p), clip);
             return;
         }
 

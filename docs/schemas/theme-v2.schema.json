@@ -1,0 +1,475 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Plinth theme.toml v2",
+  "description": "V2 component declarations. Keep the V1 schema beside this file for shared palette and document rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": 2 },
+    "id": { "$ref": "theme-v1.schema.json#/properties/id" },
+    "name": { "$ref": "theme-v1.schema.json#/properties/name" },
+    "version": { "$ref": "theme-v1.schema.json#/properties/version" },
+    "file_icon_theme": { "$ref": "theme-v1.schema.json#/properties/file_icon_theme" },
+    "author": { "$ref": "theme-v1.schema.json#/properties/author" },
+    "description": { "$ref": "theme-v1.schema.json#/properties/description" },
+    "color_scheme": { "$ref": "theme-v1.schema.json#/properties/color_scheme" },
+    "style_preset": { "$ref": "theme-v1.schema.json#/properties/style_preset" },
+    "palette": { "$ref": "theme-v1.schema.json#/properties/palette" },
+    "chrome": { "$ref": "theme-v1.schema.json#/properties/chrome" },
+    "syntax": { "$ref": "theme-v1.schema.json#/properties/syntax" },
+    "ansi": { "$ref": "theme-v1.schema.json#/properties/ansi" },
+    "light": { "$ref": "theme-v1.schema.json#/properties/light" },
+    "dark": { "$ref": "theme-v1.schema.json#/properties/dark" },
+    "elements": { "$ref": "theme-v1.schema.json#/properties/elements" },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ui_latin_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/ui_latin_font" },
+        "ui_cjk_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/ui_cjk_font" },
+        "ui_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/ui_font" },
+        "body_latin_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/body_latin_font" },
+        "body_cjk_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/body_cjk_font" },
+        "body_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/body_font" },
+        "heading_latin_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/heading_latin_font" },
+        "heading_cjk_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/heading_cjk_font" },
+        "heading_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/heading_font" },
+        "mono_latin_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/mono_latin_font" },
+        "mono_cjk_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/mono_cjk_font" },
+        "mono_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/mono_font" },
+        "emphasis_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/emphasis_font" },
+        "font_size": { "$ref": "theme-v1.schema.json#/properties/typography/properties/font_size" },
+        "line_height": { "$ref": "theme-v1.schema.json#/properties/typography/properties/line_height" },
+        "letter_spacing": { "$ref": "theme-v1.schema.json#/properties/typography/properties/letter_spacing" },
+        "paragraph_gap": { "$ref": "theme-v1.schema.json#/properties/typography/properties/paragraph_gap" },
+        "content_width": { "$ref": "theme-v1.schema.json#/properties/typography/properties/content_width" },
+        "math_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/math_font" },
+        "math_latin_font": { "$ref": "theme-v1.schema.json#/properties/typography/properties/math_latin_font" },
+        "ui": { "$ref": "#/$defs/ui" }
+      }
+    },
+    "fonts": { "$ref": "theme-v1.schema.json#/properties/fonts" },
+    "colorways": { "$ref": "theme-v1.schema.json#/properties/colorways" },
+    "rhythms": { "$ref": "theme-v1.schema.json#/properties/rhythms" },
+    "layout": { "$ref": "theme-v1.schema.json#/properties/layout" },
+    "default_colorway_name": { "$ref": "theme-v1.schema.json#/properties/default_colorway_name" },
+    "default_colorway_name_zh": { "$ref": "theme-v1.schema.json#/properties/default_colorway_name_zh" },
+    "option_groups": {
+      "$ref": "theme-v1.schema.json#/properties/option_groups",
+      "items": {
+        "$ref": "#/$defs/shared",
+        "properties": {
+          "choices": {
+            "items": { "$ref": "#/$defs/shared" }
+          }
+        }
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      }
+    },
+    "border": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": { "$ref": "theme-v1.schema.json#/$defs/border_style" },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
+        }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            }
+          }
+        },
+        "sidebar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            }
+          }
+        },
+        "control": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16
+            }
+          }
+        },
+        "popup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24
+            }
+          }
+        },
+        "tab": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16
+            }
+          }
+        },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          }
+        },
+        "scrollbar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "inline_code": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "code_block": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "table": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "checkbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "mark": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "file_tree": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "selected": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "radius": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                }
+              }
+            }
+          }
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sidebar": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bg": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "text": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "icon": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "hover_bg": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "hover_text": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "selected_bg": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "selected_text": { "$ref": "theme-v1.schema.json#/$defs/color" },
+                "radius": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "version",
+    "color_scheme"
+  ],
+  "if": {
+    "properties": {
+      "color_scheme": { "const": "auto" }
+    }
+  },
+  "then": {
+    "required": [
+      "light",
+      "dark"
+    ],
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "palette"
+          ]
+        },
+        {
+          "required": [
+            "chrome"
+          ]
+        },
+        {
+          "required": [
+            "syntax"
+          ]
+        },
+        {
+          "required": [
+            "ansi"
+          ]
+        }
+      ]
+    },
+    "properties": {
+      "colorways": {
+        "items": {
+          "required": [
+            "light",
+            "dark"
+          ]
+        }
+      }
+    }
+  },
+  "else": {
+    "required": [
+      "palette"
+    ],
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "light"
+          ]
+        },
+        {
+          "required": [
+            "dark"
+          ]
+        }
+      ]
+    },
+    "if": {
+      "properties": {
+        "color_scheme": { "const": "light" }
+      }
+    },
+    "then": {
+      "properties": {
+        "colorways": {
+          "items": {
+            "required": [
+              "light"
+            ],
+            "not": {
+              "required": [
+                "dark"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "else": {
+      "properties": {
+        "colorways": {
+          "items": {
+            "required": [
+              "dark"
+            ],
+            "not": {
+              "required": [
+                "light"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 16
+        }
+      }
+    },
+    "shared": {
+      "properties": {
+        "layout": {
+          "properties": {
+            "card_border_width": false,
+            "sidebar_border_width": false,
+            "surface_border_style": false,
+            "surface_radius": false,
+            "sidebar_radius": false,
+            "control_radius": false,
+            "popup_radius": false,
+            "tab_radius": false,
+            "selection_radius": false,
+            "tree_radius": false,
+            "scrollbar_radius": false
+          }
+        },
+        "elements": {
+          "properties": {
+            "inline_code": {
+              "properties": {
+                "radius": false
+              }
+            },
+            "code_block": {
+              "properties": {
+                "radius": false
+              }
+            },
+            "table": {
+              "properties": {
+                "radius": false
+              }
+            },
+            "checkbox": {
+              "properties": {
+                "radius": false
+              }
+            },
+            "mark": {
+              "properties": {
+                "radius": false
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "dependentRequired": {
+    "default_colorway_name": [
+      "colorways"
+    ],
+    "default_colorway_name_zh": [
+      "default_colorway_name"
+    ]
+  },
+  "dependentSchemas": {
+    "default_colorway_name": {
+      "properties": {
+        "colorways": {
+          "minItems": 1
+        }
+      }
+    }
+  },
+  "allOf": [
+    { "$ref": "#/$defs/shared" }
+  ]
+}

@@ -26,7 +26,7 @@ pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)
             Ok((output, ExitCode::Ok))
         }
         [] | ["--help" | "-h"] => Ok((
-            "cargo xtask theme check DIR [--json]\ncargo xtask theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--json]\ncargo xtask theme list [--json]\n".to_owned(), ExitCode::Ok,
+            "cargo xtask theme check DIR [--json]\ncargo xtask theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--schema-version 1|2] [--json]\ncargo xtask theme list [--json]\n".to_owned(), ExitCode::Ok,
         )),
         _ => Err(CliError::usage("expected theme check DIR, theme init DIR or theme list")),
     }
@@ -157,6 +157,7 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
     let mut id = None;
     let mut name = None;
     let mut scheme = None;
+    let mut schema_version = None;
     let mut options = options.iter();
     while let Some(&flag) = options.next() {
         let value = options
@@ -166,6 +167,7 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
             "--id" => &mut id,
             "--name" => &mut name,
             "--scheme" => &mut scheme,
+            "--schema-version" => &mut schema_version,
             _ => return Err(CliError::usage(format!("unknown option {flag}"))),
         };
         if target.replace(*value).is_some() {
@@ -181,6 +183,11 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
     if dir.file_name().and_then(|n| n.to_str()) != Some(id) {
         return Err(CliError::usage("the directory name must match --id"));
     }
+    let schema_version = match schema_version.unwrap_or("1") {
+        "1" => 1,
+        "2" => 2,
+        _ => return Err(CliError::usage("--schema-version must be 1 or 2")),
+    };
     let scheme = match scheme.unwrap_or("light") {
         "light" => Scheme::Light,
         "dark" => Scheme::Dark,
@@ -193,7 +200,7 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
         Scheme::Auto => "auto",
     };
     let mut source = format!(
-        "schema_version = 1\nid = \"{id}\"\nname = {}\nversion = \"1.0.0\"\ndescription = \"A Plinth theme\"\ncolor_scheme = \"{mode}\"\n",
+        "schema_version = {schema_version}\nid = \"{id}\"\nname = {}\nversion = \"1.0.0\"\ndescription = \"A Plinth theme\"\ncolor_scheme = \"{mode}\"\n",
         json!(name)
     );
     let light = "frame = \"#eeede8\"\ncard = \"#faf9f6\"\ntext = \"#252725\"\ntext_muted = \"#595d57\"\naccent = \"#27624b\"\n";

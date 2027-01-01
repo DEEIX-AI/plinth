@@ -66,7 +66,7 @@ pub(super) const DETAILS_FADE: Duration = MOTION_SNAPPY;
 ///
 /// 取自调参：取 1.2 秒时，滚动结束后仍能看清被标出的目标，底色也不会长时间停留。
 pub(super) const TOC_FLASH: Duration = Duration::from_millis(1200);
-/// 切换侧栏视图时，视图切换中选中段滑到新位置的时长，取 [`TAB_SLIDE`]。
+/// 侧栏视图切换时，选中段原位淡入淡出的时长。
 pub(super) const VIEW_SLIDE: Duration = TAB_SLIDE;
 /// 设置中开关切换时圆钮滑动、底色渐变的时长，取 [`TAB_SLIDE`]。
 ///
@@ -450,6 +450,7 @@ impl App {
         if self.motion.caret_glide.is_some() && !self.motion_on(plinth_config::Motion::CaretGlide) {
             self.motion.caret_glide = None;
         }
+        settle(&mut self.panels.right_sidebar.tab_fade, |s| s.1);
         settle(&mut self.panels.sidebar.view_slide, |s| s.1);
         settle(&mut self.panels.sidebar.file_mode_slide, |s| s.1);
         let settings_closing = matches!(self.settings.motion, Some((false, _)));
@@ -464,7 +465,7 @@ impl App {
                 renderer.clear_preview_fonts();
             }
         }
-        settle(&mut self.settings.segment_slide, |s| s.2);
+        settle(&mut self.motion.segment_fade, |s| s.2);
         settle(&mut self.settings.preview_hover.fade, |c| *c);
         if let Some(preview) = &mut self.settings.preview
             && let Some((entering, clock)) = preview.transition
@@ -600,6 +601,7 @@ impl App {
             || (self.notice.action.as_ref()).is_some_and(|action| action.in_progress())
             || self.diff.pulse.is_some()
             || self.motion.jump_pulse.is_some()
+            || self.panels.right_sidebar.tab_fade.is_some()
             || self.panels.sidebar.view_slide.is_some()
             || self.panels.sidebar.file_mode_slide.is_some()
             || self.settings.motion.is_some()
@@ -613,7 +615,7 @@ impl App {
             || self.motion.bar_card.motion.is_some()
             || self.motion.dialog_card.motion.is_some()
             || self.motion.alert_card.motion.is_some()
-            || self.settings.segment_slide.is_some()
+            || self.motion.segment_fade.is_some()
             || self.settings.switch_slide.is_some()
             || self.settings.about_mascot_hop.is_some()
             || self.settings.key_slide.is_some()
@@ -778,8 +780,48 @@ fn system_reduces_motion() -> bool {
     }
 }
 
+/// 窗口只记录最近一次分段选择。文档内的控件按文档区分，换文件不继承动画。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SegmentGroup {
+    Control(Setting),
+    Studio,
+    Polarity,
+    Catalog,
+    Details,
+    SearchScope,
+    LinksFilter,
+    Base(plinth_editor::DocumentId),
+    Preview(plinth_editor::DocumentId),
+}
+
+impl App {
+    pub(in crate::app) fn fade_segment(&mut self, group: SegmentGroup, from: usize, to: usize) {
+        if from == to {
+            return;
+        }
+        let clock = match group {
+            SegmentGroup::SearchScope | SegmentGroup::LinksFilter => {
+                self.motion_clock(plinth_config::Motion::Sidebar, MOTION_BASE)
+            }
+            _ => self.motion_clock(plinth_config::Motion::Highlight, MOTION_BASE),
+        };
+        self.motion.segment_fade = clock.map(|clock| (group, from, clock));
+    }
+}
+
+impl Motions {
+    pub(crate) fn fade(&self, group: SegmentGroup) -> Option<crate::ui::widgets::SegmentFade> {
+        let (source, from, clock) = self.segment_fade?;
+        (source == group).then(|| crate::ui::widgets::SegmentFade {
+            from,
+            progress: clock.progress(),
+        })
+    }
+}
+
 /// 界面各处出现、消失与折叠的过渡动画。
 pub(crate) struct Motions {
+    pub(in crate::app) segment_fade: Option<(SegmentGroup, usize, Clock)>,
     pub(crate) setup_intro: Option<Clock>,
     /// 工具栏按钮收入「⋯」或从「⋯」中移出的动画。
     pub(crate) tool_fold: ToolFold,

@@ -237,7 +237,7 @@ impl App {
         let Some(spec) = setting.slider_spec_for(self.body_supports_light()) else {
             return;
         };
-        let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
+        let fraction = crate::layout::SliderParts::fraction_at(track, x);
         let snapped = spec.snap(fraction);
         let prev_dirty = matches!(
             self.pointer.drag,
@@ -271,9 +271,13 @@ impl App {
                 .iter()
                 .position(|(c, _)| *c == self.theme.choice)
                 .unwrap_or(0);
-            self.settings.segment_slide = self
-                .clock(crate::app::animation::VIEW_SLIDE)
-                .map(|clock| (Setting::Theme, prev, clock));
+            if let Some(to) = THEME_CHOICES.iter().position(|(c, _)| *c == choice) {
+                self.fade_segment(
+                    crate::app::animation::SegmentGroup::Control(Setting::Theme),
+                    prev,
+                    to,
+                );
+            }
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);

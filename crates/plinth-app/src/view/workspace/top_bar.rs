@@ -1137,10 +1137,11 @@ fn draw_preview_button(app: &App, frame: &mut Frame<'_>) {
     let segments = crate::layout::preview_segments(group);
     let under = p.editor_bg;
     let modes = [Source, Split, Preview];
-    let active_slot = modes
-        .into_iter()
-        .zip(segments)
-        .find_map(|(m, rect)| (m == current).then_some(rect));
+    let style = crate::ui::widgets::SegmentStyle::new(p.cpui_theme(), under);
+    let fade = app.editor.active().and_then(|doc| {
+        app.motion
+            .fade(crate::app::animation::SegmentGroup::Preview(doc.id))
+    });
     let input = if present {
         app.shell_ui_input_in(app.layout.top_bar)
     } else {
@@ -1149,9 +1150,12 @@ fn draw_preview_button(app: &App, frame: &mut Frame<'_>) {
     // 分段底槽、选中凸起段与图标一同淡入淡出，风格与侧栏视图切换控件一致。
     frame.with_opacity(opacity, |frame| {
         let bar_clip = app.layout.top_bar;
-        crate::view::controls::segment_track(frame, p, group, under, active_slot, bar_clip);
+        style.paint_track(frame, group, bar_clip);
         for (mode, button) in modes.into_iter().zip(segments) {
             let on = current == mode;
+            let strength =
+                crate::ui::widgets::SegmentFade::opacity(fade, current as usize, mode as usize);
+            style.paint_slot(frame, button, strength, bar_clip.intersect(group));
             let k = 0.93 * (0.6 + 0.4 * share);
             draw_cpui_icon_button(
                 frame,
@@ -1161,9 +1165,12 @@ fn draw_preview_button(app: &App, frame: &mut Frame<'_>) {
                 input,
                 IconButtonStyle {
                     pressed_bg: None,
-                    hover: (present && !on).then_some(p.controls().ghost.hover),
+                    hover: (present && !on).then_some(plinth_theme::ColorPair {
+                        background: p.text.alpha(0.),
+                        foreground: p.text,
+                    }),
                     radius: p.control_radius,
-                    idle_color: p.text_muted,
+                    idle_color: style.ink(strength, false),
                 },
                 move |frame, r, color, c| {
                     icons::with_emphasized(on, || match mode {

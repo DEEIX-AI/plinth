@@ -6,7 +6,7 @@ use plinth_i18n::t;
 use plinth_render::Rect;
 use plinth_theme::{
     HeadingAlign, HeadingRule, LinkUnderline, ListBullet, QuoteStyle, StylePresetId, TableStyle,
-    ThemeDimension, ThemeDraft, format_color,
+    ThemeDimension, ThemeDraft, cascade::MAX_CONTENT_RADIUS, format_color,
 };
 
 use super::meta::{SEMANTIC_VARS, curated_swatches, hsv_to_rgba, rgba_to_hsv};
@@ -135,8 +135,17 @@ impl App {
         let Some(draft) = self.settings.theme_studio().map(|s| s.draft.clone()) else {
             return;
         };
-        let toml = draft.to_toml();
-        match draft.resolve() {
+        let toml = match draft.try_to_toml() {
+            Ok(source) => source,
+            Err(error) => {
+                if let Some(studio) = self.settings.theme_studio_mut() {
+                    studio.source_error = Some(error.to_string());
+                }
+                self.request_redraw();
+                return;
+            }
+        };
+        match ThemeDraft::resolve_source(&toml) {
             Ok((theme, diagnostics)) => {
                 let arc = Arc::new(theme);
                 if let Some(studio) = self.settings.theme_studio_mut() {
@@ -192,6 +201,13 @@ impl App {
     pub(crate) fn theme_studio_set_tab(&mut self, tab: ThemeStudioTab) {
         if tab != ThemeStudioTab::Source && !self.theme_studio_commit_pending_source() {
             return;
+        }
+        if let Some(studio) = self.settings.theme_studio() {
+            self.fade_segment(
+                crate::app::animation::SegmentGroup::Studio,
+                studio.tab.index(),
+                tab.index(),
+            );
         }
         self.theme_studio_cancel_field();
         if let Some(studio) = self.settings.theme_studio_mut() {
@@ -468,6 +484,11 @@ impl App {
             false
         };
         if changed {
+            self.fade_segment(
+                crate::app::animation::SegmentGroup::Polarity,
+                usize::from(!dark),
+                usize::from(dark),
+            );
             // A source-only preview switches variants without reformatting hand-written TOML.
             let refresh = !self.settings.theme_studio().is_some_and(|s| s.source_copy);
             self.theme_studio_sync_preview(refresh);
@@ -699,7 +720,7 @@ impl App {
                 }
                 ThemeStudioMetric::InlineCodeRadius => {
                     let cur = d.inline_code.radius.unwrap_or(4.0);
-                    d.inline_code.radius = Some((cur + dir * 1.0).clamp(0.0, 16.0));
+                    d.inline_code.radius = Some((cur + dir).clamp(0.0, MAX_CONTENT_RADIUS));
                 }
                 ThemeStudioMetric::CodeScale => {
                     let cur = d.code_block.scale.unwrap_or(0.85);
@@ -713,7 +734,7 @@ impl App {
                 }
                 ThemeStudioMetric::CodeRadius => {
                     let cur = d.code_block.radius.unwrap_or(6.0);
-                    d.code_block.radius = Some((cur + dir * 1.0).clamp(0.0, 24.0));
+                    d.code_block.radius = Some((cur + dir).clamp(0.0, MAX_CONTENT_RADIUS));
                 }
                 ThemeStudioMetric::TableScale => {
                     let cur = d.table.scale.unwrap_or(0.88);
@@ -722,7 +743,7 @@ impl App {
                 }
                 ThemeStudioMetric::TableRadius => {
                     let cur = d.table.radius.unwrap_or(6.0);
-                    d.table.radius = Some((cur + dir * 1.0).clamp(0.0, 24.0));
+                    d.table.radius = Some((cur + dir).clamp(0.0, MAX_CONTENT_RADIUS));
                 }
                 ThemeStudioMetric::ListIndent => {
                     let cur = d.list.indent.unwrap_or(2.0);
@@ -941,7 +962,8 @@ impl App {
                     crate::theme::install::from_toml(id, studio.source_editor.text(), &root)
                         .map_err(|e| e.message())
                 } else {
-                    crate::theme::install::upsert_toml(id, &draft.to_toml(), &root)
+                    let source = draft.try_to_toml().map_err(|e| e.to_string())?;
+                    crate::theme::install::upsert_toml(id, &source, &root)
                 }
             });
         match result {
@@ -983,13 +1005,13 @@ impl App {
             return;
         };
         let id = &draft.id;
-        let toml = draft.to_toml();
         let result = self
             .theme
             .registry
             .ensure_directory()
             .map_err(|e| e.to_string())
             .and_then(|root| {
+                let toml = draft.try_to_toml().map_err(|e| e.to_string())?;
                 crate::theme::install::upsert_toml(id, &toml, &root)
                     .map(|saved_id| root.join(saved_id).join("theme.toml"))
             });

@@ -34,7 +34,12 @@ fn five_colors_do_not_opt_into_geometry() {
     assert!(ThemeDraft::from_toml(&v1, false).is_ok());
     // 源码导入不能把继承关系隐式展开成 V1。
     let classic = format!("{PAPER}\n[shape]\nradius = 0");
-    assert!(ThemeDraft::from_toml(&classic, false).is_err());
+    let draft = ThemeDraft::from_toml(&classic, false).unwrap();
+    assert_eq!(draft.resolve().unwrap().0.layout.control_radius, Some(0));
+    assert_eq!(
+        draft.to_toml().parse::<toml::Table>().unwrap()["shape"]["radius"].as_integer(),
+        Some(0)
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -369,4 +374,144 @@ fn reject_mixed_border_fields_and_invalid_ui_sizes() {
             .and_then(resolve_theme)
             .is_err()
     );
+}
+
+#[test]
+fn studio_preserves_declarations_and_only_overrides_the_edited_leaf() {
+    let source = format!(
+        r#"{PAPER}
+[shape]
+radius = 6
+[border]
+style = "solid"
+width = 1.5
+[typography.ui]
+size = 15
+[components.file_tree]
+radius = 2
+[components.file_tree.selected]
+radius = 0
+[components.settings.sidebar]
+bg = "$card"
+text = "$text"
+[components.inline_code]
+radius = 2.25
+"#
+    );
+    let mut draft = ThemeDraft::from_toml(&source, false).unwrap();
+    let original = source.parse::<toml::Table>().unwrap();
+    assert_eq!(draft.to_toml().parse::<toml::Table>().unwrap(), original);
+    assert_eq!(draft.inline_code.radius, Some(2.25));
+    assert_eq!(draft.table.radius, Some(6.));
+    draft.name = "Daylight".into();
+    draft.table.radius = Some(0.);
+    draft.layout.sidebar_border_width = Some(0.);
+    let saved = draft.to_toml();
+    let edited = saved.parse::<toml::Table>().unwrap();
+    assert!(!edited.contains_key("layout"));
+    assert!(!edited.contains_key("elements"));
+    assert_eq!(
+        edited["components"]["file_tree"],
+        original["components"]["file_tree"]
+    );
+    assert_eq!(
+        edited["components"]["settings"],
+        original["components"]["settings"]
+    );
+    let mut reopened = ThemeDraft::from_toml(&saved, false).unwrap();
+    assert_eq!(reopened.to_toml(), saved);
+    assert_eq!(reopened.table.radius, Some(0.));
+    assert_eq!(reopened.layout.sidebar_border_width, Some(0.));
+    reopened.table.radius = None;
+    reopened.inline_code.radius = Some(3.25);
+    let (theme, _) = reopened.resolve().unwrap();
+    let v = theme.variant(false).unwrap();
+    assert_eq!(v.style.table_radius, 6.);
+    assert_eq!(v.style.inline_code_radius, 3.25);
+    assert_eq!(theme.layout.tree_radius, Some(0));
+    assert_eq!(theme.layout.card_border_width, Some(1.5));
+    assert_eq!(theme.meta.name, "Daylight");
+}
+
+#[test]
+fn studio_replaces_and_clears_combined_font_lists_without_touching_other_slots() {
+    let source = format!(
+        "{PAPER}\n[typography]\nbody_latin_font = 'Old'\nbody_font = 'Fallback'\nui_latin_font = 'Menu'"
+    );
+    let mut draft = ThemeDraft::from_toml(&source, false).unwrap();
+    assert_eq!(draft.body_font, ["Old", "Fallback"]);
+    assert_eq!(
+        draft.to_toml().parse::<toml::Table>().unwrap(),
+        source.parse::<toml::Table>().unwrap()
+    );
+    for fonts in [vec!["New".to_owned()], vec![]] {
+        draft.body_font.clone_from(&fonts);
+        let saved = draft.try_to_toml().unwrap();
+        let typography = &saved.parse::<toml::Table>().unwrap()["typography"];
+        assert_eq!(typography["ui_latin_font"].as_str(), Some("Menu"));
+        assert!(
+            !typography
+                .as_table()
+                .unwrap()
+                .contains_key("body_latin_font")
+        );
+        assert_eq!(
+            ThemeDraft::from_toml(&saved, false).unwrap().body_font,
+            fonts
+        );
+    }
+}
+
+#[test]
+fn studio_switches_variants_without_flattening_a_component_reference() {
+    let (meta, palette) = PAPER.split_once("[palette]").unwrap();
+    let source = format!(
+        "{}\n[light.palette]{palette}\n[dark.palette]{palette}\n[components.settings.sidebar]\nbg = '$card'\n",
+        meta.replace("light", "auto")
+    );
+    let mut draft = ThemeDraft::from_toml(&source, false).unwrap();
+    draft.select_variant(true);
+    draft.accent = "#ffaaaa".into();
+    let saved = draft.to_toml();
+    let parsed = saved.parse::<toml::Table>().unwrap();
+    assert_eq!(
+        parsed["light"]["palette"]["accent"].as_str(),
+        Some("#23614F")
+    );
+    assert_eq!(
+        parsed["dark"]["palette"]["accent"].as_str(),
+        Some("#ffaaaa")
+    );
+    assert_eq!(
+        parsed["components"]["settings"]["sidebar"]["bg"].as_str(),
+        Some("$card")
+    );
+    assert!(ThemeDraft::from_toml(&saved, true).unwrap().is_adaptive());
+}
+
+#[test]
+fn v2_schema_excludes_migrated_paths_and_lists_their_replacements() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../docs/schemas/theme-v2.schema.json"
+    ))
+    .unwrap();
+    let shared = &schema["$defs"]["shared"]["properties"];
+    for &(field, path) in super::LAYOUT_PATHS {
+        assert_eq!(shared["layout"]["properties"][field], false);
+        let mut rule = &schema;
+        for part in path.split('.') {
+            rule = &rule["properties"][part];
+        }
+        assert!(rule.is_object(), "{path}");
+    }
+    for &name in super::components::ELEMENT_RADII {
+        assert_eq!(
+            shared["elements"]["properties"][name]["properties"]["radius"],
+            false
+        );
+        assert_eq!(
+            schema["properties"]["components"]["properties"][name]["properties"]["radius"]["type"],
+            "number"
+        );
+    }
 }

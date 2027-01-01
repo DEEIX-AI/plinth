@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use toml::Table;
 
+mod components;
 mod serialize;
 
 use crate::manifest::{Manifest, RawPalette, Variant};
@@ -240,6 +241,8 @@ pub struct ThemeDraft {
     pub backdrop_image: Option<crate::BackdropImage>,
     // 最多一层。只交换两套色值，排版、布局和元数据始终取当前草稿。
     alternate: Option<Box<Self>>,
+    // 不把解析后的全局默认值写成每个组件自己的覆盖。
+    components: Option<std::sync::Arc<components::ComponentSource>>,
 
     /// 窗口外框底色。
     pub frame: String,
@@ -554,6 +557,7 @@ impl ThemeDraft {
             backdrop: variant.backdrop,
             backdrop_image: variant.backdrop_image.clone(),
             alternate: None,
+            components: None,
             frame: format_color(p.frame_bg),
             card: overrides.map_or_else(|| format_color(p.editor_bg), |source| source.card.clone()),
             text: format_color(p.text),
@@ -725,11 +729,6 @@ impl ThemeDraft {
         let manifest = parse_manifest(source)?;
         let schema_version = manifest.schema_version;
         let resolved = resolve_theme(manifest)?;
-        if schema_version != 1 {
-            return Err(ManifestError::from_msg(
-                "Install the V2 theme directly. The V1 editor cannot preserve component inheritance.",
-            ));
-        }
         if !resolved.options.is_empty()
             || resolved
                 .light
@@ -749,6 +748,12 @@ impl ThemeDraft {
                 draft.backdrop_image.clone_from(&v.backdrop_image);
                 draft.syntax_styles = font_styles(v.syntax_overrides);
                 draft.extra_style = v.style;
+                if let Some(styles) = &v.declared_styles {
+                    let r = &styles.radii;
+                    draft.inline_code.radius = r.inline_code.map(|r| r.value);
+                    draft.code_block.radius = r.code_block.map(|r| r.value);
+                    draft.table.radius = r.table.map(|r| r.value);
+                }
                 draft.extra_colors = v.colors;
             }
             Ok(draft)
@@ -756,6 +761,9 @@ impl ThemeDraft {
         let mut draft = read(dark)?;
         if resolved.meta.scheme == Scheme::Auto {
             draft.alternate = Some(Box::new(read(!dark)?));
+        }
+        if schema_version == 2 {
+            draft.components = Some(components::ComponentSource::new(source, &draft)?.into());
         }
         Ok(draft)
     }
@@ -899,6 +907,7 @@ impl ThemeDraft {
             backdrop: None,
             backdrop_image: None,
             alternate: None,
+            components: None,
             frame: palette.frame,
             card: palette.card,
             text: palette.text,

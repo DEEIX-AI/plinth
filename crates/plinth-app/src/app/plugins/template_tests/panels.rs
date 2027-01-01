@@ -739,7 +739,14 @@ fn right_sidebar_groups_render_headers_icons_and_recheck_actions() {
     app.focus = Focus::RightSidebar;
     key(&mut app, NamedKey::ArrowDown);
     assert_eq!(app.panels.right_sidebar.plugin.selected, 1);
+    assert_eq!(app.hits.panel.keyboard, Some(PanelHit::Action(1)));
+    app.set_window_focused(false);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(text(&app), original);
+    assert_eq!(app.hits.panel.keyboard, None);
+    app.set_window_focused(true);
     paint(&mut app);
+    assert_eq!(app.hits.panel.keyboard, Some(PanelHit::Action(1)));
     key(&mut app, NamedKey::Enter);
     assert!(text(&app).ends_with("DAILY\n"));
     assert!(app.run_action(Action::Undo));

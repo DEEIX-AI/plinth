@@ -667,8 +667,8 @@ impl WebApp {
         draft: &ThemeDraft,
         recipe: Option<&ThemeRecipe>,
     ) -> Result<String, String> {
-        let toml = draft.to_toml();
-        let (theme, diagnostics) = draft.resolve().map_err(|e| e.to_string())?;
+        let toml = draft.try_to_toml().map_err(|e| e.to_string())?;
+        let (theme, diagnostics) = ThemeDraft::resolve_source(&toml).map_err(|e| e.to_string())?;
         let effective_dark = if theme.variant(draft.dark).is_some() {
             draft.dark
         } else {

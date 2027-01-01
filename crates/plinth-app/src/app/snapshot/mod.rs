@@ -12,7 +12,7 @@ use super::input::context_menu::MenuTarget;
 use super::*;
 use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
-    RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, row_actions,
+    RowAction, Setting, SettingsPage, SettingsPart, SidebarView, row_actions, stepper_parts,
 };
 use settlement::assert_live_settled;
 pub(super) use settlement::settle_markdown;
@@ -27,6 +27,7 @@ ctor::declarative::ctor! {
 }
 
 mod animation;
+mod components;
 mod editor;
 mod export;
 mod hover_controls;
@@ -523,13 +524,12 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Extensions && !layout.searching {
                 app.extensions_layout(layout.body)
-                    .parts
-                    .iter()
+                    .controls()
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
             } else if matches!(part, SettingsPart::Field(_)) && s.is_typography_slider() {
-                crate::layout::TickSliderParts::new(layout.row(s).unwrap().control).value
+                crate::layout::SliderParts::with_value(layout.row(s).unwrap().control).value
             } else {
                 layout.row(s).unwrap().control
             }
@@ -537,8 +537,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Copy(s) | SettingsPart::Link(s) => {
             if layout.page == SettingsPage::Extensions && !layout.searching {
                 app.extensions_layout(layout.body)
-                    .parts
-                    .iter()
+                    .controls()
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
@@ -557,10 +556,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .track
         }
         SettingsPart::Slider(s) => {
-            crate::layout::TickSliderParts::new(layout.row(s).unwrap().control).track
+            crate::layout::SliderParts::with_value(layout.row(s).unwrap().control).track
         }
-        SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
-        SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
+        SettingsPart::Decrease(s) => stepper_parts(layout.row(s).unwrap().control).minus,
+        SettingsPart::Increase(s) => stepper_parts(layout.row(s).unwrap().control).plus,
         SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],
         SettingsPart::Colorway(dark, action) => layout.colorways[dark as usize]
             .unwrap()
@@ -579,8 +578,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         #[cfg(not(target_arch = "wasm32"))]
         SettingsPart::ExtensionToggle(_) | SettingsPart::Plugin(_) => {
             app.extensions_layout(layout.body)
-                .parts
-                .iter()
+                .controls()
                 .find(|(_, p)| *p == part)
                 .unwrap()
                 .0

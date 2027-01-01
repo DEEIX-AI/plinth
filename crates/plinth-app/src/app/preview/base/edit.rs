@@ -70,6 +70,11 @@ impl App {
             }
             Target::ViewTab(idx) => {
                 if let Some(doc) = self.preview.base.doc {
+                    self.fade_segment(
+                        crate::app::animation::SegmentGroup::Base(doc),
+                        self.preview.base.active_view_index(),
+                        idx,
+                    );
                     self.preview
                         .base
                         .doc_states

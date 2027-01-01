@@ -19,6 +19,8 @@ pub(crate) use plinth_cpui::{
     render_with_input, spacer, text, truncate_end, truncate_middle, vdivider, virtual_list, vstack,
 };
 
+pub(crate) mod sidebar;
+
 /// 由界面字号与字体度量构造 [`TextBasis`]。
 pub(crate) fn text_basis(ui_size: f32, metrics: plinth_render::Metrics) -> TextBasis {
     TextBasis {
@@ -35,11 +37,12 @@ pub(crate) mod widgets {
         reason = "re-exports declarative UI primitives to view submodules"
     )]
     pub(crate) use plinth_cpui::widgets::{
-        Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Card, Checkbox, Dialog, FilterPill,
-        IconButton, Keycap, ListItem, Popover, SearchBox, SearchChromeState, Segmented, Select,
-        SelectState, Stepper, StepperParts, StepperState, Switch, SwitchState, TabBar, TabItem,
-        chevron, chip, dialog_footer, dialog_header, field_slot, paint_badge, paint_button,
-        paint_card_surface, paint_keycap, paint_search_chrome, paint_segment_track,
-        paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
+        Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Card, Checkbox, CountBadge, Dialog,
+        EmptyState, Feedback, FieldChrome, FilterPill, IconButton, Keycap, ListItem, ListRow,
+        Popover, SearchBox, SearchChromeState, SegmentFade, SegmentLabels, SegmentStyle, Segmented,
+        Select, SelectState, Slider, SliderParts, Stepper, StepperParts, StepperState, Switch,
+        SwitchState, TabBar, TabItem, chevron, chip, dialog_footer, dialog_header, field_slot,
+        paint_badge, paint_button, paint_card_surface, paint_keycap, paint_search_chrome,
+        paint_segment_track, paint_segmented, paint_select, paint_stepper_chrome, paint_switch,
     };
 }

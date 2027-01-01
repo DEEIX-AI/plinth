@@ -315,15 +315,6 @@ impl Palette {
         }
     }
 
-    /// 返回用于声明式浮动卡片的阴影与 1 像素细边配置。
-    pub(crate) fn card_frame(&self) -> plinth_cpui::CardFrame {
-        plinth_cpui::CardFrame {
-            shadow: self.shadow,
-            border_base: self.popup_bg,
-            border: self.popup_border,
-        }
-    }
-
     /// 返回写作者次级边栏 / 窗口外壳底色：若主题 `top_bar_bg != frame_bg` 则直接沿用，否则
     /// 确保窗口底色相对编辑区纸面 `editor_bg` 拉开足够明度差，让浮起卡片与圆角底栏轮廓清晰可辨。
     pub(crate) fn secondary_bg(&self) -> Color {

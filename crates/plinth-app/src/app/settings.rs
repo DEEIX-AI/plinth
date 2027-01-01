@@ -237,8 +237,6 @@ pub struct SettingsState {
     ///
     /// 消失期间 `open` 已经是 `false`，键盘和鼠标已经交回主界面，此时仍需绘制最后一帧。
     pub motion: Option<(bool, super::animation::Clock)>,
-    /// 分段控件切换以后，凸起的那一段从上一个段下标（`usize`）滑过去。
-    pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
     pub(crate) colorway_preview: Option<(String, crate::layout::settings::themes::ColorwayAction)>,
@@ -428,7 +426,7 @@ impl App {
             .map(|clock| (false, clock));
         self.settings.snapshots.invalidate_all();
         self.settings.scrolled_at = None;
-        self.settings.segment_slide = None;
+        self.motion.segment_fade = None;
         self.settings.switch_slide = None;
         self.settings.error = None;
         self.clear_settings_subpages();
@@ -512,7 +510,7 @@ impl App {
     }
 
     pub(super) fn drag_sidebar_transparency(&mut self, track: Rect, x: f32) {
-        let fraction = ((x - track.x) / track.w).clamp(0.0, 1.0);
+        let fraction = crate::layout::SliderParts::fraction_at(track, x);
         let step = (fraction * (SIDEBAR_TRANSPARENCY_STOPS.len() - 1) as f32).round() as usize;
         let value = SIDEBAR_TRANSPARENCY_STOPS[step];
         let drag = Drag::Settings(SettingsDrag::SidebarTransparency { track, value });

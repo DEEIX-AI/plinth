@@ -209,6 +209,7 @@ impl App {
             },
             motion: crate::app::animation::Motions {
                 setup_intro: None,
+                segment_fade: None,
                 tool_fold: ToolFold::default(),
                 bar_card: Default::default(),
                 dialog_card: Default::default(),

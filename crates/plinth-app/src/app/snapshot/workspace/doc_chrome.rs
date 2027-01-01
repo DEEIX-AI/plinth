@@ -338,7 +338,7 @@ fn reopening_a_closed_workspace_window_restores_sidebar_without_animation() {
 #[test]
 fn doc_more_text_width_follows_slider_and_saves_menu_changes() {
     use crate::app::input::context_menu::MenuEntry;
-    use crate::layout::TickSliderParts;
+    use crate::layout::SliderParts;
     use plinth_config::TextWidth;
     use winit::keyboard::{Key, NamedKey};
 
@@ -372,7 +372,7 @@ fn doc_more_text_width_follows_slider_and_saves_menu_changes() {
     app.open_detail_subpage(Setting::TypographySettings);
     app.settings_scroll_setting_into_view(width);
     paint(&mut app);
-    let track = TickSliderParts::new(app.settings_layout().row(width).unwrap().control).track;
+    let track = SliderParts::with_value(app.settings_layout().row(width).unwrap().control).track;
     let y = track.y + track.h * 0.5;
     app.on_mouse_move(track.x + track.w / 3.0, y);
     app.on_mouse_down(MouseButton::Left);

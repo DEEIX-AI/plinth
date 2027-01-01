@@ -47,9 +47,28 @@ fn idle_redraw_stops_when_a_cloud_transfer_loses_focus() {
 
 #[test]
 fn finished_animations_are_settled_before_the_last_frame() {
+    use crate::app::animation::{MOTION_BASE, SegmentGroup};
+    use plinth_editor::DocumentId;
     let dir = sample_folder("animation-settle");
     let mut app = app_with(&dir, false);
     let at = |ms, duration| Clock::frozen(Duration::from_millis(ms), duration);
+
+    // 同一文档的不同控件、不同文档的同一控件都不应继承上一次过渡。
+    let preview = SegmentGroup::Preview(DocumentId(1));
+    app.motion.segment_fade = Some((preview, 2, at(60, MOTION_BASE)));
+    app.settle_animations();
+    assert!(app.animating());
+    assert_eq!(app.motion.fade(preview).unwrap().from, 2);
+    assert!(app.motion.fade(SegmentGroup::Base(DocumentId(1))).is_none());
+    assert!(
+        app.motion
+            .fade(SegmentGroup::Preview(DocumentId(2)))
+            .is_none()
+    );
+    app.motion.segment_fade = Some((preview, 2, at(150, MOTION_BASE)));
+    app.settle_animations();
+    assert!(app.motion.fade(preview).is_none());
+    assert!(!app.animating());
 
     // 动画尚未结束：保留状态，并继续安排下一帧。
     app.panels.sidebar.motion = Some(SidebarMotion {

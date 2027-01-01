@@ -4,6 +4,45 @@ use std::borrow::Cow;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+/// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
+pub fn wrap_balanced_text(
+    text: &str,
+    room: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if !room.is_finite() || room <= 0.0 {
+        return vec![text];
+    }
+    let total_w = measure(text);
+    if !total_w.is_finite() || total_w <= room {
+        return vec![text];
+    }
+    let mut wrap = |width| {
+        wrap_text(text, width, &mut measure)
+            .into_iter()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+    };
+    let lines = wrap(room);
+    // 只在末行过短时尝试均摊宽度。仍由同一个断行器选择字素边界，且不增加行数。
+    if lines.len() >= 2 && lines.last().is_some_and(|s| s.graphemes(true).count() <= 2) {
+        let target = (total_w / lines.len() as f32).ceil().min(room);
+        let balanced = wrap(target);
+        if balanced.len() == lines.len()
+            && balanced
+                .last()
+                .is_some_and(|s| s.graphemes(true).count() > 2)
+        {
+            return balanced;
+        }
+    }
+    lines
+}
+
 /// 把一段文字按宽度 `width`（逻辑像素）折成几行，返回各行的文字切片。
 ///
 /// 复杂文字和双向文字使用 Unicode 断行机会。`measure` 返回切片的逻辑像素宽度。

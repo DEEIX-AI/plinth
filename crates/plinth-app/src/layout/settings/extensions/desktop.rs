@@ -16,9 +16,6 @@ impl Page<'_> {
         (self.measure)(FontKind::Ui, self.size, label).ceil() + 22.
     }
     fn button(&mut self, part: SettingsPart, label: &'static str, kind: ExtButtonKind, rect: Rect) {
-        if !self.layout.busy {
-            self.layout.parts.push((rect, part));
-        }
         self.layout.buttons.push(ExtActionButton {
             part,
             label,
@@ -32,13 +29,9 @@ impl Page<'_> {
         use CatalogView::*;
         let browser = app.extension_browser();
         let view = browser.view;
-        let installed = matches!(view, Installed | Updates);
+        let active = view.tab_index();
         let mut specs = [
-            (
-                All,
-                t!("catalog-discover-tab").to_owned(),
-                !installed && view != Preferences,
-            ),
+            (All, t!("catalog-discover-tab").to_owned(), active == 0),
             (
                 Installed,
                 format!(
@@ -46,13 +39,9 @@ impl Page<'_> {
                     t!("catalog-installed"),
                     app.extensions.entries.len()
                 ),
-                installed,
+                active == 1,
             ),
-            (
-                Preferences,
-                t!("settings-title").to_owned(),
-                view == Preferences,
-            ),
+            (Preferences, t!("settings-title").to_owned(), active == 2),
         ];
         let filter = match view {
             Installed => browser.installed_filter.unwrap_or(All),
@@ -484,9 +473,6 @@ impl Page<'_> {
             let rect = Rect::new(list.x + 16., y, list.w - 26., h);
             item.rect = rect;
             if !self.layout.busy {
-                if let Some((part, _)) = item.toggle {
-                    self.layout.parts.push((item.switch_rect(), part));
-                }
                 self.layout.parts.push((rect, item.target));
             }
             y += h + 4.;

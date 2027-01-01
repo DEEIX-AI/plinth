@@ -405,7 +405,7 @@ impl App {
                 if let Some(row) = layout.row(setting)
                     && let Some(spec) = setting.slider_spec_for(self.body_supports_light())
                 {
-                    let parts = crate::layout::TickSliderParts::new(row.control);
+                    let parts = crate::layout::SliderParts::with_value(row.control);
                     let fraction = spec.fraction(self.slider_value(setting));
                     let track = parts.drag_track(x, fraction);
                     self.drag_setting_slider(setting, track, x);

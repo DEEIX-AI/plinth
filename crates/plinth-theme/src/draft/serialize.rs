@@ -32,8 +32,25 @@ fn toml_string(value: &str) -> String {
 }
 
 impl ThemeDraft {
-    /// 导出严格符合 theme-v1 规范的 `theme.toml` 文本。
+    /// 工作室源码视图。无法编码时只显示注释，保存、导出和预览使用 `try_to_toml`。
     pub fn to_toml(&self) -> String {
+        self.try_to_toml()
+            .unwrap_or_else(|err| format!("# {}", err.to_string().replace('\n', "\n# ")))
+    }
+
+    /// 沿用导入时的清单版本。新建主题默认使用 V1。
+    ///
+    /// # Errors
+    ///
+    /// 表单无法转换为原格式时返回错误，禁止退回扁平布局覆盖源文件。
+    pub fn try_to_toml(&self) -> Result<String, ManifestError> {
+        match &self.components {
+            None => Ok(self.write_fields()),
+            Some(source) => source.export(self),
+        }
+    }
+
+    pub(super) fn write_fields(&self) -> String {
         let scheme = if self.is_adaptive() {
             "auto"
         } else if self.dark {
@@ -1122,8 +1139,16 @@ impl ThemeDraft {
     ///
     /// 当当前草稿生成的 `theme.toml` 未通过结构校验或主题解析时返回 [`ManifestError`]。
     pub fn resolve(&self) -> Result<(Theme, Diagnostics), ManifestError> {
-        let source = self.to_toml();
-        let manifest = parse_manifest(&source)?;
+        Self::resolve_source(&self.try_to_toml()?)
+    }
+
+    /// 从工作室已生成的文本构建预览，避免再次导出。
+    ///
+    /// # Errors
+    ///
+    /// 清单未通过结构校验或主题解析时返回错误。
+    pub fn resolve_source(source: &str) -> Result<(Theme, Diagnostics), ManifestError> {
+        let manifest = parse_manifest(source)?;
         let theme = resolve_theme(manifest)?;
         let diagnostics = validate(&theme);
         Ok((theme, diagnostics))
