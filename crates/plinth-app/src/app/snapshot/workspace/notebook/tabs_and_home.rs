@@ -545,9 +545,9 @@ fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn windows_title_sidebar_keeps_workspace_and_views_on_one_row() {
+fn title_sidebar_keeps_workspace_and_views_on_one_row() {
     use crate::app::workspace::notebook::SidebarTarget;
 
     let (mut app, root) = note_app("title-sidebar");
