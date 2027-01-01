@@ -96,6 +96,8 @@ pub struct ModuleFx {
     pub closed_header_tools: Presence,
     /// 写作工作区顶栏右端终端按钮的悬停显隐状态。
     pub terminal_hover: Presence,
+    /// 左侧边栏底部「定位」按钮的悬停显隐状态。
+    pub sidebar_locate_hover: Presence,
 }
 
 impl ModuleFx {
@@ -106,6 +108,7 @@ impl ModuleFx {
             || self.browser.moving()
             || self.closed_header_tools.moving()
             || self.terminal_hover.moving()
+            || self.sidebar_locate_hover.moving()
     }
 }
 
@@ -258,6 +261,30 @@ impl App {
         }
     }
 
+    /// 写作侧栏底部的「定位」按钮默认隐藏，仅在指针移到该按钮位置（或正在按压该按钮）时显现。
+    pub(crate) fn sidebar_locate_present(&self) -> bool {
+        let locate = self.panels.sidebar.navigation.locate;
+        if locate.w <= 0.0
+            || !(self.sidebar_open() || self.panels.sidebar.peek)
+            || self.layout.sidebar.w <= 0.0
+        {
+            return false;
+        }
+        let armed = self.pointer.armed_press
+            == Some(crate::app::input::ArmedPress::Notebook(
+                crate::app::workspace::notebook::SidebarTarget::Locate,
+            ));
+        armed || self.shell_hovered(locate, self.layout.sidebar)
+    }
+
+    /// 返回左侧栏底部「定位」按钮因悬停显隐产生的不透明度（`0.0..=1.0`）。
+    pub(crate) fn sidebar_locate_hover_opacity(&self) -> f32 {
+        self.motion
+            .module_fx
+            .sidebar_locate_hover
+            .opacity(self.sidebar_locate_present())
+    }
+
     /// 每帧绘制前调用：与上一帧比较终端开关、预览切换和「在浏览器中打开」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let terminal = self.terminal_enabled();
@@ -265,12 +292,14 @@ impl App {
         let browser = self.browser_page().is_some();
         let header_tools = self.closed_header_tools_present();
         let terminal_hover = self.terminal_button_present();
+        let sidebar_locate = self.sidebar_locate_present();
         let fx = &self.motion.module_fx;
         let changed = fx.terminal.shown != terminal
             || fx.preview.shown != preview
             || fx.browser.shown != browser
             || fx.closed_header_tools.shown != header_tools
-            || fx.terminal_hover.shown != terminal_hover;
+            || fx.terminal_hover.shown != terminal_hover
+            || fx.sidebar_locate_hover.shown != sidebar_locate;
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
             self.clock(MODULE_FADE)
@@ -290,6 +319,7 @@ impl App {
         fx.browser.track(browser, clock);
         fx.closed_header_tools.track(header_tools, clock);
         fx.terminal_hover.track(terminal_hover, clock);
+        fx.sidebar_locate_hover.track(sidebar_locate, clock);
         if !fx.closed_header_tools.moving()
             && !fx.terminal_hover.moving()
             && self.pointer.close_pressed.is_none()

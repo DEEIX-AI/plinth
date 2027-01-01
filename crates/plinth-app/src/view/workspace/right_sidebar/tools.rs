@@ -77,11 +77,6 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     let clip = area.intersect(app.layout.window);
     let more = count < tabs.len();
     let visible = count - usize::from(more);
-    let track = Rect::new(area.x + 7., y + 1., count as f32 * width + 2., 26.);
-    let track_bg = over(bg, app.palette.hover_fill());
-    frame.rect_clipped(track, app.palette.hover_fill(), RADIUS_TAB, clip);
-    let (raised, edge) = segment_colors(&app.palette, track_bg);
-    let active_ink = ColorPair::on(track_bg, raised, app.palette.text).foreground;
     for i in 0..count {
         let r = Rect::new(area.x + 8. + i as f32 * width, y + 2., width, 24.).inset(1., 0.);
         // Reserve the last visible position for the selected tool after a resize or menu choice.
@@ -124,15 +119,19 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
             }
         }
         let color = if active {
-            frame.rect_clipped(r, edge, RADIUS_ROW, clip);
-            frame.rect_clipped(r.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
-            active_ink
+            frame.rect_clipped(
+                r,
+                app.palette.tint_neutral(TintTier::Soft),
+                RADIUS_ROW,
+                clip,
+            );
+            app.palette.text
         } else if hovered || pressed {
             let pair = app.palette.controls().ghost.resolve(true, hovered, pressed);
             frame.rect_clipped(r, pair.background, RADIUS_ROW, clip);
-            ColorPair::on(track_bg, pair.background, app.palette.text).foreground
+            ColorPair::on(bg, pair.background, app.palette.text).foreground
         } else {
-            ColorPair::on(track_bg, Color::hex(0).alpha(0.), app.palette.chrome_icon()).foreground
+            app.palette.chrome_icon()
         };
         if let PanelHit::Tool(Tool::Plugin(index)) = hit
             && app.plugin_panels().len() > 1
@@ -551,12 +550,15 @@ pub(super) fn list(
     let muted = colors.muted.foreground;
     let head = Rect::new(body.x + 12., body.y, body.w - 24., HEADING_HEIGHT);
     let drill = tools.drill_label();
-    if let Some(drill_name) = drill {
+    let top = if let Some(drill_name) = drill {
         draw_drill_heading(app, frame, (head, body), drill_name, &colors, hits);
+        head.bottom() + 4.
+    } else if tool == Tool::Outline {
+        body.y + 4.
     } else {
         draw_controls(app, frame, head, &colors, body, hits);
-    }
-    let top = head.bottom() + 8.;
+        head.bottom() + 4.
+    };
     let track =
         Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.)).intersect(app.layout.window);
     if track.h <= 0. {
@@ -738,19 +740,34 @@ pub(super) fn list(
             end -= w + 10.;
         }
         let name = ellipsize(frame, &item.name, app.fonts.ui, (end - x).max(0.));
-        label(
-            frame,
-            app,
-            app.fonts.ui,
-            (x, r),
-            &name,
-            if item.property_kind.is_some() || matches!(item.action, Action::Add) {
-                secondary
-            } else {
-                color.foreground
-            },
-            clip,
-        );
+        let name_color = if item.property_kind.is_some()
+            || matches!(item.action, Action::Add)
+            || tool == Tool::Outline
+        {
+            secondary
+        } else {
+            color.foreground
+        };
+        if tool == Tool::Outline && current {
+            let medium = plinth_render::Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            };
+            let baseline = crate::view::text::ui_baseline(app, r, app.fonts.ui);
+            frame.text_faux(
+                FontKind::Ui,
+                medium,
+                app.fonts.ui,
+                x,
+                baseline,
+                &name,
+                name_color,
+                clip,
+            );
+        } else {
+            label(frame, app, app.fonts.ui, (x, r), &name, name_color, clip);
+        }
         if let Some(action) = action {
             if truncated || name != item.name {
                 hits.truncated.push(i);

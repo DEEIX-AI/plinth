@@ -365,7 +365,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.09 } else { 0.07 })
+        ink.alpha(if self.dark { 0.075 } else { 0.048 })
     }
 
     /// 浮起主编辑卡片与胶囊活页标签外沿的轮廓色；优先使用主题显式声明的 `card_border`。
@@ -403,7 +403,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.50 } else { 0.46 })
+        ink.alpha(if self.dark { 0.46 } else { 0.40 })
     }
 }
 

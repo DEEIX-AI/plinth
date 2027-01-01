@@ -626,7 +626,26 @@ fn draw_notebook_file_label(
     let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + badge_pad_x * 2.0 + 10.0);
     let stem_room = (room - reserve).max(16.0);
     let stem_text = truncate_end(frame, stem, app.fonts.ui, stem_room);
-    ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
+    if flags.active_file {
+        let medium = plinth_render::Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        };
+        let baseline = ui_baseline(app, row, app.fonts.ui);
+        frame.text_faux(
+            FontKind::Ui,
+            medium,
+            app.fonts.ui,
+            label_x,
+            baseline,
+            &stem_text,
+            shown,
+            text_clip,
+        );
+    } else {
+        ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
+    }
     if let Some((ext, tw)) = badge_metrics {
         let chip_w = tw + badge_pad_x * 2.0;
         let chip_h = 15.0_f32;

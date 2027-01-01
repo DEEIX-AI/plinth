@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn sidebar_locate_button_reveals_only_on_button_hover() {
+    let (mut app, root) = note_app("sidebar-locate-hover");
+    app.config.ui_animations = Some(false);
+    app.open_path(&root.join("薄荷.md"));
+    paint(&mut app);
+
+    let editor = app.layout.editor;
+    app.on_mouse_move(editor.x + editor.w * 0.5, editor.y + editor.h * 0.5);
+    paint(&mut app);
+    let locate = app.panels.sidebar.navigation.locate;
+    let settings = app.panels.sidebar.navigation.settings;
+    assert!(locate.w > 0.0);
+    assert!(!app.sidebar_locate_present());
+    assert_eq!(app.sidebar_locate_hover_opacity(), 0.0);
+
+    let sidebar = app.layout.sidebar;
+    app.on_mouse_move(sidebar.x + sidebar.w * 0.5, sidebar.y + sidebar.h * 0.5);
+    paint(&mut app);
+    assert!(!app.sidebar_locate_present());
+    assert_eq!(app.sidebar_locate_hover_opacity(), 0.0);
+
+    app.on_mouse_move(settings.x + settings.w * 0.5, settings.y + settings.h * 0.5);
+    paint(&mut app);
+    assert!(!app.sidebar_locate_present());
+    assert_eq!(app.sidebar_locate_hover_opacity(), 0.0);
+
+    app.on_mouse_move(locate.x + locate.w * 0.5, locate.y + locate.h * 0.5);
+    paint(&mut app);
+    assert!(app.sidebar_locate_present());
+    assert_eq!(app.sidebar_locate_hover_opacity(), 1.0);
+
+    app.on_mouse_move(sidebar.x + sidebar.w * 0.5, sidebar.y + sidebar.h * 0.5);
+    paint(&mut app);
+    assert!(!app.sidebar_locate_present());
+    assert_eq!(app.sidebar_locate_hover_opacity(), 0.0);
+
+    app.on_mouse_move(locate.x + locate.w * 0.5, locate.y + locate.h * 0.5);
+    paint(&mut app);
+    assert_eq!(app.sidebar_locate_hover_opacity(), 1.0);
+    app.cursor_left();
+    paint(&mut app);
+    assert_eq!(app.sidebar_locate_hover_opacity(), 0.0);
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
 fn notebook_defaults_to_new_tab_and_restores_it_on_last_doc_close() {
     use crate::app::StartAction as Entry;
     let (mut app, root) = note_app("minc-default-home-tab");

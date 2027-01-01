@@ -56,7 +56,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
     // 2. 点击滑杆旁的数值直接编辑，检查单位和输入范围。
     assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.65");
-    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.7 em");
+    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.8 em");
     assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
     let value_rect = TickSliderParts::new(
         app.settings_layout()

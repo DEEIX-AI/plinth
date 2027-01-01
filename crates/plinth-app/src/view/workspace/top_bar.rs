@@ -1649,8 +1649,8 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         &segments,
         BreadcrumbStyle {
             sep_w: 14.0,
-            last_color: p.text,
-            other_color: p.text_muted,
+            last_color: p.text_muted,
+            other_color: p.text_dim,
             show_dirty: true,
         },
         &mut crumb_hits,
@@ -1673,7 +1673,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
             pressed_bg: None,
             hover: Some(p.controls().ghost.hover),
             radius: RADIUS_ROW,
-            idle_color: p.chrome_icon(),
+            idle_color: p.chrome_icon().alpha(p.chrome_icon().a * 0.68),
         },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);

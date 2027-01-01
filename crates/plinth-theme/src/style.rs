@@ -887,7 +887,7 @@ impl TypesetStyle {
         font_size: None,
         line_height: 1.65,
         letter_spacing: 0.0,
-        paragraph_gap: 0.70,
+        paragraph_gap: 0.80,
         first_line_indent: None,
         focus_dim: None,
         content_width: None,

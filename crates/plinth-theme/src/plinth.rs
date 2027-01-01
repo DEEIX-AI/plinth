@@ -66,18 +66,18 @@ const NIGHT: Tokens = Tokens {
 
 /// 「Plinth 晴昼」：默认的浅色主题，略带灰的白底。
 ///
-/// 柔和炭灰正文（`#333333`）与低饱和钢蓝链接（`#3975B1`），搭配砖红关键字、蓝色函数、钢青类型、
+/// 柔和炭灰正文（`#1F2328`）与低饱和钢蓝链接（`#3975B1`），搭配砖红关键字、蓝色函数、钢青类型、
 /// 深绿字符串、靛紫数字、橄榄装饰器、梅红属性名；底色不用纯白，以降低屏幕亮度高时的眩光。
 pub static PLINTH_DAY: Palette = Palette::build(DAY);
 
 const DAY: Tokens = Tokens {
     dark: false,
-    frame: hex(0xFAFAFA),
+    frame: hex(0xF5F6F8),
     card: hex(0xFFFFFF),
     popup: hex(0xFFFFFF),
-    text: hex(0x333333),
-    text_muted: hex(0x737373),
-    text_dim: hex(0xA0A4AC),
+    text: hex(0x1F2328),
+    text_muted: hex(0x6B7078),
+    text_dim: hex(0x989EA8),
     accent: hex(0x3975B1),
     accent_fill: hex(0x3673B2),
     selection: hex(0xCFE2F8),
@@ -87,7 +87,7 @@ const DAY: Tokens = Tokens {
     git: [hex(0x3673B2), hex(0x16805F), hex(0xC4432F), hex(0xA43F98)],
     tinted_tab: true,
     syntax: [
-        hex(0x333333),
+        hex(0x1F2328),
         hex(0xA43E3A),
         hex(0x156686),
         hex(0x1D691A),
@@ -98,7 +98,7 @@ const DAY: Tokens = Tokens {
         hex(0x7E2166),
     ],
     ansi: [
-        hex(0x333333),
+        hex(0x1F2328),
         hex(0xC23B3B),
         hex(0x2E7D32),
         hex(0x8A6400),

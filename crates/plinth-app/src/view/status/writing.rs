@@ -750,6 +750,7 @@ impl WritingStrip {
         } = self;
         let p = &app.palette;
         let fade = |c: Color| c.alpha(c.a * alpha);
+        let mut current_slot_hot = false;
         for (idx, entry) in items.iter().enumerate() {
             let (pad_y, slot_r) = if floating {
                 let slot_h = (container.h - 6.0).max(12.0);
@@ -758,8 +759,13 @@ impl WritingStrip {
                 (4.0, RADIUS_ROW)
             };
             // 时长和字数共用一次命中与悬停反馈，窄窗仍可单独让出时长的位置。
+            let starts_group =
+                entry.item.is_some() && (idx == 0 || items[idx - 1].item != entry.item);
+            if starts_group {
+                current_slot_hot = false;
+            }
             if let Some(item) = entry.item
-                && (idx == 0 || items[idx - 1].item != Some(item))
+                && starts_group
             {
                 let mut width = entry.width;
                 if let Some(next) = items.get(idx + 1).filter(|next| next.item == Some(item)) {
@@ -775,6 +781,7 @@ impl WritingStrip {
                 if slot.w > 0.0 {
                     let hovered = app.shell_hovered(slot, container);
                     let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
+                    current_slot_hot = hovered || pressed;
                     if pressed {
                         frame.rect_clipped(slot, fade(p.selected), slot_r, container);
                     } else if hovered {
@@ -782,12 +789,20 @@ impl WritingStrip {
                     }
                     hits.push(slot, crate::app::hits::StatusHit::Item(item));
                 }
+            } else if entry.item.is_none() {
+                current_slot_hot = false;
             }
 
             let ink = if entry.error {
                 fade(p.error)
             } else if entry.accent {
                 fade(p.accent)
+            } else if !floating {
+                if current_slot_hot {
+                    fade(p.text)
+                } else {
+                    fade(p.text_muted.alpha(p.text_muted.a * 0.78))
+                }
             } else {
                 fade(p.text_muted)
             };
@@ -795,6 +810,10 @@ impl WritingStrip {
                 fade(p.error)
             } else if entry.accent {
                 fade(p.accent)
+            } else if !floating && current_slot_hot {
+                fade(p.text)
+            } else if !floating {
+                fade(p.text_muted.alpha(p.text_muted.a * 0.72))
             } else {
                 fade(p.text_muted.alpha(p.text_muted.a * 0.85))
             };
