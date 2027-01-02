@@ -105,13 +105,14 @@ impl Harness {
     // A requested incremental render must actually patch, never silently rebuild.
     fn render(&mut self, preedit: &str, previous: Option<Laid>) -> Laid {
         self.serial += 1;
-        self.render_frame(preedit, previous, None).unwrap()
+        self.render_frame(preedit, previous, None, None).unwrap()
     }
 
     fn render_frame(
         &mut self,
         preedit: &str,
         mut previous: Option<Laid>,
+        mut near: Option<Near>,
         mut budget: Option<plinth_richtext::layout::LayoutBudget<'_>>,
     ) -> Option<Laid> {
         let key = self.key();
@@ -179,7 +180,7 @@ impl Harness {
                 live.as_ref(),
                 Vec::new(),
                 None,
-                None,
+                near.take(),
                 budget.take(),
             );
             assert!(wanted.is_empty());
@@ -223,6 +224,7 @@ fn bounded_layout_resumes_without_publishing_partial_text_or_caret_positions() {
         let laid = host.render_frame(
             "",
             None,
+            None,
             Some(plinth_richtext::layout::LayoutBudget {
                 duration: std::time::Duration::ZERO,
                 revision: host.history.version(),
@@ -241,12 +243,42 @@ fn bounded_layout_resumes_without_publishing_partial_text_or_caret_positions() {
 }
 
 #[test]
+fn bounded_layout_yields_between_cached_offscreen_headings() {
+    let mut host = Harness::new(&"# Same\n\n".repeat(5));
+    let mut building = None;
+    for i in 1..=5 {
+        let laid = host.render_frame(
+            "",
+            None,
+            Some(Near {
+                rows: (0.0, 1.0),
+                blocks: Vec::new(),
+            }),
+            Some(plinth_richtext::layout::LayoutBudget {
+                duration: std::time::Duration::ZERO,
+                revision: host.history.version(),
+                building: &mut building,
+            }),
+        );
+        if i < 5 {
+            assert!(laid.is_none());
+            assert_eq!(building.as_ref().unwrap().completed_blocks(), i);
+        } else {
+            let laid = laid.unwrap();
+            assert_eq!(laid.block_count(), 5);
+            assert!(laid.block_at(4).unwrap().is_shed());
+        }
+    }
+}
+
+#[test]
 fn bounded_layout_rechecks_prepared_blocks_after_edit() {
     let mut host = Harness::new("before\n\nsecond\n\nthird\n\nlast");
     let mut building = None;
     let mut step = |host: &mut Harness| {
         host.render_frame(
             "",
+            None,
             None,
             Some(plinth_richtext::layout::LayoutBudget {
                 duration: std::time::Duration::ZERO,

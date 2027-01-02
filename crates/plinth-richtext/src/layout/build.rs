@@ -20,7 +20,7 @@ use super::{Laid, LaidWidget, block_layout_hash};
 
 /// 没有可供沿用的整篇布局时，按顶层块分帧排版。每帧至少排完一个新块。
 pub struct LayoutBudget<'a> {
-    /// 从本帧第一个需要实际排版的块开始计时。
+    /// 从本帧第一个需要排版或复用离屏几何信息的块开始计时。
     pub duration: std::time::Duration,
     /// 原文版本。后台解析可能落后于原文，此时检查解析代数还不够。
     pub revision: u64,
@@ -303,7 +303,7 @@ impl Laid {
         near: Option<Near>,
         budget: Option<LayoutBudget<'_>>,
     ) -> (Option<Laid>, Vec<(PathBuf, String)>) {
-        // 收集续行或查找已排好的块可能花完时限。大文档从第一个新块开始计时，
+        // 收集续行或查找已排好的块可能花完时限。大文档从首次排版或复用离屏块开始计时，
         // 即使预算为零也能推进；普通文档仍按原有的视口外补排时限执行。
         let duration = budget.as_ref().map(|b| b.duration);
         let mut deadline = match duration {
@@ -676,11 +676,15 @@ impl Laid {
             let editing = live.is_some_and(|l| l.block.abs_diff(i) <= 1)
                 && matches!(block, Block::Paragraph(_) | Block::Heading(..));
             let reused = reuse.lookup(i, count, hash, editing, wanted);
-            let kept = kept.filter(|laid| wanted(laid));
-            let laid = reused.or(kept).unwrap_or_else(|| {
-                if let Some(duration) = duration {
-                    deadline.get_or_insert_with(|| web_time::Instant::now() + duration);
-                }
+            let reused = reused.or_else(|| kept.filter(|laid| wanted(laid)));
+            // 连续命中离屏缓存仍要计算间距和位置。恢复分帧排版时也得启动计时，
+            // 否则一长串重复块可能在一帧里处理完。仍让首块先完成，保证零预算也能推进。
+            if let Some(duration) = duration
+                && reused.as_ref().is_none_or(|laid| laid.is_shed())
+            {
+                deadline.get_or_insert_with(|| web_time::Instant::now() + duration);
+            }
+            let laid = reused.unwrap_or_else(|| {
                 // 很长的文档每排完 [`SHED_BLOCKS`] 块清空一次排版缓存，排版期间缓存不随文档增长。
                 fresh += 1;
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
