@@ -10,7 +10,7 @@ pub(crate) mod registry;
 mod tokens;
 mod workspace;
 pub(crate) use tokens::{ShadowLevel, ShadowSpec, TintTier};
-pub(crate) use workspace::{TreeSelectionStyle, WritingSurface};
+pub(crate) use workspace::{TreeSelectionStyle, WritingSurface, backdrop_color_at};
 
 pub use kinds::*;
 pub use plinth_theme::{DiffShade, readable};

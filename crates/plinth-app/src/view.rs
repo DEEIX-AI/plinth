@@ -81,11 +81,7 @@ fn tab_strip_shown(app: &App) -> bool {
 }
 
 pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
-    if app.writing_workspace() && !app.theme_variant().use_sidebar_bg {
-        app.palette.secondary_bg()
-    } else {
-        app.palette.sidebar_bg
-    }
+    app.workspace_sidebar_bg()
 }
 
 /// 侧栏原生毛玻璃底衬启用时，叠加在系统实时模糊之上的半透明磨砂着色。
@@ -797,19 +793,6 @@ fn workspace_frame_bg(app: &App) -> Color {
     }
 }
 
-#[cfg(windows)]
-pub(crate) fn caption_bg(app: &App) -> Color {
-    // 统一取宽屏上沿的中间色，拖动窗口边缘时不反复改变系统标题栏颜色。
-    if let Some(bg) = app.theme_variant().backdrop {
-        return backdrop::corner(bg, Rect::new(0., 0., 16., 10.), 8., 0.);
-    }
-    if app.sidebar_metrics().is_some() {
-        app.palette.editor_bg
-    } else {
-        workspace_sidebar_bg(app)
-    }
-}
-
 fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
     if backdrop::has_backdrop(app) {
         backdrop::paint(app, frame, app.theme_variant().backdrop);
@@ -1373,7 +1356,7 @@ fn finish_workspace_card(
             let mid_y = (card.y + card.h * 0.5).floor().clamp(0., win.h);
             for (x, w, cx) in [(0.0, mid_x, card.x), (mid_x, win.w - mid_x, card.right())] {
                 for (y, h, cy) in [(0.0, mid_y, card.y), (mid_y, win.h - mid_y, card.bottom())] {
-                    let color = backdrop::corner(gradient, win, cx, cy);
+                    let color = backdrop_color_at(gradient, win, cx, cy);
                     let outer = if app.sidebar_vibrancy_active() {
                         color.alpha(0.45)
                     } else {

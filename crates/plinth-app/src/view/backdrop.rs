@@ -49,7 +49,7 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
         // 系统标题栏只能用纯色。让渐变从同一颜色起步，在工具行内过渡回原来的底面。
         #[cfg(windows)]
         if app.config.ui_native_title_bar == Some(true) && bg.is_some() && c.y >= TOP_BAR {
-            let tint = super::caption_bg(app);
+            let tint = app.caption_bg();
             let strip = Rect::new(w.x, w.y, w.w, TOP_BAR);
             frame.fill_gradient(
                 strip,
@@ -189,26 +189,4 @@ pub(super) fn fill(
             clip,
         );
     }
-}
-
-/// 卡片圆角会擦掉外侧像素，按各自角点采样，避免四角出现同色补丁。
-pub(super) fn corner(bg: Backdrop, window: Rect, x: f32, y: f32) -> Color {
-    let (dx, cos) = bg.angle.to_radians().sin_cos();
-    let dy = -cos;
-    let t = ((x - window.x - window.w * 0.5) * dx + (y - window.y - window.h * 0.5) * dy)
-        / (window.w * dx.abs() + window.h * dy.abs()).max(1.0)
-        + 0.5;
-    let [a, b, c] = bg.stops;
-    let under = if t < bg.middle {
-        b.mix(a, t.max(0.0) / bg.middle)
-    } else {
-        c.mix(b, (t.min(1.0) - bg.middle) / (1.0 - bg.middle))
-    };
-    let d = ((x - window.x) / window.w.max(1.0)).hypot((y - window.y) / window.h.max(1.0));
-    bg.glow.map_or(under, |g| {
-        g.mix(
-            under,
-            g.a * (1.0 - d / std::f32::consts::SQRT_2 / bg.reach).max(0.0),
-        )
-    })
 }

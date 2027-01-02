@@ -257,7 +257,7 @@ pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) {
         let (x, y) = center(rect);
         let mut bg = app.theme_variant().backdrop.map_or_else(
             || crate::view::workspace_frame_bg(app).over(p.frame_bg),
-            |gradient| crate::view::backdrop::corner(gradient, app.layout.window, x, y),
+            |gradient| crate::theme::backdrop_color_at(gradient, app.layout.window, x, y),
         );
         let mut color = p.text_muted;
         if active || hovered {
