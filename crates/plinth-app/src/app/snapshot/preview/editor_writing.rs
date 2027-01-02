@@ -9,6 +9,40 @@ use plinth_richtext::DecorationLayer;
 use winit::keyboard::{Key, NamedKey};
 
 #[test]
+fn cjk_spacing_maps_selections_and_history_across_unchanged_lines() {
+    use plinth_core::Selection;
+    use plinth_editor::Command;
+
+    let raw = "甲A\n\n中😀间\n\n末B";
+    let (mut app, dir) = live_doc("md-cjk-selections", raw);
+    let before = Selection::new(7, 4);
+    let after = Selection::new(8, 5);
+    app.editor
+        .active_mut()
+        .unwrap()
+        .set_selections(vec![before, Selection::point(raw.chars().count())], 0);
+    for (action, text, primary) in [
+        (None, "甲 A\n\n中😀间\n\n末 B", after),
+        (Some(Command::Undo), raw, before),
+        (Some(Command::Redo), "甲 A\n\n中😀间\n\n末 B", after),
+    ] {
+        if let Some(command) = action {
+            app.run(command);
+        } else {
+            assert!(app.run_action(Action::FormatCjkSpacing));
+        }
+        assert_eq!(doc_text(&app), text);
+        let doc = app.editor.active().unwrap();
+        assert_eq!(doc.selection, primary);
+        assert_eq!(
+            doc.extra_selections(),
+            &[Selection::point(text.chars().count())]
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn cjk_typography_suite_two_step_undo_and_format_command() {
     let (mut app, dir) = live_doc("md-cjk-suite", "中");
     app.settings_toggle(Setting::AutoSpaceCjk);

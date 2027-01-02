@@ -2,7 +2,7 @@
 
 mod fence_tabs;
 
-use super::references::{Capture, Scope};
+use super::references::{Capture, Resolver};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -389,7 +389,7 @@ struct Definitions<'a> {
 
 // 在解析器仍持有当前片段的定义表时定位引用，避免二次解析或在代码块中查找同名标签。
 struct OffsetEvents<'a, const REWRITE: bool> {
-    events: pulldown_cmark::OffsetIter<'a, Scope>,
+    events: pulldown_cmark::OffsetIter<'a, Resolver>,
     source: &'a str,
     options: Options,
     collapsed: Vec<Range<usize>>,
@@ -398,11 +398,9 @@ struct OffsetEvents<'a, const REWRITE: bool> {
 
 impl<'a, const REWRITE: bool> OffsetEvents<'a, REWRITE> {
     fn new(source: &'a str, options: Options, defs: Option<Definitions<'_>>) -> Self {
-        let inherited = defs
-            .as_ref()
-            .and_then(|defs| defs.capture.inherited.clone());
+        let resolver = defs.as_ref().and_then(|defs| defs.capture.resolver.clone());
         let events =
-            Parser::new_with_broken_link_callback(source, options, inherited).into_offset_iter();
+            Parser::new_with_broken_link_callback(source, options, resolver).into_offset_iter();
         if let Some(defs) = defs {
             defs.capture
                 .collect(defs.base, source, events.reference_definitions());

@@ -373,52 +373,12 @@ impl App {
             return;
         };
         let source = rope.to_string();
-        let Some(formatted) = plinth_richtext::format_cjk_spacing(&source) else {
+        let Some(tx) =
+            plinth_richtext::cjk::plan_cjk_spacing(&source, doc.selection, doc.extra_selections())
+        else {
             self.flash(plinth_i18n::t!("editor-cjk-spacing-clean"));
             return;
         };
-        // 计算最小字符差异区间，保证撤销记录紧凑且不丢失光标附近上下文。
-        let old_chars: Vec<char> = source.chars().collect();
-        let new_chars: Vec<char> = formatted.chars().collect();
-        let mut prefix = 0usize;
-        while prefix < old_chars.len()
-            && prefix < new_chars.len()
-            && old_chars[prefix] == new_chars[prefix]
-        {
-            prefix += 1;
-        }
-        let mut suffix = 0usize;
-        while prefix + suffix < old_chars.len()
-            && prefix + suffix < new_chars.len()
-            && old_chars[old_chars.len() - 1 - suffix] == new_chars[new_chars.len() - 1 - suffix]
-        {
-            suffix += 1;
-        }
-        let old_end = old_chars.len() - suffix;
-        let new_end = new_chars.len() - suffix;
-        let removed: String = old_chars[prefix..old_end].iter().collect();
-        let inserted: String = new_chars[prefix..new_end].iter().collect();
-        let head = doc.selection.head.min(old_chars.len());
-        let new_head = if head <= prefix {
-            head
-        } else if head >= old_end {
-            head + new_chars.len() - old_chars.len()
-        } else {
-            new_end
-        };
-        let tx = plinth_core::Transaction::new(
-            vec![plinth_core::Change {
-                start: prefix,
-                removed,
-                inserted,
-            }],
-            doc.selection,
-            plinth_core::Selection::point(new_head),
-            plinth_core::EditKind::Other,
-        );
-        if !doc.fits_edit(prefix, old_end) {
-            return;
-        }
         if self.commit_writing_transaction(tx) {
             self.flash(plinth_i18n::t!("editor-cjk-spacing-formatted"));
         }
