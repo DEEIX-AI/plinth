@@ -152,8 +152,7 @@ pub(crate) fn right_sidebar_room(window: f32, left: f32) -> f32 {
     (window - left - MIN_DOCUMENT_WIDTH).max(0.)
 }
 
-pub(crate) const TITLE_HISTORY_START: f32 = 40.0;
-const TITLE_MENU_START: f32 = TITLE_HISTORY_START + 64.0;
+const TITLE_MENU_START: f32 = 6.0;
 
 /// 窗口过窄时整行折叠，绘制、命中和工作区共用同一组尺寸。
 #[derive(Debug, Clone, Copy, Default)]
@@ -194,20 +193,6 @@ impl TitleMenuLayout {
 }
 
 impl Layout {
-    /// 文件树的视图切换仍然跟随侧栏首行，即使开关移到了标题栏。
-    pub(crate) fn sidebar_row_anchor(&self) -> Rect {
-        if self.title_menu.height > 0.0 {
-            Rect::new(
-                self.sidebar.x,
-                self.sidebar.y + self.title_inset,
-                0.0,
-                TOP_BAR,
-            )
-        } else {
-            self.sidebar_button
-        }
-    }
-
     pub(crate) fn title_menu_at(&self, x: f32, y: f32) -> Option<usize> {
         self.title_menu
             .items
@@ -306,11 +291,7 @@ impl Layout {
             BUTTON,
             BUTTON,
         );
-        let tabs_x = if menu_height > 0.0 {
-            main_x + 8.0
-        } else {
-            main_x.max(sidebar_button.right() + TAB_GAP)
-        };
+        let tabs_x = main_x.max(sidebar_button.right() + TAB_GAP);
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,

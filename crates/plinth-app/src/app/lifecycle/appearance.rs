@@ -683,6 +683,8 @@ impl App {
         let previous = std::sync::Arc::clone(&self.theme.active);
         let previous_ui = self.fonts.ui;
         self.select_theme(theme == Theme::Dark);
+        #[cfg(windows)]
+        self.sync_caption_colors();
         if previous.fonts != self.theme.active.fonts
             && let Err(error) = self.apply_fonts()
         {

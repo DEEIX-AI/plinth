@@ -46,6 +46,19 @@ pub(super) fn paint(app: &App, frame: &mut Frame<'_>, bg: Option<Backdrop>) {
             frame,
             Rect::new(c.x, c.bottom(), c.w, w.bottom() - c.bottom()),
         );
+        // 系统标题栏只能用纯色。让渐变从同一颜色起步，在工具行内过渡回原来的底面。
+        #[cfg(windows)]
+        if app.config.ui_native_title_bar == Some(true) && bg.is_some() && c.y >= TOP_BAR {
+            let tint = super::caption_bg(app);
+            let strip = Rect::new(w.x, w.y, w.w, TOP_BAR);
+            frame.fill_gradient(
+                strip,
+                0.,
+                GradientShape::Linear(180.),
+                &[ColorStop::new(tint, 0.), ColorStop::new(tint.alpha(0.), 1.)],
+                strip,
+            );
+        }
         frame.rect(c, app.palette.editor_bg.over(app.palette.frame_bg));
     } else {
         frame.base(&base(app));

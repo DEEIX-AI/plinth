@@ -132,9 +132,9 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
     let side_bg = workspace_sidebar_bg(app);
     if l.card.w > 0.0 && l.card.h > 0.0 {
-        // 浮起卡片：整个窗口铺侧栏底色，编辑卡片铺纸面色；圆角与阴影在内容绘制完后修整。
+        // 先铺窗口底色，再铺编辑纸面。圆角与阴影在内容绘制完后修整。
         return [
-            (l.window, side_bg),
+            (l.window, workspace_frame_bg(app)),
             (l.card, p.editor_bg),
             (Rect::default(), side_bg),
         ];
@@ -397,10 +397,14 @@ fn modal_flags(app: &App) -> (bool, bool, bool, bool) {
     (dialog_open, alert_open, popup_open, is_static)
 }
 
-/// 横向菜单下方的工具和标签共用一行，竖线从正文边缘开始。
+/// 书签与正文连成一体，侧栏分隔线从书签行顶部开始，不穿过菜单。
 fn sidebar_divider(app: &App, side: Rect, x: f32) -> Rect {
     let l = &app.layout;
-    let top = if l.title_menu.height == 0. {
+    let joined =
+        tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
+    let separate_title =
+        l.title_menu.height > 0. || (cfg!(windows) && app.config.ui_native_title_bar == Some(true));
+    let top = if joined || !separate_title {
         side.y
     } else if l.card.w > 0. {
         l.card.y
@@ -602,15 +606,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     terminal::draw_terminal(app, frame);
     // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if app.sidebar_vibrancy_active() {
-        frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
-    } else {
-        draw_top_chrome_buttons(app, frame);
-    }
-    if layout.title_menu.height > 0.0 {
-        app.hits.top_bar = workspace::top_bar::draw_title_menu(app, frame);
-    }
-    draw_window_controls(app, frame);
+    draw_title_bar(app, frame);
     draw_status(app, frame);
     performance::draw(app, frame);
     input_trace::draw(app, frame);
@@ -792,6 +788,28 @@ fn code_languages_backdrop_layer(app: &App, modal_open: bool) -> Option<Backdrop
         .map(BackdropLayer::CodeLanguages)
 }
 
+// 平铺正文搭配内嵌侧栏时，标题、导航和侧栏外侧共享纸面底色。
+fn workspace_frame_bg(app: &App) -> Color {
+    if app.layout.card_radius <= 0.25 && app.sidebar_card().is_some() {
+        app.palette.editor_bg
+    } else {
+        workspace_sidebar_bg(app)
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn caption_bg(app: &App) -> Color {
+    // 统一取宽屏上沿的中间色，拖动窗口边缘时不反复改变系统标题栏颜色。
+    if let Some(bg) = app.theme_variant().backdrop {
+        return backdrop::corner(bg, Rect::new(0., 0., 16., 10.), 8., 0.);
+    }
+    if app.sidebar_metrics().is_some() {
+        app.palette.editor_bg
+    } else {
+        workspace_sidebar_bg(app)
+    }
+}
+
 fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::Layout) {
     if backdrop::has_backdrop(app) {
         backdrop::paint(app, frame, app.theme_variant().backdrop);
@@ -830,11 +848,10 @@ fn paint_window_base(app: &App, frame: &mut Frame<'_>, layout: crate::layout::La
         }
     } else {
         frame.base(&base(app));
-        // 有卡片或主题背景时，标题栏已随整个窗口铺好，避免重复叠色或截断渐变。
         if layout.title_menu.height > 0. && (layout.card.w <= 0. || layout.card.h <= 0.) {
             frame.rect(
                 Rect::new(0., 0., layout.window.w, layout.title_menu.height),
-                workspace_sidebar_bg(app),
+                workspace_frame_bg(app),
             );
         }
     }
@@ -845,10 +862,7 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radiu
     let layout = app.layout;
     let theme = &app.theme.active.layout;
     // 横向菜单和侧栏外缘共用窗口底色，避免内嵌侧栏背后出现矩形色块。
-    let bg = if layout.title_menu.height == 0.
-        && layout.card_radius <= 0.25
-        && !backdrop::has_backdrop(app)
-    {
+    let bg = if layout.card_radius <= 0.25 && !backdrop::has_backdrop(app) {
         // 平铺正文延伸至左栏外缘，避免卡片四周再套一层侧栏底色。
         frame.rect(layout.sidebar, p.editor_bg);
         p.editor_bg
@@ -896,6 +910,32 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radiu
     );
 }
 
+fn draw_title_bar(app: &App, frame: &mut Frame<'_>) {
+    let layout = &app.layout;
+    if app.sidebar_vibrancy_active() {
+        frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
+    } else {
+        draw_top_chrome_buttons(app, frame);
+    }
+    if layout.title_menu.height > 0.0 {
+        workspace::top_bar::draw_title_menu(app, frame);
+    }
+    // 平铺主题用一条细线划开窗口和工作区，渐变与内嵌侧栏靠底色和留白分层。
+    let native = cfg!(windows) && app.config.ui_native_title_bar == Some(true);
+    if (layout.title_menu.height > 0. || native)
+        && !backdrop::has_backdrop(app)
+        && app.sidebar_card().is_none()
+        && layout.card_radius <= 0.25
+    {
+        let y = (layout.title_menu.height - 1.).max(0.);
+        frame.rect(
+            Rect::new(0., y, layout.window.w, 1.),
+            app.palette.chrome_border(),
+        );
+    }
+    draw_window_controls(app, frame);
+}
+
 fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
     let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
     let focus_dim = !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open;
@@ -905,7 +945,7 @@ fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
         draw_app_menu_button(app, frame);
     }
     let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
-    if app.layout.title_menu.height == 0.0 && sidebar_opacity > 0.005 {
+    if sidebar_opacity > 0.005 {
         if sidebar_opacity < 0.999 {
             frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
         } else {
@@ -1189,7 +1229,7 @@ fn draw_strip_divider(app: &App, frame: &mut Frame<'_>, card: Rect, joined: bool
 
     // 内嵌侧栏旁没有竖向分隔线。顶栏和底线在前导留白里过渡到纸面色，
     // 避开书签的外翻圆角。渐变和图片主题已有连续背景。
-    if app.layout.title_menu.height == 0. && app.sidebar_card().is_some() {
+    if app.sidebar_card().is_some() {
         let bar = app.layout.top_bar;
         let flare = if joined { TAB_FLARE_RADIUS } else { 0. };
         let gap = (app.layout.tabs.x - bar.x - flare).min(CARD_MARGIN);
@@ -1251,7 +1291,7 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
             || p.surface_border_style != plinth_theme::BorderStyle::Solid);
 
     if radius <= 0.25 && !square_needs_frame {
-        if app.layout.top_bar.bottom() <= card.y {
+        if app.layout.top_bar.bottom() <= card.y && (joined_tabs || app.sidebar_card().is_none()) {
             draw_strip_divider(app, frame, card, joined_tabs);
         }
         return;

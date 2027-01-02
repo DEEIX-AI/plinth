@@ -547,7 +547,7 @@ fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
 
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn title_sidebar_keeps_workspace_and_views_on_one_row() {
+fn title_menu_keeps_workspace_tools_next_to_the_folder() {
     use crate::app::workspace::notebook::SidebarTarget;
 
     let (mut app, root) = note_app("title-sidebar");
@@ -560,14 +560,13 @@ fn title_sidebar_keeps_workspace_and_views_on_one_row() {
         paint(&mut app);
         let nav = &app.panels.sidebar.navigation;
         assert_eq!(app.layout.sidebar.w, width);
-        assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.right() <= nav.mode_track.x);
-        assert_eq!(
-            nav.folder_menu.y + nav.folder_menu.h / 2.0,
-            nav.mode_track.y + nav.mode_track.h / 2.0
-        );
+        assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.right() <= nav.search.x);
+        assert!(app.layout.sidebar_button.right() <= nav.mode_track.x);
+        assert!(nav.folder_menu.y >= nav.mode_track.bottom());
         assert!((0.0..=10.0).contains(&(app.layout.tree.y - nav.folder_menu.bottom())));
-        assert!(nav.new_menu.right() <= nav.search.x && nav.search.right() <= nav.tree_menu.x);
-        assert!(nav.search.y >= nav.footer.y && nav.tree_menu.y >= nav.footer.y);
+        assert_eq!(nav.search.y, nav.folder_menu.y);
+        assert_eq!(nav.tree_menu.y, nav.folder_menu.y);
+        assert!(nav.search.right() <= nav.tree_menu.x);
         for (r, target) in [
             (nav.folder_menu, SidebarTarget::FolderMenu),
             (nav.search, SidebarTarget::Search),
