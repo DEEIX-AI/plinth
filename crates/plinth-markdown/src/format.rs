@@ -7,6 +7,48 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 
+/// 遍历可原样编辑的正文字节范围。引用定义和链接目标不会产生正文事件，
+/// 简写引用的可见文字同时是查找键，也不能改写。
+pub fn for_each_prose_range(source: &str, mut visit: impl FnMut(Range<usize>)) {
+    use pulldown_cmark::LinkType;
+
+    let mut skip_until = 0;
+    let mut code_depth = 0usize;
+    let mut labels = crate::references::Capture::preserve_labels();
+    for (event, range) in crate::math_source::configured_events(
+        source,
+        crate::ParseOptions::default(),
+        None,
+        Some(&mut labels),
+    ) {
+        if range.start < skip_until {
+            continue;
+        }
+        match event {
+            Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_)) => {
+                skip_until = range.end;
+            }
+            Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. })
+                if !matches!(link_type, LinkType::Inline | LinkType::Reference) =>
+            {
+                skip_until = range.end;
+            }
+            Event::InlineHtml(raw) => {
+                code_depth = super::html::code_depth(code_depth, &raw);
+            }
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell | TagEnd::Item,
+            ) => code_depth = 0,
+            Event::Text(text)
+                if code_depth == 0 && source.get(range.clone()) == Some(text.as_ref()) =>
+            {
+                visit(range);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 

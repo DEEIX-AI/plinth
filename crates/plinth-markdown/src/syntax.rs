@@ -761,7 +761,7 @@ fn scan_events<'a>(
     out
 }
 
-fn push_prose_chunk(
+pub(super) fn push_prose_chunk(
     text: &str,
     chunks: &mut Vec<(Range<usize>, usize)>,
     range: Range<usize>,
@@ -799,7 +799,7 @@ fn push_prose_chunk(
     }
 }
 
-fn prose_group_at(chunks: &[(Range<usize>, usize)], at: usize) -> Option<usize> {
+pub(super) fn prose_group_at(chunks: &[(Range<usize>, usize)], at: usize) -> Option<usize> {
     let i = chunks.partition_point(|(r, _)| r.end <= at);
     let (r, group) = chunks.get(i)?;
     r.contains(&at).then_some(*group)

@@ -39,21 +39,7 @@ pub(super) fn expand<'a>(
                 literal = Some(tag.to_end());
             }
             Event::InlineHtml(html) => {
-                let name = html
-                    .trim_start_matches('<')
-                    .split([' ', '\t', '\n', '>'])
-                    .next()
-                    .unwrap_or_default();
-                if ["code", "kbd", "tt", "samp"]
-                    .iter()
-                    .any(|tag| name.trim_start_matches('/').eq_ignore_ascii_case(tag))
-                {
-                    if name.starts_with('/') {
-                        code_depth = code_depth.saturating_sub(1);
-                    } else if !html.ends_with("/>") {
-                        code_depth += 1;
-                    }
-                }
+                code_depth = super::html::code_depth(code_depth, html);
             }
             Event::End(
                 TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::TableCell | TagEnd::Item,

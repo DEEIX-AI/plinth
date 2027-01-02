@@ -286,26 +286,83 @@ fn format_segment_cjk_spacing(segment: &str) -> String {
     out
 }
 
-/// 一键整理整篇文档的中英文/数字空格（跳过代码块、行内代码、URL/Wiki 链接与公式）。
-///
-/// 内容无变化时返回 `None`。
-pub fn format_cjk_spacing(source: &str) -> Option<String> {
+// 解析器确定正文，扫描器另行保护裸网址、双链等原文片段。
+// 只在整篇整理时解析，不增加日常输入和拼写检查的成本。
+fn spacing_offsets(source: &str) -> Vec<usize> {
     let protected = protected_ranges(source);
-    let mut out = String::with_capacity(source.len() + 16);
-    let mut cursor = 0usize;
-    for range in protected {
-        let start = range.start.max(cursor).min(source.len());
-        let end = range.end.max(start).min(source.len());
-        if cursor < start {
-            out.push_str(&format_segment_cjk_spacing(&source[cursor..start]));
+    let mut offsets = Vec::new();
+    let mut next = 0;
+    plinth_markdown::format::for_each_prose_range(source, |range| {
+        let mut prev = None;
+        for (offset, ch) in source[range.clone()].char_indices() {
+            let at = range.start + offset;
+            while protected.get(next).is_some_and(|r| r.end <= at) {
+                next += 1;
+            }
+            if protected.get(next).is_some_and(|r| r.contains(&at)) {
+                prev = None;
+                continue;
+            }
+            if prev.is_some_and(|left| needs_cjk_space(left, ch)) {
+                offsets.push(at);
+            }
+            prev = Some(ch);
         }
-        out.push_str(&source[start..end]);
-        cursor = end;
+    });
+    offsets
+}
+
+/// 一键整理整篇文档的中英文/数字空格，内容无变化时返回 `None`。
+pub fn format_cjk_spacing(source: &str) -> Option<String> {
+    let offsets = spacing_offsets(source);
+    if offsets.is_empty() {
+        return None;
     }
-    if cursor < source.len() {
-        out.push_str(&format_segment_cjk_spacing(&source[cursor..]));
+    let mut out = String::with_capacity(source.len() + offsets.len());
+    let mut cursor = 0;
+    for at in offsets {
+        out.push_str(&source[cursor..at]);
+        out.push(' ');
+        cursor = at;
     }
-    (out != source).then_some(out)
+    out.push_str(&source[cursor..]);
+    Some(out)
+}
+
+/// 从后往前插入空格，每个位置沿用原文字符偏移。空选区留在新空格左侧，
+/// 非空选区两端仍贴住原先选中的文字，不额外选入边界处的空格。
+pub fn plan_cjk_spacing(
+    source: &str,
+    selection: Selection,
+    extra: &[Selection],
+) -> Option<Transaction> {
+    let mut offsets = spacing_offsets(source);
+    if offsets.is_empty() {
+        return None;
+    }
+    let (mut byte, mut pos) = (0, 0);
+    for at in &mut offsets {
+        pos += source[byte..*at].chars().count();
+        byte = *at;
+        *at = pos;
+    }
+    let map = |sel: Selection| {
+        let shift = |p, other| p + offsets.partition_point(|&at| at < p || (at == p && p < other));
+        Selection::new(shift(sel.anchor, sel.head), shift(sel.head, sel.anchor))
+    };
+    let changes = offsets
+        .iter()
+        .rev()
+        .map(|&start| Change {
+            start,
+            removed: String::new(),
+            inserted: " ".into(),
+        })
+        .collect();
+    let mut tx = Transaction::new(changes, selection, map(selection), EditKind::Other);
+    tx.extra_before = extra.to_vec();
+    tx.extra_after = extra.iter().copied().map(map).collect();
+    Some(tx)
 }
 
 fn cjk_close_for(open: char) -> Option<char> {
@@ -694,6 +751,68 @@ mod tests {
     use plinth_markdown as markdown;
 
     use crate::mapping::SourceBridge;
+
+    #[test]
+    fn cjk_spacing_keeps_the_selected_word_and_caret_affinity() {
+        for eol in ["\n", "\r\n"] {
+            let prefix = format!("前A{eol}{eol}😀在");
+            let source = format!("{prefix}Rust中{eol}{eol}末B");
+            let start = prefix.chars().count();
+            let end = start + 4;
+            let tx = plan_cjk_spacing(
+                &source,
+                Selection::new(start, end),
+                &[Selection::point(start)],
+            )
+            .unwrap();
+            assert_eq!(tx.after, Selection::new(start + 2, end + 2));
+            assert_eq!(tx.extra_after, [Selection::point(start + 1)]);
+            let mut rope = Rope::from_str(&source);
+            tx.apply(&mut rope);
+            assert_eq!(rope.slice(tx.after.range()), "Rust");
+        }
+    }
+
+    #[test]
+    fn cjk_spacing_preserves_reference_identity_and_code() {
+        let source = concat!(
+            "[一][版本V2] 与 [二][版本 V2]，正文ID\n\n",
+            "[版本V2]: /one\n[版本 V2]: /two\n\n",
+            "[版本V2] [版本V2][] ![图A][版本V2] [文B](目录C)\n\n",
+            "    print('中文ID')\n\n",
+            "<pre>let 变量1 = 2</pre>\n\n",
+            "行内 <code class=\"x\">中文ID</code> 和 `跨行ID\n代码A` 后文B",
+        );
+        for eol in ["\n", "\r\n"] {
+            let src = source.replace('\n', eol);
+            let got = format_cjk_spacing(&src).unwrap();
+            let parsed = markdown::parse(&got);
+            let markdown::Block::Paragraph(first) = &parsed.blocks[0] else {
+                panic!()
+            };
+            assert_eq!(first.links, ["/one", "/two"]);
+            assert_eq!(
+                got,
+                src.replace("正文ID", "正文 ID")
+                    .replace("图A", "图 A")
+                    .replace("文B]", "文 B]")
+                    .replace("后文B", "后文 B")
+            );
+            assert_eq!(format_cjk_spacing(&got), None);
+        }
+    }
+
+    #[test]
+    fn cjk_spacing_does_not_turn_missing_references_into_links() {
+        let source = "正文A [标题A][版本V2] [版本V2] [版本V2][] ![图][版本V2]\n\n[版本 V2]: /other";
+        let got = format_cjk_spacing(source).unwrap();
+        assert_eq!(got, source.replace("正文A", "正文 A"));
+        let parsed = markdown::parse(&got);
+        let markdown::Block::Paragraph(first) = &parsed.blocks[0] else {
+            panic!()
+        };
+        assert!(first.links.is_empty());
+    }
 
     #[test]
     fn format_cjk_spacing_protects_code_urls_wiki_links_and_math() {

@@ -85,18 +85,28 @@ impl Scope {
     }
 }
 
-impl<'a> BrokenLinkCallback<'a> for Scope {
+#[derive(Clone)]
+pub(super) enum Resolver {
+    Inherited(Scope),
+    PreserveLabels,
+}
+
+impl<'a> BrokenLinkCallback<'a> for Resolver {
     fn handle_broken_link(&mut self, link: BrokenLink<'a>) -> Option<(CowStr<'a>, CowStr<'a>)> {
-        let (url, title) = self.target(&link.reference)?;
+        let Self::Inherited(scope) = self else {
+            // 仅供源码整理。让解析器标出尚无定义的引用，避免改写后误连到另一条定义。
+            return Some(("".into(), "".into()));
+        };
+        let (url, title) = scope.target(&link.reference)?;
         Some((url.clone().into(), title.clone().into()))
     }
 }
 
-/// 同一轮解析内收集的全局信息。`inherited` 只提供窗口外的答案，不能
+/// 同一轮解析内收集的全局信息。继承的定义只提供窗口外的答案，不能
 /// 让局部结果把窗口外的定义记成自己的范围。
 #[derive(Default)]
 pub(super) struct Capture {
-    pub inherited: Option<Scope>,
+    pub resolver: Option<Resolver>,
     pub ranges: Vec<Range<usize>>,
     table: Table,
     storage: usize,
@@ -106,7 +116,14 @@ pub(super) struct Capture {
 impl Capture {
     pub fn new(inherited: Option<Scope>) -> Self {
         Self {
-            inherited,
+            resolver: inherited.map(Resolver::Inherited),
+            ..Self::default()
+        }
+    }
+
+    pub fn preserve_labels() -> Self {
+        Self {
+            resolver: Some(Resolver::PreserveLabels),
             ..Self::default()
         }
     }
@@ -125,6 +142,9 @@ impl Capture {
     }
 
     pub fn collect(&mut self, base: usize, source: &str, defs: &RefDefs<'_>) {
+        if matches!(self.resolver, Some(Resolver::PreserveLabels)) {
+            return;
+        }
         let first = self.ranges.len();
         for (label, def) in defs.iter() {
             // 还要覆盖列表、引用前缀和行尾，删容器标记也算动了定义。
@@ -139,7 +159,7 @@ impl Capture {
             let title = def.title.as_deref().unwrap_or("");
             let size = def.dest.len() + title.len();
             self.storage = self.storage.saturating_add(label.len() + size);
-            if self.inherited.is_none()
+            if self.resolver.is_none()
                 && (self.fragmented
                     || (self.storage <= MAX_STORAGE && self.ranges.len() <= MAX_OPENINGS))
             {

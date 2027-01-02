@@ -6,12 +6,15 @@ use std::ops::Range;
 
 type Spanned<'a> = (Event<'a>, Range<usize>);
 
+mod emphasis;
+
 /// Body events for static readers. The caller has already separated front matter.
 pub fn body_events_with(text: &str, options: ParseOptions) -> impl Iterator<Item = Spanned<'_>> {
     let options = options.effective();
     let mut events = math_source::body_events_with(text, options).peekable();
     let paired =
         (options.comments && text.contains("%%")) || (options.highlight && text.contains("=="));
+    let emphasis = !options.strict_mode && text.contains(['*', '~']) && !text.is_ascii();
     let mut pending = Vec::new().into_iter();
     let mut code = false;
     let mut address = false;
@@ -24,12 +27,25 @@ pub fn body_events_with(text: &str, options: ParseOptions) -> impl Iterator<Item
             match &event {
                 Event::Start(Tag::CodeBlock(_)) => code = true,
                 Event::End(TagEnd::CodeBlock) => code = false,
-                _ if !code && paired && inline(&event) => {
+                _ if !code && (paired || emphasis) && inline(&event) => {
                     let mut leaf = vec![(event, span)];
                     while let Some(part) = events.next_if(|(e, _)| inline(e)) {
                         leaf.push(part);
                     }
-                    pending = project(text, leaf, options).into_iter();
+                    let mut parts = if paired
+                        || (options.emoji
+                            && leaf
+                                .iter()
+                                .any(|(ev, _)| matches!(ev, Event::Text(s) if s.contains(':'))))
+                    {
+                        project(text, leaf, options)
+                    } else {
+                        leaf
+                    };
+                    if emphasis {
+                        parts = emphasis::expand(text, parts, options.autolink);
+                    }
+                    pending = parts.into_iter();
                     continue;
                 }
                 Event::Start(Tag::Link {

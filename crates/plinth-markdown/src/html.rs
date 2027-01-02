@@ -437,6 +437,27 @@ fn is_heading(name: &str) -> bool {
     matches!(name.as_bytes(), [b'h', b'1'..=b'6'])
 }
 
+/// Track inline HTML verbatim text without treating similarly named tags as code.
+pub(super) fn code_depth(depth: usize, raw: &str) -> usize {
+    let tag = raw.trim_start_matches('<');
+    let name = tag
+        .trim_start_matches('/')
+        .split([' ', '\t', '\n', '\r', '/', '>'])
+        .next()
+        .unwrap_or_default();
+    if !["code", "pre", "kbd", "tt", "samp"]
+        .iter()
+        .any(|t| name.eq_ignore_ascii_case(t))
+    {
+        return depth;
+    }
+    if tag.starts_with('/') {
+        depth.saturating_sub(1)
+    } else {
+        depth + usize::from(!tag.ends_with("/>"))
+    }
+}
+
 // A quoted attribute can contain `>`, including in a multiline tag.
 pub(super) fn tag_end(tag: &str) -> Option<usize> {
     let mut quote = None;

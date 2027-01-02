@@ -58,6 +58,74 @@ fn sample_file_html(source: &str, parse_options: crate::markdown::ParseOptions) 
 }
 
 #[test]
+fn cjk_emphasis_survives_file_and_portable_html() {
+    let style = sample_rich_style();
+    for (source, expected, visible) in [
+        (
+            "在**《红楼梦》**里",
+            "在<strong>《红楼梦》</strong>里",
+            "在《红楼梦》里",
+        ),
+        ("前*“重点”*后", "前<em>“重点”</em>后", "前“重点”后"),
+        (
+            "これは**「本」**です",
+            "これは<strong>「本」</strong>です",
+            "これは「本」です",
+        ),
+        ("첫**“책”**끝", "첫<strong>“책”</strong>끝", "첫“책”끝"),
+        (
+            "前**“外 *内* 文”**后",
+            "前<strong>“外 <em>内</em> 文”</strong>后",
+            "前“外 内 文”后",
+        ),
+        ("前**“未闭合", "前**“未闭合", "前**“未闭合"),
+        (r"前\*\*“原文”\*\*后", "前**“原文”**后", "前**“原文”**后"),
+    ] {
+        let html = sample_file_html(source, Default::default());
+        let (plain, rich) = render_rich_html(source, &style);
+        assert!(html.contains(expected), "{source}");
+        assert!(rich.contains(expected), "{rich}");
+        assert_eq!(plain.trim(), visible);
+    }
+}
+
+#[test]
+fn cjk_emphasis_respects_literal_text_links_and_strict_export() {
+    let style = sample_rich_style();
+    let source = "前**“看[这里](/page)”**后 和 [前**“链接”**后](/other)";
+    let html = sample_file_html(source, Default::default());
+    let (plain, rich) = render_rich_html(source, &style);
+    assert_eq!(plain.trim(), "前“看这里”后 和 前“链接”后");
+    for output in [html, rich] {
+        assert!(output.contains("<strong>“看<a "), "{source}");
+        assert!(output.contains("</a>”</strong>后"));
+        assert!(output.contains("前<strong>“链接”</strong>后</a>"));
+    }
+    for literal in [
+        "`前**“代码”**后`",
+        "前&#42;&#42;“实体”&#42;&#42;后",
+        "前**“跨\n\n段”**后",
+        "前**“跨[链接”**后](/page)",
+        "前 <code>甲**“代码”**乙</code> 后",
+        "前**“注释%%隐藏”**%%后",
+    ] {
+        let html = sample_file_html(literal, Default::default());
+        let (_, rich) = render_rich_html(literal, &style);
+        assert!(!html.contains("<strong>"), "{literal}");
+        assert!(!rich.contains("<strong>"), "{literal}");
+    }
+    let strict = crate::markdown::ParseOptions {
+        strict_mode: true,
+        ..Default::default()
+    };
+    let raw = "前**“严格”**后";
+    let (plain, rich) = super::rich_html::render_rich_html_with_options(raw, &style, strict);
+    assert!(sample_file_html(raw, strict).contains(raw));
+    assert!(rich.contains(raw));
+    assert_eq!(plain.trim(), raw);
+}
+
+#[test]
 fn portable_and_file_html_agree_on_compact_scripts_and_strict_mode() {
     let style = sample_rich_style();
     let source = "x^2^ H~2~O";
