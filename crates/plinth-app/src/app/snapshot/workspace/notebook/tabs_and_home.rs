@@ -547,7 +547,7 @@ fn recent_files_persist_and_start_page_previews_three_with_expand_toggle() {
 
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
-fn title_sidebar_keeps_workspace_and_views_on_one_row() {
+fn title_menu_keeps_workspace_tools_next_to_the_folder() {
     use crate::app::workspace::notebook::SidebarTarget;
 
     let (mut app, root) = note_app("title-sidebar");
@@ -560,14 +560,13 @@ fn title_sidebar_keeps_workspace_and_views_on_one_row() {
         paint(&mut app);
         let nav = &app.panels.sidebar.navigation;
         assert_eq!(app.layout.sidebar.w, width);
-        assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.right() <= nav.mode_track.x);
-        assert_eq!(
-            nav.folder_menu.y + nav.folder_menu.h / 2.0,
-            nav.mode_track.y + nav.mode_track.h / 2.0
-        );
+        assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.right() <= nav.search.x);
+        assert!(app.layout.sidebar_button.right() <= nav.mode_track.x);
+        assert!(nav.folder_menu.y >= nav.mode_track.bottom());
         assert!((0.0..=10.0).contains(&(app.layout.tree.y - nav.folder_menu.bottom())));
-        assert!(nav.new_menu.right() <= nav.search.x && nav.search.right() <= nav.tree_menu.x);
-        assert!(nav.search.y >= nav.footer.y && nav.tree_menu.y >= nav.footer.y);
+        assert_eq!(nav.search.y, nav.folder_menu.y);
+        assert_eq!(nav.tree_menu.y, nav.folder_menu.y);
+        assert!(nav.search.right() <= nav.tree_menu.x);
         for (r, target) in [
             (nav.folder_menu, SidebarTarget::FolderMenu),
             (nav.search, SidebarTarget::Search),
@@ -1142,14 +1141,19 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     }
 
     assert!(!app.tab_strip_shown());
-    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    let height = if cfg!(windows) {
+        34.
+    } else {
+        crate::theme::TOP_BAR_END
+    };
+    assert_eq!(app.layout.card.y, height);
     assert_eq!(app.layout.top_bar.y, 0.0);
     assert!((app.layout.top_bar.bottom() - app.layout.card.y).abs() <= 0.5);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
 
     let center_y = |r: Rect| r.y + r.h * 0.5;
     let cy = center_y(app.layout.controls);
-    assert!((cy - 20.0).abs() <= 0.5, "controls center y={cy}");
+    assert!((cy - height * 0.5).abs() <= 0.5, "controls center y={cy}");
     assert!((center_y(app.layout.app_menu_button) - cy).abs() <= 0.5);
     assert!((center_y(app.layout.sidebar_button) - cy).abs() <= 0.5);
     assert!((center_y(app.layout.doc_actions) - cy).abs() <= 0.5);
@@ -1172,7 +1176,10 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
-    assert_eq!(app.layout.card.y, crate::theme::OUTER_TAB_BAR_END);
+    assert_eq!(
+        app.layout.card.y,
+        height.min(crate::theme::OUTER_TAB_BAR_END)
+    );
     assert_eq!(app.layout.controls.y, single_controls.y);
     assert_eq!(app.layout.controls.h, single_controls.h);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
@@ -1181,7 +1188,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.relayout();
     paint(&mut app);
-    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    assert_eq!(app.layout.card.y, height);
     assert_eq!(app.layout.controls.y, single_controls.y);
     assert_eq!(app.layout.controls.h, single_controls.h);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);

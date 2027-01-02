@@ -3,6 +3,33 @@
 use super::{CARD_MARGIN, Color, Palette, RADIUS_ISLAND};
 use plinth_theme::{ThemeLayout, ThemeVariant};
 
+/// 系统标题栏和卡片圆角按相同的窗口坐标采样工作区渐变。
+pub(crate) fn backdrop_color_at(
+    bg: plinth_theme::Backdrop,
+    window: plinth_render::Rect,
+    x: f32,
+    y: f32,
+) -> Color {
+    let (dx, cos) = bg.angle.to_radians().sin_cos();
+    let dy = -cos;
+    let t = ((x - window.x - window.w * 0.5) * dx + (y - window.y - window.h * 0.5) * dy)
+        / (window.w * dx.abs() + window.h * dy.abs()).max(1.0)
+        + 0.5;
+    let [a, b, c] = bg.stops;
+    let under = if t < bg.middle {
+        b.mix(a, t.max(0.0) / bg.middle)
+    } else {
+        c.mix(b, (t.min(1.0) - bg.middle) / (1.0 - bg.middle))
+    };
+    let d = ((x - window.x) / window.w.max(1.0)).hypot((y - window.y) / window.h.max(1.0));
+    bg.glow.map_or(under, |g| {
+        g.mix(
+            under,
+            g.a * (1.0 - d / std::f32::consts::SQRT_2 / bg.reach).max(0.0),
+        )
+    })
+}
+
 /// 编辑卡片随侧栏一起展开，宽度和位置取整，圆角连续过渡。
 pub(crate) struct WritingSurface {
     pub(crate) insets: [f32; 4],

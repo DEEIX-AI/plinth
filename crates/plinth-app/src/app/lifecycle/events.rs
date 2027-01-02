@@ -274,6 +274,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.sync_window_corners();
             #[cfg(windows)]
             {
+                self.sync_caption_colors();
                 self.touch.window_input = crate::windows::WindowInput::new(&window);
             }
             self.note_window_frame();

@@ -511,8 +511,8 @@ fn title_navigation_moves_between_documents() {
             .top_bar
             .rect_of(&crate::app::hits::TopBarHit::History(step))
             .unwrap();
-        assert!(rect.bottom() <= app.layout.title_menu.height);
-        assert!(rect.right() <= app.layout.title_menu.items[0].x);
+        assert!(rect.y >= app.layout.title_menu.height);
+        assert!(app.layout.view_header.contains(rect.x, rect.y));
         click(&mut app, (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5));
         assert_eq!(active_name(&app), name);
     }

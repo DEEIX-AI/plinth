@@ -37,6 +37,8 @@ pub struct WindowHitTest {
     pub caption_height: f32,
     /// 可拖动调整尺寸的边框宽度（系统逻辑像素）；为 0 或窗口最大化时不检测边框。
     pub resize_border: f32,
+    /// 顶边最多占用窗口按钮上方的留白。
+    pub resize_top: f32,
     /// 相邻控件之间的间距上限（系统逻辑像素），见 [`WindowHitTest::double_click_zooms`]。
     pub control_gap: f32,
     /// 顶栏中按客户区接收输入的控件矩形（系统逻辑像素）。
@@ -55,7 +57,7 @@ impl WindowHitTest {
         let edge = self.resize_border;
         if edge > 0.0 && !maximized {
             let (left, right) = (x < edge, x >= width - edge);
-            let (top, bottom) = (y < edge, y >= height - edge);
+            let (top, bottom) = (y < self.resize_top, y >= height - edge);
             let hit = match (top, bottom, left, right) {
                 (true, _, true, _) => HTTOPLEFT,
                 (true, _, _, true) => HTTOPRIGHT,

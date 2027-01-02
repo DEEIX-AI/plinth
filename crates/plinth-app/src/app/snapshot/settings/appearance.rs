@@ -59,8 +59,8 @@ fn title_menu_uses_the_app_commands_and_switches_on_hover() {
         }
         plinth_i18n::set_locale(previous);
     }
-    assert!(l.sidebar_button.bottom() <= l.title_menu.height);
-    assert!(l.sidebar_button.right() < l.title_menu.items[0].x);
+    assert!(l.sidebar_button.y >= l.title_menu.height);
+    assert!(l.title_menu.items[0].x < 10.);
     let commands = app.app_menu_entries();
     for (index, rect) in l.title_menu.items.into_iter().enumerate() {
         let (x, y) = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);

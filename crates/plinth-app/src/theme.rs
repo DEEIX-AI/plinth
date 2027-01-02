@@ -10,7 +10,7 @@ pub(crate) mod registry;
 mod tokens;
 mod workspace;
 pub(crate) use tokens::{ShadowLevel, ShadowSpec, TintTier};
-pub(crate) use workspace::{TreeSelectionStyle, WritingSurface};
+pub(crate) use workspace::{TreeSelectionStyle, WritingSurface, backdrop_color_at};
 
 pub use kinds::*;
 pub use plinth_theme::{DiffShade, readable};
@@ -394,7 +394,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.46 } else { 0.40 })
+        ink.alpha(if self.dark { 0.60 } else { 0.40 })
     }
 }
 
@@ -594,6 +594,8 @@ impl Default for ViewFonts {
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
 /// 顶栏高度：红绿灯、侧栏开关和标签都在这一行。
 pub const TOP_BAR: f32 = 40.0;
+/// Windows 自绘标题行高度。横向菜单独占标题行时，下面的工具栏仍用原高度。
+pub const WINDOWS_CAPTION_HEIGHT: f32 = 34.0;
 /// 窗口边缘到侧栏、编辑区的留白；采用贴边紧凑线框布局。
 pub const ISLAND_MARGIN: f32 = 0.0;
 /// 贴边模式下编辑区与终端面板之间的 `1 px` 分隔缝。

@@ -152,6 +152,11 @@ impl App {
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         let title_menu = self.title_menu_layout(w);
+        let top_bar_height = if cfg!(windows) && self.window.controls && title_menu.height == 0. {
+            WINDOWS_CAPTION_HEIGHT
+        } else {
+            TOP_BAR
+        };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         let sidebar_inset = self.sidebar_card_metrics().map_or(0., |(inset, _)| inset);
         let picker_list_height = if self.overlays.picker.open {
@@ -160,7 +165,7 @@ impl App {
                 - status_height
                 - title_menu.height
                 - (sidebar_inset * shown).round()
-                - TOP_BAR_END
+                - (ISLAND_MARGIN + top_bar_height)
                 - BAR_HEIGHT
                 - 2.0 * PICKER_PAD
                 - 16.0)
@@ -174,6 +179,7 @@ impl App {
             (self.panels.right_sidebar.width, self.right_sidebar_shown());
         self.layout = Layout::compute(crate::layout::LayoutInputs {
             width: w,
+            top_bar_height,
             title_menu,
             height: h,
             panel_width: panel,
@@ -221,9 +227,7 @@ impl App {
             l.sidebar_button.w = SIDEBAR_TRIGGER_W * share;
             let gap = SIDEBAR_TRIGGER_GAP * share;
             let right = l.tabs.right();
-            l.tabs.x = if l.title_menu.height > 0.0 {
-                l.top_bar.x + tabs_inset
-            } else if auto_hide {
+            l.tabs.x = if auto_hide {
                 fixed_x + l.sidebar_button.w + gap
             } else {
                 (l.top_bar.x + tabs_inset).max(l.sidebar_button.right() + gap)
@@ -368,10 +372,6 @@ impl App {
             }
         }
         self.place_right_sidebar_button();
-        if self.layout.title_menu.height > 0.0 {
-            self.layout.sidebar_button =
-                Rect::new(6.0, self.layout.title_menu.button_y(), BUTTON, BUTTON);
-        }
     }
 
     /// 在编辑区里放置随当前标签变化的部分：二级导航条（`view_header`）、右上角文档操作、分栏预览、
@@ -446,7 +446,10 @@ impl App {
         let force_outer_bar = self.theme.active.layout.tabs_inside == Some(false)
             || frame_mode == plinth_theme::WindowFrame::Classic;
         let outer_tabs = (tabbed && style == plinth_config::TabStyle::Joined) || force_outer_bar;
-        let outer_chrome = outer_tabs || self.window.controls;
+        // 切换 Windows 系统标题栏只改变窗口装饰，保留原来的工作区布局。
+        let outer_chrome = outer_tabs
+            || self.window.controls
+            || (cfg!(windows) && self.config.ui_native_title_bar == Some(true));
         let search_dialog = self.product_search_dialog();
         let ls = left_shown.clamp(0.0, 1.0);
         let rs = right_shown.clamp(0.0, 1.0);
@@ -473,9 +476,9 @@ impl App {
             card_bottom - l.status.h.max(0.0)
         };
         let top_end = if outer_tabs {
-            OUTER_TAB_BAR_END
+            OUTER_TAB_BAR_END.min(l.top_bar.h + ISLAND_MARGIN)
         } else {
-            TOP_BAR_END
+            l.top_bar.h + ISLAND_MARGIN
         };
         if w < 120.0 || editor_bottom < l.title_menu.height + l.title_inset + top_end + 80.0 {
             return;
@@ -553,8 +556,7 @@ impl App {
             top_bar.x + inset
         };
         let gap = SIDEBAR_TRIGGER_GAP * share;
-        if self.layout.title_menu.height == 0.0
-            && top_bar.y < TOP_BAR_END
+        if top_bar.y < self.layout.title_menu.height + TOP_BAR_END
             && self.layout.sidebar_button.x < top_bar.right()
         {
             tabs_x = tabs_x.max(self.layout.sidebar_button.right() + gap);

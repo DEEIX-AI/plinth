@@ -670,6 +670,27 @@ impl App {
         }
     }
 
+    pub(crate) fn workspace_sidebar_bg(&self) -> plinth_render::Color {
+        if self.writing_workspace() && !self.theme_variant().use_sidebar_bg {
+            self.palette.secondary_bg()
+        } else {
+            self.palette.sidebar_bg
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn caption_bg(&self) -> plinth_render::Color {
+        // 统一取宽屏上沿的中间色，拖动窗口边缘时不反复改变系统标题栏颜色。
+        if let Some(bg) = self.theme_variant().backdrop {
+            return crate::theme::backdrop_color_at(bg, Rect::new(0., 0., 16., 10.), 8., 0.);
+        }
+        if self.sidebar_metrics().is_some() {
+            self.palette.editor_bg
+        } else {
+            self.workspace_sidebar_bg()
+        }
+    }
+
     /// Markdown 元素样式。
     pub(crate) fn theme_variant(&self) -> &plinth_theme::ThemeVariant {
         self.theme
@@ -683,6 +704,8 @@ impl App {
         let previous = std::sync::Arc::clone(&self.theme.active);
         let previous_ui = self.fonts.ui;
         self.select_theme(theme == Theme::Dark);
+        #[cfg(windows)]
+        self.sync_caption_colors();
         if previous.fonts != self.theme.active.fonts
             && let Err(error) = self.apply_fonts()
         {

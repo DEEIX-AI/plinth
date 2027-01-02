@@ -268,9 +268,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         );
     }
 
-    if !app.compact_file_header() {
-        draw_workspace_tools(app, frame);
-    }
+    draw_workspace_tools(app, frame);
 }
 
 fn draw_workspace_tools(app: &App, frame: &mut Frame<'_>) {
@@ -551,9 +549,6 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         frame.rect_clipped(footer, side_bg, 0.0, clip);
     }
     frame.with_opacity(opacity, |frame| {
-        if app.compact_file_header() {
-            draw_workspace_tools(app, frame);
-        }
         // 左侧宽幅拆分按钮：[+ 新建笔记] [▾]，与右侧按钮组保持「更新」占位间距。
         let new_note = nav.new_note;
         let new_menu = nav.new_menu;

@@ -116,6 +116,8 @@ pub struct Layout {
 pub struct LayoutInputs {
     /// 窗口逻辑宽度。
     pub width: f32,
+    /// 顶栏与窗口按钮共用一行时取标题行高度。
+    pub top_bar_height: f32,
     pub title_menu: TitleMenuLayout,
     /// 窗口逻辑高度。
     pub height: f32,
@@ -150,8 +152,7 @@ pub(crate) fn right_sidebar_room(window: f32, left: f32) -> f32 {
     (window - left - MIN_DOCUMENT_WIDTH).max(0.)
 }
 
-pub(crate) const TITLE_HISTORY_START: f32 = 40.0;
-const TITLE_MENU_START: f32 = TITLE_HISTORY_START + 64.0;
+const TITLE_MENU_START: f32 = 6.0;
 
 /// 窗口过窄时整行折叠，绘制、命中和工作区共用同一组尺寸。
 #[derive(Debug, Clone, Copy, Default)]
@@ -164,7 +165,11 @@ impl TitleMenuLayout {
     pub(crate) fn fit(width: f32, labels: [f32; 5]) -> Self {
         const DRAG_SPACE: f32 = 48.;
         let mut row = Self {
-            height: BUTTON + 8.,
+            height: if cfg!(windows) {
+                WINDOWS_CAPTION_HEIGHT
+            } else {
+                BUTTON + 8.
+            },
             ..Self::default()
         };
         let mut x = TITLE_MENU_START;
@@ -188,20 +193,6 @@ impl TitleMenuLayout {
 }
 
 impl Layout {
-    /// 文件树的视图切换仍然跟随侧栏首行，即使开关移到了标题栏。
-    pub(crate) fn sidebar_row_anchor(&self) -> Rect {
-        if self.title_menu.height > 0.0 {
-            Rect::new(
-                self.sidebar.x,
-                self.sidebar.y + self.title_inset,
-                0.0,
-                TOP_BAR,
-            )
-        } else {
-            self.sidebar_button
-        }
-    }
-
     pub(crate) fn title_menu_at(&self, x: f32, y: f32) -> Option<usize> {
         self.title_menu
             .items
@@ -214,6 +205,9 @@ impl Layout {
         if self.title_menu.height > 0.0 {
             return self.title_menu.height;
         }
+        if cfg!(windows) && self.controls.w > 0. {
+            return self.title_inset + WINDOWS_CAPTION_HEIGHT;
+        }
         self.top_bar
             .bottom()
             .clamp(TOP_BAR_END, TOP_BAR_END + self.title_inset)
@@ -223,6 +217,7 @@ impl Layout {
     pub fn compute(inputs: LayoutInputs) -> Layout {
         let LayoutInputs {
             width,
+            top_bar_height,
             title_menu,
             height,
             panel_width,
@@ -248,7 +243,12 @@ impl Layout {
         let bar_top = ISLAND_MARGIN + title_inset + menu_height;
         // 贴边布局：侧栏贴紧左边缘并从顶通到底，状态栏仅归属右侧编辑区一栏。
         let sidebar = Rect::new(side_x, menu_height, full_w, (height - menu_height).max(0.0));
-        let sidebar_header = Rect::new(sidebar.x, bar_top + TOP_BAR, sidebar.w, SIDEBAR_HEADER);
+        let sidebar_header = Rect::new(
+            sidebar.x,
+            bar_top + top_bar_height,
+            sidebar.w,
+            SIDEBAR_HEADER,
+        );
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
@@ -279,29 +279,25 @@ impl Layout {
         let main_w = (width - main_x - right_visible_w).max(0.0);
         let status = Rect::new(main_x, height - status_height, main_w, status_height);
         let body_h = status.y.max(0.0);
-        let top_bar = Rect::new(main_x, bar_top, main_w, TOP_BAR);
+        let top_bar = Rect::new(main_x, bar_top, main_w, top_bar_height);
 
         // 侧栏开关紧跟红绿灯。
         // 侧栏收起时标签从开关右侧开始，与开关相隔 `TAB_GAP`，和标签之间的间距相同；
         // 侧栏展开时开关右边是视图切换图标（`view_tabs`）。
-        let button_y = bar_top + (TOP_BAR - BUTTON) / 2.0;
+        let button_y = bar_top + (top_bar_height - BUTTON) / 2.0;
         let sidebar_button = Rect::new(
             first_button_x(icons::SIDEBAR_WIDTH),
             button_y,
             BUTTON,
             BUTTON,
         );
-        let tabs_x = if menu_height > 0.0 {
-            main_x + 8.0
-        } else {
-            main_x.max(sidebar_button.right() + TAB_GAP)
-        };
+        let tabs_x = main_x.max(sidebar_button.right() + TAB_GAP);
         // 标签栏延伸到顶栏右端：查找由快捷键打开，设置的入口位于菜单栏和命令面板中。
         let tabs = Rect::new(
             tabs_x,
             bar_top,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),
-            TOP_BAR,
+            top_bar_height,
         );
 
         let editor = Rect::new(

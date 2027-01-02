@@ -33,6 +33,7 @@ impl App {
             } else {
                 0.0
             },
+            resize_top: self.top_resize_edge() * zoom,
             control_gap: TAB_GAP * zoom,
             client: self
                 .caption_controls()
