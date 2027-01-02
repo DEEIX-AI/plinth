@@ -522,7 +522,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
 
 pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let opacity = app.sidebar_footer_opacity();
-    if opacity <= 0.0 || app.editor.root().is_none() {
+    if opacity <= 0.0 {
         return;
     }
     let p = &app.palette;
