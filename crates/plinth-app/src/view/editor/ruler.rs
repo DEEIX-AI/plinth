@@ -3,6 +3,7 @@
 use super::*;
 use crate::layout::hscrollbar_thumb;
 use memchr::memmem::Finder;
+use plinth_core::movement::{WordClass, is_word_boundary_at};
 
 /// 绘制编辑区的滚动条，同时是概览标尺。
 ///
@@ -158,7 +159,7 @@ pub(super) struct Occurrences {
     needle: String,
     /// 只有绘制时才需要字符列，纯计数直接在 UTF-8 文本中查找。
     chars: std::cell::OnceCell<Vec<char>>,
-    /// 是否按整词匹配（匹配处前后不能紧邻词内字符）。
+    /// 是否按光标所在词的边界匹配。
     whole_word: bool,
     /// 选区本身的范围（字符偏移，起止）；该处已有选区底色，不再标注。
     pub(super) skip: Option<(usize, usize)>,
@@ -206,17 +207,23 @@ impl Occurrences {
         let col = col.min(slice.len_chars()).min(MAX_LINE_CHARS);
         // 与选中文字相同，最多取 `OCCURRENCE_MAX` 个字符：光标位于数 MB 长、无分隔的字符串中时，
         // 每个可见行都需要逐处比较；计数超过上限即停止，不遍历整串。
-        let word = |c: &char| is_word_char(*c);
         let limit = OCCURRENCE_MAX + 1;
-        let before = (slice.chars_at(col).reversed())
-            .take(limit)
-            .take_while(word)
-            .count();
-        let after = slice
+        let mut left = slice.chars_at(col).reversed().take(limit).peekable();
+        let mut right = slice
             .chars_at(col)
             .take((MAX_LINE_CHARS - col).min(limit))
-            .take_while(word)
-            .count();
+            .peekable();
+        // 与双击一致：中英文交界取右边的词，空白、标点和行末取左边的词。
+        let word = |c: &char| WordClass::of(*c).is_word();
+        let at = right
+            .peek()
+            .copied()
+            .filter(word)
+            .or_else(|| left.peek().copied().filter(word))?;
+        let class = WordClass::of(at);
+        let same = |c: &char| WordClass::of(*c) == class;
+        let before = left.take_while(same).count();
+        let after = right.take_while(same).count();
         if before + after > OCCURRENCE_MAX {
             return None;
         }
@@ -254,8 +261,8 @@ impl Occurrences {
             .find_iter(line.as_bytes())
             .filter(|&at| {
                 !self.whole_word
-                    || (!line[..at].ends_with(is_word_char)
-                        && !line[at + self.needle.len()..].starts_with(is_word_char))
+                    || (is_word_boundary_at(line, at)
+                        && is_word_boundary_at(line, at + self.needle.len()))
             })
             .take(limit)
             .count()
@@ -291,11 +298,27 @@ mod tests {
     use plinth_editor::{Document, DocumentId};
 
     #[test]
+    fn mixed_script_word_marks_match_the_caret_and_ruler() {
+        let line = "我在用Plinth写作，也用Plinth阅读。Plinth2 _Plinth Plinth_var";
+        let mut doc = Document::from_text(DocumentId(1), line);
+        let chars: Vec<_> = line.chars().collect();
+        for col in [3, 5, 19] {
+            doc.selection = plinth_core::Selection::point(col);
+            let query = Occurrences::of(&doc).unwrap();
+            assert_eq!(query.needle, "Plinth");
+            assert_eq!(query.find(&chars).collect::<Vec<_>>(), [(3, 9), (14, 20)]);
+            assert_eq!(query.count_in(&Finder::new(&query.needle), line, 10), 2);
+        }
+        doc.selection = plinth_core::Selection::point(9);
+        assert_eq!(Occurrences::of(&doc).unwrap().needle, "写作");
+    }
+
+    #[test]
     fn counts_match_character_highlights_at_word_and_line_boundaries() {
         let long = format!("{}id中 id", "🙂".repeat(MAX_LINE_CHARS - 2));
         for needle in ["id", "width", "中文id", "aa", "aaaa", "🙂id", "a🙂"] {
             for selected in [false, true] {
-                if !selected && !needle.chars().all(is_word_char) {
+                if !selected && !needle.chars().all(|c| WordClass::of(c).is_word()) {
                     continue;
                 }
                 let mut doc = Document::from_text(DocumentId(1), needle);

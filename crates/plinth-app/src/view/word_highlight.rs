@@ -1,6 +1,7 @@
 //! 编辑器与差异视图共用的字词匹配与固定高亮。
 
 use super::*;
+use plinth_core::movement::is_word_boundary;
 
 /// 固定高亮的调色板：琥珀、蓝、紫、青、粉、绿，按色相错开。
 ///
@@ -13,11 +14,6 @@ const WORD_HIGHLIGHT_COLORS: [Color; WORD_HIGHLIGHT_COUNT] = [
     Color::hex(0xF9759D).alpha(0.38),
     Color::hex(0x83B83D).alpha(0.38),
 ];
-
-/// 是否为组成词的字符：字母、数字或下划线。
-pub(crate) fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
 
 /// 返回行内的字面匹配，范围以字符列计。
 pub(super) fn line_occurrences<'a>(
@@ -37,7 +33,9 @@ pub(super) fn line_occurrences<'a>(
             if whole_word {
                 let before = start.checked_sub(1).map(|i| chars[i]);
                 let after = chars.get(start + n).copied();
-                if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                if !is_word_boundary(before, needle.first().copied())
+                    || !is_word_boundary(needle.last().copied(), after)
+                {
                     continue;
                 }
             }

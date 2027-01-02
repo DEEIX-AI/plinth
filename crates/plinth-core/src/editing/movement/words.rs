@@ -86,17 +86,22 @@ pub fn word_at(text: &impl Lines, pos: usize) -> (usize, usize) {
     (edge(true), edge(false))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WordClass {
+/// 编辑、选词和全字匹配共用的字素类别。连续中日韩文字暂按一段处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordClass {
+    /// 空白。
     Space,
-    /// 字母、数字和下划线。
+    /// 中日韩文字以外的字母、数字和下划线。
     Word,
+    /// 汉字、假名和韩文。
     EastAsian,
+    /// 标点及其他符号。
     Punct,
 }
 
 impl WordClass {
-    fn of(first: char) -> Self {
+    /// 用字素首字符分类。
+    pub fn of(first: char) -> Self {
         if first.is_whitespace() {
             Self::Space
         } else if first.is_alphabetic()
@@ -115,6 +120,27 @@ impl WordClass {
             Self::Punct
         }
     }
+
+    /// 该类字符能否组成整词。
+    pub fn is_word(self) -> bool {
+        matches!(self, Self::Word | Self::EastAsian)
+    }
+}
+
+/// 全字匹配只拒绝切入同类词内的边界。空白、标点及行首尾都允许匹配。
+pub fn is_word_boundary(left: Option<char>, right: Option<char>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return true;
+    };
+    let class = WordClass::of(left);
+    !class.is_word() || class != WordClass::of(right)
+}
+
+/// 在 UTF-8 字节偏移处检查整词边界。越界或位于字符内部时返回假。
+pub fn is_word_boundary_at(text: &str, byte: usize) -> bool {
+    text.split_at_checked(byte).is_some_and(|(left, right)| {
+        is_word_boundary(left.chars().next_back(), right.chars().next())
+    })
 }
 
 fn classified_graphemes(

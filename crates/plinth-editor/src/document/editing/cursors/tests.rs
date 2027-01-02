@@ -73,6 +73,48 @@ fn paste_spreads_lines_when_the_counts_match() {
 }
 
 #[test]
+fn mixed_script_word_selection_and_deletion_share_edges() {
+    let source = "我在用Plinth写作，也用Plinth阅读。Plinth2 _Plinth Plinth_var";
+    let mut d = doc(source, &[5]);
+    d.set_language("note.md");
+    let selected = vec![Selection::new(3, 9), Selection::new(14, 20)];
+    assert_eq!(movement::word_at(d.text(), 5), (3, 9));
+    assert_eq!(d.select_all_occurrences(), Ok(2));
+    assert_eq!(d.selections().0, selected);
+    run(&mut d, Command::Insert("Rust".into()));
+    assert_eq!(text(&d), source.replacen("Plinth", "Rust", 2));
+    run(&mut d, Command::Undo);
+    assert_eq!(text(&d), source);
+    assert_eq!(d.selections().0, selected);
+
+    let mut d = doc(source, &[3]);
+    run(
+        &mut d,
+        Command::MoveRight {
+            word: true,
+            extend: false,
+        },
+    );
+    assert_eq!(d.selection, Selection::point(9));
+    run(&mut d, Command::Backspace { word: true });
+    assert_eq!(text(&d), source.replacen("Plinth", "", 1));
+    run(&mut d, Command::Undo);
+    assert_eq!(d.selection, Selection::point(9));
+    run(
+        &mut d,
+        Command::MoveLeft {
+            word: true,
+            extend: false,
+        },
+    );
+    assert_eq!(d.selection, Selection::point(3));
+    assert_eq!(d.add_next_occurrence(), Ok(true));
+    assert_eq!(d.add_next_occurrence(), Ok(true));
+    assert_eq!(d.selections().0, selected);
+    assert_eq!(d.add_next_occurrence(), Ok(false));
+}
+
+#[test]
 fn next_occurrence_selects_the_word_then_each_match() {
     let mut d = doc("foo bar foo foobar\nfoo", &[1]);
     assert_eq!(d.add_next_occurrence(), Ok(true));

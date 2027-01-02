@@ -7,6 +7,36 @@ use super::*;
 use crate::matcher::Options;
 
 #[test]
+fn mixed_script_word_across_read_boundaries() {
+    let path = std::env::temp_dir().join(format!("plinth-words-{}.md", std::process::id()));
+    let text = format!(
+        "{}\r\n用Plinth写作，也用Plinth2",
+        "a".repeat(BINARY_SNIFF - 2)
+    );
+    std::fs::write(&path, text).unwrap();
+    let matcher = Matcher::new(
+        "Plinth",
+        Options {
+            whole_word: true,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let (hits, _) = search_file(
+        &matcher,
+        &mut Vec::new(),
+        &path,
+        10,
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].cols, 1..7);
+    assert_eq!(&hits[0].preview[hits[0].highlight.clone()], "Plinth");
+}
+
+#[test]
 fn properties_hits_keep_literal_escapes_across_read_boundaries() {
     let path =
         std::env::temp_dir().join(format!("plinth-search-{}.properties", std::process::id()));

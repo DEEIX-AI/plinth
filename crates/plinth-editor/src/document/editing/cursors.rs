@@ -897,14 +897,19 @@ impl Document {
     /// 不在词上时返回 `None`。
     fn word_around(&self, pos: usize) -> Option<(usize, usize)> {
         let (a, b) = movement::word_at(&self.text, pos);
-        let word = a < b && self.text.substring(a, b).chars().all(is_word_char);
+        let word = a < b
+            && self
+                .text
+                .substring(a, b)
+                .chars()
+                .all(|c| movement::WordClass::of(c).is_word());
         word.then_some((a, b))
     }
 
     /// 返回全文中 `needle` 的每一处出现（字符偏移，左闭右开），区分大小写，按位置排序，
     /// 最多 [`MAX_MATCHES`] 处。
     ///
-    /// `whole_word` 为真时两端不能紧挨着字母、数字或下划线。
+    /// `whole_word` 为真时两端沿用按词移动的分类。
     fn find_all(
         &self,
         needle: &str,
@@ -936,13 +941,17 @@ impl Document {
             return Ok(());
         }
         let len = needle.chars().count();
+        let first = needle.chars().next();
+        let last = needle.chars().next_back();
         // 重叠的匹配（如在 `aaa` 中找 `aa`）只取前一处，见 [`each_byte_match`]。
         each_byte_match(rope, needle.as_bytes(), rope.char_to_byte(from), |at| {
             let start = rope.byte_to_char(at);
             if whole_word {
                 let before = start.checked_sub(1).and_then(|c| rope.get_char(c));
                 let after = rope.get_char(start + len);
-                if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
+                if !movement::is_word_boundary(before, first)
+                    || !movement::is_word_boundary(last, after)
+                {
                     return true;
                 }
             }
@@ -969,11 +978,6 @@ pub(crate) fn others(all: &[Selection], primary: usize) -> Vec<Selection> {
         .filter(|&(i, _)| i != primary)
         .map(|(_, &s)| s)
         .collect()
-}
-
-/// 是否是词的组成字符：字母、数字或下划线。
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 #[cfg(test)]
