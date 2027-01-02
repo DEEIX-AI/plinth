@@ -203,6 +203,8 @@ pub(crate) struct MarkdownPreview {
     pub toggled_now: Option<u64>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
+    /// 关闭图片灯箱时若窗口宽度刚发生变化，待下一帧排版后恢复相对位置。
+    pub(crate) pending_image_return: Option<(DocumentId, viewer::ImageOpenAnchor)>,
     source_heading: Option<source_heading::SourceHeading>,
     /// 大纲、符号面板或外部链接跳转到全文预览文档时的待定位目标（文档 ID、原文字符节偏移、原文行号、是否脉冲高亮）：
     /// 退出实时语法编辑展开或首次排版完成后执行平滑滚动。
@@ -412,6 +414,7 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            pending_image_return: None,
             source_heading: None,
             pending_source_jump: None,
             link_sources: HashMap::new(),
@@ -491,6 +494,7 @@ impl MarkdownPreview {
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
         self.pending_anchor.take_if(|(doc, _)| *doc == id);
+        self.pending_image_return.take_if(|(doc, _)| *doc == id);
         self.session.live.forget_doc(id);
         self.editing.revisit.forget(id);
         self.pending_source_jump
