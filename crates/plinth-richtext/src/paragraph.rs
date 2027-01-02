@@ -756,12 +756,7 @@ pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<Strin
         next_rest.len() >= fence_len && next_rest.chars().all(|c| c == fence_ch)
     });
     if next_is_closing {
-        let prefix = format!(
-            "{}{}",
-            parsed.quote,
-            plinth_markdown::line_prefix::list_continuation(&parsed)
-        );
-        (Some(prefix), 0)
+        (Some(parsed.fence_margin()), 0)
     } else {
         let quote_chars = next.map_or(0, |line| parse(line).quote.chars().count());
         (None, quote_chars)

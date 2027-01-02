@@ -42,7 +42,7 @@ impl InputRulePlan {
 /// 围栏开行末尾按回车时的规则判定结果。
 #[derive(Debug, Clone)]
 pub enum FenceEnterRule {
-    /// 下方已存在对应的闭围栏，交由常规换行处理。
+    /// 下方已有闭围栏，只需按开行的容器前缀换行。
     Closed,
     /// 需要自动补全闭围栏（原始换行 + 可独立撤销的闭围栏插入）。
     AutoClose(Box<InputRulePlan>),
@@ -222,6 +222,13 @@ fn fullwidth_block_prefix(before: &str) -> Option<(usize, String)> {
     Some((body.len(), format!("{}. ", &body[..digits_len])))
 }
 
+fn fence_line<'a>(rope: &Rope, line: usize, text: &'a str) -> Option<enter::FenceLine<'a>> {
+    enter::FenceLine::new(text, |margin| {
+        let above = crate::commands::lines_above(rope, line);
+        enter::item_continuation_bytes(margin, above.iter().map(String::as_str))
+    })
+}
+
 /// 规划行首输入第三个 `` ` `` 或 `~` 时自动补全闭围栏的两段式事务。
 ///
 /// 第 1 次撤销移除自动补全的闭围栏，保留用户输入的三个围栏字符；第 2 次撤销撤回输入字符。
@@ -250,7 +257,8 @@ pub fn plan_fence_char_rule(
     // opening line (` ```code``` `), retract the speculative empty closing fence right below it.
     if mark == "`"
         && line + 1 < rope.len_lines()
-        && let Some((open_end, expected_close)) = enter::opening_backtick_fence_close(&current)
+        && let Some((open_end, expected_close)) =
+            fence_line(rope, line, &current).and_then(|opening| opening.backtick_close())
         && at > open_end
         && !current[open_end..at].chars().all(|c| c == '`')
         && !current[open_end..].contains('`')
@@ -291,7 +299,7 @@ pub fn plan_fence_char_rule(
         return None;
     }
     let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-    let tail = match enter::fence_lazy(&typed, &current[at..], below)? {
+    let tail = match fence_line(rope, line, &typed)?.complete(&current[at..], below)? {
         Fence::Open { tail, .. } => tail,
         Fence::Closed => return None,
     };
@@ -325,7 +333,7 @@ pub fn plan_fence_char_rule(
 /// 规划围栏开行末尾回车时的闭围栏自动补全。
 ///
 /// - 返回 `None`：当前位置不是围栏开行，交由普通正文回车处理；
-/// - 返回 `Some(FenceEnterRule::Closed)`：下方已闭合，按普通换行处理；
+/// - 返回 `Some(FenceEnterRule::Closed)`：下方已闭合，只插入内容行；
 /// - 返回 `Some(FenceEnterRule::AutoClose(plan))`：先提交换行与续行前缀，再提交可独立撤销的闭围栏。
 pub fn plan_fence_enter_rule(
     rope: &Rope,
@@ -350,7 +358,7 @@ pub fn plan_fence_enter_rule(
     let line_str = line_text(rope, line);
     let after = &line_str[(byte - start).min(line_str.len())..];
     let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
-    let fence = enter::fence_lazy(&before, after, below)?;
+    let fence = fence_line(rope, line, &before)?.complete(after, below)?;
     let (head, tail) = match fence {
         Fence::Open { head, tail } => (head, tail),
         Fence::Closed => return Some(FenceEnterRule::Closed),

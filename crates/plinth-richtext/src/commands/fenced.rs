@@ -17,13 +17,7 @@ fn fence_quote_depth(rope: &Rope, fenced: &Fenced) -> usize {
 /// An opening fence can also start on the marker line of a list item.
 pub(crate) fn fence_margin(rope: &Rope, fenced: &Fenced) -> String {
     let line = line_text(rope, fenced.first);
-    let opening = enter::parse(&line);
-    if opening.marker.is_some() {
-        format!("{}{}", opening.quote, enter::list_continuation(&opening))
-    } else {
-        let (quote, indent) = enter::margins(&line);
-        line[..quote + indent].to_owned()
-    }
+    enter::parse(&line).fence_margin()
 }
 
 /// Keep every new line inside the original fence, without copying the first
