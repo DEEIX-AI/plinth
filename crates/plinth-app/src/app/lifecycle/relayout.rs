@@ -152,6 +152,11 @@ impl App {
         // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
         // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
         let title_menu = self.title_menu_layout(w);
+        let top_bar_height = if cfg!(windows) && self.window.controls && title_menu.height == 0. {
+            WINDOWS_CAPTION_HEIGHT
+        } else {
+            TOP_BAR
+        };
         let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
         let sidebar_inset = self.sidebar_card_metrics().map_or(0., |(inset, _)| inset);
         let picker_list_height = if self.overlays.picker.open {
@@ -160,7 +165,7 @@ impl App {
                 - status_height
                 - title_menu.height
                 - (sidebar_inset * shown).round()
-                - TOP_BAR_END
+                - (ISLAND_MARGIN + top_bar_height)
                 - BAR_HEIGHT
                 - 2.0 * PICKER_PAD
                 - 16.0)
@@ -174,6 +179,7 @@ impl App {
             (self.panels.right_sidebar.width, self.right_sidebar_shown());
         self.layout = Layout::compute(crate::layout::LayoutInputs {
             width: w,
+            top_bar_height,
             title_menu,
             height: h,
             panel_width: panel,
@@ -473,9 +479,9 @@ impl App {
             card_bottom - l.status.h.max(0.0)
         };
         let top_end = if outer_tabs {
-            OUTER_TAB_BAR_END
+            OUTER_TAB_BAR_END.min(l.top_bar.h + ISLAND_MARGIN)
         } else {
-            TOP_BAR_END
+            l.top_bar.h + ISLAND_MARGIN
         };
         if w < 120.0 || editor_bottom < l.title_menu.height + l.title_inset + top_end + 80.0 {
             return;

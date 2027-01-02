@@ -416,12 +416,16 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
                 idle_color: if classic { p.text } else { p.text_muted },
             },
             move |frame, r, color, _| {
+                const SIZE: f32 = 10.;
                 let at = center(r);
                 match control {
-                    WindowControl::Minimize => icons::minimize(frame, at, 10.0, color, r),
+                    WindowControl::Minimize => icons::minimize(frame, at, SIZE, color, r),
                     WindowControl::Maximize => {
-                        icons::maximize(frame, at, 10.0, maximized, color, r)
+                        icons::maximize(frame, at, SIZE, maximized, color, r)
                     }
+                    #[cfg(windows)]
+                    WindowControl::Close => icons::window_close(frame, at, SIZE, color, r),
+                    #[cfg(not(windows))]
                     WindowControl::Close => icons::close(frame, at, 9.0, color, r),
                 }
             },

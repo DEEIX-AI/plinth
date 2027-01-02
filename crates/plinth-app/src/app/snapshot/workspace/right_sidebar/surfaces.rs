@@ -4,6 +4,59 @@ use crate::layout::Setting;
 use SurfaceStyle::{Card, Flat};
 use plinth_config::{SurfaceStyle, TabBarMode, TabStyle};
 
+#[cfg(windows)]
+#[test]
+fn windows_caption_buttons_keep_their_size_across_scales() {
+    let (mut app, root) = wide_notebook_app("caption-buttons");
+    app.config.ui_animations = Some(false);
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    for menu in [false, true] {
+        app.config.ui_menu_bar = Some(menu);
+        app.sync_title_bar();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            app.frame
+                .renderer
+                .as_mut()
+                .unwrap()
+                .resize_offscreen(900., 480., scale);
+            settle_sidebars(&mut app);
+            let l = app.layout;
+            assert_eq!(l.caption_bottom(), 34.);
+            assert_eq!(l.title_menu.height > 0., menu);
+            shoot(
+                &mut app,
+                &format!("caption-{menu}-{}", (scale * 100.) as u32),
+            );
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let widths = app.window_control_rects().map(|(r, control)| {
+                assert_eq!((r.w, r.h), (28., 28.));
+                assert_eq!(r.y + r.h / 2., 17.);
+                assert!(app.resize_edge_at(r.x + 14., r.y).is_none());
+                assert_eq!(app.window_control_at(r.x + 14., r.y), Some(control));
+                let (cx, cy) = rect_center(r);
+                let near = |v: f32| {
+                    ((v - 9.) * scale).round() as usize..((v + 9.) * scale).round() as usize
+                };
+                let pixel = |x: usize, y: usize| {
+                    image.pixels[y * image.width as usize + x].to_ne_bytes()[1]
+                };
+                let bg = pixel(near(cx).start, near(cy).start);
+                near(cx)
+                    .filter(|&x| near(cy).any(|y| pixel(x, y).abs_diff(bg) > 32))
+                    .count()
+            });
+            let min = *widths.iter().min().unwrap();
+            let max = *widths.iter().max().unwrap();
+            assert!(
+                min as f32 >= 9. * scale && max - min <= 2,
+                "{scale}: {widths:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn title_menu_keeps_workspace_rows_aligned_across_themes() {
@@ -346,7 +399,9 @@ fn workspace_surfaces_fit_single_and_multiple_tabs() {
                         let (x, y) = rect_center(l.sidebar_button);
                         assert!(side.contains(x, y));
                         let nav = &app.panels.sidebar.navigation;
-                        assert!(nav.mode_track.y >= side.y + 5.);
+                        assert!(
+                            nav.mode_track.y >= side.y + (l.top_bar.h - nav.mode_track.h) * 0.5
+                        );
                         assert_eq!(rect_center(nav.mode_track).1, y);
                         assert!(nav.mode_track.bottom() < nav.folder_menu.y);
                         if controls {
