@@ -2,6 +2,10 @@
 
 ### ✨ Feature
 
+- Auto Save now defaults to **Immediately**. In Settings, choose a delay of 1, 2, 3, 5 or 10 seconds if you prefer. If you turned Auto Save off, it stays off.
+- Hover over the outline in the left page margin to jump to a heading. Pin it to keep it open.
+- Press Tab at the start of a paragraph or block quote to insert two full-width or half-width spaces.
+- Create a theme, style overlay, file icon set or writing template project from **Settings → Extensions → … → New Extension Project**. Creating a project leaves it uninstalled.
 - Drag tools in the right sidebar to reorder them. You can move or hide each extension panel independently.
 - Choose a four-character first-line indent without changing the Markdown source.
 - On Windows and Linux, show File, Edit and other menus in the custom title bar. They collapse into a single button when the window gets narrow.
@@ -9,14 +13,17 @@
 - Use the KDE Plasma global menu to control the active Plinth window.
 
 ### ⚡ Optimization
-- Updates follow the installed build. The channel selector has been removed from Settings. Stable builds only receive stable updates. To try a beta, install it from GitHub Releases.
 
+- Updates follow the installed build. The channel selector has been removed from Settings. Stable builds only receive stable updates. To try a beta, install it from GitHub Releases.
 - Reopening a workspace restores expanded folders, sidebar views, link and tag filters, and your reading position in open notes.
 - The default text column is narrower, with more space around it. Settings, sidebars and extension panels now share the same control styles.
 - Theme Studio preserves inherited component styles. **Plinth now loads only V2 themes.** Book requires version 1.0.1. For custom V1 themes, keep the original and convert a copy with `cargo xtask theme migrate old.toml new.toml`.
 
 ### 🐛 Fixed
 
+- Fenced code blocks inside lists and quotes now keep their indentation and quote markers when you press Enter or select a language.
+- The sidebar footer is available when you open a single file.
+- If the download server is unreachable, Plinth checks GitHub for updates.
 - Read-only mode stays on when you switch or open notes in the same window. Leaving the mode keeps individual file locks in place.
 - After a Plinth upgrade, Extensions still lists compatible older language packs. Existing translations remain active. Missing messages and messages with incompatible arguments appear in English.
 - Typewriter mode keeps the current line about 45% down the editor from the first line. You can still scroll freely to read.
