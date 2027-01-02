@@ -10,13 +10,23 @@ use super::*;
 pub(crate) const LINUX_WINDOW_RADIUS: f32 = 12.0;
 
 impl App {
-    /// 按系统窗口更新 `WindowState::corner_radii`；全屏或最大化时窗口没有圆角。
+    /// 按系统窗口更新 `WindowState::corner_radii`；全屏、最大化或平铺时窗口没有圆角。
     ///
     /// 在窗口创建、渲染器初始化、大小改变与窗口装饰改变时调用。
     pub(in crate::app) fn sync_window_corners(&mut self) {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
+            use winit::platform::wayland::WindowExtWayland;
+
+            // 分屏可能只标记一条贴边。四角一起变直，保留窗口描边和拖动边缘。
+            let tiled = self
+                .window
+                .handle
+                .as_ref()
+                .and_then(|window| window.tiled_edges())
+                .is_some_and(|edges| edges.any());
             let rounded = self.window.controls
+                && !tiled
                 && !self.is_fullscreen()
                 && !self.window_maximized()
                 && self
