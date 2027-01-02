@@ -612,8 +612,8 @@ pub struct App {
     pub(crate) preview: preview::PreviewState,
     /// 界面各处出现、消失与折叠的过渡动画。
     pub(crate) motion: animation::Motions,
-    /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
     pub(crate) setup: Option<SetupPage>,
+    /// 更新日志的状态：待显示的更新提示、所在的标签和要显示的版本范围。
     pub(crate) release_notes: release_notes::ReleaseNotes,
     /// 状态栏键路径的缓存与扫描记录。
     pub key_path: status::breadcrumb::KeyPath,

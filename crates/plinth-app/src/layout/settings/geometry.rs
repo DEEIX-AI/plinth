@@ -199,7 +199,6 @@ pub struct SettingsView<'a> {
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
     pub modules: Modules,
-    /// 正在输入的设置项。
     pub show_image_folder: bool,
     pub image_upload: bool,
     pub host_expanded: bool,
@@ -208,6 +207,7 @@ pub struct SettingsView<'a> {
     pub image_override: bool,
     pub image_draft: bool,
     pub image_workspace: bool,
+    /// 正在输入的设置项。仅选中一行时仍为 `None`。
     pub editing: Option<Setting>,
     /// 正文的滚动量（像素）。
     pub scroll: f32,
