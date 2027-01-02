@@ -71,7 +71,7 @@ impl BlockReuse {
         index
     }
 
-    // 首次排版时为重复段落保留少量结果。编辑已有文档时保留按位置查找的路径。
+    // 首次排版时为重复正文和标题保留少量结果。编辑已有文档时保留按位置查找的路径。
     fn remember_shed(&mut self, hash: u64, laid: &Arc<LaidBlock>) {
         if matches!(self, Self::Ordered(blocks) if !blocks.is_empty()) {
             return;
@@ -91,20 +91,25 @@ impl BlockReuse {
         wanted: impl Fn(&LaidBlock) -> bool,
     ) -> Option<Arc<LaidBlock>> {
         if let Self::Ordered(blocks) = self {
-            let at = |j: usize| {
-                blocks
-                    .get(j)
-                    .filter(|(key, laid)| *key == hash && wanted(laid))
-                    .map(|(_, laid)| Arc::clone(laid))
+            // 块仍在原位，但刚进入保留范围时可能只剩几何信息。只重排该块，
+            // 避免把绘制项缺失误判成块移动，为整篇文档建索引并丢掉重复块。
+            let mut matched = false;
+            let mut at = |j: usize| {
+                let (key, laid) = blocks.get(j)?;
+                if *key != hash {
+                    return None;
+                }
+                matched = true;
+                wanted(laid).then(|| Arc::clone(laid))
             };
             // 一次拆段或合段后，后缀从文末对齐。
             if blocks.len() != count
-                && let Some(hit) = blocks.len().checked_sub(count - i).and_then(at)
+                && let Some(hit) = blocks.len().checked_sub(count - i).and_then(&mut at)
             {
                 return Some(hit);
             }
             let hit = at(i);
-            if hit.is_some() || editing || blocks.is_empty() {
+            if matched || editing || blocks.is_empty() {
                 return hit;
             }
         }
@@ -714,7 +719,12 @@ impl Laid {
             });
             // 不在需要保留的范围内的块释放要画的项；显示原文或打开抽屉的块总是保留。
             let laid = if !laid.is_shed() && raw.is_none() && drawer_i.is_none() && far(&laid) {
-                Arc::new(laid.shed())
+                let shed = Arc::new(laid.shed());
+                // 带行内格式的段落和标题不走纯文本测高路径，也复用有上限的离屏缓存。
+                if later.is_none() && matches!(block, Block::Paragraph(_) | Block::Heading(..)) {
+                    reuse.remember_shed(hash, &shed);
+                }
+                shed
             } else {
                 laid
             };
@@ -863,6 +873,27 @@ fn block_reuse_indexes_only_after_unexpected_displacement() {
     assert!(Arc::ptr_eq(&moved, &blocks[4].1));
     assert!(matches!(reuse, BlockReuse::Indexed(_)));
     assert!(reuse.lookup(1, 5, 4, false, |_| false).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn restoring_shed_blocks_keeps_positional_reuse() {
+    let full = Arc::new(LaidBlock::default());
+    let shed = Arc::new(full.shed());
+    let tail = Arc::new(LaidBlock::default().shed());
+    let blocks = vec![(1, Arc::clone(&full)), (2, shed), (1, Arc::clone(&tail))];
+    let visible = |block: &LaidBlock| !block.is_shed();
+
+    for (i, count) in [(1, 3), (2, 4)] {
+        let mut reuse = BlockReuse::Ordered(blocks.clone());
+        // 首次输入把原来在保留区外的块带进来。原位和拆段后从文末对齐都应只重排这一块。
+        assert!(reuse.lookup(i, count, 2, false, visible).is_none());
+        assert!(matches!(reuse, BlockReuse::Ordered(_)));
+        let next = reuse.lookup(i + 1, count, 1, false, |_| true).unwrap();
+        assert!(Arc::ptr_eq(&next, &tail));
+        let first = reuse.lookup(0, count, 1, false, visible).unwrap();
+        assert!(Arc::ptr_eq(&first, &full));
+    }
 }
 
 #[cfg(test)]
