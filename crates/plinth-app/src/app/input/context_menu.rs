@@ -268,6 +268,8 @@ pub enum MenuCommand {
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
     DropFolder(usize),
+    /// Idle delay in milliseconds.
+    AutoSaveDelay(u32),
     /// 设置通用页中「外部文件打开方式」菜单的一项。
     ExternalFileOpen(usize),
     /// 设置通用页中「网络代理」菜单：跟随系统。
@@ -741,6 +743,7 @@ impl MenuCommand {
             | MenuCommand::ThemeCustom(_)
             | MenuCommand::ThemeOption(..)
             | MenuCommand::ThemeGroup(..)
+            | MenuCommand::AutoSaveDelay(_)
             | MenuCommand::ExportPreset(_)
             | MenuCommand::ExportSubpagePreset(_) => "",
             MenuCommand::WordCountUnit(_)
@@ -1053,6 +1056,7 @@ pub enum MenuTarget {
     Desktop(DesktopMenuTarget),
     OpenFolderMode,
     DropFolder,
+    AutoSaveDelay,
     /// 设置通用页中的「外部文件打开方式」。
     ExternalFileOpen,
     /// 设置通用页中的「网络代理」。

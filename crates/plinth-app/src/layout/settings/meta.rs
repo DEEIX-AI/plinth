@@ -122,6 +122,7 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
+            Setting::AutoSaveDelay => t!("settings-auto-save-delay"),
             Setting::SaveOnSwitch => t!("settings-save-on-switch"),
             Setting::FileSwitch(item) => item.label(),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
@@ -357,6 +358,7 @@ impl Setting {
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::TreeDoubleClick => Some(t!("settings-tree-double-click-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
+            Setting::AutoSaveDelay => Some(t!("settings-auto-save-delay-desc")),
             Setting::SaveOnSwitch => Some(t!("settings-save-on-switch-desc")),
             Setting::FileSwitch(item) => Some(item.description()),
             Setting::TabWidth => Some(t!("settings-tab-width-desc")),
@@ -766,6 +768,7 @@ impl Setting {
             | Setting::MarkdownDropFileAction
             | Setting::FileIcons
             | Setting::FileTreeSortOrder
+            | Setting::AutoSaveDelay
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
@@ -923,6 +926,29 @@ pub fn file_tree_sort_order_label(choice: plinth_config::FileTreeSortOrder) -> &
         NameDesc => t!("settings-tree-sort-name-desc"),
         ModifiedDesc => t!("settings-tree-sort-modified-desc"),
         CreatedDesc => t!("settings-tree-sort-created-desc"),
+    }
+}
+
+pub(crate) const AUTO_SAVE_DELAYS_MS: [u32; 6] = [
+    plinth_config::Config::IMMEDIATE_AUTO_SAVE_DELAY,
+    1000,
+    2000,
+    3000,
+    5000,
+    10_000,
+];
+
+pub(crate) fn auto_save_delay_label(ms: u32) -> String {
+    match ms {
+        plinth_config::Config::IMMEDIATE_AUTO_SAVE_DELAY => {
+            t!("settings-auto-save-instant").to_owned()
+        }
+        _ if ms.is_multiple_of(1000) => t!(
+            "settings-auto-save-seconds",
+            count = (ms / 1000).to_string()
+        ),
+        // Preserve custom values from config.json without rounding to a preset.
+        _ => t!("settings-auto-save-milliseconds", count = ms.to_string()),
     }
 }
 

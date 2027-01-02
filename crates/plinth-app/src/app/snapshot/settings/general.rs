@@ -22,12 +22,39 @@ fn auto_save_settings_round_trip_as_independent_switches() {
     app.open_settings_page(Some(SettingsPage::Files));
     shoot(&mut app, "autosave-settings-narrow");
     let layout = app.settings_layout();
-    for option in [Setting::AutoSave, Setting::SaveOnSwitch] {
+    for option in [
+        Setting::AutoSave,
+        Setting::AutoSaveDelay,
+        Setting::SaveOnSwitch,
+    ] {
         let row = layout.row(option).unwrap();
         assert!(row.text.right() <= row.control.x || row.text.bottom() <= row.control.y);
         assert!(row.control.right() <= row.row.right());
     }
-    assert!(t!("settings-auto-save-desc").contains("15"));
+    let delay = Setting::AutoSaveDelay;
+    assert_eq!(
+        app.settings_popup_label(delay),
+        t!("settings-auto-save-instant")
+    );
+    click_part(&mut app, SettingsPart::Action(delay));
+    assert!(app.settings_menu_open(delay));
+    assert!(app.menu_checked(MenuCommand::AutoSaveDelay(10)));
+    assert_eq!(
+        menu_commands(&app),
+        [10, 1000, 2000, 3000, 5000, 10_000].map(|ms| (MenuCommand::AutoSaveDelay(ms), true))
+    );
+    shoot(&mut app, "autosave-delay-menu");
+    for ms in [1000, 2000, 3000, 5000, 10_000, 10] {
+        let command = MenuCommand::AutoSaveDelay(ms);
+        let label = app.menu_label(command).title;
+        assert!(!label.is_empty());
+        app.run_menu_command(command);
+        assert_eq!(app.settings_popup_label(delay), label);
+        assert_eq!(Config::load_from(&path).0.auto_save_delay, Some(ms));
+        click_part(&mut app, SettingsPart::Action(delay));
+        assert!(app.menu_checked(command));
+    }
+    app.run_menu_command(MenuCommand::AutoSaveDelay(1000));
     assert_ne!(t!("settings-save-on-switch"), "settings-save-on-switch");
     assert!(app.switch_on(Setting::AutoSave));
     assert!(!app.switch_on(Setting::SaveOnSwitch));
@@ -37,15 +64,35 @@ fn auto_save_settings_round_trip_as_independent_switches() {
         (Setting::SaveOnSwitch, false, false),
         (Setting::AutoSave, true, false),
     ] {
+        // Hiding the delay menu moves the next switch into its old hit area.
+        paint(&mut app);
         click_part(&mut app, SettingsPart::Switch(switch));
         assert_eq!(app.switch_on(Setting::AutoSave), idle);
         assert_eq!(app.switch_on(Setting::SaveOnSwitch), on_change);
         let (config, problems) = Config::load_from(&path);
         assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(app.settings_layout().row(delay).is_some(), idle);
+        assert_eq!(
+            Setting::found("autoSaveDelay", app.settings_modules()).contains(&delay),
+            idle
+        );
+        assert_eq!(config.auto_save_delay, Some(1000));
         assert_eq!(config.save_after_idle(), idle);
         assert_eq!(config.save_on_switch(), on_change);
         assert!(!config.legacy_focus_save());
     }
+    app.config.auto_save_delay = Some(250);
+    assert_eq!(
+        app.settings_popup_label(delay),
+        t!("settings-auto-save-milliseconds", count = "250")
+    );
+    click_part(&mut app, SettingsPart::Action(delay));
+    assert!(
+        menu_commands(&app)
+            .iter()
+            .all(|(cmd, _)| !app.menu_checked(*cmd))
+    );
+    assert_eq!(app.config.auto_save_delay, Some(250));
 }
 
 #[test]

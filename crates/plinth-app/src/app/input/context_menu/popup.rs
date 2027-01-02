@@ -2159,6 +2159,7 @@ impl App {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
+            MenuCommand::AutoSaveDelay(ms) => self.config.auto_save_delay_ms() == ms,
             MenuCommand::ExternalFileOpen(i) => {
                 plinth_config::ExternalFileOpen::ALL.get(i)
                     == Some(&self.config.external_file_open.unwrap_or_default())

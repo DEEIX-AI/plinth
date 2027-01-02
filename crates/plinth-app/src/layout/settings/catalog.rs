@@ -297,6 +297,8 @@ pub enum Setting {
     TabWidth,
     /// 自动保存。
     AutoSave,
+    /// 停止输入后自动保存的延迟（毫秒）。
+    AutoSaveDelay,
     /// 切换文件时保存上一份文档。
     SaveOnSwitch,
     /// 只读写单个布尔配置的文件开关。带额外副作用的选项单独处理。
@@ -627,6 +629,14 @@ impl Setting {
     /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
     pub(crate) fn search_aliases(self) -> &'static [&'static str] {
         match self {
+            Self::AutoSaveDelay => &[
+                "autoSaveDelay",
+                "auto save delay",
+                "自动保存延迟",
+                "即时保存",
+                "immediately",
+                "毫秒",
+            ],
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],

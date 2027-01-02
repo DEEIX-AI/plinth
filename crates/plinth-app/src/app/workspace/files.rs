@@ -22,8 +22,6 @@ pub use picker::PickEvent;
 #[cfg(test)]
 pub(crate) use naming::suggested_markdown_stem;
 
-const AUTO_SAVE_DELAY: Duration = Duration::from_secs(15);
-
 /// 只有浏览中的标签可以原地替换。保存和撤销都不代表用户已结束编辑。
 fn can_replace_tab(doc: &Document) -> bool {
     !doc.is_pinned()
@@ -38,7 +36,7 @@ fn can_replace_tab(doc: &Document) -> bool {
 struct PendingSave {
     draft: SaveConfirmation,
     /// None after an attempt. A failed revision must not start a retry loop.
-    due: Option<Instant>,
+    last_edit: Option<Instant>,
     /// Cleared after each scan so closed and clean documents can be dropped in one pass.
     seen: bool,
 }
@@ -47,7 +45,7 @@ impl PendingSave {
     fn new(doc: &Document, now: Instant) -> Self {
         Self {
             draft: doc.save_confirmation(),
-            due: Some(now + AUTO_SAVE_DELAY),
+            last_edit: Some(now),
             seen: false,
         }
     }
@@ -56,9 +54,9 @@ impl PendingSave {
         self.seen = true;
         if !self.draft.matches(doc) {
             self.draft = doc.save_confirmation();
-            self.due = Some(now + AUTO_SAVE_DELAY);
+            self.last_edit = Some(now);
         }
-        self.due
+        self.last_edit
     }
 }
 
@@ -1354,7 +1352,7 @@ impl App {
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
-    /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
+    /// 修改的文档从最后一次修改起等待设定的时间。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
         // 等待确认时保留计时器，取消关闭后继续计时。
         if self.frame.bench.silent() || self.auto_save_paused() {
@@ -1381,6 +1379,8 @@ impl App {
             self.auto_save_watch.pending.clear();
             return None;
         }
+        // Keep elapsed idle time when the user changes the delay in another window.
+        let delay = Duration::from_millis(self.config.auto_save_delay_ms().into());
         let composing = self.composing_document();
         let mut ready = Vec::new();
         let mut next = None;
@@ -1393,15 +1393,16 @@ impl App {
                 .pending
                 .entry(doc.id)
                 .or_insert_with(|| PendingSave::new(doc, now));
-            let Some(due) = timer.observe(doc, now) else {
+            let Some(last_edit) = timer.observe(doc, now) else {
                 continue;
             };
             // The next IME event wakes the loop. Do not spin on an expired deadline.
             if Some(doc.id) == composing {
                 continue;
             }
+            let due = last_edit + delay;
             if due <= now {
-                timer.due = None;
+                timer.last_edit = None;
                 ready.push(doc.id);
             } else {
                 next = Some(next.map_or(due, |other: Instant| other.min(due)));

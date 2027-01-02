@@ -42,6 +42,7 @@ pub struct Modules {
     pub sidebar_vibrancy: bool,
     pub extensions: bool,
     pub updates: bool,
+    pub auto_save: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -169,9 +170,10 @@ impl SettingsPage {
     /// 控件、搜索结果与键盘导航共用实际可见分组。
     pub fn visible_sections(self, modules: Modules) -> Vec<Section> {
         let mut sections = self.sections();
-        if matches!(self, Self::General | Self::Extensions) {
+        if matches!(self, Self::General | Self::Extensions | Self::Files) {
             for section in &mut sections {
                 section.items.retain(|setting| match setting {
+                    Setting::AutoSaveDelay => modules.auto_save,
                     Setting::CheckUpdates => modules.updates,
                     Setting::ExtensionsDirectory | Setting::ExtensionsReload => modules.extensions,
                     _ => true,
@@ -550,6 +552,7 @@ fn markdown_sections() -> Vec<Section> {
 fn files_sections() -> Vec<Section> {
     let mut save_restore = vec![
         Setting::AutoSave,
+        Setting::AutoSaveDelay,
         Setting::SaveOnSwitch,
         Setting::FileSwitch(FileSwitch::HotExit),
     ];

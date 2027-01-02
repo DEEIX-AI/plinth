@@ -818,6 +818,10 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
         app.settings_show_page(SettingsPage::Editor);
         app.settings.scroll = 0.;
         shoot(&mut app, &format!("prose-tab-{ltag}"));
+        app.open_settings_page(Some(SettingsPage::Files));
+        shoot(&mut app, &format!("files-auto-save-{ltag}"));
+        app.settings_open_menu(Setting::AutoSaveDelay);
+        shoot(&mut app, &format!("files-auto-save-menu-{ltag}"));
     }
     let mut violations: Vec<String> = Vec::new();
 

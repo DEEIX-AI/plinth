@@ -171,6 +171,8 @@ pub struct Config {
     pub tab_width: Option<usize>,
     /// 未设置时，停止输入后自动保存符合条件的文档。
     pub auto_save: Option<AutoSave>,
+    /// 停止修改后写回原文件的等待时间（毫秒）。独立于切换时保存和草稿恢复。
+    pub auto_save_delay: Option<u32>,
     /// 切换文档时是否保存。未设置时仅旧版失焦保存模式开启。
     pub save_on_switch: Option<bool>,
     /// 热退出默认开启。退出时仅对已确认可恢复的草稿跳过保存询问。
@@ -556,6 +558,12 @@ impl Config {
         self.auto_save.unwrap_or(AutoSave::AfterDelay) == AutoSave::AfterDelay
     }
 
+    /// Idle delay in milliseconds for named documents.
+    pub fn auto_save_delay_ms(&self) -> u32 {
+        self.auto_save_delay
+            .unwrap_or(Self::DEFAULT_AUTO_SAVE_DELAY)
+    }
+
     /// Save the previous document when navigating to a different one.
     pub fn save_on_switch(&self) -> bool {
         self.save_on_switch
@@ -593,6 +601,13 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上下限为经验值。
     pub const TAB_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 1.0..=16.0;
+    /// Default idle time before writing the original file, in milliseconds.
+    pub const DEFAULT_AUTO_SAVE_DELAY: u32 = Self::IMMEDIATE_AUTO_SAVE_DELAY;
+    /// Coalesce edits within a short burst even in immediate mode.
+    pub const IMMEDIATE_AUTO_SAVE_DELAY: u32 = 10;
+    /// Accepted idle delays in milliseconds.
+    pub const AUTO_SAVE_DELAY_RANGE: std::ops::RangeInclusive<f32> =
+        Self::IMMEDIATE_AUTO_SAVE_DELAY as f32..=600_000.0;
     /// 终端回滚缓冲行数的合法范围。
     ///
     /// 超出范围的值在读入时忽略并报告；上限 1000000 行为经验值，避免回滚缓冲占用过多内存。

@@ -635,7 +635,7 @@ fn standalone_autosave_uses_the_same_idle_timer_and_honors_explicit_choices() {
     let now = Instant::now();
     assert_eq!(
         app.auto_save_tick(now),
-        Some(now + web_time::Duration::from_secs(15))
+        Some(now + web_time::Duration::from_millis(10))
     );
     app.config.auto_save = Some(AutoSave::Off);
     assert_eq!(app.auto_save_tick(Instant::now()), None);

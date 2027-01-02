@@ -288,6 +288,7 @@ impl App {
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::DropFolder => MenuTarget::DropFolder,
+            Setting::AutoSaveDelay => MenuTarget::AutoSaveDelay,
             Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,
             Setting::WordCountUnit => MenuTarget::WordCountUnit,
             Setting::FileIcons => MenuTarget::FileIconThemes,

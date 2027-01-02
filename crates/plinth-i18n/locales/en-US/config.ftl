@@ -46,6 +46,7 @@ config-out-of-range = { $setting } is outside the { $label } range ({ $range });
 config-label-font-size = font size
 config-label-sidebar-transparency = glass transparency
 config-label-zoom = zoom
+config-label-auto-save-delay = auto save delay
 config-label-tab-width = tab width
 config-label-lines = line count
 config-label-contrast = contrast
