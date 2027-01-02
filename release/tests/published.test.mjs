@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import test from "node:test";
 
 import { allReleaseAssets, buildPlan, collectReleaseAssets, releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
-import { betaBase, betaBranch, BETA_CHANNEL_BASE, MIRROR_BASE, pinnedKeys, releaseAssetUrl, signingGroup, STABLE_CHANNEL_BASE, updateChannels } from "../common/config.mjs";
+import { betaBase, betaBranch, FROZEN_BETA_BASE, MIRROR_BASE, pinnedKeys, releaseAssetUrl, signingGroup, STABLE_CHANNEL_BASE, updateChannels } from "../common/config.mjs";
 import { api } from "../distribution/published.mjs";
 import { betaBranchHead, existingDraft, formatChecksums, inspectRelease, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { publicKey, signFeed, signedAppcast, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
@@ -66,6 +66,10 @@ function fixture(t, version = "0.2.0-beta.1", signers = {}) {
       if (!release.prerelease) urls.set(`${STABLE_CHANNEL_BASE}/${name}`, bytes);
       if (release.prerelease || name.startsWith("unified-")) {
         const betaFile = name.replace(/^unified-/, "");
+        if (track === "unified") {
+          urls.set(`${MIRROR_BASE}/beta/${betaFile}`, bytes);
+          if (!release.prerelease) urls.set(`${MIRROR_BASE}/stable/${betaFile}`, bytes);
+        }
         for (const base of [betaBase(version), betaBase(version).replace(betaBranch(version), head)]) {
           urls.set(`${base}/${betaFile}`, bytes);
         }
@@ -86,12 +90,25 @@ function fixture(t, version = "0.2.0-beta.1", signers = {}) {
   return { check, release, published, urls, files, tag, keys, out, request };
 }
 
+test("download host must serve signed active feeds without redirects", async (t) => {
+  const { check, urls } = fixture(t, "0.2.0");
+  await check();
+  const beta = `${MIRROR_BASE}/beta/appcast-linux.xml`;
+  const expected = urls.get(beta);
+  urls.set(beta, Buffer.from("stale"));
+  await assert.rejects(check(), /Feed mirror .*beta.*length/);
+  await check({ skipR2: true }, { ...noWrites, waitForCache: () => urls.set(beta, expected) });
+  urls.set(`${MIRROR_BASE}/stable/appcast-windows.xml`, 302);
+  await assert.rejects(check(), /HTTP 302/);
+  await assert.rejects(check({ skipR2: true }), /HTTP 302/);
+});
+
 test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {
   for (const version of ["0.1.0-beta.7", "0.0.11", "0.1.0", "0.1.1"]) {
     const { check, urls, release, files } = fixture(t, version);
     assert.equal(files.size, release.prerelease ? 21 : version === "0.0.11" ? 23 : 29);
     await check();
-    urls.set(`${release.prerelease ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE}/appcast-linux.xml`, Buffer.from("old"));
+    urls.set(`${release.prerelease ? FROZEN_BETA_BASE : STABLE_CHANNEL_BASE}/appcast-linux.xml`, Buffer.from("old"));
     await assert.rejects(check(), release.prerelease ? /Beta: length/ : /Stable: length/);
   }
 });
@@ -269,14 +286,14 @@ test("R2 checks all files before creating only missing keys and verifies served 
   await check({ repair: "r2" });
 });
 
-test("C clients keep the same signing key and next-check URL across consecutive releases", async t => {
+test("C clients keep verifying each upgrade across the download host transition", async t => {
   const unified = generateKeyPairSync("ed25519");
   const first = fixture(t, "0.1.0", { unified });
-  const next = fixture(t, "0.1.1", { unified });
+  const releases = [first, ...["0.1.1", "0.1.6", "0.1.7", "0.1.8"].map(version => fixture(t, version, { unified }))];
   for (const platform of releasePlatforms) {
     const file = releaseAssets(platform, "0.1.0").find(asset => asset.feed).sourceName;
     let url = `${STABLE_CHANNEL_BASE}/unified-${file}`;
-    for (const release of [first, next]) {
+    for (const release of releases) {
       const feed = release.urls.get(url);
       assert.ok(verifyFeed(feed, unified.publicKey));
       const items = [...feed.toString().matchAll(/<enclosure url="([^"]+)" length="(\d+)" [^>]*sparkle:edSignature="([^"]+)"/g)];
@@ -288,7 +305,8 @@ test("C clients keep the same signing key and next-check URL across consecutive 
         const payload = JSON.parse(bytes);
         assert.equal("v" + payload.version, release.tag);
         assert.equal(payload.key, first.keys.unified);
-        url = payload.channels.split(" ")[0].slice("stable=".length).replace("{feed}", file);
+        const base = payload.channels.split(" ")[0].slice("stable=".length);
+        url = base.includes("{feed}") ? base.replace("{feed}", file) : `${base}/${file}`;
       }
     }
   }
@@ -381,7 +399,7 @@ test("GitHub-only RC cannot own or repair a channel or supersede its active Beta
   assert.equal(shouldSyncBetaChannel("0.1.0-beta.7", published), false);
   assert.equal(shouldSyncBetaChannel("0.1.0", published), true);
   for (const url of urls.keys()) {
-    if (url.startsWith(betaBase(version)) || url.startsWith(BETA_CHANNEL_BASE) || url.startsWith(MIRROR_BASE)) urls.delete(url);
+    if (url.startsWith(betaBase(version)) || url.startsWith(FROZEN_BETA_BASE) || url.startsWith(MIRROR_BASE)) urls.delete(url);
   }
   await check();
   for (const repair of ["beta", "r2"]) await assert.rejects(check({ repair }), /GitHub-only/);
@@ -405,9 +423,17 @@ test("read-only CLI audits both frozen entries from a newer checkout", async t =
       await assert.rejects(audit(opts), /VERSION/);
     }
     await assert.rejects(audit({ repair: "r2", skipR2: false }), /VERSION|read-only/);
-    const base = version === "0.0.11" ? STABLE_CHANNEL_BASE : BETA_CHANNEL_BASE;
+    const base = version === "0.0.11" ? STABLE_CHANNEL_BASE : FROZEN_BETA_BASE;
     urls.set(`${base}/appcast-linux.xml`, Buffer.from("wrong bytes"));
     await assert.rejects(audit(), /length/);
+  }
+});
+
+test("an explicit archive version cannot enable mirror writes", async t => {
+  for (const version of ["0.0.11", "0.1.0-beta.7"]) {
+    const { check, urls, tag } = fixture(t, version);
+    urls.set(`${MIRROR_BASE}/${tag}/SHA256SUMS`, 404);
+    await assert.rejects(check({ repair: "r2" }), /read-only/);
   }
 });
 

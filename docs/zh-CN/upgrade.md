@@ -30,9 +30,17 @@
 
 deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打开 Plinth。
 
+### 应用内更新的临时文件
+
+- Windows 安装版在安装器退出后删除本次下载的安装包，保留一条供下次启动读取的结果。若安装器要求重启 Windows，请按提示重启。
+- Linux AppImage 在原文件旁暂存新版。退出时再次验证并替换，取消或失败时清理暂存包。
+- 新版 Windows 和 AppImage 在启动时尝试回收超过 24 小时且未被占用的暂存包。旧版 Windows 的安装包还需早于本次系统启动。不会按文件名前缀批量删除用户目录中的文件。
+- macOS 由 Sparkle 管理下载、安装和临时目录清理。手动下载的 DMG 和系统包管理器的缓存由用户或相应工具管理。
+
 ## 发布与恢复
 
 - 普通构建只需要 `signing` 环境里的 `PLINTH_UNIFIED_UPDATE_PRIVATE_KEY`。公钥 SHA-256 的前 16 位为 `4ba253fc32ff358d`。在生成安装包之前检查密钥，打包后复核公钥、通道、版本、架构、签名和安装类型。A、B 不进入新的公开构建任务。
+- 高于 0.1.6 的桌面构建增加 `dl.plinthwrite.com/stable/` 和 `dl.plinthwrite.com/beta/`。Windows 和 Linux 优先检查下载站，同一通道检查失败时再请求 GitHub。macOS 并行检查两个来源。清单保留原始签名字节，下载站的正式版入口对应 GitHub 的 `unified-` 清单。签名清单保留 GitHub 安装包地址，供旧客户端和 macOS Sparkle 直接使用。新版 Windows 和 Linux 客户端下载官方安装包时优先尝试下载站，传输失败时回到清单原地址。
 - C 正式版清单使用 `releases/latest/download/unified-appcast-*.xml`。C 测试版使用独立分支 `update-channels-c` 下的 `beta/appcast-*.xml`。只同步最高可用版本，跳过仅在 GitHub 发布的 RC。修复只允许写入 C 的测试入口，禁止强制覆盖。
 - 0.0.1–0.0.5 固定访问旧仓库。四种清单地址匿名访问均返回 HTTP 404。切换 public 的清单不能改变这些已安装客户端的请求地址。0.0.6 开始使用现有公开仓库。0.0.6–0.0.10 的 Windows 和 Linux 安装包只有 x64，0.0.11 新增这两个平台的 ARM64 包。
 - 0.0.6 起的 A 组正式版入口为 `releases/latest/download/appcast-*.xml`。0.1.0–0.1.4 正式包携带指向 0.0.11 的六份 A 清单。0.1.5 和后续正式包改用 `release/common/legacy-stable/0.1.4/` 中已离线签名的六份 A 清单。Windows 和 Linux 使用 0.1.4 的原始发布文件，macOS 只提示手动安装。请保留 0.1.4 的公开下载。

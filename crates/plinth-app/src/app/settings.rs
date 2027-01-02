@@ -1215,6 +1215,11 @@ impl App {
         self.request_redraw();
     }
 
+    #[cfg(windows)]
+    pub(crate) fn show_install_failure(&mut self, message: String) {
+        self.notify(NoticeKind::Error, message);
+    }
+
     /// 手动预检失败时只提示发起检查的窗口，已有模态框时保留原操作。
     pub(crate) fn show_update_failure(&mut self, reason: Option<&crate::web::Failure>) {
         let title = t!("settings-updates-failed-title");

@@ -69,6 +69,12 @@ impl Plinth {
         {
             app.show_update_failure(reason.as_ref());
         }
+        #[cfg(windows)]
+        if let UpdateState::InstallFailed(error) = &state
+            && let Some(slot) = self.windows.first_mut()
+        {
+            slot.app.show_install_failure(error.message());
+        }
         *self.shared.update_state.borrow_mut() = state;
         for slot in self.windows.iter_mut().chain(&mut self.settings) {
             slot.app.request_redraw();
@@ -96,6 +102,13 @@ impl Plinth {
     }
 
     fn check_for_updates_tick(&self) {
+        #[cfg(windows)]
+        if matches!(
+            *self.shared.update_state.borrow(),
+            UpdateState::InstallFailed(_)
+        ) {
+            return;
+        }
         let on = self
             .windows
             .first()

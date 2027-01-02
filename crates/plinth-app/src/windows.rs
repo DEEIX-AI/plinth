@@ -33,6 +33,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
 };
 
+/// Time since the last Windows boot, including sleep.
+#[allow(unsafe_code, reason = "calls native Windows FFI")]
+pub(crate) fn uptime() -> std::time::Duration {
+    // SAFETY: GetTickCount64 takes no parameters and returns milliseconds.
+    let millis = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() };
+    std::time::Duration::from_millis(millis)
+}
+
 /// 系统设置中鼠标滚轮一格滚动的行数（竖直）和字符数（横向）。
 ///
 /// 行数设置为一次滚动一屏时为 `None`；读取失败时取系统默认值 3。

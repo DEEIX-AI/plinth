@@ -7,11 +7,11 @@
     reason = "local-only: update packages and the binary live locally"
 )]
 
+use super::staging::{self, Stage};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use ed25519_dalek::VerifyingKey;
 
@@ -34,6 +34,14 @@ pub fn locate() -> Option<PathBuf> {
         .filter(|p| p.is_absolute() && p.is_file())
 }
 
+pub(super) fn sweep() {
+    if let Some(image) = locate()
+        && let Some(root) = image.parent()
+    {
+        staging::sweep(root);
+    }
+}
+
 /// 下载并验签，成功时保留原文件和已验证的暂存文件，直到退出时由 `commit` 替换。
 pub(super) fn prepare(
     item: &Item,
@@ -42,65 +50,53 @@ pub(super) fn prepare(
     progress: &dyn Fn(UpdateState),
     should_commit: &dyn Fn() -> bool,
 ) -> Result<Prepared, PackageError> {
-    static SEQ: AtomicU64 = AtomicU64::new(0);
     let dir = appimage.parent().ok_or(PackageError::Storage)?;
-    let name = appimage.file_name().ok_or(PackageError::Storage)?;
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let part = dir.join(format!(
-        ".{}.update-{}-{seq}",
-        name.to_string_lossy(),
-        std::process::id()
-    ));
-    // 使用 create_new + 0600 独占创建临时文件：拒绝跟随预置符号链接，并在目录不可写时尽早失败。
+    let stage = Stage::new(dir, "plinth.AppImage").map_err(|_| PackageError::Storage)?;
+    let part = &stage.path;
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&part)
+        .open(part)
         .map_err(|_| PackageError::Storage)?;
-    let result = download_verified(item, &part, key, progress, should_commit).and_then(|sha256| {
-        // 保留原文件权限位且仅确保属主读写执行，绝不放宽组/其他用户权限。
-        let orig = std::fs::metadata(appimage).map_or(0o700, |m| m.permissions().mode());
-        let mode = (orig & 0o777) | 0o700;
-        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(mode))
-            .map_err(|_| PackageError::Storage)?;
-        if !should_commit() {
-            return Err(PackageError::Download(None));
-        }
-        Ok(Prepared {
-            path: appimage.to_owned(),
-            staged: Some(part.clone()),
-            sha256,
-        })
-    });
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
+    let sha256 = download_verified(item, part, key, progress, should_commit)?;
+    let orig = std::fs::metadata(appimage).map_or(0o700, |m| m.permissions().mode());
+    let mode = (orig & 0o777) | 0o700;
+    std::fs::set_permissions(part, std::fs::Permissions::from_mode(mode))
+        .map_err(|_| PackageError::Storage)?;
+    if !should_commit() {
+        return Err(PackageError::Download(None));
     }
-    result
+    Ok(Prepared {
+        path: appimage.to_owned(),
+        stage,
+        sha256,
+    })
 }
 
-/// 在进程退出前复核暂存文件的 SHA-256，再原子替换目标 AppImage。
-pub(super) fn commit(prepared: &Prepared) -> Result<(), String> {
-    if let Some(staged) = &prepared.staged {
-        let bytes = std::fs::read(staged).map_err(|e| e.to_string())?;
-        if plinth_config::sha256_hex(&bytes) != prepared.sha256 {
-            let _ = std::fs::remove_file(staged);
-            return Err("更新包校验不匹配".to_owned());
-        }
-        std::fs::rename(staged, &prepared.path).map_err(|e| e.to_string())?;
+/// Consume the stage on every outcome, including a failed read or rename.
+pub(super) fn commit(prepared: Prepared) -> Result<PathBuf, String> {
+    let staged = &prepared.stage.path;
+    let bytes = std::fs::read(staged).map_err(|e| e.to_string())?;
+    if plinth_config::sha256_hex(&bytes) != prepared.sha256 {
+        return Err("更新包校验不匹配".to_owned());
     }
-    Ok(())
+    std::fs::rename(staged, &prepared.path).map_err(|e| e.to_string())?;
+    Ok(prepared.path)
 }
 
 /// 进程退出前：先复核并原子替换暂存的 AppImage；要求过重新启动（`relaunch`）时，交给一个
 /// shell 等本进程结束后运行新的 AppImage。
 ///
 /// 等到本进程结束再启动，新版本才不会把自己交给仍在运行的旧进程（单实例，见 `instance`）。
-pub fn after_exit(prepared: &Prepared, relaunch: bool) {
-    if let Err(e) = commit(prepared) {
-        eprintln!("plinth: 无法替换 AppImage：{e}");
-        return;
-    }
+pub fn after_exit(prepared: Prepared, relaunch: bool) {
+    let path = match commit(prepared) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("plinth: 无法替换 AppImage：{e}");
+            return;
+        }
+    };
     if !relaunch {
         return;
     }
@@ -108,7 +104,7 @@ pub fn after_exit(prepared: &Prepared, relaunch: bool) {
     let spawned = Command::new("sh")
         .args(["-c", script, "sh"])
         .arg(std::process::id().to_string())
-        .arg(&prepared.path)
+        .arg(path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

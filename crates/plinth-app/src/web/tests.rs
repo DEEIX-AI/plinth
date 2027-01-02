@@ -14,7 +14,7 @@ fn credentials_in_addresses_are_hidden() {
         "see https://github.com/DEEIX-AI/plinth/x?a=b@c"
     );
     assert_eq!(
-        Failure::from_curl(Some(3), "curl: (3) http://u:p@x", false),
+        Failure::from_curl(None, "curl: (3) http://u:p@x", false),
         Failure::Other("curl: (3) http://x".to_owned())
     );
 }
@@ -270,4 +270,19 @@ pub(crate) mod http {
         );
         assert!(!dest.exists());
     }
+}
+
+#[test]
+fn update_transport_errors_keep_only_safe_diagnostics() {
+    let error = Failure::from_curl(Some(3), "private/path?token=test", false);
+    assert_eq!(error.public_reason(), Some(Failure::ToolExit("curl", 3)));
+    assert_eq!(Failure::from_curl(Some(35), "", false), Failure::Tls);
+    assert_eq!(
+        Failure::from_curl(Some(60), "", false),
+        Failure::Certificate
+    );
+    assert_eq!(
+        Failure::from_wget(Some(2), ""),
+        Failure::ToolExit("wget", 2)
+    );
 }

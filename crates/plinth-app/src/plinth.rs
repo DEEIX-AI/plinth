@@ -268,6 +268,9 @@ pub enum UpdateState {
         allow(dead_code, reason = "called only on non-macOS platforms")
     )]
     PrepareFailed(PackageError),
+    /// 上次退出后的安装未完成。手动检查时重新获取清单。
+    #[cfg(windows)]
+    InstallFailed(crate::updates::install_result::InstallFailure),
 }
 
 /// 更新器在退出前只准备安装包。保留失败类型，让界面按当前语言显示原因。

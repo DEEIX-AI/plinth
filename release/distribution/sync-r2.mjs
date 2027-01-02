@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
+import { isFrozenTag } from "../common/update-history.mjs";
 import { api, checkBytes, download, forAssets, withPublished } from "./published.mjs";
 import { workspaceVersion } from "../common/version.mjs";
 import { join } from "node:path";
@@ -78,6 +79,7 @@ export async function verifyMirror({ assets, tag, directory, request }, {
   create,
 } = {}) {
   if (githubOnly(tag.slice(1))) throw new Error("GitHub-only releases cannot be mirrored");
+  if (create && isFrozenTag(tag)) throw new Error("Frozen releases are read-only");
   const missing = new Set();
   const files = assets.filter((asset) => !asset.feed);
   // Finish the entire comparison before the first write. Never replace conflicting bytes.

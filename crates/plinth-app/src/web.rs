@@ -82,6 +82,12 @@ pub enum Failure {
     Proxy,
     /// 代理服务器要求认证，或认证没有通过。
     ProxyAuth,
+    /// TLS 握手失败，尚不能判断证书是否有效。
+    Tls,
+    /// 只传递固定的命令名和退出码，不传命令输出。
+    ToolExit(&'static str, i32),
+    /// 操作系统未能运行下载工具。
+    ToolStart(i32),
     /// 服务器的证书无法验证。
     Certificate,
     /// 超过了等待时间。
@@ -108,6 +114,13 @@ impl Failure {
         }
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
+    pub(crate) fn tool_error(error: std::io::Error) -> Self {
+        error
+            .raw_os_error()
+            .map_or_else(|| Self::Other(error.to_string()), Self::ToolStart)
+    }
+
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
     #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {
@@ -120,8 +133,10 @@ impl Failure {
             Some(6 | 7 | 52 | 55 | 56) => Failure::Network,
             Some(22) => Failure::Server,
             Some(28) => Failure::Timeout,
-            Some(35 | 51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
-            _ => Failure::other(stderr, code),
+            Some(35) => Failure::Tls,
+            Some(51 | 58 | 60 | 77 | 83 | 90 | 91) => Failure::Certificate,
+            Some(code) => Failure::ToolExit("curl", code),
+            None => Failure::other(stderr),
         }
     }
 
@@ -137,16 +152,16 @@ impl Failure {
             Some(4) => Failure::Network,
             Some(5) => Failure::Certificate,
             Some(8) => Failure::Server,
-            _ => Failure::other(stderr, code),
+            Some(code) => Failure::ToolExit("wget", code),
+            None => Failure::other(stderr),
         }
     }
 
-    /// 没有归类的失败：错误输出的第一行，没有输出时为退出码。
+    /// 进程异常中断，没有退出码。
     #[cfg(all(not(target_arch = "wasm32"), any(not(target_os = "macos"), test)))]
-    fn other(stderr: &str, code: Option<i32>) -> Failure {
+    fn other(stderr: &str) -> Failure {
         let line = stderr.lines().map(str::trim).find(|line| !line.is_empty());
-        let code = code.map_or_else(|| "?".to_owned(), |code| code.to_string());
-        Failure::Other(line.map_or_else(|| format!("exit {code}"), redact))
+        Failure::Other(line.map_or_else(|| "exit ?".to_owned(), redact))
     }
 
     /// 给用户看的原因。
@@ -154,6 +169,11 @@ impl Failure {
         match self {
             Failure::Proxy => t!("net-proxy").to_owned(),
             Failure::ProxyAuth => t!("net-proxy-auth").to_owned(),
+            Failure::Tls => t!("net-tls").to_owned(),
+            Failure::ToolExit(tool, code) => {
+                t!("net-tool-exit", tool = *tool, code = code.to_string())
+            }
+            Failure::ToolStart(code) => t!("net-tool-start", code = code.to_string()),
             Failure::Certificate => t!("net-certificate").to_owned(),
             Failure::Timeout => t!("net-timeout").to_owned(),
             Failure::Network => t!("net-network").to_owned(),
@@ -249,7 +269,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-                .map_err(|e| Failure::Other(e.to_string()))?;
+                .map_err(Failure::tool_error)?;
             let stderr_thread = child.stderr.take().map(|err| {
                 std::thread::spawn(move || {
                     let mut buf = Vec::new();
@@ -273,7 +293,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
                     let _ = out.read_to_end(&mut stdout);
                 }
             }
-            let status = child.wait().map_err(|e| Failure::Other(e.to_string()))?;
+            let status = child.wait().map_err(Failure::tool_error)?;
             let stderr = stderr_thread
                 .and_then(|h| h.join().ok())
                 .unwrap_or_default();
@@ -291,7 +311,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
             Ok(output.stdout)
         }
         output => {
-            let output = output.map_err(|e| Failure::Other(e.to_string()))?;
+            let output = output.map_err(Failure::tool_error)?;
             if !output.status.success() {
                 return Err(failure(&output, FetchTool::Curl, proxied));
             }

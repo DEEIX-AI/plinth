@@ -208,7 +208,7 @@ jobs:
         with:
           node-version: "26.12.1"
           package-manager-cache: false
-      - name: Verify GitHub downloads, signatures and active feeds
+      - name: Verify GitHub downloads, signatures and both active feed sources
         env:
           RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { allReleaseAssets } from "../common/collect-assets.mjs";
 import { PUBLIC_REPOSITORY, releaseAssetUrl } from "../common/config.mjs";
 import { CHECKSUMS_FILE, checkSourceLink, inspectRelease, shouldMarkLatest, tagCommitPath } from "../common/publish.mjs";
+import { predatesSourceLink } from "../common/update-history.mjs";
 import { isPrerelease } from "../common/version.mjs";
 
 export const api = `https://api.github.com/repos/${PUBLIC_REPOSITORY}`;
@@ -106,15 +107,11 @@ export function checkBytes(asset, bytes, layer) {
   }
 }
 
-// Archived downloads predate the source link. Scope the exception to shipped
-// versions so a new maintenance release gets the same checks as a new stable.
-const historical = /^0\.0\.(?:[1-9]|10|11)$|^0\.1\.0-beta\.[1-7]$/;
-
 export async function publishedRelease({ tag, version, request = fetch, expectedSha, requireSource = false }) {
   if (tag !== `v${version}`) throw new Error(`Expected v${version} from VERSION, got ${tag}`);
   const release = await publicJSON(`releases/tags/${encodeURIComponent(tag)}`, request);
   const assets = validateMetadata(release, version);
-  if (!requireSource && expectedSha === undefined && historical.test(version)) return { release, assets };
+  if (!requireSource && expectedSha === undefined && predatesSourceLink(version)) return { release, assets };
   const { sha } = await publicJSON(tagCommitPath(tag), request);
   if (expectedSha !== undefined && sha !== expectedSha) {
     throw new Error(`GitHub: ${tag} does not match the approved source commit`);

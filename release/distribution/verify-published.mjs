@@ -2,11 +2,12 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { carriesMigration, frozenFile } from "../common/collect-assets.mjs";
-import { pinnedKeys, requireUnified, betaBase, betaBranch, githubOnly, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE } from "../common/config.mjs";
+import { carriesMigration, frozenFile, FROZEN_BETA, FROZEN_STABLE, isFrozenTag, usesDownloadMirror } from "../common/update-history.mjs";
+import { pinnedKeys, requireUnified, betaBase, betaBaseAt, githubOnly, MIRROR_BASE, PUBLIC_REPOSITORY, STABLE_CHANNEL_BASE } from "../common/config.mjs";
 import { betaBranchHead, shouldMarkLatest, shouldSyncBetaChannel, syncBetaChannel } from "../common/publish.mjs";
 import { checkActiveRelease, checkBytes, download, latestStable, publicReleases, withPublished } from "./published.mjs";
 import { createMissing, verifyMirror } from "./sync-r2.mjs";
@@ -27,13 +28,23 @@ async function verifyFeeds({ assets, request }, channel, base) {
   console.log(`${channel}: verified ${feeds.length} public appcasts`);
 }
 
+// A redirect would hide a missing download-host route from the audit.
+async function verifyFeedMirror({ assets, request }, channel) {
+  for (const asset of assets.filter(item => item.feed && item.track === "unified")) {
+    const url = `${MIRROR_BASE}/${channel}/${asset.sourceName}`;
+    const bytes = await download(request, url, asset.size, { redirect: "manual" });
+    checkBytes(asset, bytes, `Feed mirror (${channel})`);
+  }
+  console.log(`Verified ${channel} appcasts on the download host`);
+}
+
 async function checkStable(release, published) {
   const { tag, request, version } = release;
   const latest = await latestStable(published, request);
   if (shouldMarkLatest(version, published)) {
     if (latest.tag_name !== tag) throw new Error(`Stable: expected ${tag}, got ${latest.tag_name}`);
     await verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
-  } else if (version === "0.0.11") {
+  } else if (version === FROZEN_STABLE) {
     // The archive stays intact when latest starts serving the migration at the same URLs.
     const owner = latest.tag_name.slice(1);
     if (!carriesMigration(owner)) return verifyFeeds(release, "Stable", STABLE_CHANNEL_BASE);
@@ -58,8 +69,8 @@ async function repairBeta(release, run) {
   let changed = !betaBranchSha;
   // Read the exact parent commit. An old CDN response must never trigger a rollback.
   if (betaBranchSha) {
+    const base = betaBaseAt(betaBranchSha);
     for (const asset of assets.filter(item => item.feed && item.track === "unified")) {
-      const base = betaBase(version).replace(`/${betaBranch(version)}/`, `/${betaBranchSha}/`);
       const current = await download(request, `${base}/${asset.sourceName}`, 1024 * 1024, { optional: true });
       if (current?.equals(readFileSync(join(directory, asset.name)))) continue;
       if (current) {
@@ -82,9 +93,9 @@ async function repairBeta(release, run) {
 }
 
 export async function verifyPublished({ tag, version, repair, skipR2, ...source },
-  { run = gh, create = createMissing } = {}) {
+  { run = gh, create = createMissing, waitForCache } = {}) {
   // Only the two frozen entries can be audited independently of the release checkout.
-  const archive = (tag === "v0.0.11" || tag === "v0.1.0-beta.7")
+  const archive = isFrozenTag(tag)
     && repair === undefined && source.expectedSha === undefined && source.expectedDirectory === undefined;
   version ??= archive ? tag.slice(1) : workspaceVersion();
   if (repair !== undefined && !["beta", "r2"].includes(repair)) throw new Error("--repair must name beta or r2");
@@ -98,7 +109,7 @@ export async function verifyPublished({ tag, version, repair, skipR2, ...source 
     if (githubOnly(version)) return console.log("GitHub-only release verified. No Beta feed or R2 mirror expected.");
     if (repair === "r2") return verifyMirror(release, { create });
     // B remains independently auditable after C has taken over new releases.
-    if (version === "0.1.0-beta.7" || shouldSyncBetaChannel(version, published)) {
+    if (version === FROZEN_BETA || shouldSyncBetaChannel(version, published)) {
       if (repair === "beta") await repairBeta(release, run);
       await verifyFeeds(release, "Beta", betaBase(version));
     } else if (repair) {
@@ -107,8 +118,22 @@ export async function verifyPublished({ tag, version, repair, skipR2, ...source 
       console.log(`Beta: ${tag} does not own this channel, skipped`);
     }
     if (repair) return;
-    if (skipR2) console.log("R2: skipped by request");
-    else await verifyMirror(release);
+    if (usesDownloadMirror(version)) {
+      const checkFeeds = async () => {
+        if (shouldMarkLatest(version, published)) await verifyFeedMirror(release, "stable");
+        if (shouldSyncBetaChannel(version, published)) await verifyFeedMirror(release, "beta");
+      };
+      try {
+        await checkFeeds();
+      } catch (error) {
+        if (!waitForCache) throw error;
+        console.warn("Checking the download host again after the 60-second feed cache expires");
+        await waitForCache();
+        await checkFeeds();
+      }
+    }
+    if (skipR2) return console.log("R2: skipped by request");
+    await verifyMirror(release);
   });
 }
 
@@ -119,7 +144,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } });
     await verifyPublished({
       tag: values.tag, expectedSha: values.sha, repair: values.repair, skipR2: values["skip-r2"], expectedDirectory: values.dir,
-    });
+    }, { waitForCache: () => sleep(65_000) });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

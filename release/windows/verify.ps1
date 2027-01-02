@@ -154,10 +154,16 @@ foreach ($kind in @('nsis', 'msi')) {
             }
         }
         # Tampered or mismatched SHA-256 must be rejected before running the installer (anti-TOCTOU).
-        $tampered = Join-Path $work "tampered-$kind$suffix"
-        Copy-Item -LiteralPath $setup -Destination $tampered -Force
+        $run = Join-Path $work '.plinth.update-test00000001'
+        $payload = if ($kind -eq 'nsis') { 'plinth-setup.exe' } else { 'plinth-setup.msi' }
+        $staged = Join-Path $run $payload
+        [void][IO.Directory]::CreateDirectory($run)
+        [IO.File]::WriteAllText((Join-Path $run 'plinth.lock'), $payload)
+        Copy-Item -LiteralPath $setup -Destination $staged -Force
+        $resultPath = Join-Path $work "install-$kind.result"
+        $env:PLINTH_UPDATE_RESULT = $resultPath
         $env:PLINTH_UPDATE_PARENT = '0'
-        $env:PLINTH_UPDATE_SETUP = $tampered
+        $env:PLINTH_UPDATE_SETUP = $staged
         $env:PLINTH_UPDATE_SHA256 = '0' * 64
         $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
         $env:PLINTH_UPDATE_KIND = $kind
@@ -165,7 +171,9 @@ foreach ($kind in @('nsis', 'msi')) {
         & powershell.exe -NoProfile -NonInteractive -Command (Get-Content -LiteralPath $update -Raw)
         $tamperedStatus = $LASTEXITCODE
         Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $tampered, (Join-Path $work 'install-error.log') -Force -ErrorAction SilentlyContinue
+        if ([IO.File]::ReadAllText($resultPath) -ne 'package') { throw "$kind failed to record package verification error" }
+        if (Test-Path -LiteralPath $run) { throw "$kind updater left a failed package" }
+        Remove-Item -LiteralPath $resultPath -Force
         if ($tamperedStatus -eq 0) { throw "$kind updater accepted mismatched SHA-256" }
         # A short-lived parent exercises the updater's wait before reinstalling.
         $parent = Start-Process powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 2"' -PassThru -WindowStyle Hidden
@@ -173,8 +181,12 @@ foreach ($kind in @('nsis', 'msi')) {
         # inlined, and its parameters in `PLINTH_UPDATE_*` environment variables. Passing them as
         # `-File` arguments would reach a script that no longer declares `param`, leaving every
         # parameter empty.
+        $env:PLINTH_UPDATE_RESULT = $resultPath
         $env:PLINTH_UPDATE_PARENT = "$($parent.Id)"
-        $env:PLINTH_UPDATE_SETUP = $setup
+        [void][IO.Directory]::CreateDirectory($run)
+        [IO.File]::WriteAllText((Join-Path $run 'plinth.lock'), $payload)
+        Copy-Item -LiteralPath $setup -Destination $staged -Force
+        $env:PLINTH_UPDATE_SETUP = $staged
         $env:PLINTH_UPDATE_SHA256 = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
         $env:PLINTH_UPDATE_EXE = "$directory/plinth.exe"
         $env:PLINTH_UPDATE_KIND = $kind
@@ -183,10 +195,11 @@ foreach ($kind in @('nsis', 'msi')) {
         $status = $LASTEXITCODE
         Remove-Item Env:PLINTH_UPDATE_* -ErrorAction SilentlyContinue
         if ($status -ne 0) {
-            $errLog = Join-Path (Split-Path -Parent $setup) 'install-error.log'
-            $detail = if (Test-Path -LiteralPath $errLog) { (Get-Content -LiteralPath $errLog -Raw).Trim() } else { "exit $status" }
+            $detail = if (Test-Path -LiteralPath $resultPath) { [IO.File]::ReadAllText($resultPath) } else { "exit $status" }
             throw "$kind updater failed: $detail"
         }
+        if (Test-Path -LiteralPath $run) { throw "$kind updater left the installed package" }
+        if ([IO.File]::ReadAllText($resultPath).Trim() -notin @('installed', 'reboot')) { throw "$kind did not record completion" }
         Assert-ShellIntegration $true $true
         foreach ($file in @('plinth.exe', 'plinth-pty.exe')) {
             if ((Get-FileHash "$directory/$file").Hash -ne (Get-FileHash "$root/target/$Target/release/$file").Hash) {

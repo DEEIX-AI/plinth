@@ -737,6 +737,9 @@ test("publication rejects unsigned bytes, wrong keys, substituted feeds and dama
       assert.throws(verify, /signature/);
     }
     const xml = feed.split("<!-- sparkle-signatures:")[0];
+    for (const spec of packages) {
+      assert.ok(xml.includes(`url="https://github.com/DEEIX-AI/plinth/releases/download/v${version}/${spec.name}"`));
+    }
     writeFileSync(path, signFeed(xml.replace("github.com", "example.org"), privateKey));
     assert.throws(verify, /contents/);
     writeFileSync(path, feed);
@@ -872,4 +875,24 @@ test("the public tag must identify the exact source even for a resumed release",
 test("a release never includes an executable with an extra historical A key", () => {
   const bytes = Buffer.from([updateChannels("0.1.0"), pinnedKeys.unified, pinnedKeys.legacy].join("\0"));
   assert.throws(() => verifyBuild({ version: "0.1.0", bytes }), /configuration/);
+});
+
+test("desktop releases keep direct GitHub fallback within each signed channel", () => {
+  for (const version of ["0.1.7", "0.1.7-beta.1"]) {
+    const stable = "stable=https://dl.plinthwrite.com/stable stable-github=https://github.com/DEEIX-AI/plinth/releases/latest/download/unified-{feed}";
+    const beta = "beta=https://dl.plinthwrite.com/beta beta-github=https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels-c/beta";
+    const prerelease = version.includes("-");
+    const channels = prerelease ? `${beta} ${stable}` : `${stable} ${beta}`;
+    assert.equal(updateChannels(version), channels);
+    verifyBuild({ version, bytes: Buffer.from(`${channels}\0${pinnedKeys.unified}`) });
+    const file = "appcast-macos-arm64.xml";
+    const plist = {
+      CFBundleIdentifier: "io.github.loosand.plinth", CFBundleShortVersionString: version, CFBundleVersion: version,
+      SUPublicEDKey: pinnedKeys.unified, SURequireSignedFeed: true, SUVerifyUpdateBeforeExtraction: true,
+      SUFeedURL: `${channelBase(version)}/${file}`,
+      PlinthUpdateFeeds: [`https://dl.plinthwrite.com/stable/${file}`, `${STABLE_CHANNEL_BASE}/unified-${file}`],
+      PlinthUpdateBetaFeeds: [`https://dl.plinthwrite.com/beta/${file}`, `${betaBase(version)}/${file}`],
+    };
+    verifyBuild({ version, arch: "arm64", bytes: JSON.stringify(plist) });
+  }
 });
