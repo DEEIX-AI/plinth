@@ -80,9 +80,12 @@ impl App {
             return false;
         };
         let text = std::borrow::Cow::<str>::from(text);
-        let column = self.markdown_column(self.preview.markdown.area);
+        let col_width = self.preview.markdown.session.layout.as_ref().map_or_else(
+            || self.markdown_column(self.preview.markdown.area).width,
+            |laid| laid.width(),
+        );
         let Some((range, new)) =
-            resize::resize_in_column(&text, width, standalone, Some(column.width))
+            resize::resize_in_column(&text, width, standalone, Some(col_width))
         else {
             return false;
         };

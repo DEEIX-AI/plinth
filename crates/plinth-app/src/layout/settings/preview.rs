@@ -27,6 +27,7 @@ pub(crate) enum PreviewExample {
     Task,
     HeadingFold,
     HeadingDrag,
+    PageOutline,
     Focus,
     Typewriter,
 }
@@ -84,6 +85,7 @@ impl Setting {
             | Self::ImageEscapeUrl => Files,
             Self::NewDocDefaultH1 => keys("", t!("settings-demo-heading-word"), 480),
             Self::HeadingShortcutsTypora => keys(t!("settings-demo-heading-word"), "", 800),
+            Self::MarkdownOutline => PageOutline,
             Self::MarkdownCollapsibleHeadings => HeadingFold,
             Self::MarkdownDragHeadingSection => HeadingDrag,
             Self::SelectionToolbar => Toolbar,
@@ -182,6 +184,7 @@ impl SettingsLayout {
             Setting::MarkdownFocus => 146.0,
             Setting::MarkdownTypewriter => 154.0,
             Setting::MarkdownTableHorizontalScroll | Setting::MarkdownDiagramCollapseTall => 166.0,
+            Setting::MarkdownOutline => 152.0,
             Setting::MarkdownCollapsibleHeadings => 148.0,
             Setting::MarkdownDragHeadingSection => 158.0,
             Setting::MarkdownFrontMatterView => 196.0,

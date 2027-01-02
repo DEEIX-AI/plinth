@@ -57,6 +57,14 @@ impl App {
 
         // 预览（分栏时位于右侧，仅预览时占满编辑区）先于编辑区判断，仅预览时两者重叠。
         let preview = self.preview.markdown.area;
+        // 标题列表覆盖在预览之上，先于预览判断；图钉按钮所在的位置不属于滚动条。
+        let pin = crate::app::preview::markdown::TocTarget::Pin;
+        if preview.contains(x, y)
+            && self.hits.markdown_toc.at(x, y).copied() != Some(pin)
+            && let Some(grab) = self.preview.markdown.toc.scrollbar_hit(x, y, SCROLLBAR_HIT)
+        {
+            return Some((Scrollbar::MarkdownToc, grab));
+        }
         if preview.contains(x, y) {
             // 比正文宽的表格的水平滚动条：位于表格显示区域的底边。
             if let Some(bar) = self.hits.markdown_table_bar

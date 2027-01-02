@@ -13,10 +13,8 @@ use super::line_numbers::draw_source_numbers;
 use super::table::{
     draw_table_col_resize_guide, draw_table_controls, draw_table_fades, draw_table_scrollbar,
 };
-use super::{Point, block_handles, math_preview, source_controls, toolbar};
+use super::{Point, block_handles, math_preview, outline, source_controls, toolbar};
 use crate::app::preview::markdown::laid::*;
-
-const TOC_FLASH_RADIUS: f32 = 3.0;
 
 pub(super) struct PostOverlayInput<'a> {
     pub area: Rect,
@@ -152,7 +150,7 @@ pub(super) fn draw_post_overlays(
         frame.rect_clipped(
             band,
             p.accent.alpha(p.accent.a * alpha),
-            TOC_FLASH_RADIUS,
+            outline::TOC_FLASH_RADIUS,
             area,
         );
     }
@@ -206,6 +204,28 @@ pub(super) fn draw_post_overlays(
     }
     math_preview::draw_inline_math_preview(app, frame, area, (left, origin_y, key.base));
     super::seamless_popover::draw_seamless_popovers(app, frame, area);
+
+    match outline::draw_toc(app, frame, area, pad) {
+        outline::TocPaintOutput::Inactive => {
+            app.preview.markdown.toc.reset_inactive();
+        }
+        outline::TocPaintOutput::Drawn(drawn) => {
+            if let Some((track, scroll, content)) = drawn.scrollbar {
+                let owner = app.editor.active().map_or(0, |doc| doc.id.0);
+                crate::view::draw_scrollbar(
+                    app,
+                    frame,
+                    ScrollArea::MarkdownToc,
+                    owner,
+                    track,
+                    scroll,
+                    content,
+                );
+            }
+            app.hits.markdown_toc = drawn.hits;
+            app.preview.markdown.toc.apply_paint_state(drawn.state);
+        }
+    }
 
     // 和编辑区的滚动条一样：平时隐藏，滚动、悬停时显示，可以拖动。
     let owner = app.editor.active().map_or(0, |doc| doc.id.0);

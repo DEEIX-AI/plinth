@@ -759,6 +759,7 @@ impl Config {
         },
         bool_field!("remoteImages", markdown_remote_images),
         bool_field!("lineNumbers", markdown_line_numbers),
+        bool_field!("outline", markdown_outline),
         bool_field!("codeLineNumbers", markdown_code_line_numbers),
         bool_field!("shortcuts", markdown_shortcuts),
         Field {

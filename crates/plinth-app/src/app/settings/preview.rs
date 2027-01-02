@@ -231,6 +231,7 @@ pub(crate) enum Scene {
     Task,
     HeadingFold,
     HeadingDrag,
+    PageOutline,
     Typing(Vec<Stroke>),
     Focus { paragraph: bool },
     Typewriter,
@@ -334,6 +335,7 @@ impl WritingPreview {
             PreviewExample::Task => Scene::Task,
             PreviewExample::HeadingFold => Scene::HeadingFold,
             PreviewExample::HeadingDrag => Scene::HeadingDrag,
+            PreviewExample::PageOutline => Scene::PageOutline,
             PreviewExample::Toolbar => Scene::Toolbar,
         };
         Self {
@@ -361,6 +363,7 @@ impl WritingPreview {
             Scene::Task => 3080,
             Scene::HeadingFold => 3920,
             Scene::HeadingDrag => 4120,
+            Scene::PageOutline => 3960,
             Scene::Focus { .. } | Scene::Typewriter => 4 * LINE_MS + FADE_OUT,
         }
     }
@@ -377,6 +380,7 @@ impl WritingPreview {
                 Setting::MarkdownDiagramCollapseTall => 700,
                 Setting::MarkdownTableHorizontalScroll => 1400,
                 Setting::MarkdownCollapsibleHeadings => 1900,
+                Setting::MarkdownOutline => 1800,
                 Setting::MarkdownDragHeadingSection => 1500,
                 Setting::TabBarMode => 1850,
                 Setting::ImageAskName => 1740,
@@ -482,6 +486,19 @@ impl WritingPreview {
                         0 => 0,
                         2 => SLIDE_MS,
                         _ => GLIDE_MS,
+                    },
+                )
+            }
+            Scene::PageOutline => {
+                let (index, age, next, _) = steps(&[0, 560, 1180, 2360]);
+                (
+                    index,
+                    age,
+                    next,
+                    match index {
+                        0 => 0,
+                        1 => GLIDE_MS,
+                        _ => SLIDE_MS,
                     },
                 )
             }

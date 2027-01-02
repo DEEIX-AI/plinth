@@ -165,6 +165,11 @@ impl App {
                         if let Some(tab) = self.terminal.tab_mut() {
                             tab.scroll = offset.round() as usize;
                         }
+                    } else if bar == Scrollbar::MarkdownToc {
+                        self.preview
+                            .markdown
+                            .toc
+                            .set_shift_rows(offset.round() as isize);
                     } else if let Some(target) = match bar {
                         Scrollbar::Tree => Some(crate::app::ScrollTarget::Tree),
                         Scrollbar::Panel => Some(crate::app::ScrollTarget::Results),

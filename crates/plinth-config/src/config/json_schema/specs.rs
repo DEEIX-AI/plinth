@@ -831,6 +831,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Show source line numbers in the live Markdown gutter. Markdown 实时预览左侧显示原文行号。",
                 ),
                 b(
+                    "outline",
+                    true,
+                    "Show heading navigation beside the Markdown preview; hover to expand, click to jump. 在 Markdown 预览左侧显示标题目录导航，鼠标停留展开，点击跳转。",
+                ),
+                b(
                     "codeLineNumbers",
                     false,
                     "Show line numbers and divider inside fenced code blocks. 代码块内部显示行号。",

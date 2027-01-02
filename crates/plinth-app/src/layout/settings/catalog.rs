@@ -506,6 +506,8 @@ pub enum Setting {
     MarkdownCollapsibleHeadings,
     /// Markdown 页：拖动标题手柄时默认移动完整章节（按住 Option / Alt 可临时切换）。
     MarkdownDragHeadingSection,
+    /// Markdown 页：在预览左侧显示标题目录指示条，悬停展开、点击跳转、支持图钉常驻。
+    MarkdownOutline,
     /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
     SidebarDensity,
     /// 文件与工作区页：删除文件或目录前先弹出二次确认。
@@ -934,6 +936,22 @@ impl Setting {
             Self::ExportPdfOutline | Self::ExportHtmlOutline => {
                 &["目录", "大纲", "toc", "table of contents", "outline"]
             }
+            Self::MarkdownOutline => &[
+                "页内大纲",
+                "页内标题大纲",
+                "浮动大纲",
+                "左侧大纲",
+                "标题目录",
+                "标题导航",
+                "目录",
+                "大纲",
+                "page outline",
+                "floating outline",
+                "margin outline",
+                "toc",
+                "table of contents",
+                "outline",
+            ],
             Self::ExportPdfHeaderFooter => &["页码", "页眉", "页脚", "header", "footer"],
             Self::ExportImageScale => &["长图", "png", "导出图片", "image scale"],
             _ => &[],

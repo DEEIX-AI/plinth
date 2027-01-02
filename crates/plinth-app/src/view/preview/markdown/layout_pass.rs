@@ -206,6 +206,77 @@ fn preedit_selection(app: &App, leaf: &LiveLeaf) -> Option<(usize, usize)> {
     replaceable.then_some((from, to))
 }
 
+struct ResolvedColumn {
+    left: f32,
+    width: f32,
+    pad_x: f32,
+    pad: f32,
+    outline: bool,
+    pinned: bool,
+    gutter: f32,
+}
+
+fn resolve_reading_column(
+    app: &App,
+    fonts: &mut FontMeasurer<'_>,
+    area: Rect,
+    parsed: &plinth_preview::markdown::Markdown,
+) -> ResolvedColumn {
+    let crate::layout::ReadingColumn {
+        left,
+        width,
+        padding_x: pad_x,
+        padding_y: pad,
+    } = app.markdown_column(area);
+    let gutter = super::line_numbers::number_room(app, fonts);
+    let handle_gutter = if app.markdown_live() {
+        super::block_handles::TOP_HANDLE_GUTTER
+    } else {
+        0.0
+    };
+    let narrowed = |to: f32| (area.right() - pad_x - to).floor().max(1.0);
+    let outline = super::outline::shows_outline(app) && super::outline::has_outline(parsed);
+    let bars_floor = area.x + super::outline::toc_room(handle_gutter) + gutter;
+    let pushed = area.x
+        + super::outline::TOC_PINNED_EDGE
+        + super::outline::TOC_PINNED_COLUMN
+        + gutter
+        + handle_gutter;
+    let pinned = outline
+        && app.state.markdown_toc_pinned
+        && narrowed(pushed) >= super::outline::TOC_PINNED_BODY;
+    let (left, width) = match (outline, pinned) {
+        (true, true) if left < pushed => (pushed, width.min(narrowed(pushed))),
+        (true, _) if left < bars_floor => (bars_floor, width.min(narrowed(bars_floor))),
+        _ => (left, width),
+    };
+    ResolvedColumn {
+        left,
+        width,
+        pad_x,
+        pad,
+        outline,
+        pinned,
+        gutter,
+    }
+}
+
+fn place_in_column(
+    laid: &mut Laid,
+    area: Rect,
+    col: &ResolvedColumn,
+    left: f32,
+    upstream: Option<usize>,
+) {
+    laid.place(left, col.pad, upstream);
+    let left_bleed = if col.pinned || col.gutter > 0.0 {
+        0.0
+    } else {
+        ((area.x + col.pad_x) - left).min(0.0)
+    };
+    laid.set_viewport(left_bleed, (area.right() - col.pad_x) - left);
+}
+
 pub(super) fn resolve_layout(
     app: &mut App,
     fonts: &mut FontMeasurer<'_>,
@@ -214,13 +285,13 @@ pub(super) fn resolve_layout(
     prev_scroll: f32,
     block_selected: bool,
 ) -> Option<LayoutOutcome> {
-    let crate::layout::ReadingColumn {
-        left,
-        width,
-        padding_x: pad_x,
-        padding_y: pad,
-    } = app.markdown_column(area);
-    let _ = super::line_numbers::number_room(app, fonts);
+    let col = resolve_reading_column(app, fonts, area, parsed);
+    let (width, pad) = (col.width, col.pad);
+    let left = if col.outline {
+        app.preview.markdown.toc.body_left(col.left)
+    } else {
+        app.preview.markdown.toc.reset_body_left(col.left)
+    };
     let base = app.markdown_base_size();
     let style = app.theme_variant().style;
     let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
@@ -481,10 +552,7 @@ pub(super) fn resolve_layout(
         }
     })?;
     app.sync_source_drawer_after_layout(&laid);
-    time_layout(|| {
-        laid.place(left, pad, app.live_upstream());
-        laid.set_viewport((area.x + pad_x) - left, (area.right() - pad_x) - left);
-    });
+    time_layout(|| place_in_column(&mut laid, area, &col, left, app.live_upstream()));
     app.preview.markdown.height = compute_height_with_overscroll(app, &laid, area.h, pad);
     if app.maybe_anchor_collapsed_diagram_scroll(&laid, toggled, old_toggle, prev_scroll) {
         (still, before) = (None, None);

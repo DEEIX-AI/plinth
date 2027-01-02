@@ -316,11 +316,13 @@ impl App {
         if let Some(action) = self.folder_action_at(x, y) {
             return action;
         }
-        // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起。
-        if let Some((bar, grab)) = self
-            .scrollbar_at(x, y)
-            .filter(|(bar, _)| !(over_row && *bar == Scrollbar::Tree))
-        {
+        // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起；展开的标题列表覆盖宽表格的
+        // 水平滚动条，鼠标经过该滚动条时列表同样不收起。
+        let over_toc =
+            self.preview.markdown.area.contains(x, y) && self.hits.markdown_toc.at(x, y).is_some();
+        if let Some((bar, grab)) = self.scrollbar_at(x, y).filter(|(bar, _)| {
+            !(over_row && *bar == Scrollbar::Tree || over_toc && *bar == Scrollbar::MarkdownTable)
+        }) {
             return Target::Scrollbar(bar, grab);
         }
         if l.minimap.contains(x, y) {
@@ -424,6 +426,17 @@ impl App {
             && y >= l.text.y
         {
             return Target::Gutter;
+        }
+        // 标题指示条和展开的标题列表覆盖在预览文字与行内控件之上，先于它们判断。
+        if let Some(target) = self
+            .preview
+            .markdown
+            .area
+            .contains(x, y)
+            .then(|| self.hits.markdown_toc.at(x, y).copied())
+            .flatten()
+        {
+            return Target::MarkdownToc(target);
         }
         // 悬停或已展开顶部源码抽屉的右上角按钮优先于调整把手、表格边缘热区和正文。
         if let Some(btn) = self.source_button_at(x, y) {
@@ -781,6 +794,8 @@ pub(super) enum Target {
     TerminalButton,
     /// 文档操作按钮（`⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
+    /// Markdown 预览左侧的标题指示条或展开的标题列表。
+    MarkdownToc(crate::app::preview::markdown::TocTarget),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     RemoteImage(usize),

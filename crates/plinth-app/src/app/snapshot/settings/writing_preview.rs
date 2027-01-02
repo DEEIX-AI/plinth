@@ -220,7 +220,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
         let theme = if dark { "dark" } else { "light" };
         for (page, count) in [
             (SettingsPage::Editor, 21),
-            (SettingsPage::Markdown, 25),
+            (SettingsPage::Markdown, 26),
             (SettingsPage::Files, 1),
             (SettingsPage::Workspaces, 3),
             (SettingsPage::Appearance, 1),
@@ -294,6 +294,7 @@ fn writing_preview_autoplays_every_example_without_editing_settings() {
                     }
                     Setting::MarkdownSmartDashes | Setting::MarkdownTextReplacements => 1900,
                     Setting::MarkdownFocus | Setting::MarkdownTypewriter => 3160,
+                    Setting::MarkdownOutline => 1800,
                     Setting::MarkdownCollapsibleHeadings => 1850,
                     Setting::MarkdownDragHeadingSection => 1500,
                     _ => 2470,

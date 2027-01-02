@@ -1270,6 +1270,8 @@ settings-heading-shortcuts-typora-desc = Use Ctrl+1–6 for heading levels in so
 settings-heading-shortcuts-typora-desc-macos = Use ⌘1–⌘6 for heading levels in source mode too
 settings-markdown-collapsible-headings = Collapsible Markdown Headings
 settings-markdown-collapsible-headings-desc = Fold H1–H6 sections; fold state is saved per document
+settings-markdown-outline = Page Outline
+settings-markdown-outline-desc = Show heading ticks in the left margin; hover to expand, click to jump, or pin beside the page
 settings-markdown-drag-heading-section = Drag Whole Heading Sections
 settings-markdown-drag-heading-section-desc = Dragging a Markdown heading handle moves its body and subsections together; hold Option / Alt to toggle temporarily
 

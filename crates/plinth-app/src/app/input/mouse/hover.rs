@@ -94,6 +94,7 @@ pub enum MarkdownHover {
     TableColResize(usize, usize),
     HeadingFold(usize),
     BlockHandle,
+    Toc(crate::app::preview::markdown::TocTarget),
 }
 
 /// Hover targets in structured previews (JSON, Bases, PDF, and Diff).
@@ -216,6 +217,10 @@ impl MarkdownHover {
                 | Self::LinkHover(_)
                 | Self::DiagramTool(_)
                 | Self::SourceButton(_)
+                | Self::Toc(
+                    crate::app::preview::markdown::TocTarget::Pin
+                        | crate::app::preview::markdown::TocTarget::Heading(_)
+                )
         )
     }
 }

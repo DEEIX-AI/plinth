@@ -27,6 +27,7 @@ const BAR_W_START: f32 = 2.5;
 const BAR_W_END: f32 = 1.8;
 const HANDLE_TEXT_SAFE_GAP: f32 = 6.0;
 const TOP_HANDLE_W: f32 = 16.0;
+pub(super) const TOP_HANDLE_GUTTER: f32 = TOP_HANDLE_W + HANDLE_TEXT_SAFE_GAP;
 const NESTED_HANDLE_W: f32 = 12.0;
 const CARD_PAD_X: f32 = 8.0;
 const CARD_PAD_Y: f32 = 6.0;

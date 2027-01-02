@@ -44,11 +44,12 @@ impl MarkdownPreview {
 
     /// 预览是否有正在进行的过渡动画或分帧补排任务。
     pub(crate) fn animating(&self) -> bool {
-        self.catch_up.pending || self.anchor_flash.is_some()
+        self.toc.animating() || self.catch_up.pending || self.anchor_flash.is_some()
     }
 
     /// 清除已经播放完成的预览过渡时钟。
     pub(crate) fn settle_animations(&mut self) {
+        self.toc.settle();
         if self.anchor_flash.is_some_and(|(_, clock)| clock.done()) {
             self.anchor_flash = None;
         }
@@ -369,6 +370,7 @@ impl App {
             bounds,
             crate::app::animation::Clock::new(crate::app::animation::TOC_FLASH),
         ));
+        self.preview.markdown.toc.clear_flash();
     }
 
     /// 跳转到预览中的锚点 `anchor`（标题、脚注、脚注引用）；找不到时提示。
@@ -431,6 +433,7 @@ impl App {
             self.align_markdown_once();
         }
         self.scroll_to_pending_anchor();
+        self.scroll_to_pending_toc_jump();
         self.scroll_to_pending_source_jump();
         self.hold_book_place();
         // `layout` 刚在上面放进去，取出时一定存在。

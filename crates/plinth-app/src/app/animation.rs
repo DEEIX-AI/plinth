@@ -62,6 +62,12 @@ const REVEAL_FROM: f32 = 0.7;
 ///
 /// 取自调参：该淡入仅用于缓和内容的突然替换，因此短于视图切换的动画。
 pub(super) const DETAILS_FADE: Duration = MOTION_SNAPPY;
+/// Markdown 预览的标题列表展开与收起的时长，取 [`TREE_ANIMATION`]。
+pub(super) const TOC_FADE: Duration = TREE_ANIMATION;
+/// 鼠标移入、移出标题指示条时各条明暗过渡的时长，取 [`DETAILS_FADE`]。
+pub(super) const TOC_GLOW: Duration = DETAILS_FADE;
+/// Markdown 预览的标题列表钉住、取消钉住的过渡时长，取 [`TREE_ANIMATION`]。
+pub(super) const TOC_PIN: Duration = TREE_ANIMATION;
 /// 在 Markdown 预览中点击锚点后，正文中该目标底色淡出的时长。
 ///
 /// 取自调参：取 1.2 秒时，滚动结束后仍能看清被标出的目标，底色也不会长时间停留。

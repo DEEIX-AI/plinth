@@ -718,6 +718,8 @@ pub const SCROLLBAR_INSET: f32 = 1.0;
 ///
 /// 指针停留约 0.4 s 后出现，扫过按钮时不弹出。
 pub const TOOLTIP_DELAY: Duration = Duration::from_millis(400);
+/// 鼠标在 Markdown 预览的标题指示条上停留至标题列表展开的时长（毫秒）。
+pub const TOC_HOVER_DELAY: Duration = Duration::from_millis(200);
 /// 提示已显示后离开按钮时保留「热切换」状态的宽限时长（毫秒）。
 ///
 /// 在此窗口内滑过相邻按钮之间的空隙或移动到另一枚带提示的按钮时，无需重新等待 [`TOOLTIP_DELAY`]。

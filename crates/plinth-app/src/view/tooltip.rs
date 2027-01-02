@@ -218,6 +218,17 @@ fn editor_and_chrome_tooltip<'a>(
             link_hover_tooltip(app, frame, action)?
         }
         Hover::Markdown(MarkdownHover::DiagramTool(tool)) => diagram_tool_tooltip(app, tool)?,
+        Hover::Markdown(MarkdownHover::Toc(
+            target @ crate::app::preview::markdown::TocTarget::Pin,
+        )) => {
+            let rect = app.hits.markdown_toc.rect_of(&target)?;
+            let label = if app.state.markdown_toc_pinned {
+                t!("preview-markdown-toc-unpin")
+            } else {
+                t!("preview-markdown-toc-pin")
+            };
+            (rect, label.to_owned())
+        }
         // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
         // 说明怎样打开。
         Hover::Markdown(MarkdownHover::Link(i)) | Hover::Markdown(MarkdownHover::LinkText(i))
@@ -965,6 +976,13 @@ fn truncated_tooltip(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, String)>
             let nav = &app.panels.sidebar.navigation;
             let full = t!("workspace-tip-new-note");
             (nav.new_label != Some(full)).then(|| (nav.new_note, full.to_owned()))
+        }
+        Hover::Markdown(MarkdownHover::Toc(
+            target @ crate::app::preview::markdown::TocTarget::Heading(i),
+        )) => {
+            let full = app.preview.markdown.toc.truncated_title(i)?;
+            let rect = app.hits.markdown_toc.rect_of(&target)?;
+            Some((rect, full.to_owned()))
         }
         Hover::Sidebar(SidebarHover::NotebookNav(SidebarTarget::OutlineItem(idx))) => {
             let (row, _, _) = app

@@ -789,3 +789,141 @@ pub(super) fn heading_drag(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Mom
         );
     });
 }
+
+/// 演示页内标题大纲：最左侧指示条随悬停展开极简卡片，点击后高亮并跳转对应章节。
+pub(super) fn page_outline(app: &App, frame: &mut Frame<'_>, card: Rect, m: &Moment) {
+    let p = &app.palette;
+    let area = card.inset(14.0, 12.0);
+    let open = match m.index {
+        0 => 0.0,
+        1 => m.glide(),
+        _ => 1.0,
+    }
+    .clamp(0.0, 1.0);
+    let jump = if m.index >= 3 {
+        m.glide().clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let h_size = app.fonts.ui + 1.0;
+    let body_size = app.fonts.ui_small;
+    let page_x = area.x + 56.0;
+    let page_w = (area.right() - page_x - 4.0).max(0.0);
+    let sec_y = [area.y + 10.0, area.y + 72.0];
+    let tick_x = area.x + 10.0;
+    let tick_y = [area.y + 30.0, area.y + 38.0, area.y + 46.0, area.y + 54.0];
+
+    frame.with_opacity(m.opacity, |frame| {
+        // 右侧模拟两段正文内容；跳转到第二节时铺一层淡淡的强调色底带。
+        if jump > 0.01 {
+            let band = Rect::new(page_x - 8.0, sec_y[1] - 4.0, page_w + 12.0, 50.0);
+            frame.rect_clipped(band, p.accent.alpha(0.12 * jump), 4.0, area);
+        }
+        for (idx, (title, line)) in [
+            (t!("settings-demo-tides"), t!("settings-demo-tides-line")),
+            (t!("settings-demo-tower"), t!("settings-demo-tower-line")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let hr = Rect::new(page_x, sec_y[idx], page_w, 20.0);
+            widgets::label_bold(frame, app, h_size, (hr.x, hr), title, p.text, area);
+            let br = Rect::new(page_x, sec_y[idx] + 22.0, page_w, 18.0);
+            label(frame, app, body_size, (br.x, br), line, p.text_muted, area);
+        }
+
+        // 收起态：最左侧简洁的标题指示条，当前一节更长并使用强调色。
+        let active_tick = if jump > 0.5 { 2 } else { 0 };
+        frame.with_opacity(1.0 - open, |frame| {
+            for (i, &ty) in tick_y.iter().enumerate() {
+                let current = i == active_tick;
+                let (color, thick, len) = if current {
+                    (p.accent, 2.5, 14.0)
+                } else {
+                    (p.text_dim.alpha(0.75), 1.5, 10.0)
+                };
+                frame.rect_clipped(
+                    Rect::new(tick_x, ty - thick * 0.5, len, thick),
+                    color,
+                    thick * 0.5,
+                    area,
+                );
+            }
+        });
+
+        // 展开态：无头部栏、无竖线的极简浮动卡片（两行标题 + 右上角裸图钉图标）。
+        if open > 0.01 {
+            let pop_w = (area.w * 0.58).clamp(136.0, 172.0);
+            let pop_h = 62.0;
+            let seed = Rect::new(tick_x - 4.0, tick_y[0] - 8.0, 26.0, 40.0);
+            let target = Rect::new(area.x, area.y + (area.h - pop_h) * 0.5, pop_w, pop_h);
+            let grow = |a: f32, b: f32| a + (b - a) * open;
+            let card_rect = Rect::new(
+                grow(seed.x, target.x),
+                grow(seed.y, target.y),
+                grow(seed.w, target.w),
+                grow(seed.h, target.h),
+            );
+            frame.with_opacity(open, |frame| {
+                super::super::draw_card(frame, p, card_rect, p.popup_radius, p.popup_bg.alpha(1.0));
+                let pin_center = (card_rect.right() - 16.0, card_rect.y + 18.0);
+                for (i, title) in [t!("settings-demo-tides"), t!("settings-demo-tower")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let row = Rect::new(
+                        card_rect.x + 5.0,
+                        card_rect.y + 5.0 + i as f32 * 26.0,
+                        (card_rect.w - 10.0).max(0.0),
+                        26.0,
+                    );
+                    let active = if i == 0 { 1.0 - jump } else { jump };
+                    let dash_w = if active > 0.5 { 14.0 } else { 10.0 };
+                    let dash_h = if active > 0.5 { 2.5 } else { 1.5 };
+                    let dash_c = if active > 0.5 { p.accent } else { p.text_dim };
+                    frame.rect_clipped(
+                        Rect::new(row.x + 5.0, center(row).1 - dash_h * 0.5, dash_w, dash_h),
+                        dash_c,
+                        dash_h * 0.5,
+                        card_rect,
+                    );
+                    let right_pad = if i == 0 { 22.0 } else { 6.0 };
+                    let shown =
+                        ellipsize(frame, title, body_size, (row.w - 28.0 - right_pad).max(0.0));
+                    let ink = if active > 0.5 { p.text } else { p.text_muted };
+                    let faux = if active > 0.5 {
+                        Faux {
+                            weight: Some(580),
+                            ..Default::default()
+                        }
+                    } else {
+                        Faux::default()
+                    };
+                    let baseline = baseline_in(
+                        row,
+                        frame.metrics(FontKind::Ui, body_size).ascent,
+                        frame.metrics(FontKind::Ui, body_size).descent,
+                    );
+                    frame.text_faux(
+                        FontKind::Ui,
+                        faux,
+                        body_size,
+                        row.x + 25.0,
+                        baseline,
+                        &shown,
+                        ink,
+                        card_rect,
+                    );
+                }
+                crate::icons::ui(
+                    frame,
+                    crate::icons::UiIcon::Pin,
+                    pin_center,
+                    12.0,
+                    p.text_dim,
+                    card_rect,
+                );
+            });
+        }
+    });
+}
