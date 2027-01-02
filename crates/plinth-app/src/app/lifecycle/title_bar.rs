@@ -117,7 +117,7 @@ impl App {
         if self.settings.standalone || self.window.controls {
             return;
         }
-        let bg = crate::view::caption_bg(self).over(self.palette.frame_bg);
+        let bg = self.caption_bg().over(self.palette.frame_bg);
         let rgb = |c: plinth_render::Color| {
             let byte = |v: f32| (v * 255.).round() as u8;
             Color::from_rgb(byte(c.r), byte(c.g), byte(c.b))
