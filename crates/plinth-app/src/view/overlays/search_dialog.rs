@@ -29,13 +29,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let p = &app.palette;
 
     let radius = Card::QuickOpen.radius(p);
+    let hairline = p.text.alpha(if p.dark { 0.08 } else { 0.06 });
     draw_quick_open_frame(frame, p, rect, radius);
     frame.rounded(rect, p.popup_bg, radius);
 
     let mut next_hits = plinth_cpui::HitMap::default();
-    let mut input = std::mem::take(&mut app.overlays.picker.input);
-    let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits, &mut input);
-    app.overlays.picker.input = input;
+    let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits);
 
     let (scope_x, add_filter_x) = if parts.actions.h > 0.0 {
         draw_filter_bar(app, frame, parts.actions, &mut next_hits)
@@ -48,7 +47,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     } else {
         parts.bar.bottom()
     };
-    let hairline = p.text.alpha(if p.dark { 0.08 } else { 0.06 });
     frame.rect_clipped(
         Rect::new(rect.x + 1.0, list_divider_y, rect.w - 2.0, 1.0),
         hairline,
@@ -97,11 +95,10 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
 }
 
 fn draw_search_bar(
-    app: &App,
+    app: &mut App,
     frame: &mut Frame<'_>,
     bar: Rect,
     hits: &mut plinth_cpui::HitMap<PickerPart>,
-    field: &mut TextField,
 ) -> Option<Rect> {
     let p = &app.palette;
     let cy = bar.y + bar.h * 0.5;
@@ -229,7 +226,7 @@ fn draw_search_bar(
     );
 
     let mut text_right = well_right - 4.0;
-    if !field.text().is_empty() {
+    if !app.overlays.picker.input.text().is_empty() {
         use crate::ui::Widget;
         let cr = Rect::new(well_right - 20.0, cy - 10.0, 20.0, 20.0);
         let theme = &p.popup_ui;
@@ -282,7 +279,17 @@ fn draw_search_bar(
     };
 
     let size = (app.fonts.ui + 2.0).min(16.0);
-    draw_bar_field_sized(app, frame, text_area, field, &placeholder, focused, size)
+    let style = BarFieldStyle::ui(app, text_area, size, p);
+    let focused_ime = (focused && app.window_active()).then_some(&app.ime);
+    draw_bar_field_content(
+        frame,
+        text_area,
+        &mut app.overlays.picker.input,
+        &placeholder,
+        style,
+        focused_ime,
+        app.blink.visible,
+    )
 }
 
 fn draw_filter_bar(
