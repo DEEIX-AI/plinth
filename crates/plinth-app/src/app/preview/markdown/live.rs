@@ -364,6 +364,9 @@ impl App {
         if live_key == LiveKey::Escape && self.escape_source_drawer() {
             return true;
         }
+        if live_key == LiveKey::Escape && self.escape_fenced_code_block() {
+            return true;
+        }
         let in_drawer = self.caret_in_source_drawer();
         let mods = LiveKeyModifiers {
             cmd,
@@ -559,5 +562,88 @@ impl App {
             self.preview.markdown.seamless.clear();
         }
         decision.plan
+    }
+
+    /// 在普通已闭合围栏代码块内按 `Esc` 时，先收起多光标或选区，再退出编辑态收起围栏。
+    ///
+    /// 若光标位于开/闭围栏行上，先落回代码正文首/末行（空块留在闭围栏前），避免下次键入误改围栏或邻段。
+    fn escape_fenced_code_block(&mut self) -> bool {
+        if self.bars.find.open
+            || !self.markdown_live()
+            || !self.live_editing()
+            || self.caret_in_source_drawer()
+            || !self.ime.preedit.is_empty()
+        {
+            return false;
+        }
+        let Some(fence) = self.live_fenced() else {
+            return false;
+        };
+        if !fence.closed {
+            return false;
+        }
+        let (doc_id, is_code_fence, has_selection_or_extra, target_char) = {
+            let Some(doc) = self.editor.active() else {
+                return false;
+            };
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
+            let open_line = rope.line(fence.first).to_string();
+            let stripped = open_line
+                .trim_start_matches([' ', '\t', '>'])
+                .trim_start_matches([' ', '\t']);
+            let is_code_fence = stripped.starts_with("```") || stripped.starts_with("~~~");
+            if !is_code_fence {
+                return false;
+            }
+            let has_selection_or_extra = doc.has_cursors() || !doc.selection.is_empty();
+            let head = doc.selection.head.min(rope.len_chars());
+            let head_line = rope.char_to_line(head);
+            let target = if head_line == fence.first {
+                if !fence.content.is_empty() {
+                    rope.line_to_char(fence.content.start)
+                } else {
+                    rope.line_to_char(fence.last)
+                }
+            } else if head_line == fence.last {
+                if !fence.content.is_empty() {
+                    let last_body = fence.content.end - 1;
+                    let start = rope.line_to_char(last_body);
+                    let mut end = rope.line_to_char(last_body + 1);
+                    while end > start && matches!(rope.get_char(end - 1), Some('\n' | '\r')) {
+                        end -= 1;
+                    }
+                    end
+                } else {
+                    rope.line_to_char(fence.last)
+                }
+            } else {
+                head
+            };
+            (doc.id, is_code_fence, has_selection_or_extra, target)
+        };
+        if !is_code_fence {
+            return false;
+        }
+        if has_selection_or_extra {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.goal_cell = None;
+                doc.collapse_selections();
+                doc.selection = plinth_core::Selection::point(doc.selection.head);
+            }
+            self.reset_blink();
+            self.request_redraw();
+            return true;
+        }
+        if let Some(doc) = self.editor.active_mut() {
+            doc.goal_cell = None;
+            doc.selection = plinth_core::Selection::point(target_char);
+        }
+        self.preview.markdown.session.live.leave_editing(doc_id);
+        self.preview.markdown.editing.leave();
+        self.preview.markdown.suppress_caret_scroll_once = true;
+        self.request_redraw();
+        true
     }
 }

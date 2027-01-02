@@ -163,6 +163,19 @@ impl<D: Copy + Eq> LiveState<D> {
         self.reset_doc();
     }
 
+    /// 退出当前文档的实时编辑态（收起语法标记回到阅读样式），保留撤销/重做边界记录。
+    pub fn leave_editing(&mut self, doc: D) {
+        self.editing_docs.retain(|d| *d != doc);
+        self.editing = None;
+        self.followed = None;
+        self.layout_caret = None;
+        self.selection_reveal_lock = None;
+        self.gesture_selection = None;
+        self.nav.clear();
+        self.last_click = None;
+        self.transient = EditTransient::None;
+    }
+
     fn remember_editing_doc(&mut self, doc: Option<D>) {
         if let Some(doc) = doc {
             if let Some(pos) = self.editing_docs.iter().position(|d| *d == doc) {
