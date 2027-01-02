@@ -15,6 +15,8 @@ pub mod catalog;
 mod icons;
 mod install;
 mod resources;
+mod scaffold;
+pub use scaffold::Starter;
 /// 资源扩展状态文件（`extensions-state.json`）读写。
 pub mod state;
 mod themes;

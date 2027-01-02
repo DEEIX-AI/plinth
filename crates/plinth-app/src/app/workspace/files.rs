@@ -134,6 +134,8 @@ pub enum DesktopPick {
     ExportTheme(std::sync::Arc<str>),
     /// Install a local theme package manifest.
     InstallTheme,
+    /// Create a new project directory at the selected path.
+    CreateExtension(plinth_plugin::Starter),
     /// Choose a plugin directory or ZIP archive. Updates bind to the existing package ID.
     PluginPackage {
         /// Existing plugin ID when updating; `None` for new installs.

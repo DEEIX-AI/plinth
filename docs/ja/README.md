@@ -139,9 +139,9 @@ plinth --help                          # 全コマンドのリファレンスを
 
 ## 拡張機能
 
-**設定 → 拡張機能**から[公式カタログ](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)のテーマ、ファイル／UI アイコンパック、執筆テンプレート、言語パックを管理できます。テンプレートは **F1** やオプションの右サイドバーパネルから呼び出せます。
+**設定 → 拡張機能**から[公式カタログ](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json)のテーマ、ファイル／UI アイコンパック、執筆テンプレート、言語パックを管理できます。テンプレートは **F1** やオプションの右サイドバーパネルから呼び出せます。
 
-[ユーザーガイド](https://docs.plinthwrite.com/docs/customization/extensions) · [パッケージ作成ガイド](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md) · [コミュニティ登録](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
+[ユーザーガイド](https://docs.plinthwrite.com/docs/customization/extensions) · [パッケージ作成ガイド](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md) · [コミュニティ登録](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
 
 ## コントリビューション
 

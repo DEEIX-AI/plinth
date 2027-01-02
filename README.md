@@ -139,11 +139,11 @@ plinth --help                          # Full command reference
 
 ## Extensions
 
-Open **Settings → Extensions** to manage themes, icon packs and language packs. Plinth 0.1.3 and 0.1.4 use the [official catalog](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json). Plinth 0.1.5 uses the [combined catalog](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json) and adds writing templates with an optional panel in the right sidebar. A template can be invoked from **F1** even if its author provides no panel.
+Open **Settings → Extensions** to browse the [catalog](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json) for themes, icons, writing templates and language packs. Run templates from **F1** or an optional right sidebar panel.
 
 In Plinth 0.1.5 for desktop, **Settings → Appearance → Icon Theme** follows the theme by default. Choose **Plinth** or an installed [icon pack](docs/icon-themes.md) to keep the same icons across themes. Turn off **Show File Icons** to hide file and folder icons while keeping toolbar icons visible. macOS also offers system file icons. Theme authors can recommend an installed pack with `file_icon_theme = "example.notes:ink"` at the top of the theme file. Missing icons use Plinth defaults.
 
-[User guide](https://docs.plinthwrite.com/docs/customization/extensions) · [Build and test a package](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md) · [Submit a community listing](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
+[User guide](https://docs.plinthwrite.com/docs/customization/extensions) · [Build and test a package](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md) · [Submit a community listing](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
 
 ## Contributing
 

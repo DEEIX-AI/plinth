@@ -29,7 +29,7 @@
 | 内容 | 位置 |
 | --- | --- |
 | 产品代码与测试素材 | 样本放在所属 crate 的 `testdata/` 下。其他 crate 也会读取的样本按下文登记。 |
-| 主题、插件和品牌 | 在[扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)维护示例与开发指南，向[目录仓库](https://github.com/DEEIX-AI/plinth-registry)提交社区扩展登记。主仓库保留 [Schema](../schemas)和[品牌素材](../../.github/assets/brand)。 |
+| 主题、插件和品牌 | 在[扩展仓库](https://github.com/DEEIX-AI/plinth-extensions)维护官方包和翻译，在[目录仓库](https://github.com/DEEIX-AI/plinth-registry)维护开发指南、提交社区扩展登记。主仓库保留 [Schema](../schemas)和[品牌素材](../../.github/assets/brand)。 |
 | 开发工具 | 日常使用 `cargo xtask`。CI 在编译 Rust 前也可以直接调用[辅助脚本](../../xtask/scripts)。 |
 | 打包与分发 | 参见[发布手册](../../release/README.md)、[发布测试](../../release/tests)和 [Scoop 清单](../../bucket/plinth.json)。 |
 
@@ -96,11 +96,11 @@ cargo test --locked -p plinth-richtext --lib m1_11_repeated_enter_and_backspace_
 | Markdown 与输入 | 分别用 LF、CRLF 核对文本、光标、选区和撤销。输入法还要覆盖组字、提交和取消。 | 在 Bash 中执行 `cargo xtask markdown --quick` · [内核测试](../../crates/plinth-richtext/tests/coverage_matrix) · [按键回放](../../crates/plinth-app/src/app/snapshot/preview/replay.rs) · [交互图谱](markdown-interactions.md) · [可执行样稿](markdown-editing-regressions.md) |
 | 文件操作 | 模拟写入失败、并发修改和扫描中断，检查原件与恢复副本。涉及多个入口时同时走 GUI 和 CLI。 | [保存](../../crates/plinth-backend/src/fs/save.rs) · [工作区锁](../../crates/plinth-config/src/workspace.rs) |
 | 界面文案 | 同步更新[简体中文](../../crates/plinth-i18n/locales/zh-CN)和[英文](../../crates/plinth-i18n/locales/en-US) Fluent 词条，检查两种语言下的窄窗口。 | `cargo test --locked -p plinth-i18n` |
-| 主题与插件 | 验证浅色和深色外观、缺字回退以及无效安装包。 | [主题开发指南](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/themes.md) · [插件示例](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/plugins) |
+| 主题与插件 | 验证浅色和深色外观、缺字回退以及无效安装包。 | [主题开发指南](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/zh-CN/themes.md) · [创建插件](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md) |
 | Web 编辑器 | 改动共用模块或编译时嵌入的样文后，检查浏览器目标。 | 先运行 `rustup target add wasm32-unknown-unknown`，再运行 `cargo check --locked -p plinth-web --target wasm32-unknown-unknown` |
 | 性能 | 固定设备和样本，记录刷新率、构建方式与操作顺序，在同一台机器上复测。 | `cargo xtask bench` · [测量方法](../../release/README.md#writing-performance) |
 
-写作模板按[作者指南](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md)打包，用兼容的桌面构建试装 ZIP。分别从 F1 和可选的右侧栏验证插入与撤销。切换笔记后，旧命令不应误写新笔记。停用扩展后，命令应消失，已插入的内容应保留。发行包不得包含示例 ID、测试目录或其他 ZIP。
+写作模板按[作者指南](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/zh-CN/quickstart.md)打包，用兼容的桌面构建试装 ZIP。分别从 F1 和可选的右侧栏验证插入与撤销。切换笔记后，旧命令不应误写新笔记。停用扩展后，命令应消失，已插入的内容应保留。发行包不得包含示例 ID、测试目录或其他 ZIP。
 
 在 macOS 和 Linux 上，`cargo xtask test` 根据相对 HEAD 的改动选择相关包和下游依赖。提交后可用 `cargo xtask test --base HEAD^` 检查最近一次提交。Unix 本地套接字有路径长度限制，测试时尽量使用较短的临时目录。
 

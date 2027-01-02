@@ -29,7 +29,7 @@ For a new feature or substantial interaction change, open an issue and discuss t
 | Content | Location |
 | --- | --- |
 | Product code and test data | Put fixtures in the owning crate’s `testdata/` directory. Register readers in other crates as described below. |
-| Themes, plugins and branding | Maintain examples and author guides in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions). Submit community listings to [plinth-registry](https://github.com/DEEIX-AI/plinth-registry). See [schemas](../docs/schemas) and [brand assets](assets/brand). |
+| Themes, plugins and branding | Maintain official packages and translations in [plinth-extensions](https://github.com/DEEIX-AI/plinth-extensions). Maintain author guides and submit community listings to [plinth-registry](https://github.com/DEEIX-AI/plinth-registry). See [schemas](../docs/schemas) and [brand assets](assets/brand). |
 | Development commands | Use `cargo xtask`. [Helper scripts](../xtask/scripts) also run directly in CI before Rust is built. |
 | Packaging and distribution | [Release guide](../release/README.md), [release tests](../release/tests) and [Scoop manifest](../bucket/plinth.json). |
 
@@ -94,11 +94,11 @@ While iterating on Markdown, use `cargo xtask markdown --topics` to find a group
 | Markdown and input | Text, caret, selection and undo with LF and CRLF. For IME, check composition, commit and cancellation. | `cargo xtask markdown --quick` in Bash · [kernel tests](../crates/plinth-richtext/tests/coverage_matrix) · [key replay](../crates/plinth-app/src/app/snapshot/preview/replay.rs) |
 | File operations | Check the original and recovery copy after a failed write, a concurrent edit and a partial scan. Try both UI and CLI where applicable. | [Save](../crates/plinth-backend/src/fs/save.rs) · [workspace locks](../crates/plinth-config/src/workspace.rs) |
 | UI strings | Update [English](../crates/plinth-i18n/locales/en-US) and [Simplified Chinese](../crates/plinth-i18n/locales/zh-CN) Fluent messages together. Check narrow layouts in both languages. | `cargo test --locked -p plinth-i18n` |
-| Themes and plugins | Check both appearances, missing fonts and malformed packages. | [Theme examples](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/themes) · [plugin examples](https://github.com/DEEIX-AI/plinth-extensions/tree/main/examples/plugins) |
+| Themes and plugins | Check both appearances, missing fonts and malformed packages. | [Theme schema](../docs/schemas/theme-v2.schema.json) · [Create a plugin](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md) |
 | Web editor | Build the browser target after changing a shared crate or embedded sample. | `rustup target add wasm32-unknown-unknown` then `cargo check --locked -p plinth-web --target wasm32-unknown-unknown` |
 | Performance | Record the input, hardware, display refresh rate and build profile. Compare on the same machine. | `cargo xtask bench` · [measurement protocol](../release/README.md#writing-performance) |
 
-For writing templates, follow the [author guide](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md). Test a local ZIP on a compatible desktop build. Check insertion and undo from F1 and, if provided, the right sidebar. Confirm that switching notes cancels a stale insertion and that disabling the package removes its commands without changing previous edits. Keep example IDs, test folders and nested ZIPs out of published packages.
+For writing templates, follow the [author guide](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md). Test a local ZIP on a compatible desktop build. Check insertion and undo from F1 and, if provided, the right sidebar. Confirm that switching notes cancels a stale insertion and that disabling the package removes its commands without changing previous edits. Keep example IDs, test folders and nested ZIPs out of published packages.
 
 On macOS and Linux, `cargo xtask test` finds changed crates relative to HEAD and their dependents. After committing, use `cargo xtask test --base HEAD^` for the most recent commit. Use a short temporary path on Unix so socket tests have room for file names.
 

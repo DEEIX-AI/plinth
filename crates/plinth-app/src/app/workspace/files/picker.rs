@@ -102,6 +102,15 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Pick::Desktop(desktop) => match desktop {
+                DesktopPick::CreateExtension(kind) => {
+                    let name = match kind {
+                        plinth_plugin::Starter::Theme => "author.theme",
+                        plinth_plugin::Starter::Overlay => "author.overlay",
+                        plinth_plugin::Starter::Icons => "author.icons",
+                        plinth_plugin::Starter::Templates => "author.templates",
+                    };
+                    (name.to_owned(), None)
+                }
                 DesktopPick::ExportTheme(_) => ("theme.toml".to_owned(), None),
                 DesktopPick::Export(format, id) => {
                     let doc = self.editor.document(*id);
@@ -238,7 +247,10 @@ impl App {
             },
             Pick::SaveAs(_)
             | Pick::Desktop(
-                DesktopPick::Export(..) | DesktopPick::ExportPath(..) | DesktopPick::ExportTheme(_),
+                DesktopPick::Export(..)
+                | DesktopPick::ExportPath(..)
+                | DesktopPick::ExportTheme(_)
+                | DesktopPick::CreateExtension(_),
             ) => Panel::Save {
                 name,
                 dir,
@@ -289,6 +301,7 @@ impl App {
             }
             Pick::Desktop(DesktopPick::ImportTarget(_)) => t!("import-target"),
             Pick::Desktop(DesktopPick::Import(..)) => t!("menu-import-group"),
+            Pick::Desktop(DesktopPick::CreateExtension(_)) => t!("plugin-create"),
             Pick::SaveAs(_) => t!("cmd-save-as"),
             Pick::Desktop(
                 DesktopPick::Export(..) | DesktopPick::ExportPath(..) | DesktopPick::ExportTheme(_),
@@ -377,6 +390,7 @@ impl App {
                 | Pick::Desktop(
                     DesktopPick::Export(..)
                     | DesktopPick::ExportPath(..)
+                    | DesktopPick::CreateExtension(_)
                     | DesktopPick::ExportTheme(_),
                 ) => dialog.set_file_name(&name).save_file(),
             };
@@ -485,6 +499,9 @@ fn open_portal_panel(
                 },
                 t!("menu-import-group"),
             )
+        }
+        Pick::Desktop(DesktopPick::CreateExtension(_)) => {
+            (Choose::Save { name, dir }, t!("plugin-create"))
         }
         Pick::SaveAs(_) => (Choose::Save { name, dir }, t!("cmd-save-as")),
         Pick::Desktop(
