@@ -122,8 +122,7 @@ impl App {
     /// 清除所有二级详情页状态。
     pub(super) fn clear_settings_subpages(&mut self) {
         self.cancel_image_picker();
-        let suspended = self.settings.search_origin.take().and_then(|s| s.subpage);
-        match self.settings.subpage.take().or(suspended) {
+        match self.settings.take_subpage_for_cleanup() {
             Some(ActiveSubpage::Font(font)) => {
                 if let Some(renderer) = &mut self.frame.renderer {
                     renderer.clear_preview_fonts();

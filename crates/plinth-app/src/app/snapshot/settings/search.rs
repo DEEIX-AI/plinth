@@ -294,6 +294,27 @@ fn cancelling_a_search_restores_the_previous_location_but_enter_commits_the_jump
 }
 
 #[test]
+fn backspace_restores_the_detail_page_and_switching_pages_discards_it() {
+    let mut app = blank_app(false);
+    let entry = Setting::StatusBarSettings;
+    app.open_settings_page(entry.page());
+    app.open_detail_subpage(entry);
+    search(&mut app, "x");
+    press(&mut app, NamedKey::Backspace);
+    assert_eq!(app.detail_subpage_setting(), Some(entry));
+    assert_eq!(app.focus, Focus::SettingsSearch);
+
+    app.edit_field(|field| field.insert("代码块"));
+    assert!(app.settings_searching());
+    assert!(app.settings.subpage.is_none());
+    app.settings_show_page(SettingsPage::Workspaces);
+    search(&mut app, "代码块");
+    press(&mut app, NamedKey::Escape);
+    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Workspaces));
+    assert!(app.settings.subpage.is_none());
+}
+
+#[test]
 fn workspace_filter_disclosure_template_subpage_and_cross_page_aliases() {
     let mut app = blank_app(false);
     app.config.terminal_enabled = Some(true);

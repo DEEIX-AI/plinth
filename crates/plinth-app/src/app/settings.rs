@@ -93,14 +93,6 @@ pub(crate) struct Registries {
     pub(crate) workspaces: plinth_config::WorkspaceRegistry,
 }
 
-/// 暂存搜索前的页面，避免隐藏的详情页继续处理键盘事件。
-#[derive(Debug)]
-struct SearchOrigin {
-    selected: Setting,
-    scroll: f32,
-    subpage: Option<ActiveSubpage>,
-}
-
 /// 设置浮层的状态。
 #[derive(Debug, Default)]
 pub struct SettingsState {
@@ -156,8 +148,7 @@ pub struct SettingsState {
     pub hover: Option<SettingsPart>,
     /// 分类栏顶部的搜索框：按设置项的分类、分组、名称和说明搜索，不为空白时正文换成搜索结果。
     pub search: TextField,
-    /// 首次输入前的选中项和滚动位置。取消搜索时恢复，确认跳转时丢弃。
-    search_origin: Option<Box<SearchOrigin>>,
+    search_origin: Option<Box<navigation::SearchOrigin>>,
     search_cache: std::cell::RefCell<Option<Box<navigation::SearchResults>>>,
     #[cfg(test)]
     pub(super) searches: std::cell::Cell<usize>,
