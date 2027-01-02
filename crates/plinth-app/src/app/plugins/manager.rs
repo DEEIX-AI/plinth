@@ -231,6 +231,24 @@ impl App {
         );
     }
 
+    pub(in crate::app) fn create_extension_project(
+        &mut self,
+        kind: plinth_plugin::Starter,
+        path: &std::path::Path,
+    ) {
+        let id = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        match kind.create(path, id) {
+            Ok(()) => self.open_file_from_settings(path.join(MANIFEST_FILE)),
+            Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {
+                self.package_error(t!("plugin-create-id"))
+            }
+            Err(err) => self.package_error(&err.to_string()),
+        }
+    }
+
     pub(in crate::app) fn plugin_source(&mut self, target: Option<String>, index: usize) {
         if !self.extensions_enabled() || self.plugin_runs.transferring {
             return;

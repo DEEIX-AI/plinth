@@ -109,6 +109,7 @@ impl App {
         match kind {
             DesktopPick::ExportTheme(source) => self.finish_theme_export(&path, &source),
             DesktopPick::InstallTheme => self.install_theme_file(&path),
+            DesktopPick::CreateExtension(kind) => self.create_extension_project(kind, &path),
             DesktopPick::PluginPackage { target, .. } => self.prepare_local_plugin(target, path),
             DesktopPick::ImportFonts => self.font_import(path),
             DesktopPick::AddSyncFolder => self.add_sync_folder(&path),

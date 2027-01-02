@@ -375,3 +375,30 @@ radius = 2.25
     assert!(!output.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn plugin_starters_round_trip_without_overwriting_projects() {
+    let root = temp_dir("plugin-starters");
+    for flag in ["--theme", "--overlay", "--icons", "--templates"] {
+        let project = root.join(flag);
+        let dir = project.to_str().unwrap();
+        let zip = project.with_extension("zip");
+        let file = zip.to_str().unwrap();
+        let create = ["plugin", "new", dir, "--id", "writer.paper", flag];
+        let cli = |args: &[&str]| isolated_xtask(&root).args(args).output().unwrap();
+        for args in [
+            &create[..],
+            &["plugin", "pack", dir, file],
+            &["plugin", "check", file],
+        ] {
+            let result = cli(args);
+            assert!(
+                result.status.success(),
+                "{flag}: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        assert!(!cli(&create).status.success());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

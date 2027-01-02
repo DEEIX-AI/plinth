@@ -4,6 +4,7 @@ use super::{MenuCommand, MenuEntry, MenuTarget};
 use crate::app::App;
 use crate::app::settings::{FontFacet, FontFilter};
 use plinth_i18n::t;
+use plinth_plugin::Starter;
 
 /// Desktop-only context menu commands gated behind `not(target_arch = "wasm32")`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,7 @@ pub enum DesktopMenuCommand {
     DefaultFileLocationChoose,
     ExtensionZip,
     ExtensionFolder,
+    CreateExtension(Starter),
     /// Run an action on an installed extension entry.
     ExtensionItemAction(crate::layout::PluginAction),
     /// Toggle a font catalog tag on a font family.
@@ -58,6 +60,12 @@ impl DesktopMenuCommand {
             | DesktopMenuCommand::MoreExtensions(_) => "",
             DesktopMenuCommand::ExtensionZip => plinth_i18n::trusted!("plugin-source-zip"),
             DesktopMenuCommand::ExtensionFolder => plinth_i18n::trusted!("plugin-source-folder"),
+            DesktopMenuCommand::CreateExtension(kind) => match kind {
+                Starter::Theme => t!("plugin-create-theme"),
+                Starter::Overlay => t!("plugin-create-overlay"),
+                Starter::Icons => t!("plugin-create-icons"),
+                Starter::Templates => t!("plugin-create-templates"),
+            },
             DesktopMenuCommand::ExtensionItemAction(action) => {
                 use crate::layout::PluginAction::*;
                 match action {
@@ -166,6 +174,21 @@ impl App {
                     DesktopMenuCommand::ExtensionFolder.into(),
                     !self.plugin_transfer_active(),
                 ),
+                MenuEntry::Submenu(
+                    t!("plugin-create").to_owned(),
+                    None,
+                    [
+                        Starter::Theme,
+                        Starter::Overlay,
+                        Starter::Icons,
+                        Starter::Templates,
+                    ]
+                    .into_iter()
+                    .map(|kind| {
+                        MenuEntry::Item(DesktopMenuCommand::CreateExtension(kind).into(), true)
+                    })
+                    .collect(),
+                ),
             ],
             DesktopMenuTarget::ExtensionCategories => {
                 use crate::{app::CatalogView, layout::PluginAction};
@@ -253,6 +276,11 @@ impl App {
                 }
                 MenuCommand::Desktop(DesktopMenuCommand::ExtensionFolder) => {
                     self.plugin_source(None, 1)
+                }
+                MenuCommand::Desktop(DesktopMenuCommand::CreateExtension(kind)) => {
+                    self.pick(crate::app::Pick::Desktop(
+                        crate::app::DesktopPick::CreateExtension(kind),
+                    ));
                 }
                 _ => {}
             },

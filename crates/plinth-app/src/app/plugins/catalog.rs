@@ -286,10 +286,6 @@ fn filter_releases(items: &mut Vec<Release>) {
 
 fn disk_cache_path(source: &str, schema: u32) -> Option<PathBuf> {
     let dir = plinth_config::files::cache_dir()?;
-    // Only the original v1 catalog may reuse the cache written before the split.
-    if source == catalog::EXTENSIONS_INDEX && schema == 1 {
-        return Some(dir.join("extension-catalog-v1.json"));
-    }
     let key = plinth_ext::sha256_hex(source.as_bytes());
     Some(dir.join(format!("extension-catalog-v{schema}-{key}.json")))
 }
@@ -808,10 +804,9 @@ fn catalog_lookup_waits_for_a_language_or_extension_request() {
 
 #[test]
 fn catalog_caches_are_scoped_to_source_and_schema() {
-    let original = catalog::EXTENSIONS_INDEX;
+    let original = "https://example.org/catalog.json";
     let split = catalog::INDEX;
     let existing = disk_cache_path(original, 1).unwrap();
-    assert!(existing.ends_with("extension-catalog-v1.json"));
     assert_ne!(existing, disk_cache_path(split, 1).unwrap());
     assert_ne!(disk_cache_path(split, 1), disk_cache_path(split, 2));
 }

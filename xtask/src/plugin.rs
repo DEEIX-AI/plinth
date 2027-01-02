@@ -11,7 +11,7 @@ use plinth_ext::ExtensionsState;
 use plinth_plugin::{self as plugin, Package};
 use serde_json::{Value, json};
 
-const HELP: &str = "cargo xtask plugin new DIR --id ID [--templates]
+const HELP: &str = "cargo xtask plugin new DIR --id ID [--theme|--overlay|--icons|--templates]
 cargo xtask plugin check DIR|FILE.zip
 cargo xtask plugin schema
 cargo xtask plugin pack DIR FILE.zip
@@ -48,56 +48,6 @@ fn save(path: &Path, data: &[u8]) -> Result<()> {
         return Err(CliError::io(e));
     }
     Ok(())
-}
-
-fn new(dir: &Path, id: &str, templates: bool) -> Result<()> {
-    if !valid_id(id) || id.starts_with('.') || id.len() > 128 {
-        return Err(CliError::usage("invalid plugin id"));
-    }
-    fs::create_dir(dir).map_err(CliError::io)?;
-    // Only the developer tool writes a starter, and only into a newly created directory.
-    if templates {
-        let manifest = json!({
-            "id": id,
-            "name": id,
-            "version": "1.0.0",
-            "contributes": {
-                "templates": [{"id":"note", "title":"Insert note", "path":"templates/note.md"}],
-                "panels": [{"id":"notes", "title":"Notes", "actions":["note"]}]
-            }
-        });
-        let folder = dir.join("templates");
-        fs::create_dir(&folder).map_err(CliError::io)?;
-        save(&folder.join("note.md"), b"## {{date}}\n\n{{cursor}}\n")?;
-        let text = serde_json::to_string_pretty(&manifest).map_err(|e| invalid(e.to_string()))?;
-        return save(&dir.join(authoring::MANIFEST_FILE), text.as_bytes());
-    }
-    let manifest = json!({
-        "id": id,
-        "name": id,
-        "version": "1.0.0",
-        "contributes": {
-            "iconThemes": [{ "id": "paper", "label": "Paper", "path": "theme.json" }]
-        }
-    });
-    let text = serde_json::to_string_pretty(&manifest).map_err(|e| invalid(e.to_string()))?;
-    save(&dir.join(authoring::MANIFEST_FILE), text.as_bytes())?;
-    save(
-        &dir.join("theme.json"),
-        br#"{
-  "defaults": { "fileExtensions": { "md": "paper.svg", "markdown": "paper.svg" } }
-}
-"#,
-    )?;
-    save(
-        &dir.join("paper.svg"),
-        br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <path fill="#537cc0" d="M4 2H14L20 8V22H4Z"/>
-  <path fill="#a4c7ff" d="M14 2V8H20Z"/>
-  <path fill="#ffffff" d="M7 11H17V13H7ZM7 16H14V18H7Z"/>
-</svg>
-"##,
-    )
 }
 
 fn summary(p: &Package) -> Value {
@@ -264,8 +214,15 @@ pub(crate) fn run(args: &[&str], machine: bool) -> Result<(String, ExitCode)> {
     let data = match args {
         [] | ["--help" | "-h"] => return Ok((HELP.into(), ExitCode::Ok)),
         ["schema"] => return Ok((authoring::SCHEMA.to_owned(), ExitCode::Ok)),
-        ["new", dir, "--id", id] | ["new", dir, "--id", id, "--templates"] => {
-            new(Path::new(dir), id, args.len() == 5)?;
+        ["new", dir, "--id", id, flags @ ..] => {
+            let starter = match flags {
+                [] | ["--icons"] => plugin::Starter::Icons,
+                ["--theme"] => plugin::Starter::Theme,
+                ["--overlay"] => plugin::Starter::Overlay,
+                ["--templates"] => plugin::Starter::Templates,
+                _ => return Err(CliError::usage(HELP)),
+            };
+            starter.create(Path::new(dir), id).map_err(CliError::io)?;
             json!({"created": dir, "id": id})
         }
         ["check", dir] => {
@@ -344,7 +301,9 @@ mod tests {
         let installed = plugin::install(&path, &dest).unwrap();
         assert_eq!(installed.manifest.panels.len(), 1);
         let legacy = root.path().join("icons");
-        new(&legacy, "example.icons", false).unwrap();
+        plugin::Starter::Icons
+            .create(&legacy, "example.icons")
+            .unwrap();
         assert!(plugin::inspect(&legacy).unwrap().manifest.panels.is_empty());
         assert!(legacy.join("paper.svg").is_file());
     }

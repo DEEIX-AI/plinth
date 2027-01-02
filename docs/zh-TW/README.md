@@ -139,11 +139,11 @@ plinth --help                          # 檢視完整指令說明
 
 ## 擴充功能
 
-在 **設定 → 擴充** 中從[官方目錄](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)安裝主題、檔案與介面圖示包、寫作範本及語言包。寫作範本可透過 **F1** 指令面板呼叫，也可在可選的原生右側欄面板中使用。
+在 **設定 → 擴充** 中從[官方目錄](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json)安裝主題、檔案與介面圖示包、寫作範本及語言包。寫作範本可透過 **F1** 指令面板呼叫，也可在可選的原生右側欄面板中使用。
 
 在 **設定 → 外觀 → 圖示主題** 中預設跟隨目前主題。選擇 **Plinth** 或已安裝的[圖示包](../icon-themes.md)可在切換主題時保持圖示一致，也可獨立開關 **顯示檔案圖示**。
 
-[使用者指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包與試裝](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md) · [提交社群擴充](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
+[使用者指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包與試裝](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/zh-CN/quickstart.md) · [提交社群擴充](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
 
 ## 參與貢獻
 

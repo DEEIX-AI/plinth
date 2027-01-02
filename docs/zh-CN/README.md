@@ -139,11 +139,11 @@ plinth --help                          # 查看完整命令说明
 
 ## 扩展
 
-在 **设置 → 扩展** 中管理主题、图标包和语言包。Plinth 0.1.3 和 0.1.4 读取[官方目录](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)。0.1.5 改用[汇总目录](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json)，并新增写作模板。按 **F1** 可搜索模板命令，作者也可以把这些命令放在原生右侧栏。
+在 **设置 → 扩展** 中浏览[扩展目录](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json)，安装主题、图标、写作模板和语言包。写作模板可以从 **F1** 命令面板或可选的右侧栏面板调用。
 
 桌面端 0.1.5 的 **设置 → 外观 → 图标主题** 默认跟随主题。选「Plinth」或已安装的[图标包](../icon-themes.md)，切换主题时会保留所选图标。关闭「显示文件图标」只隐藏文件和文件夹图标。macOS 还可以使用系统文件图标。主题作者可以在主题文件顶层用 `file_icon_theme = "example.notes:ink"` 推荐已安装的图标包。缺少的图标沿用 Plinth 内置样式。
 
-[用户指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包与试装](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/zh-CN/quickstart.md) · [提交社区扩展](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
+[用户指南](https://docs.plinthwrite.com/zh/docs/customization/extensions) · [打包与试装](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/zh-CN/quickstart.md) · [提交社区扩展](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md#社区投稿)
 
 ## 参与贡献
 

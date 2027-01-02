@@ -139,9 +139,9 @@ plinth --help                          # 전체 명령어 도움말
 
 ## 확장 기능
 
-**설정 → 확장**에서 [공식 카탈로그](https://github.com/DEEIX-AI/plinth-extensions/blob/main/index.json)의 테마, 파일·UI 아이콘 팩, 작성 템플릿 및 언어 팩을 관리할 수 있습니다. 템플릿은 **F1** 또는 선택적 우측 사이드바 패널에서 실행할 수 있습니다.
+**설정 → 확장**에서 [공식 카탈로그](https://github.com/DEEIX-AI/plinth-registry/blob/main/index.json)의 테마, 파일·UI 아이콘 팩, 작성 템플릿 및 언어 팩을 관리할 수 있습니다. 템플릿은 **F1** 또는 선택적 우측 사이드바 패널에서 실행할 수 있습니다.
 
-[사용자 가이드](https://docs.plinthwrite.com/docs/customization/extensions) · [패키지 제작 가이드](https://github.com/DEEIX-AI/plinth-extensions/blob/main/docs/quickstart.md) · [커뮤니티 등록](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
+[사용자 가이드](https://docs.plinthwrite.com/docs/customization/extensions) · [패키지 제작 가이드](https://github.com/DEEIX-AI/plinth-registry/blob/main/docs/quickstart.md) · [커뮤니티 등록](https://github.com/DEEIX-AI/plinth-registry/blob/main/CONTRIBUTING.md)
 
 ## 기여하기
 

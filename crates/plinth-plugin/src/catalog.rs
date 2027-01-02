@@ -9,9 +9,6 @@ use semver::Version;
 use serde::Deserialize;
 use std::{collections::HashSet, path::Path};
 
-/// Original catalog URL, also identifies the unqualified v1 desktop cache.
-pub const EXTENSIONS_INDEX: &str =
-    "https://raw.githubusercontent.com/DEEIX-AI/plinth-extensions/main/index.json";
 /// The only online index used by the desktop client.
 pub const INDEX: &str =
     "https://raw.githubusercontent.com/DEEIX-AI/plinth-registry/main/index.json";
