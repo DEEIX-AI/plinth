@@ -124,7 +124,7 @@ fn writing_navigation_reuses_untouched_tabs_and_preserves_redo() {
 }
 
 #[test]
-fn notebook_saves_after_fifteen_idle_seconds_without_flushing_on_switch() {
+fn notebook_saves_after_idle_without_flushing_on_switch() {
     use web_time::{Duration, Instant};
 
     let (mut app, root) = note_app("minc-writing-autosave");
@@ -137,11 +137,11 @@ fn notebook_saves_after_fifteen_idle_seconds_without_flushing_on_switch() {
     let tea_id = app.editor.active().unwrap().id;
     app.run(Command::Insert("first edit\n".into()));
     let now = Instant::now();
-    let deadline = now + Duration::from_secs(15);
+    let deadline = now + Duration::from_millis(10);
     assert_eq!(app.auto_save_tick(now), Some(deadline));
     app.run(Command::Insert("second edit\n".into()));
-    let later = now + Duration::from_millis(700);
-    let revised = later + Duration::from_secs(15);
+    let later = now + Duration::from_millis(7);
+    let revised = later + Duration::from_millis(10);
     assert_eq!(app.auto_save_tick(later), Some(revised));
     assert_eq!(app.auto_save_tick(deadline), Some(revised));
     assert!(
@@ -193,17 +193,21 @@ fn notebook_autosave_waits_for_idle_and_ime_after_continuous_typing() {
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     let now = Instant::now();
-    for second in 0..45 {
+    for i in 0..45 {
         app.run(Command::Insert("字".into()));
-        let due = app.auto_save_tick(now + Duration::from_secs(second));
-        assert_eq!(due, Some(now + Duration::from_secs(second + 15)));
+        let edit = now + Duration::from_millis(i * 5);
+        assert_eq!(
+            app.auto_save_tick(edit),
+            Some(edit + Duration::from_millis(10))
+        );
     }
     app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
     assert_eq!(app.auto_save_tick(now + Duration::from_secs(60)), None);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
     app.on_ime(Ime::Commit("你".into()));
-    let due = app.auto_save_tick(now + Duration::from_secs(61)).unwrap();
-    assert_eq!(due, now + Duration::from_secs(76));
+    let committed = now + Duration::from_secs(61);
+    let due = app.auto_save_tick(committed).unwrap();
+    assert_eq!(due, committed + Duration::from_millis(10));
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
     app.auto_save_tick(due);
     app.wait_for_saves();
@@ -235,7 +239,7 @@ fn notebook_autosave_does_not_retry_a_locked_revision_or_delay_the_next_edit() {
     assert_eq!(app.auto_save_tick(later), None);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
     app.run(Command::Insert("B".into()));
-    let due = later + Duration::from_secs(15);
+    let due = later + Duration::from_millis(10);
     assert_eq!(app.auto_save_tick(later), Some(due));
     assert_eq!(app.auto_save_tick(due), None);
     app.wait_for_saves();
@@ -389,7 +393,7 @@ fn auto_save_uses_the_same_timer_for_attached_and_external_files() {
     app.run(Command::Insert("A".into()));
     let now = Instant::now();
     let due = app.auto_save_tick(now).unwrap();
-    assert_eq!(due, now + web_time::Duration::from_secs(15));
+    assert_eq!(due, now + web_time::Duration::from_millis(10));
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside");
     app.auto_save_tick(due);
     app.wait_for_saves();

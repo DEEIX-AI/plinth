@@ -165,6 +165,48 @@ fn queued_auto_save_respects_policy_changes_without_losing_a_manual_request() {
 }
 
 #[test]
+fn auto_save_delay_follows_the_last_edit_and_waits_for_ime() {
+    use web_time::{Duration, Instant};
+    use winit::event::Ime;
+
+    let path = sample_folder("idle-delay").join("a.txt");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut app = app_with(&path, false);
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    app.config.auto_save_delay = Some(5000);
+    app.run(Command::Insert("a".into()));
+    assert_eq!(app.auto_save_tick(start), Some(at(5000)));
+    let mut config = app.config.clone();
+    config.auto_save_delay = Some(1000);
+    app.adopt_config(config);
+    assert_eq!(app.auto_save_tick(at(700)), Some(at(1000)));
+    app.run(Command::Insert("b".into()));
+    assert_eq!(app.auto_save_tick(at(700)), Some(at(1700)));
+    assert_eq!(app.auto_save_tick(at(1699)), Some(at(1700)));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(app.auto_save_tick(at(1700)), None);
+    app.wait_for_saves();
+    let saved = format!("ab{original}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+
+    app.config.auto_save_delay = None;
+    app.run(Command::Insert("c".into()));
+    assert_eq!(app.auto_save_tick(at(1800)), Some(at(1810)));
+    app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+    assert_eq!(app.auto_save_tick(at(1810)), None);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    app.on_ime(Ime::Commit("你".into()));
+    assert_eq!(app.auto_save_tick(at(1820)), Some(at(1830)));
+    assert_eq!(app.auto_save_tick(at(1830)), None);
+    app.wait_for_saves();
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        format!("abc你{original}")
+    );
+}
+
+#[test]
 fn auto_save_keeps_independent_deadlines_for_dirty_tabs() {
     use plinth_config::AutoSave;
     use web_time::{Duration, Instant};
@@ -179,18 +221,18 @@ fn auto_save_keeps_independent_deadlines_for_dirty_tabs() {
     app.open_path(&second);
     app.config.auto_save = Some(AutoSave::AfterDelay);
     let now = Instant::now();
-    let at = |s| now + Duration::from_secs(s);
-    assert_eq!(app.auto_save_tick(now), Some(at(15)));
+    let at = |ms| now + Duration::from_millis(ms);
+    assert_eq!(app.auto_save_tick(now), Some(at(10)));
     app.run(Command::Insert("second".into()));
-    assert_eq!(app.auto_save_tick(at(1)), Some(at(15)));
+    assert_eq!(app.auto_save_tick(at(1)), Some(at(10)));
     app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
-    assert_eq!(app.auto_save_tick(at(15)), None);
+    assert_eq!(app.auto_save_tick(at(10)), None);
     app.wait_for_saves();
     assert!(std::fs::read_to_string(first).unwrap().starts_with("first"));
     assert_eq!(std::fs::read_to_string(&second).unwrap(), original);
     app.on_ime(Ime::Preedit(String::new(), None));
-    assert_eq!(app.auto_save_tick(at(15)), Some(at(16)));
-    assert_eq!(app.auto_save_tick(at(16)), None);
+    assert_eq!(app.auto_save_tick(at(10)), Some(at(11)));
+    assert_eq!(app.auto_save_tick(at(11)), None);
     app.wait_for_saves();
     assert_eq!(
         std::fs::read_to_string(second).unwrap(),
@@ -227,7 +269,7 @@ fn auto_save_writes_when_the_editor_loses_focus_and_after_typing_stops() {
     app.config.auto_save = Some(AutoSave::AfterDelay);
     app.focus = Focus::Editor;
     app.run(Command::Insert("y".into()));
-    let delay = Duration::from_secs(15);
+    let delay = Duration::from_millis(10);
     assert_eq!(app.auto_save_tick(now), Some(now + delay));
     let later = now + delay / 2;
     app.run(Command::Insert("z".into()));
@@ -712,7 +754,7 @@ fn auto_save_switch_and_idle_are_independent_of_focus() {
             idle || switch
         );
         let due = app.auto_save_tick(now);
-        assert_eq!(due, idle.then_some(now + Duration::from_secs(15)));
+        assert_eq!(due, idle.then_some(now + Duration::from_millis(10)));
         app.focus = Focus::Terminal;
         app.auto_save_tick(now);
         app.wait_for_saves();
@@ -802,7 +844,7 @@ fn auto_save_deadline_and_queue_do_not_inherit_another_encoding() {
         let next = app.auto_save_tick(first);
         app.wait_for_saves();
         assert_eq!(std::fs::read(&path).unwrap(), b"base", "queued={queued}");
-        assert_eq!(next, Some(first + Duration::from_secs(15)));
+        assert_eq!(next, Some(first + Duration::from_millis(10)));
         app.auto_save_tick(next.unwrap());
         app.wait_for_saves();
         assert_eq!(std::fs::read(path).unwrap(), b"\xef\xbb\xbfedit base");

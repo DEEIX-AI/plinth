@@ -50,6 +50,13 @@
             }
           ]
         },
+        "autoSaveDelay": {
+          "default": 10,
+          "description": "Idle delay in milliseconds before saving the original file in afterDelay mode. 停止输入后自动保存到原文件的延迟（毫秒）。",
+          "maximum": 600000,
+          "minimum": 10,
+          "type": "integer"
+        },
         "cjkFont": {
           "description": "General mode CJK code font. 通用模式的代码中日韩字体。",
           "type": "string"

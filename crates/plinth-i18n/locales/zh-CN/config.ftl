@@ -46,6 +46,7 @@ config-out-of-range = { $setting } 超出{ $label }范围（{ $range }），已�
 config-label-font-size = 字号
 config-label-sidebar-transparency = 毛玻璃透明度
 config-label-zoom = 界面缩放
+config-label-auto-save-delay = 自动保存延迟
 config-label-tab-width = 制表符长度
 config-label-lines = 行数
 config-label-contrast = 对比度

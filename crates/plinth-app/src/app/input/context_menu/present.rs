@@ -486,6 +486,10 @@ impl App {
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
+            MenuTarget::AutoSaveDelay => crate::layout::AUTO_SAVE_DELAYS_MS
+                .into_iter()
+                .map(|ms| MenuEntry::Item(MenuCommand::AutoSaveDelay(ms), true))
+                .collect(),
             MenuTarget::ExternalFileOpen => (0..plinth_config::ExternalFileOpen::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
                 .collect(),
@@ -995,6 +999,7 @@ impl App {
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::AutoSaveDelay => Some(Setting::AutoSaveDelay),
             MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
             MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
             MenuTarget::DefaultShell => Some(Setting::TerminalShell),
@@ -1023,6 +1028,7 @@ impl App {
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::DropFolder
+                | MenuTarget::AutoSaveDelay
                 | MenuTarget::ExternalFileOpen
                 | MenuTarget::NetworkProxy
                 | MenuTarget::LightTheme

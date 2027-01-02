@@ -1048,6 +1048,7 @@ impl App {
             sidebar_vibrancy: self.sidebar_vibrancy_on(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
+            auto_save: self.config.save_after_idle(),
         }
     }
 

@@ -163,6 +163,13 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                         "Save after an idle period by default. Legacy true means onFocusChange and false means off. 默认停笔后保存。旧值 true 表示失焦保存，false 表示关闭。",
                     )
                 },
+                n(
+                    "autoSaveDelay",
+                    ConfigValueKind::Integer,
+                    Some(Config::DEFAULT_AUTO_SAVE_DELAY as f32),
+                    Config::AUTO_SAVE_DELAY_RANGE,
+                    "Idle delay in milliseconds before saving the original file in afterDelay mode. 停止输入后自动保存到原文件的延迟（毫秒）。",
+                ),
                 b(
                     "saveOnSwitch",
                     None,

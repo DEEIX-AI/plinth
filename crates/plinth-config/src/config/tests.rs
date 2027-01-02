@@ -169,6 +169,7 @@ fn round_trips_through_json() {
         smooth_scrolling: Some(false),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
+        auto_save_delay: Some(1000),
         save_on_switch: Some(true),
         hot_exit: Some(false),
         confirm_close: Some(true),
@@ -718,6 +719,33 @@ fn extension_default_is_left_to_the_application_build() {
         .expect("experimental.extensions schema entry");
     assert_eq!(extensions.default_value, None);
     assert_eq!(Config::default().experimental_extensions, None);
+}
+
+#[test]
+fn auto_save_delay_accepts_only_whole_milliseconds_in_range() {
+    for input in [
+        "10",
+        "100",
+        "1000",
+        "600000",
+        "9",
+        "600001",
+        "1.5",
+        "600000.01",
+        "true",
+        r#""1000""#,
+    ] {
+        let raw = format!(r#"{{"editor":{{"autoSaveDelay":{input}}}}}"#);
+        let (config, problems) = Config::parse(&raw);
+        if let Ok(ms @ 10..=600_000) = input.parse::<u32>() {
+            assert!(problems.is_empty(), "{input}: {problems:?}");
+            assert_eq!(config.auto_save_delay_ms(), ms);
+        } else {
+            assert!(!problems.is_empty(), "{input}");
+            assert_eq!(config.auto_save_delay, None);
+            assert_eq!(config.auto_save_delay_ms(), 10);
+        }
+    }
 }
 
 #[test]

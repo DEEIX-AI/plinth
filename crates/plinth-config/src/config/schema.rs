@@ -354,6 +354,32 @@ impl Config {
                     .map(|mode| Json::String(mode.name().into()))
             },
         },
+        Field {
+            key: "autoSaveDelay",
+            read: |config, value, name, problems| {
+                config.auto_save_delay = read_number(
+                    value,
+                    name,
+                    Config::AUTO_SAVE_DELAY_RANGE,
+                    t!("config-label-auto-save-delay"),
+                    problems,
+                )
+                .and_then(|ms| {
+                    // Reject fractions before rounding to the schema's f32 precision.
+                    let raw = value.as_number()?;
+                    if raw.fract() != 0.0 {
+                        problems.push(t!(
+                            "config-not-integer",
+                            name = name,
+                            value = raw.to_string()
+                        ));
+                        return None;
+                    }
+                    Some(ms as u32)
+                });
+            },
+            write: |config| config.auto_save_delay.map(|ms| Json::Number(f64::from(ms))),
+        },
         bool_field!("saveOnSwitch", save_on_switch),
         bool_field!("hotExit", hot_exit),
         bool_field!("confirmClose", confirm_close),

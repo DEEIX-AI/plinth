@@ -183,6 +183,9 @@ impl App {
 
     fn settings_menu_label(&self, command: MenuCommand) -> Option<MenuLabel> {
         let label = match command {
+            MenuCommand::AutoSaveDelay(ms) => {
+                MenuLabel::plain(&crate::layout::auto_save_delay_label(ms))
+            }
             MenuCommand::ThemeOption(kind, index) => {
                 MenuLabel::plain(self.theme_option_name(kind, index))
             }

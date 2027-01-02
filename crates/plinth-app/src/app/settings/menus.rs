@@ -29,6 +29,7 @@ impl App {
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
             Setting::DropFolder => *target == MenuTarget::DropFolder,
+            Setting::AutoSaveDelay => *target == MenuTarget::AutoSaveDelay,
             Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
             Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
                 *target == MenuTarget::Font(setting)
@@ -149,6 +150,11 @@ impl App {
             }
             Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
             Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
+            Setting::AutoSaveDelay => {
+                return Cow::Owned(crate::layout::auto_save_delay_label(
+                    self.config.auto_save_delay_ms(),
+                ));
+            }
             Setting::ExternalFileOpen => {
                 external_file_open_label(self.config.external_file_open.unwrap_or_default())
             }

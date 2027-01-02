@@ -214,6 +214,15 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::AutoSaveDelay => {
+                if let MenuCommand::AutoSaveDelay(ms) = command
+                    && self.config.auto_save_delay_ms() != ms
+                {
+                    self.config.auto_save_delay = Some(ms);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::ExternalFileOpen => {
                 if let MenuCommand::ExternalFileOpen(i) = command
                     && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
