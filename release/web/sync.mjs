@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { CHANGELOG, extractChangelogSection, validateChangelogSection } from "../common/check-release.mjs";
 import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import { githubOnly, MIRROR_BASE } from "../common/config.mjs";
-import { checkActiveRelease, forAssets, githubFallback, latestStable, publicReleases, publishedRelease } from "../distribution/published.mjs";
+import { checkActiveRelease, forAssets, githubFallback, isCloudflareChallenge, latestStable, publicReleases, publishedRelease } from "../distribution/published.mjs";
 import { CHECKSUMS_FILE, shouldSyncBetaChannel, sourceArchive } from "../common/publish.mjs";
 import { compareSemver, root } from "../common/version.mjs";
 
@@ -22,7 +22,7 @@ async function checkWebsiteDownloads(tag, assets, request) {
     const query = asset.name === CHECKSUMS_FILE ? "" : "?src=site";
     const url = `${MIRROR_BASE}/${tag}/${asset.name}${query}`;
     const response = await request(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    if (response.status === 403 && response.headers.get("cf-mitigated") === "challenge") {
+    if (isCloudflareChallenge(response)) {
       const origin = await request(asset.url, { method: "HEAD", signal: AbortSignal.timeout(30_000) });
       if (origin.status !== 200 || origin.headers.get("content-length") !== String(asset.size)) {
         throw new Error(`Unexpected GitHub download response for ${asset.name} (HTTP ${origin.status})`);

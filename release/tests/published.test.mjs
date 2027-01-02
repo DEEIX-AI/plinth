@@ -103,6 +103,38 @@ test("download host must serve signed active feeds without redirects", async (t)
   await assert.rejects(check({ skipR2: true }), /HTTP 302/);
 });
 
+test("only hosted feed checks may defer a confirmed Cloudflare challenge", async t => {
+  const { check, request, urls } = fixture(t, "0.2.0");
+  const stable = `${MIRROR_BASE}/stable/appcast-linux.xml`;
+  const beta = `${MIRROR_BASE}/beta/appcast-windows.xml`;
+  const pending = [];
+  const hosted = { ...noWrites, reportChallenges: urls => pending.push(...urls) };
+  const blocked = new Set([stable]);
+  const audit = {
+    skipR2: true,
+    request: (url, options) => {
+      if (!blocked.has(url)) return request(url, options);
+      return new Response(null, { status: 403, headers: { "cf-mitigated": "challenge" } });
+    },
+  };
+  await assert.rejects(check(audit), /HTTP 403/);
+  await check(audit, hosted);
+  assert.deepEqual(pending, [stable]);
+
+  // A challenge on one route must not hide another broken route or a blocked upstream.
+  urls.set(beta, 403);
+  await assert.rejects(check(audit, hosted), /HTTP 403/);
+  urls.set(beta, Buffer.from("stale"));
+  await assert.rejects(check(audit, hosted), /Feed mirror .*beta.*length/);
+  blocked.clear();
+  await assert.rejects(check(audit, { ...hosted, waitForCache: () => blocked.add(beta) }), /HTTP 403/);
+  blocked.add(stable);
+  await check(audit, hosted);
+  assert.deepEqual(pending, [stable, stable, beta]);
+  blocked.add(`${STABLE_CHANNEL_BASE}/unified-appcast-linux.xml`);
+  await assert.rejects(check(audit, hosted), /HTTP 403/);
+});
+
 test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {
   for (const version of ["0.1.0-beta.7", "0.0.11", "0.1.0", "0.1.1"]) {
     const { check, urls, release, files } = fixture(t, version);

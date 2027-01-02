@@ -55,6 +55,10 @@ export function githubFallback(response, target) {
     && response.headers.get("location") === target;
 }
 
+export function isCloudflareChallenge(response) {
+  return response.status === 403 && response.headers.get("cf-mitigated") === "challenge";
+}
+
 // A 403, a timeout, and invalid bytes are never "missing".
 export async function download(request, url, limit, options = {}) {
   try {
@@ -64,8 +68,12 @@ export async function download(request, url, limit, options = {}) {
   }
 }
 
-async function readDownload(request, url, limit, { optional, fallbackUrl, ...options }) {
+async function readDownload(request, url, limit, { optional, fallbackUrl, allowChallenge, ...options }) {
   const response = await request(url, { signal: AbortSignal.timeout(120_000), ...options });
+  if (allowChallenge && isCloudflareChallenge(response)) {
+    await response.body?.cancel();
+    return null;
+  }
   if (optional && (response.status === 404 || (fallbackUrl && githubFallback(response, fallbackUrl)))) {
     await response.body?.cancel();
     return null;

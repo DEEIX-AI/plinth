@@ -53,7 +53,7 @@ To stop instead, reject the deployment. No tag or release exists yet, so fix the
 node release/cli.mjs verify X.Y.Z
 ```
 
-It runs the public download check and prints a release record with the commit, run links and times. Save it with the maintainer's release notes and fill in the timeline, problems and device results.
+Check the **Verify public downloads** job summary for pending feed routes. A Cloudflare challenge on a hosted runner requires a successful workstation check before marking those routes verified. The command above runs the full public download check and prints a release record with the commit, run links and times. Save it with the maintainer's release notes and fill in the timeline, problems and device results.
 
 ## 5. Website, Scoop and devices
 
