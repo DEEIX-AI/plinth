@@ -1640,6 +1640,25 @@ fn check_item_enter_and_paste(prefix: &str, tail: &str, margin: &str, ending: Li
 }
 
 #[test]
+fn prose_tab_inserts_two_ideographic_spaces_regardless_of_source_indent() {
+    for (source, indent) in [("中文", "  "), ("English", "    ")] {
+        let mut rope = Rope::from_str(source);
+        let parsed = markdown::parse(source);
+        let ctx = KeyContext::new(
+            SourceBridge::current(&rope, &parsed),
+            Selection::point(0),
+            LineEnding::Lf,
+        );
+        let Some(KeyPlan::Indent { tx, .. }) = ctx.tab(false, indent, 4, false) else {
+            panic!("expected a paragraph indent");
+        };
+        tx.apply(&mut rope);
+        assert_eq!(rope.to_string(), format!("　　{source}"));
+        assert_eq!(tx.after, Selection::point(2));
+    }
+}
+
+#[test]
 fn list_indent_keeps_its_owner_between_large_unselected_rows() {
     for ending in [LineEnding::Lf, LineEnding::CrLf] {
         let intro = "文".repeat(24_000);
@@ -1660,7 +1679,7 @@ fn list_indent_keeps_its_owner_between_large_unselected_rows() {
                 KeyContext::new(SourceBridge::new(&rope, &stale, 2, Some(1)), sel, ending),
                 KeyContext::unparsed(&rope, sel, ending),
             ] {
-                let Some(KeyPlan::Indent(tx)) = ctx.tab(false, "  ", 2, false) else {
+                let Some(KeyPlan::Indent { tx, .. }) = ctx.tab(false, "  ", 2, false) else {
                     panic!("missing indent {sel:?} {ending:?}")
                 };
                 let mut edited = rope.clone();
@@ -1691,7 +1710,7 @@ fn list_indent_stale_table_does_not_capture_prose_above_its_header() {
         ] {
             let ctx = KeyContext::new(bridge, sel, LineEnding::Lf);
             let plan = ctx.tab(false, "  ", 2, false);
-            let Some(KeyPlan::Indent(tx)) = plan else {
+            let Some(KeyPlan::Indent { tx, .. }) = plan else {
                 panic!("expected a prose indent, got {plan:?} at {sel:?}");
             };
             let mut result = rope.clone();

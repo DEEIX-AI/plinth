@@ -352,6 +352,8 @@ pub struct Config {
     pub markdown_auto_pair: Option<bool>,
     /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
     pub markdown_tab_escape: Option<bool>,
+    /// 正文段首 Tab 写入两个半角空格，默认写入两个全角空格。
+    pub markdown_prose_tab_ascii: Option<bool>,
     /// 新建空白 `.md` 文档时是否默认插入一级标题 `# `，默认为否。
     pub markdown_new_doc_default_h1: Option<bool>,
     /// 过高的代码块、图片或图表是否启用视口最大高度限制并支持点击展开，默认为否。

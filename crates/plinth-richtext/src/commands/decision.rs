@@ -17,6 +17,7 @@ pub struct KeyContext<'a> {
     ending: LineEnding,
     caret_byte: ByteOffset,
     leaf: Option<LiveLeaf>,
+    ascii_prose_tab: bool,
 }
 
 /// 已选定的操作。宿主只负责提交事务和更新交互状态。
@@ -55,7 +56,12 @@ pub enum KeyPlan {
     /// 删除空的成对符号。
     Pair(Transaction),
     /// 只调整可见正文缩进，选区方向、行尾与结构标记保持不变。
-    Indent(Transaction),
+    Indent {
+        /// 缩进变更和对应的选区。
+        tx: Transaction,
+        /// 仅单光标正文 Tab 可通过一次退格撤回。
+        prose_tab: Option<CharRange>,
+    },
     /// 单元格内换行。
     TableEdit(EditPlan),
     /// 移除空尾行并在表后建立正文，保留表格结构变动的刷新语义。
@@ -78,7 +84,7 @@ impl KeyPlan {
         Self::Rule(Box::new(rule), None)
     }
 
-    fn erase(range: Range<usize>) -> Self {
+    pub(crate) fn erase(range: Range<usize>) -> Self {
         Self::Replace {
             range: CharOffset::range(range),
             insert: String::new(),
@@ -108,7 +114,15 @@ impl<'a> KeyContext<'a> {
             ending,
             caret_byte: SourceBridge::to_byte(rope, CharOffset(selection.head)),
             leaf: None,
+            ascii_prose_tab: false,
         }
+    }
+
+    /// 只指定正文段首的空格类型，不影响代码或列表的缩进宽度。
+    #[must_use]
+    pub fn with_ascii_prose_tab(mut self, enabled: bool) -> Self {
+        self.ascii_prose_tab = enabled;
+        self
     }
 
     /// 查询本次意图的光标端，原文、选区和叶子均来自同一份操作前快照。

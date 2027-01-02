@@ -39,6 +39,7 @@ mod table_text;
 mod template;
 mod trigger;
 mod writing;
+
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use decision::{DeleteDecision, DeleteOptions, KeyContext, KeyPlan};
 pub use fenced::*;

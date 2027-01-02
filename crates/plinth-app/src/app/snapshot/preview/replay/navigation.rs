@@ -534,7 +534,7 @@ fn a_quote_heading_never_shifts_the_source_of_the_next_line() {
 #[test]
 fn a_pending_nested_paragraph_is_measured_once_after_parsing() {
     let note = "> 9. 准备\n>    - 工具\n> 10. 验收\n>     - 原有";
-    let expected = "> 9. 准备\n>    - 工~一\n二~\n\n\u{3000}|\n\n> 10. 验收\n>     - 原有";
+    let expected = "> 9. 准备\n>    - 工~一\n二~\n\n\u{3000}\u{3000}|\n\n> 10. 验收\n>     - 原有";
     with_endings(|eol| {
         let replay = compare(
             "子列表中另起的空段",
@@ -687,10 +687,10 @@ fn pasting_multiline_prose_inside_a_list_body_keeps_the_next_line_in_the_item() 
 
 #[test]
 fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
-    for (paste, continued, gap) in [
+    for (paste, continued, gap, indent) in [
         // 原来没有自动缩进的路径仍可通过“粘贴为纯文本”重现。
-        (PlainClipboard("一\n二"), "一\n二", "\n\n\n"),
-        (Clipboard("一\n二"), "一\n   二", "\n\n   \n\n   "),
+        (PlainClipboard("一\n二"), "一\n二", "\n\n\n", "　　"),
+        (Clipboard("一\n二"), "一\n   二", "\n\n   \n\n   ", "　"),
     ] {
         let actions = [
             HardBreak,
@@ -715,7 +715,7 @@ fn returning_from_a_pasted_paragraph_does_not_lift_the_page() {
             let note = format!("{prefix}1. 项\n2. 次\n3. 末");
             // 先从第八步的画面预测 ↓ 落在“次”的哪一侧。下一次回车
             // 会把光标之后的文字带到新项，所以要一直跟踪这个字。
-            let start = format!("{prefix}1. \n   # 标题\n\n   {continued}{gap}\u{3000}#");
+            let start = format!("{prefix}1. \n   # 标题\n\n   {continued}{gap}{indent}#");
             let word = {
                 let (mut app, _dir) = checks::open_replay(&note, "1. ", None);
                 for (step, action) in actions[..8].iter().enumerate() {

@@ -404,8 +404,22 @@ impl App {
                 }
             }
             KeyPlan::Inline(plan) => self.apply_inline_plan(plan),
-            KeyPlan::Pair(tx) | KeyPlan::Indent(tx) => {
+            KeyPlan::Pair(tx) => {
                 if self.commit_live_transaction(tx, false) {
+                    self.finish_live_edit();
+                }
+            }
+            KeyPlan::Indent { tx, prose_tab } => {
+                if self.commit_live_transaction(tx, false) {
+                    if let Some(range) = prose_tab
+                        && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
+                    {
+                        self.preview
+                            .markdown
+                            .session
+                            .live
+                            .record_prose_tab(crate::app::editor::edit_point(doc, false), range);
+                    }
                     self.finish_live_edit();
                 }
             }

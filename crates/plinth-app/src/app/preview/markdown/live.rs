@@ -468,12 +468,13 @@ impl App {
                 {
                     return Some(KeyPlan::Edit(plan));
                 }
-                ctx.tab(
-                    reverse,
-                    doc.indent().unit(),
-                    self.editor.active_tab_width(),
-                    self.config.markdown_tab_escape != Some(false),
-                )
+                ctx.with_ascii_prose_tab(self.config.markdown_prose_tab_ascii == Some(true))
+                    .tab(
+                        reverse,
+                        doc.indent().unit(),
+                        self.editor.active_tab_width(),
+                        self.config.markdown_tab_escape != Some(false),
+                    )
             }),
             LiveKeyAction::Enter { shift } => self.live_key_context().and_then(|ctx| {
                 ctx.enter_after(
@@ -521,6 +522,17 @@ impl App {
     }
 
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
+        if !forward
+            && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
+            && let Some(plan) = self
+                .preview
+                .markdown
+                .session
+                .live
+                .prose_indent_backspace(crate::app::editor::edit_point(doc, false))
+        {
+            return Some(plan);
+        }
         if !forward && let Some(edit) = self.retract_just_confirmed_task() {
             return Some(KeyPlan::Edit(edit));
         }

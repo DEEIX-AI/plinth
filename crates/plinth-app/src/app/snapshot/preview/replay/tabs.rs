@@ -6,6 +6,62 @@ const LEFT: Action = Key(NamedKey::ArrowLeft);
 const RIGHT: Action = Key(NamedKey::ArrowRight);
 
 #[test]
+fn prose_tab_preference_changes_only_future_paragraph_edits() {
+    use crate::layout::Setting;
+    for (prefix, body) in [("", "English"), ("前文\r\n\r\n> ", "正文"), (" ", "Text")] {
+        let source = format!("{prefix}{body}");
+        let (mut app, dir) = open_case("md-prose-tab", &source, prefix, |_| {});
+        let path = dir.file("config.json");
+        app.store.config_path = Some(path.clone());
+        assert_eq!(app.segmented_index(Setting::ProseTabIndent), 0);
+        app.set_segmented_choice(Setting::MarkdownIndentSize, 1);
+        app.set_segmented_choice(Setting::ProseTabIndent, 1);
+        let (saved, issues) = plinth_config::Config::load_from(&path);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(saved.markdown_prose_tab_ascii, Some(true));
+        assert_eq!(app.segmented_index(Setting::ProseTabIndent), 1);
+        for (key, gap) in [
+            (TAB, "  "),
+            (BACK, ""),
+            (Undo, "  "),
+            (Redo, ""),
+            (TAB, "  "),
+            (TAB, "  "),
+            (Outdent, ""),
+        ] {
+            key.apply(&mut app);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}{gap}|{body}"), "{key:?}");
+        }
+        TAB.apply(&mut app);
+        app.set_segmented_choice(Setting::ProseTabIndent, 0);
+        let (reset, issues) = plinth_config::Config::load_from(&path);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(reset.markdown_prose_tab_ascii, None);
+        assert_eq!(with_caret(&app), format!("{prefix}  |{body}"));
+        TAB.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), format!("{prefix}  　　|{body}"));
+    }
+}
+
+#[test]
+fn ascii_prose_tab_does_not_pair_preexisting_spaces_or_heading_indents() {
+    for (prefix, press_tab, left) in [("  ", false, " "), ("# ", true, "#  ")] {
+        let source = format!("{prefix}Text");
+        let (mut app, _dir) = open_case("md-tab-back", &source, prefix, |app| {
+            app.set_segmented_choice(crate::layout::Setting::ProseTabIndent, 1);
+        });
+        if press_tab {
+            TAB.apply(&mut app);
+        }
+        BACK.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), format!("{left}|Text"));
+    }
+}
+
+#[test]
 fn heading_gap_is_visible_and_navigable() {
     for prefix in ["# ", "## ", "### ", "#### ", "##### ", "###### ", "> ## "] {
         let anchor = format!("上一段\n\n{prefix}");
@@ -67,7 +123,7 @@ fn repeated_indent_keeps_independent_prose() {
             action.apply(&mut app);
         }
         settle(&mut app);
-        assert_eq!(with_caret(&app), format!("{pre}　中|　正文"));
+        assert_eq!(with_caret(&app), format!("{pre}　　　中|　正文"));
         let parsed = assert_parsed_matches_full(&app);
         assert!(matches!(
             parsed.blocks.last(),
@@ -110,8 +166,11 @@ fn cross_block_and_delayed_inputs() {
             "- 列表\n\n正文",
             "- 列表\n\n",
             &[TAB, TAB, Outdent, LEFT, RIGHT, BACK],
-            "- 列表\n\n|正文",
+            "- 列表\n\n　|正文",
         ),
+        ("　　English", "　　", &[BACK], "　|English"),
+        ("　English", "　", &[Outdent], "|English"),
+        ("English", "", &[TAB, BACK, Undo, Redo], "|English"),
         ("中间", "中", &[TAB, LEFT, RIGHT, Outdent], "中|间"),
         (
             "正文",
@@ -142,12 +201,13 @@ fn cross_block_and_delayed_inputs() {
 fn selected_prose_preserves_text_direction_and_structure() {
     use plinth_core::Selection;
     for (src, expected) in [
-        ("中文", "　中文"),
+        ("中文", "　　中文"),
+        ("English", "　　English"),
         (
             "甲\r\n\r\n## 乙\r\n\r\n> 丙",
-            "　甲\r\n\r\n##   乙\r\n\r\n> 　丙",
+            "　　甲\r\n\r\n##   乙\r\n\r\n> 　　丙",
         ),
-        ("- 首项\n\n独立", "- 　首项\n\n　独立"),
+        ("- 首项\n\n独立", "- 　首项\n\n　　独立"),
     ] {
         for backward in [true, false] {
             let (mut app, _dir) = open_case("md-tab-select", src, src, |_| {});
@@ -220,7 +280,7 @@ fn typed_indent_survives_focus_changes_and_reopen() {
             if matches!(prefix, "> " | "> > ") {
                 // 引用正文的起点不能因收起前缀而左移，抵消第一格缩进。
                 assert_eq!(point(&app, before), last, "{prefix:?} {before}");
-                assert_eq!(&doc_text(&app)[before..at], "　");
+                assert_eq!(&doc_text(&app)[before..at], "　　");
             }
             assert_eq!(now, first, "{prefix:?}");
             last = now;
@@ -261,18 +321,18 @@ fn empty_paragraph_tab_and_backspace() {
         settle(&mut app);
         assert_eq!(
             with_caret(&app),
-            format!("{src}{}字|", if src.contains('#') { "  " } else { "　" })
+            format!("{src}{}字|", if src.contains('#') { "  " } else { "　　" })
         );
     }
 }
 
 #[test]
 fn hidden_syntax_gap_and_arrow_keys() {
-    for prefix in [
-        "上一段\n\n# ",
-        "上一段\n\n> ## ",
-        "上一段\n\n- ",
-        "上一段\n\n",
+    for (prefix, remaining) in [
+        ("上一段\n\n# ", " "),
+        ("上一段\n\n> ## ", " "),
+        ("上一段\n\n- ", ""),
+        ("上一段\n\n", "　"),
     ] {
         let src = format!("{prefix}你好");
         let (mut app, _dir) = open_case("md-tab-hide", &src, prefix, |_| {});
@@ -282,30 +342,25 @@ fn hidden_syntax_gap_and_arrow_keys() {
             key.apply(&mut app);
             settle(&mut app);
         }
-        assert_eq!(
-            with_caret(&app),
-            format!(
-                "{prefix}{}|你好",
-                if prefix.contains('#') { " " } else { "" }
-            )
-        );
+        assert_eq!(with_caret(&app), format!("{prefix}{remaining}|你好"));
     }
 }
 
 #[test]
 fn deleting_a_tab_never_deletes_the_paragraph_break() {
-    for prefix in [
-        "隔开\n\n",
-        "- 首项\n\n",
-        "- 父\n  - ",
-        "- 父\n\n  ",
-        "> 引文\n>\n> ",
+    for (prefix, unit) in [
+        ("隔开\n\n", "　　"),
+        ("- 首项\n\n", "　　"),
+        ("- 父\n  - ", "　"),
+        ("- 父\n\n  ", "　"),
+        ("> 引文\n>\n> ", "　　"),
+        ("English\r\n\r\n　", "　　"),
     ] {
         for key in [BACK, Outdent] {
             let source = format!("{prefix}回退");
             let result = compare(prefix, &source, prefix, &[TAB, key, Undo, Redo]);
             let states = &result.states;
-            assert_eq!(states[0].text.to_string(), format!("{prefix}　回退"));
+            assert_eq!(states[0].text.to_string(), format!("{prefix}{unit}回退"));
             for at in [1, 3] {
                 assert_eq!(states[at].text.to_string(), source, "{prefix:?} {key:?}");
                 assert_eq!(
@@ -339,6 +394,7 @@ fn leading_space_and_tab_round_trips() {
                     let unit = match input {
                         Type(_) => " ",
                         _ if marker.contains('#') => "  ",
+                        _ if matches!(marker, "" | "> ") => "　　",
                         _ => "　",
                     };
                     let mut expected = Vec::new();
@@ -352,7 +408,7 @@ fn leading_space_and_tab_round_trips() {
                     }
                     let mut gap = unit.repeat(3);
                     while !gap.is_empty() {
-                        if matches!(exit, Outdent) && gap.ends_with("  ") {
+                        if matches!(exit, Outdent) && (gap.ends_with("  ") || unit == "　　") {
                             gap.pop();
                         }
                         gap.pop();
@@ -677,13 +733,15 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
             let mut gap = String::new();
             let mut trace = Vec::new();
             let mut expected = Vec::new();
+            let prose = matches!(marker, "" | "> ");
+            let mut just_indented = false;
             let mut rng = seed;
             for _ in 0..32 {
                 rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
                 let choice = rng >> 61;
                 let action = match choice {
                     0 | 1 => {
-                        gap.push('　');
+                        gap.push_str(if prose { "　　" } else { "　" });
                         TAB
                     }
                     2 | 3 => {
@@ -693,11 +751,14 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
                     4 | 5 if !gap.is_empty() => {
                         let removed = gap.pop().unwrap();
                         if choice == 5 {
-                            if removed == ' ' && gap.ends_with(' ') {
+                            if gap.ends_with(removed) && (removed == ' ' || prose) {
                                 gap.pop();
                             }
                             Outdent
                         } else {
+                            if just_indented {
+                                gap.pop();
+                            }
                             BACK
                         }
                     }
@@ -714,6 +775,7 @@ fn seeded_indent_edits_preserve_neighbors_and_caret() {
                         BACK
                     }
                 };
+                just_indented = prose && choice <= 1;
                 trace.push(action);
                 expected.push(format!("{prefix}{gap}|{suffix}"));
             }

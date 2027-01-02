@@ -195,6 +195,7 @@ pub enum Setting {
     MarkdownAutoPair,
     MarkdownShortcuts,
     MarkdownTabEscape,
+    ProseTabIndent,
     OpenFolder,
     DropFolder,
     ImageDetails,
@@ -626,30 +627,6 @@ impl Setting {
     /// 设置页和快速搜索共用的别名，允许用另一种语言的常用称呼查找。
     pub(crate) fn search_aliases(self) -> &'static [&'static str] {
         match self {
-            Self::ContentWidth => &[
-                "内容宽度",
-                "正文宽度",
-                "行宽",
-                "栏宽",
-                "content width",
-                "text width",
-                "line width",
-                "column width",
-            ],
-            Self::LetterSpacing => &["字距", "字间距", "字符间距", "tracking", "letter spacing"],
-            Self::LineHeight => &["行距", "line spacing", "line height"],
-            Self::BodyFont => &["正文字体", "body font"],
-            Self::MarkdownFontSize => &["字体大小", "font size"],
-            Self::FirstLineIndent => &["首行空两格", "首行空四格", "first line indent"],
-            Self::MarkdownIndentSize => &[
-                "缩进",
-                "空格数",
-                "列表缩进",
-                "markdown indent",
-                "indent size",
-                "2 spaces",
-                "4 spaces",
-            ],
             Self::SaveOnSwitch => &["切换时保存", "save on switch"],
             Self::AutoSave => &["自动保存", "自动存储", "auto save", "autosave"],
             Self::MarkdownTypewriter => &["打字机模式", "typewriter"],
@@ -917,6 +894,43 @@ impl Setting {
             Self::ExperimentalExtensions => &["插件", "扩展包", "plugins", "extensions"],
             Self::TerminalShell => &["zsh", "bash", "fish", "shell"],
             Self::TerminalOptionAsMeta => &["option", "alt", "meta"],
+            _ => self.typography_search_aliases(),
+        }
+    }
+
+    fn typography_search_aliases(self) -> &'static [&'static str] {
+        match self {
+            Self::ContentWidth => &[
+                "内容宽度",
+                "正文宽度",
+                "行宽",
+                "栏宽",
+                "content width",
+                "text width",
+                "line width",
+                "column width",
+            ],
+            Self::LetterSpacing => &["字距", "字间距", "字符间距", "tracking", "letter spacing"],
+            Self::LineHeight => &["行距", "line spacing", "line height"],
+            Self::BodyFont => &["正文字体", "body font"],
+            Self::MarkdownFontSize => &["字体大小", "font size"],
+            Self::FirstLineIndent => &["首行空两格", "首行空四格", "first line indent"],
+            Self::ProseTabIndent => &[
+                "段首缩进",
+                "全角空格",
+                "半角空格",
+                "prose tab",
+                "ascii spaces",
+            ],
+            Self::MarkdownIndentSize => &[
+                "缩进",
+                "空格数",
+                "列表缩进",
+                "markdown indent",
+                "indent size",
+                "2 spaces",
+                "4 spaces",
+            ],
             _ => self.export_search_aliases(),
         }
     }
@@ -1189,6 +1203,11 @@ const BULLET_MARKER_LABELS: [Label; 3] = [
     || t!("settings-markdown-bullet-plus"),
 ];
 
+const PROSE_TAB_LABELS: [Label; 2] = [
+    || t!("settings-prose-tab-full"),
+    || t!("settings-prose-tab-half"),
+];
+
 const MARKDOWN_INDENT_SIZE_LABELS: [Label; 2] = [
     || t!("settings-markdown-indent-two"),
     || t!("settings-markdown-indent-four"),
@@ -1316,6 +1335,7 @@ impl Setting {
             Setting::MarkdownDefaultView => Some(&MARKDOWN_DEFAULT_VIEW_LABELS),
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::ProseTabIndent => Some(&PROSE_TAB_LABELS),
             Setting::MarkdownIndentSize => Some(&MARKDOWN_INDENT_SIZE_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {

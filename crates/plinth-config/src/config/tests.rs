@@ -270,6 +270,7 @@ fn round_trips_through_json() {
         markdown_hide_syntax: Some(true),
         markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
+        markdown_prose_tab_ascii: Some(true),
         markdown_ask_image_name: Some(true),
         markdown_image_html: Some(true),
         markdown_image_empty_alt: Some(true),

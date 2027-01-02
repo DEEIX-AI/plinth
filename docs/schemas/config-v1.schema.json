@@ -933,6 +933,11 @@
           "description": "Render single newlines as visible line breaks. 保留普通单回车换行。",
           "type": "boolean"
         },
+        "proseTabAscii": {
+          "default": false,
+          "description": "Insert two ASCII spaces instead of two ideographic spaces at the start of a paragraph on Tab. 正文段首按 Tab 时写入两个半角空格，默认写入两个全角空格。",
+          "type": "boolean"
+        },
         "remoteImages": {
           "default": false,
           "description": "Load remote HTTP/HTTPS images in Markdown view. 联网加载 Markdown 远程图片。",

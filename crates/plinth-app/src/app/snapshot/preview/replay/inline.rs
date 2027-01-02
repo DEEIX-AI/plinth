@@ -134,8 +134,8 @@ fn replacing_across_indented_paragraphs_closes_emphasis_before_the_new_word() {
                 &start,
                 &[ExtendDown, TAB, Commit("中"), Undo, Redo],
             );
-            let indented = format!("\u{3000}{first}{eol}{eol}\u{3000}丁");
-            let expected = format!("\u{3000}{mark}甲{mark}中|");
+            let indented = format!("\u{3000}\u{3000}{first}{eol}{eol}\u{3000}\u{3000}丁");
+            let expected = format!("\u{3000}\u{3000}{mark}甲{mark}中|");
             assert_eq!(result.states[1].text, indented);
             result.expect_at(2, &expected, "中文不继承左边的格式");
             assert_eq!(result.states[3].text, indented);
@@ -166,7 +166,7 @@ fn replacing_across_indented_paragraphs_respects_both_edges_in_long_notes() {
                 settle(&mut app);
             }
             Commit("中").apply(&mut app);
-            let expected = format!("{before}\u{3000}~~甲~~中|**文**\n\n{after}");
+            let expected = format!("{before}\u{3000}\u{3000}~~甲~~中|**文**\n\n{after}");
             assert!(
                 with_caret(&app) == expected,
                 "两端都应保留各自的格式，慢解析 {slow}"
@@ -175,7 +175,9 @@ fn replacing_across_indented_paragraphs_respects_both_edges_in_long_notes() {
             assert_eq!(app.replay_doc().selection, selection);
             assert!(
                 doc_text(&app)
-                    == format!("{before}\u{3000}~~甲乙~~\n\n\u{3000}**后文**\n\n{after}")
+                    == format!(
+                        "{before}\u{3000}\u{3000}~~甲乙~~\n\n\u{3000}\u{3000}**后文**\n\n{after}"
+                    )
             );
         }
     }
