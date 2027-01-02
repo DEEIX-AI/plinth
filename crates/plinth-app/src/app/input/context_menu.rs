@@ -250,9 +250,10 @@ pub enum MenuCommand {
     DefaultFileLocationNone,
     /// 设置中「默认文件位置」菜单中的预设目录（下标指向 `App::default_file_location_options`）。
     DefaultFileLocationPreset(usize),
+    /// 图床菜单先列已有配置，再列可添加的服务。两组共用连续的下标。
+    ImageHost(usize),
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
-    ImageHost(usize),
     MarkdownDropFileAction(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
@@ -1039,8 +1040,8 @@ pub enum MenuTarget {
         options: Vec<(String, PathBuf)>,
         selected: Option<usize>,
     },
-    /// 设置的工作区页中的「向正文拖入文件」。
     ImageHosts,
+    /// 「拖入文件行为」菜单。工作区已指定行为时，不能在此修改全局设置。
     MarkdownDropFileAction,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,

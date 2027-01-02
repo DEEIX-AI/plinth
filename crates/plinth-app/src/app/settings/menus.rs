@@ -8,50 +8,22 @@ use crate::layout::{
 };
 
 impl App {
-    /// 返回 `setting` 当前在界面上正弹出其关联菜单。
     pub(crate) fn settings_menu_open(&self, setting: Setting) -> bool {
         let Some(menu) = &self.overlays.context_menu else {
             return false;
         };
-        let target = &menu.target;
-        match setting {
-            Setting::LightTheme => *target == MenuTarget::LightTheme,
-            Setting::DarkTheme => *target == MenuTarget::DarkTheme,
-            Setting::ThemeOption(kind) => {
-                matches!(target, MenuTarget::ThemeOption(k, _) if *k == kind)
+        match &menu.target {
+            // 图床字段共用展开状态，只有配置选择器用来定位菜单。
+            MenuTarget::ImageHosts => matches!(setting, Setting::ImageHost(_)),
+            MenuTarget::Font(font) => {
+                let is_font = setting.opens_font_subpage()
+                    || matches!(
+                        setting,
+                        Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont
+                    );
+                is_font && *font == setting
             }
-            Setting::ThemeGroup {
-                index,
-                toggle: false,
-            } => {
-                matches!(target, MenuTarget::ThemeGroup(i, _) if *i == index)
-            }
-            Setting::Language => *target == MenuTarget::SettingsLanguage,
-            Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
-            Setting::DropFolder => *target == MenuTarget::DropFolder,
-            Setting::AutoSaveDelay => *target == MenuTarget::AutoSaveDelay,
-            Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
-            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
-                *target == MenuTarget::Font(setting)
-            }
-            Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
-            Setting::QuickFont(_) | Setting::EditorFont | Setting::TerminalFont => {
-                *target == MenuTarget::Font(setting)
-            }
-            Setting::FileIcons => *target == MenuTarget::FileIconThemes,
-            Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
-            Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
-            Setting::DefaultFileLocation => {
-                matches!(target, MenuTarget::DefaultFileLocation { .. })
-            }
-            Setting::ImageHost(_) => *target == MenuTarget::ImageHosts,
-            Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
-            Setting::ExportPreset => *target == MenuTarget::ExportPreset,
-            Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
-            Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
-            Setting::TerminalShell => *target == MenuTarget::DefaultShell,
-            Setting::NetworkProxy => *target == MenuTarget::NetworkProxy,
-            _ => false,
+            target => Self::menu_setting_anchor(target) == Some(setting),
         }
     }
 

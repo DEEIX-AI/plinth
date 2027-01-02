@@ -495,6 +495,10 @@ fn selecting_a_provider_changes_visible_settings_and_invalidates_stale_work() {
         .expect("image host picker");
     let command = MenuCommand::ImageHost(app.host_menu().1 + index);
     assert!(matches!(menu.target, MenuTarget::ImageHosts));
+    assert_eq!(App::menu_setting_anchor(&menu.target), Some(profile));
+    assert!(app.settings_menu_open(profile));
+    assert!(app.settings_menu_open(Setting::ImageHost(Field::Repo)));
+    assert!(!app.settings_menu_open(Setting::MarkdownDropFileAction));
     assert!(MenuEntry::offers(&menu.entries, command));
     app.run_menu_command(command);
     assert_eq!(app.host_summary().0, Provider::Github);

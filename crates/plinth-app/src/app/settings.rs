@@ -124,8 +124,9 @@ pub struct SettingsState {
     image_picker: Option<Box<images::ImagePicker>>,
     pub(crate) host_expanded: bool,
     pub(crate) image_location_edit: Option<plinth_editor::paste::ImageLocation>,
-    /// Workspace context synced from the active window; the settings window owns no documents.
     pub(crate) image_preview_root: Option<PathBuf>,
+    /// The settings window owns no documents, so it copies the workspace root and
+    /// active document path from the editor that opened it.
     pub(crate) project: (Option<PathBuf>, Option<PathBuf>),
     /// 浮层是否打开。
     ///
