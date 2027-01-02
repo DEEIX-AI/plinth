@@ -29,12 +29,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let p = &app.palette;
 
     let radius = Card::QuickOpen.radius(p);
-    let hairline = p.text.alpha(if p.dark { 0.08 } else { 0.06 });
     draw_quick_open_frame(frame, p, rect, radius);
     frame.rounded(rect, p.popup_bg, radius);
 
     let mut next_hits = plinth_cpui::HitMap::default();
-    let mut caret = draw_search_bar(app, frame, parts.bar, &mut next_hits);
+    let focused = app.focus == Focus::Picker && !app.overlays.picker.folder_dropdown_open;
+    let area = draw_search_bar_controls(app, frame, parts.bar, &mut next_hits, focused);
+    let placeholder = search_placeholder(app);
+    let size = (app.fonts.ui + 2.0).min(16.0);
+    let style = BarFieldStyle::ui(app, area, size, p);
+    let focused_ime = (focused && app.window_active()).then_some(&app.ime);
+    let mut caret = draw_bar_field_content(
+        frame,
+        area,
+        &mut app.overlays.picker.input,
+        &placeholder,
+        style,
+        focused_ime,
+        app.blink.visible,
+    );
 
     let (scope_x, add_filter_x) = if parts.actions.h > 0.0 {
         draw_filter_bar(app, frame, parts.actions, &mut next_hits)
@@ -47,6 +60,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     } else {
         parts.bar.bottom()
     };
+    let hairline = p.text.alpha(if p.dark { 0.08 } else { 0.06 });
     frame.rect_clipped(
         Rect::new(rect.x + 1.0, list_divider_y, rect.w - 2.0, 1.0),
         hairline,
@@ -94,12 +108,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 }
 
-fn draw_search_bar(
-    app: &mut App,
+fn draw_search_bar_controls(
+    app: &App,
     frame: &mut Frame<'_>,
     bar: Rect,
     hits: &mut plinth_cpui::HitMap<PickerPart>,
-) -> Option<Rect> {
+    focused: bool,
+) -> Rect {
     let p = &app.palette;
     let cy = bar.y + bar.h * 0.5;
     let mut well_right = bar.right() - 10.0;
@@ -199,7 +214,6 @@ fn draw_search_bar(
         well_right = preview_btn.x - 8.0;
     }
 
-    let focused = app.focus == Focus::Picker && !app.overlays.picker.folder_dropdown_open;
     let input_area = Rect::new(
         bar.x + 8.0,
         bar.y + 8.0,
@@ -250,14 +264,16 @@ fn draw_search_bar(
     }
 
     let text_x = bar.x + TEXT_OFFSET;
-    let text_area = Rect::new(
+    Rect::new(
         text_x,
         input_area.y,
         (text_right - text_x).max(0.0),
         input_area.h,
-    );
+    )
+}
 
-    let placeholder = if app.picker_lists_commands() {
+fn search_placeholder(app: &App) -> String {
+    if app.picker_lists_commands() {
         t!("workspace-search-dialog-placeholder-commands").to_owned()
     } else if app.editor.root().is_none()
         || app.overlays.picker.search_scope == SearchScope::AllWorkspaces
@@ -276,20 +292,7 @@ fn draw_search_bar(
         t!("workspace-search-dialog-placeholder", workspace = ws)
     } else {
         t!("workspace-search-dialog-placeholder-empty").to_owned()
-    };
-
-    let size = (app.fonts.ui + 2.0).min(16.0);
-    let style = BarFieldStyle::ui(app, text_area, size, p);
-    let focused_ime = (focused && app.window_active()).then_some(&app.ime);
-    draw_bar_field_content(
-        frame,
-        text_area,
-        &mut app.overlays.picker.input,
-        &placeholder,
-        style,
-        focused_ime,
-        app.blink.visible,
-    )
+    }
 }
 
 fn draw_filter_bar(
