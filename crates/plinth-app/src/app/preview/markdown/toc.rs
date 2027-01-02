@@ -191,14 +191,32 @@ pub(crate) struct TocListFrame {
     pub(crate) scrollbar: Option<(f32, f32)>,
 }
 
+/// 展开列表的自然宽度不随滚动位置变化。不要缓存会随排版变化的坐标。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TocMeasureKey {
+    pub(crate) doc: Option<DocumentId>,
+    pub(crate) serial: usize,
+    pub(crate) count: usize,
+    pub(crate) fonts: u64,
+    pub(crate) size: f32,
+    pub(crate) scale: f32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TocMeasure {
+    pub(crate) key: TocMeasureKey,
+    pub(crate) top_level: u8,
+    pub(crate) widest: f32,
+}
+
 /// 一帧绘制完毕后回写到 [`TocPanel`] 的视图状态快照。
 pub(crate) struct TocPaintState {
     pub(crate) current: Option<usize>,
     pub(crate) keep_picked: bool,
     pub(crate) open_list: Option<(Option<f32>, TocList)>,
     pub(crate) painted_right: Option<f32>,
-    pub(crate) tops: Vec<f32>,
-    pub(crate) blocks: Vec<usize>,
+    pub(crate) targets: Vec<(usize, f32)>,
+    pub(crate) measure: Option<TocMeasure>,
     pub(crate) truncated: Vec<(usize, String)>,
 }
 
@@ -235,10 +253,9 @@ pub(crate) struct TocPanel {
     painted_right: Option<f32>,
     /// 展开的标题列表滚动窗口。
     list: TocList,
-    /// 上一帧列出的各标题上边缘高度（逻辑像素）。
-    tops: Vec<f32>,
-    /// 上一帧列出的各标题对应的顶层块下标。
-    blocks: Vec<usize>,
+    /// 从 list.first 开始，仅保存上一帧可点击行的块号和纵坐标。
+    targets: Vec<(usize, f32)>,
+    pub(crate) measure: Option<TocMeasure>,
     /// 上一帧展开目录卡片中被省略的标题 `(目录序号, 完整标题文本)`。
     truncated: Vec<(usize, String)>,
 }
@@ -364,8 +381,8 @@ impl TocPanel {
         self.top = None;
         self.painted_right = None;
         self.list = TocList::default();
-        self.tops.clear();
-        self.blocks.clear();
+        self.targets.clear();
+        self.measure = None;
         self.truncated.clear();
     }
 
@@ -383,8 +400,8 @@ impl TocPanel {
             None => self.close_list(),
         }
         self.painted_right = state.painted_right;
-        self.tops = state.tops;
-        self.blocks = state.blocks;
+        self.targets = state.targets;
+        self.measure = state.measure;
         self.truncated = state.truncated;
     }
 
@@ -396,9 +413,8 @@ impl TocPanel {
             .map(|(_, s)| s.as_str())
     }
 
-    #[cfg(test)]
-    pub(crate) fn heading_tops(&self) -> &[f32] {
-        &self.tops
+    fn target(&self, i: usize) -> Option<(usize, f32)> {
+        self.targets.get(i.checked_sub(self.list.first)?).copied()
     }
 
     /// 返回上一帧实际绘制的目录右边界（窗口逻辑像素）。
@@ -417,25 +433,23 @@ impl TocPanel {
         scroll: f32,
         max: f32,
         visible_bottom: f32,
-        tops: &[f32],
-        hidden: &[bool],
+        headings: &[usize],
+        laid: &plinth_richtext::Laid,
     ) -> (Option<usize>, bool) {
-        let is_hidden = |i: usize| hidden.get(i).copied().unwrap_or(false);
+        let visible = |i: usize| !laid.is_block_hidden(headings[i]);
         let picked = self
             .picked
-            .filter(|&(i, at)| i < tops.len() && !is_hidden(i) && (at - scroll).abs() < 0.5)
+            .filter(|&(i, at)| i < headings.len() && visible(i) && (at - scroll).abs() < 0.5)
             .map(|(i, _)| i);
         let keep_picked = picked.is_some();
         let current = picked.or_else(|| {
-            if max > 0.0 && scroll >= max - 0.5 {
-                tops.iter()
-                    .enumerate()
-                    .rposition(|(i, &top)| !is_hidden(i) && top < visible_bottom)
+            // 块顶按文档顺序排列。折叠的标题可以同高，但不可成为当前节。
+            let end = if max > 0.0 && scroll >= max - 0.5 {
+                headings.partition_point(|&block| laid.top(block) < visible_bottom)
             } else {
-                tops.iter()
-                    .enumerate()
-                    .rposition(|(i, &top)| !is_hidden(i) && top <= scroll + 1.0)
-            }
+                headings.partition_point(|&block| laid.top(block) <= scroll + 1.0)
+            };
+            (0..end).rev().find(|&i| visible(i))
         });
         (current, keep_picked)
     }
@@ -609,14 +623,16 @@ impl App {
         let TocTarget::Heading(i) = target else {
             return;
         };
-        if let Some(&block) = self.preview.markdown.toc.blocks.get(i)
-            && self
-                .preview
-                .markdown
-                .session
-                .layout
-                .as_ref()
-                .is_some_and(|laid| laid.is_block_hidden(block))
+        let Some((block, top)) = self.preview.markdown.toc.target(i) else {
+            return;
+        };
+        if self
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .is_some_and(|laid| laid.is_block_hidden(block))
         {
             let byte = self
                 .preview
@@ -634,9 +650,6 @@ impl App {
                 return;
             }
         }
-        let Some(&top) = self.preview.markdown.toc.tops.get(i) else {
-            return;
-        };
         let before = self.markdown_point();
         self.track_navigation();
         self.preview.markdown.anchor_flash = None;

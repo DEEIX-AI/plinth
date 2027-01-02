@@ -123,6 +123,8 @@ pub struct RenderIndex {
     /// 可折叠的 details 块和 Mermaid 图。
     pub toggles: usize,
     links: Vec<BodyLink>,
+    // 只收录可显示的顶层标题，顺序与 blocks 相同。
+    headings: Vec<usize>,
 }
 
 impl RenderIndex {
@@ -130,9 +132,23 @@ impl RenderIndex {
         Self::scan(blocks, true)
     }
 
-    fn scan(blocks: &[Block], index_links: bool) -> Self {
+    /// 页内大纲中的标题块序号。排版坐标从当前布局读取，不随解析结果缓存。
+    pub fn heading_blocks(&self) -> &[usize] {
+        &self.headings
+    }
+
+    fn scan(blocks: &[Block], index_content: bool) -> Self {
         let mut counts = Self::default();
         for (i, block) in blocks.iter().enumerate() {
+            if index_content
+                && let Block::Heading(_, inline) = block
+                && inline
+                    .text
+                    .chars()
+                    .any(|c| c != IMAGE_MARK && !c.is_control() && !c.is_whitespace())
+            {
+                counts.headings.push(i);
+            }
             block.visit_parts(
                 &mut |block| match block {
                     Block::Details { .. } => counts.toggles += 1,
@@ -144,7 +160,7 @@ impl RenderIndex {
                 },
                 &mut |inline| {
                     counts.images += inline.images.len();
-                    if !index_links {
+                    if !index_content {
                         return;
                     }
                     collect_inline_links(inline, 0, &mut |range, raw, _| {
@@ -181,6 +197,17 @@ impl RenderIndex {
 
     pub(crate) fn replace(&mut self, start: usize, old: &[Block], new_len: usize, mut new: Self) {
         let end = start + old.len();
+        // 块数不变时只更新编辑窗口，不移动后面未修改的标题。
+        let first = self.headings.partition_point(|&i| i < start);
+        let last = self.headings.partition_point(|&i| i < end);
+        if new_len != old.len() {
+            for i in &mut self.headings[last..] {
+                *i = *i - old.len() + new_len;
+            }
+        }
+        self.headings
+            .splice(first..last, new.headings.into_iter().map(|i| i + start));
+
         let a = self.links.partition_point(|l| l.block < start);
         let b = self.links.partition_point(|l| l.block < end);
         if new_len != old.len() {
@@ -827,6 +854,19 @@ fn link_visitor_preserves_order_targets_and_ranges() {
     assert_ne!(found[1].1, found[2].1);
     assert_eq!(&source[found[3].0.clone()], "四");
     assert_eq!(found[0].1, found[4].1);
+}
+
+#[test]
+fn outline_tracks_top_level_text_headings_through_block_replacement() {
+    let mut doc = crate::parse("# A\n\n> # nested\n\n## ![pic](x.png)\n\n## B\n\nbody\n\n# C");
+    assert_eq!(doc.render_index.heading_blocks(), &[0, 3, 5]);
+    let new = crate::parse("text\n\n# D\n\n## E");
+    doc.render_index
+        .replace(3, &doc.blocks[3..4], new.blocks.len(), new.render_index);
+    assert_eq!(doc.render_index.heading_blocks(), &[0, 4, 5, 7]);
+    doc.render_index
+        .replace(3, &new.blocks, 0, RenderIndex::default());
+    assert_eq!(doc.render_index.heading_blocks(), &[0, 4]);
 }
 
 #[test]

@@ -8,11 +8,13 @@ use super::block_handles::TOP_HANDLE_GUTTER;
 use super::line_numbers::number_room;
 use crate::app::preview::markdown::TocTarget;
 use crate::app::preview::markdown::toc::{
-    TocDisplay, TocDisplayInput, TocListLayout, TocPaintState,
+    TocDisplay, TocDisplayInput, TocListLayout, TocMeasure, TocMeasureKey, TocPaintState,
 };
 use crate::app::{Hover, MarkdownHover};
 use crate::layout::drawn_scroll;
 use crate::theme::{Palette, RADIUS_ROW};
+use plinth_preview::markdown::{Block, Markdown};
+use plinth_richtext::Laid;
 
 /// 展开卡片左边离预览区域左边的距离（逻辑像素）。
 const TOC_CARD_LEFT: f32 = 4.0;
@@ -88,19 +90,40 @@ pub(super) fn shows_outline(app: &App) -> bool {
 
 /// 文档是否有标题列表：至少两个文字不为空的标题，与 [`draw_toc`] 的条件相同。
 pub(super) fn has_outline(parsed: &plinth_preview::markdown::Markdown) -> bool {
-    let titled = |block: &plinth_preview::markdown::Block| match block {
-        plinth_preview::markdown::Block::Heading(_, inline) => {
-            !heading_title(&inline.text).is_empty()
-        }
-        _ => false,
-    };
-    parsed
-        .blocks
+    parsed.render_index.heading_blocks().len() >= 2
+}
+
+/// 只在展开时测量。达到最大卡片宽度后，后面的标题不会再改变宽度。
+fn measure_list(
+    frame: &mut Frame<'_>,
+    parsed: &Markdown,
+    headings: &[usize],
+    key: TocMeasureKey,
+) -> TocMeasure {
+    let top_level = headings
         .iter()
-        .filter(|block| titled(block))
-        .take(2)
-        .count()
-        == 2
+        .filter_map(|&i| match &parsed.blocks[i] {
+            Block::Heading(level, _) => Some(*level),
+            _ => None,
+        })
+        .min()
+        .unwrap_or(1);
+    let mut widest = 0.0_f32;
+    for &i in headings {
+        if let Block::Heading(level, inline) = &parsed.blocks[i] {
+            let indent = f32::from(level.saturating_sub(top_level).min(3)) * TOC_INDENT;
+            widest = widest
+                .max(indent + frame.measure(FontKind::Ui, key.size, &heading_title(&inline.text)));
+            if widest >= TOC_WIDTHS.1 {
+                break;
+            }
+        }
+    }
+    TocMeasure {
+        key,
+        top_level,
+        widest,
+    }
 }
 
 /// 标题指示条和列表里一条横线的颜色与粗细：已经读过的各节用次要色，当前所在的一节用强调色并
@@ -143,7 +166,9 @@ impl TocColors {
 struct OpenTocCtx<'a> {
     area: Rect,
     bars: Rect,
-    headings: &'a [(u8, String, f32, f32, usize, bool)],
+    headings: &'a [usize],
+    parsed: &'a Markdown,
+    laid: &'a Laid,
     top_level: u8,
     current: Option<usize>,
     active_accent: Color,
@@ -179,27 +204,9 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
     if col_left - gutter - area.x < toc_room(handle_gutter) {
         return TocPaintOutput::Inactive;
     }
-    let headings: Vec<(u8, String, f32, f32, usize, bool)> = parsed
-        .blocks
-        .iter()
-        .zip(laid.iter_blocks())
-        .enumerate()
-        .filter_map(|(idx, (block, (_, top, laid_block)))| match block {
-            plinth_preview::markdown::Block::Heading(level, inline) => {
-                let title = heading_title(&inline.text);
-                Some((
-                    *level,
-                    title,
-                    top,
-                    laid_block.height,
-                    idx,
-                    laid.is_block_hidden(idx),
-                ))
-            }
-            _ => None,
-        })
-        .filter(|(_, title, ..)| !title.is_empty())
-        .collect();
+    // 局部重绘可能在同一帧多次进入这里。直接借用解析索引，只读取需要的坐标。
+    let index = parsed.render_index.heading_blocks();
+    let headings = &index[..index.partition_point(|&i| i < laid.block_count())];
     if headings.len() < 2 {
         return TocPaintOutput::Inactive;
     }
@@ -211,17 +218,13 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
     };
     let scroll = drawn_scroll(app.preview.markdown.drawn.visual_offset());
     let max = (app.preview.markdown.height - area.h).max(0.0);
-    let tops: Vec<f32> = headings.iter().map(|h| h.2).collect();
-    let blocks: Vec<usize> = headings.iter().map(|h| h.4).collect();
-    let hidden: Vec<bool> = headings.iter().map(|h| h.5).collect();
     let (current, keep_picked) = app.preview.markdown.toc.compute_current(
         scroll,
         max,
         scroll + area.h - pad * 2.0,
-        &tops,
-        &hidden,
+        headings,
+        laid,
     );
-    let top_level = headings.iter().map(|h| h.0).min().unwrap_or(1);
     let room = (area.h - pad * 2.0).max(0.0);
     let step = (room / headings.len() as f32).clamp(TOC_BAR + 2.0, TOC_STEP);
     let shown = ((room / step).floor() as usize).min(headings.len());
@@ -231,9 +234,12 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
 
     // 点过的标题在正文里铺一层强调色的底色，慢慢淡出；被折叠隐藏时不绘制。
     if let Some((i, alpha)) = app.preview.markdown.toc.flash_highlight()
-        && let Some(&(_, _, top, height, _, is_hidden)) = headings.get(i)
-        && !is_hidden
+        && let Some(&block) = headings.get(i)
+        && !laid.is_block_hidden(block)
+        && let Some(item) = laid.block_at(block)
     {
+        let top = laid.top(block);
+        let height = item.height;
         let band = Rect::new(col_left, y0 - scroll + top, laid.key.width, height);
         frame.rect_clipped(
             band,
@@ -256,31 +262,47 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
     });
     let fit = ((area.h - 16.0 - TOC_PAD * 2.0) / TOC_ROW).floor().max(1.0) as usize;
     let scroll_pad = if headings.len() > fit { 8.0 } else { 0.0 };
-    let size = app.fonts.ui;
-    let card_w = display.open.then(|| {
-        let widest = headings
-            .iter()
-            .map(|(level, title, ..)| {
-                f32::from(level.saturating_sub(top_level).min(3)) * TOC_INDENT
-                    + frame.measure(FontKind::Ui, size, title)
-            })
-            .fold(0.0_f32, f32::max);
+    let measure = display.open.then(|| {
+        let key = TocMeasureKey {
+            doc: app.preview.markdown.session.doc_id,
+            serial: app.preview.markdown.session.parse_serial,
+            count: headings.len(),
+            fonts: app.font_rev,
+            size: app.fonts.ui,
+            scale: frame.scale(),
+        };
+        app.preview
+            .markdown
+            .toc
+            .measure
+            .filter(|m| m.key == key)
+            .unwrap_or_else(|| measure_list(frame, parsed, headings, key))
+    });
+    let card = measure.map(|m| {
+        let widest = m.widest;
         let natural = (widest + TOC_INNER + TOC_DASH + 10.0 + 8.0 + scroll_pad + TOC_PAD)
             .clamp(TOC_WIDTHS.0, TOC_WIDTHS.1);
         let avail = (col_left - right_reserved - 8.0 - card_x).max(0.0);
         let floating = natural.min(area.right() - 16.0 - card_x);
-        floating + (natural.min(avail) - floating) * display.pinning
+        (
+            m.top_level,
+            floating + (natural.min(avail) - floating) * display.pinning,
+        )
     });
 
     if !display.open {
         let opacity = app.preview.markdown.toc.lit_opacity(TOC_REST);
-        for (i, (.., is_hidden)) in headings.iter().enumerate().take(shown) {
+        for (i, &block) in headings.iter().enumerate().take(shown) {
             let is_current = current == Some(i);
             let (color, thick) = toc_dash(p, active_accent, i, current);
             let color = if is_current {
                 color
             } else {
-                let hidden_dim = if *is_hidden { 0.65 } else { 1.0 };
+                let hidden_dim = if laid.is_block_hidden(block) {
+                    0.65
+                } else {
+                    1.0
+                };
                 color.alpha(color.a * opacity * hidden_dim)
             };
             let len = if is_current { TOC_CURRENT } else { TOC_DASH };
@@ -295,11 +317,13 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
     let mut hits = plinth_cpui::HitMap::new();
     hits.push(bars, TocTarget::Bars);
 
-    let result = if let Some(w) = card_w {
+    let result = if let Some((top_level, w)) = card {
         let ctx = OpenTocCtx {
             area,
             bars,
-            headings: &headings,
+            headings,
+            parsed,
+            laid,
             top_level,
             current,
             active_accent,
@@ -316,6 +340,7 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
     } else {
         OpenTocResult {
             open_list: None,
+            targets: Vec::new(),
             truncated: Vec::new(),
             scrollbar: None,
             painted_right: (shown > 0).then_some(x0 + TOC_CURRENT + 2.0),
@@ -329,8 +354,8 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
             keep_picked,
             open_list: result.open_list,
             painted_right: result.painted_right,
-            tops,
-            blocks,
+            targets: result.targets,
+            measure,
             truncated: result.truncated,
         },
         scrollbar: result.scrollbar,
@@ -338,6 +363,7 @@ pub(super) fn draw_toc(app: &App, frame: &mut Frame<'_>, area: Rect, pad: f32) -
 }
 
 struct OpenTocResult {
+    targets: Vec<(usize, f32)>,
     open_list: Option<(Option<f32>, crate::app::preview::markdown::toc::TocList)>,
     truncated: Vec<(usize, String)>,
     scrollbar: Option<(Rect, f32, f32)>,
@@ -379,6 +405,7 @@ fn draw_open_toc(
         bar_y,
     );
     let start = list_frame.start;
+    let mut targets = Vec::with_capacity(rows);
     let card = list_frame.card;
     let progress = ctx.display.progress;
     let pinning = ctx.display.pinning;
@@ -415,7 +442,12 @@ fn draw_open_toc(
             crate::view::draw_card(frame, p, reveal, p.popup_radius, p.popup_bg.alpha(1.0));
         });
         for (n, i) in (start..start + rows).enumerate() {
-            let (level, title, .., is_hidden) = &ctx.headings[i];
+            let block = ctx.headings[i];
+            let Block::Heading(level, inline) = &ctx.parsed.blocks[block] else {
+                continue;
+            };
+            let title = &heading_title(&inline.text);
+            let is_hidden = ctx.laid.is_block_hidden(block);
             let hit_band = Rect::new(
                 card.x + TOC_PAD,
                 card.y + TOC_PAD + n as f32 * TOC_ROW,
@@ -461,7 +493,7 @@ fn draw_open_toc(
                 colors.hover_fg.foreground
             } else if depth_steps == 0 {
                 colors.chapter_fg.foreground
-            } else if *is_hidden {
+            } else if is_hidden {
                 colors.folded_fg
             } else {
                 colors.sub_fg.foreground
@@ -478,6 +510,7 @@ fn draw_open_toc(
                 reveal,
             );
             if live {
+                targets.push((block, ctx.laid.top(block)));
                 hits.push(hit_band, TocTarget::Heading(i));
             }
         }
@@ -530,6 +563,7 @@ fn draw_open_toc(
     let painted_right = Some(card.right().max(reveal.right()) + pad_right);
     OpenTocResult {
         open_list: Some((next_top, next_list)),
+        targets,
         truncated,
         scrollbar,
         painted_right,
