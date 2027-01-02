@@ -78,7 +78,7 @@ impl KeyPlan {
         Self::Rule(Box::new(rule), None)
     }
 
-    fn erase(range: Range<usize>) -> Self {
+    pub(crate) fn erase(range: Range<usize>) -> Self {
         Self::Replace {
             range: CharOffset::range(range),
             insert: String::new(),

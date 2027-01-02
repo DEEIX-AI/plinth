@@ -58,7 +58,7 @@ impl NavMemory {
     }
 }
 
-/// 空段、空子项和虚拟尾行绑定当前位置，表格修改标记绑定文档版本。
+/// 空段、正文缩进、空子项和虚拟尾行绑定当前位置，表格修改标记绑定文档版本。
 #[derive(Debug, Default)]
 enum EditTransient<D> {
     #[default]
@@ -69,6 +69,12 @@ enum EditTransient<D> {
         revision: u64,
         retract: ParagraphRetraction,
         caret: CharOffset,
+    },
+    /// 只在原地退格时收回刚插入的正文缩进。
+    ProseIndent {
+        document: D,
+        revision: u64,
+        range: CharRange,
     },
     /// Tab 刚创建的空子项。原地反缩进时一并撤回临时分隔行。
     NestedEmpty {
@@ -174,6 +180,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.boundaries.forget(doc);
         match &self.transient {
             EditTransient::EmptyParagraph { document, .. }
+            | EditTransient::ProseIndent { document, .. }
             | EditTransient::NestedEmpty { document, .. }
             | EditTransient::TableEdit { document, .. }
             | EditTransient::VirtualTail { document, .. }
@@ -215,6 +222,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.pending_click_anchor = None;
         match self.transient {
             EditTransient::EmptyParagraph { .. }
+            | EditTransient::ProseIndent { .. }
             | EditTransient::NestedEmpty { .. }
             | EditTransient::VirtualTail { .. } => self.transient = EditTransient::None,
             EditTransient::TableEdit { .. } | EditTransient::None => {}

@@ -2,8 +2,9 @@
 //! similar-looking line, a cursor drawn last frame, or a revision number.
 
 use super::{CharOffset, CharRange, EditPlan, EditTransient, LiveState, ParagraphRetraction};
+use crate::commands::{KeyPlan, PROSE_TAB};
 use crate::lifecycle::EditPoint;
-use plinth_core::History;
+use plinth_core::{History, Selection};
 
 /// Range of a system-generated separator in the *committed* character space.
 /// The original text and both selections stay in the document's undo unit.
@@ -73,6 +74,43 @@ impl Recorded {
 }
 
 impl<D: Copy + Eq> LiveState<D> {
+    /// 只记录单光标 Tab 提交的整级缩进。原文中已有的全角空格仍可逐个删除。
+    pub fn record_indent(&mut self, point: EditPoint<D>, history: &History) {
+        let Some(tx) = history.applied_transaction(point.history) else {
+            return;
+        };
+        if let [change] = tx.changes.as_slice()
+            && change.removed.is_empty()
+            && change.inserted == PROSE_TAB
+            && tx.before == Selection::point(change.start)
+            && tx.after == point.selection
+            && tx.after.is_empty()
+            && tx.after.head == change.start + PROSE_TAB.chars().count()
+        {
+            self.transient = EditTransient::ProseIndent {
+                document: point.document,
+                revision: point.revision,
+                range: CharOffset::range(change.start..tx.after.head),
+            };
+        }
+    }
+
+    /// 光标离开或文档再次修改后，退格不再收回整级缩进。
+    pub fn prose_indent_backspace(&self, point: EditPoint<D>) -> Option<KeyPlan> {
+        let EditTransient::ProseIndent {
+            document,
+            revision,
+            range,
+        } = &self.transient
+        else {
+            return None;
+        };
+        (*document == point.document
+            && *revision == point.revision
+            && point.selection == Selection::point(range.end.0))
+        .then(|| KeyPlan::erase(CharOffset::raw_range(range)))
+    }
+
     /// Call once after a successful write. Other hosts can keep using
     /// `remember_empty` and `remember_nested_empty` without undo support.
     pub fn record_boundary(
@@ -156,8 +194,10 @@ impl<D: Copy + Eq> LiveState<D> {
         self.boundaries.discard(point.document, point.history);
         if matches!(
             self.transient,
-            EditTransient::EmptyParagraph {document,revision,..} | EditTransient::NestedEmpty {document,revision,..}
-                if (document,revision) == (point.document, point.revision)
+            EditTransient::EmptyParagraph { document, revision, .. }
+                | EditTransient::ProseIndent { document, revision, .. }
+                | EditTransient::NestedEmpty { document, revision, .. }
+                if (document, revision) == (point.document, point.revision)
         ) {
             self.transient = EditTransient::None;
         }
@@ -200,7 +240,7 @@ impl<D: Copy + Eq> LiveState<D> {
         ) else {
             return false;
         };
-        let restore = plinth_core::Selection::point(restore);
+        let restore = Selection::point(restore);
         match boundary {
             GeneratedBoundary::Paragraph(_) if change.removed.is_empty() => {
                 self.remember_empty(

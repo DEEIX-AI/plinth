@@ -404,8 +404,19 @@ impl App {
                 }
             }
             KeyPlan::Inline(plan) => self.apply_inline_plan(plan),
-            KeyPlan::Pair(tx) | KeyPlan::Indent(tx) => {
+            KeyPlan::Pair(tx) => {
                 if self.commit_live_transaction(tx, false) {
+                    self.finish_live_edit();
+                }
+            }
+            KeyPlan::Indent(tx) => {
+                if self.commit_live_transaction(tx, false) {
+                    if let Some(doc) = self.editor.active().filter(|d| !d.has_cursors()) {
+                        self.preview.markdown.session.live.record_indent(
+                            crate::app::editor::edit_point(doc, false),
+                            &doc.history,
+                        );
+                    }
                     self.finish_live_edit();
                 }
             }

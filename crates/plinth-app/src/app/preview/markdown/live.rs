@@ -521,6 +521,17 @@ impl App {
     }
 
     fn plan_live_delete(&mut self, forward: bool) -> Option<KeyPlan> {
+        if !forward
+            && let Some(doc) = self.editor.active().filter(|d| !d.has_cursors())
+            && let Some(plan) = self
+                .preview
+                .markdown
+                .session
+                .live
+                .prose_indent_backspace(crate::app::editor::edit_point(doc, false))
+        {
+            return Some(plan);
+        }
         if !forward && let Some(edit) = self.retract_just_confirmed_task() {
             return Some(KeyPlan::Edit(edit));
         }

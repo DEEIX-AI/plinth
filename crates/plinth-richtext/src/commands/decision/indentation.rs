@@ -214,8 +214,10 @@ impl KeyContext<'_> {
             {
                 continue;
             }
+            // 列表首项和续段仍用原来的单格正文缩进，保留结构前缀。
+            let prose = list.is_none() && marker == quote && heading.is_none();
             let (pos, removed, inserted) = if reverse {
-                let Some(range) = outdent_range(&text, start..end, at, width) else {
+                let Some(range) = outdent_range(&text, start..end, at, width, prose) else {
                     // 续段已经退到内容列，不能交还普通编辑器继续删列表前缀。
                     if caret.is_some() && list.is_none() && marker > quote {
                         return Some(KeyPlan::Consume);
@@ -229,6 +231,8 @@ impl KeyContext<'_> {
                 }
                 let unit = if heading.is_some() || at > end {
                     indent.to_owned()
+                } else if prose {
+                    PROSE_TAB.to_owned()
                 } else {
                     PROSE_INDENT.to_string()
                 };
@@ -262,6 +266,7 @@ fn outdent_range(
     leading: Range<usize>,
     at: usize,
     width: usize,
+    prose: bool,
 ) -> Option<Range<usize>> {
     let right = if at > leading.start && text[..at].ends_with([' ', '\t', PROSE_INDENT]) {
         at
@@ -270,6 +275,7 @@ fn outdent_range(
     };
     let before = &text[leading.start..right];
     let bytes = match before.chars().next_back()? {
+        PROSE_INDENT if prose && before.ends_with(PROSE_TAB) => PROSE_TAB.len(),
         PROSE_INDENT => PROSE_INDENT.len_utf8(),
         '\t' => 1,
         ' ' => before
