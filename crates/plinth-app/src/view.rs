@@ -606,28 +606,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     terminal::draw_terminal(app, frame);
     // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if app.sidebar_vibrancy_active() {
-        frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
-    } else {
-        draw_top_chrome_buttons(app, frame);
-    }
-    if layout.title_menu.height > 0.0 {
-        workspace::top_bar::draw_title_menu(app, frame);
-    }
-    // 平铺主题用一条细线划开窗口和工作区，渐变与内嵌侧栏靠底色和留白分层。
-    let native = cfg!(windows) && app.config.ui_native_title_bar == Some(true);
-    if (layout.title_menu.height > 0. || native)
-        && !backdrop::has_backdrop(app)
-        && app.sidebar_card().is_none()
-        && layout.card_radius <= 0.25
-    {
-        let y = (layout.title_menu.height - 1.).max(0.);
-        frame.rect(
-            Rect::new(0., y, layout.window.w, 1.),
-            app.palette.chrome_border(),
-        );
-    }
-    draw_window_controls(app, frame);
+    draw_title_bar(app, frame);
     draw_status(app, frame);
     performance::draw(app, frame);
     input_trace::draw(app, frame);
@@ -929,6 +908,32 @@ fn draw_sidebar_card_surface(app: &App, frame: &mut Frame<'_>, side: Rect, radiu
             shadows: floating_card_shadows(p.dark, 1., shadow),
         },
     );
+}
+
+fn draw_title_bar(app: &App, frame: &mut Frame<'_>) {
+    let layout = &app.layout;
+    if app.sidebar_vibrancy_active() {
+        frame.with_translucent(|frame| draw_top_chrome_buttons(app, frame));
+    } else {
+        draw_top_chrome_buttons(app, frame);
+    }
+    if layout.title_menu.height > 0.0 {
+        workspace::top_bar::draw_title_menu(app, frame);
+    }
+    // 平铺主题用一条细线划开窗口和工作区，渐变与内嵌侧栏靠底色和留白分层。
+    let native = cfg!(windows) && app.config.ui_native_title_bar == Some(true);
+    if (layout.title_menu.height > 0. || native)
+        && !backdrop::has_backdrop(app)
+        && app.sidebar_card().is_none()
+        && layout.card_radius <= 0.25
+    {
+        let y = (layout.title_menu.height - 1.).max(0.);
+        frame.rect(
+            Rect::new(0., y, layout.window.w, 1.),
+            app.palette.chrome_border(),
+        );
+    }
+    draw_window_controls(app, frame);
 }
 
 fn draw_top_chrome_buttons(app: &App, frame: &mut Frame<'_>) {
