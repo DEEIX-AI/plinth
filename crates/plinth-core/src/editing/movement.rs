@@ -8,7 +8,7 @@ use crate::text::{CellLayout, Lines, leading_whitespace};
 
 mod words;
 
-pub use words::{next_word, prev_word, word_at};
+pub use words::{WordClass, is_word_boundary, is_word_boundary_at, next_word, prev_word, word_at};
 
 /// 查找字素边界时向前或向后最多读取的字符数（字符）。
 ///

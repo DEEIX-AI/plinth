@@ -58,7 +58,6 @@ pub(in crate::view) use text::*;
 
 use tooltip::draw_tooltip;
 
-pub(crate) use word_highlight::is_word_char;
 use word_highlight::{line_occurrences, marked_occurrences};
 
 use editor::draw_editor;

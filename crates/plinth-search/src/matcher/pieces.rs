@@ -6,7 +6,7 @@
 
 use regex::{Regex, RegexBuilder};
 
-use super::{char_after, char_before, is_word_char};
+use plinth_core::movement::is_word_boundary_at;
 
 /// 按换行符拆开的纯文本查询，至少两段。
 #[derive(Debug, Clone)]
@@ -16,7 +16,7 @@ pub struct Pieces {
     /// 不区分大小写时各段对应的正则：首段须延伸到行尾，中间各段须与整行相同，末段须从行首
     /// 开始。区分大小写时为空，各段按字节比较。
     folded: Vec<Regex>,
-    /// 是否全字匹配：匹配的两端不能紧挨着字母、数字或下划线。
+    /// 是否要求首段起点和末段终点都落在词边界上。
     whole_word: bool,
 }
 
@@ -85,11 +85,7 @@ impl Pieces {
             return None;
         }
         // 首段为空时匹配从换行符开始，这一端总是分开的。
-        let bytes = line.as_bytes();
-        let separated = !self.whole_word
-            || !char_before(bytes, start).is_some_and(is_word_char)
-            || !char_after(bytes, start).is_some_and(is_word_char);
-        separated.then_some(start)
+        (!self.whole_word || is_word_boundary_at(line, start)).then_some(start)
     }
 
     /// 第 `index` 段（首末两段之间的一段）是否与整行 `line` 相同。
@@ -111,11 +107,6 @@ impl Pieces {
             }
         };
         // 末段为空时匹配在换行符处结束，这一端总是分开的。
-        let bytes = line.as_bytes();
-        let separated = !self.whole_word
-            || end == 0
-            || !char_after(bytes, end).is_some_and(is_word_char)
-            || !char_before(bytes, end).is_some_and(is_word_char);
-        separated.then_some(end)
+        (!self.whole_word || is_word_boundary_at(line, end)).then_some(end)
     }
 }

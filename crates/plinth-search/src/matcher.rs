@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use memchr::memmem::Finder;
 use plinth_core::Lines;
+use plinth_core::movement::is_word_boundary_at;
 use regex::{Regex, RegexBuilder};
 
 mod pieces;
@@ -484,7 +485,7 @@ impl Matcher {
                 cursor.from = e;
             }
             // 整词条件不满足时从匹配起点的下一个字符继续，以免跳过与之重叠的候选。
-            if self.whole_word && !is_whole_word(bytes, s, e) {
+            if self.whole_word && (!is_word_boundary_at(line, s) || !is_word_boundary_at(line, e)) {
                 cursor.from = s + char_width(bytes, s);
                 continue;
             }
@@ -712,32 +713,6 @@ fn char_width(bytes: &[u8], i: usize) -> usize {
         Some(0xC0..) => 2,
         _ => 1,
     }
-}
-
-fn char_after(bytes: &[u8], i: usize) -> Option<char> {
-    let end = (i + char_width(bytes, i)).min(bytes.len());
-    std::str::from_utf8(bytes.get(i..end)?).ok()?.chars().next()
-}
-
-fn char_before(bytes: &[u8], i: usize) -> Option<char> {
-    let start = bytes[..i].iter().rposition(|&b| (b as i8) >= -0x40)?;
-    std::str::from_utf8(&bytes[start..i]).ok()?.chars().next()
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// 是否位置范围 `s` 到 `e`（字节偏移，左闭右开）构成一个整词。
-///
-/// 匹配的某一端本身不是单词字符时（例如查询「->」），该端不检查。
-fn is_whole_word(bytes: &[u8], s: usize, e: usize) -> bool {
-    let separated = |outside: Option<char>, inside: Option<char>| {
-        !outside.is_some_and(is_word_char) || !inside.is_some_and(is_word_char)
-    };
-
-    separated(char_before(bytes, s), char_after(bytes, s))
-        && separated(char_after(bytes, e), char_before(bytes, e))
 }
 
 #[cfg(test)]

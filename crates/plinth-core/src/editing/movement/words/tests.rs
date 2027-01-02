@@ -17,6 +17,24 @@ fn words() {
 }
 
 #[test]
+fn mixed_script_word_movement_stops_at_the_same_edges_as_double_click() {
+    for (left, word, right) in [
+        ("我在用", "Plinth", "写作"),
+        ("編輯", "foo_bar2", "檔案"),
+        ("日本語", "Rust", "です"),
+        ("한글", "API", "문서"),
+        ("A", "中文", "B"),
+    ] {
+        let line = Rope::from_str(&format!("{left}{word}{right}"));
+        let start = left.chars().count();
+        let end = start + word.chars().count();
+        assert_eq!(word_at(&line, start), (start, end));
+        assert_eq!(next_word(&line, start), end);
+        assert_eq!(prev_word(&line, end), start);
+    }
+}
+
+#[test]
 fn word_operations_keep_combining_marks_and_emoji_intact() {
     let text = Rope::from_str("ae\u{301}b 👩\u{200d}💻 next");
     assert_eq!(word_at(&text, 2), (0, 4));

@@ -436,6 +436,34 @@ fn anchored_lookaround_finds_interior_lines_on_disk_and_in_memory() {
 }
 
 #[test]
+fn mixed_script_word_search_agrees_in_document_and_workspace() {
+    let dir = scratch("mixed-script-word");
+    let path = dir.join("note.md");
+    let text = "我在用Plinth写作，也用Plinth阅读。Plinth2 _Plinth Plinth_var";
+    write(&dir, "note.md", text.as_bytes());
+    let q = Query {
+        whole_word: true,
+        ..query("Plinth")
+    };
+    let doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let mut in_file = q.in_file_search("");
+    in_file.update(&doc);
+    assert_eq!(in_file.matches(), [(3, 9), (14, 20)]);
+    for dirty in [vec![], vec![(path, Rope::from_str(text))]] {
+        let mut found = ProjectSearch::default();
+        found.start(&dir, &q, dirty, || {});
+        found.wait();
+        assert_eq!(found.error(), None);
+        assert_eq!(found.total(), 2);
+        let hits = &found.results[0].matches;
+        for (hit, expected) in hits.iter().zip([3..9, 14..20]) {
+            assert_eq!(hit.cols, expected);
+            assert_eq!(&hit.preview[hit.highlight.clone()], "Plinth");
+        }
+    }
+}
+
+#[test]
 fn empty_regex_hits_are_only_in_the_document_without_whole_word() {
     let dir = scratch("search-empty");
     write(&dir, "a.txt", b"abc");

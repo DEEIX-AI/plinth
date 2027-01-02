@@ -10,6 +10,16 @@ fn field(text: &str) -> TextField {
 }
 
 #[test]
+fn mixed_script_word_in_a_search_field() {
+    let mut f = field("用Plinth写作");
+    f.select_word_at("用Pl".len());
+    assert_eq!(f.selected_text(), "Plinth");
+    f.move_caret(Unit::Char, Direction::Forward, false);
+    assert!(f.delete(Unit::Word, false));
+    assert_eq!(f.text(), "用写作");
+}
+
+#[test]
 fn selection_and_editing() {
     let mut f = field("hello world");
     f.move_caret(Unit::Word, Direction::Backward, true);

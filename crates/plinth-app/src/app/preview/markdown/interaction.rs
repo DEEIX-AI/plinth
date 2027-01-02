@@ -390,17 +390,9 @@ impl App {
             .chars()
             .collect();
         let i = at - from;
-        let class = |c: char| {
-            if c.is_alphanumeric() && (c as u32) < 0x2E80 || c == '_' {
-                1
-            } else if c.is_alphanumeric() {
-                2
-            } else {
-                0
-            }
-        };
+        let class = plinth_core::movement::WordClass::of;
         let kind = class(*text.get(i)?);
-        if kind == 0 {
+        if !kind.is_word() {
             return Some((VisualOffset(at), VisualOffset(at + 1)));
         }
         let start = text[..i]

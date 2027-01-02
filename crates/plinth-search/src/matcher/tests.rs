@@ -43,6 +43,67 @@ fn replacement_distinguishes_missing_and_unmatched_groups() {
 }
 
 #[test]
+fn mixed_script_word_filter_keeps_literal_and_regex_semantics() {
+    let whole = Options {
+        whole_word: true,
+        case_sensitive: true,
+        regex: false,
+    };
+    let hits = |needle, line, options| {
+        let matcher = Matcher::new(needle, options).unwrap();
+        let mut out = Vec::new();
+        let _ = matcher.find_all(line, |start, end| {
+            out.push((start, end));
+            ControlFlow::Continue(())
+        });
+        out
+    };
+    let line = "用Rust写 Rust2 _Rust Rust";
+    assert_eq!(hits("Rust", line, whole), [(3, 7), (23, 27)]);
+    assert_eq!(hits("Rust", line, Options::default()).len(), 4);
+    assert_eq!(
+        hits(
+            r"\bRust\b",
+            line,
+            Options {
+                regex: true,
+                ..whole
+            }
+        ),
+        [(23, 27)]
+    );
+    assert_eq!(hits("中文", "A中文B 中文字", whole), [(1, 7)]);
+    for (needle, source) in [
+        ("foo_bar", "src/foo_bar.rs foo_bar2"),
+        ("v1.2.3", "lib/v1.2.3 v1.2.30"),
+        ("my-note", "dir/my-note.md my-notes"),
+        ("->", "a->b"),
+    ] {
+        assert_eq!(hits(needle, source, whole).len(), 1, "{source}");
+    }
+}
+
+#[test]
+fn mixed_script_word_edges_in_multiline_literals() {
+    for case_sensitive in [true, false] {
+        let matcher = Matcher::new(
+            "Rust\nAPI",
+            Options {
+                case_sensitive,
+                whole_word: true,
+                regex: false,
+            },
+        )
+        .unwrap();
+        let parts = matcher.pieces().unwrap();
+        assert_eq!(parts.first("用Rust", 0), Some("用".len()));
+        assert_eq!(parts.last("API文档"), Some(3));
+        assert_eq!(parts.first("_Rust", 0), None);
+        assert_eq!(parts.last("API2"), None);
+    }
+}
+
+#[test]
 fn empty_matches_follow_regex_iteration() {
     let options = Options {
         case_sensitive: true,
