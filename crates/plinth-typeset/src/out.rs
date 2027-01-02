@@ -204,7 +204,7 @@ impl Cx<'_, '_> {
     pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
         let repeat = self.repeat;
         let n = self.toggles.entry(base).or_default();
-        let id = memo::key(|h| (base, repeat, *n).hash(h));
+        let id = toggle_id_for(base, repeat, *n);
         *n += 1;
         id
     }

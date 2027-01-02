@@ -805,6 +805,13 @@ impl Cx<'_, '_> {
         }
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
+        out.anchors
+            .extend(summary.ids.iter().map(|aid| (aid.clone(), y)));
+        let summary_slug = slug(&summary.text);
+        if !summary_slug.is_empty() {
+            out.anchors
+                .push((format!("{SUMMARY_ANCHOR_PREFIX}{summary_slug}"), y));
+        }
         let rtl = self.text_direction == TextDirection::Rtl;
         let indent = base_list_indent(base, self.style).round();
         let content_x = if rtl { x } else { x + indent };

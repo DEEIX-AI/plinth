@@ -120,10 +120,18 @@ impl MarkdownPreview {
         self.session.layout.as_ref().map(laid::Laid::full_text)
     }
 
-    /// 锚点 `anchor`（标题、脚注、脚注引用）的上边缘和高度。
+    /// 锚点 `anchor`（标题、显式 id、唯一 `<summary>`、脚注、脚注引用）的上边缘和高度。
     pub(crate) fn anchor_box(&self, anchor: &str) -> Option<(f32, f32)> {
         let anchor = percent_decode(anchor).to_lowercase();
-        self.session.layout.as_ref()?.anchor_box(&anchor)
+        if let Some(found) = self.session.layout.as_ref()?.anchor_box(&anchor) {
+            return Some(found);
+        }
+        let parsed = self.session.parsed.as_deref()?;
+        let resolved = plinth_richtext::resolve_markdown_anchor(parsed, &anchor)?;
+        self.session
+            .layout
+            .as_ref()?
+            .anchor_box(&resolved.anchor_key)
     }
 
     /// 锚点 `anchor` 在内容里的高度。
@@ -152,37 +160,65 @@ impl App {
         Some(laid.content_y(y).max(0.0))
     }
 
-    /// Unfold any collapsed heading hiding `anchor` in document `id`.
+    /// 展开包含 `anchor` 的折叠标题和 `<details>` 祖先块；若发生了展开则返回 `true` 等待重排。
     fn reveal_markdown_anchor(&mut self, id: DocumentId, anchor: &str) -> bool {
-        if !self.markdown_collapsible_headings_on() {
-            return false;
-        }
-        let byte = {
+        let decoded = percent_decode(anchor).to_lowercase();
+        let (details_ancestors, top_block_byte) = {
             let Some(parsed) = self.preview.markdown.parsed_for(id) else {
                 return false;
             };
-            let target = percent_decode(anchor).to_lowercase();
-            let target_slug = plinth_preview::markdown::slug(&target);
-            let main_len = plinth_preview::markdown::blocks::main_body_block_count(parsed);
-            (0..main_len).find_map(|i| {
-                if let plinth_preview::markdown::Block::Heading(_, inline) = &parsed.blocks[i]
-                    && (inline
-                        .ids
-                        .iter()
-                        .any(|hid| hid.eq_ignore_ascii_case(&target))
-                        || inline.text.trim().to_lowercase() == target
-                        || plinth_preview::markdown::slug(&inline.text) == target_slug)
-                {
-                    parsed.ranges.get(i).map(|r| r.start)
+            let resolved = plinth_richtext::resolve_markdown_anchor(parsed, &decoded);
+            let ancestors = resolved
+                .as_ref()
+                .map(|r| r.ancestors.clone())
+                .unwrap_or_default();
+            let top_byte = if let Some(r) = resolved {
+                parsed.ranges.get(r.top_block).map(|range| range.start)
+            } else {
+                let target_slug = plinth_preview::markdown::slug(&decoded);
+                let main_len = plinth_preview::markdown::blocks::main_body_block_count(parsed);
+                (0..main_len).find_map(|i| {
+                    if let plinth_preview::markdown::Block::Heading(_, inline) = &parsed.blocks[i]
+                        && (inline
+                            .ids
+                            .iter()
+                            .any(|hid| hid.eq_ignore_ascii_case(&decoded))
+                            || inline.text.trim().to_lowercase() == decoded
+                            || plinth_preview::markdown::slug(&inline.text) == target_slug)
+                    {
+                        parsed.ranges.get(i).map(|r| r.start)
+                    } else {
+                        None
+                    }
+                })
+            };
+            (ancestors, top_byte)
+        };
+        let mut expanded = false;
+        if let Some(byte) = top_block_byte
+            && self.markdown_collapsible_headings_on()
+        {
+            expanded |= self.reveal_markdown_source(byte);
+        }
+        let mut first_toggled = None;
+        for (toggle_id, default_open) in details_ancestors {
+            let currently_open = default_open != self.preview.markdown.toggled.contains(&toggle_id);
+            if !currently_open {
+                if default_open {
+                    self.preview.markdown.toggled.remove(&toggle_id);
                 } else {
-                    None
+                    self.preview.markdown.toggled.insert(toggle_id);
                 }
-            })
-        };
-        let Some(byte) = byte else {
-            return false;
-        };
-        self.reveal_markdown_source(byte)
+                first_toggled.get_or_insert(toggle_id);
+            }
+        }
+        if let Some(id) = first_toggled {
+            self.preview.markdown.toggled_now = Some(id);
+            self.preview.markdown.property_layout_dirty = true;
+            self.request_redraw();
+            expanded = true;
+        }
+        expanded
     }
 
     /// 排版完成后，若有属于该文档的待跳转标题（见 [`App::open_markdown_file`]），滚动到该标题。

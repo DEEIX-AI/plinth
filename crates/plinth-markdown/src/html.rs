@@ -40,12 +40,16 @@ impl Builder<'_> {
         if !matches!(self.html_top(), Some(Container::Details(..))) {
             return;
         }
-        if let Some(Container::Details(open, summary, blocks)) = self.pop_container() {
-            let summary = summary.unwrap_or_else(|| {
+        if let Some(Container::Details(open, mut ids, summary, blocks)) = self.pop_container() {
+            let mut summary = summary.unwrap_or_else(|| {
                 let mut inline = Inline::default();
                 inline.push("Details", Style::default());
                 inline
             });
+            if !ids.is_empty() {
+                ids.append(&mut summary.ids);
+                summary.ids = ids;
+            }
             self.push_container(Block::Details {
                 open,
                 summary,
@@ -200,12 +204,23 @@ impl Builder<'_> {
                 self.finish_html_leaf();
                 self.aligns.pop();
             }
-            ("summary", false) if block => self.start_leaf(Leaf::Summary),
+            ("summary", false) if block => {
+                self.start_leaf(Leaf::Summary);
+                if let Some(id) = attribute(tag, "id") {
+                    self.anchor_id(id.to_lowercase());
+                }
+            }
             ("summary", true) if block => self.finish_html_leaf(),
             ("details", false) if block => {
                 self.finish_html_leaf();
                 let open = attribute(tag, "open").is_some() || has_flag(tag, "open");
-                self.push_html(Container::Details(open, None, Vec::new()));
+                let mut ids = Vec::new();
+                if let Some(id) = attribute(tag, "id")
+                    && !id.is_empty()
+                {
+                    ids.push(id.to_lowercase());
+                }
+                self.push_html(Container::Details(open, ids, None, Vec::new()));
             }
             ("details", true) if block => {
                 self.finish_html_leaf();
@@ -419,7 +434,9 @@ impl Builder<'_> {
             return;
         }
         match &mut self.inline {
-            Some((Leaf::Paragraph | Leaf::Loose | Leaf::Heading(_), inline)) => inline.ids.push(id),
+            Some((Leaf::Paragraph | Leaf::Loose | Leaf::Heading(_) | Leaf::Summary, inline)) => {
+                inline.ids.push(id)
+            }
             _ => self.ids.push(id),
         }
     }
