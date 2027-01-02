@@ -205,6 +205,35 @@ fn large_markdown_rejection_preserves_edits_undo_and_view_preference() {
 }
 
 #[test]
+fn first_edit_reuses_repeated_offscreen_prose_without_losing_scroll_targets() {
+    let source = "# Section\n\nA **bold** word.\n\n".repeat(plinth_richtext::SHED_BLOCKS);
+    let (mut app, dir) = live_doc("first-edit-offscreen", &source);
+    let middle = plinth_richtext::SHED_BLOCKS;
+    let layout = markdown_layout(&app);
+    for i in [middle, middle + 1] {
+        let block = layout.block_at(i).unwrap();
+        assert!(block.is_shed());
+        assert!(std::ptr::eq(block, layout.block_at(i + 2).unwrap()));
+    }
+    app.start_live_editing();
+    app.run(plinth_editor::Command::Insert("x".into()));
+    settle(&mut app);
+    assert_eq!(doc_text(&app), format!("x{source}"));
+    let top = markdown_layout(&app).top(middle);
+    app.scroll_markdown_to(top);
+    settle(&mut app);
+    let layout = markdown_layout(&app);
+    for i in [middle, middle + 1] {
+        assert!(!layout.block_at(i).unwrap().is_shed());
+        assert!(layout.block_at(i + 100).unwrap().is_shed());
+    }
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn long_prose_yields_on_open_and_preserves_layout_after_edit() {
     let (mut app, dir, _) = prose_app("markdown-prose-first-layout", 1024 * 1024);
     app.wait_for_markdown();
