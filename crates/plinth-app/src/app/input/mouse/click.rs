@@ -602,6 +602,7 @@ impl App {
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
             Target::DocAction(button) => self.click_doc_action(button),
+            Target::MarkdownToc(target) => self.press_toc(target),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);

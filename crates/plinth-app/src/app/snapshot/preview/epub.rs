@@ -76,6 +76,7 @@ fn epub_books_open_as_a_reading_view_with_their_contents() {
     assert_eq!(app.preview.markdown.area, app.layout.editor);
     assert!(app.preview.markdown.failed.is_none());
     assert!(app.panels.outline.items.is_empty());
+    assert!(app.hits.markdown_toc.is_empty());
 
     let anchors: Vec<String> = app
         .preview

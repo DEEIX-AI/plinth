@@ -911,6 +911,23 @@ impl App {
             && !hover.has_tooltip()
             && !self.pointer.hover.has_tooltip();
         let prev_hover = self.pointer.hover;
+        let on_toc = |h: Hover| {
+            matches!(
+                h,
+                Hover::Markdown(MarkdownHover::Toc(_))
+                    | Hover::Editor(EditorHover::Scrollbar(Scrollbar::MarkdownToc))
+            )
+        };
+        let toc_changed = on_toc(hover) != on_toc(prev_hover);
+        if toc_changed {
+            let close = self.clock(animation::TOC_FADE);
+            let glow = self.clock(animation::TOC_GLOW);
+            self.preview
+                .markdown
+                .toc
+                .on_hover_change(on_toc(hover), || close, || glow);
+        }
+        let overlay_only = overlay_only && !toc_changed && !on_toc(hover) && !on_toc(prev_hover);
         self.pointer.hover = hover;
         let was_gutter = prev_hover == Hover::Editor(EditorHover::Gutter);
         let is_gutter = hover == Hover::Editor(EditorHover::Gutter);
@@ -1032,6 +1049,7 @@ impl App {
             && self.panels.tree.overflow.is_none()
             && self.panels.global.overflow.is_none()
             && self.preview.markdown.diagram.is_none()
+            && !self.preview.markdown.toc.floating_open()
             && !self.has_seamless_popover()
             && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()

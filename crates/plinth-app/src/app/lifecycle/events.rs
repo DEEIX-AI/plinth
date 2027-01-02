@@ -875,6 +875,14 @@ impl App {
         earliest(&mut wake, self.spell_tick(now));
         earliest(&mut wake, self.sync_outline(now));
 
+        // 鼠标在标题指示条上停留满 `TOC_HOVER_DELAY`：展开标题列表。
+        let fade_clock = self.clock(animation::TOC_FADE);
+        let (revealed, toc_wake) = self.preview.markdown.toc.poll_reveal(now, || fade_clock);
+        if revealed {
+            self.request_redraw();
+        }
+        earliest(&mut wake, toc_wake);
+
         // 停止绘制后处理空闲的呈现缓冲（每块与窗口大小相同）：
         // 标记为可清除或释放，无需等到下一次绘制。
         if let Some(renderer) = &mut self.frame.renderer

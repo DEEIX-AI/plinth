@@ -85,6 +85,7 @@ impl App {
             Target::Browser => Hover::Chrome(ChromeHover::Browser),
             Target::TerminalButton => Hover::Chrome(ChromeHover::TerminalButton),
             Target::DocAction(button) => Hover::Chrome(ChromeHover::DocAction(button)),
+            Target::MarkdownToc(target) => Hover::Markdown(MarkdownHover::Toc(target)),
             Target::MarkdownLink(link) => Hover::Markdown(MarkdownHover::Link(link)),
             Target::Suggest(row) => Hover::Markdown(MarkdownHover::Suggest(row)),
             Target::SelectionTool(tool) => Hover::Markdown(MarkdownHover::SelectionTool(tool)),
@@ -369,6 +370,7 @@ impl App {
             || matches!(
                 target,
                 Target::Blocked
+                    | Target::MarkdownToc(_)
                     | Target::Suggest(_)
                     | Target::SelectionTool(_)
                     | Target::NoticeButton
@@ -501,6 +503,7 @@ impl App {
             self.pointer.hover,
             Hover::Markdown(
                 MarkdownHover::Link(_)
+                    | MarkdownHover::Toc(_)
                     | MarkdownHover::HeadingFold(_)
                     | MarkdownHover::RemoteImage(_)
                     | MarkdownHover::SourceButton(_)

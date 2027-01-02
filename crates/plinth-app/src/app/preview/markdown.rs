@@ -68,6 +68,8 @@ pub(crate) mod spell;
 pub(crate) mod suggest;
 pub(crate) mod table;
 pub(crate) use table::{TableBar, TableHover, TableSelection};
+pub(crate) mod toc;
+pub use toc::TocTarget;
 pub(crate) mod toolbar;
 mod viewer;
 mod writing;
@@ -210,6 +212,8 @@ pub(crate) struct MarkdownPreview {
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
+    /// 左侧标题指示条与展开目录的状态机。
+    pub(crate) toc: toc::TocPanel,
     /// 分帧排版的状态。
     catch_up: scroll::CatchUp,
     /// 跳转到的脚注或脚注引用在正文中的底色：范围（上边缘和高度，相对内容顶部，逻辑像素）与
@@ -412,6 +416,7 @@ impl Default for MarkdownPreview {
             pending_source_jump: None,
             link_sources: HashMap::new(),
             standalone_diagram: None,
+            toc: toc::TocPanel::default(),
             catch_up: scroll::CatchUp::default(),
             anchor_flash: None,
             diagram: None,
@@ -880,6 +885,11 @@ impl App {
     /// Markdown 排版视图默认不显示行号；不影响源码编辑区的设置。
     pub(crate) fn markdown_line_numbers_on(&self) -> bool {
         self.config.markdown_line_numbers == Some(true)
+    }
+
+    /// Markdown 预览左侧是否显示页内标题大纲指示条，默认开启。
+    pub(crate) fn markdown_outline_on(&self) -> bool {
+        self.config.markdown_outline != Some(false)
     }
 
     /// 代码块行号独立于预览左侧的原文行号，默认关闭。

@@ -605,6 +605,7 @@ impl App {
             Setting::MarkdownDragHeadingSection => {
                 self.config.markdown_drag_heading_section != Some(false)
             }
+            Setting::MarkdownOutline => self.markdown_outline_on(),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
@@ -1012,6 +1013,13 @@ impl App {
             }
             Setting::MarkdownDragHeadingSection => {
                 self.config.markdown_drag_heading_section = Some(on);
+                self.request_redraw();
+            }
+            Setting::MarkdownOutline => {
+                self.config.markdown_outline = Some(on);
+                if !on {
+                    self.preview.markdown.toc.reset_inactive();
+                }
                 self.request_redraw();
             }
             Setting::MarkdownTypewriter => {

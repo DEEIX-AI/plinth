@@ -52,6 +52,8 @@ pub(crate) enum ScrollArea {
     Pdf,
     /// PDF 预览的缩略图栏。
     PdfStrip,
+    /// Markdown 预览左侧展开的标题列表。
+    MarkdownToc,
     /// 表格预览的竖直滚动条。
     Table,
     /// 表格预览的水平滚动条。
@@ -66,7 +68,7 @@ pub(crate) enum ScrollArea {
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 20] = [
+    const ALL: [ScrollArea; 21] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -82,6 +84,7 @@ impl ScrollArea {
         ScrollArea::MarkdownTable,
         ScrollArea::Pdf,
         ScrollArea::PdfStrip,
+        ScrollArea::MarkdownToc,
         ScrollArea::Table,
         ScrollArea::TableHorizontal,
         ScrollArea::Base,
@@ -107,6 +110,7 @@ impl ScrollArea {
             ScrollArea::MarkdownTable => Some(Scrollbar::MarkdownTable),
             ScrollArea::Pdf => Some(Scrollbar::Pdf),
             ScrollArea::PdfStrip => Some(Scrollbar::PdfStrip),
+            ScrollArea::MarkdownToc => Some(Scrollbar::MarkdownToc),
             ScrollArea::Table => Some(Scrollbar::Table),
             ScrollArea::TableHorizontal => Some(Scrollbar::TableHorizontal),
             ScrollArea::Base => Some(Scrollbar::Base),
@@ -168,7 +172,7 @@ struct Reveal {
 }
 
 /// 编辑区窗格里的滚动条：拆分后每个窗格各有一份显示状态。
-pub(crate) const PANE_AREAS: [ScrollArea; 12] = [
+pub(crate) const PANE_AREAS: [ScrollArea; 13] = [
     ScrollArea::Editor,
     ScrollArea::EditorHorizontal,
     ScrollArea::DiffLeftHorizontal,
@@ -177,6 +181,7 @@ pub(crate) const PANE_AREAS: [ScrollArea; 12] = [
     ScrollArea::MarkdownTable,
     ScrollArea::Pdf,
     ScrollArea::PdfStrip,
+    ScrollArea::MarkdownToc,
     ScrollArea::Table,
     ScrollArea::TableHorizontal,
     ScrollArea::Base,

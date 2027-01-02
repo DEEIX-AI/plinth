@@ -241,6 +241,8 @@ pub struct Hits {
     pub(crate) markdown_table_bar: Option<crate::app::preview::markdown::TableBar>,
     /// 上一帧绘制的可编辑表格命中区。
     pub(crate) markdown_tables: Vec<TableHit>,
+    /// 上一帧 Markdown 预览左侧标题指示条与展开目录卡片的命中表。
+    pub(crate) markdown_toc: plinth_cpui::HitMap<crate::app::preview::markdown::TocTarget>,
     /// 上一帧绘制的格式工具栏卡片与各按钮的命中表；未显示时为空。
     pub(crate) selection_bar: plinth_cpui::HitMap<SelectionBarHit>,
     /// 上一帧绘制的链接地址补全列表的卡片；没有画出列表时为 `None`。
@@ -367,6 +369,7 @@ impl Hits {
             markdown_expand,
             markdown_table_bar,
             markdown_tables,
+            markdown_toc,
             suggest_token,
             suggest,
             selection_bar,
@@ -419,6 +422,7 @@ impl Hits {
         *markdown_expand = None;
         *markdown_table_bar = None;
         markdown_tables.clear();
+        markdown_toc.clear();
         pdf_thumbs.clear();
         pdf_tools.clear();
         keys_parts.clear();

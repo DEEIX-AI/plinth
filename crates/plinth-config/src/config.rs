@@ -265,6 +265,8 @@ pub struct Config {
     pub markdown_letter_spacing: Option<f32>,
     /// Markdown 可编辑预览是否在左侧显示原文行号，默认为否。
     pub markdown_line_numbers: Option<bool>,
+    /// 在 Markdown 预览左侧显示标题目录指示条，默认为是。
+    pub markdown_outline: Option<bool>,
     /// Markdown 代码块是否显示行号与分隔竖线，默认为否。
     pub markdown_code_line_numbers: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的

@@ -52,6 +52,7 @@ impl App {
             Scrollbar::Markdown => self
                 .pane_scroll(ScrollTarget::Markdown)
                 .map(|s| (bar, f64::from(s))),
+            Scrollbar::MarkdownToc => Some((bar, self.preview.markdown.toc.shift_rows() as f64)),
             Scrollbar::Picker => self
                 .pane_scroll(ScrollTarget::Picker)
                 .map(|s| (bar, f64::from(s))),
@@ -228,9 +229,19 @@ impl App {
         self.drag_terminal_tab(self.terminal.strip.along((x, y)));
 
         if !self.dragging() {
-            self.update_heading_fold_hover(x, y);
-            self.update_block_hover(x, y);
-            self.update_seamless_link_hover(x, y);
+            let over_toc = self.preview.markdown.area.contains(x, y)
+                && self.hits.markdown_toc.at(x, y).is_some();
+            if over_toc {
+                if self.preview.markdown.hover_heading_fold.take().is_some()
+                    || self.preview.markdown.hover_heading_row.take().is_some()
+                {
+                    self.request_redraw();
+                }
+            } else {
+                self.update_heading_fold_hover(x, y);
+                self.update_block_hover(x, y);
+                self.update_seamless_link_hover(x, y);
+            }
             self.update_status_floating_hover(x, y);
         } else {
             self.suspend_ambient_hover();
@@ -627,6 +638,10 @@ impl App {
                 grab,
             }) => self.drag_markdown_table_scrollbar(x, grab),
             Drag::Editor(EditorDrag::Scrollbar {
+                bar: Scrollbar::MarkdownToc,
+                grab,
+            }) => self.drag_toc_scrollbar(y, grab),
+            Drag::Editor(EditorDrag::Scrollbar {
                 bar: bar @ (Scrollbar::Table | Scrollbar::TableHorizontal),
                 grab,
             }) => self.drag_table_scrollbar(bar == Scrollbar::TableHorizontal, (x, y), grab),
@@ -709,6 +724,36 @@ impl App {
             Drag::Editor(EditorDrag::Minimap { from, scroll }) => {
                 self.drag_minimap(y, from, scroll)
             }
+            Drag::Markdown(_) => self.update_markdown_drag(x, y),
+            Drag::Preview(PreviewDrag::BaseColumn {
+                col_idx,
+                start_x,
+                start_w,
+            }) => {
+                if (x - start_x).abs() >= drag_session::DRAG_THRESHOLD {
+                    self.drag_base_col_resize(col_idx, start_x, start_w, x);
+                }
+            }
+            Drag::Editor(EditorDrag::Field) => {
+                if let Some(field) = self.focused_field() {
+                    let pos = field.view.position_at_point(x, y);
+                    field.set_caret(pos, true);
+                }
+
+                self.request_redraw();
+            }
+            // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
+            Drag::None
+            | Drag::Settings(SettingsDrag::FontChain { .. })
+            | Drag::Settings(SettingsDrag::Card { .. })
+            | Drag::Settings(SettingsDrag::SidebarTransparency { .. })
+            | Drag::Settings(SettingsDrag::Slider { .. })
+            | Drag::Settings(SettingsDrag::StudioColorPicker { .. }) => {}
+        }
+    }
+
+    fn update_markdown_drag(&mut self, x: f32, y: f32) {
+        match self.pointer.drag {
             Drag::Markdown(MarkdownDrag::Text) => self.drag_markdown(x, y),
             Drag::Markdown(MarkdownDrag::Link {
                 start, click_count, ..
@@ -728,34 +773,11 @@ impl App {
                     self.drag_table_col_resize(x);
                 }
             }
-            Drag::Preview(PreviewDrag::BaseColumn {
-                col_idx,
-                start_x,
-                start_w,
-            }) => {
-                if (x - start_x).abs() >= drag_session::DRAG_THRESHOLD {
-                    self.drag_base_col_resize(col_idx, start_x, start_w, x);
-                }
-            }
             Drag::Markdown(MarkdownDrag::TableCells) => self.drag_table(x, y),
             Drag::Markdown(MarkdownDrag::TableHandle) => self.drag_table_handle(x, y),
             Drag::Markdown(MarkdownDrag::BlockHandle) => self.drag_block_handle(x, y),
             Drag::Markdown(MarkdownDrag::MarginMarquee) => self.drag_margin_marquee(x, y),
-            Drag::Editor(EditorDrag::Field) => {
-                if let Some(field) = self.focused_field() {
-                    let pos = field.view.position_at_point(x, y);
-                    field.set_caret(pos, true);
-                }
-
-                self.request_redraw();
-            }
-            // 设置卡片在上面设置浮层打开时的分支中拖动；浮层已关闭时不再处理。
-            Drag::None
-            | Drag::Settings(SettingsDrag::FontChain { .. })
-            | Drag::Settings(SettingsDrag::Card { .. })
-            | Drag::Settings(SettingsDrag::SidebarTransparency { .. })
-            | Drag::Settings(SettingsDrag::Slider { .. })
-            | Drag::Settings(SettingsDrag::StudioColorPicker { .. }) => {}
+            _ => {}
         }
     }
 

@@ -157,6 +157,7 @@ fn draw_panel(
         Scene::Task => document::tasks(app, frame, card, &moment),
         Scene::HeadingFold => document::heading_fold(app, frame, card, &moment),
         Scene::HeadingDrag => document::heading_drag(app, frame, card, &moment),
+        Scene::PageOutline => document::page_outline(app, frame, card, &moment),
         Scene::Markdown(page) => {
             let scale = page.fit_scale(card.h, app.fonts.ui);
             frame.within_scaled(card, scale, |frame, area| {

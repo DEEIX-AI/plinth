@@ -206,6 +206,10 @@ impl App {
             self.pace_wheel_frame();
             return;
         }
+        if target == ScrollTarget::Markdown && self.scroll_toc(origin, dy) {
+            self.pace_wheel_frame();
+            return;
+        }
         let line = matches!(delta, MouseScrollDelta::LineDelta(..));
         let previous_input = self.scroll.wheel.input_at;
         if !line {

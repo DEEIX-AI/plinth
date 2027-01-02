@@ -1262,6 +1262,8 @@ settings-heading-shortcuts-typora-desc = 在源码模式下也可用 Ctrl+1–6 
 settings-heading-shortcuts-typora-desc-macos = 在源码模式下也可用 ⌘1–⌘6 切换标题级别
 settings-markdown-collapsible-headings = 可折叠 Markdown 标题
 settings-markdown-collapsible-headings-desc = 按 H1–H6 嵌套折叠章节，并按文档记住状态
+settings-markdown-outline = 页内标题大纲
+settings-markdown-outline-desc = 在预览左侧显示标题指示条，鼠标悬停展开大纲，点击跳转并可钉住常驻
 settings-markdown-drag-heading-section = 拖动标题时移动完整章节
 settings-markdown-drag-heading-section-desc = 拖动 Markdown 标题手柄时一并移动所属正文与子章节；按住 Option / Alt 可临时切换
 

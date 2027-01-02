@@ -912,6 +912,11 @@
           "description": "Pre-fill new notes with an H1 heading (# ). 新建笔记默认带一级标题。",
           "type": "boolean"
         },
+        "outline": {
+          "default": true,
+          "description": "Show heading navigation beside the Markdown preview; hover to expand, click to jump. 在 Markdown 预览左侧显示标题目录导航，鼠标停留展开，点击跳转。",
+          "type": "boolean"
+        },
         "paragraphSpacing": {
           "description": "Paragraph vertical spacing in em (0.0–3.0). 段落间距（em，0.0–3.0）。",
           "maximum": 3,

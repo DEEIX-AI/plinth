@@ -241,6 +241,7 @@ impl Setting {
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
             Setting::MarkdownCollapsibleHeadings => t!("settings-markdown-collapsible-headings"),
             Setting::MarkdownDragHeadingSection => t!("settings-markdown-drag-heading-section"),
+            Setting::MarkdownOutline => t!("settings-markdown-outline"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
@@ -512,6 +513,7 @@ impl Setting {
             Setting::MarkdownDragHeadingSection => {
                 Some(t!("settings-markdown-drag-heading-section-desc"))
             }
+            Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::ThemeOption(plinth_theme::ThemeOption::Rhythm) => {
                 Some(t!("settings-theme-rhythm-desc"))
@@ -702,6 +704,7 @@ impl Setting {
             | Setting::HeadingShortcutsTypora
             | Setting::MarkdownCollapsibleHeadings
             | Setting::MarkdownDragHeadingSection
+            | Setting::MarkdownOutline
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk

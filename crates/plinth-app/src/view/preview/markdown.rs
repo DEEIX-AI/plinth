@@ -41,6 +41,7 @@ mod items;
 mod layout_pass;
 mod line_numbers;
 mod math_preview;
+mod outline;
 mod post_pass;
 mod remote_image;
 pub(in crate::view) mod seamless_popover;

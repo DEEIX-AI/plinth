@@ -218,6 +218,7 @@ fn round_trips_through_json() {
         markdown_text_direction: Some(TextDirection::Rtl),
         markdown_letter_spacing: Some(-0.02),
         markdown_line_numbers: Some(false),
+        markdown_outline: Some(false),
         markdown_code_line_numbers: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(FocusMode::Paragraph),

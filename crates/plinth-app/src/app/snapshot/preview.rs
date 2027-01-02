@@ -43,6 +43,7 @@ mod source_interactions;
 mod source_typography;
 mod stage4_sections;
 mod tables;
+mod toc;
 mod writing;
 mod writing_cases;
 mod writing_latency;

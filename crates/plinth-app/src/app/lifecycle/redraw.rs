@@ -537,10 +537,17 @@ impl App {
         } else {
             0.0
         };
+        let left_split_x = match self.preview.markdown.toc.painted_right() {
+            Some(toc_right) if toc_right > cur.area.x => {
+                ((toc_right * cur.scale).ceil() / cur.scale).clamp(cur.area.x, cur.area.right())
+            }
+            _ => cur.area.x,
+        };
+        let left_w = (left_split_x - cur.area.x).max(0.0);
         let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
         let split_x = (((cur.area.right() - right_pad) * cur.scale).floor() / cur.scale)
-            .clamp(cur.area.x, cur.area.right());
-        let scroll_w = (split_x - cur.area.x).max(0.0);
+            .clamp(left_split_x, cur.area.right());
+        let scroll_w = (split_x - left_split_x).max(0.0);
         let bar_w = (cur.area.right() - split_x).max(0.0);
         let split_y = if floating_h > 0.0 {
             (((cur.area.bottom() - floating_h) * cur.scale).floor() / cur.scale)
@@ -576,16 +583,23 @@ impl App {
         {
             return None;
         }
-        renderer.scroll_next_frame(Rect::new(cur.area.x, safe_top, scroll_w, scroll_h), 0.0, dy);
+        renderer.scroll_next_frame(
+            Rect::new(left_split_x, safe_top, scroll_w, scroll_h),
+            0.0,
+            dy,
+        );
+        if left_w > 0.0 {
+            renderer.damage_next_frame(Rect::new(cur.area.x, cur.area.y, left_w, cur.area.h));
+        }
         if bar_w > 0.0 {
             renderer.damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
         }
         if top_damage_h > 0.0 {
-            renderer.damage_next_frame(Rect::new(cur.area.x, cur.area.y, scroll_w, top_damage_h));
+            renderer.damage_next_frame(Rect::new(left_split_x, cur.area.y, scroll_w, top_damage_h));
         }
         if bottom_damage_h > 0.0 {
             renderer.damage_next_frame(Rect::new(
-                cur.area.x,
+                left_split_x,
                 safe_bottom,
                 scroll_w,
                 bottom_damage_h,
@@ -933,6 +947,8 @@ impl App {
             || !md.is_checked(doc)
             || md.pending.is_some()
             || md.animating()
+            || md.toc.floating_open()
+            || md.toc.has_pending_jump()
             || md.motion.is_some()
             || md.toggled_now.is_some()
             || md.property_layout_dirty
@@ -1000,6 +1016,8 @@ impl App {
             self.markdown_collapsible_headings_on().hash(&mut h);
             self.markdown_focus().hash(&mut h);
             (self.markdown_focus_mode() == plinth_config::FocusMode::Sentence).hash(&mut h);
+            self.markdown_outline_on().hash(&mut h);
+            self.state.markdown_toc_pinned.hash(&mut h);
             self.preview.base.embed_rev.hash(&mut h);
             h.finish()
         };
