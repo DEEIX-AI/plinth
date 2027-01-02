@@ -1,5 +1,5 @@
 # Adapted from Ignorance by ignorance-shiyao. See Ignorance.LICENSE.
-schema_version = 1
+schema_version = 2
 id = "plinth.ignorance"
 name = "Study"
 version = "1.0.0"
@@ -11,11 +11,8 @@ default_colorway_name_zh = "天蓝"
 
 [layout]
 surface_inset = 0
-surface_radius = 0
 surface_gap = 0
 sidebar_inset = 8
-sidebar_radius = 14
-tree_radius = 8
 tree_selection_inset = 8
 tree_selection_shadow = false
 tree_row_height = 34
@@ -81,7 +78,6 @@ weight = 600
 color = "$text"
 
 [elements.inline_code]
-radius = 4
 bg = "$ink.inline"
 color = "$accent"
 border = "$ink.edge"
@@ -91,7 +87,6 @@ scale = 0.9
 style = "flat"
 bg = "$ink.block"
 border = "$ink.edge"
-radius = 8
 scale = 0.9
 
 [elements.blockquote]
@@ -105,7 +100,6 @@ bg = "$ink.block"
 
 [elements.table]
 style = "striped"
-radius = 8
 scale = 0.95
 header_bg = "$ink.header"
 header_color = "$text"
@@ -654,3 +648,21 @@ name = "Compact"
 name_zh = "紧凑"
 line_height = 1.6
 paragraph_gap = 0.4
+
+[components.editor]
+radius = 0
+
+[components.sidebar]
+radius = 14
+
+[components.file_tree.selected]
+radius = 8
+
+[components.inline_code]
+radius = 4
+
+[components.code_block]
+radius = 8
+
+[components.table]
+radius = 8

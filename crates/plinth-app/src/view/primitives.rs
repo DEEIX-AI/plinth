@@ -93,46 +93,7 @@ pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
     Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
 }
 
-/// 居中说明文字的均衡折行（避免行尾出现 1–2 字孤字，优先在标点与空格处断开）。
-pub(in crate::view) fn wrap_balanced_text(
-    text: &str,
-    room: f32,
-    mut measure: impl FnMut(&str) -> f32,
-) -> Vec<&str> {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    if text.is_empty() {
-        return Vec::new();
-    }
-    if !room.is_finite() || room <= 0.0 {
-        return vec![text];
-    }
-    let total_w = measure(text);
-    if !total_w.is_finite() || total_w <= room {
-        return vec![text];
-    }
-    let mut wrap = |width| {
-        plinth_cpui::wrap_text(text, width, &mut measure)
-            .into_iter()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-    };
-    let lines = wrap(room);
-    // 只在末行过短时尝试均摊宽度。仍由同一个断行器选择字素边界，且不增加行数。
-    if lines.len() >= 2 && lines.last().is_some_and(|s| s.graphemes(true).count() <= 2) {
-        let target = (total_w / lines.len() as f32).ceil().min(room);
-        let balanced = wrap(target);
-        if balanced.len() == lines.len()
-            && balanced
-                .last()
-                .is_some_and(|s| s.graphemes(true).count() > 2)
-        {
-            return balanced;
-        }
-    }
-    lines
-}
+pub(in crate::view) use plinth_cpui::wrap_balanced_text;
 
 /// 绘制列表为空时（没有结果、没有更改、尚无提交）的说明文字。
 ///
@@ -149,53 +110,12 @@ pub(in crate::view) fn draw_empty_state(
     title: &str,
     detail: Option<&str>,
 ) -> f32 {
-    const TITLE_H: f32 = 22.0;
-    const TITLE_DETAIL_GAP: f32 = 8.0;
-    const DETAIL_ROW: f32 = 19.0;
-    let p = &app.palette;
-    let room = (area.w - 32.0).max(40.0);
-    let title_size = (app.fonts.ui + 1.0).round();
-    let title_faux = Faux {
-        bold: false,
-        italic: false,
-        weight: Some(500),
-    };
-    let detail_size = app.fonts.ui_small;
-    let detail_lines: Vec<&str> = detail.map_or_else(Vec::new, |d| {
-        wrap_balanced_text(d, room, |s| frame.measure(FontKind::Ui, detail_size, s))
-    });
-    let detail_h = if detail_lines.is_empty() {
-        0.0
-    } else {
-        TITLE_DETAIL_GAP + detail_lines.len() as f32 * DETAIL_ROW
-    };
-    let block = TITLE_H + detail_h;
-    let top = (span.y + span.h * 0.45 - block / 2.0).max(area.y + 16.0);
-
-    let tw = frame.measure_faux(FontKind::Ui, title_faux, title_size, title);
-    let tx = area.x + ((area.w - tw) / 2.0).max(16.0);
-    let title_row = Rect::new(area.x, top, area.w, TITLE_H);
-    let baseline = ui_baseline(app, title_row, title_size);
-    frame.text_faux(
-        FontKind::Ui,
-        title_faux,
-        title_size,
-        tx,
-        baseline,
-        title,
-        p.cpui_theme().title_color(),
+    crate::ui::widgets::EmptyState { title, detail }.paint(
+        frame,
+        app.ui_ctx(app.palette.cpui_theme()),
         area,
-    );
-
-    let mut y = top + TITLE_H + TITLE_DETAIL_GAP;
-    for line in detail_lines {
-        let row = Rect::new(area.x, y, area.w, DETAIL_ROW);
-        let w = frame.measure(FontKind::Ui, detail_size, line);
-        let x = area.x + ((area.w - w) / 2.0).max(16.0);
-        label(frame, app, detail_size, (x, row), line, p.text_muted, area);
-        y += DETAIL_ROW;
-    }
-    top + block
+        span,
+    )
 }
 
 /// 返回列表行（文件树、搜索结果）的底色；不需要底色时返回 `None`。
@@ -520,6 +440,16 @@ pub(in crate::view) fn draw_moving_card(
     } else {
         card
     };
+    if matches!(card, Card::Dialog | Card::Alert) {
+        let p = &app.palette;
+        if let Some((true, clock)) = app.card_fx_ref(card).motion {
+            let fade = dialog_curve(true, clock).0;
+            frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
+        } else {
+            let covered = frame.covered(rect, p.popup_radius);
+            frame.rect_except(app.layout.window, p.scrim, 0., covered);
+        }
+    }
     // 两份快照复用上一帧的缓冲区：面板打开期间每帧都要保存快照，若每帧新分配数 MB，
     // macOS 的分配器会保留已释放的大块内存，物理内存占用增加数十 MB。
     let fx = app.card_fx(card);
@@ -557,11 +487,14 @@ pub(in crate::view) fn draw_moving_card(
 /// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
 pub(in crate::view) fn draw_card_ghost(app: &App, frame: &mut Frame<'_>, card: Card) {
     let p = &app.palette;
-    let scale = frame.scale();
-    if let Some((clock, shot)) = app.card_fx_ref(card).closing()
-        && shot.pixels.covers(shot.rect, scale)
-    {
-        let curve = dialog_curve(false, clock);
+    let Some((clock, shot)) = app.card_fx_ref(card).closing() else {
+        return;
+    };
+    let curve = dialog_curve(false, clock);
+    if matches!(card, Card::Dialog | Card::Alert) {
+        frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * curve.0));
+    }
+    if shot.pixels.covers(shot.rect, frame.scale()) {
         blend_card(frame, p, (shot.rect, &shot.pixels), shot.card, curve);
     }
 }

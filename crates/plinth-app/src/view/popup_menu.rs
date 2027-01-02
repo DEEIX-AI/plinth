@@ -36,82 +36,55 @@ const PICKER_LEAD_X: f32 = 26.0;
 const CHECK_CENTER_X: f32 = 15.5;
 /// 选择器与常规菜单中左侧勾选标记尺寸（逻辑像素）。
 const CHECK_SIZE: f32 = 8.5;
-/// 选中底色上的文字颜色和次要文字颜色。
-pub(super) fn band_ink(p: &Palette) -> (Color, Color) {
-    let ink = p.popup_ui.controls.primary.normal.foreground;
-    (ink, ink)
-}
-
-#[derive(Clone, Copy)]
 struct MenuRowColors {
     bg: Option<Color>,
     ink: Color,
     secondary: Color,
-    check: Color,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MenuRowRole {
-    Normal,
-    Destructive,
 }
 
 #[derive(Clone, Copy)]
 struct MenuRowState {
     enabled: bool,
     hovered: bool,
-    role: MenuRowRole,
+    destructive: bool,
 }
 
-/// 遵循 macOS 菜单 HIG：悬停/聚焦行使用强调色（危险操作使用错误色）实心高亮并反白文字与勾选；
-/// 常态勾选与正文保持同色，避免蓝色勾选抢占焦点。
+impl MenuRowState {
+    fn normal(hovered: bool) -> Self {
+        Self {
+            enabled: true,
+            hovered,
+            destructive: false,
+        }
+    }
+}
+
+/// 菜单与选择器共享高亮。禁用项不能高亮，勾选标记始终跟随主文字。
 fn menu_row_colors(p: &Palette, state: MenuRowState) -> MenuRowColors {
-    if !state.enabled {
+    let MenuRowState {
+        enabled,
+        hovered,
+        destructive,
+    } = state;
+    if !enabled {
         return MenuRowColors {
             bg: None,
             ink: p.text_dim,
             secondary: p.text_dim,
-            check: p.text_dim,
         };
     }
-    let destructive = state.role == MenuRowRole::Destructive;
-    if state.hovered {
-        if destructive {
-            let fg = plinth_theme::ColorPair::on(
-                p.error,
-                Color::hex(0).alpha(0.0),
-                Color::hex(0xFFFFFF),
-            )
-            .foreground;
-            MenuRowColors {
-                bg: Some(p.error),
-                ink: fg,
-                secondary: fg.alpha(0.86),
-                check: fg,
-            }
-        } else {
-            let fg = p.popup_ui.controls.primary.normal.foreground;
-            MenuRowColors {
-                bg: Some(p.accent),
-                ink: fg,
-                secondary: fg.alpha(0.84),
-                check: fg,
-            }
-        }
-    } else if destructive {
-        MenuRowColors {
-            bg: None,
-            ink: p.error,
-            secondary: p.text_muted,
-            check: p.error,
-        }
-    } else {
-        MenuRowColors {
-            bg: None,
-            ink: p.text,
-            secondary: p.text_muted,
-            check: p.text,
-        }
+    if hovered {
+        let pair = p.popup_ui.menu_highlight(destructive);
+        return MenuRowColors {
+            bg: Some(pair.background),
+            ink: pair.foreground,
+            secondary: pair.foreground.alpha(if destructive { 0.86 } else { 0.84 }),
+        };
+    }
+    MenuRowColors {
+        bg: None,
+        ink: if destructive { p.error } else { p.text },
+        secondary: p.text_muted,
     }
 }
 
@@ -678,11 +651,7 @@ fn draw_picker_rows(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, ctx: &
                         MenuRowState {
                             enabled: *enabled,
                             hovered,
-                            role: if *destructive {
-                                MenuRowRole::Destructive
-                            } else {
-                                MenuRowRole::Normal
-                            },
+                            destructive: *destructive,
                         },
                     );
                     if let Some(bg) = colors.bg {
@@ -693,7 +662,7 @@ fn draw_picker_rows(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, ctx: &
                             frame,
                             (row_rect.x + CHECK_CENTER_X, center(row_rect).1),
                             CHECK_SIZE,
-                            colors.check,
+                            colors.ink,
                             list_clip,
                         );
                     }
@@ -760,14 +729,7 @@ fn draw_picker_rows(app: &App, frame: &mut Frame<'_>, level: &PopupLevel, ctx: &
                         (row_rect.h - 2.0).max(0.0),
                     );
                     let hovered = level.hover == Some(i);
-                    let colors = menu_row_colors(
-                        p,
-                        MenuRowState {
-                            enabled: true,
-                            hovered,
-                            role: MenuRowRole::Normal,
-                        },
-                    );
+                    let colors = menu_row_colors(p, MenuRowState::normal(hovered));
                     if let Some(bg) = colors.bg {
                         frame.rect_clipped(pill, bg, row_radius, list_clip);
                     }
@@ -840,14 +802,7 @@ fn draw_picker_footer(
         (rect.w - style.row_pad_x * 2.0).max(0.0),
         style.height - 6.0,
     );
-    let colors = menu_row_colors(
-        p,
-        MenuRowState {
-            enabled: true,
-            hovered: style.hovered,
-            role: MenuRowRole::Normal,
-        },
-    );
+    let colors = menu_row_colors(p, MenuRowState::normal(style.hovered));
     if let Some(bg) = colors.bg {
         frame.rect_clipped(footer_rect, bg, style.radius, rect);
     }
@@ -1129,218 +1084,191 @@ fn draw_level(
         app.motion.popup_pill.set(pill);
     }
 
-    let list =
-        ui::VisibleWindow::from_rects(&level.row_rects, clip)
-            .build(|i| {
-                let row = &level.rows[i];
-                let row_h = level.row_rects[i].h;
-                let right_pad = if workspace {
-                    WORKSPACE_PAD_X
-                } else {
-                    RIGHT_PAD
-                };
-                if let Some(node) = build_special_level_row(
-                    app,
-                    level,
-                    i,
-                    SpecialRowSpec {
-                        row,
-                        row_h,
-                        lead_w: check_col + icons,
-                        right_pad,
-                        size,
-                        small,
-                        search,
-                    },
-                ) {
-                    return node;
-                }
-                let (
-                    title,
-                    detail,
-                    subtitle,
-                    icon,
+    let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
+        .build(|i| {
+            let row = &level.rows[i];
+            let row_h = level.row_rects[i].h;
+            let right_pad = if workspace {
+                WORKSPACE_PAD_X
+            } else {
+                RIGHT_PAD
+            };
+            if let Some(node) = build_special_level_row(
+                app,
+                level,
+                i,
+                SpecialRowSpec {
+                    row,
+                    row_h,
+                    lead_w: check_col + icons,
+                    right_pad,
+                    size,
+                    small,
+                    search,
+                },
+            ) {
+                return node;
+            }
+            let LevelRowParts {
+                title,
+                detail,
+                subtitle,
+                icon,
+                checked,
+                enabled,
+                destructive,
+                key,
+                submenu,
+                tag,
+            } = resolve_level_item(app, row, workspace);
+
+            let remove_idx = if workspace && !checked {
+                tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
+                    Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
+                    _ => None,
+                })
+            } else {
+                None
+            };
+
+            let hovered = level.hover == Some(i);
+            let colors = menu_row_colors(
+                p,
+                MenuRowState {
+                    enabled,
+                    hovered,
+                    destructive,
+                },
+            );
+            let (ink, dim) = (colors.ink, colors.secondary);
+            let title_h = if workspace { WORKSPACE_ROW } else { ROW };
+            let tail_download =
+                lang_menu && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
+            let leading_icon = if tail_download { None } else { icon };
+            let lead_w = check_col + icons;
+            let workspace_check = workspace && checked;
+            let mut room = card.w - lead_w - right_pad;
+            if !key.is_empty() {
+                let w = frame.measure(FontKind::Ui, small, key);
+                room -= w + KEY_GAP / 2.0;
+            }
+            if submenu {
+                room -= KEY_GAP / 2.0;
+            }
+            let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
+            if remove_idx.is_some() {
+                room -= 24.0;
+            } else if tail_download || workspace_check {
+                room -= 22.0;
+            } else if workspace_pinned {
+                room -= 18.0;
+            }
+            let shown_title = truncate_end(frame, title, size, room.max(0.0)).into_owned();
+            let shown_subtitle =
+                subtitle.map(|sub| truncate_end(frame, sub, small, room.max(0.0)).into_owned());
+
+            let band_title_h = (title_h - 2.0).max(0.0);
+            let lead_slot = build_level_lead_slot(
+                app,
+                LevelLeadSpec {
+                    lead_w,
+                    band_title_h,
+                    title_h,
+                    check_col,
+                    size,
                     checked,
+                    left_check: checked && !workspace,
+                    hovered,
                     enabled,
                     destructive,
-                    key,
-                    submenu,
-                    tag,
-                ) = {
-                    let parts = resolve_level_item(app, row, workspace);
-                    (
-                        parts.title,
-                        parts.detail,
-                        parts.subtitle,
-                        parts.icon,
-                        parts.checked,
-                        parts.enabled,
-                        parts.destructive,
-                        parts.key,
-                        parts.submenu,
-                        parts.tag,
-                    )
-                };
+                    ink,
+                    leading_icon,
+                },
+            );
 
-                let remove_idx = if workspace && !checked {
-                    tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
-                        Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
-                        _ => None,
-                    })
-                } else {
-                    None
-                };
+            let text_col = build_level_text_col(
+                frame,
+                LevelTextColSpec {
+                    title,
+                    detail,
+                    shown_title,
+                    shown_subtitle,
+                    detail_col,
+                    room,
+                    size,
+                    small,
+                    ink,
+                    dim,
+                },
+            );
 
-                let hovered = level.hover == Some(i);
-                let colors = menu_row_colors(
-                    p,
-                    MenuRowState {
-                        enabled,
-                        hovered,
-                        role: if destructive {
-                            MenuRowRole::Destructive
-                        } else {
-                            MenuRowRole::Normal
-                        },
-                    },
+            let mut band = ui::hstack()
+                .w_full()
+                .h_full()
+                .pr((right_pad - ROW_INSET).max(0.0))
+                .rounded(p.popup_ui.row_radius)
+                .child(lead_slot)
+                .child(text_col);
+            if let Some(bg) = colors.bg {
+                band = band.bg(bg);
+            } else if workspace_check {
+                band = band.bg(p.text.alpha(0.045));
+            }
+            if !key.is_empty() {
+                band = band.child(
+                    ui::hstack()
+                        .h(band_title_h)
+                        .items_center()
+                        .flex_shrink(0.0)
+                        .child(ui::text(key).text_size(small).color(dim).flex_shrink(0.0)),
                 );
-                let (ink, dim, check_color) = (colors.ink, colors.secondary, colors.check);
-                let title_h = if workspace { WORKSPACE_ROW } else { ROW };
-                let tail_download = lang_menu
-                    && matches!(icon, Some(MenuIcon::Anchor(crate::icons::UiIcon::Download)));
-                let leading_icon = if tail_download { None } else { icon };
-                let lead_w = check_col + icons;
-                let right_pad = if workspace {
-                    WORKSPACE_PAD_X
-                } else {
-                    RIGHT_PAD
-                };
-                let workspace_check = workspace && checked;
-                let mut room = card.w - lead_w - right_pad;
-                if !key.is_empty() {
-                    let w = frame.measure(FontKind::Ui, small, key);
-                    room -= w + KEY_GAP / 2.0;
-                }
-                if submenu {
-                    room -= KEY_GAP / 2.0;
-                }
-                let workspace_pinned =
-                    matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
-                if remove_idx.is_some() {
-                    room -= 24.0;
-                } else if tail_download || workspace_check {
-                    room -= 22.0;
-                } else if workspace_pinned {
-                    room -= 18.0;
-                }
-                let shown_title = truncate_end(frame, title, size, room.max(0.0)).into_owned();
-                let shown_subtitle =
-                    subtitle.map(|sub| truncate_end(frame, sub, small, room.max(0.0)).into_owned());
-
-                let band_title_h = (title_h - 2.0).max(0.0);
-                let lead_slot = build_level_lead_slot(
-                    app,
-                    LevelLeadSpec {
-                        lead_w,
-                        band_title_h,
-                        title_h,
-                        check_col,
-                        size,
-                        checked,
-                        left_check: checked && !workspace,
-                        hovered,
-                        enabled,
-                        destructive,
-                        ink,
-                        check_color,
-                        leading_icon,
-                    },
-                );
-
-                let text_col = build_level_text_col(
-                    frame,
-                    LevelTextColSpec {
-                        title,
-                        detail,
-                        shown_title,
-                        shown_subtitle,
-                        detail_col,
-                        room,
-                        size,
-                        small,
-                        ink,
-                        dim,
-                    },
-                );
-
-                let mut band = ui::hstack()
-                    .w_full()
-                    .h_full()
-                    .pr((right_pad - ROW_INSET).max(0.0))
-                    .rounded(p.popup_ui.row_radius)
-                    .child(lead_slot)
-                    .child(text_col);
-                if let Some(bg) = colors.bg {
-                    band = band.bg(bg);
-                } else if workspace_check {
-                    band = band.bg(p.text.alpha(0.045));
-                }
-                if !key.is_empty() {
-                    band = band.child(
-                        ui::hstack()
-                            .h(band_title_h)
-                            .items_center()
-                            .flex_shrink(0.0)
-                            .child(ui::text(key).text_size(small).color(dim).flex_shrink(0.0)),
+            }
+            if submenu {
+                let chev_color = if hovered && enabled { ink } else { p.text_dim };
+                band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
+                    let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
+                    let cy = icon_center_y(app, row_ref, size);
+                    icons::chevron(
+                        frame,
+                        (slot.right() - 3.0, cy),
+                        6.0,
+                        Direction::Right,
+                        chev_color,
+                        clip,
                     );
-                }
-                if submenu {
-                    let chev_color = if hovered && enabled { ink } else { p.text_dim };
-                    band = band.child(ui::custom((8.0, band_title_h), move |frame, slot, clip| {
-                        let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                        let cy = icon_center_y(app, row_ref, size);
-                        icons::chevron(
-                            frame,
-                            (slot.right() - 3.0, cy),
-                            6.0,
-                            Direction::Right,
-                            chev_color,
-                            clip,
-                        );
-                    }));
-                }
-                band = append_level_trailing(
-                    app,
-                    ctx,
-                    band,
-                    LevelTrailingSpec {
-                        remove_idx,
-                        tail_download,
-                        workspace_check,
-                        workspace_pinned,
-                        hovered,
-                        band_title_h,
-                        title_h,
-                        size,
-                        ink,
-                        dim,
-                        check_color,
-                    },
-                );
+                }));
+            }
+            band = append_level_trailing(
+                app,
+                ctx,
+                band,
+                LevelTrailingSpec {
+                    remove_idx,
+                    tail_download,
+                    workspace_check,
+                    workspace_pinned,
+                    hovered,
+                    band_title_h,
+                    title_h,
+                    size,
+                    ink,
+                    dim,
+                },
+            );
 
-                let mut row_node = ui::box_()
-                    .w_full()
-                    .h(row_h)
-                    .flex_shrink(0.0)
-                    .px(ROW_INSET)
-                    .py(1.0)
-                    .child(band);
-                if remove_idx.is_some() {
-                    row_node = row_node.group("folder-row");
-                }
-                row_node
-            })
-            .flex_1();
+            let mut row_node = ui::box_()
+                .w_full()
+                .h(row_h)
+                .flex_shrink(0.0)
+                .px(ROW_INSET)
+                .py(1.0)
+                .child(band);
+            if remove_idx.is_some() {
+                row_node = row_node.group("folder-row");
+            }
+            row_node
+        })
+        .flex_1();
 
     draw_card(
         frame,
@@ -1690,7 +1618,6 @@ struct LevelLeadSpec {
     enabled: bool,
     destructive: bool,
     ink: Color,
-    check_color: Color,
     leading_icon: Option<MenuIcon>,
 }
 
@@ -1707,7 +1634,7 @@ fn build_level_lead_slot<'a>(app: &'a App, spec: LevelLeadSpec) -> Node<'a, Popu
                     frame,
                     (row_ref.x + CHECK_CENTER_X, cy),
                     CHECK_SIZE,
-                    spec.check_color,
+                    spec.ink,
                     clip,
                 );
             }
@@ -1767,7 +1694,6 @@ struct LevelTrailingSpec {
     size: f32,
     ink: Color,
     dim: Color,
-    check_color: Color,
 }
 
 struct LevelTextColSpec<'a> {
@@ -1917,13 +1843,7 @@ fn append_level_trailing<'a>(
             move |frame, slot, clip| {
                 let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, spec.title_h);
                 let cy = icon_center_y(app, row_ref, spec.size);
-                icons::check(
-                    frame,
-                    (slot.right() - 8.0, cy),
-                    CHECK_SIZE,
-                    spec.check_color,
-                    clip,
-                );
+                icons::check(frame, (slot.right() - 8.0, cy), CHECK_SIZE, spec.ink, clip);
             },
         ));
     } else if spec.workspace_pinned {

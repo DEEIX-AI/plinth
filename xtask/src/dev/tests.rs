@@ -53,7 +53,7 @@ fn changes_pull_in_the_crates_that_depend_on_them() {
             "crates/plinth-theme/testdata/plinth.ash/theme.toml",
             "plinth-app",
         ),
-        ("docs/schemas/theme-v1.schema.json", "plinth-theme"),
+        ("docs/schemas/theme-v2.schema.json", "plinth-theme"),
         ("docs/schemas/style-overlay-v1.schema.json", "plinth-theme"),
         ("docs/schemas/config-v1.schema.json", "plinth-config"),
         ("docs/zh-CN/markdown-interactions.md", "plinth-typeset"),

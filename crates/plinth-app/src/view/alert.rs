@@ -21,11 +21,6 @@ const MIN_W: f32 = 320.0;
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_card(Card::Alert, app.overlays.alert.is_some());
     let Some(alert) = app.overlays.alert.as_ref() else {
-        if let Some((clock, ..)) = app.motion.alert_card.closing() {
-            let fade = dialog_curve(false, clock).0;
-            let scrim = app.palette.scrim;
-            frame.rect(app.layout.window, scrim.alpha(scrim.a * fade));
-        }
         draw_card_ghost(app, frame, Card::Alert);
         return;
     };
@@ -74,12 +69,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         height,
     );
 
-    let p = &app.palette;
-    let fade = match app.motion.alert_card.motion {
-        Some((true, clock)) => dialog_curve(true, clock).0,
-        _ => 1.0,
-    };
-    frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
         let (mx, my) = app.mouse();
         let pressed_part = match (app.pointer.armed_press, app.overlays.alert.as_ref()) {
@@ -110,7 +99,7 @@ fn build_card(
     max_w: f32,
 ) -> Node<'static, AlertPart> {
     let p = &app.palette;
-    let theme = p.cpui_theme();
+    let theme = &p.popup_ui;
     let ctx = app.ui_ctx(theme);
     let size = app.fonts.ui;
 
@@ -225,9 +214,7 @@ fn build_card(
         .max_w(max_w)
         .p(PAD)
         .gap(22.0)
-        .bg(p.popup_bg)
-        .rounded(p.popup_radius)
-        .card_frame(p.card_frame())
+        .floating(&p.popup_ui, p.popup_radius)
         .occlude()
         .child(text_block)
         .child(footer)

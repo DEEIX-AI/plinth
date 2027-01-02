@@ -181,7 +181,7 @@ impl Palette {
                     .min(button),
                 shadow: layout.selection_toolbar_shadow.unwrap_or(true),
             },
-            sidebar: variant.workspace_colors(layout, &base),
+            sidebar: variant.workspace_colors(&base),
             settings_sidebar: variant.settings_sidebar_style(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),
@@ -312,15 +312,6 @@ impl Palette {
             &self.sidebar_tabs
         } else {
             &self.shell_tabs
-        }
-    }
-
-    /// 返回用于声明式浮动卡片的阴影与 1 像素细边配置。
-    pub(crate) fn card_frame(&self) -> plinth_cpui::CardFrame {
-        plinth_cpui::CardFrame {
-            shadow: self.shadow,
-            border_base: self.popup_bg,
-            border: self.popup_border,
         }
     }
 

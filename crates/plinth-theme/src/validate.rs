@@ -176,7 +176,7 @@ fn validate_variant(
         }
     }
     let ui = p.control_colors(editor);
-    let nav = variant.workspace_colors(layout, p);
+    let nav = variant.workspace_colors(p);
     let side = if variant.use_sidebar_bg {
         sidebar
     } else {

@@ -9,115 +9,73 @@ use crate::{
 };
 
 impl Manifest {
-    // 只在读取清单时区分格式。布局、排版与绘制使用相同的有效值。
-    pub(super) fn resolve_components(&mut self) -> Result<(ThemeLayout, Option<ResolvedStyles>)> {
-        let mut raw = std::mem::take(&mut self.layout);
-        match self.schema_version {
-            1 => {
-                if self.shape.is_some() {
-                    return Err(invalid("shape", "requires schema_version = 2"));
-                }
-                if self.border.is_some() {
-                    return Err(invalid("border", "requires schema_version = 2"));
-                }
-                if self.components.is_some() {
-                    return Err(invalid("components", "requires schema_version = 2"));
-                }
-                // 旧工作室保存过该开关。仅容忍当时导出的布尔值。
-                if raw.get("compact_search").is_some_and(toml::Value::is_bool) {
-                    raw.remove("compact_search");
-                }
-                Ok((layout(raw)?, None))
+    pub(super) fn resolve_components(&mut self) -> Result<(ThemeLayout, ResolvedStyles)> {
+        let layout = self.layout;
+        reject_flat_fields(&layout, &self.elements)?;
+        for group in &self.option_groups {
+            reject_flat_fields(&group.layout.unwrap_or_default(), &group.elements)
+                .map_err(|e| invalid(&format!("option_groups.{}", group.id), &e.0))?;
+            for choice in &group.choices {
+                reject_flat_fields(&choice.layout, &choice.elements).map_err(|e| {
+                    invalid(
+                        &format!("option_groups.{}.choices.{}", group.id, choice.id),
+                        &e.0,
+                    )
+                })?;
             }
-            2 => {
-                let layout = layout(raw)?;
-                reject_flat_fields(&layout, &self.elements)?;
-                for group in &self.option_groups {
-                    reject_flat_fields(&group.layout.unwrap_or_default(), &group.elements)
-                        .map_err(|e| invalid(&format!("option_groups.{}", group.id), &e.0))?;
-                    for choice in &group.choices {
-                        reject_flat_fields(&choice.layout, &choice.elements).map_err(|e| {
-                            invalid(
-                                &format!("option_groups.{}.choices.{}", group.id, choice.id),
-                                &e.0,
-                            )
-                        })?;
-                    }
-                }
-                let declarations = StyleLayer {
-                    shape: self.shape.take().unwrap_or_default(),
-                    border: self.border.take().unwrap_or_default(),
-                    typography: TextRoles {
-                        ui: self.typography.ui.take().unwrap_or_default(),
-                    },
-                    components: self.components.take().unwrap_or_default(),
-                };
-                Ok((layout, Some(Layers::new(&declarations).resolve()?)))
-            }
-            _ => Err(invalid("schema_version", "expected 1 or 2")),
         }
+        let declarations = StyleLayer {
+            shape: self.shape.take().unwrap_or_default(),
+            border: self.border.take().unwrap_or_default(),
+            typography: TextRoles {
+                ui: self.typography.ui.take().unwrap_or_default(),
+            },
+            components: self.components.take().unwrap_or_default(),
+        };
+        Ok((layout, Layers::new(&declarations).resolve()?))
     }
 }
 
-fn layout(raw: toml::Table) -> Result<ThemeLayout> {
-    toml::Value::Table(raw)
-        .try_into::<ThemeLayout>()
-        .map_err(|e| invalid("layout", &e.to_string()))
+// 旧路径的报错指出对应的组件字段。
+macro_rules! layout_paths {
+    ($($field:ident => $path:literal),* $(,)?) => {
+        #[cfg(test)]
+        pub(crate) const LAYOUT_PATHS: &[(&str, &str)] = &[
+            $((stringify!($field), $path)),*
+        ];
+
+        fn reject_flat_layout(layout: &ThemeLayout) -> Result<()> {
+            $(if layout.$field.is_some() {
+                return Err(invalid(concat!("layout.", stringify!($field)), concat!("use ", $path)));
+            })*
+            Ok(())
+        }
+    };
 }
 
-// V2 中已迁移属性只允许一种写法。其他布局和文档属性仍走共用的校验器。
+layout_paths! {
+    card_border_width => "components.editor.border_width",
+    sidebar_border_width => "components.sidebar.border_width",
+    surface_border_style => "border.style",
+    surface_radius => "components.editor.radius",
+    sidebar_radius => "components.sidebar.radius",
+    control_radius => "components.control.radius",
+    popup_radius => "components.popup.radius",
+    tab_radius => "components.tab.radius",
+    selection_radius => "components.selection.radius",
+    tree_radius => "components.file_tree.selected.radius",
+    scrollbar_radius => "components.scrollbar.radius",
+}
+
+pub(crate) const ELEMENT_RADII: &[&str] =
+    &["inline_code", "code_block", "table", "checkbox", "mark"];
+
 fn reject_flat_fields(
     layout: &ThemeLayout,
     elements: &BTreeMap<String, toml::Table>,
 ) -> Result<()> {
-    for (explicit, old, new) in [
-        (
-            layout.card_border_width.is_some(),
-            "layout.card_border_width",
-            "components.editor.border_width",
-        ),
-        (
-            layout.sidebar_border_width.is_some(),
-            "layout.sidebar_border_width",
-            "components.sidebar.border_width",
-        ),
-        (
-            layout.surface_border_style.is_some(),
-            "layout.surface_border_style",
-            "border.style",
-        ),
-    ] {
-        if explicit {
-            return Err(invalid(old, &format!("use {new}")));
-        }
-    }
-    for (path, value, component) in [
-        ("layout.surface_radius", layout.surface_radius, "editor"),
-        ("layout.sidebar_radius", layout.sidebar_radius, "sidebar"),
-        ("layout.control_radius", layout.control_radius, "control"),
-        ("layout.popup_radius", layout.popup_radius, "popup"),
-        ("layout.tab_radius", layout.tab_radius, "tab"),
-        (
-            "layout.selection_radius",
-            layout.selection_radius,
-            "selection",
-        ),
-        (
-            "layout.tree_radius",
-            layout.tree_radius,
-            "file_tree.selected",
-        ),
-        (
-            "layout.scrollbar_radius",
-            layout.scrollbar_radius,
-            "scrollbar",
-        ),
-    ] {
-        if value.is_some() {
-            return Err(invalid(path, &format!("use components.{component}.radius")));
-        }
-    }
-    for section in ["inline_code", "code_block", "table", "checkbox", "mark"] {
+    reject_flat_layout(layout)?;
+    for &section in ELEMENT_RADII {
         if elements
             .get(section)
             .is_some_and(|t| t.contains_key("radius"))

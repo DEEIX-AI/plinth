@@ -22,7 +22,7 @@ fn resource_switch_is_independent_and_reload_rechecks_the_entire_manifest() {
     fs::write(
         folder.join("theme.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.theme"
 name = "Paper Theme"
 version = "1.0.0"
@@ -442,7 +442,7 @@ fn edit_manifest_and_resource_open_plugin_files_in_editor() {
     fs::write(
         good.join("theme.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.styled"
 name = "Styled"
 version = "1.0.0"
@@ -758,15 +758,17 @@ fn ui_audit_fixes_verify_alerts_theme_overrides_focus_and_font_reload() {
     fs::write(
         sq_dir.join("theme.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "audit.square"
 name = "Audit Square"
 version = "1.0.0"
 color_scheme = "light"
 
+[components]
+popup.radius = 0
+control.radius = 0
+
 [layout]
-popup_radius = 0
-control_radius = 0
 density = "compact"
 
 [palette]

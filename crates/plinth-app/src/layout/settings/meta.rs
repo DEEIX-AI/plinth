@@ -136,10 +136,7 @@ impl Setting {
             Setting::ShowHiddenFiles => t!("workspace-tree-show-hidden"),
             Setting::FilesRespectGitignore => t!("settings-files-respect-gitignore"),
             Setting::FilesFilterMode => t!("settings-files-filter-mode"),
-            Setting::FilesShowNotes => t!("settings-files-show-notes"),
-            Setting::FilesShowAttachments => t!("settings-files-show-attachments"),
-            Setting::FilesShowConfig => t!("settings-files-show-config"),
-            Setting::FilesShowCode => t!("settings-files-show-code"),
+            Setting::FileType(kind) => kind.label(),
             Setting::FilesCustomFormats => t!("settings-files-custom-formats"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::TemplatesFolder => t!("settings-templates-folder"),
@@ -370,10 +367,7 @@ impl Setting {
             Setting::ShowHiddenFiles => Some(t!("settings-files-show-hidden-desc")),
             Setting::FilesRespectGitignore => Some(t!("settings-files-respect-gitignore-desc")),
             Setting::FilesFilterMode => Some(t!("settings-files-filter-mode-desc")),
-            Setting::FilesShowNotes => Some(t!("settings-files-show-notes-desc")),
-            Setting::FilesShowAttachments => Some(t!("settings-files-show-attachments-desc")),
-            Setting::FilesShowConfig => Some(t!("settings-files-show-config-desc")),
-            Setting::FilesShowCode => Some(t!("settings-files-show-code-desc")),
+            Setting::FileType(kind) => Some(kind.description()),
             Setting::FilesCustomFormats => Some(t!("settings-files-custom-formats-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::TemplatesFolder => Some(t!("settings-templates-folder-desc")),
@@ -661,10 +655,7 @@ impl Setting {
             | Setting::HideMarkdownExt
             | Setting::ShowHiddenFiles
             | Setting::FilesRespectGitignore
-            | Setting::FilesShowNotes
-            | Setting::FilesShowAttachments
-            | Setting::FilesShowConfig
-            | Setting::FilesShowCode
+            | Setting::FileType(_)
             | Setting::MarkdownHideSyntax
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair

@@ -6,6 +6,22 @@ use super::button::dialog_header;
 use super::traits::{Elevation, UiCtx, Widget};
 use crate::node::{Node, box_, divider, hstack, text, vstack};
 
+impl<A> Node<'_, A> {
+    /// 给已有布局应用浮层外观。是否拦截下层输入仍由容器决定。
+    pub fn floating(self, theme: &super::Theme, radius: f32) -> Self {
+        self.floating_on(theme, radius, Elevation::Elevated)
+    }
+
+    fn floating_on(self, theme: &super::Theme, radius: f32, elevation: Elevation) -> Self {
+        let bg = theme.elevation_bg(elevation);
+        let mut card = theme.card_frame();
+        if bg.a >= 0.999 {
+            card.border_base = bg;
+        }
+        self.bg(bg).rounded(radius).card_frame(card)
+    }
+}
+
 /// 声明式模态对话框外壳 Builder：内置 [`Node::occlude`] 遮挡拦截、浮动卡片阴影、
 /// 标准标题栏、正文插槽与可选底部操作栏。
 pub struct Dialog<'a, A> {
@@ -93,9 +109,7 @@ impl<'a, A> Widget<'a, A> for Dialog<'a, A> {
         vstack()
             .w(self.width)
             .when_some(self.max_width, Node::max_w)
-            .bg(theme.surface_elevated)
-            .rounded(self.radius.unwrap_or(theme.card_radius))
-            .card_frame(theme.card_frame())
+            .floating(theme, self.radius.unwrap_or(theme.card_radius))
             .occlude()
             .child(box_().w_full().h(44.0).child(header_content))
             .when_some(self.body, |n, body| {
@@ -200,18 +214,11 @@ impl<'a, A> Popover<'a, A> {
 impl<'a, A> Widget<'a, A> for Popover<'a, A> {
     fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
         let theme = ctx.theme;
-        let bg = theme.elevation_bg(self.elevation);
-        let mut card = theme.card_frame();
-        if bg.a >= 0.999 {
-            card.border_base = bg;
-        }
         let radius = self.radius.unwrap_or(theme.row_radius + self.pad);
         vstack()
             .p(self.pad)
             .gap(self.gap)
-            .bg(bg)
-            .rounded(radius)
-            .card_frame(card)
+            .floating_on(theme, radius, self.elevation)
             .occlude()
             .when_some(self.width, Node::w)
             .when_some(self.min_width, Node::min_w)

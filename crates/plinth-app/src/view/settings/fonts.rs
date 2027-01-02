@@ -415,18 +415,16 @@ fn draw_online_row(
         ui_text_small(frame, app, end + 6.0, top, &alias, p.text_muted, clip);
     }
     ui_text_small(frame, app, status_x, top, &status_text, p.text_muted, clip);
-    if let Some(percent) = progress {
-        let track = Rect::new(left, center(bottom).1 - 2.0, bottom.w, 4.0);
-        frame.rect_clipped(track, widgets::row_divider(p), 2.0, clip);
-        frame.rect_clipped(
-            Rect::new(left, track.y, track.w * f32::from(percent) / 100., track.h),
-            p.accent,
-            2.,
+    let feedback = progress
+        .map(|percent| crate::ui::widgets::Feedback::Progress(f32::from(percent) / 100.))
+        .or_else(|| failure.map(crate::ui::widgets::Feedback::Error));
+    if let Some(feedback) = feedback {
+        feedback.paint(
+            frame,
+            app.ui_ctx(p.cpui_theme()),
+            Rect::new(left, bottom.y, bottom.w, bottom.h),
             clip,
         );
-    } else if let Some(reason) = failure {
-        let message = truncate_end(frame, reason, app.fonts.ui_small, bottom.w);
-        ui_text_small(frame, app, left, bottom, &message, p.error, clip);
     } else {
         let uses = app
             .settings

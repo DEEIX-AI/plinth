@@ -874,7 +874,7 @@ fn toml_theme_in_plugin_loads_bundled_fonts_and_style_preset() {
     fs::write(
         themes_dir.join("academic.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.academic"
 name = "Paper Academic"
 version = "1.0.0"
@@ -933,7 +933,7 @@ accent = "#0969da"
     assert!(plugin::inspect(&root).is_err());
 
     let bad_contrast = r##"
-schema_version = 1
+schema_version = 2
 id = "paper.academic"
 name = "Paper Academic"
 version = "1.0.0"
@@ -950,7 +950,7 @@ accent = "#fafafa"
     assert!(plugin::inspect(&root).is_err());
 
     let pastel_syntax = r##"
-schema_version = 1
+schema_version = 2
 id = "paper.pastel"
 name = "Paper Pastel"
 version = "1.0.0"
@@ -1034,7 +1034,7 @@ fn toml_theme_in_plugin_loads_backdrop_image_and_rejects_traversal() {
     fs::write(
         themes_dir.join("paper.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.backdrop"
 name = "Paper Backdrop"
 version = "1.0.0"
@@ -1107,7 +1107,7 @@ fn theme_sources_track_only_toml_themes_without_index_skew() {
     fs::write(
         themes_dir.join("modern.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.modern"
 name = "Paper Modern"
 version = "1.0.0"

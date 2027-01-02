@@ -37,7 +37,16 @@ impl App {
     /// 只导出当前主题的配色和样式。两个外观槽位可能指向不同主题，不能拼接它们。
     pub(in crate::app) fn active_theme_draft(&self) -> plinth_theme::ThemeDraft {
         let theme = &self.theme.active;
-        let mut draft = plinth_theme::ThemeDraft::from_variants(theme, self.palette.dark);
+        // 保留本机工作室保存的 V2 声明。外部包仍按独立快照导出。
+        let mut draft = theme
+            .variant(self.palette.dark)
+            .filter(|v| v.declared_styles.is_some())
+            .and_then(|_| {
+                self.theme
+                    .registry
+                    .saved_draft(&theme.meta.id, self.palette.dark)
+            })
+            .unwrap_or_else(|| plinth_theme::ThemeDraft::from_variants(theme, self.palette.dark));
         for variant in theme.light.iter().chain(&theme.dark) {
             let palette = self.palette_for_preset(&theme.meta.id, variant.palette);
             // 本地调色后，填充色和选区等派生值也要与正在显示的界面一致。
@@ -87,7 +96,8 @@ impl App {
         if draft.wikilink.radius == Some(defaults.wikilink_radius) {
             draft.wikilink.radius = None;
         }
-        let payload = serde_json::json!({"d": u8::from(draft.dark), "t": draft.to_toml()});
+        let payload =
+            serde_json::json!({"d": u8::from(draft.dark), "t": draft.try_to_toml().ok()?});
         let bytes = payload.to_string();
         // 避免超过浏览器解码限制或系统启动命令的长度上限。
         if bytes.len() > 1024 * 1024 {
@@ -107,7 +117,16 @@ impl App {
 
     pub(in crate::app) fn export_active_theme(&mut self) {
         let draft = self.active_theme_draft();
-        let source = draft.to_toml();
+        let source = match draft.try_to_toml() {
+            Ok(source) => source,
+            Err(error) => {
+                self.notify(
+                    NoticeKind::Error,
+                    t!("settings-theme-export-failed", error = error.to_string()),
+                );
+                return;
+            }
+        };
         self.pick(Pick::Desktop(crate::app::DesktopPick::ExportTheme(
             source.into(),
         )));

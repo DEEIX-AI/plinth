@@ -44,6 +44,8 @@ fn theme_init_and_check_report_json_and_errors() {
         !cli(&init).status.success(),
         "must preserve the original manifest"
     );
+    let source = std::fs::read_to_string(directory.join("theme.toml")).unwrap();
+    assert!(source.starts_with("schema_version = 2"));
     let check = ["theme", "check", path, "--json"];
     let output = cli(&check);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -314,4 +316,62 @@ fn icon_help_does_not_create_output() {
         assert!(String::from_utf8(output.stdout).unwrap().contains(command));
         assert!(!root.path().join(flag).exists());
     }
+}
+
+#[test]
+fn migrate_theme_writes_a_valid_new_file_only() {
+    let root = temp_dir("migrate-theme");
+    let input = root.join("old.toml");
+    let output = root.join("new.toml");
+    let run = || {
+        isolated_xtask(&root)
+            .args(["theme", "migrate"])
+            .arg(&input)
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    let original = r##"schema_version = 1
+id = "reader.test"
+name = "Reading"
+version = "1.0.0"
+color_scheme = "light"
+[palette]
+frame = "#eeede8"
+card = "#faf9f6"
+text = "#252725"
+text_muted = "#595d57"
+accent = "#27624b"
+[layout]
+surface_radius = 0
+card_border_width = 1.5
+tree_radius = 4
+compact_search = true
+[elements.table]
+radius = 2.25
+"##;
+    std::fs::write(&input, original).unwrap();
+    let result = run();
+    assert!(result.status.success(), "{result:?}");
+    let saved = std::fs::read_to_string(&output).unwrap();
+    let theme = plinth_theme::parse_manifest(&saved)
+        .and_then(plinth_theme::resolve_theme)
+        .unwrap();
+    assert_eq!(theme.layout.surface_radius, Some(0));
+    assert_eq!(theme.layout.card_border_width, Some(1.5));
+    assert_eq!(theme.layout.tree_radius, Some(4));
+    assert_eq!(theme.variant(false).unwrap().style.table_radius, 2.25);
+    assert_eq!(std::fs::read_to_string(&input).unwrap(), original);
+    std::fs::write(&output, "keep").unwrap();
+    assert!(!run().status.success());
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "keep");
+    std::fs::remove_file(&output).unwrap();
+    std::fs::write(
+        &input,
+        format!("{original}\n[components.table]\nradius = 5"),
+    )
+    .unwrap();
+    assert!(!run().status.success());
+    assert!(!output.exists());
+    std::fs::remove_dir_all(root).unwrap();
 }

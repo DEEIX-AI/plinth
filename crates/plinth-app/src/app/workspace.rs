@@ -147,13 +147,13 @@ pub struct Sidebar {
     pub(crate) view: SidebarView,
     /// 写作侧栏文件区域当前显示文件树、平铺笔记列表还是文档大纲。
     pub(crate) file_mode: SidebarFileMode,
-    /// 切换写作侧栏 3-Tab（目录树 / 平铺 / 大纲）时滑动凸起滑块的动画状态。
+    /// 切换写作侧栏 3-Tab（目录树 / 平铺 / 大纲）时原位淡化选中项。
     pub(crate) file_mode_slide: Option<(SidebarFileMode, crate::app::animation::Clock)>,
     /// 左栏大纲的滚动偏移（逻辑像素）。
     pub(crate) left_outline_scroll: f32,
     /// 左栏大纲已折叠的标题行下标。
     pub(crate) left_outline_folded: std::collections::BTreeSet<usize>,
-    /// 切换侧栏视图时，视图切换器中选中的一段从上一个视图滑入：记录上一个视图和动画时钟。
+    /// 切换侧栏视图时，原位淡化选中项：记录上一个视图和动画时钟。
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
     /// 单文件窗口中按需浏览的目录。与 Editor.workspace 分离，不能注册、加载项目配置或接管保存。
     pub(crate) parent_tree: Option<plinth_editor::Workspace>,

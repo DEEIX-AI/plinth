@@ -1,6 +1,8 @@
 //! 打开的目录和文件的绘制：侧栏（项目和分支、工具栏、文件树）、全局搜索面板、标签栏、开始页。
 
 use super::*;
+use crate::ui::sidebar::{flat_tab, toolbar, toolbar_on};
+use crate::ui::widgets::{CountBadge, ListRow};
 
 pub(super) mod doc_chrome;
 pub(super) mod flat_list;
@@ -12,7 +14,23 @@ pub(super) mod start;
 pub(super) mod top_bar;
 
 pub(in crate::view) use super::controls::list::{RowFocus, retracting_color};
-pub(in crate::view) use super::controls::{over, segment_colors};
+pub(in crate::view) use super::controls::{over, tab_opacity};
+
+/// 使用布局已提供的矩形，不重新测量工具按钮或注册第二份命中。
+fn paint_tool(
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    clip: Rect,
+    state: ButtonState,
+    colors: plinth_theme::InteractionColors,
+    radius: f32,
+) -> Color {
+    let pair = colors.resolve(true, state.hovered, state.active);
+    if pair.background.a > 0. {
+        frame.rect_clipped(rect, pair.background, radius, clip);
+    }
+    pair.foreground
+}
 
 /// 鼠标选中只保留底色。键盘导航时在行内画焦点边框。
 fn sidebar_focus_ring(
@@ -52,24 +70,34 @@ pub(in crate::view) fn draw_location_label(
     parent: Option<&std::path::Path>,
     clip: Rect,
 ) {
-    let title = ellipsize(frame, name, app.fonts.ui, row.w);
-    let Some(parent) = parent.filter(|_| row.h >= 34.0) else {
-        ui_text(frame, app, row.x, row, &title, app.palette.text, clip);
-        return;
-    };
+    if let Some(parent) = parent.filter(|_| row.h >= 34.0) {
+        draw_two_line_label(
+            app,
+            frame,
+            row,
+            name,
+            &app.workspace_path_label(parent),
+            clip,
+        );
+    } else {
+        let p = &app.palette;
+        ListRow::new(app.ui_ctx(p.cpui_theme()), row, clip).label(frame, name, p.text, false);
+    }
+}
+
+fn draw_two_line_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    title: &str,
+    detail: &str,
+    clip: Rect,
+) {
     let (top, bottom) = location_lines(row);
-    let location = app.workspace_path_label(parent);
-    let location = ellipsize(frame, &location, app.fonts.ui_small, row.w);
-    ui_text(frame, app, row.x, top, &title, app.palette.text, clip);
-    ui_text_small(
-        frame,
-        app,
-        row.x,
-        bottom,
-        &location,
-        app.palette.text_muted,
-        clip,
-    );
+    let p = &app.palette;
+    let ctx = app.ui_ctx(p.cpui_theme());
+    ListRow::new(ctx, top, clip).label(frame, title, p.text, false);
+    ListRow::new(ctx, bottom, clip).detail(frame, detail, p.text_muted);
 }
 
 /// 起始页与无工作区侧栏共用的最近工作区行绘制（文件夹图标 + 名称 + 缩写上级路径 + 悬停移除按钮）。

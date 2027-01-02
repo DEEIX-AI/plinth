@@ -38,7 +38,9 @@ pub use catalog::DesktopSetting;
     unused_imports,
     reason = "re-exports shared types to layout submodules"
 )]
-pub use catalog::{FileSwitch, Label, QuickFont, Setting, SettingControl, THEME_CHOICES};
+pub use catalog::{
+    FileSwitch, FileTypeSwitch, Label, QuickFont, Setting, SettingControl, THEME_CHOICES,
+};
 pub(crate) use catalog::{
     OPEN_FOLDER_OPTIONS, drop_folder_label, language_label, open_folder_label,
 };

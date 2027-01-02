@@ -89,25 +89,22 @@ fn adaptive_mix_survives_studio_edits_source_roundtrip_and_installation() {
     assert_eq!(app.theme.active.meta.id, id);
     assert_eq!(saved.layout, preview.layout);
     assert_eq!(saved.variant(false).unwrap(), day);
-    // 旧随机主题仍可原地编辑，重新导出不再写搜索布局开关。
-    assert!(!source.contains("compact_search"));
-    for value in [true, false] {
-        let legacy = source.replace(
-            "[layout]\n",
-            &format!("[layout]\ncompact_search = {value}\n"),
-        );
-        assert_ne!(legacy, source);
-        std::fs::write(root.join(&id).join("theme.toml"), legacy).unwrap();
-        assert!(app.theme.registry.scan(&root).is_empty());
-        assert_eq!(
-            app.theme
-                .registry
-                .saved_draft(&id, false)
-                .unwrap()
-                .to_toml(),
-            source
-        );
-    }
+    assert_eq!(
+        app.theme
+            .registry
+            .saved_draft(&id, false)
+            .unwrap()
+            .to_toml(),
+        source
+    );
+    // 旧文件只报告错误，扫描时不改写用户的主题。
+    let path = root.join(&id).join("theme.toml");
+    let old = source.replacen("schema_version = 2", "schema_version = 1", 1);
+    assert_ne!(old, source);
+    std::fs::write(&path, &old).unwrap();
+    assert!(!app.theme.registry.scan(&root).is_empty());
+    assert!(app.theme.registry.saved_draft(&id, false).is_none());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), old);
     assert!(
         saved
             .variant(true)
@@ -594,4 +591,69 @@ fn explicit_source_sync_can_discard_a_broken_studio_draft() {
         ThemeStudioTab::Colors
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn studio_edits_installs_and_reopens_a_v2_theme_without_expanding_inheritance() {
+    use crate::app::settings::theme_studio::{ThemeStudioMetric, ThemeStudioTab};
+    let dir = search_folder("studio-components");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.open_theme_studio();
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    let source = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plinth-theme/testdata/test.shapes/theme.toml"
+    ));
+    let studio = app.settings.theme_studio_mut().unwrap();
+    studio.source_editor.set_text(source);
+    studio.source_dirty = true;
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    let preview = app.theme.preview.as_ref().unwrap();
+    assert_eq!(preview.layout.control_radius, Some(0));
+    assert_eq!(preview.layout.scrollbar_radius, Some(2));
+    let studio = app.settings.theme_studio_mut().unwrap();
+    studio.draft.code_block.radius = Some(32.);
+    studio.draft.table.radius = Some(128.);
+    app.theme_studio_step_metric(ThemeStudioMetric::CodeRadius, 1);
+    app.theme_studio_step_metric(ThemeStudioMetric::TableRadius, 1);
+    app.theme_studio_step_metric(ThemeStudioMetric::InlineCodeRadius, 1);
+    let draft = &app.settings.theme_studio().unwrap().draft;
+    let saved = draft.to_toml();
+    let root = dir.join("test-themes");
+    crate::theme::install::from_toml(&draft.id, &saved, &root).unwrap();
+    assert!(app.theme.registry.scan(&root).is_empty());
+    let reopened = app
+        .theme
+        .registry
+        .saved_draft("test.shapes", false)
+        .unwrap();
+    assert_eq!(reopened.inline_code.radius, Some(1.));
+    assert_eq!(reopened.code_block.radius, Some(33.));
+    assert_eq!(reopened.table.radius, Some(128.));
+    app.settings
+        .theme_studio_mut()
+        .unwrap()
+        .draft
+        .inline_code
+        .radius = Some(32.);
+    app.theme_studio_step_metric(ThemeStudioMetric::InlineCodeRadius, 1);
+    assert_eq!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .draft
+            .inline_code
+            .radius,
+        Some(33.)
+    );
+    assert_eq!(reopened.layout.scrollbar_radius, Some(2));
+    assert_eq!(reopened.to_toml(), saved);
+    app.clear_theme_preview();
+    app.activate_saved_draft("test.shapes", &reopened);
+    assert_eq!(app.active_theme_draft().to_toml(), saved);
+    assert!(!saved.contains("[components.control]"));
+    assert!(!saved.contains("[elements.inline_code]"));
+    let _ = std::fs::remove_dir_all(dir);
 }

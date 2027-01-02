@@ -192,8 +192,9 @@ fn menu_rows(
             popup_menu::ROW,
         );
         let ink = if highlight && i == 2 {
-            frame.rounded(row, p.popup_ui.controls.primary.normal.background, 5.0);
-            popup_menu::band_ink(p).0
+            let pair = p.popup_ui.menu_highlight(false);
+            frame.rounded(row, pair.background, p.popup_ui.row_radius);
+            pair.foreground
         } else {
             p.text
         };

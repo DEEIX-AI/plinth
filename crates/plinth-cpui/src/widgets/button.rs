@@ -136,7 +136,7 @@ impl ButtonVariant {
 
 impl<'a, A> Button<'a, A> {
     fn build_sized(self, theme: &Theme, height: f32, text_size: f32) -> Node<'a, A> {
-        let radius = self.radius.unwrap_or(theme.row_radius);
+        let radius = self.radius.unwrap_or_else(|| theme.control_radius());
         let colors = self.variant.colors(theme);
         let rest = colors.resolve(!self.disabled, false, false);
         let color = if !self.disabled
@@ -164,6 +164,7 @@ impl<'a, A> Button<'a, A> {
             .justify_center()
             .flex_shrink(0.0)
             .rounded(radius)
+            .overflow_hidden()
             .bg(rest.background)
             .when(danger, |n| {
                 let opacity = if self.disabled { 0.25 } else { 0.35 };
@@ -175,7 +176,12 @@ impl<'a, A> Button<'a, A> {
                     .when(danger, |m| {
                         m.hover(|s| s.border(1.0, theme.error.alpha(theme.error.a * 0.50)))
                     })
-                    .focus_visible(|s| s.border(1.5, theme.border_focused))
+                    .focus_visible(|s| {
+                        s.border(
+                            1.5,
+                            theme.focus_border(self.variant == ButtonVariant::Primary),
+                        )
+                    })
                     .hit(self.action)
             })
             .child(
@@ -206,11 +212,12 @@ impl<'a, A> Button<'a, A> {
     }
 }
 
-/// 声明式轻量图标按钮 Builder（目前内建关闭叉号图标，可扩展更多图标种类）。
+/// 独立于宿主图标表的按钮。绘制函数接收中心坐标、图标边长、当前状态颜色和裁剪区。
 ///
 /// 启用 `visible_on_group_hover(group)` 后，按钮默认隐藏，祖先
 /// `.group(group)` 悬停时自动显现。
-pub struct IconButton<A> {
+pub struct IconButton<A, F = fn(&mut Frame<'_>, (f32, f32), f32, Color, Rect)> {
+    paint: F,
     action: A,
     size: Size,
     button_size: Option<f32>,
@@ -224,11 +231,22 @@ pub struct IconButton<A> {
 impl<A> IconButton<A> {
     /// 创建一个关闭（×）图标按钮。
     pub fn close(action: A) -> Self {
+        Self::new(action, draw_close_mark).icon_size(7.0)
+    }
+}
+
+impl<A, F> IconButton<A, F> {
+    /// 显示宿主提供的图标，保持与关闭按钮相同的悬停、按下、禁用和焦点规则。
+    pub fn new(action: A, paint: F) -> Self
+    where
+        F: Fn(&mut Frame<'_>, (f32, f32), f32, Color, Rect),
+    {
         Self {
+            paint,
             action,
             size: Size::Medium,
             button_size: None,
-            icon_size: 7.0,
+            icon_size: 16.0,
             color: None,
             hover_color: None,
             disabled: false,
@@ -242,7 +260,7 @@ impl<A> IconButton<A> {
         self
     }
 
-    /// 设置内部关闭记号的绘制边长（逻辑像素）。
+    /// 设置图标的绘制边长（逻辑像素）。
     pub fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = size;
         self
@@ -267,21 +285,24 @@ impl<A> IconButton<A> {
     }
 }
 
-impl<A> Disableable for IconButton<A> {
+impl<A, F> Disableable for IconButton<A, F> {
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 }
 
-impl<A> Sizable for IconButton<A> {
+impl<A, F> Sizable for IconButton<A, F> {
     fn size(mut self, size: Size) -> Self {
         self.size = size;
         self
     }
 }
 
-impl<'a, A> Widget<'a, A> for IconButton<A> {
+impl<'a, A, F> Widget<'a, A> for IconButton<A, F>
+where
+    F: Fn(&mut Frame<'_>, (f32, f32), f32, Color, Rect) + 'a,
+{
     fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
         let theme = ctx.theme;
         let btn_size = self.button_size.unwrap_or(match self.size {
@@ -303,7 +324,7 @@ impl<'a, A> Widget<'a, A> for IconButton<A> {
             icon_color,
             move |frame, rect, clip, color| {
                 let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-                draw_close_mark(frame, center, icon_size, color, clip);
+                (self.paint)(frame, center, icon_size, color, clip);
             },
         )
         .rounded(theme.row_radius);

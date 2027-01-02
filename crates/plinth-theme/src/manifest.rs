@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod component_tests;
 mod components;
+#[cfg(test)]
+pub(crate) use components::LAYOUT_PATHS;
 
 use std::{collections::BTreeMap, fmt, ops::RangeInclusive};
 
@@ -88,7 +90,7 @@ pub struct Manifest {
     #[serde(default)]
     pub(crate) fonts: Vec<Font>,
     #[serde(default)]
-    layout: Table,
+    layout: crate::ThemeLayout,
     default_colorway_name: Option<String>,
     default_colorway_name_zh: Option<String>,
     #[serde(default)]
@@ -380,7 +382,12 @@ pub fn valid_id(id: &str) -> bool {
 ///
 /// TOML 有语法或类型错误时返回错误。
 pub fn parse_manifest(source: &str) -> Result<Manifest> {
-    toml::from_str(source).map_err(|err| ManifestError(err.to_string()))
+    let manifest: Manifest =
+        toml::from_str(source).map_err(|err| ManifestError(err.to_string()))?;
+    if manifest.schema_version != 2 {
+        return Err(invalid("schema_version", "expected 2"));
+    }
+    Ok(manifest)
 }
 
 /// 解析清单的颜色和排版；实际字体文件由目录加载器检查。
@@ -444,7 +451,7 @@ pub(crate) fn resolve_typography_style(
 }
 
 pub(crate) fn resolve_typography_fonts(t: Typography) -> Result<ThemeFonts> {
-    // V2 主清单已提取界面文字。V1 主题及其覆盖层不能静默丢弃这个字段。
+    // 主清单已提取界面文字。覆盖层和选项组不支持这个字段。
     if t.ui.is_some() {
         return Err(invalid("typography.ui", "requires a version 2 theme"));
     }
@@ -495,7 +502,7 @@ pub(crate) fn resolve_typography_fonts(t: Typography) -> Result<ThemeFonts> {
 
 pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
     let (mut layout, declarations) = m.resolve_components()?;
-    let declarations = declarations.map(std::sync::Arc::new);
+    let declarations = std::sync::Arc::new(declarations);
     if !valid_id(&m.id) {
         return Err(invalid("id", "expected a lowercase namespaced ID"));
     }
@@ -522,9 +529,7 @@ pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
     let preset = m.style_preset.map(crate::style_preset);
     let defaults = preset.map_or(TypesetStyle::BUILTIN, |p| p.style);
     let mut style = resolve_typography_style(&m.typography, defaults)?;
-    if let Some(styles) = &declarations {
-        styles.apply(&mut layout, &mut style);
-    }
+    declarations.apply(&mut layout, &mut style);
     let fonts = resolve_typography_fonts(m.typography)?;
     if m.fonts.len() > MAX_FONT_ASSETS {
         return Err(invalid(
@@ -603,7 +608,7 @@ pub(crate) fn resolve(mut m: Manifest) -> Result<(Theme, Vec<Font>)> {
                     preset,
                     style,
                     &m.elements,
-                    declarations.clone(),
+                    Some(declarations.clone()),
                 )
                 .map_err(|e| invalid(field, &e.0))
             })

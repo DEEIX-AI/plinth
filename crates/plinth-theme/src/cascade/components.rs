@@ -101,9 +101,12 @@ pub struct StyleLayer {
     pub components: Components,
 }
 
+/// 行内代码、代码块与表格圆角的上限，供清单和工作室共用。
+pub const MAX_CONTENT_RADIUS: f32 = 128.0;
+
 // 普通组件的名称、数值类型和上限只列一次。文件树还有选中状态，单独声明。
 macro_rules! component_radii {
-    ($($name:ident: $slot:ty => $ty:ident <= $max:literal,)*) => {
+    ($($name:ident: $slot:ty => $ty:ident <= $max:expr,)*) => {
         /// 按组件组织的局部声明。
         #[derive(Clone, Debug, Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
@@ -162,9 +165,9 @@ component_radii! {
     tab: Radius<u8> => u8 <= 16,
     selection: Radius<u8> => u8 <= 10,
     scrollbar: Radius<u8> => u8 <= 12,
-    inline_code: Radius<f32> => f32 <= 128.0,
-    code_block: Radius<f32> => f32 <= 128.0,
-    table: Radius<f32> => f32 <= 128.0,
+    inline_code: Radius<f32> => f32 <= MAX_CONTENT_RADIUS,
+    code_block: Radius<f32> => f32 <= MAX_CONTENT_RADIUS,
+    table: Radius<f32> => f32 <= MAX_CONTENT_RADIUS,
     checkbox: Radius<f32> => f32 <= 12.0,
     mark: Radius<f32> => f32 <= 12.0,
 }

@@ -26,6 +26,14 @@ pub(crate) enum CatalogView {
 }
 
 impl CatalogView {
+    pub(crate) fn tab_index(self) -> usize {
+        match self {
+            Self::Installed | Self::Updates => 1,
+            Self::Preferences => 2,
+            _ => 0,
+        }
+    }
+
     pub(crate) const GROUPS: [Self; 5] = [
         Self::All,
         Self::Themes,
@@ -422,6 +430,11 @@ impl App {
             return;
         };
         self.settings.extension_detail_scroll = 0.;
+        self.fade_segment(
+            crate::app::animation::SegmentGroup::Details,
+            usize::from(self.plugin_runs.browser.showing_readme),
+            1,
+        );
         let browser = &mut self.plugin_runs.browser;
         browser.showing_readme = true;
         if matches!(
@@ -552,6 +565,11 @@ impl App {
 
     pub(super) fn browse_extensions(&mut self, view: CatalogView) {
         if self.plugin_runs.browser.view != view {
+            self.fade_segment(
+                crate::app::animation::SegmentGroup::Catalog,
+                self.plugin_runs.browser.view.tab_index(),
+                view.tab_index(),
+            );
             self.settings.extension_detail_scroll = 0.;
             self.settings.scroll = 0.0;
         }

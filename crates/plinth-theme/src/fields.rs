@@ -1,6 +1,6 @@
-//! V1 颜色字段目录。解析器写入显式值，工作室和网页读取同一套派生色。
+//! 颜色字段目录。解析器写入显式值，工作室和网页读取同一套派生色。
 
-use crate::{Palette, Rgba, SyntaxOverrides, ThemeLayout, ThemeVariant};
+use crate::{Palette, Rgba, SyntaxOverrides, ThemeVariant};
 
 /// 工作室界面配色分组。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub enum ChromeGroup {
 macro_rules! chrome_fields {
     (@read $p:ident, text_on_accent) => { $p.control_colors($p.editor_surface()).primary.normal.foreground };
     (@read $p:ident, $key:ident) => { $p.$key };
-    (|$v:ident, $p:ident, $layout:ident|
+    (|$v:ident, $p:ident|
         palette { $($key:ident: $group:ident,)* }
         variant { $($extra:ident: $eg:ident => $fallback:expr,)* }
         interaction { $($state:ident: $sg:ident => $derived:expr,)* }
@@ -49,7 +49,7 @@ macro_rules! chrome_fields {
             }
 
             /// 读取当前布局下的界面色，包括文件树选中色和交互状态的回退。
-            pub fn chrome_color(&self, key: &str, $layout: &ThemeLayout) -> Option<Rgba> {
+            pub fn chrome_color(&self, key: &str) -> Option<Rgba> {
                 let $v = self;
                 let $p = &self.palette;
                 Some(match key {
@@ -68,7 +68,7 @@ macro_rules! chrome_fields {
     };
 }
 
-chrome_fields! { |v, p, layout|
+chrome_fields! { |v, p|
     palette {
         top_bar_bg: Frame, sidebar_bg: Frame, editor_bg: Frame, status_bar_bg: Frame,
         tab_fill: Frame, tab_divider: Frame,
@@ -91,15 +91,15 @@ chrome_fields! { |v, p, layout|
         selection_toolbar_icon: Editor => v.selection_toolbar_icon.unwrap_or(p.text_muted),
         selection_toolbar_icon_hover: Editor => v.selection_toolbar_icon_hover.unwrap_or_else(|| v.selection_toolbar_icon.unwrap_or(p.text_muted)),
         selection_toolbar_icon_active: Editor => v.selection_toolbar_icon_active.unwrap_or(p.accent),
-        tree_selected_bg: Editor => v.workspace_colors(layout, p).row.selected.background,
-        tree_selected_text: Editor => v.workspace_colors(layout, p).row.selected.foreground,
+        tree_selected_bg: Editor => v.workspace_colors(p).row.selected.background,
+        tree_selected_text: Editor => v.workspace_colors(p).row.selected.foreground,
     }
     interaction {
         primary_hover: Controls => p.control_colors(p.editor_surface()).primary.hover.background,
         primary_pressed: Controls => p.control_colors(p.editor_surface()).primary.pressed.background,
         hover_text: Controls => p.control_colors(p.editor_surface()).ghost.hover.foreground,
         tab_hover: Frame => p.tab_colors(p.top_bar_bg).hover.background,
-        sidebar_hover: Editor => v.workspace_colors(layout, p).row.hover.background,
+        sidebar_hover: Editor => v.workspace_colors(p).row.hover.background,
     }
 }
 
@@ -110,7 +110,7 @@ macro_rules! syntax_fields {
     (@slot $p:ident, base, $name:ident) => { Some(&mut $p.$name) };
     (@slot $p:ident, inherit, $name:ident) => { None };
     ($($kind:ident: $key:literal => $mode:ident($fallback:ident),)*) => {
-        /// 词法类与 V1 样式数组共享顺序。
+        /// 词法类与 样式数组共享顺序。
         #[derive(Clone, Copy)]
         pub enum SyntaxField {
             $(#[doc = $key] $kind,)*

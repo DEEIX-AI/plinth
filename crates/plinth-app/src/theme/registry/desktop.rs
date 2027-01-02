@@ -41,25 +41,11 @@ impl ThemeRegistry {
         id: &str,
         dark: bool,
     ) -> Option<plinth_theme::ThemeDraft> {
-        if !self
-            .custom
-            .iter()
-            .any(|(key, theme)| key == id && theme.is_some())
-        {
-            return None;
-        }
-        let file = self.user_dir.as_ref()?.join(id).join("theme.toml");
+        let file = self.user_theme_toml_path(id)?;
         let source = std::fs::read_to_string(file).ok()?;
         let draft = plinth_theme::ThemeDraft::from_toml(&source, dark).ok()?;
-        // 旧工作室导出的布局开关已停用。比较时只略过原序列化器生成的这一行。
-        let canonical = draft.to_toml();
-        let lines = source.split_inclusive('\n').filter(|line| {
-            !matches!(
-                *line,
-                "compact_search = true\n" | "compact_search = false\n"
-            )
-        });
-        (draft.id == id && canonical.split_inclusive('\n').eq(lines)).then_some(draft)
+        // 只有工作室可以原样重新导出的主题才允许原地编辑。
+        (draft.id == id && draft.try_to_toml().ok()? == source).then_some(draft)
     }
 
     pub(crate) fn remove_user_theme(

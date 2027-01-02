@@ -49,8 +49,7 @@ pub(super) fn manage_click(app: &mut App, action: crate::layout::PluginAction) {
     paint(app);
     let view = app.extensions_layout(app.settings_layout().body);
     let r = view
-        .parts
-        .iter()
+        .controls()
         .find(|(_, p)| *p == crate::layout::SettingsPart::Plugin(action))
         .expect("available plugin action")
         .0;
@@ -81,6 +80,18 @@ fn catalog_templates_filter_cards_details_and_disabled_local_packages() {
         &serde_json::to_vec(&raw).unwrap(),
     ));
     manage_click(&mut app, Browse(All));
+    paint(&mut app);
+    for action in [Categories, crate::layout::PluginAction::Refresh] {
+        let part = crate::layout::SettingsPart::Plugin(action);
+        assert_eq!(
+            app.hits
+                .extensions_parts
+                .entries()
+                .filter(|(_, p)| **p == part)
+                .count(),
+            1
+        );
+    }
     manage_click(&mut app, Categories);
     assert!(app.popup().is_some());
     app.run_menu_command(crate::app::MenuCommand::Desktop(
@@ -135,9 +146,8 @@ fn incompatible_platform_explains_why_download_is_unavailable() {
         assert_eq!(layout.items.len(), 1);
         assert!(
             !layout
-                .parts
-                .iter()
-                .any(|(_, part)| *part == crate::layout::SettingsPart::Plugin(Download(0)))
+                .controls()
+                .any(|(_, part)| part == crate::layout::SettingsPart::Plugin(Download(0)))
         );
     }
     app.manage_plugin(Download(0));
@@ -186,7 +196,7 @@ fn catalog_filters_locally_and_restores_installed_view_on_error() {
     assert_eq!(count(&app), 1);
     for (rect, _) in app
         .extensions_layout(plinth_render::Rect::new(0., 0., 320., 1200.))
-        .parts
+        .controls()
     {
         assert!(rect.x >= 0. && rect.right() <= 320.);
     }

@@ -18,6 +18,8 @@ pub(crate) struct ShadowSpec {
 /// 页面壳层与浮层的统一阴影层级（按海拔从低到高排列）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShadowLevel {
+    /// 文件树吸顶目录与下方滚动内容的轻微分界。
+    StickyTree,
     /// 吸顶标题、滚动分界线等单侧边缘投影（`blur: 6, offset_y: 0`）。
     Edge,
     /// 悬浮微胶囊、正文浮条、侧栏选中项等轻度抬升（`blur: 4, offset_y: 1`）。
@@ -58,6 +60,11 @@ impl Palette {
     pub(crate) fn shadow_spec(&self, level: ShadowLevel) -> ShadowSpec {
         let black = Color::hex(0x000000);
         match level {
+            ShadowLevel::StickyTree => ShadowSpec {
+                blur: 3.0,
+                offset_y: 0.0,
+                color: self.shadow.alpha(self.shadow.a * 0.32),
+            },
             ShadowLevel::Edge => ShadowSpec {
                 blur: 6.0,
                 offset_y: 0.0,
@@ -114,23 +121,6 @@ impl Palette {
                 blur: 18.0,
                 offset_y: 4.0,
                 color: black.alpha(if self.dark { 0.38 } else { 0.085 }),
-            },
-        ]
-    }
-
-    /// 滑块圆钮双层实体阴影（环境影 + 贴边接触影）。
-    pub(crate) fn knob_shadows(&self) -> [ShadowSpec; 2] {
-        let black = Color::hex(0x000000);
-        [
-            ShadowSpec {
-                blur: 4.5,
-                offset_y: 1.5,
-                color: black.alpha(if self.dark { 0.44 } else { 0.14 }),
-            },
-            ShadowSpec {
-                blur: 1.5,
-                offset_y: 0.5,
-                color: black.alpha(if self.dark { 0.30 } else { 0.10 }),
             },
         ]
     }

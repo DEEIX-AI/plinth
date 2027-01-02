@@ -32,8 +32,71 @@ fn toml_string(value: &str) -> String {
 }
 
 impl ThemeDraft {
-    /// 导出严格符合 theme-v1 规范的 `theme.toml` 文本。
+    /// 工作室源码视图。无法编码时只显示注释，保存、导出和预览使用 `try_to_toml`。
     pub fn to_toml(&self) -> String {
+        self.try_to_toml()
+            .unwrap_or_else(|err| format!("# {}", err.to_string().replace('\n', "\n# ")))
+    }
+
+    /// 新建主题直接导出组件声明，导入主题仅写回用户改过的字段。
+    ///
+    /// # Errors
+    ///
+    /// 表单无法转换为原格式时返回错误，禁止退回扁平布局覆盖源文件。
+    pub fn try_to_toml(&self) -> Result<String, ManifestError> {
+        match &self.components {
+            None => Ok(self.write_fields(false)),
+            Some(source) => source.export(self),
+        }
+    }
+
+    fn write_components(&self, out: &mut String, include_defaults: bool) {
+        if let Some(style) = self.layout.surface_border_style {
+            let name = match style {
+                crate::BorderStyle::Solid => "solid",
+                crate::BorderStyle::Double => "double",
+                crate::BorderStyle::Dashed => "dashed",
+                crate::BorderStyle::BevelRaised => "bevel_raised",
+                crate::BorderStyle::BevelSunken => "bevel_sunken",
+            };
+            let _ = writeln!(out, "[border]\nstyle = \"{name}\"");
+        }
+        let mut fields = String::new();
+        macro_rules! field {
+            ($path:literal, $value:expr) => {
+                if let Some(value) = $value {
+                    let _ = writeln!(fields, "{} = {value}", $path);
+                }
+            };
+        }
+        field!("editor.border_width", self.layout.card_border_width);
+        field!("sidebar.border_width", self.layout.sidebar_border_width);
+        field!("editor.radius", self.layout.surface_radius);
+        field!("sidebar.radius", self.layout.sidebar_radius);
+        field!("control.radius", self.layout.control_radius);
+        field!("popup.radius", self.layout.popup_radius);
+        field!("tab.radius", self.layout.tab_radius);
+        field!("selection.radius", self.layout.selection_radius);
+        field!("file_tree.selected.radius", self.layout.tree_radius);
+        field!("scrollbar.radius", self.layout.scrollbar_radius);
+        field!("inline_code.radius", self.inline_code.radius);
+        field!("code_block.radius", self.code_block.radius);
+        field!("table.radius", self.table.radius);
+        let style = &self.extra_style;
+        let defaults = crate::TypesetStyle::BUILTIN;
+        if include_defaults || style.checkbox.radius != defaults.checkbox.radius {
+            let _ = writeln!(fields, "checkbox.radius = {}", style.checkbox.radius);
+        }
+        if include_defaults || style.mark_radius != defaults.mark_radius {
+            let _ = writeln!(fields, "mark.radius = {}", style.mark_radius);
+        }
+        if !fields.is_empty() {
+            let _ = writeln!(out, "\n[components]");
+            out.push_str(&fields);
+        }
+    }
+
+    pub(super) fn write_fields(&self, include_defaults: bool) -> String {
         let scheme = if self.is_adaptive() {
             "auto"
         } else if self.dark {
@@ -42,7 +105,7 @@ impl ThemeDraft {
             "light"
         };
         let mut out = String::new();
-        let _ = writeln!(out, "schema_version = 1");
+        let _ = writeln!(out, "schema_version = 2");
         let _ = writeln!(out, "id = {}", toml_string(&self.id));
         let _ = writeln!(out, "name = {}", toml_string(&self.name));
         let _ = writeln!(out, "version = {}", toml_string(&self.version));
@@ -67,6 +130,7 @@ impl ThemeDraft {
         } else {
             self.write_variant(&mut out, "");
         }
+        self.write_components(&mut out, include_defaults);
         if self.layout != crate::ThemeLayout::default() {
             let _ = writeln!(out, "\n[layout]");
             macro_rules! fields {
@@ -78,21 +142,14 @@ impl ThemeDraft {
             }
             fields!(
                 surface_inset,
-                surface_radius,
                 surface_gap,
                 sidebar_inset,
-                sidebar_radius,
-                tree_radius,
                 tree_selection_inset,
                 tree_selection_shadow,
                 tree_icons,
                 tree_row_height,
                 tabs_inside,
                 page_padding,
-                control_radius,
-                tab_radius,
-                popup_radius,
-                selection_radius,
                 selection_toolbar_radius,
                 selection_toolbar_padding,
                 selection_toolbar_gap,
@@ -100,10 +157,7 @@ impl ThemeDraft {
                 selection_toolbar_icon_size,
                 selection_toolbar_shadow,
                 status_height,
-                card_border_width,
-                sidebar_border_width,
                 pane_divider_width,
-                scrollbar_radius,
                 scrollbar_width,
                 surface_pattern_opacity,
                 surface_pattern_scale
@@ -118,16 +172,6 @@ impl ThemeDraft {
                     crate::WindowFrame::Classic => "classic",
                 };
                 let _ = writeln!(out, "window_frame = \"{name}\"");
-            }
-            if let Some(style) = self.layout.surface_border_style {
-                let name = match style {
-                    crate::BorderStyle::Solid => "solid",
-                    crate::BorderStyle::Double => "double",
-                    crate::BorderStyle::Dashed => "dashed",
-                    crate::BorderStyle::BevelRaised => "bevel_raised",
-                    crate::BorderStyle::BevelSunken => "bevel_sunken",
-                };
-                let _ = writeln!(out, "surface_border_style = \"{name}\"");
             }
             if let Some(density) = self.layout.density {
                 let name = match density {
@@ -685,9 +729,6 @@ impl ThemeDraft {
                 if let Some(v) = self.inline_code.scale {
                     let _ = writeln!(out, "scale = {v:.2}");
                 }
-                if let Some(v) = self.inline_code.radius {
-                    let _ = writeln!(out, "radius = {v:.1}");
-                }
                 if es.inline_code_border_width != def.inline_code_border_width {
                     let _ = writeln!(out, "border_width = {:.2}", es.inline_code_border_width);
                 }
@@ -722,9 +763,6 @@ impl ThemeDraft {
                 }
                 if let Some(v) = self.code_block.line_height {
                     let _ = writeln!(out, "line_height = {v:.2}");
-                }
-                if let Some(v) = self.code_block.radius {
-                    let _ = writeln!(out, "radius = {v:.1}");
                 }
                 if es.code_border_width != def.code_border_width {
                     let _ = writeln!(out, "border_width = {:.2}", es.code_border_width);
@@ -776,9 +814,6 @@ impl ThemeDraft {
                 }
                 if let Some(v) = self.table.padding_y {
                     let _ = writeln!(out, "padding_y = {v:.2}");
-                }
-                if let Some(v) = self.table.radius {
-                    let _ = writeln!(out, "radius = {v:.1}");
                 }
                 if es.table_font != def.table_font {
                     let _ = writeln!(out, "font = {:?}", table_font_str(es.table_font));
@@ -899,9 +934,6 @@ impl ThemeDraft {
                 if es.checkbox.size != def.checkbox.size {
                     let _ = writeln!(out, "size = {:.2}", es.checkbox.size);
                 }
-                if es.checkbox.radius != def.checkbox.radius {
-                    let _ = writeln!(out, "radius = {:.1}", es.checkbox.radius);
-                }
                 if let Some(v) = es.checkbox.done_strike {
                     let _ = writeln!(out, "done_strike = {v}");
                 }
@@ -971,9 +1003,6 @@ impl ThemeDraft {
             "mark",
             &[("bg", &self.mark.bg), ("color", &self.mark.color)],
             &|out| {
-                if es.mark_radius != def.mark_radius {
-                    let _ = writeln!(out, "radius = {:.1}", es.mark_radius);
-                }
                 if let Some(v) = es.mark_padding_x {
                     let _ = writeln!(out, "padding_x = {v:.2}");
                 }
@@ -1122,8 +1151,16 @@ impl ThemeDraft {
     ///
     /// 当当前草稿生成的 `theme.toml` 未通过结构校验或主题解析时返回 [`ManifestError`]。
     pub fn resolve(&self) -> Result<(Theme, Diagnostics), ManifestError> {
-        let source = self.to_toml();
-        let manifest = parse_manifest(&source)?;
+        Self::resolve_source(&self.try_to_toml()?)
+    }
+
+    /// 从工作室已生成的文本构建预览，避免再次导出。
+    ///
+    /// # Errors
+    ///
+    /// 清单未通过结构校验或主题解析时返回错误。
+    pub fn resolve_source(source: &str) -> Result<(Theme, Diagnostics), ManifestError> {
+        let manifest = parse_manifest(source)?;
         let theme = resolve_theme(manifest)?;
         let diagnostics = validate(&theme);
         Ok((theme, diagnostics))

@@ -111,8 +111,11 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
             .height
             .unwrap_or_else(|| self.size.control_height(&theme));
         let font_size = self.size.font_size(ctx);
-        let bw = self.button_width.min(self.width / 2.0).max(0.0);
-        let vw = (self.width - 2.0 * bw - 2.0).max(0.0);
+        let parts = StepperParts::new(Rect::new(0., 0., self.width, h), self.button_width);
+        let bw = parts.minus.w;
+        // 分隔线只占用中间的空间，避免在极窄控件里把加号挤出命中区域。
+        let separator_width = (parts.value.w / 2.0).min(1.0);
+        let vw = parts.value.w - 2.0 * separator_width;
         let (on_decrease, on_edit, on_increase) = self.actions;
         let disabled = self.disabled;
         let editable = self.editable && !disabled;
@@ -192,7 +195,7 @@ impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
         let div_h = (h - 12.0).max(0.0);
         let separator = || {
             crate::node::box_()
-                .w(1.0)
+                .w(separator_width)
                 .h(div_h)
                 .flex_shrink(0.0)
                 .bg(theme.divider)

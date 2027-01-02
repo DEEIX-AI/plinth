@@ -67,63 +67,23 @@ impl<A> Selectable for Switch<A> {
 impl<'a, A> Widget<'a, A> for Switch<A> {
     fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
         let theme = *ctx.theme;
-        let t = self
-            .progress
-            .unwrap_or(if self.on { 1.0 } else { 0.0 })
-            .clamp(0.0, 1.0);
-        let radius = self.height / 2.0;
-        let disabled = self.disabled;
-        let track_base = if t <= 0.0 {
-            theme.switch_off
-        } else {
-            let fill = if disabled {
-                theme.accent_fill.alpha(theme.accent_fill.a * t * 0.45)
-            } else {
-                theme.accent_fill.alpha(theme.accent_fill.a * t)
-            };
-            Theme::over(theme.switch_off, fill)
+        let state = SwitchState {
+            on: self.on,
+            progress: self.progress,
+            enabled: !self.disabled,
+            hovered: false,
         };
-        let tint = if theme.dark {
-            Color::hex(0xFFFFFF).alpha(0.08)
-        } else {
-            Color::hex(0x000000).alpha(0.05)
-        };
+        let track_base = state.track_color(&theme);
+        let track_hover = hover_color(&theme, track_base);
         let active_tint = if theme.dark {
             Color::hex(0xFFFFFF).alpha(0.14)
         } else {
             Color::hex(0x000000).alpha(0.10)
         };
-        let track_hover = Theme::over(track_base, tint);
         let track_active = Theme::over(track_base, active_tint);
 
         let knob_layer = custom((self.width, self.height), move |frame, track, clip| {
-            if track.w <= 0.0 || track.h <= 0.0 {
-                return;
-            }
-            if t < 1.0 {
-                let outline = rounded_outline(
-                    track.x + 0.5,
-                    track.y + 0.5,
-                    (track.w - 1.0).max(0.0),
-                    (track.h - 1.0).max(0.0),
-                    (radius - 0.5).max(0.0),
-                );
-                frame.stroke(&outline, 1.0, theme.surface_border, clip);
-            }
-            let knob = (track.h - 4.0).max(0.0);
-            let left = track.x + 2.0;
-            let x = left + (track.right() - 2.0 - knob - left) * t;
-            let knob_rect = Rect::new(x, track.y + 2.0, knob, knob);
-            if !theme.dark && !disabled {
-                let shadow = Rect::new(knob_rect.x, knob_rect.y + 0.5, knob_rect.w, knob_rect.h);
-                frame.rect_clipped(shadow, Color::hex(0x000000).alpha(0.08), knob / 2.0, clip);
-            }
-            let knob_color = if !disabled {
-                theme.switch_knob
-            } else {
-                theme.switch_knob.alpha(0.6)
-            };
-            frame.rect_clipped(knob_rect, knob_color, knob_rect.h / 2.0, clip);
+            state.paint_thumb(frame, &theme, track, clip);
         });
 
         hstack()
@@ -131,11 +91,11 @@ impl<'a, A> Widget<'a, A> for Switch<A> {
             .h(self.height)
             .flex_shrink(0.0)
             .bg(track_base)
-            .rounded(radius)
-            .when(!disabled, |n| {
+            .rounded(self.height / 2.0)
+            .when(state.enabled, |n| {
                 n.hover(move |s| s.bg(track_hover))
                     .active(move |s| s.bg(track_active))
-                    .focus_visible(|s| s.border(1.5, theme.border_focused))
+                    .focus_visible(|s| s.border(1.5, theme.focus_border(self.on)))
                     .hit(self.action)
             })
             .child(knob_layer)
@@ -171,9 +131,60 @@ impl SwitchState {
             .unwrap_or(if self.on { 1.0 } else { 0.0 })
             .clamp(0.0, 1.0)
     }
+
+    fn track_color(self, theme: &Theme) -> Color {
+        let t = self.effective_progress();
+        if t == 0.0 {
+            return theme.switch_off;
+        }
+        let opacity = if self.enabled { 1.0 } else { 0.45 };
+        let fill = theme.accent_fill.alpha(theme.accent_fill.a * t * opacity);
+        Theme::over(theme.switch_off, fill)
+    }
+
+    fn paint_thumb(self, frame: &mut Frame<'_>, theme: &Theme, track: Rect, clip: Rect) {
+        if track.w <= 0.0 || track.h <= 0.0 {
+            return;
+        }
+        let t = self.effective_progress();
+        let radius = track.h / 2.0;
+        if t < 1.0 {
+            let outline = rounded_outline(
+                track.x + 0.5,
+                track.y + 0.5,
+                (track.w - 1.0).max(0.0),
+                (track.h - 1.0).max(0.0),
+                (radius - 0.5).max(0.0),
+            );
+            frame.stroke(&outline, 1.0, theme.surface_border, clip);
+        }
+        let knob = (track.h - 4.0).max(0.0);
+        let left = track.x + 2.0;
+        let x = left + (track.right() - 2.0 - knob - left) * t;
+        let knob_rect = Rect::new(x, track.y + 2.0, knob, knob);
+        if !theme.dark && self.enabled {
+            let shadow = Rect::new(knob_rect.x, knob_rect.y + 0.5, knob_rect.w, knob_rect.h);
+            frame.rect_clipped(shadow, Color::hex(0x000000).alpha(0.08), knob / 2.0, clip);
+        }
+        let knob_color = if self.enabled {
+            theme.switch_knob
+        } else {
+            theme.switch_knob.alpha(0.6)
+        };
+        frame.rect_clipped(knob_rect, knob_color, knob_rect.h / 2.0, clip);
+    }
 }
 
-/// 在 `track` 矩形内直接绘制开关轨道、状态填充、悬停遮罩与圆形滑块。
+fn hover_color(theme: &Theme, base: Color) -> Color {
+    let tint = if theme.dark {
+        Color::hex(0xFFFFFF).alpha(0.08)
+    } else {
+        Color::hex(0x000000).alpha(0.05)
+    };
+    Theme::over(base, tint)
+}
+
+/// 直接绘制时也先合成轨道底色，避免半透明图层在圆角边缘重复混合。
 pub fn paint_switch(
     frame: &mut Frame<'_>,
     theme: &Theme,
@@ -181,52 +192,12 @@ pub fn paint_switch(
     state: SwitchState,
     clip: Rect,
 ) {
-    if track.w <= 0.0 || track.h <= 0.0 {
-        return;
-    }
-    let t = state.effective_progress();
-    let radius = track.h / 2.0;
-    frame.rect_clipped(track, theme.switch_off, radius, clip);
-    if t < 1.0 {
-        let outline = rounded_outline(
-            track.x + 0.5,
-            track.y + 0.5,
-            (track.w - 1.0).max(0.0),
-            (track.h - 1.0).max(0.0),
-            (radius - 0.5).max(0.0),
-        );
-        frame.stroke(&outline, 1.0, theme.surface_border, clip);
-    }
-    if t > 0.0 {
-        let fill = if state.enabled {
-            theme.accent_fill.alpha(theme.accent_fill.a * t)
-        } else {
-            theme.accent_fill.alpha(theme.accent_fill.a * t * 0.45)
-        };
-        frame.rect_clipped(track, fill, radius, clip);
-    }
+    let mut color = state.track_color(theme);
     if state.hovered && state.enabled {
-        let tint = if theme.dark {
-            Color::hex(0xFFFFFF).alpha(0.08)
-        } else {
-            Color::hex(0x000000).alpha(0.05)
-        };
-        frame.rect_clipped(track, tint, radius, clip);
+        color = hover_color(theme, color);
     }
-    let knob = (track.h - 4.0).max(0.0);
-    let left = track.x + 2.0;
-    let x = left + (track.right() - 2.0 - knob - left) * t;
-    let knob_rect = Rect::new(x, track.y + 2.0, knob, knob);
-    if !theme.dark && state.enabled {
-        let shadow = Rect::new(knob_rect.x, knob_rect.y + 0.5, knob_rect.w, knob_rect.h);
-        frame.rect_clipped(shadow, Color::hex(0x000000).alpha(0.08), knob / 2.0, clip);
-    }
-    let knob_color = if state.enabled {
-        theme.switch_knob
-    } else {
-        theme.switch_knob.alpha(0.6)
-    };
-    frame.rect_clipped(knob_rect, knob_color, knob_rect.h / 2.0, clip);
+    frame.rect_clipped(track, color, track.h / 2.0, clip);
+    state.paint_thumb(frame, theme, track, clip);
 }
 
 /// 构造声明式开关节点（按给定宽高绘制并绑定点击命中标识 `action`）。

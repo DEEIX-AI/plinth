@@ -6,10 +6,11 @@ plinth-app crates/plinth-preview/testdata/reading.md
 plinth-quicklook crates/plinth-preview/testdata/reading.md
 plinth-app crates/plinth-preview/testdata/red-8x8.jpg
 plinth-app crates/plinth-theme/themes/pastel.toml
-plinth-theme docs/schemas/theme-v1.schema.json
+plinth-theme docs/schemas/theme-v2.schema.json
 plinth-theme docs/schemas/style-overlay-v1.schema.json
 plinth-app crates/plinth-theme/testdata/plinth.ash/theme.toml
 plinth-app crates/plinth-theme/testdata/plinth.han/theme.toml
+plinth-app crates/plinth-theme/testdata/test.shapes/theme.toml
 plinth-config docs/schemas/config-v1.schema.json
 plinth-typeset docs/zh-CN/markdown-interactions.md
 plinth-app docs/zh-CN/markdown-editing-regressions.md

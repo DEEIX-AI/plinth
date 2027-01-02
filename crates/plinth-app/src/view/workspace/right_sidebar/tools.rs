@@ -6,24 +6,6 @@ use plinth_theme::ColorPair;
 
 pub(super) const HEADING_HEIGHT: f32 = 28.;
 
-fn icon_colors(p: &Palette, bg: Color, state: ButtonState) -> ColorPair {
-    let ButtonState { active, hovered } = state;
-    let fill = if active || hovered {
-        p.controls().ghost.resolve(true, hovered, active).background
-    } else {
-        Color::hex(0).alpha(0.)
-    };
-    ColorPair::on(
-        bg,
-        fill,
-        if active || hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        },
-    )
-}
-
 struct RowColors {
     normal: ColorPair,
     hover: ColorPair,
@@ -71,7 +53,6 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     } else {
         (body, body.y, body.w - 16.)
     };
-    let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
     let count = ((space / MIN_SLOT) as usize).max(2).min(tabs.len());
     let width = (space / count as f32).min(32.);
     let clip = area.intersect(app.layout.window);
@@ -118,21 +99,22 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
                 );
             }
         }
-        let color = if active {
-            frame.rect_clipped(
-                r,
-                app.palette.tint_neutral(TintTier::Soft),
-                RADIUS_ROW,
-                clip,
-            );
-            app.palette.text
-        } else if hovered || pressed {
-            let pair = app.palette.controls().ghost.resolve(true, hovered, pressed);
-            frame.rect_clipped(r, pair.background, RADIUS_ROW, clip);
-            ColorPair::on(bg, pair.background, app.palette.text).foreground
-        } else {
-            app.palette.chrome_icon()
+        let opacity = match hit {
+            PanelHit::Tool(tool) => tab_opacity(tool, active, app.panels.right_sidebar.tab_fade),
+            _ if active => 1.,
+            _ => 0.,
         };
+        let color = paint_tool(
+            frame,
+            r,
+            clip,
+            ButtonState {
+                hovered,
+                active: pressed,
+            },
+            flat_tab(&app.palette, opacity),
+            app.palette.control_radius,
+        );
         if let PanelHit::Tool(Tool::Plugin(index)) = hit
             && app.plugin_panels().len() > 1
         {
@@ -165,65 +147,40 @@ pub(super) fn tabs(app: &App, frame: &mut Frame<'_>, body: Rect, hits: &mut Pane
     }
 }
 
-fn draw_scope<T: Copy + PartialEq, const N: usize>(
-    app: &App,
-    frame: &mut Frame<'_>,
-    area: Rect,
-    options: [(T, &str); N],
-    current: T,
-    hit_for: fn(T) -> PanelHit,
-    hits: &mut PanelHits,
-) {
-    let p = &app.palette;
-    let size = app.fonts.ui_small;
-    let widths = options.map(|(_, text)| (frame.measure(FontKind::Ui, size, text) + 16.).max(32.));
-    let natural = widths.iter().sum::<f32>();
-    let total = area.w.max(0.);
-    let track = Rect::new(area.x, center(area).1 - 12., total, 24.);
-    let track_bg = over(workspace_sidebar_bg(app), p.hover_fill());
-    let (raised, edge) = segment_colors(p, track_bg);
-    frame.rect_clipped(track, p.hover_fill(), 6.0, area);
-    let mut x = track.x + 2.;
-    for ((value, text), width) in options.into_iter().zip(widths) {
-        let hit = hit_for(value);
-        let w = width * (total - 4.) / natural;
-        let r = Rect::new(x, track.y + 2., w, 20.);
-        let active = value == current;
-        let hovered = app.shell_hovered(r, area);
-        if active {
-            frame.rect_clipped(r, edge, 5.5, area);
-            frame.rect_clipped(r.inset(0.5, 0.5), raised, 5.0, area);
-        } else if hovered {
-            let pressed =
-                app.pointer.armed_press == Some(crate::app::input::ArmedPress::SidebarTool(hit));
-            frame.rect_clipped(
-                r,
-                p.controls().ghost.resolve(true, true, pressed).background,
-                5.0,
-                area,
-            );
-        }
-        let color = if active {
-            ColorPair::on(track_bg, raised, p.text).foreground
-        } else if hovered {
-            p.text
-        } else {
-            ColorPair::on(track_bg, Color::hex(0).alpha(0.), p.text_muted).foreground
-        };
-        let text = ellipsize(frame, text, size, (w - 2.).max(0.));
-        let tw = frame.measure(FontKind::Ui, size, &text);
-        label(
-            frame,
-            app,
-            size,
-            (r.x + (r.w - tw) * 0.5, r),
-            &text,
-            color,
-            area,
-        );
-        hits.rows.push(r.intersect(area), hit);
-        x += w;
+fn draw_links_filter(app: &App, frame: &mut Frame<'_>, area: Rect, hits: &mut PanelHits) {
+    use crate::ui::{Sizable, Widget, render_with_input, widgets::Segmented};
+    let options = [
+        (LinksFilter::All, t!("sidebar-links-all")),
+        (LinksFilter::Incoming, t!("sidebar-links-in")),
+        (LinksFilter::Outgoing, t!("sidebar-links-out")),
+    ];
+    let mut theme = *app.palette.cpui_theme();
+    theme.surface = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+    let ctx = app.ui_ctx(&theme);
+    let active = app.panels.right_sidebar.tools.links_filter as usize;
+    let mut control = Segmented::empty(active).small().fade(
+        app.motion
+            .fade(crate::app::animation::SegmentGroup::LinksFilter),
+    );
+    for (value, text) in options {
+        let width = (frame.measure(FontKind::Ui, ctx.font_small, text) + 16.).max(32.);
+        control = control.weighted_item(text, PanelHit::LinksFilter(value), width);
     }
+    let h = crate::ui::Size::Small.control_height(&theme).min(area.h);
+    let track = Rect::new(area.x, center(area).1 - h * 0.5, area.w, h);
+    let mut input = app.shell_ui_input_in(area);
+    if let Some(crate::app::input::ArmedPress::SidebarTool(ref hit)) = app.pointer.armed_press
+        && app.shell_hovered(track, area)
+    {
+        input = input.with_pressed(Some(hit));
+    }
+    hits.rows.merge(render_with_input(
+        frame,
+        ctx.basis,
+        track,
+        control.build(ctx).w_full().h(h),
+        input,
+    ));
 }
 
 fn property_icon(name: &str, kind: plinth_preview::markdown::properties::Kind) -> UiIcon {
@@ -258,16 +215,16 @@ fn tool_button(
         active: active || pressed,
         hovered,
     };
-    draw_button(frame, &app.palette, area, area, state);
     let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
-    icons::ui(
+    let ink = paint_tool(
         frame,
-        glyph,
-        center(area),
-        16.,
-        icon_colors(&app.palette, bg, state).foreground,
         area,
+        area,
+        state,
+        toolbar_on(&app.palette, bg),
+        app.palette.control_radius,
     );
+    icons::ui(frame, glyph, center(area), 16., ink, area);
     hits.rows.push(area.intersect(app.layout.window), hit);
 }
 
@@ -280,38 +237,14 @@ fn draw_panel_heading(
     right_limit: f32,
     colors: &RowColors,
 ) {
-    let text_x = head.x + 2.;
-    let mut end = right_limit;
-    if let Some(count) = count_badge {
-        let size = app.fonts.ui_small;
-        let cw = frame.measure(FontKind::Ui, size, count);
-        label(
-            frame,
-            app,
-            size,
-            (end - cw, head),
-            count,
-            colors.muted.foreground,
-            clip,
-        );
-        end -= cw + 8.;
-    }
-    let semibold = plinth_render::Faux {
-        bold: false,
-        italic: false,
-        weight: Some(600),
-    };
-    let shown = ellipsize(frame, title, app.fonts.ui, (end - text_x).max(0.));
-    let baseline = crate::view::text::ui_baseline(app, head, app.fonts.ui);
-    frame.text_faux(
-        FontKind::Ui,
-        semibold,
+    let x = head.x + 2.;
+    let bounds = Rect::new(x, head.y, (right_limit - x).max(0.), head.h);
+    ListRow::new(app.ui_ctx(app.palette.cpui_theme()), bounds, clip).heading(
+        frame,
+        title,
         app.fonts.ui,
-        text_x,
-        baseline,
-        &shown,
         colors.normal.foreground,
-        clip,
+        count_badge.map(|s| (s, colors.muted.foreground)),
     );
 }
 
@@ -326,19 +259,7 @@ fn draw_controls(
     let tool = app.sidebar_tool();
     let tools = &app.panels.right_sidebar.tools;
     match tool {
-        Tool::Links => draw_scope(
-            app,
-            frame,
-            head,
-            [
-                (LinksFilter::All, t!("sidebar-links-all")),
-                (LinksFilter::Incoming, t!("sidebar-links-in")),
-                (LinksFilter::Outgoing, t!("sidebar-links-out")),
-            ],
-            tools.links_filter,
-            PanelHit::LinksFilter,
-            hits,
-        ),
+        Tool::Links => draw_links_filter(app, frame, head, hits),
         Tool::Tags => {
             let btn_size = 26.;
             let gap = 2.;
@@ -495,40 +416,13 @@ fn draw_section_heading_row(
     colors: &RowColors,
 ) {
     let gap = if position > 0 { 6. } else { 0. };
-    let heading_r = Rect::new(r.x, r.y + gap, r.w, r.h - gap);
-    let text_x = heading_r.x + 8.;
-    let size = app.fonts.ui_small;
-    let count_w = frame.measure(FontKind::Ui, size, &item.detail);
-    label(
-        frame,
-        app,
-        size,
-        (heading_r.right() - 8. - count_w, heading_r),
-        &item.detail,
-        colors.muted.foreground,
-        clip,
-    );
-    let title = ellipsize(
+    let bounds = Rect::new(r.x + 8., r.y + gap, (r.w - 16.).max(0.), r.h - gap);
+    ListRow::new(app.ui_ctx(app.palette.cpui_theme()), bounds, clip).heading(
         frame,
         &item.name,
-        size,
-        (heading_r.right() - 16. - count_w - text_x).max(0.),
-    );
-    let semibold = plinth_render::Faux {
-        bold: false,
-        italic: false,
-        weight: Some(600),
-    };
-    let baseline = crate::view::text::ui_baseline(app, heading_r, size);
-    frame.text_faux(
-        FontKind::Ui,
-        semibold,
-        size,
-        text_x,
-        baseline,
-        &title,
+        app.fonts.ui_small,
         colors.normal.foreground,
-        clip,
+        Some((&item.detail, colors.muted.foreground)),
     );
 }
 
@@ -543,6 +437,7 @@ pub(super) fn list(
     let p = &app.palette;
     let tool = app.sidebar_tool();
     let bg = workspace_sidebar_bg(app).over(app.palette.frame_bg);
+    let ctx = app.ui_ctx(p.cpui_theme());
     let mut colors = RowColors::on(p, bg);
     if !app.window_active() {
         colors.highlight = ColorPair::on(bg, p.hover_fill(), p.text_muted);
@@ -667,7 +562,8 @@ pub(super) fn list(
             x += 20.;
         }
         let right = r.right() - 8.;
-        let mut end = right;
+        let bounds = Rect::new(x, r.y, (right - x).max(0.), r.h);
+        let mut row = ListRow::new(ctx, bounds, clip);
         let mut truncated = false;
         let pill_text = if !item.badge.is_empty() {
             Some(item.badge.as_str())
@@ -677,34 +573,17 @@ pub(super) fn list(
             None
         };
         if let Some(count) = pill_text {
-            let size = app.fonts.ui_small;
-            let cw = frame.measure(FontKind::Ui, size, count);
-            let pill_w = (cw + 10.).max(20.);
-            let pill_h = 18.;
-            let pill = Rect::new(end - pill_w, center(r).1 - pill_h * 0.5, pill_w, pill_h);
             let pill_bg = if current || hovered || pressed {
                 Color::hex(0).alpha(0.)
             } else {
                 p.tint_neutral(TintTier::Subtle)
             };
-            if pill_bg.a > 0. {
-                frame.rect_clipped(pill, pill_bg, (RADIUS_ROW - 1.).max(2.), clip);
-            }
             let pill_fg = ColorPair::on(bg, pill_bg, secondary).foreground;
-            label(
-                frame,
-                app,
-                size,
-                (pill.x + (pill.w - cw) * 0.5, pill),
-                count,
-                pill_fg,
-                clip,
-            );
-            end = pill.x - 6.;
+            row = row.badge(frame, count, CountBadge::Compact, pill_bg, pill_fg);
         }
         if item.property_kind == Some(plinth_preview::markdown::properties::Kind::Checkbox) {
             let value_x = x + ((right - x) * 0.43).min(128.);
-            end = value_x - 8.;
+            row = row.ending_at(value_x - 8.);
             let checked = item.detail == "true";
             let cx = value_x + 7.;
             let cy = center(r).1;
@@ -722,7 +601,7 @@ pub(super) fn list(
             }
         } else if item.property_kind.is_some() {
             let value_x = x + ((right - x) * 0.43).min(128.);
-            end = value_x - 8.;
+            row = row.ending_at(value_x - 8.);
             let (raw_value, ink) = if item.detail.is_empty() {
                 (t!("properties-empty-value"), secondary)
             } else {
@@ -733,13 +612,13 @@ pub(super) fn list(
             label(frame, app, app.fonts.ui, (value_x, r), &value, ink, clip);
         } else if !item.detail.is_empty() && !(tool == Tool::Tags && drill.is_none()) {
             let size = app.fonts.ui_small;
+            let end = row.right();
             let detail = ellipsize(frame, &item.detail, size, (end - x) * 0.5);
             truncated = detail != item.detail;
             let w = frame.measure(FontKind::Ui, size, &detail);
             label(frame, app, size, (end - w, r), &detail, secondary, clip);
-            end -= w + 10.;
+            row = row.ending_at(end - w - 10.);
         }
-        let name = ellipsize(frame, &item.name, app.fonts.ui, (end - x).max(0.));
         let name_color = if item.property_kind.is_some()
             || matches!(item.action, Action::Add)
             || tool == Tool::Outline
@@ -748,28 +627,14 @@ pub(super) fn list(
         } else {
             color.foreground
         };
-        if tool == Tool::Outline && current {
-            let medium = plinth_render::Faux {
-                bold: false,
-                italic: false,
-                weight: Some(500),
-            };
-            let baseline = crate::view::text::ui_baseline(app, r, app.fonts.ui);
-            frame.text_faux(
-                FontKind::Ui,
-                medium,
-                app.fonts.ui,
-                x,
-                baseline,
-                &name,
-                name_color,
-                clip,
-            );
-        } else {
-            label(frame, app, app.fonts.ui, (x, r), &name, name_color, clip);
-        }
+        truncated |= row.label(
+            frame,
+            &item.name,
+            name_color,
+            tool == Tool::Outline && current,
+        );
         if let Some(action) = action {
-            if truncated || name != item.name {
+            if truncated {
                 hits.truncated.push(i);
             }
             hits.rows.push(hit, action);
@@ -810,22 +675,16 @@ fn right_sidebar_contrast_on_docked_surfaces() {
             for surface in [p.sidebar_bg, p.secondary_bg(), p.editor_bg] {
                 let bg = surface.over(p.frame_bg);
                 let c = RowColors::on(&p, bg);
+                let buttons = toolbar_on(&p, bg);
                 for pair in [
                     c.normal,
                     c.hover,
                     c.highlight,
                     c.muted,
                     c.accent,
-                    icon_colors(&p, bg, ButtonState::default()),
-                    icon_colors(
-                        &p,
-                        bg,
-                        ButtonState {
-                            active: true,
-                            hovered: false,
-                        },
-                    ),
-                    icon_colors(&p, bg, ButtonState::hover(true)),
+                    buttons.normal,
+                    buttons.pressed,
+                    buttons.hover,
                 ] {
                     assert!(
                         pair.contrast_on(bg) >= plinth_theme::CONTROL_CONTRAST,

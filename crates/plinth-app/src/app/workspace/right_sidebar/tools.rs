@@ -695,8 +695,14 @@ impl App {
             if tools.links_filter == filter {
                 return;
             }
+            let from = tools.links_filter;
             tools.links_filter = filter;
             tools.invalidate();
+            self.fade_segment(
+                crate::app::animation::SegmentGroup::LinksFilter,
+                from as usize,
+                filter as usize,
+            );
             self.hits.panel.clear();
             self.focus_right_panel();
             self.request_redraw();

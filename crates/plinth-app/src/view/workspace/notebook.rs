@@ -40,53 +40,29 @@ pub(super) fn draw_mode_tabs(app: &App, frame: &mut Frame<'_>) {
 
     let active = (app.panels.sidebar.view == crate::layout::SidebarView::Files)
         .then_some(app.panels.sidebar.file_mode);
-    let slot_of = |mode| {
-        nav.mode_tabs
-            .iter()
-            .find(|(_, m)| *m == mode)
-            .map(|(r, _)| *r)
-    };
-    if let Some(active_mode) = active
-        && let Some(to) = slot_of(active_mode)
-    {
-        let slot = match app
-            .panels
-            .sidebar
-            .file_mode_slide
-            .and_then(|(from, clock)| Some((slot_of(from)?, clock)))
-        {
-            Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
-            None => to,
-        };
-        frame.rect_clipped(slot, p.tint_neutral(TintTier::Soft), RADIUS_ROW, track_clip);
-    }
-
     for &(rect, mode) in &nav.mode_tabs {
         if rect.w <= 0.0 {
             continue;
         }
         let on = Some(mode) == active;
         let hovered = app.shell_hovered(rect, track_clip);
+        let opacity = tab_opacity(mode, on, active.and(app.panels.sidebar.file_mode_slide));
         let pressed = hovered
             && app.pointer.armed_press
                 == Some(crate::app::input::ArmedPress::Notebook(
                     SidebarTarget::ModeTab(mode),
                 ));
-        if pressed {
-            frame.rect_clipped(
-                rect,
-                p.controls().ghost.pressed.background,
-                RADIUS_ROW,
-                track_clip,
-            );
-        } else if !on && hovered {
-            frame.rect_clipped(rect, p.hover_fill(), RADIUS_ROW, track_clip);
-        }
-        let color = if on || hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        };
+        let color = paint_tool(
+            frame,
+            rect,
+            track_clip,
+            ButtonState {
+                hovered,
+                active: pressed,
+            },
+            flat_tab(p, opacity),
+            p.control_radius,
+        );
         let icon = match mode {
             crate::app::workspace::SidebarFileMode::Tree => icons::UiIcon::FolderTree,
             crate::app::workspace::SidebarFileMode::FlatList => icons::UiIcon::FlatList,
@@ -191,8 +167,6 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
                 clip,
             );
         }
-        let max_w = (row.right() - 8.0 - text_x).max(0.0);
-        let label = ellipsize(frame, &item.name, app.fonts.ui, max_w);
         let color = if active {
             selected.foreground
         } else if hovered {
@@ -200,26 +174,9 @@ pub(super) fn draw_left_outline(app: &mut App, frame: &mut Frame<'_>) {
         } else {
             p.text_muted
         };
-        if active {
-            let medium = plinth_render::Faux {
-                bold: false,
-                italic: false,
-                weight: Some(500),
-            };
-            let base = super::super::text::ui_baseline(app, row, app.fonts.ui);
-            frame.text_faux(
-                FontKind::Ui,
-                medium,
-                app.fonts.ui,
-                text_x,
-                base,
-                &label,
-                color,
-                clip,
-            );
-        } else {
-            ui_text(frame, app, text_x, row, &label, color, clip);
-        }
+        let bounds = Rect::new(text_x, row.y, (row.right() - 8. - text_x).max(0.), row.h);
+        ListRow::new(app.ui_ctx(p.cpui_theme()), bounds, clip)
+            .label(frame, &item.name, color, active);
         recorded.push((row.intersect(clip), idx, disc.map(|d| d.intersect(clip))));
     }
     app.panels.sidebar.navigation.outline_rows = recorded;
@@ -327,20 +284,24 @@ fn draw_workspace_tools(app: &App, frame: &mut Frame<'_>) {
             == Some(crate::app::input::ArmedPress::Notebook(
                 SidebarTarget::Search,
             ));
-        let colors = p
-            .controls()
-            .ghost
-            .resolve(true, hovered, pressed && hovered);
-        if hovered {
-            frame.rect_clipped(search, colors.background, p.control_radius, clip);
-        }
+        let ink = paint_tool(
+            frame,
+            search,
+            clip,
+            ButtonState {
+                hovered,
+                active: pressed && hovered,
+            },
+            p.controls().ghost,
+            p.control_radius,
+        );
         icons::ui(
             frame,
             icons::UiIcon::Search,
             center(search),
             15.0,
-            colors.foreground,
-            search,
+            ink,
+            search.intersect(clip),
         );
     }
 
@@ -348,21 +309,17 @@ fn draw_workspace_tools(app: &App, frame: &mut Frame<'_>) {
     if filter.w > 0.0 && filter.h > 0.0 {
         let filter_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
         let filter_hovered = app.shell_hovered(filter, clip);
-        draw_button(
+        let color = paint_tool(
             frame,
-            p,
             filter,
             clip,
             ButtonState {
                 hovered: filter_hovered,
                 active: filter_open,
             },
+            toolbar(p, p.chrome_icon()),
+            p.control_radius,
         );
-        let color = if filter_open || filter_hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        };
         icons::with_emphasized(filter_open, || {
             icons::ui(
                 frame,
@@ -399,23 +356,14 @@ fn draw_section_heading(
     let text_x = clip.x + 14.0;
     let chevron_space = if collapsed || hovered { 18.0 } else { 0.0 };
     let max_w = (max_title_right - text_x - chevron_space).max(0.0);
-    let shown = ellipsize(frame, title, app.fonts.ui_small, max_w);
-    let semibold = plinth_render::Faux {
-        bold: false,
-        italic: false,
-        weight: Some(600),
-    };
     let color = if hovered { p.text } else { p.text_muted };
-    let baseline = super::super::text::ui_baseline(app, row, app.fonts.ui_small);
-    let end_x = frame.text_faux(
-        FontKind::Ui,
-        semibold,
+    let bounds = Rect::new(text_x, row.y, max_w, row.h);
+    let end_x = ListRow::new(app.ui_ctx(p.cpui_theme()), bounds, clip).heading(
+        frame,
+        title,
         app.fonts.ui_small,
-        text_x,
-        baseline,
-        &shown,
         color,
-        row.intersect(clip),
+        None,
     );
     if collapsed || hovered {
         let dir = if collapsed {

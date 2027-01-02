@@ -158,7 +158,7 @@ impl WebApp {
     ///
     /// # Errors
     ///
-    /// 当 `toml` 不符合 `theme-v1` 规范时返回错误文本。
+    /// 当 `toml` 不符合 `theme-v2` 规范时返回错误文本。
     pub fn apply_theme_toml(&mut self, toml: &str, dark: bool) -> Result<String, String> {
         let draft = ThemeDraft::from_toml(toml, dark).map_err(|e| e.to_string())?;
         self.apply_draft_and_serialize(&draft, None)
@@ -667,8 +667,8 @@ impl WebApp {
         draft: &ThemeDraft,
         recipe: Option<&ThemeRecipe>,
     ) -> Result<String, String> {
-        let toml = draft.to_toml();
-        let (theme, diagnostics) = draft.resolve().map_err(|e| e.to_string())?;
+        let toml = draft.try_to_toml().map_err(|e| e.to_string())?;
+        let (theme, diagnostics) = ThemeDraft::resolve_source(&toml).map_err(|e| e.to_string())?;
         let effective_dark = if theme.variant(draft.dark).is_some() {
             draft.dark
         } else {
@@ -1313,10 +1313,7 @@ fn inspect_result(
     .to_string()
 }
 
-fn serialize_resolved_palette(
-    variant: &plinth_theme::ThemeVariant,
-    layout: &plinth_theme::ThemeLayout,
-) -> Map<String, Value> {
+fn serialize_resolved_palette(variant: &plinth_theme::ThemeVariant) -> Map<String, Value> {
     let p = &variant.palette;
     let mut resolved_palette = Map::new();
     for (k, v) in [
@@ -1340,7 +1337,7 @@ fn serialize_resolved_palette(
         resolved_palette.insert(k.to_owned(), Value::String(format_color(v)));
     }
     for key in CHROME_KEYS {
-        if let Some(color) = variant.chrome_color(key, layout) {
+        if let Some(color) = variant.chrome_color(key) {
             resolved_palette.insert(key.to_owned(), Value::String(format_color(color)));
         }
     }
@@ -1484,7 +1481,7 @@ fn serialize_builder_state(
     let c = &variant.colors;
     let hex_opt = |v: Option<Rgba>, fallback: Rgba| format_color(v.unwrap_or(fallback));
 
-    let resolved_palette = serialize_resolved_palette(variant, &theme.layout);
+    let resolved_palette = serialize_resolved_palette(variant);
 
     let resolved_syntax: Map<String, Value> = SYNTAX_KEYS
         .into_iter()

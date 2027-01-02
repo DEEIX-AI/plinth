@@ -50,12 +50,23 @@ impl App {
         self.panels.right_sidebar.plugin = Default::default();
         self.panels.right_sidebar.tools.clear_drill();
         self.panels.right_sidebar.tools.invalidate();
+        let from = self.sidebar_tool();
         self.panels.right_sidebar.active = Some(panel);
+        self.panels.right_sidebar.tab_fade = if from != self.sidebar_tool() {
+            self.motion_clock(
+                plinth_config::Motion::Sidebar,
+                crate::app::animation::MOTION_BASE,
+            )
+            .map(|clock| (from, clock))
+        } else {
+            None
+        };
         self.request_redraw();
     }
 
     /// 清除旧插件命中和待执行动作。内置面板保留选择和返回焦点。
     pub(in crate::app) fn sync_plugin_panel(&mut self) {
+        self.panels.right_sidebar.tab_fade = None;
         // Toolbar hits and menus refer to the current registry by index.
         use crate::app::input::{ArmedPress, context_menu::MenuTarget};
         if matches!(

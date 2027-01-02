@@ -60,18 +60,12 @@ impl TreeSelectionStyle {
         sidebar: Color,
         translucent: bool,
     ) -> Self {
-        let legacy = variant.legacy_tree_selection(layout);
-        let fill = variant.tree_selection_fill(layout, palette, sidebar, translucent);
-        let default_inset = if legacy && layout.tree_radius == Some(0) {
-            0.0
-        } else {
-            Self::ROW_INSET
-        };
-        let shadow = layout
-            .tree_selection_shadow
-            .unwrap_or(legacy && variant.backdrop.is_some());
+        let fill = variant.tree_selection_fill(palette, sidebar, translucent);
+        let shadow = layout.tree_selection_shadow.unwrap_or(false);
         Self {
-            inset: layout.tree_selection_inset.map_or(default_inset, f32::from),
+            inset: layout
+                .tree_selection_inset
+                .map_or(Self::ROW_INSET, f32::from),
             radius: layout.tree_radius.map_or(Self::DEFAULT_RADIUS, f32::from),
             fill,
             shadow: shadow.then(|| palette.shadow.alpha(if palette.dark { 0.25 } else { 0.06 })),
@@ -117,18 +111,20 @@ mod tests {
     }
 
     #[test]
-    fn original_v1_tree_selection_keeps_its_fill_and_width() {
+    fn square_rows_keep_the_default_inset_unless_explicitly_overridden() {
         let theme = plinth_theme::Theme::default();
         let variant = theme.variant(false).unwrap();
         let palette = Palette::for_dark(false);
-        for (radius, inset) in [(0, 0.0), (8, 8.0)] {
-            let layout = ThemeLayout {
-                tree_radius: Some(radius),
-                ..Default::default()
-            };
-            let style =
-                TreeSelectionStyle::resolve(&layout, variant, palette, palette.sidebar_bg, false);
-            assert_eq!((style.inset, style.fill), (inset, palette.selected));
-        }
+        let layout = ThemeLayout {
+            tree_radius: Some(0),
+            ..Default::default()
+        };
+        let style =
+            TreeSelectionStyle::resolve(&layout, variant, palette, palette.sidebar_bg, false);
+        assert_eq!(
+            (style.inset, style.radius),
+            (TreeSelectionStyle::ROW_INSET, 0.0)
+        );
+        assert!(style.shadow.is_none());
     }
 }

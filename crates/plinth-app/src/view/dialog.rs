@@ -17,21 +17,10 @@ mod extension;
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let layout =
         app.dialog_layout_with(|s| frame.measure(plinth_render::FontKind::Ui, app.fonts.ui, s));
-    let p = &app.palette;
-    match app.motion.dialog_card.motion {
-        Some((true, clock)) => {
-            let fade = dialog_curve(true, clock).0;
-            frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
-        }
-        // 卡片盖住的地方不用再铺遮罩。
-        _ => {
-            let covered = frame.covered(layout.card, p.popup_radius);
-            frame.rect_except(app.layout.window, p.scrim, 0.0, covered);
-        }
-    }
     let card = layout.card;
     draw_moving_card(app, frame, Card::Dialog, card, |app, frame| {
-        draw_card_frame(frame, &app.palette, card, app.palette.popup_radius);
+        let p = &app.palette;
+        draw_card(frame, p, card, p.popup_radius, p.popup_bg);
         let Some(mut dialog) = app.overlays.form_dialog.take() else {
             return;
         };
@@ -46,11 +35,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 关闭后淡出期间绘制：遮罩和卡片一起淡出。
 pub(super) fn draw_ghost(app: &App, frame: &mut Frame<'_>) {
-    let p = &app.palette;
-    if let Some((clock, ..)) = app.motion.dialog_card.closing() {
-        let fade = dialog_curve(false, clock).0;
-        frame.rect(app.layout.window, p.scrim.alpha(p.scrim.a * fade));
-    }
     draw_card_ghost(app, frame, Card::Dialog);
 }
 
@@ -66,7 +50,6 @@ fn draw_question(
     let (focus, plan) = (dialog.focus, app.form_plan(dialog));
     let error = dialog.error.clone();
     let card = layout.card;
-    frame.rounded(card, p.popup_bg, p.popup_radius);
 
     #[cfg(not(target_arch = "wasm32"))]
     let mut header_hits = if let crate::app::dialog::FormKind::Desktop(
@@ -120,13 +103,10 @@ fn draw_question(
         && app.focus == crate::app::Focus::Dialog
         && app.window_active()
     {
-        focus_outline(
-            frame,
-            rect.inset(-2.0, -2.0),
-            p.control_radius + 2.0,
-            p.accent,
-            card,
-        );
+        let ring = rect.inset(-2., -2.);
+        let r = (p.control_radius + 2.).min(ring.w / 2.).min(ring.h / 2.);
+        let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, r);
+        frame.stroke(&outline, 1.5, p.accent, card);
     }
     (header_hits, caret)
 }
@@ -138,7 +118,7 @@ fn render_dialog_header(
     header: Rect,
     title: &str,
 ) -> ui::HitMap<DialogPart> {
-    let theme = app.palette.cpui_theme();
+    let theme = &app.palette.popup_ui;
     let (mx, my) = app.mouse();
     let pressed = matches!(
         app.pointer.armed_press,
@@ -193,7 +173,7 @@ fn render_dialog_footer(
     enabled: bool,
 ) -> ui::HitMap<DialogPart> {
     let normalized = error.map(|e| Cow::Owned(e.split_whitespace().collect::<Vec<_>>().join(" ")));
-    let theme = app.palette.cpui_theme();
+    let theme = &app.palette.popup_ui;
     let node = widgets::dialog_footer(
         theme,
         (app.fonts.ui, app.fonts.ui_small),
@@ -252,29 +232,4 @@ fn draw_field(
         _ => &mut dialog.name,
     };
     draw_bar_field(app, frame, area, field, placeholder, focused)
-}
-
-/// 沿 `rect` 绘制圆角半径为 `r` 的细线，用于表示键盘焦点。
-fn focus_outline(
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    r: f32,
-    color: plinth_render::Color,
-    clip: Rect,
-) {
-    use plinth_render::Stroke;
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let r = r.min(rect.w / 2.0).min(rect.h / 2.0);
-    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.right(), rect.bottom());
-    let edges = [
-        Stroke::Line(x0 + r, y0, x1 - r, y0),
-        Stroke::Arc(x1 - r, y0 + r, r, -FRAC_PI_2, 0.0),
-        Stroke::Line(x1, y0 + r, x1, y1 - r),
-        Stroke::Arc(x1 - r, y1 - r, r, 0.0, FRAC_PI_2),
-        Stroke::Line(x1 - r, y1, x0 + r, y1),
-        Stroke::Arc(x0 + r, y1 - r, r, FRAC_PI_2, PI),
-        Stroke::Line(x0, y1 - r, x0, y0 + r),
-        Stroke::Arc(x0 + r, y0 + r, r, -PI, -FRAC_PI_2),
-    ];
-    frame.stroke(&edges, 1.5, color, clip);
 }

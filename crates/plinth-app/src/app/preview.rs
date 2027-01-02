@@ -114,6 +114,7 @@ impl App {
         // 分栏和预览解析的是同一段文字：版本没变时把已经解析好的图交过去，不再解析一遍，
         // 只按新的大小重画。
         let (id, revision) = (doc.id, doc.revision);
+        let previous = doc.preview_mode();
         let from_split = self.preview.split.ready_picture(id, revision);
         let from_preview = doc.picture().cloned();
         if !doc.set_preview_mode(mode) {
@@ -133,6 +134,11 @@ impl App {
             }
             PreviewMode::Source => {}
         }
+        self.fade_segment(
+            crate::app::animation::SegmentGroup::Preview(id),
+            previous as usize,
+            mode as usize,
+        );
         self.relayout();
         // 从只看预览换回来：文字滚到预览顶上的那一处，不回到换走之前的位置。
         if let Some(line) = top {

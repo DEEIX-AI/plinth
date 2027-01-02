@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Plinth theme.toml v1",
+  "title": "Plinth theme.toml v2",
   "description": "Shape of the TOML document after parsing. Package files and contrast are checked by cargo xtask theme check.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "id": {
       "type": "string",
@@ -149,6 +149,9 @@
         },
         "math_latin_font": {
           "$ref": "#/$defs/font_list"
+        },
+        "ui": {
+          "$ref": "#/$defs/ui"
         }
       }
     },
@@ -210,22 +213,12 @@
           "minimum": 0,
           "maximum": 32
         },
-        "surface_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 32
-        },
         "surface_gap": {
           "type": "integer",
           "minimum": 0,
           "maximum": 32
         },
         "sidebar_inset": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 32
-        },
-        "sidebar_radius": {
           "type": "integer",
           "minimum": 0,
           "maximum": 32
@@ -241,11 +234,6 @@
         "tree_icons": {
           "type": "boolean"
         },
-        "tree_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 20
-        },
         "page_padding": {
           "type": "integer",
           "minimum": 0,
@@ -258,21 +246,6 @@
           "type": "integer",
           "minimum": 24,
           "maximum": 48
-        },
-        "control_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 16
-        },
-        "tab_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 16
-        },
-        "popup_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 24
         },
         "selection_toolbar_radius": {
           "type": "integer",
@@ -302,11 +275,6 @@
         "selection_toolbar_shadow": {
           "type": "boolean"
         },
-        "selection_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10
-        },
         "density": {
           "type": "string",
           "enum": [
@@ -322,11 +290,6 @@
         },
         "card_shadow": {
           "$ref": "#/$defs/card_shadow"
-        },
-        "card_border_width": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 6
         },
         "tab_style": {
           "type": "string",
@@ -352,26 +315,13 @@
             "maximum": 32
           }
         },
-        "sidebar_border_width": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 6
-        },
         "pane_divider_width": {
           "type": "number",
           "minimum": 0,
           "maximum": 6
         },
-        "surface_border_style": {
-          "$ref": "#/$defs/border_style"
-        },
         "sidebar_shadow": {
           "$ref": "#/$defs/card_shadow"
-        },
-        "scrollbar_radius": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 12
         },
         "scrollbar_width": {
           "type": "integer",
@@ -461,7 +411,12 @@
             "$ref": "#/properties/layout"
           },
           "typography": {
-            "$ref": "#/properties/typography"
+            "$ref": "#/properties/typography",
+            "not": {
+              "required": [
+                "ui"
+              ]
+            }
           },
           "elements": {
             "$ref": "#/$defs/elements"
@@ -529,7 +484,12 @@
                   "$ref": "#/properties/layout"
                 },
                 "typography": {
-                  "$ref": "#/properties/typography"
+                  "$ref": "#/properties/typography",
+                  "not": {
+                    "required": [
+                      "ui"
+                    ]
+                  }
                 },
                 "elements": {
                   "$ref": "#/$defs/elements"
@@ -564,6 +524,239 @@
               }
             }
           }
+        }
+      }
+    },
+    "shape": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "editor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            }
+          }
+        },
+        "sidebar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            },
+            "border_width": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 6
+            }
+          }
+        },
+        "control": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16
+            }
+          }
+        },
+        "popup": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24
+            }
+          }
+        },
+        "tab": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 16
+            }
+          }
+        },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          }
+        },
+        "scrollbar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "inline_code": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "code_block": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "table": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 128
+            }
+          }
+        },
+        "checkbox": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "mark": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 12
+            }
+          }
+        },
+        "file_tree": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 20
+            },
+            "selected": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "radius": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                }
+              }
+            }
+          }
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sidebar": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bg": {
+                  "$ref": "#/$defs/color"
+                },
+                "text": {
+                  "$ref": "#/$defs/color"
+                },
+                "icon": {
+                  "$ref": "#/$defs/color"
+                },
+                "hover_bg": {
+                  "$ref": "#/$defs/color"
+                },
+                "hover_text": {
+                  "$ref": "#/$defs/color"
+                },
+                "selected_bg": {
+                  "$ref": "#/$defs/color"
+                },
+                "selected_text": {
+                  "$ref": "#/$defs/color"
+                },
+                "radius": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "border": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "style": {
+          "$ref": "#/$defs/border_style"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6
         }
       }
     }
@@ -2114,11 +2307,6 @@
               "minimum": 0.6,
               "maximum": 1.2
             },
-            "radius": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 128
-            },
             "border_width": {
               "type": "number",
               "minimum": 0.0,
@@ -2161,11 +2349,6 @@
               "type": "number",
               "minimum": 1,
               "maximum": 2.2
-            },
-            "radius": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 128
             },
             "border_width": {
               "type": "number",
@@ -2263,11 +2446,6 @@
               "type": "number",
               "minimum": 0.6,
               "maximum": 1.2
-            },
-            "radius": {
-              "type": "number",
-              "minimum": 0,
-              "maximum": 128
             },
             "padding_y": {
               "type": "number",
@@ -2515,11 +2693,6 @@
             "color": {
               "$ref": "#/$defs/color"
             },
-            "radius": {
-              "type": "number",
-              "minimum": 0.0,
-              "maximum": 12.0
-            },
             "padding_x": {
               "type": "number",
               "minimum": 0.0,
@@ -2577,11 +2750,6 @@
               "type": "number",
               "minimum": 0.6,
               "maximum": 1.2
-            },
-            "radius": {
-              "type": "number",
-              "minimum": 0.0,
-              "maximum": 12.0
             },
             "done_strike": {
               "type": "boolean"
@@ -3552,6 +3720,17 @@
           }
         }
       ]
+    },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 12,
+          "maximum": 16
+        }
+      }
     }
   },
   "dependentRequired": {

@@ -53,6 +53,44 @@ fn hidden_files_switch_menu_and_shortcut_share_state_without_changing_filters() 
 }
 
 #[test]
+fn file_type_switches_follow_visibility_and_refresh_the_tree() {
+    use plinth_config::FileTreeVisibility;
+
+    let dir = sample_folder("settings-file-types");
+    let mut app = app_with(&dir, false);
+    app.open_settings_page(Some(SettingsPage::Workspaces));
+    let code = Setting::FileType(crate::layout::FileTypeSwitch::Code);
+    assert_eq!(app.config.files_visibility, None);
+    assert!(app.settings_layout().row(code).is_some());
+    assert!(!app.setting_dimmed(code));
+    let has_code = |app: &App| {
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|row| row.name == "short.rs")
+    };
+    assert!(has_code(&app));
+    app.settings_scroll_setting_into_view(code);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::Switch(code));
+    assert_eq!(app.config.files_show_code, Some(false));
+    assert!(!has_code(&app));
+
+    app.set_files_visibility(FileTreeVisibility::All);
+    assert!(app.settings_layout().row(code).is_none());
+    assert!(Setting::found(code.label(), app.settings_modules()).contains(&code));
+    assert!(app.setting_dimmed(code));
+    assert!(has_code(&app));
+    app.set_files_visibility(FileTreeVisibility::Custom);
+    assert!(!app.setting_dimmed(code));
+    assert!(!app.switch_on(code));
+    assert!(!has_code(&app));
+}
+
+#[test]
 fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     use plinth_config::{DefaultEol, FileTreeVisibility};
     use plinth_core::text::LineEnding;
