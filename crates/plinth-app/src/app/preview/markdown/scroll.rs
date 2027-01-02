@@ -471,6 +471,7 @@ impl App {
         self.scroll_to_pending_anchor();
         self.scroll_to_pending_toc_jump();
         self.scroll_to_pending_source_jump();
+        self.apply_pending_image_return();
         self.hold_book_place();
         // `layout` 刚在上面放进去，取出时一定存在。
         let laid = self

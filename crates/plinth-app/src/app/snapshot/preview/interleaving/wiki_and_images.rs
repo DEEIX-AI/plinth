@@ -195,6 +195,9 @@ fn tall_image_scroll_and_lightbox_use_original_pixels_in_bounded_regions() {
     assert!(check(&app) > 0);
     app.open_image_view(app.hits.markdown_images[0]);
     paint(&mut app);
+    // Tall images now open anchored at width-fit; press 0 to switch to fit-to-window first.
+    assert!(app.diagram_view_key(&winit::keyboard::Key::Character("0".into()), "0", false));
+    paint(&mut app);
     let view = app.preview.markdown.diagram.as_ref().unwrap();
     assert!(view.fit < 0.1);
     let from = view.fit;
@@ -533,4 +536,157 @@ fn html_image_resize_preserves_unicode_spacing_and_undo_restores_the_caret() {
     app.run(Command::Undo);
     assert_eq!(with_caret(&app), source.replace("后文", "后文|"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tall_image_lightbox_preserves_reading_position_on_open_pan_and_close() {
+    use crate::app::preview::markdown::{ViewerContent, image_stage};
+
+    let dir = sample_folder("md-tall-lightbox-anchor");
+    let path = dir.join("note.md");
+    let w = 600usize;
+    let h = 12000usize;
+    let tall_png = plinth_editor::paste::encode_png(w, h, &vec![180; w * h * 4]).unwrap();
+    let short_png = plinth_editor::paste::encode_png(300, 200, &vec![120; 300 * 200 * 4]).unwrap();
+    std::fs::write(dir.join("report.png"), tall_png).unwrap();
+    std::fs::write(dir.join("short.png"), short_png).unwrap();
+    std::fs::write(&path, "上文。\n\n![逐行清单](report.png)\n\n下文。\n").unwrap();
+
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app.wait_for_images();
+    settle(&mut app);
+
+    // Scroll so the middle of the tall image sits centered in the document viewport.
+    let img_hit = app.hits.markdown_images[0];
+    let img_top = app.preview.markdown.scroll() + img_hit.rect.y - app.preview.markdown.area.y;
+    let viewport_h = app.preview.markdown.area.h;
+    let mid_scroll = (img_top + img_hit.rect.h * 0.5 - viewport_h * 0.5).max(0.0);
+    app.preview.markdown.set_scroll(mid_scroll);
+    settle(&mut app);
+
+    let hit_mid = app.hits.markdown_images[0];
+    let viewport = app.preview.markdown.area;
+    let vis = hit_mid.rect.intersect(viewport);
+    let expected_ratio = ((vis.y + vis.h * 0.5) - hit_mid.rect.y) / hit_mid.rect.h;
+    assert!(
+        (expected_ratio - 0.5).abs() < 0.05,
+        "ratio={expected_ratio}"
+    );
+
+    app.open_image_view(hit_mid);
+    paint(&mut app);
+
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    let stage = image_stage(view.area, false);
+    let fit_w = (stage.w / w as f32).min(1.0);
+    assert!(
+        view.fit < fit_w * 0.2,
+        "expected tall image fit < width fit"
+    );
+    assert!(
+        (view.scale() - fit_w).abs() < 0.001,
+        "expected width-fit zoom {fit_w}, got {}",
+        view.scale()
+    );
+    let ViewerContent::Image(img) = &view.content else {
+        panic!("expected image lightbox");
+    };
+    let stage_center_y = stage.y + stage.h * 0.5;
+    let shown_ratio = (stage_center_y - img.shown_rect.y) / img.shown_rect.h;
+    assert!(
+        (shown_ratio - expected_ratio).abs() * img.shown_rect.h <= 2.0,
+        "lightbox center drifted: shown_ratio={shown_ratio}, expected={expected_ratio}"
+    );
+
+    // Zoom to 200% and pan down one screen; document scroll must stay untouched.
+    app.zoom_diagram(2.0 / view.scale(), None);
+    let scroll_before_pan = app.preview.markdown.scroll();
+    app.pointer.mouse = (stage.x + stage.w * 0.5, stage.y + stage.h * 0.5);
+    assert!(app.diagram_view_wheel(0.0, -stage.h));
+    assert_eq!(app.preview.markdown.scroll(), scroll_before_pan);
+
+    // Fit to window resets zoom and pan to center the whole image.
+    assert!(app.diagram_view_key(&winit::keyboard::Key::Character("0".into()), "0", false));
+    paint(&mut app);
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    assert!(view.zoom.is_none());
+    assert_eq!(view.pan, (0.0, 0.0));
+
+    // Close lightbox via Esc; document returns to pre-open reading line within 2 pt.
+    app.close_diagram_view();
+    settle(&mut app);
+    assert!(
+        (app.preview.markdown.scroll() - mid_scroll).abs() <= 2.0,
+        "scroll drifted: {} -> {}",
+        mid_scroll,
+        app.preview.markdown.scroll()
+    );
+
+    // Opening from top keeps the visible slice centered on the stage without dead space above.
+    app.preview.markdown.set_scroll(0.0);
+    settle(&mut app);
+    let top_hit = app.hits.markdown_images[0];
+    let top_vis = top_hit.rect.intersect(app.preview.markdown.area);
+    let top_expected_ratio = ((top_vis.y + top_vis.h * 0.5) - top_hit.rect.y) / top_hit.rect.h;
+    app.open_image_view(top_hit);
+    paint(&mut app);
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    let stage = image_stage(view.area, false);
+    let ViewerContent::Image(img) = &view.content else {
+        panic!("expected image lightbox");
+    };
+    let top_shown_ratio = ((stage.y + stage.h * 0.5) - img.shown_rect.y) / img.shown_rect.h;
+    assert!(
+        img.shown_rect.y <= stage.y + 1.0
+            && (top_shown_ratio - top_expected_ratio).abs() * img.shown_rect.h <= 2.0,
+        "top open should keep visible center aligned without dead space: shown_y={} stage_y={} shown_ratio={top_shown_ratio} expected={top_expected_ratio}",
+        img.shown_rect.y,
+        stage.y
+    );
+    app.close_diagram_view();
+
+    // Resizing window width while lightbox is open restores proportional image position on close.
+    app.preview.markdown.set_scroll(mid_scroll);
+    settle(&mut app);
+    let hit_before_resize = app.hits.markdown_images[0];
+    let vp_before = app.preview.markdown.area;
+    let vis_before = hit_before_resize.rect.intersect(vp_before);
+    let ratio_before =
+        ((vis_before.y + vis_before.h * 0.5) - hit_before_resize.rect.y) / hit_before_resize.rect.h;
+    app.open_image_view(hit_before_resize);
+    app.frame
+        .renderer
+        .as_mut()
+        .unwrap()
+        .resize_offscreen(760.0, 800.0, 1.0);
+    app.relayout();
+    app.close_diagram_view();
+    settle(&mut app);
+    let hit_after = app.hits.markdown_images[0];
+    let vp_after = app.preview.markdown.area;
+    let vis_after = hit_after.rect.intersect(vp_after);
+    let ratio_after = ((vis_after.y + vis_after.h * 0.5) - hit_after.rect.y) / hit_after.rect.h;
+    assert!(
+        (ratio_after - ratio_before).abs() * hit_after.rect.h <= 4.0,
+        "proportional restore drifted: {ratio_before} -> {ratio_after}"
+    );
+
+    // Short image opens centered with fit zoom and zero pan.
+    let short_path = dir.join("short.md");
+    std::fs::write(&short_path, "上文。\n\n![短图](short.png)\n\n下文。\n").unwrap();
+    app.open_path(&short_path);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app.wait_for_images();
+    settle(&mut app);
+    app.open_image_view(app.hits.markdown_images[0]);
+    paint(&mut app);
+    let view = app.preview.markdown.diagram.as_ref().unwrap();
+    assert!(view.zoom.is_none());
+    assert_eq!(view.pan, (0.0, 0.0));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

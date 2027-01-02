@@ -154,6 +154,20 @@ pub(crate) struct GalleryImage {
     pub(crate) label: String,
 }
 
+/// 打开图片灯箱时记录的正文阅读锚点，关闭时按原行或新宽度下的相对位置恢复。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ImageOpenAnchor {
+    pub(crate) doc_scroll: f32,
+    pub(crate) layout_width: f32,
+    pub(crate) block: usize,
+    pub(crate) source: Option<u32>,
+    pub(crate) item: usize,
+    /// 可见焦点在图片内的纵向比例 `[0.0, 1.0]`。
+    pub(crate) image_ratio_v: f32,
+    /// 可见焦点在正文视口内的纵向比例 `[0.0, 1.0]`。
+    pub(crate) viewport_frac_v: f32,
+}
+
 /// 全屏图片灯箱的状态。
 pub(crate) struct ImageLightbox {
     pub(crate) gallery: Vec<GalleryImage>,
@@ -181,6 +195,12 @@ pub(crate) struct ImageLightbox {
     pub(crate) strip_rect: Rect,
     /// 上一帧底部信息胶囊在窗口中的范围。
     pub(crate) footer_rect: Rect,
+    /// 从正文打开时记录的阅读位置，退出灯箱时恢复。
+    pub(crate) open_anchor: Option<ImageOpenAnchor>,
+    /// 首次绘制（或异步解码完）时待应用的长图聚焦纵向比例。
+    pub(crate) pending_focus_v: Option<f32>,
+    /// 用户是否已手动缩放、平移、适应窗口或切换图片。
+    pub(crate) user_adjusted: bool,
 }
 
 /// 全屏查看器的内容：Mermaid 图或图片灯箱。
@@ -314,6 +334,27 @@ impl App {
         let (natural, pixel_size, picture, fallback) =
             viewer_image_snapshot(&md.images, &entry.path, image.rect);
         let need_load = picture.is_none();
+        let viewport = md.area;
+        let visible = image.rect.intersect(viewport);
+        let (image_ratio_v, viewport_frac_v) =
+            if image.rect.h > 1.0 && visible.h > 0.0 && viewport.h > 1.0 {
+                let vis_center_y = visible.y + visible.h * 0.5;
+                (
+                    ((vis_center_y - image.rect.y) / image.rect.h).clamp(0.0, 1.0),
+                    ((vis_center_y - viewport.y) / viewport.h).clamp(0.0, 1.0),
+                )
+            } else {
+                (0.5, 0.5)
+            };
+        let open_anchor = ImageOpenAnchor {
+            doc_scroll: md.scroll(),
+            layout_width: laid.width(),
+            block: image.block,
+            source: image.source,
+            item: image.item,
+            image_ratio_v,
+            viewport_frac_v,
+        };
         self.pointer.hover_tools = None;
         self.preview.markdown.image_hover = None;
         self.preview.markdown.diagram = Some(DiagramView {
@@ -334,6 +375,9 @@ impl App {
                 thumb_reveal: true,
                 strip_rect: Rect::default(),
                 footer_rect: Rect::default(),
+                open_anchor: Some(open_anchor),
+                pending_focus_v: Some(image_ratio_v),
+                user_adjusted: false,
             }),
             zoom: None,
             fit: 1.0,
@@ -411,6 +455,9 @@ impl App {
             img.pixel_size = (picture.width, picture.height);
             img.picture = Some(picture);
             img.rendered = None;
+            if !img.user_adjusted {
+                img.pending_focus_v = img.open_anchor.map(|a| a.image_ratio_v);
+            }
             self.request_redraw();
         }
     }
@@ -455,6 +502,8 @@ impl App {
             view.pan = (0.0, 0.0);
             img.rendered = None;
             img.shown_rect = Rect::default();
+            img.user_adjusted = true;
+            img.pending_focus_v = None;
             let entry = &img.gallery[idx];
             let (natural, pixel_size, picture, fallback) = viewer_image_snapshot(
                 &self.preview.markdown.images,
@@ -565,11 +614,84 @@ impl App {
         self.request_redraw();
     }
 
-    /// 关闭全屏查看。
+    /// 关闭全屏查看；图片灯箱退出时恢复打开前正在阅读的正文位置。
     pub(crate) fn close_diagram_view(&mut self) {
-        if self.preview.markdown.diagram.take().is_some() {
-            self.request_redraw();
-            self.update_cursor_icon();
+        let Some(view) = self.preview.markdown.diagram.take() else {
+            return;
+        };
+        if let ViewerContent::Image(img) = view.content
+            && let Some(anchor) = img.open_anchor
+            && self.editor.active().is_some_and(|doc| doc.id == view.doc)
+        {
+            self.restore_image_open_anchor(view.doc, anchor);
+        }
+        self.request_redraw();
+        self.update_cursor_icon();
+    }
+
+    /// 退出图片灯箱时恢复正文阅读位置：同宽直接回到进入前滚动值，宽变时按图片内相对位置恢复。
+    pub(crate) fn restore_image_open_anchor(
+        &mut self,
+        doc_id: DocumentId,
+        anchor: ImageOpenAnchor,
+    ) {
+        let area = self
+            .markdown_shown_area()
+            .unwrap_or(self.preview.markdown.area);
+        let target_w = self.markdown_column(area).width;
+        let same_width = (target_w - anchor.layout_width).abs() < 0.5;
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            self.preview.markdown.pending_image_return = Some((doc_id, anchor));
+            return;
+        };
+        if self.preview.markdown.session.doc_id != Some(doc_id) {
+            return;
+        }
+        if (laid.width() - target_w).abs() >= 0.5 {
+            self.preview.markdown.pending_image_return = Some((doc_id, anchor));
+            return;
+        }
+        if same_width {
+            self.preview.markdown.scroll_to(anchor.doc_scroll);
+            return;
+        }
+        if let Some((img_top, img_h)) = find_laid_image_bounds(laid, anchor) {
+            let target = img_top + anchor.image_ratio_v * img_h - anchor.viewport_frac_v * area.h;
+            self.preview.markdown.scroll_to(target.max(0.0));
+        } else {
+            self.preview.markdown.scroll_to(anchor.doc_scroll);
+        }
+    }
+
+    /// 排版完成后消费因窗口宽变延迟的图片灯箱返回锚点。
+    pub(super) fn apply_pending_image_return(&mut self) {
+        let Some((doc_id, anchor)) = self.preview.markdown.pending_image_return.take() else {
+            return;
+        };
+        if !self.editor.active().is_some_and(|doc| doc.id == doc_id)
+            || self.preview.markdown.session.doc_id != Some(doc_id)
+        {
+            return;
+        }
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
+            self.preview.markdown.pending_image_return = Some((doc_id, anchor));
+            return;
+        };
+        let area = self
+            .markdown_shown_area()
+            .unwrap_or(self.preview.markdown.area);
+        let target_w = self.markdown_column(area).width;
+        if (laid.width() - target_w).abs() >= 0.5 {
+            self.preview.markdown.pending_image_return = Some((doc_id, anchor));
+            return;
+        }
+        if (target_w - anchor.layout_width).abs() < 0.5 {
+            self.preview.markdown.scroll_to(anchor.doc_scroll);
+        } else if let Some((img_top, img_h)) = find_laid_image_bounds(laid, anchor) {
+            let target = img_top + anchor.image_ratio_v * img_h - anchor.viewport_frac_v * area.h;
+            self.preview.markdown.scroll_to(target.max(0.0));
+        } else {
+            self.preview.markdown.scroll_to(anchor.doc_scroll);
         }
     }
 
@@ -593,6 +715,10 @@ impl App {
         let k = to / from;
         view.pan = (cx + (view.pan.0 - cx) * k, cy + (view.pan.1 - cy) * k);
         view.zoom = Some(to);
+        if let ViewerContent::Image(img) = &mut view.content {
+            img.user_adjusted = true;
+            img.pending_focus_v = None;
+        }
         self.request_redraw();
     }
 
@@ -601,6 +727,10 @@ impl App {
         if let Some(view) = self.preview.markdown.diagram.as_mut() {
             view.zoom = None;
             view.pan = (0.0, 0.0);
+            if let ViewerContent::Image(img) = &mut view.content {
+                img.user_adjusted = true;
+                img.pending_focus_v = None;
+            }
             self.request_redraw();
         }
     }
@@ -708,6 +838,10 @@ impl App {
         };
         if let Some(((x0, y0), (px, py))) = view.grab {
             view.pan = (px + x - x0, py + y - y0);
+            if let ViewerContent::Image(img) = &mut view.content {
+                img.user_adjusted = true;
+                img.pending_focus_v = None;
+            }
             self.request_redraw();
             return true;
         }
@@ -768,6 +902,10 @@ impl App {
             self.zoom_diagram((dy * WHEEL_ZOOM).exp(), Some((x, y)));
         } else {
             view.pan = (view.pan.0 + dx, view.pan.1 + dy);
+            if let ViewerContent::Image(img) = &mut view.content {
+                img.user_adjusted = true;
+                img.pending_focus_v = None;
+            }
             self.request_redraw();
         }
         true
@@ -806,6 +944,10 @@ impl App {
                 if let Some(view) = self.preview.markdown.diagram.as_mut() {
                     view.zoom = Some(1.0);
                     view.pan = (0.0, 0.0);
+                    if let ViewerContent::Image(img) = &mut view.content {
+                        img.user_adjusted = true;
+                        img.pending_focus_v = None;
+                    }
                     self.request_redraw();
                 }
             }
@@ -815,6 +957,25 @@ impl App {
         }
         true
     }
+}
+
+/// 在排版结果中定位与灯箱打开锚点对应的图片纵向范围（滚动坐标 `(top, height)`，含顶部留白）。
+fn find_laid_image_bounds(laid: &super::laid::Laid, anchor: ImageOpenAnchor) -> Option<(f32, f32)> {
+    let pad = laid.origin_y(0.0, 0.0);
+    for (block_idx, block_y, block) in laid.iter_blocks() {
+        if block_idx != anchor.block {
+            continue;
+        }
+        for (item_idx, item) in block.items().iter().enumerate() {
+            if let Item::Image { rect, at, .. } = item {
+                let source = at.map(|(_, source)| source);
+                if source == anchor.source && (source.is_some() || item_idx == anchor.item) {
+                    return Some((pad + block_y + rect.y, rect.h));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// 从已解码或绘制好的 [`Pixels`] 生成居中裁切、抗锯齿圆角遮罩的 `edge × edge` 正方形缩略图。

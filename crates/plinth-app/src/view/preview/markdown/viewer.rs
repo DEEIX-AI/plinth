@@ -121,9 +121,27 @@ fn draw_image_content(
         return;
     };
     let stage = image_stage(area, img.gallery.len() > 1);
-    view.fit = (stage.w / img.natural.0.max(1.0))
-        .min(stage.h / img.natural.1.max(1.0))
-        .min(1.0);
+    let fit_w = (stage.w / img.natural.0.max(1.0)).min(1.0);
+    let fit_h = (stage.h / img.natural.1.max(1.0)).min(1.0);
+    view.fit = fit_w.min(fit_h);
+    if let Some(anchor_v) = img.pending_focus_v.take()
+        && stage.w > 1.0
+        && stage.h > 1.0
+        && img.natural.0 > 0.0
+        && img.natural.1 > 0.0
+    {
+        if img.natural.1 * fit_w > stage.h + 1.0 {
+            let s = fit_w;
+            let h = (img.natural.1 * s).round().max(1.0);
+            let max_pan_y = ((h - stage.h) * 0.5).max(0.0);
+            let pan_y = ((0.5 - anchor_v) * h).clamp(-max_pan_y, max_pan_y);
+            view.zoom = Some(s);
+            view.pan = (0.0, pan_y);
+        } else {
+            view.zoom = None;
+            view.pan = (0.0, 0.0);
+        }
+    }
     let s = view.zoom.unwrap_or(view.fit);
     let w = (img.natural.0 * s).round().max(1.0);
     let h = (img.natural.1 * s).round().max(1.0);
