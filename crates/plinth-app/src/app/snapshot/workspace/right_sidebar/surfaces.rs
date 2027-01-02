@@ -42,9 +42,10 @@ fn title_menu_keeps_workspace_rows_aligned_across_themes() {
                                 && l.right_sidebar.y >= l.title_menu.height
                         );
                         assert!(
-                            nav.folder_menu.w > 0. && nav.folder_menu.right() <= nav.mode_track.x
+                            nav.folder_menu.w > 0. && nav.folder_menu.y >= nav.mode_track.bottom()
                         );
-                        assert!((center(nav.folder_menu) - center(nav.mode_track)).abs() <= 1.);
+                        assert_eq!(center(nav.folder_menu), center(nav.search));
+                        assert!(l.sidebar_button.right() <= nav.mode_track.x);
                         assert_eq!(app.hits.tabs.len(), 3);
                         let tab = app.hits.tabs[0].tab;
                         assert!(tab.y >= l.title_menu.height && tab.x >= l.sidebar.right());
@@ -53,7 +54,9 @@ fn title_menu_keeps_workspace_rows_aligned_across_themes() {
                             center(nav.mode_track),
                             "{side:?} {editor:?} {style:?}"
                         );
-                        assert_eq!(center(tab), center(l.right_sidebar_button));
+                        assert_eq!(center(l.sidebar_button), center(l.right_sidebar_button));
+                        assert!(l.right_sidebar_button.y >= l.title_menu.height);
+                        assert!(l.title_menu.items[4].right() + 48. <= l.controls.x);
                         if app.effective_tab_style() == TabStyle::Joined {
                             assert_eq!(tab.bottom(), l.card.y);
                         }
@@ -153,8 +156,8 @@ fn title_menu_sidebar_edges_follow_the_surface() {
             settle_sidebars(&mut app);
             let nav = &app.panels.sidebar.navigation;
             let folder = nav.folder_menu;
-            assert_eq!(folder.y, nav.mode_track.y);
-            assert_eq!(folder.h, nav.mode_track.h);
+            assert!(folder.y >= nav.mode_track.bottom());
+            assert_eq!(folder.y, nav.search.y);
             app.on_mouse_move(folder.x + 10., folder.y + 10.);
             shoot(&mut app, &format!("edges-{theme}-{mode}"));
             let l = app.layout;
@@ -164,7 +167,7 @@ fn title_menu_sidebar_edges_follow_the_surface() {
             if editor == Flat {
                 let edge = l.sidebar.right() - 1.;
                 let top = l.sidebar.y + 1.;
-                assert_eq!(pixel(edge, top), pixel(edge, top - 2.), "{theme} {mode}");
+                assert_eq!(pixel(edge, top), pixel(edge, top - 3.), "{theme} {mode}");
                 if side == Flat {
                     assert_ne!(
                         pixel(edge, l.card.y + 10.),
@@ -183,6 +186,40 @@ fn title_menu_sidebar_edges_follow_the_surface() {
                         .all(|(a, b)| a.abs_diff(b) <= 2),
                     "{theme} {mode}"
                 );
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn study_uses_one_surface_around_the_sidebar_and_behind_navigation() {
+    let (mut app, root) = wide_notebook_app("study-caption");
+    app.config.ui_animations = Some(false);
+    app.config.light_theme = Some("plinth.ignorance".into());
+    app.config.dark_theme = app.config.light_theme.clone();
+    app.panels.sidebar.visible = true;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    for mode in [ThemeChoice::Light, ThemeChoice::Dark] {
+        app.apply_theme(mode);
+        for (native, menu) in [(false, false), (true, false), (false, true)] {
+            app.config.ui_native_title_bar = Some(native);
+            app.config.ui_menu_bar = Some(menu);
+            app.sync_title_bar();
+            for tabs in [TabBarMode::MultiOnly, TabBarMode::Always] {
+                app.config.ui_tab_bar_mode = Some(tabs);
+                settle_sidebars(&mut app);
+                let l = app.layout;
+                let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+                let pixel = |x: usize, y: f32| image.pixels[y as usize * image.width as usize + x];
+                let paper = pixel(900, l.editor.y + 50.);
+                assert_eq!(pixel(900, l.top_bar.y + 12.), paper);
+                assert_eq!(pixel(4, l.sidebar.y + 16.), paper);
+                if menu {
+                    assert_eq!(pixel(900, 12.), paper);
+                }
             }
         }
     }
@@ -209,6 +246,42 @@ fn inset_sidebar_keeps_an_edge_on_a_matching_shell() {
         let edge = card.x as usize;
         let line = &image.pixels[start + edge - 2..=start + edge + 2];
         assert!(line.iter().any(|&px| px != line[0]));
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn joined_tabs_continue_the_sidebar_divider_below_the_menu() {
+    let (mut app, root) = wide_notebook_app("bookmark-divider");
+    app.config.ui_animations = Some(false);
+    app.config.ui_tab_style = Some(TabStyle::Joined);
+    app.panels.sidebar.visible = true;
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.new_tab();
+    for (native, menu) in [(false, true), (true, false), (false, false)] {
+        app.config.ui_native_title_bar = Some(native);
+        app.config.ui_menu_bar = Some(menu);
+        app.sync_title_bar();
+        for (choice, mode) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+            app.apply_theme(choice);
+            settle_sidebars(&mut app);
+            let l = app.layout;
+            assert_eq!(l.title_menu.height > 0., menu);
+            assert_eq!(l.sidebar.y, l.title_menu.height);
+            let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+            let x = l.sidebar.right() as usize - 1;
+            let pixel = |x: usize, y: usize| image.pixels[y * image.width as usize + x];
+            let ink = pixel(x, l.card.y as usize + 10);
+            assert_ne!(ink, pixel(x - 1, l.card.y as usize + 10));
+            for y in l.sidebar.y as usize + 1..=l.card.y as usize {
+                assert_eq!(pixel(x, y), ink, "{mode} native={native} menu={menu} y={y}");
+            }
+            if menu {
+                shoot(&mut app, &format!("bookmark-divider-{mode}"));
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
@@ -468,5 +541,61 @@ fn sidebar_tooltip_warmth_stays_with_the_visible_group() {
     let (x, y) = rect_center(search);
     app.on_mouse_move(x, y);
     assert!(!app.overlays.tooltip.shown);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn title_menu_toggle_opens_and_closes_the_right_panel() {
+    let (mut app, root) = wide_notebook_app("menu-toggle");
+    app.config.ui_menu_bar = Some(true);
+    app.config.ui_animations = Some(false);
+    app.sync_title_bar();
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    app.panels.right_sidebar.visible = false;
+    settle_sidebars(&mut app);
+    for open in [true, false] {
+        let (x, y) = rect_center(app.layout.right_sidebar_button);
+        assert!(app.layout.title_menu.height > 0. && y > app.layout.title_menu.height);
+        assert_eq!(y, rect_center(app.layout.sidebar_button).1);
+        click_at(&mut app, x, y);
+        settle_sidebars(&mut app);
+        assert_eq!(app.right_sidebar_open(), open);
+    }
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[cfg(windows)]
+#[test]
+fn gradient_navigation_stays_outside_the_card_with_native_caption() {
+    let (mut app, root) = wide_notebook_app("gradient-caption");
+    app.config.light_theme = Some("plinth.pastel".into());
+    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
+    app.apply_theme(ThemeChoice::Light);
+    app.open_path(&root.join("薄荷.md"));
+    app.wait_for_markdown();
+    for native in [false, true] {
+        app.config.ui_native_title_bar = Some(native);
+        app.sync_title_bar();
+        settle_sidebars(&mut app);
+        assert!(app.layout.card.w > 0.);
+        assert_eq!(app.layout.top_bar.bottom(), app.layout.card.y);
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let delta = |y: usize| {
+            let row = y * image.width as usize;
+            image.pixels[row + 380]
+                .to_ne_bytes()
+                .into_iter()
+                .zip(image.pixels[row + 1100].to_ne_bytes())
+                .map(|(a, b)| a.abs_diff(b))
+                .max()
+                .unwrap()
+        };
+        if native {
+            assert!(delta(0) <= 2);
+        }
+        assert!(delta((app.layout.card.y - 4.) as usize) > 2);
+    }
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

@@ -104,6 +104,26 @@ impl App {
             window.set_decorations(!self.window.controls);
         }
         self.sync_window_corners();
+        #[cfg(windows)]
+        self.sync_caption_colors();
+    }
+
+    #[cfg(windows)]
+    pub(in crate::app) fn sync_caption_colors(&self) {
+        use winit::platform::windows::{Color, WindowExtWindows};
+        let Some(window) = &self.window.handle else {
+            return;
+        };
+        if self.settings.standalone || self.window.controls {
+            return;
+        }
+        let bg = crate::view::caption_bg(self).over(self.palette.frame_bg);
+        let rgb = |c: plinth_render::Color| {
+            let byte = |v: f32| (v * 255.).round() as u8;
+            Color::from_rgb(byte(c.r), byte(c.g), byte(c.b))
+        };
+        window.set_title_background_color(Some(rgb(bg)));
+        window.set_title_text_color(rgb(self.palette.text.readable(bg, 4.5)));
     }
 
     /// 在顶栏右端放置窗口按钮，标签栏让出这一块；终端面板在右边时它的标签栏也让出。

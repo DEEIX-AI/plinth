@@ -394,7 +394,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.46 } else { 0.40 })
+        ink.alpha(if self.dark { 0.60 } else { 0.40 })
     }
 }
 

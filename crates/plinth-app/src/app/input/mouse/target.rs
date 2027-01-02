@@ -104,12 +104,6 @@ impl App {
             return Target::WindowControl(control);
         }
         if y < l.title_menu.height {
-            if l.sidebar_button.contains(x, y) {
-                return Target::SidebarButton;
-            }
-            if let Some(&crate::app::hits::TopBarHit::History(step)) = self.hits.top_bar.at(x, y) {
-                return Target::WorkspaceHistory(step);
-            }
             return l
                 .title_menu_at(x, y)
                 .map_or(Target::TitleBar, Target::TitleMenu);

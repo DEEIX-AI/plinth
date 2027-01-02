@@ -75,11 +75,7 @@ pub(super) fn draw_history_buttons(
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
-    let stride = if app.layout.title_menu.height > 0.0 {
-        34.0
-    } else {
-        26.0
-    };
+    let stride = 26.0;
     let fwd_rect = Rect::new(start_x + stride, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let mut hits = HitMap::new();
     for (step, rect) in [
@@ -248,13 +244,11 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) -> HitMap<TopBarHit> {
+pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) {
     use crate::app::MenuButton;
     let p = &app.palette;
     let bar = Rect::new(0.0, 0.0, app.layout.window.w, app.layout.title_menu.height);
 
-    draw_sidebar_button(app, frame);
-    let hits = draw_history_buttons(app, frame, bar, crate::layout::TITLE_HISTORY_START, true);
     for (index, label) in App::title_menu_labels().into_iter().enumerate() {
         let rect = app.layout.title_menu.items[index];
         let active = app.overlays.menu_button == Some(MenuButton::TitleMenu(index));
@@ -262,7 +256,7 @@ pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) -> HitM
         // 文字下方的渐变颜色随位置变化，悬停时还要叠加按钮底色。
         let (x, y) = center(rect);
         let mut bg = app.theme_variant().backdrop.map_or_else(
-            || workspace_sidebar_bg(app).over(p.frame_bg),
+            || crate::view::workspace_frame_bg(app).over(p.frame_bg),
             |gradient| crate::view::backdrop::corner(gradient, app.layout.window, x, y),
         );
         let mut color = p.text_muted;
@@ -287,7 +281,6 @@ pub(in crate::view) fn draw_title_menu(app: &App, frame: &mut Frame<'_>) -> HitM
             rect,
         );
     }
-    hits
 }
 
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
@@ -616,6 +609,8 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         p.editor_bg
     } else if !card {
         p.secondary_bg()
+    } else if style == plinth_config::TabStyle::Pill {
+        crate::view::workspace_frame_bg(app)
     } else {
         crate::view::workspace_sidebar_bg(app)
     };
@@ -1652,7 +1647,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     if !bar_has_backdrop(app) {
         if app.layout.card.w > 0.0 && app.layout.top_bar.bottom() <= app.layout.card.y {
             if !app.sidebar_vibrancy_active() {
-                frame.rect(app.layout.top_bar, crate::view::workspace_sidebar_bg(app));
+                frame.rect(app.layout.top_bar, crate::view::workspace_frame_bg(app));
             }
         } else {
             frame.rect(app.layout.top_bar, p.editor_bg);
@@ -1669,8 +1664,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let show_history = app.layout.title_menu.height == 0.0
-        && app.writing_workspace()
+    let show_history = app.writing_workspace()
         && app
             .editor
             .active()
@@ -1740,7 +1734,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
             pressed_bg: None,
             hover: Some(p.controls().ghost.hover),
             radius: RADIUS_ROW,
-            idle_color: p.chrome_icon().alpha(p.chrome_icon().a * 0.68),
+            idle_color: p.chrome_icon(),
         },
         move |frame, r, color, c| {
             icons::plus(frame, center(r), 9.0, color, c);

@@ -206,7 +206,10 @@ impl App {
         if bar.w <= 0.0 || bar.h <= 0.0 {
             return false;
         }
-        let right_anchor = if self.layout.controls.w > 0.0 && self.layout.controls.x < bar.right() {
+        let right_anchor = if self.layout.title_menu.height == 0.
+            && self.layout.controls.w > 0.0
+            && self.layout.controls.x < bar.right()
+        {
             self.layout.controls.x - TAB_GAP
         } else {
             bar.right() - 8.0
@@ -231,7 +234,7 @@ impl App {
         let in_top_right = self.pointer.cursor_inside
             && mx >= hot_left.max(bar.x)
             && mx <= hot_right
-            && my >= 0.0
+            && my >= self.layout.title_menu.height
             && my <= bar.bottom() + 6.0;
         let over_button =
             self.pointer.cursor_inside && self.layout.terminal_button.contains(mx, my);
